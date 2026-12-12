@@ -311,6 +311,29 @@ fn vs_solid(
     return out;
 }
 
+// The photos as pinholes, one instance each: the model of each, from the eye, in its four
+// columns, and its opacity; the uniforms give the projection only
+@vertex
+fn vs_photo(
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) model_x: vec4<f32>,
+    @location(4) model_y: vec4<f32>,
+    @location(5) model_z: vec4<f32>,
+    @location(6) model_w: vec4<f32>,
+    @location(7) opacity: f32,
+) -> SolidOut {
+    let model = mat4x4<f32>(model_x, model_y, model_z, model_w);
+    let world = model * vec4<f32>(position, 1.0);
+    var out: SolidOut;
+    out.clip = u.view_proj * world;
+    out.world = world.xyz;
+    out.normal = vec3<f32>(0.0);
+    out.color = vec4<f32>(linear(color.rgb), color.a * opacity);
+    return out;
+}
+
 // Buildings rising from the ground they stand on, by the light's last value: 0 flat on it, 1
 // at their heights
 @vertex

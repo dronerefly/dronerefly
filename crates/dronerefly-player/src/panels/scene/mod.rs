@@ -34,7 +34,7 @@ use dronerefly_scene::math;
 use dronerefly_scene::tiles::Sight;
 use dronerefly_scene::vector::style::Palette;
 use dronerefly_scene::{
-    FlightArc, FlightLayer, Frame, OrbitCamera, PathPoint, Renderer, Track, TrackShown,
+    FlightArc, FlightLayer, Frame, OrbitCamera, PathPoint, Photos, Renderer, Track, TrackShown,
 };
 use egui::{CursorIcon, PointerButton, Pos2, Rect, Sense, Ui};
 
@@ -49,6 +49,7 @@ mod flown;
 mod labels;
 mod look;
 mod overlay;
+mod photos;
 mod store;
 mod traffic;
 
@@ -557,6 +558,8 @@ pub struct Input<'a> {
     pub obstacles: Option<crate::units::Units>,
     /// The manned aircraft around, their values in these units; none hidden
     pub traffic: Option<crate::units::Units>,
+    /// The photos taken, as pinholes near and as marks on the track from far
+    pub photos: bool,
 }
 
 /// Draws the scene in `rect`: the map, and the flight over it when there is one; gives the time
@@ -610,6 +613,12 @@ fn draw(
     let track = flight
         .as_mut()
         .map(|flight| flight.track(&view.store, input.path_key, input.path));
+    let shots = flight
+        .as_mut()
+        .zip(track.as_ref())
+        .filter(|_| input.photos)
+        .map(|(flight, track)| flight.shots(&view.store, track))
+        .filter(|shots| !shots.is_empty());
     let flight = flight.map(|flight| &*flight);
     // A new camera in the flight's frame, or around 0° north and 0° east without one; else the
     // frame where the camera looks
@@ -1051,6 +1060,21 @@ fn draw(
     } else {
         input.shown
     };
+    // The photos the track shows, the last one taken in full: pinholes near, marks from far,
+    // none from the aircraft's own camera
+    let photos = shots.filter(|_| !inside).map(|shots| {
+        let range = photos::shown(&shots, shown);
+        Photos {
+            last: photos::last(&shots, &range, input.playhead),
+            shown: range,
+            shots,
+        }
+    });
+    // Near, or the photos far apart; never on the globe
+    let pinholes = globe.transition <= 0.0
+        && photos.as_ref().is_some_and(|photos| {
+            photos::pinholes(&photos.shots, &photos.shown, camera.meters_per_point(size.y))
+        });
     let frame = Frame {
         flight: track.clone().map(|track| FlightLayer {
             track,
@@ -1058,6 +1082,7 @@ fn draw(
             // Not in its own camera's view
             aircraft: pose.filter(|_| !inside),
             home,
+            photos: photos.clone().filter(|_| pinholes),
         }),
         fog: Some(fog),
         local,
@@ -1100,6 +1125,10 @@ fn draw(
         },
     ));
 
+    if let (Some(photos), Some(track), false) = (&photos, &track, pinholes) {
+        photos::marks(painter, &camera, &globe, track, photos, rect);
+    }
+
     if let Some(palette) = map {
         let height = |lat: f64, lon: f64| {
             let (x, y) = mercator(lat, lon);
@@ -1134,7 +1163,13 @@ fn draw(
         .filter(|_| response.clicked());
     let hover = response.hover_pos().filter(|_| !response.dragged());
     let track = track?;
-    let picked = |at: Pos2| overlay::pick(&camera, &globe, &track, rect, at, shown);
+    // A photo first, then the track around it
+    let picked = |at: Pos2| {
+        photos
+            .as_ref()
+            .and_then(|photos| photos::pick(&camera, &globe, &track, photos, rect, at))
+            .or_else(|| overlay::pick(&camera, &globe, &track, rect, at, shown))
+    };
     if let Some(at) = pointer {
         return picked(at);
     }

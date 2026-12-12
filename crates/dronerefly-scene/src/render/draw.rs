@@ -18,6 +18,8 @@ use wgpu::util::DeviceExt as _;
 const HIDDEN_OPACITY: f32 = 0.35;
 /// The opacity of the aircraft as a ghost
 const GHOST_OPACITY: f32 = 0.45;
+/// The opacity of a photo's pinhole, but for the last photo taken
+const PHOTO_OPACITY: f32 = 0.45;
 
 /// Toward the sun: from the south-west, high
 const SUN: Vec3 = [-0.45, -0.55, 0.7];
@@ -92,6 +94,58 @@ impl Renderer {
             let distance = math::length(camera.from_eye(at)).max(0.1);
             2.0 * distance * (crate::camera::FOV_Y / 2.0).tan() / size[1] as f32
         };
+        // The scale of the models at a place: the aircraft is about two units wide
+        let model_scale = |at: Vec3| {
+            let on_screen = per_pixel(at) * style.model_pixels;
+            style
+                .model_meters
+                .map_or(on_screen, |meters| (meters / 2.0).max(on_screen / 6.0))
+        };
+        // The aircraft at a place and turned as it is, at a scale
+        let body = |at: Vec3, [yaw, pitch, roll]: [f32; 3], k: f32| {
+            Mat4::translation(camera.from_eye(at))
+                .mul(&Mat4::rotation_z(-yaw))
+                .mul(&Mat4::rotation_x(pitch))
+                .mul(&Mat4::rotation_y(roll))
+                .mul(&Mat4::scaling([k, k, k]))
+        };
+        // The camera's pinhole on an aircraft, at its lens, but turned by the gimbal alone
+        let pinhole = |body: &Mat4, pitch: f32, heading: f32, k: f32| {
+            let lens = body.transform(models::LENS);
+            Mat4::translation([lens[0], lens[1], lens[2]])
+                .mul(&Mat4::rotation_z(-heading))
+                .mul(&Mat4::rotation_x(pitch.clamp(-1.6, 1.6)))
+                .mul(&Mat4::scaling([k, k, k]))
+        };
+        // The photos' pinholes, each where it was taken and turned by the gimbal, at its size
+        // on the screen: the last one taken in full, the others faint
+        let photos: Vec<super::PhotoInstance> = layer
+            .and_then(|layer| Some((layer, layer.photos.as_ref()?)))
+            .map(|(layer, photos)| {
+                let shown = style.track_shown.clamp(0.0, 1.0);
+                let shots = photos.shots.get(photos.shown.clone()).unwrap_or_default();
+                shots
+                    .iter()
+                    .zip(photos.shown.clone())
+                    .filter_map(|(shot, index)| {
+                        let at = into_view(layer, shot.position);
+                        if !globe.faces(camera, math::wide(at)) {
+                            return None;
+                        }
+                        let at = globe.bend_f32(at);
+                        // As the aircraft's camera was then: on the aircraft, at its size
+                        let k = model_scale(at);
+                        let body = body(at, shot.attitude, k);
+                        let model = pinhole(&body, shot.pitch, shot.heading, k);
+                        let last = photos.last == Some(index);
+                        Some(super::PhotoInstance {
+                            model: model.to_cols_array(),
+                            opacity: if last { 1.0 } else { PHOTO_OPACITY } * shown,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let sun = math::normalize(SUN);
         let land = frame.map.map_or(style.ground, |palette| palette.land());
         // From the camera's target, seen from the eye; none: so far that nothing fades
@@ -222,16 +276,8 @@ impl Renderer {
         }
         let mut draw_aircraft = None;
         if let Some(pose) = aircraft {
-            let on_screen = per_pixel(pose.position) * style.model_pixels;
-            // The model is about two units wide
-            let k = style
-                .model_meters
-                .map_or(on_screen, |meters| (meters / 2.0).max(on_screen / 6.0));
-            let model = Mat4::translation(camera.from_eye(pose.position))
-                .mul(&Mat4::rotation_z(-pose.yaw))
-                .mul(&Mat4::rotation_x(pose.pitch))
-                .mul(&Mat4::rotation_y(pose.roll))
-                .mul(&Mat4::scaling([k, k, k]));
+            let k = model_scale(pose.position);
+            let model = body(pose.position, [pose.yaw, pose.pitch, pose.roll], k);
             // A ghost takes its opacity from the light's last value
             let ghostly = |mut u: Uniforms| {
                 if pose.ghost {
@@ -248,12 +294,7 @@ impl Renderer {
                 }
             }
             if let Some((pitch, heading)) = pose.gimbal {
-                // On the aircraft, but turned by the gimbal alone
-                let lens = model.transform(models::LENS);
-                let camera = Mat4::translation([lens[0], lens[1], lens[2]])
-                    .mul(&Mat4::rotation_z(-heading))
-                    .mul(&Mat4::rotation_x(pitch.clamp(-1.6, 1.6)))
-                    .mul(&Mat4::scaling([k, k, k]));
+                let camera = pinhole(&model, pitch, heading, k);
                 write(&slots.camera, ghostly(uniforms(camera, none, 0.0)));
             }
             let floor = pose.floor;
@@ -300,6 +341,17 @@ impl Renderer {
             ]);
             write(&slots.sky, uniforms(basis, linear(sky.zenith), 0.0));
         }
+        if !photos.is_empty() {
+            write(&slots.photos, uniforms(Mat4::IDENTITY, none, 0.0));
+        }
+        let photos = (!photos.is_empty()).then(|| {
+            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("dronerefly-scene photos"),
+                contents: bytemuck::cast_slice(&photos),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+            (buffer, photos.len() as u32)
+        });
 
         send(device, encoder, &writes.into_inner());
 
@@ -423,8 +475,8 @@ impl Renderer {
         }
         drop(pass);
 
-        // The aircraft and its camera last, over the whole scene: on a depth of their own, so
-        // that neither the track nor the terrain hides them
+        // The aircraft, its camera and the photos last, over the whole scene: on a depth of
+        // their own, so that neither the track nor the terrain hides them
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("dronerefly-scene aircraft"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -448,6 +500,17 @@ impl Renderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        // The photos first, as the aircraft's camera: sized on the screen, they would sink into
+        // the land under them
+        if let Some((instances, count)) = &photos {
+            let mesh = &models.photo;
+            pass.set_pipeline(&self.photos);
+            pass.set_bind_group(0, &slots.photos.group, &[]);
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_vertex_buffer(1, instances.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..mesh.count, 0, 0..*count);
+        }
         if let (Some(pose), true) = (aircraft, draw_aircraft.is_some()) {
             let pipelines = if pose.ghost {
                 vec![&self.ghost_depth, &self.ghost]

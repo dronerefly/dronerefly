@@ -68,9 +68,11 @@ pub(super) struct TrailGpu {
 }
 
 pub(super) struct Models {
-    pub(super) colors: (AircraftColors, [u8; 4], [u8; 4], [u8; 4]),
+    pub(super) colors: (AircraftColors, [u8; 4], [u8; 4], [u8; 4], [u8; 4]),
     pub(super) aircraft: Buffers,
     pub(super) camera: Buffers,
+    /// A photo's pinhole: the camera's, in its own color
+    pub(super) photo: Buffers,
     pub(super) home: Buffers,
     pub(super) stem: Buffers,
     pub(super) arc: Buffers,
@@ -107,6 +109,8 @@ pub(super) struct Slots {
     pub(super) stem: Slot,
     pub(super) hidden: Slot,
     pub(super) sky: Slot,
+    /// The photos: the projection only, each has its own model
+    pub(super) photos: Slot,
     /// The arcs of the obstacles, in front, on the right, behind and on the left
     pub(super) obstacles: [Slot; 4],
 }
@@ -137,6 +141,7 @@ impl Renderer {
             stem: slot(),
             hidden: slot(),
             sky: slot(),
+            photos: slot(),
             obstacles: [slot(), slot(), slot(), slot()],
         }
     }
@@ -279,12 +284,19 @@ impl View {
             }
         }
         let style = &frame.style;
-        let colors = (style.aircraft, style.camera, style.home, style.stem);
+        let colors = (
+            style.aircraft,
+            style.camera,
+            style.photo,
+            style.home,
+            style.stem,
+        );
         if !self.models.as_ref().is_some_and(|m| m.colors == colors) {
             self.models = Some(Models {
                 colors,
                 aircraft: Buffers::of(device, &models::aircraft_mesh(style.aircraft)),
                 camera: Buffers::of(device, &models::camera_mesh(style.camera, CAMERA_DEPTH)),
+                photo: Buffers::of(device, &models::camera_mesh(style.photo, CAMERA_DEPTH)),
                 home: Buffers::of(device, &models::home_mesh(style.home)),
                 stem: Buffers::of(device, &models::stem_mesh(style.stem)),
                 arc: Buffers::of(device, &models::arc_mesh()),

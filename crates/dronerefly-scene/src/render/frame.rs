@@ -53,6 +53,8 @@ pub struct Style {
     pub aircraft: AircraftColors,
     /// The camera's pinhole
     pub camera: [u8; 4],
+    /// The pinholes of the photos taken: set apart from the camera's
+    pub photo: [u8; 4],
     pub home: [u8; 4],
     /// The line from the aircraft down to the ground
     pub stem: [u8; 4],
@@ -149,6 +151,9 @@ pub struct FlightLayer {
     pub aircraft: Option<Pose>,
     /// The home point, on the ground
     pub home: Option<Vec3>,
+    /// The photos taken, in their order, drawn as pinholes: none, or seen from too far, only
+    /// as marks the host draws
+    pub photos: Option<Photos>,
 }
 
 impl FlightLayer {
@@ -157,6 +162,42 @@ impl FlightLayer {
             && self.shown == other.shown
             && self.aircraft == other.aircraft
             && self.home == other.home
+            && match (&self.photos, &other.photos) {
+                (Some(a), Some(b)) => a.same(b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+/// A photo the camera took: where it was and where it looked, in radians
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shot {
+    pub t: f64,
+    /// In the frame of its flight's track, its height above the sea
+    pub position: Vec3,
+    /// The gimbal's pitch, up positive, and its heading clockwise from the north
+    pub pitch: f32,
+    pub heading: f32,
+    /// The aircraft's heading, pitch and roll, as in [`Pose`]: where its lens was
+    pub attitude: [f32; 3],
+}
+
+/// The photos of a flight drawn as pinholes
+#[derive(Debug, Clone)]
+pub struct Photos {
+    pub shots: Arc<[Shot]>,
+    /// Those drawn: their indices in `shots`
+    pub shown: std::ops::Range<usize>,
+    /// The last one taken, drawn in full, the others faint
+    pub last: Option<usize>,
+}
+
+impl Photos {
+    fn same(&self, other: &Photos) -> bool {
+        Arc::ptr_eq(&self.shots, &other.shots)
+            && self.shown == other.shown
+            && self.last == other.last
     }
 }
 

@@ -11,7 +11,7 @@ mod map;
 mod pipelines;
 mod view;
 
-pub use frame::{FlightLayer, Frame, LandPiece, Pose, Sky, Style, TrackShown};
+pub use frame::{FlightLayer, Frame, LandPiece, Photos, Pose, Shot, Sky, Style, TrackShown};
 pub use map::MAP_TILE;
 use view::View;
 
@@ -56,6 +56,15 @@ struct Uniforms {
     dem: [f32; 4],
 }
 
+/// A photo's pinhole, as the shader reads an instance: its model from the eye, by columns, and
+/// its opacity
+#[repr(C)]
+#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct PhotoInstance {
+    model: [[f32; 4]; 4],
+    opacity: f32,
+}
+
 pub struct Renderer {
     terrain: wgpu::RenderPipeline,
     solid: wgpu::RenderPipeline,
@@ -74,6 +83,8 @@ pub struct Renderer {
     /// The arcs of the obstacles around the aircraft, in their color, hidden by it where it is
     /// nearer
     tinted: wgpu::RenderPipeline,
+    /// The photos' pinholes, one instance each
+    photos: wgpu::RenderPipeline,
     blit: wgpu::RenderPipeline,
     /// The sky, behind everything
     sky: wgpu::RenderPipeline,

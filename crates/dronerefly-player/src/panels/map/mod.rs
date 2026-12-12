@@ -387,6 +387,7 @@ pub struct MapOverlays {
     pub gimbal: bool,
     pub traffic: bool,
     pub sticks: bool,
+    pub photos: bool,
 }
 
 impl Default for MapOverlays {
@@ -402,6 +403,7 @@ impl Default for MapOverlays {
             gimbal: true,
             traffic: true,
             sticks: true,
+            photos: true,
         }
     }
 }
@@ -425,6 +427,8 @@ pub struct MapView {
     pub gimbal: bool,
     /// The manned aircraft around, received by ADS-B
     pub traffic: bool,
+    /// The photos taken: pinholes where they were taken, marks on the track from far
+    pub photos: bool,
     /// The values of the telemetry under the map, in their order
     pub telemetry_values: Vec<MapValue>,
     /// Whether the menu of the telemetry's values is open, under its line of the layers' panel
@@ -460,6 +464,7 @@ impl MapView {
             obstacles: true,
             gimbal: true,
             traffic: true,
+            photos: true,
             telemetry_values: MapValue::defaults(),
             telemetry_open: false,
             scene,
@@ -481,6 +486,7 @@ impl MapView {
             gimbal: self.gimbal,
             traffic: self.traffic,
             sticks: self.sticks,
+            photos: self.photos,
         }
     }
 
@@ -495,6 +501,7 @@ impl MapView {
         self.gimbal = overlays.gimbal;
         self.traffic = overlays.traffic;
         self.sticks = overlays.sticks;
+        self.photos = overlays.photos;
     }
 
     /// How the 3D map's camera moves with the aircraft
@@ -871,6 +878,7 @@ fn draw_scene(
         },
         obstacles: view.obstacles.then_some(units),
         traffic: (view.traffic && !flight.traffic.is_empty()).then_some(units),
+        photos: view.photos,
     };
     let seek = scene::ui(ui, &mut view.scene, rect, &input);
     if let Some(t) = seek {

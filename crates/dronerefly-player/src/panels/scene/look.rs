@@ -11,6 +11,9 @@ use crate::theme;
 
 /// How much of the background the imagery takes in the dark theme, out of 255
 const IMAGERY_DIM: u8 = 40;
+/// The photos taken: white, as a flash, set apart from the camera in the accent and from the
+/// track's colors
+pub(super) const PHOTO: [u8; 4] = [0xf4, 0xf5, 0xf7, 0xff];
 
 fn rgba(color: Color32) -> [u8; 4] {
     color.to_srgba_unmultiplied()
@@ -56,6 +59,7 @@ pub(super) fn style(pixels_per_point: f32) -> Style {
         // The aircraft and its camera as the attitude panel draws them
         aircraft: attitude::aircraft_colors(),
         camera: rgba(theme::accent()),
+        photo: PHOTO,
         home: rgba(theme::warning()),
         stem: [0xf4, 0xf5, 0xf7, 0xb0],
         line_width: 3.5 * pixels_per_point,

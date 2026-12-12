@@ -61,6 +61,7 @@ export interface MapOverlays {
   gimbal?: boolean;
   traffic?: boolean;
   sticks?: boolean;
+  photos?: boolean;
 }
 
 /** A server of map tiles, and the credit its terms ask for. */

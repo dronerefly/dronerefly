@@ -26,6 +26,8 @@ pub use camera::{FlightArc, OrbitCamera, FOV_Y};
 pub use land::TileTerrain;
 pub use mesh::{Mesh, SolidVertex};
 pub use models::AircraftColors;
-pub use render::{FlightLayer, Frame, LandPiece, Pose, Renderer, Sky, Style, TrackShown, MAP_TILE};
+pub use render::{
+    FlightLayer, Frame, LandPiece, Photos, Pose, Renderer, Shot, Sky, Style, TrackShown, MAP_TILE,
+};
 pub use tiles::{Draped, ImageTile, MapTile, Piece};
 pub use track::{PathPoint, Track};

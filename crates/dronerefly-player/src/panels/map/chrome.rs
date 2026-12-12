@@ -701,6 +701,9 @@ fn layers(
     if switch(ui, "Gimbal", view.gimbal) {
         view.gimbal = !view.gimbal;
     }
+    if switch(ui, "Photos", view.photos) {
+        view.photos = !view.photos;
+    }
     if switch(ui, "Air traffic", view.traffic) {
         view.traffic = !view.traffic;
     }

@@ -5,10 +5,10 @@
 
 use std::sync::Arc;
 
-use dronerefly_model::{Channel, FlightLog};
+use dronerefly_model::{Channel, EventKind, FlightLog};
 use dronerefly_scene::geo::{mercator, Area, Local, TileId};
 use dronerefly_scene::math::Vec3;
-use dronerefly_scene::{PathPoint, Pose, Track};
+use dronerefly_scene::{PathPoint, Pose, Shot, Track};
 
 use super::look;
 use super::store::{Store, ALONG_ZOOM};
@@ -32,6 +32,8 @@ pub(super) struct Flown {
     /// The track on the land, for the key of its path and the revision of the land it was
     /// placed on, with the box of the world it covers
     track: Option<Built>,
+    /// The photos taken, placed on the track they were placed for
+    shots: Option<(Arc<Track>, Arc<[Shot]>)>,
 }
 
 /// A track placed on the land
@@ -73,6 +75,7 @@ impl Flown {
             takeoff: None,
             along: (0, Vec::new()),
             track: None,
+            shots: None,
         })
     }
 
@@ -181,6 +184,36 @@ impl Flown {
         let height = self.takeoff?;
         let land = |world: [f64; 2]| self.ground_at(store, world);
         look::pose_at(track, height, &land, &self.log, t)
+    }
+
+    /// The photos taken, where the aircraft was on its track and where its gimbal looked: made
+    /// again only with the track
+    pub(super) fn shots(&mut self, store: &Store, track: &Arc<Track>) -> Arc<[Shot]> {
+        if let Some((of, shots)) = &self.shots {
+            if Arc::ptr_eq(of, track) {
+                return shots.clone();
+            }
+        }
+        let shots: Arc<[Shot]> = self
+            .log
+            .events
+            .iter()
+            .filter(|event| event.kind == EventKind::Photo)
+            .filter_map(|event| {
+                let pose = self.pose(store, track, event.t)?;
+                // Without a gimbal, ahead of the aircraft
+                let (pitch, heading) = pose.gimbal.unwrap_or((0.0, pose.yaw));
+                Some(Shot {
+                    t: event.t,
+                    position: pose.position,
+                    pitch,
+                    heading,
+                    attitude: [pose.yaw, pose.pitch, pose.roll],
+                })
+            })
+            .collect();
+        self.shots = Some((track.clone(), shots.clone()));
+        shots
     }
 
     /// The home point at a time, on the land, in the frame of its track

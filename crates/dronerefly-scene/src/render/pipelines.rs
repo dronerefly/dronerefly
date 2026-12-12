@@ -104,6 +104,15 @@ impl Renderer {
         let solid_attributes = attributes(&[Float32x3, Float32x3, Unorm8x4]);
         let building_attributes = attributes(&[Float32x3, Float32x3, Unorm8x4, Float32]);
         let line_attributes = attributes(&[Float32x3, Float32x3, Float32x2, Unorm8x4, Float32]);
+        // A photo's instance, after the vertex's three: its model's columns and its opacity
+        let photo_attributes: Vec<wgpu::VertexAttribute> =
+            attributes(&[Float32x4, Float32x4, Float32x4, Float32x4, Float32])
+                .into_iter()
+                .map(|a| wgpu::VertexAttribute {
+                    shader_location: a.shader_location + 3,
+                    ..a
+                })
+                .collect();
 
         let premultiplied = wgpu::BlendState {
             color: wgpu::BlendComponent {
@@ -130,6 +139,8 @@ impl Renderer {
             compare: wgpu::CompareFunction,
             /// False for a pass that writes the depth only
             color: bool,
+            /// The attributes of each instance, and their stride
+            instance: Option<(&'a [wgpu::VertexAttribute], u64)>,
         }
         let pipeline = |spec: Spec| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -139,11 +150,19 @@ impl Renderer {
                     module: &shader,
                     entry_point: Some(spec.vertex),
                     compilation_options: Default::default(),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: spec.stride,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: spec.attributes,
-                    })],
+                    buffers: &[
+                        Some(wgpu::VertexBufferLayout {
+                            array_stride: spec.stride,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: spec.attributes,
+                        }),
+                        spec.instance
+                            .map(|(attributes, stride)| wgpu::VertexBufferLayout {
+                                array_stride: stride,
+                                step_mode: wgpu::VertexStepMode::Instance,
+                                attributes,
+                            }),
+                    ][..if spec.instance.is_some() { 2 } else { 1 }],
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
@@ -189,6 +208,7 @@ impl Renderer {
             cull: None,
             compare: wgpu::CompareFunction::LessEqual,
             color: true,
+            instance: None,
         });
         let solid = pipeline(Spec {
             layout: &solid_layout,
@@ -201,6 +221,7 @@ impl Renderer {
             cull: None,
             compare: wgpu::CompareFunction::LessEqual,
             color: true,
+            instance: None,
         });
         let curtain = pipeline(Spec {
             layout: &solid_layout,
@@ -213,6 +234,7 @@ impl Renderer {
             cull: None,
             compare: wgpu::CompareFunction::LessEqual,
             color: true,
+            instance: None,
         });
         let casing = pipeline(Spec {
             layout: &solid_layout,
@@ -225,6 +247,7 @@ impl Renderer {
             cull: None,
             compare: wgpu::CompareFunction::LessEqual,
             color: true,
+            instance: None,
         });
         let line = pipeline(Spec {
             layout: &solid_layout,
@@ -237,6 +260,7 @@ impl Renderer {
             cull: None,
             compare: wgpu::CompareFunction::LessEqual,
             color: true,
+            instance: None,
         });
         let buildings = pipeline(Spec {
             layout: &solid_layout,
@@ -249,6 +273,7 @@ impl Renderer {
             cull: Some(wgpu::Face::Back),
             compare: wgpu::CompareFunction::LessEqual,
             color: true,
+            instance: None,
         });
         // The track where something hides it, faintly
         let hidden = pipeline(Spec {
@@ -262,6 +287,7 @@ impl Renderer {
             cull: None,
             compare: wgpu::CompareFunction::Greater,
             color: true,
+            instance: None,
         });
         let ghost_depth = pipeline(Spec {
             layout: &solid_layout,
@@ -274,6 +300,7 @@ impl Renderer {
             cull: None,
             compare: wgpu::CompareFunction::LessEqual,
             color: false,
+            instance: None,
         });
         let ghost = pipeline(Spec {
             layout: &solid_layout,
@@ -286,6 +313,7 @@ impl Renderer {
             cull: None,
             compare: wgpu::CompareFunction::Equal,
             color: true,
+            instance: None,
         });
         let tinted = pipeline(Spec {
             layout: &solid_layout,
@@ -298,6 +326,25 @@ impl Renderer {
             cull: None,
             compare: wgpu::CompareFunction::LessEqual,
             color: true,
+            instance: None,
+        });
+        // The photos' pinholes, translucent, over the scene as the aircraft: not hidden by each
+        // other
+        let photos = pipeline(Spec {
+            layout: &solid_layout,
+            vertex: "vs_photo",
+            fragment: "fs_solid",
+            attributes: &solid_attributes,
+            stride: std::mem::size_of::<SolidVertex>() as u64,
+            blend: Some(premultiplied),
+            depth_write: false,
+            cull: None,
+            compare: wgpu::CompareFunction::LessEqual,
+            color: true,
+            instance: Some((
+                &photo_attributes,
+                std::mem::size_of::<super::PhotoInstance>() as u64,
+            )),
         });
         // One triangle over the view, behind everything: it leaves the depth as it is
         let sky = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -393,6 +440,7 @@ impl Renderer {
             ghost_depth,
             ghost,
             tinted,
+            photos,
             blit,
             sky,
             uniform_layout,
