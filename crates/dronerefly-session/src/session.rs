@@ -23,6 +23,8 @@ pub struct Changes {
     pub playing: bool,
     pub speed: bool,
     pub selection: bool,
+    /// The ground's channels came, or left with their flight
+    pub ground: bool,
 }
 
 impl Changes {
@@ -38,6 +40,9 @@ pub struct Session {
     /// Where the keychains of an encrypted log come from
     keychains: Arc<dyn KeychainProvider>,
     flight: Option<Arc<FlightLog>>,
+    /// The channels of the ground under the flight, on its timeline: from elevation data the
+    /// host gives, a moment after the flight
+    ground: Option<Arc<FlightLog>>,
     /// Seconds since the first frame
     playhead: f64,
     playing: bool,
@@ -53,6 +58,7 @@ impl Session {
         Session {
             keychains: Arc::new(NoKeychains),
             flight: None,
+            ground: None,
             playhead: 0.0,
             playing: false,
             speed: 1.0,
@@ -78,6 +84,40 @@ impl Session {
 
     pub fn flight(&self) -> Option<&Arc<FlightLog>> {
         self.flight.as_ref()
+    }
+
+    /// The channels of the ground under the flight, once given
+    pub fn ground(&self) -> Option<&Arc<FlightLog>> {
+        self.ground.as_ref()
+    }
+
+    /// The flight's channels and its ground's, read alike
+    pub fn channels(&self) -> Option<crate::Channels<'_>> {
+        Some(crate::Channels {
+            flight: self.flight.as_deref()?,
+            ground: self.ground.as_deref(),
+        })
+    }
+
+    /// Gives the channels of the ground under the open flight: the height above the ground and
+    /// the ground's height, on the flight's timeline. Refused without a flight or on another
+    /// timeline; dropped when the flight closes or another opens.
+    pub fn set_ground(&mut self, ground: Arc<FlightLog>) -> bool {
+        let fits = self
+            .flight
+            .as_ref()
+            .is_some_and(|flight| flight.timeline.len() == ground.timeline.len());
+        if fits {
+            self.ground = Some(ground);
+            self.changes.ground = true;
+        }
+        fits
+    }
+
+    fn drop_ground(&mut self) {
+        if self.ground.take().is_some() {
+            self.changes.ground = true;
+        }
     }
 
     pub fn playhead(&self) -> f64 {
@@ -206,6 +246,7 @@ impl Session {
     /// Opens a flight already imported, which the host gives
     pub fn set_flight(&mut self, log: Arc<FlightLog>) {
         self.set_playhead(log.timeline.t.first().copied().unwrap_or(0.0));
+        self.drop_ground();
         self.flight = Some(log);
         self.changes.flight = true;
         self.set_playing_flag(false);
@@ -216,6 +257,7 @@ impl Session {
         if self.flight.take().is_some() {
             self.changes.flight = true;
         }
+        self.drop_ground();
         self.set_playing_flag(false);
         self.set_selection_range(None);
         self.set_playhead(0.0);

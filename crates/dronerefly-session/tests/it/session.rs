@@ -321,3 +321,85 @@ fn the_journal_tells_what_changed_once() {
     session.close_flight();
     assert!(session.changes().flight);
 }
+
+/// The channels of the ground under the open flight, as the viewer makes them: 12 m above the
+/// ground at every frame, on a ground 3 m under the takeoff's
+fn ground(session: &Session) -> Arc<flight_model::FlightLog> {
+    use flight_model::{Channel, Derived, FlightData, FlightLog, Series};
+    let flight = session.flight().unwrap();
+    let frames = flight.timeline.len();
+    let series = [
+        (
+            Channel::Derived(Derived::HeightAboveGround),
+            Series::F32(vec![12.0; frames]),
+        ),
+        (
+            Channel::Derived(Derived::GroundHeight),
+            Series::F32(vec![-3.0; frames]),
+        ),
+    ];
+    Arc::new(FlightLog::new(FlightData {
+        timeline: flight.timeline.clone(),
+        series: series.into_iter().collect(),
+        ..FlightData::default()
+    }))
+}
+
+#[test]
+fn the_ground_given_is_read_with_the_flight_until_it_closes() {
+    use flight_model::{Channel, Derived};
+    let above = Channel::Derived(Derived::HeightAboveGround).id();
+    let mut session = open();
+    session.changes();
+    let ids = |session: &mut Session| -> Vec<String> {
+        run(session, "channel_list", json!({}))["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert!(!ids(&mut session).contains(&above));
+
+    let given = ground(&session);
+    assert!(session.set_ground(given));
+    assert!(session.changes().ground);
+    assert!(ids(&mut session).contains(&above));
+    let now = run(&mut session, "telemetry_at", json!({ "t": 10 }));
+    assert_eq!(now["values"][&above], 12.0);
+    let values = run(&mut session, "channel_values", json!({ "channel": above }));
+    assert_eq!(values["values"][0], 12.0);
+    // In the CSV, all of them or only those asked
+    let csv = run(&mut session, "flight_export", json!({ "format": "csv" }));
+    assert!(csv["content"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap()
+        .contains(&above));
+    let csv = run(
+        &mut session,
+        "flight_export",
+        json!({ "format": "csv", "channels": ["height_above_takeoff", above] }),
+    );
+    let header = csv["content"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap()
+        .to_owned();
+    assert!(header.ends_with(&format!("{above}_m")), "{header}");
+
+    // Gone with its flight, and refused on another timeline
+    run(&mut session, "flight_close", json!({}));
+    assert!(session.ground().is_none());
+    assert!(session.changes().ground);
+    let mut other = open();
+    let short = Arc::new(flight_model::FlightLog::new(
+        flight_model::FlightData::default(),
+    ));
+    assert!(!other.set_ground(short));
+    assert!(other.ground().is_none());
+}

@@ -64,7 +64,7 @@ static COMMANDS: &[Command] = &[
         spec: CommandSpec {
         id: "flight_export",
         title: "Export the flight",
-        summary: "The open flight as a file for other tools: its track in GPX, KML or GeoJSON, or all its channels in CSV, one row per frame. Returns the file's content and extension, for the caller to save.",
+        summary: "The open flight as a file for other tools: its track in GPX, KML or GeoJSON, or all its channels in CSV, one row per frame, with the ground's once the host gave them. Returns the file's content and extension, for the caller to save.",
         effects: READ.union(Effects::LOG_CONTENT),
         requires: Requires::OpenFlight,
         params: || {
@@ -97,7 +97,7 @@ static COMMANDS: &[Command] = &[
         spec: CommandSpec {
         id: "channel_list",
         title: "List the channels",
-        summary: "The channels the open flight has, with their unit.",
+        summary: "The channels the open flight has, with their unit; with the ground's once the host gave them: the height above the ground and the ground's height.",
         effects: READ,
         requires: Requires::OpenFlight,
         params: || json!({ "type": "object", "properties": {} }),
@@ -369,6 +369,13 @@ fn flight(session: &Session) -> &Arc<FlightLog> {
         .expect("checked by the availability of the command")
 }
 
+/// The open flight's channels and its ground's
+fn channels(session: &Session) -> crate::Channels<'_> {
+    session
+        .channels()
+        .expect("checked by the availability of the command")
+}
+
 /// Imports the file of the call, with no backend: the keychains of an encrypted log are those
 /// given, else those the session's provider fetches
 fn flight_open(session: &Session, call: Call) -> Result<Work, CommandError> {
@@ -439,13 +446,15 @@ fn flight_export(session: &Session, call: Call) -> Result<Work, CommandError> {
         )
     })?;
     let log = Arc::clone(flight(session));
+    let ground = session.ground().cloned();
+    let all = channels(session);
     let channels = match call.params.get("channels") {
         None | Some(Value::Null) => None,
         Some(Value::Array(ids)) => Some(
             ids.iter()
                 .map(|id| {
                     id.as_str()
-                        .and_then(|id| log.channels().find(|c| c.id() == id))
+                        .and_then(|id| all.channels().find(|c| c.id() == id))
                         .ok_or_else(|| {
                             CommandError::new(
                                 ErrorCode::InvalidParams,
@@ -477,16 +486,28 @@ fn flight_export(session: &Session, call: Call) -> Result<Work, CommandError> {
         .or_else(|| log.meta.aircraft.name.clone())
         .unwrap_or_else(|| "Flight".to_owned());
     Ok(work(async move {
+        // In CSV, the ground's channels with the flight's, once the host gave them
+        let merged = match (format, &ground) {
+            (Format::Csv, Some(ground)) => Some(
+                crate::Channels {
+                    flight: &log,
+                    ground: Some(ground),
+                }
+                .merged(),
+            ),
+            _ => None,
+        };
+        let log = merged.as_ref().unwrap_or(&log);
         let content = match (format, &channels) {
-            (Format::Csv, Some(channels)) => flight_export::csv_of(&log, Some(channels))
+            (Format::Csv, Some(channels)) => flight_export::csv_of(log, Some(channels))
                 .map_err(|error| error.to_string())
                 .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string())),
             (Format::GeoJson, _) if !serials => {
-                let mut properties = flight_export::properties(&log);
+                let mut properties = flight_export::properties(log);
                 flight_export::leave_out_serials(&mut properties);
-                Ok(flight_export::geojson(&log, properties).to_string())
+                Ok(flight_export::geojson(log, properties).to_string())
             }
-            _ => format.content(&log, &name),
+            _ => format.content(log, &name),
         }
         .map_err(|error| {
             CommandError::new(ErrorCode::Internal, format!("the export failed: {error}"))
@@ -509,8 +530,7 @@ fn flight_summary(session: &mut Session, _call: &Call) -> Result<Value, CommandE
 }
 
 fn channel_list(session: &mut Session, _call: &Call) -> Result<Value, CommandError> {
-    let log = flight(session);
-    let channels: Vec<Value> = log
+    let channels: Vec<Value> = channels(session)
         .channels()
         .map(|channel| {
             let info = channel.info();
@@ -528,8 +548,8 @@ fn channel_list(session: &mut Session, _call: &Call) -> Result<Value, CommandErr
     Ok(json!({ "channels": channels }))
 }
 
-/// A channel of the flight by its id
-fn find_channel(log: &FlightLog, id: &str) -> Result<Channel, CommandError> {
+/// A channel of the flight or its ground by its id
+fn find_channel(log: crate::Channels, id: &str) -> Result<Channel, CommandError> {
     log.channels()
         .find(|channel| channel.id() == id)
         .ok_or_else(|| {
@@ -542,7 +562,7 @@ fn find_channel(log: &FlightLog, id: &str) -> Result<Channel, CommandError> {
 }
 
 fn channel_values(session: &mut Session, call: &Call) -> Result<Value, CommandError> {
-    let log = flight(session);
+    let log = channels(session);
     let id = required_string(&call.params, "channel")?;
     let channel = find_channel(log, id)?;
     let Some(series) = log.series(channel) else {
@@ -551,7 +571,7 @@ fn channel_values(session: &mut Session, call: &Call) -> Result<Value, CommandEr
             format!("`{id}` is a state: see telemetry_at or the summary"),
         ));
     };
-    let t = &log.timeline.t;
+    let t = &log.flight.timeline.t;
     let from = number(&call.params, "from")?.unwrap_or(f64::NEG_INFINITY);
     let to = number(&call.params, "to")?.unwrap_or(f64::INFINITY);
     let max_points = integer(&call.params, "max_points")?
@@ -601,11 +621,12 @@ fn reduce(frames: &[usize], max: usize, value: impl Fn(usize) -> f64) -> Vec<usi
 
 fn telemetry_at(session: &mut Session, call: &Call) -> Result<Value, CommandError> {
     let t = number(&call.params, "t")?.unwrap_or(session.playhead());
-    let log = flight(session);
-    let values: serde_json::Map<String, Value> = log
-        .series
-        .keys()
-        .map(|channel| (channel.id(), json!(log.value_at(*channel, t))))
+    let all = channels(session);
+    let log = all.flight;
+    let values: serde_json::Map<String, Value> = all
+        .channels()
+        .filter(|channel| all.series(*channel).is_some())
+        .map(|channel| (channel.id(), json!(all.value_at(channel, t))))
         .collect();
     let states: serde_json::Map<String, Value> = log
         .states

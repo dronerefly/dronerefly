@@ -31,6 +31,7 @@ pub fn page_event(event: &Event) -> Option<(&'static str, Value)> {
             "selection_changed",
             json!({ "selection": selection.as_ref().map(|range| [range.start, range.end]) }),
         ),
+        Event::ChannelsChanged => ("channels_changed", json!({})),
         Event::LayoutChanged { index, name } => {
             ("layout_changed", json!({ "index": index, "name": name }))
         }
@@ -49,7 +50,7 @@ fn tone_name(tone: Tone) -> &'static str {
 }
 
 /// The names a page may listen to
-pub const NAMES: [&str; 13] = [
+pub const NAMES: [&str; 14] = [
     "finished",
     "notified",
     "flight_loaded",
@@ -60,6 +61,7 @@ pub const NAMES: [&str; 13] = [
     "playing_changed",
     "speed_changed",
     "selection_changed",
+    "channels_changed",
     "layout_changed",
     "state_changed",
     // Every event, with its name

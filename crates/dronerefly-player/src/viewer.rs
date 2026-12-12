@@ -144,6 +144,9 @@ pub enum Event {
     SelectionChanged {
         selection: Option<Range<f64>>,
     },
+    /// Channels came after the flight opened: those of the ground under it, the height above the
+    /// ground and the ground's height. `channel_list` has them from now on.
+    ChannelsChanged,
     /// Another layout opened
     LayoutChanged {
         index: usize,
@@ -494,7 +497,10 @@ impl Viewer {
             }
             self.events.push(Event::Finished { id, result });
         }
-        self.ground.update(self.session.flight());
+        // The ground's channels once its tiles came, for the panels and the commands alike
+        if let Some(ground) = self.ground.update(self.session.flight()) {
+            self.session.set_ground(ground);
+        }
         self.compare_state(ctx);
         self.shortcuts(ctx);
         if self.session.is_playing() {
@@ -701,6 +707,9 @@ impl Viewer {
             let selection = self.session.selection();
             self.events.push(Event::SelectionChanged { selection });
         }
+        if changes.ground && self.session.ground().is_some() {
+            self.events.push(Event::ChannelsChanged);
+        }
         let open = (
             self.layouts.active,
             self.layouts.tabs[self.layouts.active].name.clone(),
@@ -880,7 +889,7 @@ impl Viewer {
             session: &self.session,
             map: &mut self.map,
             charts: &mut self.charts,
-            ground: self.ground.log(),
+            ground: self.session.ground(),
             frames: &mut self.frames,
             units: self.units,
             hide_serials: self.hide_serials,

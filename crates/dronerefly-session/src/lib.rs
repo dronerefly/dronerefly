@@ -15,10 +15,12 @@ use std::pin::Pin;
 use serde::Serialize;
 use serde_json::Value;
 
+mod channels;
 mod params;
 mod registry;
 mod session;
 
+pub use channels::Channels;
 pub use flight_import::Source;
 pub use registry::{command, commands, waiting};
 pub use session::{work, Changes, MaybeSend, Session};

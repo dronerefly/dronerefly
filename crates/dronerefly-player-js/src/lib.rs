@@ -198,6 +198,8 @@ export interface ViewerEvents {
   "playing_changed": { playing: boolean };
   "speed_changed": { speed: number };
   "selection_changed": { selection: [number, number] | null };
+  /** The ground's channels came after the flight: `channel_list` has them from now on */
+  "channels_changed": {};
   "layout_changed": { index: number; name: string };
   "state_changed": {};
 }

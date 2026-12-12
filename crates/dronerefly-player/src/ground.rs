@@ -10,6 +10,8 @@ use flight_model::{Channel, Derived, FlightData, FlightLog, Series};
 use flight_scene::geo::{mercator, TileId};
 use flight_scene::terrain::Dem;
 
+pub use flight_session::Channels;
+
 use crate::jobs::Jobs;
 use crate::panels::map::TileServer;
 use crate::panels::scene::fetch::{self, Failure, PARALLEL};
@@ -41,8 +43,6 @@ pub struct Ground {
     in_flight: usize,
     dems: HashMap<TileId, Dem>,
     fetching: Jobs<Fetched>,
-    /// The ground's channels on the flight's timeline, once all its tiles came
-    log: Option<Arc<FlightLog>>,
     /// No tile is left to come: the channels are made, or can't be
     done: bool,
 }
@@ -58,7 +58,6 @@ impl Ground {
             in_flight: 0,
             dems: HashMap::new(),
             fetching: Jobs::new(ctx),
-            log: None,
             done: true,
         }
     }
@@ -68,14 +67,9 @@ impl Ground {
         !self.done
     }
 
-    /// The ground's channels, once known
-    pub fn log(&self) -> Option<&Arc<FlightLog>> {
-        self.log.as_ref()
-    }
-
     /// Follows the open flight: asks for the tiles under a new one, takes those that came, and
-    /// makes the channels once none is left to come
-    pub fn update(&mut self, flight: Option<&Arc<FlightLog>>) {
+    /// gives the channels of its ground once none is left to come, for the session
+    pub fn update(&mut self, flight: Option<&Arc<FlightLog>>) -> Option<Arc<FlightLog>> {
         let same = match (flight, &self.flight) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
@@ -105,12 +99,13 @@ impl Ground {
         self.send();
         if !self.done && self.in_flight == 0 && self.queue.is_empty() {
             self.done = true;
-            self.log = self
+            return self
                 .flight
                 .as_deref()
                 .and_then(|f| self.channels(f))
                 .map(Arc::new);
         }
+        None
     }
 
     fn start(&mut self, flight: Option<&Arc<FlightLog>>) {
@@ -120,7 +115,6 @@ impl Ground {
         self.queue.clear();
         self.asked.clear();
         self.dems.clear();
-        self.log = None;
         self.done = false;
         self.flight = flight.cloned();
         let (Some(flight), Some(server)) = (flight, &self.elevation) else {
@@ -236,31 +230,6 @@ fn tile_at(lat: f64, lon: f64, z: u8) -> TileId {
         z,
         x: ((x * n).floor().max(0.0) as u32).min(last),
         y: ((y * n).floor().max(0.0) as u32).min(last),
-    }
-}
-
-/// The flight's channels and those of its ground, once known, read alike
-#[derive(Clone, Copy)]
-pub struct Channels<'a> {
-    pub flight: &'a FlightLog,
-    pub ground: Option<&'a FlightLog>,
-}
-
-impl<'a> Channels<'a> {
-    fn log(&self, channel: Channel) -> Option<&'a FlightLog> {
-        if is_ground(channel) {
-            self.ground
-        } else {
-            Some(self.flight)
-        }
-    }
-
-    pub fn series(&self, channel: Channel) -> Option<&'a Series> {
-        self.log(channel)?.series(channel)
-    }
-
-    pub fn value_at(&self, channel: Channel, t: f64) -> Option<f64> {
-        self.log(channel)?.value_at(channel, t)
     }
 }
 
