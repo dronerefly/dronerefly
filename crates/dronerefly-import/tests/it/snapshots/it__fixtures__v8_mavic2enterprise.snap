@@ -11,7 +11,7 @@ expression: digest(& import(stringify! (v8_mavic2enterprise)))
     "videos": 0,
     "warnings": 0
   },
-  "frames": 131,
+  "frames": 130,
   "gaps": 0,
   "meta": {
     "aircraft": {
@@ -104,7 +104,6 @@ expression: digest(& import(stringify! (v8_mavic2enterprise)))
       "P-GPS (Positioning)"
     ],
     "GimbalMode": [
-      "Unknown (Other)",
       "Follow (Other)"
     ],
     "GoHomeStatus": [

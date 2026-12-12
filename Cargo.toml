@@ -32,8 +32,7 @@ keywords = ["dji", "drones", "uav", "flight-log", "viewer"]
 categories = ["aerospace::drones", "visualization"]
 
 [workspace.dependencies]
-# Until dji-log-parser 0.9 is on crates.io: the branch that has its changes for the viewer
-dji-log-parser = { git = "https://github.com/dronerefly/dji-log-parser", branch = "viewer" }
+dji-log-parser = "0.9"
 dronerefly-model = { path = "crates/dronerefly-model" }
 dronerefly-import = { path = "crates/dronerefly-import" }
 dronerefly-session = { path = "crates/dronerefly-session" }
