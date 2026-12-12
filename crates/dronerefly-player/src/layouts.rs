@@ -837,9 +837,9 @@ mod tests {
         )
         .unwrap();
         let mut layouts = Layouts::from_specs(&specs);
-        assert!(!layouts.tabs[0].map.sticks && layouts.tabs[0].map.values);
+        assert!(!layouts.tabs[0].map.sticks && layouts.tabs[0].map.telemetry);
         // What the host leaves out is on
-        assert!(layouts.tabs[1].map.three_d && layouts.tabs[1].map.values);
+        assert!(layouts.tabs[1].map.three_d && layouts.tabs[1].map.telemetry);
         assert_eq!(layouts.tabs[2].map, MapOverlays::default());
         layouts.reset(1);
         assert_eq!(layouts.tabs[1].map, Template::Data.map());
@@ -858,7 +858,7 @@ mod tests {
             r#"[
                 {"template": "battery"},
                 {"name": "Mine", "panels": {"row": ["map", {"tabs": ["chart_height", "nope"]}], "shares": [2, 1]}},
-                {"panels": "telemetry"}
+                {"panels": "attitude"}
             ]"#,
         )
         .unwrap();
@@ -870,7 +870,7 @@ mod tests {
         assert_eq!(mine.len(), 2);
         assert!(mine.contains(&Pane::Map));
         assert!(mine.contains(&Pane::Chart(panels::charts::Chart::Height)));
-        assert_eq!(panels::panes(&layouts.tabs[2].tree), [Pane::Telemetry]);
+        assert_eq!(panels::panes(&layouts.tabs[2].tree), [Pane::Attitude]);
     }
 
     #[test]

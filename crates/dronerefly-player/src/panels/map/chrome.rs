@@ -10,6 +10,7 @@ use egui::{
 };
 use flight_session::Session;
 
+use super::values::{self, MapValue};
 use super::{hud, ramp, Basemap, ColorBy, MapCamera, MapView, Shown, Switches, TileServer};
 use crate::theme;
 use crate::ui::icons::{self, Icon};
@@ -265,7 +266,8 @@ pub(super) fn chrome(
     }
     let credits: Vec<TileServer> = view.scene.servers().into_iter().cloned().collect();
     attribution(ui, rect, &credits, &mut view.credits_open);
-    controls(ui, view, rect, switches);
+    let present = hud::present(ui.ctx(), channels, &MapValue::ALL);
+    controls(ui, view, rect, switches, &present);
 }
 
 /// The bottom of the map in two zones: the attitude's compass anchored in the bottom-left
@@ -300,8 +302,8 @@ fn bottom_zone(
     .then_some(tier.compass);
     let sticks = sticks::overlay_size(flight, tier.stick, tier.stick_gap).filter(|_| view.sticks);
     let telemetry = view
-        .values
-        .then(|| hud::telemetry_size(ui, channels, t, units, tier.text));
+        .telemetry
+        .then(|| hud::telemetry_size(ui, channels, &view.telemetry_values, t, units, tier.text));
 
     // The group beside the compass, centered on the map and as compact as its parts; when
     // they don't hold side by side, the telemetry across the bottom with the compass over it
@@ -320,7 +322,15 @@ fn bottom_zone(
     };
     let telemetry_rect = telemetry.and_then(|size| {
         let rect = Rect::from_x_y_ranges(span, bottom - size.y..=bottom);
-        hud::telemetry(ui, channels, t, units, tier.text, rect)
+        hud::telemetry(
+            ui,
+            channels,
+            &view.telemetry_values,
+            t,
+            units,
+            tier.text,
+            rect,
+        )
     });
     let compass_bottom = match telemetry_rect {
         Some(rect) if !beside => rect.top() - tier.group_gap(),
@@ -374,7 +384,7 @@ fn gimbal(ui: &Ui, flight: &flight_model::FlightLog, t: f64, map: Rect) {
 
 /// The stack of controls down the map's right side
 #[profiling::function]
-fn controls(ui: &mut Ui, view: &mut MapView, map: Rect, switches: Switches) {
+fn controls(ui: &mut Ui, view: &mut MapView, map: Rect, switches: Switches, present: &[MapValue]) {
     let m = margin(map);
     let shown = stack(map.height() - 2.0 * m - BOTTOM);
     let left = map.right() - m - SIDE;
@@ -459,19 +469,26 @@ fn controls(ui: &mut Ui, view: &mut MapView, map: Rect, switches: Switches) {
                     .align(egui::RectAlign::LEFT_START)
                     // Rows of their own, not of a menu: room around them
                     .frame(widgets::popup_frame().inner_margin(Margin::symmetric(10, 6)))
-                    .show(|ui| layers(ui, view, switches, &shown));
-                // Closed by a click outside it and its button, or by Escape, as a menu
+                    .show(|ui| layers(ui, view, switches, &shown, present));
+                // Closed by a click outside it, its button and the values' menu, or by Escape,
+                // as a menu
                 if let Some(panel) = shown_panel {
+                    let menu = panel.inner;
                     let outside = ui.input(|i| {
                         i.pointer.any_click()
                             && i.pointer.interact_pos().is_some_and(|at| {
-                                !panel.response.rect.contains(at) && !rect.contains(at)
+                                !panel.response.rect.contains(at)
+                                    && !rect.contains(at)
+                                    && !menu.is_some_and(|menu| menu.contains(at))
                             })
                     });
                     let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
                     if (outside || escape) && !list_open {
                         view.layers_open = false;
                     }
+                }
+                if !view.layers_open {
+                    view.telemetry_open = false;
                 }
             }
         }
@@ -483,7 +500,14 @@ fn controls(ui: &mut Ui, view: &mut MapView, map: Rect, switches: Switches) {
 /// scene adds to it, and what is shown over it. Each a line with its name and, on the right, a
 /// list to choose from or a switch.
 #[profiling::function]
-fn layers(ui: &mut Ui, view: &mut MapView, switches: Switches, stacked: &[Control]) {
+/// Gives where the values' menu is, when open.
+fn layers(
+    ui: &mut Ui,
+    view: &mut MapView,
+    switches: Switches,
+    stacked: &[Control],
+    present: &[MapValue],
+) -> Option<Rect> {
     const WIDTH: f32 = 172.0;
     let font = theme::mono(12.0);
     ui.set_width(WIDTH);
@@ -621,8 +645,52 @@ fn layers(ui: &mut Ui, view: &mut MapView, switches: Switches, stacked: &[Contro
     if switch(ui, "Battery", view.battery) {
         view.battery = !view.battery;
     }
-    if switch(ui, "Values", view.values) {
-        view.values = !view.values;
+    // Its switch, and before it a button that opens the menu of its values
+    let mut count = None;
+    let flip = line(ui, "Telemetry", &font, |ui| {
+        let flip = widgets::switch(ui, view.telemetry, "Telemetry", 16.0);
+        ui.add_space(6.0);
+        count = Some(values_button(ui, view.telemetry_open));
+        flip
+    });
+    if flip {
+        view.telemetry = !view.telemetry;
+    }
+    let mut menu = None;
+    if let Some(count) = count {
+        if count.clicked() {
+            view.telemetry_open = !view.telemetry_open;
+        }
+        // Under its button, as the lists of the other lines
+        let shown = egui::Popup::new(
+            ui.scope_id().with("map_telemetry"),
+            ui.ctx().clone(),
+            count.rect,
+            ui.layer_id(),
+        )
+        .open(view.telemetry_open)
+        .gap(2.0)
+        .align(egui::RectAlign::BOTTOM_END)
+        .frame(widgets::popup_frame().inner_margin(Margin::symmetric(6, 6)))
+        .show(|ui| {
+            values::menu(ui, &mut view.telemetry_values, |value| {
+                present.contains(&value)
+            })
+        });
+        if let Some(shown) = shown {
+            let rect = shown.response.rect;
+            // Closed by a click outside it and its button, or by Escape
+            let outside = ui.input(|i| {
+                i.pointer.any_click()
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|at| !rect.contains(at) && !count.rect.contains(at))
+            });
+            if outside || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                view.telemetry_open = false;
+            }
+            menu = Some(rect);
+        }
     }
     if switch(ui, "Attitude", view.attitude) {
         view.attitude = !view.attitude;
@@ -639,6 +707,42 @@ fn layers(ui: &mut Ui, view: &mut MapView, switches: Switches, stacked: &[Contro
     if switches.sticks && switch(ui, "Sticks", view.sticks) {
         view.sticks = !view.sticks;
     }
+    menu
+}
+
+/// Edit, as the button of a list: it opens the menu of the telemetry's values
+fn values_button(ui: &mut Ui, open: bool) -> egui::Response {
+    const PAD: f32 = 8.0;
+    const CHEVRON: f32 = 7.0;
+    let galley = ui.painter().layout_no_wrap(
+        "Edit".to_owned(),
+        theme::mono(12.0),
+        egui::Color32::PLACEHOLDER,
+    );
+    let width = PAD + galley.size().x + 6.0 + CHEVRON + PAD;
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(width, widgets::COMPACT_HEIGHT), Sense::click());
+    let painter = ui.painter();
+    let radius = CornerRadius::same(theme::CONTROL_RADIUS);
+    if open {
+        painter.rect_filled(rect, radius, theme::wash_hover());
+    } else if response.hovered() {
+        painter.rect_filled(rect, radius, theme::wash());
+    }
+    let lit = open || response.hovered();
+    painter.galley(
+        egui::pos2(rect.left() + PAD, rect.center().y - galley.size().y / 2.0),
+        galley,
+        if lit { theme::ink() } else { theme::ink_2() },
+    );
+    widgets::chevron(
+        painter,
+        egui::pos2(rect.right() - PAD - CHEVRON / 2.0, rect.center().y),
+        if lit { theme::ink_2() } else { theme::ink_3() },
+    );
+    response
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text("Choose and order the values of the telemetry")
 }
 
 /// The track's gradient in `rect`, from its lowest values on the left
@@ -912,7 +1016,7 @@ mod tests {
             }
         }
         let mut output = ctx.run_ui(input, |ui| {
-            controls(ui, view, map, Switches { sticks: true });
+            controls(ui, view, map, Switches { sticks: true }, &[]);
         });
         output.textures_delta.clear();
     }

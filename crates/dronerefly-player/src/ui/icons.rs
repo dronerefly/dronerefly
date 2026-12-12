@@ -1,7 +1,7 @@
 //! Line icons drawn as vectors on a 24-unit grid, so they stay sharp at any size and need no
 //! font or image.
 
-use egui::{pos2, vec2, Color32, Painter, Pos2, Rect, Shape, Stroke};
+use egui::{vec2, Color32, Painter, Pos2, Rect, Shape, Stroke};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
@@ -12,7 +12,6 @@ pub enum Icon {
     Next,
     Map,
     Chart,
-    Gauge,
     List,
     Warning,
     /// A plus, to add
@@ -194,11 +193,6 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(12.0, 11.0), (12.0, 16.5)]),
             dot(12.0, 7.8, 1.3),
         ],
-        Icon::Gauge => vec![
-            Shape::line(arc(p(12.0, 14.0), 9.0 * scale, 200.0, 340.0), stroke),
-            line(&[(12.0, 14.0), (16.0, 9.0)]),
-            dot(12.0, 14.0, 1.5),
-        ],
         Icon::List => vec![
             line(&[(9.0, 6.0), (21.0, 6.0)]),
             line(&[(9.0, 12.0), (21.0, 12.0)]),
@@ -264,18 +258,4 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         ],
     };
     painter.extend(shapes);
-}
-
-/// Points of an arc, angles in degrees clockwise from the right (screen y goes down)
-fn arc(center: Pos2, radius: f32, from: f32, to: f32) -> Vec<Pos2> {
-    const STEPS: usize = 24;
-    (0..=STEPS)
-        .map(|i| {
-            let angle = (from + (to - from) * i as f32 / STEPS as f32).to_radians();
-            pos2(
-                center.x + radius * angle.cos(),
-                center.y + radius * angle.sin(),
-            )
-        })
-        .collect()
 }

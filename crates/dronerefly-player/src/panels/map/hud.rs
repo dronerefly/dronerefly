@@ -10,7 +10,8 @@ use std::sync::Arc;
 use egui::{vec2, Color32, CornerRadius, Galley, Painter, Pos2, Rect, Stroke, Ui, Vec2};
 use flight_model::{Angle, BatteryChannel, BatteryId, Channel, Direction, FlightLog, Link};
 
-use crate::ground::{self, Channels};
+use super::values::{Extremes, MapValue};
+use crate::ground::Channels;
 use crate::theme;
 use crate::ui::hint::{self, Hint, Outline, Side};
 use crate::ui::widgets;
@@ -850,66 +851,60 @@ struct Reading {
     widest: Option<String>,
 }
 
-/// The values of the flight: height, distance, vertical and horizontal speeds, the vision
-/// height
-fn readings(ctx: &egui::Context, flight: Channels, t: f64, units: Units) -> Vec<Reading> {
-    let read = |channel: Channel, precision: usize| reading(flight, channel, t, units, precision);
-    let room = |channel: Channel, precision: usize, unsigned: bool| {
-        widest(ctx, flight, channel, units, precision, unsigned)
-    };
-    // Climbing or sinking, by an arrow rather than a sign
-    let vertical = read(Channel::VerticalSpeed, 1).map(|(n, unit)| {
-        let arrow = match n.strip_prefix('-') {
-            Some(_) => "↓",
-            None if n.trim_start_matches(['0', '.']).is_empty() => "",
-            None => "↑",
-        };
-        (format!("{arrow}{}", n.trim_start_matches('-')), unit)
-    });
-    let mut readings = vec![
-        Reading {
-            name: "Height",
-            now: read(Channel::HeightAboveTakeoff, 1),
-            widest: room(Channel::HeightAboveTakeoff, 1, false),
-        },
-        Reading {
-            name: "Dist",
-            now: read(Channel::DistanceToHome, 0),
-            widest: room(Channel::DistanceToHome, 0, false),
-        },
-        Reading {
-            name: "V speed",
-            now: vertical,
-            widest: room(Channel::VerticalSpeed, 1, true).map(|n| format!("↑{n}")),
-        },
-        Reading {
-            name: "H speed",
-            now: read(Channel::HorizontalSpeed, 1),
-            widest: room(Channel::HorizontalSpeed, 1, false),
-        },
-    ];
-    // The vision height whenever the flight has it, a dash while it is out of its reach
-    if let Some(most) = room(Channel::VisionHeight, 1, false) {
-        readings.push(Reading {
-            name: "VPS",
-            now: read(Channel::VisionHeight, 1),
-            widest: Some(most),
-        });
-    }
-    // The height above the ground once the ground under the flight is known, last: from
-    // elevation data rather than the aircraft, the first to leave when the room is short
-    if let Some(most) = room(ground::ABOVE_GROUND, 1, false) {
-        readings.push(Reading {
-            name: "AGL",
-            now: read(ground::ABOVE_GROUND, 1),
-            widest: Some(most),
-        });
-    }
-    readings
+/// The values picked that the flight has, in their order
+pub(super) fn present(ctx: &egui::Context, flight: Channels, values: &[MapValue]) -> Vec<MapValue> {
+    values
+        .iter()
+        .copied()
+        .filter(|value| range(ctx, flight, value.channel()).is_some())
+        .collect()
+}
+
+/// The values picked that the flight has, at `t`
+fn readings(
+    ctx: &egui::Context,
+    flight: Channels,
+    values: &[MapValue],
+    t: f64,
+    units: Units,
+) -> Vec<Reading> {
+    present(ctx, flight, values)
+        .into_iter()
+        .map(|value| {
+            let (channel, precision) = (value.channel(), value.precision());
+            let now = reading(flight, channel, t, units, precision);
+            let room = |unsigned| widest(ctx, flight, channel, units, precision, unsigned);
+            let (now, widest) = if value == MapValue::VSpeed {
+                // Climbing or sinking, by an arrow rather than a sign
+                let now = now.map(|(n, unit)| {
+                    let arrow = match n.strip_prefix('-') {
+                        Some(_) => "↓",
+                        None if n.trim_start_matches(['0', '.']).is_empty() => "",
+                        None => "↑",
+                    };
+                    (format!("{arrow}{}", n.trim_start_matches('-')), unit)
+                });
+                (now, room(true).map(|n| format!("↑{n}")))
+            } else {
+                (now, room(false))
+            };
+            Reading {
+                name: value.name(),
+                now,
+                widest,
+            }
+        })
+        .collect()
 }
 
 /// What each part of the values' bar is, in its order, with the most of the flight
-fn values_hints(ctx: &egui::Context, flight: Channels, t: f64, units: Units) -> Vec<Hint> {
+fn values_hints(
+    ctx: &egui::Context,
+    flight: Channels,
+    values: &[MapValue],
+    t: f64,
+    units: Units,
+) -> Vec<Hint> {
     let now = |channel, precision| {
         reading(flight, channel, t, units, precision)
             .map_or_else(|| "—".to_owned(), |(n, unit)| format!("{n} {unit}"))
@@ -926,37 +921,28 @@ fn values_hints(ctx: &egui::Context, flight: Channels, t: f64, units: Units) -> 
             )
         })
     };
-    let hint = |title, channel, precision| Hint {
-        title,
-        values: std::iter::once(("Now", now(channel, precision)))
-            .chain(most(channel, precision, true).map(|m| ("Highest", m)))
-            .collect(),
-        detail: None,
-    };
-    let mut hints = vec![
-        hint("Height", Channel::HeightAboveTakeoff, 1),
-        hint("Distance to home", Channel::DistanceToHome, 0),
-        Hint {
-            title: "Vertical speed",
-            values: std::iter::once(("Now", now(Channel::VerticalSpeed, 1)))
-                .chain(most(Channel::VerticalSpeed, 1, true).map(|m| ("Fastest up", m)))
-                .chain(most(Channel::VerticalSpeed, 1, false).map(|m| ("Fastest down", m)))
-                .collect(),
-            detail: None,
-        },
-        hint("Horizontal speed", Channel::HorizontalSpeed, 1),
-    ];
-    if flight.series(Channel::VisionHeight).is_some() {
-        hints.push(Hint {
-            title: "Vision height",
-            values: vec![("Now", now(Channel::VisionHeight, 1))],
-            detail: None,
-        });
-    }
-    if range(ctx, flight, ground::ABOVE_GROUND).is_some() {
-        hints.push(hint("Height above ground", ground::ABOVE_GROUND, 1));
-    }
-    hints
+    present(ctx, flight, values)
+        .into_iter()
+        .map(|value| {
+            let (channel, precision) = (value.channel(), value.precision());
+            let extremes: Vec<(&'static str, Option<String>)> = match value.extremes() {
+                Extremes::Highest => vec![("Highest", most(channel, precision, true))],
+                Extremes::Lowest => vec![("Lowest", most(channel, precision, false))],
+                Extremes::UpAndDown => vec![
+                    ("Fastest up", most(channel, precision, true)),
+                    ("Fastest down", most(channel, precision, false)),
+                ],
+                Extremes::None => Vec::new(),
+            };
+            Hint {
+                title: value.title(),
+                values: std::iter::once(("Now", now(channel, precision)))
+                    .chain(extremes.into_iter().filter_map(|(k, v)| Some((k, v?))))
+                    .collect(),
+                detail: None,
+            }
+        })
+        .collect()
 }
 
 /// The sizes of the telemetry's text, in points: the values and their names
@@ -1069,9 +1055,16 @@ impl Cell {
 }
 
 /// The telemetry's columns at `text`, and the height of its plate
-fn cells(ui: &Ui, flight: Channels, t: f64, units: Units, text: TelemetryText) -> (Vec<Cell>, f32) {
+fn cells(
+    ui: &Ui,
+    flight: Channels,
+    values: &[MapValue],
+    t: f64,
+    units: Units,
+    text: TelemetryText,
+) -> (Vec<Cell>, f32) {
     let painter = ui.painter();
-    let cells: Vec<Cell> = readings(ui.ctx(), flight, t, units)
+    let cells: Vec<Cell> = readings(ui.ctx(), flight, values, t, units)
         .iter()
         .map(|reading| Cell::new(painter, reading, text))
         .collect();
@@ -1086,11 +1079,12 @@ fn cells(ui: &Ui, flight: Channels, t: f64, units: Units, text: TelemetryText) -
 pub(super) fn telemetry_size(
     ui: &Ui,
     flight: Channels,
+    values: &[MapValue],
     t: f64,
     units: Units,
     text: TelemetryText,
 ) -> Vec2 {
-    let (cells, height) = cells(ui, flight, t, units, text);
+    let (cells, height) = cells(ui, flight, values, t, units, text);
     let column = cells.iter().map(Cell::width).fold(0.0, f32::max);
     vec2(column * cells.len() as f32, height)
 }
@@ -1102,12 +1096,13 @@ pub(super) fn telemetry_size(
 pub(super) fn telemetry(
     ui: &Ui,
     flight: Channels,
+    values: &[MapValue],
     t: f64,
     units: Units,
     text: TelemetryText,
     rect: Rect,
 ) -> Option<Rect> {
-    let (cells, height) = cells(ui, flight, t, units, text);
+    let (cells, height) = cells(ui, flight, values, t, units, text);
     let column = cells.iter().map(Cell::width).fold(0.0, f32::max);
     let shown = ((rect.width() / column).floor() as usize).min(cells.len());
     if shown == 0 {
@@ -1146,7 +1141,7 @@ pub(super) fn telemetry(
         ui,
         "values",
         (plate_rect, parts),
-        values_hints(ui.ctx(), flight, t, units),
+        values_hints(ui.ctx(), flight, values, t, units),
         Side::Above,
     );
     Some(plate_rect)

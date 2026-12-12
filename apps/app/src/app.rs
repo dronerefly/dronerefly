@@ -146,6 +146,13 @@ fn launch_state(mut state: ViewerState) -> ViewerState {
             state.map_colors = colors;
         }
     }
+    // The telemetry under the map, in its order, by the values' ids: `height,agl,wind`
+    if let Some(values) = var_os("VIEWER_TELEMETRY").and_then(|v| v.into_string().ok()) {
+        state.map_telemetry = values
+            .split(',')
+            .filter_map(dji_log_viewer::panels::map::MapValue::from_id)
+            .collect();
+    }
     // The 3D camera: free, follow, fpv or pilot
     if let Some(camera) = var_os("VIEWER_CAMERA").and_then(|c| c.into_string().ok()) {
         state.map_camera = match camera.as_str() {
@@ -592,7 +599,7 @@ impl ViewerApp {
             camera: state.map_camera,
             overlays: [
                 map.status,
-                map.values,
+                map.telemetry,
                 map.attitude,
                 map.battery,
                 map.obstacles,

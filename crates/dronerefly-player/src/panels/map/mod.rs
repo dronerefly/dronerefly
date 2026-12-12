@@ -16,8 +16,11 @@ use super::scene::{self, SceneView};
 
 mod chrome;
 mod hud;
+mod values;
+
 use crate::theme;
 use crate::units::Units;
+pub use values::MapValue;
 
 /// Seconds of the Gaussian that smooths the track: the noise of the position, a meter or so
 /// back and forth, goes away, and the turns stay
@@ -377,7 +380,7 @@ const TRAIL: f64 = 5.0;
 pub struct MapOverlays {
     pub three_d: bool,
     pub status: bool,
-    pub values: bool,
+    pub telemetry: bool,
     pub attitude: bool,
     pub battery: bool,
     pub obstacles: bool,
@@ -392,7 +395,7 @@ impl Default for MapOverlays {
         MapOverlays {
             three_d: false,
             status: true,
-            values: true,
+            telemetry: true,
             attitude: true,
             battery: true,
             obstacles: true,
@@ -412,7 +415,7 @@ pub struct MapView {
     pub sticks: bool,
     /// The flight at the playhead over the map: the status bar, the values and the attitude
     pub status: bool,
-    pub values: bool,
+    pub telemetry: bool,
     pub attitude: bool,
     /// The charge and the flight time left, centered at the top
     pub battery: bool,
@@ -422,6 +425,10 @@ pub struct MapView {
     pub gimbal: bool,
     /// The manned aircraft around, received by ADS-B
     pub traffic: bool,
+    /// The values of the telemetry under the map, in their order
+    pub telemetry_values: Vec<MapValue>,
+    /// Whether the menu of the telemetry's values is open, under its line of the layers' panel
+    telemetry_open: bool,
     scene: SceneView,
     track: Option<Track>,
     /// The credits of the map's sources, open beside their button or folded into it, as at
@@ -447,12 +454,14 @@ impl MapView {
             shown: Shown::default(),
             sticks: true,
             status: true,
-            values: true,
+            telemetry: true,
             attitude: true,
             battery: true,
             obstacles: true,
             gimbal: true,
             traffic: true,
+            telemetry_values: MapValue::defaults(),
+            telemetry_open: false,
             scene,
             track: None,
             credits_open: false,
@@ -465,7 +474,7 @@ impl MapView {
         MapOverlays {
             three_d: self.three_d(),
             status: self.status,
-            values: self.values,
+            telemetry: self.telemetry,
             attitude: self.attitude,
             battery: self.battery,
             obstacles: self.obstacles,
@@ -479,7 +488,7 @@ impl MapView {
     pub fn set_overlays(&mut self, overlays: MapOverlays) {
         self.set_three_d(overlays.three_d);
         self.status = overlays.status;
-        self.values = overlays.values;
+        self.telemetry = overlays.telemetry;
         self.attitude = overlays.attitude;
         self.battery = overlays.battery;
         self.obstacles = overlays.obstacles;

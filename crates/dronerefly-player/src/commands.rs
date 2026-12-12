@@ -17,7 +17,7 @@ fn choice(name: &str, values: &[&str]) -> Value {
 /// What may show over the map, by its name in `map_view_set`
 pub(crate) const MAP_OVERLAYS: [&str; 8] = [
     "status",
-    "values",
+    "telemetry",
     "attitude",
     "battery",
     "obstacles",

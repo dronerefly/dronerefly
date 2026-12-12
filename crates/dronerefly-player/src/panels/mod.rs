@@ -26,7 +26,6 @@ mod pyramid;
 pub(crate) mod scene;
 mod states;
 mod sticks;
-mod telemetry;
 
 /// A panel. Saved by its id (`map`, `chart_height`), never by its place in the enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -34,7 +33,6 @@ mod telemetry;
 pub enum Pane {
     Map,
     Chart(charts::Chart),
-    Telemetry,
     Attitude,
     Sticks,
     /// The obstacles around the aircraft, from above
@@ -74,12 +72,7 @@ pub const CATALOG: [(&str, &[Pane]); 4] = [
     ),
     (
         "Instruments",
-        &[
-            Pane::Attitude,
-            Pane::Sticks,
-            Pane::Proximity,
-            Pane::Telemetry,
-        ],
+        &[Pane::Attitude, Pane::Sticks, Pane::Proximity],
     ),
     ("Lists", &[Pane::Events, Pane::Details, Pane::Frames]),
 ];
@@ -89,7 +82,6 @@ impl Pane {
         match self {
             Pane::Map => "Map",
             Pane::Chart(chart) => chart.title(),
-            Pane::Telemetry => "Telemetry",
             Pane::Attitude => "Attitude",
             Pane::Sticks => "Sticks",
             Pane::Proximity => "Proximity",
@@ -105,7 +97,6 @@ impl Pane {
             Pane::Map => Icon::Map,
             Pane::Chart(charts::Chart::States) => Icon::Lanes,
             Pane::Chart(_) => Icon::Chart,
-            Pane::Telemetry => Icon::Gauge,
             Pane::Attitude => Icon::Aircraft,
             Pane::Sticks => Icon::Sticks,
             Pane::Proximity => Icon::Proximity,
@@ -121,7 +112,6 @@ impl Pane {
         match self {
             Pane::Map => "map".into(),
             Pane::Chart(chart) => format!("chart_{}", chart.id()),
-            Pane::Telemetry => "telemetry".into(),
             Pane::Attitude => "attitude".into(),
             Pane::Sticks => "sticks".into(),
             Pane::Proximity => "proximity".into(),
@@ -305,7 +295,7 @@ impl Template {
             Template::Data => map::MapOverlays {
                 three_d: false,
                 status: true,
-                values: false,
+                telemetry: false,
                 attitude: false,
                 battery: false,
                 obstacles: false,
@@ -664,9 +654,6 @@ impl Behavior<Pane> for Panels<'_> {
                 (Pane::Sticks, Some(flight)) => sticks::ui(ui, flight, self.session.playhead()),
                 (Pane::Proximity, Some(flight)) => {
                     proximity::ui(ui, flight, self.session.playhead(), self.units)
-                }
-                (Pane::Telemetry, Some(flight)) => {
-                    telemetry::ui(ui, flight, self.ground, self.session, self.units)
                 }
                 (Pane::Events, Some(flight)) => {
                     events::ui(ui, flight, self.session.playhead(), self.calls)

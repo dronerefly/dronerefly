@@ -16,7 +16,7 @@ use muda::{CheckMenuItem, ContextMenu, Menu, MenuEvent, MenuItem, PredefinedMenu
 /// What may show over the map: its name in the viewer's commands, its title in the menu
 pub const OVERLAYS: [(&str, &str); 8] = [
     ("status", "Status Bar"),
-    ("values", "Values"),
+    ("telemetry", "Telemetry"),
     ("attitude", "Attitude"),
     ("battery", "Battery"),
     ("obstacles", "Obstacles"),

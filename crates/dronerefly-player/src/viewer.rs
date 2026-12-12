@@ -17,7 +17,7 @@ use crate::layouts::{self, LayoutSpec, Layouts, Removed};
 use crate::panels::charts::ChartsView;
 use crate::panels::frames::FramesView;
 use crate::panels::map::{
-    self, Basemap, ColorBy, MapCamera, MapOverlays, MapSources, MapView, TileServer,
+    self, Basemap, ColorBy, MapCamera, MapOverlays, MapSources, MapValue, MapView, TileServer,
 };
 use crate::panels::{self, Edit, Pane, Panels, Template};
 use crate::shortcuts::NEW_LAYOUT;
@@ -71,6 +71,8 @@ pub struct ViewerState {
     pub map_basemap: Basemap,
     /// What the track's colors show
     pub map_colors: ColorBy,
+    /// The values of the telemetry under the map, in their order
+    pub map_telemetry: Vec<MapValue>,
     /// The parts over the map named as the pointer goes over them
     pub hints: bool,
     /// The serial numbers shown only by their ends, and left out of the exports
@@ -93,6 +95,7 @@ impl Default for ViewerState {
             map_buildings: true,
             map_basemap: Basemap::default(),
             map_colors: ColorBy::default(),
+            map_telemetry: MapValue::defaults(),
             hints: true,
             hide_serials: false,
             hidden_lines: Vec::new(),
@@ -219,6 +222,7 @@ impl Viewer {
         map.set_buildings(given.map_buildings);
         map.set_basemap(given.map_basemap);
         map.set_color_by(given.map_colors);
+        map.telemetry_values = given.map_telemetry.clone();
         let mut viewer = Viewer {
             session,
             layouts,
@@ -296,6 +300,7 @@ impl Viewer {
             map_buildings: self.map.buildings(),
             map_basemap: self.map.basemap(),
             map_colors: self.map.color_by(),
+            map_telemetry: self.map.telemetry_values.clone(),
             hints: self.hints,
             hide_serials: self.hide_serials,
             hidden_lines: self.charts.hidden.iter().cloned().collect(),
@@ -659,7 +664,7 @@ impl Viewer {
             match key {
                 "three_d" => map.switch_dimension(on),
                 "status" => map.status = on,
-                "values" => map.values = on,
+                "telemetry" => map.telemetry = on,
                 "attitude" => map.attitude = on,
                 "battery" => map.battery = on,
                 "obstacles" => map.obstacles = on,
@@ -1252,7 +1257,7 @@ mod tests {
         let added = viewer
             .execute(Call::new(
                 "layout_add",
-                json!({ "name": "Mine", "panels": { "row": ["map", "telemetry"] } }),
+                json!({ "name": "Mine", "panels": { "row": ["map", "attitude"] } }),
             ))
             .unwrap()
             .unwrap();
@@ -1351,7 +1356,7 @@ mod tests {
         assert_eq!(viewer.state().map_camera, MapCamera::Fpv);
         let map = viewer.map_overlays();
         assert!(!map.battery);
-        assert!(map.values);
+        assert!(map.telemetry);
         let error = viewer
             .execute(Call::new(
                 "map_view_set",
@@ -1377,16 +1382,16 @@ mod tests {
         );
         run(&mut viewer, "layout_open", json!({ "index": 4 }));
         let data = viewer.map_overlays();
-        assert!(!data.three_d && !data.values && data.status);
-        run(&mut viewer, "map_view_set", json!({ "values": true }));
-        assert!(viewer.map_overlays().values);
+        assert!(!data.three_d && !data.telemetry && data.status);
+        run(&mut viewer, "map_view_set", json!({ "telemetry": true }));
+        assert!(viewer.map_overlays().telemetry);
         run(&mut viewer, "layout_open", json!({ "index": 0 }));
         let flight = viewer.map_overlays();
-        assert!(flight.three_d && !flight.sticks && flight.values);
+        assert!(flight.three_d && !flight.sticks && flight.telemetry);
         // Kept with the layouts
         let layouts = viewer.state().layouts.unwrap();
         assert!(layouts.tabs[0].map.three_d);
-        assert!(layouts.tabs[4].map.values && !layouts.tabs[4].map.three_d);
+        assert!(layouts.tabs[4].map.telemetry && !layouts.tabs[4].map.three_d);
     }
 
     #[test]
