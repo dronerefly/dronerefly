@@ -4,7 +4,7 @@
 use std::fmt::Write;
 
 use chrono::SecondsFormat;
-use flight_model::{Axis, Channel, FlightLog};
+use dronerefly_model::{Axis, Channel, FlightLog};
 
 /// The GPX document of the positions of the flight
 pub fn gpx(flight: &FlightLog, name: &str) -> String {
@@ -27,7 +27,7 @@ pub fn gpx(flight: &FlightLog, name: &str) -> String {
             );
         }
         // Speed over the ground, in the Garmin extension: GPX 1.1 has no speed
-        let speed = |series: Option<&flight_model::Series>| {
+        let speed = |series: Option<&dronerefly_model::Series>| {
             series.map_or(0.0, |series| series.get(point.frame) as f32)
         };
         let _ = write!(
@@ -41,7 +41,7 @@ pub fn gpx(flight: &FlightLog, name: &str) -> String {
 
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <gpx version=\"1.1\" creator=\"dji-log\" xmlns=\"http://www.topografix.com/GPX/1/1\" \
+         <gpx version=\"1.1\" creator=\"dronerefly\" xmlns=\"http://www.topografix.com/GPX/1/1\" \
          xmlns:gpxtpx=\"http://www.garmin.com/xmlschemas/TrackPointExtension/v2\">\n\
          \x20 <trk>\n\
          \x20   <name>{}</name>\n\

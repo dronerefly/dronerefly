@@ -79,7 +79,7 @@ pub fn clean(typed: &str) -> Option<String> {
 mod store {
     use super::{Key, Stored};
 
-    const SERVICE: &str = "dji-log-viewer";
+    const SERVICE: &str = "com.dronerefly.app";
     const USER: &str = "dji-api-key";
 
     fn entry() -> Result<keyring::Entry, String> {
@@ -158,7 +158,7 @@ mod store {
             } else {
                 var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|home| home.join(".config")))
             };
-            base.map(|base| base.join("dji-log-viewer"))
+            base.map(|base| base.join("com.dronerefly.app"))
                 .ok_or_else(|| "no folder for the settings".to_owned())
         }
 
@@ -219,7 +219,7 @@ mod store {
 mod store {
     use super::{Key, Stored};
 
-    const ITEM: &str = "dji-log-viewer.dji-api-key";
+    const ITEM: &str = "com.dronerefly.app.dji-api-key";
 
     fn storage() -> Result<web_sys::Storage, String> {
         web_sys::window()

@@ -4,13 +4,13 @@
 use std::fs;
 use std::path::PathBuf;
 
-use flight_import::dji::{DjiImporter, Keychains};
-use flight_import::{ImportContext, ImportError, Importer, Needs};
-use flight_model::{EventKind, FlightLog};
+use dronerefly_import::dji::{DjiImporter, Keychains};
+use dronerefly_import::{ImportContext, ImportError, Importer, Needs};
+use dronerefly_model::{EventKind, FlightLog};
 use serde_json::{json, Value};
 
 fn fixtures() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dji-log-parser/tests/fixtures")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures")
 }
 
 fn import(name: &str) -> FlightLog {
@@ -99,9 +99,9 @@ fn encrypted_logs_need_their_keychains() {
 #[test]
 fn the_importer_is_found_from_the_file() {
     let bytes = fs::read(fixtures().join("v11_spark.txt")).unwrap();
-    let importer = flight_import::importer_for("DJIFlightRecord.txt", &bytes[..100]).unwrap();
+    let importer = dronerefly_import::importer_for("DJIFlightRecord.txt", &bytes[..100]).unwrap();
     assert_eq!(importer.format(), "DJI flight record");
-    assert!(flight_import::importer_for("notes.txt", b"hello").is_none());
+    assert!(dronerefly_import::importer_for("notes.txt", b"hello").is_none());
 }
 
 #[test]
@@ -109,14 +109,18 @@ fn values_follow_the_model_conventions() {
     for name in ["v10_phantom4pro", "v14_mini4pro"] {
         let log = import(name);
         let yaws = log
-            .series(flight_model::Channel::Attitude(flight_model::Angle::Yaw))
+            .series(dronerefly_model::Channel::Attitude(
+                dronerefly_model::Angle::Yaw,
+            ))
             .unwrap();
         assert!(yaws.iter().all(|v| (0.0..360.0).contains(&v)), "{name}");
         // Vertical speed positive up: it agrees with the change of height
         let h = log
-            .series(flight_model::Channel::HeightAboveTakeoff)
+            .series(dronerefly_model::Channel::HeightAboveTakeoff)
             .unwrap();
-        let v = log.series(flight_model::Channel::VerticalSpeed).unwrap();
+        let v = log
+            .series(dronerefly_model::Channel::VerticalSpeed)
+            .unwrap();
         let t = &log.timeline.t;
         let agreement: f64 = (10..t.len())
             .filter(|&i| t[i] - t[i - 10] > 0.0)

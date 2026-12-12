@@ -1,8 +1,8 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use flight_import::{KeychainProvider, NoKeychains};
-use flight_model::FlightLog;
+use dronerefly_import::{KeychainProvider, NoKeychains};
+use dronerefly_model::FlightLog;
 use serde_json::Value;
 
 use crate::registry::{command, run_of};

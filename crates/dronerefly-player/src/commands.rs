@@ -1,7 +1,7 @@
 //! The viewer's own commands, beside the session's: its layouts, theme, units and map imagery. A host
 //! runs them as it runs the session's, with [`crate::Viewer::execute`].
 
-use flight_session::{CommandSpec, Effects, Requires};
+use dronerefly_session::{CommandSpec, Effects, Requires};
 use serde_json::{json, Value};
 
 const VIEW: Effects = Effects::VIEW.union(Effects::IDEMPOTENT);
@@ -144,7 +144,7 @@ pub(crate) static COMMANDS: [CommandSpec; 7] = [
 
 /// Every command a host can run on a viewer: the session's, then the viewer's
 pub fn commands() -> impl Iterator<Item = &'static CommandSpec> {
-    flight_session::commands().chain(COMMANDS.iter())
+    dronerefly_session::commands().chain(COMMANDS.iter())
 }
 
 #[cfg(test)]

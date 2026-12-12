@@ -1,4 +1,4 @@
-use flight_model::FlightLog;
+use dronerefly_model::FlightLog;
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 
@@ -27,7 +27,7 @@ use rerun::{
 
 use crate::{Cli, ExportResult, Exporter};
 
-const APPLICATION_ID: &str = "dji-log";
+const APPLICATION_ID: &str = "dronerefly";
 
 /// Timeline of the flight time of the frames
 const FLIGHT_TIME: &str = "flight_time";
@@ -2410,7 +2410,7 @@ mod tests {
 
     /// The rows over time of each entity of the recording of a fixture log, static rows apart
     fn recorded_rows(fixture: &str) -> (usize, BTreeMap<String, usize>, BTreeMap<String, usize>) {
-        let path = format!("../../crates/dji-log-parser/tests/fixtures/{fixture}");
+        let path = format!("../../tests/fixtures/{fixture}");
         let log = DJILog::from_bytes(std::fs::read(path).unwrap()).unwrap();
         let records = log.records(None).unwrap();
         let frames = records_to_frames(&records, log.details.clone());

@@ -1,5 +1,5 @@
 [package]
-name = "flight-import"
+name = "dronerefly-import"
 version = "0.1.0"
 description = "Importers of flight logs into the flight model, one per format"
 authors.workspace = true
@@ -18,7 +18,7 @@ dji-api = ["dji"]
 [dependencies]
 chrono = { workspace = true }
 dji-log-parser = { workspace = true, optional = true }
-flight-model.workspace = true
+dronerefly-model.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

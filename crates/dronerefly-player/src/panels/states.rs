@@ -1,13 +1,13 @@
 //! The states of the flight as lanes on the time axis of the charts: one lane per state, named
 //! above its bar, its values as colored spans named inside when they fit
 
+use dronerefly_model::{Channel, Flag, FlightLog};
 use egui::emath::{lerp, remap, remap_clamp};
 use egui::{
     Color32, CornerRadius, FadeOut, HighlightState, Id, Painter, Rangef, Rect, Role, Sense, Shape,
     Ui, WidgetInfo,
 };
 use egui_plot::PlotTransform;
-use flight_model::{Channel, Flag, FlightLog};
 
 use crate::theme;
 

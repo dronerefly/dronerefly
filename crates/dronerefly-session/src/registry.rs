@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
-use flight_export::Format;
-use flight_import::dji::Keychains;
-use flight_import::{ImportError, KeychainError, Opened};
-use flight_model::{Channel, Event, EventFilter, EventKind, FlightLog};
+use dronerefly_export::Format;
+use dronerefly_import::dji::Keychains;
+use dronerefly_import::{ImportError, KeychainError, Opened};
+use dronerefly_model::{Channel, Event, EventFilter, EventKind, FlightLog};
 use serde_json::{json, Value};
 
 use crate::params::{integer, number, required_number, required_string, string};
@@ -393,7 +393,7 @@ fn flight_open(session: &Session, call: Call) -> Result<Work, CommandError> {
     };
     let provider = session.keychains();
     Ok(work(async move {
-        match flight_import::open(&source, known, &*provider).await {
+        match dronerefly_import::open(&source, known, &*provider).await {
             Ok(Opened::Flight { log, .. }) => {
                 let log = Arc::from(log);
                 let name = source.name;
@@ -499,13 +499,13 @@ fn flight_export(session: &Session, call: Call) -> Result<Work, CommandError> {
         };
         let log = merged.as_ref().unwrap_or(&log);
         let content = match (format, &channels) {
-            (Format::Csv, Some(channels)) => flight_export::csv_of(log, Some(channels))
+            (Format::Csv, Some(channels)) => dronerefly_export::csv_of(log, Some(channels))
                 .map_err(|error| error.to_string())
                 .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string())),
             (Format::GeoJson, _) if !serials => {
-                let mut properties = flight_export::properties(log);
-                flight_export::leave_out_serials(&mut properties);
-                Ok(flight_export::geojson(log, properties).to_string())
+                let mut properties = dronerefly_export::properties(log);
+                dronerefly_export::leave_out_serials(&mut properties);
+                Ok(dronerefly_export::geojson(log, properties).to_string())
             }
             _ => format.content(log, &name),
         }

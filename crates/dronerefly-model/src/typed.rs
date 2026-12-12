@@ -2,7 +2,7 @@
 //! channel, so that a misspelled channel doesn't compile.
 //!
 //! ```
-//! # use flight_model::{FlightLog, typed::HeightAboveTakeoff};
+//! # use dronerefly_model::{FlightLog, typed::HeightAboveTakeoff};
 //! # fn show(log: &FlightLog) {
 //! let height = log.sampled::<HeightAboveTakeoff>();
 //! # }

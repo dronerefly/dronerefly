@@ -18,7 +18,7 @@ pub use kml::kml;
 pub(crate) mod tests {
     use std::collections::BTreeMap;
 
-    use flight_model::{Axis, Channel, FlightData, FlightLog, Series, Timeline};
+    use dronerefly_model::{Axis, Channel, FlightData, FlightLog, Series, Timeline};
 
     /// A flight of positions (latitude, longitude, time), 0, 0 for no position, at 152.25 m above
     /// sea level and 5 m/s

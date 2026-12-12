@@ -1,7 +1,7 @@
 //! The units values are shown in, chosen in the settings: the model keeps SI units, the viewer
 //! converts them when it shows them. The choices are those of the DJI apps.
 
-use flight_model::Quantity;
+use dronerefly_model::Quantity;
 use serde::{Deserialize, Serialize};
 
 const FEET_PER_METER: f64 = 3.280_84;

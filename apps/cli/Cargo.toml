@@ -1,5 +1,5 @@
 [package]
-name = "dji-log-cli"
+name = "dronerefly-cli"
 version = "0.8.0"
 description = "CLI for parsing DJI txt logs"
 categories.workspace = true
@@ -11,7 +11,7 @@ edition.workspace = true
 publish = false
 
 [[bin]]
-name = "dji-log"
+name = "dronerefly"
 path = "src/main.rs"
 
 [dependencies]
@@ -19,9 +19,9 @@ chrono = { workspace = true, features = ["serde"] }
 clap = { workspace = true, features = ["derive"] }
 csv.workspace = true
 dji-log-parser.workspace = true
-flight-export.workspace = true
-flight-import.workspace = true
-flight-model.workspace = true
+dronerefly-export.workspace = true
+dronerefly-import.workspace = true
+dronerefly-model.workspace = true
 geojson.workspace = true
 img-parts.workspace = true
 kamadak-exif.workspace = true

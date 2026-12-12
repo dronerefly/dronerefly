@@ -1,10 +1,10 @@
 //! The options a page gives, as JSON, turned into the viewer's
 
-use dji_log_viewer::layouts::LayoutSpec;
-use dji_log_viewer::panels::map::MapSources;
-use dji_log_viewer::panels::{Pane, Template};
-use dji_log_viewer::theme::{self, Palette, Palettes};
-use dji_log_viewer::{Feature, Features, Fixed, ViewerOptions, ViewerState};
+use dronerefly_player::layouts::LayoutSpec;
+use dronerefly_player::panels::map::MapSources;
+use dronerefly_player::panels::{Pane, Template};
+use dronerefly_player::theme::{self, Palette, Palettes};
+use dronerefly_player::{Feature, Features, Fixed, ViewerOptions, ViewerState};
 use egui::Color32;
 use serde::Deserialize;
 use serde_json::Value;

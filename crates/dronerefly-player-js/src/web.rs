@@ -7,10 +7,10 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use dji_log_viewer::{Features, Viewer as Inner};
-use flight_import::dji::{Keychains, KeychainsRequest};
-use flight_import::{BoxFuture, DjiApi, KeychainError, KeychainProvider};
-use flight_session::{Call, CommandError, Session, Source};
+use dronerefly_import::dji::{Keychains, KeychainsRequest};
+use dronerefly_import::{BoxFuture, DjiApi, KeychainError, KeychainProvider};
+use dronerefly_player::{Features, Viewer as Inner};
+use dronerefly_session::{Call, CommandError, Session, Source};
 use js_sys::{Function, Object, Promise, Reflect, Uint8Array};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -65,7 +65,7 @@ impl eframe::App for Host {
         self.viewer.logic(ctx);
         let mut out = Vec::new();
         for event in self.viewer.events() {
-            if let dji_log_viewer::Event::Finished { id, result } = &event {
+            if let dronerefly_player::Event::Finished { id, result } = &event {
                 let settle = self
                     .shared
                     .borrow_mut()
@@ -235,7 +235,7 @@ pub async fn create_viewer(
             canvas,
             eframe::WebOptions::default(),
             Box::new(move |cc| {
-                dji_log_viewer::install_map_renderer(cc.wgpu_render_state.as_ref());
+                dronerefly_player::install_map_renderer(cc.wgpu_render_state.as_ref());
                 app_shared.borrow_mut().ctx = Some(cc.egui_ctx.clone());
                 Ok(Box::new(Host {
                     viewer: Inner::new(&cc.egui_ctx, session, options),
@@ -260,7 +260,7 @@ impl Viewer {
                 Ok(call) => call,
                 Err(message) => {
                     let error =
-                        CommandError::new(flight_session::ErrorCode::InvalidParams, message);
+                        CommandError::new(dronerefly_session::ErrorCode::InvalidParams, message);
                     settle_with(&settle, Err(error));
                     return;
                 }
@@ -326,7 +326,7 @@ impl Viewer {
 
     /// Every command a host can run
     pub fn commands(&self) -> JsValue {
-        let specs: Vec<Value> = dji_log_viewer::commands::commands()
+        let specs: Vec<Value> = dronerefly_player::commands::commands()
             .map(|spec| {
                 json!({
                     "id": spec.id,
@@ -334,7 +334,7 @@ impl Viewer {
                     "summary": spec.summary,
                     "params": (spec.params)(),
                     "readOnly": spec.effects.is_read_only(),
-                    "requiresFlight": spec.requires == flight_session::Requires::OpenFlight,
+                    "requiresFlight": spec.requires == dronerefly_session::Requires::OpenFlight,
                 })
             })
             .collect();
@@ -344,7 +344,7 @@ impl Viewer {
     /// Switches features off, the others on
     #[wasm_bindgen(js_name = setDisabledFeatures)]
     pub fn set_disabled_features(&self, features: JsValue) -> Result<(), JsError> {
-        let disabled: Vec<dji_log_viewer::Feature> = serde_wasm_bindgen::from_value(features)
+        let disabled: Vec<dronerefly_player::Feature> = serde_wasm_bindgen::from_value(features)
             .map_err(|error| JsError::new(&format!("not features: {error}")))?;
         let mut host = self
             .runner
@@ -361,7 +361,7 @@ impl Viewer {
         let mut shared = self.shared.borrow_mut();
         shared.listeners.clear();
         let destroyed = CommandError::new(
-            flight_session::ErrorCode::Unavailable,
+            dronerefly_session::ErrorCode::Unavailable,
             "the viewer was destroyed",
         );
         for (_, settle) in shared.inbox.drain(..) {

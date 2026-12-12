@@ -14,32 +14,28 @@ use serde_json::Value;
 /// Where each crate of the workspace sits: a crate depends only on lower layers. A new crate must
 /// be added here, or `layers` fails.
 const LAYERS: &[(&str, Layer)] = &[
-    ("dji-log-parser", Layer::Core(0)),
-    ("flight-model", Layer::Core(0)),
-    ("flight-import", Layer::Core(1)),
-    ("flight-export", Layer::Core(1)),
-    ("flight-session", Layer::Core(2)),
-    ("flight-scene", Layer::Core(0)),
-    ("dji-log-parser-js", Layer::App),
-    ("dji-log-cli", Layer::App),
-    ("dji-log-viewer", Layer::Widget),
-    ("dji-log-viewer-app", Layer::App),
-    ("dji-log-viewer-js", Layer::App),
+    ("dronerefly-model", Layer::Core(0)),
+    ("dronerefly-import", Layer::Core(1)),
+    ("dronerefly-export", Layer::Core(1)),
+    ("dronerefly-session", Layer::Core(2)),
+    ("dronerefly-scene", Layer::Core(0)),
+    ("dronerefly-cli", Layer::App),
+    ("dronerefly-player", Layer::Widget),
+    ("dronerefly-app", Layer::App),
+    ("dronerefly-player-js", Layer::App),
     ("xtask", Layer::Tool),
 ];
 
 /// Crates that must build for the browser
 const WASM: &[&str] = &[
-    "dji-log-parser",
-    "dji-log-parser-js",
-    "flight-model",
-    "flight-import",
-    "flight-export",
-    "flight-session",
-    "flight-scene",
-    "dji-log-viewer",
-    "dji-log-viewer-app",
-    "dji-log-viewer-js",
+    "dronerefly-model",
+    "dronerefly-import",
+    "dronerefly-export",
+    "dronerefly-session",
+    "dronerefly-scene",
+    "dronerefly-player",
+    "dronerefly-app",
+    "dronerefly-player-js",
 ];
 
 /// Crates that only the apps may use, matched by prefix
@@ -326,9 +322,9 @@ mod tests {
         let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let all = wasm_packages(&[]).unwrap();
         assert_eq!(all, WASM);
-        let some = wasm_packages(&args(&["--exclude", "dji-log-viewer"])).unwrap();
+        let some = wasm_packages(&args(&["--exclude", "dronerefly-player"])).unwrap();
         assert_eq!(some.len(), WASM.len() - 1);
-        assert!(!some.contains(&"dji-log-viewer"));
+        assert!(!some.contains(&"dronerefly-player"));
         assert!(wasm_packages(&args(&["--exclude", "nope"])).is_err());
         assert!(wasm_packages(&args(&["--exclude"])).is_err());
     }
@@ -342,7 +338,7 @@ mod tests {
                 .insert((*to).into());
         }
         Graph {
-            members: ["flight-model", "flight-import", "dji-log-cli"]
+            members: ["dronerefly-model", "dronerefly-import", "dronerefly-cli"]
                 .map(String::from)
                 .into(),
             dependencies,
@@ -352,31 +348,31 @@ mod tests {
     #[test]
     fn lower_layers_and_apps_are_allowed() {
         let graph = graph(&[
-            ("flight-import", "flight-model"),
-            ("dji-log-cli", "flight-import"),
-            ("dji-log-cli", "eframe"),
+            ("dronerefly-import", "dronerefly-model"),
+            ("dronerefly-cli", "dronerefly-import"),
+            ("dronerefly-cli", "eframe"),
         ]);
         assert!(violations(&graph).is_empty());
     }
 
     #[test]
     fn upward_dependencies_are_refused() {
-        let graph = graph(&[("flight-model", "flight-import")]);
+        let graph = graph(&[("dronerefly-model", "dronerefly-import")]);
         assert_eq!(
             violations(&graph),
-            ["flight-model (layer 0) depends on flight-import (layer 1)"]
+            ["dronerefly-model (layer 0) depends on dronerefly-import (layer 1)"]
         );
     }
 
     #[test]
     fn ui_crates_are_refused_below_the_apps_even_indirectly() {
         let graph = graph(&[
-            ("flight-import", "some-plotting-crate"),
+            ("dronerefly-import", "some-plotting-crate"),
             ("some-plotting-crate", "egui"),
         ]);
         assert_eq!(
             violations(&graph),
-            ["flight-import (layer 1) depends on the UI crate egui"]
+            ["dronerefly-import (layer 1) depends on the UI crate egui"]
         );
     }
 

@@ -1,8 +1,8 @@
 //! The small drawings of the details, each as wide as the panel and a legend under it: the charge
 //! of a battery and the flight modes along the flight.
 
+use dronerefly_model::{Channel, FlightLog};
 use egui::{vec2, Color32, CornerRadius, Pos2, Rect, Sense, Ui, Vec2};
-use flight_model::{Channel, FlightLog};
 
 use crate::theme;
 use crate::timeline::clock;

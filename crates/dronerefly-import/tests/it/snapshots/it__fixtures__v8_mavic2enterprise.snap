@@ -1,5 +1,5 @@
 ---
-source: crates/flight-import/tests/it/fixtures.rs
+source: crates/dronerefly-import/tests/it/fixtures.rs
 expression: digest(& import(stringify! (v8_mavic2enterprise)))
 ---
 {
@@ -47,7 +47,7 @@ expression: digest(& import(stringify! (v8_mavic2enterprise)))
     "source": {
       "format": "DJI flight record",
       "format_version": "8",
-      "importer": "flight-import 0.1.0"
+      "importer": "dronerefly-import 0.1.0"
     }
   },
   "phases": [

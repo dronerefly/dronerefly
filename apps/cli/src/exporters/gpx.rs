@@ -1,4 +1,4 @@
-use flight_model::FlightLog;
+use dronerefly_model::FlightLog;
 use std::path::Path;
 
 use dji_log_parser::frame::Frame;
@@ -25,7 +25,7 @@ impl Exporter for GpxExporter {
                 .file_stem()
                 .map(|stem| stem.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            write_file(gpx_path, flight_export::gpx(flight, &name).as_bytes())?;
+            write_file(gpx_path, dronerefly_export::gpx(flight, &name).as_bytes())?;
         }
         Ok(())
     }

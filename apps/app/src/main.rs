@@ -13,7 +13,7 @@ mod shell;
 mod window;
 
 /// The app's name: the window's title without a flight, and the brand of the web page
-const TITLE: &str = "DJI Log Viewer";
+const TITLE: &str = "Refly";
 
 /// The app's icon, for the window and the Dock: on the web the page's icon is `icon.svg`
 #[cfg(not(target_arch = "wasm32"))]

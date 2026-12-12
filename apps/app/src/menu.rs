@@ -6,10 +6,10 @@
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
-use dji_log_viewer::panels::map::MapCamera;
-use dji_log_viewer::units::Units;
-use dji_log_viewer::SPEEDS;
-use flight_export::Format as Export;
+use dronerefly_export::Format as Export;
+use dronerefly_player::panels::map::MapCamera;
+use dronerefly_player::units::Units;
+use dronerefly_player::SPEEDS;
 use muda::accelerator::{Accelerator, Code, Modifiers};
 use muda::{CheckMenuItem, ContextMenu, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 

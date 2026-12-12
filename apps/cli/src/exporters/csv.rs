@@ -3,7 +3,7 @@ use dji_log_parser::frame::Frame;
 use dji_log_parser::frame::FrameDetails;
 use dji_log_parser::record::Record;
 use dji_log_parser::DJILog;
-use flight_model::FlightLog;
+use dronerefly_model::FlightLog;
 use serde::Serialize;
 
 use crate::{Cli, ExportResult, Exporter};
@@ -507,8 +507,7 @@ mod tests {
         let frame = frame();
         let headers = get_headers(&frame);
         let log = DJILog::from_bytes(
-            include_bytes!("../../../../crates/dji-log-parser/tests/fixtures/v8_mavicpro.txt")
-                .to_vec(),
+            include_bytes!("../../../../tests/fixtures/v8_mavicpro.txt").to_vec(),
         )
         .unwrap();
         let details: FrameDetails = log.details.into();

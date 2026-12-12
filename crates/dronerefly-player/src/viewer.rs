@@ -4,9 +4,9 @@
 
 use std::ops::Range;
 
+use dronerefly_model::FlightLog;
+use dronerefly_session::{Apply, Call, Caller, CommandError, Dispatched, ErrorCode, Session};
 use egui::{Rect, Stroke, Ui};
-use flight_model::FlightLog;
-use flight_session::{Apply, Call, Caller, CommandError, Dispatched, ErrorCode, Session};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -535,7 +535,7 @@ impl Viewer {
             let changes = crate::commands::COMMANDS
                 .iter()
                 .find(|spec| spec.id == call.id)
-                .is_none_or(|spec| spec.effects.contains(flight_session::Effects::VIEW));
+                .is_none_or(|spec| spec.effects.contains(dronerefly_session::Effects::VIEW));
             if result.is_ok() && changes {
                 self.state_changed();
             }
@@ -1421,9 +1421,9 @@ mod tests {
     #[test]
     fn the_session_changes_are_events() {
         let mut viewer = viewer(ViewerOptions::default());
-        let source = flight_session::Source {
+        let source = dronerefly_session::Source {
             name: "spark.txt".into(),
-            bytes: include_bytes!("../../dji-log-parser/tests/fixtures/v11_spark.txt").to_vec(),
+            bytes: include_bytes!("../../../tests/fixtures/v11_spark.txt").to_vec(),
         };
         let call = Call::new("flight_open", json!({})).with_source(source);
         pollster::block_on(viewer.session.run(call)).unwrap();

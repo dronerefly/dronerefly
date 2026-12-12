@@ -13,11 +13,11 @@ impl Renderer {
     /// The pipelines for frames of `target` format, the host's
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, target: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("flight-scene"),
+            label: Some("dronerefly-scene"),
             source: wgpu::ShaderSource::Wgsl(include_str!("scene.wgsl").into()),
         });
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("flight-scene uniforms"),
+            label: Some("dronerefly-scene uniforms"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -30,7 +30,7 @@ impl Renderer {
             }],
         });
         let image_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("flight-scene image"),
+            label: Some("dronerefly-scene image"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
@@ -51,7 +51,7 @@ impl Renderer {
             ],
         });
         let heights_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("flight-scene elevation"),
+            label: Some("dronerefly-scene elevation"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX,
@@ -64,7 +64,7 @@ impl Renderer {
             }],
         });
         let terrain_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("flight-scene terrain"),
+            label: Some("dronerefly-scene terrain"),
             bind_group_layouts: &[
                 Some(&uniform_layout),
                 Some(&image_layout),
@@ -73,12 +73,12 @@ impl Renderer {
             immediate_size: 0,
         });
         let solid_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("flight-scene solid"),
+            label: Some("dronerefly-scene solid"),
             bind_group_layouts: &[Some(&uniform_layout)],
             immediate_size: 0,
         });
         let blit_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("flight-scene copy"),
+            label: Some("dronerefly-scene copy"),
             bind_group_layouts: &[None, Some(&image_layout)],
             immediate_size: 0,
         });
@@ -133,7 +133,7 @@ impl Renderer {
         }
         let pipeline = |spec: Spec| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("flight-scene"),
+                label: Some("dronerefly-scene"),
                 layout: Some(spec.layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
@@ -301,7 +301,7 @@ impl Renderer {
         });
         // One triangle over the view, behind everything: it leaves the depth as it is
         let sky = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("flight-scene sky"),
+            label: Some("dronerefly-scene sky"),
             layout: Some(&solid_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -335,7 +335,7 @@ impl Renderer {
             cache: None,
         });
         let blit = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("flight-scene copy"),
+            label: Some("dronerefly-scene copy"),
             layout: Some(&blit_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -364,7 +364,7 @@ impl Renderer {
             cache: None,
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("flight-scene"),
+            label: Some("dronerefly-scene"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,

@@ -4,8 +4,10 @@
 
 use std::sync::Arc;
 
+use dronerefly_model::{
+    BatteryChannel, BatteryId, BatteryInfo, Channel, FlightLog, Quantity, Series,
+};
 use egui::{vec2, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
-use flight_model::{BatteryChannel, BatteryId, BatteryInfo, Channel, FlightLog, Quantity, Series};
 
 use crate::theme;
 use crate::timeline::clock;

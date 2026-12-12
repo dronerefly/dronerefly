@@ -1,5 +1,5 @@
 //! The flight model of the log viewer: what every panel, exporter and report reads, filled by the
-//! importers of `flight-import` and knowing no log format.
+//! importers of `dronerefly-import` and knowing no log format.
 //!
 //! Its structure follows the telemetry store of [Sam](https://github.com/tudsat-rocket/sam), the
 //! ground station of TUDSaT (channels with typed access, sampled series and states), adapted to

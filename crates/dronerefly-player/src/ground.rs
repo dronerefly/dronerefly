@@ -6,11 +6,11 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use flight_model::{Channel, Derived, FlightData, FlightLog, Series};
-use flight_scene::geo::{mercator, TileId};
-use flight_scene::terrain::Dem;
+use dronerefly_model::{Channel, Derived, FlightData, FlightLog, Series};
+use dronerefly_scene::geo::{mercator, TileId};
+use dronerefly_scene::terrain::Dem;
 
-pub use flight_session::Channels;
+pub use dronerefly_session::Channels;
 
 use crate::jobs::Jobs;
 use crate::panels::map::TileServer;

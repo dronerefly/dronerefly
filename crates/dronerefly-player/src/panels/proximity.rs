@@ -3,8 +3,8 @@
 //! and red within 4 m; under it, the obstacles above and below, and whether the aircraft was
 //! braking or going around one.
 
+use dronerefly_model::{Channel, Direction, Flag, FlightLog, Quantity, StateCategory};
 use egui::{vec2, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, Ui};
-use flight_model::{Channel, Direction, Flag, FlightLog, Quantity, StateCategory};
 
 use crate::theme;
 use crate::ui::icons::Icon;

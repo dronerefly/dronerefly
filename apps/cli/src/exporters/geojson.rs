@@ -3,7 +3,7 @@ use dji_log_parser::frame::Frame;
 use dji_log_parser::layout::details::Details;
 use dji_log_parser::record::Record;
 use dji_log_parser::DJILog;
-use flight_model::FlightLog;
+use dronerefly_model::FlightLog;
 use geojson::{GeoJson, JsonObject, JsonValue};
 
 use crate::{write_file, Cli, ExportResult, Exporter};
@@ -65,7 +65,7 @@ fn geojson(flight: &FlightLog, details: &Details) -> Result<GeoJson, serde_json:
     insert("aircraftName", details.aircraft_name.clone().into());
     insert("aircraftSN", details.aircraft_sn.clone().into());
     insert("cameraSN", details.camera_sn.clone().into());
-    Ok(flight_export::geojson(flight, properties))
+    Ok(dronerefly_export::geojson(flight, properties))
 }
 
 /// A JSON number, null when it isn't finite

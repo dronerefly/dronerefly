@@ -1,0 +1,90 @@
+name: CI
+
+# The CLI and the core crates; the player and the app have their own workflow (viewer.yml).
+# Both run in full on main, where path filters would miss changes across areas.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - crates/**
+      - tests/**
+      - apps/cli/**
+      - xtask/**
+      - .cargo/**
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/ci.yml
+
+# Cancel a running build when a newer commit is pushed to the same branch/PR
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: native
+      - run: cargo clippy --workspace --exclude dronerefly-player --exclude dronerefly-app --all-targets -- -D warnings
+
+  # The crates that must run in the browser; wasm-only code paths (keychain fetch, JS bindings)
+  # are only checked here
+  wasm:
+    name: Clippy (wasm)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm
+      - run: cargo xtask wasm --exclude dronerefly-player --exclude dronerefly-app
+
+  # Each crate depends only on lower layers, and nothing below the apps depends on egui
+  layers:
+    name: Layers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo xtask layers
+
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --exclude dronerefly-player --exclude dronerefly-app

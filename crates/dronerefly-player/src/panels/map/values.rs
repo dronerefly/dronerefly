@@ -2,8 +2,8 @@
 //! matters while the flight plays. Picked and ordered in a menu beside the layers' panel, a value
 //! dragged by its row; the last one leaves first when the map has no room for them all.
 
+use dronerefly_model::{BatteryChannel, BatteryId, Channel, Derived};
 use egui::{vec2, CornerRadius, CursorIcon, Rect, Sense, Stroke, Ui};
-use flight_model::{BatteryChannel, BatteryId, Channel, Derived};
 use serde::{Deserialize, Serialize};
 
 use crate::ground;
@@ -106,7 +106,7 @@ impl MapValue {
             MapValue::Altitude => Channel::AltitudeMsl,
             MapValue::Flown => Channel::DistanceTraveled,
             MapValue::Speed => Channel::Derived(Derived::Speed3d),
-            MapValue::Heading => Channel::Attitude(flight_model::Angle::Yaw),
+            MapValue::Heading => Channel::Attitude(dronerefly_model::Angle::Yaw),
             MapValue::Wind => Channel::WindSpeed,
             MapValue::Voltage => Channel::Battery(BatteryId::Total, BatteryChannel::Voltage),
         }

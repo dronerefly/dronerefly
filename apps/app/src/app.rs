@@ -3,13 +3,13 @@
 
 use std::sync::Arc;
 
-use dji_log_viewer::jobs::{Ended, Jobs};
-use dji_log_viewer::panels::map::{MapSources, TileServer};
-use dji_log_viewer::ui::widgets::Tone;
-use dji_log_viewer::{Event, Viewer, ViewerOptions, ViewerState};
-use flight_export::Format as Export;
-use flight_import::{DjiApi, NoKeychains};
-use flight_session::{Call, CommandError, ErrorCode, Session, Source};
+use dronerefly_export::Format as Export;
+use dronerefly_import::{DjiApi, NoKeychains};
+use dronerefly_player::jobs::{Ended, Jobs};
+use dronerefly_player::panels::map::{MapSources, TileServer};
+use dronerefly_player::ui::widgets::Tone;
+use dronerefly_player::{Event, Viewer, ViewerOptions, ViewerState};
+use dronerefly_session::{Call, CommandError, ErrorCode, Session, Source};
 use serde_json::json;
 
 use crate::key::{self, Key};
@@ -124,7 +124,7 @@ fn launch_state(mut state: ViewerState) -> ViewerState {
     use std::env::var_os;
 
     if let Some(units) =
-        var_os("VIEWER_UNITS").and_then(|u| dji_log_viewer::units::Units::from_name(u.to_str()?))
+        var_os("VIEWER_UNITS").and_then(|u| dronerefly_player::units::Units::from_name(u.to_str()?))
     {
         state.units = units;
     }
@@ -135,9 +135,9 @@ fn launch_state(mut state: ViewerState) -> ViewerState {
     // The land as a map, or as aerial imagery
     if let Some(basemap) = var_os("VIEWER_BASEMAP") {
         state.map_basemap = if basemap == "map" {
-            dji_log_viewer::panels::map::Basemap::Map
+            dronerefly_player::panels::map::Basemap::Map
         } else {
-            dji_log_viewer::panels::map::Basemap::Satellite
+            dronerefly_player::panels::map::Basemap::Satellite
         };
     }
     // What the track's colors show: speed, height, distance, time or video
@@ -150,16 +150,16 @@ fn launch_state(mut state: ViewerState) -> ViewerState {
     if let Some(values) = var_os("VIEWER_TELEMETRY").and_then(|v| v.into_string().ok()) {
         state.map_telemetry = values
             .split(',')
-            .filter_map(dji_log_viewer::panels::map::MapValue::from_id)
+            .filter_map(dronerefly_player::panels::map::MapValue::from_id)
             .collect();
     }
     // The 3D camera: free, follow, fpv or pilot
     if let Some(camera) = var_os("VIEWER_CAMERA").and_then(|c| c.into_string().ok()) {
         state.map_camera = match camera.as_str() {
-            "follow" => dji_log_viewer::panels::map::MapCamera::Follow,
-            "fpv" => dji_log_viewer::panels::map::MapCamera::Fpv,
-            "pilot" => dji_log_viewer::panels::map::MapCamera::Pilot,
-            _ => dji_log_viewer::panels::map::MapCamera::Free,
+            "follow" => dronerefly_player::panels::map::MapCamera::Follow,
+            "fpv" => dronerefly_player::panels::map::MapCamera::Fpv,
+            "pilot" => dronerefly_player::panels::map::MapCamera::Pilot,
+            _ => dronerefly_player::panels::map::MapCamera::Free,
         };
     }
     // Layouts by template name, `empty` for an empty one, the last one open
@@ -167,12 +167,12 @@ fn launch_state(mut state: ViewerState) -> ViewerState {
         let templates: Vec<_> = names
             .split(',')
             .map(|name| {
-                dji_log_viewer::panels::Template::ALL
+                dronerefly_player::panels::Template::ALL
                     .into_iter()
                     .find(|t| t.title().eq_ignore_ascii_case(name))
             })
             .collect();
-        state.layouts = Some(dji_log_viewer::layouts::Layouts::of(&templates));
+        state.layouts = Some(dronerefly_player::layouts::Layouts::of(&templates));
     }
     // The group of a panel shown alone, in the open layout
     if let Some(pane) = var_os("VIEWER_MAXIMIZE").and_then(|p| p.into_string().ok()) {
@@ -182,19 +182,19 @@ fn launch_state(mut state: ViewerState) -> ViewerState {
             all_panes_must_have_tabs: true,
             ..Default::default()
         });
-        let pane = dji_log_viewer::panels::Pane::from(pane);
+        let pane = dronerefly_player::panels::Pane::from(pane);
         if let Some(group) = layout
             .tree
             .tiles
             .find_pane(&pane)
             .and_then(|tile| layout.tree.tiles.parent_of(tile))
         {
-            dji_log_viewer::panels::maximize(&mut layout.tree, group);
+            dronerefly_player::panels::maximize(&mut layout.tree, group);
             layout.maximized = Some(group);
         }
     }
-    if let Some(choice) =
-        var_os("VIEWER_THEME").and_then(|t| dji_log_viewer::theme::Choice::from_name(t.to_str()?))
+    if let Some(choice) = var_os("VIEWER_THEME")
+        .and_then(|t| dronerefly_player::theme::Choice::from_name(t.to_str()?))
     {
         state.theme = choice;
     }
@@ -203,9 +203,9 @@ fn launch_state(mut state: ViewerState) -> ViewerState {
 
 /// The features to switch off at launch, by name, to look at the viewer as a host would set it
 #[cfg(not(target_arch = "wasm32"))]
-fn launch_features() -> dji_log_viewer::Features {
+fn launch_features() -> dronerefly_player::Features {
     let names = std::env::var("VIEWER_DISABLE").unwrap_or_default();
-    dji_log_viewer::Features::without(
+    dronerefly_player::Features::without(
         names
             .split(',')
             .filter_map(|name| serde_json::from_value(json!(name.trim())).ok()),
@@ -236,7 +236,7 @@ impl ViewerApp {
             ..ViewerOptions::default()
         };
         // The 3D scene draws with wgpu, which eframe always uses here
-        dji_log_viewer::install_map_renderer(cc.wgpu_render_state.as_ref());
+        dronerefly_player::install_map_renderer(cc.wgpu_render_state.as_ref());
         let mut app = ViewerApp {
             viewer: Viewer::new(&cc.egui_ctx, Session::new(), options),
             activity: None,
@@ -375,7 +375,7 @@ impl ViewerApp {
     fn name_window(&mut self, ctx: &egui::Context) {
         let title = match self.viewer.session.flight() {
             Some(flight) => {
-                let name = dji_log_viewer::title(flight);
+                let name = dronerefly_player::title(flight);
                 match flight.summary.start {
                     Some(start) => format!("{name} — {}", start.format("%Y-%m-%d %H:%M")),
                     None => name,
@@ -592,7 +592,7 @@ impl ViewerApp {
         let map = self.viewer.map_overlays();
         crate::menu::MenuState {
             flight,
-            exporting: flight && self.viewer.has(dji_log_viewer::Feature::Export),
+            exporting: flight && self.viewer.has(dronerefly_player::Feature::Export),
             layouts: names,
             active: layouts["active"].as_u64().unwrap_or_default() as usize,
             three_d: map.three_d,
@@ -654,7 +654,7 @@ impl ViewerApp {
             Command::Event(sign) => Call::new("playback_step_event", direction(sign)),
             Command::FlightMode(sign) => Call::new("playback_step_flight_mode", direction(sign)),
             Command::Speed(index) => {
-                let (speed, _) = dji_log_viewer::SPEEDS[index];
+                let (speed, _) = dronerefly_player::SPEEDS[index];
                 Call::new("playback_set_speed", json!({ "speed": speed }))
             }
             Command::Start => Call::new("playback_seek", json!({ "t": session.start() })),

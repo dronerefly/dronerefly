@@ -4,11 +4,11 @@ use dji_log_parser::keychain::KeychainFeaturePoint;
 use dji_log_parser::layout::auxiliary::Department;
 use dji_log_parser::record::Record;
 use dji_log_parser::DJILog;
+use dronerefly_model::FlightLog;
 use exporters::{
     CSVExporter, GeoJsonExporter, GpxExporter, ImageExporter, JsonExporter, KmlExporter,
     RrdExporter,
 };
-use flight_model::FlightLog;
 use std::error::Error;
 use std::fs;
 use std::process::ExitCode;
@@ -152,7 +152,7 @@ fn run(args: Cli) -> Result<(), Box<dyn Error>> {
 
     // Built from the records above rather than with parser.frames(), which would parse the log again
     let frames = records_to_frames(&records, parser.details.clone());
-    let flight = flight_import::dji::flight_log(&parser, &frames);
+    let flight = dronerefly_import::dji::flight_log(&parser, &frames);
 
     let exporters: Vec<Box<dyn Exporter>> = vec![
         Box::new(JsonExporter),

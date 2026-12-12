@@ -5,11 +5,11 @@
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
 
 use crate::key::{self, Stored};
-use dji_log_viewer::panels::map::{MapSources, TileServer};
-use dji_log_viewer::theme;
-use dji_log_viewer::ui::icons::{self, Icon};
-use dji_log_viewer::ui::widgets::{self, Kind};
-use dji_log_viewer::units::Units;
+use dronerefly_player::panels::map::{MapSources, TileServer};
+use dronerefly_player::theme;
+use dronerefly_player::ui::icons::{self, Icon};
+use dronerefly_player::ui::widgets::{self, Kind};
+use dronerefly_player::units::Units;
 
 /// Where the key stands
 #[derive(Debug, Clone, PartialEq, Eq)]

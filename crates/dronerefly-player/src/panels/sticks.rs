@@ -2,8 +2,8 @@
 //! of their own: the left one (yaw, throttle) and the right one (roll, pitch), as in the usual
 //! mode 2
 
+use dronerefly_model::{Channel, FlightLog, Stick};
 use egui::{vec2, Color32, Pos2, Rect, Sense, Stroke, Ui, UiBuilder};
-use flight_model::{Channel, FlightLog, Stick};
 
 use crate::theme;
 use crate::ui::hint::{self, Hint, Outline, Side};

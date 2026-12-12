@@ -308,7 +308,7 @@ impl Renderer {
         };
         let [r, g, b, a] = linear(style.background);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("flight-scene"),
+            label: Some("dronerefly-scene"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &target.color,
                 depth_slice: None,
@@ -426,7 +426,7 @@ impl Renderer {
         // The aircraft and its camera last, over the whole scene: on a depth of their own, so
         // that neither the track nor the terrain hides them
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("flight-scene aircraft"),
+            label: Some("dronerefly-scene aircraft"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &target.color,
                 depth_slice: None,
@@ -486,7 +486,7 @@ fn send(
     }
     let all: Vec<Uniforms> = writes.iter().map(|(_, u)| *u).collect();
     let upload = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("flight-scene uniforms upload"),
+        label: Some("dronerefly-scene uniforms upload"),
         contents: bytemuck::cast_slice(&all),
         usage: wgpu::BufferUsages::COPY_SRC,
     });

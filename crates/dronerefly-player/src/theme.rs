@@ -4,13 +4,13 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
+use dronerefly_model::{BatteryChannel, Channel, Derived, Flag, StateCategory, StateValue};
 use egui::epaint::text::VariationCoords;
 use egui::epaint::Shadow;
 use egui::{
     Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Margin,
     Stroke, TextStyle, Theme, ThemePreference, Visuals,
 };
-use flight_model::{BatteryChannel, Channel, Derived, Flag, StateCategory, StateValue};
 use serde::{Deserialize, Serialize};
 
 /// The theme chosen in the settings, kept between launches. Named as in the commands; the names

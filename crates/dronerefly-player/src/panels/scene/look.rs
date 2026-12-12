@@ -1,10 +1,10 @@
 //! How a flight looks in the scene: the scene's colors in the theme, and the aircraft and the
 //! home point at a time.
 
+use dronerefly_model::{Angle, Channel, FlightLog};
+use dronerefly_scene::geo::{mercator, Local};
+use dronerefly_scene::{Pose, Sky, Style, Track};
 use egui::Color32;
-use flight_model::{Angle, Channel, FlightLog};
-use flight_scene::geo::{mercator, Local};
-use flight_scene::{Pose, Sky, Style, Track};
 
 use crate::panels::attitude;
 use crate::theme;
@@ -121,7 +121,7 @@ pub(super) fn pose_at(
 /// The obstacles within 10 m on each side, in front, on the right, behind and on the left:
 /// amber, red within 4 m
 pub(super) fn obstacles_at(flight: &FlightLog, t: f64) -> [Option<(f64, Color32)>; 4] {
-    use flight_model::Direction;
+    use dronerefly_model::Direction;
     [
         Direction::Front,
         Direction::Right,

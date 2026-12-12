@@ -3,15 +3,15 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use flight_import::dji::{Keychains, KeychainsRequest};
-use flight_import::{BoxFuture, KeychainError, KeychainProvider};
-use flight_session::{commands, Call, Caller, ErrorCode, Session, Source};
+use dronerefly_import::dji::{Keychains, KeychainsRequest};
+use dronerefly_import::{BoxFuture, KeychainError, KeychainProvider};
+use dronerefly_session::{commands, Call, Caller, ErrorCode, Session, Source};
 use pollster::block_on;
 use serde_json::{json, Value};
 
 fn source(name: &str) -> Source {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../dji-log-parser/tests/fixtures")
+        .join("../../tests/fixtures")
         .join(name);
     Source {
         name: name.to_owned(),
@@ -196,7 +196,7 @@ fn an_encrypted_log_without_key_is_a_pending_error() {
 /// The keychains of the v14 fixture, as the DJI API would give them
 fn fixture_keychains() -> Value {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../dji-log-parser/tests/fixtures/v14_mini4pro.keychains.json");
+        .join("../../tests/fixtures/v14_mini4pro.keychains.json");
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }
 
@@ -324,8 +324,8 @@ fn the_journal_tells_what_changed_once() {
 
 /// The channels of the ground under the open flight, as the viewer makes them: 12 m above the
 /// ground at every frame, on a ground 3 m under the takeoff's
-fn ground(session: &Session) -> Arc<flight_model::FlightLog> {
-    use flight_model::{Channel, Derived, FlightData, FlightLog, Series};
+fn ground(session: &Session) -> Arc<dronerefly_model::FlightLog> {
+    use dronerefly_model::{Channel, Derived, FlightData, FlightLog, Series};
     let flight = session.flight().unwrap();
     let frames = flight.timeline.len();
     let series = [
@@ -347,7 +347,7 @@ fn ground(session: &Session) -> Arc<flight_model::FlightLog> {
 
 #[test]
 fn the_ground_given_is_read_with_the_flight_until_it_closes() {
-    use flight_model::{Channel, Derived};
+    use dronerefly_model::{Channel, Derived};
     let above = Channel::Derived(Derived::HeightAboveGround).id();
     let mut session = open();
     session.changes();
@@ -397,8 +397,8 @@ fn the_ground_given_is_read_with_the_flight_until_it_closes() {
     assert!(session.ground().is_none());
     assert!(session.changes().ground);
     let mut other = open();
-    let short = Arc::new(flight_model::FlightLog::new(
-        flight_model::FlightData::default(),
+    let short = Arc::new(dronerefly_model::FlightLog::new(
+        dronerefly_model::FlightData::default(),
     ));
     assert!(!other.set_ground(short));
     assert!(other.ground().is_none());

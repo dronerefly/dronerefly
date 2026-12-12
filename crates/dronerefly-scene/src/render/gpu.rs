@@ -26,7 +26,7 @@ impl Buffers {
     ) -> Self {
         let init = |contents: &[u8], usage| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("flight-scene"),
+                label: Some("dronerefly-scene"),
                 contents,
                 usage,
             })
@@ -83,13 +83,13 @@ pub(super) struct Target {
 impl Renderer {
     pub(super) fn slot(&self, device: &wgpu::Device) -> Slot {
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("flight-scene uniforms"),
+            label: Some("dronerefly-scene uniforms"),
             size: std::mem::size_of::<Uniforms>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("flight-scene uniforms"),
+            label: Some("dronerefly-scene uniforms"),
             layout: &self.uniform_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
@@ -122,7 +122,7 @@ impl Renderer {
         let texture = |format, samples, usage| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
-                    label: Some("flight-scene target"),
+                    label: Some("dronerefly-scene target"),
                     size: wgpu::Extent3d {
                         width: size[0],
                         height: size[1],
@@ -160,7 +160,7 @@ pub(super) fn upload_image(
 ) -> wgpu::TextureView {
     let (width, height, _) = levels[0];
     let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("flight-scene imagery"),
+        label: Some("dronerefly-scene imagery"),
         size: wgpu::Extent3d {
             width,
             height,
@@ -204,7 +204,7 @@ pub(super) fn image_group(
     view: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("flight-scene image"),
+        label: Some("dronerefly-scene image"),
         layout,
         entries: &[
             wgpu::BindGroupEntry {
@@ -233,7 +233,7 @@ pub(super) fn upload_heights(
         depth_or_array_layers: 1,
     };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("flight-scene elevation"),
+        label: Some("dronerefly-scene elevation"),
         size: extent,
         mip_level_count: 1,
         sample_count: 1,
@@ -266,7 +266,7 @@ pub(super) fn heights_group(
     view: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("flight-scene elevation"),
+        label: Some("dronerefly-scene elevation"),
         layout,
         entries: &[wgpu::BindGroupEntry {
             binding: 0,

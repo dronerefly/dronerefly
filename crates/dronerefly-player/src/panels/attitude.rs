@@ -10,11 +10,11 @@ use egui::{
     vec2, Align2, Color32, CornerRadius, Painter, Pos2, Rect, Rgba, Sense, Shape, Stroke, Ui,
 };
 
-use flight_model::{Angle, Channel, Direction, FlightLog};
-use flight_scene::math::{self, Mat4};
-use flight_scene::models::{self, aircraft_mesh, camera_mesh};
-use flight_scene::AircraftColors;
-use flight_scene::{Mesh, SolidVertex};
+use dronerefly_model::{Angle, Channel, Direction, FlightLog};
+use dronerefly_scene::math::{self, Mat4};
+use dronerefly_scene::models::{self, aircraft_mesh, camera_mesh};
+use dronerefly_scene::AircraftColors;
+use dronerefly_scene::{Mesh, SolidVertex};
 
 use crate::theme;
 use crate::ui::hint::{self, Hint, Outline, Side};

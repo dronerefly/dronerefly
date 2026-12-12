@@ -1,11 +1,11 @@
-# dji-log-viewer-js
+# dronerefly-player-js
 
 The DJI log viewer as a JavaScript library: a flight in a canvas of a host page, configured by
 options, driven by commands, telling what happens by events. The typings of the package name
 every option, command and event.
 
 ```js
-import init, { createViewer } from "dji-log-viewer-js";
+import init, { createViewer } from "dronerefly-player-js";
 
 await init();
 const viewer = await createViewer(document.querySelector("canvas"), {

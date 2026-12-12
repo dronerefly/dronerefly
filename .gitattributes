@@ -1,0 +1,2 @@
+# DJI logs are binary despite their .txt extension: never convert line endings
+tests/fixtures/*.txt binary

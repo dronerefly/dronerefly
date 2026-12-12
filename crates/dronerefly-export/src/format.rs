@@ -1,6 +1,6 @@
 //! The formats a flight exports to: what each gives, the file it makes
 
-use flight_model::FlightLog;
+use dronerefly_model::FlightLog;
 
 /// A format a flight exports to
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -7,7 +7,7 @@
 
 use std::future::Future;
 
-use flight_session::MaybeSend;
+use dronerefly_session::MaybeSend;
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 /// How a job ended: its output, or why it failed

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>dji-log-viewer-js demo host</title>
+    <title>dronerefly-player-js demo host</title>
     <style>
       :root { color-scheme: dark; font: 13px/1.4 system-ui, sans-serif; }
       body { margin: 0; display: grid; grid-template-columns: 300px 1fr; height: 100vh; background: #0b0c0e; color: #eceef1; }
@@ -53,9 +53,9 @@
     </aside>
     <main><canvas id="viewer"></canvas></main>
     <script type="module">
-      import init, { createViewer } from "../pkg/dji_log_viewer_js.js";
+      import init, { createViewer } from "../pkg/dronerefly_player_js.js";
 
-      const STATE = "dji-log-viewer-demo-state";
+      const STATE = "dronerefly-player-demo-state";
       const log = document.getElementById("log");
       const say = (line) => {
         log.textContent = `${line}\n${log.textContent}`.slice(0, 20000);

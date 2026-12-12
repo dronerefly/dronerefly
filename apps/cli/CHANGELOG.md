@@ -1,6 +1,6 @@
 # Changelog
 
-Changes of the `dji-log` CLI. Each version reads the logs with the `dji-log-parser` of the same version: the changes of the records, frames and details it exports are in [its changelog](../../crates/dji-log-parser/CHANGELOG.md).
+Changes of the `dronerefly` CLI. Each version reads the logs with the `dji-log-parser` of the same version: the changes of the records, frames and details it exports are in [its changelog](https://github.com/dronerefly/dji-log-parser/blob/master/dji-log-parser/CHANGELOG.md).
 
 ## [Unreleased]
 
@@ -19,11 +19,11 @@ Changes of the `dji-log` CLI. Each version reads the logs with the `dji-log-pars
 
 ## [0.7.0] - 2026-11-29
 
-This release adds a [Rerun](https://rerun.io) export to the CLI, to explore a flight in 3D, on a map and in plots: try the [demos](https://github.com/lvauvillier/dji-log-toolkit#try-it-in-your-browser) in your browser. A [step-by-step guide](https://github.com/lvauvillier/dji-log-toolkit/blob/master/docs/getting-started.md) goes from the log on the phone to the flight in the viewer.
+This release adds a [Rerun](https://rerun.io) export to the CLI, to explore a flight in 3D, on a map and in plots: try the [demos](https://github.com/dronerefly/dji-log-parser#try-it-in-your-browser) in your browser. A [step-by-step guide](https://github.com/dronerefly/dronerefly/blob/master/docs/getting-started.md) goes from the log on the phone to the flight in the viewer.
 
 ### Changed
 
-- Without `--output`, the JSON is written to stdout only when no other export is given (or with `--raw`): `dji-log --csv frames.csv log.txt` no longer floods the terminal with the JSON.
+- Without `--output`, the JSON is written to stdout only when no other export is given (or with `--raw`): `dronerefly --csv frames.csv log.txt` no longer floods the terminal with the JSON.
 
 ### Added
 

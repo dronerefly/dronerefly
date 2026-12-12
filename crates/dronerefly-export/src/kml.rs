@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use flight_model::FlightLog;
+use dronerefly_model::FlightLog;
 use kml::types::{AltitudeMode, Coord, Geometry, LineString, Placemark};
 use kml::{Kml, KmlDocument, KmlVersion, KmlWriter};
 

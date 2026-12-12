@@ -2,7 +2,7 @@
 //! `coordTimes`, the convention of the GPX and KML converters
 
 use chrono::SecondsFormat;
-use flight_model::FlightLog;
+use dronerefly_model::FlightLog;
 use geojson::{Feature, GeoJson, Geometry, GeometryValue, JsonObject, JsonValue, Position};
 
 /// The feature of the positions of the flight, with `properties` and the times of the positions

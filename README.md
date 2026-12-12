@@ -1,0 +1,26 @@
+# DroneRefly
+
+Flight log analysis for drones: an app on the desktop and in the browser, a player that other apps
+embed, and a CLI. DJI logs are read by [dji-log-parser](https://github.com/dronerefly/dji-log-parser).
+
+| Path                          | Package                | What it is                                                     |
+| ----------------------------- | ---------------------- | -------------------------------------------------------------- |
+| `apps/app`                    | `dronerefly-app`       | DroneRefly, the app (shown as Refly): desktop and web          |
+| `apps/cli`                    | `dronerefly-cli`       | The `dronerefly` command: JSON, CSV, GPX, KML, GeoJSON, Rerun  |
+| `crates/dronerefly-player`    | `dronerefly-player`    | The player as a widget an app embeds, on egui                  |
+| `crates/dronerefly-player-js` | `dronerefly-player-js` | The player as a JavaScript library                             |
+| `crates/dronerefly-session`   | `dronerefly-session`   | The session of one flight and its commands                     |
+| `crates/dronerefly-import`    | `dronerefly-import`    | Importers of flight logs into the model                        |
+| `crates/dronerefly-export`    | `dronerefly-export`    | GPX, KML, GeoJSON and CSV exports of the model                 |
+| `crates/dronerefly-scene`     | `dronerefly-scene`     | The 3D scene of a flight, drawn with wgpu                      |
+| `crates/dronerefly-model`     | `dronerefly-model`     | The flight model: channels, states, events, phases and summary |
+
+```sh
+cargo run -p dronerefly-app --release   # the app
+cargo run -p dronerefly-cli -- --help   # the CLI
+cargo xtask layers                      # each crate depends only on lower layers
+```
+
+## License
+
+MIT, see [LICENSE](LICENSE). Not affiliated with or endorsed by DJI.

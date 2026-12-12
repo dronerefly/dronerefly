@@ -2,13 +2,13 @@
 //! distances of the nearby obstacles by their arcs; and which point of the track a click picks.
 //! The names of the map are in `labels`.
 
+use dronerefly_model::Quantity;
+use dronerefly_scene::camera::FOV_Y;
+use dronerefly_scene::globe::Globe;
+use dronerefly_scene::math::{self, Mat4};
+use dronerefly_scene::models::ARC_RADIUS;
+use dronerefly_scene::{OrbitCamera, Pose, Track, TrackShown};
 use egui::{vec2, CornerRadius, Pos2, Rect, Stroke};
-use flight_model::Quantity;
-use flight_scene::camera::FOV_Y;
-use flight_scene::globe::Globe;
-use flight_scene::math::{self, Mat4};
-use flight_scene::models::ARC_RADIUS;
-use flight_scene::{OrbitCamera, Pose, Track, TrackShown};
 
 use crate::theme;
 use crate::ui::hint::{self, Hint, Outline, Side};

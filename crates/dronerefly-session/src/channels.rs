@@ -2,7 +2,7 @@
 //! ground and the ground's height, come from elevation data out of the log, a moment after the
 //! flight, when the host has them.
 
-use flight_model::{Channel, FlightLog, Series};
+use dronerefly_model::{Channel, FlightLog, Series};
 
 /// The flight's channels and its ground's, on the same timeline
 #[derive(Clone, Copy)]

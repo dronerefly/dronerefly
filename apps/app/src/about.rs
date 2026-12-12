@@ -2,9 +2,9 @@
 
 use egui::{Align, CornerRadius, Layout, RichText, Sense, Stroke, Ui, Vec2};
 
-use dji_log_viewer::theme;
-use dji_log_viewer::ui::icons::Icon;
-use dji_log_viewer::ui::widgets;
+use dronerefly_player::theme;
+use dronerefly_player::ui::icons::Icon;
+use dronerefly_player::ui::widgets;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");

@@ -1,5 +1,5 @@
 [package]
-name = "dji-log-viewer"
+name = "dronerefly-player"
 version = "0.1.0"
 description = "The flight log viewer as a widget that an app embeds: panels, layouts, timeline and theme, on egui"
 authors.workspace = true
@@ -16,9 +16,9 @@ profiling = "1"
 
 egui_tiles.workspace = true
 egui_plot.workspace = true
-flight-session.workspace = true
-flight-model.workspace = true
-flight-scene.workspace = true
+dronerefly-session.workspace = true
+dronerefly-model.workspace = true
+dronerefly-scene.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

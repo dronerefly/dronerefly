@@ -2,7 +2,7 @@
 //! the units of the model (meters, meters per second, degrees, volts…), then the states as their
 //! labels. A value the frame doesn't have is an empty field.
 
-use flight_model::{Channel, FlightLog, Quantity};
+use dronerefly_model::{Channel, FlightLog, Quantity};
 
 /// The CSV of the flight's channels
 pub fn csv(flight: &FlightLog) -> Result<Vec<u8>, csv::Error> {

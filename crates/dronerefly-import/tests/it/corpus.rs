@@ -1,8 +1,10 @@
-//! The flights of the corpus of the parser (see its `tests/corpus/README.md`): run the parser's
-//! corpus test first, which downloads the logs and their keychains into the cache.
+//! The flights of the corpus of the parser (see `tests/corpus/README.md` in dji-log-parser): run
+//! the parser's corpus test first, which downloads the logs and their keychains into the cache, with
+//! `DJI_LOG_CORPUS_DIR` naming the same folder in both repositories. `tests/corpus/sources.json` is
+//! a copy of the parser's.
 //!
 //! ```sh
-//! cargo test -p flight-import --release -- --ignored --nocapture corpus
+//! cargo test -p dronerefly-import --release -- --ignored --nocapture corpus
 //! ```
 //!
 //! Checks relations every flight must keep, and writes the summaries to `flights.json` in the
@@ -12,8 +14,8 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-use flight_import::dji::{DjiImporter, Keychains};
-use flight_import::{ImportContext, Importer};
+use dronerefly_import::dji::{DjiImporter, Keychains};
+use dronerefly_import::{ImportContext, Importer};
 use serde_json::{json, Value};
 
 fn cache() -> PathBuf {
@@ -29,8 +31,7 @@ fn corpus() {
     let cache = cache();
     let sources: Vec<Value> = serde_json::from_slice(
         &fs::read(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../dji-log-parser/tests/corpus/sources.json"),
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/sources.json"),
         )
         .unwrap(),
     )
@@ -51,7 +52,7 @@ fn corpus() {
                 .map(|data| serde_json::from_slice(&data).unwrap());
         let log = match DjiImporter.import(&bytes, &ImportContext { keychains }) {
             Ok(log) => log,
-            Err(flight_import::ImportError::NeedsKeychains) => {
+            Err(dronerefly_import::ImportError::NeedsKeychains) => {
                 skipped += 1;
                 continue;
             }

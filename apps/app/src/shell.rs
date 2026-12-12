@@ -2,15 +2,15 @@
 //! with the viewer's panels or the empty state, the viewer's timeline at the bottom, and what
 //! floats over them (the settings, the about window, the drop target).
 
-use dji_log_viewer::ui::icons::Icon;
-use dji_log_viewer::ui::widgets::{self, Kind};
-use dji_log_viewer::{theme, Feature};
+use dronerefly_export::Format as Export;
+use dronerefly_model::FlightLog;
+use dronerefly_player::ui::icons::Icon;
+use dronerefly_player::ui::widgets::{self, Kind};
+use dronerefly_player::{theme, Feature};
 use egui::{
     Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Order, Rect, Sense, Stroke,
     StrokeKind, Ui, Vec2,
 };
-use flight_export::Format as Export;
-use flight_model::FlightLog;
 
 use crate::app::ViewerApp;
 use crate::settings::{KeyState, Page};
@@ -89,7 +89,7 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
 /// Where the top bar's controls are centered, from the window's top: the system's window buttons
 /// are placed there too
 #[cfg(target_os = "macos")]
-pub const BAR_CENTER: f32 = BAR_TOP as f32 + dji_log_viewer::layouts::TAB_HEIGHT / 2.0;
+pub const BAR_CENTER: f32 = BAR_TOP as f32 + dronerefly_player::layouts::TAB_HEIGHT / 2.0;
 /// Above the layouts' tabs, which reach down to the content's frame
 const BAR_TOP: i8 = 6;
 /// Between the groups of the top bar
@@ -104,7 +104,7 @@ fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
     let bar = bar.with_min_y(bar.top() - f32::from(BAR_TOP));
     crate::window::title_bar(ui, bar);
     ui.horizontal(|ui| {
-        ui.set_height(dji_log_viewer::layouts::TAB_HEIGHT);
+        ui.set_height(dronerefly_player::layouts::TAB_HEIGHT);
         // After the system's window buttons, the app's menu: its mark and its name. On macOS
         // the menu bar names the app and has its menu: the layouts come first
         let buttons = crate::window::buttons_width(ui.ctx());
@@ -130,7 +130,7 @@ fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
             // The settings are in the app's menu
             ui.add_space(BAR_EDGE);
             if let Some(flight) = &flight {
-                dji_log_viewer::flight_title(ui, flight);
+                dronerefly_player::flight_title(ui, flight);
             }
             if let Some(activity) = &app.activity {
                 ui.add_space(BAR_GAP);
@@ -199,8 +199,8 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&FlightLog>) {
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Menu");
 
-    let open_keys = dji_log_viewer::shortcut_keys(ui.ctx(), &crate::app::OPEN);
-    let settings_keys = dji_log_viewer::shortcut_keys(ui.ctx(), &crate::app::SETTINGS);
+    let open_keys = dronerefly_player::shortcut_keys(ui.ctx(), &crate::app::OPEN);
+    let settings_keys = dronerefly_player::shortcut_keys(ui.ctx(), &crate::app::SETTINGS);
     let mut action = None;
     egui::Popup::menu(&response)
         .id(popup)
@@ -272,7 +272,7 @@ fn no_key(ui: &mut Ui) -> egui::Response {
         egui::pos2(rect.left() + PAD + ICON / 2.0, rect.center().y),
         Vec2::splat(ICON),
     );
-    dji_log_viewer::ui::icons::paint(painter, icon, Icon::Warning, theme::warning());
+    dronerefly_player::ui::icons::paint(painter, icon, Icon::Warning, theme::warning());
     let top = rect.center().y - galley.size().y / 2.0;
     painter.galley(
         egui::pos2(icon.right() + 5.0, top),

@@ -6,14 +6,14 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use flight_scene::geo::{Area, Local, TileId};
-use flight_scene::land::cells_for;
-use flight_scene::terrain::Dem;
-use flight_scene::tiles::{self, Piece, Sight};
-use flight_scene::vector::drawing::{Drawing, Label};
-use flight_scene::vector::schema::BuildingZooms;
-use flight_scene::vector::style::Palette;
-use flight_scene::{
+use dronerefly_scene::geo::{Area, Local, TileId};
+use dronerefly_scene::land::cells_for;
+use dronerefly_scene::terrain::Dem;
+use dronerefly_scene::tiles::{self, Piece, Sight};
+use dronerefly_scene::vector::drawing::{Drawing, Label};
+use dronerefly_scene::vector::schema::BuildingZooms;
+use dronerefly_scene::vector::style::Palette;
+use dronerefly_scene::{
     Buildings, Draped, Footprint, ImageTile, LandPiece, MapTile, OrbitCamera, Site, TileTerrain,
     MAP_TILE,
 };

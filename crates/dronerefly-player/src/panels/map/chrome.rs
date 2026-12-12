@@ -4,11 +4,11 @@
 //! the sticks over the telemetry at the bottom, the compass in its corner. On a small map the controls that matter least leave
 //! the stack for the panel, and the overlays that don't fit leave the map.
 
+use dronerefly_session::Session;
 use egui::{
     vec2, Align, CornerRadius, CursorIcon, Layout, Margin, Pos2, Rect, Sense, Shape, Stroke, Ui,
     UiBuilder, Vec2,
 };
-use flight_session::Session;
 
 use super::values::{self, MapValue};
 use super::{hud, ramp, Basemap, ColorBy, MapCamera, MapView, Shown, Switches, TileServer};
@@ -191,7 +191,7 @@ pub(super) fn chrome(
     ui: &mut Ui,
     view: &mut MapView,
     session: &Session,
-    ground: Option<&flight_model::FlightLog>,
+    ground: Option<&dronerefly_model::FlightLog>,
     units: Units,
     switches: Switches,
     rect: Rect,
@@ -367,7 +367,7 @@ fn bottom_zone(
 /// The gimbal's pitch down the right side, in the middle of the map's height: in the column of
 /// the controls when they leave it room, left of them otherwise
 #[profiling::function]
-fn gimbal(ui: &Ui, flight: &flight_model::FlightLog, t: f64, map: Rect) {
+fn gimbal(ui: &Ui, flight: &dronerefly_model::FlightLog, t: f64, map: Rect) {
     let m = margin(map);
     let height = (map.height() * 0.4).clamp(90.0, 170.0);
     let top = map.center().y - height / 2.0;

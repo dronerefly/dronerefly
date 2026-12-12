@@ -3,10 +3,10 @@
 
 use std::sync::Arc;
 
+use dronerefly_model::FlightLog;
+use dronerefly_session::{Call, Session};
 use egui::{Stroke, Ui, WidgetText};
 use egui_tiles::{Behavior, SimplificationOptions, TabState, TileId, Tiles, UiResponse};
-use flight_model::FlightLog;
-use flight_session::{Call, Session};
 
 use crate::features::{Feature, Features};
 use crate::theme;

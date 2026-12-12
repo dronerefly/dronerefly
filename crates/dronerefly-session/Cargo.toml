@@ -1,5 +1,5 @@
 [package]
-name = "flight-session"
+name = "dronerefly-session"
 version = "0.1.0"
 description = "The session of one flight and its commands, shared by the viewer, its hosts, the CLI and the MCP server"
 authors.workspace = true
@@ -9,9 +9,9 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-flight-export.workspace = true
-flight-import.workspace = true
-flight-model.workspace = true
+dronerefly-export.workspace = true
+dronerefly-import.workspace = true
+dronerefly-model.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 thiserror.workspace = true

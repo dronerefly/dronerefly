@@ -16,12 +16,12 @@
 
 use std::collections::HashMap;
 
+use dronerefly_scene::geo::{mercator_inverse, Local, TileId};
+use dronerefly_scene::globe::Globe;
+use dronerefly_scene::vector::drawing::{Label, LabelKind};
+use dronerefly_scene::vector::style::Palette;
+use dronerefly_scene::OrbitCamera;
 use egui::{Align2, Color32, FontId, Pos2, Rect};
-use flight_scene::geo::{mercator_inverse, Local, TileId};
-use flight_scene::globe::Globe;
-use flight_scene::vector::drawing::{Label, LabelKind};
-use flight_scene::vector::style::Palette;
-use flight_scene::OrbitCamera;
 
 /// Points kept clear around a name of the map
 const LABEL_ROOM: f32 = 6.0;
@@ -126,7 +126,7 @@ impl Labels {
         let mut candidates: Vec<Candidate> = Vec::new();
         for (tile, label) in order {
             let font = font(label.kind);
-            let fogged = |place: flight_scene::math::Vec3| {
+            let fogged = |place: dronerefly_scene::math::Vec3| {
                 let away =
                     (f64::from(place[0]) - middle[0]).hypot(f64::from(place[1]) - middle[1]) as f32;
                 1.0 - ((away - fog[0]) / (fog[1] - fog[0]).max(1.0)).clamp(0.0, 1.0)
@@ -174,7 +174,7 @@ impl Labels {
             let (width, height) = (galley.size().x, galley.size().y);
             // The road on the view, point by point; none where it leaves the land or goes
             // behind the camera
-            let places: Vec<Option<flight_scene::math::Vec3>> = label
+            let places: Vec<Option<dronerefly_scene::math::Vec3>> = label
                 .path
                 .iter()
                 .map(|&point| on_land(&globe.local, height_at, *tile, point))
@@ -497,7 +497,7 @@ fn on_land(
     height_at: &dyn Fn(f64, f64) -> Option<f32>,
     tile: TileId,
     at: [f32; 2],
-) -> Option<flight_scene::math::Vec3> {
+) -> Option<dronerefly_scene::math::Vec3> {
     let tiles = f64::from(1u32 << tile.z);
     let (lat, lon) = mercator_inverse(
         (f64::from(tile.x) + f64::from(at[0])) / tiles,

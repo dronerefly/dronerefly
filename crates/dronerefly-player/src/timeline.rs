@@ -1,9 +1,9 @@
 //! The timeline at the bottom of the viewer: the playback controls, the clock, the time bar with
 //! its playhead, and the playback speed
 
+use dronerefly_model::FlightLog;
+use dronerefly_session::{Call, Session};
 use egui::{Align, CornerRadius, Layout, Rect, Sense, Stroke, Ui, Vec2};
-use flight_model::FlightLog;
-use flight_session::{Call, Session};
 use serde_json::json;
 
 use crate::theme;
@@ -216,12 +216,12 @@ fn hover(
 const EVENT_HOVER_DISTANCE: f32 = 5.0;
 
 /// The color of an event, by how much it matters
-fn severity_color(severity: flight_model::Severity) -> egui::Color32 {
+fn severity_color(severity: dronerefly_model::Severity) -> egui::Color32 {
     match severity {
-        flight_model::Severity::Info => theme::ink_2(),
-        flight_model::Severity::Caution => theme::ink(),
-        flight_model::Severity::Warning => theme::warning(),
-        flight_model::Severity::Critical => theme::error(),
+        dronerefly_model::Severity::Info => theme::ink_2(),
+        dronerefly_model::Severity::Caution => theme::ink(),
+        dronerefly_model::Severity::Warning => theme::warning(),
+        dronerefly_model::Severity::Critical => theme::error(),
     }
 }
 

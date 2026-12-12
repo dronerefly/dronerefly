@@ -9,9 +9,9 @@
 
 use std::collections::BTreeMap;
 
+use dronerefly_model::{BatteryChannel, BatteryId, Channel, FlightLog, Quantity};
+use dronerefly_session::{Call, Session};
 use egui::{Align2, CornerRadius, Rect, Sense, Stroke, Ui, Vec2};
-use flight_model::{BatteryChannel, BatteryId, Channel, FlightLog, Quantity};
-use flight_session::{Call, Session};
 use serde_json::json;
 
 use super::events;

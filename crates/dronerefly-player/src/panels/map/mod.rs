@@ -5,10 +5,10 @@
 
 use std::sync::Arc;
 
+use dronerefly_model::{Channel, EventKind, FlightLog};
+pub use dronerefly_scene::vector::schema::Schema;
+use dronerefly_session::{Call, Session};
 use egui::{Color32, Rect, Ui};
-use flight_model::{Channel, EventKind, FlightLog};
-pub use flight_scene::vector::schema::Schema;
-use flight_session::{Call, Session};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -833,11 +833,11 @@ fn draw_scene(
     };
     let playhead = session.playhead();
     let dark = theme::palette().dark;
-    let path = || -> Vec<flight_scene::PathPoint> {
+    let path = || -> Vec<dronerefly_scene::PathPoint> {
         track
             .points
             .iter()
-            .map(|p| flight_scene::PathPoint {
+            .map(|p| dronerefly_scene::PathPoint {
                 t: p.t,
                 lat: p.lat,
                 lon: p.lon,
@@ -861,13 +861,13 @@ fn draw_scene(
         path_key,
         playhead,
         shown: match view.shown {
-            Shown::Full => flight_scene::TrackShown::All,
-            Shown::Flown => flight_scene::TrackShown::Until(playhead),
-            Shown::Trail => flight_scene::TrackShown::Trail {
+            Shown::Full => dronerefly_scene::TrackShown::All,
+            Shown::Flown => dronerefly_scene::TrackShown::Until(playhead),
+            Shown::Trail => dronerefly_scene::TrackShown::Trail {
                 now: playhead,
                 seconds: TRAIL,
             },
-            Shown::None => flight_scene::TrackShown::Hidden,
+            Shown::None => dronerefly_scene::TrackShown::Hidden,
         },
         obstacles: view.obstacles.then_some(units),
         traffic: (view.traffic && !flight.traffic.is_empty()).then_some(units),
@@ -884,7 +884,7 @@ mod tests {
 
     #[test]
     fn the_videos_run_from_their_start_to_their_stop_or_the_log_s_ends() {
-        use flight_model::{Event, FlightData, Severity, Timeline};
+        use dronerefly_model::{Event, FlightData, Severity, Timeline};
         let event = |t: f64, kind| Event {
             t,
             kind,

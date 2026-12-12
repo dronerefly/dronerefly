@@ -5,7 +5,7 @@
 //! in the [`ImportContext`]. [`open`] does the whole of it for one file, with a
 //! [`KeychainProvider`] for what the file needs.
 
-use flight_model::FlightLog;
+use dronerefly_model::FlightLog;
 
 #[cfg(feature = "dji")]
 pub mod dji;
@@ -35,7 +35,7 @@ impl std::fmt::Debug for Source {
 }
 
 /// Name and version of the importers: a flight is imported again when it changes
-pub const IMPORTER: &str = concat!("flight-import ", env!("CARGO_PKG_VERSION"));
+pub const IMPORTER: &str = concat!("dronerefly-import ", env!("CARGO_PKG_VERSION"));
 
 /// How sure an importer is that a file is its format
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

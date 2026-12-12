@@ -3,7 +3,7 @@ use dji_log_parser::frame::FrameDetails;
 use dji_log_parser::layout::details::Details;
 use dji_log_parser::record::Record;
 use dji_log_parser::DJILog;
-use flight_model::FlightLog;
+use dronerefly_model::FlightLog;
 use serde::Serialize;
 
 use std::io::Write;

@@ -1,16 +1,15 @@
 name: Viewer
 
-# The flight log viewer, native and web. It depends on the parser and the flight crates, so their
-# changes run it too.
+# The player and the app, native and web. They depend on the core crates, so their changes run it
+# too.
 on:
   push:
-    branches: [master]
+    branches: [main]
   pull_request:
     paths:
-      - apps/viewer/**
-      - crates/dji-log-viewer/**
-      - crates/flight-*/**
-      - crates/dji-log-parser/**
+      - apps/app/**
+      - crates/dronerefly-*/**
+      - tests/**
       - .cargo/**
       - Cargo.toml
       - Cargo.lock
@@ -42,8 +41,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: viewer-clippy
-      - run: cargo clippy -p dji-log-viewer -p dji-log-viewer-app --all-targets -- -D warnings
-      - run: cargo clippy -p dji-log-viewer -p dji-log-viewer-app --all-targets --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo clippy -p dronerefly-player -p dronerefly-app --all-targets -- -D warnings
+      - run: cargo clippy -p dronerefly-player -p dronerefly-app --all-targets --target wasm32-unknown-unknown -- -D warnings
 
   test:
     name: Test (${{ matrix.os }})
@@ -61,7 +60,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: viewer-test
-      - run: cargo test -p dji-log-viewer -p dji-log-viewer-app
+      - run: cargo test -p dronerefly-player -p dronerefly-app
 
   # The build served on the web, as it will be deployed
   web:
@@ -79,9 +78,9 @@ jobs:
         with:
           tool: trunk
       - run: trunk build --release --cargo-profile web-release
-        working-directory: apps/viewer
+        working-directory: apps/app
       - name: Size of the build
-        working-directory: apps/viewer
+        working-directory: apps/app
         run: |
           wasm=$(ls dist/*.wasm)
           kb=$(( $(wc -c < "$wasm") / 1024 ))
@@ -90,5 +89,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: viewer-web
-          path: apps/viewer/dist
+          path: apps/app/dist
           retention-days: 14

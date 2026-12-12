@@ -1,8 +1,8 @@
 //! The viewer's events as a page gets them: a name in snake case and a JSON object
 
-use dji_log_viewer::ui::widgets::Tone;
-use dji_log_viewer::Event;
-use flight_session::CommandError;
+use dronerefly_player::ui::widgets::Tone;
+use dronerefly_player::Event;
+use dronerefly_session::CommandError;
 use serde_json::{json, Value};
 
 /// Its name and what it carries; `None` for an event of a newer viewer this version doesn't know
@@ -70,7 +70,7 @@ pub const NAMES: [&str; 14] = [
 
 #[cfg(test)]
 mod tests {
-    use flight_session::ErrorCode;
+    use dronerefly_session::ErrorCode;
 
     use super::*;
 
@@ -101,10 +101,10 @@ mod tests {
         for name in NAMES.iter().filter(|name| **name != "*") {
             assert!(typings.contains(&format!("\"{name}\"")), "{name}");
         }
-        for spec in dji_log_viewer::commands::commands() {
+        for spec in dronerefly_player::commands::commands() {
             assert!(typings.contains(&format!("\"{}\"", spec.id)), "{}", spec.id);
         }
-        for feature in dji_log_viewer::Feature::ALL {
+        for feature in dronerefly_player::Feature::ALL {
             let name = serde_json::to_value(feature).unwrap();
             assert!(typings.contains(&name.to_string()), "{name}");
         }

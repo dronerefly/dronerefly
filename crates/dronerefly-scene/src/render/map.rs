@@ -56,11 +56,11 @@ impl MapPainter {
         copy: &wgpu::PipelineLayout,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("flight-scene map"),
+            label: Some("dronerefly-scene map"),
             source: wgpu::ShaderSource::Wgsl(include_str!("map.wgsl").into()),
         });
         let uniforms = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("flight-scene map"),
+            label: Some("dronerefly-scene map"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -73,7 +73,7 @@ impl MapPainter {
             }],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("flight-scene map"),
+            label: Some("dronerefly-scene map"),
             bind_group_layouts: &[Some(&uniforms)],
             immediate_size: 0,
         });
@@ -115,7 +115,7 @@ impl MapPainter {
                 })
                 .collect();
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("flight-scene map"),
+                label: Some("dronerefly-scene map"),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
@@ -188,7 +188,7 @@ impl MapPainter {
             color: true,
         });
         let halve = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("flight-scene map mipmaps"),
+            label: Some("dronerefly-scene map mipmaps"),
             layout: Some(copy),
             vertex: wgpu::VertexState {
                 module: scene,
@@ -215,7 +215,7 @@ impl MapPainter {
         let target = |format| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
-                    label: Some("flight-scene map target"),
+                    label: Some("dronerefly-scene map target"),
                     size: wgpu::Extent3d {
                         width: MAP_TILE,
                         height: MAP_TILE,
@@ -252,7 +252,7 @@ impl MapPainter {
     ) -> wgpu::TextureView {
         let levels = MAP_TILE.ilog2() + 1;
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("flight-scene map tile"),
+            label: Some("dronerefly-scene map tile"),
             size: wgpu::Extent3d {
                 width: MAP_TILE,
                 height: MAP_TILE,
@@ -275,7 +275,7 @@ impl MapPainter {
         let drawing = &tile.drawing;
         let buffer = |contents: &[u8], usage| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("flight-scene map"),
+                label: Some("dronerefly-scene map"),
                 // A buffer can't be empty
                 contents: if contents.is_empty() {
                     &[0; 32]
@@ -317,7 +317,7 @@ impl MapPainter {
             wgpu::BufferUsages::UNIFORM,
         );
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("flight-scene map"),
+            label: Some("dronerefly-scene map"),
             layout: &self.uniforms,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
@@ -328,7 +328,7 @@ impl MapPainter {
         let [r, g, b, _] = linear(tile.palette.land());
         let first = level(0);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("flight-scene map tile"),
+            label: Some("dronerefly-scene map tile"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &self.color,
                 depth_slice: None,
@@ -393,7 +393,7 @@ impl MapPainter {
             let below = level(index);
             let source = image_group(device, images, sampler, &above);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("flight-scene map mipmap"),
+                label: Some("dronerefly-scene map mipmap"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &below,
                     depth_slice: None,

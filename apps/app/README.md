@@ -1,35 +1,39 @@
-# DJI Log Viewer
+# DroneRefly
 
 The viewer of DJI flight logs, on the desktop and in the browser from the same code (egui).
 
-This is the standalone app: the window, the app's menu, the files and the DJI key. The viewer itself (the panels, the layouts, the timeline and the theme) is the library `crates/dji-log-viewer`, which this app hosts.
+DroneRefly is its official name: the one of the stores, the site, the installer and the downloads
+(`DroneRefly-1.0.0.dmg`). Refly is the name it shows: under its icon, in the title bar and inside
+the app.
+
+This is the standalone app: the window, the app's menu, the files and the DJI key. The viewer itself (the panels, the layouts, the timeline and the theme) is the library `crates/dronerefly-player`, which this app hosts.
 
 ## Run
 
 On the desktop:
 
 ```sh
-cargo run -p dji-log-viewer-app --release
+cargo run -p dronerefly-app --release
 ```
 
-The DJI API key set in the settings goes to the system keychain. A debug build (`cargo run` without `--release`) keeps it instead in `dji-api-key.debug`, readable by the user only, in the app's settings folder (`~/Library/Application Support/dji-log-viewer` on macOS): each build is a new binary, which the macOS keychain would ask to allow on every run.
+The DJI API key set in the settings goes to the system keychain. A debug build (`cargo run` without `--release`) keeps it instead in `dji-api-key.debug`, readable by the user only, in the app's settings folder (`~/Library/Application Support/com.dronerefly.app` on macOS): each build is a new binary, which the macOS keychain would ask to allow on every run.
 
-As a macOS app, named DJI Log Viewer in the menu bar and the Dock, with
+As a macOS app, shown as Refly in the menu bar and the Dock, with
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager) (`cargo install cargo-packager --locked`):
 
 ```sh
-cd apps/viewer
-cargo packager --release   # target/release/DJI Log Viewer.app, and a .dmg
+cd apps/app
+cargo packager --release   # target/release/Refly.app, and a .dmg
 ```
 
 Run from `cargo run`, the app is named after its binary in the menu bar. Its icon,
 `assets/brand/icon@2x.png`, is drawn from the mark: `VIEWER_WRITE_ICON=1 cargo test -p
-dji-log-viewer-app the_bundles_icon` writes it again after a change to it.
+dronerefly-app the_bundles_icon` writes it again after a change to it.
 
 In the browser, with [trunk](https://trunkrs.dev) and the `wasm32-unknown-unknown` target:
 
 ```sh
-cd apps/viewer
+cd apps/app
 trunk serve            # http://127.0.0.1:8080
 trunk build --release --cargo-profile web-release   # the build CI checks, in dist/
 ```
@@ -49,8 +53,8 @@ the DJI API directly.
 On the desktop, three variables open a log and save a screenshot, then quit:
 
 ```sh
-VIEWER_OPEN=crates/dji-log-parser/tests/fixtures/v11_mavic2.txt VIEWER_AT=10 \
-VIEWER_SCREENSHOT=viewer.png cargo run -p dji-log-viewer-app
+VIEWER_OPEN=tests/fixtures/v11_mavic2.txt VIEWER_AT=10 \
+VIEWER_SCREENSHOT=viewer.png cargo run -p dronerefly-app
 ```
 
 The screenshot is taken once the log is open, the map drawn and the layout settled. It never reads the system keychain, which would ask to allow each new build: an encrypted log needs `DJI_API_KEY`.

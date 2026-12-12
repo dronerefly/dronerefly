@@ -2,8 +2,8 @@
 
 use egui::{Align, Layout, RichText};
 
-use dji_log_viewer::theme;
-use dji_log_viewer::ui::widgets::{self, Kind};
+use dronerefly_player::theme;
+use dronerefly_player::ui::widgets::{self, Kind};
 
 /// What the dialog was answered
 pub enum Answer {

@@ -5,10 +5,10 @@
 
 use std::sync::Arc;
 
-use flight_model::{Channel, FlightLog};
-use flight_scene::geo::{mercator, Area, Local, TileId};
-use flight_scene::math::Vec3;
-use flight_scene::{PathPoint, Pose, Track};
+use dronerefly_model::{Channel, FlightLog};
+use dronerefly_scene::geo::{mercator, Area, Local, TileId};
+use dronerefly_scene::math::Vec3;
+use dronerefly_scene::{PathPoint, Pose, Track};
 
 use super::look;
 use super::store::{Store, ALONG_ZOOM};

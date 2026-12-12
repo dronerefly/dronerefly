@@ -13,7 +13,7 @@ use dji_log_parser::record::osd::{FlightMode, GoHomeStatus, PositionSource, Wind
 use dji_log_parser::record::rc_display_field::RCModeSwitch;
 use dji_log_parser::record::rtk_difference::RtkSolution;
 use dji_log_parser::DJILog;
-use flight_model::{
+use dronerefly_model::{
     Aircraft, Angle, App, Axis, BatteryChannel, BatteryId, BatteryInfo, Channel, Direction, Event,
     EventKind, Flag, FlightData, FlightLog, Link, LogMeta, Reported, RtkChannel, Series, Severity,
     Source, StateCategory, StateValue, States, Stick, Timeline, Traffic, TrafficReport,

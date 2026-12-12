@@ -7,8 +7,8 @@
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
+use dronerefly_model::{Angle, BatteryChannel, BatteryId, Channel, Direction, FlightLog, Link};
 use egui::{vec2, Color32, CornerRadius, Galley, Painter, Pos2, Rect, Stroke, Ui, Vec2};
-use flight_model::{Angle, BatteryChannel, BatteryId, Channel, Direction, FlightLog, Link};
 
 use super::values::{Extremes, MapValue};
 use crate::ground::Channels;
@@ -1343,8 +1343,11 @@ pub(super) fn obstacle(
     }
     // The distance on the nearest row, outlined in the color of the nearest row lit
     let (number, unit) = (
-        widgets::number(units.convert(flight_model::Quantity::Length, distance), 1),
-        units.unit(flight_model::Quantity::Length),
+        widgets::number(
+            units.convert(dronerefly_model::Quantity::Length, distance),
+            1,
+        ),
+        units.unit(dronerefly_model::Quantity::Length),
     );
     let mut line = Line::default();
     line.value(painter, Some((number, unit)), None, 13.0);
@@ -1381,7 +1384,7 @@ pub(super) fn obstacle(
         ("obstacle ahead", "Obstacle ahead", Side::Below)
     };
     if let Some((response, _)) = hint::hovered(ui, area, id) {
-        let quantity = flight_model::Quantity::Length;
+        let quantity = dronerefly_model::Quantity::Length;
         let hint = Hint {
             title,
             values: vec![(

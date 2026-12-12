@@ -21,7 +21,7 @@ mod registry;
 mod session;
 
 pub use channels::Channels;
-pub use flight_import::Source;
+pub use dronerefly_import::Source;
 pub use registry::{command, commands, waiting};
 pub use session::{work, Changes, MaybeSend, Session};
 

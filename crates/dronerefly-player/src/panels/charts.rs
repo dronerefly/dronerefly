@@ -9,13 +9,13 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use egui::{Id, Stroke, Ui};
-use egui_plot::{AxisHints, Line, Plot, PlotPoints, Points, Polygon};
-use flight_model::{
+use dronerefly_model::{
     Angle, BatteryChannel, BatteryId, Channel, Direction, FlightLog, Link, Quantity, RtkChannel,
     Stick,
 };
-use flight_session::{Call, Session};
+use dronerefly_session::{Call, Session};
+use egui::{Id, Stroke, Ui};
+use egui_plot::{AxisHints, Line, Plot, PlotPoints, Points, Polygon};
 use serde_json::json;
 
 use super::pyramid::Pyramid;

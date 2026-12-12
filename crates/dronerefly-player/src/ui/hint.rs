@@ -41,7 +41,7 @@ pub enum Side {
 }
 
 /// Where the context keeps whether hints are shown, as the viewer sets it each frame
-const SHOWN: &str = "dji_log_viewer_hints_shown";
+const SHOWN: &str = "dronerefly_player_hints_shown";
 
 /// Shows the hints, or not, from this frame on
 pub fn set_shown(ctx: &egui::Context, shown: bool) {
