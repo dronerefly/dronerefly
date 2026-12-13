@@ -107,8 +107,13 @@ impl OrbitCamera {
     /// eye at the origin: the GPU then sees points from the eye, near the camera small and
     /// precise, as globes draw relative to the eye
     pub fn view_projection(&self, aspect: f32) -> Mat4 {
+        self.view_projection_from(aspect, self.near())
+    }
+
+    /// [`OrbitCamera::view_projection`] with its nearest plane that many meters from the eye:
+    /// points land at the same places of the image, whatever the plane
+    pub fn view_projection_from(&self, aspect: f32, near: f32) -> Mat4 {
         let view = Mat4::look_at([0.0; 3], math::scale(self.back(), -1.0), [0.0, 0.0, 1.0]);
-        let near = self.near();
         let far = self.distance * 20.0 + 50_000.0;
         Mat4::perspective(FOV_Y, aspect.max(0.01), near, far).mul(&view)
     }
@@ -240,8 +245,8 @@ impl OrbitCamera {
         None
     }
 
-    /// The nearest plane of the view, in meters from the eye
-    fn near(&self) -> f32 {
+    /// The nearest plane of the view, in meters from the eye: by how far it looks
+    pub fn near(&self) -> f32 {
         (self.distance * 0.01).max(0.1)
     }
 

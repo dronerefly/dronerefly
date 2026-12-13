@@ -34,6 +34,48 @@ const HAZE: [u8; 4] = [0x2a, 0x5c, 0xd8, 0xff];
 /// most, for a walk through it at each pixel
 const AIR_FROM: (f32, f32) = (8_000.0, 24_000.0);
 
+/// The share of the eye's height above the land under it that the nearest plane of the view
+/// is at, at the most: the ground at the eye's feet stays in the view wherever it looks, on
+/// slopes too
+const NEAR_OF_HEIGHT: f32 = 0.5;
+
+/// The nearest plane of a frame's view, in meters from the eye: the camera's, by how far it
+/// looks, or nearer for an eye close to the land. A pilot's eyes look at an aircraft hundreds
+/// of meters away from under two meters above the ground: the camera's plane would cut the
+/// ground before them out of the view.
+fn near_plane(frame: &Frame) -> f32 {
+    let camera = &frame.camera;
+    if frame.globe > 0.0 {
+        return camera.near();
+    }
+    let eye = camera.eye();
+    // The land under the eye, on the sharpest of its tiles
+    let under = frame
+        .land
+        .iter()
+        .filter_map(|piece| {
+            let terrain = &piece.terrain;
+            let [west, north, east, south] = frame.local.tile_edges(terrain.id);
+            let (u, v) = (
+                (eye[0] - west) / (east - west),
+                (north - eye[1]) / (north - south),
+            );
+            ((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v))
+                .then(|| (terrain.id.z, terrain.height_at_uv(u as f32, v as f32)))
+        })
+        .max_by_key(|(zoom, _)| *zoom);
+    near_above(camera.near(), under.map(|(_, land)| eye[2] as f32 - land))
+}
+
+/// The nearest plane of a view whose camera has it at `near`, for an eye that many meters
+/// above the land under it, where there is some
+fn near_above(near: f32, above: Option<f32>) -> f32 {
+    match above {
+        Some(above) => near.min((above * NEAR_OF_HEIGHT).max(0.1)),
+        None => near,
+    }
+}
+
 /// From 0 below `from` to 1 above `to`, smoothly
 fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
     let t = ((x - from) / (to - from).max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
@@ -97,7 +139,7 @@ impl Renderer {
         // From the eye: each draw moved by the way from the eye to where its vertices are
         // from, worked out here in full precision, and widened from the scale of its own frame
         // to the camera's
-        let view_proj = camera.view_projection(aspect);
+        let view_proj = camera.view_projection_from(aspect, near_plane(frame));
         let eye = camera.eye();
         let placed = |placement: Placement| {
             let [x, y] = placement.offset;
@@ -644,6 +686,17 @@ fn send(
 mod tests {
     use super::*;
     use crate::camera::TOP;
+
+    #[test]
+    fn the_nearest_plane_comes_nearer_for_an_eye_close_to_the_land() {
+        // A pilot's eyes, looking at an aircraft 555 m away: the ground at their feet is seen
+        assert_eq!(near_above(5.55, Some(1.7)), 0.85);
+        // High over the land, or over none: the camera's
+        assert_eq!(near_above(5.55, Some(300.0)), 5.55);
+        assert_eq!(near_above(5.55, None), 5.55);
+        // Under the land, as before it settles on it: never at the eye itself
+        assert_eq!(near_above(5.55, Some(-3.0)), 0.1);
+    }
 
     #[test]
     fn the_air_shows_only_where_the_view_sees_far() {
