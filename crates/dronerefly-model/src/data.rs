@@ -2,6 +2,8 @@
 
 use serde::Serialize;
 
+use crate::Quantity;
+
 /// The values of a sampled channel, one per frame. Missing values are NaN.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum Series {
@@ -172,8 +174,22 @@ pub struct Event {
     pub t: f64,
     pub kind: EventKind,
     pub severity: Severity,
-    /// The app's text, for tips and warnings; what the aircraft did, for an automatic action
+    /// The app's text, for tips and warnings; what the aircraft did, for an automatic action;
+    /// what happened, for an event found in the channels. A value is written in place of `{}`
     pub message: Option<String>,
+    /// A measure the message tells, stored in its SI unit, for the reader to show in theirs
+    pub value: Option<(Quantity, f64)>,
+}
+
+impl Event {
+    /// The message, its value written by `format` in place of `{}`; none without a message
+    pub fn text(&self, format: impl Fn(Quantity, f64) -> String) -> Option<String> {
+        let message = self.message.as_deref()?;
+        Some(match self.value {
+            Some((quantity, value)) => message.replacen("{}", &format(quantity, value), 1),
+            None => message.to_owned(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -187,6 +203,22 @@ pub enum EventKind {
     Landing,
     LowBattery,
     CriticalBattery,
+    /// A change of flight mode
+    FlightMode,
+    /// A step of a return home
+    ReturnHome,
+    /// The home point recorded or moved
+    HomePoint,
+    /// A setting changed in flight: return home height, height limit
+    Setting,
+    /// The charge going under a ten percent mark
+    BatteryLevel,
+    /// The farthest point from home
+    Farthest,
+    /// The aircraft flying without its GNSS position
+    GnssUnused,
+    /// Frames missing in the air: the app lost the aircraft's signal
+    SignalLost,
     /// What the aircraft did by itself: return home or land on a low battery, a lost signal, a
     /// failure; the message tells which
     AutomaticAction,

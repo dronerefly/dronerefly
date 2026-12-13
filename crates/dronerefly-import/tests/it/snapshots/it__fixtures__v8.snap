@@ -7,10 +7,24 @@ expression: digest(& import(stringify! (v8)))
     "landings": 0,
     "photos": 0,
     "takeoffs": 1,
-    "tips": 7,
+    "tips": 0,
     "videos": 4,
     "warnings": 2
   },
+  "found": [
+    "0.3 Info Home point recorded",
+    "34.2 Info Flight mode: Sport",
+    "113.3 Info Battery at 70%",
+    "270.3 Info Battery at 60%",
+    "313.2 Info Farthest from home: 292 m, battery at 57%",
+    "396.3 Info Battery at 50%",
+    "552.3 Info Battery at 40%",
+    "633.6 Info Flight mode: P-GPS",
+    "666.4 Info Flight mode: Sport",
+    "696.3 Info Battery at 30%",
+    "839.0 Info Flight mode: P-GPS",
+    "855.3 Info Battery at 20%"
+  ],
   "frames": 8984,
   "gaps": 20,
   "meta": {

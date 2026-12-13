@@ -7,10 +7,14 @@ expression: digest(& import(stringify! (v4)))
     "landings": 1,
     "photos": 1,
     "takeoffs": 1,
-    "tips": 5,
+    "tips": 2,
     "videos": 0,
     "warnings": 0
   },
+  "found": [
+    "1.0 Info Home point recorded",
+    "57.9 Info Farthest from home: 11 m, battery at 84%"
+  ],
   "frames": 857,
   "gaps": 0,
   "meta": {

@@ -6,11 +6,12 @@ use egui::{Align2, CornerRadius, Sense, Ui, Vec2};
 use serde_json::json;
 
 use crate::theme;
+use crate::units::Units;
 
 const ROW_HEIGHT: f32 = 22.0;
 
 #[profiling::function]
-pub fn ui(ui: &mut Ui, flight: &FlightLog, playhead: f64, calls: &mut Vec<Call>) {
+pub fn ui(ui: &mut Ui, flight: &FlightLog, playhead: f64, units: Units, calls: &mut Vec<Call>) {
     let start = flight.timeline.t.first().copied().unwrap_or(0.0);
     // The last event at or before the playhead
     let current = flight
@@ -24,7 +25,7 @@ pub fn ui(ui: &mut Ui, flight: &FlightLog, playhead: f64, calls: &mut Vec<Call>)
         .show_rows(ui, ROW_HEIGHT, flight.events.len(), |ui, rows| {
             for index in rows {
                 let event = &flight.events[index];
-                if row(ui, event, event.t - start, current == Some(index)) {
+                if row(ui, event, event.t - start, current == Some(index), units) {
                     calls.push(Call::new("playback_seek", json!({ "t": event.t })));
                 }
             }
@@ -32,10 +33,11 @@ pub fn ui(ui: &mut Ui, flight: &FlightLog, playhead: f64, calls: &mut Vec<Call>)
 }
 
 /// One event; true when clicked
-fn row(ui: &mut Ui, event: &Event, since_start: f64, current: bool) -> bool {
+fn row(ui: &mut Ui, event: &Event, since_start: f64, current: bool, units: Units) -> bool {
     let size = Vec2::new(ui.available_width(), ROW_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let text = event.message.as_deref().unwrap_or(kind_label(event.kind));
+    let text = text(event, units);
+    let text = text.as_str();
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
     let painter = ui.painter();
     let radius = CornerRadius::same(theme::CONTROL_RADIUS);
@@ -97,5 +99,23 @@ pub fn kind_label(kind: EventKind) -> &'static str {
         EventKind::LowBattery => "Low battery",
         EventKind::CriticalBattery => "Critical battery",
         EventKind::AutomaticAction => "Automatic action",
+        EventKind::FlightMode => "Flight mode",
+        EventKind::ReturnHome => "Return home",
+        EventKind::HomePoint => "Home point",
+        EventKind::Setting => "Setting",
+        EventKind::BatteryLevel => "Battery level",
+        EventKind::Farthest => "Farthest from home",
+        EventKind::GnssUnused => "GNSS unused",
+        EventKind::SignalLost => "Signal lost",
     }
+}
+
+/// What an event says, its value in the user's units, or else the name of its kind
+pub fn text(event: &Event, units: Units) -> String {
+    event
+        .text(|quantity, value| {
+            let shown = units.convert(quantity, value);
+            format!("{shown:.0} {}", units.unit(quantity))
+        })
+        .unwrap_or_else(|| kind_label(event.kind).to_owned())
 }

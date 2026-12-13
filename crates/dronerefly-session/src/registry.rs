@@ -339,6 +339,14 @@ const EVENT_KINDS: &[(&str, EventKind)] = &[
     ("low_battery", EventKind::LowBattery),
     ("critical_battery", EventKind::CriticalBattery),
     ("automatic_action", EventKind::AutomaticAction),
+    ("flight_mode", EventKind::FlightMode),
+    ("return_home", EventKind::ReturnHome),
+    ("home_point", EventKind::HomePoint),
+    ("setting", EventKind::Setting),
+    ("battery_level", EventKind::BatteryLevel),
+    ("farthest", EventKind::Farthest),
+    ("gnss_unused", EventKind::GnssUnused),
+    ("signal_lost", EventKind::SignalLost),
 ];
 
 fn event_kind(params: &Value) -> Result<Option<EventKind>, CommandError> {
@@ -651,7 +659,12 @@ fn event_json(event: &Event) -> Value {
         "t": event.t,
         "kind": kind_id(event.kind),
         "severity": event.severity,
-        "message": event.message,
+        // The value written in its SI unit, and given apart for a reader to convert it
+        "message": event.text(|quantity, value| format!("{value:.0} {}", quantity.unit())),
+        "value": event.value.map(|(quantity, value)| json!({
+            "value": value,
+            "unit": quantity.unit(),
+        })),
     })
 }
 

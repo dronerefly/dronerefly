@@ -7,10 +7,16 @@ expression: digest(& import(stringify! (v11_mavic2enterprise)))
     "landings": 1,
     "photos": 0,
     "takeoffs": 1,
-    "tips": 5,
+    "tips": 0,
     "videos": 1,
     "warnings": 3
   },
+  "found": [
+    "0.4 Info Home point recorded",
+    "41.4 Info Battery at 80%",
+    "126.1 Info Farthest from home: 478 m, battery at 75%",
+    "187.4 Info Battery at 70%"
+  ],
   "frames": 2052,
   "gaps": 0,
   "meta": {

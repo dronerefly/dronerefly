@@ -832,6 +832,7 @@ fn events(frames: &[Frame]) -> Vec<Event> {
             kind,
             severity,
             message: message.map(str::to_owned),
+            value: None,
         })
     };
     let mut previous: Option<&Frame> = None;
@@ -955,9 +956,12 @@ fn traffic(frames: &[Frame]) -> Vec<TrafficReport> {
     reports
 }
 
-/// The messages the parser joined in one text
+/// The messages the parser joined in one text, but the changes of flight mode it adds itself
+/// under the names of its enum: the model finds them under the names the apps show
 fn messages(text: &str) -> impl Iterator<Item = &str> {
-    text.split("; ").map(str::trim).filter(|m| !m.is_empty())
+    text.split("; ")
+        .map(str::trim)
+        .filter(|m| !m.is_empty() && !m.starts_with("Flight mode changed to "))
 }
 
 fn meta(log: &DJILog, frames: &[Frame]) -> LogMeta {

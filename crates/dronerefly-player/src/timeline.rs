@@ -9,6 +9,7 @@ use serde_json::json;
 use crate::theme;
 use crate::ui::icons::Icon;
 use crate::ui::widgets;
+use crate::units::Units;
 
 /// The radius of the playhead on the time bar
 const KNOB_RADIUS: f32 = 6.0;
@@ -24,7 +25,7 @@ pub const SPEEDS: [(f64, &str); 6] = [
 ];
 
 /// Draws the timeline, and gives the commands it asks for
-pub fn ui(session: &Session, ui: &mut Ui) -> Vec<Call> {
+pub fn ui(session: &Session, units: Units, ui: &mut Ui) -> Vec<Call> {
     let flight = session.flight().cloned();
     let mut calls = Vec::new();
     ui.add_enabled_ui(flight.is_some(), |ui| {
@@ -87,7 +88,7 @@ pub fn ui(session: &Session, ui: &mut Ui) -> Vec<Call> {
                     ));
                 }
                 ui.add_space(8.0);
-                if let Some(t) = scrubber(ui, flight.as_deref(), session.playhead()) {
+                if let Some(t) = scrubber(ui, flight.as_deref(), session.playhead(), units) {
                     calls.push(Call::new("playback_seek", json!({ "t": t })));
                 }
             });
@@ -97,7 +98,7 @@ pub fn ui(session: &Session, ui: &mut Ui) -> Vec<Call> {
 }
 
 /// The time bar and the playhead. Returns the time clicked or dragged to.
-fn scrubber(ui: &mut Ui, flight: Option<&FlightLog>, playhead: f64) -> Option<f64> {
+fn scrubber(ui: &mut Ui, flight: Option<&FlightLog>, playhead: f64, units: Units) -> Option<f64> {
     let size = Vec2::new(ui.available_width(), theme::CONTROL_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     response
@@ -140,7 +141,7 @@ fn scrubber(ui: &mut Ui, flight: Option<&FlightLog>, playhead: f64) -> Option<f6
     };
     if let Some(pointer) = pointer {
         let x = pointer.x.clamp(bar.left(), bar.right());
-        response = hover(ui, response, flight, bar, x, start, end);
+        response = hover(ui, response, flight, bar, x, start..end, units);
     }
     if response.dragged() {
         // Kept while the drag goes beyond the bar
@@ -161,9 +162,10 @@ fn hover(
     flight: &FlightLog,
     bar: Rect,
     x: f32,
-    start: f64,
-    end: f64,
+    span: std::ops::Range<f64>,
+    units: Units,
 ) -> egui::Response {
+    let std::ops::Range { start, end } = span;
     let t_of =
         |x: f32| start + f64::from((x - bar.left()) / bar.width()).clamp(0.0, 1.0) * (end - start);
     let x_of = |t: f64| bar.left() + ((t - start) / (end - start)) as f32 * bar.width();
@@ -195,10 +197,7 @@ fn hover(
         let mono = theme::mono(11.0);
         match near {
             Some(event) => {
-                let text = event
-                    .message
-                    .as_deref()
-                    .unwrap_or(crate::panels::event_label(event.kind));
+                let text = crate::panels::event_text(event, units);
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(time).font(mono).color(theme::ink_3()));
                     ui.label(egui::RichText::new(text).color(severity_color(event.severity)));

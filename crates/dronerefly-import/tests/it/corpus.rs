@@ -112,6 +112,10 @@ fn corpus() {
             "version": log.meta.source.format_version,
             "summary": s,
             "cells": cells,
+            "events": log.events.iter().fold(std::collections::BTreeMap::new(), |mut counts, e| {
+                *counts.entry(format!("{:?}", e.kind)).or_insert(0) += 1;
+                counts
+            }),
         }));
     }
 

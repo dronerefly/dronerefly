@@ -44,6 +44,14 @@ fn digest(log: &FlightLog) -> Value {
             "takeoffs": count(EventKind::Takeoff),
             "landings": count(EventKind::Landing),
         },
+        // The events the model finds in the channels, as the reader sees them in meters
+        "found": log.events.iter().filter(|e| matches!(e.kind,
+            EventKind::FlightMode | EventKind::ReturnHome | EventKind::HomePoint
+            | EventKind::Setting | EventKind::BatteryLevel | EventKind::Farthest
+            | EventKind::GnssUnused | EventKind::SignalLost | EventKind::AutomaticAction))
+            .map(|e| format!("{:.1} {:?} {}", e.t, e.severity,
+                e.text(|_, v| format!("{v:.0} m")).unwrap_or_default()))
+            .collect::<Vec<_>>(),
         // The ADS-B reports, and the aircraft by their addresses: each of 6 hexadecimal digits
         "traffic": {
             "reports": log.traffic.len(),

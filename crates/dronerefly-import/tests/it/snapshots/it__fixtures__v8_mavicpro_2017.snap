@@ -7,10 +7,24 @@ expression: digest(& import(stringify! (v8_mavicpro_2017)))
     "landings": 0,
     "photos": 2,
     "takeoffs": 1,
-    "tips": 20,
+    "tips": 9,
     "videos": 2,
     "warnings": 4
   },
+  "found": [
+    "106.6 Info Battery at 90%",
+    "126.5 Info Farthest from home: 477 m, battery at 89%",
+    "208.0 Info Flight mode: TapFly",
+    "245.4 Info Battery at 80%",
+    "247.9 Info Flight mode: P-GPS",
+    "257.1 Info Flight mode: TapFly",
+    "294.1 Info Flight mode: P-GPS",
+    "350.4 Info Flight mode: Go home",
+    "350.4 Info Return home: aligning",
+    "352.5 Info Return home: ascending",
+    "359.4 Info Return home: cruising",
+    "400.4 Info Battery at 70%"
+  ],
   "frames": 4515,
   "gaps": 0,
   "meta": {

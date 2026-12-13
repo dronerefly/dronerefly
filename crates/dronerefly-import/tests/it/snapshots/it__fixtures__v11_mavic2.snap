@@ -7,10 +7,13 @@ expression: digest(& import(stringify! (v11_mavic2)))
     "landings": 1,
     "photos": 0,
     "takeoffs": 1,
-    "tips": 5,
+    "tips": 0,
     "videos": 0,
     "warnings": 6
   },
+  "found": [
+    "10.6 Info Height limit: 120 m"
+  ],
   "frames": 252,
   "gaps": 0,
   "meta": {

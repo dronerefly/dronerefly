@@ -20,6 +20,7 @@ mod details;
 mod events;
 pub mod frames;
 pub use events::kind_label as event_label;
+pub use events::text as event_text;
 pub mod map;
 mod proximity;
 mod pyramid;
@@ -678,7 +679,7 @@ impl Behavior<Pane> for Panels<'_> {
                     proximity::ui(ui, flight, self.session.playhead(), self.units)
                 }
                 (Pane::Events, Some(flight)) => {
-                    events::ui(ui, flight, self.session.playhead(), self.calls)
+                    events::ui(ui, flight, self.session.playhead(), self.units, self.calls)
                 }
                 (Pane::Details, Some(flight)) => {
                     details::ui(ui, flight, self.units, self.hide_serials)

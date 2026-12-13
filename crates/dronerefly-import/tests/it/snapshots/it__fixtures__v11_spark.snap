@@ -7,10 +7,22 @@ expression: digest(& import(stringify! (v11_spark)))
     "landings": 1,
     "photos": 0,
     "takeoffs": 1,
-    "tips": 11,
+    "tips": 1,
     "videos": 1,
     "warnings": 1
   },
+  "found": [
+    "1.3 Info Height limit: 5 m",
+    "22.3 Info Height limit: 30 m",
+    "30.3 Info Height limit: 80 m",
+    "85.3 Info Battery at 50%",
+    "137.5 Info Farthest from home: 185 m, battery at 46%",
+    "150.8 Info Flight mode: Sport",
+    "194.7 Info Flight mode: P-GPS",
+    "196.3 Info Battery at 40%",
+    "264.6 Info Flight mode: Sport",
+    "283.3 Info Battery at 30%"
+  ],
   "frames": 3042,
   "gaps": 0,
   "meta": {

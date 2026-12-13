@@ -15,6 +15,7 @@ pub mod alerts;
 pub mod cells;
 mod channel;
 mod data;
+mod generated;
 mod meta;
 mod phases;
 mod summary;
@@ -137,12 +138,21 @@ impl FlightLog {
             airborne.as_deref().unwrap_or_default(),
             states.get(&Channel::FlightMode),
         );
+        let found = generated::events(&generated::Sources {
+            timeline: &timeline,
+            series: &series,
+            states: &states,
+            airborne: airborne.as_deref(),
+            events: &events,
+        });
+        events.extend(found);
         for segment in airborne.iter().flatten() {
             events.push(Event {
                 t: timeline.t[segment.start],
                 kind: EventKind::Takeoff,
                 severity: Severity::Info,
                 message: None,
+                value: None,
             });
             // A log that ends in the air has no landing
             if segment.end < timeline.len() {
@@ -151,6 +161,7 @@ impl FlightLog {
                     kind: EventKind::Landing,
                     severity: Severity::Info,
                     message: None,
+                    value: None,
                 });
             }
         }
@@ -456,6 +467,7 @@ mod tests {
                 kind: EventKind::Photo,
                 severity: Severity::Info,
                 message: None,
+                value: None,
             }],
             ..FlightData::default()
         })
@@ -475,9 +487,16 @@ mod tests {
     fn takeoff_and_landing_are_events() {
         let log = flight();
         let kinds: Vec<EventKind> = log.events.iter().map(|e| e.kind).collect();
+        // The flight goes into waypoints and back: changes of mode
         assert_eq!(
             kinds,
-            [EventKind::Takeoff, EventKind::Photo, EventKind::Landing]
+            [
+                EventKind::Takeoff,
+                EventKind::Photo,
+                EventKind::FlightMode,
+                EventKind::FlightMode,
+                EventKind::Landing
+            ]
         );
         assert_eq!(log.phase_at(30.0), Some(Phase::Flight));
         assert_eq!(log.phase_at(55.0), Some(Phase::Ground));

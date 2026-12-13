@@ -7,10 +7,11 @@ expression: digest(& import(stringify! (v9_inspire1)))
     "landings": 0,
     "photos": 1,
     "takeoffs": 0,
-    "tips": 4,
+    "tips": 1,
     "videos": 0,
     "warnings": 1
   },
+  "found": [],
   "frames": 258,
   "gaps": 12,
   "meta": {

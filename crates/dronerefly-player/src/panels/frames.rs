@@ -502,10 +502,7 @@ pub fn ui(
             let response = if over_mark {
                 response.on_hover_ui_at_pointer(|ui| {
                     for event in events {
-                        let text = event
-                            .message
-                            .as_deref()
-                            .unwrap_or(events::kind_label(event.kind));
+                        let text = events::text(event, units);
                         ui.label(
                             egui::RichText::new(text)
                                 .font(theme::body(12.0))

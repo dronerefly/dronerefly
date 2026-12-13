@@ -7,10 +7,17 @@ expression: digest(& import(stringify! (v8_mavicpro)))
     "landings": 1,
     "photos": 0,
     "takeoffs": 1,
-    "tips": 6,
+    "tips": 1,
     "videos": 0,
     "warnings": 5
   },
+  "found": [
+    "155.0 Info Battery at 60%",
+    "263.2 Info Battery at 50%",
+    "320.3 Info Farthest from home: 152 m, battery at 45%",
+    "372.5 Info Battery at 40%",
+    "495.8 Info Battery at 30%"
+  ],
   "frames": 4981,
   "gaps": 0,
   "meta": {
