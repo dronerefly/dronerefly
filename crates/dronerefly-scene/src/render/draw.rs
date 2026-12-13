@@ -315,15 +315,18 @@ impl Renderer {
         }
         // The track's, bent from its frame
         let track_origin = layer.map_or([0.0; 4], |layer| bent(&layer.track.origin));
+        // As high over the ground as the style has them
+        let risen = style.track_risen.clamp(0.0, 1.0);
         let track_uniforms = |color: [f32; 4], width: f32| {
             let mut u = uniforms(flown, color, width);
             u.origin = track_origin;
+            u.tint = [0.0, 0.0, 0.0, risen];
             u
         };
-        write(
-            &slots.curtain,
-            track_uniforms([0.0, 0.0, 0.0, style.curtain_shown], 0.0),
-        );
+        // The curtain rises as the buildings do, by the light's last value
+        let mut curtain = track_uniforms([0.0, 0.0, 0.0, style.curtain_shown], 0.0);
+        curtain.light[3] = risen;
+        write(&slots.curtain, curtain);
         // Lines take their opacity from the light's last value, below one
         let faded = |mut u: Uniforms, opacity: f32| {
             if opacity < 1.0 {

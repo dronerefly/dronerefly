@@ -71,6 +71,10 @@ pub struct Style {
     pub curtain_shown: f32,
     /// How much of the track shows, from 0 to 1: to fade it in and out
     pub track_shown: f32,
+    /// How high the track and its curtain stand over the ground under them, from 0 to 1: 1 at
+    /// their heights, 0 on the ground, seen from the top as a 2D map, where the track drawn at
+    /// its height would slide over the land as the view moves
+    pub track_risen: f32,
     /// Pixels on the screen for a unit of the models, whatever their distance: the aircraft is
     /// about two units wide
     pub model_pixels: f32,
@@ -195,6 +199,8 @@ pub struct Shot {
     pub t: f64,
     /// In the frame of its flight's track, its height above the sea
     pub position: Vec3,
+    /// The height of the land under it, above the sea
+    pub floor: f32,
     /// The gimbal's pitch, up positive, and its heading clockwise from the north
     pub pitch: f32,
     pub heading: f32,

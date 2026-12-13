@@ -103,7 +103,8 @@ impl Renderer {
         let terrain_attributes = attributes(&[Float32x4]);
         let solid_attributes = attributes(&[Float32x3, Float32x3, Unorm8x4]);
         let building_attributes = attributes(&[Float32x3, Float32x3, Unorm8x4, Float32]);
-        let line_attributes = attributes(&[Float32x3, Float32x3, Float32x2, Unorm8x4, Float32]);
+        let line_attributes =
+            attributes(&[Float32x3, Float32x3, Float32x2, Unorm8x4, Float32, Float32x2]);
         // A photo's instance, after the vertex's three: its model's columns and its opacity
         let photo_attributes: Vec<wgpu::VertexAttribute> =
             attributes(&[Float32x4, Float32x4, Float32x4, Float32x4, Float32])
@@ -226,12 +227,13 @@ impl Renderer {
             color: true,
             instance: None,
         });
+        // Sinking onto the ground with the track, as the buildings rise from theirs
         let curtain = pipeline(Spec {
             layout: &solid_layout,
-            vertex: "vs_solid",
+            vertex: "vs_building",
             fragment: "fs_curtain",
-            attributes: &solid_attributes,
-            stride: std::mem::size_of::<SolidVertex>() as u64,
+            attributes: &building_attributes,
+            stride: std::mem::size_of::<BuildingVertex>() as u64,
             blend: Some(premultiplied),
             depth_write: false,
             cull: None,

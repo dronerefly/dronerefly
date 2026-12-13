@@ -34,7 +34,8 @@ use dronerefly_scene::math;
 use dronerefly_scene::tiles::Sight;
 use dronerefly_scene::vector::style::Palette;
 use dronerefly_scene::{
-    FlightArc, FlightLayer, Frame, OrbitCamera, PathPoint, Photos, Renderer, Track, TrackShown,
+    FlightArc, FlightLayer, Frame, OrbitCamera, PathPoint, Photos, Pose, Renderer, Shot, Track,
+    TrackShown,
 };
 use egui::{CursorIcon, PointerButton, Pos2, Rect, Sense, Ui};
 
@@ -89,7 +90,7 @@ const AIRCRAFT_WIDTH: f32 = 0.45;
 const CLEARANCE: f32 = 4.0;
 /// The tilt the camera takes from a 2D map
 const TILT: f32 = 0.7;
-/// Radians under the top where the buildings start to sink and the curtain to fade
+/// Radians under the top where the curtain starts to fade and the flight to sink onto the land
 const FLATTEN: f32 = 0.25;
 /// Radians under the top where the camera is taken as looking straight down, and where a
 /// tilt let go so near the top ends at the top
@@ -117,6 +118,14 @@ const ZOOM_END: f64 = 0.2;
 /// How high the land under the pointer may be, as a share of the eye's height over the target,
 /// for a zoom to keep its height: higher, the level of the target, as MapLibre's
 const ZOOM_HIGHEST: f32 = 0.9;
+
+/// Photos sunk toward the land: the photos, how high they stand, from 0 to 1, and as drawn
+type Sunk = (Arc<[Shot]>, f32, Arc<[Shot]>);
+
+/// A height above the sea as drawn `risen` from the `floor` under it, from 0 on it to 1 at it
+fn sink(height: f32, floor: f32, risen: f32) -> f32 {
+    floor + (height - floor) * risen
+}
 
 /// How flat the scene is drawn for a tilt: 0 as it stands, 1 from the top, as a 2D map
 fn flatness(pitch: f32) -> f32 {
@@ -258,6 +267,8 @@ pub struct SceneView {
     look: [f32; 2],
     /// While the wheel or a pinch zooms: the height of the land it zooms toward
     zooming: Option<Zooming>,
+    /// The photos as last drawn sunk toward the land
+    sunk_shots: Option<Sunk>,
     /// The last moves of a pan, and once let go, the pan going on by itself
     pans: coast::Moves,
     coast: Option<coast::Coast>,
@@ -310,6 +321,7 @@ impl SceneView {
             shown: None,
             switch: None,
             outside: 1.0,
+            sunk_shots: None,
             curtained: 1.0,
             look: [0.0; 2],
             zooming: None,
@@ -360,6 +372,34 @@ impl SceneView {
             moved(camera);
         }
         self.local = to;
+    }
+
+    /// The photos sunk toward the land under them as the flight is, `risen` from 0 on it to 1
+    /// at their heights: the same ones while they stand as high, so that the scene is drawn
+    /// again only as they move
+    fn sunk_shots(&mut self, shots: Arc<[Shot]>, risen: f32) -> Arc<[Shot]> {
+        if risen >= 1.0 {
+            self.sunk_shots = None;
+            return shots;
+        }
+        if let Some((of, at, sunk)) = &self.sunk_shots {
+            if Arc::ptr_eq(of, &shots) && *at == risen {
+                return sunk.clone();
+            }
+        }
+        let sunk: Arc<[Shot]> = shots
+            .iter()
+            .map(|shot| Shot {
+                position: [
+                    shot.position[0],
+                    shot.position[1],
+                    sink(shot.position[2], shot.floor, risen),
+                ],
+                ..*shot
+            })
+            .collect();
+        self.sunk_shots = Some((shots, risen, sunk.clone()));
+        sunk
     }
 
     /// Whether the camera looks straight down, as a 2D map, or is going there
@@ -1078,6 +1118,13 @@ fn draw(
     } else {
         1.0 - flatness(camera.pitch)
     };
+    // And the flight sinks onto the land under it: drawn at its heights from the top, it would
+    // slide over the land as the view moves, but over its place at the middle of the view
+    let sunk = |mut pose: Pose| {
+        pose.position[2] = sink(pose.position[2], pose.floor, stands);
+        pose
+    };
+    let shots = shots.map(|shots| view.sunk_shots(shots, stands));
 
     // Seen from too high, the buildings are specks: they sink, and none is fetched. Those
     // built are kept, to rise again as the view comes near
@@ -1178,7 +1225,7 @@ fn draw(
                 if !input.camera {
                     pose.gimbal = None;
                 }
-                pose
+                sunk(pose)
             }),
             home,
             photos: photos.clone().filter(|_| pinholes),
@@ -1208,6 +1255,7 @@ fn draw(
                 stands * outside * curtained
             };
             style.track_shown = outside;
+            style.track_risen = stands;
             if view.mode == MapCamera::Pilot {
                 style.model_meters = Some(AIRCRAFT_WIDTH);
             }
@@ -1249,6 +1297,7 @@ fn draw(
         .iter()
         .find(|r| r.span.contains(&input.playhead))
         .filter(|_| input.camera && !inside && globe.transition <= 0.0);
+    let aircraft = aircraft.map(sunk);
     if let (Some(recording), Some(pose)) = (recording, &aircraft) {
         // Its dot blinks while the playback runs, as a recorder's light
         let lit = !input.playing || ui.input(|i| i.time).fract() < 0.5;
@@ -1284,7 +1333,7 @@ fn draw(
         photos
             .as_ref()
             .and_then(|photos| captures::pick(&camera, &globe, &track, photos, rect, at))
-            .or_else(|| overlay::pick(&camera, &globe, &track, rect, at, shown))
+            .or_else(|| overlay::pick(&camera, &globe, &track, rect, at, shown, stands))
     };
     if let Some(at) = pointer {
         return picked(at);
@@ -1502,6 +1551,34 @@ mod tests {
         assert_eq!(flatness(TOP), 1.0);
         let half = flatness(TOP - FLATTEN / 2.0);
         assert!(half > 0.3 && half < 0.7);
+    }
+
+    #[test]
+    fn the_flight_sinks_onto_the_land_under_it_from_the_top() {
+        // 100 meters over land at 500
+        let height = |pitch: f32| sink(600.0, 500.0, 1.0 - flatness(pitch));
+        assert_eq!(height(TILT), 600.0);
+        assert_eq!(height(TOP), 500.0);
+        let half = height(TOP - FLATTEN / 2.0);
+        assert!(half > 530.0 && half < 570.0);
+    }
+
+    #[test]
+    fn the_photos_sink_with_the_track_and_are_kept_while_they_stand_as_high() {
+        let mut view = view();
+        let shots: Arc<[Shot]> = Arc::from(vec![Shot {
+            t: 0.0,
+            position: [1.0, 2.0, 600.0],
+            floor: 500.0,
+            pitch: 0.0,
+            heading: 0.0,
+            attitude: [0.0; 3],
+        }]);
+        assert!(Arc::ptr_eq(&view.sunk_shots(shots.clone(), 1.0), &shots));
+        let flat = view.sunk_shots(shots.clone(), 0.0);
+        assert_eq!(flat[0].position, [1.0, 2.0, 500.0]);
+        assert!(Arc::ptr_eq(&view.sunk_shots(shots.clone(), 0.0), &flat));
+        assert_eq!(view.sunk_shots(shots, 0.5)[0].position[2], 550.0);
     }
 
     #[test]

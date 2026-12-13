@@ -22,7 +22,8 @@ struct Uniforms {
     // The camera's target from the eye, and the meters from it where the land starts to fade
     // and where it is gone
     fog: vec4<f32>,
-    // A color the imagery is mixed with, linear, by its alpha
+    // A color the imagery is mixed with, linear, by its alpha. The track's lines: how high they
+    // stand over the ground, from 0 on it to 1 at their heights, in the last value
     tint: vec4<f32>,
     // The terrain: the area of it drawn, in its texture coordinates, west, north, east, south
     clip: vec4<f32>,
@@ -448,6 +449,9 @@ struct LineOut {
     @location(1) @interpolate(linear) along: f32,
 };
 
+// The share of its distance to the eye a track sunk on the land comes nearer by
+const SUNK_PULL: f32 = 0.1;
+
 // Moves a point behind the camera's near plane along its segment, onto the plane
 fn clip_to_near(p: vec4<f32>, q: vec4<f32>) -> vec4<f32> {
     let near = 1e-4;
@@ -465,11 +469,21 @@ fn vs_line(
     @location(2) corner: vec2<f32>,
     @location(3) color: vec4<f32>,
     @location(4) dashed: f32,
+    @location(5) floor: vec2<f32>,
 ) -> LineOut {
     var out: LineOut;
     out.along = -1.0;
-    var ca = u.view_proj * place(a);
-    var cb = u.view_proj * place(b);
+    // The track: as high over the ground under each end as `tint.w`, 1 at its height
+    let at_a = vec3<f32>(a.xy, floor.x + (a.z - floor.x) * u.tint.w);
+    let at_b = vec3<f32>(b.xy, floor.y + (b.z - floor.y) * u.tint.w);
+    // Sunk, on the land: pulled toward the eye along the way it looks at them, where they stay
+    // on the screen, so that the land's mesh, coarser than its heights under the track, doesn't
+    // cover it in places
+    let pull = 1.0 - SUNK_PULL * (1.0 - u.tint.w);
+    let wa = place(at_a);
+    let wb = place(at_b);
+    var ca = u.view_proj * vec4<f32>(wa.xyz * pull, wa.w);
+    var cb = u.view_proj * vec4<f32>(wb.xyz * pull, wb.w);
     if (ca.w < 1e-4 && cb.w < 1e-4) {
         out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
         out.color = vec4<f32>(0.0);

@@ -3,7 +3,7 @@
 
 use crate::geo::Local;
 use crate::math::{self, Vec3};
-use crate::mesh::SolidVertex;
+use crate::buildings::BuildingVertex;
 
 /// A point of the track, given by its host
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -226,14 +226,16 @@ impl Track {
                     corner,
                     color,
                     dashed,
+                    floor: [a.ground, b.ground],
                 });
             }
         }
         vertices
     }
 
-    /// The curtain under each segment, down to the ground: opaque at the top, fading down
-    pub fn curtain_vertices(&self, alpha: f32) -> Vec<SolidVertex> {
+    /// The curtain under each segment, down to the ground: opaque at the top, fading down. Each
+    /// vertex knows the ground under it, onto which the curtain sinks with the track.
+    pub fn curtain_vertices(&self, alpha: f32) -> Vec<BuildingVertex> {
         let mut vertices = Vec::with_capacity(self.points.len() * 4);
         for pair in self.points.windows(2) {
             let (a, b) = (pair[0], pair[1]);
@@ -254,16 +256,17 @@ impl Track {
             let under = |p: TrackPoint| [p.position[0], p.position[1], p.ground.min(p.position[2])];
             let tint = |p: TrackPoint, opacity: u8| [p.color[0], p.color[1], p.color[2], opacity];
             let b_tint = |opacity: u8| [b_color[0], b_color[1], b_color[2], opacity];
-            for (position, color) in [
-                (a.position, tint(a, a_top)),
-                (b.position, b_tint(b_top)),
-                (under(b), b_tint(b_top / 6)),
-                (under(a), tint(a, a_top / 6)),
+            for (position, color, floor) in [
+                (a.position, tint(a, a_top), a.ground),
+                (b.position, b_tint(b_top), b.ground),
+                (under(b), b_tint(b_top / 6), b.ground),
+                (under(a), tint(a, a_top / 6), a.ground),
             ] {
-                vertices.push(SolidVertex {
+                vertices.push(BuildingVertex {
                     position,
                     normal: [0.0; 3],
                     color,
+                    floor,
                 });
             }
         }
@@ -282,6 +285,9 @@ pub struct LineVertex {
     pub color: [u8; 4],
     /// 1 for a dashed segment
     pub dashed: f32,
+    /// The height of the ground under each end, above the sea: the track sinks onto it, from
+    /// the top, as a 2D map
+    pub floor: [f32; 2],
 }
 
 #[cfg(test)]
@@ -333,6 +339,10 @@ mod tests {
         // Above the sea: the takeoff's height and the log's above it
         assert_eq!(curtain[0].position[2], 1020.0);
         assert_eq!(curtain[3].position[2], track.points[0].ground);
+        // Each vertex knows the ground under its point, to sink onto it from the top
+        let [p0, p1] = [track.points[0].ground, track.points[1].ground];
+        assert_eq!(lines[0].floor, [p0, p1]);
+        assert_eq!(curtain.iter().take(4).map(|v| v.floor).collect::<Vec<_>>(), [p0, p1, p1, p0]);
         assert_eq!(quad_indices(2).len(), 12);
         // Between two points, halfway; at a break, before it
         let [a, b] = [track.points[0].position, track.points[1].position];

@@ -206,6 +206,7 @@ impl Flown {
                 Some(Shot {
                     t: event.t,
                     position: pose.position,
+                    floor: pose.floor,
                     pitch,
                     heading,
                     attitude: [pose.yaw, pose.pitch, pose.roll],

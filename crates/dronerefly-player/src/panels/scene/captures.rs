@@ -130,6 +130,7 @@ mod tests {
             .map(|&t| Shot {
                 t,
                 position: [0.0; 3],
+                floor: 0.0,
                 pitch: 0.0,
                 heading: 0.0,
                 attitude: [0.0; 3],

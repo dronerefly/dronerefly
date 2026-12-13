@@ -23,6 +23,8 @@ const PINHOLE_DEPTH: f32 = 1.4;
 /// How far from the track a click still picks it, in points
 const PICK_DISTANCE: f32 = 10.0;
 
+/// The time of the track's point nearest the pointer, the track standing `risen` over the
+/// land under it as the scene draws it
 pub(super) fn pick(
     camera: &OrbitCamera,
     globe: &Globe,
@@ -30,6 +32,7 @@ pub(super) fn pick(
     rect: Rect,
     pointer: Pos2,
     shown: TrackShown,
+    risen: f32,
 ) -> Option<f64> {
     let size = [rect.width(), rect.height()];
     let placed = globe.local.place(&track.origin);
@@ -44,7 +47,9 @@ pub(super) fn pick(
         .iter()
         .filter(|p| shows(p.t))
         .filter_map(|p| {
-            let [x, y] = globe.project(camera, placed.apply(p.position), size)?;
+            let [east, north, height] = p.position;
+            let at = [east, north, super::sink(height, p.ground, risen)];
+            let [x, y] = globe.project(camera, placed.apply(at), size)?;
             Some((p.t, (rect.min + egui::vec2(x, y)).distance(pointer)))
         })
         .filter(|&(_, d)| d <= PICK_DISTANCE)
