@@ -657,10 +657,22 @@ fn draw(
     let land_at = |point: [f32; 3]| {
         land_under(f64::from(point[0]), f64::from(point[1])).unwrap_or(f32::NEG_INFINITY)
     };
-    // The target on the land under it; held where the land isn't there yet
+    // The target on the land, the eye where it is: where the way from the eye through the
+    // target meets the land, so that the view doesn't move; held where the land isn't there yet
     let target_on_land = |camera: &mut OrbitCamera| {
-        if let Some(height) = land_under(camera.target[0], camera.target[1]) {
-            camera.target[2] = f64::from(height);
+        if land_under(camera.target[0], camera.target[1]).is_none() {
+            return;
+        }
+        let eye = camera.eye();
+        let level = camera.target[2] as f32;
+        let ground = |p: [f32; 3]| land_under(f64::from(p[0]), f64::from(p[1])).unwrap_or(level);
+        let ahead = math::normalize(math::between(eye, camera.target));
+        let on_land = camera
+            .hit(ahead, ground)
+            .filter(|place| land_under(place[0], place[1]).is_some());
+        if let Some(place) = on_land {
+            camera.distance = math::length(math::between(eye, place)).max(NEAREST);
+            camera.target = place;
         }
     };
     let camera = view.camera.get_or_insert_with(|| whole(start_flat));
