@@ -29,6 +29,10 @@ const VECTORS_KEPT: usize = 96;
 const MAP_TILES_KEPT: usize = 512;
 const DEMS_KEPT: usize = 128;
 const TERRAINS_KEPT: usize = 384;
+/// The steps of the height of the flat land drawn where no elevation has come, in meters
+const FLAT_STEP: f32 = 10.0;
+/// Meters a coarse elevation tile may be off the land, up or down, where it smooths it away
+const SMOOTHED: f32 = 150.0;
 const BUILDINGS_KEPT: usize = 256;
 /// Zooms the map goes past the last of its vector tiles: drawn from them, it stays sharp
 const PAST: u8 = 5;
@@ -148,6 +152,12 @@ pub(super) struct Store {
     drawn_zoom: u8,
     /// The terrains kept along the track, made once their heights came
     along: HashMap<TileId, Arc<TileTerrain>>,
+    /// The terrains of the parts of the land standing in for tiles not there yet, on the
+    /// sharpest heights there of their own place: kept apart from those of the tiles, whose
+    /// heights tell where the land may be; and the flat land where no elevation has come
+    /// either, at its height
+    stand_ins: HashMap<TileId, Arc<TileTerrain>>,
+    flat: Option<(i32, Arc<Dem>)>,
     /// Counts the changes of the land drawn or kept along the track: what stands on the land
     /// is placed again when it changes
     revision: u64,
@@ -173,6 +183,8 @@ impl Store {
             images: HashMap::new(),
             vectors: HashMap::new(),
             dems: HashMap::new(),
+            stand_ins: HashMap::new(),
+            flat: None,
             terrains: HashMap::new(),
             map: HashMap::new(),
             look: (Palette::default(), 1.0),
@@ -254,7 +266,12 @@ impl Store {
                         Heights::Ready(_)
                     )
             },
-            |id| self.terrains.get(&id).map(|(terrain, _)| terrain.heights),
+            |id| {
+                self.terrains
+                    .get(&id)
+                    .map(|(terrain, _)| terrain.heights)
+                    .or_else(|| self.heights_from_above(id))
+            },
         );
 
         // What the tiles wanted need, in their order, while requests are left
@@ -282,6 +299,19 @@ impl Store {
 
         let mut land = Vec::with_capacity(chosen.draw.len());
         for piece in &chosen.draw {
+            // A part of an ancestor over a tile not there yet: its imagery over the sharpest
+            // heights there of the tile itself, not the ancestor's coarse ones, which may be
+            // well over or under the land, and the tiles that come would be set in it
+            if piece.tile != piece.clip {
+                let terrain = self.stand_in(piece.clip, sources.elevation, sight, cells);
+                let skin = self.skin(*piece, sources, frame);
+                land.push(LandPiece {
+                    terrain,
+                    skin,
+                    clip: piece.clip,
+                });
+                continue;
+            }
             let Heights::Ready(dem) = self.heights(piece.tile, sources.elevation, cells) else {
                 continue;
             };
@@ -306,8 +336,33 @@ impl Store {
                 clip: piece.clip,
             });
         }
+        // Where nothing has come, the land in its color rather than the sky through it
+        for &id in &chosen.bare {
+            let terrain = self.stand_in(id, sources.elevation, sight, cells);
+            land.push(LandPiece {
+                terrain,
+                skin: None,
+                clip: id,
+            });
+        }
+        // The terrains of the parts standing in for tiles not there, while they do
+        let standing: HashSet<TileId> = chosen
+            .draw
+            .iter()
+            .filter(|piece| piece.tile != piece.clip)
+            .map(|piece| piece.clip)
+            .chain(chosen.bare.iter().copied())
+            .collect();
+        self.stand_ins.retain(|id, _| standing.contains(id));
+        // The land as it is: not the flat land guessed where no heights came, or the track would
+        // be set on it, and the camera fitted to it
+        let guessed = |terrain: &TileTerrain| match (&terrain.dem, &self.flat) {
+            (Some(dem), Some((_, flat))) => Arc::ptr_eq(dem, flat),
+            _ => false,
+        };
         let now_drawn: HashMap<TileId, Arc<TileTerrain>> = land
             .iter()
+            .filter(|piece| !guessed(&piece.terrain))
             .map(|piece| (piece.clip, piece.terrain.clone()))
             .collect();
         let same = now_drawn.len() == self.drawn.len()
@@ -420,6 +475,83 @@ impl Store {
         };
         let shift = (server.tile_size / cells as u32).max(1).ilog2() as u8;
         self.heights_at_zoom(id, id.z.saturating_sub(shift), server)
+    }
+
+    /// The lowest and highest points of a tile from the sharpest elevation tile come above it,
+    /// with room for what a coarse one smooths away: rather than the camera's target's height,
+    /// which may be far from the land, and the tiles seen taken for out of the view
+    fn heights_from_above(&self, id: TileId) -> Option<(f32, f32)> {
+        let mut at = Some(id);
+        while let Some(tile) = at {
+            if let Some((dem, _)) = self.dems.get(&tile) {
+                let n = f64::from(1u32 << id.z);
+                let area = [
+                    f64::from(id.x) / n,
+                    f64::from(id.y) / n,
+                    f64::from(id.x + 1) / n,
+                    f64::from(id.y + 1) / n,
+                ];
+                let (low, high) = dem.range(area);
+                return Some((low - SMOOTHED, high + SMOOTHED));
+            }
+            at = tile.parent();
+        }
+        None
+    }
+
+    /// The terrain of a part standing in for a tile not there yet, on the sharpest heights
+    /// there over it: the coarse ones of the tile drawn there may be well over or under the
+    /// land, and the tiles that come would be set in it
+    fn stand_in(
+        &mut self,
+        id: TileId,
+        elevation: Option<&TileServer>,
+        sight: &Sight,
+        cells: usize,
+    ) -> Arc<TileTerrain> {
+        let dem = self.known_heights(id, elevation, sight);
+        if let Some(terrain) = self.stand_ins.get(&id) {
+            let same = match (&terrain.dem, &dem) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            };
+            if same && terrain.cells == cells {
+                return terrain.clone();
+            }
+        }
+        let terrain = Arc::new(TileTerrain::new(id, dem, cells));
+        self.stand_ins.insert(id, terrain.clone());
+        terrain
+    }
+
+    /// The sharpest heights there are over a tile, of its own elevation tile or of one above
+    /// it, whether it was asked for or not; where none has come, flat at the target's height
+    /// rather than at the sea's level; none without elevation
+    fn known_heights(
+        &mut self,
+        id: TileId,
+        elevation: Option<&TileServer>,
+        sight: &Sight,
+    ) -> Option<Arc<Dem>> {
+        let server = elevation?;
+        let mut at = Some(ancestor(id, id.z.min(server.max_zoom)));
+        while let Some(tile) = at {
+            if let Some((dem, _)) = self.dems.get(&tile) {
+                return Some(dem.clone());
+            }
+            at = tile.parent();
+        }
+        // Rounded to a few meters, so that the flat land isn't made again each frame
+        let key = (sight.camera.target[2] as f32 / FLAT_STEP).round() as i32;
+        if let Some((at, flat)) = &self.flat {
+            if *at == key {
+                return Some(flat.clone());
+            }
+        }
+        let flat = Arc::new(Dem::flat(key as f32 * FLAT_STEP));
+        self.flat = Some((key, flat.clone()));
+        Some(flat)
     }
 
     /// The elevation tile of a zoom over a tile, or the nearest above it the server has

@@ -24,6 +24,9 @@ pub const MOST: usize = 160;
 /// Zooms below a tile not there yet whose tiles there are drawn in its place, as the view
 /// zooms out from them
 const KEPT_BELOW: u8 = 2;
+/// The zoom of the coarse tiles wanted under those drawn, first, so that each has an ancestor
+/// to stand for it soon: one or a few cover all the land seen
+const COARSE: u8 = 5;
 /// How much wider than the view the tiles go, so that those just out of it are there when the
 /// camera turns
 const MARGIN: f32 = 1.15;
@@ -181,12 +184,13 @@ impl Piece {
     }
 }
 
-/// The tiles a view chooses: the parts it draws, and the tiles it wants that aren't there, the
-/// first to fetch first
+/// The tiles a view chooses: the parts it draws, the tiles it wants that aren't there, the
+/// first to fetch first, and those with nothing there to draw them yet, not even an ancestor
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Chosen {
     pub draw: Vec<Piece>,
     pub want: Vec<TileId>,
+    pub bare: Vec<TileId>,
 }
 
 /// The tiles a view draws, of `tile_size` pixels up to `max_zoom`: `ready` tells those whose
@@ -371,8 +375,25 @@ pub fn choose(
     }
     leaves.sort_by(|a, b| a.1.total_cmp(&b.1));
 
+    // The tiles of the quadtree's start, then a coarse ancestor of each tile drawn, then the
+    // tiles themselves, then their parents: a tile not there yet then has an ancestor to stand
+    // for it, soon coarse, then nearly as sharp, rather than nothing, the sky seen through
+    let ancestor = |id: TileId, z: u8| {
+        let mut at = id;
+        while at.z > z {
+            at = at.parent().unwrap_or(at);
+        }
+        at
+    };
+    let drawn = || leaves.iter().map(|&(id, _)| id);
     let mut chosen = Chosen::default();
-    for &id in base.iter().chain(leaves.iter().map(|(id, _)| id)) {
+    for id in base
+        .iter()
+        .copied()
+        .chain(drawn().map(|id| ancestor(id, COARSE)))
+        .chain(drawn())
+        .chain(drawn().filter_map(|id| id.parent()))
+    {
         if !ready(id) && !chosen.want.contains(&id) {
             chosen.want.push(id);
         }
@@ -381,7 +402,7 @@ pub fn choose(
     // else as the part of its nearest ancestor there over it
     let mut pieces: HashSet<Piece> = HashSet::new();
     for &(clip, _) in &leaves {
-        cover(clip, KEPT_BELOW, &ready, &mut pieces);
+        cover(clip, KEPT_BELOW, &ready, &mut pieces, &mut chosen.bare);
     }
     chosen.draw = merged(pieces);
     chosen
@@ -391,15 +412,21 @@ pub fn choose(
 /// it comes, those of its descendants down `depth` zooms that are there, each part of it
 /// without them from its nearest ancestor there; else all of it from that ancestor. Zooming
 /// out would otherwise show the land sharp a moment ago coarser than it was, until its tiles
-/// come.
-fn cover(id: TileId, depth: u8, ready: &impl Fn(TileId) -> bool, pieces: &mut HashSet<Piece>) {
+/// come. A tile with nothing there to cover it goes to `bare`.
+fn cover(
+    id: TileId,
+    depth: u8,
+    ready: &impl Fn(TileId) -> bool,
+    pieces: &mut HashSet<Piece>,
+    bare: &mut Vec<TileId>,
+) {
     if ready(id) {
         pieces.insert(Piece { tile: id, clip: id });
         return;
     }
     if depth > 0 && any_below(id, depth, ready) {
         for child in id.children() {
-            cover(child, depth - 1, ready, pieces);
+            cover(child, depth - 1, ready, pieces, bare);
         }
         return;
     }
@@ -411,6 +438,7 @@ fn cover(id: TileId, depth: u8, ready: &impl Fn(TileId) -> bool, pieces: &mut Ha
         }
         at = tile.parent();
     }
+    bare.push(id);
 }
 
 /// Whether some descendant of a tile down `depth` zooms is there
@@ -693,6 +721,21 @@ mod tests {
         assert!(none.want[0].z < z - 2);
         for piece in &all.draw {
             assert!(none.want.contains(&piece.clip));
+        }
+        // A coarse ancestor of each wanted before any of them, and its parent with it
+        let first_seen = none
+            .want
+            .iter()
+            .position(|&id| all.draw.iter().any(|p| p.clip == id))
+            .unwrap();
+        for piece in &all.draw {
+            let mut coarse = piece.clip;
+            while coarse.z > COARSE {
+                coarse = coarse.parent().unwrap();
+            }
+            let at = none.want.iter().position(|&id| id == coarse).unwrap();
+            assert!(at < first_seen);
+            assert!(none.want.contains(&piece.clip.parent().unwrap()));
         }
         // Only the tiles two zooms up: each drawn over its tiles seen, in fewer parts where
         // they are side by side

@@ -28,8 +28,14 @@ pub const PIXELS_PER_CELL: u32 = 4;
 pub fn cells_for(tile_size: u32) -> usize {
     (tile_size / PIXELS_PER_CELL).clamp(1, 256) as usize
 }
-/// How deep the skirts of a tile hang, in shares of its width
-const SKIRT: f64 = 0.05;
+/// How deep the skirts of a tile hang, in shares of its width: as MapLibre's, a fifth. They hide
+/// the steps between tiles on heights of other sharpness, those standing in for tiles to come
+/// on the coarse ones there, tens of meters apart in mountains.
+const SKIRT: f64 = 0.2;
+/// How far off the land heights may be, in shares of the width of their pixels
+const COARSE_OFF: f64 = 0.5;
+/// The most meters off the land the coarsest heights are taken to be
+const FARTHEST_OFF: f64 = 1000.0;
 /// How far the skirts lean out under the next tiles, in shares of the tile's width: seen from
 /// straight above, they fill the cracks between tiles of other zooms, a pixel or so wide
 const SKIRT_OUT: f64 = 0.004;
@@ -155,10 +161,15 @@ impl TileTerrain {
         self.origin.meters() / f64::from(1u32 << self.id.z)
     }
 
-    /// How deep its skirts hang and how far they lean out, in meters
+    /// How deep its skirts hang and how far they lean out, in meters: deeper on heights coarser
+    /// than its own, which may be as far off the land as their pixels are wide
     pub fn skirt(&self) -> (f64, f64) {
         let width = self.width();
-        (width * SKIRT + 1.0, width * SKIRT_OUT)
+        let off = self.dem.as_ref().map_or(0.0, |dem| {
+            let pixel = self.origin.meters() / f64::from(1u32 << dem.id.z) / f64::from(dem.size);
+            (pixel * COARSE_OFF).min(FARTHEST_OFF)
+        });
+        ((width * SKIRT).max(off) + 1.0, width * SKIRT_OUT)
     }
 
     /// Where it is on its elevation tile: the place of its north-west corner and its width, in

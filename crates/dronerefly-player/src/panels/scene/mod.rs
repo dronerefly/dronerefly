@@ -94,6 +94,10 @@ const FLATTEN: f32 = 0.25;
 /// Radians under the top where the camera is taken as looking straight down, and where a
 /// tilt let go so near the top ends at the top
 const FLAT: f32 = 0.01;
+/// Meters under the land the camera's target may be before it comes up onto it
+const SETTLED: f64 = 1.0;
+/// Seconds for most of the way of a target coming up onto the land
+const ONTO_LAND: f64 = 0.25;
 const SNAP: f32 = 0.06;
 /// Seconds from 2D to 3D or back
 const GLIDE: f64 = 1.2;
@@ -211,6 +215,9 @@ pub struct SceneView {
     /// Whether the user moved the camera since the flight was opened: else it flies to the
     /// flight once it is drawn
     moved: bool,
+    /// Whether the flight was opened with the map, nothing shown before it: the camera is set
+    /// on it at once, rather than flying there from where the map was
+    opening: bool,
     /// The farthest the camera goes from its target on the view as last drawn
     farthest: f32,
     camera: Option<OrbitCamera>,
@@ -284,6 +291,7 @@ impl SceneView {
             opened: None,
             flight: None,
             moved: false,
+            opening: false,
             farthest: globe::farthest([1600.0, 1000.0]),
             camera: None,
             mode: MapCamera::default(),
@@ -581,6 +589,7 @@ pub fn ui(ui: &mut Ui, view: &mut SceneView, rect: Rect, input: &Input) -> Optio
         view.opened = input.flight.cloned();
         view.flight = input.flight.and_then(Flown::of);
         view.moved = false;
+        view.opening = view.camera.is_none();
         view.store.forget_along();
     }
     let response = ui.allocate_rect(rect, Sense::click_and_drag());
@@ -696,6 +705,7 @@ fn draw(
         view.fly = None;
         view.coast = None;
         view.moved = true;
+        view.opening = false;
     }
     if !eyes {
         view.look = [0.0; 2];
@@ -802,7 +812,11 @@ fn draw(
     }
     if std::mem::take(&mut view.fit) {
         view.coast = None;
-        view.fly = Some(Fly::to(*camera, whole(view.flat), view.farthest));
+        if std::mem::take(&mut view.opening) {
+            *camera = whole(view.flat);
+        } else {
+            view.fly = Some(Fly::to(*camera, whole(view.flat), view.farthest));
+        }
     }
     if let Some(fly) = &mut view.fly {
         let now = ui.input(|i| i.time);
@@ -927,6 +941,27 @@ fn draw(
     if free && !still && !response.dragged() && camera.pitch >= TOP - FLAT {
         // As a 2D map: on the ground under the target
         target_on_land(camera);
+    }
+    // At rest, a target under the land comes up onto it with the eye, as the land under it
+    // arrives: set before its heights came, the view would turn around a point deep under the
+    // land, and the track would be off the middle of it
+    let resting = free && !still && !response.dragged() && view.fly.is_none();
+    if let (true, None, Some(land)) = (
+        resting,
+        &view.coast,
+        land_under(camera.target[0], camera.target[1]),
+    ) {
+        let under = f64::from(land) - camera.target[2];
+        if under > SETTLED {
+            let dt = f64::from(ui.input(|i| i.stable_dt).min(0.1));
+            let share = 1.0 - (-dt / ONTO_LAND).exp();
+            camera.target[2] += if under < 2.0 * SETTLED {
+                under
+            } else {
+                under * share
+            };
+            ui.ctx().request_repaint();
+        }
     }
     // In the aircraft's place, looking where its camera looks, else ahead of it
     if let (Some(pose), true) = (aircraft, fpv) {

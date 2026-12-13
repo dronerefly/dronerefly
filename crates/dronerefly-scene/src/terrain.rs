@@ -33,6 +33,16 @@ impl Dem {
         Some(Dem { id, size, heights })
     }
 
+    /// The whole world at one height: the land where no elevation has come yet, rather than at
+    /// the sea's level
+    pub fn flat(height: f32) -> Dem {
+        Dem {
+            id: TileId { z: 0, x: 0, y: 0 },
+            size: 2,
+            heights: vec![height; 4],
+        }
+    }
+
     /// Meters above sea level of its pixels, row by row from the north
     pub fn heights(&self) -> &[f32] {
         &self.heights

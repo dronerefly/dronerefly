@@ -122,8 +122,8 @@ impl LandPiece {
         .rect()
     }
 
-    /// The area its texture covers, in the texture coordinates of the terrain: all of it, or
-    /// the part of a tile within it
+    /// The area its texture covers, in the texture coordinates of the terrain: all of it, the
+    /// part of a tile within it, or that of an ancestor around it, past its edges
     pub(super) fn skin_rect(&self) -> [f32; 4] {
         match &self.skin {
             Some(skin) if skin.id().z > self.terrain.id.z => Piece {
@@ -131,6 +131,21 @@ impl LandPiece {
                 clip: skin.id(),
             }
             .rect(),
+            Some(skin) if skin.id().z < self.terrain.id.z => {
+                // The terrain within the skin, turned around: the skin within the terrain
+                let [west, north, east, south] = Piece {
+                    tile: skin.id(),
+                    clip: self.terrain.id,
+                }
+                .rect();
+                let (width, height) = (east - west, south - north);
+                [
+                    -west / width,
+                    -north / height,
+                    (1.0 - west) / width,
+                    (1.0 - north) / height,
+                ]
+            }
             _ => [0.0, 0.0, 1.0, 1.0],
         }
     }
