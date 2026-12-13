@@ -126,12 +126,14 @@ pub fn lanes_shown(height: f32, count: usize) -> f64 {
 }
 
 /// The lanes' scroll bar, when they don't all fit: drawn and handled as egui does those of its
-/// scroll areas, with the style's scroll settings. Over the right side of the lanes, it shows
-/// while the pointer is `over` them or they are `scrolling`, widens over it, and its handle is
-/// dragged or the bar clicked to jump there. Returns the top of the lanes the user asks for.
+/// scroll areas, with the style's scroll settings. Against the panel's `edge` on the right of
+/// the lanes, it shows while the pointer is `over` them or they are `scrolling`, widens over it,
+/// and its handle is dragged or the bar clicked to jump there. Returns the top of the lanes the
+/// user asks for.
 pub fn scroll_bar(
     ui: &Ui,
     id: Id,
+    edge: f32,
     transform: &PlotTransform,
     count: usize,
     over: bool,
@@ -155,7 +157,7 @@ pub fn scroll_bar(
     } else {
         1.0
     };
-    let max_cross = frame.right() - style.bar_outer_margin;
+    let max_cross = edge - style.bar_outer_margin;
     // The whole width senses the pointer, even while the bar is thin
     let bar = Rect::from_x_y_ranges(max_cross - style.bar_width..=max_cross, frame.y_range());
     let response = ui.interact(bar, id, Sense::CLICK | Sense::DRAG);

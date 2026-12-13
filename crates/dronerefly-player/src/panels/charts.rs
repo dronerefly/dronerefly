@@ -1027,7 +1027,9 @@ pub fn ui(
         let over = response.response.contains_pointer();
         let scrolling = over && ui.input(|i| i.smooth_scroll_delta.y != 0.0);
         let id = response.response.id.with("lanes_scroll");
-        view.lanes_top = states::scroll_bar(ui, id, &transform, lane_count, over, scrolling);
+        // In the panel's margin, on its edge
+        let edge = ui.clip_rect().right();
+        view.lanes_top = states::scroll_bar(ui, id, edge, &transform, lane_count, over, scrolling);
     }
 
     if let Some(t) = seek {

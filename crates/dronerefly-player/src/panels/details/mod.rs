@@ -25,9 +25,6 @@ const TILE_HEIGHT: f32 = 52.0;
 const TILE_COLUMNS: usize = 3;
 /// The narrowest a tile is before the grid takes a column less
 const TILE_MIN_WIDTH: f32 = 140.0;
-/// The scroll bar's width and its gap to the values
-const SCROLL_BAR: f32 = 10.0;
-
 /// What the panel shows of a flight
 struct Content {
     tiles: Vec<(&'static str, String)>,
@@ -91,10 +88,10 @@ pub fn ui(ui: &mut Ui, flight: &FlightLog, units: Units, hide_serials: bool) {
     let (tiles, sections) = (&content.tiles, &content.sections);
     egui::ScrollArea::vertical()
         .auto_shrink(false)
+        // The bar floats over the margin, on the panel's edge
+        .content_margin(egui::Margin::same(super::PANEL_MARGIN))
         .show(ui, |ui| {
-            // Room on the right for the scroll bar, which floats over the content
-            let width = ui.available_width() - SCROLL_BAR;
-            ui.set_max_width(width);
+            ui.set_max_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
             if !tiles.is_empty() {
                 tile_grid(ui, tiles);

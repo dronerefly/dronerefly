@@ -18,19 +18,17 @@ pub fn ui(ui: &mut Ui, flight: &FlightLog, playhead: f64, calls: &mut Vec<Call>)
         .partition_point(|e| e.t <= playhead)
         .checked_sub(1);
     ui.spacing_mut().item_spacing.y = 2.0;
-    egui::ScrollArea::vertical().auto_shrink(false).show_rows(
-        ui,
-        ROW_HEIGHT,
-        flight.events.len(),
-        |ui, rows| {
+    egui::ScrollArea::vertical()
+        .auto_shrink(false)
+        .content_margin(egui::Margin::same(super::PANEL_MARGIN))
+        .show_rows(ui, ROW_HEIGHT, flight.events.len(), |ui, rows| {
             for index in rows {
                 let event = &flight.events[index];
                 if row(ui, event, event.t - start, current == Some(index)) {
                     calls.push(Call::new("playback_seek", json!({ "t": event.t })));
                 }
             }
-        },
-    );
+        });
 }
 
 /// One event; true when clicked

@@ -24,6 +24,8 @@ use crate::ui::widgets::{self, Kind};
 use crate::units::Units;
 
 const ROW_HEIGHT: f32 = 22.0;
+/// The panel's margin, inside the rows' scrolling and around the toolbar
+const PAD: f32 = super::PANEL_MARGIN as f32;
 /// The margin of the events, before the time
 const EVENTS_MARGIN: f32 = 14.0;
 const HEADER_HEIGHT: f32 = 26.0;
@@ -152,7 +154,19 @@ pub fn ui(
     let current = flight.timeline.frame_at(playhead);
     let channels = view.columns(flight);
 
-    if toolbar(ui, view, flight, &channels, count, can_export) {
+    let margin = egui::Margin {
+        left: PAD as i8,
+        right: PAD as i8,
+        top: PAD as i8,
+        bottom: 0,
+    };
+    let export = egui::Frame::new()
+        .inner_margin(margin)
+        .show(ui, |ui| {
+            toolbar(ui, view, flight, &channels, count, can_export)
+        })
+        .inner;
+    if export {
         let ids: Vec<String> = channels.iter().map(Channel::id).collect();
         calls.push(Call::new(
             "flight_export",
@@ -205,7 +219,8 @@ pub fn ui(
         header_rect.bottom() - 0.5,
         egui::Stroke::new(1.0, theme::line()),
     );
-    let mut x = header_rect.left() - view.offset_x;
+    // Where the rows start, their margin scrolling with them
+    let mut x = header_rect.left() + PAD - view.offset_x;
     let y = header_rect.center().y;
     let cut = |text: &str, width: f32| {
         let mut job = egui::text::LayoutJob::simple_singleline(
@@ -369,9 +384,16 @@ pub fn ui(
     view.playhead = Some(playhead);
     let spacing = ui.spacing().item_spacing.y;
     ui.spacing_mut().item_spacing.y = 0.0;
+    // The margin inside what scrolls: the rows run under the panel's edges, the bars on them
     let mut area = egui::ScrollArea::both()
         .id_salt("frames_rows")
-        .auto_shrink(false);
+        .auto_shrink(false)
+        .content_margin(egui::Margin {
+            left: PAD as i8,
+            right: PAD as i8,
+            top: 0,
+            bottom: PAD as i8,
+        });
     if let Some(frame) = current.filter(|_| moved) {
         let height = ui.available_height();
         let offset = (frame as f32 * ROW_HEIGHT - (height - ROW_HEIGHT) / 2.0).max(0.0);

@@ -622,6 +622,9 @@ const BAR_BUTTON: f32 = 22.0;
 /// Room between the buttons and the bar's right edge
 const BAR_BUTTONS_PAD: f32 = 5.0;
 
+/// Points between a panel's edges and its content: inside what scrolls, for a list
+pub const PANEL_MARGIN: i8 = 12;
+
 impl Behavior<Pane> for Panels<'_> {
     #[profiling::function]
     fn pane_ui(&mut self, ui: &mut Ui, _tile_id: TileId, pane: &mut Pane) -> UiResponse {
@@ -639,13 +642,23 @@ impl Behavior<Pane> for Panels<'_> {
         }
         // A chart runs closer to its panel's edges: its axes have room of their own
         let margin = match pane {
+            // The lanes of the states scroll up and down: under the top edge, their bar in the
+            // right margin, on the edge
+            Pane::Chart(charts::Chart::States) => egui::Margin {
+                left: 6,
+                right: 10,
+                top: 0,
+                bottom: 4,
+            },
             Pane::Chart(_) => egui::Margin {
                 left: 6,
                 right: 10,
                 top: 4,
                 bottom: 4,
             },
-            _ => egui::Margin::same(12),
+            // A list scrolls to its panel's edges, its margin inside what scrolls
+            Pane::Events | Pane::Details | Pane::Frames => egui::Margin::ZERO,
+            _ => egui::Margin::same(PANEL_MARGIN),
         };
         egui::Frame::new().inner_margin(margin).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
