@@ -672,12 +672,13 @@ pub fn ui(
         .height(ui.available_height())
         .link_axis(group, [true, false])
         .default_x_bounds(start, end)
-        .allow_zoom([true, false])
-        // Following, the time is the playhead's to move
-        .allow_scroll([!follow, false])
-        // Grabbing the playhead drags it rather than the time. Up and down once the scale is
-        // the user's: it no longer holds all the values by itself
-        .allow_drag([!grab && !follow, !grab && scaled])
+        // The time is zoomed and moved in the plot, held within the flight
+        .allow_zoom([false, false])
+        .allow_scroll([false, false])
+        .allow_axis_zoom_drag([false, true])
+        // Up and down once the scale is the user's: it no longer holds all the values by
+        // itself. Grabbing the playhead drags it rather than the scale
+        .allow_drag([false, !grab && scaled])
         .allow_boxed_zoom(false)
         .show_background(false)
         .show_crosshair(false)
@@ -774,7 +775,7 @@ pub fn ui(
         if fitted {
             fit_values(plot_ui);
         }
-        if let Some((from, to)) = window {
+        if let Some((from, to)) = time_shown(plot_ui, window, area, follow, grab, start, end) {
             plot_ui.set_plot_bounds_x(from..=to);
         }
         if chart == Chart::States {
@@ -1247,6 +1248,82 @@ fn on_scale(at: egui::Pos2, panel: egui::Rect, frame: egui::Rect) -> bool {
     (panel.left()..frame.left()).contains(&at.x) && frame.y_range().contains(at.y)
 }
 
+/// The time a chart shows this frame, moved here rather than by the plot, which would show it
+/// past the start or the end of the flight for a frame before it is held back: the time
+/// `window` sets when it follows the playhead, else the last frame's, zoomed by the wheel or a
+/// drag of the time axis, and moved by a drag or a sideways scroll unless it follows or the
+/// playhead is grabbed. `None` when the plot keeps its own.
+fn time_shown(
+    plot_ui: &egui_plot::PlotUi<'_>,
+    window: Option<(f64, f64)>,
+    panel: egui::Rect,
+    follow: bool,
+    grab: bool,
+    start: f64,
+    end: f64,
+) -> Option<(f64, f64)> {
+    let last = plot_ui.plot_bounds();
+    let (last_from, last_to) = (last.min()[0], last.max()[0]);
+    let known = last_from.is_finite() && last_to.is_finite() && last_to > last_from;
+    let (mut from, mut to) = window.or(known.then_some((last_from, last_to)))?;
+    let transform = plot_ui.transform();
+    let frame = *transform.frame();
+    let per_point = transform.dvalue_dpos()[0];
+    let time_at = |x: f32| {
+        transform
+            .value_from_position(egui::pos2(x, frame.center().y))
+            .x
+    };
+    let response = plot_ui.response();
+    let (pointer, delta, wheel, scroll, axis_drag) = plot_ui.ctx().input(|i| {
+        let dragging = i.pointer.primary_down() && i.pointer.is_decidedly_dragging();
+        let axis_drag = i
+            .pointer
+            .press_origin()
+            .filter(|at| dragging && at.y > frame.bottom() && panel.contains(*at));
+        (
+            i.pointer.hover_pos(),
+            i.pointer.delta().x,
+            i.zoom_delta_2d().x,
+            i.smooth_scroll_delta.x,
+            axis_drag,
+        )
+    });
+    let mut shift = 0.0;
+    let mut zoom = (1.0_f32, 0.0);
+    if !follow && !grab && response.dragged_by(egui::PointerButton::Primary) {
+        plot_ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        shift -= f64::from(response.drag_delta().x) * per_point;
+    }
+    if let Some(at) = axis_drag {
+        zoom = (1.0 + (0.02 * delta).clamp(-1.0, 1.0), time_at(at.x));
+    }
+    if let (true, Some(at)) = (response.contains_pointer(), pointer) {
+        if wheel != 1.0 {
+            zoom = (zoom.0 * wheel, time_at(at.x));
+        }
+        if !follow {
+            shift -= f64::from(scroll) * per_point;
+        }
+    }
+    from += shift;
+    to += shift;
+    let (factor, center) = zoom;
+    if factor != 1.0 && factor > 0.0 {
+        from = center + (from - center) / f64::from(factor);
+        to = center + (to - center) / f64::from(factor);
+    }
+    let shown = within(from, to, start, end);
+    (window.is_some() || shown != (last_from, last_to)).then_some(shown)
+}
+
+/// The time from `from` to `to` moved into the flight, from `start` to `end`, and cut to it
+fn within(from: f64, to: f64, start: f64, end: f64) -> (f64, f64) {
+    let span = (to - from).min(end - start);
+    let from = from.clamp(start, (end - span).max(start));
+    (from, from + span)
+}
+
 /// Keeps a plot's scale on the values it is given. egui_plot stops fitting both axes for good
 /// once the time shown is scrolled, though only the time moved: the scale then stays the one
 /// of the values shown at that time, and those of another time go out of the chart. Its time
@@ -1334,6 +1411,14 @@ mod tests {
         assert_eq!(following(10.0, 60.0, 0.0, 600.0), (0.0, 60.0));
         assert_eq!(following(590.0, 60.0, 0.0, 600.0), (540.0, 600.0));
         assert_eq!(following(20.0, 60.0, 0.0, 40.0), (0.0, 60.0));
+    }
+
+    #[test]
+    fn the_time_shown_stays_within_the_flight() {
+        assert_eq!(within(100.0, 160.0, 0.0, 600.0), (100.0, 160.0));
+        assert_eq!(within(-20.0, 40.0, 0.0, 600.0), (0.0, 60.0));
+        assert_eq!(within(580.0, 640.0, 0.0, 600.0), (540.0, 600.0));
+        assert_eq!(within(-100.0, 900.0, 0.0, 600.0), (0.0, 600.0));
     }
 
     #[test]
