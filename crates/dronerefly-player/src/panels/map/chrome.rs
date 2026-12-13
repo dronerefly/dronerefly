@@ -628,12 +628,25 @@ fn layers(
     let switch = |ui: &mut Ui, label: &str, on: bool| {
         line(ui, label, &font, |ui| widgets::switch(ui, on, label, 16.0))
     };
+    // In the scene, at their places
     heading(ui, "Scene", false);
     if switch(ui, "Buildings", view.scene.show_buildings) {
         view.scene.show_buildings = !view.scene.show_buildings;
     }
-    // The flight at the playhead
-    heading(ui, "Overlay", false);
+    if switch(ui, "Camera", view.camera) {
+        view.camera = !view.camera;
+    }
+    if switch(ui, "Photos", view.photos) {
+        view.photos = !view.photos;
+    }
+    if switch(ui, "Obstacles", view.obstacles) {
+        view.obstacles = !view.obstacles;
+    }
+    if switch(ui, "Air traffic", view.traffic) {
+        view.traffic = !view.traffic;
+    }
+    // Over the view, at its edges: the instruments of the flight at the playhead
+    heading(ui, "HUD", false);
     if switch(ui, "Status bar", view.status) {
         view.status = !view.status;
     }
@@ -690,20 +703,8 @@ fn layers(
     if switch(ui, "Attitude", view.attitude) {
         view.attitude = !view.attitude;
     }
-    if switch(ui, "Obstacles", view.obstacles) {
-        view.obstacles = !view.obstacles;
-    }
     if switch(ui, "Gimbal", view.gimbal) {
         view.gimbal = !view.gimbal;
-    }
-    if switch(ui, "Camera", view.camera) {
-        view.camera = !view.camera;
-    }
-    if switch(ui, "Photos", view.photos) {
-        view.photos = !view.photos;
-    }
-    if switch(ui, "Air traffic", view.traffic) {
-        view.traffic = !view.traffic;
     }
     if switches.sticks && switch(ui, "Sticks", view.sticks) {
         view.sticks = !view.sticks;
