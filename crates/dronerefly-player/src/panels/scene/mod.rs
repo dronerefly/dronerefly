@@ -250,6 +250,9 @@ pub struct SceneView {
     /// How much the track, its curtain and the aircraft show, from 0 to 1: they fade out on
     /// the way into the aircraft's camera, and in on the way out
     outside: f32,
+    /// How much the curtain under the track shows, from 0 to 1: it fades out on the way to
+    /// the pilot's place, where it would stand between the pilot and the aircraft
+    curtained: f32,
     /// In the FPV, how far a drag turned the view from the aircraft's camera, right and down,
     /// in radians: back to none once let go
     look: [f32; 2],
@@ -307,6 +310,7 @@ impl SceneView {
             shown: None,
             switch: None,
             outside: 1.0,
+            curtained: 1.0,
             look: [0.0; 2],
             zooming: None,
             pans: coast::Moves::default(),
@@ -1043,6 +1047,18 @@ fn draw(
         ui.ctx().request_repaint();
     }
     let outside = ease_in_out(f64::from(view.outside)) as f32;
+    // The curtain, out of the pilot's sight as long as the view takes to come there
+    let goal = if view.mode == MapCamera::Pilot {
+        0.0
+    } else {
+        1.0
+    };
+    if view.curtained != goal {
+        let step = ui.input(|i| i.stable_dt).min(0.1) / SWITCH as f32;
+        view.curtained += (goal - view.curtained).clamp(-step, step);
+        ui.ctx().request_repaint();
+    }
+    let curtained = ease_in_out(f64::from(view.curtained)) as f32;
     // In the aircraft's place, once the view has come there
     let inside = fpv && view.outside <= 0.0;
     if eyes {
@@ -1178,7 +1194,11 @@ fn draw(
         globe: globe.transition,
         style: {
             let mut style = look::style(pixels_per_point);
-            style.curtain_shown = if inside { 0.0 } else { stands * outside };
+            style.curtain_shown = if inside {
+                0.0
+            } else {
+                stands * outside * curtained
+            };
             style.track_shown = outside;
             if view.mode == MapCamera::Pilot {
                 style.model_meters = Some(AIRCRAFT_WIDTH);
