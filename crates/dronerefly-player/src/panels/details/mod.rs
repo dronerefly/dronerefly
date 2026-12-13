@@ -481,6 +481,7 @@ fn battery_section(
         format!("{} – {}", show(low), show(high))
     };
     let volts = |v: f64| format!("{v:.2} V");
+    let deviation = most(BatteryChannel::CellDeviation);
 
     let mut section = section(
         Icon::Battery,
@@ -492,10 +493,7 @@ fn battery_section(
                 range(BatteryChannel::Voltage).map(|[low, high]| format!("{low:.2} – {high:.2} V")),
             ),
             ("Lowest cell", lowest_cell.map(volts)),
-            (
-                "Cell deviation",
-                most(BatteryChannel::CellDeviation).map(|v| format!("{v:.3} V")),
-            ),
+            ("Cell deviation", deviation.map(|v| format!("{v:.3} V"))),
             (
                 "Temperature",
                 range(BatteryChannel::Temperature).map(|t| between(t, &temperature)),
@@ -532,6 +530,16 @@ fn battery_section(
         section
             .rows
             .insert(0, ("Charge", value, Some(charge.color)));
+    }
+    // The deviation in the color of its zone on the chart, amber or red
+    if let Some(color) = deviation.and_then(crate::panels::charts::deviation_color) {
+        for row in section
+            .rows
+            .iter_mut()
+            .filter(|row| row.0 == "Cell deviation")
+        {
+            row.2 = Some(color);
+        }
     }
     section.visuals.extend(charge.map(Visual::Charge));
     section
@@ -590,5 +598,25 @@ mod tests {
             Some("08QUE5D00A1B7B")
         );
         assert_eq!(shown_serial(None, true), None);
+    }
+
+    #[test]
+    fn a_cell_deviation_in_the_charts_zones_takes_their_color() {
+        use dronerefly_model::{FlightData, Series, Timeline};
+
+        let color = |most: f32| {
+            let channel = Channel::Battery(BatteryId::Total, BatteryChannel::CellDeviation);
+            let flight = FlightLog::new(FlightData {
+                timeline: Timeline::new(None, vec![0.0, 1.0]),
+                series: [(channel, Series::F32(vec![0.02, most]))].into(),
+                ..FlightData::default()
+            });
+            let section = battery_section(&flight, "Battery", None, true, Units::default(), false);
+            let row = section.rows.iter().find(|row| row.0 == "Cell deviation");
+            row.expect("a cell deviation row").2
+        };
+        assert_eq!(color(0.05), None);
+        assert_eq!(color(0.12), Some(theme::warning()));
+        assert_eq!(color(0.16), Some(theme::error()));
     }
 }

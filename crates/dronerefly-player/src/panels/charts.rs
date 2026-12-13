@@ -203,10 +203,25 @@ const DEVIATION: &[Series] = &[series(
     "Deviation",
 )];
 /// Volts of deviation from which a battery is unbalanced, then badly: the amber and the red
-/// zones under its lines, as the usual rule for lithium cells goes. The chart shows at least
-/// a little over the red one, so that a balanced battery reads as low at a glance.
-const DEVIATION_ZONES: (f64, f64) = (0.05, 0.1);
-const DEVIATION_SHOWN: f64 = 0.12;
+/// zones under its lines. In flight, under load, the cells part for a moment even in a sound
+/// battery: the most of a flight is over 0.07 V in two flights out of five of a corpus of 137,
+/// over 0.15 V in one out of twenty. The chart shows at least a little over the red zone, so
+/// that a balanced battery reads as low at a glance.
+const DEVIATION_ZONES: (f64, f64) = (0.07, 0.15);
+
+/// The color of a cell deviation in the zone it falls in, as the chart shows it: none under
+/// the amber one
+pub fn deviation_color(volts: f64) -> Option<egui::Color32> {
+    let (caution, danger) = DEVIATION_ZONES;
+    if volts >= danger {
+        Some(theme::error())
+    } else if volts >= caution {
+        Some(theme::warning())
+    } else {
+        None
+    }
+}
+const DEVIATION_SHOWN: f64 = 0.2;
 const ATTITUDE: &[Series] = &[
     series(Channel::Attitude(Angle::Pitch), Hue::Orange, "Pitch"),
     series(Channel::Attitude(Angle::Roll), Hue::Teal, "Roll"),
@@ -1379,6 +1394,14 @@ mod tests {
             (deviation.len(), pack(&deviation, 1), pack(&deviation, 2)),
             (2, 1, 1)
         );
+    }
+
+    #[test]
+    fn a_deviation_takes_the_color_of_its_zone() {
+        assert_eq!(deviation_color(0.069), None);
+        assert_eq!(deviation_color(0.07), Some(theme::warning()));
+        assert_eq!(deviation_color(0.149), Some(theme::warning()));
+        assert_eq!(deviation_color(0.16), Some(theme::error()));
     }
 
     #[test]
