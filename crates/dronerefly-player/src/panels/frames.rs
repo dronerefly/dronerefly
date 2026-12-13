@@ -1,7 +1,8 @@
 //! The frames of the log as a table: a row per frame, its time first, then a column per channel
 //! the user chose. The header stays at the top while the rows scroll under it, and scrolls
 //! sideways with them. The row at the playhead is lit, and kept in view when the playhead moves
-//! from elsewhere; a click on a row moves the playhead to its frame. A drag of a column's edge
+//! from elsewhere: all along while it plays, the rows free to scroll while it is paused; a click on
+//! a row moves the playhead to its frame. A drag of a column's edge
 //! in the header widens or narrows it, a drag of its name moves it among the others, the pointer
 //! over its name tells what it is; the columns
 //! shown go to a CSV. The events of the log are marked in a margin before the time, on the frame
@@ -9,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use dronerefly_model::{BatteryChannel, BatteryId, Channel, FlightLog, Quantity};
+use dronerefly_model::{Angle, BatteryChannel, BatteryId, Channel, FlightLog, Link, Quantity};
 use dronerefly_session::{Call, Session};
 use egui::{Align2, CornerRadius, Rect, Sense, Stroke, Ui, Vec2};
 use serde_json::json;
@@ -36,19 +37,35 @@ const GRIP: f32 = 8.0;
 /// The id of the time's column among the widths
 const TIME: &str = "time";
 
-/// The columns shown until the user chooses, those the flight has
-const DEFAULT_COLUMNS: [Channel; 10] = [
-    Channel::HeightAboveTakeoff,
-    Channel::HorizontalSpeed,
-    Channel::VerticalSpeed,
-    Channel::DistanceToHome,
-    Channel::Battery(BatteryId::Total, BatteryChannel::ChargeLevel),
-    Channel::Battery(BatteryId::Total, BatteryChannel::Voltage),
-    Channel::FlightMode,
-    Channel::Satellites,
-    Channel::Latitude,
-    Channel::Longitude,
-];
+/// The columns shown until the user chooses, those the flight has: how it flew, then its
+/// battery down to each cell and their deviation, then its link
+fn default_columns(flight: &FlightLog) -> Vec<Channel> {
+    let battery = |channel| Channel::Battery(BatteryId::Total, channel);
+    let cells = (1..=u8::MAX).map_while(|cell| {
+        let channel = battery(BatteryChannel::CellVoltage(cell));
+        flight.series(channel).is_some().then_some(channel)
+    });
+    [
+        Channel::FlightMode,
+        Channel::Satellites,
+        Channel::HeightAboveTakeoff,
+        Channel::VisionHeight,
+        Channel::HorizontalSpeed,
+        Channel::DistanceToHome,
+        Channel::Attitude(Angle::Yaw),
+        Channel::Gimbal(Angle::Pitch),
+        battery(BatteryChannel::ChargeLevel),
+        battery(BatteryChannel::Voltage),
+    ]
+    .into_iter()
+    .chain(cells)
+    .chain([
+        battery(BatteryChannel::CellDeviation),
+        Channel::Signal(Link::Uplink),
+    ])
+    .filter(|&c| has_values(flight, c))
+    .collect()
+}
 
 /// What the table keeps between frames
 #[derive(Default)]
@@ -63,6 +80,8 @@ pub struct FramesView {
     playhead: Option<f64>,
     /// Where the table last sent the playhead: it doesn't follow a move of its own
     seeked: Option<f64>,
+    /// The id of the rows' scrolling, to tell when it is new
+    rows_id: Option<egui::Id>,
     /// How far the rows are scrolled sideways, for the header over them
     offset_x: f32,
     /// The column being dragged to another place, by its index
@@ -90,10 +109,7 @@ impl FramesView {
                 .iter()
                 .filter_map(|id| flight.channels().find(|c| c.id() == *id))
                 .collect(),
-            None => DEFAULT_COLUMNS
-                .into_iter()
-                .filter(|&c| has_values(flight, c))
-                .collect(),
+            None => default_columns(flight),
         }
     }
 
@@ -341,8 +357,10 @@ pub fn ui(
 
     // The rows follow the playhead when it moves from elsewhere, and at first: also when the
     // panel is new where it is (moved, or its layout opened), its scrolling not kept yet
-    let fresh =
-        egui::scroll_area::State::load(ui.ctx(), ui.make_persistent_id("frames_rows")).is_none();
+    // (under the id the area gives itself: it isn't the one this panel would make from its name)
+    let fresh = view
+        .rows_id
+        .is_none_or(|id| egui::scroll_area::State::load(ui.ctx(), id).is_none());
     let moved = fresh
         || view.playhead.is_none_or(|p| p != playhead)
             && !view.seeked.is_some_and(|t| (t - playhead).abs() < 1e-9);
@@ -461,6 +479,7 @@ pub fn ui(
         }
     });
     ui.spacing_mut().item_spacing.y = spacing;
+    view.rows_id = Some(output.id);
     if (output.state.clamped_offset().x - view.offset_x).abs() > f32::EPSILON {
         view.offset_x = output.state.clamped_offset().x;
         ui.ctx().request_repaint();
@@ -508,25 +527,25 @@ fn toolbar(
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.set_min_size(Vec2::new(width, TOOLBAR_HEIGHT));
+            // The actions together on the left, alike; what the log holds on the right
             let response = widgets::button(ui, Kind::Secondary, Some(Icon::Table), "Columns");
             columns_menu(&response, view, flight, shown);
-            ui.add_space(6.0);
-            let rate = rate(flight);
-            let text = match rate {
+            if can_export {
+                ui.add_space(6.0);
+                export = widgets::button(ui, Kind::Secondary, Some(Icon::Export), "CSV")
+                    .on_hover_text("Export these columns, in the log's own units")
+                    .clicked();
+            }
+            let text = match rate(flight) {
                 Some(rate) => format!("{} frames · {rate} Hz", thousands(count)),
                 None => format!("{} frames", thousands(count)),
             };
-            ui.label(
-                egui::RichText::new(text)
-                    .font(theme::mono(11.0))
-                    .color(theme::ink_3()),
-            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if can_export {
-                    export = widgets::button(ui, Kind::Quiet, Some(Icon::Export), "CSV")
-                        .on_hover_text("Export these columns, in the log's own units")
-                        .clicked();
-                }
+                ui.label(
+                    egui::RichText::new(text)
+                        .font(theme::mono(11.0))
+                        .color(theme::ink_3()),
+                );
             });
         },
     );
@@ -676,10 +695,44 @@ fn header(channel: Channel, units: Units) -> String {
         _ if quantity == Quantity::Duration => "",
         _ => units.unit(quantity),
     };
+    let name = short_name(channel);
     if unit.is_empty() {
-        channel.label()
+        name
     } else {
-        format!("{} ({unit})", channel.label())
+        format!("{name} ({unit})")
+    }
+}
+
+/// A column's name, short for the table to stay narrow: the pointer over it tells it whole
+fn short_name(channel: Channel) -> String {
+    let battery = |channel| match channel {
+        BatteryChannel::ChargeLevel => "Charge".to_owned(),
+        BatteryChannel::Voltage => "Voltage".to_owned(),
+        BatteryChannel::Current => "Current".to_owned(),
+        BatteryChannel::Temperature => "Temp.".to_owned(),
+        BatteryChannel::RemainingCapacity => "Capacity".to_owned(),
+        BatteryChannel::CellVoltage(cell) => format!("Cell {cell}"),
+        BatteryChannel::CellDeviation => "Deviation".to_owned(),
+        BatteryChannel::FlightTimeLeft => "Time left".to_owned(),
+        _ => Channel::Battery(BatteryId::Total, channel).label(),
+    };
+    match channel {
+        Channel::FlightMode => "Mode".into(),
+        Channel::Satellites => "Sats".into(),
+        Channel::HeightAboveTakeoff => "Height".into(),
+        Channel::VisionHeight => "VPS".into(),
+        Channel::HorizontalSpeed => "Speed".into(),
+        Channel::VerticalSpeed => "V. speed".into(),
+        Channel::DistanceToHome => "To home".into(),
+        Channel::Gimbal(angle) => format!("Gimbal {}", format!("{angle:?}").to_lowercase()),
+        Channel::Signal(Link::Uplink) => "Uplink".into(),
+        Channel::Signal(Link::Downlink) => "Downlink".into(),
+        Channel::Latitude => "Lat.".into(),
+        Channel::Longitude => "Lon.".into(),
+        Channel::Battery(BatteryId::Total, channel) => battery(channel),
+        // The pack first, as on the charts
+        Channel::Battery(BatteryId::Pack(pack), channel) => format!("B{pack} {}", battery(channel)),
+        channel => channel.label(),
     }
 }
 
@@ -750,11 +803,161 @@ mod tests {
     }
 
     #[test]
+    fn the_default_columns_have_each_cell_then_the_deviation_and_only_what_the_flight_has() {
+        use dronerefly_model::{FlightData, Series, Timeline};
+
+        let battery = |channel| Channel::Battery(BatteryId::Total, channel);
+        let flight = FlightLog::new(FlightData {
+            timeline: Timeline::new(None, vec![0.0, 1.0]),
+            series: [
+                Channel::HeightAboveTakeoff,
+                battery(BatteryChannel::Voltage),
+                battery(BatteryChannel::CellVoltage(1)),
+                battery(BatteryChannel::CellVoltage(2)),
+                battery(BatteryChannel::CellDeviation),
+                Channel::Signal(Link::Uplink),
+            ]
+            .into_iter()
+            .map(|channel| (channel, Series::F32(vec![1.0, 2.0])))
+            .collect(),
+            ..FlightData::default()
+        });
+        assert_eq!(
+            default_columns(&flight),
+            [
+                Channel::HeightAboveTakeoff,
+                battery(BatteryChannel::Voltage),
+                battery(BatteryChannel::CellVoltage(1)),
+                battery(BatteryChannel::CellVoltage(2)),
+                battery(BatteryChannel::CellDeviation),
+                Channel::Signal(Link::Uplink),
+            ]
+        );
+    }
+
+    #[test]
+    fn short_names_keep_the_table_narrow() {
+        let battery = |channel| Channel::Battery(BatteryId::Total, channel);
+        assert_eq!(
+            short_name(battery(BatteryChannel::CellVoltage(3))),
+            "Cell 3"
+        );
+        assert_eq!(
+            short_name(battery(BatteryChannel::CellDeviation)),
+            "Deviation"
+        );
+        assert_eq!(
+            short_name(Channel::Battery(
+                BatteryId::Pack(2),
+                BatteryChannel::Voltage
+            )),
+            "B2 Voltage"
+        );
+        assert_eq!(short_name(Channel::HeightAboveTakeoff), "Height");
+    }
+
+    #[test]
     fn times_and_counts_read_as_people_write_them() {
         assert_eq!(time(83.44), "1:23.4");
         assert_eq!(time(0.0), "0:00.0");
         assert_eq!(thousands(9512), "9,512");
         assert_eq!(thousands(512), "512");
         assert_eq!(thousands(1_234_567), "1,234,567");
+    }
+}
+
+/// The rows' scrolling, driven as the user does
+#[cfg(test)]
+mod scrolling {
+    use super::*;
+    use dronerefly_model::{FlightData, Series, Timeline};
+    use std::sync::Arc;
+
+    /// A frame of the panel, the pointer over the rows and the wheel turned by `wheel`: where
+    /// the rows are scrolled to after it
+    fn frame(ctx: &egui::Context, view: &mut FramesView, session: &Session, wheel: f32) -> f32 {
+        let mut input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        input
+            .events
+            .push(egui::Event::PointerMoved(egui::pos2(400.0, 300.0)));
+        if wheel != 0.0 {
+            input.events.push(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: Vec2::new(0.0, wheel),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+                source: egui::MouseWheelSource::Unknown,
+            });
+        }
+        let mut output = ctx.run_ui(input, |panel| {
+            super::ui(
+                panel,
+                view,
+                session,
+                Units::default(),
+                &mut Vec::new(),
+                false,
+            );
+        });
+        output.textures_delta.clear();
+        let id = view.rows_id.expect("the rows drawn");
+        egui::scroll_area::State::load(ctx, id).map_or(-1.0, |s| s.clamped_offset().y)
+    }
+
+    #[test]
+    fn the_rows_scroll_freely_when_paused_and_follow_the_playhead_when_playing() {
+        let n = 2000;
+        let flight = FlightLog::new(FlightData {
+            timeline: Timeline::new(None, (0..n).map(|i| f64::from(i) * 0.1).collect()),
+            series: [(
+                Channel::HeightAboveTakeoff,
+                Series::F32((0..n).map(|i| i as f32).collect()),
+            )]
+            .into(),
+            ..FlightData::default()
+        });
+        let mut session = Session::new();
+        session.set_flight(Arc::new(flight));
+        let call = |name, args| dronerefly_session::Call::new(name, args);
+        pollster::block_on(session.run(call("playback_seek", json!({ "t": 100.0 })))).unwrap();
+        let ctx = egui::Context::default();
+        let mut view = FramesView::default();
+
+        // Paused: on the playhead at first, then where the wheel takes them, and kept there
+        let at_playhead = frame(&ctx, &mut view, &session, 0.0);
+        frame(&ctx, &mut view, &session, 0.0);
+        frame(&ctx, &mut view, &session, -300.0);
+        // The wheel's scroll eases over a few frames
+        let mut scrolled = 0.0;
+        for _ in 0..30 {
+            scrolled = frame(&ctx, &mut view, &session, 0.0);
+        }
+        assert!(scrolled > at_playhead + 200.0, "{at_playhead} → {scrolled}");
+        for _ in 0..5 {
+            assert_eq!(frame(&ctx, &mut view, &session, 0.0), scrolled);
+        }
+
+        // Playing: back on the playhead, and there whatever the wheel
+        pollster::block_on(session.run(call("playback_play", json!({})))).unwrap();
+        let mut last = 0.0;
+        for wheel in [0.0, -300.0, 300.0, 0.0] {
+            session.tick(0.1);
+            frame(&ctx, &mut view, &session, wheel);
+            last = frame(&ctx, &mut view, &session, 0.0);
+            let row = flight_row(&session) as f32 * ROW_HEIGHT;
+            assert!((row - last).abs() < 600.0, "row at {row}, rows at {last}");
+        }
+        assert!((last - at_playhead).abs() < 100.0, "{at_playhead} → {last}");
+    }
+
+    fn flight_row(session: &Session) -> usize {
+        let flight = session.flight().unwrap();
+        flight.timeline.frame_at(session.playhead()).unwrap()
     }
 }
