@@ -10,8 +10,8 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use dronerefly_model::{
-    Angle, BatteryChannel, BatteryId, Channel, Direction, FlightLog, Link, Quantity, RtkChannel,
-    Stick,
+    alerts, Angle, BatteryChannel, BatteryId, Channel, Direction, FlightLog, Link, Quantity,
+    RtkChannel, Stick,
 };
 use dronerefly_session::{Call, Session};
 use egui::{Id, Stroke, Ui};
@@ -202,25 +202,8 @@ const DEVIATION: &[Series] = &[series(
     Hue::Teal,
     "Deviation",
 )];
-/// Volts of deviation from which a battery is unbalanced, then badly: the amber and the red
-/// zones under its lines. In flight, under load, the cells part for a moment even in a sound
-/// battery: the most of a flight is over 0.07 V in two flights out of five of a corpus of 137,
-/// over 0.15 V in one out of twenty. The chart shows at least a little over the red zone, so
-/// that a balanced battery reads as low at a glance.
-const DEVIATION_ZONES: (f64, f64) = (0.07, 0.15);
-
-/// The color of a cell deviation in the zone it falls in, as the chart shows it: none under
-/// the amber one
-pub fn deviation_color(volts: f64) -> Option<egui::Color32> {
-    let (caution, danger) = DEVIATION_ZONES;
-    if volts >= danger {
-        Some(theme::error())
-    } else if volts >= caution {
-        Some(theme::warning())
-    } else {
-        None
-    }
-}
+/// Volts of deviation the chart shows at least: a little over its red zone, so that a balanced
+/// battery reads as low at a glance
 const DEVIATION_SHOWN: f64 = 0.2;
 const ATTITUDE: &[Series] = &[
     series(Channel::Attitude(Angle::Pitch), Hue::Orange, "Pitch"),
@@ -267,7 +250,10 @@ const RTK: &[Series] = &[
 /// Meters the obstacles chart shows up to, the sensors reporting far more when they see nothing;
 /// and within which an obstacle is near, then close: the amber and the red zones under its lines
 const OBSTACLES_SHOWN: f64 = 15.0;
-const OBSTACLES_ZONES: [(f64, f64, bool); 2] = [(0.0, 4.0, true), (4.0, 10.0, false)];
+const OBSTACLES_ZONES: [(f64, f64, bool); 2] = [
+    (0.0, alerts::OBSTACLE.danger, true),
+    (alerts::OBSTACLE.danger, alerts::OBSTACLE.caution, false),
+];
 
 const OBSTACLES: &[Series] = &[
     series(Channel::Obstacle(Direction::Front), Hue::Blue, "Front"),
@@ -863,7 +849,9 @@ pub fn ui(
             // The unbalanced and the badly unbalanced zones, faint, under the lines: the red
             // one up past the top of the chart, however far its scale is dragged
             let ceiling = bounds.max()[1] + bounds.height();
-            let (caution, danger) = DEVIATION_ZONES;
+            let alerts::Zones {
+                caution, danger, ..
+            } = alerts::CELL_DEVIATION;
             for (low, high, bad) in [(caution, danger, false), (danger, ceiling, true)] {
                 let color = if bad {
                     theme::error()
@@ -1394,14 +1382,6 @@ mod tests {
             (deviation.len(), pack(&deviation, 1), pack(&deviation, 2)),
             (2, 1, 1)
         );
-    }
-
-    #[test]
-    fn a_deviation_takes_the_color_of_its_zone() {
-        assert_eq!(deviation_color(0.069), None);
-        assert_eq!(deviation_color(0.07), Some(theme::warning()));
-        assert_eq!(deviation_color(0.149), Some(theme::warning()));
-        assert_eq!(deviation_color(0.16), Some(theme::error()));
     }
 
     #[test]

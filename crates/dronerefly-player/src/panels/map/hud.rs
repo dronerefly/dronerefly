@@ -7,7 +7,9 @@
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-use dronerefly_model::{Angle, BatteryChannel, BatteryId, Channel, Direction, FlightLog, Link};
+use dronerefly_model::{
+    alerts, Angle, BatteryChannel, BatteryId, Channel, Direction, FlightLog, Link,
+};
 use egui::{vec2, Color32, CornerRadius, Galley, Painter, Pos2, Rect, Stroke, Ui, Vec2};
 
 use super::values::{Extremes, MapValue};
@@ -451,8 +453,9 @@ fn status_parts(ui: &Ui, flight: &FlightLog, t: f64, style: BarStyle) -> (Vec<Li
             detail: None,
         });
         let mut line = Line::default();
-        let few = satellites < 6.0;
-        let ink = if few { theme::warning() } else { theme::ink() };
+        let ink = alerts::SATELLITES
+            .of(satellites)
+            .map_or(theme::ink(), theme::alert);
         line.label(painter, "Gps", style.label).text(
             painter,
             &format!("{satellites:.0}"),
@@ -461,11 +464,9 @@ fn status_parts(ui: &Ui, flight: &FlightLog, t: f64, style: BarStyle) -> (Vec<Li
         );
         if let Some(quality) = value(flight, Channel::PositionQuality, t) {
             let lit = quality.clamp(0.0, 5.0).round() as usize;
-            let color = if lit <= 2 {
-                theme::warning()
-            } else {
-                theme::ink_2()
-            };
+            let color = alerts::POSITION_QUALITY
+                .of(quality.round())
+                .map_or(theme::ink_2(), theme::alert);
             line.push(Piece::Gap(5.0)).push(Piece::Bars {
                 lit,
                 count: 5,
@@ -485,11 +486,9 @@ fn status_parts(ui: &Ui, flight: &FlightLog, t: f64, style: BarStyle) -> (Vec<Li
                 detail: None,
             });
             let lit = (level.clamp(0.0, 100.0) / 20.0).ceil() as usize;
-            let color = if level < 40.0 {
-                theme::warning()
-            } else {
-                theme::ink_2()
-            };
+            let color = alerts::SIGNAL
+                .of(level)
+                .map_or(theme::ink_2(), theme::alert);
             let mut line = Line::default();
             line.label(painter, name, style.label).push(Piece::Bars {
                 lit,
@@ -611,14 +610,12 @@ impl Charge {
         let critical = battery(BatteryChannel::CriticalWarning);
         // Red once it can only land, or past the critical warning; amber once it must return
         // home, or past the low warning
-        let reached = |threshold: Option<f64>, default: f64| level <= threshold.unwrap_or(default);
-        let color = if reached(land, 0.0) || reached(critical, 15.0) {
-            theme::error()
-        } else if reached(home, 0.0) || reached(low, 30.0) {
-            theme::warning()
-        } else {
-            theme::ink_2()
-        };
+        let charge = Channel::Battery(BatteryId::Total, BatteryChannel::ChargeLevel);
+        let color = flight
+            .timeline
+            .frame_at(t)
+            .and_then(|frame| alerts::alert(flight, charge, frame, level))
+            .map_or(theme::ink_2(), theme::alert);
         Some(Charge {
             level,
             land,
@@ -1257,7 +1254,12 @@ pub(super) fn gimbal(ui: &Ui, flight: &FlightLog, t: f64, x: f32, span: RangeInc
 
 /// The rows of the obstacle's arcs, from the farthest at the top: each lit within its distance,
 /// in meters, amber then red
-const OBSTACLE_ROWS: [(f64, bool); 4] = [(10.0, false), (7.0, false), (4.0, true), (2.0, true)];
+const OBSTACLE_ROWS: [(f64, bool); 4] = [
+    (alerts::OBSTACLE.caution, false),
+    (7.0, false),
+    (alerts::OBSTACLE.danger, true),
+    (2.0, true),
+];
 
 /// The obstacle ahead or behind as the FPV view shows it: flat arcs over the view as if lying
 /// ahead of the aircraft, the nearer ones lower and wider, centered on `center` from `edge`

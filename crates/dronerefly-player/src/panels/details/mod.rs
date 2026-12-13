@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use dronerefly_model::{
-    BatteryChannel, BatteryId, BatteryInfo, Channel, FlightLog, Quantity, Series,
+    alerts, BatteryChannel, BatteryId, BatteryInfo, Channel, FlightLog, Quantity, Series,
 };
 use egui::{vec2, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 
@@ -43,9 +43,6 @@ struct Section {
     /// A name, a value, and the value's color when not the ink's
     rows: Vec<(&'static str, String, Option<Color32>)>,
 }
-
-/// The warnings of a log that doesn't give them, in percent: the low and the critical one
-const DEFAULT_WARNINGS: [f64; 2] = [20.0, 10.0];
 
 /// A serial number as shown: when hidden, its first four and last two characters only, enough
 /// to tell two apart without giving it away
@@ -448,7 +445,12 @@ fn battery_section(
                 .filter(|w| *w > 0.0)
                 .unwrap_or(default)
         };
-        let [low, critical] = DEFAULT_WARNINGS;
+        // The warnings the pilot set, or those the map and the table color by
+        let alerts::Zones {
+            caution: low,
+            danger: critical,
+            ..
+        } = alerts::CHARGE;
         let color = if end <= warning(BatteryChannel::CriticalWarning, critical) {
             theme::error()
         } else if end <= warning(BatteryChannel::LowWarning, low) {
@@ -532,7 +534,7 @@ fn battery_section(
             .insert(0, ("Charge", value, Some(charge.color)));
     }
     // The deviation in the color of its zone on the chart, amber or red
-    if let Some(color) = deviation.and_then(crate::panels::charts::deviation_color) {
+    if let Some(color) = deviation.and_then(|v| alerts::CELL_DEVIATION.of(v).map(theme::alert)) {
         for row in section
             .rows
             .iter_mut()

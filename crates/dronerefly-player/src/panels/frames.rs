@@ -10,7 +10,9 @@
 
 use std::collections::BTreeMap;
 
-use dronerefly_model::{Angle, BatteryChannel, BatteryId, Channel, FlightLog, Link, Quantity};
+use dronerefly_model::{
+    alerts, Angle, BatteryChannel, BatteryId, Channel, FlightLog, Link, Quantity,
+};
 use dronerefly_session::{Call, Session};
 use egui::{Align2, CornerRadius, Rect, Sense, Stroke, Ui, Vec2};
 use serde_json::json;
@@ -425,13 +427,26 @@ pub fn ui(
                 theme::ink_3(),
             );
             x += time_width - EVENTS_MARGIN;
+            let lowest = lowest_cells(flight, &columns, index);
             for column in &columns {
                 let cell = Rect::from_min_size(
                     egui::pos2(x, rect.top()),
                     Vec2::new(column.width, ROW_HEIGHT),
                 );
+                let raw = flight
+                    .series(column.channel)
+                    .map_or(f64::NAN, |series| series.get(index));
+                // A value that calls for attention on a wash of its color, written in it
+                let alert = alerts::alert(flight, column.channel, index, raw);
+                if let Some(alert) = alert {
+                    painter.rect_filled(
+                        cell.shrink2(Vec2::new(1.0, 2.0)),
+                        CornerRadius::same(3),
+                        theme::alert(alert).gamma_multiply(0.16),
+                    );
+                }
                 let (text, color) = match value(flight, column.channel, index, units) {
-                    Some(text) => (text, theme::ink()),
+                    Some(text) => (text, alert.map_or(theme::ink(), theme::alert)),
                     None => ("—".to_owned(), theme::ink_4()),
                 };
                 // Cut to the cell: a long state never runs into the next one
@@ -440,14 +455,20 @@ pub fn ui(
                     (column.width - 2.0 * CELL_PAD).max(0.0),
                 );
                 let galley = painter.layout_job(job);
-                painter.galley(
-                    egui::pos2(
-                        cell.right() - CELL_PAD - galley.size().x,
-                        y - galley.size().y / 2.0,
-                    ),
-                    galley,
-                    color,
+                let at = egui::pos2(
+                    cell.right() - CELL_PAD - galley.size().x,
+                    y - galley.size().y / 2.0,
                 );
+                // The lowest cell of its battery underlined: which one lags, not an alert
+                if lowest.contains(&column.channel) {
+                    let under = at.y + galley.size().y + 1.0;
+                    painter.hline(
+                        at.x..=at.x + galley.size().x,
+                        under,
+                        Stroke::new(1.0, color.gamma_multiply(0.7)),
+                    );
+                }
+                painter.galley(at, galley, color);
                 x += column.width;
             }
             let over_mark = marked.is_some_and(|mark| {
@@ -704,6 +725,41 @@ fn header(channel: Channel, units: Units) -> String {
 }
 
 /// A column's name, short for the table to stay narrow: the pointer over it tells it whole
+/// The cells shown that are the lowest of their battery at a frame: none for a battery whose
+/// cells shown are fewer than two, or all alike
+fn lowest_cells(flight: &FlightLog, columns: &[Column], frame: usize) -> Vec<Channel> {
+    let mut batteries: BTreeMap<BatteryId, Vec<(Channel, f64)>> = BTreeMap::new();
+    for column in columns {
+        if let Channel::Battery(id, BatteryChannel::CellVoltage(_)) = column.channel {
+            let value = flight
+                .series(column.channel)
+                .map_or(f64::NAN, |series| series.get(frame));
+            if value.is_finite() {
+                batteries
+                    .entry(id)
+                    .or_default()
+                    .push((column.channel, value));
+            }
+        }
+    }
+    batteries
+        .into_values()
+        .filter(|cells| cells.len() > 1)
+        .filter_map(|cells| {
+            let low = cells.iter().map(|c| c.1).fold(f64::INFINITY, f64::min);
+            let high = cells.iter().map(|c| c.1).fold(f64::NEG_INFINITY, f64::max);
+            // Cells alike to the millivolt shown: none lags
+            (high - low >= 0.0005).then(|| {
+                cells
+                    .into_iter()
+                    .filter(move |c| c.1 - low < 0.0005)
+                    .map(|c| c.0)
+            })
+        })
+        .flatten()
+        .collect()
+}
+
 fn short_name(channel: Channel) -> String {
     let battery = |channel| match channel {
         BatteryChannel::ChargeLevel => "Charge".to_owned(),
@@ -833,6 +889,41 @@ mod tests {
                 Channel::Signal(Link::Uplink),
             ]
         );
+    }
+
+    #[test]
+    fn the_lowest_cell_of_each_battery_is_found_unless_they_are_alike() {
+        use dronerefly_model::{FlightData, Series, Timeline};
+
+        let cell = |id, n| Channel::Battery(id, BatteryChannel::CellVoltage(n));
+        let (one, two) = (BatteryId::Pack(1), BatteryId::Pack(2));
+        let values = [
+            (cell(one, 1), [3.72, 3.70]),
+            (cell(one, 2), [3.70, 3.70]),
+            (cell(one, 3), [3.74, 3.70]),
+            (cell(two, 1), [3.80, 3.80]),
+        ];
+        let flight = FlightLog::new(FlightData {
+            timeline: Timeline::new(None, vec![0.0, 1.0]),
+            series: values
+                .iter()
+                .map(|(channel, v)| (*channel, Series::F32(v.to_vec())))
+                .collect(),
+            ..FlightData::default()
+        });
+        let columns: Vec<Column> = values
+            .iter()
+            .map(|(channel, _)| Column {
+                channel: *channel,
+                id: channel.id(),
+                header: String::new(),
+                width: 80.0,
+            })
+            .collect();
+        // The second pack has one cell shown: none to compare with
+        assert_eq!(lowest_cells(&flight, &columns, 0), [cell(one, 2)]);
+        // Alike: none lags
+        assert_eq!(lowest_cells(&flight, &columns, 1), []);
     }
 
     #[test]

@@ -13,8 +13,8 @@ use crate::units::Units;
 
 /// Meters the radar reaches, and within which an obstacle turns amber, then red
 const REACH: f64 = 10.0;
-const NEAR: f64 = 10.0;
-const CLOSE: f64 = 4.0;
+const NEAR: f64 = dronerefly_model::alerts::OBSTACLE.caution;
+const CLOSE: f64 = dronerefly_model::alerts::OBSTACLE.danger;
 /// Radians each side of a sensor's direction its arc spans
 const SPAN: f32 = 0.6;
 

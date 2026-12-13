@@ -249,6 +249,13 @@ pub fn error() -> Color32 {
 pub fn success() -> Color32 {
     palette().success
 }
+/// The color of an alert: amber for a caution, red for a danger
+pub fn alert(alert: dronerefly_model::alerts::Alert) -> Color32 {
+    match alert {
+        dronerefly_model::alerts::Alert::Caution => warning(),
+        dronerefly_model::alerts::Alert::Danger => error(),
+    }
+}
 pub fn shadow() -> Shadow {
     palette().shadow
 }
