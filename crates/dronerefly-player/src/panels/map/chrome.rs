@@ -607,7 +607,17 @@ fn layers(
     }
     // What the track's colors show
     if view.shown != Shown::None {
-        let offered = ColorBy::ALL;
+        // What the flight has, and what is chosen, even if this flight has none of it
+        let offered: Vec<ColorBy> = ColorBy::ALL
+            .into_iter()
+            .filter(|by| {
+                *by == view.color_by
+                    || view
+                        .track
+                        .as_ref()
+                        .is_none_or(|track| track.offered.contains(by))
+            })
+            .collect();
         let labels: Vec<&str> = offered.iter().map(|c| c.label()).collect();
         let selected = offered
             .iter()

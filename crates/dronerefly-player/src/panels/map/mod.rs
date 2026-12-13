@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use dronerefly_model::{Channel, FlightLog};
+use dronerefly_model::{BatteryChannel, BatteryId, Channel, FlightLog, Link};
 pub use dronerefly_scene::vector::schema::Schema;
 use dronerefly_session::{Call, Session};
 use egui::{Color32, Rect, Ui};
@@ -18,6 +18,7 @@ mod chrome;
 mod hud;
 mod values;
 
+use crate::ground::{self, Channels};
 use crate::theme;
 use crate::units::Units;
 pub use values::MapValue;
@@ -32,18 +33,30 @@ const SMOOTHING: f64 = 0.6;
 pub enum ColorBy {
     #[default]
     Speed,
+    /// Above the takeoff
     Height,
+    /// Above the ground under the aircraft
+    Agl,
     /// The distance flown since the start
     Distance,
+    /// The charge left
+    Battery,
+    /// The strength of the link with the remote
+    Signal,
+    Satellites,
     /// The time since the start, from the first color to the last
     Time,
 }
 
 impl ColorBy {
-    pub(super) const ALL: [ColorBy; 4] = [
+    pub(super) const ALL: [ColorBy; 8] = [
         ColorBy::Speed,
         ColorBy::Height,
+        ColorBy::Agl,
         ColorBy::Distance,
+        ColorBy::Battery,
+        ColorBy::Signal,
+        ColorBy::Satellites,
         ColorBy::Time,
     ];
 
@@ -51,19 +64,50 @@ impl ColorBy {
         match self {
             ColorBy::Speed => "Speed",
             ColorBy::Height => "Height",
+            ColorBy::Agl => "Above ground",
             ColorBy::Distance => "Distance",
+            ColorBy::Battery => "Battery",
+            ColorBy::Signal => "Signal",
+            ColorBy::Satellites => "Satellites",
             ColorBy::Time => "Time",
         }
     }
 
     /// The channels to read, the first one the flight has
     fn channels(self) -> &'static [Channel] {
+        const CHARGE: Channel = Channel::Battery(BatteryId::Total, BatteryChannel::ChargeLevel);
         match self {
             ColorBy::Speed => &[Channel::HorizontalSpeed],
             ColorBy::Height => &[Channel::HeightAboveTakeoff, Channel::AltitudeMsl],
+            ColorBy::Agl => &[ground::ABOVE_GROUND],
             ColorBy::Distance => &[Channel::DistanceTraveled],
+            ColorBy::Battery => &[CHARGE],
+            ColorBy::Signal => &[
+                Channel::Signal(Link::Uplink),
+                Channel::Signal(Link::Downlink),
+            ],
+            ColorBy::Satellites => &[Channel::Satellites],
             ColorBy::Time => &[],
         }
+    }
+
+    /// Whether its low values are the ones to see: a weak signal, a low battery, few
+    /// satellites. They take the gradient's last colors, the red ones, and the high values
+    /// its first.
+    fn low_matters(self) -> bool {
+        matches!(
+            self,
+            ColorBy::Battery | ColorBy::Signal | ColorBy::Satellites
+        )
+    }
+
+    /// The channel it reads of a flight and its ground: the first with values; none for the
+    /// time, or when they have none of them
+    fn channel(self, channels: &Channels) -> Option<Channel> {
+        self.channels()
+            .iter()
+            .copied()
+            .find(|&c| channels.series(c).is_some_and(|s| s.has_values()))
     }
 }
 
@@ -560,7 +604,11 @@ impl MapView {
 /// The track of a flight, ready to draw
 struct Track {
     flight: Arc<FlightLog>,
+    /// Its ground's channels, by where they are: none, until they come
+    ground: Option<*const FlightLog>,
     color_by: ColorBy,
+    /// What the flight has to color it by
+    offered: Vec<ColorBy>,
     /// Without the noise of the position
     points: Vec<TrackPoint>,
     /// The lowest and highest values, for the gradient
@@ -580,13 +628,13 @@ struct TrackPoint {
 }
 
 impl Track {
-    fn new(flight: &Arc<FlightLog>, color_by: ColorBy) -> Self {
-        let channel = color_by
-            .channels()
-            .iter()
-            .copied()
-            .find(|&c| flight.series(c).is_some_and(|s| s.has_values()));
-        let series = channel.and_then(|c| flight.series(c));
+    fn new(flight: &Arc<FlightLog>, ground: Option<&FlightLog>, color_by: ColorBy) -> Self {
+        let channels = Channels { flight, ground };
+        let series = color_by.channel(&channels).and_then(|c| channels.series(c));
+        let offered = ColorBy::ALL
+            .into_iter()
+            .filter(|by| *by == ColorBy::Time || by.channel(&channels).is_some())
+            .collect();
         let heights = flight
             .series(Channel::HeightAboveTakeoff)
             .filter(|s| s.has_values());
@@ -620,7 +668,9 @@ impl Track {
         );
         Track {
             flight: flight.clone(),
+            ground: ground.map(std::ptr::from_ref),
             color_by,
+            offered,
             points,
             range,
         }
@@ -631,16 +681,22 @@ impl Track {
         self.level(value).map_or(theme::ink_3(), ramp)
     }
 
-    /// Where the value falls between the lowest and the highest, from 0 to 1
+    /// Where the value falls on the gradient, from 0 to 1: between the lowest and the highest,
+    /// or the other way where the low values are the ones to see
     fn level(&self, value: f32) -> Option<f32> {
         let (lo, hi) = self.range?;
         if value.is_nan() {
             return None;
         }
-        Some(if hi > lo {
+        let level = if hi > lo {
             (value - lo) / (hi - lo)
         } else {
             0.5
+        };
+        Some(if self.color_by.low_matters() {
+            1.0 - level
+        } else {
+            level
         })
     }
 }
@@ -728,15 +784,19 @@ impl Fit {
     }
 }
 
-/// Stops of the track gradient: the bright part of matplotlib's plasma, from violet to yellow.
-/// Warm and saturated, it stands out from the imagery, whose greens and blues are muted.
-const RAMP: [Color32; 6] = [
-    Color32::from_rgb(0x8b, 0x0a, 0xa5),
-    Color32::from_rgb(0xb8, 0x32, 0x89),
-    Color32::from_rgb(0xdb, 0x5c, 0x68),
-    Color32::from_rgb(0xf4, 0x88, 0x49),
-    Color32::from_rgb(0xfe, 0xbd, 0x2a),
-    Color32::from_rgb(0xf0, 0xf9, 0x21),
+/// Stops of the track gradient: a rainbow from blue to red, after Google's turbo without its
+/// dark ends, as flight maps color their tracks. Its many hues tell near values apart, where a
+/// gradient of one or two hues leaves them alike; its greens, close to the imagery's, stand
+/// out from it by the track's dark edge.
+const RAMP: [Color32; 8] = [
+    Color32::from_rgb(0x46, 0x62, 0xd7),
+    Color32::from_rgb(0x36, 0xaa, 0xf9),
+    Color32::from_rgb(0x1a, 0xe4, 0xb6),
+    Color32::from_rgb(0x72, 0xfe, 0x5e),
+    Color32::from_rgb(0xc7, 0xef, 0x34),
+    Color32::from_rgb(0xfa, 0xba, 0x39),
+    Color32::from_rgb(0xf6, 0x6b, 0x19),
+    Color32::from_rgb(0xd2, 0x31, 0x05),
 ];
 
 /// The color of a level of the gradient, from 0 to 1
@@ -772,12 +832,14 @@ pub fn ui(
     let Some(flight) = session.flight() else {
         return;
     };
-    let stale = !view
-        .track
-        .as_ref()
-        .is_some_and(|track| Arc::ptr_eq(&track.flight, flight) && track.color_by == view.color_by);
+    // Made again when the ground's channels come: more to color it by
+    let stale = !view.track.as_ref().is_some_and(|track| {
+        Arc::ptr_eq(&track.flight, flight)
+            && track.ground == ground.map(std::ptr::from_ref)
+            && track.color_by == view.color_by
+    });
     if stale {
-        view.track = Some(Track::new(flight, view.color_by));
+        view.track = Some(Track::new(flight, ground, view.color_by));
     }
     let rect = ui.available_rect_before_wrap();
     draw_scene(ui, view, session, units, rect, calls);
@@ -817,6 +879,10 @@ fn draw_scene(
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         (Arc::as_ptr(flight) as usize).hash(&mut hasher);
         (track.color_by as u8).hash(&mut hasher);
+        // Its colors change with the ground's channels only when they are read
+        if track.color_by == ColorBy::Agl {
+            track.ground.hash(&mut hasher);
+        }
         dark.hash(&mut hasher);
         hasher.finish()
     };
@@ -857,6 +923,60 @@ mod tests {
             server.tile_url(7, 3, 5),
             "https://api.mapbox.com/v4/mapbox.satellite/7/3/5@2x.jpg90?access_token=pk.abc"
         );
+    }
+
+    #[test]
+    fn a_track_is_colored_by_what_its_flight_and_its_ground_have() {
+        use dronerefly_model::{FlightData, Series, Timeline};
+
+        let frames = 4;
+        let log = |series: Vec<(Channel, Vec<f32>)>| {
+            FlightLog::new(FlightData {
+                timeline: Timeline::new(None, (0..frames).map(f64::from).collect()),
+                series: series
+                    .into_iter()
+                    .map(|(channel, values)| (channel, Series::F32(values)))
+                    .collect(),
+                ..FlightData::default()
+            })
+        };
+        let flight = Arc::new(log(vec![
+            (Channel::Latitude, vec![45.0, 45.001, 45.002, 45.003]),
+            (Channel::Longitude, vec![6.0; 4]),
+            (Channel::HorizontalSpeed, vec![0.0, 4.0, 8.0, 2.0]),
+            (
+                Channel::Signal(Link::Downlink),
+                vec![100.0, 80.0, 40.0, 90.0],
+            ),
+            // Logged, but never known
+            (Channel::Satellites, vec![f32::NAN; 4]),
+        ]));
+        let ground = log(vec![(ground::ABOVE_GROUND, vec![0.0, 10.0, 30.0, 20.0])]);
+
+        // Without its ground yet: what the flight has, and the time
+        let track = Track::new(&flight, None, ColorBy::Signal);
+        assert_eq!(
+            track.offered,
+            [ColorBy::Speed, ColorBy::Signal, ColorBy::Time]
+        );
+        // By the link it has: the weakest in the last color, the red, as what to look at
+        assert_eq!(track.range, Some((40.0, 100.0)));
+        assert_eq!(track.color(100.0), RAMP[0]);
+        assert_eq!(track.color(40.0), RAMP[RAMP.len() - 1]);
+        // By the speed: the fastest
+        let by_speed = Track::new(&flight, None, ColorBy::Speed);
+        assert_eq!(by_speed.color(8.0), RAMP[RAMP.len() - 1]);
+        // By what it has none of: no color of the gradient
+        let track = Track::new(&flight, None, ColorBy::Agl);
+        assert_eq!(track.range, None);
+        // Once its ground came
+        let track = Track::new(&flight, Some(&ground), ColorBy::Agl);
+        assert!(track.offered.contains(&ColorBy::Agl));
+        assert_eq!(track.range, Some((0.0, 30.0)));
+        // Their names, as the settings keep them
+        let names = ColorBy::ALL.map(|by| serde_json::to_value(by).unwrap());
+        assert_eq!(names[2], "agl");
+        assert_eq!(names[4], "battery");
     }
 
     #[test]
