@@ -1,7 +1,7 @@
 [package]
 name = "xtask"
 version = "0.1.0"
-description = "Project tasks: checks of the layers of the crates and of the WebAssembly builds"
+description = "Project tasks: checks of the layers of the crates and of the WebAssembly builds, and the stars of the scene"
 edition.workspace = true
 license.workspace = true
 publish = false

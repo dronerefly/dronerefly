@@ -12,6 +12,7 @@ use crate::geo::{Local, Placement, EARTH_RADIUS};
 use crate::globe::Globe;
 use crate::math::{self, Mat4, Vec3};
 use crate::models;
+use crate::stars;
 use crate::tiles::Draped;
 use wgpu::util::DeviceExt as _;
 
@@ -121,6 +122,25 @@ fn air_over(camera: &OrbitCamera, aspect: f32, lowest: f32, fog: Option<[f32; 2]
         smoothstep(start * 0.5, start, across)
     });
     far.max(fading)
+}
+
+/// How much the stars show in a frame, from 0 to 1: none under a sky without them, and then
+/// nothing of them is drawn
+fn stars_shown(frame: &Frame, globe: &Globe, aspect: f32) -> f32 {
+    let wanted = frame.style.sky.is_some_and(|sky| sky.stars > 0.0);
+    if !wanted {
+        return 0.0;
+    }
+    stars_past(globe, &frame.camera, aspect)
+}
+
+/// [`stars_shown`] of a camera over a globe: as far as the view is on the globe, where it sees
+/// past it into space; none on the land seen flat, or where the globe fills the view
+fn stars_past(globe: &Globe, camera: &OrbitCamera, aspect: f32) -> f32 {
+    if globe.transition <= 0.0 || !globe.leaves_space(camera, aspect) {
+        return 0.0;
+    }
+    globe.transition.min(1.0)
 }
 
 impl Renderer {
@@ -437,6 +457,17 @@ impl Renderer {
             u.air[1] = AIR[1];
             write(&slots.sky, u);
         }
+        // The stars: their ways turned from the frame of the sky into the view's, east, north
+        // and up where the globe touches the land
+        let starry = stars_shown(frame, &globe, aspect);
+        if let (Some(sky), true) = (style.sky, starry > 0.0) {
+            let (lat, lon) = globe.place();
+            let turn = stars::from_sky(lat, lon);
+            write(
+                &slots.stars,
+                uniforms(turn, [1.0, 1.0, 1.0, starry], sky.stars),
+            );
+        }
         if !photos.is_empty() {
             write(&slots.photos, uniforms(Mat4::IDENTITY, none, 0.0));
         }
@@ -528,6 +559,23 @@ impl Renderer {
             pass.set_pipeline(&self.sky);
             pass.set_bind_group(0, &slots.sky.group, &[]);
             pass.draw(0..3, 0..1);
+        }
+        // The stars over the sky, where the land leaves it: sent to the GPU by the first frame
+        // that draws them
+        if starry > 0.0 {
+            let (instances, count) = self.star_instances.get_or_init(|| {
+                let instances = stars::instances();
+                let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("dronerefly-scene stars"),
+                    contents: bytemuck::cast_slice(&instances),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+                (buffer, instances.len() as u32)
+            });
+            pass.set_pipeline(&self.stars);
+            pass.set_bind_group(0, &slots.stars.group, &[]);
+            pass.set_vertex_buffer(0, instances.slice(..));
+            pass.draw(0..4, 0..*count);
         }
 
         // As thinned for this view: up to a time, to its last point kept before it
@@ -699,6 +747,32 @@ mod tests {
         assert_eq!(near_above(5.55, None), 5.55);
         // Under the land, as before it settles on it: never at the eye itself
         assert_eq!(near_above(5.55, Some(-3.0)), 0.1);
+    }
+
+    #[test]
+    fn the_stars_show_only_from_the_globe_where_the_view_sees_past_it() {
+        let local = Local::new(45.0, 6.0);
+        let globe = |transition: f32| Globe {
+            local,
+            transition,
+            at: [0.0; 2],
+        };
+        let aspect = 16.0 / 9.0;
+        let whole = OrbitCamera::top([0.0; 3], 16_000_000.0);
+        // The whole globe in space: all of them, and fewer as the view turns back to the land
+        assert_eq!(stars_past(&globe(1.0), &whole, aspect), 1.0);
+        assert_eq!(stars_past(&globe(0.25), &whole, aspect), 0.25);
+        // Seen flat: none, wherever the camera looks
+        assert_eq!(stars_past(&globe(0.0), &whole, aspect), 0.0);
+        // The globe from side to side of the view: none to draw
+        let filled = OrbitCamera::top([0.0; 3], 500_000.0);
+        assert_eq!(stars_past(&globe(1.0), &filled, aspect), 0.0);
+        // Tilted toward its horizon: over it
+        let tilted = OrbitCamera {
+            pitch: 0.3,
+            ..filled
+        };
+        assert_eq!(stars_past(&globe(1.0), &tilted, aspect), 1.0);
     }
 
     #[test]

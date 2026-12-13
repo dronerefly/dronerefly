@@ -416,9 +416,24 @@ impl Globe {
         length(nearest) / EARTH_RADIUS
     }
 
+    /// Whether a camera sees past the sphere, into space, on a view `aspect` times as wide as
+    /// high: a way through one of its corners doesn't meet the sphere. Where all four do, so
+    /// does every way between them: the sphere fills the view.
+    pub fn leaves_space(&self, camera: &OrbitCamera, aspect: f32) -> bool {
+        [[0.0, 0.0], [aspect, 0.0], [0.0, 1.0], [aspect, 1.0]]
+            .into_iter()
+            .any(|corner| self.grazing(camera, camera.ray(corner, [aspect, 1.0])) > 1.0)
+    }
+
     /// Where the sphere touches the land, on the world's square
     fn touches(&self) -> [f64; 2] {
         self.local.to_world(self.at[0], self.at[1])
+    }
+
+    /// The latitude and longitude where the sphere touches the land, in degrees
+    pub fn place(&self) -> (f64, f64) {
+        let [x, y] = self.touches();
+        mercator_inverse(x, y)
     }
 
     /// The eye of a camera in the frame the shaders bend in: from where the sphere touches
@@ -672,6 +687,28 @@ mod tests {
     }
 
     const TOP_PITCH: f32 = crate::camera::TOP;
+
+    #[test]
+    fn space_shows_past_the_globe_seen_whole_or_over_its_horizon_not_where_it_fills_the_view() {
+        let globe = Globe {
+            local: Local::new(45.0, 6.0),
+            transition: 1.0,
+            at: [0.0; 2],
+        };
+        let aspect = 16.0 / 9.0;
+        // The whole globe, from the farthest: space all around it
+        let far = OrbitCamera::top([0.0; 3], farthest([1600.0, 900.0]));
+        assert!(globe.leaves_space(&far, aspect));
+        // From 500 km straight down, the land to the corners of the view
+        let mut near = OrbitCamera::top([0.0; 3], 500_000.0);
+        assert!(!globe.leaves_space(&near, aspect));
+        // Tilted to the horizon, the sky over it
+        near.pitch = 0.3;
+        assert!(globe.leaves_space(&near, aspect));
+        // From so far that the corners of the view pass the globe, not its sides
+        let corners = OrbitCamera::top([0.0; 3], 9_000_000.0);
+        assert!(globe.leaves_space(&corners, aspect));
+    }
 
     #[test]
     fn near_its_place_the_sphere_is_mercator() {

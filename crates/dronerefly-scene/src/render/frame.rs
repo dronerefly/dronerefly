@@ -88,6 +88,9 @@ pub struct Style {
 pub struct Sky {
     pub horizon: [u8; 4],
     pub zenith: [u8; 4],
+    /// The stars in the space behind the globe: the pixels of a point, which their widths are
+    /// in; 0: none. See [`crate::stars`].
+    pub stars: f32,
 }
 
 /// How much of the track a view draws

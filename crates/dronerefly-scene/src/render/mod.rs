@@ -90,6 +90,11 @@ pub struct Renderer {
     blit: wgpu::RenderPipeline,
     /// The sky, behind everything
     sky: wgpu::RenderPipeline,
+    /// The stars behind the globe, one instance each, over the sky
+    stars: wgpu::RenderPipeline,
+    /// The stars and how many they are, put on the GPU by the first frame that draws them: a
+    /// view that never leaves the land has none
+    star_instances: std::sync::OnceLock<(wgpu::Buffer, u32)>,
     uniform_layout: wgpu::BindGroupLayout,
     image_layout: wgpu::BindGroupLayout,
     /// The heights of an elevation tile, for the terrain

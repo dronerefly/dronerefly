@@ -19,17 +19,20 @@ fn rgba(color: Color32) -> [u8; 4] {
     color.to_srgba_unmultiplied()
 }
 
-/// The sky over the imagery: a hazy horizon, blue above, a little quieter in the dark theme
-pub(super) fn sky() -> Sky {
+/// The sky over the imagery: a hazy horizon, blue above, a little quieter in the dark theme;
+/// from space, the stars behind the globe
+pub(super) fn sky(pixels_per_point: f32) -> Sky {
     if theme::palette().dark {
         Sky {
             horizon: [0xa4, 0xb4, 0xc6, 0xff],
             zenith: [0x3a, 0x66, 0x9c, 0xff],
+            stars: pixels_per_point,
         }
     } else {
         Sky {
             horizon: [0xc9, 0xd7, 0xe6, 0xff],
             zenith: [0x56, 0x8a, 0xc8, 0xff],
+            stars: pixels_per_point,
         }
     }
 }

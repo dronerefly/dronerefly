@@ -4,9 +4,12 @@
 //!   depends on a UI crate (egui, eframe, winit…), even through another dependency
 //! - `wasm [--exclude <crate>]…`: the crates that must run in the browser pass clippy for
 //!   `wasm32-unknown-unknown`
+//! - `stars <catalogue>`: the stars the scene draws behind the globe, from the Bright Star
+//!   Catalogue
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
+use std::path::Path;
 use std::process::{Command, ExitCode};
 
 use serde_json::Value;
@@ -65,8 +68,9 @@ fn main() -> ExitCode {
     let result = match task.as_deref() {
         Some("layers") => layers(),
         Some("wasm") => wasm(&env::args().skip(2).collect::<Vec<_>>()),
+        Some("stars") => stars(env::args().nth(2).as_deref()),
         _ => {
-            eprintln!("usage: cargo xtask <layers|wasm [--exclude <crate>]…>");
+            eprintln!("usage: cargo xtask <layers|wasm [--exclude <crate>]…|stars <catalogue>>");
             return ExitCode::FAILURE;
         }
     };
@@ -77,6 +81,59 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Where the scene keeps its stars, from the root of the workspace
+const STARS: &str = "crates/dronerefly-scene/src/stars.bin";
+
+/// Writes the scene's stars from the Bright Star Catalogue, 5th revised edition (Hoffleit and
+/// Warren, 1991; VizieR V/50): its `catalog.gz`, or `bsc5.dat.gz` at
+/// <http://tdc-www.harvard.edu/catalogs/>, unpacked. Every star with a magnitude, in the
+/// catalogue's order, six bytes each, the low byte first: where it is at J2000, its right
+/// ascension as a share of a turn over 65536 and its declination as a share of a quarter turn
+/// over 32767; its visual magnitude in sixteenths; and its color, B−V, in fiftieths, -128
+/// where the catalogue has none.
+fn stars(catalogue: Option<&str>) -> Result<(), String> {
+    let path = catalogue.ok_or("usage: cargo xtask stars <catalogue>")?;
+    let text = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
+    let text = String::from_utf8_lossy(&text);
+    let mut out = Vec::new();
+    for line in text.lines() {
+        // The columns of the catalogue's description, counted from 1
+        let field = |from: usize, to: usize| line.get(from - 1..to).map(str::trim);
+        let number = |from: usize, to: usize| field(from, to)?.parse::<f64>().ok();
+        // Without a magnitude: a nova, or what was found not to be a star
+        let Some(magnitude) = number(103, 107) else {
+            continue;
+        };
+        let (Some(hours), Some(minutes), Some(seconds)) =
+            (number(76, 77), number(78, 79), number(80, 83))
+        else {
+            continue;
+        };
+        let (Some(degrees), Some(arcminutes), Some(arcseconds)) =
+            (number(85, 86), number(87, 88), number(89, 90))
+        else {
+            continue;
+        };
+        let ra = (hours + minutes / 60.0 + seconds / 3600.0) * 15.0;
+        let south = field(84, 84) == Some("-");
+        let dec =
+            (degrees + arcminutes / 60.0 + arcseconds / 3600.0) * if south { -1.0 } else { 1.0 };
+        let color =
+            number(110, 114).map_or(i8::MIN, |bv| (bv * 50.0).round().clamp(-127.0, 127.0) as i8);
+        out.extend(((ra / 360.0 * 65536.0).round() as u32 as u16).to_le_bytes());
+        out.extend(((dec / 90.0 * 32767.0).round() as i16).to_le_bytes());
+        out.push((magnitude * 16.0).round().clamp(-128.0, 127.0) as i8 as u8);
+        out.push(color as u8);
+    }
+    if out.is_empty() {
+        return Err(format!("{path}: no star of the Bright Star Catalogue"));
+    }
+    let to = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(STARS);
+    std::fs::write(&to, &out).map_err(|error| format!("{}: {error}", to.display()))?;
+    println!("{} stars, {} bytes: {STARS}", out.len() / 6, out.len());
+    Ok(())
 }
 
 /// The dependency graph of the workspace, from `cargo metadata`

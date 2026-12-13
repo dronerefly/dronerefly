@@ -249,6 +249,7 @@ pub(super) struct Slots {
     pub(super) stem: Slot,
     pub(super) hidden: Slot,
     pub(super) sky: Slot,
+    pub(super) stars: Slot,
     /// The photos: the projection only, each has its own model
     pub(super) photos: Slot,
     /// The arcs of the obstacles, in front, on the right, behind and on the left
@@ -281,6 +282,7 @@ impl Renderer {
             stem: slot(),
             hidden: slot(),
             sky: slot(),
+            stars: slot(),
             photos: slot(),
             obstacles: [slot(), slot(), slot(), slot()],
         }

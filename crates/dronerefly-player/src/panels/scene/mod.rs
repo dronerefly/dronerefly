@@ -1260,9 +1260,9 @@ fn draw(
                 style.model_meters = Some(AIRCRAFT_WIDTH);
             }
             // Over the imagery, the land seen from the air under its sky; from far, the globe
-            // in black space, its air a band around it
+            // in black space among the stars, its air a band around it
             if map.is_none() {
-                style.sky = Some(look::sky());
+                style.sky = Some(look::sky(pixels_per_point));
             }
             style
         },

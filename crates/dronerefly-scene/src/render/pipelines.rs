@@ -7,6 +7,7 @@ use super::Renderer;
 use crate::buildings::BuildingVertex;
 use crate::land::GridVertex;
 use crate::mesh::SolidVertex;
+use crate::stars::StarInstance;
 use crate::track::LineVertex;
 
 impl Renderer {
@@ -370,6 +371,58 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
+        // A square per star, behind everything as the sky and after it: its light added to the
+        // sky's, where the land leaves it
+        let star_attributes = attributes(&[Float32x4, Float32, Unorm8x4]);
+        let added = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let stars = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("dronerefly-scene stars"),
+            layout: Some(&solid_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_star"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<StarInstance>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &star_attributes,
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_star"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: COLOR,
+                    blend: Some(wgpu::BlendState {
+                        color: added,
+                        alpha: added,
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: SAMPLES,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        });
         let blit = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("dronerefly-scene copy"),
             layout: Some(&blit_layout),
@@ -432,6 +485,8 @@ impl Renderer {
             photos,
             blit,
             sky,
+            stars,
+            star_instances: Default::default(),
             uniform_layout,
             image_layout,
             heights_layout,

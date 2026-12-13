@@ -15,6 +15,7 @@ pub mod math;
 pub mod mesh;
 pub mod models;
 mod render;
+pub mod stars;
 pub mod terrain;
 pub mod tiles;
 pub mod track;

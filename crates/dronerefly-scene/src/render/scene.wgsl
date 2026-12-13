@@ -589,6 +589,59 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     return vec4<f32>(rgb, 1.0);
 }
 
+// The stars behind the globe, an instance each: a square facing the eye on the way to the star,
+// at no distance, as far as the view goes, so that the land hides it. `model` turns the ways
+// from the frame of the sky into the view's; `color` holds how much the stars show, in its
+// alpha; `viewport` the pixels of a point, in place of a line's width
+
+struct StarOut {
+    @builtin(position) clip: vec4<f32>,
+    // From the middle of the star's disc, 1 at its edge
+    @location(0) corner: vec2<f32>,
+    @location(1) light: vec3<f32>,
+};
+
+// Half the width of the narrowest star drawn, in pixels: a narrower one would go out between
+// two pixels and flicker as the sky turns. It is drawn that wide, as much fainter
+const STAR_NARROWEST: f32 = 1.25;
+
+@vertex
+fn vs_star(
+    @builtin(vertex_index) index: u32,
+    // The way to the star in the frame of the sky, and half its width in points
+    @location(0) star: vec4<f32>,
+    @location(1) light: f32,
+    @location(2) tint: vec4<f32>,
+) -> StarOut {
+    var out: StarOut;
+    out.corner = vec2<f32>(f32(index & 1u), f32(index >> 1u)) * 2.0 - 1.0;
+    out.light = vec3<f32>(0.0);
+    // Until it is known in the view: nothing of it is drawn
+    out.clip = vec4<f32>(0.0, 0.0, -1.0, 1.0);
+    let way = (u.model * vec4<f32>(star.xyz, 0.0)).xyz;
+    let at = u.view_proj * vec4<f32>(way, 0.0);
+    let wanted = star.w * u.viewport.z;
+    let half = max(wanted, STAR_NARROWEST);
+    let size = 2.0 * half / u.viewport.xy;
+    // Behind the eye or off the view: left there, before the walk through the air
+    if (at.w <= 0.0 || any(abs(at.xy) > (vec2<f32>(1.0) + size) * at.w)) {
+        return out;
+    }
+    // Through the air, as much of its light as the sky leaves of the black behind it
+    let shown = u.color.a * exp(-air_through(way, 1e12) / AIR_SKY);
+    out.light = tint.rgb * (light * shown * wanted * wanted / (half * half));
+    out.clip = vec4<f32>(at.xy + out.corner * size * at.w, at.w, at.w);
+    return out;
+}
+
+// A star is a point of light: its disc is brightest in the middle, and gone at its edge. Added
+// to the sky behind it
+@fragment
+fn fs_star(in: StarOut) -> @location(0) vec4<f32> {
+    let glow = max(1.0 - dot(in.corner, in.corner), 0.0);
+    return vec4<f32>(in.light * glow, 0.0);
+}
+
 @fragment
 fn fs_blit_linear(in: BlitOut) -> @location(0) vec4<f32> {
     return textureSample(image, image_sampler, in.uv);
