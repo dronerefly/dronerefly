@@ -607,23 +607,18 @@ fn layers(
     }
     // What the track's colors show
     if view.shown != Shown::None {
-        let offered = ColorBy::offered_for(view.track.as_ref().map(|t| &*t.flight));
+        let offered = ColorBy::ALL;
         let labels: Vec<&str> = offered.iter().map(|c| c.label()).collect();
         let selected = offered
             .iter()
             .position(|&c| c == view.color_by)
             .unwrap_or(0);
         // A chip of the colors before the choice: the two read as one control
-        let video = view.color_by == ColorBy::Video;
         let picked = line(ui, "Colors", &font, |ui| {
             let picked = widgets::dropdown(ui, "map_layers_Colors", &labels, selected);
             ui.add_space(4.0);
             let (chip, _) = ui.allocate_exact_size(vec2(22.0, 6.0), Sense::hover());
-            if video {
-                paint_recording(ui.painter(), chip);
-            } else {
-                paint_ramp(ui.painter(), chip);
-            }
+            paint_ramp(ui.painter(), chip);
             picked
         });
         if let Some(index) = picked {
@@ -701,6 +696,9 @@ fn layers(
     if switch(ui, "Gimbal", view.gimbal) {
         view.gimbal = !view.gimbal;
     }
+    if switch(ui, "Camera", view.camera) {
+        view.camera = !view.camera;
+    }
     if switch(ui, "Photos", view.photos) {
         view.photos = !view.photos;
     }
@@ -760,13 +758,6 @@ fn paint_ramp(painter: &egui::Painter, rect: Rect) {
         );
         painter.rect_filled(cell, 0.0, ramp((f0 + f1) / 2.0));
     }
-}
-
-/// The track's colors for the videos in `rect`: gray, then red where it records
-fn paint_recording(painter: &egui::Painter, rect: Rect) {
-    let (off, on) = rect.split_left_right_at_fraction(0.5);
-    painter.rect_filled(off, 0.0, theme::ink_3());
-    painter.rect_filled(on, 0.0, theme::error());
 }
 
 /// The plate under a control: as the other overlays

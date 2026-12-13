@@ -660,8 +660,8 @@ fn group(channel: Channel) -> &'static str {
         Stick(_) | Signal(_) => "Remote",
         Satellites | PositionQuality | Rtk(_) => "Navigation",
         WindSpeed | Obstacle(_) | NearbyAircraft => "Surroundings",
-        FlightMode | GoHomeStatus | MotorsOn | OnGround | GimbalMode | RemoteModeSwitch
-        | PositionSource | RtkSolution | WindDirection => "States",
+        FlightMode | GoHomeStatus | MotorsOn | OnGround | GimbalMode | Recording
+        | RemoteModeSwitch | PositionSource | RtkSolution | WindDirection => "States",
         Flag(_) => "Flags",
         Derived(_) => "Computed",
         _ => "Other",

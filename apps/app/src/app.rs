@@ -140,7 +140,7 @@ fn launch_state(mut state: ViewerState) -> ViewerState {
             dronerefly_player::panels::map::Basemap::Satellite
         };
     }
-    // What the track's colors show: speed, height, distance, time or video
+    // What the track's colors show: speed, height, distance or time
     if let Some(colors) = var_os("VIEWER_COLORS").and_then(|c| c.into_string().ok()) {
         if let Ok(colors) = serde_json::from_value(serde_json::Value::String(colors)) {
             state.map_colors = colors;

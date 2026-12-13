@@ -117,23 +117,6 @@ fn scrubber(ui: &mut Ui, flight: Option<&FlightLog>, playhead: f64) -> Option<f6
     }
     let x = |t: f64| bar.left() + ((t - start) / (end - start)) as f32 * bar.width();
 
-    // A tick under the bar at each photo
-    let photo = Stroke::new(1.0, theme::ink_3());
-    for event in flight
-        .events
-        .iter()
-        .filter(|e| e.kind == dronerefly_model::EventKind::Photo)
-    {
-        let at = x(event.t);
-        painter.line_segment(
-            [
-                egui::pos2(at, bar.bottom() + 2.0),
-                egui::pos2(at, bar.bottom() + 5.0),
-            ],
-            photo,
-        );
-    }
-
     let px = x(playhead);
     painter.rect_filled(
         Rect::from_x_y_ranges(bar.left()..=px, bar.y_range()),

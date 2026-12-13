@@ -12,13 +12,14 @@ use egui_plot::PlotTransform;
 use crate::theme;
 
 /// The states shown, in this order, then the flags that were on at least once
-const CHANNELS: [Channel; 8] = [
+const CHANNELS: [Channel; 9] = [
     Channel::FlightMode,
     Channel::GoHomeStatus,
     Channel::OnGround,
     Channel::MotorsOn,
     Channel::RemoteModeSwitch,
     Channel::GimbalMode,
+    Channel::Recording,
     Channel::PositionSource,
     Channel::RtkSolution,
 ];
@@ -86,6 +87,7 @@ fn name(channel: Channel) -> &'static str {
         Channel::MotorsOn => "Motors",
         Channel::RemoteModeSwitch => "Mode switch",
         Channel::GimbalMode => "Gimbal",
+        Channel::Recording => "Camera",
         Channel::PositionSource => "Position",
         Channel::RtkSolution => "RTK",
         Channel::Flag(flag) => match flag {

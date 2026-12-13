@@ -1153,7 +1153,7 @@ mod tests {
             map_camera: MapCamera::Fpv,
             map_buildings: false,
             map_basemap: Basemap::Map,
-            map_colors: ColorBy::Video,
+            map_colors: ColorBy::Time,
             ..ViewerState::default()
         };
         let json = serde_json::to_string(&state).unwrap();
@@ -1163,7 +1163,7 @@ mod tests {
         assert_eq!(back.map_camera, MapCamera::Fpv);
         assert!(!back.map_buildings);
         assert_eq!(back.map_basemap, Basemap::Map);
-        assert_eq!(back.map_colors, ColorBy::Video);
+        assert_eq!(back.map_colors, ColorBy::Time);
         assert!(back.layouts.is_none());
     }
 

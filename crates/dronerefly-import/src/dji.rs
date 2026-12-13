@@ -431,6 +431,12 @@ fn states(frames: &[Frame]) -> BTreeMap<Channel, States> {
             GimbalMode::Unknown(code) => unknown(code),
         })
     });
+    add(Channel::Recording, &|f| {
+        Some(match f.camera.is_video {
+            true => StateValue::new("Recording", StateCategory::On),
+            false => StateValue::new("Off", StateCategory::Off),
+        })
+    });
     add(Channel::RemoteModeSwitch, &|f| {
         f.rc.mode_switch.map(|mode| match mode {
             RCModeSwitch::Sport => StateValue::new("Sport (S)", StateCategory::Sport),

@@ -11,9 +11,9 @@ use crate::theme;
 
 /// How much of the background the imagery takes in the dark theme, out of 255
 const IMAGERY_DIM: u8 = 40;
-/// The photos taken: white, as a flash, set apart from the camera in the accent and from the
-/// track's colors
-pub(super) const PHOTO: [u8; 4] = [0xf4, 0xf5, 0xf7, 0xff];
+/// The camera at rest and the starts and stops of the videos: white, neutral, as the camera
+/// is red while it records and the photos in the accent
+pub(super) const WHITE: [u8; 4] = [0xf4, 0xf5, 0xf7, 0xff];
 
 fn rgba(color: Color32) -> [u8; 4] {
     color.to_srgba_unmultiplied()
@@ -56,10 +56,13 @@ pub(super) fn style(pixels_per_point: f32) -> Style {
         },
         // The imagery is dark and busy in both themes, like the satellite map
         casing: rgba(theme::DARK.sunken),
+        // The camera while it records, as a recorder's light
+        recording: rgba(theme::error()),
         // The aircraft and its camera as the attitude panel draws them
         aircraft: attitude::aircraft_colors(),
-        camera: rgba(theme::accent()),
-        photo: PHOTO,
+        // White at rest, red while it records, the photos in the accent
+        camera: WHITE,
+        photo: rgba(theme::accent()),
         home: rgba(theme::warning()),
         stem: [0xf4, 0xf5, 0xf7, 0xb0],
         line_width: 3.5 * pixels_per_point,
@@ -119,6 +122,7 @@ pub(super) fn pose_at(
             .map(|(pitch, yaw)| ((pitch as f32).to_radians(), (yaw as f32).to_radians())),
         ghost,
         obstacles: [None; 4],
+        recording: false,
     })
 }
 

@@ -26,6 +26,15 @@ pub use meta::*;
 pub use phases::Phase;
 pub use summary::{Area, Summary};
 pub use timeline::Timeline;
+
+/// A video the camera recorded, over a span of the log's time
+#[derive(Debug, Clone, PartialEq)]
+pub struct Recording {
+    pub span: Range<f64>,
+    /// Whether the log saw it start, and stop: else it ran from before the log, or past it
+    pub started: bool,
+    pub stopped: bool,
+}
 pub use traffic::{Traffic, TrafficReport, TRAFFIC_HOLD};
 
 /// One log file: one flight, which may have no takeoff or several
@@ -286,6 +295,33 @@ impl FlightLog {
             .collect()
     }
 
+    /// The videos the camera recorded, from its recording state: one recording from before the
+    /// log from its start, one not stopped to its end
+    pub fn recordings(&self) -> Vec<Recording> {
+        let t = &self.timeline.t;
+        let Some(states) = self.states(Channel::Recording) else {
+            return Vec::new();
+        };
+        states
+            .runs(t.len())
+            .filter(|(_, _, value)| value.category == StateCategory::On)
+            .filter_map(|(start, end, _)| {
+                Some(Recording {
+                    span: *t.get(start)?..*t.get(end).or(t.last())?,
+                    started: start > 0,
+                    stopped: end < t.len(),
+                })
+            })
+            .collect()
+    }
+
+    /// Whether the camera records at a time
+    pub fn recording_at(&self, t: f64) -> Option<Recording> {
+        self.recordings()
+            .into_iter()
+            .find(|recording| recording.span.contains(&t))
+    }
+
     /// The phase at a time
     pub fn phase_at(&self, t: f64) -> Option<Phase> {
         self.phases
@@ -510,5 +546,41 @@ mod tests {
         let previous = log.previous_state_change_before(Channel::FlightMode, 30.0);
         assert_eq!(previous, None);
         assert_eq!(log.state_changes(Channel::GimbalMode).count(), 0);
+    }
+
+    #[test]
+    fn the_videos_run_from_their_start_to_their_stop_or_the_log_s_ends() {
+        // Recording from before the log, one video in the middle, one never stopped
+        let recording = |i: u32| i < 5 || (20..30).contains(&i) || i >= 90;
+        let log = FlightLog::new(FlightData {
+            timeline: Timeline {
+                start: None,
+                t: (0..=100).map(f64::from).collect(),
+                gaps: Vec::new(),
+            },
+            states: BTreeMap::from([(
+                Channel::Recording,
+                States::from_frames((0..=100).map(|i| StateValue::bool(recording(i)))),
+            )]),
+            ..FlightData::default()
+        });
+        let recording = |span: Range<f64>, started, stopped| Recording {
+            span,
+            started,
+            stopped,
+        };
+        assert_eq!(
+            log.recordings(),
+            vec![
+                recording(0.0..5.0, false, true),
+                recording(20.0..30.0, true, true),
+                recording(90.0..100.0, true, false),
+            ]
+        );
+        assert_eq!(
+            log.recording_at(25.0),
+            Some(recording(20.0..30.0, true, true))
+        );
+        assert_eq!(log.recording_at(50.0), None);
     }
 }

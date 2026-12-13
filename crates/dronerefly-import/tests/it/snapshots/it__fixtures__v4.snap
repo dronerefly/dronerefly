@@ -117,6 +117,9 @@ expression: digest(& import(stringify! (v4)))
     "OnGround": [
       "On ground (On)",
       "In air (Off)"
+    ],
+    "Recording": [
+      "Off (Off)"
     ]
   },
   "summary": {

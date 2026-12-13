@@ -302,6 +302,7 @@ impl Template {
                 gimbal: false,
                 traffic: true,
                 sticks: false,
+                camera: true,
                 photos: true,
             },
         }

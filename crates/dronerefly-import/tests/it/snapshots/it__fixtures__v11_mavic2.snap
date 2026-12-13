@@ -122,6 +122,9 @@ expression: digest(& import(stringify! (v11_mavic2)))
     "OnGround": [
       "On ground (On)",
       "In air (Off)"
+    ],
+    "Recording": [
+      "Off (Off)"
     ]
   },
   "summary": {

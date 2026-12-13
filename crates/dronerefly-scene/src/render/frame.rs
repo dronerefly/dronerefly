@@ -34,6 +34,8 @@ pub struct Pose {
     /// The nearby obstacles in front, on the right, behind and on the left: the color of an
     /// arc around the aircraft on that side, as part of it; none without one
     pub obstacles: [Option<[u8; 4]>; 4],
+    /// Whether its camera records: its pinhole in the style's `recording` color
+    pub recording: bool,
 }
 
 /// The colors and sizes of a view, in sRGB
@@ -55,6 +57,8 @@ pub struct Style {
     pub camera: [u8; 4],
     /// The pinholes of the photos taken: set apart from the camera's
     pub photo: [u8; 4],
+    /// The camera's pinhole while it records
+    pub recording: [u8; 4],
     pub home: [u8; 4],
     /// The line from the aircraft down to the ground
     pub stem: [u8; 4],

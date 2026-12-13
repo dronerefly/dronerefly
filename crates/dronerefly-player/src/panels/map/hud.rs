@@ -417,6 +417,30 @@ fn status_parts(ui: &Ui, flight: &FlightLog, t: f64, style: BarStyle) -> (Vec<Li
         );
         parts.push(line);
     }
+    // While the camera records, as on the aircraft's app: how long since the video started
+    if let Some(recording) = flight.recording_at(t) {
+        let elapsed = recording
+            .started
+            .then(|| crate::timeline::clock(t - recording.span.start));
+        hints.push(Hint {
+            title: "Recording",
+            values: elapsed.iter().map(|e| ("Video", e.clone())).collect(),
+            detail: (!recording.started).then_some("Started before the log"),
+        });
+        let mut line = Line::default();
+        line.push(Piece::Dot(theme::error()))
+            .push(Piece::Gap(5.0))
+            .text(painter, "REC", theme::mono(style.text), theme::error());
+        if let Some(elapsed) = &elapsed {
+            line.push(Piece::Gap(5.0)).text(
+                painter,
+                elapsed,
+                theme::mono(style.text),
+                theme::ink(),
+            );
+        }
+        parts.push(line);
+    }
     if let Some(satellites) = value(flight, Channel::Satellites, t) {
         let quality = value(flight, Channel::PositionQuality, t);
         hints.push(Hint {

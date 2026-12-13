@@ -80,6 +80,8 @@ pub enum Channel {
     MotorsOn,
     OnGround,
     GimbalMode,
+    /// Whether the camera records a video
+    Recording,
     RemoteModeSwitch,
     PositionSource,
     RtkSolution,
@@ -325,8 +327,10 @@ impl Channel {
             Derived(self::Derived::HeightAboveGround | self::Derived::GroundHeight) => {
                 (Quantity::Length, 1)
             }
-            FlightMode | GoHomeStatus | MotorsOn | OnGround | GimbalMode | RemoteModeSwitch
-            | PositionSource | RtkSolution | WindDirection | Flag(_) => (Quantity::State, 0),
+            FlightMode | GoHomeStatus | MotorsOn | OnGround | GimbalMode | Recording
+            | RemoteModeSwitch | PositionSource | RtkSolution | WindDirection | Flag(_) => {
+                (Quantity::State, 0)
+            }
         };
         let kind = if quantity == Quantity::State {
             ChannelKind::State
@@ -431,6 +435,7 @@ impl Channel {
             MotorsOn => "Motors on".into(),
             OnGround => "On ground".into(),
             GimbalMode => "Gimbal mode".into(),
+            Recording => "Recording".into(),
             RemoteModeSwitch => "Mode switch".into(),
             PositionSource => "Position source".into(),
             RtkSolution => "RTK solution".into(),
@@ -522,6 +527,7 @@ impl Channel {
             MotorsOn => "Whether the motors turn.",
             OnGround => "Whether the aircraft stands on the ground.",
             GimbalMode => "How the camera follows the aircraft.",
+            Recording => "Whether the camera records a video.",
             RemoteModeSwitch => "The position of the flight mode switch on the remote.",
             PositionSource => "Where the position comes from: GNSS, RTK, vision…",
             RtkSolution => "How the RTK position was solved: fixed, float, single…",

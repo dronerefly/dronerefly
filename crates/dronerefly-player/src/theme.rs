@@ -454,6 +454,8 @@ pub fn state_color(channel: Channel, value: &StateValue) -> Option<Color32> {
     match channel {
         Channel::OnGround => Some(if on { states::NEUTRAL } else { states::NORMAL }),
         Channel::MotorsOn => on.then_some(success()),
+        // Red as the camera on the map while it records
+        Channel::Recording => on.then_some(error()),
         Channel::GoHomeStatus => on.then_some(states::AUTOMATIC),
         Channel::Flag(Flag::CriticalBattery | Flag::MotorBlocked) => on.then_some(error()),
         Channel::Flag(_) => on.then_some(warning()),

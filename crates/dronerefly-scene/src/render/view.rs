@@ -67,10 +67,16 @@ pub(super) struct TrailGpu {
     pub(super) gpu: TrackGpu,
 }
 
+/// The colors the models are made in: the aircraft's, then the camera's, the photos', the
+/// camera's while it records, the home point's and the stem's
+type ModelColors = (AircraftColors, [u8; 4], [u8; 4], [u8; 4], [u8; 4], [u8; 4]);
+
 pub(super) struct Models {
-    pub(super) colors: (AircraftColors, [u8; 4], [u8; 4], [u8; 4], [u8; 4]),
+    pub(super) colors: ModelColors,
     pub(super) aircraft: Buffers,
     pub(super) camera: Buffers,
+    /// The camera while it records
+    pub(super) recording: Buffers,
     /// A photo's pinhole: the camera's, in its own color
     pub(super) photo: Buffers,
     pub(super) home: Buffers,
@@ -288,6 +294,7 @@ impl View {
             style.aircraft,
             style.camera,
             style.photo,
+            style.recording,
             style.home,
             style.stem,
         );
@@ -296,6 +303,10 @@ impl View {
                 colors,
                 aircraft: Buffers::of(device, &models::aircraft_mesh(style.aircraft)),
                 camera: Buffers::of(device, &models::camera_mesh(style.camera, CAMERA_DEPTH)),
+                recording: Buffers::of(
+                    device,
+                    &models::camera_mesh(style.recording, CAMERA_DEPTH),
+                ),
                 photo: Buffers::of(device, &models::camera_mesh(style.photo, CAMERA_DEPTH)),
                 home: Buffers::of(device, &models::home_mesh(style.home)),
                 stem: Buffers::of(device, &models::stem_mesh(style.stem)),

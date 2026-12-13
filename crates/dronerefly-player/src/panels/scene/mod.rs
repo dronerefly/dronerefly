@@ -43,13 +43,13 @@ use self::store::{Skin, Sources, Store};
 use super::map::{Basemap, MapCamera, TileServer};
 use crate::theme;
 
+mod captures;
 mod coast;
 pub(crate) mod fetch;
 mod flown;
 mod labels;
 mod look;
 mod overlay;
-mod photos;
 mod store;
 mod traffic;
 
@@ -552,12 +552,17 @@ pub struct Input<'a> {
     pub path: &'a dyn Fn() -> Vec<PathPoint>,
     pub path_key: u64,
     pub playhead: f64,
+    /// Whether the playhead moves on its own
+    pub playing: bool,
     /// How much of the track is drawn, and can be picked
     pub shown: TrackShown,
     /// The nearby obstacles around the aircraft, their distances in these units; none hidden
     pub obstacles: Option<crate::units::Units>,
     /// The manned aircraft around, their values in these units; none hidden
     pub traffic: Option<crate::units::Units>,
+    /// The camera at the playhead: its pinhole on the aircraft, and a badge by it while it
+    /// records, with the time it has been recording
+    pub camera: bool,
     /// The photos taken, as pinholes near and as marks on the track from far
     pub photos: bool,
 }
@@ -839,6 +844,13 @@ fn draw(
         .filter(|_| view.mode != MapCamera::Fpv)
         .zip(flight)
         .map(|(units, flight)| (units, look::obstacles_at(&flight.log, input.playhead)));
+    // The camera in red while it records
+    let recordings = flight
+        .map(|flight| flight.log.recordings())
+        .unwrap_or_default();
+    if let Some(pose) = &mut pose {
+        pose.recording = recordings.iter().any(|r| r.span.contains(&input.playhead));
+    }
     if let (Some(pose), Some((_, sides))) = (&mut pose, &obstacles) {
         pose.obstacles = sides.map(|side| side.map(|(_, color)| color.to_srgba_unmultiplied()));
     }
@@ -1063,9 +1075,9 @@ fn draw(
     // The photos the track shows, the last one taken in full: pinholes near, marks from far,
     // none from the aircraft's own camera
     let photos = shots.filter(|_| !inside).map(|shots| {
-        let range = photos::shown(&shots, shown);
+        let range = captures::shown(&shots, shown);
         Photos {
-            last: photos::last(&shots, &range, input.playhead),
+            last: captures::last(&shots, &range, input.playhead),
             shown: range,
             shots,
         }
@@ -1073,14 +1085,24 @@ fn draw(
     // Near, or the photos far apart; never on the globe
     let pinholes = globe.transition <= 0.0
         && photos.as_ref().is_some_and(|photos| {
-            photos::pinholes(&photos.shots, &photos.shown, camera.meters_per_point(size.y))
+            captures::pinholes(
+                &photos.shots,
+                &photos.shown,
+                camera.meters_per_point(size.y),
+            )
         });
     let frame = Frame {
         flight: track.clone().map(|track| FlightLayer {
             track,
             shown,
             // Not in its own camera's view
-            aircraft: pose.filter(|_| !inside),
+            // Its camera's pinhole with the camera
+            aircraft: pose.filter(|_| !inside).map(|mut pose| {
+                if !input.camera {
+                    pose.gimbal = None;
+                }
+                pose
+            }),
             home,
             photos: photos.clone().filter(|_| pinholes),
         }),
@@ -1126,7 +1148,7 @@ fn draw(
     ));
 
     if let (Some(photos), Some(track), false) = (&photos, &track, pinholes) {
-        photos::marks(painter, &camera, &globe, track, photos, rect);
+        captures::marks(painter, &camera, &globe, track, photos, rect);
     }
 
     if let Some(palette) = map {
@@ -1141,6 +1163,21 @@ fn draw(
         if fading {
             ui.ctx().request_repaint();
         }
+    }
+
+    // The video the camera records, by its pinhole, but from its own view
+    let recording = recordings
+        .iter()
+        .find(|r| r.span.contains(&input.playhead))
+        .filter(|_| input.camera && !inside && globe.transition <= 0.0);
+    if let (Some(recording), Some(pose)) = (recording, &aircraft) {
+        // Its dot blinks while the playback runs, as a recorder's light
+        let lit = !input.playing || ui.input(|i| i.time).fract() < 0.5;
+        if input.playing {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        overlay::recording(painter, rect, &camera, pose, recording, input.playhead, lit);
     }
 
     // The distances of the nearby obstacles, by their arcs
@@ -1167,7 +1204,7 @@ fn draw(
     let picked = |at: Pos2| {
         photos
             .as_ref()
-            .and_then(|photos| photos::pick(&camera, &globe, &track, photos, rect, at))
+            .and_then(|photos| captures::pick(&camera, &globe, &track, photos, rect, at))
             .or_else(|| overlay::pick(&camera, &globe, &track, rect, at, shown))
     };
     if let Some(at) = pointer {

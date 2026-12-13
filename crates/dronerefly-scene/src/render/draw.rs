@@ -522,8 +522,14 @@ impl Renderer {
                 pass.set_bind_group(0, &slots.aircraft.group, &[]);
                 models.aircraft.draw(&mut pass, u32::MAX);
                 if pose.gimbal.is_some() {
+                    // In red while it records
+                    let camera = if pose.recording && style.recording[3] > 0 {
+                        &models.recording
+                    } else {
+                        &models.camera
+                    };
                     pass.set_bind_group(0, &slots.camera.group, &[]);
-                    models.camera.draw(&mut pass, u32::MAX);
+                    camera.draw(&mut pass, u32::MAX);
                 }
             }
             // The arcs of the obstacles after it, so that it hides them where it is nearer

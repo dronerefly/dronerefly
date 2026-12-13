@@ -61,6 +61,9 @@ export interface MapOverlays {
   gimbal?: boolean;
   traffic?: boolean;
   sticks?: boolean;
+  /** The camera at the playhead: its pinhole on the aircraft, and a badge by it while it records */
+  camera?: boolean;
+  /** The photos taken: pinholes where they were taken, marks on the track from far */
   photos?: boolean;
 }
 

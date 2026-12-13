@@ -29,6 +29,8 @@ struct Attitude {
     pub gimbal: Option<(f64, f64)>,
     /// Where the home lies from the aircraft, a bearing, when the log has both positions
     pub home: Option<f64>,
+    /// Whether the camera records
+    pub recording: bool,
 }
 
 /// How far above the aircraft the camera looks from, in radians: high enough that a nose down
@@ -95,6 +97,7 @@ fn attitude_at(flight: &FlightLog, t: f64) -> Option<Attitude> {
         yaw: at(Channel::Attitude(Angle::Yaw))?,
         gimbal,
         home,
+        recording: flight.recording_at(t).is_some(),
     })
 }
 
@@ -444,10 +447,16 @@ fn aircraft(painter: &Painter, view: &View, attitude: &Attitude) {
             .mul(&Mat4::rotation_x(
                 (pitch.to_radians() as f32).clamp(-1.6, 1.6),
             ));
+        // As on the map: white at rest, red while it records
+        let color = if attitude.recording {
+            theme::error()
+        } else {
+            theme::ink()
+        };
         add_triangles(
             &mut triangles,
             view,
-            &camera_mesh(rgba(theme::accent()), DEPTH),
+            &camera_mesh(rgba(color), DEPTH),
             &camera,
         );
     }

@@ -17,6 +17,8 @@ use crate::units::Units;
 
 /// Points on the screen for a unit of the aircraft's model, as the scene draws it
 const MODEL_POINTS: f32 = 24.0;
+/// How far the camera's pinhole reaches from the aircraft, in units of its model
+const PINHOLE_DEPTH: f32 = 1.4;
 
 /// How far from the track a click still picks it, in points
 const PICK_DISTANCE: f32 = 10.0;
@@ -129,4 +131,81 @@ pub(super) fn obstacles(
             hint::show(ui, &response, Outline::Rect(pill), Side::Below, 6.0, hint);
         }
     }
+}
+
+/// How far the badge of a recording keeps from the camera's pinhole, in points
+const BADGE_GAP: f32 = 6.0;
+
+/// The video the camera records: a badge past its pinhole, red as it is, with a recorder's dot,
+/// shown when `lit`, and the time it has been recording, as the air traffic's badges
+pub(super) fn recording(
+    painter: &egui::Painter,
+    rect: Rect,
+    camera: &OrbitCamera,
+    pose: &Pose,
+    recording: &dronerefly_model::Recording,
+    playhead: f64,
+    lit: bool,
+) {
+    let size = [rect.width(), rect.height()];
+    let screen = |point: [f32; 3]| {
+        camera
+            .project(point, size)
+            .map(|[x, y]| rect.min + vec2(x, y))
+    };
+    let Some(center) = screen(pose.position) else {
+        return;
+    };
+    // The far end of the pinhole, as the scene draws it: along the gimbal, else the nose
+    let distance = math::length(camera.from_eye(pose.position)).max(0.1);
+    let unit = 2.0 * distance * (FOV_Y / 2.0).tan() / rect.height().max(1.0) * MODEL_POINTS;
+    let (pitch, heading) = pose.gimbal.unwrap_or((pose.pitch, pose.yaw));
+    let reach = PINHOLE_DEPTH * unit;
+    let [x, y, z] = pose.position;
+    let tip = screen([
+        x + heading.sin() * pitch.cos() * reach,
+        y + heading.cos() * pitch.cos() * reach,
+        z + pitch.sin() * reach,
+    ])
+    .unwrap_or(center);
+    let away = (tip - center).normalized();
+    let away = if away.is_finite() && away.length() > 0.5 {
+        away
+    } else {
+        vec2(1.0, 0.0)
+    };
+    // Since its start, when the log saw it
+    // REC in red as the dot, the time in the text's color
+    let mut text = egui::text::LayoutJob::default();
+    let part = |color| egui::TextFormat::simple(theme::mono(10.0), color);
+    text.append("REC", 0.0, part(theme::error()));
+    if recording.started {
+        let elapsed = crate::timeline::clock(playhead - recording.span.start);
+        text.append(&format!(" {elapsed}"), 0.0, part(theme::ink()));
+    }
+    let galley = painter.layout_job(text);
+    // The dot, then the text
+    let dot = 2.5;
+    let pill_size = galley.size() + vec2(10.0 + 2.0 * dot + 4.0, 4.0);
+    let reach = BADGE_GAP + 0.5 * (away.x.abs() * pill_size.x + away.y.abs() * pill_size.y);
+    let pill = Rect::from_center_size(tip + away * reach, pill_size);
+    painter.rect(
+        pill,
+        CornerRadius::same((pill.height() / 2.0) as u8),
+        theme::overlay(),
+        Stroke::new(1.0, theme::error()),
+        egui::StrokeKind::Inside,
+    );
+    if lit {
+        painter.circle_filled(
+            egui::pos2(pill.min.x + 5.0 + dot, pill.center().y),
+            dot,
+            theme::error(),
+        );
+    }
+    painter.galley(
+        pill.min + vec2(5.0 + 2.0 * dot + 4.0, 2.0),
+        galley,
+        theme::ink(),
+    );
 }

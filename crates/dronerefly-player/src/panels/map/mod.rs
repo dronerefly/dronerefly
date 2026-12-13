@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use dronerefly_model::{Channel, EventKind, FlightLog};
+use dronerefly_model::{Channel, FlightLog};
 pub use dronerefly_scene::vector::schema::Schema;
 use dronerefly_session::{Call, Session};
 use egui::{Color32, Rect, Ui};
@@ -37,17 +37,14 @@ pub enum ColorBy {
     Distance,
     /// The time since the start, from the first color to the last
     Time,
-    /// While the camera records, in red, the rest in gray
-    Video,
 }
 
 impl ColorBy {
-    const ALL: [ColorBy; 5] = [
+    pub(super) const ALL: [ColorBy; 4] = [
         ColorBy::Speed,
         ColorBy::Height,
         ColorBy::Distance,
         ColorBy::Time,
-        ColorBy::Video,
     ];
 
     fn label(self) -> &'static str {
@@ -56,7 +53,6 @@ impl ColorBy {
             ColorBy::Height => "Height",
             ColorBy::Distance => "Distance",
             ColorBy::Time => "Time",
-            ColorBy::Video => "Video",
         }
     }
 
@@ -66,42 +62,9 @@ impl ColorBy {
             ColorBy::Speed => &[Channel::HorizontalSpeed],
             ColorBy::Height => &[Channel::HeightAboveTakeoff, Channel::AltitudeMsl],
             ColorBy::Distance => &[Channel::DistanceTraveled],
-            ColorBy::Time | ColorBy::Video => &[],
+            ColorBy::Time => &[],
         }
     }
-
-    /// Whether it shows something of the flight: the videos only where it recorded some
-    fn offered(self, flight: &FlightLog) -> bool {
-        self != ColorBy::Video || !recordings(flight).is_empty()
-    }
-
-    /// The choices that show something of the flight
-    fn offered_for(flight: Option<&FlightLog>) -> Vec<ColorBy> {
-        ColorBy::ALL
-            .into_iter()
-            .filter(|c| flight.is_none_or(|f| c.offered(f)))
-            .collect()
-    }
-}
-
-/// The times the camera recorded, from the starts and stops of the videos: one started before
-/// the log from its start, one not stopped to its end
-fn recordings(flight: &FlightLog) -> Vec<std::ops::Range<f64>> {
-    let first = flight.timeline.t.first().copied().unwrap_or(0.0);
-    let last = flight.timeline.t.last().copied().unwrap_or(first);
-    let mut spans = Vec::new();
-    let mut start = None;
-    for event in &flight.events {
-        match event.kind {
-            EventKind::VideoStart => start = start.or(Some(event.t)),
-            EventKind::VideoStop => spans.push(start.take().unwrap_or(first)..event.t),
-            _ => {}
-        }
-    }
-    if let Some(start) = start {
-        spans.push(start..last);
-    }
-    spans
 }
 
 /// How the 3D map's camera moves with the aircraft
@@ -387,6 +350,7 @@ pub struct MapOverlays {
     pub gimbal: bool,
     pub traffic: bool,
     pub sticks: bool,
+    pub camera: bool,
     pub photos: bool,
 }
 
@@ -403,6 +367,7 @@ impl Default for MapOverlays {
             gimbal: true,
             traffic: true,
             sticks: true,
+            camera: true,
             photos: true,
         }
     }
@@ -427,6 +392,9 @@ pub struct MapView {
     pub gimbal: bool,
     /// The manned aircraft around, received by ADS-B
     pub traffic: bool,
+    /// The camera at the playhead: its pinhole on the aircraft, and a badge by it while it
+    /// records
+    pub camera: bool,
     /// The photos taken: pinholes where they were taken, marks on the track from far
     pub photos: bool,
     /// The values of the telemetry under the map, in their order
@@ -464,6 +432,7 @@ impl MapView {
             obstacles: true,
             gimbal: true,
             traffic: true,
+            camera: true,
             photos: true,
             telemetry_values: MapValue::defaults(),
             telemetry_open: false,
@@ -486,6 +455,7 @@ impl MapView {
             gimbal: self.gimbal,
             traffic: self.traffic,
             sticks: self.sticks,
+            camera: self.camera,
             photos: self.photos,
         }
     }
@@ -501,6 +471,7 @@ impl MapView {
         self.gimbal = overlays.gimbal;
         self.traffic = overlays.traffic;
         self.sticks = overlays.sticks;
+        self.camera = overlays.camera;
         self.photos = overlays.photos;
     }
 
@@ -619,10 +590,8 @@ impl Track {
         let heights = flight
             .series(Channel::HeightAboveTakeoff)
             .filter(|s| s.has_values());
-        let videos = recordings(flight);
         let value = |t: f64, frame: usize| match color_by {
             ColorBy::Time => t as f32,
-            ColorBy::Video => f32::from(u8::from(videos.iter().any(|v| v.contains(&t)))),
             _ => series.map_or(f32::NAN, |s| s.get(frame) as f32),
         };
         let mut previous: Option<usize> = None;
@@ -657,15 +626,8 @@ impl Track {
         }
     }
 
-    /// The color of a point's value: on the gradient, or red while the camera records
+    /// The color of a point's value, on the gradient
     fn color(&self, value: f32) -> Color32 {
-        if self.color_by == ColorBy::Video {
-            return if value > 0.5 {
-                theme::error()
-            } else {
-                theme::ink_3()
-            };
-        }
         self.level(value).map_or(theme::ink_3(), ramp)
     }
 
@@ -815,10 +777,6 @@ pub fn ui(
         .as_ref()
         .is_some_and(|track| Arc::ptr_eq(&track.flight, flight) && track.color_by == view.color_by);
     if stale {
-        // The videos of a flight before, for one without
-        if !view.color_by.offered(flight) {
-            view.color_by = ColorBy::Speed;
-        }
         view.track = Some(Track::new(flight, view.color_by));
     }
     let rect = ui.available_rect_before_wrap();
@@ -867,6 +825,7 @@ fn draw_scene(
         path: &path,
         path_key,
         playhead,
+        playing: session.is_playing(),
         shown: match view.shown {
             Shown::Full => dronerefly_scene::TrackShown::All,
             Shown::Flown => dronerefly_scene::TrackShown::Until(playhead),
@@ -878,6 +837,7 @@ fn draw_scene(
         },
         obstacles: view.obstacles.then_some(units),
         traffic: (view.traffic && !flight.traffic.is_empty()).then_some(units),
+        camera: view.camera,
         photos: view.photos,
     };
     let seek = scene::ui(ui, &mut view.scene, rect, &input);
@@ -889,43 +849,6 @@ fn draw_scene(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_videos_run_from_their_start_to_their_stop_or_the_log_s_ends() {
-        use dronerefly_model::{Event, FlightData, Severity, Timeline};
-        let event = |t: f64, kind| Event {
-            t,
-            kind,
-            severity: Severity::Info,
-            message: None,
-        };
-        let flight = FlightLog::new(FlightData {
-            timeline: Timeline {
-                start: None,
-                t: (0..=100).map(f64::from).collect(),
-                gaps: Vec::new(),
-            },
-            // Recording before the log, one video in the middle, one never stopped
-            events: vec![
-                event(5.0, EventKind::VideoStop),
-                event(20.0, EventKind::VideoStart),
-                event(30.0, EventKind::VideoStop),
-                event(90.0, EventKind::VideoStart),
-            ],
-            ..FlightData::default()
-        });
-        assert_eq!(recordings(&flight), vec![0.0..5.0, 20.0..30.0, 90.0..100.0]);
-        assert!(ColorBy::Video.offered(&flight));
-        let none = FlightLog::new(FlightData {
-            timeline: flight.timeline.clone(),
-            ..FlightData::default()
-        });
-        assert!(!ColorBy::Video.offered(&none));
-        assert_eq!(
-            ColorBy::offered_for(Some(&none)).len(),
-            ColorBy::ALL.len() - 1
-        );
-    }
 
     #[test]
     fn mapbox_satellite_takes_the_users_token() {

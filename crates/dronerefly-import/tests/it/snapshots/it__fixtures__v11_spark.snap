@@ -127,6 +127,10 @@ expression: digest(& import(stringify! (v11_spark)))
     "OnGround": [
       "On ground (On)",
       "In air (Off)"
+    ],
+    "Recording": [
+      "Off (Off)",
+      "Recording (On)"
     ]
   },
   "summary": {

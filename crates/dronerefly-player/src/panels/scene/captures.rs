@@ -1,13 +1,11 @@
-//! The photos taken over the scene: pinholes the scene draws near, marks on the track drawn
-//! here from far; which of them the track shows, and the one a click picks.
+//! What the camera took, over the scene: the photos, pinholes the scene draws near and marks
+//! on the track drawn here from far. Which of them the track shows, and the one a click picks.
 
 use std::ops::Range;
 
 use dronerefly_scene::globe::Globe;
 use dronerefly_scene::{OrbitCamera, Photos, Shot, Track, TrackShown};
-use egui::{Color32, Pos2, Rect, Stroke};
-
-use super::look;
+use egui::{Pos2, Rect, Stroke};
 
 use crate::theme;
 
@@ -91,8 +89,7 @@ pub(super) fn marks(
     rect: Rect,
 ) {
     // In the pinholes' color, faint but for the last one, ringed dark to stand out on the track
-    let [r, g, b, _] = look::PHOTO;
-    let color = Color32::from_rgb(r, g, b);
+    let color = theme::accent();
     let ring = Stroke::new(1.0, theme::DARK.sunken);
     let mut last = None;
     for (index, at) in on_screen(camera, globe, track, photos, rect) {

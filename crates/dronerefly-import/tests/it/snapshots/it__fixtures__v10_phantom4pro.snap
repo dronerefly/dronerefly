@@ -134,6 +134,9 @@ expression: digest(& import(stringify! (v10_phantom4pro)))
     "OnGround": [
       "On ground (On)",
       "In air (Off)"
+    ],
+    "Recording": [
+      "Off (Off)"
     ]
   },
   "summary": {
