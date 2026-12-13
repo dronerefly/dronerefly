@@ -1,4 +1,5 @@
-//! The app's mark: an aircraft seen from above, its four rotors around a star-shaped body. Drawn
+//! The app's mark: an aircraft seen from above, its four rotors around a star-shaped body with a
+//! play button cut out of it. Drawn
 //! as vectors on a 100-unit grid, the same as `assets/brand/logo.svg`, so it stays sharp at any
 //! size. The app's icon is the mark on a dark tile, as `assets/brand/icon.svg`.
 
@@ -8,6 +9,8 @@ use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke};
 const BODY: (f32, f32) = (50.0, 50.0);
 const ROTORS: [(f32, f32); 4] = [(26.0, 26.0), (74.0, 26.0), (26.0, 74.0), (74.0, 74.0)];
 const ROTOR_RADIUS: f32 = 13.0;
+/// The play button cut out of the body, pointing right; the body's center is inside it
+const PLAY: [(f32, f32); 3] = [(43.0, 41.5), (59.5, 50.0), (43.0, 58.5)];
 
 /// The colors of the app's icon, as `assets/brand/icon.svg`
 pub const ICON_FILL: Color32 = Color32::from_rgb(0x0f, 0x11, 0x15);
@@ -18,7 +21,7 @@ pub const ICON_INK: Color32 = Color32::from_rgb(0xec, 0xee, 0xf1);
 const TILE: (f32, f32) = (-14.0, 114.0);
 #[cfg(not(target_arch = "wasm32"))]
 const TILE_RADIUS: f32 = 28.0;
-const ROTOR_STROKE: f32 = 4.5;
+const ROTOR_STROKE: f32 = 5.0;
 const ROTOR_GAP_DEGREES: f32 = 50.0;
 
 /// Paints the mark in the square `rect`, the aircraft in `ink`
@@ -40,20 +43,50 @@ pub fn paint(painter: &Painter, rect: Rect, ink: Color32) {
             .collect();
         painter.add(Shape::line(points, Stroke::new(ROTOR_STROKE * scale, ink)));
     }
-    // The body: a star of four points toward the rotors, its sides curved in
+    // The body: a star of four points toward the rotors, its sides curved in, the play button cut
+    // out. Both shapes are seen whole from the center: the body is the band between them, joined
+    // along rays from the center through the outline's points and the play's corners.
     let outline = body_outline(body, ROTORS.map(p), scale);
+    let play = PLAY.map(p).to_vec();
+    let mut angles: Vec<f32> = outline.iter().chain(&play).map(|&q| (q - body).angle()).collect();
+    angles.sort_by(f32::total_cmp);
     let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(body, ink);
-    for &point in &outline {
-        mesh.colored_vertex(point, ink);
+    for &angle in &angles {
+        mesh.colored_vertex(ray_exit(&outline, body, angle), ink);
+        mesh.colored_vertex(ray_exit(&play, body, angle), ink);
     }
-    let count = outline.len() as u32;
+    let count = angles.len() as u32;
     for i in 0..count {
-        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % count);
+        let j = (i + 1) % count;
+        mesh.add_triangle(2 * i, 2 * j, 2 * i + 1);
+        mesh.add_triangle(2 * j, 2 * j + 1, 2 * i + 1);
     }
     painter.add(mesh);
-    // A thin line of the same ink smooths the mesh's edge
+    // A thin line of the same ink smooths the mesh's edges
     painter.add(Shape::closed_line(outline, Stroke::new(1.0, ink)));
+    painter.add(Shape::closed_line(play, Stroke::new(1.0, ink)));
+}
+
+/// Where the ray from `center` at `angle` leaves the closed `polygon`, which holds `center` and is
+/// seen whole from it: its farthest crossing of the polygon's sides
+fn ray_exit(polygon: &[Pos2], center: Pos2, angle: f32) -> Pos2 {
+    let direction = egui::Vec2::angled(angle);
+    let mut previous = polygon[polygon.len() - 1];
+    let mut distance = 0.0_f32;
+    for &current in polygon {
+        let (side, from) = (current - previous, previous - center);
+        let denominator = direction.x * side.y - direction.y * side.x;
+        if denominator.abs() > f32::EPSILON {
+            // Along the ray, and the fraction of the side, where the two meet
+            let along = (from.x * side.y - from.y * side.x) / denominator;
+            let fraction = (from.x * direction.y - from.y * direction.x) / denominator;
+            if (-1e-4..=1.0 + 1e-4).contains(&fraction) {
+                distance = distance.max(along);
+            }
+        }
+        previous = current;
+    }
+    center + direction * distance
 }
 
 /// The body's outline around `center`: a point toward each rotor, and between two points a side
@@ -61,7 +94,7 @@ pub fn paint(painter: &Painter, rect: Rect, ink: Color32) {
 fn body_outline(center: Pos2, rotors: [Pos2; 4], scale: f32) -> Vec<Pos2> {
     // Clockwise on the screen: top left, top right, bottom right, bottom left
     let order = [rotors[0], rotors[1], rotors[3], rotors[2]];
-    let tips = order.map(|rotor| center + (rotor - center) * 0.7);
+    let tips = order.map(|rotor| center + (rotor - center) * 0.88);
     let mut outline = Vec::new();
     for i in 0..4 {
         let (from, to) = (tips[i], tips[(i + 1) % 4]);
@@ -95,6 +128,7 @@ pub fn icon_rgba(size: u32) -> Vec<u8> {
     let body = Pos2::from(BODY);
     let outline = body_outline(body, ROTORS.map(Pos2::from), 1.0);
     let star = egui::Rect::from_points(&outline);
+    let play = PLAY.map(Pos2::from);
     let gap = ROTOR_GAP_DEGREES.to_radians();
 
     let mut rgba = Vec::with_capacity((size * size * 4) as usize);
@@ -118,7 +152,10 @@ pub fn icon_rgba(size: u32) -> Vec<u8> {
                         let off_gap = angle_between(offset.angle(), toward) > gap;
                         (offset.length() - ROTOR_RADIUS).abs() <= ROTOR_STROKE / 2.0 && off_gap
                     });
-                    if on_rotor || (star.contains(point) && inside(&outline, point)) {
+                    let on_body = star.contains(point)
+                        && inside(&outline, point)
+                        && !inside(&play, point);
+                    if on_rotor || on_body {
                         ink += 1;
                     }
                 }
@@ -218,8 +255,10 @@ mod tests {
         };
         // A corner, outside the tile
         assert_eq!(pixel(0, 0)[3], 0);
-        // The body, at the center
-        assert_eq!(pixel(size / 2, size / 2), [0xec, 0xee, 0xf1, 255]);
+        // The play button, cut out of the body at the center
+        assert_eq!(pixel(size / 2, size / 2), [0x0f, 0x11, 0x15, 255]);
+        // The body, left of the play button
+        assert_eq!(pixel(size * 45 / 100, size / 2), [0xec, 0xee, 0xf1, 255]);
         // The tile, between the body and a rotor's ring
         assert_eq!(pixel(size / 2, size * 3 / 10), [0x0f, 0x11, 0x15, 255]);
     }
