@@ -8,8 +8,13 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, TimeDelta, Utc};
 use dji_log_parser::frame::Frame;
 use dji_log_parser::layout::details::Details;
+use dji_log_parser::record::camera::SDCardState;
 use dji_log_parser::record::gimbal::GimbalMode;
-use dji_log_parser::record::osd::{FlightMode, GoHomeStatus, PositionSource, WindDirection};
+use dji_log_parser::record::mc_param::FailSafeProtectionType;
+use dji_log_parser::record::osd::{
+    FlightAction, FlightMode, GoHomeStatus, MotorFailReason, MotorStartFailedCause, NonGPSCause,
+    PositionSource, WindDirection,
+};
 use dji_log_parser::record::rc_display_field::RCModeSwitch;
 use dji_log_parser::record::rtk_difference::RtkSolution;
 use dji_log_parser::DJILog;
@@ -124,6 +129,14 @@ fn has_home(frame: &Frame) -> bool {
 
 /// Degrees from 0 under which a latitude and longitude both mean no position: about 10 cm
 const NO_POSITION: f64 = 1e-6;
+
+/// The position of the app's device, when it had one
+fn pilot_position(frame: &Frame) -> Option<(f64, f64)> {
+    let (latitude, longitude) = (frame.app.latitude?, frame.app.longitude?);
+    let null_island = latitude.abs() < NO_POSITION && longitude.abs() < NO_POSITION;
+    (!null_island && latitude.abs() <= 90.0 && longitude.abs() <= 180.0)
+        .then_some((latitude, longitude))
+}
 
 /// Battery values are known once a battery record was read: its voltage isn't 0 anymore
 fn has_battery(frame: &Frame) -> bool {
@@ -248,6 +261,10 @@ fn series(frames: &[Frame]) -> BTreeMap<Channel, Series> {
     f32s(
         total(BatteryChannel::LandCharge),
         &battery(|f| given(f.battery.land_battery.map(f32::from))),
+    );
+    f32s(
+        total(BatteryChannel::LandTime),
+        &battery(|f| given(f.battery.land_time.map(f32::from))),
     );
     f32s(
         total(BatteryChannel::LowWarning),
@@ -408,7 +425,76 @@ fn series(frames: &[Frame]) -> BTreeMap<Channel, Series> {
         map.insert(Channel::HomeLatitude, home(|f| f.home.latitude));
         map.insert(Channel::HomeLongitude, home(|f| f.home.longitude));
     }
+    let pilot = pilot_positions(frames);
+    if pilot.iter().any(Option::is_some) {
+        let series = |value: fn((f64, f64)) -> f64| {
+            Series::F64(pilot.iter().map(|p| p.map_or(f64::NAN, value)).collect())
+        };
+        map.insert(Channel::PilotLatitude, series(|(lat, _)| lat));
+        map.insert(Channel::PilotLongitude, series(|(_, lon)| lon));
+    }
     map
+}
+
+/// Meters per second past which the device can't have moved from one fix to the next
+const PILOT_SPEED: f64 = 50.0;
+
+/// The positions of the app's device at each frame, the fixes it can't have reached left out:
+/// the device writes now and then a coarse one, a kilometer away, or an old one at the start
+fn pilot_positions(frames: &[Frame]) -> Vec<Option<(f64, f64)>> {
+    // The fixes, at the frames where the position changes
+    let mut fixes: Vec<(usize, (f64, f64))> = Vec::new();
+    for (index, frame) in frames.iter().enumerate() {
+        if let Some(position) = pilot_position(frame) {
+            if fixes.last().is_none_or(|(_, last)| *last != position) {
+                fixes.push((index, position));
+            }
+        }
+    }
+    let speed = |a: &(usize, (f64, f64)), b: &(usize, (f64, f64))| {
+        let meters = meters_apart(a.1, b.1);
+        let seconds = (frames[b.0].custom.time - frames[a.0].custom.time).abs();
+        meters / seconds.max(1.0)
+    };
+    // A fix is kept within reach of the last fix kept. Out of its reach, it is kept when the
+    // next fix agrees with it and not with the last kept: the device moved, it isn't a spike
+    let mut last_kept: Option<usize> = None;
+    let reaches = |a: usize, b: usize| speed(&fixes[a], &fixes[b]) <= PILOT_SPEED;
+    let kept: Vec<bool> = (0..fixes.len())
+        .map(|i| {
+            let next = Some(i + 1).filter(|n| *n < fixes.len());
+            let keep = match (last_kept, next) {
+                (Some(last), _) if reaches(last, i) => true,
+                (Some(last), Some(next)) => reaches(i, next) && !reaches(last, next),
+                (None, Some(next)) => reaches(i, next),
+                (_, None) => last_kept.is_none(),
+            };
+            if keep {
+                last_kept = Some(i);
+            }
+            keep
+        })
+        .collect();
+
+    let mut positions = vec![None; frames.len()];
+    let mut fix = 0;
+    for (index, frame) in frames.iter().enumerate() {
+        while fix + 1 < fixes.len() && fixes[fix + 1].0 <= index {
+            fix += 1;
+        }
+        positions[index] = pilot_position(frame)
+            .and_then(|_| fixes.get(fix).filter(|_| kept[fix]))
+            .map(|(_, position)| *position);
+    }
+    positions
+}
+
+/// Meters between two latitudes and longitudes close to each other
+fn meters_apart((lat1, lon1): (f64, f64), (lat2, lon2): (f64, f64)) -> f64 {
+    const EARTH_RADIUS: f64 = 6_371_000.0;
+    let x = (lon2 - lon1).to_radians() * ((lat1 + lat2) / 2.0).to_radians().cos();
+    let y = (lat2 - lat1).to_radians();
+    x.hypot(y) * EARTH_RADIUS
 }
 
 /// A condition read from a frame
@@ -498,8 +584,78 @@ fn states(frames: &[Frame]) -> BTreeMap<Channel, States> {
         })
     });
 
+    // Failures and the card's troubles: only those that happened, the lane empty otherwise
+    let mut failure = |channel: Channel, value: &dyn Fn(&Frame) -> Option<StateValue>| {
+        let happened = frames
+            .iter()
+            .any(|f| value(f).is_some_and(|v| v.category != StateCategory::Off));
+        if happened {
+            add(channel, value);
+        }
+    };
+    let off = || StateValue::new("None", StateCategory::Off);
+    let problem = |label: String| StateValue::new(label, StateCategory::On);
+    failure(Channel::GnssUnused, &|f| {
+        f.osd.non_gps_cause.map(|cause| match cause {
+            NonGPSCause::Already => off(),
+            NonGPSCause::Forbid => problem("Forbidden".into()),
+            NonGPSCause::GpsNumNonEnough => problem("Few satellites".into()),
+            NonGPSCause::GpsHdopLarge => problem("Poor geometry".into()),
+            NonGPSCause::GpsPositionNonMatch => problem("Position mismatch".into()),
+            NonGPSCause::SpeedErrorLarge => problem("Speed error".into()),
+            NonGPSCause::YawErrorLarge => problem("Yaw error".into()),
+            NonGPSCause::CompassErrorLarge => problem("Compass error".into()),
+            NonGPSCause::Unknown(code) => unknown(code),
+        })
+    });
+    failure(Channel::MotorStartFailure, &|f| {
+        f.osd.motor_start_failed_cause.map(|cause| match cause {
+            MotorStartFailedCause::None => off(),
+            cause => problem(words(&format!("{cause:?}"))),
+        })
+    });
+    failure(Channel::MotorFailure, &|f| {
+        f.osd.motor_fail_reason.map(|reason| match reason {
+            MotorFailReason::TakeoffException => problem("Takeoff exception".into()),
+            MotorFailReason::EscStalledNearGround => problem("ESC stalled near ground".into()),
+            MotorFailReason::EscUnbalancedOnGround => problem("ESC unbalanced on ground".into()),
+            MotorFailReason::EscPartEmptyOnGround => problem("ESC partly empty on ground".into()),
+            MotorFailReason::EngineStartFailed => problem("Start failed".into()),
+            MotorFailReason::AutoTakeoffLaunchFailed => problem("Auto takeoff failed".into()),
+            MotorFailReason::RolledOverOnGround => problem("Rolled over".into()),
+            MotorFailReason::Other => problem("Other".into()),
+            MotorFailReason::Unknown(code) => problem(format!("Unknown ({code})")),
+        })
+    });
+    failure(Channel::StorageState, &|f| {
+        f.camera.sd_card_state.map(|state| match state {
+            SDCardState::Normal | SDCardState::Initialize => off(),
+            SDCardState::NoCard => problem("No card".into()),
+            SDCardState::InvalidCard => problem("Invalid card".into()),
+            SDCardState::WriteProtected => problem("Write protected".into()),
+            SDCardState::Unformatted => problem("Unformatted".into()),
+            SDCardState::Formatting => problem("Formatting".into()),
+            SDCardState::IllegalFileSys => problem("Bad file system".into()),
+            SDCardState::Busy => problem("Busy".into()),
+            SDCardState::Full => problem("Full".into()),
+            SDCardState::LowSpeed => problem("Slow card".into()),
+            SDCardState::IndexMax => problem("File index full".into()),
+            SDCardState::SuggestFormat => problem("Format advised".into()),
+            SDCardState::Repairing => problem("Repairing".into()),
+            SDCardState::Unknown(code) => unknown(code),
+        })
+    });
+    add(Channel::SignalLostAction, &|f| {
+        f.rc.fail_safe_action.map(|action| match action {
+            FailSafeProtectionType::GoHome => other("Return home"),
+            FailSafeProtectionType::Landing => other("Land"),
+            FailSafeProtectionType::Hover => other("Hover"),
+            FailSafeProtectionType::Unknown(code) => unknown(code),
+        })
+    });
+
     // Flags: only those that were on at least once
-    let flags: [(Flag, FrameFlag); 11] = [
+    let flags: [(Flag, FrameFlag); 18] = [
         (Flag::CompassError, |f| f.osd.is_compass_error),
         (Flag::Vibrating, |f| f.osd.is_vibrating),
         (Flag::OutOfLimit, |f| f.osd.is_out_of_limit),
@@ -511,6 +667,19 @@ fn states(frames: &[Frame]) -> BTreeMap<Channel, States> {
         (Flag::Braking, |f| f.vision.is_braking),
         (Flag::NearDistanceLimit, |f| f.home.is_near_distance_limit),
         (Flag::NearHeightLimit, |f| f.home.is_near_height_limit),
+        (Flag::AtDistanceLimit, |f| f.vision.is_at_distance_limit),
+        (Flag::AscentLimited, |f| {
+            f.vision.is_ascent_limited_by_obstacle
+        }),
+        (Flag::LandingConfirmation, |f| {
+            f.vision.is_landing_confirmation_needed
+        }),
+        (Flag::AccelerometerOverRange, |f| {
+            f.osd.is_accelerometer_over_range
+        }),
+        (Flag::BarometerFailure, |f| f.osd.is_barometer_dead_in_air),
+        (Flag::PropellerFellOff, |f| f.osd.is_propeller_catapult),
+        (Flag::GimbalStuck, |f| f.gimbal.is_stuck),
     ];
     for (flag, on) in flags {
         if frames.iter().any(on) {
@@ -518,6 +687,81 @@ fn states(frames: &[Frame]) -> BTreeMap<Channel, States> {
         }
     }
     map
+}
+
+/// The versions known, each once: two cameras alike have the same
+fn distinct(versions: [Option<String>; 2]) -> Vec<String> {
+    let mut distinct: Vec<String> = Vec::new();
+    for version in versions.into_iter().flatten() {
+        if !distinct.contains(&version) {
+            distinct.push(version);
+        }
+    }
+    distinct
+}
+
+/// The words of a name in camel case, the first capitalized: `IMUNeedCalibration` is
+/// `IMU need calibration`
+fn words(name: &str) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    let mut words: Vec<String> = Vec::new();
+    for (i, c) in chars.iter().enumerate() {
+        let previous = i.checked_sub(1).map(|p| chars[p]);
+        let next = chars.get(i + 1);
+        // A capital starts a word after a lowercase letter, or before one in an acronym
+        let starts = c.is_uppercase()
+            && previous.is_some_and(|p| {
+                p.is_lowercase() || (p.is_uppercase() && next.is_some_and(|n| n.is_lowercase()))
+            });
+        if starts || words.is_empty() {
+            words.push(String::new());
+        }
+        words.last_mut().unwrap().push(*c);
+    }
+    words
+        .iter()
+        .enumerate()
+        .map(|(index, word)| {
+            let acronym = word.len() > 1 && word.chars().all(|c| c.is_uppercase());
+            if index == 0 || acronym {
+                word.clone()
+            } else {
+                word.to_lowercase()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// What the aircraft did by itself, worth an event: none for the actions the pilot asked for
+/// (takeoff, return home, landing), the end of a return, and the landing as the pilot holds the
+/// throttle down near the ground
+fn automatic_action(action: FlightAction) -> Option<(&'static str, Severity)> {
+    use FlightAction::*;
+    use Severity::{Caution, Critical, Info, Warning};
+    Some(match action {
+        WarningPowerGoHome => ("Return home: low battery", Caution),
+        WarningPowerLanding => ("Landing: low battery", Caution),
+        SmartPowerGoHome => ("Return home: just enough battery", Caution),
+        SmartPowerLanding => ("Landing: just enough battery", Caution),
+        LowVoltageGoHome => ("Return home: low voltage", Critical),
+        LowVoltageLanding => ("Landing: low voltage", Critical),
+        SeriousLowVoltageLanding => ("Landing: critical voltage", Critical),
+        OutOfControlGoHome => ("Return home: signal lost", Warning),
+        AvoidGroundLanding => ("Landing: avoiding the ground", Warning),
+        AirportAvoidLanding => ("Landing: airport nearby", Warning),
+        TooCloseGoHomeLanding => ("Landing: too close to home to return", Info),
+        TooFarGoHomeLanding => ("Landing: too far to return home", Critical),
+        GoHomeAvoid => ("Return home: avoiding an obstacle", Warning),
+        BatteryForceLanding => ("Forced landing: battery", Critical),
+        MCProtectGoHome => ("Return home: flight controller protection", Warning),
+        MotorblockLanding => ("Landing: motor blocked", Critical),
+        AppRequestForceLanding => ("Forced landing: asked by the app", Warning),
+        FakeBatteryLanding => ("Landing: battery not genuine", Critical),
+        RTHComingObstacleLanding => ("Landing: obstacle on the way home", Warning),
+        IMUErrorRTH => ("Return home: IMU error", Critical),
+        _ => return Option::None,
+    })
 }
 
 /// A value the parser doesn't name, with its code
@@ -618,6 +862,13 @@ fn events(frames: &[Frame]) -> Vec<Event> {
         }
         if rose(|f| f.battery.is_serious_low_warning) {
             push(t, EventKind::CriticalBattery, Severity::Critical, None);
+        }
+        // The action holds until the next one: an event when it changes
+        let action = |f: &Frame| f.osd.flight_action.and_then(automatic_action);
+        if let Some((message, severity)) = action(frame) {
+            if previous.and_then(action).map(|(before, _)| before) != Some(message) {
+                push(t, EventKind::AutomaticAction, severity, Some(message));
+            }
         }
         previous = Some(frame);
     }
@@ -723,6 +974,15 @@ fn meta(log: &DJILog, frames: &[Frame]) -> LogMeta {
             .find_map(|f| get(f).as_deref().and_then(text))
     };
     let last = |get: fn(&Frame) -> Option<u32>| frames.iter().rev().find_map(get);
+    // The last firmware version the frames carry; 0.0.0.0 is none
+    let firmware = |get: fn(&Frame) -> &Option<String>| {
+        frames.iter().rev().find_map(|f| {
+            get(f)
+                .as_deref()
+                .and_then(text)
+                .filter(|version| version.chars().any(|c| c.is_ascii_digit() && c != '0'))
+        })
+    };
 
     let two_packs = frames.iter().any(|f| f.battery2.voltage.is_some());
     let batteries = if two_packs {
@@ -747,6 +1007,12 @@ fn meta(log: &DJILog, frames: &[Frame]) -> LogMeta {
                 .rev()
                 .find_map(|f| get(f).cycle_count.map(u32::from)),
             full_capacity: frames.iter().rev().find_map(|f| get(f).full_capacity),
+            health: frames.iter().rev().find_map(|f| get(f).life),
+            firmware: if pack == 1 {
+                firmware(|f| &f.firmware.battery1)
+            } else {
+                firmware(|f| &f.firmware.battery2)
+            },
         })
         .collect()
     } else {
@@ -760,6 +1026,8 @@ fn meta(log: &DJILog, frames: &[Frame]) -> LogMeta {
                 .find(|n| *n > 0),
             cycle_count: last(|f| f.battery.cycle_count.map(u32::from)),
             full_capacity: last(|f| Some(f.battery.full_capacity).filter(|c| *c > 0)),
+            health: frames.iter().rev().find_map(|f| f.battery.life),
+            firmware: firmware(|f| &f.firmware.battery1),
         }]
     };
 
@@ -794,9 +1062,19 @@ fn meta(log: &DJILog, frames: &[Frame]) -> LogMeta {
             name: text(&details.aircraft_name),
             model: Some(format!("{:?}", details.product_type)),
             serial: serial(|f| &f.serial.aircraft).or_else(|| text(&details.aircraft_sn)),
+            firmware: firmware(|f| &f.firmware.aircraft),
         },
         camera_serial: text(&details.camera_sn),
         remote_serial: serial(|f| &f.serial.remote_controller).or_else(|| text(&details.rc_sn)),
+        remote_firmware: firmware(|f| &f.firmware.remote_controller),
+        camera_firmware: distinct([
+            firmware(|f| &f.firmware.camera1),
+            firmware(|f| &f.firmware.camera2),
+        ]),
+        gimbal_firmware: distinct([
+            firmware(|f| &f.firmware.gimbal1),
+            firmware(|f| &f.firmware.gimbal2),
+        ]),
         batteries,
         app: Some(App {
             name: format!("{:?}", details.app_platform),
@@ -940,6 +1218,63 @@ mod tests {
         let latitude = &series(&[frame(-1e-7, 1e-8, 0.0, None), frame(1.0, 2.0, 0.1, None)])
             [&Channel::Latitude];
         assert!(latitude.get(0).is_nan());
+    }
+
+    #[test]
+    fn the_pilot_s_fixes_out_of_reach_are_left_out() {
+        let at = |t: f64, position: Option<(f64, f64)>| {
+            let mut frame = frame(0.0, 0.0, t, None);
+            frame.app.latitude = position.map(|p| p.0);
+            frame.app.longitude = position.map(|p| p.1);
+            frame
+        };
+        let here = Some((18.0716, -65.7990));
+        let near = Some((18.0717, -65.7991));
+        // An old fix, 10 km away, then a coarse one, 1.3 km away
+        let far = Some((18.1716, -65.7990));
+        let coarse = Some((18.0826, -65.8016));
+        let frames = [
+            at(0.0, far),
+            at(10.0, here),
+            at(20.0, near),
+            at(30.0, coarse),
+            at(40.0, here),
+            at(50.0, None),
+        ];
+        assert_eq!(
+            pilot_positions(&frames),
+            [None, here, near, None, here, None]
+        );
+    }
+
+    #[test]
+    fn names_in_camel_case_become_words() {
+        assert_eq!(words("IMUNeedCalibration"), "IMU need calibration");
+        assert_eq!(words("CompassError"), "Compass error");
+        assert_eq!(words("EscError"), "Esc error");
+        assert_eq!(words("BatteryCellError"), "Battery cell error");
+        assert_eq!(words("Unknown(140)"), "Unknown(140)");
+    }
+
+    #[test]
+    fn an_automatic_action_is_an_event_when_it_starts() {
+        let with_action = |t: f64, action: FlightAction| {
+            let mut frame = frame(0.0, 0.0, t, None);
+            frame.osd.flight_action = Some(action);
+            frame
+        };
+        let frames = [
+            with_action(0.0, FlightAction::RCAssistantTakeoff),
+            with_action(1.0, FlightAction::LowVoltageGoHome),
+            with_action(2.0, FlightAction::LowVoltageGoHome),
+            with_action(3.0, FlightAction::AppAutoLanding),
+        ];
+        let events: Vec<(f64, Option<String>)> = events(&frames)
+            .into_iter()
+            .filter(|e| e.kind == EventKind::AutomaticAction)
+            .map(|e| (e.t, e.message))
+            .collect();
+        assert_eq!(events, [(1.0, Some("Return home: low voltage".into()))]);
     }
 
     #[test]

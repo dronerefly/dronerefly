@@ -15,6 +15,7 @@ expression: digest(& import(stringify! (v8_mavicpro)))
   "gaps": 0,
   "meta": {
     "aircraft": {
+      "firmware": "7.44.2.3",
       "model": "MavicPro",
       "name": "DF019",
       "serial": "08RDD9100100KG"
@@ -27,13 +28,22 @@ expression: digest(& import(stringify! (v8_mavicpro)))
       {
         "cell_count": 3,
         "cycle_count": null,
+        "firmware": "32.7.0.1",
         "full_capacity": 3736,
+        "health": null,
         "id": "Total",
         "serial": "093AE5F032041B"
       }
     ],
+    "camera_firmware": [
+      "36.22.8.2"
+    ],
     "camera_serial": "08TLDAQ00U034Q",
+    "gimbal_firmware": [
+      "10.12.50.1"
+    ],
     "location": null,
+    "remote_firmware": null,
     "remote_serial": "08XJE5F00201DF",
     "reported": {
       "distance": 1609.3817138671875,
@@ -90,6 +100,7 @@ expression: digest(& import(stringify! (v8_mavicpro)))
     "Battery(Total, ReturnTime)",
     "Battery(Total, ReturnCharge)",
     "Battery(Total, LandCharge)",
+    "Battery(Total, LandTime)",
     "Battery(Total, LowWarning)",
     "Battery(Total, CriticalWarning)",
     "Stick(Roll)",
@@ -129,6 +140,9 @@ expression: digest(& import(stringify! (v8_mavicpro)))
     ],
     "Recording": [
       "Off (Off)"
+    ],
+    "SignalLostAction": [
+      "Return home (Other)"
     ]
   },
   "summary": {
@@ -159,6 +173,7 @@ expression: digest(& import(stringify! (v8_mavicpro)))
     "max_ascent_speed": 4.5,
     "max_descent_speed": 3.299999952316284,
     "max_distance_to_home": 152.20066833496094,
+    "max_distance_to_pilot": null,
     "max_height": 26.299999237060547,
     "max_horizontal_speed": 15.174320220947266,
     "photos": 0,

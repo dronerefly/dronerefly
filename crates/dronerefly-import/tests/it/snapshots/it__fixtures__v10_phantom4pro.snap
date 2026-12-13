@@ -15,6 +15,7 @@ expression: digest(& import(stringify! (v10_phantom4pro)))
   "gaps": 7,
   "meta": {
     "aircraft": {
+      "firmware": "3.2.35.5",
       "model": "Phantom4Pro",
       "name": "df005",
       "serial": "07JDE5300200GN"
@@ -27,13 +28,22 @@ expression: digest(& import(stringify! (v10_phantom4pro)))
       {
         "cell_count": 4,
         "cycle_count": 0,
+        "firmware": null,
         "full_capacity": 6036,
+        "health": null,
         "id": "Total",
         "serial": null
       }
     ],
+    "camera_firmware": [
+      "1.5.15.77"
+    ],
     "camera_serial": null,
+    "gimbal_firmware": [
+      "1.50.13.1"
+    ],
     "location": null,
+    "remote_firmware": null,
     "remote_serial": "0CKJ2026ZD",
     "reported": {
       "distance": 3.737940788269043,
@@ -91,6 +101,7 @@ expression: digest(& import(stringify! (v10_phantom4pro)))
     "Battery(Total, ReturnTime)",
     "Battery(Total, ReturnCharge)",
     "Battery(Total, LandCharge)",
+    "Battery(Total, LandTime)",
     "Battery(Total, LowWarning)",
     "Battery(Total, CriticalWarning)",
     "Stick(Roll)",
@@ -137,6 +148,9 @@ expression: digest(& import(stringify! (v10_phantom4pro)))
     ],
     "Recording": [
       "Off (Off)"
+    ],
+    "SignalLostAction": [
+      "Return home (Other)"
     ]
   },
   "summary": {
@@ -164,6 +178,7 @@ expression: digest(& import(stringify! (v10_phantom4pro)))
     "max_ascent_speed": 1.0,
     "max_descent_speed": 0.5,
     "max_distance_to_home": 1.8396373987197876,
+    "max_distance_to_pilot": null,
     "max_height": 2.9000000953674316,
     "max_horizontal_speed": 0.41231057047843933,
     "photos": 0,

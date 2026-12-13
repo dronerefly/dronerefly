@@ -12,7 +12,7 @@ use egui_plot::PlotTransform;
 use crate::theme;
 
 /// The states shown, in this order, then the flags that were on at least once
-const CHANNELS: [Channel; 9] = [
+const CHANNELS: [Channel; 13] = [
     Channel::FlightMode,
     Channel::GoHomeStatus,
     Channel::OnGround,
@@ -22,6 +22,10 @@ const CHANNELS: [Channel; 9] = [
     Channel::Recording,
     Channel::PositionSource,
     Channel::RtkSolution,
+    Channel::GnssUnused,
+    Channel::MotorStartFailure,
+    Channel::MotorFailure,
+    Channel::StorageState,
 ];
 
 /// Room between two lanes, and between two spans, in points
@@ -90,6 +94,10 @@ fn name(channel: Channel) -> &'static str {
         Channel::Recording => "Camera",
         Channel::PositionSource => "Position",
         Channel::RtkSolution => "RTK",
+        Channel::GnssUnused => "GNSS unused",
+        Channel::MotorStartFailure => "Motor start",
+        Channel::MotorFailure => "Motor failure",
+        Channel::StorageState => "SD card",
         Channel::Flag(flag) => match flag {
             Flag::CompassError => "Compass error",
             Flag::Vibrating => "Vibrating",
@@ -102,6 +110,13 @@ fn name(channel: Channel) -> &'static str {
             Flag::Braking => "Braking",
             Flag::NearDistanceLimit => "Near dist. limit",
             Flag::NearHeightLimit => "Near height limit",
+            Flag::AtDistanceLimit => "At dist. limit",
+            Flag::AscentLimited => "Ascent limited",
+            Flag::LandingConfirmation => "Confirm landing",
+            Flag::AccelerometerOverRange => "Accel. over range",
+            Flag::BarometerFailure => "Barometer failure",
+            Flag::PropellerFellOff => "Propeller off",
+            Flag::GimbalStuck => "Gimbal stuck",
         },
         _ => "",
     }

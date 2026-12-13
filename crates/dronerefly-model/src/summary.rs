@@ -31,6 +31,8 @@ pub struct Summary {
     pub area: Option<Area>,
     /// Meters
     pub max_distance_to_home: Option<f64>,
+    /// Meters, horizontal, from the pilot's device
+    pub max_distance_to_pilot: Option<f64>,
     /// Meters
     pub distance_traveled: Option<f64>,
     /// Meters above takeoff
@@ -165,6 +167,7 @@ pub(crate) fn summary(log: &FlightLog, airborne: Option<&[Range<usize>]>) -> Sum
         satellites: range(Channel::Satellites, |v| v > 0.0),
         area,
         max_distance_to_home: max(Channel::DistanceToHome),
+        max_distance_to_pilot: max(Channel::Derived(crate::Derived::DistanceToPilot)),
         distance_traveled: series(Channel::DistanceTraveled).and_then(last_value),
         max_height: max(Channel::HeightAboveTakeoff),
         max_horizontal_speed: max(Channel::HorizontalSpeed),
@@ -186,7 +189,7 @@ pub(crate) fn summary(log: &FlightLog, airborne: Option<&[Range<usize>]>) -> Sum
 const HOME_MOVED: f64 = 10.0;
 
 /// Meters between two latitudes and longitudes close to each other
-fn meters_apart([lat1, lon1]: [f64; 2], [lat2, lon2]: [f64; 2]) -> f64 {
+pub(crate) fn meters_apart([lat1, lon1]: [f64; 2], [lat2, lon2]: [f64; 2]) -> f64 {
     const EARTH_RADIUS: f64 = 6_371_000.0;
     let x = (lon2 - lon1).to_radians() * ((lat1 + lat2) / 2.0).to_radians().cos();
     let y = (lat2 - lat1).to_radians();

@@ -15,6 +15,7 @@ expression: digest(& import(stringify! (v8_phantom3)))
   "gaps": 0,
   "meta": {
     "aircraft": {
+      "firmware": "22.20.4.2",
       "model": "Phantom3Standard",
       "name": "Red Cat",
       "serial": "03Z1437134"
@@ -27,13 +28,22 @@ expression: digest(& import(stringify! (v8_phantom3)))
       {
         "cell_count": 4,
         "cycle_count": 11,
+        "firmware": null,
         "full_capacity": 4434,
+        "health": 99,
         "id": "Total",
         "serial": "1225065009568"
       }
     ],
+    "camera_firmware": [
+      "56.19.14.1"
+    ],
     "camera_serial": "EA06041036",
+    "gimbal_firmware": [
+      "0.0.51.1"
+    ],
     "location": "Humacao, PR",
+    "remote_firmware": null,
     "remote_serial": "05LU0199SP",
     "reported": {
       "distance": 50.49990463256836,
@@ -75,6 +85,8 @@ expression: digest(& import(stringify! (v8_phantom3)))
     "DistanceToHome",
     "DistanceTraveled",
     "ReturnHomeHeight",
+    "PilotLatitude",
+    "PilotLongitude",
     "Battery(Total, ChargeLevel)",
     "Battery(Total, Voltage)",
     "Battery(Total, Current)",
@@ -89,6 +101,7 @@ expression: digest(& import(stringify! (v8_phantom3)))
     "Battery(Total, ReturnTime)",
     "Battery(Total, ReturnCharge)",
     "Battery(Total, LandCharge)",
+    "Battery(Total, LandTime)",
     "Battery(Total, LowWarning)",
     "Battery(Total, CriticalWarning)",
     "Stick(Roll)",
@@ -98,7 +111,8 @@ expression: digest(& import(stringify! (v8_phantom3)))
     "PositionQuality",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)"
+    "Derived(EnergyUsed)",
+    "Derived(DistanceToPilot)"
   ],
   "states": {
     "FlightMode": [
@@ -123,6 +137,9 @@ expression: digest(& import(stringify! (v8_phantom3)))
     ],
     "Recording": [
       "Recording (On)"
+    ],
+    "SignalLostAction": [
+      "Return home (Other)"
     ]
   },
   "summary": {
@@ -147,6 +164,7 @@ expression: digest(& import(stringify! (v8_phantom3)))
     "max_ascent_speed": 0.5,
     "max_descent_speed": 0.5,
     "max_distance_to_home": 13.892393112182617,
+    "max_distance_to_pilot": 14.859692573547363,
     "max_height": 2.5999999046325684,
     "max_horizontal_speed": 4.27200174331665,
     "photos": 0,

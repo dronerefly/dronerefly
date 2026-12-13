@@ -9,6 +9,12 @@ pub struct LogMeta {
     pub aircraft: Aircraft,
     pub camera_serial: Option<String>,
     pub remote_serial: Option<String>,
+    /// Firmware version of the remote
+    pub remote_firmware: Option<String>,
+    /// Firmware versions of the cameras, one per camera
+    pub camera_firmware: Vec<String>,
+    /// Firmware versions of the gimbals, one per gimbal
+    pub gimbal_firmware: Vec<String>,
     pub batteries: Vec<BatteryInfo>,
     /// The app that recorded the flight
     pub app: Option<App>,
@@ -35,6 +41,7 @@ pub struct Aircraft {
     pub name: Option<String>,
     pub model: Option<String>,
     pub serial: Option<String>,
+    pub firmware: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -45,6 +52,9 @@ pub struct BatteryInfo {
     pub cycle_count: Option<u32>,
     /// Milliampere-hours
     pub full_capacity: Option<u32>,
+    /// Percent of its capacity when new it still holds, as the battery reports it
+    pub health: Option<u8>,
+    pub firmware: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]

@@ -15,6 +15,7 @@ expression: digest(& import(stringify! (v14_mini4pro)))
   "gaps": 0,
   "meta": {
     "aircraft": {
+      "firmware": "4.0.0.2",
       "model": "Mini4Pro",
       "name": "m4p.rembish.org",
       "serial": "1581F6Z9C23CP003KM61"
@@ -27,13 +28,22 @@ expression: digest(& import(stringify! (v14_mini4pro)))
       {
         "cell_count": 2,
         "cycle_count": 8,
+        "firmware": "22.75.0.17",
         "full_capacity": 2479,
+        "health": null,
         "id": "Total",
         "serial": "7BVPLBVDA104J3"
       }
     ],
+    "camera_firmware": [
+      "10.8.66.2"
+    ],
     "camera_serial": "6TVQLBJ0M209BS",
+    "gimbal_firmware": [
+      "1.0.12.70"
+    ],
     "location": null,
+    "remote_firmware": "1.1.3.0",
     "remote_serial": "6ZDZLBG007008Z",
     "reported": {
       "distance": 269.00689697265625,
@@ -77,6 +87,8 @@ expression: digest(& import(stringify! (v14_mini4pro)))
     "DistanceTraveled",
     "ReturnHomeHeight",
     "HeightLimit",
+    "PilotLatitude",
+    "PilotLongitude",
     "Battery(Total, ChargeLevel)",
     "Battery(Total, Voltage)",
     "Battery(Total, Current)",
@@ -89,6 +101,7 @@ expression: digest(& import(stringify! (v14_mini4pro)))
     "Battery(Total, ReturnTime)",
     "Battery(Total, ReturnCharge)",
     "Battery(Total, LandCharge)",
+    "Battery(Total, LandTime)",
     "Battery(Total, LowWarning)",
     "Battery(Total, CriticalWarning)",
     "Stick(Roll)",
@@ -102,7 +115,8 @@ expression: digest(& import(stringify! (v14_mini4pro)))
     "WindSpeed",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)"
+    "Derived(EnergyUsed)",
+    "Derived(DistanceToPilot)"
   ],
   "states": {
     "FlightMode": [
@@ -132,6 +146,9 @@ expression: digest(& import(stringify! (v14_mini4pro)))
     ],
     "RemoteModeSwitch": [
       "Normal (N) (Positioning)"
+    ],
+    "SignalLostAction": [
+      "Return home (Other)"
     ],
     "WindDirection": [
       "Unknown (Other)",
@@ -167,6 +184,7 @@ expression: digest(& import(stringify! (v14_mini4pro)))
     "max_ascent_speed": 5.0,
     "max_descent_speed": 5.0,
     "max_distance_to_home": 118.19849395751953,
+    "max_distance_to_pilot": 119.0360336303711,
     "max_height": 55.099998474121094,
     "max_horizontal_speed": 11.371894836425781,
     "photos": 5,

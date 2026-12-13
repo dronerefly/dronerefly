@@ -15,6 +15,7 @@ expression: digest(& import(stringify! (v11_spark)))
   "gaps": 0,
   "meta": {
     "aircraft": {
+      "firmware": "3.2.43.20",
       "model": "Spark",
       "name": "Profesor",
       "serial": "0BMUF9M00102DG"
@@ -27,13 +28,22 @@ expression: digest(& import(stringify! (v11_spark)))
       {
         "cell_count": 3,
         "cycle_count": 3,
+        "firmware": "1.0.0.85",
         "full_capacity": null,
+        "health": 100,
         "id": "Total",
         "serial": "0C0AF9NB3303CS"
       }
     ],
+    "camera_firmware": [
+      "0.0.18.2"
+    ],
     "camera_serial": null,
+    "gimbal_firmware": [
+      "1.0.1.30"
+    ],
     "location": null,
+    "remote_firmware": null,
     "remote_serial": null,
     "reported": {
       "distance": 449.17498779296875,
@@ -77,6 +87,8 @@ expression: digest(& import(stringify! (v11_spark)))
     "DistanceTraveled",
     "ReturnHomeHeight",
     "HeightLimit",
+    "PilotLatitude",
+    "PilotLongitude",
     "Battery(Total, ChargeLevel)",
     "Battery(Total, Voltage)",
     "Battery(Total, Current)",
@@ -88,6 +100,7 @@ expression: digest(& import(stringify! (v11_spark)))
     "Battery(Total, ReturnTime)",
     "Battery(Total, ReturnCharge)",
     "Battery(Total, LandCharge)",
+    "Battery(Total, LandTime)",
     "Battery(Total, LowWarning)",
     "Battery(Total, CriticalWarning)",
     "Stick(Roll)",
@@ -99,7 +112,8 @@ expression: digest(& import(stringify! (v11_spark)))
     "Obstacle(Front)",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)"
+    "Derived(EnergyUsed)",
+    "Derived(DistanceToPilot)"
   ],
   "states": {
     "Flag(LowBattery)": [
@@ -131,6 +145,9 @@ expression: digest(& import(stringify! (v11_spark)))
     "Recording": [
       "Off (Off)",
       "Recording (On)"
+    ],
+    "SignalLostAction": [
+      "Return home (Other)"
     ]
   },
   "summary": {
@@ -158,6 +175,7 @@ expression: digest(& import(stringify! (v11_spark)))
     "max_ascent_speed": 3.0999999046325684,
     "max_descent_speed": 2.0999999046325684,
     "max_distance_to_home": 184.88931274414063,
+    "max_distance_to_pilot": 213.93565368652344,
     "max_height": 30.700000762939453,
     "max_horizontal_speed": 13.743725776672363,
     "photos": 0,

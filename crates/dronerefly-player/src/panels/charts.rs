@@ -162,8 +162,16 @@ const BATTERY: &[Series] = &[
 const FLIGHT_TIME: &[Series] = &[
     series(battery(BatteryChannel::FlightTimeLeft), Hue::Green, "Left"),
     series(battery(BatteryChannel::ReturnTime), Hue::Purple, "Return"),
+    series(battery(BatteryChannel::LandTime), Hue::Pink, "Land"),
 ];
-const DISTANCE: &[Series] = &[series(Channel::DistanceToHome, Hue::Purple, "Home")];
+const DISTANCE: &[Series] = &[
+    series(Channel::DistanceToHome, Hue::Purple, "Home"),
+    series(
+        Channel::Derived(dronerefly_model::Derived::DistanceToPilot),
+        Hue::Teal,
+        "Pilot",
+    ),
+];
 const VOLTAGE: &[Series] = &[series(
     battery(BatteryChannel::Voltage),
     Hue::Amber,
@@ -292,7 +300,7 @@ impl Chart {
             Chart::Speed => "Speed",
             Chart::Battery => "Charge",
             Chart::FlightTime => "Flight time left",
-            Chart::DistanceToHome => "Distance to home",
+            Chart::DistanceToHome => "Distance",
             Chart::Voltage => "Voltage",
             Chart::Current => "Current",
             Chart::Temperature => "Temperature",

@@ -15,6 +15,7 @@ expression: digest(& import(stringify! (v8_mavic2enterprise)))
   "gaps": 0,
   "meta": {
     "aircraft": {
+      "firmware": null,
       "model": "Mavic2Enterprise",
       "name": null,
       "serial": "0000000000000000"
@@ -27,13 +28,22 @@ expression: digest(& import(stringify! (v8_mavic2enterprise)))
       {
         "cell_count": 4,
         "cycle_count": null,
+        "firmware": "2.74.6.11",
         "full_capacity": 3691,
+        "health": null,
         "id": "Total",
         "serial": null
       }
     ],
+    "camera_firmware": [
+      "0.6.0.56"
+    ],
     "camera_serial": null,
+    "gimbal_firmware": [
+      "0.1.10.62"
+    ],
     "location": null,
+    "remote_firmware": null,
     "remote_serial": null,
     "reported": {
       "distance": 0.3144083023071289,
@@ -118,6 +128,12 @@ expression: digest(& import(stringify! (v8_mavic2enterprise)))
     ],
     "Recording": [
       "Off (Off)"
+    ],
+    "SignalLostAction": [
+      "Hover (Other)"
+    ],
+    "StorageState": [
+      "Slow card (On)"
     ]
   },
   "summary": {
@@ -145,6 +161,7 @@ expression: digest(& import(stringify! (v8_mavic2enterprise)))
     "max_ascent_speed": null,
     "max_descent_speed": null,
     "max_distance_to_home": 0.33543163537979126,
+    "max_distance_to_pilot": null,
     "max_height": null,
     "max_horizontal_speed": null,
     "photos": 0,

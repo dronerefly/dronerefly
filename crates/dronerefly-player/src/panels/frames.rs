@@ -719,11 +719,12 @@ fn group(channel: Channel) -> &'static str {
         HomeLatitude | HomeLongitude | DistanceToHome | DistanceTraveled | ReturnHomeHeight
         | HeightLimit => "Home",
         Battery(..) => "Battery",
-        Stick(_) | Signal(_) => "Remote",
+        Stick(_) | Signal(_) | PilotLatitude | PilotLongitude => "Remote",
         Satellites | PositionQuality | Rtk(_) => "Navigation",
         WindSpeed | Obstacle(_) | NearbyAircraft => "Surroundings",
         FlightMode | GoHomeStatus | MotorsOn | OnGround | GimbalMode | Recording
-        | RemoteModeSwitch | PositionSource | RtkSolution | WindDirection => "States",
+        | RemoteModeSwitch | PositionSource | RtkSolution | WindDirection | GnssUnused
+        | MotorStartFailure | MotorFailure | StorageState | SignalLostAction => "States",
         Flag(_) => "Flags",
         Derived(_) => "Computed",
         _ => "Other",

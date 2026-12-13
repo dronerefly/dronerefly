@@ -96,5 +96,6 @@ pub fn kind_label(kind: EventKind) -> &'static str {
         EventKind::Landing => "Landing",
         EventKind::LowBattery => "Low battery",
         EventKind::CriticalBattery => "Critical battery",
+        EventKind::AutomaticAction => "Automatic action",
     }
 }

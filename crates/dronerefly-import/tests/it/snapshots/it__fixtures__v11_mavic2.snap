@@ -15,6 +15,7 @@ expression: digest(& import(stringify! (v11_mavic2)))
   "gaps": 0,
   "meta": {
     "aircraft": {
+      "firmware": "3.4.0.51",
       "model": "Mavic2",
       "name": "Red Cat ihsotas",
       "serial": "0M6DG1400189PP"
@@ -27,13 +28,22 @@ expression: digest(& import(stringify! (v11_mavic2)))
       {
         "cell_count": 4,
         "cycle_count": 1,
+        "firmware": "2.74.6.11",
         "full_capacity": null,
+        "health": 100,
         "id": "Total",
         "serial": "0P2AFC7534006E"
       }
     ],
+    "camera_firmware": [
+      "0.8.0.17"
+    ],
     "camera_serial": "0K8HFBD01100LV",
+    "gimbal_firmware": [
+      "0.1.10.76"
+    ],
     "location": null,
+    "remote_firmware": null,
     "remote_serial": "13RLFC820601F1",
     "reported": {
       "distance": 7.163148880004883,
@@ -95,6 +105,10 @@ expression: digest(& import(stringify! (v11_mavic2)))
     "Derived(EnergyUsed)"
   ],
   "states": {
+    "Flag(AscentLimited)": [
+      "Off (Off)",
+      "On (On)"
+    ],
     "Flag(Braking)": [
       "Off (Off)",
       "On (On)"
@@ -125,6 +139,9 @@ expression: digest(& import(stringify! (v11_mavic2)))
     ],
     "Recording": [
       "Off (Off)"
+    ],
+    "SignalLostAction": [
+      "Return home (Other)"
     ]
   },
   "summary": {
@@ -149,6 +166,7 @@ expression: digest(& import(stringify! (v11_mavic2)))
     "max_ascent_speed": 0.5,
     "max_descent_speed": 0.6000000238418579,
     "max_distance_to_home": null,
+    "max_distance_to_pilot": null,
     "max_height": 1.7999999523162842,
     "max_horizontal_speed": 1.2649110555648804,
     "photos": 0,

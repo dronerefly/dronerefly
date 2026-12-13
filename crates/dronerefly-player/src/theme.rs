@@ -464,7 +464,15 @@ pub fn state_color(channel: Channel, value: &StateValue) -> Option<Color32> {
         // Red as the camera on the map while it records
         Channel::Recording => on.then_some(error()),
         Channel::GoHomeStatus => on.then_some(states::AUTOMATIC),
-        Channel::Flag(Flag::CriticalBattery | Flag::MotorBlocked) => on.then_some(error()),
+        Channel::Flag(
+            Flag::CriticalBattery
+            | Flag::MotorBlocked
+            | Flag::PropellerFellOff
+            | Flag::BarometerFailure
+            | Flag::AccelerometerOverRange,
+        ) => on.then_some(error()),
+        Channel::MotorStartFailure | Channel::MotorFailure => on.then_some(error()),
+        Channel::GnssUnused | Channel::StorageState => on.then_some(warning()),
         Channel::Flag(_) => on.then_some(warning()),
         _ => match value.category {
             C::Off => None,

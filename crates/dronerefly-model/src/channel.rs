@@ -49,6 +49,12 @@ pub enum Channel {
     /// Meters above takeoff the aircraft may not fly over, as set
     HeightLimit,
 
+    // Pilot
+    /// Degrees, where the app's device is, NaN without position
+    PilotLatitude,
+    /// Degrees, NaN without position
+    PilotLongitude,
+
     // Batteries
     Battery(BatteryId, BatteryChannel),
 
@@ -87,6 +93,16 @@ pub enum Channel {
     RtkSolution,
     /// The direction the wind comes from
     WindDirection,
+    /// Why the aircraft doesn't use its GNSS position, off while it does
+    GnssUnused,
+    /// Why the motors failed to start, off while they didn't
+    MotorStartFailure,
+    /// Why the motors failed, off while they didn't
+    MotorFailure,
+    /// What is wrong with the camera's storage, off while it is sound
+    StorageState,
+    /// What the aircraft does when it loses the remote, as set
+    SignalLostAction,
     Flag(Flag),
 
     /// Computed from other channels when the model is built
@@ -137,6 +153,8 @@ pub enum BatteryChannel {
     ReturnCharge,
     /// Percent of charge the aircraft needs to land where it is
     LandCharge,
+    /// Seconds the aircraft needs to land where it is
+    LandTime,
     /// Percent of charge of the low battery warning, as the pilot set it
     LowWarning,
     /// Percent of charge of the critical battery warning, as the pilot set it
@@ -199,6 +217,13 @@ pub enum Flag {
     Braking,
     NearDistanceLimit,
     NearHeightLimit,
+    AtDistanceLimit,
+    AscentLimited,
+    LandingConfirmation,
+    AccelerometerOverRange,
+    BarometerFailure,
+    PropellerFellOff,
+    GimbalStuck,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -214,6 +239,8 @@ pub enum Derived {
     /// Meters of the ground under the aircraft above the ground at the takeoff, from elevation
     /// data out of the log
     GroundHeight,
+    /// Meters, horizontal, from the pilot's device
+    DistanceToPilot,
 }
 
 /// What a channel measures, to show it in the user's units
@@ -291,7 +318,8 @@ impl Channel {
     pub fn info(&self) -> ChannelInfo {
         use Channel::*;
         let (quantity, precision) = match self {
-            Latitude | Longitude | HomeLatitude | HomeLongitude => (Quantity::Coordinate, 7),
+            Latitude | Longitude | HomeLatitude | HomeLongitude | PilotLatitude
+            | PilotLongitude => (Quantity::Coordinate, 7),
             HeightAboveTakeoff | AltitudeMsl | VisionHeight | DistanceToHome | DistanceTraveled => {
                 (Quantity::Length, 1)
             }
@@ -307,9 +335,9 @@ impl Channel {
                 BatteryChannel::Current => (Quantity::Current, 1),
                 BatteryChannel::Temperature => (Quantity::Temperature, 1),
                 BatteryChannel::RemainingCapacity => (Quantity::Charge, 0),
-                BatteryChannel::FlightTimeLeft | BatteryChannel::ReturnTime => {
-                    (Quantity::Duration, 0)
-                }
+                BatteryChannel::FlightTimeLeft
+                | BatteryChannel::ReturnTime
+                | BatteryChannel::LandTime => (Quantity::Duration, 0),
                 BatteryChannel::ReturnCharge
                 | BatteryChannel::LandCharge
                 | BatteryChannel::LowWarning
@@ -324,11 +352,14 @@ impl Channel {
             Derived(self::Derived::Speed3d) => (Quantity::Speed, 1),
             Derived(self::Derived::BatteryPower) => (Quantity::Power, 0),
             Derived(self::Derived::EnergyUsed) => (Quantity::Energy, 2),
-            Derived(self::Derived::HeightAboveGround | self::Derived::GroundHeight) => {
-                (Quantity::Length, 1)
-            }
+            Derived(
+                self::Derived::HeightAboveGround
+                | self::Derived::GroundHeight
+                | self::Derived::DistanceToPilot,
+            ) => (Quantity::Length, 1),
             FlightMode | GoHomeStatus | MotorsOn | OnGround | GimbalMode | Recording
-            | RemoteModeSwitch | PositionSource | RtkSolution | WindDirection | Flag(_) => {
+            | RemoteModeSwitch | PositionSource | RtkSolution | WindDirection | GnssUnused
+            | MotorStartFailure | MotorFailure | StorageState | SignalLostAction | Flag(_) => {
                 (Quantity::State, 0)
             }
         };
@@ -397,6 +428,8 @@ impl Channel {
             DistanceTraveled => "Distance traveled".into(),
             ReturnHomeHeight => "Return home height".into(),
             HeightLimit => "Height limit".into(),
+            PilotLatitude => "Pilot latitude".into(),
+            PilotLongitude => "Pilot longitude".into(),
             Battery(id, channel) => {
                 let channel = match channel {
                     BatteryChannel::ChargeLevel => "charge level".into(),
@@ -410,6 +443,7 @@ impl Channel {
                     BatteryChannel::ReturnTime => "time to return home".into(),
                     BatteryChannel::ReturnCharge => "charge to return home".into(),
                     BatteryChannel::LandCharge => "charge to land".into(),
+                    BatteryChannel::LandTime => "time to land".into(),
                     BatteryChannel::LowWarning => "low warning".into(),
                     BatteryChannel::CriticalWarning => "critical warning".into(),
                 };
@@ -440,12 +474,18 @@ impl Channel {
             PositionSource => "Position source".into(),
             RtkSolution => "RTK solution".into(),
             WindDirection => "Wind direction".into(),
+            GnssUnused => "GNSS unused".into(),
+            MotorStartFailure => "Motor start failure".into(),
+            MotorFailure => "Motor failure".into(),
+            StorageState => "Storage".into(),
+            SignalLostAction => "Signal lost action".into(),
             Flag(flag) => format!("{flag:?}"),
             Derived(self::Derived::Speed3d) => "3D speed".into(),
             Derived(self::Derived::BatteryPower) => "Battery power".into(),
             Derived(self::Derived::EnergyUsed) => "Energy used".into(),
             Derived(self::Derived::HeightAboveGround) => "Height above ground".into(),
             Derived(self::Derived::GroundHeight) => "Ground height".into(),
+            Derived(self::Derived::DistanceToPilot) => "Distance to pilot".into(),
         }
     }
 
@@ -485,6 +525,9 @@ impl Channel {
                 "The height above the home point the aircraft climbs to before it returns, as set."
             }
             HeightLimit => "The height above takeoff the aircraft may not fly over, as set.",
+            PilotLatitude | PilotLongitude => {
+                "Where the device of the app that flew the aircraft is, from its own GNSS."
+            }
             Battery(_, channel) => match channel {
                 BatteryChannel::ChargeLevel => "The charge left, as the battery reports it.",
                 BatteryChannel::Voltage => "The voltage of the whole battery.",
@@ -502,6 +545,7 @@ impl Channel {
                 BatteryChannel::ReturnTime => "The time the aircraft needs to return home.",
                 BatteryChannel::ReturnCharge => "The charge the aircraft needs to return home.",
                 BatteryChannel::LandCharge => "The charge the aircraft needs to land where it is.",
+                BatteryChannel::LandTime => "The time the aircraft needs to land where it is.",
                 BatteryChannel::LowWarning => "The charge of the low battery warning, as set.",
                 BatteryChannel::CriticalWarning => {
                     "The charge of the critical battery warning, as set."
@@ -532,6 +576,17 @@ impl Channel {
             PositionSource => "Where the position comes from: GNSS, RTK, vision…",
             RtkSolution => "How the RTK position was solved: fixed, float, single…",
             WindDirection => "Where the wind comes from.",
+            GnssUnused => {
+                "Why the aircraft doesn't fly on its GNSS position: too few satellites, a \
+                 compass or yaw error…"
+            }
+            MotorStartFailure => "Why the motors refused to start.",
+            MotorFailure => "Why the motors failed.",
+            StorageState => "What is wrong with the camera's memory card: full, slow, missing…",
+            SignalLostAction => {
+                "What the aircraft does when it loses the remote's signal: return home, land or \
+                 hover, as set."
+            }
             Flag(self::Flag::CompassError) => "The compass is disturbed or fails.",
             Flag(self::Flag::Vibrating) => "The aircraft vibrates too much.",
             Flag(self::Flag::OutOfLimit) => "The aircraft is past a limit set for it.",
@@ -543,6 +598,19 @@ impl Channel {
             Flag(self::Flag::Braking) => "The aircraft brakes before an obstacle.",
             Flag(self::Flag::NearDistanceLimit) => "The aircraft is near its distance limit.",
             Flag(self::Flag::NearHeightLimit) => "The aircraft is near its height limit.",
+            Flag(self::Flag::AtDistanceLimit) => "The aircraft is at its distance limit.",
+            Flag(self::Flag::AscentLimited) => {
+                "An obstacle above keeps the aircraft from climbing."
+            }
+            Flag(self::Flag::LandingConfirmation) => {
+                "The aircraft waits for the pilot to confirm the landing."
+            }
+            Flag(self::Flag::AccelerometerOverRange) => {
+                "The accelerometer measures past its range: a shock or strong vibrations."
+            }
+            Flag(self::Flag::BarometerFailure) => "The barometer failed in the air.",
+            Flag(self::Flag::PropellerFellOff) => "A propeller came off.",
+            Flag(self::Flag::GimbalStuck) => "The gimbal is stuck.",
             Derived(self::Derived::Speed3d) => {
                 "The speed horizontally and vertically together, computed from the log."
             }
@@ -559,6 +627,9 @@ impl Channel {
             Derived(self::Derived::GroundHeight) => {
                 "How high the ground under the aircraft is above the ground it took off from, \
                  from elevation data."
+            }
+            Derived(self::Derived::DistanceToPilot) => {
+                "How far the aircraft is from the pilot's device, horizontally."
             }
         }
     }

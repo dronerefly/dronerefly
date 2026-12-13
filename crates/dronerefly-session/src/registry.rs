@@ -338,6 +338,7 @@ const EVENT_KINDS: &[(&str, EventKind)] = &[
     ("landing", EventKind::Landing),
     ("low_battery", EventKind::LowBattery),
     ("critical_battery", EventKind::CriticalBattery),
+    ("automatic_action", EventKind::AutomaticAction),
 ];
 
 fn event_kind(params: &Value) -> Result<Option<EventKind>, CommandError> {

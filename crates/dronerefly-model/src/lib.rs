@@ -12,6 +12,7 @@ use std::ops::Range;
 use serde::Serialize;
 
 pub mod alerts;
+pub mod cells;
 mod channel;
 mod data;
 mod meta;
@@ -369,6 +370,26 @@ fn derive(timeline: &Timeline, series: &mut BTreeMap<Channel, Series>) {
         }
         series.insert(Channel::Derived(Derived::BatteryPower), Series::F32(power));
         series.insert(Channel::Derived(Derived::EnergyUsed), Series::F32(energy));
+    }
+
+    if let (Some(lat), Some(lon), Some(pilot_lat), Some(pilot_lon)) = (
+        get(series, Channel::Latitude),
+        get(series, Channel::Longitude),
+        get(series, Channel::PilotLatitude),
+        get(series, Channel::PilotLongitude),
+    ) {
+        // NaN where either position is missing
+        let distance = (0..frames)
+            .map(|i| {
+                let aircraft = [lat.get(i), lon.get(i)];
+                let pilot = [pilot_lat.get(i), pilot_lon.get(i)];
+                summary::meters_apart(aircraft, pilot) as f32
+            })
+            .collect();
+        series.insert(
+            Channel::Derived(Derived::DistanceToPilot),
+            Series::F32(distance),
+        );
     }
 }
 

@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use dronerefly_model::cells::cell_health;
 use dronerefly_model::{
     alerts, BatteryChannel, BatteryId, BatteryInfo, Channel, FlightLog, Quantity, Series,
 };
@@ -346,13 +347,24 @@ fn sections(flight: &FlightLog, units: Units, hide_serials: bool) -> Vec<Section
             "Satellites",
             summary.satellites.map(|n| span(n, &|n| format!("{n:.0}"))),
         ),
+        ("Max from pilot", summary.max_distance_to_pilot.map(length)),
+        (
+            "Signal lost action",
+            last_state(flight, Channel::SignalLostAction),
+        ),
     ];
+    // Two cameras or gimbals, side by side
+    let versions = |versions: &[String]| (!versions.is_empty()).then(|| versions.join(", "));
     let aircraft_rows = [
         ("Name", meta.aircraft.name.clone()),
         ("Model", meta.aircraft.model.clone()),
         ("Serial", serial(&meta.aircraft.serial)),
+        ("Firmware", meta.aircraft.firmware.clone()),
         ("Camera serial", serial(&meta.camera_serial)),
+        ("Camera firmware", versions(&meta.camera_firmware)),
+        ("Gimbal firmware", versions(&meta.gimbal_firmware)),
         ("Remote serial", serial(&meta.remote_serial)),
+        ("Remote firmware", meta.remote_firmware.clone()),
     ];
     let mut flight_section = section(Icon::Info, "Flight", flight_rows);
     flight_section
@@ -481,6 +493,34 @@ fn battery_section(
     };
     let volts = |v: f64| format!("{v:.2} V");
     let deviation = most(BatteryChannel::CellDeviation);
+    // How the cells held in the air: the pack's own, or the whole battery's for the first
+    let cells = cell_health(flight, id).or_else(|| {
+        first
+            .then(|| cell_health(flight, BatteryId::Total))
+            .flatten()
+    });
+    let balance = cells.as_ref().filter(|c| c.time > 0.0).map(|c| {
+        let unbalanced = c.unbalanced[0];
+        if unbalanced < 0.5 {
+            "Balanced".to_owned()
+        } else {
+            let caution = alerts::CELL_DEVIATION.caution;
+            format!("{} past {caution:.2} V", duration(unbalanced))
+        }
+    });
+    let low_cells = cells.as_ref().and_then(|c| {
+        let [low, very_low] = c.low;
+        let zones = alerts::CELL_VOLTAGE;
+        if very_low >= 0.5 {
+            Some(format!(
+                "{} under {:.1} V",
+                duration(very_low),
+                zones.danger
+            ))
+        } else {
+            (low >= 0.5).then(|| format!("{} under {:.1} V", duration(low), zones.caution))
+        }
+    });
 
     let mut section = section(
         Icon::Battery,
@@ -493,6 +533,15 @@ fn battery_section(
             ),
             ("Lowest cell", lowest_cell.map(volts)),
             ("Cell deviation", deviation.map(|v| format!("{v:.3} V"))),
+            ("Cell balance", balance),
+            (
+                "Weak cell",
+                cells
+                    .as_ref()
+                    .and_then(|c| c.weak_cell())
+                    .map(|cell| format!("Cell {cell}")),
+            ),
+            ("Low cells", low_cells),
             (
                 "Temperature",
                 range(BatteryChannel::Temperature).map(|t| between(t, &temperature)),
@@ -502,6 +551,10 @@ fn battery_section(
                 most(BatteryChannel::Current)
                     .filter(|a| *a > 0.0)
                     .map(|a| format!("{a:.1} A")),
+            ),
+            (
+                "Health",
+                battery.and_then(|b| b.health).map(|n| format!("{n}%")),
             ),
             (
                 "Charge cycles",
@@ -521,6 +574,7 @@ fn battery_section(
                 "Serial",
                 battery.and_then(|b| shown_serial(b.serial.as_deref(), hide_serials)),
             ),
+            ("Firmware", battery.and_then(|b| b.firmware.clone())),
         ],
     );
     // The charge first, in the color of what is left
@@ -530,18 +584,46 @@ fn battery_section(
             .rows
             .insert(0, ("Charge", value, Some(charge.color)));
     }
-    // The deviation in the color of its zone on the chart, amber or red
-    if let Some(color) = deviation.and_then(|v| alerts::CELL_DEVIATION.of(v).map(theme::alert)) {
-        for row in section
-            .rows
-            .iter_mut()
-            .filter(|row| row.0 == "Cell deviation")
-        {
-            row.2 = Some(color);
+    // The deviation in the color of its zone on the chart, amber or red; the verdicts on the
+    // cells in the color of theirs
+    let mut color_rows = |names: &[&str], alert: Option<alerts::Alert>| {
+        if let Some(color) = alert.map(theme::alert) {
+            for row in section.rows.iter_mut().filter(|row| names.contains(&row.0)) {
+                row.2 = Some(color);
+            }
         }
-    }
+    };
+    color_rows(
+        &["Cell deviation"],
+        deviation.and_then(|v| alerts::CELL_DEVIATION.of(v)),
+    );
+    color_rows(
+        &["Cell balance", "Weak cell"],
+        cells.as_ref().and_then(|c| c.balance_alert()),
+    );
+    color_rows(
+        &["Low cells"],
+        cells.as_ref().and_then(|c| c.voltage_alert()),
+    );
     section.visuals.extend(charge.map(Visual::Charge));
     section
+}
+
+/// A time over a flight, in seconds then minutes: `45 s`, `2 min 5 s`
+fn duration(seconds: f64) -> String {
+    let total = seconds.round() as u64;
+    match (total / 60, total % 60) {
+        (0, s) => format!("{s} s"),
+        (m, 0) => format!("{m} min"),
+        (m, s) => format!("{m} min {s} s"),
+    }
+}
+
+/// The value a state channel ends the log with, none when it isn't known
+fn last_state(flight: &FlightLog, channel: Channel) -> Option<String> {
+    let last = flight.timeline.len().checked_sub(1)?;
+    let value = flight.states(channel)?.at_frame(last)?;
+    (value.label != "Unknown").then(|| value.label.clone())
 }
 
 /// The first and the last values that aren't missing

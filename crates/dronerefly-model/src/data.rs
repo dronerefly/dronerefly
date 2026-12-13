@@ -172,7 +172,7 @@ pub struct Event {
     pub t: f64,
     pub kind: EventKind,
     pub severity: Severity,
-    /// The app's text, for tips and warnings
+    /// The app's text, for tips and warnings; what the aircraft did, for an automatic action
     pub message: Option<String>,
 }
 
@@ -187,6 +187,9 @@ pub enum EventKind {
     Landing,
     LowBattery,
     CriticalBattery,
+    /// What the aircraft did by itself: return home or land on a low battery, a lost signal, a
+    /// failure; the message tells which
+    AutomaticAction,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]

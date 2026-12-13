@@ -16,6 +16,8 @@ use std::path::PathBuf;
 
 use dronerefly_import::dji::{DjiImporter, Keychains};
 use dronerefly_import::{ImportContext, Importer};
+use dronerefly_model::cells::cell_health;
+use dronerefly_model::BatteryId;
 use serde_json::{json, Value};
 
 fn cache() -> PathBuf {
@@ -96,8 +98,21 @@ fn corpus() {
             );
         }
 
-        flights
-            .push(json!({ "name": name, "version": log.meta.source.format_version, "summary": s }));
+        // The cells of each battery: a pack's own, or the whole battery's
+        let cells: Vec<_> = log
+            .meta
+            .batteries
+            .iter()
+            .map(|b| b.id)
+            .chain([BatteryId::Total])
+            .filter_map(|id| cell_health(&log, id).map(|health| (format!("{id:?}"), health)))
+            .collect();
+        flights.push(json!({
+            "name": name,
+            "version": log.meta.source.format_version,
+            "summary": s,
+            "cells": cells,
+        }));
     }
 
     fs::write(

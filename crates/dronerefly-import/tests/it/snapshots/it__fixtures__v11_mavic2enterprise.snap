@@ -15,6 +15,7 @@ expression: digest(& import(stringify! (v11_mavic2enterprise)))
   "gaps": 0,
   "meta": {
     "aircraft": {
+      "firmware": "3.4.1.6",
       "model": "Mavic2Enterprise",
       "name": "dronefo...-Mavic 2 Enterprise",
       "serial": "276DFAK001T843"
@@ -27,13 +28,22 @@ expression: digest(& import(stringify! (v11_mavic2enterprise)))
       {
         "cell_count": 4,
         "cycle_count": 0,
+        "firmware": "2.74.6.11",
         "full_capacity": null,
+        "health": 100,
         "id": "Total",
         "serial": "161AFA863601GT"
       }
     ],
+    "camera_firmware": [
+      "0.6.0.56"
+    ],
     "camera_serial": "0K8HFA9011005G",
+    "gimbal_firmware": [
+      "0.1.10.62"
+    ],
     "location": null,
+    "remote_firmware": "1.0.150.6",
     "remote_serial": null,
     "reported": {
       "distance": 1918.67578125,
@@ -76,6 +86,8 @@ expression: digest(& import(stringify! (v11_mavic2enterprise)))
     "DistanceTraveled",
     "ReturnHomeHeight",
     "HeightLimit",
+    "PilotLatitude",
+    "PilotLongitude",
     "Battery(Total, ChargeLevel)",
     "Battery(Total, Voltage)",
     "Battery(Total, Current)",
@@ -88,6 +100,7 @@ expression: digest(& import(stringify! (v11_mavic2enterprise)))
     "Battery(Total, ReturnTime)",
     "Battery(Total, ReturnCharge)",
     "Battery(Total, LandCharge)",
+    "Battery(Total, LandTime)",
     "Battery(Total, LowWarning)",
     "Battery(Total, CriticalWarning)",
     "Stick(Roll)",
@@ -99,7 +112,8 @@ expression: digest(& import(stringify! (v11_mavic2enterprise)))
     "NearbyAircraft",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)"
+    "Derived(EnergyUsed)",
+    "Derived(DistanceToPilot)"
   ],
   "states": {
     "Flag(CompassError)": [
@@ -132,6 +146,9 @@ expression: digest(& import(stringify! (v11_mavic2enterprise)))
     "Recording": [
       "Off (Off)",
       "Recording (On)"
+    ],
+    "SignalLostAction": [
+      "Return home (Other)"
     ]
   },
   "summary": {
@@ -159,6 +176,7 @@ expression: digest(& import(stringify! (v11_mavic2enterprise)))
     "max_ascent_speed": 4.199999809265137,
     "max_descent_speed": 3.0,
     "max_distance_to_home": 478.2291564941406,
+    "max_distance_to_pilot": 484.2472229003906,
     "max_height": 15.600000381469727,
     "max_horizontal_speed": 14.22146224975586,
     "photos": 0,
