@@ -6,7 +6,7 @@
 //! and the lines move under it. The wheel widens or narrows the time they show. A click on a
 //! line's name above a chart hides or shows that line.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use dronerefly_model::{
@@ -446,6 +446,9 @@ pub struct ChartsView {
     lanes: Vec<Lane>,
     /// The top of the lanes shown that their scroll bar asks for, from the next frame on
     lanes_top: Option<f64>,
+    /// The charts whose scale the user set, by dragging it: theirs to keep and to move up and
+    /// down, until a double click or another flight
+    scaled: HashSet<Chart>,
     /// The time under the pointer, on any chart, last frame: every chart shows its values there
     hover: Option<f64>,
     /// The pointer was close enough to the playhead to grab it, last frame
@@ -517,6 +520,7 @@ impl ChartsView {
             })
             .collect();
         self.lanes = states::lanes(flight);
+        self.scaled.clear();
         self.span = FOLLOW_SPAN;
         self.playhead = None;
         self.width = None;
@@ -644,6 +648,7 @@ pub fn ui(
     for (line, hidden) in series.iter_mut().zip(&hidden) {
         line.drawn &= !hidden;
     }
+    let scaled = view.scaled.contains(&chart);
     // One group per flight, so that a new flight starts unzoomed
     let group = Id::unique(("charts", Arc::as_ptr(flight)));
     let plot = Plot::new(("chart", chart, Arc::as_ptr(flight)))
@@ -653,8 +658,9 @@ pub fn ui(
         .allow_zoom([true, false])
         // Following, the time is the playhead's to move
         .allow_scroll([!follow, false])
-        // Grabbing the playhead drags it rather than the time
-        .allow_drag([!grab && !follow, false])
+        // Grabbing the playhead drags it rather than the time. Up and down once the scale is
+        // the user's: it no longer holds all the values by itself
+        .allow_drag([!grab && !follow, !grab && scaled])
         .allow_boxed_zoom(false)
         .show_background(false)
         .show_crosshair(false)
@@ -717,9 +723,19 @@ pub fn ui(
                 .label_spacing(egui::Rangef::new(14.0, 20.0))
                 .min_thickness(36.0)])
     };
+    // The charts whose scale holds the values of the time shown, until the user sets it
+    let fitted = !scaled
+        && !matches!(
+            chart,
+            Chart::States | Chart::FlightTime | Chart::Battery | Chart::Obstacles
+        );
     let lane_count = view.lanes.len();
     let lanes_top = view.lanes_top.take();
     let response = plot.show(ui, |plot_ui| {
+        // Before the time shown is set, which this would else undo
+        if fitted {
+            fit_values(plot_ui);
+        }
         if let Some((from, to)) = window {
             plot_ui.set_plot_bounds_x(from..=to);
         }
@@ -742,8 +758,9 @@ pub fn ui(
             let top = top.clamp(shown.min(count), count);
             plot_ui.set_plot_bounds_y(top - shown..=top);
         }
+        // The time shown: the one just set, where the plot still has the last frame's
         let bounds = plot_ui.plot_bounds();
-        let (from, to) = (bounds.min()[0], bounds.max()[0]);
+        let (from, to) = window.unwrap_or((bounds.min()[0], bounds.max()[0]));
         let width = plot_ui.response().rect.width();
         let max = (width * POINTS_PER_PIXEL).max(64.0) as usize;
         if chart == Chart::Battery {
@@ -860,6 +877,18 @@ pub fn ui(
     } else {
         view.width
     };
+    // The scale dragged: the user's from then on, back to the chart's own with a double click
+    let dragged_from = ui.input(|i| {
+        (i.pointer.primary_down() && i.pointer.is_decidedly_dragging())
+            .then(|| i.pointer.press_origin())
+            .flatten()
+    });
+    if chart != Chart::States && dragged_from.is_some_and(|at| on_scale(at, area, frame)) {
+        view.scaled.insert(chart);
+    }
+    if response.response.double_clicked() {
+        view.scaled.remove(&chart);
+    }
     if follow && response.response.double_clicked() {
         view.span = duration;
     } else if expected.is_some_and(|w| (w - width).abs() > 1e-6 * duration) {
@@ -1148,9 +1177,90 @@ fn runs(points: &[[f64; 2]], wraps: bool) -> impl Iterator<Item = Vec<[f64; 2]>>
         })
 }
 
+/// Whether a place of a chart's panel is on its scale: left of the plot's frame, beside it
+fn on_scale(at: egui::Pos2, panel: egui::Rect, frame: egui::Rect) -> bool {
+    (panel.left()..frame.left()).contains(&at.x) && frame.y_range().contains(at.y)
+}
+
+/// Keeps a plot's scale on the values it is given. egui_plot stops fitting both axes for good
+/// once the time shown is scrolled, though only the time moved: the scale then stays the one
+/// of the values shown at that time, and those of another time go out of the chart. Its time
+/// axis is left as it is.
+fn fit_values(plot_ui: &mut egui_plot::PlotUi<'_>) {
+    let fitted = plot_ui.auto_bounds();
+    plot_ui.set_auto_bounds([fitted.x, true]);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drag_is_on_the_scale_left_of_the_plot_beside_it() {
+        let panel = egui::Rect::from_min_max(egui::pos2(100.0, 50.0), egui::pos2(700.0, 400.0));
+        let frame = egui::Rect::from_min_max(egui::pos2(136.0, 80.0), egui::pos2(700.0, 380.0));
+        assert!(on_scale(egui::pos2(118.0, 200.0), panel, frame));
+        // On the plot, on the values over it, on the times under it, on the panel beside
+        assert!(!on_scale(egui::pos2(300.0, 200.0), panel, frame));
+        assert!(!on_scale(egui::pos2(118.0, 60.0), panel, frame));
+        assert!(!on_scale(egui::pos2(118.0, 390.0), panel, frame));
+        assert!(!on_scale(egui::pos2(90.0, 200.0), panel, frame));
+    }
+
+    #[test]
+    fn the_scale_holds_the_values_shown_after_the_time_is_scrolled() {
+        let ctx = egui::Context::default();
+        // A frame of a chart as ours, with values from `low` up, and its scale
+        let frame = |events: Vec<egui::Event>, low: f64| {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0));
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let mut scale = (0.0, 0.0);
+            let mut output = ctx.run_ui(input, |ui| {
+                let response = Plot::new("chart")
+                    .auto_bounds([false, true])
+                    .default_x_bounds(0.0, 10.0)
+                    .allow_zoom([true, false])
+                    .allow_scroll([true, false])
+                    .allow_drag([true, false])
+                    .show(ui, |plot_ui| {
+                        fit_values(plot_ui);
+                        let points = vec![[0.0, low], [10.0, low + 1.0]];
+                        plot_ui.line(Line::new("line", PlotPoints::new(points)));
+                    });
+                let bounds = response.transform.bounds();
+                scale = (bounds.min()[1], bounds.max()[1]);
+            });
+            output.textures_delta.clear();
+            scale
+        };
+        let holds = |scale: (f64, f64), low: f64| scale.0 <= low && scale.1 >= low + 1.0;
+        assert!(holds(
+            frame(
+                vec![egui::Event::PointerMoved(egui::pos2(300.0, 200.0))],
+                0.0
+            ),
+            0.0
+        ));
+        // The time scrolled, over the chart
+        let scroll = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(40.0, 0.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: egui::Modifiers::NONE,
+            source: egui::MouseWheelSource::Unknown,
+        };
+        frame(vec![scroll], 0.0);
+        for _ in 0..5 {
+            frame(vec![], 0.0);
+        }
+        // Other values later, as the playhead takes the time shown elsewhere
+        let scale = frame(vec![], 20.0);
+        assert!(holds(scale, 20.0), "{scale:?}");
+    }
 
     #[test]
     fn following_keeps_the_playhead_in_the_middle_but_the_flight_in_view() {
