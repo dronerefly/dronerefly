@@ -7,6 +7,7 @@ use super::gpu::Slot;
 use super::map::linear;
 use super::view::View;
 use super::{Renderer, Uniforms};
+use crate::camera::OrbitCamera;
 use crate::geo::{Local, Placement, EARTH_RADIUS};
 use crate::globe::Globe;
 use crate::math::{self, Mat4, Vec3};
@@ -28,6 +29,57 @@ const SUN: Vec3 = [-0.45, -0.55, 0.7];
 const AIR: [f32; 4] = [150_000.0, 1.0, 10_000.0, 0.0];
 /// The deep blue of thin air, seen from space against black or over the land straight down
 const HAZE: [u8; 4] = [0x2a, 0x5c, 0xd8, 0xff];
+/// The meters to the farthest land a view sees from which the air starts to show over it, and
+/// from which it shows in full: nearer, it would tint the land by a few hundredths at the
+/// most, for a walk through it at each pixel
+const AIR_FROM: (f32, f32) = (8_000.0, 24_000.0);
+
+/// From 0 below `from` to 1 above `to`, smoothly
+fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
+    let t = ((x - from) / (to - from).max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// How much of the air a frame shows over its land, from 0 to 1: all of it on the globe, or
+/// where the view sees far, to the horizon or to where the land fades; none where all the land
+/// it sees is near, as over a flight seen whole, in 2D or tilted
+fn air_shown(frame: &Frame, aspect: f32) -> f32 {
+    if frame.style.sky.is_none() {
+        return 0.0;
+    }
+    if frame.globe > 0.0 {
+        return 1.0;
+    }
+    // Down to the lowest land drawn, or the target's level before any is
+    let lowest = frame
+        .land
+        .iter()
+        .map(|piece| piece.terrain.heights.0)
+        .fold(frame.camera.target[2] as f32, f32::min);
+    air_over(&frame.camera, aspect, lowest, frame.fog)
+}
+
+/// [`air_shown`] of a camera over land down to a height, that fades from a distance of its
+/// target to another
+fn air_over(camera: &OrbitCamera, aspect: f32, lowest: f32, fog: Option<[f32; 2]>) -> f32 {
+    // The flattest ways of the view: through its top corners; how steeply down they go
+    let down = [0.0, aspect]
+        .map(|x| -camera.ray([x, 0.0], [aspect, 1.0])[2])
+        .into_iter()
+        .fold(f32::INFINITY, f32::min);
+    if down <= 0.02 {
+        return 1.0;
+    }
+    // No way of the view goes farther to the land
+    let reach = (camera.eye()[2] as f32 - lowest).max(0.0) / down;
+    let far = smoothstep(AIR_FROM.0, AIR_FROM.1, reach);
+    // Where the land fades into the sky, in the view or nearly: the air it fades through
+    let fading = fog.map_or(0.0, |[start, _]| {
+        let across = camera.distance * camera.pitch.cos().abs() + reach;
+        smoothstep(start * 0.5, start, across)
+    });
+    far.max(fading)
+}
 
 impl Renderer {
     /// Writes the uniforms of the frame's draws, then draws it into the view's image
@@ -154,6 +206,7 @@ impl Renderer {
             Some([start, end]) => [middle[0], middle[1], start, end.max(start + 1.0)],
             None => [middle[0], middle[1], 1e30, 2e30],
         };
+        let air = air_shown(frame, aspect);
         let uniforms = |model: Mat4, color: [f32; 4], width: f32| Uniforms {
             view_proj: view_proj.to_cols_array(),
             model: model.to_cols_array(),
@@ -182,12 +235,7 @@ impl Renderer {
                     EARTH_RADIUS as f32,
                 ]
             },
-            air: [
-                AIR[0],
-                if style.sky.is_some() { AIR[1] } else { 0.0 },
-                AIR[2],
-                0.0,
-            ],
+            air: [AIR[0], AIR[1] * air, AIR[2], 0.0],
             air_color: linear(HAZE),
             tile: [0.0; 4],
             dem: [0.0; 4],
@@ -339,7 +387,10 @@ impl Renderer {
                 [forward[0], forward[1], forward[2], 0.0],
                 [0.0, 0.0, 0.0, 1.0],
             ]);
-            write(&slots.sky, uniforms(basis, linear(sky.zenith), 0.0));
+            // The sky itself in full, wherever it shows
+            let mut u = uniforms(basis, linear(sky.zenith), 0.0);
+            u.air[1] = AIR[1];
+            write(&slots.sky, u);
         }
         if !photos.is_empty() {
             write(&slots.photos, uniforms(Mat4::IDENTITY, none, 0.0));
@@ -388,59 +439,85 @@ impl Renderer {
             multiview_mask: None,
         });
 
+        // The tiles drawn whole first, with the pipeline that leaves no pixel out; then those
+        // drawn in part
+        for (pipeline, whole) in self.terrain.iter().zip([true, false]) {
+            pass.set_pipeline(pipeline);
+            let land = frame.land.iter().zip(&view.pieces).zip(&view.cells);
+            for ((piece, slot), &cells) in land {
+                if (piece.rect() == [0.0, 0.0, 1.0, 1.0]) != whole {
+                    continue;
+                }
+                let terrain = &piece.terrain;
+                let (north, south) = terrain.caps();
+                let key = (cells, north, south);
+                let Some((_, grid)) = view.grids.iter().find(|(k, _)| *k == key) else {
+                    continue;
+                };
+                let heights = match &terrain.dem {
+                    Some(dem) => {
+                        let Some(gpu) = view
+                            .dems
+                            .iter()
+                            .find(|d| std::sync::Arc::ptr_eq(&d.of, dem))
+                        else {
+                            continue;
+                        };
+                        &gpu.heights
+                    }
+                    None => &self.sea_level,
+                };
+                let skin = piece
+                    .skin
+                    .as_ref()
+                    .and_then(|skin| view.skins.iter().find(|s| s.of.same(skin)));
+                pass.set_bind_group(0, &slot.group, &[]);
+                pass.set_bind_group(1, skin.map_or(&self.blank, |s| &s.image), &[]);
+                pass.set_bind_group(2, heights, &[]);
+                grid.draw(&mut pass, u32::MAX);
+            }
+        }
+        // The sky after the land, where none of it is: under it, the walk through the air of
+        // each of its pixels would be for nothing
         if style.sky.is_some() {
             pass.set_pipeline(&self.sky);
             pass.set_bind_group(0, &slots.sky.group, &[]);
             pass.draw(0..3, 0..1);
         }
 
-        pass.set_pipeline(&self.terrain);
-        for (piece, slot) in frame.land.iter().zip(&view.pieces) {
-            let terrain = &piece.terrain;
-            let (north, south) = terrain.caps();
-            let key = (terrain.cells, north, south);
-            let Some((_, grid)) = view.grids.iter().find(|(k, _)| *k == key) else {
-                continue;
-            };
-            let heights = match &terrain.dem {
-                Some(dem) => {
-                    let Some(gpu) = view
-                        .dems
-                        .iter()
-                        .find(|d| std::sync::Arc::ptr_eq(&d.of, dem))
-                    else {
-                        continue;
-                    };
-                    &gpu.heights
-                }
-                None => &self.sea_level,
-            };
-            let skin = piece
-                .skin
-                .as_ref()
-                .and_then(|skin| view.skins.iter().find(|s| s.of.same(skin)));
-            pass.set_bind_group(0, &slot.group, &[]);
-            pass.set_bind_group(1, skin.map_or(&self.blank, |s| &s.image), &[]);
-            pass.set_bind_group(2, heights, &[]);
-            grid.draw(&mut pass, u32::MAX);
-        }
-
+        // As thinned for this view: up to a time, to its last point kept before it
         let shown = layer
             .zip(view.track.as_ref())
             .and_then(|(layer, track)| match layer.shown {
-                TrackShown::All => Some((track, u32::MAX)),
-                TrackShown::Until(t) => Some((track, track.of.segments_until(Some(t)) as u32)),
-                TrackShown::Trail { .. } => view.trail.as_ref().map(|t| (&t.gpu, u32::MAX)),
+                TrackShown::All => Some((track.shown()?, u32::MAX)),
+                TrackShown::Until(t) => {
+                    let track = track.shown()?;
+                    Some((track, track.of.segments_until(Some(t)) as u32))
+                }
+                TrackShown::Trail { .. } => {
+                    let trail = view.trail.as_ref()?;
+                    Some((trail.gpu.shown()?, u32::MAX))
+                }
                 TrackShown::Hidden => None,
             });
+        // The first segments of a track with a pair of pipelines: those drawn whole, then
+        // those that leave pixels out, each with its own
+        let lines = |pass: &mut wgpu::RenderPass<'_>,
+                     pipelines: &[wgpu::RenderPipeline; 2],
+                     slot: &Slot,
+                     track: &super::view::TrackLevel,
+                     segments: u32| {
+            for (pipeline, (buffers, count)) in pipelines.iter().zip(track.lines(segments)) {
+                if count > 0 {
+                    pass.set_pipeline(pipeline);
+                    pass.set_bind_group(0, &slot.group, &[]);
+                    buffers.draw(pass, count.saturating_mul(6));
+                }
+            }
+        };
         if let Some((track, segments)) = shown {
-            let count = segments.saturating_mul(6);
-            pass.set_pipeline(&self.casing);
-            pass.set_bind_group(0, &slots.casing.group, &[]);
-            track.line.draw(&mut pass, count);
-            pass.set_pipeline(&self.line);
-            pass.set_bind_group(0, &slots.line.group, &[]);
-            track.line.draw(&mut pass, count);
+            lines(&mut pass, &self.casing, &slots.casing, track, segments);
+            lines(&mut pass, &self.line, &slots.line, track, segments);
         }
 
         pass.set_pipeline(&self.solid);
@@ -462,9 +539,7 @@ impl Renderer {
         }
         // The track where the buildings or the terrain hide it
         if let Some((track, segments)) = shown {
-            pass.set_pipeline(&self.hidden);
-            pass.set_bind_group(0, &slots.hidden.group, &[]);
-            track.line.draw(&mut pass, segments.saturating_mul(6));
+            lines(&mut pass, &self.hidden, &slots.hidden, track, segments);
         }
 
         // Over everything opaque
@@ -562,5 +637,34 @@ fn send(
     let size = std::mem::size_of::<Uniforms>() as u64;
     for (index, (buffer, _)) in writes.iter().enumerate() {
         encoder.copy_buffer_to_buffer(&upload, index as u64 * size, buffer, 0, size);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::camera::TOP;
+
+    #[test]
+    fn the_air_shows_only_where_the_view_sees_far() {
+        let camera = |pitch: f32, distance: f32| OrbitCamera {
+            target: [0.0, 0.0, 200.0],
+            yaw: 0.3,
+            pitch,
+            distance,
+        };
+        let (aspect, fog) = (16.0 / 9.0, Some([60_000.0, 90_000.0]));
+        // A flight seen whole, from above or tilted: no air to walk through
+        assert_eq!(air_over(&camera(TOP, 800.0), aspect, 150.0, fog), 0.0);
+        assert_eq!(air_over(&camera(0.7, 800.0), aspect, 150.0, fog), 0.0);
+        // Toward the horizon, or from far: all of it
+        assert_eq!(air_over(&camera(0.1, 800.0), aspect, 150.0, fog), 1.0);
+        assert_eq!(air_over(&camera(0.7, 200_000.0), aspect, 150.0, fog), 1.0);
+        assert_eq!(air_over(&camera(TOP, 200_000.0), aspect, 150.0, None), 1.0);
+        // In between, more of it the farther the view sees
+        let shown = [3_000.0, 8_000.0, 12_000.0, 30_000.0]
+            .map(|distance| air_over(&camera(0.7, distance), aspect, 150.0, fog));
+        assert!(shown.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert!(shown[1] > 0.0 && shown[1] < 1.0, "{shown:?}");
     }
 }

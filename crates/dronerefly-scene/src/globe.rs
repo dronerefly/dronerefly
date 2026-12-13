@@ -326,11 +326,21 @@ impl Globe {
     /// Where a point of the view's frame is on a view of that size, from its top-left corner,
     /// as drawn; none behind the camera or on the far side of the sphere
     pub fn project(&self, camera: &OrbitCamera, point: Vec3, size: [f32; 2]) -> Option<[f32; 2]> {
+        self.project_through(camera, &camera.lens(size), point)
+    }
+
+    /// [`Globe::project`] through the camera's lens, made once for many points
+    pub fn project_through(
+        &self,
+        camera: &OrbitCamera,
+        lens: &crate::camera::Lens,
+        point: Vec3,
+    ) -> Option<[f32; 2]> {
         let wide = math::wide(point);
         if !self.faces(camera, wide) {
             return None;
         }
-        camera.project(self.bend_f32(point), size)
+        lens.project(self.bend_f32(point))
     }
 
     /// Where a point of the view's frame, in Mercator, is on the sphere, in the same frame

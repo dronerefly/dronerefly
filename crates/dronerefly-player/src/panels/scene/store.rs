@@ -28,6 +28,8 @@ const IMAGES_KEPT: usize = 256;
 const VECTORS_KEPT: usize = 96;
 const MAP_TILES_KEPT: usize = 512;
 const DEMS_KEPT: usize = 128;
+/// The tiles whose lowest and highest points are kept, before they are all worked out again
+const RANGES_KEPT: usize = 16_384;
 const TERRAINS_KEPT: usize = 384;
 /// The steps of the height of the flat land drawn where no elevation has come, in meters
 const FLAT_STEP: f32 = 10.0;
@@ -49,6 +51,8 @@ const BUILDING_JOBS: usize = 4;
 /// terrain on a side, as a tile of 512 pixels: they hold the track's heights where the view
 /// doesn't look
 pub(super) const ALONG_ZOOM: u8 = 15;
+/// The zooms up to it, a bit each
+const UP_TO_ALONG: u32 = (1 << (ALONG_ZOOM + 1)) - 1;
 const ALONG_CELLS: usize = 128;
 /// Times a tile is asked for again after a failure, and the seconds before the first: twice as
 /// long before each of the next
@@ -137,6 +141,10 @@ pub(super) struct Store {
     images: HashMap<TileId, (Arc<ImageTile>, u64)>,
     vectors: HashMap<TileId, (Arc<VectorTile>, u64)>,
     dems: HashMap<TileId, (Arc<Dem>, u64)>,
+    /// The lowest and highest points of the tiles asked for, from the elevation tiles above
+    /// them: asked for again each frame, for every tile the view may draw, and a scan of the
+    /// heights each time. Forgotten as elevation tiles come or go.
+    ranges: std::cell::RefCell<HashMap<TileId, (f32, f32)>>,
     terrains: HashMap<TileId, (Arc<TileTerrain>, u64)>,
     /// The parts of the map, and what they were made for: a palette, and the pixels a point
     /// Keyed by the tile and the vector tile it is painted from
@@ -146,10 +154,10 @@ pub(super) struct Store {
     /// Those the server doesn't have
     missing: HashSet<(Kind, TileId)>,
     failed: HashMap<(Kind, TileId), Retry>,
-    /// The land drawn in the last frame, each part's terrain by the tile it covers, and its
-    /// highest zoom
+    /// The land drawn in the last frame, each part's terrain by the tile it covers, and the
+    /// zooms of these tiles, a bit each
     drawn: HashMap<TileId, Arc<TileTerrain>>,
-    drawn_zoom: u8,
+    drawn_zooms: u32,
     /// The terrains kept along the track, made once their heights came
     along: HashMap<TileId, Arc<TileTerrain>>,
     /// The terrains of the parts of the land standing in for tiles not there yet, on the
@@ -183,6 +191,7 @@ impl Store {
             images: HashMap::new(),
             vectors: HashMap::new(),
             dems: HashMap::new(),
+            ranges: Default::default(),
             stand_ins: HashMap::new(),
             flat: None,
             terrains: HashMap::new(),
@@ -192,7 +201,7 @@ impl Store {
             missing: HashSet::new(),
             failed: HashMap::new(),
             drawn: HashMap::new(),
-            drawn_zoom: 0,
+            drawn_zooms: 0,
             along: HashMap::new(),
             revision: 0,
             changes: std::collections::VecDeque::new(),
@@ -388,7 +397,7 @@ impl Store {
                         .copied(),
                 )
                 .collect();
-            self.drawn_zoom = now_drawn.keys().map(|id| id.z).max().unwrap_or(0);
+            self.drawn_zooms = now_drawn.keys().fold(0, |zooms, id| zooms | 1 << id.z);
             self.drawn = now_drawn;
             self.changed(Some(changed));
         }
@@ -417,7 +426,11 @@ impl Store {
         }
         forget(&mut self.images, IMAGES_KEPT, frame);
         forget(&mut self.map, MAP_TILES_KEPT, frame);
+        let dems = self.dems.len();
         forget(&mut self.dems, DEMS_KEPT, frame);
+        if self.dems.len() != dems {
+            self.ranges.get_mut().clear();
+        }
         forget(&mut self.terrains, TERRAINS_KEPT, frame);
         land
     }
@@ -481,6 +494,9 @@ impl Store {
     /// with room for what a coarse one smooths away: rather than the camera's target's height,
     /// which may be far from the land, and the tiles seen taken for out of the view
     fn heights_from_above(&self, id: TileId) -> Option<(f32, f32)> {
+        if let Some(range) = self.ranges.borrow().get(&id) {
+            return Some(*range);
+        }
         let mut at = Some(id);
         while let Some(tile) = at {
             if let Some((dem, _)) = self.dems.get(&tile) {
@@ -492,7 +508,13 @@ impl Store {
                     f64::from(id.y + 1) / n,
                 ];
                 let (low, high) = dem.range(area);
-                return Some((low - SMOOTHED, high + SMOOTHED));
+                let range = (low - SMOOTHED, high + SMOOTHED);
+                let mut ranges = self.ranges.borrow_mut();
+                if ranges.len() >= RANGES_KEPT {
+                    ranges.clear();
+                }
+                ranges.insert(id, range);
+                return Some(range);
             }
             at = tile.parent();
         }
@@ -607,14 +629,14 @@ impl Store {
     /// The height of the land at a place of the world, above the sea, as it is drawn: on the
     /// land drawn there, else on the tiles along the track; none where neither is yet
     pub(super) fn land_at(&self, world: [f64; 2]) -> Option<f32> {
-        surface(&self.drawn, self.drawn_zoom, world)
-            .or_else(|| surface(&self.along, ALONG_ZOOM, world))
+        surface(&self.drawn, self.drawn_zooms, world)
+            .or_else(|| surface(&self.along, UP_TO_ALONG, world))
     }
 
     /// The height of the land at a place of the world on the tiles along the track only: the
     /// same whatever the view; none until its tile's heights came
     pub(super) fn land_along(&self, world: [f64; 2]) -> Option<f32> {
-        surface(&self.along, ALONG_ZOOM, world)
+        surface(&self.along, UP_TO_ALONG, world)
     }
 
     /// Changes whenever the land drawn or kept along the track changes
@@ -946,6 +968,7 @@ impl Store {
                         }
                         Decoded::Elevation(dem) => {
                             self.dems.insert(arrived.id, (Arc::new(dem), frame));
+                            self.ranges.get_mut().clear();
                         }
                     }
                 }
@@ -1063,27 +1086,35 @@ impl Store {
 }
 
 /// The height at a place of the world on the surface of the terrains by the tile they cover,
-/// the sharpest first, up to `zoom`: as their triangles go, as the land is drawn
-fn surface(terrains: &HashMap<TileId, Arc<TileTerrain>>, zoom: u8, world: [f64; 2]) -> Option<f32> {
+/// the sharpest first, among the zooms of `zooms`, a bit each: as their triangles go, as the
+/// land is drawn
+fn surface(
+    terrains: &HashMap<TileId, Arc<TileTerrain>>,
+    zooms: u32,
+    world: [f64; 2],
+) -> Option<f32> {
     if terrains.is_empty() {
         return None;
     }
     // Across the antimeridian, on the world's square
     let world = [world[0].rem_euclid(1.0), world[1]];
-    (0..=zoom).rev().find_map(|z| {
-        let n = f64::from(1u32 << z);
-        let last = (1u32 << z) - 1;
-        let index = |v: f64| ((v * n).floor().max(0.0) as u32).min(last);
-        let terrain = terrains.get(&TileId {
-            z,
-            x: index(world[0]),
-            y: index(world[1]),
-        })?;
-        let TileId { z, x, y } = terrain.id;
-        let n = f64::from(1u32 << z);
-        let (u, v) = (world[0] * n - f64::from(x), world[1] * n - f64::from(y));
-        Some(terrain.height_at_uv(u as f32, v as f32))
-    })
+    (0..=31u8)
+        .rev()
+        .filter(|z| zooms & 1 << z != 0)
+        .find_map(|z| {
+            let n = f64::from(1u32 << z);
+            let last = (1u32 << z) - 1;
+            let index = |v: f64| ((v * n).floor().max(0.0) as u32).min(last);
+            let terrain = terrains.get(&TileId {
+                z,
+                x: index(world[0]),
+                y: index(world[1]),
+            })?;
+            let TileId { z, x, y } = terrain.id;
+            let n = f64::from(1u32 << z);
+            let (u, v) = (world[0] * n - f64::from(x), world[1] * n - f64::from(y));
+            Some(terrain.height_at_uv(u as f32, v as f32))
+        })
 }
 
 /// The tile of a lower zoom that holds a tile; itself at its zoom or higher

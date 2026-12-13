@@ -253,14 +253,41 @@ impl OrbitCamera {
     /// Where a point of the scene is on a view of that size, from its top-left corner; `None`
     /// behind the camera
     pub fn project(&self, point: Vec3, size: [f32; 2]) -> Option<[f32; 2]> {
+        self.lens(size).project(point)
+    }
+
+    /// What projects points on a view of that size: made once for many points
+    pub fn lens(&self, size: [f32; 2]) -> Lens {
+        Lens {
+            eye: self.eye(),
+            matrix: self.view_projection(size[0] / size[1].max(1.0)),
+            size,
+        }
+    }
+}
+
+/// A camera's view of a size, to project many points on: see [`OrbitCamera::lens`]
+#[derive(Debug, Clone, Copy)]
+pub struct Lens {
+    eye: DVec3,
+    matrix: Mat4,
+    size: [f32; 2],
+}
+
+impl Lens {
+    /// As [`OrbitCamera::project`]
+    pub fn project(&self, point: Vec3) -> Option<[f32; 2]> {
         let clip = self
-            .view_projection(size[0] / size[1].max(1.0))
-            .transform(self.from_eye(point));
+            .matrix
+            .transform(math::between(self.eye, math::wide(point)));
         if clip[3] <= 1e-6 {
             return None;
         }
         let (x, y) = (clip[0] / clip[3], clip[1] / clip[3]);
-        Some([(x + 1.0) / 2.0 * size[0], (1.0 - y) / 2.0 * size[1]])
+        Some([
+            (x + 1.0) / 2.0 * self.size[0],
+            (1.0 - y) / 2.0 * self.size[1],
+        ])
     }
 }
 

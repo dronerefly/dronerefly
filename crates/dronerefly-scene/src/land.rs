@@ -28,6 +28,10 @@ pub const PIXELS_PER_CELL: u32 = 4;
 pub fn cells_for(tile_size: u32) -> usize {
     (tile_size / PIXELS_PER_CELL).clamp(1, 256) as usize
 }
+
+/// The fewest cells on a side a tile is drawn with, where its land is flat enough or far enough
+/// for more of them not to show
+pub const FEWEST_CELLS: usize = 4;
 /// How deep the skirts of a tile hang, in shares of its width: as MapLibre's, a fifth. They hide
 /// the steps between tiles on heights of other sharpness, those standing in for tiles to come
 /// on the coarse ones there, tens of meters apart in mountains.
@@ -131,6 +135,8 @@ pub struct TileTerrain {
     pub cells: usize,
     /// Its lowest and highest points, above the sea
     pub heights: (f32, f32),
+    /// How far off its surface it is drawn with fewer cells, worked out when first asked
+    coarse: std::sync::OnceLock<Vec<f32>>,
 }
 
 impl TileTerrain {
@@ -153,7 +159,106 @@ impl TileTerrain {
             origin,
             cells,
             heights,
+            coarse: std::sync::OnceLock::new(),
         }
+    }
+
+    /// How far off its surface the tile is, in meters at the most, drawn with half its cells
+    /// on a side, then a quarter, and so on down to [`FEWEST_CELLS`]: flat land is the same
+    /// with a few cells, and the relief seen from far is, to a pixel
+    pub fn coarse_errors(&self) -> &[f32] {
+        self.coarse.get_or_init(|| self.measure_coarse())
+    }
+
+    /// [`TileTerrain::coarse_errors`] if they were worked out already
+    pub fn coarse_errors_known(&self) -> Option<&[f32]> {
+        self.coarse.get().map(Vec::as_slice)
+    }
+
+    fn measure_coarse(&self) -> Vec<f32> {
+        let cells = self.cells;
+        // Halves of a power of two only: the points of a coarser grid are points of the grid
+        let levels = if cells.is_power_of_two() {
+            (1..)
+                .take_while(|&level| cells >> level >= FEWEST_CELLS)
+                .count()
+        } else {
+            0
+        };
+        if self.dem.is_none() || levels == 0 {
+            return vec![0.0; levels];
+        }
+        let side = cells + 1;
+        let heights = self.grid_heights();
+        let at = |col: usize, row: usize| heights[row * side + col];
+        (0..levels)
+            .map(|level| {
+                // Each of its cells as the two triangles of the grid, over the points left out
+                let step = 2usize << level;
+                let last = cells - step;
+                let mut off = 0.0f32;
+                for row in 0..=cells {
+                    let r = (row - row % step).min(last);
+                    let fy = (row - r) as f32 / step as f32;
+                    for col in 0..=cells {
+                        if row % step == 0 && col % step == 0 {
+                            continue;
+                        }
+                        let c = (col - col % step).min(last);
+                        let fx = (col - c) as f32 / step as f32;
+                        let drawn = if fx + fy <= 1.0 {
+                            let (nw, ne, sw) = (at(c, r), at(c + step, r), at(c, r + step));
+                            nw + fx * (ne - nw) + fy * (sw - nw)
+                        } else {
+                            let (ne, sw, se) =
+                                (at(c + step, r), at(c, r + step), at(c + step, r + step));
+                            se + (1.0 - fx) * (sw - se) + (1.0 - fy) * (ne - se)
+                        };
+                        off = off.max((drawn - at(col, row)).abs());
+                    }
+                }
+                off
+            })
+            .collect()
+    }
+
+    /// The heights of the points of its grid, row by row from the north-west: as
+    /// [`TileTerrain::point`] gives each
+    fn grid_heights(&self) -> Vec<f32> {
+        let side = self.cells + 1;
+        let Some(dem) = &self.dem else {
+            return vec![0.0; side * side];
+        };
+        let [x, y, scale] = self.on_dem();
+        let size = f64::from(dem.size);
+        let last = size - 1.0;
+        // Each column and row between two pixels of the elevation tile, and how far between
+        let along = |from: f64| -> Vec<(usize, usize, f32)> {
+            (0..side)
+                .map(|i| {
+                    let at = from + i as f64 / self.cells as f64 * scale;
+                    let pixel = (at * size - 0.5).clamp(0.0, last);
+                    let low = pixel.floor();
+                    (
+                        low as usize,
+                        (low + 1.0).min(last) as usize,
+                        (pixel - low) as f32,
+                    )
+                })
+                .collect()
+        };
+        let (cols, rows) = (along(x), along(y));
+        let (pixels, width) = (dem.heights(), dem.size as usize);
+        let mut heights = Vec::with_capacity(side * side);
+        for &(y0, y1, fy) in &rows {
+            for &(x0, x1, fx) in &cols {
+                let at = |x: usize, y: usize| pixels[y * width + x];
+                let top = at(x0, y0) + (at(x1, y0) - at(x0, y0)) * fx;
+                let bottom = at(x0, y1) + (at(x1, y1) - at(x0, y1)) * fx;
+                heights.push(top + (bottom - top) * fy);
+            }
+        }
+        heights
     }
 
     /// Its width and height, in meters of its frame
@@ -266,6 +371,51 @@ pub(crate) mod tests {
             )
             .unwrap();
         Arc::new(Dem::decode(id, &bytes).unwrap())
+    }
+
+    /// An elevation tile of 8 pixels on a side, flat but for a peak of 500 m at a pixel
+    fn peaked(id: TileId) -> Arc<Dem> {
+        let image = image::RgbImage::from_fn(8, 8, |x, y| {
+            let v = 32768.0 + if (x, y) == (3, 5) { 500.0 } else { 0.0 };
+            image::Rgb([(v / 256.0) as u8, (v % 256.0) as u8, 0])
+        });
+        let mut bytes = Vec::new();
+        image
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        Arc::new(Dem::decode(id, &bytes).unwrap())
+    }
+
+    #[test]
+    fn a_tile_tells_how_far_off_fewer_cells_draw_it() {
+        let id = TileId {
+            z: 14,
+            x: 8465,
+            y: 5867,
+        };
+        // With 16, 8 and 4 cells on a side. Flat land: the same with any
+        let flat = TileTerrain::new(id, None, CELLS);
+        assert!(flat.coarse_errors_known().is_none());
+        assert_eq!(flat.coarse_errors(), [0.0; 3]);
+        assert!(flat.coarse_errors_known().is_some());
+        // A peak: lost between the points of a few cells
+        let peak = TileTerrain::new(id, Some(peaked(id)), CELLS);
+        let errors = peak.coarse_errors();
+        assert_eq!(errors.len(), 3);
+        assert!(errors[0] < errors[2], "{errors:?}");
+        assert!(errors[2] > 250.0 && errors[2] <= 500.0, "{errors:?}");
+        // Its points' heights at once, as one by one
+        let heights = peak.grid_heights();
+        for (row, col) in [(0, 0), (22, 14), (21, 13), (32, 32), (7, 31)] {
+            let at = heights[row * (CELLS + 1) + col];
+            assert!((at - peak.point(col, row)).abs() < 1e-3);
+        }
+        assert_eq!(heights[22 * (CELLS + 1) + 14], 500.0);
+        // Cells that don't halve down to a grid within the grid: all of them
+        assert!(TileTerrain::new(id, None, 24).coarse_errors().is_empty());
     }
 
     #[test]

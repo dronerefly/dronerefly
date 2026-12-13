@@ -66,16 +66,18 @@ struct PhotoInstance {
 }
 
 pub struct Renderer {
-    terrain: wgpu::RenderPipeline,
+    /// The land: the tiles drawn whole, and those drawn in part
+    terrain: [wgpu::RenderPipeline; 2],
     solid: wgpu::RenderPipeline,
     curtain: wgpu::RenderPipeline,
-    /// The edge of the track, under it: it leaves the depth to the line
-    casing: wgpu::RenderPipeline,
-    line: wgpu::RenderPipeline,
+    /// The edge of the track, under it: it leaves the depth to the line. As the line, for its
+    /// segments drawn whole, and for those that leave pixels out
+    casing: [wgpu::RenderPipeline; 2],
+    line: [wgpu::RenderPipeline; 2],
     /// The buildings, opaque: the track shows faintly where they hide it
     buildings: wgpu::RenderPipeline,
     /// The track where something hides it
-    hidden: wgpu::RenderPipeline,
+    hidden: [wgpu::RenderPipeline; 2],
     /// The aircraft as a ghost: its depth, then its color where it is the nearest, so that its
     /// parts don't show through each other
     ghost_depth: wgpu::RenderPipeline,

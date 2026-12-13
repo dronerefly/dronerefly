@@ -10,13 +10,18 @@
 //!   cell of the grid around, so that it keeps its state when its tile gives way to another of
 //!   another zoom;
 //! - where names go is settled again only every few tenths of a second, each keeping its room
-//!   in between, so that the names don't trade places frame after frame as the view moves;
+//!   in between, so that the names don't trade places frame after frame as the view moves; in
+//!   between, only the names shown are drawn again, where the view now has them: the others,
+//!   thousands on a map seen from afar, cost nothing;
 //! - among names of a kind, those shown are placed first, whatever their rank, so that they
 //!   keep their room.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
-use dronerefly_scene::geo::{mercator_inverse, Local, TileId};
+use dronerefly_scene::camera::Lens;
+use dronerefly_scene::geo::{Local, TileId};
 use dronerefly_scene::globe::Globe;
 use dronerefly_scene::vector::drawing::{Label, LabelKind};
 use dronerefly_scene::vector::style::Palette;
@@ -36,10 +41,12 @@ const ANCHOR_STEP: f32 = 1.0 / 16.0;
 const FADE: f32 = 0.25;
 /// The grid a name's place is known on from one frame to the next: the tiles of this zoom
 const CELL_ZOOM: i32 = 18;
-/// Frames a name is remembered after it was last among the map's
-const FORGET: u64 = 120;
+/// Placings a name is remembered after it was last among the map's
+const FORGET: u64 = 6;
 /// Seconds between two placings of the names, as MapLibre does
 const PLACING: f64 = 0.3;
+/// The names kept laid out: past it, all are laid out again
+const LAID_KEPT: usize = 20_000;
 
 /// A name as known from one frame to the next
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -56,14 +63,37 @@ struct State {
     opacity: f32,
     /// Whether it had its room in the last frame
     placed: bool,
-    /// The last frame it was among the map's
+    /// The last placing it was among the map's
     frame: u64,
+}
+
+impl State {
+    /// A frame later: with its room or without, toward shown or gone; `stands` unless it is
+    /// off the view, gone at once then, as nothing shows it fade. Gives whether it still fades.
+    fn fade(&mut self, room: bool, stands: bool, step: f32) -> bool {
+        self.placed = room;
+        self.opacity = match (stands, room) {
+            (false, _) => 0.0,
+            (true, true) => (self.opacity + step).min(1.0),
+            (true, false) => (self.opacity - step).max(0.0),
+        };
+        self.opacity > 0.0 && self.opacity < 1.0
+    }
 }
 
 /// The names of the map between frames
 #[derive(Debug, Default)]
 pub(super) struct Labels {
     states: HashMap<Key, State>,
+    /// The names shown at the last placing, or still fading: all there is to draw until the
+    /// next one
+    shown: Vec<Shown>,
+    /// The names laid out, by their kind and their text, for the pixels per point they were
+    /// laid out for: a name is placed by its size, thousands of them at a time, but only now
+    /// and then, and laying them out again each time would take most of it
+    laid: Laid,
+    scale: f32,
+    /// How many times the names were placed
     frame: u64,
     /// When the last frame was drawn, in seconds
     time: Option<f64>,
@@ -71,14 +101,41 @@ pub(super) struct Labels {
     placed: Option<f64>,
 }
 
+type Laid = HashMap<LabelKind, HashMap<String, Rc<Letters>>>;
+
+/// A name as laid out
+#[derive(Debug)]
+struct Letters {
+    size: egui::Vec2,
+    /// Where the middle of each is in the name, and its width
+    letters: Vec<(char, f32, f32)>,
+}
+
+/// A name shown, with what tells where it stands in any frame
+#[derive(Debug)]
+struct Shown {
+    key: Key,
+    tile: TileId,
+    label: Label,
+    /// A road's name: the segment of its road it is on, and how far along it
+    anchor: Option<(usize, f32)>,
+}
+
 /// A name as it would stand in this frame
 struct Candidate<'a> {
     key: Key,
+    tile: TileId,
     label: &'a Label,
+    anchor: Option<(usize, f32)>,
     /// Whether it had its room in the last frame
     was: bool,
-    /// Its letters on the view, each with its middle and its angle; none where it can't stand,
-    /// off the view or behind the camera
+    stands: Standing,
+}
+
+/// Where a name stands on the view
+struct Standing {
+    /// Its letters, each with its middle and its angle; none where it can't stand, off the
+    /// view or behind the camera
     letters: Option<Vec<(String, Pos2, f32)>>,
     covered: Option<Covered>,
     /// How much of it the fog leaves
@@ -87,81 +144,49 @@ struct Candidate<'a> {
     at: Pos2,
 }
 
-impl Labels {
-    /// Draws the names of the map, each over its place on the land: the ones that matter the
-    /// most first, and none over another; the roads' last, each following its road letter by
-    /// letter, again and again along a long one, where the road does not turn too sharply.
-    /// They fade with the land toward the horizon, between the two distances of `fog` from the
-    /// camera's target, on the globe as far as `globe` is. Each stands on the land at the height `height_at` gives there, where it
-    /// is known. Gives whether to draw again: some are still fading, or wait to be placed.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn draw(
-        &mut self,
-        painter: &egui::Painter,
-        rect: Rect,
-        camera: &OrbitCamera,
-        globe: &Globe,
-        height_at: &dyn Fn(f64, f64) -> Option<f32>,
-        fog: [f32; 2],
-        palette: Palette,
-        labels: &[(TileId, Label)],
-        now: f64,
-    ) -> bool {
-        self.frame += 1;
-        let elapsed = self
-            .time
-            .map_or(0.0, |time| (now - time) as f32)
-            .clamp(0.0, 0.1);
-        self.time = Some(now);
-        let step = elapsed / FADE;
-        let placing = self.placed.is_none_or(|placed| now - placed >= PLACING);
-        if placing {
-            self.placed = Some(now);
-        }
+/// The view the names stand on
+struct Sight<'a> {
+    painter: &'a egui::Painter,
+    rect: Rect,
+    camera: &'a OrbitCamera,
+    lens: Lens,
+    globe: &'a Globe,
+    height_at: &'a dyn Fn([f64; 2]) -> Option<f32>,
+    fog: [f32; 2],
+    laid: RefCell<Laid>,
+}
 
-        let middle = camera.target;
-        let size = [rect.width(), rect.height()];
-        let mut order: Vec<&(TileId, Label)> = labels.iter().collect();
-        order.sort_by_key(|(_, label)| (label.kind, label.rank));
-        let mut candidates: Vec<Candidate> = Vec::new();
-        for (tile, label) in order {
-            let font = font(label.kind);
-            let fogged = |place: dronerefly_scene::math::Vec3| {
-                let away =
-                    (f64::from(place[0]) - middle[0]).hypot(f64::from(place[1]) - middle[1]) as f32;
-                1.0 - ((away - fog[0]) / (fog[1] - fog[0]).max(1.0)).clamp(0.0, 1.0)
-            };
-            if label.kind != LabelKind::Road {
-                // In its own tile only: a tile's edge holds its neighbors' names too
-                if !inside(label.at) {
-                    continue;
-                }
-                let key = self.key(&label.text, label.kind, cell(*tile, label.at));
-                let place = on_land(&globe.local, height_at, *tile, label.at);
-                let at = place
-                    .and_then(|place| globe.project(camera, place, size))
-                    .map(|[x, y]| rect.min + egui::vec2(x, y));
-                let galley = painter.layout_no_wrap(label.text.clone(), font, Color32::WHITE);
-                let covered =
-                    at.map(|at| Covered::new(vec![Rect::from_center_size(at, galley.size())]));
-                candidates.push(Candidate {
-                    was: self.was(&key),
-                    key,
-                    label,
-                    letters: at.map(|at| vec![(label.text.clone(), at, 0.0)]),
-                    covered,
-                    seen: place.map_or(0.0, fogged),
-                    at: at.unwrap_or_default(),
-                });
-                continue;
-            }
-            // Its letters: where the middle of each is in the name, and its width
-            let galley = painter.layout_no_wrap(label.text.clone(), font.clone(), Color32::WHITE);
-            let Some(row) = galley.rows.first() else {
-                continue;
-            };
-            let letters: Vec<(char, f32, f32)> = row
-                .glyphs
+/// A road on the view, for its name
+struct Road {
+    name: Rc<Letters>,
+    /// The road point by point, on the land and on the view; none where it leaves the land or
+    /// goes behind the camera
+    places: Vec<Option<dronerefly_scene::math::Vec3>>,
+    points: Vec<Option<Pos2>>,
+}
+
+impl Sight<'_> {
+    /// How much of a place the fog leaves
+    fn seen(&self, place: dronerefly_scene::math::Vec3) -> f32 {
+        let middle = self.camera.target;
+        let away = (f64::from(place[0]) - middle[0]).hypot(f64::from(place[1]) - middle[1]) as f32;
+        1.0 - ((away - self.fog[0]) / (self.fog[1] - self.fog[0]).max(1.0)).clamp(0.0, 1.0)
+    }
+
+    /// A name laid out, once
+    fn laid(&self, label: &Label) -> Rc<Letters> {
+        let mut laid = self.laid.borrow_mut();
+        if let Some(letters) = laid.get(&label.kind).and_then(|of| of.get(&label.text)) {
+            return letters.clone();
+        }
+        if laid.values().map(HashMap::len).sum::<usize>() >= LAID_KEPT {
+            laid.clear();
+        }
+        let galley =
+            self.painter
+                .layout_no_wrap(label.text.clone(), font(label.kind), Color32::WHITE);
+        let letters = galley.rows.first().map_or_else(Vec::new, |row| {
+            row.glyphs
                 .iter()
                 .map(|glyph| {
                     (
@@ -170,60 +195,213 @@ impl Labels {
                         glyph.advance_width,
                     )
                 })
-                .collect();
-            let (width, height) = (galley.size().x, galley.size().y);
-            // The road on the view, point by point; none where it leaves the land or goes
-            // behind the camera
-            let places: Vec<Option<dronerefly_scene::math::Vec3>> = label
-                .path
-                .iter()
-                .map(|&point| on_land(&globe.local, height_at, *tile, point))
-                .collect();
-            let points: Vec<Option<Pos2>> = places
-                .iter()
-                .map(|place| {
-                    place
-                        .and_then(|place| globe.project(camera, place, size))
-                        .map(|[x, y]| rect.min + egui::vec2(x, y))
-                })
-                .collect();
-            for (segment, share, point) in anchors(&label.path) {
-                let key = self.key(&label.text, label.kind, cell(*tile, point));
-                let placed = along(&points, segment, share).and_then(|(line, center)| {
-                    let placed = line.follow(center, &letters, width, height)?;
-                    Some((line.point(center), placed))
-                });
-                let seen = places[segment].map_or(0.0, fogged);
-                let (at, letters) = match placed {
-                    Some((at, placed)) => (
-                        at,
-                        Some(
-                            placed
-                                .into_iter()
-                                .map(|(letter, at, angle)| (letter.to_string(), at, angle))
-                                .collect::<Vec<_>>(),
-                        ),
-                    ),
-                    None => (Pos2::ZERO, None),
+                .collect()
+        });
+        let letters = Rc::new(Letters {
+            size: galley.size(),
+            letters,
+        });
+        laid.entry(label.kind)
+            .or_default()
+            .insert(label.text.clone(), letters.clone());
+        letters
+    }
+
+    fn project(&self, place: dronerefly_scene::math::Vec3) -> Option<Pos2> {
+        self.globe
+            .project_through(self.camera, &self.lens, place)
+            .map(|[x, y]| self.rect.min + egui::vec2(x, y))
+    }
+
+    /// Where a name other than a road's stands
+    fn name(&self, tile: TileId, label: &Label) -> Standing {
+        let place = on_land(&self.globe.local, self.height_at, tile, label.at);
+        let at = place.and_then(|place| self.project(place));
+        let covered =
+            at.map(|at| Covered::new(vec![Rect::from_center_size(at, self.laid(label).size)]));
+        Standing {
+            letters: at.map(|at| vec![(label.text.clone(), at, 0.0)]),
+            covered,
+            seen: place.map_or(0.0, |place| self.seen(place)),
+            at: at.unwrap_or_default(),
+        }
+    }
+
+    /// The road of a name on the view; none for a name without letters
+    fn road(&self, tile: TileId, label: &Label) -> Option<Road> {
+        let name = self.laid(label);
+        if name.letters.is_empty() {
+            return None;
+        }
+        let places: Vec<_> = label
+            .path
+            .iter()
+            .map(|&point| on_land(&self.globe.local, self.height_at, tile, point))
+            .collect();
+        let points = places
+            .iter()
+            .map(|place| place.and_then(|place| self.project(place)))
+            .collect();
+        Some(Road {
+            name,
+            places,
+            points,
+        })
+    }
+
+    /// Where the name of a road stands at one of its anchors: on a segment of the road, that
+    /// far along it
+    fn along(&self, road: &Road, (segment, share): (usize, f32)) -> Standing {
+        let name = &road.name;
+        let placed = along(&road.points, segment, share).and_then(|(line, center)| {
+            let placed = line.follow(center, &name.letters, name.size.x, name.size.y)?;
+            Some((line.point(center), placed))
+        });
+        let seen = road
+            .places
+            .get(segment)
+            .copied()
+            .flatten()
+            .map_or(0.0, |place| self.seen(place));
+        let (at, letters) = match placed {
+            Some((at, placed)) => (
+                at,
+                Some(
+                    placed
+                        .into_iter()
+                        .map(|(letter, at, angle)| (letter.to_string(), at, angle))
+                        .collect::<Vec<_>>(),
+                ),
+            ),
+            None => (Pos2::ZERO, None),
+        };
+        let covered = letters.as_ref().map(|letters| {
+            Covered::new(
+                letters
+                    .iter()
+                    .map(|(_, at, _)| Rect::from_center_size(*at, egui::Vec2::splat(name.size.y)))
+                    .collect(),
+            )
+        });
+        Standing {
+            letters,
+            covered,
+            seen,
+            at,
+        }
+    }
+
+    /// Where a name shown stands now
+    fn shown(&self, shown: &Shown) -> Standing {
+        match shown.anchor {
+            None => self.name(shown.tile, &shown.label),
+            Some(anchor) => match self.road(shown.tile, &shown.label) {
+                Some(road) => self.along(&road, anchor),
+                None => Standing {
+                    letters: None,
+                    covered: None,
+                    seen: 0.0,
+                    at: Pos2::ZERO,
+                },
+            },
+        }
+    }
+}
+
+impl Labels {
+    /// Draws the names of the map, each over its place on the land: the ones that matter the
+    /// most first, and none over another; the roads' last, each following its road letter by
+    /// letter, again and again along a long one, where the road does not turn too sharply.
+    /// They fade with the land toward the horizon, between the two distances of `fog` from the
+    /// camera's target, on the globe as far as `globe` is. Each stands on the land at the
+    /// height `height_at` gives for its place of the world's square, where it is known. Gives whether to draw again: some are still fading, or wait to be placed.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn draw(
+        &mut self,
+        painter: &egui::Painter,
+        rect: Rect,
+        camera: &OrbitCamera,
+        globe: &Globe,
+        height_at: &dyn Fn([f64; 2]) -> Option<f32>,
+        fog: [f32; 2],
+        palette: Palette,
+        labels: &[(TileId, Label)],
+        now: f64,
+    ) -> bool {
+        let elapsed = self
+            .time
+            .map_or(0.0, |time| (now - time) as f32)
+            .clamp(0.0, 0.1);
+        self.time = Some(now);
+        let step = elapsed / FADE;
+        let scale = painter.ctx().pixels_per_point();
+        if self.scale != scale {
+            self.scale = scale;
+            self.laid.clear();
+        }
+        let sight = Sight {
+            painter,
+            rect,
+            camera,
+            lens: camera.lens([rect.width(), rect.height()]),
+            globe,
+            height_at,
+            fog,
+            laid: RefCell::new(std::mem::take(&mut self.laid)),
+        };
+        if self.placed.is_some_and(|placed| now - placed < PLACING) {
+            // Between two placings, each keeps where it stands, and no other comes
+            for shown in &self.shown {
+                let Some(state) = self.states.get_mut(&shown.key) else {
+                    continue;
                 };
-                let covered = letters.as_ref().map(|letters| {
-                    Covered::new(
-                        letters
-                            .iter()
-                            .map(|(_, at, _)| {
-                                Rect::from_center_size(*at, egui::Vec2::splat(height))
-                            })
-                            .collect(),
-                    )
-                });
+                let stands = sight.shown(shown);
+                let room = stands.covered.is_some() && state.placed && stands.seen > 0.0;
+                state.fade(room, stands.letters.is_some(), step);
+                let opacity = state.opacity * stands.seen;
+                if let (Some(letters), true) = (&stands.letters, opacity > 0.0) {
+                    write(painter, palette, &shown.label, letters, opacity);
+                }
+            }
+            self.laid = sight.laid.into_inner();
+            // Drawn again until the names are placed for where the view stopped
+            return true;
+        }
+        self.placed = Some(now);
+        self.frame += 1;
+
+        let mut order: Vec<&(TileId, Label)> = labels.iter().collect();
+        order.sort_by_key(|(_, label)| (label.kind, label.rank));
+        let mut candidates: Vec<Candidate> = Vec::new();
+        for (tile, label) in order {
+            if label.kind != LabelKind::Road {
+                // In its own tile only: a tile's edge holds its neighbors' names too
+                if !inside(label.at) {
+                    continue;
+                }
+                let (key, was) = self.key(&label.text, label.kind, cell(*tile, label.at));
                 candidates.push(Candidate {
-                    was: self.was(&key),
+                    was,
                     key,
+                    tile: *tile,
                     label,
-                    letters,
-                    covered,
-                    seen,
-                    at,
+                    anchor: None,
+                    stands: sight.name(*tile, label),
+                });
+                continue;
+            }
+            let Some(road) = sight.road(*tile, label) else {
+                continue;
+            };
+            for (segment, share, point) in anchors(&label.path) {
+                let (key, was) = self.key(&label.text, label.kind, cell(*tile, point));
+                candidates.push(Candidate {
+                    was,
+                    key,
+                    tile: *tile,
+                    label,
+                    anchor: Some((segment, share)),
+                    stands: sight.along(&road, (segment, share)),
                 });
             }
         }
@@ -237,6 +415,7 @@ impl Labels {
         let mut taken: Vec<Covered> = Vec::new();
         let mut roads: Vec<(&str, Pos2)> = Vec::new();
         let mut fading = false;
+        self.shown.clear();
         // A name once: tiles of two zooms over the same land both have it
         let mut done: std::collections::HashSet<&Key> = std::collections::HashSet::new();
         for index in order {
@@ -244,26 +423,22 @@ impl Labels {
             if !done.insert(&candidate.key) {
                 continue;
             }
-            // Between two placings, each keeps where it stands
-            let room = candidate.covered.as_ref().is_some_and(|covered| {
-                if !placing {
-                    return candidate.was && candidate.seen > 0.0;
-                }
-                candidate.seen >= 0.15
+            let stands = &candidate.stands;
+            let room = stands.covered.as_ref().is_some_and(|covered| {
+                stands.seen >= 0.15
                     && rect.contains_rect(covered.around)
                     && !taken.iter().any(|it| it.meets(covered))
                     && !(candidate.label.kind == LabelKind::Road
                         && roads.iter().any(|(text, other)| {
-                            *text == candidate.label.text
-                                && other.distance(candidate.at) < SAME_ROAD
+                            *text == candidate.label.text && other.distance(stands.at) < SAME_ROAD
                         }))
             });
             if room {
-                if let Some(covered) = &candidate.covered {
+                if let Some(covered) = &stands.covered {
                     taken.push(Covered::new(covered.boxes.clone()));
                 }
                 if candidate.label.kind == LabelKind::Road {
-                    roads.push((&candidate.label.text, candidate.at));
+                    roads.push((&candidate.label.text, stands.at));
                 }
             }
             let frame = self.frame;
@@ -273,16 +448,17 @@ impl Labels {
                 frame,
             });
             state.frame = frame;
-            state.placed = room;
-            state.opacity = match (&candidate.letters, room) {
-                // Off the view: gone at once, as nothing shows it fade
-                (None, _) => 0.0,
-                (Some(_), true) => (state.opacity + step).min(1.0),
-                (Some(_), false) => (state.opacity - step).max(0.0),
-            };
-            let opacity = state.opacity * candidate.seen;
-            fading |= state.opacity > 0.0 && state.opacity < 1.0;
-            if let (Some(letters), true) = (&candidate.letters, opacity > 0.0) {
+            fading |= state.fade(room, stands.letters.is_some(), step);
+            if state.placed || state.opacity > 0.0 {
+                self.shown.push(Shown {
+                    key: candidate.key.clone(),
+                    tile: candidate.tile,
+                    label: candidate.label.clone(),
+                    anchor: candidate.anchor,
+                });
+            }
+            let opacity = state.opacity * stands.seen;
+            if let (Some(letters), true) = (&stands.letters, opacity > 0.0) {
                 write(painter, palette, candidate.label, letters, opacity);
             }
         }
@@ -290,53 +466,41 @@ impl Labels {
         let frame = self.frame;
         self.states
             .retain(|_, state| frame.saturating_sub(state.frame) <= FORGET);
-        // Drawn again until the names are placed for where the view stopped
-        fading || !placing
+        self.laid = sight.laid.into_inner();
+        fading
     }
 
-    /// Whether a name had its room in the last frame
-    fn was(&self, key: &Key) -> bool {
-        self.states.get(key).is_some_and(|state| state.placed)
-    }
-
-    /// The name known in the last frames with this text and kind, in its cell or one around it,
-    /// not yet taken in this frame; else a new one. A road's name in its own cell only: its
-    /// anchors are a cell or so apart, and fixed in their tile.
-    fn key(&mut self, text: &str, kind: LabelKind, cell: [i64; 2]) -> Key {
+    /// The name known at the last placings with this text and kind, in its cell or one around
+    /// it, not yet taken at this one; else a new one. A road's name in its own cell only: its
+    /// anchors are a cell or so apart, and fixed in their tile. With whether it had its room in
+    /// the last frame.
+    fn key(&mut self, text: &str, kind: LabelKind, cell: [i64; 2]) -> (Key, bool) {
         let frame = self.frame;
-        let mut found = None;
         let around: &[i64] = if kind == LabelKind::Road {
             &[0]
         } else {
             &[0, -1, 1]
         };
-        'search: for &dy in around {
-            for &dx in around {
-                let key = Key {
-                    text: text.to_owned(),
-                    kind,
-                    cell: [cell[0] + dx, cell[1] + dy],
-                };
-                if self
-                    .states
-                    .get(&key)
-                    .is_some_and(|state| state.frame < frame)
-                {
-                    found = Some(key);
-                    break 'search;
-                }
-            }
-        }
-        let key = found.unwrap_or(Key {
+        let mut key = Key {
             text: text.to_owned(),
             kind,
             cell,
-        });
-        // Taken in this frame
-        if let Some(state) = self.states.get_mut(&key) {
-            state.frame = frame;
+        };
+        for &dy in around {
+            for &dx in around {
+                key.cell = [cell[0] + dx, cell[1] + dy];
+                if let Some(state) = self.states.get_mut(&key) {
+                    if state.frame < frame {
+                        // Taken at this placing
+                        state.frame = frame;
+                        return (key, state.placed);
+                    }
+                }
+            }
         }
-        key
+        key.cell = cell;
+        let was = self.states.get(&key).is_some_and(|state| state.placed);
+        (key, was)
     }
 }
 
@@ -368,7 +532,8 @@ fn write(
         if text.trim().is_empty() {
             continue;
         }
-        let galley = painter.layout_no_wrap(text.clone(), font.clone(), ink);
+        // In any color: each copy has its own, and a name that fades is laid out once
+        let galley = painter.layout_no_wrap(text.clone(), font.clone(), Color32::WHITE);
         let copy = |offset: (f32, f32), color: Color32| {
             let corner = *at - galley.size() / 2.0 + egui::vec2(offset.0, offset.1);
             painter.add(
@@ -494,16 +659,18 @@ impl Covered {
 /// the land; none where its height isn't known
 fn on_land(
     local: &Local,
-    height_at: &dyn Fn(f64, f64) -> Option<f32>,
+    height_at: &dyn Fn([f64; 2]) -> Option<f32>,
     tile: TileId,
     at: [f32; 2],
 ) -> Option<dronerefly_scene::math::Vec3> {
     let tiles = f64::from(1u32 << tile.z);
-    let (lat, lon) = mercator_inverse(
+    let world = [
         (f64::from(tile.x) + f64::from(at[0])) / tiles,
         (f64::from(tile.y) + f64::from(at[1])) / tiles,
-    );
-    Some(local.position(lat, lon, height_at(lat, lon)?))
+    ];
+    let height = height_at(world)?;
+    let [east, north] = local.from_world(local.nearest(world));
+    Some([east as f32, north as f32, height])
 }
 
 /// A line of the view that a name follows, with how far along it each of its points is
@@ -686,7 +853,8 @@ mod tests {
             y: 7000,
         };
         labels.frame = 1;
-        let key = labels.key("Pingshan", LabelKind::Town, cell(tile, [0.5, 0.5]));
+        let (key, was) = labels.key("Pingshan", LabelKind::Town, cell(tile, [0.5, 0.5]));
+        assert!(!was);
         labels.states.insert(
             key.clone(),
             State {
@@ -695,15 +863,15 @@ mod tests {
                 frame: 1,
             },
         );
-        // The next frame, from the tile's parent, a little off: the same name
+        // The next placing, from the tile's parent, a little off: the same name, with its room
         labels.frame = 2;
         let parent = tile.parent().unwrap();
         let again = labels.key("Pingshan", LabelKind::Town, cell(parent, [0.2503, 0.2501]));
-        assert_eq!(again, key);
-        assert!(labels.was(&again));
+        assert_eq!(again, (key.clone(), true));
         // Another name in the same place is another
-        let other = labels.key("Kuichong", LabelKind::Town, cell(tile, [0.5, 0.5]));
+        let (other, was) = labels.key("Kuichong", LabelKind::Town, cell(tile, [0.5, 0.5]));
         assert_ne!(other, key);
+        assert!(!was);
     }
 
     #[test]

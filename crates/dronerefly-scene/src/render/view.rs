@@ -6,17 +6,44 @@ use super::frame::{Frame, TrackShown};
 use super::gpu::{upload_image, Buffers, Slot, Target};
 use super::{Renderer, CAMERA_DEPTH};
 use crate::buildings::Buildings;
+use crate::camera::FOV_Y;
+use crate::geo::EARTH_RADIUS;
+use crate::globe::Globe;
 use crate::land;
+use crate::math;
 use crate::mesh;
 use crate::models::{self, AircraftColors};
 use crate::terrain::Dem;
 use crate::tiles::{Draped, ImageTile};
-use crate::track::Track;
+use crate::track::{LineVertex, Track};
+
+/// Pixels a tile's surface may be off where it is nearest the eye, drawn with fewer cells
+const LAND_OFF: f32 = 1.0;
+/// The widest a cell of a tile is drawn on the globe, in meters: the land past the horizon is
+/// left out by whole cells, and wider ones would notch the globe's edge
+const WIDEST_CELL: f64 = 150_000.0;
+/// The points of the grids measured in a frame, at the most, to tell how few cells their tiles
+/// can be drawn with: the tiles left are drawn with all their cells until a next frame
+const MEASURED: usize = 120_000;
+/// The elevation tiles and the textures kept on the GPU past those the frame draws, those
+/// drawn last: a view that turns or pans back and forth sends each once, not each time it
+/// comes back into the view
+const SPARE: (usize, usize) = (16, 32);
+/// Meters apart the points of the track kept from the first distance it is thinned from, and
+/// how many times more from each next
+const THINNED: (f32, f32) = (0.25, 2.0);
+/// Pixels apart the points kept are, at the most, where the track is nearest the eye: under
+/// half the line's width, so that its turns stay round
+const THINNED_PIXELS: f32 = 3.0;
+/// The most levels a track is thinned to: the last has its points a thousand kilometers apart
+const THINNEST: usize = 23;
 
 /// The heights of an elevation tile on the GPU
 pub(super) struct DemGpu {
     pub(super) of: Arc<Dem>,
     pub(super) heights: wgpu::BindGroup,
+    /// The host's frame that last drew it
+    used: u64,
 }
 
 /// The grid all the tiles of land share, by its cells on a side and its caps over the north and
@@ -27,6 +54,8 @@ pub(super) type GridKey = (usize, bool, bool);
 pub(super) struct SkinGpu {
     pub(super) of: Draped,
     pub(super) image: wgpu::BindGroup,
+    /// The host's frame that last drew it
+    used: u64,
 }
 
 /// A set of buildings on the GPU, with its own uniforms: how far it has risen
@@ -36,21 +65,46 @@ pub(super) struct BuildingsGpu {
     pub(super) slot: Slot,
 }
 
+/// A track on the GPU: as it is, and thinned for the views from far, each made when first drawn
 pub(super) struct TrackGpu {
     pub(super) of: Arc<Track>,
-    pub(super) line: Buffers,
+    /// The curtain's opacity at the top
+    curtain: f32,
+    /// The track itself first, then with its points farther and farther apart
+    levels: Vec<Option<TrackLevel>>,
+    /// The one this frame draws
+    drawn: usize,
+}
+
+/// A track as drawn from a distance: its points, all of them or those kept, and their buffers
+pub(super) struct TrackLevel {
+    pub(super) of: Arc<Track>,
+    /// Its segments drawn whole, and those that leave pixels out, dashed across a break or
+    /// wholly clear: each kind in its own draw
+    solid: Buffers,
+    open: Buffers,
+    /// The segments that leave pixels out, by their place among all of them
+    opens: Vec<u32>,
     pub(super) curtain: Buffers,
 }
 
-impl TrackGpu {
-    pub(super) fn new(device: &wgpu::Device, track: Arc<Track>, curtain: f32) -> Self {
+impl TrackLevel {
+    fn new(device: &wgpu::Device, track: Arc<Track>, curtain: f32) -> Self {
         let segments = track.points.len().saturating_sub(1);
-        TrackGpu {
-            line: Buffers::new(
-                device,
-                &track.line_vertices(),
-                &mesh::quad_indices(segments),
-            ),
+        let vertices = track.line_vertices();
+        // A clear segment must leave the depth alone, as a dash's gap
+        let open = |quad: &[LineVertex]| {
+            quad[0].dashed > 0.5 || quad.iter().all(|vertex| vertex.color[3] == 0)
+        };
+        let opens: Vec<u32> = (0..segments as u32)
+            .filter(|&segment| open(&vertices[segment as usize * 4..][..4]))
+            .collect();
+        let (opened, solid): (Vec<_>, Vec<_>) =
+            vertices.chunks(4).partition(|quad| open(quad));
+        TrackLevel {
+            solid: Buffers::new(device, &solid.concat(), &mesh::quad_indices(solid.len())),
+            open: Buffers::new(device, &opened.concat(), &mesh::quad_indices(opened.len())),
+            opens,
             curtain: Buffers::new(
                 device,
                 &track.curtain_vertices(curtain),
@@ -59,6 +113,82 @@ impl TrackGpu {
             of: track,
         }
     }
+
+    /// The first `segments` of its line: the buffers of those drawn whole and of those that
+    /// leave pixels out, each with how many of its own to draw
+    pub(super) fn lines(&self, segments: u32) -> [(&Buffers, u32); 2] {
+        let (solid, open) = split(&self.opens, self.of.points.len(), segments);
+        [(&self.solid, solid), (&self.open, open)]
+    }
+}
+
+/// Among the first `segments` of a line of that many points, how many are not in `opens`, the
+/// places of some of them in order, and how many are
+fn split(opens: &[u32], points: usize, segments: u32) -> (u32, u32) {
+    let all = segments.min(points.saturating_sub(1) as u32);
+    let open = opens.partition_point(|&at| at < all) as u32;
+    (all - open, open)
+}
+
+impl TrackGpu {
+    pub(super) fn new(track: Arc<Track>, curtain: f32) -> Self {
+        TrackGpu {
+            of: track,
+            curtain,
+            levels: Vec::new(),
+            drawn: 0,
+        }
+    }
+
+    /// Readies the track as the frame sees it: thinned so that its points are a few pixels
+    /// apart at the most where it is nearest the eye, no more of them than show
+    pub(super) fn ready(&mut self, device: &wgpu::Device, frame: &Frame, size: [u32; 2]) {
+        let level = thinned_level(frame, &self.of, size);
+        if self.levels.len() <= level {
+            self.levels.resize_with(level + 1, || None);
+        }
+        if self.levels[level].is_none() {
+            let track = match level {
+                0 => self.of.clone(),
+                _ => Arc::new(self.of.thinned(apart(level))),
+            };
+            self.levels[level] = Some(TrackLevel::new(device, track, self.curtain));
+        }
+        self.drawn = level;
+    }
+
+    /// The track as this frame draws it, once readied
+    pub(super) fn shown(&self) -> Option<&TrackLevel> {
+        self.levels.get(self.drawn)?.as_ref()
+    }
+}
+
+/// Meters apart the points kept at a level of thinning, from the first
+fn apart(level: usize) -> f32 {
+    THINNED.0 * THINNED.1.powi(level as i32 - 1)
+}
+
+/// How much a frame thins a track: 0 as it is, then each level with its points
+/// [`THINNED`] times farther apart, the last whose points are still within
+/// [`THINNED_PIXELS`] where the track is nearest the eye
+fn thinned_level(frame: &Frame, track: &Track, size: [u32; 2]) -> usize {
+    let placed = frame.local.place(&track.origin);
+    let eye = frame.camera.eye();
+    let nearest = track
+        .points
+        .iter()
+        .map(|point| math::length(math::between(eye, placed.wide(point.position))))
+        .fold(f32::INFINITY, f32::min);
+    if !nearest.is_finite() {
+        return 0;
+    }
+    // Meters of the track's frame a pixel covers there
+    let per_pixel = 2.0 * nearest * (FOV_Y / 2.0).tan() / size[1].max(1) as f32;
+    let most = per_pixel * THINNED_PIXELS / placed.scale as f32;
+    if most < THINNED.0 {
+        return 0;
+    }
+    (1 + (most / THINNED.0).log(THINNED.1).floor() as usize).min(THINNEST)
 }
 
 /// The trail of a view, rebuilt as the time moves: the track it is cut from, and its times
@@ -89,11 +219,15 @@ pub(super) struct View {
     pub(super) last_frame: u64,
     /// The grids of the land, made once each
     pub(super) grids: Vec<(GridKey, Buffers)>,
-    /// The heights and textures of the frame's land, in no order
+    /// The heights and textures of the frame's land, and a few of the frames before, in no
+    /// order
     pub(super) dems: Vec<DemGpu>,
     pub(super) skins: Vec<SkinGpu>,
     /// The uniforms of each part of the land, as many as the most it had
     pub(super) pieces: Vec<Slot>,
+    /// The cells on a side each part of the frame's land is drawn with: its terrain's, or
+    /// fewer where no more show
+    pub(super) cells: Vec<usize>,
     pub(super) buildings: Vec<BuildingsGpu>,
     pub(super) track: Option<TrackGpu>,
     pub(super) trail: Option<TrailGpu>,
@@ -161,6 +295,7 @@ impl View {
             dems: Vec::new(),
             skins: Vec::new(),
             pieces: Vec::new(),
+            cells: Vec::new(),
             buildings: Vec::new(),
             track: None,
             trail: None,
@@ -184,39 +319,34 @@ impl View {
     ) {
         // Each grid made once; each elevation, texture and set of buildings sent once, kept
         // while the frames have it
-        for piece in &frame.land {
+        self.cells = drawn_cells(frame, size);
+        for (piece, &cells) in frame.land.iter().zip(&self.cells) {
             let (north, south) = piece.terrain.caps();
-            let key = (piece.terrain.cells, north, south);
+            let key = (cells, north, south);
             if !self.grids.iter().any(|(k, _)| *k == key) {
                 let grid = Buffers::of(device, &land::grid(key.0, key.1, key.2));
                 self.grids.push((key, grid));
             }
         }
-        let mut old = std::mem::take(&mut self.dems);
+        let now = self.last_frame;
         for dem in frame
             .land
             .iter()
             .filter_map(|piece| piece.terrain.dem.as_ref())
         {
-            if self.dems.iter().any(|d| Arc::ptr_eq(&d.of, dem)) {
-                continue;
-            }
-            let gpu = match old.iter().position(|d| Arc::ptr_eq(&d.of, dem)) {
-                Some(i) => old.swap_remove(i),
-                None => DemGpu {
+            match self.dems.iter_mut().find(|d| Arc::ptr_eq(&d.of, dem)) {
+                Some(gpu) => gpu.used = now,
+                None => self.dems.push(DemGpu {
                     of: dem.clone(),
                     heights: renderer.heights(device, queue, dem),
-                },
-            };
-            self.dems.push(gpu);
-        }
-        let mut old = std::mem::take(&mut self.skins);
-        for skin in frame.land.iter().filter_map(|piece| piece.skin.as_ref()) {
-            if self.skins.iter().any(|s| s.of.same(skin)) {
-                continue;
+                    used: now,
+                }),
             }
-            if let Some(i) = old.iter().position(|s| s.of.same(skin)) {
-                self.skins.push(old.swap_remove(i));
+        }
+        forget(&mut self.dems, SPARE.0, now, |dem| dem.used);
+        for skin in frame.land.iter().filter_map(|piece| piece.skin.as_ref()) {
+            if let Some(gpu) = self.skins.iter_mut().find(|s| s.of.same(skin)) {
+                gpu.used = now;
                 continue;
             }
             let image = match skin {
@@ -233,8 +363,10 @@ impl View {
             self.skins.push(SkinGpu {
                 of: skin.clone(),
                 image: renderer.image_group(device, &image),
+                used: now,
             });
         }
+        forget(&mut self.skins, SPARE.1, now, |skin| skin.used);
         while self.pieces.len() < frame.land.len() {
             self.pieces.push(renderer.slot(device));
         }
@@ -263,11 +395,14 @@ impl View {
                     .as_ref()
                     .is_some_and(|t| Arc::ptr_eq(&t.of, &flight.track))
                 {
-                    self.track = Some(TrackGpu::new(
-                        device,
-                        flight.track.clone(),
-                        frame.style.curtain,
-                    ));
+                    self.track = Some(TrackGpu::new(flight.track.clone(), frame.style.curtain));
+                }
+                // The trail alone when it is the one drawn: the track's levels are made as
+                // they are first drawn
+                if !matches!(flight.shown, TrackShown::Trail { .. } | TrackShown::Hidden) {
+                    if let Some(track) = &mut self.track {
+                        track.ready(device, frame, size);
+                    }
                 }
                 if let TrackShown::Trail { now, seconds } = flight.shown {
                     let key = (
@@ -279,8 +414,11 @@ impl View {
                         let trail = Arc::new(flight.track.trail(now, seconds));
                         self.trail = Some(TrailGpu {
                             key,
-                            gpu: TrackGpu::new(device, trail, frame.style.curtain),
+                            gpu: TrackGpu::new(trail, frame.style.curtain),
                         });
+                    }
+                    if let Some(trail) = &mut self.trail {
+                        trail.gpu.ready(device, frame, size);
                     }
                 }
             }
@@ -313,5 +451,139 @@ impl View {
                 arc: Buffers::of(device, &models::arc_mesh()),
             });
         }
+    }
+}
+
+/// The cells on a side each part of a frame's land is drawn with: all of its terrain's, or
+/// half of them as many times as leaves its surface within [`LAND_OFF`] pixels of where they
+/// have it. Flat land, and relief seen from far, look the same on a few cells: most of the
+/// triangles of the tiles would else be smaller than a pixel.
+fn drawn_cells(frame: &Frame, size: [u32; 2]) -> Vec<usize> {
+    let camera = &frame.camera;
+    let eye = camera.eye();
+    let globe = Globe {
+        local: frame.local,
+        transition: frame.globe,
+        at: [camera.target[0], camera.target[1]],
+    };
+    let round = f64::from(frame.globe.clamp(0.0, 1.0));
+    // Meters a pixel covers a meter from the eye
+    let per_meter = 2.0 * (FOV_Y / 2.0).tan() / size[1].max(1) as f32;
+    let mut left = MEASURED;
+    frame
+        .land
+        .iter()
+        .map(|piece| {
+            let terrain = &piece.terrain;
+            let full = terrain.cells;
+            // A part of a tile's terrain is drawn as the tile: its cells are its own
+            if terrain.id != piece.clip {
+                return full;
+            }
+            let points = (full + 1) * (full + 1);
+            let errors = match terrain.coarse_errors_known() {
+                Some(errors) => errors,
+                None if left >= points => {
+                    left -= points;
+                    terrain.coarse_errors()
+                }
+                None => return full,
+            };
+            // From the eye to the nearest point of the tile's box, as the land is drawn
+            let [west, north, east, south] = frame.local.tile_edges(terrain.id);
+            let (low, high) = (f64::from(terrain.heights.0), f64::from(terrain.heights.1));
+            let nearest = [
+                eye[0].clamp(west, east),
+                eye[1].clamp(south, north),
+                eye[2].clamp(low, high),
+            ];
+            let corners = [(west, south), (east, south), (west, north), (east, north)]
+                .into_iter()
+                .flat_map(|(x, y)| [[x, y, low], [x, y, high]]);
+            let distance = std::iter::once(nearest)
+                .chain(corners.filter(|_| round > 0.0))
+                .map(|point| math::length(math::between(eye, globe.bend(point))))
+                .fold(f32::INFINITY, f32::min);
+            let allowed = f64::from(distance * per_meter * LAND_OFF);
+            // On the globe, its cells are flat under the sphere, and its texture goes straight
+            // where the latitudes don't, the more toward the poles
+            let width = terrain.width();
+            let cos = (terrain.origin.meters() / (std::f64::consts::TAU * EARTH_RADIUS))
+                .clamp(1e-3, 1.0);
+            let toward_pole = 1.0 + (1.0 - cos * cos).sqrt() / cos;
+            let mut cells = full;
+            for (level, &off) in errors.iter().enumerate() {
+                let fewer = full >> (level + 1);
+                let cell = width / fewer as f64;
+                let under = round * cell * cell / (8.0 * EARTH_RADIUS) * toward_pole;
+                if f64::from(off) + under > allowed || (round > 0.0 && cell > WIDEST_CELL) {
+                    break;
+                }
+                cells = fewer;
+            }
+            cells
+        })
+        .collect()
+}
+
+/// Drops what the frame `now` doesn't draw, but the `spare` drawn last
+fn forget<T>(kept: &mut Vec<T>, spare: usize, now: u64, used: impl Fn(&T) -> u64) {
+    let mut past: Vec<u64> = kept.iter().map(&used).filter(|&at| at != now).collect();
+    if past.len() <= spare {
+        return;
+    }
+    past.sort_unstable_by_key(|&at| std::cmp::Reverse(at));
+    // Among those drawn as long ago as the last spared, the first as they come
+    let oldest = spare.checked_sub(1).map_or(u64::MAX, |last| past[last]);
+    let mut left = spare;
+    kept.retain(|item| {
+        let at = used(item);
+        if at == now {
+            return true;
+        }
+        let spared = at >= oldest && left > 0;
+        if spared {
+            left -= 1;
+        }
+        spared
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_segments_of_a_line_are_split_between_its_two_draws() {
+        // 8 points: 7 segments, the third and the sixth leaving pixels out
+        let opens = [2, 5];
+        assert_eq!(split(&opens, 8, u32::MAX), (5, 2));
+        assert_eq!(split(&opens, 8, 3), (2, 1));
+        assert_eq!(split(&opens, 8, 2), (2, 0));
+        assert_eq!(split(&opens, 8, 0), (0, 0));
+        assert_eq!(split(&[], 1, u32::MAX), (0, 0));
+    }
+
+    #[test]
+    fn what_a_frame_no_longer_draws_is_kept_while_it_is_the_last_drawn() {
+        // Each with the frame that last drew it
+        let all = vec![('a', 10), ('b', 9), ('c', 3), ('d', 7), ('e', 10), ('f', 7)];
+        let after = |spare: usize| {
+            let mut kept = all.clone();
+            forget(&mut kept, spare, 10, |&(_, used)| used);
+            kept.into_iter().map(|(name, _)| name).collect::<String>()
+        };
+        assert_eq!(after(4), "abcdef");
+        assert_eq!(after(3), "abdef");
+        // Of two drawn last in the same frame, one
+        assert_eq!(after(2), "abde");
+        assert_eq!(after(1), "abe");
+        assert_eq!(after(0), "ae");
+    }
+
+    #[test]
+    fn a_track_is_thinned_twice_as_much_at_each_level() {
+        assert_eq!(apart(1), THINNED.0);
+        assert_eq!(apart(3), THINNED.0 * 4.0);
     }
 }

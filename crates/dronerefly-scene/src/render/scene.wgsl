@@ -269,22 +269,39 @@ fn vs_terrain(@location(0) grid: vec4<f32>) -> TerrainOut {
     return out;
 }
 
-// A tile of land with its texture, over the area of it drawn: out of it, another tile is
-@fragment
-fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
-    // Sampled before leaving, in uniform control flow for its mipmaps
+// The texture of a tile of land at a point of it
+fn skin(in: TerrainOut) -> vec3<f32> {
     let st = (in.uv - u.skin.xy) / (u.skin.zw - u.skin.xy);
-    let sampled = mix(textureSample(image, image_sampler, st).rgb, u.tint.rgb, u.tint.a);
-    // A pixel past its edge: the next part starts there, and no crack shows between them
-    let pad = fwidth(in.uv);
-    if (any(in.uv < u.clip.xy - pad) || any(in.uv > u.clip.zw + pad)) {
-        discard;
-    }
+    return mix(textureSample(image, image_sampler, st).rgb, u.tint.rgb, u.tint.a);
+}
+
+// The land in its texture's color, lit and seen through the air
+fn land(in: TerrainOut, sampled: vec3<f32>) -> vec4<f32> {
     let base = mix(u.color.rgb, sampled, u.light.w);
     // Imagery has its own shadows: a light touch of shading shows the relief on it
     let lambert = max(dot(normalize(in.normal), u.light.xyz), 0.0);
     let shade = mix(0.45 + 0.55 * lambert, 0.8 + 0.3 * lambert, u.light.w);
     return vec4<f32>(fogged(base * shade, in.world), 1.0);
+}
+
+// A tile of land with its texture, all of it: no pixel of it is left out, which lets the GPU
+// shade only those nothing hides
+@fragment
+fn fs_terrain_whole(in: TerrainOut) -> @location(0) vec4<f32> {
+    return land(in, skin(in));
+}
+
+// A tile of land with its texture, over the area of it drawn: out of it, another tile is
+@fragment
+fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
+    // Sampled before leaving, in uniform control flow for its mipmaps
+    let sampled = skin(in);
+    // A pixel past its edge: the next part starts there, and no crack shows between them
+    let pad = fwidth(in.uv);
+    if (any(in.uv < u.clip.xy - pad) || any(in.uv > u.clip.zw + pad)) {
+        discard;
+    }
+    return land(in, sampled);
 }
 
 // Models and curtains
@@ -490,6 +507,13 @@ fn vs_line(
         out.color.a = out.color.a * u.light.w;
     }
     return out;
+}
+
+// A segment without dashes, and not wholly clear: no pixel of it is left out. Thousands of them
+// overlap along the track, and the GPU draws them much faster knowing it.
+@fragment
+fn fs_line_solid(in: LineOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(in.color.rgb * in.color.a, in.color.a);
 }
 
 @fragment

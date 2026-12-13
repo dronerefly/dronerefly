@@ -28,7 +28,7 @@ use std::sync::Arc;
 
 use dronerefly_model::FlightLog;
 use dronerefly_scene::camera::TOP;
-use dronerefly_scene::geo::{mercator, Local};
+use dronerefly_scene::geo::Local;
 use dronerefly_scene::globe::{self, Globe};
 use dronerefly_scene::math;
 use dronerefly_scene::tiles::Sight;
@@ -614,6 +614,7 @@ fn draw(
     // The land along the track, whatever the view; once the takeoff's came, the flight is
     // drawn, and the camera flies to it, unless the user moved it
     let placed = flight.as_mut().is_some_and(|flight| {
+        profiling::scope!("keep_land");
         flight.keep_land(
             &mut view.store,
             view.elevation.as_ref(),
@@ -624,9 +625,10 @@ fn draw(
     if placed && view.camera.is_some() && !view.moved {
         view.fit = true;
     }
-    let track = flight
-        .as_mut()
-        .map(|flight| flight.track(&view.store, input.path_key, input.path));
+    let track = flight.as_mut().map(|flight| {
+        profiling::scope!("track");
+        flight.track(&view.store, input.path_key, input.path)
+    });
     let shots = flight
         .as_mut()
         .zip(track.as_ref())
@@ -1103,8 +1105,12 @@ fn draw(
         reach: fog[1],
         globe: globe.transition,
     };
-    let land = view.store.land(&sight, &sources);
+    let land = {
+        profiling::scope!("land");
+        view.store.land(&sight, &sources)
+    };
     if let (Some(vector), true) = (&view.vector, view.show_buildings && view.buildings_near) {
+        profiling::scope!("buildings");
         view.store
             .raise(&local, &camera, vector, view.elevation.as_ref());
     }
@@ -1199,10 +1205,8 @@ fn draw(
     }
 
     if let Some(palette) = map {
-        let height = |lat: f64, lon: f64| {
-            let (x, y) = mercator(lat, lon);
-            view.store.land_at([x, y])
-        };
+        let height = |world: [f64; 2]| view.store.land_at(world);
+        profiling::scope!("labels");
         let now = ui.input(|i| i.time);
         let fading = view.labels.draw(
             painter, rect, &camera, &globe, &height, fog, palette, &names, now,

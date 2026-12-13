@@ -176,6 +176,31 @@ impl Track {
         }
     }
 
+    /// The track with fewer points, for a view from far: each at least `apart` meters from the
+    /// one kept before it, the first and the last kept, and those on both sides of a break.
+    /// Thousands of segments shorter than a pixel, each widened to the line's width, would
+    /// else be drawn over the same few pixels.
+    pub fn thinned(&self, apart: f32) -> Track {
+        let last = self.points.len().saturating_sub(1);
+        let mut points: Vec<TrackPoint> = Vec::new();
+        for (i, point) in self.points.iter().enumerate() {
+            let end = i == 0
+                || i == last
+                || point.breaks
+                || self.points.get(i + 1).is_some_and(|next| next.breaks);
+            let far = points.last().is_none_or(|kept| {
+                math::length(math::sub(point.position, kept.position)) >= apart
+            });
+            if end || far {
+                points.push(*point);
+            }
+        }
+        Track {
+            origin: self.origin,
+            points,
+        }
+    }
+
     /// The vertices of its segments, each a quad widened on the screen by the shader
     pub fn line_vertices(&self) -> Vec<LineVertex> {
         let mut vertices = Vec::with_capacity(self.points.len() * 4);
@@ -322,6 +347,40 @@ mod tests {
         assert_eq!(around, Some((1.0, 2.0)));
         assert_eq!(track.locate(0.5).unwrap().1, None);
         assert_eq!(track.locate(1.0), Some((b, None)));
+    }
+
+    #[test]
+    fn a_thinned_track_keeps_its_ends_and_its_breaks() {
+        // A point every 0.08 m or so eastward, a break in the middle
+        let path: Vec<PathPoint> = (0..200)
+            .map(|i| PathPoint {
+                t: f64::from(i),
+                lat: 45.005,
+                lon: 6.001 + f64::from(i) * 1e-6,
+                height: 20.0,
+                color: [255, 0, 0, 255],
+                breaks: i == 100,
+            })
+            .collect();
+        let track = track(&path);
+        let thinned = track.thinned(2.0);
+        assert!(thinned.points.len() < track.points.len() / 10);
+        assert_eq!(thinned.points.first(), track.points.first());
+        assert_eq!(thinned.points.last(), track.points.last());
+        // Both sides of the break, one after the other: its dashes go where they went
+        let at = thinned.points.iter().position(|p| p.breaks).unwrap();
+        assert_eq!(thinned.points[at].t, 100.0);
+        assert_eq!(thinned.points[at - 1].t, 99.0);
+        // No two points kept nearer than asked, but at the ends and the break
+        for pair in thinned.points.windows(2) {
+            let apart = math::length(math::sub(pair[1].position, pair[0].position));
+            let end = [0.0, 99.0, 100.0, 199.0];
+            assert!(apart >= 2.0 || end.contains(&pair[0].t) || end.contains(&pair[1].t));
+        }
+        // As far as it was drawn at a time, to a point or so
+        assert_eq!(thinned.segments_until(None), thinned.points.len() - 1);
+        // Nothing to leave out: as it is
+        assert_eq!(track.thinned(0.0), track);
     }
 
     #[test]

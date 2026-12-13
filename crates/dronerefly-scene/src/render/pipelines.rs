@@ -197,18 +197,21 @@ impl Renderer {
                 cache: None,
             })
         };
-        let terrain = pipeline(Spec {
-            layout: &terrain_layout,
-            vertex: "vs_terrain",
-            fragment: "fs_terrain",
-            attributes: &terrain_attributes,
-            stride: std::mem::size_of::<GridVertex>() as u64,
-            blend: None,
-            depth_write: true,
-            cull: None,
-            compare: wgpu::CompareFunction::LessEqual,
-            color: true,
-            instance: None,
+        // The tiles drawn whole, then those drawn in part, which leave pixels out
+        let terrain = ["fs_terrain_whole", "fs_terrain"].map(|fragment| {
+            pipeline(Spec {
+                layout: &terrain_layout,
+                vertex: "vs_terrain",
+                fragment,
+                attributes: &terrain_attributes,
+                stride: std::mem::size_of::<GridVertex>() as u64,
+                blend: None,
+                depth_write: true,
+                cull: None,
+                compare: wgpu::CompareFunction::LessEqual,
+                color: true,
+                instance: None,
+            })
         });
         let solid = pipeline(Spec {
             layout: &solid_layout,
@@ -236,32 +239,27 @@ impl Renderer {
             color: true,
             instance: None,
         });
-        let casing = pipeline(Spec {
-            layout: &solid_layout,
-            vertex: "vs_line",
-            fragment: "fs_line",
-            attributes: &line_attributes,
-            stride: std::mem::size_of::<LineVertex>() as u64,
-            blend: Some(premultiplied),
-            depth_write: false,
-            cull: None,
-            compare: wgpu::CompareFunction::LessEqual,
-            color: true,
-            instance: None,
-        });
-        let line = pipeline(Spec {
-            layout: &solid_layout,
-            vertex: "vs_line",
-            fragment: "fs_line",
-            attributes: &line_attributes,
-            stride: std::mem::size_of::<LineVertex>() as u64,
-            blend: Some(premultiplied),
-            depth_write: true,
-            cull: None,
-            compare: wgpu::CompareFunction::LessEqual,
-            color: true,
-            instance: None,
-        });
+        // The track's segments: those drawn whole, then those that leave pixels out, dashed or
+        // clear
+        let lines = |depth_write: bool, compare: wgpu::CompareFunction| {
+            ["fs_line_solid", "fs_line"].map(|fragment| {
+                pipeline(Spec {
+                    layout: &solid_layout,
+                    vertex: "vs_line",
+                    fragment,
+                    attributes: &line_attributes,
+                    stride: std::mem::size_of::<LineVertex>() as u64,
+                    blend: Some(premultiplied),
+                    depth_write,
+                    cull: None,
+                    compare,
+                    color: true,
+                    instance: None,
+                })
+            })
+        };
+        let casing = lines(false, wgpu::CompareFunction::LessEqual);
+        let line = lines(true, wgpu::CompareFunction::LessEqual);
         let buildings = pipeline(Spec {
             layout: &solid_layout,
             vertex: "vs_building",
@@ -276,19 +274,7 @@ impl Renderer {
             instance: None,
         });
         // The track where something hides it, faintly
-        let hidden = pipeline(Spec {
-            layout: &solid_layout,
-            vertex: "vs_line",
-            fragment: "fs_line",
-            attributes: &line_attributes,
-            stride: std::mem::size_of::<LineVertex>() as u64,
-            blend: Some(premultiplied),
-            depth_write: false,
-            cull: None,
-            compare: wgpu::CompareFunction::Greater,
-            color: true,
-            instance: None,
-        });
+        let hidden = lines(false, wgpu::CompareFunction::Greater);
         let ghost_depth = pipeline(Spec {
             layout: &solid_layout,
             vertex: "vs_solid",
@@ -346,7 +332,8 @@ impl Renderer {
                 std::mem::size_of::<super::PhotoInstance>() as u64,
             )),
         });
-        // One triangle over the view, behind everything: it leaves the depth as it is
+        // One triangle over the view, behind everything, drawn after the land where nothing
+        // is yet: it leaves the depth as it is
         let sky = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("dronerefly-scene sky"),
             layout: Some(&solid_layout),
@@ -370,7 +357,7 @@ impl Renderer {
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH,
                 depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Always),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
