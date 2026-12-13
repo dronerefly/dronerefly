@@ -1,5 +1,6 @@
 //! The globe: the scene on a sphere when the camera is far, as MapLibre's globe draws its tiles
-//! with the vertical perspective at low zooms and turns into Mercator between zooms 11 and 12.
+//! with the vertical perspective at low zooms and turns into Mercator from zoom 12, over more
+//! zooms than it does.
 //!
 //! The sphere is laid out in the frame of the view: east, north and up from the place it touches
 //! the land, the camera's target, the center of the Earth `EARTH_RADIUS` meters under it. There a meter of the
@@ -14,9 +15,11 @@ use crate::camera::OrbitCamera;
 use crate::geo::{mercator, mercator_inverse, Local, EARTH_RADIUS};
 use crate::math::{self, DVec3, Vec3};
 
-/// The zooms of a map of tiles of 512 pixels between which the sphere turns into Mercator, as
-/// MapLibre's globe does
-pub const ZOOMS: (f64, f64) = (11.0, 12.0);
+/// The zooms of a map of tiles of 512 pixels between which the sphere turns into Mercator:
+/// from zoom 12 as MapLibre's globe, but over three zooms where it takes one. The sphere takes
+/// the far land down a tilted view as fast as the zooms between go by: over one, a quick zoom
+/// out passed it in a few frames, the land far off dropping then stopping at once, a jolt.
+pub const ZOOMS: (f64, f64) = (9.0, 12.0);
 
 /// The zoom of a map of tiles of 512 points at the scale of a camera whose target is seen at
 /// `meters_per_point` in `local`, the frame around it
@@ -38,10 +41,12 @@ pub fn farthest(size: [f32; 2]) -> f32 {
 }
 
 /// How far the view is from Mercator, at 0, to the sphere, at 1, for a camera whose target is
-/// seen at `meters_per_point` in `local`
+/// seen at `meters_per_point` in `local`: eased in and out over the zooms between, so that the
+/// land neither starts nor stops moving at once as a zoom goes through them
 pub fn transition(local: &Local, meters_per_point: f32) -> f32 {
     let zoom = zoom(local, meters_per_point);
-    ((ZOOMS.1 - zoom) / (ZOOMS.1 - ZOOMS.0)).clamp(0.0, 1.0) as f32
+    let t = ((ZOOMS.1 - zoom) / (ZOOMS.1 - ZOOMS.0)).clamp(0.0, 1.0);
+    (t * t * (3.0 - 2.0 * t)) as f32
 }
 
 /// The share of its tilt a camera `distance` meters from its target in `local` shows on a
@@ -489,15 +494,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_view_turns_into_the_sphere_as_maplibre_between_zooms_11_and_12() {
+    fn the_view_turns_into_the_sphere_between_zooms_9_and_12_gently_at_both_ends() {
         let local = Local::new(45.0, 6.0);
         // At zoom z, a point is `meters` / (512 * 2^z) meters
         let at = |zoom: f64| (local.meters() / (512.0 * 2f64.powf(zoom))) as f32;
         assert_eq!(transition(&local, at(14.0)), 0.0);
         assert_eq!(transition(&local, at(12.0)), 0.0);
-        assert!((transition(&local, at(11.5)) - 0.5).abs() < 1e-3);
-        assert_eq!(transition(&local, at(11.0)), 1.0);
+        assert!((transition(&local, at(10.5)) - 0.5).abs() < 1e-3);
+        assert_eq!(transition(&local, at(9.0)), 1.0);
         assert_eq!(transition(&local, at(2.0)), 1.0);
+        // A tenth of the way in or out: far less than a tenth of the turn
+        assert!(transition(&local, at(11.7)) < 0.03);
+        assert!(transition(&local, at(9.3)) > 0.97);
     }
 
     #[test]
@@ -578,8 +586,13 @@ mod tests {
         while was < 1.0 {
             distance *= 1.01;
             let (now, place) = place_at(distance);
+            // By less than the step widens the view: over the zooms the view takes to become
+            // the sphere, the place under a pointer moves on with the view's scale
             let moved = math::length(math::between(before, place));
-            assert!(moved < 100.0, "{distance} m, {was} to {now}: {moved} m");
+            assert!(
+                moved < distance * 0.005,
+                "{distance} m, {was} to {now}: {moved} m"
+            );
             (was, before) = (now, place);
         }
     }

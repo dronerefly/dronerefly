@@ -7,8 +7,11 @@ pub const FOV_Y: f32 = 0.8;
 /// The tilt looking straight down, as a 2D map shows the ground: just short of it, where the
 /// view would have no up
 pub const TOP: f32 = std::f32::consts::FRAC_PI_2 - 1e-3;
+/// The lowest tilt above the horizon, in radians: lower, zooming out would take the eye down
+/// under the land
+pub const LOWEST: f32 = 0.08;
 /// The lowest and highest tilts above the horizon, in radians: up to the top
-const PITCH: (f32, f32) = (0.08, TOP);
+const PITCH: (f32, f32) = (LOWEST, TOP);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OrbitCamera {

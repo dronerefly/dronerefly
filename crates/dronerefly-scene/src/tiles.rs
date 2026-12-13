@@ -286,8 +286,12 @@ pub fn choose(
                 .map(|(x, y)| [x, y, f64::from(z)])
             })
             .collect();
-        // The tiles of the first zooms are as wide as the globe: always in the view
-        let wide = id.z <= 2 && globe.transition > 0.0;
+        // The tiles of the first zooms are as wide as the globe: always in the view. So is the
+        // tile under the eye, which a view low over the land leaves behind it: its heights
+        // keep the camera over the land, which would else let it through where it backs into
+        // a slope
+        let under_eye = (west..=east).contains(&eye[0]) && (south..=north).contains(&eye[1]);
+        let wide = id.z <= 2 && globe.transition > 0.0 || under_eye;
         // At the top or the bottom of the world's square, on the globe, its cap up to the pole
         // as well: in the view while the tile itself is out of it
         let last = (1u32 << id.z) - 1;
@@ -534,6 +538,45 @@ mod tests {
                 |_| Some((0.0, 3000.0)),
             );
             assert!(!chosen.draw.is_empty(), "{distance}");
+        }
+    }
+
+    #[test]
+    fn the_tile_under_the_eye_is_drawn_out_of_the_view() {
+        // Looking low over the land, the eye from a few meters to hundreds over it: the land
+        // under it is behind the view's lower edge
+        let local = local();
+        for (distance, over) in [
+            (500.0, 5.0),
+            (2000.0, 30.0),
+            (2000.0, 150.0),
+            (8000.0, 20.0),
+            (8000.0, 600.0),
+            // Under the land already
+            (8000.0, -80.0),
+        ] {
+            let camera = OrbitCamera {
+                target: [0.0; 3],
+                yaw: 0.7,
+                pitch: 0.08,
+                distance,
+            };
+            let eye = camera.eye();
+            let chosen = choose(
+                &Sight {
+                    reach: distance * 14.0,
+                    ..sight(&camera, &local)
+                },
+                256,
+                19,
+                |_| true,
+                |_| Some((0.0, eye[2] as f32 - over)),
+            );
+            let under = chosen.draw.iter().filter(|piece| {
+                let [west, north, east, south] = local.tile_edges(piece.clip);
+                (west..=east).contains(&eye[0]) && (south..=north).contains(&eye[1])
+            });
+            assert_eq!(under.count(), 1, "{distance} m away, {over} m over the land");
         }
     }
 

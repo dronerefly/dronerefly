@@ -27,7 +27,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use dronerefly_model::FlightLog;
-use dronerefly_scene::camera::TOP;
+use dronerefly_scene::camera::{LOWEST, TOP};
 use dronerefly_scene::geo::Local;
 use dronerefly_scene::globe::{self, Globe};
 use dronerefly_scene::math;
@@ -901,6 +901,12 @@ fn draw(
             .map(|shown| (shown, None));
         match view.mode {
             MapCamera::Free => {
+                // Eyes that looked up, as a pilot's at the aircraft: the view eases down to
+                // the camera that looks from there
+                if let Some(lowered) = out_of_eyes(camera) {
+                    *camera = lowered;
+                    view.switch = view.shown.map(|shown| (shown, None));
+                }
                 // The target from the aircraft, or ahead of it, to the land in the middle of the
                 // view, the eye where it is: the view doesn't move, and the first pan, which
                 // keeps the target on the land, doesn't drop it there
@@ -917,7 +923,9 @@ fn draw(
             }
             MapCamera::Fpv | MapCamera::Pilot => {}
             MapCamera::Follow => {
-                // Turning from where it looks: at the angle it is from the aircraft's heading
+                // Turning from where it looks: at the angle it is from the aircraft's heading,
+                // from over the aircraft where eyes looked up at it
+                camera.pitch = camera.pitch.max(LOWEST);
                 camera.distance = camera.distance.min(FOLLOW_DISTANCE);
                 view.heading = aircraft.map(|pose| pose.yaw);
             }
@@ -1108,7 +1116,7 @@ fn draw(
         skin,
     };
     let fog = fog(&camera);
-    // Far out, the globe, as MapLibre's turns into Mercator between zooms 11 and 12
+    // Far out, the globe, as MapLibre's turns into Mercator from zoom 12
     let globe = Globe {
         local,
         transition: globe::transition(&local, camera.meters_per_point(size.y)),
@@ -1285,6 +1293,15 @@ fn draw(
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     None
+}
+
+/// The camera that turns around the land, from one that was someone's eyes looking up: from
+/// the same place, to the same side, tilted as low as it goes. Looking up, its target is over
+/// its eye, and zooming out would take the eye down under the land. None for one that looks
+/// down enough: it stays as it is.
+fn out_of_eyes(camera: &OrbitCamera) -> Option<OrbitCamera> {
+    (camera.pitch < LOWEST)
+        .then(|| OrbitCamera::looking_from(camera.eye(), camera.yaw, LOWEST, camera.distance))
 }
 
 /// Zooms a camera by `factor`, within `limits`, on a view `size` points wide and high: toward
@@ -1667,6 +1684,38 @@ mod tests {
         );
         let seen = camera.project(place, size).unwrap();
         (kept, (seen[0] - pointer[0]).hypot(seen[1] - pointer[1]))
+    }
+
+    #[test]
+    fn zooming_out_from_eyes_that_looked_up_goes_up() {
+        // A pilot's eyes 1.7 m over flat land, looking up at an aircraft 180 m away
+        let local = Local::new(45.0, 6.0);
+        let size = [1600.0, 1000.0];
+        let eyes = OrbitCamera::looking_from([0.0, 0.0, 1.7], 0.3, -0.15, 180.0);
+        let zoom_out = |mut camera: OrbitCamera| {
+            for _ in 0..20 {
+                zoom_view(
+                    &mut camera,
+                    1.25,
+                    (NEAREST, 1e7),
+                    Some([800.0, 400.0]),
+                    size,
+                    &local,
+                    &|_, _| Some(0.0),
+                    None,
+                );
+            }
+            camera.eye()[2]
+        };
+        // Kept as it is, the camera would go down under the land
+        assert!(zoom_out(eyes) < 0.0);
+        let camera = out_of_eyes(&eyes).unwrap();
+        let (from, to) = (eyes.eye(), camera.eye());
+        assert!((0..3).all(|k| (from[k] - to[k]).abs() < 1e-3), "{to:?}");
+        assert_eq!((camera.yaw, camera.pitch), (eyes.yaw, LOWEST));
+        assert!(zoom_out(camera) > 1.7);
+        // One that looks down stays
+        assert_eq!(out_of_eyes(&camera), None);
     }
 
     #[test]
