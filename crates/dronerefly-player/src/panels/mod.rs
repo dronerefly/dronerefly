@@ -60,6 +60,7 @@ pub const CATALOG: [(&str, &[Pane]); 4] = [
             Pane::Chart(charts::Chart::Current),
             Pane::Chart(charts::Chart::Temperature),
             Pane::Chart(charts::Chart::Cells(1)),
+            Pane::Chart(charts::Chart::CellDeviation),
             Pane::Chart(charts::Chart::Attitude),
             Pane::Chart(charts::Chart::Gimbal),
             Pane::Chart(charts::Chart::Sticks),
@@ -228,9 +229,15 @@ impl Template {
             Template::Battery => Node::column(
                 vec![
                     Node::row(vec![chart(Battery), chart(FlightTime)], &[2.0, 1.0]),
-                    Node::Grid {
-                        grid: charts(&[Voltage, Current, Temperature, Cells(1)]),
-                    },
+                    // The pack's values down the left side; its cells down the right, the
+                    // whole height, the deviation under them
+                    Node::row(
+                        vec![
+                            Node::column(charts(&[Voltage, Current, Temperature]), &[]),
+                            Node::column(charts(&[Cells(1), CellDeviation]), &[2.0, 1.0]),
+                        ],
+                        &[],
+                    ),
                 ],
                 &[1.0, 2.0],
             ),

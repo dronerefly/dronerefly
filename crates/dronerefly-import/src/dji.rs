@@ -313,6 +313,23 @@ fn series(frames: &[Frame]) -> BTreeMap<Channel, Series> {
                 nan_if(voltage <= 0.0, voltage)
             });
         }
+        // The log gives the deviation of the whole battery only, which on these aircraft is the
+        // first pack's: each pack's from its cells, as the log's is, the highest less the lowest
+        if cells > 1 {
+            f32s(id(BatteryChannel::CellDeviation), &|f| {
+                let measured = get(f)
+                    .cell_voltages
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .filter(|v| *v > 0.0);
+                let (low, high, count) = measured.fold(
+                    (f32::INFINITY, f32::NEG_INFINITY, 0),
+                    |(low, high, count), v| (low.min(v), high.max(v), count + 1),
+                );
+                nan_if(count < 2, high - low)
+            });
+        }
     }
 
     // Remote
@@ -840,6 +857,32 @@ mod tests {
             .iter()
             .map(|t| timeline.date_time(*t).map(|d| d.to_rfc3339()))
             .collect()
+    }
+
+    #[test]
+    fn each_pack_has_the_deviation_of_its_cells() {
+        let with_cells = |cells: Option<Vec<f32>>| {
+            let mut frame = frame(0.0, 0.0, 0.0, None);
+            frame.battery2.cell_voltages = cells;
+            frame
+        };
+        let frames = [
+            with_cells(Some(vec![3.91, 3.95, 3.88, 3.93])),
+            // A cell not measured, then a single one: no deviation
+            with_cells(Some(vec![3.90, 0.0, 3.86])),
+            with_cells(Some(vec![3.90, 0.0, 0.0])),
+            with_cells(None),
+        ];
+        let series = series(&frames);
+        let deviation =
+            &series[&Channel::Battery(BatteryId::Pack(2), BatteryChannel::CellDeviation)];
+        let values: Vec<f64> = deviation.iter().collect();
+        assert!((values[0] - 0.07).abs() < 1e-6, "{values:?}");
+        assert!((values[1] - 0.04).abs() < 1e-6, "{values:?}");
+        assert!(values[2].is_nan() && values[3].is_nan(), "{values:?}");
+        // The first pack has no cells in these frames: no deviation
+        let first = Channel::Battery(BatteryId::Pack(1), BatteryChannel::CellDeviation);
+        assert!(!series.contains_key(&first));
     }
 
     #[test]

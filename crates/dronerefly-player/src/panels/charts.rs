@@ -53,6 +53,8 @@ pub enum Chart {
     Temperature,
     /// The cells of a pack, on aircraft with two: of the whole battery on the others
     Cells(u8),
+    /// The voltage between the highest and the lowest cell, of each pack on aircraft with two
+    CellDeviation,
     Attitude,
     Gimbal,
     Sticks,
@@ -192,15 +194,19 @@ const CELLS: &[Series] = &[
     cell(12, Hue::Pink, "12"),
     cell(13, Hue::Purple, "13"),
     cell(14, Hue::Orange, "14"),
-    Series {
-        drawn: false,
-        ..series(
-            battery(BatteryChannel::CellDeviation),
-            Hue::Gray,
-            "Deviation",
-        )
-    },
 ];
+/// The deviation, in a chart of its own: next to the cells, a few hundredths of a volt would
+/// squash their scale
+const DEVIATION: &[Series] = &[series(
+    battery(BatteryChannel::CellDeviation),
+    Hue::Teal,
+    "Deviation",
+)];
+/// Volts of deviation from which a battery is unbalanced, then badly: the amber and the red
+/// zones under its lines, as the usual rule for lithium cells goes. The chart shows at least
+/// a little over the red one, so that a balanced battery reads as low at a glance.
+const DEVIATION_ZONES: (f64, f64) = (0.05, 0.1);
+const DEVIATION_SHOWN: f64 = 0.12;
 const ATTITUDE: &[Series] = &[
     series(Channel::Attitude(Angle::Pitch), Hue::Orange, "Pitch"),
     series(Channel::Attitude(Angle::Roll), Hue::Teal, "Roll"),
@@ -259,7 +265,7 @@ const OBSTACLES: &[Series] = &[
 
 impl Chart {
     /// The charts drawn as lines, every one but the states
-    const LINES: [Chart; 16] = [
+    const LINES: [Chart; 17] = [
         Chart::Height,
         Chart::Speed,
         Chart::Battery,
@@ -269,6 +275,7 @@ impl Chart {
         Chart::Current,
         Chart::Temperature,
         Chart::Cells(1),
+        Chart::CellDeviation,
         Chart::Attitude,
         Chart::Gimbal,
         Chart::Sticks,
@@ -289,6 +296,7 @@ impl Chart {
             Chart::Current => "Current",
             Chart::Temperature => "Temperature",
             Chart::Cells(_) => "Cell voltages",
+            Chart::CellDeviation => "Cell deviation",
             // Apart from the attitude instrument
             Chart::Attitude => "Pitch, roll, yaw",
             Chart::Gimbal => "Gimbal",
@@ -315,6 +323,7 @@ impl Chart {
             Chart::Temperature => "temperature",
             Chart::Cells(2) => "cells_2",
             Chart::Cells(_) => "cells",
+            Chart::CellDeviation => "cell_deviation",
             Chart::Attitude => "attitude",
             Chart::Gimbal => "gimbal",
             Chart::Sticks => "sticks",
@@ -344,14 +353,12 @@ impl Chart {
                         .chain(BATTERY[1..].iter().copied())
                         .collect();
                 }
-                Chart::Voltage | Chart::Current | Chart::Temperature => {
+                Chart::Voltage | Chart::Current | Chart::Temperature | Chart::CellDeviation => {
                     return per_pack(self.series(false).as_slice());
                 }
-                // The deviation of the whole battery means nothing for a pack
                 Chart::Cells(pack) => {
                     return CELLS
                         .iter()
-                        .filter(|s| s.drawn)
                         .map(|s| Series {
                             channel: in_pack(s.channel, pack),
                             ..*s
@@ -371,6 +378,7 @@ impl Chart {
             Chart::Current => CURRENT,
             Chart::Temperature => TEMPERATURE,
             Chart::Cells(_) => CELLS,
+            Chart::CellDeviation => DEVIATION,
             Chart::Attitude => ATTITUDE,
             Chart::Gimbal => GIMBAL,
             Chart::Sticks => STICKS,
@@ -710,6 +718,23 @@ pub fn ui(
             .custom_y_axes(vec![axis(AxisHints::new_y())
                 .label_spacing(egui::Rangef::new(14.0, 20.0))
                 .min_thickness(36.0)])
+    } else if chart == Chart::CellDeviation {
+        // From none to the most of the whole flight, past the red zone: not only what the time
+        // shown has, so that the scale holds still as it moves, and the zones are seen
+        let most = series
+            .iter()
+            .filter_map(|line| flight.series(line.channel))
+            .flat_map(|series| series.iter().filter(|v| v.is_finite()))
+            .fold(0.0_f64, f64::max);
+        let top = DEVIATION_SHOWN.max((most * 100.0).ceil() / 100.0 + 0.01);
+        plot.auto_bounds([false, false])
+            .default_y_bounds(0.0, top)
+            // A line at each edge of the zones, a faint one every hundredth
+            .y_grid_spacer(egui_plot::uniform_grid_spacer(|_| [0.01, 0.05, 0.1]))
+            .custom_y_axes(vec![axis(AxisHints::new_y())
+                .formatter(|mark, _| format!("{:.2}", mark.value))
+                .label_spacing(egui::Rangef::new(14.0, 20.0))
+                .min_thickness(36.0)])
     } else if chart == Chart::Obstacles {
         let length = |meters| units.convert(Quantity::Length, meters);
         plot.auto_bounds([false, false])
@@ -727,7 +752,11 @@ pub fn ui(
     let fitted = !scaled
         && !matches!(
             chart,
-            Chart::States | Chart::FlightTime | Chart::Battery | Chart::Obstacles
+            Chart::States
+                | Chart::FlightTime
+                | Chart::Battery
+                | Chart::Obstacles
+                | Chart::CellDeviation
         );
     let lane_count = view.lanes.len();
     let lanes_top = view.lanes_top.take();
@@ -803,6 +832,29 @@ pub fn ui(
                     units.convert(Quantity::Length, low),
                     units.convert(Quantity::Length, high),
                 );
+                plot_ui.polygon(
+                    Polygon::new(
+                        "zone",
+                        PlotPoints::new(vec![[from, low], [to, low], [to, high], [from, high]]),
+                    )
+                    .id(("zone", low.to_bits()))
+                    .fill_color(color.gamma_multiply(0.1))
+                    .stroke(egui::Stroke::NONE)
+                    .allow_hover(false),
+                );
+            }
+        }
+        if chart == Chart::CellDeviation {
+            // The unbalanced and the badly unbalanced zones, faint, under the lines: the red
+            // one up past the top of the chart, however far its scale is dragged
+            let ceiling = bounds.max()[1] + bounds.height();
+            let (caution, danger) = DEVIATION_ZONES;
+            for (low, high, bad) in [(caution, danger, false), (danger, ceiling, true)] {
+                let color = if bad {
+                    theme::error()
+                } else {
+                    theme::warning()
+                };
                 plot_ui.polygon(
                     Polygon::new(
                         "zone",
@@ -1194,6 +1246,7 @@ fn fit_values(plot_ui: &mut egui_plot::PlotUi<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panels::Pane;
 
     #[test]
     fn a_drag_is_on_the_scale_left_of_the_plot_beside_it() {
@@ -1320,6 +1373,30 @@ mod tests {
         let cells = Chart::Cells(2).series(true);
         assert!(cells.len() > 1 && pack(&cells, 2) == cells.len());
         assert_eq!(pack(&Chart::Voltage.series(false), 1), 0);
+        // The deviation of each pack, in a chart of its own
+        let deviation = Chart::CellDeviation.series(true);
+        assert_eq!(
+            (deviation.len(), pack(&deviation, 1), pack(&deviation, 2)),
+            (2, 1, 1)
+        );
+    }
+
+    #[test]
+    fn the_deviation_is_in_its_own_chart_not_with_the_cells() {
+        let is_deviation = |s: &Series| {
+            matches!(
+                s.channel,
+                Channel::Battery(_, BatteryChannel::CellDeviation)
+            )
+        };
+        for two in [false, true] {
+            assert!(!Chart::Cells(1).series(two).iter().any(is_deviation));
+            assert!(Chart::CellDeviation.series(two).iter().all(is_deviation));
+        }
+        assert_eq!(
+            Pane::from("chart_cell_deviation".to_owned()),
+            Pane::Chart(Chart::CellDeviation)
+        );
     }
 
     #[test]
