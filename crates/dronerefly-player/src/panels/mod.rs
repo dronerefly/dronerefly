@@ -65,6 +65,7 @@ pub const CATALOG: [(&str, &[Pane]); 4] = [
             Pane::Chart(charts::Chart::Attitude),
             Pane::Chart(charts::Chart::Gimbal),
             Pane::Chart(charts::Chart::Sticks),
+            Pane::Chart(charts::Chart::YawResponse),
             Pane::Chart(charts::Chart::Signal),
             Pane::Chart(charts::Chart::Gps),
             Pane::Chart(charts::Chart::Rtk),
@@ -249,10 +250,11 @@ impl Template {
                         &[],
                     ),
                     chart(Sticks),
+                    chart(YawResponse),
                     chart(Attitude),
                     chart(Gimbal),
                 ],
-                &[1.6, 1.0, 1.0, 1.0],
+                &[1.6, 1.0, 1.0, 1.0, 1.0],
             ),
             // The map, large, with the obstacles around the aircraft; height and speed beside, in
             // view, the distance, GPS, radio link and obstacles in tabs below

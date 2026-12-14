@@ -17,6 +17,7 @@ mod channel;
 mod data;
 mod generated;
 mod meta;
+pub mod performance;
 mod phases;
 mod summary;
 mod timeline;
@@ -401,6 +402,25 @@ fn derive(timeline: &Timeline, series: &mut BTreeMap<Channel, Series>) {
             Channel::Derived(Derived::DistanceToPilot),
             Series::F32(distance),
         );
+    }
+
+    if let Some(heading) = get(series, Channel::Attitude(Angle::Yaw)) {
+        // Between the frames around each, the shortest way round; none across a gap
+        let rate = (0..frames)
+            .map(|i| {
+                let (before, after) = (i.saturating_sub(1), (i + 1).min(frames - 1));
+                let dt = timeline.t[after] - timeline.t[before];
+                let gap = (before..after).any(|j| timeline.is_gap(j));
+                let turned =
+                    (heading.get(after) - heading.get(before) + 180.0).rem_euclid(360.0) - 180.0;
+                if gap || dt <= 0.0 {
+                    f32::NAN
+                } else {
+                    (turned / dt) as f32
+                }
+            })
+            .collect();
+        series.insert(Channel::Derived(Derived::YawRate), Series::F32(rate));
     }
 }
 

@@ -96,7 +96,8 @@ expression: digest(& import(stringify! (v9_inspire1)))
     "Stick(Throttle)",
     "Stick(Yaw)",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)"
+    "Derived(EnergyUsed)",
+    "Derived(YawRate)"
   ],
   "states": {
     "Flag(NotEnoughForce)": [

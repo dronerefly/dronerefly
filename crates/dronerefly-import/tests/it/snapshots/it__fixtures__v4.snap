@@ -109,7 +109,8 @@ expression: digest(& import(stringify! (v4)))
     "PositionQuality",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)"
+    "Derived(EnergyUsed)",
+    "Derived(YawRate)"
   ],
   "states": {
     "FlightMode": [

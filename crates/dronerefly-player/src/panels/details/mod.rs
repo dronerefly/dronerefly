@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use dronerefly_model::cells::cell_health;
+use dronerefly_model::performance::{efficiency, yaw_response, Turns};
 use dronerefly_model::{
     alerts, BatteryChannel, BatteryId, BatteryInfo, Channel, FlightLog, Quantity, Series,
 };
@@ -308,6 +309,27 @@ fn sections(flight: &FlightLog, units: Units, hide_serials: bool) -> Vec<Section
         }
     };
 
+    // How long and how far a full charge would carry the aircraft at the flight's pace
+    let full_charge = efficiency(flight).map(|e| {
+        let time = format!("{:.0} min", e.full_charge_time / 60.0);
+        match e.full_charge_distance {
+            Some(m) => {
+                let (value, unit) = units.distance(m);
+                format!("{time} · {} {unit}", widgets::number(value, 1))
+            }
+            None => time,
+        }
+    });
+    // The delay of the heading after the yaw stick, to each side it turned
+    let yaw = yaw_response(flight).map(|yaw| {
+        let side = |turns: &Turns, name: &str| turns.mean.map(|mean| format!("{mean:.2} s {name}"));
+        [side(&yaw.left, "left"), side(&yaw.right, "right")]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ")
+    });
+
     // The figures of the tiles are not repeated here
     let flight_rows = [
         (
@@ -318,6 +340,8 @@ fn sections(flight: &FlightLog, units: Units, hide_serials: bool) -> Vec<Section
         ),
         ("Air time", summary.air_time.map(clock)),
         ("Takeoffs", summary.takeoffs.map(count)),
+        ("Per full charge", full_charge),
+        ("Yaw response", yaw),
         ("Location", meta.location.clone()),
         ("Max ascent speed", summary.max_ascent_speed.map(speed)),
         ("Max descent speed", summary.max_descent_speed.map(speed)),

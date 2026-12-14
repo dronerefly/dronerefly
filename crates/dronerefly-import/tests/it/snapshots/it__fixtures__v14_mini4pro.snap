@@ -120,7 +120,8 @@ expression: digest(& import(stringify! (v14_mini4pro)))
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
     "Derived(EnergyUsed)",
-    "Derived(DistanceToPilot)"
+    "Derived(DistanceToPilot)",
+    "Derived(YawRate)"
   ],
   "states": {
     "FlightMode": [

@@ -127,7 +127,8 @@ expression: digest(& import(stringify! (v8_mavicpro_2017)))
     "Obstacle(Front)",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)"
+    "Derived(EnergyUsed)",
+    "Derived(YawRate)"
   ],
   "states": {
     "Flag(AtDistanceLimit)": [

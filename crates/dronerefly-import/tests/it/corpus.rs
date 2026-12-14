@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use dronerefly_import::dji::{DjiImporter, Keychains};
 use dronerefly_import::{ImportContext, Importer};
 use dronerefly_model::cells::cell_health;
+use dronerefly_model::performance::{efficiency, yaw_response};
 use dronerefly_model::BatteryId;
 use serde_json::{json, Value};
 
@@ -112,6 +113,8 @@ fn corpus() {
             "version": log.meta.source.format_version,
             "summary": s,
             "cells": cells,
+            "yaw": yaw_response(&log),
+            "efficiency": efficiency(&log),
             "events": log.events.iter().fold(std::collections::BTreeMap::new(), |mut counts, e| {
                 *counts.entry(format!("{:?}", e.kind)).or_insert(0) += 1;
                 counts

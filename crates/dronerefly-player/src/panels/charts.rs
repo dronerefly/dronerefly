@@ -9,6 +9,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
+use dronerefly_model::performance::{yaw_response, Turn};
 use dronerefly_model::{
     alerts, Angle, BatteryChannel, BatteryId, Channel, Direction, FlightLog, Link, Quantity,
     RtkChannel, Stick,
@@ -58,6 +59,8 @@ pub enum Chart {
     Attitude,
     Gimbal,
     Sticks,
+    /// The yaw stick and how fast the heading turns, each turn's delay marked
+    YawResponse,
     Signal,
     Gps,
     Rtk,
@@ -229,6 +232,18 @@ const STICKS: &[Series] = &[
     series(Channel::Stick(Stick::Pitch), Hue::Green, "Pitch"),
     series(Channel::Stick(Stick::Roll), Hue::Blue, "Roll"),
 ];
+/// The stick in percent and the rate in degrees per second, on one scale: both near 100 in a
+/// turn
+const YAW_RESPONSE: &[Series] = &[
+    series(Channel::Stick(Stick::Yaw), Hue::Pink, "Stick"),
+    series(
+        Channel::Derived(dronerefly_model::Derived::YawRate),
+        Hue::Purple,
+        "Rate",
+    ),
+];
+/// The least the yaw response chart shows each side of 0: the stick's full travel
+const YAW_SHOWN: f64 = 100.0;
 const SIGNAL: &[Series] = &[
     series(Channel::Signal(Link::Uplink), Hue::Blue, "Up"),
     series(Channel::Signal(Link::Downlink), Hue::Teal, "Down"),
@@ -274,7 +289,7 @@ const OBSTACLES: &[Series] = &[
 
 impl Chart {
     /// The charts drawn as lines, every one but the states
-    const LINES: [Chart; 17] = [
+    const LINES: [Chart; 18] = [
         Chart::Height,
         Chart::Speed,
         Chart::Battery,
@@ -288,6 +303,7 @@ impl Chart {
         Chart::Attitude,
         Chart::Gimbal,
         Chart::Sticks,
+        Chart::YawResponse,
         Chart::Signal,
         Chart::Gps,
         Chart::Rtk,
@@ -311,6 +327,7 @@ impl Chart {
             Chart::Gimbal => "Gimbal",
             // Apart from the sticks instrument
             Chart::Sticks => "Stick inputs",
+            Chart::YawResponse => "Yaw response",
             Chart::Signal => "Radio link",
             Chart::Gps => "GPS",
             Chart::Rtk => "RTK precision",
@@ -336,6 +353,7 @@ impl Chart {
             Chart::Attitude => "attitude",
             Chart::Gimbal => "gimbal",
             Chart::Sticks => "sticks",
+            Chart::YawResponse => "yaw_response",
             Chart::Signal => "signal",
             Chart::Gps => "gps",
             Chart::Rtk => "rtk",
@@ -391,6 +409,7 @@ impl Chart {
             Chart::Attitude => ATTITUDE,
             Chart::Gimbal => GIMBAL,
             Chart::Sticks => STICKS,
+            Chart::YawResponse => YAW_RESPONSE,
             Chart::Signal => SIGNAL,
             Chart::Gps => GPS,
             Chart::Rtk => RTK,
@@ -416,10 +435,33 @@ impl Chart {
         match self {
             Chart::Height | Chart::Speed => 1,
             // In percent, rather than from -1 to 1
-            Chart::Battery | Chart::DistanceToHome | Chart::Sticks => 0,
+            Chart::Battery | Chart::DistanceToHome | Chart::Sticks | Chart::YawResponse => 0,
             _ => channel.info().precision.into(),
         }
     }
+}
+
+/// How far each side of 0 the yaw response chart shows: the stick's travel, or the heading's
+/// fastest turns in the air, but a glitch of the heading
+fn yaw_shown(flight: &FlightLog) -> f64 {
+    let in_air = |t: f64| {
+        flight
+            .phases
+            .iter()
+            .any(|(span, phase)| *phase != dronerefly_model::Phase::Ground && span.contains(&t))
+    };
+    let Some(rate) = flight.series(Channel::Derived(dronerefly_model::Derived::YawRate)) else {
+        return YAW_SHOWN;
+    };
+    let mut rates: Vec<f64> = (0..rate.len())
+        .filter(|&i| in_air(flight.timeline.t[i]))
+        .map(|i| rate.get(i).abs())
+        .filter(|v| v.is_finite())
+        .collect();
+    rates.sort_by(f64::total_cmp);
+    // The 99.5th percentile, up to the next 50
+    let fast = rates.get(rates.len() * 995 / 1000).copied().unwrap_or(0.0);
+    YAW_SHOWN.max((fast / 50.0).ceil() * 50.0)
 }
 
 /// Seconds as minutes and seconds
@@ -461,6 +503,9 @@ pub struct ChartsView {
     pyramids: Vec<(Channel, Pyramid)>,
     /// The lanes of the states
     lanes: Vec<Lane>,
+    /// The turns of the yaw response, and how far each side of 0 its chart shows
+    yaw_turns: Vec<Turn>,
+    yaw_shown: f64,
     /// The top of the lanes shown that their scroll bar asks for, from the next frame on
     lanes_top: Option<f64>,
     /// The charts whose scale the user set, by dragging it: theirs to keep and to move up and
@@ -526,17 +571,25 @@ impl ChartsView {
         }
         self.ground = None;
         let two = two_packs(flight);
-        self.pyramids = Chart::LINES
+        // A channel in two charts has its levels once
+        let channels: BTreeSet<Channel> = Chart::LINES
             .iter()
             .chain(&[Chart::Cells(2)])
             .flat_map(|chart| chart.series(two))
             .map(|s| s.channel)
+            .collect();
+        self.pyramids = channels
+            .into_iter()
             .filter_map(|channel| {
                 let series = flight.series(channel).filter(|s| s.has_values())?;
                 Some((channel, Pyramid::new(&flight.timeline, series)))
             })
             .collect();
         self.lanes = states::lanes(flight);
+        self.yaw_turns = yaw_response(flight)
+            .map(|yaw| yaw.turns)
+            .unwrap_or_default();
+        self.yaw_shown = yaw_shown(flight);
         self.scaled.clear();
         self.span = FOLLOW_SPAN;
         self.playhead = None;
@@ -745,6 +798,13 @@ pub fn ui(
                 .formatter(|mark, _| format!("{:.2}", mark.value))
                 .label_spacing(egui::Rangef::new(14.0, 20.0))
                 .min_thickness(36.0)])
+    } else if chart == Chart::YawResponse {
+        // 0 in the middle, the turns to the left under it and to the right over it
+        plot.auto_bounds([false, false])
+            .default_y_bounds(-view.yaw_shown, view.yaw_shown)
+            .custom_y_axes(vec![axis(AxisHints::new_y())
+                .label_spacing(egui::Rangef::new(14.0, 20.0))
+                .min_thickness(36.0)])
     } else if chart == Chart::Obstacles {
         let length = |meters| units.convert(Quantity::Length, meters);
         plot.auto_bounds([false, false])
@@ -767,6 +827,7 @@ pub fn ui(
                 | Chart::Battery
                 | Chart::Obstacles
                 | Chart::CellDeviation
+                | Chart::YawResponse
         );
     let lane_count = view.lanes.len();
     let lanes_top = view.lanes_top.take();
@@ -876,6 +937,37 @@ pub fn ui(
                     .fill_color(color.gamma_multiply(0.1))
                     .stroke(egui::Stroke::NONE)
                     .allow_hover(false),
+                );
+            }
+        }
+        if chart == Chart::YawResponse {
+            // Each turn measured: a band from the stick leaving the center to the heading
+            // turning, under the lines, its delay at the top
+            let (low, high) = (bounds.min()[1], bounds.max()[1]);
+            let shown = view
+                .yaw_turns
+                .iter()
+                .filter(|turn| turn.t + turn.delay >= from && turn.t <= to);
+            for turn in shown {
+                let (start, end) = (turn.t, turn.t + turn.delay);
+                plot_ui.polygon(
+                    Polygon::new(
+                        "turn",
+                        PlotPoints::new(vec![[start, low], [end, low], [end, high], [start, high]]),
+                    )
+                    .id(("turn", start.to_bits()))
+                    .fill_color(theme::hue(Hue::Pink).gamma_multiply(0.15))
+                    .stroke(egui::Stroke::NONE)
+                    .allow_hover(false),
+                );
+                let delay = egui::RichText::new(format!("{:.2} s", turn.delay))
+                    .size(10.0)
+                    .color(theme::ink_3());
+                plot_ui.text(
+                    egui_plot::Text::new("delay", egui_plot::PlotPoint::new(start, high), delay)
+                        .id(("delay", start.to_bits()))
+                        .anchor(egui::Align2::LEFT_TOP)
+                        .allow_hover(false),
                 );
             }
         }

@@ -125,7 +125,8 @@ expression: digest(& import(stringify! (v11_spark)))
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
     "Derived(EnergyUsed)",
-    "Derived(DistanceToPilot)"
+    "Derived(DistanceToPilot)",
+    "Derived(YawRate)"
   ],
   "states": {
     "Flag(LowBattery)": [

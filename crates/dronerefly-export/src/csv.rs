@@ -81,6 +81,7 @@ fn column(channel: Channel) -> String {
         Quantity::Coordinate | Quantity::Angle => "deg",
         Quantity::Length => "m",
         Quantity::Speed => "m_s",
+        Quantity::AngularSpeed => "deg_s",
         Quantity::Voltage => "v",
         Quantity::Current => "a",
         Quantity::Temperature => "c",

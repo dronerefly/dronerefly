@@ -106,7 +106,8 @@ expression: digest(& import(stringify! (v8_mavic2enterprise)))
     "Obstacle(Back)",
     "NearbyAircraft",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)"
+    "Derived(EnergyUsed)",
+    "Derived(YawRate)"
   ],
   "states": {
     "Flag(CompassError)": [

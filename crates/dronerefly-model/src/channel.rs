@@ -241,6 +241,8 @@ pub enum Derived {
     GroundHeight,
     /// Meters, horizontal, from the pilot's device
     DistanceToPilot,
+    /// Degrees per second the heading turns, clockwise positive
+    YawRate,
 }
 
 /// What a channel measures, to show it in the user's units
@@ -254,6 +256,8 @@ pub enum Quantity {
     Speed,
     /// Degrees
     Angle,
+    /// Degrees per second
+    AngularSpeed,
     /// Volts
     Voltage,
     /// Amperes
@@ -281,6 +285,7 @@ impl Quantity {
             Quantity::Coordinate | Quantity::Angle => "°",
             Quantity::Length => "m",
             Quantity::Speed => "m/s",
+            Quantity::AngularSpeed => "°/s",
             Quantity::Voltage => "V",
             Quantity::Current => "A",
             Quantity::Temperature => "°C",
@@ -352,6 +357,7 @@ impl Channel {
             Derived(self::Derived::Speed3d) => (Quantity::Speed, 1),
             Derived(self::Derived::BatteryPower) => (Quantity::Power, 0),
             Derived(self::Derived::EnergyUsed) => (Quantity::Energy, 2),
+            Derived(self::Derived::YawRate) => (Quantity::AngularSpeed, 0),
             Derived(
                 self::Derived::HeightAboveGround
                 | self::Derived::GroundHeight
@@ -486,6 +492,7 @@ impl Channel {
             Derived(self::Derived::HeightAboveGround) => "Height above ground".into(),
             Derived(self::Derived::GroundHeight) => "Ground height".into(),
             Derived(self::Derived::DistanceToPilot) => "Distance to pilot".into(),
+            Derived(self::Derived::YawRate) => "Yaw rate".into(),
         }
     }
 
@@ -630,6 +637,9 @@ impl Channel {
             }
             Derived(self::Derived::DistanceToPilot) => {
                 "How far the aircraft is from the pilot's device, horizontally."
+            }
+            Derived(self::Derived::YawRate) => {
+                "How fast the nose turns, right positive, computed from the heading."
             }
         }
     }

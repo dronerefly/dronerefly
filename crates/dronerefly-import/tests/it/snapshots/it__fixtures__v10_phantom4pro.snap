@@ -118,7 +118,8 @@ expression: digest(& import(stringify! (v10_phantom4pro)))
     "Obstacle(Back)",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)"
+    "Derived(EnergyUsed)",
+    "Derived(YawRate)"
   ],
   "states": {
     "Flag(AvoidingObstacle)": [

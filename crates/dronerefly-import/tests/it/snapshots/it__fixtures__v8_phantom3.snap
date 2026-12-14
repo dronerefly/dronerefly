@@ -116,7 +116,8 @@ expression: digest(& import(stringify! (v8_phantom3)))
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
     "Derived(EnergyUsed)",
-    "Derived(DistanceToPilot)"
+    "Derived(DistanceToPilot)",
+    "Derived(YawRate)"
   ],
   "states": {
     "FlightMode": [
