@@ -1021,7 +1021,7 @@ impl Viewer {
         if !self.has(Feature::Timeline) {
             return;
         }
-        for call in timeline::ui(&self.session, self.units, ui) {
+        for call in timeline::ui(&self.session, ui) {
             self.run(call);
         }
     }

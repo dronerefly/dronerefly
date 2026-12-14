@@ -9,7 +9,6 @@ use serde_json::json;
 use crate::theme;
 use crate::ui::icons::Icon;
 use crate::ui::widgets;
-use crate::units::Units;
 
 /// The radius of the playhead on the time bar
 const KNOB_RADIUS: f32 = 6.0;
@@ -25,7 +24,7 @@ pub const SPEEDS: [(f64, &str); 6] = [
 ];
 
 /// Draws the timeline, and gives the commands it asks for
-pub fn ui(session: &Session, units: Units, ui: &mut Ui) -> Vec<Call> {
+pub fn ui(session: &Session, ui: &mut Ui) -> Vec<Call> {
     let flight = session.flight().cloned();
     let mut calls = Vec::new();
     ui.add_enabled_ui(flight.is_some(), |ui| {
@@ -37,6 +36,9 @@ pub fn ui(session: &Session, units: Units, ui: &mut Ui) -> Vec<Call> {
             } else {
                 "Shift+"
             };
+            // The three buttons side by side, without room between them
+            let spacing = ui.spacing().item_spacing.x;
+            ui.spacing_mut().item_spacing.x = 0.0;
             let tip = format!("Previous event ({shift}←)");
             if widgets::icon_button(ui, Icon::Previous, &tip).clicked() {
                 calls.push(Call::new(
@@ -59,15 +61,13 @@ pub fn ui(session: &Session, units: Units, ui: &mut Ui) -> Vec<Call> {
                     json!({ "direction": "next" }),
                 ));
             }
+            ui.spacing_mut().item_spacing.x = spacing;
+            ui.add_space(4.0);
 
             let (start, end) = flight
                 .as_deref()
                 .map_or((0.0, 0.0), |f| (first(f), last(f)));
-            let clock = format!(
-                "{} / {}",
-                clock(session.playhead() - start),
-                clock(end - start)
-            );
+            let clock = elapsed(session.playhead() - start, end - start);
             ui.label(
                 egui::RichText::new(clock)
                     .font(theme::mono(13.0))
@@ -88,7 +88,7 @@ pub fn ui(session: &Session, units: Units, ui: &mut Ui) -> Vec<Call> {
                     ));
                 }
                 ui.add_space(8.0);
-                if let Some(t) = scrubber(ui, flight.as_deref(), session.playhead(), units) {
+                if let Some(t) = scrubber(ui, flight.as_deref(), session.playhead()) {
                     calls.push(Call::new("playback_seek", json!({ "t": t })));
                 }
             });
@@ -98,7 +98,7 @@ pub fn ui(session: &Session, units: Units, ui: &mut Ui) -> Vec<Call> {
 }
 
 /// The time bar and the playhead. Returns the time clicked or dragged to.
-fn scrubber(ui: &mut Ui, flight: Option<&FlightLog>, playhead: f64, units: Units) -> Option<f64> {
+fn scrubber(ui: &mut Ui, flight: Option<&FlightLog>, playhead: f64) -> Option<f64> {
     let size = Vec2::new(ui.available_width(), theme::CONTROL_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     response
@@ -141,7 +141,7 @@ fn scrubber(ui: &mut Ui, flight: Option<&FlightLog>, playhead: f64, units: Units
     };
     if let Some(pointer) = pointer {
         let x = pointer.x.clamp(bar.left(), bar.right());
-        response = hover(ui, response, flight, bar, x, start..end, units);
+        response = hover(ui, response, bar, x, start..end);
     }
     if response.dragged() {
         // Kept while the drag goes beyond the bar
@@ -155,20 +155,16 @@ fn scrubber(ui: &mut Ui, flight: Option<&FlightLog>, playhead: f64, units: Units
     None
 }
 
-/// Under the pointer: the event near it, else the time, with a mark on the bar
+/// Under the pointer: the time, with a mark on the bar
 fn hover(
     ui: &Ui,
     response: egui::Response,
-    flight: &FlightLog,
     bar: Rect,
     x: f32,
     span: std::ops::Range<f64>,
-    units: Units,
 ) -> egui::Response {
     let std::ops::Range { start, end } = span;
-    let t_of =
-        |x: f32| start + f64::from((x - bar.left()) / bar.width()).clamp(0.0, 1.0) * (end - start);
-    let x_of = |t: f64| bar.left() + ((t - start) / (end - start)) as f32 * bar.width();
+    let t = start + f64::from((x - bar.left()) / bar.width()).clamp(0.0, 1.0) * (end - start);
     ui.painter().line_segment(
         [
             egui::pos2(x, bar.top() - 3.0),
@@ -176,15 +172,6 @@ fn hover(
         ],
         Stroke::new(1.0, theme::ink_3()),
     );
-    let near = flight
-        .events
-        .iter()
-        .map(|e| (e, (x_of(e.t) - x).abs()))
-        .filter(|(_, d)| *d <= EVENT_HOVER_DISTANCE)
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(e, _)| e);
-    let t = near.map_or_else(|| t_of(x), |e| e.t);
-    let time = clock(t - start);
     // At once and while the pointer moves, not after it rests as egui's tooltips do; centered
     // above the bar at the pointer
     let mut tooltip = egui::Tooltip::for_widget(&response);
@@ -194,34 +181,14 @@ fn hover(
         .align(egui::RectAlign::TOP)
         .align_alternatives(&[]);
     tooltip.show(|ui| {
-        let mono = theme::mono(11.0);
-        match near {
-            Some(event) => {
-                let text = crate::panels::event_text(event, units);
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(time).font(mono).color(theme::ink_3()));
-                    ui.label(egui::RichText::new(text).color(severity_color(event.severity)));
-                });
-            }
-            None => {
-                ui.label(egui::RichText::new(time).font(mono).color(theme::ink()));
-            }
-        }
+        let time = clock(t - start);
+        ui.label(
+            egui::RichText::new(time)
+                .font(theme::mono(11.0))
+                .color(theme::ink()),
+        );
     });
     response
-}
-
-/// How close to an event, in points, the pointer shows it
-const EVENT_HOVER_DISTANCE: f32 = 5.0;
-
-/// The color of an event, by how much it matters
-fn severity_color(severity: dronerefly_model::Severity) -> egui::Color32 {
-    match severity {
-        dronerefly_model::Severity::Info => theme::ink_2(),
-        dronerefly_model::Severity::Caution => theme::ink(),
-        dronerefly_model::Severity::Warning => theme::warning(),
-        dronerefly_model::Severity::Critical => theme::error(),
-    }
 }
 
 fn first(flight: &FlightLog) -> f64 {
@@ -230,6 +197,13 @@ fn first(flight: &FlightLog) -> f64 {
 
 fn last(flight: &FlightLog) -> f64 {
     flight.timeline.t.last().copied().unwrap_or(0.0)
+}
+
+/// The time at the playhead over the flight's duration, the first as wide as the second: the
+/// clock keeps its width as the minutes gain a digit, and what is beside it its place
+fn elapsed(at: f64, duration: f64) -> String {
+    let total = clock(duration);
+    format!("{:>width$} / {total}", clock(at), width = total.len())
 }
 
 /// `m:ss`, or `h:mm:ss` past an hour
@@ -245,7 +219,15 @@ pub fn clock(seconds: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::clock;
+    use super::{clock, elapsed};
+
+    #[test]
+    fn the_clock_keeps_its_width_as_the_minutes_gain_a_digit() {
+        assert_eq!(elapsed(599.0, 951.0), " 9:59 / 15:51");
+        assert_eq!(elapsed(600.0, 951.0), "10:00 / 15:51");
+        assert_eq!(elapsed(5.0, 3725.0), "   0:05 / 1:02:05");
+        assert_eq!(elapsed(5.0, 65.0), "0:05 / 1:05");
+    }
 
     #[test]
     fn clock_reads_minutes_then_hours() {
