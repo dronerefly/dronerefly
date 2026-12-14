@@ -1903,6 +1903,7 @@ name = "dronerefly-scene"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "epaint",
  "image",
  "naga",
  "wgpu",

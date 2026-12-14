@@ -1,21 +1,34 @@
-//! The names of the map over the scene, drawn by egui where `dronerefly_scene::labels` places
-//! them: this module lays out each name in its font and writes it, with the land's color
-//! around its letters.
+//! The names of the map over the scene: `dronerefly_scene::labels` places them and writes
+//! them in the viewer's fonts, and the scene's renderer draws them over the scene's image.
 
+use std::sync::OnceLock;
+
+use dronerefly_scene::geo::TileId;
 use dronerefly_scene::globe::Globe;
-use dronerefly_scene::labels::{self, Labels, Letters, Sight};
-use dronerefly_scene::vector::drawing::{Label, LabelKind};
+use dronerefly_scene::labels::{Labels, Names, Sight, Typeface};
+use dronerefly_scene::vector::drawing::Label;
 use dronerefly_scene::vector::style::Palette;
-use dronerefly_scene::{geo::TileId, OrbitCamera};
-use egui::{Align2, Color32, FontId, Pos2, Rect};
+use dronerefly_scene::{OrbitCamera, Renderer};
+use egui::Rect;
 
-/// Draws the names of the map over the scene in `rect`: see [`Labels::place`]. Gives whether
-/// to draw again: some are still fading, or wait to be placed.
+use crate::theme;
+
+/// The fonts of the names, the same for every map
+pub(super) fn typeface() -> Typeface {
+    static SHARED: OnceLock<Typeface> = OnceLock::new();
+    SHARED
+        .get_or_init(|| Typeface::new(theme::map_faces()))
+        .clone()
+}
+
+/// Draws the names of the map over the scene `id` in `rect`: see [`Labels::place`]. Gives
+/// whether to draw again: some are still fading, or wait to be placed.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     labels: &mut Labels,
     painter: &egui::Painter,
     rect: Rect,
+    id: u64,
     camera: &OrbitCamera,
     globe: &Globe,
     height_at: &dyn Fn([f64; 2]) -> Option<f32>,
@@ -24,73 +37,58 @@ pub(super) fn draw(
     names: &[(TileId, Label)],
     now: f64,
 ) -> bool {
-    let measure = |text: &str, kind: LabelKind| measure(painter, text, kind);
     let sight = Sight {
+        origin: rect.min.into(),
         size: [rect.width(), rect.height()],
         scale: painter.ctx().pixels_per_point(),
         camera,
         globe,
         height_at,
         fog,
-        measure: &measure,
+        palette,
     };
     let placed = labels.place(&sight, names, now);
-    for name in &placed.names {
-        write(painter, rect.min, palette, name);
-    }
+    painter.add(egui_wgpu::Callback::new_paint_callback(
+        rect,
+        NamesCallback {
+            id,
+            names: labels.write(&sight, &placed),
+        },
+    ));
     placed.again
 }
 
-fn font(kind: LabelKind) -> FontId {
-    FontId::proportional(labels::points(kind))
+/// Puts the names on the GPU in `prepare`, then draws them over the scene's image in `paint`
+struct NamesCallback {
+    id: u64,
+    names: Names,
 }
 
-/// A name laid out on one line, letter by letter
-fn measure(painter: &egui::Painter, text: &str, kind: LabelKind) -> Letters {
-    let galley = painter.layout_no_wrap(text.to_owned(), font(kind), Color32::WHITE);
-    let letters = galley.rows.first().map_or_else(Vec::new, |row| {
-        row.glyphs
-            .iter()
-            .map(|glyph| {
-                (
-                    glyph.chr,
-                    glyph.pos.x + glyph.advance_width / 2.0,
-                    glyph.advance_width,
-                )
-            })
-            .collect()
-    });
-    Letters {
-        size: galley.size().into(),
-        letters,
+impl egui_wgpu::CallbackTrait for NamesCallback {
+    #[profiling::function]
+    fn prepare(
+        &self,
+        device: &egui_wgpu::wgpu::Device,
+        queue: &egui_wgpu::wgpu::Queue,
+        _screen: &egui_wgpu::ScreenDescriptor,
+        _encoder: &mut egui_wgpu::wgpu::CommandEncoder,
+        resources: &mut egui_wgpu::CallbackResources,
+    ) -> Vec<egui_wgpu::wgpu::CommandBuffer> {
+        if let Some(renderer) = resources.get_mut::<Renderer>() {
+            renderer.write(device, queue, self.id, &self.names);
+        }
+        Vec::new()
     }
-}
 
-/// Writes a name, letter by letter, each turned around its middle, with the color of the land
-/// around its letters: read on roads and water alike
-fn write(painter: &egui::Painter, origin: Pos2, palette: Palette, name: &labels::Written) {
-    let (ink, around) = palette.label(name.kind == LabelKind::Water);
-    let color = |[r, g, b, _]: [u8; 4]| Color32::from_rgb(r, g, b).gamma_multiply(name.opacity);
-    let (ink, around) = (color(ink), color(around));
-    let font = font(name.kind);
-    for (text, at, angle) in &name.letters {
-        if text.trim().is_empty() {
-            continue;
+    #[profiling::function]
+    fn paint(
+        &self,
+        _info: egui::PaintCallbackInfo,
+        render_pass: &mut egui_wgpu::wgpu::RenderPass<'static>,
+        resources: &egui_wgpu::CallbackResources,
+    ) {
+        if let Some(renderer) = resources.get::<Renderer>() {
+            renderer.paint_names(render_pass, self.id);
         }
-        let at = origin + egui::Vec2::from(*at);
-        // In any color: each copy has its own, and a name that fades is laid out once
-        let galley = painter.layout_no_wrap(text.clone(), font.clone(), Color32::WHITE);
-        let copy = |offset: (f32, f32), color: Color32| {
-            let corner = at - galley.size() / 2.0 + egui::vec2(offset.0, offset.1);
-            painter.add(
-                egui::epaint::TextShape::new(corner, galley.clone(), color)
-                    .with_override_text_color(color)
-                    .with_angle_and_anchor(*angle, Align2::CENTER_CENTER),
-            );
-        };
-        for offset in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
-            copy(offset, around);
-        }
-        copy((0.0, 0.0), ink);
     }
 }

@@ -8,6 +8,7 @@ mod draw;
 mod frame;
 mod gpu;
 mod map;
+mod names;
 mod pipelines;
 mod view;
 
@@ -88,6 +89,8 @@ pub struct Renderer {
     /// The photos' pinholes, one instance each
     photos: wgpu::RenderPipeline,
     blit: wgpu::RenderPipeline,
+    /// The names of the map, over the image of a view in the host's frame
+    names: wgpu::RenderPipeline,
     /// The sky, behind everything
     sky: wgpu::RenderPipeline,
     /// The stars behind the globe, one instance each, over the sky

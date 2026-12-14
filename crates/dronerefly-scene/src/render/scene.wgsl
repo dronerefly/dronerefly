@@ -642,6 +642,41 @@ fn fs_star(in: StarOut) -> @location(0) vec4<f32> {
     return vec4<f32>(in.light * glow, 0.0);
 }
 
+// The names of the map, over the image of the view: a corner of a letter, placed on the view
+// by its host, with where it is in the image of the glyphs and its color. The color and the
+// glyph are in sRGB, their alpha in their colors, and so is what they are drawn over.
+
+struct NameOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) color: vec4<f32>,
+};
+
+@vertex
+fn vs_name(
+    @location(0) at: vec2<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) color: vec4<f32>,
+) -> NameOut {
+    var out: NameOut;
+    out.clip = vec4<f32>(at, 0.0, 1.0);
+    out.uv = uv;
+    out.color = color;
+    return out;
+}
+
+@fragment
+fn fs_name_gamma(in: NameOut) -> @location(0) vec4<f32> {
+    return in.color * textureSample(image, image_sampler, in.uv);
+}
+
+// Onto a frame that turns linear light to sRGB itself
+@fragment
+fn fs_name_linear(in: NameOut) -> @location(0) vec4<f32> {
+    let c = in.color * textureSample(image, image_sampler, in.uv);
+    return vec4<f32>(linear(c.rgb), c.a);
+}
+
 @fragment
 fn fs_blit_linear(in: BlitOut) -> @location(0) vec4<f32> {
     return textureSample(image, image_sampler, in.uv);

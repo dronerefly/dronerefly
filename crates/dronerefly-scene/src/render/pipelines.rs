@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use super::gpu::{heights_group, image_group, upload_heights, upload_image, COLOR, DEPTH, SAMPLES};
 use super::Renderer;
 use crate::buildings::BuildingVertex;
+use crate::labels::NameVertex;
 use crate::land::GridVertex;
 use crate::mesh::SolidVertex;
 use crate::stars::StarInstance;
@@ -452,6 +453,53 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
+        // Over what is there, both in sRGB with their alpha in their colors
+        let over = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::OneMinusDstAlpha,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+        };
+        let name_attributes = attributes(&[Float32x2, Float32x2, Unorm8x4]);
+        let names = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("dronerefly-scene names"),
+            layout: Some(&blit_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_name"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<NameVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &name_attributes,
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some(if target.is_srgb() {
+                    "fs_name_linear"
+                } else {
+                    "fs_name_gamma"
+                }),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: target,
+                    blend: Some(over),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("dronerefly-scene"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -484,6 +532,7 @@ impl Renderer {
             tinted,
             photos,
             blit,
+            names,
             sky,
             stars,
             star_instances: Default::default(),

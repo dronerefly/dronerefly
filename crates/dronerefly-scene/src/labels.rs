@@ -1,6 +1,7 @@
-//! Where the names of the map stand over the scene, kept steady as the view moves. Its host
-//! lays out each name in its font ([`Letters`]) and draws what [`Labels::place`] gives, each
-//! frame: this module has no UI code.
+//! Where the names of the map stand over the scene, kept steady as the view moves, and what
+//! the renderer draws of them. Each frame, [`Labels::place`] gives the names of a view and
+//! [`Labels::write`] their letters, which [`crate::Renderer::write`] takes; their fonts are
+//! their host's ([`Typeface`]).
 //!
 //! - a road's name stands only at anchors fixed along its road in its tile, a step apart, so
 //!   that it stays on the land as the view pans, rather than sliding along the part of the road
@@ -20,12 +21,19 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::camera::{Lens, OrbitCamera};
 use crate::geo::{Local, TileId};
 use crate::globe::Globe;
 use crate::math::Vec3;
 use crate::vector::drawing::{Label, LabelKind};
+use crate::vector::style::Palette;
+
+mod typeface;
+
+pub(crate) use typeface::NameVertex;
+pub use typeface::{Face, Names, Typeface};
 
 /// Points kept clear around a name of the map
 const LABEL_ROOM: f32 = 6.0;
@@ -53,7 +61,7 @@ const TAKEN_CELL: f32 = 96.0;
 const SEEN_LEAST: f32 = 0.15;
 
 /// The size of a name of the kind, in points
-pub fn points(kind: LabelKind) -> f32 {
+fn points(kind: LabelKind) -> f32 {
     match kind {
         LabelKind::City => 15.0,
         LabelKind::Town => 13.0,
@@ -63,17 +71,20 @@ pub fn points(kind: LabelKind) -> f32 {
     }
 }
 
-/// A name as its host laid it out on one line, in points, at the size [`points`] gives its kind
+/// A name laid out on one line, in points, at the size [`points`] gives its kind
 #[derive(Debug, Clone, PartialEq)]
-pub struct Letters {
+struct Letters {
     /// Its width and height
-    pub size: [f32; 2],
+    size: [f32; 2],
     /// Each letter: where its middle is from the name's left end, and its width
-    pub letters: Vec<(char, f32, f32)>,
+    letters: Vec<(char, f32, f32)>,
 }
 
 /// The view the names stand on
 pub struct Sight<'a> {
+    /// Where the view's top-left corner is on its host's surface, in points: the letters are
+    /// drawn on the pixels of the surface
+    pub origin: [f32; 2],
     /// The view's width and height, in points
     pub size: [f32; 2],
     /// Pixels per point: the names are laid out again when it changes
@@ -85,8 +96,8 @@ pub struct Sight<'a> {
     pub height_at: &'a dyn Fn([f64; 2]) -> Option<f32>,
     /// The two distances from the camera's target between which the names fade with the land
     pub fog: [f32; 2],
-    /// Lays out a name of a kind, once for a text until `scale` changes
-    pub measure: &'a dyn Fn(&str, LabelKind) -> Letters,
+    /// The map's: the names are written in its colors
+    pub palette: Palette,
 }
 
 /// A name to draw in this frame
@@ -143,8 +154,11 @@ impl State {
 }
 
 /// The names of the map between frames
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Labels {
+    typeface: Typeface,
+    /// Names this view among those of its typeface
+    id: u64,
     states: HashMap<Key, State>,
     /// The names shown at the last placing, or still fading: all there is to draw until the
     /// next one
@@ -209,6 +223,8 @@ impl Standing {
 /// The view as the names are placed on it in a frame
 struct Viewing<'a> {
     sight: &'a Sight<'a>,
+    typeface: Typeface,
+    id: u64,
     lens: Lens,
     laid: RefCell<Laid>,
 }
@@ -240,7 +256,12 @@ impl Viewing<'_> {
         if laid.values().map(HashMap::len).sum::<usize>() >= LAID_KEPT {
             laid.clear();
         }
-        let letters = Rc::new((self.sight.measure)(&label.text, label.kind));
+        let letters = Rc::new(self.typeface.measure(
+            self.id,
+            self.sight.scale,
+            &label.text,
+            label.kind,
+        ));
         laid.entry(label.kind)
             .or_default()
             .insert(label.text.clone(), letters.clone());
@@ -343,7 +364,42 @@ impl Viewing<'_> {
     }
 }
 
+impl Drop for Labels {
+    fn drop(&mut self) {
+        self.typeface.forget(self.id);
+    }
+}
+
 impl Labels {
+    /// The names of a view, written in a typeface
+    pub fn new(typeface: Typeface) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self {
+            typeface,
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            states: HashMap::new(),
+            shown: Vec::new(),
+            laid: Laid::new(),
+            scale: 0.0,
+            frame: 0,
+            time: None,
+            placed: None,
+        }
+    }
+
+    /// The names placed in a frame as the renderer draws them, on the view they were placed
+    /// on: letter by letter, each turned around its middle, with the color of the land around
+    /// it, so that it reads on roads and water alike
+    pub fn write(&self, sight: &Sight, placed: &Placed) -> Names {
+        let page = typeface::Page {
+            origin: sight.origin,
+            size: sight.size,
+            scale: sight.scale,
+            palette: sight.palette,
+        };
+        self.typeface.write(self.id, &page, &placed.names)
+    }
+
     /// Where the names of the map stand in this frame, `now` in seconds, each over its place
     /// on the land: the ones that matter the most first, and none over another; the roads'
     /// last, each following its road letter by letter, again and again along a long one,
@@ -359,8 +415,11 @@ impl Labels {
             self.scale = sight.scale;
             self.laid.clear();
         }
+        self.typeface.begin(self.id, sight.palette);
         let viewing = Viewing {
             sight,
+            typeface: self.typeface.clone(),
+            id: self.id,
             lens: sight.camera.lens(sight.size),
             laid: RefCell::new(std::mem::take(&mut self.laid)),
         };
@@ -953,7 +1012,7 @@ mod tests {
 
     #[test]
     fn a_name_keeps_its_state_from_a_tile_to_another_of_another_zoom() {
-        let mut labels = Labels::default();
+        let mut labels = Labels::new(Typeface::new(Vec::new()));
         let tile = TileId {
             z: 14,
             x: 13000,

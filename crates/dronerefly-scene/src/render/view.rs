@@ -236,6 +236,8 @@ pub(super) struct View {
     pub(super) slots: Slots,
     /// The frame its image shows
     pub(super) drawn: Option<Frame>,
+    /// The names of the map over its image
+    pub(super) names: super::names::NamesGpu,
 }
 
 /// One uniform slot per draw
@@ -305,6 +307,7 @@ impl View {
             target: None,
             slots: renderer.slots(device),
             drawn: None,
+            names: Default::default(),
         }
     }
 

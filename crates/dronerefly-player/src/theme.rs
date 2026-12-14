@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use dronerefly_model::{BatteryChannel, Channel, Derived, Flag, StateCategory, StateValue};
+use dronerefly_scene::labels::Face;
 use egui::epaint::text::VariationCoords;
 use egui::epaint::Shadow;
 use egui::{
@@ -317,6 +318,25 @@ const SEMIBOLD: &str = "semibold";
 /// Variable fonts cut down for the web build: see `assets/fonts/README.md`
 const INTER: &[u8] = include_bytes!("../assets/fonts/Inter-Variable.ttf");
 const GEIST_MONO: &[u8] = include_bytes!("../assets/fonts/GeistMono-Variable.ttf");
+
+/// The fonts the names of the map are written in, as the text of the viewer: Inter, then
+/// egui's own for the characters it doesn't have
+pub(crate) fn map_faces() -> Vec<Face> {
+    let own = FontDefinitions::default();
+    let mut faces = vec![Face::new(INTER).axis(*b"wght", 400.0)];
+    let behind = own.families.get(&FontFamily::Proportional);
+    for name in behind.into_iter().flatten() {
+        if let Some(data) = own.font_data.get(name) {
+            faces.push(Face {
+                bytes: data.font.clone(),
+                index: data.index,
+                axes: Vec::new(),
+                scale: data.tweak.scale,
+            });
+        }
+    }
+    faces
+}
 
 /// Inter for text and Geist Mono for numbers and labels, each at the weights we use. egui's
 /// own fonts stay behind them, for the characters they don't have.
