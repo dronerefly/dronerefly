@@ -1,11 +1,10 @@
-//! The globe: the scene on a sphere when the camera is far, as MapLibre's globe draws its tiles
-//! with the vertical perspective at low zooms and turns into Mercator from zoom 12, over more
-//! zooms than it does.
+//! The globe: the scene on a sphere when the camera is far, its tiles drawn with the vertical
+//! perspective at low zooms, turning into Mercator up to zoom 12.
 //!
 //! The sphere is laid out in the frame of the view: east, north and up from the place it touches
 //! the land, the camera's target, the center of the Earth `EARTH_RADIUS` meters under it. There a meter of the
-//! sphere is a meter of Mercator at the place, as MapLibre scales its globe so that zoom levels
-//! match at the center: near the place the two coincide, and the same camera looks at both.
+//! sphere is a meter of Mercator at the place: near the place the two coincide, and the same
+//! camera looks at both.
 //! Between them, a point is drawn a share of the way from where Mercator puts it to where the
 //! sphere does.
 
@@ -16,7 +15,7 @@ use crate::geo::{mercator, mercator_inverse, Local, EARTH_RADIUS};
 use crate::math::{self, DVec3, Vec3};
 
 /// The zooms of a map of tiles of 512 pixels between which the sphere turns into Mercator:
-/// from zoom 12 as MapLibre's globe, but over three zooms where it takes one. The sphere takes
+/// from 9 to 12, three zooms rather than one. The sphere takes
 /// the far land down a tilted view as fast as the zooms between go by: over one, a quick zoom
 /// out passed it in a few frames, the land far off dropping then stopping at once, a jolt.
 pub const ZOOMS: (f64, f64) = (9.0, 12.0);
@@ -66,8 +65,8 @@ pub fn tilt_shown(local: &Local, distance: f32, size: [f32; 2]) -> f32 {
 }
 
 /// Zooms a camera by `factor`, within `limits`, toward the land under `pointer` on a view
-/// `size` points wide and high, as drawn, on the globe as far as the view is on it, as
-/// MapLibre's globe zooms. Exactly: the place under the pointer found on the land as drawn,
+/// `size` points wide and high, as drawn, on the globe as far as the view is on it.
+/// Exactly: the place under the pointer found on the land as drawn,
 /// then the camera's target turned around the globe by as much as the place under the pointer
 /// is off it, until it is under it again. Roughly: the target moved toward the place by the
 /// share the zoom brings the view closer, its way round the globe the shorter the farther the
@@ -205,7 +204,7 @@ fn unit((lat, lon): (f64, f64)) -> DVec3 {
     [cos_lat * cos_lon, cos_lat * sin_lon, sin_lat]
 }
 
-/// MapLibre's globe zoom: past how far over the sphere, in its radii, the way to the place
+/// The zoom on the globe: past how far over the sphere, in its radii, the way to the place
 /// under the pointer slows the zoom's move toward it, and how sharply
 const SLOW_ABOVE: f64 = 0.3;
 const SLOW_SHARPNESS: f64 = 0.5;
@@ -309,8 +308,8 @@ impl Globe {
     }
 
     /// Whether a point of the view's frame is on the camera's side of the sphere: always, in
-    /// Mercator, or until the view is mostly the sphere, as MapLibre hides the far side only
-    /// in the last part of its transition
+    /// Mercator, or until the view is mostly the sphere: the far side hides only in the
+    /// second half of the transition
     pub fn faces(&self, camera: &OrbitCamera, point: DVec3) -> bool {
         if self.transition <= 0.5 {
             return true;

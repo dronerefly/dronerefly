@@ -1,4 +1,4 @@
-//! The tiles of land a view draws, chosen from its camera as MapLibre chooses its tiles: a
+//! The tiles of land a view draws, chosen from its camera: a
 //! quadtree from a few tiles around where the camera looks, each split while its pixels look
 //! larger than about one of the screen, out to where the land fades into the background. The
 //! host fetches what the tiles chosen need, and forgets what no view uses: the land is there
@@ -412,7 +412,7 @@ pub fn choose(
     chosen
 }
 
-/// Covers a tile with what is there: itself; else, as MapLibre keeps a tile's children while
+/// Covers a tile with what is there: itself; else, while
 /// it comes, those of its descendants down `depth` zooms that are there, each part of it
 /// without them from its nearest ancestor there; else all of it from that ancestor. Zooming
 /// out would otherwise show the land sharp a moment ago coarser than it was, until its tiles

@@ -146,9 +146,8 @@ impl OrbitCamera {
 
     /// Keeps the eye `clearance` meters above the land around it: where it would go under, it
     /// stops on the land, tilted as little more as keeps it over, at its distance from its
-    /// target, so that tilting down further does nothing, as MapLibre's camera stops on the
-    /// terrain. The land is taken a little around the eye, so that a slope beside it doesn't
-    /// come into the view.
+    /// target, so that tilting down further does nothing. The land is taken a little around
+    /// the eye, so that a slope beside it doesn't come into the view.
     pub fn keep_above(&mut self, ground: impl Fn(Vec3) -> f32, clearance: f32) {
         let around = (self.near() * 4.0).max(2.0);
         let clear = |camera: &OrbitCamera| {

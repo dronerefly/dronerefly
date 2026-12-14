@@ -87,7 +87,7 @@ fn place(at: vec3<f32>) -> vec4<f32> {
     if (u.globe.x <= 0.0) {
         return flat;
     }
-    // On the globe, as MapLibre's: the vertex on the world's square, then on the sphere in the
+    // On the globe: the vertex on the world's square, then on the sphere in the
     // frame of the view, east, north and up from its place, the Earth's center under it. Its
     // latitude from `exp` alone, as `atan` and `sin` are off by hundreds of meters on some GPUs.
     let pi = 3.14159265;
@@ -238,7 +238,7 @@ fn ground(uv: vec2<f32>) -> f32 {
     return mix(top, bottom, f.y);
 }
 
-// A point of the grid of the tiles, as MapLibre's: on the heights of the tile drawn, in meters
+// A point of the grid of the tiles: on the heights of the tile drawn, in meters
 // east and north of its middle; a skirt hangs under its edge and leans out of it, a cap over a
 // pole goes on past the world's square
 @vertex
@@ -412,7 +412,7 @@ fn fs_ghost(in: SolidOut) -> @location(0) vec4<f32> {
     return vec4<f32>(rgb * alpha, alpha);
 }
 
-// Buildings, as MapLibre lights `fill-extrusion`: `light.xy` is the direction to a light that
+// Buildings: `light.xy` is the direction to a light that
 // turns with the view, high in the sky. Roofs in their full color; walls darker, from under half the
 // color away from the light to near the full color facing it, with a little of a fill light
 // turned 100 degrees from it, so that two walls the light sees alike still differ.
@@ -432,7 +432,7 @@ fn fs_building(in: SolidOut) -> @location(0) vec4<f32> {
         let half_fill = dot(n.xy, fill) * 0.5 + 0.5;
         shade = 0.45 + 0.6 * lit + 0.1 * half_fill;
     }
-    // The shade applies to the color as seen, as MapLibre's does: in linear light it would look
+    // The shade applies to the color as seen: in linear light it would look
     // much flatter
     // On a map, in the color of its buildings: the uniform's, by its alpha
     let base = mix(in.color.rgb, u.color.rgb, u.color.a);

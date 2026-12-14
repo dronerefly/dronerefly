@@ -1,5 +1,5 @@
-//! Buildings as blocks on the ground: their footprints raised to their heights, as MapLibre
-//! draws `fill-extrusion`: in a light color, a touch of the imagery under them in it, lit by a
+//! Buildings as blocks on the ground: their footprints raised to their heights,
+//! in a light color, a touch of the imagery under them in it, lit by a
 //! light that turns with the view so that no two walls side by side look alike, and a little
 //! darker at the foot of their walls. Their roofs aren't draped with the imagery, which shows
 //! tall buildings leaning, their roofs off their footprints.

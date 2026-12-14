@@ -445,8 +445,8 @@ impl Store {
     }
 
     /// What a part of the land is painted with, marked as used. Imagery: the image of its tile.
-    /// The map: the part's own area, painted at its zoom from the sharpest vector tile there, as
-    /// MapLibre draws a tile from its parent's data while its own comes; the parent's image
+    /// The map: the part's own area, painted at its zoom from the sharpest vector tile there: a
+    /// parent's data stands in while the part's own comes, painted again, as the parent's image
     /// would show its lines and names as wide as at its zoom, roads hundreds of meters wide.
     fn skin(&mut self, piece: Piece, sources: &Sources, frame: u64) -> Option<Draped> {
         match sources.skin {

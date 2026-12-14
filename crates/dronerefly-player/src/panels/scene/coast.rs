@@ -1,5 +1,5 @@
 //! The pan going on by itself once let go, as on web maps: from the speed of the drag over its
-//! last moments, slowing down to a stop, as MapLibre's pan inertia.
+//! last moments, slowing down to a stop.
 
 /// How long a move of the drag is kept, in seconds, and the time its speed is measured over
 const KEPT: f64 = 0.16;
@@ -95,7 +95,7 @@ impl Coast {
     }
 }
 
-/// MapLibre's inertia easing, a cubic Bézier through (0, 0), (0.3, 1): fast first, gently to a
+/// The inertia's easing, a cubic Bézier through (0, 0), (0.3, 1): fast first, gently to a
 /// stop
 fn ease_out(t: f32) -> f32 {
     let bezier = |s: f32, p1: f32, p2: f32| {

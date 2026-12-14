@@ -10,6 +10,7 @@ pub mod camera;
 pub mod geo;
 pub mod globe;
 pub mod imagery;
+pub mod labels;
 pub mod land;
 pub mod math;
 pub mod mesh;

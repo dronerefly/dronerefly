@@ -1,4 +1,4 @@
-//! The tiles of land drawn around the camera and kept along the track. As MapLibre's, they
+//! The tiles of land drawn around the camera and kept along the track. They
 //! share one grid, laid on each tile's elevation in the terrain's shader: a tile is only its
 //! place and the elevation tile its heights are read from. Its heights are read here alike, for
 //! what stands on the land as it is drawn. Heights are meters above the sea.
@@ -20,8 +20,8 @@ pub struct GridVertex {
     pub beyond: f32,
 }
 
-/// Pixels of a tile's skin a cell of its terrain covers on a side, as MapLibre's 128 cells for
-/// a tile of 512 pixels: the relief as sharp whatever the size of the tiles drawn
+/// Pixels of a tile's skin a cell of its terrain covers on a side: 128 cells for
+/// a tile of 512 pixels, the relief as sharp whatever the size of the tiles drawn
 pub const PIXELS_PER_CELL: u32 = 4;
 
 /// Cells of a tile's terrain on a side, for tiles of `tile_size` pixels
@@ -32,7 +32,7 @@ pub fn cells_for(tile_size: u32) -> usize {
 /// The fewest cells on a side a tile is drawn with, where its land is flat enough or far enough
 /// for more of them not to show
 pub const FEWEST_CELLS: usize = 4;
-/// How deep the skirts of a tile hang, in shares of its width: as MapLibre's, a fifth. They hide
+/// How deep the skirts of a tile hang, in shares of its width: a fifth. They hide
 /// the steps between tiles on heights of other sharpness, those standing in for tiles to come
 /// on the coarse ones there, tens of meters apart in mountains.
 const SKIRT: f64 = 0.2;
@@ -50,7 +50,7 @@ const SKIRT_OUT: f64 = 0.004;
 const CAP: [f32; 6] = [0.03, 0.07, 0.13, 0.22, 0.4, 1.0];
 
 /// The grid of the tiles, `cells` on a side, with skirts hanging from its edges that hide the
-/// cracks along neighbors of other zooms or elevations, as MapLibre's; for the first or the last
+/// cracks along neighbors of other zooms or elevations; for the first or the last
 /// row of tiles, the cap over the pole north or south of it, its texture's edge drawn out over
 /// it (past the world's square, the shaders draw it on the globe only)
 pub fn grid(cells: usize, north_cap: bool, south_cap: bool) -> Mesh<GridVertex> {

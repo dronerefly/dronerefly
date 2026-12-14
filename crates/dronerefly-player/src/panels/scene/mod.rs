@@ -113,10 +113,10 @@ const SWITCH: f64 = 0.9;
 /// Seconds a step of the zoom buttons takes
 const STEP: f64 = 0.3;
 /// How long the wheel or a pinch stops for, in seconds, before its next step starts another
-/// zoom, as MapLibre's wheel
+/// zoom
 const ZOOM_END: f64 = 0.2;
 /// How high the land under the pointer may be, as a share of the eye's height over the target,
-/// for a zoom to keep its height: higher, the level of the target, as MapLibre's
+/// for a zoom to keep its height: higher, the level of the target
 const ZOOM_HIGHEST: f32 = 0.9;
 
 /// Photos sunk toward the land: the photos, how high they stand, from 0 to 1, and as drawn
@@ -243,7 +243,7 @@ pub struct SceneView {
     /// While the camera tilts to 2D or to 3D, or turns north up
     glide: Option<Glide>,
     /// The names of the map, as they were in the last frames
-    labels: labels::Labels,
+    labels: dronerefly_scene::labels::Labels,
     /// While the camera flies to the whole track, and whether it is asked to
     fly: Option<Fly>,
     fit: bool,
@@ -280,7 +280,7 @@ struct Zooming {
     /// When its last step was, in seconds
     last: f64,
     /// The height of the land under the pointer at its first step, where it was there: the
-    /// level each step finds the place under the pointer at, as MapLibre's terrain gestures
+    /// level each step finds the place under the pointer at
     height: Option<f32>,
 }
 
@@ -313,7 +313,7 @@ impl SceneView {
             heading: None,
             offset: 0.0,
             glide: None,
-            labels: labels::Labels::default(),
+            labels: dronerefly_scene::labels::Labels::default(),
             fly: None,
             fit: false,
             flat: false,
@@ -526,7 +526,7 @@ impl SceneView {
             || self.fit
     }
 
-    /// Whether the buildings stand: shown, at any tilt, as MapLibre's extrusions; they rise and
+    /// Whether the buildings stand: shown, at any tilt; they rise and
     /// sink only as they are switched
     fn buildings_up(&self) -> bool {
         self.show_buildings
@@ -788,7 +788,7 @@ fn draw(
         camera.orbit(delta.x, delta.y, size.y);
     } else if response.dragged_by(PointerButton::Primary) {
         // At the height it had when the drag started, so that the view doesn't bob over the
-        // relief: on the land there once let go, as MapLibre holds its center's
+        // relief: on the land there once let go
         let delta = response.drag_delta();
         camera.pan(delta.x, delta.y, size.y);
         view.pans.record(ui.input(|i| i.time), [delta.x, delta.y]);
@@ -1058,7 +1058,7 @@ fn draw(
             math::length(to).max(NEAREST),
         );
     }
-    // Never under the land: against it, as MapLibre's camera stops on the terrain. Only the
+    // Never under the land: against it, the camera stops. Only the
     // view is tilted: zooming into a slope and out again, the camera is tilted as it was. The
     // aircraft's own camera is where the aircraft was, only raised onto the land.
     let camera = {
@@ -1163,7 +1163,7 @@ fn draw(
         skin,
     };
     let fog = fog(&camera);
-    // Far out, the globe, as MapLibre's turns into Mercator from zoom 12
+    // Far out, the globe, which turns into Mercator as the view nears zoom 12
     let globe = Globe {
         local,
         transition: globe::transition(&local, camera.meters_per_point(size.y)),
@@ -1284,8 +1284,17 @@ fn draw(
         let height = |world: [f64; 2]| view.store.land_at(world);
         profiling::scope!("labels");
         let now = ui.input(|i| i.time);
-        let fading = view.labels.draw(
-            painter, rect, &camera, &globe, &height, fog, palette, &names, now,
+        let fading = labels::draw(
+            &mut view.labels,
+            painter,
+            rect,
+            &camera,
+            &globe,
+            &height,
+            fog,
+            palette,
+            &names,
+            now,
         );
         if fading {
             ui.ctx().request_repaint();
@@ -1355,8 +1364,8 @@ fn out_of_eyes(camera: &OrbitCamera) -> Option<OrbitCamera> {
 
 /// Zooms a camera by `factor`, within `limits`, on a view `size` points wide and high: toward
 /// the land under `pointer`, as web maps zoom, else toward the middle of the view. `land_under`
-/// gives the height of the land at a point east and north in `local`, where it is there. As
-/// MapLibre's, a zoom keeps the height of the land it started toward, `held` from its last
+/// gives the height of the land at a point east and north in `local`, where it is there. A
+/// zoom keeps the height of the land it started toward, `held` from its last
 /// step, and gives it for its next: each step finds the place under the pointer at that level,
 /// so that the land coming in under it as the zoom goes doesn't change where it zooms to.
 #[allow(clippy::too_many_arguments)]

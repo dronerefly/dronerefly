@@ -237,7 +237,7 @@ fn road(zoom: f32) -> f32 {
     for pair in STOPS.windows(2) {
         let ((z0, w0), (z1, w1)) = (pair[0], pair[1]);
         if zoom <= z1 {
-            // Exponential between two stops, as MapLibre's `interpolate`
+            // Exponential between two stops: slow first, then faster toward the next
             let share = (BASE.powf(zoom - z0) - 1.0) / (BASE.powf(z1 - z0) - 1.0);
             return w0 + (w1 - w0) * share;
         }
