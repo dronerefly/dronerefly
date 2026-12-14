@@ -1,14 +1,11 @@
 //! What the map shows over its scene, as web maps do: a stack of controls down its right side,
-//! the layers' panel one of them opens, with the track's colors and their range, and the
-//! credits; and the flight at the playhead: a status bar at the top, the attitude, the values and
+//! the layers' panel one of them opens, the legend of the track's colors, and the credits
+//! written in the margin under them all; and the flight at the playhead: a status bar at the top, the attitude, the values and
 //! the sticks over the telemetry at the bottom, the compass in its corner. On a small map the controls that matter least leave
 //! the stack for the panel, and the overlays that don't fit leave the map.
 
 use dronerefly_session::Session;
-use egui::{
-    vec2, Align, CornerRadius, CursorIcon, Layout, Margin, Pos2, Rect, Sense, Shape, Stroke, Ui,
-    UiBuilder, Vec2,
-};
+use egui::{vec2, CornerRadius, CursorIcon, Margin, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 
 use super::values::{self, MapValue};
 use super::{hud, ramp, Basemap, ColorBy, MapCamera, MapView, Shown, Switches, TileServer};
@@ -20,8 +17,6 @@ use crate::units::Units;
 /// The side of a control of the stack and the gap between two
 const SIDE: f32 = 30.0;
 const GAP: f32 = 6.0;
-/// Room left at the bottom of the map for the legend and the credits
-const BOTTOM: f32 = 44.0;
 
 /// The sizes of the overlays by the map's size, in points: each part bounded, none scaled to
 /// fill the map, so that the scene keeps the room. The smaller of the tiers of the map's width
@@ -123,11 +118,23 @@ impl Tier {
         },
     ];
 
+    /// The widths under which a map takes the next tier
+    const WIDTHS: [f32; 3] = [1440.0, 1024.0, 768.0];
+
     fn of(map: Rect) -> Tier {
         let by = |size: f32, steps: [f32; 3]| steps.iter().take_while(|&&s| size < s).count();
-        let wide = by(map.width(), [1440.0, 1024.0, 768.0]);
+        let wide = by(map.width(), Tier::WIDTHS);
         let high = by(map.height(), [900.0, 700.0, 520.0]);
         Tier::ALL[wide.max(high)]
+    }
+
+    /// The narrowest map of each tier wider than `map`, of its height: where a wider map had
+    /// the least room before its overlays took the sizes of the next tier
+    fn wider(map: Rect) -> impl Iterator<Item = Rect> {
+        Tier::WIDTHS
+            .into_iter()
+            .take_while(move |&width| map.width() < width)
+            .map(move |width| map.with_max_x(map.left() + width))
     }
 
     /// Between the sticks and the telemetry under them
@@ -166,6 +173,19 @@ impl Control {
     }
 }
 
+/// The height the controls have down the right side of `map`: to its bottom, or to what
+/// `under`, the bottom of the map, shows in their column
+fn stack_room(map: Rect, under: &[Rect]) -> f32 {
+    let m = margin(map);
+    let column = egui::Rangef::new(map.right() - m - SIDE, map.right() - m);
+    let bottom = under
+        .iter()
+        .filter(|rect| rect.x_range().intersects(column))
+        .map(|rect| rect.top() - GAP)
+        .fold(map.bottom() - m, f32::min);
+    bottom - map.top() - m
+}
+
 /// The controls that fit in `height` points, from the top: the zoom first left out, then the
 /// camera, the dimension and the compass, those two into the layers' panel. Fit and the layers
 /// stay.
@@ -202,7 +222,7 @@ pub(super) fn chrome(
     let t = session.playhead();
     let tier = Tier::of(rect);
     let m = tier.margin;
-    // Left of the controls, and of the credits' button at the bottom
+    // Left of the controls
     let room = rect.width() - 3.0 * m - SIDE;
     // The status bar in the corner and the charge centered beside it; on two lines centered
     // between the map's edge and the controls when they don't hold side by side
@@ -237,7 +257,12 @@ pub(super) fn chrome(
         }
     });
     let channels = crate::ground::Channels { flight, ground };
-    let row = bottom_zone(ui, view, channels, t, units, rect);
+    let servers: Vec<TileServer> = view.scene.servers().into_iter().cloned().collect();
+    // The credits in the margin under the overlays, which rise for what it can't hold of them
+    let credits = Credits::of(ui, rect, &servers);
+    let lift = credits.as_ref().map_or(0.0, |credits| credits.lift(m));
+    let above = rect.with_max_y(rect.bottom() - lift);
+    let Row { drawn: row, small } = bottom_row(ui, view, channels, t, units, above);
     // The obstacle ahead, under the bars at the top, as the aircraft's camera sees it; the one
     // behind turned over above the row at the bottom, as in a mirror under the view
     if view.obstacles && view.camera() == MapCamera::Fpv && view.three_d() {
@@ -261,22 +286,202 @@ pub(super) fn chrome(
         let bottom = under - 4.0 * GAP;
         hud::obstacle(ui, flight, t, units, true, center, bottom, width);
     }
-    if view.gimbal {
-        gimbal(ui, flight, t, rect);
+    if view.gimbal && !small.low && !small.narrow {
+        let bars: Vec<Rect> = [status, battery].into_iter().flatten().collect();
+        gimbal(ui, flight, t, rect, &bars, &row);
     }
-    let credits: Vec<TileServer> = view.scene.servers().into_iter().cloned().collect();
-    attribution(ui, rect, &credits, &mut view.credits_open);
+    if let Some(credits) = credits {
+        credits.written(ui, rect, &servers);
+    }
     let present = hud::present(ui.ctx(), channels, &MapValue::ALL);
-    controls(ui, view, rect, switches, &present);
+    controls(ui, view, rect, &row, switches, &present);
+}
+
+/// A pass over the bottom of a map
+#[derive(Debug, Clone, Copy)]
+struct Pass {
+    /// How far the bottom rises for a legend under it: the telemetry then goes across, whatever
+    /// holds beside it
+    under: Option<f32>,
+    /// Drawn; or only placed, to tell where its parts would be on a map of that size
+    draw: bool,
+}
+
+impl Pass {
+    const PLACED: Pass = Pass {
+        under: None,
+        draw: false,
+    };
+
+    fn drawn(under: Option<f32>) -> Pass {
+        Pass { under, draw: true }
+    }
+}
+
+/// The parts of the bottom of a map at the sizes of its tier, and whether they hold on one line
+struct Bottom {
+    tier: Tier,
+    /// The sizes of the parts shown
+    compass: Option<f32>,
+    sticks: Option<Vec2>,
+    telemetry: Option<Vec2>,
+    /// Where the group of the sticks and the telemetry starts, right of the compass
+    from: f32,
+    /// The telemetry's width beside the compass, and the group's
+    width: f32,
+    group: f32,
+    /// The compass, the telemetry and the legend on one line
+    beside: bool,
+    /// Too low a map for the compass on the line and the sticks over the telemetry
+    low: bool,
+    /// Too narrow a map for the compass and the sticks side by side
+    narrow: bool,
+}
+
+impl Bottom {
+    fn of(
+        ui: &Ui,
+        view: &MapView,
+        channels: crate::ground::Channels,
+        t: f64,
+        units: Units,
+        map: Rect,
+    ) -> Bottom {
+        use crate::panels::{attitude, sticks};
+        let flight = channels.flight;
+        let tier = Tier::of(map);
+        let m = tier.margin;
+        let (left, right, bottom) = (map.left() + m, map.right() - m, map.bottom() - m);
+        let compass = (view.attitude && attitude::has_attitude(flight, t)).then_some(tier.compass);
+        let sticks =
+            sticks::overlay_size(flight, tier.stick, tier.stick_gap).filter(|_| view.sticks);
+        let telemetry = view.telemetry.then(|| {
+            hud::telemetry_size(ui, channels, &view.telemetry_values, t, units, tier.text)
+        });
+        // Both leave a low map: one where the compass on the line, or the sticks over the
+        // telemetry, would have the bottom take more than its share of the height. By their
+        // sizes, whether the flight has them or not: the legend and the gimbal leave with them
+        let low =
+            (m + tier.compass).max(Self::taken(tier, telemetry, tier.stick)) > Self::share(map);
+        // And a narrow one: under the width they take side by side over the telemetry
+        let narrow = map.width() < 2.0 * m + tier.compass + GAP + 2.0 * tier.stick + tier.stick_gap;
+        let (compass, sticks) = if low || narrow {
+            (None, None)
+        } else {
+            (compass, sticks)
+        };
+        let from = compass.map_or(left, |size| left + size + 2.0 * GAP);
+        let width = telemetry.map_or(0.0, |size| size.x.max(tier.telemetry));
+        let group = width.max(sticks.map_or(0.0, |size| size.x));
+        let mut parts = Bottom {
+            tier,
+            compass,
+            sticks,
+            telemetry,
+            from,
+            width,
+            group,
+            beside: group <= right - from,
+            low,
+            narrow,
+        };
+        // The compass and the legend leave the line together: a legend with no room beside the
+        // telemetry goes over it, and the compass with it, at the other end
+        if let (true, Some(_), Some(size), Some((by, range))) =
+            (parts.beside, compass, telemetry, legend_shown(view, map))
+        {
+            // Never on a low map, which has no compass
+            let line = Rect::from_x_y_ranges(parts.span(map), bottom - size.y..=bottom);
+            let short =
+                LegendText::of(ui.painter(), by, range, units, tier.text).size(Legend::Short);
+            parts.beside = legend_on_line(map, &[line], short).is_some();
+        }
+        parts
+    }
+
+    /// The most of the height of `map` its bottom takes with the compass and the sticks: two
+    /// fifths, the rest the scene's
+    fn share(map: Rect) -> f32 {
+        map.height() * 0.4
+    }
+
+    /// The height the bottom takes with a part so high over the telemetry
+    fn taken(tier: Tier, telemetry: Option<Vec2>, over: f32) -> f32 {
+        tier.margin + telemetry.map_or(0.0, |size| size.y + tier.group_gap()) + over
+    }
+
+    /// Where the telemetry is beside the compass: centered on the map, as its group is
+    fn span(&self, map: Rect) -> std::ops::RangeInclusive<f32> {
+        let right = map.right() - self.tier.margin;
+        let center = map
+            .center()
+            .x
+            .clamp(self.from + self.group / 2.0, right - self.group / 2.0);
+        center - self.width / 2.0..=center + self.width / 2.0
+    }
+}
+
+/// How small a map is for what its bottom shows
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Small {
+    /// Too low for more than the telemetry: without the compass, the sticks, the gimbal and
+    /// the legend
+    low: bool,
+    /// Too narrow for the compass and the sticks side by side: without them and the gimbal
+    narrow: bool,
+}
+
+/// What the bottom of a map shows
+struct Row {
+    /// Where its parts are, the legend last
+    drawn: Vec<Rect>,
+    small: Small,
+}
+
+/// The bottom of `map` with the legend of its track: on the line of the telemetry where it
+/// holds there, by what the bottom shows without it, here and on the wider maps; under the
+/// telemetry otherwise, which rises for it and goes across; none on a low map, which keeps the
+/// telemetry alone. A narrow map keeps the telemetry and the legend.
+fn bottom_row(
+    ui: &mut Ui,
+    view: &mut MapView,
+    channels: crate::ground::Channels,
+    t: f64,
+    units: Units,
+    map: Rect,
+) -> Row {
+    let (placed, small) = bottom_zone(ui, view, channels, t, units, map, Pass::PLACED);
+    let wider: Vec<(Rect, Vec<Rect>)> = Tier::wider(map)
+        .map(|map| {
+            let (placed, _) = bottom_zone(ui, view, channels, t, units, map, Pass::PLACED);
+            (map, placed)
+        })
+        .collect();
+    let legend_at = legend_where(ui, view, units, map, &placed, &wider).filter(|_| !small.low);
+    let under = match legend_at {
+        Some((Legend::Under, strip)) => Some(strip.height() + GAP),
+        _ => None,
+    };
+    let (mut drawn, _) = bottom_zone(ui, view, channels, t, units, map, Pass::drawn(under));
+    if let Some((form, at)) = legend_at {
+        legend(ui, view, t, units, map, form, at);
+        drawn.push(at);
+    }
+    Row { drawn, small }
 }
 
 /// The bottom of the map in two zones: the attitude's compass anchored in the bottom-left
-/// corner, and a group of the sticks over the telemetry, centered on the map, moved right of the
-/// compass when they would cover it, kept left of the credits' button; each part bounded, the
-/// room around them the scene's. When they don't hold side by side, the telemetry across the
-/// bottom with the compass and the sticks over it. The compass leaves first
-/// when the map is too low, the sticks when the group has no room for them, the telemetry's
-/// columns from the last. Gives where it drew them.
+/// corner, and a group of the sticks over the telemetry, centered on the map; each part
+/// bounded, the room around them the scene's. The sticks keep the middle: the compass leaves
+/// where they would cover it. When they don't hold side by side, or leave the legend no room
+/// on their line, the telemetry across the bottom with the compass and the sticks over it, and
+/// the legend at the other end. So on every narrower map as well: its smaller overlays would
+/// hold on one line again, the compass down, up, then down as a map narrows. The compass and
+/// the sticks leave a low map together, where the bottom would take more than two fifths of its
+/// height with them; the sticks when the group has no room for them, the telemetry's columns
+/// from the last; both leave a narrow map as well, under the width they take side by side. Gives
+/// where it drew them, or where it would on a map of that size, by its `Pass`, and how small
+/// the map is.
 #[profiling::function]
 fn bottom_zone(
     ui: &mut Ui,
@@ -285,52 +490,43 @@ fn bottom_zone(
     t: f64,
     units: Units,
     map: Rect,
-) -> Vec<Rect> {
+    Pass { under, draw }: Pass,
+) -> (Vec<Rect>, Small) {
     let flight = channels.flight;
     use crate::panels::{attitude, sticks};
-    let tier = Tier::of(map);
+    let parts = Bottom::of(ui, view, channels, t, units, map);
+    let (tier, compass, sticks, telemetry) =
+        (parts.tier, parts.compass, parts.sticks, parts.telemetry);
     let m = tier.margin;
-    let bottom = map.bottom() - m;
-    // Left of the credits' button
-    let right = map.right() - m - credits_side() - GAP;
+    let bottom = map.bottom() - m - under.unwrap_or(0.0);
+    let right = map.right() - m;
     let left = map.left() + m;
     let mut drawn = Vec::new();
 
-    let compass = (view.attitude
-        && map.height() >= 2.0 * tier.compass + 80.0
-        && attitude::has_attitude(flight, t))
-    .then_some(tier.compass);
-    let sticks = sticks::overlay_size(flight, tier.stick, tier.stick_gap).filter(|_| view.sticks);
-    let telemetry = view
-        .telemetry
-        .then(|| hud::telemetry_size(ui, channels, &view.telemetry_values, t, units, tier.text));
-
     // The group beside the compass, centered on the map and as compact as its parts; when
     // they don't hold side by side, the telemetry across the bottom with the compass over it
-    let from = compass.map_or(left, |size| left + size + 2.0 * GAP);
-    let width = telemetry.map_or(0.0, |size| size.x.max(tier.telemetry));
-    let group = width.max(sticks.map_or(0.0, |size| size.x));
-    let beside = group <= right - from;
+    let natural = parts.beside
+        && Tier::wider(map).all(|map| Bottom::of(ui, view, channels, t, units, map).beside);
+    let beside = under.is_none() && natural;
     let (span, compass_bottom) = if beside {
-        let center = map
-            .center()
-            .x
-            .clamp(from + group / 2.0, right - group / 2.0);
-        (center - width / 2.0..=center + width / 2.0, bottom)
+        (parts.span(map), bottom)
     } else {
         (left..=right, bottom)
     };
+    // Over the telemetry, the compass and the sticks leave a low map together: one where
+    // the bottom would take more than its share of the height with them
+    let row = tier.compass.max(tier.stick);
+    let low = parts.low || (!natural && Bottom::taken(tier, telemetry, row) > Bottom::share(map));
+    let (compass, sticks) = if low { (None, None) } else { (compass, sticks) };
     let telemetry_rect = telemetry.and_then(|size| {
         let rect = Rect::from_x_y_ranges(span, bottom - size.y..=bottom);
-        hud::telemetry(
-            ui,
-            channels,
-            &view.telemetry_values,
-            t,
-            units,
-            tier.text,
-            rect,
-        )
+        let place = if draw {
+            hud::telemetry
+        } else {
+            hud::telemetry_place
+        };
+        let values = &view.telemetry_values;
+        place(ui, channels, values, t, units, tier.text, rect)
     });
     let compass_bottom = match telemetry_rect {
         Some(rect) if !beside => rect.top() - tier.group_gap(),
@@ -340,53 +536,87 @@ fn bottom_zone(
         drawn.push(rect);
     }
 
-    let compass_rect = compass.map(|size| {
-        let rect = Rect::from_min_size(Pos2::new(left, compass_bottom - size), Vec2::splat(size));
-        attitude::overlay(ui, rect, flight, t, view.obstacles);
-        drawn.push(rect);
-        rect
-    });
-
-    if let Some(size) = sticks {
-        // Over the telemetry, centered on it, or on the map without it
+    // The sticks over the telemetry, centered on it, or on the map without it; left out when
+    // they don't hold in the map
+    let sticks_rect = sticks.and_then(|size| {
         let center = telemetry_rect.map_or(map.center().x, |rect| rect.center().x);
         let base = telemetry_rect.map_or(bottom, |rect| rect.top() - tier.group_gap());
-        let mut rect = Rect::from_min_size(Pos2::new(center - size.x / 2.0, base - size.y), size);
-        // Moved right of the compass beside them, kept left of the credits
-        if let Some(compass) = compass_rect.filter(|c| c.intersects(rect.expand(GAP))) {
-            rect = rect.translate(vec2(compass.right() + 2.0 * GAP - rect.left(), 0.0));
+        let rect = Rect::from_min_size(Pos2::new(center - size.x / 2.0, base - size.y), size);
+        (rect.left() >= left && rect.right() <= right).then_some(rect)
+    });
+    // The compass in its corner, left out where the sticks would cover it: they keep the middle
+    let compass_rect = compass
+        .map(|size| Rect::from_min_size(Pos2::new(left, compass_bottom - size), Vec2::splat(size)))
+        .filter(|rect| !sticks_rect.is_some_and(|s| s.intersects(rect.expand(GAP))));
+    if let Some(rect) = compass_rect {
+        if draw {
+            attitude::overlay(ui, rect, flight, t, view.obstacles);
         }
-        if rect.left() >= left && rect.right() <= right {
-            sticks::overlay(ui, rect, flight, t, tier.stick, tier.stick_gap);
-            drawn.push(rect);
-        }
+        drawn.push(rect);
     }
-    drawn
+    if let Some(rect) = sticks_rect {
+        if draw {
+            sticks::overlay(ui, rect, flight, t, tier.stick, tier.stick_gap);
+        }
+        drawn.push(rect);
+    }
+    let narrow = parts.narrow;
+    (drawn, Small { low, narrow })
 }
 
-/// The gimbal's pitch down the right side, in the middle of the map's height: in the column of
-/// the controls when they leave it room, left of them otherwise
+/// The gimbal's pitch down the right side, in a column of its own left of the controls, in the
+/// middle of the room it has between `over`, the bars at the top, and `under`, what the bottom
+/// of the map shows. Left out where it has no room at its height.
 #[profiling::function]
-fn gimbal(ui: &Ui, flight: &dronerefly_model::FlightLog, t: f64, map: Rect) {
+fn gimbal(
+    ui: &Ui,
+    flight: &dronerefly_model::FlightLog,
+    t: f64,
+    map: Rect,
+    over: &[Rect],
+    under: &[Rect],
+) {
+    // Around it
+    const ROOM: f32 = 12.0;
+    // Its value, written on its left
+    const VALUE: f32 = 52.0;
     let m = margin(map);
     let height = (map.height() * 0.4).clamp(90.0, 170.0);
-    let top = map.center().y - height / 2.0;
-    let controls = stack(map.height() - 2.0 * m - BOTTOM);
-    let stack_bottom = map.top() + m + controls.iter().map(|c| c.height() + GAP).sum::<f32>();
-    let column = map.right() - m - SIDE / 2.0;
-    let x = if top >= stack_bottom + GAP {
-        column
-    } else {
-        column - SIDE / 2.0 - GAP - 12.0
-    };
+    let x = map.right() - m - SIDE - GAP - 12.0;
+    // The room there, between what is over and under it
+    let across = egui::Rangef::new(x - VALUE, x + 8.0);
+    let there = |rect: &&Rect| rect.x_range().intersects(across);
+    let top = over
+        .iter()
+        .filter(there)
+        .map(|rect| rect.bottom())
+        .fold(map.top() + m, f32::max)
+        + ROOM;
+    let bottom = under
+        .iter()
+        .filter(there)
+        .map(|rect| rect.top())
+        .fold(map.bottom() - m, f32::min)
+        - ROOM;
+    if bottom - top < height {
+        return;
+    }
+    let top = (top + bottom - height) / 2.0;
     hud::gimbal(ui, flight, t, x, top..=top + height);
 }
 
 /// The stack of controls down the map's right side
 #[profiling::function]
-fn controls(ui: &mut Ui, view: &mut MapView, map: Rect, switches: Switches, present: &[MapValue]) {
+fn controls(
+    ui: &mut Ui,
+    view: &mut MapView,
+    map: Rect,
+    under: &[Rect],
+    switches: Switches,
+    present: &[MapValue],
+) {
     let m = margin(map);
-    let shown = stack(map.height() - 2.0 * m - BOTTOM);
+    let shown = stack(stack_room(map, under));
     let left = map.right() - m - SIDE;
     let mut top = map.top() + m;
     for control in &shown {
@@ -628,7 +858,7 @@ fn layers(
             let picked = widgets::dropdown(ui, "map_layers_Colors", &labels, selected);
             ui.add_space(4.0);
             let (chip, _) = ui.allocate_exact_size(vec2(22.0, 6.0), Sense::hover());
-            paint_ramp(ui.painter(), chip);
+            paint_ramp(ui.painter(), chip, false);
             picked
         });
         if let Some(index) = picked {
@@ -719,6 +949,9 @@ fn layers(
     if switches.sticks && switch(ui, "Sticks", view.sticks) {
         view.sticks = !view.sticks;
     }
+    if switch(ui, "Legend", view.legend) {
+        view.legend = !view.legend;
+    }
     menu
 }
 
@@ -757,8 +990,9 @@ fn values_button(ui: &mut Ui, open: bool) -> egui::Response {
         .on_hover_text("Choose and order the values of the telemetry")
 }
 
-/// The track's gradient in `rect`, from its lowest values on the left
-fn paint_ramp(painter: &egui::Painter, rect: Rect) {
+/// The track's gradient in `rect`, from its first color on the left, or from its last when
+/// `reversed`
+fn paint_ramp(painter: &egui::Painter, rect: Rect, reversed: bool) {
     let steps = 24;
     for i in 0..steps {
         let f0 = i as f32 / steps as f32;
@@ -767,7 +1001,314 @@ fn paint_ramp(painter: &egui::Painter, rect: Rect) {
             rect.left() + rect.width() * f0..=rect.left() + rect.width() * f1,
             rect.y_range(),
         );
-        painter.rect_filled(cell, 0.0, ramp((f0 + f1) / 2.0));
+        let level = (f0 + f1) / 2.0;
+        let level = if reversed { 1.0 - level } else { level };
+        painter.rect_filled(cell, 0.0, ramp(level));
+    }
+}
+
+/// The forms of the legend: a column of the telemetry on its line, whole, or short, without the
+/// values at the ends of its gradient, where it has no room for them; or a strip under the
+/// telemetry, its name beside the gradient, where it has no room beside it
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Legend {
+    Whole,
+    Short,
+    Under,
+}
+
+/// The legend of `size` on the line of the telemetry, in the corner, when it holds there clear
+/// of `drawn`, what the bottom of the map already shows
+fn legend_on_line(map: Rect, drawn: &[Rect], size: Vec2) -> Option<Rect> {
+    let m = Tier::of(map).margin;
+    let corner = map.right_bottom() - Vec2::splat(m);
+    let rect = Rect::from_min_max(corner - size, corner);
+    legend_clear(map, drawn, rect, 2.0 * GAP).then_some(rect)
+}
+
+/// Whether the legend at `rect` is in the map with `room` between it and what is drawn
+fn legend_clear(map: Rect, drawn: &[Rect], rect: Rect, room: f32) -> bool {
+    let m = Tier::of(map).margin;
+    rect.left() >= map.left() + m
+        && rect.top() >= map.top() + m
+        && !drawn.iter().any(|d| d.expand(room).intersects(rect))
+}
+
+/// Where the legend goes: on the line of the telemetry, `whole` when it may be and holds there,
+/// short otherwise; else as a strip at the bottom of the map, centered, under the telemetry,
+/// which rises for it; nowhere on a map narrower than it. `size` gives the size of a form.
+fn legend_place(
+    map: Rect,
+    drawn: &[Rect],
+    size: impl Fn(Legend) -> Vec2,
+    whole: bool,
+) -> Option<(Legend, Rect)> {
+    let on_line = [Legend::Whole, Legend::Short]
+        .into_iter()
+        .filter(|&form| whole || form == Legend::Short)
+        .find_map(|form| Some((form, legend_on_line(map, drawn, size(form))?)));
+    if on_line.is_some() {
+        return on_line;
+    }
+    let m = Tier::of(map).margin;
+    let size = size(Legend::Under);
+    let strip = Rect::from_min_size(
+        Pos2::new(map.center().x - size.x / 2.0, map.bottom() - m - size.y),
+        size,
+    );
+    (size.x <= map.width() - 2.0 * m).then_some((Legend::Under, strip))
+}
+
+/// Where the legend of `map` goes and in which form, by `drawn`, what its bottom shows without
+/// it. Whole only where it was on every wider map: `wider` is each map whose overlays were
+/// larger, at its narrowest, with what its bottom showed. The overlays of a narrower map are
+/// smaller and would leave the room again: whole, short, then whole again as a map narrows.
+fn legend_where(
+    ui: &Ui,
+    view: &MapView,
+    units: Units,
+    map: Rect,
+    drawn: &[Rect],
+    wider: &[(Rect, Vec<Rect>)],
+) -> Option<(Legend, Rect)> {
+    let (by, range) = legend_shown(view, map)?;
+    let texts = |map: Rect| LegendText::of(ui.painter(), by, range, units, Tier::of(map).text);
+    let whole = wider
+        .iter()
+        .all(|(map, drawn)| legend_on_line(*map, drawn, texts(*map).size(Legend::Whole)).is_some());
+    let texts = texts(map);
+    legend_place(map, drawn, |form| texts.size(form), whole)
+}
+
+/// What the legend of `map` tells of its track, where it has one: what colors it, and the
+/// lowest and highest values of the flight
+fn legend_shown(view: &MapView, map: Rect) -> Option<(ColorBy, (f32, f32))> {
+    if !view.legend || view.shown == Shown::None || map.height() < 200.0 {
+        return None;
+    }
+    let track = view.track.as_ref()?;
+    Some((track.drawn_by, track.range?))
+}
+
+/// The texts of the legend at the sizes of a tier: what sets its size
+struct LegendText {
+    /// Its name, with the chevron beside it
+    head: Vec2,
+    /// The height of a value of the telemetry
+    value: f32,
+    /// The values at the ends of the gradient; none where one value is all there is
+    ends: Option<[std::sync::Arc<egui::Galley>; 2]>,
+    pad: f32,
+}
+
+impl LegendText {
+    const BAR: Vec2 = vec2(64.0, 6.0);
+    const BESIDE: f32 = 6.0;
+    const CHEVRON: f32 = 7.0;
+    /// The strip under the telemetry: its height, and between its name and its gradient
+    const STRIP: f32 = 24.0;
+    const STRIP_GAP: f32 = 10.0;
+
+    fn of(
+        painter: &egui::Painter,
+        by: ColorBy,
+        (lo, hi): (f32, f32),
+        units: Units,
+        text: hud::TelemetryText,
+    ) -> LegendText {
+        let name = painter.layout_job(widgets::caps(
+            by.label(),
+            theme::mono(text.label),
+            theme::ink_3(),
+        ));
+        let value = painter
+            .layout_no_wrap("0".to_owned(), theme::mono(text.value), theme::ink())
+            .size()
+            .y;
+        let font = theme::mono((text.value * 0.7).max(10.0));
+        let end = |value: f32| {
+            painter.layout_no_wrap(by.text(value, units), font.clone(), theme::ink_2())
+        };
+        LegendText {
+            head: vec2(name.size().x + 5.0 + Self::CHEVRON, name.size().y),
+            value,
+            ends: (hi > lo).then(|| [end(lo), end(hi)]),
+            pad: text.pad,
+        }
+    }
+
+    fn size(&self, form: Legend) -> Vec2 {
+        if form == Legend::Under {
+            let line = self.head.x + Self::STRIP_GAP + Self::BAR.x;
+            return vec2(line + 2.0 * self.pad, Self::STRIP);
+        }
+        let line = match (&self.ends, form) {
+            (Some([low, high]), Legend::Whole) => {
+                low.size().x + high.size().x + 2.0 * Self::BESIDE + Self::BAR.x
+            }
+            _ => Self::BAR.x,
+        };
+        let height = hud::CELL_TOP + self.head.y + hud::NAME_GAP + self.value + hud::CELL_TOP;
+        vec2(line.max(self.head.x) + 2.0 * self.pad, height)
+    }
+}
+
+/// What the track's colors show, as a column of the telemetry on its own plate, at the bottom
+/// right of the map: its name over the gradient, from the lowest value of the flight to its
+/// highest, with a mark at the value at the playhead. The values grow to the right: where the
+/// low ones are the ones to see, the gradient starts with its last color. It names what is
+/// drawn: the next the flight has when it has nothing of what its layout asks. A click on it
+/// opens the list of what the flight has to color its track by.
+///
+/// In the `form` and at the place `legend_where` gave: without the values at the ends of its
+/// gradient where they have no room, and as a strip under the telemetry, its name beside the
+/// gradient, where it has none beside it.
+#[profiling::function]
+fn legend(
+    ui: &mut Ui,
+    view: &mut MapView,
+    t: f64,
+    units: Units,
+    map: Rect,
+    form: Legend,
+    rect: Rect,
+) {
+    const BAR: Vec2 = LegendText::BAR;
+    const BESIDE: f32 = LegendText::BESIDE;
+    const CHEVRON: f32 = LegendText::CHEVRON;
+    let Some((drawn_by, (lo, hi))) = legend_shown(view, map) else {
+        return;
+    };
+    let Some(track) = view.track.as_ref() else {
+        return;
+    };
+    let asked = track.color_by;
+    // One value all along: one color, and no ends to tell apart
+    let flat = hi <= lo;
+    let now = track.at(t);
+    // What the flight has, and what is drawn, which it always has
+    let offered: Vec<ColorBy> = ColorBy::ALL
+        .into_iter()
+        .filter(|by| *by == drawn_by || track.offered.contains(by))
+        .collect();
+
+    // As a column of the telemetry: its name in the names' text, the gradient where the
+    // values are
+    let text = Tier::of(map).text;
+    let painter = ui.painter().clone();
+    let name = |color| {
+        painter.layout_job(widgets::caps(
+            drawn_by.label(),
+            theme::mono(text.label),
+            color,
+        ))
+    };
+    let texts = LegendText::of(&painter, drawn_by, (lo, hi), units, text);
+    let (head, head_width, value_height) = (texts.head, texts.head.x, texts.value);
+
+    let id = ui.scope_id().with("map_legend");
+    let popup = id.with("list");
+    let mut told = Vec::new();
+    if let Some(now) = now {
+        told.push(format!("{} at the playhead", drawn_by.text(now, units)));
+    }
+    // The ends of the gradient, where it doesn't show them
+    if form != Legend::Whole && !flat {
+        let end = |value| drawn_by.text(value, units);
+        told.push(format!("From {} to {}", end(lo), end(hi)));
+    }
+    if asked != drawn_by {
+        told.push(format!(
+            "{} is not in this flight: its track is colored by {}",
+            asked.label(),
+            drawn_by.label().to_lowercase()
+        ));
+    }
+    let response = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    let open = egui::Popup::is_id_open(ui.ctx(), popup);
+    let response = if open || told.is_empty() {
+        response
+    } else {
+        response.on_hover_text(told.join("\n"))
+    };
+    plate(ui, rect);
+    let lit = open || response.hovered();
+    if lit {
+        painter.rect_filled(
+            rect.shrink(3.0),
+            CornerRadius::same(theme::CONTROL_RADIUS),
+            theme::wash_hover(),
+        );
+    }
+    let ink = if lit { theme::ink() } else { theme::ink_3() };
+    let inner = rect.shrink2(vec2(text.pad, 0.0));
+    let mut bar = inner.x_range();
+    let middle = if form == Legend::Under {
+        // Its name and the chevron of a list, then the gradient, on a line
+        let middle = rect.center().y;
+        let left = inner.left();
+        painter.galley(Pos2::new(left, middle - head.y / 2.0), name(ink), ink);
+        widgets::chevron(
+            &painter,
+            Pos2::new(left + head_width - CHEVRON / 2.0, middle),
+            ink,
+        );
+        bar.min += head_width + LegendText::STRIP_GAP;
+        middle
+    } else {
+        // Its name and the chevron of a list, centered over the gradient
+        let left = rect.center().x - head_width / 2.0;
+        let top = rect.top() + hud::CELL_TOP;
+        painter.galley(Pos2::new(left, top), name(ink), ink);
+        widgets::chevron(
+            &painter,
+            Pos2::new(left + head_width - CHEVRON / 2.0, top + head.y / 2.0),
+            ink,
+        );
+        // The gradient between its ends, where the telemetry has its values
+        top + head.y + hud::NAME_GAP + value_height / 2.0
+    };
+    if let (Legend::Whole, Some([low, high])) = (form, texts.ends.clone()) {
+        let y = |galley: &egui::Galley| middle - galley.size().y / 2.0;
+        bar.min += low.size().x + BESIDE;
+        bar.max -= high.size().x + BESIDE;
+        let at = Pos2::new(inner.left(), y(&low));
+        painter.galley(at, low, theme::ink_2());
+        let at = Pos2::new(bar.max + BESIDE, y(&high));
+        painter.galley(at, high, theme::ink_2());
+    }
+    let bar = Rect::from_x_y_ranges(bar, middle - BAR.y / 2.0..=middle + BAR.y / 2.0);
+    if flat {
+        painter.rect_filled(bar, 0.0, ramp(0.5));
+    } else {
+        paint_ramp(&painter, bar, drawn_by.low_matters());
+    }
+    // The value at the playhead, as a mark across the gradient
+    if let Some(now) = now {
+        let level = if flat {
+            0.5
+        } else {
+            ((now - lo) / (hi - lo)).clamp(0.0, 1.0)
+        };
+        let mark = Rect::from_center_size(
+            Pos2::new(bar.left() + bar.width() * level, middle),
+            vec2(3.0, BAR.y + 8.0),
+        );
+        painter.rect(
+            mark,
+            CornerRadius::same(1),
+            theme::ink(),
+            Stroke::new(1.0, theme::panel()),
+            egui::StrokeKind::Outside,
+        );
+    }
+    let labels: Vec<&str> = offered.iter().map(|by| by.label()).collect();
+    let selected = offered.iter().position(|&by| by == drawn_by).unwrap_or(0);
+    let picked = widgets::dropdown_list(ui, &response, popup, &labels, selected, rect.width());
+    if let Some(index) = picked {
+        view.color_by = offered[index];
     }
 }
 
@@ -887,114 +1428,150 @@ fn compass(ui: &mut Ui, view: &mut MapView, rect: Rect) {
     ));
 }
 
-/// The credits of the map's sources in the bottom-right corner, as web maps fold them: a round
-/// info button, and beside it, when open, the credits in a pill that ends with it. A click on the
-/// button opens or folds them.
-#[profiling::function]
-fn attribution(ui: &mut Ui, map: Rect, servers: &[TileServer], open: &mut bool) {
-    if servers.is_empty() {
-        return;
+/// Between two credits on a line
+const CREDITS_GAP: f32 = 8.0;
+
+/// The credits of the map's sources, written small along the bottom of the map as web maps
+/// write them, in the margin under its overlays and up to their right edge: nothing moves for
+/// them. On one line whatever the map's width, the map's own first and the imagery's last: the
+/// first with no room for all of it is cut short, and those after it left out; all of them are
+/// told over the one cut.
+struct Credits {
+    /// The size of their text, and the height of their line
+    size: f32,
+    height: f32,
+}
+
+impl Credits {
+    /// Those of `servers` in `map`; none without a source
+    fn of(ui: &Ui, map: Rect, servers: &[TileServer]) -> Option<Credits> {
+        if servers.is_empty() {
+            return None;
+        }
+        let size = if margin(map) >= 16.0 { 10.0 } else { 9.0 };
+        let line = ui.painter().layout_no_wrap(
+            servers[0].credit.clone(),
+            theme::body(size),
+            egui::Color32::PLACEHOLDER,
+        );
+        Some(Credits {
+            size,
+            height: line.size().y,
+        })
     }
-    let side = credits_side();
-    let button = Rect::from_min_size(
-        map.right_bottom() - Vec2::splat(margin(map) + side),
-        Vec2::splat(side),
-    );
-    let response = ui
-        .interact(button, ui.scope_id().with("map_credits"), Sense::click())
-        .on_hover_text(if *open { "Hide the credits" } else { "Credits" });
-    if response.clicked() {
-        *open = !*open;
+
+    /// The credits that hold on a line of `room`, in `color`, each with which it is among
+    /// them, the map's own first, and whether some are left out: the last is then cut short,
+    /// or ends as one cut short when all of it holds but nothing of the next
+    fn line(
+        &self,
+        ui: &Ui,
+        servers: &[TileServer],
+        room: f32,
+        color: egui::Color32,
+    ) -> (Vec<(usize, std::sync::Arc<egui::Galley>)>, bool) {
+        let painter = ui.painter();
+        let lay = |text: String, width: f32| {
+            let mut job =
+                egui::text::LayoutJob::simple_singleline(text, theme::body(self.size), color);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+            painter.layout_job(job)
+        };
+        let mut left = room;
+        let mut line = Vec::new();
+        for (index, server) in servers.iter().rev().enumerate() {
+            let galley = lay(server.credit.clone(), left);
+            let after = left - galley.size().x - CREDITS_GAP;
+            let last = index + 1 == servers.len();
+            if galley.elided {
+                line.push((index, galley));
+                return (line, true);
+            }
+            // No room to tell anything of the next
+            if !last && after < 3.0 * self.size {
+                line.push((index, lay(format!("{}…", server.credit), left)));
+                return (line, true);
+            }
+            line.push((index, galley));
+            left = after;
+        }
+        (line, false)
     }
-    let fill = theme::overlay();
-    let stroke = Stroke::new(1.0, theme::line());
-    let rounding = CornerRadius::same((side / 2.0).ceil() as u8);
-    if *open {
-        let font = theme::body(10.0);
-        let gap = 8.0;
-        let width: f32 = servers
+
+    /// The room they take at the bottom of the map: its margin `m`, or more when they are
+    /// higher than it
+    fn strip(&self, m: f32) -> f32 {
+        if self.height <= m {
+            m
+        } else {
+            self.height + 2.0
+        }
+    }
+
+    /// How far the overlays rise for them
+    fn lift(&self, m: f32) -> f32 {
+        self.strip(m) - m
+    }
+
+    /// Over the land without a plate: each letter over a darker one, to read over the imagery.
+    /// Each one a link to its page, if it has one.
+    #[profiling::function]
+    fn written(&self, ui: &mut Ui, map: Rect, servers: &[TileServer]) {
+        let m = margin(map);
+        let room = map.width() - 2.0 * m;
+        let halo = theme::panel().gamma_multiply(0.75);
+        let line = |color| self.line(ui, servers, room, color).0;
+        let (under, plain, lit) = (line(halo), line(theme::ink_2()), line(theme::ink()));
+        let (_, cut) = self.line(ui, servers, room, theme::ink_2());
+        let servers: Vec<&TileServer> = servers.iter().rev().collect();
+        let all = servers
             .iter()
-            .map(|server| {
-                ui.painter()
-                    .layout_no_wrap(server.credit.clone(), font.clone(), theme::ink_3())
-                    .size()
-                    .x
-            })
-            .sum::<f32>()
-            + gap * (servers.len() - 1) as f32;
-        // From the left of the map at most: wider, the credits are cut
-        let left = (button.left() - 6.0 - width - 10.0).max(map.left() + 6.0);
-        let pill = Rect::from_min_max(Pos2::new(left, button.top()), button.max);
-        ui.painter()
-            .rect(pill, rounding, fill, stroke, egui::StrokeKind::Inside);
-        let text = Rect::from_min_max(
-            Pos2::new(left + 10.0, button.top()),
-            Pos2::new(button.left() - 6.0, button.bottom()),
-        );
-        ui.scope_builder(
-            UiBuilder::new()
-                .max_rect(text)
-                .layout(Layout::left_to_right(Align::Center)),
-            |ui| {
-                ui.set_clip_rect(text.intersect(ui.clip_rect()));
-                ui.spacing_mut().item_spacing.x = gap;
-                // The map's own first, the imagery's last
-                for server in servers.iter().rev() {
-                    credit_link(ui, server);
-                }
-            },
-        );
-    }
-    let painter = ui.painter();
-    if !*open {
-        // The same shape as the pill, folded to the button: the same height and edge
-        painter.rect(button, rounding, fill, stroke, egui::StrokeKind::Inside);
-    }
-    if response.hovered() {
-        painter.circle_filled(button.center(), side / 2.0 - 2.0, theme::wash_hover());
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    let ink = if response.hovered() || *open {
-        theme::ink()
-    } else {
-        theme::ink_2()
-    };
-    crate::ui::icons::paint(painter, button.shrink(3.0), Icon::Info, ink);
-}
-
-/// The side of the credits' button
-fn credits_side() -> f32 {
-    widgets::COMPACT_HEIGHT - 4.0
-}
-
-/// A credit that opens its page, if it has one: lighter under the pointer, without the
-/// underline of a link
-fn credit_link(ui: &mut Ui, server: &TileServer) {
-    let text = server.credit.clone();
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.clone(), theme::body(10.0), theme::ink_3());
-    let link = !server.credit_url.is_empty();
-    let sense = if link {
-        egui::Sense::click()
-    } else {
-        egui::Sense::hover()
-    };
-    let (rect, response) = ui.allocate_exact_size(galley.size(), sense);
-    let color = if link && response.hovered() {
-        theme::ink()
-    } else {
-        theme::ink_3()
-    };
-    ui.painter().galley(rect.min, galley, color);
-    if !link {
-        return;
-    }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &text));
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    if response.clicked() {
-        ui.ctx()
-            .open_url(egui::OpenUrl::new_tab(server.credit_url.clone()));
+            .map(|server| server.credit.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        // In the middle of their room, from the right edge
+        let top = map.bottom() - (self.strip(m) + self.height) / 2.0;
+        let mut right = map.right() - m;
+        for (place, (index, galley)) in plain.iter().enumerate().rev() {
+            let size = galley.size();
+            let at = Pos2::new(right - size.x, top + (self.height - size.y) / 2.0);
+            let rect = Rect::from_min_size(at, size);
+            right = rect.left() - CREDITS_GAP;
+            let server = servers[*index];
+            let link = !server.credit_url.is_empty();
+            let sense = if link { Sense::click() } else { Sense::hover() };
+            let id = ui.scope_id().with(("map_credit", *index));
+            let response = ui.interact(rect.expand2(vec2(CREDITS_GAP / 2.0, 0.0)), id, sense);
+            let painter = ui.painter();
+            for offset in [
+                vec2(-1.0, 0.0),
+                vec2(1.0, 0.0),
+                vec2(0.0, -1.0),
+                vec2(0.0, 1.0),
+            ] {
+                painter.galley(rect.min + offset, under[place].1.clone(), halo);
+            }
+            if link && response.hovered() {
+                painter.galley(rect.min, lit[place].1.clone(), theme::ink());
+            } else {
+                painter.galley(rect.min, galley.clone(), theme::ink_2());
+            }
+            // All of them over the one cut short
+            let response = if cut && place + 1 == plain.len() {
+                response.on_hover_text(all.as_str())
+            } else {
+                response
+            };
+            if !link {
+                continue;
+            }
+            let text = server.credit.clone();
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &text));
+            if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                ui.ctx()
+                    .open_url(egui::OpenUrl::new_tab(server.credit_url.clone()));
+            }
+        }
     }
 }
 
@@ -1021,7 +1598,7 @@ mod tests {
             }
         }
         let mut output = ctx.run_ui(input, |ui| {
-            controls(ui, view, map, Switches { sticks: true }, &[]);
+            controls(ui, view, map, &[], Switches { sticks: true }, &[]);
         });
         output.textures_delta.clear();
     }
@@ -1035,7 +1612,7 @@ mod tests {
         let m = margin(map);
         let mut top = map.top() + m;
         let mut button = Rect::NOTHING;
-        for control in stack(map.height() - 2.0 * m - BOTTOM) {
+        for control in stack(stack_room(map, &[])) {
             let rect = Rect::from_min_size(
                 Pos2::new(map.right() - m - SIDE, top),
                 vec2(SIDE, control.height()),
@@ -1058,6 +1635,302 @@ mod tests {
         frame(&ctx, &mut view, map, None);
         frame(&ctx, &mut view, map, Some(away));
         assert!(!view.layers_open);
+    }
+
+    #[test]
+    fn the_legend_names_what_the_track_shows_and_a_click_on_it_opens_the_list() {
+        use dronerefly_model::{Channel, FlightData, FlightLog, Series, Timeline};
+        use std::sync::Arc;
+
+        let series = |values: [f32; 4]| Series::F32(values.to_vec());
+        let flight = Arc::new(FlightLog::new(FlightData {
+            timeline: Timeline::new(None, vec![0.0, 1.0, 2.0, 3.0]),
+            series: [
+                (Channel::Latitude, series([45.0, 45.001, 45.002, 45.003])),
+                (Channel::Longitude, series([6.0; 4])),
+                (Channel::HorizontalSpeed, series([0.0, 4.0, 8.0, 2.0])),
+            ]
+            .into(),
+            ..FlightData::default()
+        }));
+        let ctx = egui::Context::default();
+        let mut view = MapView::new(&ctx, &MapSources::none());
+        // Asked for the radio link, which this flight has nothing of: by the speed
+        view.track = Some(super::super::Track::new(&flight, None, ColorBy::Signal));
+        let map = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0));
+        let frame = |view: &mut MapView, click: Option<Pos2>, wider: &[(Rect, Vec<Rect>)]| {
+            let mut input = egui::RawInput {
+                screen_rect: Some(map),
+                ..Default::default()
+            };
+            if let Some(at) = click {
+                input.events.push(egui::Event::PointerMoved(at));
+                for pressed in [true, false] {
+                    input.events.push(egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    });
+                }
+            }
+            let mut drawn = None;
+            let mut output = ctx.run_ui(input, |ui| {
+                let units = Units::default();
+                let at = legend_where(ui, view, units, map, &[], wider);
+                if let Some((form, rect)) = at {
+                    legend(ui, view, 1.0, units, map, form, rect);
+                }
+                drawn = at.map(|(_, rect)| rect);
+            });
+            output.textures_delta.clear();
+            drawn
+        };
+        // In the bottom-right corner, within the margin
+        let rect = frame(&mut view, None, &[]).expect("a legend");
+        assert_eq!(
+            rect.right_bottom(),
+            map.right_bottom() - Vec2::splat(margin(map))
+        );
+        // A click on it opens the list of what the flight has
+        assert!(!egui::Popup::is_any_open(&ctx));
+        frame(&mut view, Some(rect.center()), &[]);
+        frame(&mut view, None, &[]);
+        assert!(egui::Popup::is_any_open(&ctx));
+        egui::Popup::close_all(&ctx);
+        // Short, in the same corner, where a wider map had no room for the whole of it: the
+        // smaller overlays of a narrower map don't bring back the values at its ends
+        let wide = Rect::from_min_size(Pos2::ZERO, vec2(1024.0, 800.0));
+        let across = Rect::from_min_max(
+            wide.left_bottom() + vec2(300.0, -80.0),
+            wide.right_bottom() - vec2(120.0, 16.0),
+        );
+        let short = frame(&mut view, None, &[(wide, vec![across])]).expect("a legend");
+        assert!(short.width() < rect.width());
+        assert_eq!(short.right_bottom(), rect.right_bottom());
+        // Whole again when the wider map had the room
+        let whole = frame(&mut view, None, &[(wide, vec![])]).expect("a legend");
+        assert_eq!(whole, rect);
+        // None when switched off
+        view.legend = false;
+        assert_eq!(frame(&mut view, None, &[]), None);
+    }
+
+    #[test]
+    fn the_compass_and_the_legend_leave_the_line_of_the_telemetry_together() {
+        use dronerefly_model::{Angle, Channel, FlightData, FlightLog, Series, Timeline};
+        use std::sync::Arc;
+
+        let series = |values: [f32; 4]| Series::F32(values.to_vec());
+        let flight = Arc::new(FlightLog::new(FlightData {
+            timeline: Timeline::new(None, vec![0.0, 1.0, 2.0, 3.0]),
+            series: [
+                (Channel::Latitude, series([45.0, 45.001, 45.002, 45.003])),
+                (Channel::Longitude, series([6.0; 4])),
+                (Channel::HorizontalSpeed, series([0.0, 4.0, 8.0, 2.0])),
+                (Channel::Attitude(Angle::Pitch), series([0.0; 4])),
+                (Channel::Attitude(Angle::Roll), series([0.0; 4])),
+                (Channel::Attitude(Angle::Yaw), series([0.0; 4])),
+            ]
+            .into(),
+            ..FlightData::default()
+        }));
+        let ctx = egui::Context::default();
+        let mut view = MapView::new(&ctx, &MapSources::none());
+        view.track = Some(super::super::Track::new(&flight, None, ColorBy::Speed));
+        let channels = crate::ground::Channels {
+            flight: &flight,
+            ground: None,
+        };
+        // Whether the compass and the legend are on the line of the telemetry, on a map so wide;
+        // none where the map is too narrow for the compass
+        let mut on_line = |width: f32| {
+            let map = Rect::from_min_size(Pos2::ZERO, vec2(width, 800.0));
+            let input = egui::RawInput {
+                screen_rect: Some(map),
+                ..Default::default()
+            };
+            let mut found = None;
+            let mut output = ctx.run_ui(input, |ui| {
+                let units = Units::default();
+                let row = bottom_row(ui, &mut view, channels, 1.0, units, map).drawn;
+                // The telemetry, then the compass, then the legend; the legend under the
+                // telemetry where the compass has left
+                let [telemetry, compass, legend] = row[..] else {
+                    let [telemetry, legend] = row[..] else {
+                        panic!("the telemetry and the legend");
+                    };
+                    assert!(legend.top() > telemetry.bottom());
+                    found = Some(None);
+                    return;
+                };
+                // Under the telemetry, in the middle, when not on its line
+                let under = legend.top() > telemetry.bottom();
+                if under {
+                    assert_eq!(legend.center().x, telemetry.center().x);
+                }
+                found = Some(Some((compass.bottom() == telemetry.bottom(), !under)));
+            });
+            output.textures_delta.clear();
+            found.expect("a bottom")
+        };
+        let all: Vec<Option<(bool, bool)>> =
+            (40..=300).rev().map(|w| on_line(w as f32 * 5.0)).collect();
+        // The compass leaves a narrow map, and doesn't come back on a narrower one
+        assert!(all.last().unwrap().is_none());
+        assert!(all
+            .windows(2)
+            .all(|pair| pair[0].is_some() || pair[1].is_none()));
+        let rows: Vec<(bool, bool)> = all.into_iter().flatten().collect();
+        // The compass on the line with the legend, over it when the legend is under it
+        assert!(rows.iter().all(|(compass, legend)| compass == legend));
+        // On the line of a wide map, off it on a narrow one, and never back on it on a
+        // narrower one
+        assert_eq!(
+            (rows[0], rows[rows.len() - 1]),
+            ((true, true), (false, false))
+        );
+        assert!(rows.windows(2).all(|pair| pair[0].0 || !pair[1].0));
+    }
+
+    #[test]
+    fn a_low_map_keeps_the_telemetry_alone_and_a_narrow_one_the_legend_with_it() {
+        use dronerefly_model::{Angle, Channel, FlightData, FlightLog, Series, Stick, Timeline};
+        use std::sync::Arc;
+
+        let series = |values: [f32; 4]| Series::F32(values.to_vec());
+        let flight = Arc::new(FlightLog::new(FlightData {
+            timeline: Timeline::new(None, vec![0.0, 1.0, 2.0, 3.0]),
+            series: [
+                (Channel::Latitude, series([45.0, 45.001, 45.002, 45.003])),
+                (Channel::Longitude, series([6.0; 4])),
+                (Channel::HorizontalSpeed, series([0.0, 4.0, 8.0, 2.0])),
+                (Channel::Attitude(Angle::Pitch), series([0.0; 4])),
+                (Channel::Attitude(Angle::Roll), series([0.0; 4])),
+                (Channel::Attitude(Angle::Yaw), series([0.0; 4])),
+                (Channel::Stick(Stick::Yaw), series([0.0, 0.5, -0.5, 0.0])),
+            ]
+            .into(),
+            ..FlightData::default()
+        }));
+        let ctx = egui::Context::default();
+        let mut view = MapView::new(&ctx, &MapSources::none());
+        view.track = Some(super::super::Track::new(&flight, None, ColorBy::Speed));
+        let channels = crate::ground::Channels {
+            flight: &flight,
+            ground: None,
+        };
+        // How many parts the bottom of a map of that size shows, its legend among them, and
+        // whether it is too low for more than the telemetry
+        let mut parts = |width: f32, height: f32| {
+            let map = Rect::from_min_size(Pos2::ZERO, vec2(width, height));
+            let input = egui::RawInput {
+                screen_rect: Some(map),
+                ..Default::default()
+            };
+            let mut parts = (0, (false, false));
+            let mut output = ctx.run_ui(input, |ui| {
+                let units = Units::default();
+                let row = bottom_row(ui, &mut view, channels, 1.0, units, map);
+                parts = (row.drawn.len(), (row.small.low, row.small.narrow));
+            });
+            output.textures_delta.clear();
+            parts
+        };
+        // The telemetry, the compass, the sticks and the legend, beside or over one another
+        assert_eq!(parts(1200.0, 800.0), (4, (false, false)));
+        assert_eq!(parts(320.0, 600.0), (4, (false, false)));
+        // Down to a bottom of two fifths of the height
+        assert_eq!(parts(1200.0, 300.0), (4, (false, false)));
+        // The sticks keep the middle: the compass leaves where they would cover it
+        assert_eq!(parts(300.0, 600.0), (4, (false, false)));
+        assert_eq!(parts(280.0, 600.0), (3, (false, false)));
+        assert_eq!(parts(220.0, 600.0), (3, (false, false)));
+        // The telemetry alone on a low map, wide or narrow: the legend leaves with them, and
+        // the gimbal
+        assert_eq!(parts(1200.0, 250.0), (1, (true, false)));
+        assert_eq!(parts(320.0, 250.0), (1, (true, false)));
+        // The telemetry and the legend on a narrow one, where the compass and the sticks
+        // don't hold side by side: the gimbal leaves with them
+        assert_eq!(parts(210.0, 600.0), (2, (false, true)));
+    }
+
+    #[test]
+    fn the_legend_is_on_the_line_of_the_telemetry_or_over_what_leaves_it_no_room() {
+        let map = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0));
+        let m = margin(map);
+        let bottom = map.bottom() - m;
+        let size = |form: Legend| match form {
+            Legend::Whole => vec2(160.0, 50.0),
+            Legend::Short => vec2(90.0, 50.0),
+            Legend::Under => vec2(140.0, 24.0),
+        };
+        let telemetry =
+            |x: std::ops::RangeInclusive<f32>| Rect::from_x_y_ranges(x, bottom - 50.0..=bottom);
+        // Beside the telemetry, their bottoms on a line, in the corner
+        let (form, rect) = legend_place(map, &[telemetry(300.0..=700.0)], size, true).unwrap();
+        assert_eq!(
+            (form, rect.right(), rect.bottom()),
+            (Legend::Whole, 1000.0 - m, bottom)
+        );
+        // Short where the whole would be on the telemetry, which keeps its place
+        let (form, rect) = legend_place(map, &[telemetry(300.0..=850.0)], size, true).unwrap();
+        assert_eq!((form, rect.bottom()), (Legend::Short, bottom));
+        // Short as well with the room for the whole, where a wider map had it short
+        let (form, rect) = legend_place(map, &[telemetry(300.0..=700.0)], size, false).unwrap();
+        assert_eq!((form, rect.bottom()), (Legend::Short, bottom));
+        // A strip at the bottom of the map, centered, when the telemetry goes across it: the
+        // telemetry rises for it
+        let across = telemetry(m..=1000.0 - m);
+        let (form, rect) = legend_place(map, &[across], size, true).unwrap();
+        assert_eq!(
+            (form, rect.center().x, rect.bottom()),
+            (Legend::Under, 500.0, bottom)
+        );
+        // Nowhere on a map with no room for it
+        let small = Rect::from_min_size(Pos2::ZERO, vec2(80.0, 800.0));
+        assert_eq!(legend_place(small, &[], size, true), None);
+    }
+
+    #[test]
+    fn the_credits_are_written_in_the_margin_on_one_line_cut_short_on_a_narrow_map() {
+        let ctx = egui::Context::default();
+        let servers = [
+            TileServer::open_free_map(),
+            TileServer::esri_world_imagery(),
+        ];
+        // The size of their text, how far the overlays rise for them, how many are written
+        // and whether the last is cut short
+        let credits = |width: f32, height: f32, servers: &[TileServer]| {
+            let map = Rect::from_min_size(Pos2::ZERO, vec2(width, height));
+            let mut credits = None;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                credits = Credits::of(ui, map, servers).map(|credits| {
+                    let room = map.width() - 2.0 * margin(map);
+                    let (line, cut) = credits.line(ui, servers, room, theme::ink());
+                    let width: f32 = line.iter().map(|(_, galley)| galley.size().x).sum();
+                    assert!(width <= room);
+                    (credits.size, credits.lift(margin(map)), line.len(), cut)
+                });
+            });
+            output.textures_delta.clear();
+            credits
+        };
+        // On a line in the margin, smaller in a lower one: nothing rises
+        let all = servers.len();
+        assert_eq!(
+            credits(1500.0, 1000.0, &servers),
+            Some((10.0, 0.0, all, false))
+        );
+        assert_eq!(
+            credits(900.0, 600.0, &servers),
+            Some((9.0, 0.0, all, false))
+        );
+        // On one line on a narrow map as well: cut short, within the map
+        let (_, _, written, cut) = credits(300.0, 1000.0, &servers).unwrap();
+        assert!(written >= 1 && cut);
+        // None without a source
+        assert_eq!(credits(1500.0, 1000.0, &[]), None);
     }
 
     #[test]

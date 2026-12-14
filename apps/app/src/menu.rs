@@ -14,7 +14,7 @@ use muda::accelerator::{Accelerator, Code, Modifiers};
 use muda::{CheckMenuItem, ContextMenu, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 
 /// What may show over the map: its name in the viewer's commands, its title in the menu
-pub const OVERLAYS: [(&str, &str); 8] = [
+pub const OVERLAYS: [(&str, &str); 9] = [
     ("status", "Status Bar"),
     ("telemetry", "Telemetry"),
     ("attitude", "Attitude"),
@@ -23,6 +23,7 @@ pub const OVERLAYS: [(&str, &str); 8] = [
     ("gimbal", "Gimbal"),
     ("traffic", "Air Traffic"),
     ("sticks", "Sticks"),
+    ("legend", "Legend"),
 ];
 
 /// The layouts that ⌘1 to ⌘9 open
@@ -143,7 +144,7 @@ pub struct MenuState {
     pub three_d: bool,
     pub camera: MapCamera,
     /// As [`OVERLAYS`]
-    pub overlays: [bool; 8],
+    pub overlays: [bool; 9],
     pub units: Units,
     pub playing: bool,
     pub speed: f64,

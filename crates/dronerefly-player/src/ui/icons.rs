@@ -34,6 +34,10 @@ pub enum Icon {
     Sticks,
     /// A crosshair, for the position and the signals
     Navigation,
+    /// A path from a point to another, for where the aircraft went
+    Route,
+    /// A paper plane, for the whole flight: not the aircraft, which is the app's own mark
+    Flight,
     /// An i in a circle, for the details
     Info,
     /// An arrow out of a tray, to export
@@ -175,6 +179,28 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(2.5, 12.0), (7.0, 12.0)]),
             line(&[(17.0, 12.0), (21.5, 12.0)]),
             dot(12.0, 12.0, 1.5),
+        ],
+        Icon::Flight => vec![
+            closed(&[(21.0, 3.0), (3.0, 10.5), (10.5, 13.5), (13.5, 21.0)]),
+            line(&[(10.5, 13.5), (21.0, 3.0)]),
+        ],
+        Icon::Route => vec![
+            ring(5.5, 18.5, 2.3),
+            ring(18.5, 5.5, 2.3),
+            line(&[
+                (8.0, 18.5),
+                (16.0, 18.5),
+                (18.3, 17.6),
+                (19.2, 15.3),
+                (18.3, 13.0),
+                (16.0, 12.0),
+                (8.0, 12.0),
+                (5.7, 11.0),
+                (4.8, 8.7),
+                (5.7, 6.4),
+                (8.0, 5.5),
+                (16.0, 5.5),
+            ]),
         ],
         Icon::Export => vec![
             line(&[(12.0, 15.0), (12.0, 4.0)]),

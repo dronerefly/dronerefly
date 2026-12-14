@@ -15,7 +15,7 @@ fn choice(name: &str, values: &[&str]) -> Value {
 }
 
 /// What may show over the map, by its name in `map_view_set`
-pub(crate) const MAP_OVERLAYS: [&str; 8] = [
+pub(crate) const MAP_OVERLAYS: [&str; 9] = [
     "status",
     "telemetry",
     "attitude",
@@ -24,6 +24,7 @@ pub(crate) const MAP_OVERLAYS: [&str; 8] = [
     "gimbal",
     "traffic",
     "sticks",
+    "legend",
 ];
 
 pub(crate) static COMMANDS: [CommandSpec; 7] = [
@@ -63,7 +64,14 @@ pub(crate) static COMMANDS: [CommandSpec; 7] = [
                     "name": { "type": "string" },
                     "template": {
                         "type": "string",
-                        "enum": ["flight", "battery", "controls", "navigation"],
+                        "enum": [
+                            "flight",
+                            "trajectory",
+                            "battery",
+                            "sensors",
+                            "controls",
+                            "data",
+                        ],
                     },
                     "panels": {
                         "description": "A panel by its id (\"map\"), or a group: \

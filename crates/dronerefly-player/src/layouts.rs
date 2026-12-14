@@ -12,7 +12,7 @@ use crate::ui::icons::{self, Icon};
 use crate::ui::widgets;
 
 /// The version of what is saved: another one starts again from the default layouts
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// A tab of the top bar and its panels
 #[derive(Clone, Serialize, Deserialize)]
@@ -833,7 +833,7 @@ mod tests {
     #[test]
     fn a_layouts_map_is_its_templates_or_the_hosts_and_reset_brings_back_the_template() {
         let specs: Vec<LayoutSpec> = serde_json::from_str(
-            r#"[{"template": "navigation"}, {"template": "data", "map": {"three_d": true}}, {}]"#,
+            r#"[{"template": "trajectory"}, {"template": "data", "map": {"three_d": true}}, {}]"#,
         )
         .unwrap();
         let mut layouts = Layouts::from_specs(&specs);
@@ -871,6 +871,37 @@ mod tests {
         assert!(mine.contains(&Pane::Map));
         assert!(mine.contains(&Pane::Chart(panels::charts::Chart::Height)));
         assert_eq!(panels::panes(&layouts.tabs[2].tree), [Pane::Attitude]);
+    }
+
+    #[test]
+    fn every_panel_of_the_catalog_is_in_a_default_layout() {
+        let placed: Vec<Pane> = Template::ALL
+            .iter()
+            .flat_map(|template| panels::panes(&template.tree(egui::Id::unique("layout"))))
+            .collect();
+        for (_, group) in panels::CATALOG {
+            for pane in group {
+                assert!(placed.contains(pane), "{} is in no layout", pane.title());
+            }
+        }
+    }
+
+    #[test]
+    fn a_layout_colors_its_track_by_its_subject() {
+        let layouts = Layouts::default();
+        let colors = |template| {
+            let layout = layouts.tabs.iter().find(|l| l.template == Some(template));
+            layout.unwrap().map.colors
+        };
+        assert_eq!(colors(Template::Flight), panels::map::ColorBy::Speed);
+        assert_eq!(colors(Template::Trajectory), panels::map::ColorBy::Height);
+        assert_eq!(colors(Template::Sensors), panels::map::ColorBy::Signal);
+        // A host's own choice, by its name
+        let specs: Vec<LayoutSpec> =
+            serde_json::from_str(r#"[{"template": "flight", "map": {"colors": "battery"}}]"#)
+                .unwrap();
+        let layouts = Layouts::from_specs(&specs);
+        assert_eq!(layouts.tabs[0].map.colors, panels::map::ColorBy::Battery);
     }
 
     #[test]

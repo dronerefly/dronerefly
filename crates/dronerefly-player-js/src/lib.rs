@@ -26,10 +26,11 @@ export type Feature =
 
 export type ThemeChoice = "dark" | "light" | "system";
 export type Units = "metric" | "kmh" | "imperial";
-export type Template = "flight" | "battery" | "controls" | "navigation" | "data";
+export type Template = "flight" | "trajectory" | "battery" | "sensors" | "controls" | "data";
 
-/** A panel by its id: "map", "telemetry", "attitude", "sticks", "events", "details", "frames", or a chart,
- * "chart_height", "chart_speed", "chart_battery"… An unknown id is left out. */
+/** A panel by its id: "map", "attitude", "sticks", "proximity", "events", "details",
+ * "battery_details", "frames", or a chart, "chart_height", "chart_speed", "chart_battery"… An
+ * unknown id is left out. */
 export type PanelId = string;
 
 /** Panels and how they share their room. */
@@ -49,12 +50,15 @@ export interface LayoutSpec {
   map?: MapOverlays;
 }
 
-/** What a layout shows of its map: in 3D or 2D, and what is over it. Each one left out is on,
- * but `three_d`. */
+/** What a layout shows of its map: in 3D or 2D, what its track's colors show, and what is over
+ * it. Each one left out is on, but `three_d`; the colors left out show the speed. */
 export interface MapOverlays {
   three_d?: boolean;
+  colors?: "speed" | "height" | "agl" | "distance" | "battery" | "signal" | "satellites" | "time";
+  /** What the colors show, over the map: its name, the gradient and the values at its ends */
+  legend?: boolean;
   status?: boolean;
-  values?: boolean;
+  telemetry?: boolean;
   attitude?: boolean;
   battery?: boolean;
   obstacles?: boolean;

@@ -1,6 +1,8 @@
 //! Everything the log tells about the flight: its main figures as tiles, then where it was, the
 //! aircraft, its batteries and the app, in sections of rows of a name and a value, each under its
-//! icon. A value the log leaves out has no row.
+//! icon. A value the log leaves out has no row. The batteries' sections are whole in a panel of
+//! their own, beside the battery's charts; among the others they are short, the charge and what
+//! calls for attention.
 
 use std::sync::Arc;
 
@@ -27,6 +29,15 @@ const TILE_HEIGHT: f32 = 52.0;
 const TILE_COLUMNS: usize = 3;
 /// The narrowest a tile is before the grid takes a column less
 const TILE_MIN_WIDTH: f32 = 140.0;
+/// What a panel shows of the details
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Part {
+    /// The tiles and every section, those of the batteries short
+    All,
+    /// The sections of the batteries only, whole
+    Batteries,
+}
+
 /// What the panel shows of a flight
 struct Content {
     tiles: Vec<(&'static str, String)>,
@@ -63,11 +74,12 @@ fn shown_serial(serial: Option<&str>, hidden: bool) -> Option<String> {
 }
 
 #[profiling::function]
-pub fn ui(ui: &mut Ui, flight: &FlightLog, units: Units, hide_serials: bool) {
+pub fn ui(ui: &mut Ui, flight: &FlightLog, units: Units, hide_serials: bool, part: Part) {
     // The same through the flight: worked out once, from its whole series, for its units
     // and the colors of the theme
     let id = egui::Id::unique((
         "details",
+        part,
         std::ptr::from_ref(flight) as usize,
         flight.series.len(),
         std::mem::discriminant(&units),
@@ -78,9 +90,17 @@ pub fn ui(ui: &mut Ui, flight: &FlightLog, units: Units, hide_serials: bool) {
         .data(|d| d.get_temp::<Arc<Content>>(id))
         .unwrap_or_else(|| {
             let content = Arc::new(Content {
-                tiles: tiles(flight, units),
+                tiles: match part {
+                    Part::All => tiles(flight, units),
+                    Part::Batteries => Vec::new(),
+                },
                 sections: sections(flight, units, hide_serials)
                     .into_iter()
+                    .filter(|s| part == Part::All || s.icon == Icon::Battery)
+                    .map(|s| match part {
+                        Part::All if s.icon == Icon::Battery => short(s),
+                        _ => s,
+                    })
                     .filter(|s| !s.rows.is_empty() || !s.visuals.is_empty())
                     .collect(),
             });
@@ -88,6 +108,11 @@ pub fn ui(ui: &mut Ui, flight: &FlightLog, units: Units, hide_serials: bool) {
             content
         });
     let (tiles, sections) = (&content.tiles, &content.sections);
+    if tiles.is_empty() && sections.is_empty() {
+        let detail = "This log tells nothing about its battery";
+        widgets::placeholder(ui, Icon::Battery, "Battery details", detail);
+        return;
+    }
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         // The bar floats over the margin, on the panel's edge
@@ -109,8 +134,9 @@ pub fn ui(ui: &mut Ui, flight: &FlightLog, units: Units, hide_serials: bool) {
                     visual.ui(ui);
                     ui.add_space(8.0);
                 }
-                for (name, value, color) in &section.rows {
-                    row(ui, name, value, color.unwrap_or(theme::ink()));
+                for (index, (name, value, color)) in section.rows.iter().enumerate() {
+                    let last = index + 1 == section.rows.len();
+                    row(ui, name, value, color.unwrap_or(theme::ink()), !last);
                 }
             }
         });
@@ -237,19 +263,35 @@ fn heading(ui: &mut Ui, icon: Icon, title: &str) {
     );
 }
 
-/// A name on the left, its value on the right, a line below; the value under the name, on the
-/// right, when the two don't fit side by side
-fn row(ui: &mut Ui, name: &str, value: &str, color: Color32) {
+/// A name on the left, its value on the right, a line below when `ruled`, between it and the
+/// next row of its section; the value under the name, on the right, when the two don't fit side
+/// by side
+fn row(ui: &mut Ui, name: &str, value: &str, color: Color32, ruled: bool) {
     const GAP: f32 = 12.0;
     let width = ui.available_width();
     let name = ui
         .painter()
         .layout_no_wrap(name.to_owned(), theme::body(12.5), theme::ink_3());
-    let value = ui
+    let line = ui
         .painter()
         .layout_no_wrap(value.to_owned(), theme::mono(12.0), color);
-    let fits = name.size().x + GAP + value.size().x <= width;
-    let height = if fits { ROW_HEIGHT } else { ROW_HEIGHT * 1.7 };
+    let fits = name.size().x + GAP + line.size().x <= width;
+    // A value wider than the panel goes on as many lines as it asks, each to the right
+    let (line_height, wraps) = (line.size().y, line.size().x > width);
+    let value = if wraps {
+        let mut job =
+            egui::text::LayoutJob::simple(value.to_owned(), theme::mono(12.0), color, width);
+        job.halign = egui::Align::RIGHT;
+        ui.painter().layout_job(job)
+    } else {
+        line
+    };
+    let more = (value.size().y - line_height).max(0.0);
+    let height = if fits {
+        ROW_HEIGHT
+    } else {
+        ROW_HEIGHT * 1.7 + more
+    };
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let spoken = format!("{}: {}", name.text(), value.text());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &spoken));
@@ -259,7 +301,7 @@ fn row(ui: &mut Ui, name: &str, value: &str, color: Color32) {
     } else {
         (
             rect.top() + ROW_HEIGHT * 0.5,
-            rect.bottom() - ROW_HEIGHT * 0.45,
+            rect.top() + ROW_HEIGHT * 1.25,
         )
     };
     let (name_size, value_size) = (name.size(), value.size());
@@ -268,16 +310,24 @@ fn row(ui: &mut Ui, name: &str, value: &str, color: Color32) {
         name,
         theme::ink_3(),
     );
+    // A galley set to the right is placed by its right edge
+    let value_x = if wraps {
+        rect.right()
+    } else {
+        rect.right() - value_size.x
+    };
     painter.galley(
-        Pos2::new(rect.right() - value_size.x, value_y - value_size.y / 2.0),
+        Pos2::new(value_x, value_y - line_height / 2.0),
         value,
         color,
     );
-    painter.hline(
-        rect.x_range(),
-        rect.bottom() - 0.5,
-        Stroke::new(1.0, theme::line()),
-    );
+    if ruled {
+        painter.hline(
+            rect.x_range(),
+            rect.bottom() - 0.5,
+            Stroke::new(1.0, theme::line()),
+        );
+    }
 }
 
 fn sections(flight: &FlightLog, units: Units, hide_serials: bool) -> Vec<Section> {
@@ -309,17 +359,6 @@ fn sections(flight: &FlightLog, units: Units, hide_serials: bool) -> Vec<Section
         }
     };
 
-    // How long and how far a full charge would carry the aircraft at the flight's pace
-    let full_charge = efficiency(flight).map(|e| {
-        let time = format!("{:.0} min", e.full_charge_time / 60.0);
-        match e.full_charge_distance {
-            Some(m) => {
-                let (value, unit) = units.distance(m);
-                format!("{time} · {} {unit}", widgets::number(value, 1))
-            }
-            None => time,
-        }
-    });
     // The delay of the heading after the yaw stick, to each side it turned
     let yaw = yaw_response(flight).map(|yaw| {
         let side = |turns: &Turns, name: &str| turns.mean.map(|mean| format!("{mean:.2} s {name}"));
@@ -340,7 +379,6 @@ fn sections(flight: &FlightLog, units: Units, hide_serials: bool) -> Vec<Section
         ),
         ("Air time", summary.air_time.map(clock)),
         ("Takeoffs", summary.takeoffs.map(count)),
-        ("Per full charge", full_charge),
         ("Yaw response", yaw),
         ("Location", meta.location.clone()),
         ("Max ascent speed", summary.max_ascent_speed.map(speed)),
@@ -546,11 +584,25 @@ fn battery_section(
         }
     });
 
+    // How long and how far a full charge would carry the aircraft at the flight's pace: with
+    // the totals of the flight, in the first battery's section
+    let full_charge = first.then(|| efficiency(flight)).flatten().map(|e| {
+        let time = format!("{:.0} min", e.full_charge_time / 60.0);
+        match e.full_charge_distance {
+            Some(m) => {
+                let (value, unit) = units.distance(m);
+                format!("{time} · {} {unit}", widgets::number(value, 1))
+            }
+            None => time,
+        }
+    });
+
     let mut section = section(
         Icon::Battery,
         title,
         [
             ("Consumed", consumed.map(|mah| format!("{mah:.0} mAh"))),
+            ("Per full charge", full_charge),
             (
                 "Voltage",
                 range(BatteryChannel::Voltage).map(|[low, high]| format!("{low:.2} – {high:.2} V")),
@@ -630,6 +682,14 @@ fn battery_section(
         cells.as_ref().and_then(|c| c.voltage_alert()),
     );
     section.visuals.extend(charge.map(Visual::Charge));
+    section
+}
+
+/// A battery's section among the others: its charge, as a bar and a row, and the rows in the
+/// color of an alert, which call for attention. A sound battery is its charge alone; the rest is
+/// in the batteries' own panel.
+fn short(mut section: Section) -> Section {
+    section.rows.retain(|(_, _, color)| color.is_some());
     section
 }
 
@@ -723,5 +783,41 @@ mod tests {
         assert_eq!(color(0.05), None);
         assert_eq!(color(0.12), Some(theme::warning()));
         assert_eq!(color(0.16), Some(theme::error()));
+    }
+
+    #[test]
+    fn a_battery_among_the_others_is_its_charge_and_what_calls_for_attention() {
+        use dronerefly_model::{FlightData, Series, Timeline};
+
+        let rows = |most: f32| {
+            let battery = |channel| Channel::Battery(BatteryId::Total, channel);
+            let flight = FlightLog::new(FlightData {
+                timeline: Timeline::new(None, vec![0.0, 1.0]),
+                series: [
+                    (
+                        battery(BatteryChannel::ChargeLevel),
+                        Series::F32(vec![90.0, 60.0]),
+                    ),
+                    (
+                        battery(BatteryChannel::Voltage),
+                        Series::F32(vec![15.2, 14.8]),
+                    ),
+                    (
+                        battery(BatteryChannel::CellDeviation),
+                        Series::F32(vec![0.02, most]),
+                    ),
+                ]
+                .into(),
+                ..FlightData::default()
+            });
+            let whole = battery_section(&flight, "Battery", None, true, Units::default(), false);
+            assert!(whole.rows.iter().any(|row| row.0 == "Voltage"));
+            let short = short(whole);
+            // Its charge as a bar too
+            assert_eq!(short.visuals.len(), 1);
+            short.rows.iter().map(|row| row.0).collect::<Vec<_>>()
+        };
+        assert_eq!(rows(0.05), ["Charge"]);
+        assert_eq!(rows(0.12), ["Charge", "Cell deviation"]);
     }
 }

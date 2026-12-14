@@ -129,7 +129,6 @@ pub fn dropdown(ui: &mut Ui, id: &str, options: &[&str], selected: usize) -> Opt
     const HEIGHT: f32 = COMPACT_HEIGHT;
     const PAD: f32 = 8.0;
     const CHEVRON: f32 = 7.0;
-    const CHECK: f32 = 9.0;
     let font = theme::mono(12.0);
     let layout = |ui: &Ui, label: &str| {
         ui.painter()
@@ -137,12 +136,7 @@ pub fn dropdown(ui: &mut Ui, id: &str, options: &[&str], selected: usize) -> Opt
     };
     let current = options.get(selected).copied().unwrap_or("");
     // The button fits the current choice; the list, the longest one
-    let widest = options
-        .iter()
-        .map(|label| layout(ui, label).size().x)
-        .fold(0.0, f32::max);
     let width = PAD + layout(ui, current).size().x + 6.0 + CHEVRON + PAD;
-    let list_width = (PAD + widest + 10.0 + CHECK + PAD).max(width);
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), Sense::click());
     let response = response.with_new_rect(rect);
     let enabled = ui.is_enabled();
@@ -182,8 +176,38 @@ pub fn dropdown(ui: &mut Ui, id: &str, options: &[&str], selected: usize) -> Opt
         );
     }
 
+    let chosen = dropdown_list(ui, &response, popup_id, options, selected, width);
+    response.on_hover_cursor(CursorIcon::PointingHand);
+    chosen
+}
+
+/// The list of a [`dropdown`], opened by a click on `response`, whatever it looks like: the
+/// choices in rows, a check by the current one, at least `width` wide. Returns the newly chosen
+/// index.
+pub fn dropdown_list(
+    ui: &Ui,
+    response: &Response,
+    popup_id: egui::Id,
+    options: &[&str],
+    selected: usize,
+    width: f32,
+) -> Option<usize> {
+    const HEIGHT: f32 = COMPACT_HEIGHT;
+    const PAD: f32 = 8.0;
+    const CHECK: f32 = 9.0;
+    let font = theme::mono(12.0);
+    let layout = |ui: &Ui, label: &str| {
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), font.clone(), Color32::PLACEHOLDER)
+    };
+    let widest = options
+        .iter()
+        .map(|label| layout(ui, label).size().x)
+        .fold(0.0, f32::max);
+    let list_width = (PAD + widest + 10.0 + CHECK + PAD).max(width);
+    let rect = response.rect;
     let mut chosen = None;
-    egui::Popup::menu(&response)
+    egui::Popup::menu(response)
         .id(popup_id)
         .gap(2.0)
         .width(list_width)
@@ -233,7 +257,6 @@ pub fn dropdown(ui: &mut Ui, id: &str, options: &[&str], selected: usize) -> Opt
                 }
             }
         });
-    response.on_hover_cursor(CursorIcon::PointingHand);
     chosen
 }
 

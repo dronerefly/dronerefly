@@ -40,6 +40,8 @@ pub enum Pane {
     Proximity,
     Events,
     Details,
+    /// The batteries' sections of the details, beside their charts
+    BatteryDetails,
     /// The frames of the log as a table
     Frames,
     /// Saved by a newer version, or no longer there: dropped from the layout
@@ -77,7 +79,15 @@ pub const CATALOG: [(&str, &[Pane]); 4] = [
         "Instruments",
         &[Pane::Attitude, Pane::Sticks, Pane::Proximity],
     ),
-    ("Lists", &[Pane::Events, Pane::Details, Pane::Frames]),
+    (
+        "Lists",
+        &[
+            Pane::Events,
+            Pane::Details,
+            Pane::BatteryDetails,
+            Pane::Frames,
+        ],
+    ),
 ];
 
 impl Pane {
@@ -90,6 +100,7 @@ impl Pane {
             Pane::Proximity => "Proximity",
             Pane::Events => "Events",
             Pane::Details => "Details",
+            Pane::BatteryDetails => "Battery details",
             Pane::Frames => "Frames",
             Pane::Unknown => "Unknown",
         }
@@ -105,6 +116,7 @@ impl Pane {
             Pane::Proximity => Icon::Proximity,
             Pane::Events => Icon::List,
             Pane::Details => Icon::Info,
+            Pane::BatteryDetails => Icon::Battery,
             Pane::Frames => Icon::Table,
             Pane::Unknown => Icon::Warning,
         }
@@ -120,6 +132,7 @@ impl Pane {
             Pane::Proximity => "proximity".into(),
             Pane::Events => "events".into(),
             Pane::Details => "details".into(),
+            Pane::BatteryDetails => "battery_details".into(),
             Pane::Frames => "frames".into(),
             Pane::Unknown => "unknown".into(),
         }
@@ -160,53 +173,61 @@ impl From<Pane> for String {
 #[serde(rename_all = "snake_case")]
 pub enum Template {
     Flight,
+    Trajectory,
     Battery,
+    Sensors,
     Controls,
-    Navigation,
     Data,
 }
 
 impl Template {
-    /// In the order of the default layouts: the whole flight first, then by subject
-    pub const ALL: [Template; 5] = [
+    /// In the order of the default layouts: the whole flight first, then one question each.
+    /// Where and how the aircraft flew, how its battery held, what it sensed and received, what
+    /// the pilot asked and how it answered, and every frame to look for anything else.
+    pub const ALL: [Template; 6] = [
         Template::Flight,
+        Template::Trajectory,
         Template::Battery,
+        Template::Sensors,
         Template::Controls,
-        Template::Navigation,
         Template::Data,
     ];
 
     pub fn title(self) -> &'static str {
         match self {
             Template::Flight => "Flight",
+            Template::Trajectory => "Trajectory",
             Template::Battery => "Battery",
+            Template::Sensors => "Sensors",
             Template::Controls => "Controls",
-            Template::Navigation => "Navigation",
             Template::Data => "Data",
         }
     }
 
     pub fn detail(self) -> &'static str {
         match self {
-            Template::Flight => "Map, states, telemetry, events, details",
-            Template::Battery => "Charge, voltage, current and cells",
-            Template::Controls => "Sticks, attitude and gimbal",
-            Template::Navigation => "Height, speed, GPS and obstacles",
+            Template::Flight => "The whole flight: map, states, events and details",
+            Template::Trajectory => "Height, speed and distance along the path",
+            Template::Battery => "Charge, voltage, current, cells and health",
+            Template::Sensors => "GPS, radio link and obstacles",
+            Template::Controls => "Sticks, attitude, yaw response and gimbal",
             Template::Data => "Every frame in a table, with the map and the events",
         }
     }
 
     pub fn icon(self) -> Icon {
         match self {
-            Template::Flight => Icon::Aircraft,
+            Template::Flight => Icon::Flight,
+            Template::Trajectory => Icon::Route,
             Template::Battery => Icon::Battery,
+            Template::Sensors => Icon::Navigation,
             Template::Controls => Icon::Sticks,
-            Template::Navigation => Icon::Navigation,
             Template::Data => Icon::Table,
         }
     }
 
-    /// Its panels, in the format a host gives its own layouts in
+    /// Its panels, in the format a host gives its own layouts in. Every panel of the catalog
+    /// is in one of them, but the cells of a second pack, which the cells' panel switches to.
     pub fn panels(self) -> Node {
         use charts::Chart::*;
         let chart = |chart| Node::Panel(Pane::Chart(chart));
@@ -228,37 +249,42 @@ impl Template {
                 ],
                 &[3.0, 1.0],
             ),
-            Template::Battery => Node::column(
+            // Where the aircraft went and how: the map, its track colored by height, beside
+            // the height, the speed and the distance one above the other, on one time axis
+            Template::Trajectory => Node::row(
                 vec![
-                    Node::row(vec![chart(Battery), chart(FlightTime)], &[2.0, 1.0]),
-                    // The pack's values down the left side; its cells down the right, the
-                    // whole height, the deviation under them
-                    Node::row(
+                    Node::Panel(Pane::Map),
+                    Node::column(charts(&[Height, Speed, DistanceToHome]), &[]),
+                ],
+                &[1.3, 1.0],
+            ),
+            // The charge and what is left to fly across the top; under them the pack's values
+            // down the left, its cells down the right with their deviation; what the battery
+            // is and how it held, as figures, down the right side
+            Template::Battery => Node::row(
+                vec![
+                    Node::column(
                         vec![
-                            Node::column(charts(&[Voltage, Current, Temperature]), &[]),
-                            Node::column(charts(&[Cells(1), CellDeviation]), &[2.0, 1.0]),
+                            Node::row(vec![chart(Battery), chart(FlightTime)], &[2.0, 1.0]),
+                            Node::row(
+                                vec![
+                                    Node::column(charts(&[Voltage, Current, Temperature]), &[]),
+                                    Node::column(charts(&[Cells(1), CellDeviation]), &[2.0, 1.0]),
+                                ],
+                                &[],
+                            ),
                         ],
-                        &[],
+                        &[1.0, 2.0],
                     ),
+                    Node::Panel(Pane::BatteryDetails),
                 ],
-                &[1.0, 2.0],
+                &[3.4, 1.0],
             ),
-            Template::Controls => Node::column(
-                vec![
-                    Node::row(
-                        vec![Node::Panel(Pane::Sticks), Node::Panel(Pane::Attitude)],
-                        &[],
-                    ),
-                    chart(Sticks),
-                    chart(YawResponse),
-                    chart(Attitude),
-                    chart(Gimbal),
-                ],
-                &[1.6, 1.0, 1.0, 1.0, 1.0],
-            ),
-            // The map, large, with the obstacles around the aircraft; height and speed beside, in
-            // view, the distance, GPS, radio link and obstacles in tabs below
-            Template::Navigation => Node::row(
+            // What the aircraft sensed and received: where on the map, its track colored by
+            // the radio link; the satellites (the RTK precision in a tab behind them, for the
+            // aircraft that have it) and the radio link beside it; the obstacles under them,
+            // around the aircraft and over time
+            Template::Sensors => Node::row(
                 vec![
                     Node::column(
                         vec![Node::Panel(Pane::Map), Node::Panel(Pane::Proximity)],
@@ -266,16 +292,29 @@ impl Template {
                     ),
                     Node::column(
                         vec![
-                            chart(Height),
-                            chart(Speed),
                             Node::Tabs {
-                                tabs: charts(&[DistanceToHome, Gps, Signal, Obstacles]),
+                                tabs: charts(&[Gps, Rtk]),
                             },
+                            chart(Signal),
+                            chart(Obstacles),
                         ],
                         &[],
                     ),
                 ],
                 &[1.3, 1.0],
+            ),
+            // What the pilot asked and how the aircraft answered: the sticks and the attitude
+            // at the playhead down the left side; over time, wide, the sticks, the yaw's
+            // answer to its stick, the attitude and the gimbal
+            Template::Controls => Node::row(
+                vec![
+                    Node::column(
+                        vec![Node::Panel(Pane::Sticks), Node::Panel(Pane::Attitude)],
+                        &[],
+                    ),
+                    Node::column(charts(&[Sticks, YawResponse, Attitude, Gimbal]), &[]),
+                ],
+                &[1.0, 2.8],
             ),
             // The frames as rows across the whole width, for their columns; where the aircraft
             // is and what happened above them
@@ -292,28 +331,36 @@ impl Template {
         }
     }
 
-    /// What its map shows: everything over the whole flight, no sticks to follow the path, the
-    /// least in 2D beside the frames
+    /// What its map shows: everything over the whole flight, its track colored by speed; by
+    /// height and without the sticks to follow the path; by the radio link with what the
+    /// aircraft senses only; the least in 2D beside the frames
     pub fn map(self) -> map::MapOverlays {
         let all = map::MapOverlays::default();
         match self {
             Template::Flight | Template::Battery | Template::Controls => all,
-            Template::Navigation => map::MapOverlays {
+            Template::Trajectory => map::MapOverlays {
+                colors: map::ColorBy::Height,
                 sticks: false,
                 ..all
             },
+            Template::Sensors => map::MapOverlays {
+                colors: map::ColorBy::Signal,
+                attitude: false,
+                battery: false,
+                gimbal: false,
+                sticks: false,
+                camera: false,
+                photos: false,
+                ..all
+            },
             Template::Data => map::MapOverlays {
-                three_d: false,
-                status: true,
                 telemetry: false,
                 attitude: false,
                 battery: false,
                 obstacles: false,
                 gimbal: false,
-                traffic: true,
                 sticks: false,
-                camera: true,
-                photos: true,
+                ..all
             },
         }
     }
@@ -660,7 +707,9 @@ impl Behavior<Pane> for Panels<'_> {
                 bottom: 4,
             },
             // A list scrolls to its panel's edges, its margin inside what scrolls
-            Pane::Events | Pane::Details | Pane::Frames => egui::Margin::ZERO,
+            Pane::Events | Pane::Details | Pane::BatteryDetails | Pane::Frames => {
+                egui::Margin::ZERO
+            }
             _ => egui::Margin::same(PANEL_MARGIN),
         };
         egui::Frame::new().inner_margin(margin).show(ui, |ui| {
@@ -683,8 +732,16 @@ impl Behavior<Pane> for Panels<'_> {
                 (Pane::Events, Some(flight)) => {
                     events::ui(ui, flight, self.session.playhead(), self.units, self.calls)
                 }
-                (Pane::Details, Some(flight)) => {
-                    details::ui(ui, flight, self.units, self.hide_serials)
+                (Pane::Details, Some(flight)) => details::ui(
+                    ui,
+                    flight,
+                    self.units,
+                    self.hide_serials,
+                    details::Part::All,
+                ),
+                (Pane::BatteryDetails, Some(flight)) => {
+                    let part = details::Part::Batteries;
+                    details::ui(ui, flight, self.units, self.hide_serials, part)
                 }
                 (Pane::Frames, Some(_)) => {
                     let export = self.features.has(Feature::Export);

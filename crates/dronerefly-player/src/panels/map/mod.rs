@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use dronerefly_model::{BatteryChannel, BatteryId, Channel, FlightLog, Link};
+use dronerefly_model::{BatteryChannel, BatteryId, Channel, FlightLog, Link, Quantity};
 pub use dronerefly_scene::vector::schema::Schema;
 use dronerefly_session::{Call, Session};
 use egui::{Color32, Rect, Ui};
@@ -99,6 +99,40 @@ impl ColorBy {
             self,
             ColorBy::Battery | ColorBy::Signal | ColorBy::Satellites
         )
+    }
+
+    /// What colors the track of a flight that has nothing of this: the satellites for the radio
+    /// link, both of what the aircraft receives, else the speed. A layout's colors are its
+    /// subject's, which not every log has.
+    fn fallback(self) -> Option<ColorBy> {
+        match self {
+            ColorBy::Signal => Some(ColorBy::Satellites),
+            ColorBy::Speed | ColorBy::Time => None,
+            _ => Some(ColorBy::Speed),
+        }
+    }
+
+    /// A value of it as the legend writes it, in the units shown: `72 m`, `4.0 km`, `86%`,
+    /// `12:40`
+    fn text(self, value: f32, units: Units) -> String {
+        use crate::ui::widgets::number;
+        let value = f64::from(value);
+        let of = |quantity: Quantity| {
+            let shown = number(units.convert(quantity, value), 0);
+            format!("{shown} {}", units.unit(quantity))
+        };
+        match self {
+            ColorBy::Speed => of(Quantity::Speed),
+            ColorBy::Height | ColorBy::Agl => of(Quantity::Length),
+            ColorBy::Distance => {
+                let (far, unit) = units.distance(value);
+                let precision = if far == 0.0 { 0 } else { 1 };
+                format!("{} {unit}", number(far, precision))
+            }
+            ColorBy::Battery | ColorBy::Signal => format!("{}%", number(value, 0)),
+            ColorBy::Satellites => number(value, 0),
+            ColorBy::Time => crate::timeline::clock(value),
+        }
     }
 
     /// The channel it reads of a flight and its ground: the first with values; none for the
@@ -380,12 +414,16 @@ impl Shown {
 /// Seconds of the trail
 const TRAIL: f64 = 5.0;
 
-/// What a layout shows of its map: in 2D or 3D, and what is over it. Each layout has its own,
-/// the other choices of the map are the viewer's.
+/// What a layout shows of its map: in 2D or 3D, what its track's colors show, and what is over
+/// it. Each layout has its own, the other choices of the map are the viewer's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MapOverlays {
     pub three_d: bool,
+    /// What the track's colors show: the subject of the layout
+    pub colors: ColorBy,
+    /// What the colors show and between which values, over the map
+    pub legend: bool,
     pub status: bool,
     pub telemetry: bool,
     pub attitude: bool,
@@ -403,6 +441,8 @@ impl Default for MapOverlays {
     fn default() -> Self {
         MapOverlays {
             three_d: false,
+            colors: ColorBy::default(),
+            legend: true,
             status: true,
             telemetry: true,
             attitude: true,
@@ -422,6 +462,8 @@ pub struct MapView {
     color_by: ColorBy,
     /// How much of the track is drawn
     shown: Shown,
+    /// What the track's colors show, over the map: their name, their gradient and its ends
+    pub legend: bool,
     /// The sticks of the remote controller over the map
     pub sticks: bool,
     /// The flight at the playhead over the map: the status bar, the values and the attitude
@@ -447,9 +489,6 @@ pub struct MapView {
     telemetry_open: bool,
     scene: SceneView,
     track: Option<Track>,
-    /// The credits of the map's sources, open beside their button or folded into it, as at
-    /// first
-    credits_open: bool,
     /// Whether the layers' panel is open: kept here, as egui keeps one popup open at a time and
     /// its lists are popups too
     layers_open: bool,
@@ -468,6 +507,7 @@ impl MapView {
         MapView {
             color_by: ColorBy::Speed,
             shown: Shown::default(),
+            legend: true,
             sticks: true,
             status: true,
             telemetry: true,
@@ -482,7 +522,6 @@ impl MapView {
             telemetry_open: false,
             scene,
             track: None,
-            credits_open: false,
             layers_open: false,
         }
     }
@@ -491,6 +530,8 @@ impl MapView {
     pub fn overlays(&self) -> MapOverlays {
         MapOverlays {
             three_d: self.three_d(),
+            colors: self.color_by,
+            legend: self.legend,
             status: self.status,
             telemetry: self.telemetry,
             attitude: self.attitude,
@@ -507,6 +548,8 @@ impl MapView {
     /// What another layout shows, at once
     pub fn set_overlays(&mut self, overlays: MapOverlays) {
         self.set_three_d(overlays.three_d);
+        self.color_by = overlays.colors;
+        self.legend = overlays.legend;
         self.status = overlays.status;
         self.telemetry = overlays.telemetry;
         self.attitude = overlays.attitude;
@@ -535,15 +578,6 @@ impl MapView {
 
     pub fn set_buildings(&mut self, shown: bool) {
         self.scene.show_buildings = shown;
-    }
-
-    /// What the track's colors show
-    pub fn color_by(&self) -> ColorBy {
-        self.color_by
-    }
-
-    pub fn set_color_by(&mut self, color_by: ColorBy) {
-        self.color_by = color_by;
     }
 
     /// What the land is painted with
@@ -606,7 +640,10 @@ struct Track {
     flight: Arc<FlightLog>,
     /// Its ground's channels, by where they are: none, until they come
     ground: Option<*const FlightLog>,
+    /// What its colors are asked to show, and what they show: the next the flight has, when it
+    /// has nothing of what is asked
     color_by: ColorBy,
+    drawn_by: ColorBy,
     /// What the flight has to color it by
     offered: Vec<ColorBy>,
     /// Without the noise of the position
@@ -630,7 +667,10 @@ struct TrackPoint {
 impl Track {
     fn new(flight: &Arc<FlightLog>, ground: Option<&FlightLog>, color_by: ColorBy) -> Self {
         let channels = Channels { flight, ground };
-        let series = color_by.channel(&channels).and_then(|c| channels.series(c));
+        let drawn_by = std::iter::successors(Some(color_by), |by| by.fallback())
+            .find(|by| *by == ColorBy::Time || by.channel(&channels).is_some())
+            .unwrap_or(color_by);
+        let series = drawn_by.channel(&channels).and_then(|c| channels.series(c));
         let offered = ColorBy::ALL
             .into_iter()
             .filter(|by| *by == ColorBy::Time || by.channel(&channels).is_some())
@@ -638,7 +678,7 @@ impl Track {
         let heights = flight
             .series(Channel::HeightAboveTakeoff)
             .filter(|s| s.has_values());
-        let value = |t: f64, frame: usize| match color_by {
+        let value = |t: f64, frame: usize| match drawn_by {
             ColorBy::Time => t as f32,
             _ => series.map_or(f32::NAN, |s| s.get(frame) as f32),
         };
@@ -670,10 +710,24 @@ impl Track {
             flight: flight.clone(),
             ground: ground.map(std::ptr::from_ref),
             color_by,
+            drawn_by,
             offered,
             points,
             range,
         }
+    }
+
+    /// What its colors show at `t`: the value of its nearest point, none when the aircraft has
+    /// no position within two seconds, or no value there
+    fn at(&self, t: f64) -> Option<f32> {
+        let after = self.points.partition_point(|p| p.t < t);
+        [after.checked_sub(1), Some(after)]
+            .into_iter()
+            .flatten()
+            .filter_map(|index| self.points.get(index))
+            .min_by(|a, b| (a.t - t).abs().total_cmp(&(b.t - t).abs()))
+            .filter(|p| (p.t - t).abs() <= 2.0 && !p.value.is_nan())
+            .map(|p| p.value)
     }
 
     /// The color of a point's value, on the gradient
@@ -693,7 +747,7 @@ impl Track {
         } else {
             0.5
         };
-        Some(if self.color_by.low_matters() {
+        Some(if self.drawn_by.low_matters() {
             1.0 - level
         } else {
             level
@@ -878,9 +932,9 @@ fn draw_scene(
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         (Arc::as_ptr(flight) as usize).hash(&mut hasher);
-        (track.color_by as u8).hash(&mut hasher);
+        (track.drawn_by as u8).hash(&mut hasher);
         // Its colors change with the ground's channels only when they are read
-        if track.color_by == ColorBy::Agl {
+        if track.drawn_by == ColorBy::Agl {
             track.ground.hash(&mut hasher);
         }
         dark.hash(&mut hasher);
@@ -915,6 +969,18 @@ fn draw_scene(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_color_the_flight_has_nothing_of_ends_at_one_every_flight_has() {
+        for by in ColorBy::ALL {
+            let last = std::iter::successors(Some(by), |by| by.fallback())
+                .take(ColorBy::ALL.len() + 1)
+                .last();
+            assert!(matches!(last, Some(ColorBy::Speed | ColorBy::Time)));
+        }
+        // What the aircraft receives, before how it flew
+        assert_eq!(ColorBy::Signal.fallback(), Some(ColorBy::Satellites));
+    }
 
     #[test]
     fn mapbox_satellite_takes_the_users_token() {
@@ -966,9 +1032,18 @@ mod tests {
         // By the speed: the fastest
         let by_speed = Track::new(&flight, None, ColorBy::Speed);
         assert_eq!(by_speed.color(8.0), RAMP[RAMP.len() - 1]);
-        // By what it has none of: no color of the gradient
+        // What the legend marks at the playhead: the value of the nearest point, none far
+        // from them all
+        assert_eq!(by_speed.at(1.2), Some(4.0));
+        assert_eq!(by_speed.at(-0.4), Some(0.0));
+        assert_eq!(by_speed.at(9.0), None);
+        // By what it has none of: by the speed, until its ground comes
         let track = Track::new(&flight, None, ColorBy::Agl);
-        assert_eq!(track.range, None);
+        assert_eq!(
+            (track.color_by, track.drawn_by),
+            (ColorBy::Agl, ColorBy::Speed)
+        );
+        assert_eq!(track.range, Some((0.0, 8.0)));
         // Once its ground came
         let track = Track::new(&flight, Some(&ground), ColorBy::Agl);
         assert!(track.offered.contains(&ColorBy::Agl));
@@ -977,6 +1052,18 @@ mod tests {
         let names = ColorBy::ALL.map(|by| serde_json::to_value(by).unwrap());
         assert_eq!(names[2], "agl");
         assert_eq!(names[4], "battery");
+    }
+
+    #[test]
+    fn the_legend_writes_a_value_in_the_units_shown() {
+        assert_eq!(ColorBy::Height.text(72.4, Units::Metric), "72 m");
+        assert_eq!(ColorBy::Height.text(72.4, Units::Imperial), "238 ft");
+        assert_eq!(ColorBy::Speed.text(10.0, Units::MetricKmh), "36 km/h");
+        assert_eq!(ColorBy::Distance.text(0.0, Units::Metric), "0 km");
+        assert_eq!(ColorBy::Distance.text(3980.0, Units::Metric), "4.0 km");
+        assert_eq!(ColorBy::Signal.text(86.0, Units::Metric), "86%");
+        assert_eq!(ColorBy::Satellites.text(15.0, Units::Metric), "15");
+        assert_eq!(ColorBy::Time.text(760.0, Units::Metric), "12:40");
     }
 
     #[test]

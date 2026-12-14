@@ -140,13 +140,6 @@ fn launch_state(mut state: ViewerState) -> ViewerState {
             dronerefly_player::panels::map::Basemap::Satellite
         };
     }
-    // What the track's colors show: speed, height, agl, distance, battery, signal, satellites
-    // or time
-    if let Some(colors) = var_os("VIEWER_COLORS").and_then(|c| c.into_string().ok()) {
-        if let Ok(colors) = serde_json::from_value(serde_json::Value::String(colors)) {
-            state.map_colors = colors;
-        }
-    }
     // The telemetry under the map, in its order, by the values' ids: `height,agl,wind`
     if let Some(values) = var_os("VIEWER_TELEMETRY").and_then(|v| v.into_string().ok()) {
         state.map_telemetry = values
@@ -174,6 +167,15 @@ fn launch_state(mut state: ViewerState) -> ViewerState {
             })
             .collect();
         state.layouts = Some(dronerefly_player::layouts::Layouts::of(&templates));
+    }
+    // What the track's colors show, in every layout: speed, height, agl, distance, battery,
+    // signal, satellites or time
+    if let Some(colors) = var_os("VIEWER_COLORS").and_then(|c| c.into_string().ok()) {
+        if let Ok(colors) = serde_json::from_value(serde_json::Value::String(colors)) {
+            for layout in &mut state.layouts.get_or_insert_default().tabs {
+                layout.map.colors = colors;
+            }
+        }
     }
     // The group of a panel shown alone, in the open layout
     if let Some(pane) = var_os("VIEWER_MAXIMIZE").and_then(|p| p.into_string().ok()) {
@@ -607,6 +609,7 @@ impl ViewerApp {
                 map.gimbal,
                 map.traffic,
                 map.sticks,
+                map.legend,
             ],
             units: state.units,
             playing: self.viewer.session.is_playing(),
@@ -672,6 +675,9 @@ impl ViewerApp {
             return;
         };
         if screenshot.taken {
+            // Until it comes and closes the window: it is read some frames after it was asked
+            // for, and nothing else may ask for them
+            ctx.request_repaint();
             return;
         }
         // Waits until the jobs end and the map's tiles are drawn, then for the layout and the
@@ -728,6 +734,7 @@ impl ViewerApp {
                 ctx_.send_viewport_cmd(egui::ViewportCommand::Close);
             }),
         ));
+        ctx.request_repaint();
     }
 }
 

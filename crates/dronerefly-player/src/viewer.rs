@@ -17,7 +17,7 @@ use crate::layouts::{self, LayoutSpec, Layouts, Removed};
 use crate::panels::charts::ChartsView;
 use crate::panels::frames::FramesView;
 use crate::panels::map::{
-    self, Basemap, ColorBy, MapCamera, MapOverlays, MapSources, MapValue, MapView, TileServer,
+    self, Basemap, MapCamera, MapOverlays, MapSources, MapValue, MapView, TileServer,
 };
 use crate::panels::{self, Edit, Pane, Panels, Template};
 use crate::shortcuts::NEW_LAYOUT;
@@ -69,8 +69,6 @@ pub struct ViewerState {
     pub map_buildings: bool,
     /// What the map's land is painted with: aerial imagery, or a map of roads and land
     pub map_basemap: Basemap,
-    /// What the track's colors show
-    pub map_colors: ColorBy,
     /// The values of the telemetry under the map, in their order
     pub map_telemetry: Vec<MapValue>,
     /// The parts over the map named as the pointer goes over them
@@ -94,7 +92,6 @@ impl Default for ViewerState {
             map_camera: MapCamera::default(),
             map_buildings: true,
             map_basemap: Basemap::default(),
-            map_colors: ColorBy::default(),
             map_telemetry: MapValue::defaults(),
             hints: true,
             hide_serials: false,
@@ -224,7 +221,6 @@ impl Viewer {
         map.set_camera(given.map_camera);
         map.set_buildings(given.map_buildings);
         map.set_basemap(given.map_basemap);
-        map.set_color_by(given.map_colors);
         map.telemetry_values = given.map_telemetry.clone();
         let mut viewer = Viewer {
             session,
@@ -302,7 +298,6 @@ impl Viewer {
             map_camera: self.map.camera(),
             map_buildings: self.map.buildings(),
             map_basemap: self.map.basemap(),
-            map_colors: self.map.color_by(),
             map_telemetry: self.map.telemetry_values.clone(),
             hints: self.hints,
             hide_serials: self.hide_serials,
@@ -676,7 +671,8 @@ impl Viewer {
                 "obstacles" => map.obstacles = on,
                 "gimbal" => map.gimbal = on,
                 "traffic" => map.traffic = on,
-                _ => map.sticks = on,
+                "sticks" => map.sticks = on,
+                _ => map.legend = on,
             }
         }
         Ok(json!({}))
@@ -1153,7 +1149,6 @@ mod tests {
             map_camera: MapCamera::Fpv,
             map_buildings: false,
             map_basemap: Basemap::Map,
-            map_colors: ColorBy::Time,
             ..ViewerState::default()
         };
         let json = serde_json::to_string(&state).unwrap();
@@ -1163,7 +1158,6 @@ mod tests {
         assert_eq!(back.map_camera, MapCamera::Fpv);
         assert!(!back.map_buildings);
         assert_eq!(back.map_basemap, Basemap::Map);
-        assert_eq!(back.map_colors, ColorBy::Time);
         assert!(back.layouts.is_none());
     }
 
@@ -1257,7 +1251,7 @@ mod tests {
             .execute(Call::new("layout_list", json!({})))
             .unwrap()
             .unwrap();
-        assert_eq!(list["layouts"][1]["template"], "battery");
+        assert_eq!(list["layouts"][2]["template"], "battery");
         assert_eq!(list["active"], 0);
         viewer
             .execute(Call::new("layout_open", json!({ "index": 2 })))
@@ -1270,7 +1264,7 @@ mod tests {
             ))
             .unwrap()
             .unwrap();
-        assert_eq!(added["index"], 5);
+        assert_eq!(added["index"], 6);
         let error = viewer
             .execute(Call::new("layout_open", json!({ "index": 9 })))
             .unwrap()
@@ -1279,7 +1273,7 @@ mod tests {
         let events = viewer.events();
         assert!(matches!(
             events.as_slice(),
-            [Event::LayoutChanged { index: 5, name }] if name == "Mine"
+            [Event::LayoutChanged { index: 6, name }] if name == "Mine"
         ));
     }
 
@@ -1389,7 +1383,7 @@ mod tests {
             "map_view_set",
             json!({ "three_d": true, "sticks": false }),
         );
-        run(&mut viewer, "layout_open", json!({ "index": 4 }));
+        run(&mut viewer, "layout_open", json!({ "index": 5 }));
         let data = viewer.map_overlays();
         assert!(!data.three_d && !data.telemetry && data.status);
         run(&mut viewer, "map_view_set", json!({ "telemetry": true }));
@@ -1400,7 +1394,7 @@ mod tests {
         // Kept with the layouts
         let layouts = viewer.state().layouts.unwrap();
         assert!(layouts.tabs[0].map.three_d);
-        assert!(layouts.tabs[4].map.telemetry && !layouts.tabs[4].map.three_d);
+        assert!(layouts.tabs[5].map.telemetry && !layouts.tabs[5].map.three_d);
     }
 
     #[test]

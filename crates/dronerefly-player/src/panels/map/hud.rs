@@ -976,8 +976,8 @@ pub(super) struct TelemetryText {
 }
 
 /// Room over and under the text of the telemetry, and between a name and its value
-const CELL_TOP: f32 = 7.0;
-const NAME_GAP: f32 = 2.0;
+pub(super) const CELL_TOP: f32 = 7.0;
+pub(super) const NAME_GAP: f32 = 2.0;
 
 /// A column of the telemetry, laid out: its name, its number and unit, and how wide its number
 /// may get
@@ -1110,6 +1110,41 @@ pub(super) fn telemetry_size(
     vec2(column * cells.len() as f32, height)
 }
 
+/// The plate of the telemetry at `rect` and how many of its columns it shows; none without
+/// room for one
+fn telemetry_plate(cells: &[Cell], height: f32, rect: Rect) -> Option<(Rect, usize)> {
+    let column = cells.iter().map(Cell::width).fold(0.0, f32::max);
+    let shown = ((rect.width() / column).floor() as usize).min(cells.len());
+    if shown == 0 {
+        return None;
+    }
+    // Fewer columns than room for all: as wide as they need, centered where they were to be
+    let width = if shown < cells.len() {
+        column * shown as f32
+    } else {
+        rect.width()
+    };
+    let plate = Rect::from_center_size(
+        Pos2::new(rect.center().x, rect.bottom() - height / 2.0),
+        vec2(width, height),
+    );
+    Some((plate, shown))
+}
+
+/// Where the telemetry would be at `rect`, with nothing drawn
+pub(super) fn telemetry_place(
+    ui: &Ui,
+    flight: Channels,
+    values: &[MapValue],
+    t: f64,
+    units: Units,
+    text: TelemetryText,
+    rect: Rect,
+) -> Option<Rect> {
+    let (cells, height) = cells(ui, flight, values, t, units, text);
+    telemetry_plate(&cells, height, rect).map(|(plate, _)| plate)
+}
+
 /// The telemetry as an instrument: a plate at `rect` of columns of equal width, each a value
 /// under its name, split by hairlines. As many columns as hold in it, from the first. Returns the
 /// plate's rectangle, as wide as the columns shown.
@@ -1124,21 +1159,8 @@ pub(super) fn telemetry(
     rect: Rect,
 ) -> Option<Rect> {
     let (cells, height) = cells(ui, flight, values, t, units, text);
-    let column = cells.iter().map(Cell::width).fold(0.0, f32::max);
-    let shown = ((rect.width() / column).floor() as usize).min(cells.len());
-    if shown == 0 {
-        return None;
-    }
-    // Fewer columns than room for all: as wide as they need, centered where they were to be
-    let width = if shown < cells.len() {
-        column * shown as f32
-    } else {
-        rect.width()
-    };
-    let plate_rect = Rect::from_center_size(
-        Pos2::new(rect.center().x, rect.bottom() - height / 2.0),
-        vec2(width, height),
-    );
+    let (plate_rect, shown) = telemetry_plate(&cells, height, rect)?;
+    let width = plate_rect.width();
     let painter = ui.painter();
     plate(painter, plate_rect);
     let each = width / shown as f32;
