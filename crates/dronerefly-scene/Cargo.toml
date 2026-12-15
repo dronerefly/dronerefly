@@ -10,13 +10,10 @@ publish = false
 
 [dependencies]
 bytemuck = { version = "1.25", features = ["derive"] }
-epaint.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # The version egui-wgpu draws with, so that its hosts share one device
 wgpu = { version = "30", default-features = false, features = ["wgsl"] }
 
 [dev-dependencies]
-# A font to write the names in
-epaint = { workspace = true, features = ["default_fonts"] }
 # To check the shaders without a GPU: the version wgpu has
 naga = { version = "30", features = ["wgsl-in"] }

@@ -1,6 +1,6 @@
-//! The fonts the names of the map are written in, and the names of a frame as the renderer
-//! draws them: the triangles of their letters and the image of their glyphs. The text is laid
-//! out, cut in triangles and its glyphs drawn by `epaint`, which nothing else here knows of.
+//! The fonts the names of the scene's map are written in: [`Typeface`] lays the names out,
+//! cuts their letters in triangles and draws their glyphs with `epaint`, which the scene
+//! knows nothing of. A host gives one to the [`dronerefly_scene::labels::Labels`] of its views.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -13,9 +13,11 @@ use epaint::{
     Tessellator, TextShape,
 };
 
-use super::{points, Letters, Written};
-use crate::vector::drawing::LabelKind;
-use crate::vector::style::Palette;
+use dronerefly_scene::labels::{
+    points, Atlas, Lettering, Letters, NameVertex, Names, Page, Written,
+};
+use dronerefly_scene::vector::drawing::LabelKind;
+use dronerefly_scene::vector::style::Palette;
 
 /// Where the copies of a letter in the color of the land stand around it, in points: they make
 /// its edge, so that it reads on roads and water alike
@@ -108,10 +110,10 @@ impl Typeface {
     fn lock(&self) -> MutexGuard<'_, Type> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
 
-    /// Before a view places its names in a frame: on a dark map or a light one, whose letters
-    /// take their edges differently
-    pub(super) fn begin(&self, view: u64, palette: Palette) {
+impl Lettering for Typeface {
+    fn begin(&self, view: u64, palette: Palette) {
         let options = TextOptions {
             color_transfer_function: match palette {
                 Palette::Dark => FontColorTransferFunction::DARK_MODE_DEFAULT,
@@ -124,15 +126,14 @@ impl Typeface {
             .begin_pass(options, ViewportKey::new(view));
     }
 
-    /// Once a view is gone: drops what was kept of its names laid out
-    pub(super) fn forget(&self, view: u64) {
+    /// Drops what was kept of the view's names laid out
+    fn forget(&self, view: u64) {
         self.lock()
             .fonts
             .retain_galley_caches(|kept| kept != ViewportKey::new(view));
     }
 
-    /// A name laid out on one line, letter by letter
-    pub(super) fn measure(&self, view: u64, scale: f32, text: &str, kind: LabelKind) -> Letters {
+    fn measure(&self, view: u64, scale: f32, text: &str, kind: LabelKind) -> Letters {
         let mut this = self.lock();
         let galley = this
             .fonts
@@ -156,9 +157,7 @@ impl Typeface {
         }
     }
 
-    /// The names of a frame as the renderer draws them: letter by letter, each turned around
-    /// its middle, with the color of the land around it
-    pub(super) fn write(&self, view: u64, sight: &Page, names: &[Written]) -> Names {
+    fn write(&self, view: u64, sight: &Page, names: &[Written]) -> Names {
         let mut this = self.lock();
         let Type { fonts, atlas } = &mut *this;
         let mut shapes: Vec<TextShape> = Vec::new();
@@ -259,44 +258,8 @@ impl Typeface {
     }
 }
 
-/// What the letters are drawn on: a view on its host's surface
-pub(super) struct Page {
-    /// Where the view's top-left corner is on the surface, and its size, in points
-    pub(super) origin: [f32; 2],
-    pub(super) size: [f32; 2],
-    /// Pixels per point
-    pub(super) scale: f32,
-    pub(super) palette: Palette,
-}
-
 fn font(kind: LabelKind) -> FontId {
     FontId::proportional(points(kind))
-}
-
-/// The names of a frame as the renderer draws them, over the image of their view
-pub struct Names {
-    pub(crate) vertices: Vec<NameVertex>,
-    pub(crate) indices: Vec<u32>,
-    pub(crate) atlas: Arc<Atlas>,
-}
-
-/// A corner of a letter: where it is on the view, from -1 to 1 across it and up it, where it
-/// is in the image of the glyphs, and its color in sRGB, its alpha in it
-#[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-pub(crate) struct NameVertex {
-    pub(crate) at: [f32; 2],
-    pub(crate) uv: [f32; 2],
-    pub(crate) color: [u8; 4],
-}
-
-/// The image of the glyphs drawn so far, with empty pixels around it
-pub(crate) struct Atlas {
-    /// Its typeface, and how many times its image changed: another image has another key
-    pub(crate) key: (u64, u64),
-    pub(crate) size: [u32; 2],
-    /// Four bytes a pixel, in sRGB, its alpha in it
-    pub(crate) pixels: Vec<u8>,
 }
 
 #[cfg(test)]

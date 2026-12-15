@@ -1,7 +1,7 @@
 //! Where the names of the map stand over the scene, kept steady as the view moves, and what
 //! the renderer draws of them. Each frame, [`Labels::place`] gives the names of a view and
-//! [`Labels::write`] their letters, which [`crate::Renderer::write`] takes; their fonts are
-//! their host's ([`Typeface`]).
+//! [`Labels::write`] their letters, which [`crate::Renderer::write`] takes. The scene has no
+//! font: its host gives what lays the names out and writes them ([`Lettering`]).
 //!
 //! - a road's name stands only at anchors fixed along its road in its tile, a step apart, so
 //!   that it stays on the land as the view pans, rather than sliding along the part of the road
@@ -30,10 +30,9 @@ use crate::math::Vec3;
 use crate::vector::drawing::{Label, LabelKind};
 use crate::vector::style::Palette;
 
-mod typeface;
+mod lettering;
 
-pub(crate) use typeface::NameVertex;
-pub use typeface::{Face, Names, Typeface};
+pub use lettering::{points, Atlas, Lettering, Letters, NameVertex, Names, Page};
 
 /// Points kept clear around a name of the map
 const LABEL_ROOM: f32 = 6.0;
@@ -59,26 +58,6 @@ const LAID_KEPT: usize = 20_000;
 const TAKEN_CELL: f32 = 96.0;
 /// How much of a name the fog must leave for it to take its room
 const SEEN_LEAST: f32 = 0.15;
-
-/// The size of a name of the kind, in points
-fn points(kind: LabelKind) -> f32 {
-    match kind {
-        LabelKind::City => 15.0,
-        LabelKind::Town => 13.0,
-        LabelKind::Village => 12.0,
-        LabelKind::Suburb | LabelKind::Water | LabelKind::Peak => 11.0,
-        LabelKind::Road => 10.5,
-    }
-}
-
-/// A name laid out on one line, in points, at the size [`points`] gives its kind
-#[derive(Debug, Clone, PartialEq)]
-struct Letters {
-    /// Its width and height
-    size: [f32; 2],
-    /// Each letter: where its middle is from the name's left end, and its width
-    letters: Vec<(char, f32, f32)>,
-}
 
 /// The view the names stand on
 pub struct Sight<'a> {
@@ -156,8 +135,8 @@ impl State {
 /// The names of the map between frames
 #[derive(Debug)]
 pub struct Labels {
-    typeface: Typeface,
-    /// Names this view among those of its typeface
+    lettering: Rc<dyn Lettering>,
+    /// Names this view among those its lettering writes for
     id: u64,
     states: HashMap<Key, State>,
     /// The names shown at the last placing, or still fading: all there is to draw until the
@@ -223,7 +202,7 @@ impl Standing {
 /// The view as the names are placed on it in a frame
 struct Viewing<'a> {
     sight: &'a Sight<'a>,
-    typeface: Typeface,
+    lettering: Rc<dyn Lettering>,
     id: u64,
     lens: Lens,
     laid: RefCell<Laid>,
@@ -256,7 +235,7 @@ impl Viewing<'_> {
         if laid.values().map(HashMap::len).sum::<usize>() >= LAID_KEPT {
             laid.clear();
         }
-        let letters = Rc::new(self.typeface.measure(
+        let letters = Rc::new(self.lettering.measure(
             self.id,
             self.sight.scale,
             &label.text,
@@ -366,16 +345,16 @@ impl Viewing<'_> {
 
 impl Drop for Labels {
     fn drop(&mut self) {
-        self.typeface.forget(self.id);
+        self.lettering.forget(self.id);
     }
 }
 
 impl Labels {
-    /// The names of a view, written in a typeface
-    pub fn new(typeface: Typeface) -> Self {
+    /// The names of a view, written by what its host gives
+    pub fn new(lettering: impl Lettering + 'static) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
-            typeface,
+            lettering: Rc::new(lettering),
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             states: HashMap::new(),
             shown: Vec::new(),
@@ -391,13 +370,13 @@ impl Labels {
     /// on: letter by letter, each turned around its middle, with the color of the land around
     /// it, so that it reads on roads and water alike
     pub fn write(&self, sight: &Sight, placed: &Placed) -> Names {
-        let page = typeface::Page {
+        let page = Page {
             origin: sight.origin,
             size: sight.size,
             scale: sight.scale,
             palette: sight.palette,
         };
-        self.typeface.write(self.id, &page, &placed.names)
+        self.lettering.write(self.id, &page, &placed.names)
     }
 
     /// Where the names of the map stand in this frame, `now` in seconds, each over its place
@@ -415,10 +394,10 @@ impl Labels {
             self.scale = sight.scale;
             self.laid.clear();
         }
-        self.typeface.begin(self.id, sight.palette);
+        self.lettering.begin(self.id, sight.palette);
         let viewing = Viewing {
             sight,
-            typeface: self.typeface.clone(),
+            lettering: self.lettering.clone(),
             id: self.id,
             lens: sight.camera.lens(sight.size),
             laid: RefCell::new(std::mem::take(&mut self.laid)),
@@ -940,6 +919,31 @@ impl Line {
 mod tests {
     use super::*;
 
+    /// Writes nothing, each letter as wide as the name is high
+    #[derive(Debug)]
+    struct Blank;
+
+    impl Lettering for Blank {
+        fn begin(&self, _: u64, _: Palette) {}
+
+        fn measure(&self, _: u64, _: f32, text: &str, kind: LabelKind) -> Letters {
+            let side = points(kind);
+            let letters = text.chars().enumerate();
+            Letters {
+                size: [side * text.chars().count() as f32, side],
+                letters: letters
+                    .map(|(nth, letter)| (letter, side * (nth as f32 + 0.5), side))
+                    .collect(),
+            }
+        }
+
+        fn write(&self, _: u64, _: &Page, _: &[Written]) -> Names {
+            Names::default()
+        }
+
+        fn forget(&self, _: u64) {}
+    }
+
     /// Letters 10 wide, of a name 50 wide
     fn letters() -> Vec<(char, f32, f32)> {
         "abcde"
@@ -1012,7 +1016,7 @@ mod tests {
 
     #[test]
     fn a_name_keeps_its_state_from_a_tile_to_another_of_another_zoom() {
-        let mut labels = Labels::new(Typeface::new(Vec::new()));
+        let mut labels = Labels::new(Blank);
         let tile = TileId {
             z: 14,
             x: 13000,

@@ -1,7 +1,8 @@
 //! Project tasks, run with `cargo xtask <task>`:
 //!
-//! - `layers`: each crate depends only on crates of lower layers, and no crate below the apps
-//!   depends on a UI crate (egui, eframe, winit…), even through another dependency
+//! - `layers`: each crate depends only on crates of lower layers, no library without a UI
+//!   depends on a UI crate (egui, eframe, winit, epaint…), even through another dependency,
+//!   and no renderer on a UI framework
 //! - `wasm [--exclude <crate>]…`: the crates that must run in the browser pass clippy for
 //!   `wasm32-unknown-unknown`
 //! - `stars <catalogue>`: the stars the scene draws behind the globe, from the Bright Star
@@ -22,6 +23,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly-export", Layer::Core(1)),
     ("dronerefly-session", Layer::Core(2)),
     ("dronerefly-scene", Layer::Core(0)),
+    ("dronerefly-scene-text", Layer::Render),
     ("dronerefly-cli", Layer::App),
     ("dronerefly-player", Layer::Widget),
     ("dronerefly-app", Layer::App),
@@ -36,15 +38,19 @@ const WASM: &[&str] = &[
     "dronerefly-export",
     "dronerefly-session",
     "dronerefly-scene",
+    "dronerefly-scene-text",
     "dronerefly-player",
     "dronerefly-app",
     "dronerefly-player-js",
 ];
 
-/// Crates that only the apps may use, matched by prefix
-const UI: &[&str] = &[
-    "egui", "eframe", "winit", "walkers", "epaint", "emath", "ecolor",
-];
+/// UI frameworks, with their windows, their input and their widgets, matched by prefix: only
+/// the widgets and the apps may use them
+const FRAMEWORK: &[&str] = &["egui", "eframe", "winit", "walkers"];
+
+/// What a UI framework draws with, usable without it, matched by prefix: the renderers may use
+/// it too
+const PAINT: &[&str] = &["epaint", "emath", "ecolor"];
 
 /// Crates that only the apps may use, and no widget: a widget is drawn in its host's window,
 /// reads no file and keeps no key
@@ -54,8 +60,11 @@ const HOST: &[&str] = &["eframe", "winit", "rfd", "keyring"];
 enum Layer {
     /// Libraries with no UI: may depend on lower layers only
     Core(u8),
-    /// UI libraries that apps embed: may depend on any core library and on UI crates, but on
-    /// nothing that belongs to a host (a window, file dialogs, the key storage)
+    /// Libraries that draw what a core library describes, for any host: may depend on any core
+    /// library and on what a UI framework draws with, but on no UI framework
+    Render,
+    /// UI libraries that apps embed: may depend on any core library, on any renderer and on UI
+    /// crates, but on nothing that belongs to a host (a window, file dialogs, the key storage)
     Widget,
     /// Binaries and bindings: may depend on any library and on UI crates
     App,
@@ -224,8 +233,12 @@ fn layer_of(package: &str) -> Option<Layer> {
         .map(|(_, layer)| *layer)
 }
 
+fn is_framework(package: &str) -> bool {
+    FRAMEWORK.iter().any(|prefix| package.starts_with(prefix))
+}
+
 fn is_ui(package: &str) -> bool {
-    UI.iter().any(|prefix| package.starts_with(prefix))
+    is_framework(package) || PAINT.iter().any(|prefix| package.starts_with(prefix))
 }
 
 fn is_host(package: &str) -> bool {
@@ -250,6 +263,24 @@ fn violations(graph: &Graph) -> Vec<String> {
             }
             continue;
         }
+        if layer == Layer::Render {
+            for dep in graph.dependencies.get(member).into_iter().flatten() {
+                if matches!(
+                    layer_of(dep),
+                    Some(Layer::Widget | Layer::App | Layer::Tool)
+                ) {
+                    errors.push(format!("{member} (a renderer) depends on {dep}"));
+                }
+            }
+            for dep in graph.closure(member) {
+                if is_framework(&dep) {
+                    errors.push(format!(
+                        "{member} (a renderer) depends on the UI framework {dep}"
+                    ));
+                }
+            }
+            continue;
+        }
         let Layer::Core(level) = layer else {
             continue;
         };
@@ -263,6 +294,7 @@ fn violations(graph: &Graph) -> Vec<String> {
                     "{member} (layer {level}) depends on {dep} ({})",
                     match other {
                         Layer::Core(l) => format!("layer {l}"),
+                        Layer::Render => "a renderer".into(),
                         Layer::Widget => "a widget".into(),
                         Layer::App => "an app".into(),
                         Layer::Tool => "a tool".into(),
@@ -430,6 +462,44 @@ mod tests {
         assert_eq!(
             violations(&graph),
             ["dronerefly-import (layer 1) depends on the UI crate egui"]
+        );
+    }
+
+    #[test]
+    fn a_renderer_uses_what_a_framework_draws_with_but_no_framework() {
+        let mut graph = graph(&[
+            ("dronerefly-scene-text", "dronerefly-scene"),
+            ("dronerefly-scene-text", "epaint"),
+            ("epaint", "emath"),
+        ]);
+        graph.members.insert("dronerefly-scene".into());
+        graph.members.insert("dronerefly-scene-text".into());
+        assert!(violations(&graph).is_empty());
+        // A library with no UI may not, nor depend on a renderer
+        let mut core = |dep: &str| {
+            let of = graph.dependencies.entry("dronerefly-scene".into());
+            of.or_default().insert(dep.into());
+            violations(&graph)
+        };
+        assert_eq!(
+            core("emath"),
+            ["dronerefly-scene (layer 0) depends on the UI crate emath"]
+        );
+        assert_eq!(
+            core("dronerefly-scene-text")[0],
+            "dronerefly-scene (layer 0) depends on dronerefly-scene-text (a renderer)"
+        );
+        let mut graph = self::graph(&[
+            ("dronerefly-scene-text", "egui-wgpu"),
+            ("dronerefly-scene-text", "dronerefly-cli"),
+        ]);
+        graph.members.insert("dronerefly-scene-text".into());
+        assert_eq!(
+            violations(&graph),
+            [
+                "dronerefly-scene-text (a renderer) depends on dronerefly-cli",
+                "dronerefly-scene-text (a renderer) depends on the UI framework egui-wgpu",
+            ]
         );
     }
 

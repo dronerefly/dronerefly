@@ -1,0 +1,17 @@
+[package]
+name = "dronerefly-scene-text"
+version = "0.1.0"
+description = "The names of the scene's map, laid out and cut in triangles by epaint in the fonts of its host"
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dronerefly-scene.workspace = true
+epaint.workspace = true
+
+[dev-dependencies]
+# A font to write the names in
+epaint = { workspace = true, features = ["default_fonts"] }

@@ -1866,6 +1866,7 @@ version = "0.1.0"
 dependencies = [
  "dronerefly-model",
  "dronerefly-scene",
+ "dronerefly-scene-text",
  "dronerefly-session",
  "egui",
  "egui-wgpu",
@@ -1903,10 +1904,17 @@ name = "dronerefly-scene"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "epaint",
  "image",
  "naga",
  "wgpu",
+]
+
+[[package]]
+name = "dronerefly-scene-text"
+version = "0.1.0"
+dependencies = [
+ "dronerefly-scene",
+ "epaint",
 ]
 
 [[package]]
