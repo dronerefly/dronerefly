@@ -46,39 +46,21 @@ impl Projection {
         globe::tilt_shown_within(local, distance, size, self.farthest(local, size))
     }
 
-    /// In Mercator, the place of the world's square nearest `at` from which a camera
-    /// `distance` meters from its target, looking straight down, sees nothing past the north
-    /// and south ends of the square: `at` itself where it does already, and on the globe,
-    /// which has no ends
-    pub fn within(self, at: [f64; 2], distance: f32, size: [f32; 2]) -> [f64; 2] {
+    /// In Mercator, the place of the world's square nearest `at` from which a camera looking
+    /// straight down sees nothing past the north and south ends of the square: `at` itself
+    /// where it does already, and on the globe, which has no ends. The camera is `distance`
+    /// meters of `local` from its target, and shows as much of the square from wherever its
+    /// target is on it.
+    pub fn within(self, local: &Local, at: [f64; 2], distance: f32, size: [f32; 2]) -> [f64; 2] {
         if self == Projection::Globe {
             return at;
         }
         let half = f64::from((FOV_Y / 2.0).tan());
+        // Half the height of the view on the world's square: no more than at the farthest
+        // the camera goes
         let most = 0.5 / f64::from(aspect(size).max(1.0));
-        // Half the height of the view on the world's square, from a place that far from the
-        // nearest end: no more than at the farthest the camera goes there
-        let reach = |from_end: f64| {
-            let meters = Local::at_world([at[0], from_end]).meters();
-            (f64::from(distance) * half / meters).min(most)
-        };
-        let from_end = at[1].min(1.0 - at[1]);
-        if from_end >= reach(from_end) {
-            return at;
-        }
-        // The nearest place that far from the end: the view reaches less far on the square
-        // toward the equator, where its meters are longer
-        let (mut near, mut far) = (from_end, 0.5);
-        for _ in 0..48 {
-            let middle = (near + far) / 2.0;
-            if middle >= reach(middle) {
-                far = middle;
-            } else {
-                near = middle;
-            }
-        }
-        let y = if at[1] < 0.5 { far } else { 1.0 - far };
-        [at[0], y]
+        let reach = (f64::from(distance) * half / local.meters()).min(most);
+        [at[0], at[1].clamp(reach, 1.0 - reach)]
     }
 }
 
@@ -147,37 +129,43 @@ mod tests {
         let size = SIZE;
         // Near the land, anywhere on the square
         let near = [0.3, 0.001];
-        let kept = Projection::Mercator.within(near, 1000.0, size);
-        assert!((kept[1] - near[1]).abs() < 1e-4 && kept[0] == near[0]);
+        let there = Local::at_world(near);
+        assert_eq!(
+            Projection::Mercator.within(&there, near, 1000.0, size),
+            near
+        );
         // At the farthest it goes from the equator: half the view's height from each end
         let equator = Local::at_world([0.5, 0.5]);
         let farthest = Projection::Mercator.farthest(&equator, size);
         assert_eq!(
-            Projection::Mercator.within([0.5, 0.5], farthest, size),
+            Projection::Mercator.within(&equator, [0.5, 0.5], farthest, size),
             [0.5, 0.5]
         );
         let half = 0.5 * f64::from(size[1] / size[0]);
-        let north = Projection::Mercator.within([0.2, 0.0], farthest, size);
+        let north = Projection::Mercator.within(&equator, [0.2, 0.0], farthest, size);
         assert!(
             (north[1] - half).abs() < 1e-6 && north[0] == 0.2,
             "{north:?}"
         );
-        let south = Projection::Mercator.within([0.2, 0.99], farthest, size);
+        let south = Projection::Mercator.within(&equator, [0.2, 0.99], farthest, size);
         assert!((south[1] - (1.0 - half)).abs() < 1e-6, "{south:?}");
         // From there, the top of the view is the end of the square
         let at = Local::at_world(north);
         let camera = OrbitCamera::top([0.0; 3], Projection::Mercator.farthest(&at, size));
         let up = f64::from(camera.meters_per_point(size[1])) * f64::from(size[1]) / 2.0;
         assert!((at.to_world(0.0, up)[1]).abs() < 1e-5);
-        // Nearer the land: nearer the end, the top of the view at it again
-        let closer = Projection::Mercator.within([0.2, 0.0], farthest / 4.0, size);
-        assert!(closer[1] > 0.0 && closer[1] < north[1], "{closer:?}");
-        let camera = OrbitCamera::top([0.0; 3], farthest / 4.0);
+        // Nearer the land: nearer the end, the top of the view at it again, from a camera
+        // that shows there as much of the square as from the equator
+        let closer = Projection::Mercator.within(&equator, [0.2, 0.0], farthest / 4.0, size);
+        assert!((closer[1] - half / 4.0).abs() < 1e-6, "{closer:?}");
+        let at = Local::at_world(closer);
+        let shorter = (at.meters() / equator.meters()) as f32;
+        let camera = OrbitCamera::top([0.0; 3], farthest / 4.0 * shorter);
         let up = f64::from(camera.meters_per_point(size[1])) * f64::from(size[1]) / 2.0;
-        assert!((Local::at_world(closer).to_world(0.0, up)[1]).abs() < 1e-5);
+        assert!((at.to_world(0.0, up)[1]).abs() < 1e-5);
         // The globe has no ends
         assert_eq!(
-            Projection::Globe.within([0.2, 0.0], farthest, size),
+            Projection::Globe.within(&equator, [0.2, 0.0], farthest, size),
             [0.2, 0.0]
         );
     }

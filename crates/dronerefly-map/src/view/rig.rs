@@ -45,6 +45,10 @@ const ZOOM_END: f64 = 0.2;
 /// How high the land under the pointer may be, as a share of the eye's height over the target,
 /// for a zoom to keep its height: higher, the level of the target
 const ZOOM_HIGHEST: f32 = 0.9;
+/// How far from the eye the land under the pointer may be, in distances of the eye from its
+/// target, for a pan to keep it under the pointer: farther, toward the horizon, a point of the
+/// view is too much land, and the pan goes as the middle of the view does
+const PAN_REACH: f64 = 5.0;
 
 /// From 0 to 1, slowly at both ends
 pub fn ease_in_out(t: f64) -> f64 {
@@ -237,6 +241,8 @@ pub struct Rig {
     switch: Option<(OrbitCamera, Option<f64>)>,
     /// While the wheel or a pinch zooms: the height of the land it zooms toward
     zooming: Option<Zooming>,
+    /// While a drag pans: the height of the land it took under the pointer
+    grabbed: Option<f32>,
     /// The last moves of a pan, and once let go, the pan going on by itself
     pans: coast::Moves,
     coast: Option<coast::Coast>,
@@ -273,6 +279,7 @@ impl Rig {
             shown: None,
             switch: None,
             zooming: None,
+            grabbed: None,
             pans: coast::Moves::default(),
             coast: None,
         }
@@ -547,13 +554,22 @@ impl Rig {
             fly.from.distance *= scale;
             fly.to.distance *= scale;
         }
+        // In Mercator the cameras too: as far in the new frame's meters as shows as much of the
+        // world's square. Left as they were, a pan north or south zoomed the map in or out, as
+        // the meters of the square shorten toward its ends.
+        let mercator = self.projection == Projection::Mercator;
         let fly = self.fly.as_mut().map(|fly| [&mut fly.from, &mut fly.to]);
         for camera in [self.camera.as_mut(), self.shown.as_mut()]
             .into_iter()
             .chain([self.switch.as_mut().map(|(from, _)| from)])
             .flatten()
-            .chain(fly.into_iter().flatten())
         {
+            if mercator {
+                camera.distance *= scale;
+            }
+            moved(camera);
+        }
+        for camera in fly.into_iter().flatten() {
             moved(camera);
         }
         self.local = to;
@@ -655,7 +671,22 @@ impl Rig {
         let land_under = |east: f64, north: f64| land(local.to_world(east, north));
         let (free, eyes) = (self.grip == Grip::Free, self.grip == Grip::Eyes);
         let still = self.still;
-        let height = self.size[1];
+        let (size, height) = (self.size, self.size[1]);
+        let projection = self.projection;
+        // The camera as the view shows it: over the land, and far out with less of its tilt
+        let seen = |camera: &OrbitCamera| {
+            let land_at = |point: [f32; 3]| {
+                land_under(f64::from(point[0]), f64::from(point[1])).unwrap_or(f32::NEG_INFINITY)
+            };
+            let mut seen = *camera;
+            seen.keep_above(land_at, CLEARANCE);
+            let kept = projection.tilt_shown(&local, seen.distance, size);
+            seen.pitch = TOP - (TOP - seen.pitch).max(0.0) * kept;
+            seen
+        };
+        if !matches!(gestures.drag, Some((Drag::Pan, _))) || !free || eyes || still {
+            self.grabbed = None;
+        }
         let touched = (gestures.drag.is_some() || gestures.zoom.is_some()) && !still;
         if touched {
             self.fly = None;
@@ -689,9 +720,29 @@ impl Rig {
                 }
                 camera.orbit(delta[0], delta[1], height);
             } else {
-                // At the height it had when the drag started, so that the view doesn't bob over
-                // the relief: on the land there once let go
-                camera.pan(delta[0], delta[1], height);
+                // The land the drag took under the pointer stays under it, as the view shows
+                // it; on the globe, as the middle of the view goes. The target at the height it
+                // had when the drag started, so that the view doesn't bob over the relief: on
+                // the land there once let go
+                let seen = seen(&camera);
+                let flat = projection.transition(&local, camera.meters_per_point(height)) <= 0.0;
+                let from = gestures
+                    .pointer
+                    .filter(|_| flat)
+                    .map(|at| [at[0] - delta[0], at[1] - delta[1]]);
+                let level = *self.grabbed.get_or_insert_with(|| {
+                    let level = camera.target[2] as f32;
+                    let ground = |point: [f32; 3]| {
+                        land_under(f64::from(point[0]), f64::from(point[1])).unwrap_or(level)
+                    };
+                    let eye = seen.eye()[2] as f32;
+                    from.and_then(|from| seen.hit(seen.ray(from, size), ground))
+                        .filter(|place| land_under(place[0], place[1]).is_some())
+                        .map(|place| place[2] as f32)
+                        .filter(|&land| land - level < ZOOM_HIGHEST * (eye - level))
+                        .unwrap_or(level)
+                });
+                camera.target = pan_grabbed(&seen, from, delta, size, level);
                 self.pans.record(now, delta);
             }
         } else if gestures.released {
@@ -714,7 +765,7 @@ impl Rig {
         }
         if let (Some(coast), false) = (&mut self.coast, still || eyes) {
             let (step, over) = coast.step(now);
-            camera.pan(step[0], step[1], height);
+            camera.target = pan_grabbed(&seen(&camera), None, step, size, 0.0);
             if over {
                 self.coast = None;
                 target_on_land(&mut camera, &land_under);
@@ -748,14 +799,15 @@ impl Rig {
 
     /// In Mercator, the camera's target where the view from straight above shows nothing past
     /// the north and south ends of the world's square: it stops there, as the user pans to
-    /// them, and comes away from them as it zooms out
+    /// them, and comes away from them as it zooms out. The camera's distance is in the meters
+    /// of the frame, set where it looked as the frame began.
     fn keep_in_world(&mut self) {
         let Some(camera) = &mut self.camera else {
             return;
         };
         let at = self.local.to_world(camera.target[0], camera.target[1]);
         let distance = camera.distance.min(self.farthest);
-        let within = self.projection.within(at, distance, self.size);
+        let within = self.projection.within(&self.local, at, distance, self.size);
         if within != at {
             let [east, north] = self.local.from_world(within);
             camera.target[0] = east;
@@ -904,6 +956,41 @@ fn target_on_land(camera: &mut OrbitCamera, land_under: &impl Fn(f64, f64) -> Op
 fn out_of_eyes(camera: &OrbitCamera) -> Option<OrbitCamera> {
     (camera.pitch < LOWEST)
         .then(|| OrbitCamera::looking_from(camera.eye(), camera.yaw, LOWEST, camera.distance))
+}
+
+/// The target of a camera panned by the points `delta` its view, `size` points wide and high,
+/// was dragged from `from`: the land at `level` that was under the pointer is under it again,
+/// through the camera as the view shows it, `seen`. Without a place the drag comes from, or
+/// toward the horizon, where a point of the view is too much land, the land in the middle of
+/// the view goes as far as the pointer.
+fn pan_grabbed(
+    seen: &OrbitCamera,
+    from: Option<[f32; 2]>,
+    delta: [f32; 2],
+    size: [f32; 2],
+    level: f32,
+) -> [f64; 3] {
+    let eye = seen.eye();
+    // Where the way from the eye through a point of the view meets the level
+    let on_level = |at: [f32; 2]| {
+        let way = seen.ray(at, size);
+        let along = (f64::from(level) - eye[2]) / f64::from(way[2]);
+        (way[2] < 0.0 && along <= PAN_REACH * f64::from(seen.distance))
+            .then(|| [0, 1].map(|k| eye[k] + f64::from(way[k]) * along))
+    };
+    let grabbed = from.and_then(|from| {
+        let to = [from[0] + delta[0], from[1] + delta[1]];
+        Some((on_level(from)?, on_level(to)?))
+    });
+    let Some((was, is)) = grabbed else {
+        let mut panned = *seen;
+        panned.pan(delta[0], delta[1], size[1]);
+        return panned.target;
+    };
+    let mut target = seen.target;
+    target[0] += was[0] - is[0];
+    target[1] += was[1] - is[1];
+    target
 }
 
 /// Zooms a camera by `factor`, within `limits`, on a view `size` points wide and high: toward
@@ -1417,6 +1504,82 @@ mod tests {
         }
         let shown = view.camera().unwrap();
         assert!(world(&view, &shown)[1] < 0.05);
+    }
+
+    #[test]
+    fn a_pan_keeps_the_land_it_took_under_the_pointer() {
+        const SIZE: [f32; 2] = [1600.0, 1000.0];
+        // Tilted near the land; and in Mercator far out, where the view shows less of the
+        // camera's tilt, and from farther yet, panned across a tenth of the world
+        for (distance, mercator) in [(2000.0, false), (2.0e6, true), (8.0e6, true)] {
+            let mut view = tilted();
+            if mercator {
+                view.set_projection(Projection::Mercator);
+            }
+            let mut camera = view.camera().unwrap();
+            camera.distance = distance;
+            view.set_camera(camera);
+            let (_, shown) = frame(&mut view, 0.0, Viewpoint::Free, Gestures::default());
+            // Taken away from the middle of the view, the land there 100 m up
+            let mut at = [1200.0, 700.0];
+            let place = shown.hit(shown.ray(at, SIZE), |_| 100.0).unwrap();
+            let taken = view.local.to_world(place[0], place[1]);
+            // Dragged left and up the view, and back down
+            for step in 0..90 {
+                let delta = if step < 60 { [-9.0, -4.0] } else { [3.0, 7.0] };
+                at = [at[0] + delta[0], at[1] + delta[1]];
+                let moves = Gestures {
+                    pointer: Some(at),
+                    ..drag(Drag::Pan, delta)
+                };
+                let now = f64::from(step + 1) / 60.0;
+                let (touched, shown) = frame(&mut view, now, Viewpoint::Free, moves);
+                assert!(touched);
+                let [east, north] = view.local.from_world(taken);
+                let under = shown
+                    .project([east as f32, north as f32, 100.0], SIZE)
+                    .unwrap();
+                let off = (under[0] - at[0]).hypot(under[1] - at[1]);
+                assert!(off < 1.0, "{distance} {step}: {under:?} for {at:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn in_mercator_a_pan_shows_as_much_of_the_world_north_or_south() {
+        // How many times the width of the world's square the view shows
+        let share = |view: &Rig, shown: &OrbitCamera| {
+            f64::from(shown.meters_per_point(1000.0)) * 1600.0 / view.local().meters()
+        };
+        // From the farthest, where the world fills the view, and from three times nearer
+        for nearer in [1.0, 3.0] {
+            let mut view = tilted();
+            view.set_projection(Projection::Mercator);
+            view.set_camera(OrbitCamera::top([0.0, 0.0, 0.0], 1e9));
+            frame(&mut view, 0.0, Viewpoint::Free, Gestures::default());
+            let mut camera = view.camera().unwrap();
+            camera.distance /= nearer;
+            view.set_camera(camera);
+            let (_, shown) = frame(&mut view, 0.1, Viewpoint::Free, Gestures::default());
+            let first = share(&view, &shown);
+            assert!((first - 1.0 / f64::from(nearer)).abs() < 1e-3, "{first}");
+            // North to the end of the world, then south across the equator to the other
+            let mut now = 0.1;
+            let mut farthest_south: f64 = 0.0;
+            for step in 0..600 {
+                now += 1.0 / 60.0;
+                let down = if step < 200 { 400.0 } else { -400.0 };
+                let moves = drag(Drag::Pan, [0.0, down]);
+                let (_, shown) = frame(&mut view, now, Viewpoint::Free, moves);
+                let now_shown = share(&view, &shown);
+                assert!(
+                    (now_shown / first - 1.0).abs() < 1e-3,
+                    "{step}: {now_shown}"
+                );
+                farthest_south = farthest_south.max(world(&view, &shown)[1]);
+            }
+            assert!(farthest_south > 0.6, "{farthest_south}");
+        }
     }
 
     #[test]

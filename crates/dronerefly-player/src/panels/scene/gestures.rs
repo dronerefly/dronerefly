@@ -23,7 +23,20 @@ pub fn read(ui: &Ui, response: &Response, rect: Rect) -> Gestures {
     } else {
         None
     };
-    let delta = response.drag_delta();
+    // Where the pointer is: while it drags the view, off it too
+    let pointer = response
+        .interact_pointer_pos()
+        .filter(|_| drag.is_some())
+        .or(response.hover_pos());
+    // As the drag starts, from where the button went down: what the pointer was on then is
+    // what the drag moves, not what it was on once it had gone far enough to be a drag
+    let pressed = ui
+        .input(|i| i.pointer.press_origin())
+        .filter(|_| response.drag_started());
+    let delta = match (pointer, pressed) {
+        (Some(at), Some(pressed)) => at - pressed,
+        _ => response.drag_delta(),
+    };
     let factor = (-scroll * 0.002).exp() / pinch;
     Gestures {
         now,
@@ -31,10 +44,7 @@ pub fn read(ui: &Ui, response: &Response, rect: Rect) -> Gestures {
         drag: drag.map(|drag| (drag, [delta.x, delta.y])),
         released: response.drag_stopped(),
         zoom: (response.hovered() && factor != 1.0).then_some(factor),
-        pointer: response
-            .hover_pos()
-            .map(|at| at - rect.min)
-            .map(|at| [at.x, at.y]),
+        pointer: pointer.map(|at| at - rect.min).map(|at| [at.x, at.y]),
         double_click: response.double_clicked(),
     }
 }

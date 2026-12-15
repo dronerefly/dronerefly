@@ -345,9 +345,9 @@ impl ViewerApp {
     }
 
     /// `VIEWER_OPEN` (a log), `VIEWER_AT` (seconds), `VIEWER_ZOOM` (the map nearer or farther
-    /// by a factor), `VIEWER_PLAY` (seconds of playback before the shot) and
-    /// `VIEWER_SCREENSHOT` (a PNG, then quit):
-    /// visual checks without a person
+    /// by a factor), `VIEWER_PLAY` (seconds of playback before the shot), `VIEWER_SETTINGS`
+    /// (the settings open on `general`, `map` or `key`) and `VIEWER_SCREENSHOT` (a PNG, then
+    /// quit): visual checks without a person
     #[cfg(not(target_arch = "wasm32"))]
     fn launch_options(&mut self) {
         use std::env::var_os;
@@ -359,6 +359,14 @@ impl ViewerApp {
             self.jobs.spawn(async move { Done::Read(read.await) });
         }
         self.open_at = var_os("VIEWER_AT").and_then(|t| t.to_str()?.parse().ok());
+        if let Some(page) = var_os("VIEWER_SETTINGS") {
+            self.settings.page = match page.to_str() {
+                Some("map") => crate::settings::Page::Map,
+                Some("key") => crate::settings::Page::Key,
+                _ => crate::settings::Page::General,
+            };
+            self.settings.open = true;
+        }
         // The open layout's map in 3D, or in 2D with 0; and with it the camera asked for, again:
         // the layout's 2D left the aircraft's and the pilot's for the free one
         if let Some(three_d) = var_os("VIEWER_3D") {

@@ -382,6 +382,18 @@ impl Viewer {
         }
     }
 
+    /// How the map draws the world far out
+    pub fn map_projection(&self) -> Projection {
+        self.map.projection()
+    }
+
+    pub fn set_map_projection(&mut self, projection: Projection) {
+        if projection != self.map.projection() {
+            self.map.set_projection(projection);
+            self.state_changed();
+        }
+    }
+
     /// Whether the serial numbers are shown only by their ends, and left out of the exports
     pub fn hide_serials(&self) -> bool {
         self.hide_serials

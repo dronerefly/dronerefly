@@ -71,4 +71,5 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - The timeline: the time bar tells only the time under the pointer, the events left to their panel; the clock keeps its width as the minutes gain a digit, so the bar beside it no longer jumps at 10:00; the previous, play and next buttons side by side
 - A value of the details wider than its panel written on as many lines as it asks, to the right, where it ran out of the panel on the left
 - Hide serial numbers, in the settings: those of the aircraft, its camera, remote and batteries shown by their first four and last two characters only, and left out of the GeoJSON export, for screenshots and files to share; the export command takes `serials` for hosts
-- Map: the world far out on the globe or flat, chosen in the map's layers and kept between launches; flat, the map goes out to the whole world and stops at its north and south ends
+- Map: the world far out on the globe or flat, chosen in the map's layers or in the settings and kept between launches; flat, the map goes out to the whole world and stops at its north and south ends
+- Map: a drag keeps the land it took under the pointer, tilted or far out, from where the button went down; flat, a pan north or south keeps the map's scale

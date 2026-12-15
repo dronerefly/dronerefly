@@ -1,11 +1,12 @@
 //! The settings window: a page per subject, chosen in a sidebar. General: the theme, the units,
-//! the serial numbers hidden and the layouts. Map: the hints over it and the Mapbox token, whose imagery, map and buildings
-//! it shows in place of the viewer's own. DJI API key: what opens the encrypted logs.
+//! the serial numbers hidden and the layouts. Map: the world far out on the globe or flat, the
+//! hints over it and the Mapbox token, whose imagery, map and buildings it shows in place of the
+//! viewer's own. DJI API key: what opens the encrypted logs.
 
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
 
 use crate::key::{self, Stored};
-use dronerefly_player::panels::map::{MapSources, TileServer};
+use dronerefly_player::panels::map::{MapSources, Projection, TileServer};
 use dronerefly_player::theme;
 use dronerefly_player::ui::icons::{self, Icon};
 use dronerefly_player::ui::widgets::{self, Kind};
@@ -151,6 +152,8 @@ pub struct Values<'a> {
     pub key: &'a KeyState,
     pub units: &'a mut Units,
     pub theme: &'a mut theme::Choice,
+    /// How the map draws the world far out
+    pub projection: &'a mut Projection,
     /// The parts over the map named on hover
     pub hints: &'a mut bool,
     /// The serial numbers shown only by their ends, and left out of the exports
@@ -187,7 +190,7 @@ pub fn ui(settings: &mut Settings, values: Values<'_>, ctx: &egui::Context) -> O
                                 Page::General => {
                                     general(ui, values.units, values.theme, values.hide_serials)
                                 }
-                                Page::Map => map(ui, settings, values.hints),
+                                Page::Map => map(ui, settings, values.projection, values.hints),
                                 Page::Key => key_page(ui, settings, values.key, values.busy),
                             };
                             if chosen.is_some() {
@@ -363,10 +366,33 @@ fn general(
     action
 }
 
-/// The hints, and the Mapbox token: with it, the map is Mapbox's; without, the viewer's own. A
-/// token typed is kept once a tile came with it; once kept, only its removal shows the field again.
-fn map(ui: &mut Ui, settings: &mut Settings, hints: &mut bool) -> Option<Action> {
+/// The world far out, the hints, and the Mapbox token: with it, the map is Mapbox's; without,
+/// the viewer's own. A token typed is kept once a tile came with it; once kept, only its removal
+/// shows the field again.
+fn map(
+    ui: &mut Ui,
+    settings: &mut Settings,
+    projection: &mut Projection,
+    hints: &mut bool,
+) -> Option<Action> {
     let mut action = None;
+    group(ui, "World", |ui| {
+        row(
+            ui,
+            "Projection",
+            "How the world is drawn far out: on the globe, or flat.",
+            |ui| {
+                let labels = Projection::ALL.map(Projection::label);
+                let selected = Projection::ALL
+                    .iter()
+                    .position(|p| p == projection)
+                    .unwrap_or(0);
+                if let Some(index) = widgets::segmented(ui, &labels, selected) {
+                    *projection = Projection::ALL[index];
+                }
+            },
+        );
+    });
     group(ui, "Overlays", |ui| {
         row(
             ui,

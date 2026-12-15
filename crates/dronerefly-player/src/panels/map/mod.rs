@@ -237,9 +237,9 @@ pub enum Projection {
 }
 
 impl Projection {
-    const ALL: [Projection; 2] = [Projection::Globe, Projection::Mercator];
+    pub const ALL: [Projection; 2] = [Projection::Globe, Projection::Mercator];
 
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Projection::Globe => "Globe",
             Projection::Mercator => "Flat",
