@@ -6,7 +6,7 @@
 
 use super::coast;
 use super::gestures::{Drag, Gestures};
-use super::projection::Projection;
+use super::projection::{Blend, Projection};
 use crate::camera::{turn_toward, FlightArc, OrbitCamera, FOV_Y, LOWEST, TOP};
 use crate::geo::Local;
 use crate::math::Vec3;
@@ -49,6 +49,8 @@ const ZOOM_HIGHEST: f32 = 0.9;
 /// target, for a pan to keep it under the pointer: farther, toward the horizon, a point of the
 /// view is too much land, and the pan goes as the middle of the view does
 const PAN_REACH: f64 = 5.0;
+/// Seconds the view takes from the globe to the flat map, or back
+const UNROLL: f32 = 0.1;
 
 /// From 0 to 1, slowly at both ends
 pub fn ease_in_out(t: f64) -> f64 {
@@ -225,6 +227,8 @@ pub struct Rig {
     /// How the view draws the world far out, and the farthest the camera goes from its target
     /// with it, on the view as last drawn
     projection: Projection,
+    /// The projection as the view draws it, on its way to another for a short while
+    blend: Blend,
     farthest: f32,
     /// While the camera tilts to 2D or to 3D, or turns north up
     glide: Option<Glide>,
@@ -271,6 +275,7 @@ impl Rig {
             again: false,
             still: false,
             projection: Projection::default(),
+            blend: Blend::of(Projection::default()),
             farthest: Projection::default().farthest(&Local::default(), size),
             glide: None,
             fly: None,
@@ -310,10 +315,20 @@ impl Rig {
         self.projection
     }
 
-    /// Draws the world far out on the globe, or flat in Mercator: from the next frame, the
-    /// camera where it is, nearer where it was farther than it goes
+    /// How the view draws the world in this frame: its projection, or on its way to it
+    pub fn blend(&self) -> Blend {
+        self.blend
+    }
+
+    /// Draws the world far out on the globe, or flat in Mercator: the globe unrolls into the
+    /// map, or the map rolls back onto it, in a short while, the camera where it is, nearer
+    /// where it was farther than it goes. At once before the view has a camera: nothing shows
+    /// to go from.
     pub fn set_projection(&mut self, projection: Projection) {
         self.projection = projection;
+        if self.camera.is_none() {
+            self.blend = Blend::of(projection);
+        }
     }
 
     /// The farthest the camera goes from its target, in meters
@@ -505,7 +520,11 @@ impl Rig {
             self.local = home();
         }
         self.recenter();
-        self.farthest = self.projection.farthest(&self.local, size);
+        // A step from the globe to the flat map, or back
+        if self.blend.toward(self.projection, gestures.dt / UNROLL) {
+            self.again = true;
+        }
+        self.farthest = self.blend.farthest(&self.local, size);
         self.local
     }
 
@@ -672,7 +691,7 @@ impl Rig {
         let (free, eyes) = (self.grip == Grip::Free, self.grip == Grip::Eyes);
         let still = self.still;
         let (size, height) = (self.size, self.size[1]);
-        let projection = self.projection;
+        let projection = self.blend;
         // The camera as the view shows it: over the land, and far out with less of its tilt
         let seen = |camera: &OrbitCamera| {
             let land_at = |point: [f32; 3]| {
@@ -787,7 +806,7 @@ impl Rig {
                 pointer,
                 self.size,
                 &local,
-                self.projection,
+                self.blend,
                 &land_under,
                 zooming.map(|zooming| zooming.height),
             );
@@ -807,7 +826,7 @@ impl Rig {
         };
         let at = self.local.to_world(camera.target[0], camera.target[1]);
         let distance = camera.distance.min(self.farthest);
-        let within = self.projection.within(&self.local, at, distance, self.size);
+        let within = self.blend.within(&self.local, at, distance, self.size);
         if within != at {
             let [east, north] = self.local.from_world(within);
             camera.target[0] = east;
@@ -905,9 +924,7 @@ impl Rig {
             self.shown_pitch = Some(shown.pitch);
             // Zoomed out, less and less of the tilt, as on Google Maps: straight down at the
             // globe at the farthest, the tilt kept to zoom back in
-            let kept = self
-                .projection
-                .tilt_shown(&local, shown.distance, self.size);
+            let kept = self.blend.tilt_shown(&local, shown.distance, self.size);
             shown.pitch = TOP - (TOP - shown.pitch).max(0.0) * kept;
         }
         // From the last camera to the new one, never under the land on the way
@@ -1007,7 +1024,7 @@ fn zoom_view(
     pointer: Option<[f32; 2]>,
     view_size: [f32; 2],
     local: &Local,
-    projection: Projection,
+    projection: Blend,
     land_under: &impl Fn(f64, f64) -> Option<f32>,
     held: Option<Option<f32>>,
 ) -> Option<f32> {
@@ -1120,6 +1137,12 @@ mod tests {
         camera.pitch = 0.6;
         view.camera = Some(camera);
         view
+    }
+
+    /// The view flat, as once it has unrolled the globe
+    fn in_mercator(view: &mut Rig) {
+        view.projection = Projection::Mercator;
+        view.blend = Blend::of(Projection::Mercator);
     }
 
     /// A frame of the view at `now` with the user's `moves`, over flat land 100 m up: whether
@@ -1455,7 +1478,7 @@ mod tests {
     #[test]
     fn in_mercator_the_camera_stops_where_the_world_fills_the_view_and_at_its_ends() {
         let mut view = tilted();
-        view.set_projection(Projection::Mercator);
+        in_mercator(&mut view);
         // From too far: no farther than the world as wide as the view, 1600 by 1000 points
         let mut camera = OrbitCamera::top([0.0, 0.0, 0.0], 1e9);
         view.set_camera(camera);
@@ -1507,6 +1530,66 @@ mod tests {
     }
 
     #[test]
+    fn the_globe_unrolls_into_the_flat_map_and_rolls_back_in_a_short_while() {
+        // Before its first camera: at once
+        let mut view = Rig::new();
+        view.set_projection(Projection::Mercator);
+        assert_eq!(view.blend(), Blend::of(Projection::Mercator));
+        // Far out on the globe, at 45° north
+        let mut view = tilted();
+        view.set_camera(OrbitCamera::top([0.0, 0.0, 0.0], 1e9));
+        let (_, shown) = frame(&mut view, 0.0, Viewpoint::Free, Gestures::default());
+        let on_globe = view.farthest();
+        assert!(!view.is_moving() && (shown.distance - on_globe).abs() < 200.0);
+        let globe_shown = |view: &Rig, shown: &OrbitCamera| {
+            view.blend()
+                .transition(&view.local(), shown.meters_per_point(1000.0))
+        };
+        assert_eq!(globe_shown(&view, &shown), 1.0);
+        // To the flat map: less and less of the globe at each frame, for a tenth of a second,
+        // the camera where it is
+        view.set_projection(Projection::Mercator);
+        assert_eq!(view.projection(), Projection::Mercator);
+        let (mut now, mut last, mut frames) = (0.0, 1.0, 0);
+        loop {
+            now += 1.0 / 60.0;
+            let (touched, shown) = frame(&mut view, now, Viewpoint::Free, Gestures::default());
+            let share = globe_shown(&view, &shown);
+            assert!(!touched && share <= last && last - share < 0.4, "{share}");
+            assert!((shown.distance - on_globe).abs() < 200.0);
+            last = share;
+            if !view.is_moving() {
+                break;
+            }
+            frames += 1;
+            // The world not repeated until it is flat
+            assert!(!view.blend().world_copies() || share == 0.0);
+        }
+        assert!((4..9).contains(&frames), "{frames}");
+        assert_eq!(view.blend(), Blend::of(Projection::Mercator));
+        assert!(last == 0.0 && view.blend().world_copies());
+        // From the farthest of the flat map, farther than the globe's, back to the globe: the
+        // camera comes nearer as the map rolls up, a little at each frame
+        let flat = view.farthest();
+        assert!(flat > on_globe * 1.2, "{flat} {on_globe}");
+        view.set_camera(OrbitCamera::top([0.0, 0.0, 0.0], 1e9));
+        frame(&mut view, now + 1.0, Viewpoint::Free, Gestures::default());
+        view.set_projection(Projection::Globe);
+        let (mut now, mut last) = (now + 1.0, flat);
+        loop {
+            now += 1.0 / 60.0;
+            let (_, shown) = frame(&mut view, now, Viewpoint::Free, Gestures::default());
+            assert!(shown.distance <= last + 200.0 && last - shown.distance < flat * 0.2);
+            last = shown.distance;
+            if !view.is_moving() {
+                break;
+            }
+        }
+        assert_eq!(view.blend(), Blend::of(Projection::Globe));
+        assert!((last - on_globe).abs() < 200.0);
+    }
+
+    #[test]
     fn a_pan_keeps_the_land_it_took_under_the_pointer() {
         const SIZE: [f32; 2] = [1600.0, 1000.0];
         // Tilted near the land; and in Mercator far out, where the view shows less of the
@@ -1514,7 +1597,7 @@ mod tests {
         for (distance, mercator) in [(2000.0, false), (2.0e6, true), (8.0e6, true)] {
             let mut view = tilted();
             if mercator {
-                view.set_projection(Projection::Mercator);
+                in_mercator(&mut view);
             }
             let mut camera = view.camera().unwrap();
             camera.distance = distance;
@@ -1554,7 +1637,7 @@ mod tests {
         // From the farthest, where the world fills the view, and from three times nearer
         for nearer in [1.0, 3.0] {
             let mut view = tilted();
-            view.set_projection(Projection::Mercator);
+            in_mercator(&mut view);
             view.set_camera(OrbitCamera::top([0.0, 0.0, 0.0], 1e9));
             frame(&mut view, 0.0, Viewpoint::Free, Gestures::default());
             let mut camera = view.camera().unwrap();
@@ -1744,7 +1827,7 @@ mod tests {
             Some(pointer),
             size,
             &local,
-            Projection::Globe,
+            Blend::of(Projection::Globe),
             &land,
             held,
         );
@@ -1767,7 +1850,7 @@ mod tests {
                     Some([800.0, 400.0]),
                     size,
                     &local,
-                    Projection::Globe,
+                    Blend::of(Projection::Globe),
                     &|_, _| Some(0.0),
                     None,
                 );

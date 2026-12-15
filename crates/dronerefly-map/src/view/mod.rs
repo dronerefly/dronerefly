@@ -282,10 +282,11 @@ impl View {
         self.rig.projection()
     }
 
-    /// Draws the world far out on the globe, or flat in Mercator at every zoom: from the next
-    /// frame, the camera where it is, nearer where it was farther than it goes. In Mercator
-    /// the world shows once, as wide and as high as the view at the least, and the view stops
-    /// at its north and south ends.
+    /// Draws the world far out on the globe, or flat in Mercator at every zoom: the globe
+    /// unrolls into the map, or the map rolls back onto it, in a short while, the camera where
+    /// it is, nearer where it was farther than it goes; at once before the view has a camera.
+    /// In Mercator the world shows once, as wide and as high as the view at the least, and
+    /// the view stops at its north and south ends.
     pub fn set_projection(&mut self, projection: Projection) {
         self.rig.set_projection(projection);
     }
@@ -446,13 +447,11 @@ impl View {
         };
         let fog = fog(&camera);
         // Far out, the globe, which turns into Mercator as the view nears zoom 12; or Mercator
-        // all along
+        // all along; or from the one to the other
+        let blend = self.rig.blend();
         let globe = Globe {
             local,
-            transition: self
-                .rig
-                .projection()
-                .transition(&local, camera.meters_per_point(size[1])),
+            transition: blend.transition(&local, camera.meters_per_point(size[1])),
             at: [camera.target[0], camera.target[1]],
         };
         let sight = Sight {
@@ -461,7 +460,7 @@ impl View {
             local: &local,
             reach: fog[1],
             globe: globe.transition,
-            world_copies: self.rig.projection() == Projection::Mercator,
+            world_copies: blend.world_copies(),
         };
         let land = {
             profiling::scope!("land");
@@ -629,16 +628,25 @@ mod tests {
         assert_eq!(far.frame.globe, 1.0);
         // The other side of the world is behind the globe
         assert_eq!(far.projector.place(-45.0, -174.0, 0.0), None);
+        // To the flat map: the globe unrolls, the view moving until it has
         view.set_projection(Projection::Mercator);
         assert_eq!(view.projection(), Projection::Mercator);
-        let flat = frame(&mut view, 2.0);
+        let between = frame(&mut view, 1.5);
+        assert!(between.frame.globe > 0.9 && between.frame.globe < 1.0 && view.is_moving());
+        let mut now = 1.5;
+        while view.is_moving() {
+            now += 1.0 / 60.0;
+            frame(&mut view, now);
+        }
+        assert!(now > 1.55 && now < 1.7, "{now}");
+        let flat = frame(&mut view, 3.0);
         assert_eq!(flat.frame.globe, 0.0);
         assert!(flat.projector.place(-45.0, -174.0, 0.0).is_some());
         // Near the land, the same map
         view.set_camera(OrbitCamera::top([0.0; 3], 500.0));
-        assert_eq!(frame(&mut view, 3.0).frame.globe, 0.0);
-        view.set_projection(Projection::Globe);
         assert_eq!(frame(&mut view, 4.0).frame.globe, 0.0);
+        view.set_projection(Projection::Globe);
+        assert_eq!(frame(&mut view, 5.0).frame.globe, 0.0);
     }
 
     #[test]

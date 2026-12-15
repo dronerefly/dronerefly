@@ -19,10 +19,7 @@ impl Projection {
     /// How far the view is from Mercator, at 0, to the globe, at 1, for a camera whose target
     /// is seen at `meters_per_point` in `local`
     pub fn transition(self, local: &Local, meters_per_point: f32) -> f32 {
-        match self {
-            Projection::Globe => globe::transition(local, meters_per_point),
-            Projection::Mercator => 0.0,
-        }
+        Blend::of(self).transition(local, meters_per_point)
     }
 
     /// The farthest a camera looking at the land goes from it, on a view `size` points wide
@@ -30,20 +27,14 @@ impl Projection {
     /// world's square as wide and as high as the view at the least, seen from straight above,
     /// so that the view shows none of what is past its edges
     pub fn farthest(self, local: &Local, size: [f32; 2]) -> f32 {
-        match self {
-            Projection::Globe => globe::farthest(size),
-            Projection::Mercator => {
-                let across = 2.0 * (FOV_Y / 2.0).tan() * aspect(size).max(1.0);
-                (local.meters() / f64::from(across)) as f32
-            }
-        }
+        Blend::of(self).farthest(local, size)
     }
 
     /// The share of its tilt a camera `distance` meters from its target shows: all of it from
     /// zoom 12, less and less as it zooms out, none at its farthest, where it looks straight
     /// down at the globe or at the whole map. The tilt itself is kept.
     pub fn tilt_shown(self, local: &Local, distance: f32, size: [f32; 2]) -> f32 {
-        globe::tilt_shown_within(local, distance, size, self.farthest(local, size))
+        Blend::of(self).tilt_shown(local, distance, size)
     }
 
     /// In Mercator, the place of the world's square nearest `at` from which a camera looking
@@ -52,7 +43,82 @@ impl Projection {
     /// meters of `local` from its target, and shows as much of the square from wherever its
     /// target is on it.
     pub fn within(self, local: &Local, at: [f64; 2], distance: f32, size: [f32; 2]) -> [f64; 2] {
-        if self == Projection::Globe {
+        Blend::of(self).within(local, at, distance, size)
+    }
+}
+
+/// How a view draws the world as it goes from a projection to the other: the globe unrolled
+/// into the flat map, or the map rolled back onto it, in a short while. At rest, a projection.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Blend {
+    /// From Mercator, at 0, to the globe, at 1, as the time goes
+    globe: f32,
+}
+
+impl Blend {
+    /// A view at rest in a projection
+    pub fn of(projection: Projection) -> Self {
+        Blend {
+            globe: match projection {
+                Projection::Globe => 1.0,
+                Projection::Mercator => 0.0,
+            },
+        }
+    }
+
+    /// A `step` nearer `projection`, of the whole way from the other. True until it is there.
+    pub fn toward(&mut self, projection: Projection, step: f32) -> bool {
+        let to = Blend::of(projection).globe;
+        if self.globe == to {
+            return false;
+        }
+        let step = step.max(0.0);
+        self.globe += (to - self.globe).clamp(-step, step);
+        true
+    }
+
+    /// The share of the globe in the view: slowly at both ends of the way
+    fn share(self) -> f32 {
+        let t = self.globe.clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
+    /// Whether the world is repeated east and west: in Mercator, once the view is there
+    pub fn world_copies(self) -> bool {
+        self.globe <= 0.0
+    }
+
+    /// [`Projection::transition`], on the way from a projection to the other
+    pub fn transition(self, local: &Local, meters_per_point: f32) -> f32 {
+        if self.globe <= 0.0 {
+            return 0.0;
+        }
+        globe::transition(local, meters_per_point) * self.share()
+    }
+
+    /// [`Projection::farthest`], on the way from a projection to the other
+    pub fn farthest(self, local: &Local, size: [f32; 2]) -> f32 {
+        let on_globe = globe::farthest(size);
+        if self.globe >= 1.0 {
+            return on_globe;
+        }
+        let across = 2.0 * (FOV_Y / 2.0).tan() * aspect(size).max(1.0);
+        let flat = (local.meters() / f64::from(across)) as f32;
+        if self.globe <= 0.0 {
+            return flat;
+        }
+        flat + (on_globe - flat) * self.share()
+    }
+
+    /// [`Projection::tilt_shown`], on the way from a projection to the other
+    pub fn tilt_shown(self, local: &Local, distance: f32, size: [f32; 2]) -> f32 {
+        globe::tilt_shown_within(local, distance, size, self.farthest(local, size))
+    }
+
+    /// [`Projection::within`], on the way from a projection to the other: the ends of the
+    /// world come into the view, or leave it, as the map does
+    pub fn within(self, local: &Local, at: [f64; 2], distance: f32, size: [f32; 2]) -> [f64; 2] {
+        if self.globe >= 1.0 {
             return at;
         }
         let half = f64::from((FOV_Y / 2.0).tan());
@@ -60,6 +126,7 @@ impl Projection {
         // the camera goes
         let most = 0.5 / f64::from(aspect(size).max(1.0));
         let reach = (f64::from(distance) * half / local.meters()).min(most);
+        let reach = reach * f64::from(1.0 - self.share());
         [at[0], at[1].clamp(reach, 1.0 - reach)]
     }
 }
@@ -110,6 +177,34 @@ mod tests {
             Projection::Globe.farthest(&Local::new(0.0, 0.0), SIZE),
             Projection::Globe.farthest(&Local::new(60.0, 0.0), SIZE)
         );
+    }
+
+    #[test]
+    fn from_a_projection_to_the_other_the_globe_unrolls_in_steps() {
+        let local = Local::new(45.0, 6.0);
+        let (globe, flat) = (Projection::Globe, Projection::Mercator);
+        let mut blend = Blend::of(globe);
+        assert!(!blend.toward(globe, 0.25));
+        assert_eq!(blend, Blend::of(globe));
+        // Half the way: half the globe, a camera between the farthest of each, the ends of
+        // the world half way into the view; the world not repeated until it is flat
+        assert!(blend.toward(flat, 0.5));
+        assert_eq!(blend.transition(&local, 100_000.0), 0.5);
+        assert_eq!(blend.transition(&local, 1.0), 0.0);
+        let (near, far) = (flat.farthest(&local, SIZE), globe.farthest(&local, SIZE));
+        let farthest = blend.farthest(&local, SIZE);
+        assert!((farthest - (near + far) / 2.0).abs() < 1.0, "{farthest}");
+        let kept = blend.within(&local, [0.2, 0.0], near, SIZE);
+        let stopped = flat.within(&local, [0.2, 0.0], near, SIZE);
+        assert!((kept[1] - stopped[1] / 2.0).abs() < 1e-6, "{kept:?}");
+        assert!(!blend.world_copies());
+        // There in as many steps, and no further
+        assert!(blend.toward(flat, 0.5));
+        assert_eq!(blend, Blend::of(flat));
+        assert!(blend.world_copies() && !blend.toward(flat, 0.5));
+        // And back
+        assert!(blend.toward(globe, 2.0));
+        assert_eq!(blend, Blend::of(globe));
     }
 
     #[test]
