@@ -226,17 +226,15 @@ impl Look {
                 ring: self.colors.mark_ring,
             },
         };
-        let shots = photos.shots.get(photos.shown.clone()).unwrap_or_default();
-        let last = photos
-            .last
-            .filter(|last| photos.shown.contains(last))
-            .and_then(|last| photos.shots.get(last));
-        let marks: Arc<[Symbol]> = shots
-            .iter()
-            .zip(photos.shown.clone())
-            .filter(|(_, index)| photos.last != Some(*index))
-            .map(|(shot, _)| mark(shot, MARK))
-            .chain(last.map(|shot| mark(shot, LAST_MARK)))
+        let marks: Arc<[Symbol]> = photos
+            .marked()
+            .filter_map(|index| {
+                let last = photos.last == Some(index);
+                Some(mark(
+                    photos.shots.get(index)?,
+                    if last { LAST_MARK } else { MARK },
+                ))
+            })
             .collect();
         let key = (
             photos.shots.clone(),

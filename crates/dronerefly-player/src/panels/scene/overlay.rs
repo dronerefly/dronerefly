@@ -6,9 +6,9 @@
 use dronerefly_flight_map::models::ARC_RADIUS;
 use dronerefly_flight_map::Pose;
 use dronerefly_map::math::{self, Mat4};
-use dronerefly_map::{Line, LineShown, Projector};
+use dronerefly_map::{LineLayer, Projector};
 use dronerefly_model::Quantity;
-use egui::{vec2, CornerRadius, Pos2, Rect, Stroke};
+use egui::{vec2, CornerRadius, Rect, Stroke};
 
 use super::look::MODEL_POINTS;
 use crate::theme;
@@ -22,36 +22,10 @@ const PINHOLE_DEPTH: f32 = 1.4;
 /// How far from the track a click still picks it, in points
 const PICK_DISTANCE: f32 = 10.0;
 
-/// The time of the track's point nearest the pointer, the track standing `risen` over the
-/// land under it as the scene draws it
-pub(super) fn pick(
-    projector: &Projector,
-    track: &Line,
-    rect: Rect,
-    pointer: Pos2,
-    shown: LineShown,
-    risen: f32,
-) -> Option<f64> {
-    let placed = projector.local().place(&track.origin);
-    let shows = |t: f64| match shown {
-        LineShown::All => true,
-        LineShown::Until(until) => t <= until,
-        LineShown::Trail { until, span } => t <= until && t >= until - span,
-        LineShown::Hidden => false,
-    };
-    track
-        .points
-        .iter()
-        .filter(|p| shows(p.t))
-        .filter_map(|p| {
-            let [east, north, height] = p.position;
-            let at = [east, north, super::sink(height, p.ground, risen)];
-            let [x, y] = projector.point(placed.apply(at))?;
-            Some((p.t, (rect.min + egui::vec2(x, y)).distance(pointer)))
-        })
-        .filter(|&(_, d)| d <= PICK_DISTANCE)
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(t, _)| t)
+/// The time of the track's point nearest a point of the view, as the scene draws the track
+pub(super) fn pick(projector: &Projector, track: &LineLayer, at: [f32; 2]) -> Option<f64> {
+    let point = track.under(projector, at, PICK_DISTANCE)?;
+    Some(track.line.points.get(point)?.t)
 }
 
 /// The distances of the nearby obstacles, each just out of the middle of its arc, which the

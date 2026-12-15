@@ -656,7 +656,7 @@ fn draw(
         .collect();
     // The track, sunk onto the land seen from the top, without its curtain from the aircraft's
     // own camera
-    frame.lines = track
+    let lines: Vec<LineLayer> = track
         .iter()
         .map(|track| LineLayer {
             line: track.clone(),
@@ -674,6 +674,15 @@ fn draw(
             },
         })
         .collect();
+    // What a click picks, as the frame draws it: the photos' pinholes, the first of the models
+    // when there are any, or their marks, and the track
+    let pinholes = models.first().filter(|_| pinholes && photos.is_some());
+    let picking = (
+        pinholes.cloned(),
+        symbols.first().cloned(),
+        lines.first().cloned(),
+    );
+    frame.lines = lines;
     frame.models = models;
     frame.symbols = symbols;
     painter.add(egui_wgpu::Callback::new_paint_callback(
@@ -737,13 +746,16 @@ fn draw(
         .interact_pointer_pos()
         .filter(|_| response.clicked());
     let hover = response.hover_pos().filter(|_| !response.dragged());
+    let (pinholes, marks, track) = picking;
     let track = track?;
     // A photo first, then the track around it
     let picked = |at: Pos2| {
+        let at = (at - rect.min).into();
+        let layers = (pinholes.as_ref(), marks.as_ref());
         photos
             .as_ref()
-            .and_then(|photos| captures::pick(&projector, &track, photos, rect, at))
-            .or_else(|| overlay::pick(&projector, &track, rect, at, shown, stands))
+            .and_then(|photos| captures::pick(&projector, photos, layers, pixels_per_point, at))
+            .or_else(|| overlay::pick(&projector, &track, at))
     };
     if let Some(at) = pointer {
         return picked(at);

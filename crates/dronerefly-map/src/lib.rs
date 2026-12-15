@@ -27,6 +27,7 @@ pub mod symbol;
 pub mod terrain;
 pub mod tiles;
 mod triangulate;
+mod under;
 pub mod vector;
 pub mod view;
 
@@ -40,6 +41,7 @@ pub use model::{Model, ModelLayer, ModelLook, ModelSize, Part, Stem};
 pub use server::TileServer;
 pub use symbol::{Disc, Symbol, SymbolLayer};
 pub use tiles::{Draped, ImageTile, MapTile, Piece, MAP_TILE};
+pub use under::Under;
 pub use view::{
     Drag, Drawn, Eyes, Followed, Gestures, Projection, Projector, Servers, View, Viewpoint,
     Viewport,

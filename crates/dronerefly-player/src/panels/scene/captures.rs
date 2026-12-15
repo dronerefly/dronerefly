@@ -5,8 +5,7 @@
 use std::ops::Range;
 
 use dronerefly_flight_map::{Photos, Shot};
-use dronerefly_map::{Line, LineShown, Projector};
-use egui::{Pos2, Rect};
+use dronerefly_map::{LineShown, ModelLayer, Projector, SymbolLayer};
 
 /// The points on the screen between photos from which they are pinholes: nearer each other,
 /// marks on the track, where pinholes would pile up
@@ -14,8 +13,11 @@ const PINHOLES_APART: f32 = 40.0;
 /// Meters between two photos under which they are taken from the same place, as a burst: their
 /// pinholes are one
 const SAME_PLACE: f32 = 1.0;
-/// How far from a photo a click still picks it, in points
+/// How far from a photo's pinhole a click still picks it, in points
 const PICK_DISTANCE: f32 = 8.0;
+/// How far from the edge of a photo's mark a click still picks it, in points: as far from
+/// its middle as from a pinhole
+const MARK_REACH: f32 = 4.5;
 
 /// The photos the track shows, as it is drawn: their indices
 pub(super) fn shown(shots: &[Shot], shown: LineShown) -> Range<usize> {
@@ -58,34 +60,21 @@ pub(super) fn last(shots: &[Shot], range: &Range<usize>, t: f64) -> Option<usize
     taken.checked_sub(1).filter(|index| range.contains(index))
 }
 
-/// Where each photo shown is on the screen, with its index
-fn on_screen<'a>(
-    projector: &'a Projector,
-    track: &'a Line,
-    photos: &'a Photos,
-    rect: Rect,
-) -> impl Iterator<Item = (usize, Pos2)> + 'a {
-    let placed = projector.local().place(&track.origin);
-    photos.shown.clone().filter_map(move |index| {
-        let shot = photos.shots.get(index)?;
-        let [x, y] = projector.point(placed.apply(shot.position))?;
-        Some((index, rect.min + egui::vec2(x, y)))
-    })
-}
-
-/// The photo nearest a point of the screen, within reach of a click: its time
+/// The photo nearest a point of the view, within reach of a click, as the scene draws them:
+/// by their pinholes, else by their marks, `scale` pixels a point. Its time.
 pub(super) fn pick(
     projector: &Projector,
-    track: &Line,
     photos: &Photos,
-    rect: Rect,
-    pointer: Pos2,
+    (pinholes, marks): (Option<&ModelLayer>, Option<&SymbolLayer>),
+    scale: f32,
+    at: [f32; 2],
 ) -> Option<f64> {
-    on_screen(projector, track, photos, rect)
-        .map(|(index, at)| (index, at.distance(pointer)))
-        .filter(|&(_, d)| d <= PICK_DISTANCE)
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .and_then(|(index, _)| Some(photos.shots.get(index)?.t))
+    let shot = match (pinholes, marks) {
+        (Some(pinholes), _) => photos.of_pinhole(pinholes.under(projector, at, PICK_DISTANCE)?),
+        (None, Some(marks)) => photos.of_mark(marks.under(projector, scale, at, MARK_REACH)?),
+        (None, None) => None,
+    }?;
+    Some(photos.shots.get(shot)?.t)
 }
 
 #[cfg(test)]
@@ -131,6 +120,79 @@ mod tests {
         // Taken from one place, as a burst: one pinhole
         let burst = super::tests::shots(&[1.0, 2.0, 3.0]);
         assert!(pinholes(&burst, &(0..3), 100.0));
+    }
+
+    #[test]
+    fn a_click_picks_the_photo_of_the_pinhole_or_the_mark_it_is_on() {
+        use dronerefly_map::camera::OrbitCamera;
+        use dronerefly_map::geo::Local;
+        use dronerefly_map::globe::Globe;
+        use dronerefly_map::{Disc, Model, ModelLook, ModelSize, Symbol};
+
+        // Four photos 100 m apart to the east, the last three shown, the third the last taken
+        let mut shots = shots(&[10.0, 20.0, 30.0, 40.0]);
+        for (i, shot) in shots.iter_mut().enumerate() {
+            shot.position = [i as f32 * 100.0, 0.0, 0.0];
+        }
+        let photos = Photos {
+            shots: shots.into(),
+            shown: 1..4,
+            last: Some(2),
+        };
+        // Seen straight down from 1 km, 800 by 600 points
+        let local = Local::new(45.0, 6.0);
+        let globe = Globe {
+            local,
+            transition: 0.0,
+            at: [0.0; 2],
+        };
+        let camera = OrbitCamera::top([0.0; 3], 1000.0);
+        let projector = Projector::new(camera, globe, [800.0, 600.0]);
+        let on_view = |index: usize| projector.point(photos.shots[index].position).unwrap();
+        // As pinholes, each in its turn
+        let pinholes = ModelLayer {
+            origin: local,
+            models: (photos.shown.clone())
+                .map(|index| Model {
+                    position: photos.shots[index].position,
+                    size: ModelSize::Pixels(10.0),
+                    look: ModelLook::Solid,
+                    over: true,
+                    stem: None,
+                    parts: Vec::new(),
+                })
+                .collect(),
+        };
+        let by_pinholes = |at| pick(&projector, &photos, (Some(&pinholes), None), 2.0, at);
+        assert_eq!(by_pinholes(on_view(1)), Some(20.0));
+        assert_eq!(by_pinholes(on_view(2)), Some(30.0));
+        let [x, y] = on_view(3);
+        assert_eq!(by_pinholes([x + 7.0, y]), Some(40.0));
+        assert_eq!(by_pinholes([x + 9.0, y]), None);
+        // The first photo isn't shown
+        assert_eq!(by_pinholes(on_view(0)), None);
+        // As marks, the last one taken after the others: discs of 3 points and a ring of 1
+        let marks = SymbolLayer {
+            origin: local,
+            symbols: (photos.marked())
+                .map(|index| Symbol {
+                    position: photos.shots[index].position,
+                    icon: Disc {
+                        radius: 6.0,
+                        color: [255; 4],
+                        ring_width: 2.0,
+                        ring: [0, 0, 0, 255],
+                    },
+                })
+                .collect(),
+        };
+        let by_marks = |at| pick(&projector, &photos, (None, Some(&marks)), 2.0, at);
+        assert_eq!(by_marks(on_view(1)), Some(20.0));
+        assert_eq!(by_marks(on_view(2)), Some(30.0));
+        assert_eq!(by_marks([x + 7.9, y]), Some(40.0));
+        assert_eq!(by_marks([x + 8.1, y]), None);
+        // Neither drawn: none picked
+        assert_eq!(pick(&projector, &photos, (None, None), 2.0, [x, y]), None);
     }
 
     #[test]
