@@ -9,6 +9,7 @@
 
 pub mod buildings;
 pub mod camera;
+pub mod cluster;
 pub mod frame;
 pub mod geo;
 pub mod globe;
@@ -33,6 +34,7 @@ pub mod view;
 
 pub use buildings::{BuildingVertex, Buildings, Footprint, Site};
 pub use camera::{FlightArc, OrbitCamera, FOV_Y};
+pub use cluster::Cluster;
 pub use frame::{Frame, LandPiece, LineLayer, LineShown, LineStyle, Sky, Style};
 pub use land::TileTerrain;
 pub use line::{Line, LinePoint, PathPoint};

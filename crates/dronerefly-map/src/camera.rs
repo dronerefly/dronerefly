@@ -1,5 +1,6 @@
 //! The camera: it orbits a point of the scene, the user turns it, tilts it, pans and zooms.
 
+use crate::geo::Local;
 use crate::math::{self, DVec3, Mat4, Vec3};
 
 /// Vertical field of view, in radians
@@ -46,6 +47,56 @@ impl OrbitCamera {
             pitch: TOP,
             distance,
         }
+    }
+
+    /// Looking straight down, north up, at places of the world's square, from where a view
+    /// `size` points wide and high shows them all, `padding` points within its edges: the
+    /// camera to jump or to fly to, in the frame of `local`, on the copy of the world nearest
+    /// it. Places on both sides of the antimeridian are taken the short way around. Never
+    /// nearer than where the view shows `least` meters of the land across: what one place
+    /// alone, or several at the same place, are seen from. None without a place; a place that
+    /// is not a number is left out.
+    pub fn over(
+        local: &Local,
+        places: &[[f64; 2]],
+        size: [f32; 2],
+        padding: f32,
+        least: f32,
+    ) -> Option<OrbitCamera> {
+        let there = |place: &&[f64; 2]| place[0].is_finite() && place[1].is_finite();
+        let mut columns: Vec<f64> = places.iter().filter(there).map(|place| place[0]).collect();
+        columns.iter_mut().for_each(|x| *x = x.rem_euclid(1.0));
+        columns.sort_by(f64::total_cmp);
+        let (first, last) = (*columns.first()?, *columns.last()?);
+        // From west to east the short way: all around the world but the widest way between
+        // two places next to each other, which may be across the square's edge
+        let (mut west, mut gap) = (first, first + 1.0 - last);
+        for pair in columns.windows(2) {
+            if pair[1] - pair[0] > gap {
+                (west, gap) = (pair[1], pair[1] - pair[0]);
+            }
+        }
+        let width = 1.0 - gap;
+        let rows = || {
+            places
+                .iter()
+                .filter(there)
+                .map(|place| place[1].clamp(0.0, 1.0))
+        };
+        let north = rows().fold(f64::INFINITY, f64::min);
+        let south = rows().fold(f64::NEG_INFINITY, f64::max);
+        let middle = [(west + width / 2.0).rem_euclid(1.0), (north + south) / 2.0];
+        // What a point of the view covers of the world's square, for the places to be within
+        // its padding: straight down, the view is the square's, as wide and as high
+        let room = |side: f32| f64::from((side - 2.0 * padding).max(1.0));
+        let (wide, high) = (room(size[0]), room(size[1]));
+        let least = f64::from(least.max(0.0)) / Local::at_world(middle).meters();
+        let per_point = (width / wide)
+            .max((south - north) / high)
+            .max(least / wide.min(high));
+        let [east, north] = local.from_world(local.nearest(middle));
+        let distance = OrbitCamera::distance_for((per_point * local.meters()) as f32, size[1]);
+        Some(OrbitCamera::top([east, north, 0.0], distance))
     }
 
     /// Meters per point at the target, on a view `height` points high: the scale of a map
@@ -456,6 +507,113 @@ mod tests {
     fn a_flight_over_the_same_place_is_no_arc() {
         let from = OrbitCamera::top([0.0; 3], 2_000.0);
         assert!(FlightArc::new(&from, &OrbitCamera::top([0.0, 0.0, 50.0], 500.0), 2.0e7).is_none());
+    }
+
+    #[test]
+    fn the_camera_over_places_shows_them_all_within_the_view_s_padding() {
+        let local = Local::new(45.0, 6.0);
+        let [x, y] = local.world();
+        let size = [800.0, 600.0];
+        // Where a place of the world's square is on the view of a camera
+        let on_view = |camera: &OrbitCamera, place: [f64; 2]| {
+            let [east, north] = local.from_world(local.nearest(place));
+            camera
+                .project([east as f32, north as f32, 0.0], size)
+                .unwrap()
+        };
+        // Places wider than high, by the view's own shape: to the padding left and right
+        let wide = [[x - 0.004, y - 0.001], [x + 0.002, y], [x, y + 0.001]];
+        let camera = OrbitCamera::over(&local, &wide, size, 50.0, 0.0).unwrap();
+        assert_eq!((camera.pitch, camera.yaw), (TOP, 0.0));
+        let [left, top] = on_view(&camera, wide[0]);
+        let [right, _] = on_view(&camera, wide[1]);
+        let [_, bottom] = on_view(&camera, wide[2]);
+        assert!(
+            (left - 50.0).abs() < 0.5 && (right - 750.0).abs() < 0.5,
+            "{left} {right}"
+        );
+        assert!(top > 50.0 && bottom < 550.0 && (top + bottom - 600.0).abs() < 0.5);
+        // Higher than wide: to the padding at the top and the bottom
+        let high = [[x, y - 0.004], [x + 0.001, y + 0.002]];
+        let camera = OrbitCamera::over(&local, &high, size, 50.0, 0.0).unwrap();
+        let ([left, top], [right, bottom]) = (on_view(&camera, high[0]), on_view(&camera, high[1]));
+        assert!(
+            (top - 50.0).abs() < 0.5 && (bottom - 550.0).abs() < 0.5,
+            "{top} {bottom}"
+        );
+        assert!(left > 50.0 && right < 750.0 && (left + right - 800.0).abs() < 0.5);
+        // In whatever frame: from a view far away, the same view of them
+        let far = Local::new(-20.0, 100.0);
+        let from_far = OrbitCamera::over(&far, &high, size, 50.0, 0.0).unwrap();
+        let [east, north] = far.from_world(high[0]);
+        let [_, top] = from_far
+            .project([east as f32, north as f32, 0.0], size)
+            .unwrap();
+        assert!((top - 50.0).abs() < 0.5, "{top}");
+        // No place, or none that is a number: no camera
+        assert_eq!(OrbitCamera::over(&local, &[], size, 50.0, 0.0), None);
+        assert_eq!(
+            OrbitCamera::over(&local, &[[f64::NAN, 0.5]], size, 50.0, 0.0),
+            None
+        );
+        let some = [[f64::NAN, 0.5], high[0], high[1]];
+        assert_eq!(
+            OrbitCamera::over(&local, &some, size, 50.0, 0.0),
+            Some(camera)
+        );
+    }
+
+    #[test]
+    fn the_camera_over_one_place_shows_the_least_of_the_land_around_it() {
+        let local = Local::new(45.0, 6.0);
+        let place = Local::new(45.01, 6.02).world();
+        let size = [800.0, 600.0];
+        let camera = OrbitCamera::over(&local, &[place], size, 50.0, 400.0).unwrap();
+        // Over the place
+        let [east, north] = local.from_world(place);
+        assert!((camera.target[0] - east).abs() < 1e-6 && (camera.target[1] - north).abs() < 1e-6);
+        // 400 m of the land there across the 500 points within the padding of its height
+        let ground = Local::at_world(place).meters() / local.meters();
+        let across = f64::from(camera.meters_per_point(600.0)) * 500.0 * ground;
+        assert!((across - 400.0).abs() < 0.1, "{across}");
+        // As for places at the same place, and for places nearer each other than that
+        let same = OrbitCamera::over(&local, &[place, place], size, 50.0, 400.0).unwrap();
+        assert_eq!(same, camera);
+        let near = [place, [place[0] + 1e-9, place[1]]];
+        let near = OrbitCamera::over(&local, &near, size, 50.0, 400.0).unwrap();
+        assert!((near.distance - camera.distance).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_camera_over_places_across_the_antimeridian_is_over_it() {
+        let size = [800.0, 600.0];
+        let places = [[0.99, 0.5], [0.02, 0.5]];
+        // From a view near it: over their middle, just east of it, not half a world away
+        let local = Local::at_world([0.0, 0.5]);
+        let camera = OrbitCamera::over(&local, &places, size, 0.0, 0.0).unwrap();
+        let middle = 0.005 * local.meters();
+        assert!(
+            (camera.target[0] - middle).abs() < 1e-3,
+            "{}",
+            camera.target[0]
+        );
+        // As wide as the 3 % of the world between them
+        let wide = f64::from(camera.meters_per_point(600.0)) * 800.0 / local.meters();
+        assert!((wide - 0.03).abs() < 1e-6, "{wide}");
+        // In whatever order, and from the other side of it
+        let turned = [places[1], places[0]];
+        assert_eq!(
+            OrbitCamera::over(&local, &turned, size, 0.0, 0.0),
+            Some(camera)
+        );
+        let west = Local::at_world([0.98, 0.5]);
+        let camera = OrbitCamera::over(&west, &places, size, 0.0, 0.0).unwrap();
+        assert!((camera.target[0] - 0.025 * west.meters()).abs() < 1e-3);
+        // Places all around the world: all of it but their widest gap
+        let around = [[0.1, 0.5], [0.4, 0.5], [0.7, 0.5]];
+        let camera = OrbitCamera::over(&Local::at_world([0.4, 0.5]), &around, size, 0.0, 0.0);
+        let wide = f64::from(camera.unwrap().meters_per_point(600.0)) * 800.0;
+        assert!((wide / Local::at_world([0.4, 0.5]).meters() - 0.6).abs() < 1e-6);
     }
 
     #[test]

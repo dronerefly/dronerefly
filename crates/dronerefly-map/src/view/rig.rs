@@ -427,8 +427,8 @@ impl Rig {
         camera
     }
 
-    /// Shows another camera at once, straight down where the view is in 2D
-    pub fn show(&mut self, camera: OrbitCamera) {
+    /// Jumps to another camera at once, straight down where the view is in 2D
+    pub fn jump_to(&mut self, camera: OrbitCamera) {
         self.coast = None;
         self.camera = Some(self.dressed(camera));
     }
@@ -436,7 +436,7 @@ impl Rig {
     /// Flies to another camera from where it is, straight down where the view is in 2D
     pub fn fly_to(&mut self, camera: OrbitCamera) {
         let Some(from) = self.camera else {
-            return self.show(camera);
+            return self.jump_to(camera);
         };
         self.coast = None;
         self.fly = Some(Fly::to(from, self.dressed(camera), self.farthest));
@@ -1245,7 +1245,7 @@ mod tests {
         view.set_flat(true);
         view.fly_to(to);
         assert_eq!(view.fly.unwrap().to.pitch, TOP);
-        view.show(to);
+        view.jump_to(to);
         assert_eq!(view.camera.unwrap().pitch, TOP);
     }
 

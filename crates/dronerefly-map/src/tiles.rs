@@ -162,7 +162,7 @@ pub struct Sight<'a> {
     /// Whether the world is repeated east and west, as a flat map far out: a tile then shows
     /// on each of its copies in the view, which is never wider than the world. Else each
     /// tile shows once, on its copy nearest the view.
-    pub repeats: bool,
+    pub world_copies: bool,
 }
 
 /// A part of the land drawn: a tile's terrain and texture, over the area of itself or of one of
@@ -237,12 +237,12 @@ pub fn choose(
     let column = |v: f64| (v * n).floor() as i64;
     // Each tile once, on its copy of the world nearest the view; or where the world is
     // repeated, on each of its copies around the view, which is never wider than the world
-    let repeats = sight.repeats;
-    let across = if repeats { reach.min(1.0) } else { reach };
+    let world_copies = sight.world_copies;
+    let across = if world_copies { reach.min(1.0) } else { reach };
     let mut base = Vec::new();
     for ty in row(y - reach)..=row(y + reach) {
         let (first, last) = (column(x - across), column(x + across));
-        let last = if repeats {
+        let last = if world_copies {
             last
         } else {
             last.min(first + count - 1)
@@ -253,7 +253,7 @@ pub fn choose(
                 x: tx.rem_euclid(count) as u32,
                 y: ty,
             };
-            let copy = if repeats {
+            let copy = if world_copies {
                 tx.div_euclid(count) as i32
             } else {
                 sight.local.nearest_copy(id)
@@ -407,7 +407,7 @@ pub fn choose(
         }
         // On the copy of the world of the tile they are in, where the world is repeated
         open.extend(top.id.children().into_iter().filter_map(|child| {
-            let copy = if repeats {
+            let copy = if world_copies {
                 top.copy
             } else {
                 sight.local.nearest_copy(child)
@@ -444,7 +444,7 @@ pub fn choose(
     // else as the part of its nearest ancestor there over it
     let mut pieces: HashSet<Piece> = HashSet::new();
     for &(clip, copy, _) in &leaves {
-        let copy = repeats.then_some(copy);
+        let copy = world_copies.then_some(copy);
         cover(
             clip,
             KEPT_BELOW,
@@ -572,7 +572,7 @@ mod tests {
             local,
             reach: 6000.0,
             globe: 0.0,
-            repeats: false,
+            world_copies: false,
         }
     }
 
@@ -890,11 +890,11 @@ mod tests {
             pitch: crate::camera::TOP,
             distance,
         };
-        let chosen = |repeats: bool| {
+        let chosen = |world_copies: bool| {
             choose(
                 &Sight {
                     reach: distance * 14.0,
-                    repeats,
+                    world_copies,
                     ..sight(&camera, &local)
                 },
                 256,

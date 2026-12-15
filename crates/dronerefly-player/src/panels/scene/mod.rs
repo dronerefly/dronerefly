@@ -463,7 +463,7 @@ fn draw(
     if std::mem::take(&mut view.fit) {
         let whole = whole(view.map.store());
         if std::mem::take(&mut view.opening) {
-            view.map.show(whole);
+            view.map.jump_to(whole);
         } else {
             view.map.fly_to(whole);
         }

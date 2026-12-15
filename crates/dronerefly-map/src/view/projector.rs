@@ -51,6 +51,13 @@ impl Projector {
         self.point(self.globe.local.position(lat, lon, height))
     }
 
+    /// The part of the world's square a point of the view covers where the camera looks: the
+    /// scale of the map, whatever the latitude. What tells how far apart places stand on the
+    /// view ([`crate::cluster::radius`]).
+    pub fn world_per_point(&self) -> f64 {
+        f64::from(self.camera.meters_per_point(self.size[1])) / self.globe.local.meters()
+    }
+
     /// The meters a point of the view is at a point of the view's frame: what keeps its size
     /// on the view, whatever its distance, is that many times its size in points
     pub fn meters_per_point(&self, point: Vec3) -> f32 {
@@ -127,5 +134,13 @@ mod tests {
         // At the target: as the camera says
         let camera = OrbitCamera::fit([0.0; 3], 300.0);
         assert!((near - camera.meters_per_point(600.0)).abs() < 1e-4);
+        // And as a part of the world's square: two places that far apart on it are a point
+        // apart on the view
+        let per_point = projector.world_per_point();
+        let local = projector.local();
+        let [x, y] = local.world();
+        let [east, _] = local.from_world([x + 100.0 * per_point, y]);
+        let there = projector.point([east as f32, 0.0, 0.0]).unwrap();
+        assert!((there[0] - 500.0).abs() < 0.01, "{}", there[0]);
     }
 }

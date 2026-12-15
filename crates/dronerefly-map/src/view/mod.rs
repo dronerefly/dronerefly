@@ -350,9 +350,9 @@ impl View {
         self.rig.keep_dimension();
     }
 
-    /// Shows another camera at once, straight down where the view is in 2D
-    pub fn show(&mut self, camera: OrbitCamera) {
-        self.rig.show(camera);
+    /// Jumps to another camera at once, straight down where the view is in 2D
+    pub fn jump_to(&mut self, camera: OrbitCamera) {
+        self.rig.jump_to(camera);
     }
 
     /// Flies to another camera from where it is, straight down where the view is in 2D
@@ -461,7 +461,7 @@ impl View {
             local: &local,
             reach: fog[1],
             globe: globe.transition,
-            repeats: self.rig.projection() == Projection::Mercator,
+            world_copies: self.rig.projection() == Projection::Mercator,
         };
         let land = {
             profiling::scope!("land");
