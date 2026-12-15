@@ -9,6 +9,7 @@ use super::gestures::{Drag, Gestures};
 use super::projection::{Blend, Projection};
 use crate::camera::{turn_toward, FlightArc, OrbitCamera, FOV_Y, LOWEST, TOP};
 use crate::geo::Local;
+use crate::globe::Globe;
 use crate::math::Vec3;
 use crate::{globe, math};
 
@@ -740,28 +741,55 @@ impl Rig {
                 camera.orbit(delta[0], delta[1], height);
             } else {
                 // The land the drag took under the pointer stays under it, as the view shows
-                // it; on the globe, as the middle of the view goes. The target at the height it
-                // had when the drag started, so that the view doesn't bob over the relief: on
-                // the land there once let go
-                let seen = seen(&camera);
-                let flat = projection.transition(&local, camera.meters_per_point(height)) <= 0.0;
+                // it, flat or on the globe. The target at the height it had when the drag
+                // started, so that the view doesn't bob over the relief: on the land there once
+                // let go
+                let shown = seen(&camera);
+                let globe_of = |seen: &OrbitCamera| Globe {
+                    local,
+                    transition: projection.transition(&local, seen.meters_per_point(height)),
+                    at: [seen.target[0], seen.target[1]],
+                };
+                let globe = globe_of(&shown);
+                let flat = globe.transition <= 0.0;
                 let from = gestures
                     .pointer
-                    .filter(|_| flat)
                     .map(|at| [at[0] - delta[0], at[1] - delta[1]]);
                 let level = *self.grabbed.get_or_insert_with(|| {
                     let level = camera.target[2] as f32;
                     let ground = |point: [f32; 3]| {
                         land_under(f64::from(point[0]), f64::from(point[1])).unwrap_or(level)
                     };
-                    let eye = seen.eye()[2] as f32;
-                    from.and_then(|from| seen.hit(seen.ray(from, size), ground))
+                    let eye = shown.eye()[2] as f32;
+                    let taken = if flat {
+                        from.and_then(|from| shown.hit(shown.ray(from, size), ground))
+                    } else {
+                        from.and_then(|from| globe::land_at(&shown, &globe, from, size, land_under))
+                    };
+                    taken
                         .filter(|place| land_under(place[0], place[1]).is_some())
                         .map(|place| place[2] as f32)
                         .filter(|&land| land - level < ZOOM_HIGHEST * (eye - level))
                         .unwrap_or(level)
                 });
-                camera.target = pan_grabbed(&seen, from, delta, size, level);
+                camera.target = match (from, flat) {
+                    (Some(from), false) => {
+                        let to = [from[0] + delta[0], from[1] + delta[1]];
+                        let roughly = pan_grabbed(&shown, None, delta, size, level);
+                        let level = f64::from(level);
+                        globe::pan_toward(
+                            &camera,
+                            (from, to),
+                            level,
+                            roughly,
+                            size,
+                            &local,
+                            seen,
+                            globe_of,
+                        )
+                    }
+                    _ => pan_grabbed(&shown, from, delta, size, level),
+                };
                 self.pans.record(now, delta);
             }
         } else if gestures.released {
@@ -1624,6 +1652,102 @@ mod tests {
                     .unwrap();
                 let off = (under[0] - at[0]).hypot(under[1] - at[1]);
                 assert!(off < 1.0, "{distance} {step}: {under:?} for {at:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_pan_on_the_globe_keeps_the_land_it_took_under_the_pointer() {
+        const SIZE: [f32; 2] = [1600.0, 1000.0];
+        let globe_of = |view: &Rig, seen: &OrbitCamera| Globe {
+            local: view.local,
+            transition: view
+                .blend
+                .transition(&view.local, seen.meters_per_point(SIZE[1])),
+            at: [seen.target[0], seen.target[1]],
+        };
+        // As the view turns into the globe, on it, and with the whole of it in the view; from
+        // 45° and from 65° north
+        for lat in [45.0, 65.0] {
+            for distance in [60_000.0, 1.0e6, 6.0e6, 1.2e7] {
+                let mut view = tilted();
+                view.local = Local::new(lat, 6.0);
+                let mut camera = view.camera().unwrap();
+                camera.distance = distance;
+                view.set_camera(camera);
+                let (_, shown) = frame(&mut view, 0.0, Viewpoint::Free, Gestures::default());
+                assert!(globe_of(&view, &shown).transition > 0.2);
+                let mut at = [950.0, 620.0];
+                let place = globe::land_at(&shown, &globe_of(&view, &shown), at, SIZE, |_, _| {
+                    Some(100.0)
+                })
+                .unwrap();
+                let taken = view.local.to_world(place[0], place[1]);
+                for step in 0..90 {
+                    let delta = if step < 60 { [-4.0, -2.0] } else { [2.0, 5.0] };
+                    at = [at[0] + delta[0], at[1] + delta[1]];
+                    let moves = Gestures {
+                        pointer: Some(at),
+                        ..drag(Drag::Pan, delta)
+                    };
+                    let now = f64::from(step + 1) / 60.0;
+                    let (_, shown) = frame(&mut view, now, Viewpoint::Free, moves);
+                    let [east, north] = view.local.from_world(view.local.nearest(taken));
+                    let under = globe_of(&view, &shown)
+                        .project(&shown, [east as f32, north as f32, 100.0], SIZE)
+                        .unwrap();
+                    let off = (under[0] - at[0]).hypot(under[1] - at[1]);
+                    assert!(off < 1.0, "{lat} {distance} {step}: {under:?} for {at:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_pan_past_the_edge_of_the_globe_or_toward_a_pole_goes_on_without_a_jump() {
+        // From the middle to past the edge of the globe and back, then up and down over the
+        // pole: the target never goes much farther in a frame than the middle of the view does
+        for (start, delta) in [
+            ([800.0, 500.0], [8.0, 0.0]),
+            ([800.0, 500.0], [5.0, -7.0]),
+            ([1000.0, 300.0], [0.0, 8.0]),
+        ] {
+            let mut view = tilted();
+            view.set_camera(OrbitCamera::top([0.0; 3], 1.2e7));
+            let (_, shown) = frame(&mut view, 0.0, Viewpoint::Free, Gestures::default());
+            // Radians around the Earth for a frame's move at the middle of the view
+            let usual = 8.7 * f64::from(shown.meters_per_point(1000.0)) / crate::geo::EARTH_RADIUS;
+            let place = |view: &Rig| {
+                let [x, y] = world(view, &view.camera().unwrap());
+                let (lat, lon) = crate::geo::mercator_inverse(x, y);
+                let (lat, lon) = (lat.to_radians(), lon.to_radians());
+                [lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin()]
+            };
+            let (mut at, mut last) = (start, place(&view));
+            for step in 0..200 {
+                let way = if step < 100 { 1.0 } else { -1.0 };
+                let delta = delta.map(|v: f32| v * way);
+                at = [at[0] + delta[0], at[1] + delta[1]];
+                let moves = Gestures {
+                    pointer: Some(at),
+                    ..drag(Drag::Pan, delta)
+                };
+                frame(
+                    &mut view,
+                    f64::from(step + 1) / 60.0,
+                    Viewpoint::Free,
+                    moves,
+                );
+                let next = place(&view);
+                let moved = (0..3)
+                    .map(|k| (next[k] - last[k]).powi(2))
+                    .sum::<f64>()
+                    .sqrt();
+                assert!(
+                    moved.is_finite() && moved < 6.0 * usual,
+                    "{step}: {moved} {usual}"
+                );
+                last = next;
             }
         }
     }

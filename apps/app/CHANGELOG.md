@@ -72,5 +72,5 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - A value of the details wider than its panel written on as many lines as it asks, to the right, where it ran out of the panel on the left
 - Hide serial numbers, in the settings: those of the aircraft, its camera, remote and batteries shown by their first four and last two characters only, and left out of the GeoJSON export, for screenshots and files to share; the export command takes `serials` for hosts
 - Map: the world far out on the globe or flat, chosen in the map's layers or in the settings and kept between launches, the globe unrolling into the map and rolling back in a short while; flat, the map goes out to the whole world and stops at its north and south ends
-- Map: a drag keeps the land it took under the pointer, tilted or far out, from where the button went down; flat, a pan north or south keeps the map's scale
+- Map: a drag keeps the land it took under the pointer, tilted, far out or on the globe, from where the button went down; flat, a pan north or south keeps the map's scale
 - Map: a flight opens on the same view each time, where in 2D it could be a tenth nearer as its land came in one order or another

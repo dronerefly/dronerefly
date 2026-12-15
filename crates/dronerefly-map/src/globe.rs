@@ -95,7 +95,7 @@ pub fn zoom_toward(
         at: [seen.target[0], seen.target[1]],
     };
     let seen = shown(camera);
-    let Some(place) = under(&seen, &globe_of(&seen), pointer, size) else {
+    let Some(place) = under(&seen, &globe_of(&seen), pointer, size, seen.target[2]) else {
         camera.zoom(factor, limits);
         return false;
     };
@@ -128,7 +128,7 @@ pub fn zoom_toward(
     );
     // From exactly to roughly as the place is far round the globe or near the horizon, and
     // all the way as no target north up keeps it under the pointer
-    let margin = under(&zoomed, &globe_of(&zoomed), pointer, size)
+    let margin = under(&zoomed, &globe_of(&zoomed), pointer, size, zoomed.target[2])
         .map_or(0.0, |now| north_up_margin(lat_lon(camera.target), lat_lon(now), want));
     let room = remap(margin, MARGINS);
     let blend = remap(d_lon_raw.abs(), LONGITUDES)
@@ -136,7 +136,18 @@ pub fn zoom_toward(
         .powf(BLEND_EXPONENT)
         .max(room * room * (3.0 - 2.0 * room));
     let exact = (blend < 1.0)
-        .then(|| exactly(camera, want, pointer, size, local, &shown, &globe_of))
+        .then(|| {
+            exactly(
+                camera,
+                want,
+                pointer,
+                size,
+                camera.target[2],
+                local,
+                &shown,
+                &globe_of,
+            )
+        })
         .flatten();
     let (lat, lon) = match exact {
         Some(exact) => (
@@ -151,13 +162,86 @@ pub fn zoom_toward(
     true
 }
 
-/// The target, as latitude and longitude, that puts the place `want` under the pointer, north
-/// up: none where no target does
+/// The target of a camera panned on the globe, as far as the view is on it: the land at
+/// `level` that was under the point `from` of a view `size` points wide and high is under `to`.
+/// `roughly` is the target panned as the middle of the view goes: taken past the edge of the
+/// globe, and more and more as the exact one goes farther than it, near the edge, where a point
+/// of the view is much land, and near the poles, where no target north up keeps the land under
+/// the pointer. `shown` gives the camera as the view shows it, from the user's, and `globe_of`
+/// the globe it is drawn on.
+#[allow(clippy::too_many_arguments)]
+pub fn pan_toward(
+    camera: &OrbitCamera,
+    (from, to): ([f32; 2], [f32; 2]),
+    level: f64,
+    roughly: DVec3,
+    size: [f32; 2],
+    local: &Local,
+    shown: impl Fn(&OrbitCamera) -> OrbitCamera,
+    globe_of: impl Fn(&OrbitCamera) -> Globe,
+) -> DVec3 {
+    let lat_lon = |point: DVec3| {
+        let [x, y] = local.to_world(point[0], point[1]);
+        mercator_inverse(x, y)
+    };
+    let seen = shown(camera);
+    let exact = under(&seen, &globe_of(&seen), from, size, level).and_then(|taken| {
+        exactly(
+            camera,
+            lat_lon(taken),
+            to,
+            size,
+            level,
+            local,
+            &shown,
+            &globe_of,
+        )
+    });
+    let Some(exact) = exact else {
+        return roughly;
+    };
+    let (start, rough) = (lat_lon(camera.target), lat_lon(roughly));
+    let (way, _) = between(start, exact);
+    let (usual, _) = between(start, rough);
+    let blend = if usual > 0.0 {
+        remap(way / usual, FARTHER)
+    } else {
+        1.0
+    };
+    let lat = exact.0 + (rough.0 - exact.0) * blend;
+    let lon = exact.1 + turn(rough.1 - exact.1) * blend;
+    let (x, y) = mercator(lat.clamp(-MAX_LATITUDE, MAX_LATITUDE), lon);
+    let [east, north] = local.from_world(local.nearest([x, y]));
+    [east, north, camera.target[2]]
+}
+
+/// The place of the land under a point of a view on the globe, at the height `land` gives
+/// there: none past the edge of the globe, or where the land isn't there
+pub fn land_at(
+    camera: &OrbitCamera,
+    globe: &Globe,
+    at: [f32; 2],
+    size: [f32; 2],
+    land: impl Fn(f64, f64) -> Option<f32>,
+) -> Option<DVec3> {
+    let mut level = camera.target[2];
+    // From the target's height, a few steps: the way is steep, but at the edge
+    for _ in 0..3 {
+        let place = under(camera, globe, at, size, level)?;
+        level = f64::from(land(place[0], place[1])?);
+    }
+    under(camera, globe, at, size, level)
+}
+
+/// The target, as latitude and longitude, that puts the place `want`, at the height `level`,
+/// under the pointer, north up: none where no target does
+#[allow(clippy::too_many_arguments)]
 fn exactly(
     camera: &OrbitCamera,
     want: (f64, f64),
     pointer: [f32; 2],
     size: [f32; 2],
+    level: f64,
     local: &Local,
     shown: &impl Fn(&OrbitCamera) -> OrbitCamera,
     globe_of: &impl Fn(&OrbitCamera) -> Globe,
@@ -169,7 +253,7 @@ fn exactly(
     let mut camera = *camera;
     for _ in 0..STEPS {
         let seen = shown(&camera);
-        let now = lat_lon(under(&seen, &globe_of(&seen), pointer, size)?);
+        let now = lat_lon(under(&seen, &globe_of(&seen), pointer, size, level)?);
         // Close enough, as the view shows it: a share of a point at the target
         let (gap, _) = between(want, now);
         let close = f64::from(CLOSE * seen.meters_per_point(size[1])) / EARTH_RADIUS;
@@ -228,6 +312,9 @@ const BLEND_EXPONENT: f64 = 0.25;
 /// exactly to roughly, gently at both ends: all the way before there is none, where the exact
 /// target runs off
 const MARGINS: (f64, f64) = (0.15, 0.02);
+/// How many times farther than the middle of the view goes the exact target of a pan is, from
+/// where the pan goes from exactly to as the middle of the view
+const FARTHER: (f64, f64) = (4.0, 8.0);
 /// Mercator's last latitude, the world's square's edge
 const MAX_LATITUDE: f64 = 85.051_128_779_806_59;
 
@@ -246,15 +333,21 @@ const STEPS: usize = 32;
 const CLOSE: f32 = 0.05;
 
 /// The place of the land, in the view's frame, drawn under a point of a view `size` points
-/// wide and high; none past the edge of the globe. On the sphere, where the way from the eye
+/// wide and high, at the height `level`; none past the edge of the globe. On the sphere, where the way from the eye
 /// through the point meets it; between Mercator and the sphere, from the camera's target, moved
-/// a step at a time from where it is drawn to the point. Both at the target's height: at the
-/// sea on the sphere, the place jumped by as much as the land is high as the view became it.
-fn under(camera: &OrbitCamera, globe: &Globe, at: [f32; 2], size: [f32; 2]) -> Option<DVec3> {
+/// a step at a time from where it is drawn to the point. Both at the same height: at the sea
+/// on the sphere, the place jumped by as much as the land is high as the view became it.
+fn under(
+    camera: &OrbitCamera,
+    globe: &Globe,
+    at: [f32; 2],
+    size: [f32; 2],
+    level: f64,
+) -> Option<DVec3> {
     if globe.transition >= 1.0 {
-        return globe.hit(camera, camera.ray(at, size), camera.target[2]);
+        return globe.hit(camera, camera.ray(at, size), level);
     }
-    let mut place = camera.target;
+    let mut place = [camera.target[0], camera.target[1], level];
     for _ in 0..STEPS {
         let now = globe.project(camera, place.map(|v| v as f32), size)?;
         let off = [at[0] - now[0], at[1] - now[1]];
@@ -598,7 +691,10 @@ mod tests {
                 transition: transition(&local, camera.meters_per_point(size[1])),
                 at: [0.0; 2],
             };
-            (globe.transition, under(&camera, &globe, pointer, size).unwrap())
+            (
+                globe.transition,
+                under(&camera, &globe, pointer, size, camera.target[2]).unwrap(),
+            )
         };
         let mut distance = 5_000.0;
         let (mut was, mut before) = place_at(distance);
@@ -663,7 +759,8 @@ mod tests {
         ] {
             let mut camera = OrbitCamera::top([0.0; 3], distance);
             camera.pitch = pitch;
-            let place = under(&camera, &globe_of(&camera), pointer, size).unwrap();
+            let place =
+                under(&camera, &globe_of(&camera), pointer, size, camera.target[2]).unwrap();
             for factor in [0.7, 1.4] {
                 let mut zoomed = camera;
                 assert!(zoom_toward(
