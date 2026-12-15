@@ -1,25 +1,20 @@
 //! A frame of a view: the uniforms of each draw, then the draws.
 
-use std::f32::consts::FRAC_PI_2;
+use std::ops::Range;
 
-use super::gpu::Slot;
+use super::gpu::{Buffers, Slot};
 use super::map::linear;
 use super::view::View;
-use super::{Renderer, Uniforms};
+use super::{Instance, Renderer, Uniforms};
 use dronerefly_map::camera::OrbitCamera;
 use dronerefly_map::frame::Frame;
 use dronerefly_map::geo::{Local, Placement, EARTH_RADIUS};
 use dronerefly_map::globe::Globe;
 use dronerefly_map::math::{self, Mat4, Vec3};
-use dronerefly_map::models;
+use dronerefly_map::model::ModelLook;
 use dronerefly_map::stars;
 use dronerefly_map::tiles::Draped;
 use wgpu::util::DeviceExt as _;
-
-/// The opacity of the aircraft as a ghost
-const GHOST_OPACITY: f32 = 0.45;
-/// The opacity of a photo's pinhole, but for the last photo taken
-const PHOTO_OPACITY: f32 = 0.45;
 
 /// Toward the sun: from the south-west, high
 const SUN: Vec3 = [-0.45, -0.55, 0.7];
@@ -141,6 +136,30 @@ fn stars_past(globe: &Globe, camera: &OrbitCamera, aspect: f32) -> f32 {
     globe.transition.min(1.0)
 }
 
+/// A part of a model drawn with its own uniforms
+struct PartDraw<'a> {
+    mesh: &'a Buffers,
+    slot: &'a Slot,
+    /// In a color of the uniforms, as a mark
+    tinted: bool,
+}
+
+/// What draws the models of a frame, in their order
+enum ModelDraw<'a> {
+    /// The parts of a model, each with its uniforms
+    Parts {
+        over: bool,
+        ghost: bool,
+        parts: Range<usize>,
+    },
+    /// Models of one mesh that follow each other, an instance each: theirs among the frame's
+    Instances {
+        over: bool,
+        mesh: &'a Buffers,
+        range: Range<u32>,
+    },
+}
+
 impl Renderer {
     /// Writes the uniforms of the frame's draws, then draws it into the view's image
     pub(super) fn draw(
@@ -166,7 +185,7 @@ impl Renderer {
         };
         let from_eye = |origin: &Local| placed(frame.local.place(origin));
         // On the globe as far as the view has turned into it: what has a frame of its own is
-        // bent in the shaders, the aircraft and the home point here
+        // bent in the shaders, the models here
         let globe = Globe {
             local: frame.local,
             transition: frame.globe,
@@ -176,87 +195,11 @@ impl Renderer {
             let [x, y] = frame.local.nearest(origin.world());
             [x as f32, y as f32, (1.0 / origin.meters()) as f32, 1.0]
         };
-        // The flight, in a frame of its own: the aircraft and the home point moved into the
-        // camera's
-        let layer = frame.flight.as_ref();
-        let into_view = |layer: &dronerefly_map::frame::FlightLayer, at: Vec3| {
-            frame.local.place(&layer.origin).apply(at)
-        };
-        let aircraft = layer.and_then(|layer| {
-            let mut pose = layer.aircraft?;
-            let at = into_view(layer, pose.position);
-            if !globe.faces(camera, math::wide(at)) {
-                return None;
-            }
-            pose.position = globe.bend_f32(at);
-            // The stem down to the land under it, as bent
-            let ground = globe.bend_f32([at[0], at[1], pose.floor]);
-            pose.floor = ground[2] + (pose.position[2] - at[2]);
-            Some(pose)
-        });
-        let home = layer.and_then(|layer| {
-            let at = into_view(layer, layer.home?);
-            globe
-                .faces(camera, math::wide(at))
-                .then(|| globe.bend_f32(at))
-        });
         // Meters per pixel at a distance, so that a model keeps its size on the screen
         let per_pixel = |at: Vec3| {
             let distance = math::length(camera.from_eye(at)).max(0.1);
             2.0 * distance * (dronerefly_map::camera::FOV_Y / 2.0).tan() / size[1] as f32
         };
-        // The scale of the models at a place: the aircraft is about two units wide
-        let model_scale = |at: Vec3| {
-            let on_screen = per_pixel(at) * style.model_pixels;
-            style
-                .model_meters
-                .map_or(on_screen, |meters| (meters / 2.0).max(on_screen / 6.0))
-        };
-        // The aircraft at a place and turned as it is, at a scale
-        let body = |at: Vec3, [yaw, pitch, roll]: [f32; 3], k: f32| {
-            Mat4::translation(camera.from_eye(at))
-                .mul(&Mat4::rotation_z(-yaw))
-                .mul(&Mat4::rotation_x(pitch))
-                .mul(&Mat4::rotation_y(roll))
-                .mul(&Mat4::scaling([k, k, k]))
-        };
-        // The camera's pinhole on an aircraft, at its lens, but turned by the gimbal alone
-        let pinhole = |body: &Mat4, pitch: f32, heading: f32, k: f32| {
-            let lens = body.transform(models::LENS);
-            Mat4::translation([lens[0], lens[1], lens[2]])
-                .mul(&Mat4::rotation_z(-heading))
-                .mul(&Mat4::rotation_x(pitch.clamp(-1.6, 1.6)))
-                .mul(&Mat4::scaling([k, k, k]))
-        };
-        // The photos' pinholes, each where it was taken and turned by the gimbal, at its size
-        // on the screen: the last one taken in full, the others faint
-        let photos: Vec<super::PhotoInstance> = layer
-            .and_then(|layer| Some((layer, layer.photos.as_ref()?)))
-            .map(|(layer, photos)| {
-                let shown = style.photos_shown.clamp(0.0, 1.0);
-                let shots = photos.shots.get(photos.shown.clone()).unwrap_or_default();
-                shots
-                    .iter()
-                    .zip(photos.shown.clone())
-                    .filter_map(|(shot, index)| {
-                        let at = into_view(layer, shot.position);
-                        if !globe.faces(camera, math::wide(at)) {
-                            return None;
-                        }
-                        let at = globe.bend_f32(at);
-                        // As the aircraft's camera was then: on the aircraft, at its size
-                        let k = model_scale(at);
-                        let body = body(at, shot.attitude, k);
-                        let model = pinhole(&body, shot.pitch, shot.heading, k);
-                        let last = photos.last == Some(index);
-                        Some(super::PhotoInstance {
-                            model: model.to_cols_array(),
-                            opacity: if last { 1.0 } else { PHOTO_OPACITY } * shown,
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
         let sun = math::normalize(SUN);
         let land = frame.map.map_or(style.ground, |palette| palette.land());
         // From the camera's target, seen from the eye; none: so far that nothing fades
@@ -384,46 +327,115 @@ impl Renderer {
             ];
             write(&gpu.slot, lit);
         }
-        let mut draw_aircraft = None;
-        if let Some(pose) = aircraft {
-            let k = model_scale(pose.position);
-            let model = body(pose.position, [pose.yaw, pose.pitch, pose.roll], k);
-            // A ghost takes its opacity from the light's last value
-            let ghostly = |mut u: Uniforms| {
-                if pose.ghost {
-                    u.light[3] = GHOST_OPACITY;
+        // The models, each layer in a frame of its own: moved into the camera's, on the globe
+        // as far as the view has turned into it, each at its size where it is
+        let mut spare = view.parts.iter();
+        let mut parts: Vec<PartDraw> = Vec::new();
+        let mut instances: Vec<Instance> = Vec::new();
+        let mut draws: Vec<ModelDraw> = Vec::new();
+        let mut stems: Vec<(&Buffers, &Slot)> = Vec::new();
+        for layer in &frame.models {
+            let placed = frame.local.place(&layer.origin);
+            for model in layer.models.iter() {
+                let at = placed.apply(model.position);
+                if !globe.faces(camera, math::wide(at)) {
+                    continue;
                 }
-                u
-            };
-            write(&slots.aircraft, ghostly(uniforms(model, none, 0.0)));
-            // Each arc turned to its side, clockwise from the nose
-            for (side, (slot, color)) in slots.obstacles.iter().zip(pose.obstacles).enumerate() {
-                if let Some(color) = color {
-                    let turned = model.mul(&Mat4::rotation_z(-(side as f32) * FRAC_PI_2));
-                    write(slot, uniforms(turned, linear(color), 0.0));
+                let position = globe.bend_f32(at);
+                let k = model.size.unit(per_pixel(position));
+                let whole =
+                    Mat4::translation(camera.from_eye(position)).mul(&Mat4::scaling([k, k, k]));
+                let (opacity, clear) = match model.look {
+                    ModelLook::Solid => (1.0, false),
+                    ModelLook::Ghost(opacity) => (opacity, false),
+                    ModelLook::Clear(opacity) => (opacity, true),
+                };
+                let ghost = matches!(model.look, ModelLook::Ghost(_));
+                let first = parts.len();
+                for part in &model.parts {
+                    let Some(mesh) = view.mesh(&part.mesh) else {
+                        continue;
+                    };
+                    let placed = whole.mul(&part.placed);
+                    if let (true, None) = (clear, part.tint) {
+                        // One among many: an instance of its mesh, with those before it of
+                        // the same mesh
+                        let at = instances.len() as u32;
+                        instances.push(Instance {
+                            model: placed.to_cols_array(),
+                            opacity,
+                        });
+                        match draws.last_mut() {
+                            Some(ModelDraw::Instances {
+                                over,
+                                mesh: of,
+                                range,
+                            }) if *over == model.over
+                                && std::ptr::eq(*of, mesh)
+                                && range.end == at =>
+                            {
+                                range.end = at + 1;
+                            }
+                            _ => draws.push(ModelDraw::Instances {
+                                over: model.over,
+                                mesh,
+                                range: at..at + 1,
+                            }),
+                        }
+                        continue;
+                    }
+                    let Some(slot) = spare.next() else {
+                        continue;
+                    };
+                    let u = match part.tint {
+                        // A mark in its color, as faint as the model
+                        Some(color) => {
+                            let mut color = linear(color);
+                            if model.look != ModelLook::Solid {
+                                color[3] *= opacity;
+                            }
+                            uniforms(placed, color, 0.0)
+                        }
+                        // A ghost takes its opacity from the light's last value
+                        None => {
+                            let mut u = uniforms(placed, none, 0.0);
+                            if ghost {
+                                u.light[3] = opacity;
+                            }
+                            u
+                        }
+                    };
+                    write(slot, u);
+                    parts.push(PartDraw {
+                        mesh,
+                        slot,
+                        tinted: part.tint.is_some(),
+                    });
+                }
+                if parts.len() > first {
+                    draws.push(ModelDraw::Parts {
+                        over: model.over,
+                        ghost,
+                        parts: first..parts.len(),
+                    });
+                }
+                // The stem down to the land under it, as bent
+                let stem = model.stem.and_then(|stem| {
+                    let mesh = view.stem(stem.color)?;
+                    Some((stem, mesh, spare.next()?))
+                });
+                if let Some((stem, mesh, slot)) = stem {
+                    let ground = globe.bend_f32([at[0], at[1], stem.floor]);
+                    let floor = ground[2] + (position[2] - at[2]);
+                    let height = position[2] - floor;
+                    let w = per_pixel(position) * stem.width;
+                    let model =
+                        Mat4::translation(camera.from_eye([position[0], position[1], floor]))
+                            .mul(&Mat4::scaling([w, w, height]));
+                    write(slot, uniforms(model, none, 0.0));
+                    stems.push((mesh, slot));
                 }
             }
-            if let Some((pitch, heading)) = pose.gimbal {
-                let camera = pinhole(&model, pitch, heading, k);
-                write(&slots.camera, ghostly(uniforms(camera, none, 0.0)));
-            }
-            let floor = pose.floor;
-            let height = pose.position[2] - floor;
-            if height > 0.5 && !pose.ghost {
-                let w = per_pixel(pose.position) * 1.5;
-                let stem =
-                    Mat4::translation(camera.from_eye([pose.position[0], pose.position[1], floor]))
-                        .mul(&Mat4::scaling([w, w, height]));
-                write(&slots.stem, uniforms(stem, none, 0.0));
-                draw_aircraft = Some(true);
-            } else {
-                draw_aircraft = Some(false);
-            }
-        }
-        if let Some(home) = home {
-            let k = per_pixel(home) * style.model_pixels * 1.6;
-            let model = Mat4::translation(camera.from_eye(home)).mul(&Mat4::scaling([k, k, k]));
-            write(&slots.home, uniforms(model, none, 0.0));
         }
 
         // The sky: the camera's right and up, to the edges of the view, and its forward
@@ -465,21 +477,20 @@ impl Renderer {
                 uniforms(turn, [1.0, 1.0, 1.0, starry], sky.stars),
             );
         }
-        if !photos.is_empty() {
-            write(&slots.photos, uniforms(Mat4::IDENTITY, none, 0.0));
+        if !instances.is_empty() {
+            write(&slots.instances, uniforms(Mat4::IDENTITY, none, 0.0));
         }
-        let photos = (!photos.is_empty()).then(|| {
-            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("dronerefly-map photos"),
-                contents: bytemuck::cast_slice(&photos),
+        let instances = (!instances.is_empty()).then(|| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("dronerefly-map instances"),
+                contents: bytemuck::cast_slice(&instances),
                 usage: wgpu::BufferUsages::VERTEX,
-            });
-            (buffer, photos.len() as u32)
+            })
         });
 
         send(device, encoder, &writes.into_inner());
 
-        let (Some(target), Some(models)) = (&view.target, &view.models) else {
+        let Some(target) = &view.target else {
             return;
         };
         let [r, g, b, a] = linear(style.background);
@@ -607,14 +618,61 @@ impl Renderer {
             lines(&mut pass, &self.line, &slots.line, level, segments);
         }
 
+        // The models among the land and what stands on it, then the stems of all of them
+        let models = |pass: &mut wgpu::RenderPass<'_>, over: bool| {
+            for draw in &draws {
+                match draw {
+                    ModelDraw::Instances {
+                        over: among,
+                        mesh,
+                        range,
+                    } if *among == over => {
+                        let Some(instances) = &instances else {
+                            continue;
+                        };
+                        pass.set_pipeline(&self.instanced);
+                        pass.set_bind_group(0, &slots.instances.group, &[]);
+                        pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                        pass.set_vertex_buffer(1, instances.slice(..));
+                        pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..mesh.count, 0, range.clone());
+                    }
+                    ModelDraw::Parts {
+                        over: among,
+                        ghost,
+                        parts: range,
+                    } if *among == over => {
+                        let parts = &parts[range.clone()];
+                        // A ghost's depth first, then its color where it is the nearest
+                        let pipelines: &[&wgpu::RenderPipeline] = if *ghost {
+                            &[&self.ghost_depth, &self.ghost]
+                        } else {
+                            &[&self.solid]
+                        };
+                        for pipeline in pipelines {
+                            pass.set_pipeline(pipeline);
+                            for part in parts.iter().filter(|part| !part.tinted) {
+                                pass.set_bind_group(0, &part.slot.group, &[]);
+                                part.mesh.draw(pass, u32::MAX);
+                            }
+                        }
+                        // The marks after them, so that the model hides them where it is
+                        // nearer
+                        pass.set_pipeline(&self.tinted);
+                        for part in parts.iter().filter(|part| part.tinted) {
+                            pass.set_bind_group(0, &part.slot.group, &[]);
+                            part.mesh.draw(pass, u32::MAX);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        };
+        models(&mut pass, false);
         pass.set_pipeline(&self.solid);
-        if home.is_some() {
-            pass.set_bind_group(0, &slots.home.group, &[]);
-            models.home.draw(&mut pass, u32::MAX);
-        }
-        if draw_aircraft == Some(true) {
-            pass.set_bind_group(0, &slots.stem.group, &[]);
-            models.stem.draw(&mut pass, u32::MAX);
+        for (mesh, slot) in &stems {
+            pass.set_bind_group(0, &slot.group, &[]);
+            mesh.draw(&mut pass, u32::MAX);
         }
 
         pass.set_pipeline(&self.buildings);
@@ -641,10 +699,10 @@ impl Renderer {
         }
         drop(pass);
 
-        // The aircraft, its camera and the photos last, over the whole scene: on a depth of
-        // their own, so that neither a line nor the terrain hides them
+        // The models over the whole scene last: on a depth of their own, so that neither a
+        // line nor the terrain hides them
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("dronerefly-map aircraft"),
+            label: Some("dronerefly-map over"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &target.color,
                 depth_slice: None,
@@ -666,47 +724,7 @@ impl Renderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        // The photos first, as the aircraft's camera: sized on the screen, they would sink into
-        // the land under them
-        if let Some((instances, count)) = &photos {
-            let mesh = &models.photo;
-            pass.set_pipeline(&self.photos);
-            pass.set_bind_group(0, &slots.photos.group, &[]);
-            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-            pass.set_vertex_buffer(1, instances.slice(..));
-            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..mesh.count, 0, 0..*count);
-        }
-        if let (Some(pose), true) = (aircraft, draw_aircraft.is_some()) {
-            let pipelines = if pose.ghost {
-                vec![&self.ghost_depth, &self.ghost]
-            } else {
-                vec![&self.solid]
-            };
-            for pipeline in pipelines {
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, &slots.aircraft.group, &[]);
-                models.aircraft.draw(&mut pass, u32::MAX);
-                if pose.gimbal.is_some() {
-                    // In red while it records
-                    let camera = if pose.recording && style.recording[3] > 0 {
-                        &models.recording
-                    } else {
-                        &models.camera
-                    };
-                    pass.set_bind_group(0, &slots.camera.group, &[]);
-                    camera.draw(&mut pass, u32::MAX);
-                }
-            }
-            // The arcs of the obstacles after it, so that it hides them where it is nearer
-            pass.set_pipeline(&self.tinted);
-            for (slot, color) in slots.obstacles.iter().zip(pose.obstacles) {
-                if color.is_some() {
-                    pass.set_bind_group(0, &slot.group, &[]);
-                    models.arc.draw(&mut pass, u32::MAX);
-                }
-            }
-        }
+        models(&mut pass, true);
     }
 }
 

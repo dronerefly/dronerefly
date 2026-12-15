@@ -108,8 +108,8 @@ impl Renderer {
         let line_attributes = attributes(&[
             Float32x3, Float32x3, Float32x2, Unorm8x4, Float32, Float32x2,
         ]);
-        // A photo's instance, after the vertex's three: its model's columns and its opacity
-        let photo_attributes: Vec<wgpu::VertexAttribute> =
+        // An instance, after the vertex's three: its model's columns and its opacity
+        let instance_attributes: Vec<wgpu::VertexAttribute> =
             attributes(&[Float32x4, Float32x4, Float32x4, Float32x4, Float32])
                 .into_iter()
                 .map(|a| wgpu::VertexAttribute {
@@ -319,11 +319,10 @@ impl Renderer {
             color: true,
             instance: None,
         });
-        // The photos' pinholes, translucent, over the scene as the aircraft: not hidden by each
-        // other
-        let photos = pipeline(Spec {
+        // The models that are one among many, translucent: not hidden by each other
+        let instanced = pipeline(Spec {
             layout: &solid_layout,
-            vertex: "vs_photo",
+            vertex: "vs_instance",
             fragment: "fs_solid",
             attributes: &solid_attributes,
             stride: std::mem::size_of::<SolidVertex>() as u64,
@@ -333,8 +332,8 @@ impl Renderer {
             compare: wgpu::CompareFunction::LessEqual,
             color: true,
             instance: Some((
-                &photo_attributes,
-                std::mem::size_of::<super::PhotoInstance>() as u64,
+                &instance_attributes,
+                std::mem::size_of::<super::Instance>() as u64,
             )),
         });
         // One triangle over the view, behind everything, drawn after the land where nothing
@@ -531,7 +530,7 @@ impl Renderer {
             ghost_depth,
             ghost,
             tinted,
-            photos,
+            instanced,
             blit,
             names,
             sky,

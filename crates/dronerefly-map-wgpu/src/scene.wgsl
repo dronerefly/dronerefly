@@ -329,10 +329,11 @@ fn vs_solid(
     return out;
 }
 
-// The photos as pinholes, one instance each: the model of each, from the eye, in its four
-// columns, and its opacity; the uniforms give the projection only
+// The models that are one among many of their mesh, one instance each, unlit: where the mesh
+// of each is from the eye, in its four columns, and its opacity; the uniforms give the
+// projection only
 @vertex
-fn vs_photo(
+fn vs_instance(
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) color: vec4<f32>,
@@ -398,8 +399,8 @@ fn fs_curtain(in: SolidOut) -> @location(0) vec4<f32> {
     return vec4<f32>(fogged(in.color.rgb, in.world) * alpha, alpha);
 }
 
-// The aircraft as a ghost, where the log lost it: lit as a model, paler, and faint by the
-// light's last value
+// A model as a ghost, what is only guessed: lit as a model, paler, and faint by the light's
+// last value
 @fragment
 fn fs_ghost(in: SolidOut) -> @location(0) vec4<f32> {
     var rgb = in.color.rgb;

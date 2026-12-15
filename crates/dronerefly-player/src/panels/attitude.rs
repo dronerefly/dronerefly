@@ -10,9 +10,9 @@ use egui::{
     vec2, Align2, Color32, CornerRadius, Painter, Pos2, Rect, Rgba, Sense, Shape, Stroke, Ui,
 };
 
+use dronerefly_flight_map::models::{self, aircraft_mesh, camera_mesh};
+use dronerefly_flight_map::AircraftColors;
 use dronerefly_map::math::{self, Mat4};
-use dronerefly_map::models::{self, aircraft_mesh, camera_mesh};
-use dronerefly_map::AircraftColors;
 use dronerefly_map::{Mesh, SolidVertex};
 use dronerefly_model::{Angle, Channel, Direction, FlightLog};
 

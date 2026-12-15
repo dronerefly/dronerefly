@@ -1,12 +1,15 @@
 //! How a flight looks in the scene: the scene's colors and the obstacles' in the theme.
 
-use dronerefly_map::{LineStyle, Sky, Style};
+use dronerefly_flight_map::Colors;
+use dronerefly_map::{LineStyle, ModelSize, Sky, Style};
 use dronerefly_model::FlightLog;
 use egui::Color32;
 
 use crate::panels::attitude;
 use crate::theme;
 
+/// Points on the screen for a unit of the aircraft's model, which is about two wide
+pub(super) const MODEL_POINTS: f32 = 24.0;
 /// How much of the background the imagery takes in the dark theme, out of 255
 const IMAGERY_DIM: u8 = 40;
 /// The camera at rest and the starts and stops of the videos: white, neutral, as the camera
@@ -51,7 +54,7 @@ pub(super) fn track(pixels_per_point: f32) -> LineStyle {
 }
 
 /// The scene in the theme's colors
-pub(super) fn style(pixels_per_point: f32) -> Style {
+pub(super) fn style() -> Style {
     Style {
         background: rgba(theme::bg()),
         sky: None,
@@ -70,18 +73,32 @@ pub(super) fn style(pixels_per_point: f32) -> Style {
                 },
             ]
         },
-        // The camera while it records, as a recorder's light
-        recording: rgba(theme::error()),
+    }
+}
+
+/// The flight's models in the theme's colors
+pub(super) fn colors() -> Colors {
+    Colors {
         // The aircraft and its camera as the attitude panel draws them
         aircraft: attitude::aircraft_colors(),
-        // White at rest, red while it records, the photos in the accent
+        // White at rest, red while it records as a recorder's light, the photos in the accent
         camera: WHITE,
+        recording: rgba(theme::error()),
         photo: rgba(theme::accent()),
         home: rgba(theme::warning()),
         stem: [0xf4, 0xf5, 0xf7, 0xb0],
-        photos_shown: 1.0,
-        model_pixels: 24.0 * pixels_per_point,
-        model_meters: None,
+    }
+}
+
+/// The size of the aircraft's model: `pixels` for a unit of it whatever its distance, or at
+/// its `width` in meters, small far away, yet never under a sixth of that on the screen
+pub(super) fn size(pixels: f32, width: Option<f32>) -> ModelSize {
+    match width {
+        None => ModelSize::Pixels(pixels),
+        Some(width) => ModelSize::Meters {
+            unit: width / 2.0,
+            least: pixels / 6.0,
+        },
     }
 }
 

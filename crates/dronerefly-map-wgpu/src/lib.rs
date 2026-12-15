@@ -15,8 +15,6 @@ mod view;
 use dronerefly_map::Frame;
 use view::View;
 
-/// How far the camera's picture is from its lens, in units of the models: the aircraft is two
-const CAMERA_DEPTH: f32 = 1.4;
 /// Frames of the host after which an image of a view nobody draws is freed
 const FORGET_AFTER: u64 = 300;
 
@@ -56,11 +54,11 @@ struct Uniforms {
     dem: [f32; 4],
 }
 
-/// A photo's pinhole, as the shader reads an instance: its model from the eye, by columns, and
-/// its opacity
+/// A model drawn as one among many of its mesh, as the shader reads an instance: where its
+/// mesh is from the eye, by columns, and its opacity
 #[repr(C)]
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct PhotoInstance {
+struct Instance {
     model: [[f32; 4]; 4],
     opacity: f32,
 }
@@ -78,15 +76,14 @@ pub struct Renderer {
     buildings: wgpu::RenderPipeline,
     /// A line where something hides it
     hidden: [wgpu::RenderPipeline; 2],
-    /// The aircraft as a ghost: its depth, then its color where it is the nearest, so that its
+    /// A model as a ghost: its depth, then its color where it is the nearest, so that its
     /// parts don't show through each other
     ghost_depth: wgpu::RenderPipeline,
     ghost: wgpu::RenderPipeline,
-    /// The arcs of the obstacles around the aircraft, in their color, hidden by it where it is
-    /// nearer
+    /// The marks of a model, each in its color, hidden by the model where it is nearer
     tinted: wgpu::RenderPipeline,
-    /// The photos' pinholes, one instance each
-    photos: wgpu::RenderPipeline,
+    /// The models that are one among many of their mesh, an instance each
+    instanced: wgpu::RenderPipeline,
     blit: wgpu::RenderPipeline,
     /// The names of the map, over the image of a view in the host's frame
     names: wgpu::RenderPipeline,

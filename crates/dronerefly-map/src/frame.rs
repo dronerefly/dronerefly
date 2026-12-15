@@ -7,38 +7,11 @@ use crate::camera::OrbitCamera;
 use crate::geo::{Local, TileId};
 use crate::land::TileTerrain;
 use crate::line::Line;
-use crate::math::Vec3;
-use crate::models::AircraftColors;
+use crate::model::ModelLayer;
 use crate::tiles::{Draped, Piece};
 use crate::vector::style::Palette;
 
-/// The aircraft at a time: where it is and how it is turned, in radians
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Pose {
-    /// In the frame of its flight's track, its height above the sea
-    pub position: Vec3,
-    /// The height of the land under it, above the sea
-    pub floor: f32,
-    /// Clockwise from the north
-    pub yaw: f32,
-    /// Nose up
-    pub pitch: f32,
-    /// Right side down
-    pub roll: f32,
-    /// The gimbal's pitch, up positive, and its heading clockwise from the north: its own
-    /// angles, not the aircraft's
-    pub gimbal: Option<(f32, f32)>,
-    /// Where the log lost the aircraft and the host guesses its pose: drawn as a ghost, faint
-    /// and pale, without its stem
-    pub ghost: bool,
-    /// The nearby obstacles in front, on the right, behind and on the left: the color of an
-    /// arc around the aircraft on that side, as part of it; none without one
-    pub obstacles: [Option<[u8; 4]>; 4],
-    /// Whether its camera records: its pinhole in the style's `recording` color
-    pub recording: bool,
-}
-
-/// The colors and sizes of a view, in sRGB
+/// The colors of a view, in sRGB
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Style {
     pub background: [u8; 4],
@@ -50,24 +23,6 @@ pub struct Style {
     /// A color the imagery is mixed with, by its alpha: to quiet it, so that the lines stand
     /// out on it
     pub imagery_tint: [u8; 4],
-    pub aircraft: AircraftColors,
-    /// The camera's pinhole
-    pub camera: [u8; 4],
-    /// The pinholes of the photos taken: set apart from the camera's
-    pub photo: [u8; 4],
-    /// The camera's pinhole while it records
-    pub recording: [u8; 4],
-    pub home: [u8; 4],
-    /// The line from the aircraft down to the ground
-    pub stem: [u8; 4],
-    /// How much of the photos shows, from 0 to 1: to fade them in and out
-    pub photos_shown: f32,
-    /// Pixels on the screen for a unit of the models, whatever their distance: the aircraft is
-    /// about two units wide
-    pub model_pixels: f32,
-    /// The aircraft's real width in meters, to draw it at its size, small far away and large
-    /// near, in place of `model_pixels`: never smaller than a sixth of them, not to be lost
-    pub model_meters: Option<f32>,
 }
 
 /// The colors of a sky, in sRGB: pale and hazy at the horizon, bluer up toward the zenith
@@ -193,71 +148,11 @@ impl LandPiece {
     }
 }
 
-/// A flight over the map: the aircraft, its home point and its photos, all in a frame of their
-/// own, wherever the view is. Its track is a line of the frame.
-#[derive(Debug, Clone)]
-pub struct FlightLayer {
-    /// The frame its places are in: its track's
-    pub origin: Local,
-    pub aircraft: Option<Pose>,
-    /// The home point, on the ground
-    pub home: Option<Vec3>,
-    /// The photos taken, in their order, drawn as pinholes: none, or seen from too far, only
-    /// as marks the host draws
-    pub photos: Option<Photos>,
-}
-
-impl FlightLayer {
-    fn same(&self, other: &FlightLayer) -> bool {
-        self.origin == other.origin
-            && self.aircraft == other.aircraft
-            && self.home == other.home
-            && match (&self.photos, &other.photos) {
-                (Some(a), Some(b)) => a.same(b),
-                (None, None) => true,
-                _ => false,
-            }
-    }
-}
-
-/// A photo the camera took: where it was and where it looked, in radians
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Shot {
-    pub t: f64,
-    /// In the frame of its flight's track, its height above the sea
-    pub position: Vec3,
-    /// The height of the land under it, above the sea
-    pub floor: f32,
-    /// The gimbal's pitch, up positive, and its heading clockwise from the north
-    pub pitch: f32,
-    pub heading: f32,
-    /// The aircraft's heading, pitch and roll, as in [`Pose`]: where its lens was
-    pub attitude: [f32; 3],
-}
-
-/// The photos of a flight drawn as pinholes
-#[derive(Debug, Clone)]
-pub struct Photos {
-    pub shots: Arc<[Shot]>,
-    /// Those drawn: their indices in `shots`
-    pub shown: std::ops::Range<usize>,
-    /// The last one taken, drawn in full, the others faint
-    pub last: Option<usize>,
-}
-
-impl Photos {
-    fn same(&self, other: &Photos) -> bool {
-        Arc::ptr_eq(&self.shots, &other.shots)
-            && self.shown == other.shown
-            && self.last == other.last
-    }
-}
-
 /// What a view draws in a frame
 #[derive(Debug, Clone)]
 pub struct Frame {
-    /// The frame the camera is in: around where it looks. The land, the buildings and the
-    /// flight each have their own, placed in it.
+    /// The frame the camera is in: around where it looks. The land, the buildings, the lines
+    /// and the models each have their own, placed in it.
     pub local: Local,
     /// The land as a map in a palette: its parts are the map's, and the buildings take the
     /// map's color
@@ -269,8 +164,8 @@ pub struct Frame {
     pub buildings: Vec<(Arc<Buildings>, f32)>,
     /// The lines over the map, each drawn over those before it
     pub lines: Vec<LineLayer>,
-    /// The flight over the map; none: the map alone
-    pub flight: Option<FlightLayer>,
+    /// The models over the map, each layer drawn over those before it
+    pub models: Vec<ModelLayer>,
     pub camera: OrbitCamera,
     /// Pixels
     pub size: [u32; 2],
@@ -297,11 +192,12 @@ impl Frame {
                 .all(|(a, b)| Arc::ptr_eq(&a.0, &b.0) && a.1 == b.1)
             && self.lines.len() == other.lines.len()
             && self.lines.iter().zip(&other.lines).all(|(a, b)| a.same(b))
-            && match (&self.flight, &other.flight) {
-                (Some(a), Some(b)) => a.same(b),
-                (None, None) => true,
-                _ => false,
-            }
+            && self.models.len() == other.models.len()
+            && self
+                .models
+                .iter()
+                .zip(&other.models)
+                .all(|(a, b)| a.same(b))
             && self.camera == other.camera
             && self.size == other.size
             && self.globe == other.globe

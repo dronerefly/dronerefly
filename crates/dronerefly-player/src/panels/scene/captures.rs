@@ -3,8 +3,9 @@
 
 use std::ops::Range;
 
+use dronerefly_flight_map::{Photos, Shot};
 use dronerefly_map::globe::Globe;
-use dronerefly_map::{Line, LineShown, OrbitCamera, Photos, Shot};
+use dronerefly_map::{Line, LineShown, OrbitCamera};
 use egui::{Pos2, Rect, Stroke};
 
 use crate::theme;

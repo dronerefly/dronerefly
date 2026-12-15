@@ -26,7 +26,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use dronerefly_flight_map::Flown;
+use dronerefly_flight_map::{Flown, Look, Photos, Pose, Shot};
 use dronerefly_map::camera::{LOWEST, TOP};
 use dronerefly_map::geo::Local;
 use dronerefly_map::globe::{self, Globe};
@@ -35,8 +35,7 @@ use dronerefly_map::store::{Skin, Sources, Store};
 use dronerefly_map::tiles::Sight;
 use dronerefly_map::vector::style::Palette;
 use dronerefly_map::{
-    FlightArc, FlightLayer, Frame, Line, LineLayer, LineShown, OrbitCamera, PathPoint, Photos,
-    Pose, Shot,
+    FlightArc, Frame, Line, LineLayer, LineShown, Model, ModelLayer, OrbitCamera, PathPoint,
 };
 use dronerefly_map_wgpu::Renderer;
 use dronerefly_model::FlightLog;
@@ -268,6 +267,8 @@ pub struct SceneView {
     zooming: Option<Zooming>,
     /// The photos as last drawn sunk toward the land
     sunk_shots: Option<Sunk>,
+    /// The flight's models, in the theme's colors they were made in
+    models: Look,
     /// The last moves of a pan, and once let go, the pan going on by itself
     pans: coast::Moves,
     coast: Option<coast::Coast>,
@@ -321,6 +322,7 @@ impl SceneView {
             switch: None,
             outside: 1.0,
             sunk_shots: None,
+            models: Look::new(look::colors()),
             curtained: 1.0,
             look: [0.0; 2],
             zooming: None,
@@ -1215,6 +1217,39 @@ fn draw(
                 camera.meters_per_point(size.y),
             )
         });
+    // The flight's models, in the frame of its track: the photos as pinholes first, under the
+    // home point and the aircraft. From the pilot's eyes, at their sizes.
+    if view.models.colors() != look::colors() {
+        view.models = Look::new(look::colors());
+    }
+    let model_pixels = look::MODEL_POINTS * pixels_per_point;
+    let real = (view.mode == MapCamera::Pilot).then_some(AIRCRAFT_WIDTH);
+    let model_size = look::size(model_pixels, real);
+    let models: Vec<ModelLayer> = track
+        .iter()
+        .flat_map(|track| {
+            let photos = photos
+                .as_ref()
+                .filter(|_| pinholes)
+                .map(|photos| view.models.photos(photos, model_size, outside));
+            let home = home.map(|at| view.models.home(at, model_pixels));
+            // Not in its own camera's view; its camera's pinhole with the camera
+            let aircraft = pose.filter(|_| !inside).map(|mut pose| {
+                if !input.camera {
+                    pose.gimbal = None;
+                }
+                view.models.aircraft(&sunk(pose), model_size)
+            });
+            let flight: Arc<[Model]> = home.into_iter().chain(aircraft).collect();
+            photos
+                .into_iter()
+                .chain((!flight.is_empty()).then_some(flight))
+                .map(|models| ModelLayer {
+                    origin: track.origin,
+                    models,
+                })
+        })
+        .collect();
     let frame = Frame {
         // The track, sunk onto the land seen from the top, without its curtain from the
         // aircraft's own camera
@@ -1236,19 +1271,7 @@ fn draw(
                 },
             })
             .collect(),
-        flight: track.as_ref().map(|track| FlightLayer {
-            origin: track.origin,
-            // Not in its own camera's view
-            // Its camera's pinhole with the camera
-            aircraft: pose.filter(|_| !inside).map(|mut pose| {
-                if !input.camera {
-                    pose.gimbal = None;
-                }
-                sunk(pose)
-            }),
-            home,
-            photos: photos.clone().filter(|_| pinholes),
-        }),
+        models,
         fog: Some(fog),
         local,
         map,
@@ -1267,11 +1290,7 @@ fn draw(
         size: pixels,
         globe: globe.transition,
         style: {
-            let mut style = look::style(pixels_per_point);
-            style.photos_shown = outside;
-            if view.mode == MapCamera::Pilot {
-                style.model_meters = Some(AIRCRAFT_WIDTH);
-            }
+            let mut style = look::style();
             // Over the imagery, the land seen from the air under its sky; from far, the globe
             // in black space among the stars, its air a band around it
             if map.is_none() {

@@ -7,10 +7,11 @@ use std::sync::Arc;
 use dronerefly_map::geo::{mercator, Area, Local, TileId};
 use dronerefly_map::math::Vec3;
 use dronerefly_map::store::{Store, ALONG_ZOOM};
-use dronerefly_map::{Line, PathPoint, Pose, Shot, TileServer};
+use dronerefly_map::{Line, PathPoint, TileServer};
 use dronerefly_model::{Channel, EventKind, FlightLog};
 
-use crate::pose;
+use crate::photos::Shot;
+use crate::pose::{self, Pose};
 
 /// Room around the track, in meters, and the smallest area
 const MARGIN: f64 = 150.0;

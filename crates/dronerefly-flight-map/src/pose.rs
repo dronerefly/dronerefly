@@ -1,12 +1,39 @@
 //! The aircraft, its home point and the obstacles around it at a time of a flight.
 
 use dronerefly_map::geo::{mercator, Local};
-use dronerefly_map::{Line, Pose};
+use dronerefly_map::math::Vec3;
+use dronerefly_map::Line;
 use dronerefly_model::{Angle, Channel, Direction, FlightLog};
 
 /// Meters within which an obstacle shows around the aircraft, and is close
 const OBSTACLE_NEAR: f64 = 10.0;
 const OBSTACLE_CLOSE: f64 = 4.0;
+
+/// The aircraft at a time: where it is and how it is turned, in radians
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pose {
+    /// In the frame of its flight's track, its height above the sea
+    pub position: Vec3,
+    /// The height of the land under it, above the sea
+    pub floor: f32,
+    /// Clockwise from the north
+    pub yaw: f32,
+    /// Nose up
+    pub pitch: f32,
+    /// Right side down
+    pub roll: f32,
+    /// The gimbal's pitch, up positive, and its heading clockwise from the north: its own
+    /// angles, not the aircraft's
+    pub gimbal: Option<(f32, f32)>,
+    /// Where the log lost the aircraft and its pose is guessed: drawn as a ghost, faint and
+    /// pale, without its stem
+    pub ghost: bool,
+    /// The nearby obstacles in front, on the right, behind and on the left: the color of an
+    /// arc around the aircraft on that side, as part of it; none without one
+    pub obstacles: [Option<[u8; 4]>; 4],
+    /// Whether its camera records: its pinhole in the color of a recording
+    pub recording: bool,
+}
 
 /// An obstacle near the aircraft, on one of its sides
 #[derive(Debug, Clone, Copy, PartialEq)]

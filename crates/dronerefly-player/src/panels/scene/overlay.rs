@@ -2,21 +2,21 @@
 //! distances of the nearby obstacles by their arcs; and which point of the track a click picks.
 //! The names of the map are in `labels`.
 
+use dronerefly_flight_map::models::ARC_RADIUS;
+use dronerefly_flight_map::Pose;
 use dronerefly_map::camera::FOV_Y;
 use dronerefly_map::globe::Globe;
 use dronerefly_map::math::{self, Mat4};
-use dronerefly_map::models::ARC_RADIUS;
-use dronerefly_map::{Line, LineShown, OrbitCamera, Pose};
+use dronerefly_map::{Line, LineShown, OrbitCamera};
 use dronerefly_model::Quantity;
 use egui::{vec2, CornerRadius, Pos2, Rect, Stroke};
 
+use super::look::MODEL_POINTS;
 use crate::theme;
 use crate::ui::hint::{self, Hint, Outline, Side};
 use crate::ui::widgets;
 use crate::units::Units;
 
-/// Points on the screen for a unit of the aircraft's model, as the scene draws it
-const MODEL_POINTS: f32 = 24.0;
 /// How far the camera's pinhole reaches from the aircraft, in units of its model
 const PINHOLE_DEPTH: f32 = 1.4;
 

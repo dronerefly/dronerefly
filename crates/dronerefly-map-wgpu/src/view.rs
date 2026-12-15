@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::gpu::{upload_image, Buffers, Slot, Target};
-use super::{Renderer, CAMERA_DEPTH};
+use super::Renderer;
 use dronerefly_map::buildings::Buildings;
 use dronerefly_map::camera::FOV_Y;
 use dronerefly_map::frame::{Frame, LineLayer, LineShown};
@@ -13,9 +13,10 @@ use dronerefly_map::land;
 use dronerefly_map::line::{Line, LineVertex};
 use dronerefly_map::math;
 use dronerefly_map::mesh;
-use dronerefly_map::models::{self, AircraftColors};
+use dronerefly_map::model::{self, ModelLook};
 use dronerefly_map::terrain::Dem;
 use dronerefly_map::tiles::{Draped, ImageTile};
+use dronerefly_map::{Mesh, SolidVertex};
 
 /// Pixels a tile's surface may be off where it is nearest the eye, drawn with fewer cells
 const LAND_OFF: f32 = 1.0;
@@ -257,21 +258,10 @@ impl LineDrawn {
     }
 }
 
-/// The colors the models are made in: the aircraft's, then the camera's, the photos', the
-/// camera's while it records, the home point's and the stem's
-type ModelColors = (AircraftColors, [u8; 4], [u8; 4], [u8; 4], [u8; 4], [u8; 4]);
-
-pub(super) struct Models {
-    pub(super) colors: ModelColors,
-    pub(super) aircraft: Buffers,
-    pub(super) camera: Buffers,
-    /// The camera while it records
-    pub(super) recording: Buffers,
-    /// A photo's pinhole: the camera's, in its own color
-    pub(super) photo: Buffers,
-    pub(super) home: Buffers,
-    pub(super) stem: Buffers,
-    pub(super) arc: Buffers,
+/// A mesh of the frame's models on the GPU
+pub(super) struct MeshGpu {
+    pub(super) of: Arc<Mesh<SolidVertex>>,
+    pub(super) buffers: Buffers,
 }
 
 /// What a view draws, kept between frames
@@ -291,7 +281,13 @@ pub(super) struct View {
     pub(super) buildings: Vec<BuildingsGpu>,
     /// The frame's lines, in its order
     pub(super) lines: Vec<LineDrawn>,
-    pub(super) models: Option<Models>,
+    /// The meshes of the frame's models, each sent once and kept while the frames have it
+    pub(super) meshes: Vec<MeshGpu>,
+    /// The stems of the frame's models, one mesh for each of their colors
+    pub(super) stems: Vec<([u8; 4], Buffers)>,
+    /// The uniforms of the parts and stems of the models drawn one by one, as many as the
+    /// most a frame had
+    pub(super) parts: Vec<Slot>,
     pub(super) target: Option<Target>,
     pub(super) slots: Slots,
     /// The frame its image shows
@@ -302,16 +298,10 @@ pub(super) struct View {
 
 /// One uniform slot per draw
 pub(super) struct Slots {
-    pub(super) aircraft: Slot,
-    pub(super) camera: Slot,
-    pub(super) home: Slot,
-    pub(super) stem: Slot,
     pub(super) sky: Slot,
     pub(super) stars: Slot,
-    /// The photos: the projection only, each has its own model
-    pub(super) photos: Slot,
-    /// The arcs of the obstacles, in front, on the right, behind and on the left
-    pub(super) obstacles: [Slot; 4],
+    /// The models drawn as instances: the projection only, each has its own place
+    pub(super) instances: Slot,
 }
 
 impl Renderer {
@@ -331,14 +321,9 @@ impl Renderer {
     pub(super) fn slots(&self, device: &wgpu::Device) -> Slots {
         let slot = || self.slot(device);
         Slots {
-            aircraft: slot(),
-            camera: slot(),
-            home: slot(),
-            stem: slot(),
             sky: slot(),
             stars: slot(),
-            photos: slot(),
-            obstacles: [slot(), slot(), slot(), slot()],
+            instances: slot(),
         }
     }
 
@@ -354,6 +339,18 @@ impl Renderer {
 }
 
 impl View {
+    /// A mesh of the frame's models on the GPU
+    pub(super) fn mesh(&self, mesh: &Arc<Mesh<SolidVertex>>) -> Option<&Buffers> {
+        let gpu = self.meshes.iter().find(|gpu| Arc::ptr_eq(&gpu.of, mesh))?;
+        Some(&gpu.buffers)
+    }
+
+    /// The mesh of the stems of a color
+    pub(super) fn stem(&self, color: [u8; 4]) -> Option<&Buffers> {
+        let (_, mesh) = self.stems.iter().find(|(of, _)| *of == color)?;
+        Some(mesh)
+    }
+
     pub(super) fn new(renderer: &Renderer, device: &wgpu::Device) -> View {
         View {
             last_frame: 0,
@@ -364,7 +361,9 @@ impl View {
             cells: Vec::new(),
             buildings: Vec::new(),
             lines: Vec::new(),
-            models: None,
+            meshes: Vec::new(),
+            stems: Vec::new(),
+            parts: Vec::new(),
             target: None,
             slots: renderer.slots(device),
             drawn: None,
@@ -484,26 +483,56 @@ impl View {
                 line
             })
             .collect();
-        let style = &frame.style;
-        let colors = (
-            style.aircraft,
-            style.camera,
-            style.photo,
-            style.recording,
-            style.home,
-            style.stem,
-        );
-        if !self.models.as_ref().is_some_and(|m| m.colors == colors) {
-            self.models = Some(Models {
-                colors,
-                aircraft: Buffers::of(device, &models::aircraft_mesh(style.aircraft)),
-                camera: Buffers::of(device, &models::camera_mesh(style.camera, CAMERA_DEPTH)),
-                recording: Buffers::of(device, &models::camera_mesh(style.recording, CAMERA_DEPTH)),
-                photo: Buffers::of(device, &models::camera_mesh(style.photo, CAMERA_DEPTH)),
-                home: Buffers::of(device, &models::home_mesh(style.home)),
-                stem: Buffers::of(device, &models::stem_mesh(style.stem)),
-                arc: Buffers::of(device, &models::arc_mesh()),
-            });
+        self.sync_models(renderer, device, frame);
+    }
+
+    /// The meshes of the frame's models and of their stems, each sent once and dropped when
+    /// no model has it any more, and the uniforms of those drawn one by one
+    fn sync_models(&mut self, renderer: &Renderer, device: &wgpu::Device, frame: &Frame) {
+        let models = || frame.models.iter().flat_map(|layer| layer.models.iter());
+        // Many models share a mesh: those of a kind follow each other
+        let mut meshes: Vec<&Arc<Mesh<SolidVertex>>> = Vec::new();
+        let mut colors: Vec<[u8; 4]> = Vec::new();
+        let mut slots = 0;
+        for model in models() {
+            for part in &model.parts {
+                if !meshes
+                    .last()
+                    .is_some_and(|last| Arc::ptr_eq(last, &part.mesh))
+                    && !meshes.iter().any(|mesh| Arc::ptr_eq(mesh, &part.mesh))
+                {
+                    meshes.push(&part.mesh);
+                }
+                // One among many is an instance of its mesh, with no uniforms of its own
+                let instance = matches!(model.look, ModelLook::Clear(_)) && part.tint.is_none();
+                slots += usize::from(!instance);
+            }
+            if let Some(stem) = model.stem {
+                if !colors.contains(&stem.color) {
+                    colors.push(stem.color);
+                }
+                slots += 1;
+            }
+        }
+        self.meshes
+            .retain(|gpu| meshes.iter().any(|mesh| Arc::ptr_eq(mesh, &gpu.of)));
+        for mesh in meshes {
+            if !self.meshes.iter().any(|gpu| Arc::ptr_eq(&gpu.of, mesh)) {
+                self.meshes.push(MeshGpu {
+                    of: mesh.clone(),
+                    buffers: Buffers::of(device, mesh),
+                });
+            }
+        }
+        self.stems.retain(|(color, _)| colors.contains(color));
+        for color in colors {
+            if !self.stems.iter().any(|(of, _)| *of == color) {
+                let mesh = Buffers::of(device, &model::stem_mesh(color));
+                self.stems.push((color, mesh));
+            }
+        }
+        while self.parts.len() < slots {
+            self.parts.push(renderer.slot(device));
         }
     }
 }

@@ -1,8 +1,8 @@
-//! The models of the scene: the aircraft and its camera, the home point and the stem from the
-//! aircraft down to the ground, made of a few plain volumes.
+//! The models of a flight: the aircraft and its camera, the arcs of the obstacles around it
+//! and the home point, made of a few plain volumes.
 
-use crate::math::{self, Vec3};
-use crate::mesh::{ring_indices, Mesh, SolidVertex};
+use dronerefly_map::math::{self, Vec3};
+use dronerefly_map::mesh::{add_box, ring_indices, Mesh, SolidVertex};
 
 /// The colors of the aircraft, as the attitude panel draws it
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +23,8 @@ const PROPELLER: f32 = 0.34;
 /// The body, front first, and where the camera's lens is on it
 const BODY: [[f32; 2]; 4] = [[0.2, 0.32], [-0.2, 0.32], [-0.22, -0.3], [0.22, -0.3]];
 pub const LENS: Vec3 = [0.0, 0.3, 0.08];
+/// How far the camera's picture is from its lens, in units of the models: the aircraft is two
+pub const CAMERA_DEPTH: f32 = 1.4;
 
 /// The aircraft as the attitude panel draws it, nose to the north (+y), about two units wide,
 /// in volumes as Rerun shows its model: an X frame of tubes with its front arms in their color,
@@ -137,8 +139,8 @@ pub const ARC_RADIUS: f32 = 1.8;
 pub const ARC_SPAN: f32 = 0.7;
 
 /// An arc in front of the aircraft, in its plane, for an obstacle on that side: white, its
-/// opacity a narrow band with a soft glow either side, fading out toward its ends; the scene
-/// tints it and turns it to its side
+/// opacity a narrow band with a soft glow either side, fading out toward its ends; tinted
+/// and turned to its side where it is drawn
 pub fn arc_mesh() -> Mesh<SolidVertex> {
     // Across it, from the inside out: how far from the middle, and how opaque
     let profile = [
@@ -172,13 +174,6 @@ pub fn arc_mesh() -> Mesh<SolidVertex> {
             }
         }
     }
-    mesh
-}
-
-/// A column one high from its base at the origin, for the line from the aircraft to the ground
-pub fn stem_mesh(color: [u8; 4]) -> Mesh<SolidVertex> {
-    let mut mesh = Mesh::default();
-    add_box(&mut mesh, [0.0, 0.0, 0.5], [0.5, 0.5, 0.5], color);
     mesh
 }
 
@@ -326,39 +321,6 @@ fn add_ring(
     }
 }
 
-/// A box around a center, `half` its half sizes
-fn add_box(mesh: &mut Mesh<SolidVertex>, center: Vec3, half: Vec3, color: [u8; 4]) {
-    let faces: [(Vec3, Vec3, Vec3); 6] = [
-        ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
-        ([-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]),
-        ([0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
-        ([0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
-        ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-        ([0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-    ];
-    for (normal, u, v) in faces {
-        let first = mesh.vertices.len() as u32;
-        let c = math::add(center, mul(normal, half));
-        for (su, sv) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-            let p = math::add(
-                c,
-                math::add(math::scale(mul(u, half), su), math::scale(mul(v, half), sv)),
-            );
-            mesh.vertices.push(SolidVertex {
-                position: p,
-                normal,
-                color,
-            });
-        }
-        mesh.indices
-            .extend(ring_indices(1).iter().map(|i| i + first));
-    }
-}
-
-fn mul(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] * b[0], a[1] * b[1], a[2] * b[2]]
-}
-
 /// A flat cylinder about a vertical axis
 fn add_disc(mesh: &mut Mesh<SolidVertex>, center: Vec3, radius: f32, half: f32, color: [u8; 4]) {
     let sides = 16;
@@ -487,7 +449,6 @@ mod tests {
             }),
             camera_mesh([0, 0, 255, 255], 1.0),
             home_mesh([255; 4]),
-            stem_mesh([255; 4]),
             arc_mesh(),
         ] {
             assert_eq!(mesh.indices.len() % 3, 0);
