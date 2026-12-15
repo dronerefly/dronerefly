@@ -424,6 +424,49 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
+        // A square per symbol, of its size on the screen, over everything: no depth hides it
+        let symbol_attributes = attributes(&[Float32x4, Unorm8x4, Unorm8x4, Float32]);
+        let symbols = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("dronerefly-map symbols"),
+            layout: Some(&solid_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_symbol"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<super::SymbolInstance>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &symbol_attributes,
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_symbol"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: COLOR,
+                    blend: Some(premultiplied),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: SAMPLES,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        });
         let blit = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("dronerefly-map copy"),
             layout: Some(&blit_layout),
@@ -531,6 +574,7 @@ impl Renderer {
             ghost,
             tinted,
             instanced,
+            symbols,
             blit,
             names,
             sky,

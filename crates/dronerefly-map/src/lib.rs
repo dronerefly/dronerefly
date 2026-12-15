@@ -1,10 +1,10 @@
 //! The map in 3D, and what is put over it: the land around the camera in tiles, as on web maps,
 //! each on its heights from elevation tiles with aerial imagery or a map painted from vector
 //! tiles on it, out to the horizon and wherever the camera goes, buildings, and over them
-//! lines at their heights with a curtain to the ground and models at their places. It says
-//! what a view draws in a frame ([`Frame`]) and draws nothing: `dronerefly-map-wgpu` does, on
-//! the GPU. It has no UI code and fetches nothing, its platform gives it the tiles the views
-//! choose.
+//! lines at their heights with a curtain to the ground, models and symbols at their places.
+//! It says what a view draws in a frame ([`Frame`]) and draws nothing: `dronerefly-map-wgpu`
+//! does, on the GPU. It has no UI code and fetches nothing, its platform gives it the tiles
+//! the views choose.
 
 pub mod buildings;
 pub mod camera;
@@ -22,6 +22,7 @@ pub mod platform;
 pub mod server;
 pub mod stars;
 pub mod store;
+pub mod symbol;
 pub mod terrain;
 pub mod tiles;
 mod triangulate;
@@ -35,4 +36,5 @@ pub use line::{Line, LinePoint, PathPoint};
 pub use mesh::{Mesh, SolidVertex};
 pub use model::{Model, ModelLayer, ModelLook, ModelSize, Part, Stem};
 pub use server::TileServer;
+pub use symbol::{Disc, Symbol, SymbolLayer};
 pub use tiles::{Draped, ImageTile, MapTile, Piece, MAP_TILE};

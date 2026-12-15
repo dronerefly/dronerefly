@@ -643,6 +643,57 @@ fn fs_star(in: StarOut) -> @location(0) vec4<f32> {
     return vec4<f32>(in.light * glow, 0.0);
 }
 
+// The symbols over the map, an instance each: a square facing the eye around its disc, of its
+// size in pixels whatever its distance. The uniforms give the projection and the view's size.
+
+struct SymbolOut {
+    @builtin(position) clip: vec4<f32>,
+    // From the middle of the disc, in pixels
+    @location(0) offset: vec2<f32>,
+    // The disc's radius to the middle of its ring, and the ring's width, in pixels
+    @location(1) @interpolate(flat) size: vec2<f32>,
+    @location(2) @interpolate(flat) color: vec4<f32>,
+    @location(3) @interpolate(flat) ring: vec4<f32>,
+};
+
+@vertex
+fn vs_symbol(
+    @builtin(vertex_index) index: u32,
+    // Where the disc is from the eye, and its radius in pixels
+    @location(0) disc: vec4<f32>,
+    @location(1) color: vec4<f32>,
+    @location(2) ring: vec4<f32>,
+    @location(3) ring_width: f32,
+) -> SymbolOut {
+    var out: SymbolOut;
+    let corner = vec2<f32>(f32(index & 1u), f32(index >> 1u)) * 2.0 - 1.0;
+    // Out to the ring's edge, and a pixel more for it to fade into
+    out.offset = corner * (disc.w + ring_width * 0.5 + 1.0);
+    out.size = vec2<f32>(disc.w, ring_width);
+    out.color = vec4<f32>(linear(color.rgb), color.a);
+    out.ring = vec4<f32>(linear(ring.rgb), ring.a);
+    // Until it is known in the view: nothing of it is drawn
+    out.clip = vec4<f32>(0.0, 0.0, -1.0, 1.0);
+    let at = u.view_proj * vec4<f32>(disc.xyz, 1.0);
+    if (at.w <= 0.0) {
+        return out;
+    }
+    out.clip = vec4<f32>(at.xy + out.offset * 2.0 / u.viewport.xy * at.w, 0.0, at.w);
+    return out;
+}
+
+// A disc with its ring over its edge, each fading over a pixel across its own edge
+@fragment
+fn fs_symbol(in: SymbolOut) -> @location(0) vec4<f32> {
+    let from_middle = length(in.offset);
+    let disc = clamp(in.size.x - in.size.y * 0.5 - from_middle + 0.5, 0.0, 1.0);
+    let whole = clamp(in.size.x + in.size.y * 0.5 - from_middle + 0.5, 0.0, 1.0);
+    let filled = disc * in.color.a;
+    let ringed = (whole - disc) * in.ring.a;
+    // Premultiplied, as egui blends
+    return vec4<f32>(in.color.rgb * filled + in.ring.rgb * ringed, filled + ringed);
+}
+
 // The names of the map, over the image of the view: a corner of a letter, placed on the view
 // by its host, with where it is in the image of the glyphs and its color. The color and the
 // glyph are in sRGB, their alpha in their colors, and so is what they are drawn over.

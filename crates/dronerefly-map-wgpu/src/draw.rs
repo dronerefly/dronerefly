@@ -5,7 +5,7 @@ use std::ops::Range;
 use super::gpu::{Buffers, Slot};
 use super::map::linear;
 use super::view::View;
-use super::{Instance, Renderer, Uniforms};
+use super::{Instance, Renderer, SymbolInstance, Uniforms};
 use dronerefly_map::camera::OrbitCamera;
 use dronerefly_map::frame::Frame;
 use dronerefly_map::geo::{Local, Placement, EARTH_RADIUS};
@@ -477,9 +477,36 @@ impl Renderer {
                 uniforms(turn, [1.0, 1.0, 1.0, starry], sky.stars),
             );
         }
-        if !instances.is_empty() {
+        // The symbols, each layer in a frame of its own: on the globe as the models are, and
+        // gone behind it
+        let symbols: Vec<SymbolInstance> = frame
+            .symbols
+            .iter()
+            .flat_map(|layer| {
+                let placed = frame.local.place(&layer.origin);
+                layer.symbols.iter().filter_map(move |symbol| {
+                    let at = placed.apply(symbol.position);
+                    globe.faces(camera, math::wide(at)).then(|| SymbolInstance {
+                        at: camera.from_eye(globe.bend_f32(at)),
+                        radius: symbol.icon.radius,
+                        color: symbol.icon.color,
+                        ring: symbol.icon.ring,
+                        ring_width: symbol.icon.ring_width,
+                    })
+                })
+            })
+            .collect();
+        if !instances.is_empty() || !symbols.is_empty() {
             write(&slots.instances, uniforms(Mat4::IDENTITY, none, 0.0));
         }
+        let symbols = (!symbols.is_empty()).then(|| {
+            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("dronerefly-map symbols"),
+                contents: bytemuck::cast_slice(&symbols),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+            (buffer, symbols.len() as u32)
+        });
         let instances = (!instances.is_empty()).then(|| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("dronerefly-map instances"),
@@ -725,6 +752,13 @@ impl Renderer {
             multiview_mask: None,
         });
         models(&mut pass, true);
+        // The symbols over them all
+        if let Some((symbols, count)) = &symbols {
+            pass.set_pipeline(&self.symbols);
+            pass.set_bind_group(0, &slots.instances.group, &[]);
+            pass.set_vertex_buffer(0, symbols.slice(..));
+            pass.draw(0..4, 0..*count);
+        }
     }
 }
 

@@ -8,6 +8,7 @@ use crate::geo::{Local, TileId};
 use crate::land::TileTerrain;
 use crate::line::Line;
 use crate::model::ModelLayer;
+use crate::symbol::SymbolLayer;
 use crate::tiles::{Draped, Piece};
 use crate::vector::style::Palette;
 
@@ -151,8 +152,8 @@ impl LandPiece {
 /// What a view draws in a frame
 #[derive(Debug, Clone)]
 pub struct Frame {
-    /// The frame the camera is in: around where it looks. The land, the buildings, the lines
-    /// and the models each have their own, placed in it.
+    /// The frame the camera is in: around where it looks. The land, the buildings, the lines,
+    /// the models and the symbols each have their own, placed in it.
     pub local: Local,
     /// The land as a map in a palette: its parts are the map's, and the buildings take the
     /// map's color
@@ -166,6 +167,8 @@ pub struct Frame {
     pub lines: Vec<LineLayer>,
     /// The models over the map, each layer drawn over those before it
     pub models: Vec<ModelLayer>,
+    /// The symbols over all of it, each layer drawn over those before it
+    pub symbols: Vec<SymbolLayer>,
     pub camera: OrbitCamera,
     /// Pixels
     pub size: [u32; 2],
@@ -197,6 +200,12 @@ impl Frame {
                 .models
                 .iter()
                 .zip(&other.models)
+                .all(|(a, b)| a.same(b))
+            && self.symbols.len() == other.symbols.len()
+            && self
+                .symbols
+                .iter()
+                .zip(&other.symbols)
                 .all(|(a, b)| a.same(b))
             && self.camera == other.camera
             && self.size == other.size

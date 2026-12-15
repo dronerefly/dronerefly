@@ -63,6 +63,21 @@ struct Instance {
     opacity: f32,
 }
 
+/// A symbol's disc, as the shader reads an instance
+#[repr(C)]
+#[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct SymbolInstance {
+    /// Where it is from the eye
+    at: [f32; 3],
+    /// In pixels, to the middle of its ring
+    radius: f32,
+    /// In sRGB, as its ring's
+    color: [u8; 4],
+    ring: [u8; 4],
+    /// In pixels
+    ring_width: f32,
+}
+
 pub struct Renderer {
     /// The land: the tiles drawn whole, and those drawn in part
     terrain: [wgpu::RenderPipeline; 2],
@@ -84,6 +99,8 @@ pub struct Renderer {
     tinted: wgpu::RenderPipeline,
     /// The models that are one among many of their mesh, an instance each
     instanced: wgpu::RenderPipeline,
+    /// The symbols, a square on the screen each: over everything
+    symbols: wgpu::RenderPipeline,
     blit: wgpu::RenderPipeline,
     /// The names of the map, over the image of a view in the host's frame
     names: wgpu::RenderPipeline,

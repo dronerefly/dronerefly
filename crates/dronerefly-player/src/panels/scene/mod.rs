@@ -36,6 +36,7 @@ use dronerefly_map::tiles::Sight;
 use dronerefly_map::vector::style::Palette;
 use dronerefly_map::{
     FlightArc, Frame, Line, LineLayer, LineShown, Model, ModelLayer, OrbitCamera, PathPoint,
+    SymbolLayer,
 };
 use dronerefly_map_wgpu::Renderer;
 use dronerefly_model::FlightLog;
@@ -1250,6 +1251,15 @@ fn draw(
                 })
         })
         .collect();
+    // From far, where pinholes would pile up, the photos as marks on the track
+    let symbols: Vec<SymbolLayer> = track
+        .iter()
+        .zip(photos.as_ref().filter(|_| !pinholes))
+        .map(|(track, photos)| SymbolLayer {
+            origin: track.origin,
+            symbols: view.models.marks(photos, pixels_per_point),
+        })
+        .collect();
     let frame = Frame {
         // The track, sunk onto the land seen from the top, without its curtain from the
         // aircraft's own camera
@@ -1272,6 +1282,7 @@ fn draw(
             })
             .collect(),
         models,
+        symbols,
         fog: Some(fog),
         local,
         map,
@@ -1307,10 +1318,6 @@ fn draw(
             frame,
         },
     ));
-
-    if let (Some(photos), Some(track), false) = (&photos, &track, pinholes) {
-        captures::marks(painter, &camera, &globe, track, photos, rect);
-    }
 
     if let Some(palette) = map {
         let height = |world: [f64; 2]| view.store.land_at(world);

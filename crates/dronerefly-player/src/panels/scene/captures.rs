@@ -1,14 +1,13 @@
-//! What the camera took, over the scene: the photos, pinholes the scene draws near and marks
-//! on the track drawn here from far. Which of them the track shows, and the one a click picks.
+//! What the camera took, over the scene: the photos, pinholes near and marks on the track
+//! from far, which the scene draws. Which of them the track shows, which of the two they are,
+//! and the one a click picks.
 
 use std::ops::Range;
 
 use dronerefly_flight_map::{Photos, Shot};
 use dronerefly_map::globe::Globe;
 use dronerefly_map::{Line, LineShown, OrbitCamera};
-use egui::{Pos2, Rect, Stroke};
-
-use crate::theme;
+use egui::{Pos2, Rect};
 
 /// The points on the screen between photos from which they are pinholes: nearer each other,
 /// marks on the track, where pinholes would pile up
@@ -18,9 +17,6 @@ const PINHOLES_APART: f32 = 40.0;
 const SAME_PLACE: f32 = 1.0;
 /// How far from a photo a click still picks it, in points
 const PICK_DISTANCE: f32 = 8.0;
-/// The marks' radius, in points, and the last photo's
-const MARK: f32 = 3.0;
-const LAST_MARK: f32 = 4.5;
 
 /// The photos the track shows, as it is drawn: their indices
 pub(super) fn shown(shots: &[Shot], shown: LineShown) -> Range<usize> {
@@ -78,31 +74,6 @@ fn on_screen<'a>(
         let [x, y] = globe.project(camera, placed.apply(shot.position), size)?;
         Some((index, rect.min + egui::vec2(x, y)))
     })
-}
-
-/// The photos as marks on the track, from far: the last one taken larger, ringed
-pub(super) fn marks(
-    painter: &egui::Painter,
-    camera: &OrbitCamera,
-    globe: &Globe,
-    track: &Line,
-    photos: &Photos,
-    rect: Rect,
-) {
-    // In the pinholes' color, faint but for the last one, ringed dark to stand out on the track
-    let color = theme::accent();
-    let ring = Stroke::new(1.0, theme::DARK.sunken);
-    let mut last = None;
-    for (index, at) in on_screen(camera, globe, track, photos, rect) {
-        if photos.last == Some(index) {
-            last = Some(at);
-        } else {
-            painter.circle(at, MARK, color.gamma_multiply(0.7), ring);
-        }
-    }
-    if let Some(at) = last {
-        painter.circle(at, LAST_MARK, color, Stroke::new(1.5, theme::DARK.sunken));
-    }
 }
 
 /// The photo nearest a point of the screen, within reach of a click: its time

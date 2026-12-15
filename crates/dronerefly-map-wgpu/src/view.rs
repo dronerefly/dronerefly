@@ -300,7 +300,8 @@ pub(super) struct View {
 pub(super) struct Slots {
     pub(super) sky: Slot,
     pub(super) stars: Slot,
-    /// The models drawn as instances: the projection only, each has its own place
+    /// The models drawn as instances and the symbols: the projection only, each has its own
+    /// place
     pub(super) instances: Slot,
 }
 
