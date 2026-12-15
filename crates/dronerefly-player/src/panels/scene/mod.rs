@@ -30,7 +30,6 @@ use std::sync::Arc;
 use dronerefly_flight_map::{Flown, Look, Photos, Pose, Shot};
 use dronerefly_map::camera::{LOWEST, TOP};
 use dronerefly_map::geo::Local;
-use dronerefly_map::globe::Globe;
 use dronerefly_map::math;
 use dronerefly_map::store::Store;
 use dronerefly_map::vector::style::Palette;
@@ -676,18 +675,17 @@ fn draw(
     if map.is_none() {
         style.sky = Some(look::sky(pixels_per_point));
     }
-    let Drawn { mut frame, names } = {
+    let Drawn {
+        mut frame,
+        names,
+        projector,
+    } = {
         profiling::scope!("map");
         view.map.frame(style)?
     };
     again |= view.map.is_moving();
-    let camera = frame.camera;
-    // Far out, the globe, which turns into Mercator as the view nears zoom 12
-    let globe = Globe {
-        local,
-        transition: frame.globe,
-        at: [camera.target[0], camera.target[1]],
-    };
+    // Far out, the view is the globe, which turns into Mercator as it nears zoom 12
+    let (camera, on_globe) = (frame.camera, frame.globe);
     // Near the top the scene flattens into a 2D map
     let stands = if inside {
         1.0
@@ -719,7 +717,7 @@ fn draw(
         }
     });
     // Near, or the photos far apart; never on the globe
-    let pinholes = globe.transition <= 0.0
+    let pinholes = on_globe <= 0.0
         && photos.as_ref().is_some_and(|photos| {
             captures::pinholes(
                 &photos.shots,
@@ -813,7 +811,7 @@ fn draw(
     let recording = recordings
         .iter()
         .find(|r| r.span.contains(&input.playhead))
-        .filter(|_| input.camera && !inside && globe.transition <= 0.0);
+        .filter(|_| input.camera && !inside && on_globe <= 0.0);
     let aircraft = aircraft.map(sunk);
     if let (Some(recording), Some(pose)) = (recording, &aircraft) {
         // Its dot blinks while the playback runs, as a recorder's light
@@ -822,14 +820,22 @@ fn draw(
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(100));
         }
-        overlay::recording(painter, rect, &camera, pose, recording, input.playhead, lit);
+        overlay::recording(
+            painter,
+            rect,
+            &projector,
+            pose,
+            recording,
+            input.playhead,
+            lit,
+        );
     }
 
     // The distances of the nearby obstacles, by their arcs
     if let (Some((units, sides)), Some(pose), false) = (obstacles, aircraft, inside) {
         // Near the aircraft only, off the globe
-        if globe.transition <= 0.0 {
-            overlay::obstacles(ui, painter, rect, &camera, &pose, &sides, units);
+        if on_globe <= 0.0 {
+            overlay::obstacles(ui, painter, rect, &projector, &pose, &sides, units);
         }
     }
 
@@ -837,7 +843,7 @@ fn draw(
     let placed = flight.and_then(|flight| Some((flight, flight.takeoff()?)));
     if let (Some(units), Some((flight, height))) = (input.traffic, placed) {
         let planes = traffic::planes(&flight.log, input.playhead);
-        traffic::draw(ui, painter, rect, &camera, &globe, height, &planes, units);
+        traffic::draw(ui, painter, rect, &projector, height, &planes, units);
     }
 
     let pointer = response
@@ -849,8 +855,8 @@ fn draw(
     let picked = |at: Pos2| {
         photos
             .as_ref()
-            .and_then(|photos| captures::pick(&camera, &globe, &track, photos, rect, at))
-            .or_else(|| overlay::pick(&camera, &globe, &track, rect, at, shown, stands))
+            .and_then(|photos| captures::pick(&projector, &track, photos, rect, at))
+            .or_else(|| overlay::pick(&projector, &track, rect, at, shown, stands))
     };
     if let Some(at) = pointer {
         return picked(at);

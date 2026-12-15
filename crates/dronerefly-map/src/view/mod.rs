@@ -10,18 +10,21 @@
 //! of them the view's: [`View::begin`], [`View::start`], [`View::handle`], [`View::animate`],
 //! [`View::settle`] and [`View::frame`], which gives the base map as a [`Frame`] and its names.
 //! Between them the host sets what it wants of the camera; to the frame it adds its lines, its
-//! models and its symbols.
+//! models and its symbols. What it draws over the image with its own UI, it places with the
+//! frame's [`Projector`].
 //!
 //! The view is measured in a frame of its own, set again each frame where its camera looks: the
 //! map is at the scale of where the view is, and in full precision near it.
 
 mod coast;
 mod gestures;
+mod projector;
 mod rig;
 
 use std::sync::Arc;
 
 pub use gestures::{Drag, Gestures};
+pub use projector::Projector;
 pub use rig::{ease_in_out, Grip, FLAT, NEAREST, SWITCH, TILT};
 
 use crate::camera::OrbitCamera;
@@ -104,6 +107,9 @@ pub struct Drawn {
     pub frame: Frame,
     /// The names of the map, to draw over the frame's image; none over imagery
     pub names: Option<Names>,
+    /// Where the places of the world are on the frame's image, for what the host draws over
+    /// it
+    pub projector: Projector,
 }
 
 /// The view's state between frames
@@ -517,7 +523,11 @@ impl View {
             globe: globe.transition,
             style,
         };
-        Some(Drawn { frame, names })
+        Some(Drawn {
+            frame,
+            names,
+            projector: Projector::new(camera, globe, size),
+        })
     }
 }
 
@@ -595,7 +605,11 @@ mod tests {
     #[test]
     fn a_frame_is_the_base_map_from_the_view_s_camera_for_its_host_to_add_to() {
         let mut view = view(Servers::default());
-        let Drawn { frame, names } = frame(&mut view, 0.0);
+        let Drawn {
+            frame,
+            names,
+            projector,
+        } = frame(&mut view, 0.0);
         // In pixels, from the camera it was started with, in the view's frame
         assert_eq!(frame.size, [1600, 1200]);
         assert_eq!(frame.local, view.local());
@@ -608,6 +622,12 @@ mod tests {
         // Nothing of its host's yet, and no names without a map
         assert!(frame.lines.is_empty() && frame.models.is_empty() && frame.symbols.is_empty());
         assert!(frame.map.is_none() && names.is_none());
+        // What the camera looks at is in the middle of the view, in points
+        let middle = projector
+            .point(frame.camera.target.map(|v| v as f32))
+            .unwrap();
+        assert!((middle[0] - 400.0).abs() < 1e-2 && (middle[1] - 300.0).abs() < 1e-2);
+        assert_eq!(projector.size(), [800.0, 600.0]);
     }
 
     #[test]
@@ -628,7 +648,7 @@ mod tests {
         assert_eq!(view.servers().len(), 2);
         view.paint(Some(Palette::Dark));
         assert_eq!(view.painted(), Some(Palette::Dark));
-        let Drawn { frame, names } = frame(&mut view, 0.0);
+        let Drawn { frame, names, .. } = frame(&mut view, 0.0);
         assert_eq!(frame.map, Some(Palette::Dark));
         assert!(names.is_some());
         assert_eq!(view.servers().len(), 1);

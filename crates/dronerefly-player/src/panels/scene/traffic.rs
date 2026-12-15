@@ -8,8 +8,7 @@
 
 use std::collections::HashMap;
 
-use dronerefly_map::globe::Globe;
-use dronerefly_map::OrbitCamera;
+use dronerefly_map::Projector;
 use dronerefly_model::{Channel, FlightLog, Quantity, Traffic, TrafficReport, TRAFFIC_HOLD};
 use egui::{vec2, Align2, CornerRadius, Pos2, Rect, Shape, Stroke};
 
@@ -172,27 +171,21 @@ fn color(plane: &Plane) -> egui::Color32 {
     }
 }
 
-/// Draws the aircraft over the scene in `rect`, the camera in the frame of `globe`; `takeoff` the height of
-/// the takeoff above the sea, which their heights are above
+/// Draws the aircraft over the scene in `rect`, each where `projector` has it; `takeoff` the
+/// height of the takeoff above the sea, which their heights are above
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     ui: &egui::Ui,
     painter: &egui::Painter,
     rect: Rect,
-    camera: &OrbitCamera,
-    globe: &Globe,
+    projector: &Projector,
     takeoff: f32,
     planes: &[Plane],
     units: Units,
 ) {
-    let size = [rect.width(), rect.height()];
     let screen = |lat: f64, lon: f64, height: f64| {
-        globe
-            .project(
-                camera,
-                globe.local.position(lat, lon, takeoff + height as f32),
-                size,
-            )
+        projector
+            .place(lat, lon, takeoff + height as f32)
             .map(|[x, y]| rect.min + vec2(x, y))
     };
     let inside = rect - EDGE;

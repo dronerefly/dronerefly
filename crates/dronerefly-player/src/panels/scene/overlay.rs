@@ -1,13 +1,12 @@
-//! What is drawn over the scene's image, by egui: a note while there is no scene; the
-//! distances of the nearby obstacles by their arcs; and which point of the track a click picks.
-//! The names of the map are in `labels`.
+//! What is drawn over the scene's image, by egui: the distances of the nearby obstacles by
+//! their arcs, the badge of a recording; and which point of the track a click picks. Each is
+//! placed by the projector of the frame the map's view drew. The names of the map are in
+//! `labels`.
 
 use dronerefly_flight_map::models::ARC_RADIUS;
 use dronerefly_flight_map::Pose;
-use dronerefly_map::camera::FOV_Y;
-use dronerefly_map::globe::Globe;
 use dronerefly_map::math::{self, Mat4};
-use dronerefly_map::{Line, LineShown, OrbitCamera};
+use dronerefly_map::{Line, LineShown, Projector};
 use dronerefly_model::Quantity;
 use egui::{vec2, CornerRadius, Pos2, Rect, Stroke};
 
@@ -26,16 +25,14 @@ const PICK_DISTANCE: f32 = 10.0;
 /// The time of the track's point nearest the pointer, the track standing `risen` over the
 /// land under it as the scene draws it
 pub(super) fn pick(
-    camera: &OrbitCamera,
-    globe: &Globe,
+    projector: &Projector,
     track: &Line,
     rect: Rect,
     pointer: Pos2,
     shown: LineShown,
     risen: f32,
 ) -> Option<f64> {
-    let size = [rect.width(), rect.height()];
-    let placed = globe.local.place(&track.origin);
+    let placed = projector.local().place(&track.origin);
     let shows = |t: f64| match shown {
         LineShown::All => true,
         LineShown::Until(until) => t <= until,
@@ -49,7 +46,7 @@ pub(super) fn pick(
         .filter_map(|p| {
             let [east, north, height] = p.position;
             let at = [east, north, super::sink(height, p.ground, risen)];
-            let [x, y] = globe.project(camera, placed.apply(at), size)?;
+            let [x, y] = projector.point(placed.apply(at))?;
             Some((p.t, (rect.min + egui::vec2(x, y)).distance(pointer)))
         })
         .filter(|&(_, d)| d <= PICK_DISTANCE)
@@ -63,24 +60,18 @@ pub(super) fn obstacles(
     ui: &egui::Ui,
     painter: &egui::Painter,
     rect: Rect,
-    camera: &OrbitCamera,
+    projector: &Projector,
     pose: &Pose,
     sides: &[Option<(f64, egui::Color32)>; 4],
     units: Units,
 ) {
-    let size = [rect.width(), rect.height()];
-    let screen = |point: [f32; 3]| {
-        camera
-            .project(point, size)
-            .map(|[x, y]| rect.min + vec2(x, y))
-    };
+    let screen = |point: [f32; 3]| projector.point(point).map(|[x, y]| rect.min + vec2(x, y));
     let Some(center) = screen(pose.position) else {
         return;
     };
     // Meters for a unit of the aircraft's model, which keeps its size on the screen whatever
     // its distance, as the scene draws it
-    let distance = math::length(camera.from_eye(pose.position)).max(0.1);
-    let unit = 2.0 * distance * (FOV_Y / 2.0).tan() / rect.height().max(1.0) * MODEL_POINTS;
+    let unit = projector.meters_per_point(pose.position) * MODEL_POINTS;
     // Turned as the scene turns the model: its roll, its pitch, then its heading
     let turn = Mat4::rotation_z(-pose.yaw)
         .mul(&Mat4::rotation_x(pose.pitch))
@@ -146,24 +137,18 @@ const BADGE_GAP: f32 = 6.0;
 pub(super) fn recording(
     painter: &egui::Painter,
     rect: Rect,
-    camera: &OrbitCamera,
+    projector: &Projector,
     pose: &Pose,
     recording: &dronerefly_model::Recording,
     playhead: f64,
     lit: bool,
 ) {
-    let size = [rect.width(), rect.height()];
-    let screen = |point: [f32; 3]| {
-        camera
-            .project(point, size)
-            .map(|[x, y]| rect.min + vec2(x, y))
-    };
+    let screen = |point: [f32; 3]| projector.point(point).map(|[x, y]| rect.min + vec2(x, y));
     let Some(center) = screen(pose.position) else {
         return;
     };
     // The far end of the pinhole, as the scene draws it: along the gimbal, else the nose
-    let distance = math::length(camera.from_eye(pose.position)).max(0.1);
-    let unit = 2.0 * distance * (FOV_Y / 2.0).tan() / rect.height().max(1.0) * MODEL_POINTS;
+    let unit = projector.meters_per_point(pose.position) * MODEL_POINTS;
     let (pitch, heading) = pose.gimbal.unwrap_or((pose.pitch, pose.yaw));
     let reach = PINHOLE_DEPTH * unit;
     let [x, y, z] = pose.position;

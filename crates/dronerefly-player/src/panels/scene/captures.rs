@@ -5,8 +5,7 @@
 use std::ops::Range;
 
 use dronerefly_flight_map::{Photos, Shot};
-use dronerefly_map::globe::Globe;
-use dronerefly_map::{Line, LineShown, OrbitCamera};
+use dronerefly_map::{Line, LineShown, Projector};
 use egui::{Pos2, Rect};
 
 /// The points on the screen between photos from which they are pinholes: nearer each other,
@@ -61,31 +60,28 @@ pub(super) fn last(shots: &[Shot], range: &Range<usize>, t: f64) -> Option<usize
 
 /// Where each photo shown is on the screen, with its index
 fn on_screen<'a>(
-    camera: &'a OrbitCamera,
-    globe: &'a Globe,
+    projector: &'a Projector,
     track: &'a Line,
     photos: &'a Photos,
     rect: Rect,
 ) -> impl Iterator<Item = (usize, Pos2)> + 'a {
-    let size = [rect.width(), rect.height()];
-    let placed = globe.local.place(&track.origin);
+    let placed = projector.local().place(&track.origin);
     photos.shown.clone().filter_map(move |index| {
         let shot = photos.shots.get(index)?;
-        let [x, y] = globe.project(camera, placed.apply(shot.position), size)?;
+        let [x, y] = projector.point(placed.apply(shot.position))?;
         Some((index, rect.min + egui::vec2(x, y)))
     })
 }
 
 /// The photo nearest a point of the screen, within reach of a click: its time
 pub(super) fn pick(
-    camera: &OrbitCamera,
-    globe: &Globe,
+    projector: &Projector,
     track: &Line,
     photos: &Photos,
     rect: Rect,
     pointer: Pos2,
 ) -> Option<f64> {
-    on_screen(camera, globe, track, photos, rect)
+    on_screen(projector, track, photos, rect)
         .map(|(index, at)| (index, at.distance(pointer)))
         .filter(|&(_, d)| d <= PICK_DISTANCE)
         .min_by(|a, b| a.1.total_cmp(&b.1))
