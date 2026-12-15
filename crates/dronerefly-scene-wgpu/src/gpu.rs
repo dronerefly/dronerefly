@@ -4,7 +4,7 @@
 use wgpu::util::DeviceExt as _;
 
 use super::{Renderer, Uniforms};
-use crate::mesh::Mesh;
+use dronerefly_scene::mesh::Mesh;
 
 pub(super) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// The scene's image: linear colors, stored in sRGB
@@ -104,7 +104,7 @@ impl Renderer {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        dem: &crate::terrain::Dem,
+        dem: &dronerefly_scene::terrain::Dem,
     ) -> wgpu::BindGroup {
         let view = upload_heights(device, queue, dem.size, dem.heights());
         heights_group(device, &self.heights_layout, &view)

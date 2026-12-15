@@ -1,0 +1,19 @@
+[package]
+name = "dronerefly-scene-wgpu"
+version = "0.1.0"
+description = "The 3D scene of a flight drawn with wgpu, into an image its host shows"
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+bytemuck = { version = "1.25", features = ["derive"] }
+dronerefly-scene.workspace = true
+# The version egui-wgpu draws with, so that its hosts share one device
+wgpu = { version = "30", default-features = false, features = ["wgsl"] }
+
+[dev-dependencies]
+# To check the shaders without a GPU: the version wgpu has
+naga = { version = "30", features = ["wgsl-in"] }

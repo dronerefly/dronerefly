@@ -8,8 +8,9 @@ use dronerefly_scene::globe::Globe;
 use dronerefly_scene::labels::{Labels, Names, Sight};
 use dronerefly_scene::vector::drawing::Label;
 use dronerefly_scene::vector::style::Palette;
-use dronerefly_scene::{OrbitCamera, Renderer};
+use dronerefly_scene::OrbitCamera;
 use dronerefly_scene_text::Typeface;
+use dronerefly_scene_wgpu::Renderer;
 use egui::Rect;
 
 use crate::theme;

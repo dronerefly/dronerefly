@@ -16,6 +16,8 @@ use crate::math::{self, DVec3, Vec3};
 use crate::vector::drawing::Drawing;
 use crate::vector::style::Palette;
 
+/// Pixels on a side of a tile of the map, as it is painted
+pub const MAP_TILE: u32 = 512;
 /// Pixels of the screen a pixel of a tile may cover before the tile is split: a little over one,
 /// as the land seen aslant shows its pixels shorter than they are
 const SPLIT: f32 = 1.25;

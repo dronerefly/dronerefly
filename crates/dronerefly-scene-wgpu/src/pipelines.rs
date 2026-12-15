@@ -4,12 +4,12 @@ use std::collections::HashMap;
 
 use super::gpu::{heights_group, image_group, upload_heights, upload_image, COLOR, DEPTH, SAMPLES};
 use super::Renderer;
-use crate::buildings::BuildingVertex;
-use crate::labels::NameVertex;
-use crate::land::GridVertex;
-use crate::mesh::SolidVertex;
-use crate::stars::StarInstance;
-use crate::track::LineVertex;
+use dronerefly_scene::buildings::BuildingVertex;
+use dronerefly_scene::labels::NameVertex;
+use dronerefly_scene::land::GridVertex;
+use dronerefly_scene::mesh::SolidVertex;
+use dronerefly_scene::stars::StarInstance;
+use dronerefly_scene::track::LineVertex;
 
 impl Renderer {
     /// The pipelines for frames of `target` format, the host's
@@ -105,8 +105,9 @@ impl Renderer {
         let terrain_attributes = attributes(&[Float32x4]);
         let solid_attributes = attributes(&[Float32x3, Float32x3, Unorm8x4]);
         let building_attributes = attributes(&[Float32x3, Float32x3, Unorm8x4, Float32]);
-        let line_attributes =
-            attributes(&[Float32x3, Float32x3, Float32x2, Unorm8x4, Float32, Float32x2]);
+        let line_attributes = attributes(&[
+            Float32x3, Float32x3, Float32x2, Unorm8x4, Float32, Float32x2,
+        ]);
         // A photo's instance, after the vertex's three: its model's columns and its opacity
         let photo_attributes: Vec<wgpu::VertexAttribute> =
             attributes(&[Float32x4, Float32x4, Float32x4, Float32x4, Float32])

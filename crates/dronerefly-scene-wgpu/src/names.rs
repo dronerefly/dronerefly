@@ -3,7 +3,7 @@
 //! image of their view, in the host's frame: a name that fades doesn't draw the scene again.
 
 use super::Renderer;
-use crate::labels::Names;
+use dronerefly_scene::labels::Names;
 
 /// The image of the glyphs: their colors as written, in sRGB, not turned to linear light
 const GLYPHS: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;

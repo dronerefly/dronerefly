@@ -20,6 +20,7 @@ dronerefly-session.workspace = true
 dronerefly-model.workspace = true
 dronerefly-scene.workspace = true
 dronerefly-scene-text.workspace = true
+dronerefly-scene-wgpu.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

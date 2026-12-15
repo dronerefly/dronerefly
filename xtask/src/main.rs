@@ -1,8 +1,8 @@
 //! Project tasks, run with `cargo xtask <task>`:
 //!
 //! - `layers`: each crate depends only on crates of lower layers, no library without a UI
-//!   depends on a UI crate (egui, eframe, winit, epaint…), even through another dependency,
-//!   and no renderer on a UI framework
+//!   depends on a UI crate (egui, eframe, winit, epaint…) or on a GPU crate (wgpu), even
+//!   through another dependency, and no renderer on a UI framework
 //! - `wasm [--exclude <crate>]…`: the crates that must run in the browser pass clippy for
 //!   `wasm32-unknown-unknown`
 //! - `stars <catalogue>`: the stars the scene draws behind the globe, from the Bright Star
@@ -24,6 +24,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly-session", Layer::Core(2)),
     ("dronerefly-scene", Layer::Core(0)),
     ("dronerefly-scene-text", Layer::Render),
+    ("dronerefly-scene-wgpu", Layer::Render),
     ("dronerefly-cli", Layer::App),
     ("dronerefly-player", Layer::Widget),
     ("dronerefly-app", Layer::App),
@@ -39,6 +40,7 @@ const WASM: &[&str] = &[
     "dronerefly-session",
     "dronerefly-scene",
     "dronerefly-scene-text",
+    "dronerefly-scene-wgpu",
     "dronerefly-player",
     "dronerefly-app",
     "dronerefly-player-js",
@@ -52,16 +54,20 @@ const FRAMEWORK: &[&str] = &["egui", "eframe", "winit", "walkers"];
 /// it too
 const PAINT: &[&str] = &["epaint", "emath", "ecolor"];
 
+/// What draws on the GPU, matched by prefix: a library with no UI says what to draw and draws
+/// nothing, so that what only reads a flight builds without it
+const GPU: &[&str] = &["wgpu", "naga"];
+
 /// Crates that only the apps may use, and no widget: a widget is drawn in its host's window,
 /// reads no file and keeps no key
 const HOST: &[&str] = &["eframe", "winit", "rfd", "keyring"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Layer {
-    /// Libraries with no UI: may depend on lower layers only
+    /// Libraries with no UI, which draw nothing: may depend on lower layers only
     Core(u8),
     /// Libraries that draw what a core library describes, for any host: may depend on any core
-    /// library and on what a UI framework draws with, but on no UI framework
+    /// library, on the GPU and on what a UI framework draws with, but on no UI framework
     Render,
     /// UI libraries that apps embed: may depend on any core library, on any renderer and on UI
     /// crates, but on nothing that belongs to a host (a window, file dialogs, the key storage)
@@ -241,6 +247,10 @@ fn is_ui(package: &str) -> bool {
     is_framework(package) || PAINT.iter().any(|prefix| package.starts_with(prefix))
 }
 
+fn is_gpu(package: &str) -> bool {
+    GPU.iter().any(|prefix| package.starts_with(prefix))
+}
+
 fn is_host(package: &str) -> bool {
     HOST.iter().any(|prefix| package.starts_with(prefix))
 }
@@ -307,6 +317,11 @@ fn violations(graph: &Graph) -> Vec<String> {
             if is_ui(&dep) {
                 errors.push(format!(
                     "{member} (layer {level}) depends on the UI crate {dep}"
+                ));
+            }
+            if is_gpu(&dep) {
+                errors.push(format!(
+                    "{member} (layer {level}) depends on the GPU crate {dep}"
                 ));
             }
         }
@@ -474,6 +489,9 @@ mod tests {
         ]);
         graph.members.insert("dronerefly-scene".into());
         graph.members.insert("dronerefly-scene-text".into());
+        graph.members.insert("dronerefly-scene-wgpu".into());
+        let of = graph.dependencies.entry("dronerefly-scene-wgpu".into());
+        of.or_default().insert("wgpu".into());
         assert!(violations(&graph).is_empty());
         // A library with no UI may not, nor depend on a renderer
         let mut core = |dep: &str| {
@@ -484,6 +502,10 @@ mod tests {
         assert_eq!(
             core("emath"),
             ["dronerefly-scene (layer 0) depends on the UI crate emath"]
+        );
+        assert_eq!(
+            core("wgpu-core")[1],
+            "dronerefly-scene (layer 0) depends on the GPU crate wgpu-core"
         );
         assert_eq!(
             core("dronerefly-scene-text")[0],

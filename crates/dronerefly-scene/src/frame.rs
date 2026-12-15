@@ -121,7 +121,7 @@ pub struct LandPiece {
 
 impl LandPiece {
     /// The area drawn, in the texture coordinates of the terrain
-    pub(super) fn rect(&self) -> [f32; 4] {
+    pub fn rect(&self) -> [f32; 4] {
         Piece {
             tile: self.terrain.id,
             clip: self.clip,
@@ -131,7 +131,7 @@ impl LandPiece {
 
     /// The area its texture covers, in the texture coordinates of the terrain: all of it, the
     /// part of a tile within it, or that of an ancestor around it, past its edges
-    pub(super) fn skin_rect(&self) -> [f32; 4] {
+    pub fn skin_rect(&self) -> [f32; 4] {
         match &self.skin {
             Some(skin) if skin.id().z > self.terrain.id.z => Piece {
                 tile: self.terrain.id,
@@ -258,7 +258,7 @@ pub struct Frame {
 
 impl Frame {
     /// Whether another frame draws the very same image
-    pub(super) fn same(&self, other: &Frame) -> bool {
+    pub fn same(&self, other: &Frame) -> bool {
         self.local == other.local
             && self.map == other.map
             && self.land.len() == other.land.len()

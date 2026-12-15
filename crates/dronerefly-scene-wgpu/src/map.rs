@@ -4,12 +4,10 @@
 use wgpu::util::DeviceExt as _;
 
 use super::gpu::{image_group, COLOR, SAMPLES};
-use crate::tiles::MapTile;
-use crate::vector::drawing::{FillVertex, Step, StrokeVertex};
-use crate::vector::style::{self, Paint};
+use dronerefly_scene::tiles::{MapTile, MAP_TILE};
+use dronerefly_scene::vector::drawing::{FillVertex, Step, StrokeVertex};
+use dronerefly_scene::vector::style::{self, Paint};
 
-/// Pixels on a side of a tile of the map
-pub const MAP_TILE: u32 = 512;
 /// The paints the shader has room for
 const PAINTS: usize = 48;
 const _: () = assert!(Paint::COUNT <= PAINTS);
@@ -473,9 +471,9 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::geo::TileId;
-    use crate::vector::drawing::Drawing;
-    use crate::vector::style::Palette;
+    use dronerefly_scene::geo::TileId;
+    use dronerefly_scene::vector::drawing::Drawing;
+    use dronerefly_scene::vector::style::Palette;
 
     #[test]
     fn a_tile_of_a_higher_zoom_shows_a_part_of_its_vector_tile() {

@@ -2,18 +2,18 @@
 
 use std::f32::consts::FRAC_PI_2;
 
-use super::frame::{Frame, TrackShown};
 use super::gpu::Slot;
 use super::map::linear;
 use super::view::View;
 use super::{Renderer, Uniforms};
-use crate::camera::OrbitCamera;
-use crate::geo::{Local, Placement, EARTH_RADIUS};
-use crate::globe::Globe;
-use crate::math::{self, Mat4, Vec3};
-use crate::models;
-use crate::stars;
-use crate::tiles::Draped;
+use dronerefly_scene::camera::OrbitCamera;
+use dronerefly_scene::frame::{Frame, TrackShown};
+use dronerefly_scene::geo::{Local, Placement, EARTH_RADIUS};
+use dronerefly_scene::globe::Globe;
+use dronerefly_scene::math::{self, Mat4, Vec3};
+use dronerefly_scene::models;
+use dronerefly_scene::stars;
+use dronerefly_scene::tiles::Draped;
 use wgpu::util::DeviceExt as _;
 
 /// The opacity of the track where something hides it
@@ -182,7 +182,7 @@ impl Renderer {
         // the camera's
         let layer = frame.flight.as_ref();
         let flown = layer.map_or(Mat4::IDENTITY, |layer| from_eye(&layer.track.origin));
-        let into_view = |layer: &super::frame::FlightLayer, at: Vec3| {
+        let into_view = |layer: &dronerefly_scene::frame::FlightLayer, at: Vec3| {
             frame.local.place(&layer.track.origin).apply(at)
         };
         let aircraft = layer.and_then(|layer| {
@@ -206,7 +206,7 @@ impl Renderer {
         // Meters per pixel at a distance, so that a model keeps its size on the screen
         let per_pixel = |at: Vec3| {
             let distance = math::length(camera.from_eye(at)).max(0.1);
-            2.0 * distance * (crate::camera::FOV_Y / 2.0).tan() / size[1] as f32
+            2.0 * distance * (dronerefly_scene::camera::FOV_Y / 2.0).tan() / size[1] as f32
         };
         // The scale of the models at a place: the aircraft is about two units wide
         let model_scale = |at: Vec3| {
@@ -440,7 +440,7 @@ impl Renderer {
                 math::normalize(right)
             };
             let up = math::cross(right, forward);
-            let half = (crate::camera::FOV_Y / 2.0).tan();
+            let half = (dronerefly_scene::camera::FOV_Y / 2.0).tan();
             let basis = Mat4([
                 [
                     right[0] * half * aspect,
@@ -736,7 +736,7 @@ fn send(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::camera::TOP;
+    use dronerefly_scene::camera::TOP;
 
     #[test]
     fn the_nearest_plane_comes_nearer_for_an_eye_close_to_the_land() {

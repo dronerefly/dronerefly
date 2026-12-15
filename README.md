@@ -12,7 +12,8 @@ embed, and a CLI. DJI logs are read by [dji-log-parser](https://github.com/drone
 | `crates/dronerefly-session`    | `dronerefly-session`    | The session of one flight and its commands                     |
 | `crates/dronerefly-import`     | `dronerefly-import`     | Importers of flight logs into the model                        |
 | `crates/dronerefly-export`     | `dronerefly-export`     | GPX, KML, GeoJSON and CSV exports of the model                 |
-| `crates/dronerefly-scene`      | `dronerefly-scene`      | The 3D scene of a flight, drawn with wgpu                      |
+| `crates/dronerefly-scene`      | `dronerefly-scene`      | The 3D scene of a flight, as a renderer draws it               |
+| `crates/dronerefly-scene-wgpu` | `dronerefly-scene-wgpu` | The scene drawn with wgpu                                      |
 | `crates/dronerefly-scene-text` | `dronerefly-scene-text` | The names of the scene's map, written with epaint              |
 | `crates/dronerefly-model`      | `dronerefly-model`      | The flight model: channels, states, events, phases and summary |
 

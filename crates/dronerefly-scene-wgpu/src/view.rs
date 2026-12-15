@@ -2,20 +2,20 @@
 
 use std::sync::Arc;
 
-use super::frame::{Frame, TrackShown};
 use super::gpu::{upload_image, Buffers, Slot, Target};
 use super::{Renderer, CAMERA_DEPTH};
-use crate::buildings::Buildings;
-use crate::camera::FOV_Y;
-use crate::geo::EARTH_RADIUS;
-use crate::globe::Globe;
-use crate::land;
-use crate::math;
-use crate::mesh;
-use crate::models::{self, AircraftColors};
-use crate::terrain::Dem;
-use crate::tiles::{Draped, ImageTile};
-use crate::track::{LineVertex, Track};
+use dronerefly_scene::buildings::Buildings;
+use dronerefly_scene::camera::FOV_Y;
+use dronerefly_scene::frame::{Frame, TrackShown};
+use dronerefly_scene::geo::EARTH_RADIUS;
+use dronerefly_scene::globe::Globe;
+use dronerefly_scene::land;
+use dronerefly_scene::math;
+use dronerefly_scene::mesh;
+use dronerefly_scene::models::{self, AircraftColors};
+use dronerefly_scene::terrain::Dem;
+use dronerefly_scene::tiles::{Draped, ImageTile};
+use dronerefly_scene::track::{LineVertex, Track};
 
 /// Pixels a tile's surface may be off where it is nearest the eye, drawn with fewer cells
 const LAND_OFF: f32 = 1.0;
@@ -99,8 +99,7 @@ impl TrackLevel {
         let opens: Vec<u32> = (0..segments as u32)
             .filter(|&segment| open(&vertices[segment as usize * 4..][..4]))
             .collect();
-        let (opened, solid): (Vec<_>, Vec<_>) =
-            vertices.chunks(4).partition(|quad| open(quad));
+        let (opened, solid): (Vec<_>, Vec<_>) = vertices.chunks(4).partition(|quad| open(quad));
         TrackLevel {
             solid: Buffers::new(device, &solid.concat(), &mesh::quad_indices(solid.len())),
             open: Buffers::new(device, &opened.concat(), &mesh::quad_indices(opened.len())),
@@ -446,10 +445,7 @@ impl View {
                 colors,
                 aircraft: Buffers::of(device, &models::aircraft_mesh(style.aircraft)),
                 camera: Buffers::of(device, &models::camera_mesh(style.camera, CAMERA_DEPTH)),
-                recording: Buffers::of(
-                    device,
-                    &models::camera_mesh(style.recording, CAMERA_DEPTH),
-                ),
+                recording: Buffers::of(device, &models::camera_mesh(style.recording, CAMERA_DEPTH)),
                 photo: Buffers::of(device, &models::camera_mesh(style.photo, CAMERA_DEPTH)),
                 home: Buffers::of(device, &models::home_mesh(style.home)),
                 stem: Buffers::of(device, &models::stem_mesh(style.stem)),
@@ -513,8 +509,8 @@ fn drawn_cells(frame: &Frame, size: [u32; 2]) -> Vec<usize> {
             // On the globe, its cells are flat under the sphere, and its texture goes straight
             // where the latitudes don't, the more toward the poles
             let width = terrain.width();
-            let cos = (terrain.origin.meters() / (std::f64::consts::TAU * EARTH_RADIUS))
-                .clamp(1e-3, 1.0);
+            let cos =
+                (terrain.origin.meters() / (std::f64::consts::TAU * EARTH_RADIUS)).clamp(1e-3, 1.0);
             let toward_pole = 1.0 + (1.0 - cos * cos).sqrt() / cos;
             let mut cells = full;
             for (level, &off) in errors.iter().enumerate() {

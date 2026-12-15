@@ -1,19 +1,18 @@
-//! The scene on the GPU. Each view of a scene draws into its own image, with its own depth, in
-//! [`Renderer::prepare`]; [`Renderer::paint`] then copies that image into the host's frame, in the
-//! viewport the host set. The host keeps one renderer per device.
+//! The scene of `dronerefly-scene` on the GPU, with wgpu. Each view of a scene draws what its
+//! [`Frame`] says into its own image, with its own depth, in [`Renderer::prepare`];
+//! [`Renderer::paint`] then copies that image into the host's frame, in the viewport the host
+//! set. The host keeps one renderer per device, and needs no UI framework for it.
 
 use std::collections::HashMap;
 
 mod draw;
-mod frame;
 mod gpu;
 mod map;
 mod names;
 mod pipelines;
 mod view;
 
-pub use frame::{FlightLayer, Frame, LandPiece, Photos, Pose, Shot, Sky, Style, TrackShown};
-pub use map::MAP_TILE;
+use dronerefly_scene::Frame;
 use view::View;
 
 /// How far the camera's picture is from its lens, in units of the models: the aircraft is two

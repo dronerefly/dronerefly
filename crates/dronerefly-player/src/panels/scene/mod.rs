@@ -34,9 +34,9 @@ use dronerefly_scene::math;
 use dronerefly_scene::tiles::Sight;
 use dronerefly_scene::vector::style::Palette;
 use dronerefly_scene::{
-    FlightArc, FlightLayer, Frame, OrbitCamera, PathPoint, Photos, Pose, Renderer, Shot, Track,
-    TrackShown,
+    FlightArc, FlightLayer, Frame, OrbitCamera, PathPoint, Photos, Pose, Shot, Track, TrackShown,
 };
+use dronerefly_scene_wgpu::Renderer;
 use egui::{CursorIcon, PointerButton, Pos2, Rect, Sense, Ui};
 
 use self::flown::Flown;

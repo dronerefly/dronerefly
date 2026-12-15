@@ -7,6 +7,7 @@ members = [
     "crates/dronerefly-export",
     "crates/dronerefly-scene",
     "crates/dronerefly-scene-text",
+    "crates/dronerefly-scene-wgpu",
     "crates/dronerefly-player",
     "crates/dronerefly-player-js",
     "apps/cli",
@@ -40,6 +41,7 @@ dronerefly-session = { path = "crates/dronerefly-session" }
 dronerefly-export = { path = "crates/dronerefly-export" }
 dronerefly-scene = { path = "crates/dronerefly-scene" }
 dronerefly-scene-text = { path = "crates/dronerefly-scene-text" }
+dronerefly-scene-wgpu = { path = "crates/dronerefly-scene-wgpu" }
 dronerefly-player = { path = "crates/dronerefly-player" }
 chrono = { version = "0.4.45", features = ["serde"] }
 clap = { version = "4.6", features = ["derive", "env"] }

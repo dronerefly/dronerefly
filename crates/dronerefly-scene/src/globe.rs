@@ -437,14 +437,14 @@ impl Globe {
 
     /// The eye of a camera in the frame the shaders bend in: from where the sphere touches
     /// the land
-    pub(crate) fn eye_from_touch(&self, eye: DVec3) -> DVec3 {
+    pub fn eye_from_touch(&self, eye: DVec3) -> DVec3 {
         [eye[0] - self.at[0], eye[1] - self.at[1], eye[2]]
     }
 
     /// The uniforms the shaders bend with: how far the view is on the sphere, the sine and
     /// cosine of the latitude where it touches the land, and that place east on the world's
     /// square
-    pub(crate) fn uniform(&self) -> [f32; 4] {
+    pub fn uniform(&self) -> [f32; 4] {
         let [x, y] = self.touches();
         let (lat, _) = mercator_inverse(x, y);
         let (sin, cos) = lat.to_radians().sin_cos();

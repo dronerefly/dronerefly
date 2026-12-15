@@ -1,6 +1,6 @@
 //! Where the names of the map stand over the scene, kept steady as the view moves, and what
 //! the renderer draws of them. Each frame, [`Labels::place`] gives the names of a view and
-//! [`Labels::write`] their letters, which [`crate::Renderer::write`] takes. The scene has no
+//! [`Labels::write`] their letters, as a renderer draws them. The scene has no
 //! font: its host gives what lays the names out and writes them ([`Lettering`]).
 //!
 //! - a road's name stands only at anchors fixed along its road in its tile, a step apart, so
@@ -235,12 +235,9 @@ impl Viewing<'_> {
         if laid.values().map(HashMap::len).sum::<usize>() >= LAID_KEPT {
             laid.clear();
         }
-        let letters = Rc::new(self.lettering.measure(
-            self.id,
-            self.sight.scale,
-            &label.text,
-            label.kind,
-        ));
+        let lettering = &self.lettering;
+        let letters =
+            Rc::new(lettering.measure(self.id, self.sight.scale, &label.text, label.kind));
         laid.entry(label.kind)
             .or_default()
             .insert(label.text.clone(), letters.clone());
