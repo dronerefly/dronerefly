@@ -817,14 +817,14 @@ fn layers(
         let labels = Basemap::ALL.map(Basemap::label);
         let selected = Basemap::ALL
             .iter()
-            .position(|&b| b == view.scene.basemap)
+            .position(|&b| b == view.scene.basemap())
             .unwrap_or(0);
         // Two short choices: side by side, as they fit
         let picked = line(ui, "Style", &font, |ui| {
             widgets::segmented_sized(ui, &labels, selected, 12.0, widgets::COMPACT_HEIGHT)
         });
         if let Some(index) = picked {
-            view.scene.basemap = Basemap::ALL[index];
+            view.scene.set_basemap(Basemap::ALL[index]);
         }
     }
     let labels = Shown::ALL.map(Shown::label);
@@ -870,8 +870,8 @@ fn layers(
     };
     // In the scene, at their places
     heading(ui, "Scene", false);
-    if switch(ui, "Buildings", view.scene.show_buildings) {
-        view.scene.show_buildings = !view.scene.show_buildings;
+    if switch(ui, "Buildings", view.scene.shows_buildings()) {
+        view.scene.show_buildings(!view.scene.shows_buildings());
     }
     if switch(ui, "Camera", view.camera) {
         view.camera = !view.camera;

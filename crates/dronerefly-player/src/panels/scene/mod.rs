@@ -30,15 +30,14 @@ use std::sync::Arc;
 use dronerefly_flight_map::{Flown, Look, Photos, Pose, Shot};
 use dronerefly_map::camera::{LOWEST, TOP};
 use dronerefly_map::geo::Local;
-use dronerefly_map::globe::{self, Globe};
+use dronerefly_map::globe::Globe;
 use dronerefly_map::math;
-use dronerefly_map::store::{Skin, Sources, Store};
-use dronerefly_map::tiles::Sight;
+use dronerefly_map::store::Store;
 use dronerefly_map::vector::style::Palette;
 use dronerefly_map::view::{ease_in_out, FLAT, NEAREST, SWITCH};
 use dronerefly_map::{
-    Frame, Gestures, Grip, LineLayer, LineShown, Model, ModelLayer, OrbitCamera, PathPoint,
-    SymbolLayer, View,
+    Drawn, Frame, Gestures, Grip, LineLayer, LineShown, Model, ModelLayer, OrbitCamera, PathPoint,
+    Servers, SymbolLayer, View, Viewport,
 };
 use dronerefly_map_wgpu::Renderer;
 use dronerefly_model::FlightLog;
@@ -55,12 +54,6 @@ mod overlay;
 pub(crate) mod platform;
 mod traffic;
 
-/// How far the land goes from the camera's target before it is gone into the background, in
-/// times the camera's distance, and in meters at the least and at the most; and where it
-/// starts to fade, in shares of that and in times the distance at the least: never in view from
-/// the top
-const HORIZON: (f32, f32, f32) = (14.0, 4000.0, 100_000_000.0);
-const FADE: (f32, f32) = (0.3, 1.2);
 /// Seconds the follow camera takes to turn most of the way to the aircraft's heading: it
 /// follows the turns without the jitter of the heading
 const TURN_LAG: f32 = 0.5;
@@ -100,39 +93,12 @@ fn flatness(pitch: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Seconds the buildings take to rise from the ground, or to sink into it
-const RISE: f32 = 0.8;
-/// The meters per point at the target beyond which the buildings are specks, sunk and not
-/// fetched: about the zoom 13 of web maps in middle latitudes, 3.8 km away in a view 640 points
-/// high, looking straight down
-const BUILDINGS_SCALE: f32 = 5.0;
-
-/// How far the buildings have risen, from how far into their rise they are: fast, then slowing
-/// down to their heights
-fn rise(progress: f32) -> f32 {
-    let t = progress.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
-}
-
 /// The 3D view's state between frames
 pub struct SceneView {
     /// Names its image in the renderer
     id: u64,
-    elevation: Option<TileServer>,
-    imagery: Option<TileServer>,
-    /// The vector tiles, for the buildings
-    vector: Option<TileServer>,
-    /// Whether the buildings are shown, and how far they have risen since they were shown, or sunk
-    /// since they were hidden, from 0 to 1
-    pub show_buildings: bool,
-    risen: f32,
-    /// Whether the view is near enough for the buildings, as last drawn
-    buildings_near: bool,
     /// What the land is painted with
-    pub basemap: Basemap,
-    /// The tiles of the land around the camera, and its buildings, each with how far it has
-    /// risen since it came, from 0 to 1
-    store: Store,
+    basemap: Basemap,
     /// The flight opened, and its layer over the map: none without a position
     opened: Option<Arc<FlightLog>>,
     flight: Option<Flown>,
@@ -142,7 +108,7 @@ pub struct SceneView {
     /// Whether the flight was opened with the map, nothing shown before it: the camera is set
     /// on it at once, rather than flying there from where the map was
     opening: bool,
-    /// The map's view: its camera, and what moves it
+    /// The map's view: its camera and what moves it, its tiles, its buildings and its names
     map: View,
     /// How the camera moves with the aircraft, and the mode its camera was last set for
     pub mode: MapCamera,
@@ -150,8 +116,6 @@ pub struct SceneView {
     /// The follow camera's heading, smoothed, and how far the user turned it from there
     heading: Option<f32>,
     offset: f32,
-    /// The names of the map, as they were in the last frames
-    labels: dronerefly_map::labels::Labels,
     /// Whether the camera is asked to go to the whole track
     fit: bool,
     /// How much the track, its curtain and the aircraft show, from 0 to 1: they fade out on
@@ -177,33 +141,65 @@ impl SceneView {
         vector: Option<TileServer>,
     ) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        SceneView {
-            id: NEXT.fetch_add(1, Ordering::Relaxed),
+        let servers = Servers {
             elevation,
             imagery,
             vector,
-            show_buildings: true,
-            risen: 1.0,
-            buildings_near: true,
+        };
+        let platform = platform::ViewerPlatform::of(ctx);
+        let mut view = SceneView {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             basemap: Basemap::default(),
-            store: Store::new(platform::ViewerPlatform::of(ctx)),
             opened: None,
             flight: None,
             moved: false,
             opening: false,
-            map: View::new(),
+            map: View::new(platform, labels::typeface(), servers),
             mode: MapCamera::default(),
             applied: MapCamera::default(),
             heading: None,
             offset: 0.0,
-            labels: dronerefly_map::labels::Labels::new(labels::typeface()),
             fit: false,
             outside: 1.0,
             sunk_shots: None,
             models: Look::new(look::colors()),
             curtained: 1.0,
             look: [0.0; 2],
-        }
+        };
+        view.paint();
+        view
+    }
+
+    /// What the land is painted with
+    pub(super) fn basemap(&self) -> Basemap {
+        self.basemap
+    }
+
+    /// Paints the land with the imagery or as a map
+    pub(super) fn set_basemap(&mut self, basemap: Basemap) {
+        self.basemap = basemap;
+        self.paint();
+    }
+
+    /// The land as its basemap says, a map in the theme's palette
+    fn paint(&mut self) {
+        let palette = if theme::palette().dark {
+            Palette::Dark
+        } else {
+            Palette::Light
+        };
+        self.map
+            .paint((self.basemap == Basemap::Map).then_some(palette));
+    }
+
+    /// Whether the buildings are shown
+    pub(super) fn shows_buildings(&self) -> bool {
+        self.map.shows_buildings()
+    }
+
+    /// Shows the buildings, rising from the ground, or hides them, sinking into it
+    pub(super) fn show_buildings(&mut self, shown: bool) {
+        self.map.show_buildings(shown);
     }
 
     /// The photos sunk toward the land under them as the flight is, `risen` from 0 on it to 1
@@ -281,28 +277,22 @@ impl SceneView {
 
     /// The imagery draped on the land
     pub(super) fn imagery(&self) -> Option<&TileServer> {
-        self.imagery.as_ref()
+        self.map.imagery()
     }
 
     /// Another imagery, or none: its tiles come as the view needs them
     pub(super) fn set_imagery(&mut self, imagery: Option<TileServer>) {
-        if imagery != self.imagery {
-            self.imagery = imagery;
-            self.store.clear_imagery();
-        }
+        self.map.set_imagery(imagery);
     }
 
     /// Other vector tiles, or none: the map and the buildings made of them again as they come
     pub(super) fn set_vector(&mut self, vector: Option<TileServer>) {
-        if vector != self.vector {
-            self.vector = vector;
-            self.store.clear_vectors();
-        }
+        self.map.set_vector(vector);
     }
 
     /// The vector tiles of the map and the buildings
     pub(super) fn vector(&self) -> Option<&TileServer> {
-        self.vector.as_ref()
+        self.map.vector()
     }
 
     /// Whether the ground of the flight, tiles or buildings are on their way
@@ -310,33 +300,8 @@ impl SceneView {
         self.flight
             .as_ref()
             .is_some_and(|flight| flight.takeoff().is_none())
-            || self.store.is_busy()
-            || self.is_moving()
-            || self.map.is_gliding()
-            || self.map.is_flying()
+            || self.map.is_busy()
             || self.fit
-    }
-
-    /// Whether the buildings stand: shown, at any tilt; they rise and
-    /// sink only as they are switched
-    fn buildings_up(&self) -> bool {
-        self.show_buildings
-    }
-
-    /// Whether buildings are rising or sinking
-    fn is_moving(&self) -> bool {
-        let up = self.buildings_up();
-        let target = if up { 1.0 } else { 0.0 };
-        self.risen != target
-            || up
-                && self.store.standing().any(|built| {
-                    // Rising near, sinking from too high
-                    if self.buildings_near {
-                        built.risen < 1.0
-                    } else {
-                        built.risen > 0.0
-                    }
-                })
     }
 
     /// Back to the view of the whole track, in 2D or tilted as it was, the camera free again:
@@ -349,25 +314,13 @@ impl SceneView {
 
     /// Whether the land can be painted as a map: with vector tiles to paint it from
     pub(super) fn has_map(&self) -> bool {
-        self.vector.is_some()
-    }
-
-    /// Whether the land is painted as a map: asked for, with vector tiles to paint it from
-    fn is_map(&self) -> bool {
-        self.basemap == Basemap::Map && self.vector.is_some()
+        self.map.vector().is_some()
     }
 
     /// The servers whose tiles the scene shows, for their credits: the imagery unless the land
     /// is a map, and the vector tiles once the map or buildings come from them
     pub fn servers(&self) -> Vec<&TileServer> {
-        let map = self.is_map();
-        let vector = self.vector.as_ref().filter(|_| self.store.has_vectors());
-        self.imagery
-            .iter()
-            .filter(|_| !map)
-            .chain(self.elevation.iter())
-            .chain(vector)
-            .collect()
+        self.map.servers()
     }
 }
 
@@ -423,7 +376,7 @@ pub fn ui(ui: &mut Ui, view: &mut SceneView, rect: Rect, input: &Input) -> Optio
         view.flight = input.flight.and_then(Flown::of);
         view.moved = false;
         view.opening = view.map.camera().is_none();
-        view.store.forget_along();
+        view.map.land().0.forget_along();
     }
     let response = ui.allocate_rect(rect, Sense::click_and_drag());
     let painter = ui.painter().with_clip_rect(rect);
@@ -466,32 +419,6 @@ fn draw(
     let (now, dt) = (gestures.now, gestures.dt);
     // Whether something still moves by itself: the view is to be drawn again
     let mut again = false;
-    view.store.begin(now);
-    // The land along the track, whatever the view; once the takeoff's came, the flight is
-    // drawn, and the camera flies to it, unless the user moved it
-    let placed = flight.as_mut().is_some_and(|flight| {
-        profiling::scope!("keep_land");
-        flight.keep_land(
-            &mut view.store,
-            view.elevation.as_ref(),
-            input.path_key,
-            input.path,
-        )
-    });
-    if placed && view.map.camera().is_some() && !view.moved {
-        view.fit = true;
-    }
-    let track = flight.as_mut().map(|flight| {
-        profiling::scope!("track");
-        flight.track(&view.store, input.path_key, input.path)
-    });
-    let shots = flight
-        .as_mut()
-        .zip(track.as_ref())
-        .filter(|_| input.photos)
-        .map(|(flight, track)| flight.shots(&view.store, track))
-        .filter(|shots| !shots.is_empty());
-    let flight = flight.map(|flight| &*flight);
     // As on web maps: a drag pans, and turns and tilts with a modifier or another button, up to
     // the top where the map is in 2D. Locked on the aircraft, the camera doesn't pan: every
     // drag turns it around the aircraft.
@@ -505,35 +432,64 @@ fn draw(
         (false, false) => Grip::Held,
     };
     let size = rect.size();
+    let pixels_per_point = ui.ctx().pixels_per_point();
+    let viewport = Viewport {
+        origin: rect.min.into(),
+        size: [size.x, size.y],
+        scale: pixels_per_point,
+    };
     // A new camera in the flight's frame, or around 0° north and 0° east without one; else the
     // frame where the camera looks
-    let local = view.map.begin(gestures, grip, [size.x, size.y], || {
-        flight.map_or_else(Local::default, Flown::local)
+    let local = view.map.begin(gestures, grip, &viewport, || {
+        flight
+            .as_ref()
+            .map_or_else(Local::default, |flight| flight.local())
     });
+    // The land along the track, whatever the view; once the takeoff's came, the flight is
+    // drawn, and the camera flies to it, unless the user moved it
+    let placed = flight.as_mut().is_some_and(|flight| {
+        profiling::scope!("keep_land");
+        let (store, elevation) = view.map.land();
+        flight.keep_land(store, elevation, input.path_key, input.path)
+    });
+    if placed && view.map.camera().is_some() && !view.moved {
+        view.fit = true;
+    }
+    let track = flight.as_mut().map(|flight| {
+        profiling::scope!("track");
+        flight.track(view.map.store(), input.path_key, input.path)
+    });
+    let shots = flight
+        .as_mut()
+        .zip(track.as_ref())
+        .filter(|_| input.photos)
+        .map(|(flight, track)| flight.shots(view.map.store(), track))
+        .filter(|shots| !shots.is_empty());
+    let flight = flight.map(|flight| &*flight);
     let farthest = view.map.farthest();
-    let store = &view.store;
-    // The land at a place of the world, and under a point of the view: none where it isn't
-    // there yet
-    let land = |world: [f64; 2]| store.land_at(world);
-    let land_under = |east: f64, north: f64| store.land_at(local.to_world(east, north));
+    // The land under a point of the view, from its tiles: none where it isn't there yet
+    let land_under =
+        |store: &Store, east: f64, north: f64| store.land_at(local.to_world(east, north));
     // The whole track, or the flight's area until it is drawn: tilted, or straight down where
     // the map is in 2D. Without a flight, the whole world straight down.
-    let whole = || match (flight, &track) {
-        (Some(flight), Some(track)) => flight.fit(&local, track, &land_under),
+    let whole = |store: &Store| match (flight, &track) {
+        (Some(flight), Some(track)) => {
+            flight.fit(&local, track, &|east, north| land_under(store, east, north))
+        }
         _ => {
             let [east, north] = local.to_local(0.0, 0.0);
             OrbitCamera::top([east, north, 0.0], farthest)
         }
     };
     // Where the land isn't there yet, nothing stands in the way
-    let land_at = |point: [f32; 3]| {
-        land_under(f64::from(point[0]), f64::from(point[1])).unwrap_or(f32::NEG_INFINITY)
+    let land_at = |store: &Store, point: [f32; 3]| {
+        land_under(store, f64::from(point[0]), f64::from(point[1])).unwrap_or(f32::NEG_INFINITY)
     };
     view.map.start(whole);
     // The map going from 2D to 3D or back: no move of the user's
     let still = view.map.is_gliding();
     // A move of the user's stops the camera's flight where it is
-    if view.map.handle(&land) {
+    if view.map.handle() {
         view.moved = true;
         view.opening = false;
     }
@@ -560,10 +516,11 @@ fn draw(
         view.fit = true;
     }
     if std::mem::take(&mut view.fit) {
+        let whole = whole(view.map.store());
         if std::mem::take(&mut view.opening) {
-            view.map.show(whole());
+            view.map.show(whole);
         } else {
-            view.map.fly_to(whole());
+            view.map.fly_to(whole);
         }
     }
     view.map.animate();
@@ -572,8 +529,9 @@ fn draw(
     // its layer, in the view's for the camera
     let flown = flight.zip(track.as_ref());
     let mut pose =
-        flown.and_then(|(flight, track)| flight.pose(&view.store, track, input.playhead));
-    let home = flown.and_then(|(flight, track)| flight.home(&view.store, track, input.playhead));
+        flown.and_then(|(flight, track)| flight.pose(view.map.store(), track, input.playhead));
+    let home =
+        flown.and_then(|(flight, track)| flight.home(view.map.store(), track, input.playhead));
     // The nearby obstacles as arcs of the aircraft, but from its own camera
     let obstacles = input
         .obstacles
@@ -600,7 +558,7 @@ fn draw(
         // targets of the same view would move the eye in and out on the way
         view.map.stop_flight();
         match view.mode {
-            MapCamera::Free => view.map.free(&land),
+            MapCamera::Free => view.map.free(),
             MapCamera::Fpv | MapCamera::Pilot => view.map.ease(),
             MapCamera::Follow => {
                 view.map.ease();
@@ -639,7 +597,7 @@ fn draw(
         view.map.set_camera(camera);
     }
     // The free camera's target on the land: as a 2D map, and at rest where it is under it
-    view.map.settle(&land);
+    view.map.settle();
     // In the aircraft's place, looking where its camera looks, else ahead of it
     if let (Some(pose), true) = (aircraft, fpv) {
         let (pitch, yaw) = pose
@@ -647,7 +605,11 @@ fn draw(
             .map_or((FPV_PITCH, pose.yaw), |(pitch, yaw)| (-pitch, yaw));
         // Never under the land, where the log or the elevation is off: on it, where it was
         let at = pose.position;
-        let eye = [at[0], at[1], at[2].max(land_at(at) + FPV_CLEARANCE)];
+        let eye = [
+            at[0],
+            at[1],
+            at[2].max(land_at(view.map.store(), at) + FPV_CLEARANCE),
+        ];
         view.map.set_camera(OrbitCamera::looking_from(
             math::wide(eye),
             (yaw + view.look[0]).rem_euclid(std::f32::consts::TAU),
@@ -661,12 +623,12 @@ fn draw(
         .filter(|_| view.mode == MapCamera::Pilot)
         .and_then(|(flight, track)| {
             let first = track.points.first()?;
-            let start = flight.pose(&view.store, track, first.t)?;
+            let start = flight.pose(view.map.store(), track, first.t)?;
             let (east, north) = start.yaw.sin_cos();
             let [x, y, z] = first.position;
             let at = [x - east * PILOT_BACK, y - north * PILOT_BACK, z];
             let at = local.place(&track.origin).apply(at);
-            let ground = Some(land_at(at)).filter(|h| h.is_finite());
+            let ground = Some(land_at(view.map.store(), at)).filter(|h| h.is_finite());
             Some([at[0], at[1], ground.unwrap_or(start.floor) + PILOT_EYES])
         });
     // From the pilot's eyes, looking at the aircraft
@@ -681,11 +643,6 @@ fn draw(
             math::length(to).max(NEAREST),
         ));
     }
-    // The camera the frame is drawn from: never under the land, eased from the last one where
-    // it changed. The aircraft's own camera is where the aircraft was, only raised onto the
-    // land.
-    let camera = view.map.end(&land)?;
-    again |= view.map.is_moving();
     // The track and the aircraft fade out on the way into the aircraft's place, in on the way
     // out, as long as the view takes
     let goal = if fpv { 0.0 } else { 1.0 };
@@ -709,6 +666,28 @@ fn draw(
     let curtained = ease_in_out(f64::from(view.curtained)) as f32;
     // In the aircraft's place, once the view has come there
     let inside = fpv && view.outside <= 0.0;
+    // The base map from the view's camera: never under the land, eased from the last camera
+    // where it changed. The aircraft's own camera is where the aircraft was, only raised onto
+    // the land. Over the imagery, the land seen from the air under its sky; from far, the globe
+    // in black space among the stars, its air a band around it
+    view.paint();
+    let map = view.map.painted();
+    let mut style = look::style();
+    if map.is_none() {
+        style.sky = Some(look::sky(pixels_per_point));
+    }
+    let Drawn { mut frame, names } = {
+        profiling::scope!("map");
+        view.map.frame(style)?
+    };
+    again |= view.map.is_moving();
+    let camera = frame.camera;
+    // Far out, the globe, which turns into Mercator as the view nears zoom 12
+    let globe = Globe {
+        local,
+        transition: frame.globe,
+        at: [camera.target[0], camera.target[1]],
+    };
     // Near the top the scene flattens into a 2D map
     let stands = if inside {
         1.0
@@ -723,70 +702,6 @@ fn draw(
     };
     let shots = shots.map(|shots| view.sunk_shots(shots, stands));
 
-    // Seen from too high, the buildings are specks: they sink, and none is fetched. Those
-    // built are kept, to rise again as the view comes near
-    view.buildings_near = camera.meters_per_point(size.y) <= BUILDINGS_SCALE;
-    // The buildings rise as they come and as they are shown, and sink as they are hidden
-    if view.is_moving() {
-        let step = dt / RISE;
-        let target = if view.buildings_up() { 1.0 } else { 0.0 };
-        view.risen += (target - view.risen).clamp(-step, step);
-        let towards = if view.buildings_near { step } else { -step };
-        for built in view.store.standing_mut() {
-            built.risen = (built.risen + towards).clamp(0.0, 1.0);
-        }
-        again = true;
-    }
-
-    let pixels_per_point = ui.ctx().pixels_per_point();
-    let pixels = [
-        (size.x * pixels_per_point).round().max(1.0) as u32,
-        (size.y * pixels_per_point).round().max(1.0) as u32,
-    ];
-    // The land the camera sees, painted with the map or imagery, and the buildings near it
-    let palette = if theme::palette().dark {
-        Palette::Dark
-    } else {
-        Palette::Light
-    };
-    let map = view.is_map().then_some(palette);
-    let skin = match (map, &view.vector, &view.imagery) {
-        (Some(palette), Some(server), _) => Skin::Map(server, palette, pixels_per_point),
-        (None, _, Some(server)) => Skin::Imagery(server),
-        _ => Skin::Bare,
-    };
-    let sources = Sources {
-        elevation: view.elevation.as_ref(),
-        skin,
-    };
-    let fog = fog(&camera);
-    // Far out, the globe, which turns into Mercator as the view nears zoom 12
-    let globe = Globe {
-        local,
-        transition: globe::transition(&local, camera.meters_per_point(size.y)),
-        at: [camera.target[0], camera.target[1]],
-    };
-    let sight = Sight {
-        camera: &camera,
-        size: pixels,
-        local: &local,
-        reach: fog[1],
-        globe: globe.transition,
-    };
-    let land = {
-        profiling::scope!("land");
-        view.store.land(&sight, &sources)
-    };
-    if let (Some(vector), true) = (&view.vector, view.show_buildings && view.buildings_near) {
-        profiling::scope!("buildings");
-        view.store
-            .raise(&local, &camera, vector, view.elevation.as_ref());
-    }
-    let names = if map.is_some() {
-        view.store.labels(&land)
-    } else {
-        Vec::new()
-    };
     // From the aircraft, the view as from its camera: no track
     let shown = if inside {
         LineShown::Hidden
@@ -854,56 +769,28 @@ fn draw(
             symbols: view.models.marks(photos, pixels_per_point),
         })
         .collect();
-    let frame = Frame {
-        // The track, sunk onto the land seen from the top, without its curtain from the
-        // aircraft's own camera
-        lines: track
-            .iter()
-            .map(|track| LineLayer {
-                line: track.clone(),
-                shown,
-                style: {
-                    let mut style = look::track(pixels_per_point);
-                    style.curtain_shown = if inside {
-                        0.0
-                    } else {
-                        stands * outside * curtained
-                    };
-                    style.shown = outside;
-                    style.risen = stands;
-                    style
-                },
-            })
-            .collect(),
-        models,
-        symbols,
-        fog: Some(fog),
-        local,
-        map,
-        land,
-        buildings: view
-            .store
-            .standing()
-            .filter(|built| !built.buildings.mesh.indices.is_empty())
-            .map(|built| {
-                let risen = rise(built.risen.min(view.risen));
-                (built.buildings.clone(), risen)
-            })
-            .filter(|(_, risen)| *risen > 0.0)
-            .collect(),
-        camera,
-        size: pixels,
-        globe: globe.transition,
-        style: {
-            let mut style = look::style();
-            // Over the imagery, the land seen from the air under its sky; from far, the globe
-            // in black space among the stars, its air a band around it
-            if map.is_none() {
-                style.sky = Some(look::sky(pixels_per_point));
-            }
-            style
-        },
-    };
+    // The track, sunk onto the land seen from the top, without its curtain from the aircraft's
+    // own camera
+    frame.lines = track
+        .iter()
+        .map(|track| LineLayer {
+            line: track.clone(),
+            shown,
+            style: {
+                let mut style = look::track(pixels_per_point);
+                style.curtain_shown = if inside {
+                    0.0
+                } else {
+                    stands * outside * curtained
+                };
+                style.shown = outside;
+                style.risen = stands;
+                style
+            },
+        })
+        .collect();
+    frame.models = models;
+    frame.symbols = symbols;
     painter.add(egui_wgpu::Callback::new_paint_callback(
         rect,
         SceneCallback {
@@ -912,24 +799,8 @@ fn draw(
             frame,
         },
     ));
-
-    if let Some(palette) = map {
-        let height = |world: [f64; 2]| view.store.land_at(world);
-        profiling::scope!("labels");
-        let fading = labels::draw(
-            &mut view.labels,
-            painter,
-            rect,
-            view.id,
-            &camera,
-            &globe,
-            &height,
-            fog,
-            palette,
-            &names,
-            now,
-        );
-        again |= fading;
+    if let Some(names) = names {
+        labels::paint(painter, rect, view.id, names);
     }
     if again {
         ui.ctx().request_repaint();
@@ -988,17 +859,6 @@ fn draw(
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     None
-}
-
-/// The two distances from the camera's target between which the land fades into the
-/// background: farther as the camera goes up, never nearer than the horizon the eye sees, so
-/// that the air fades the land, not the end of it
-fn fog(camera: &OrbitCamera) -> [f32; 2] {
-    let (times, least, most) = HORIZON;
-    let height = f64::from(camera.distance * camera.pitch.sin().max(0.0));
-    let horizon = (2.0 * dronerefly_map::geo::EARTH_RADIUS * height).sqrt() as f32;
-    let end = (camera.distance * times).max(horizon).clamp(least, most);
-    [(end * FADE.0).max(camera.distance * FADE.1).min(end), end]
 }
 
 /// Draws the scene's image in `prepare`, then copies it into egui's frame in `paint`
@@ -1090,31 +950,6 @@ mod tests {
         assert_eq!(flat[0].position, [1.0, 2.0, 500.0]);
         assert!(Arc::ptr_eq(&view.sunk_shots(shots.clone(), 0.0), &flat));
         assert_eq!(view.sunk_shots(shots, 0.5)[0].position[2], 550.0);
-    }
-
-    #[test]
-    fn the_land_goes_farther_as_the_camera_goes_up() {
-        let near = fog(&OrbitCamera::fit([0.0; 3], 20.0));
-        let far = fog(&OrbitCamera::top([0.0; 3], 20_000.0));
-        assert!(near[1] >= HORIZON.1);
-        assert!(far[1] > near[1] && far[1] <= HORIZON.2);
-        // It fades out of the view from the top
-        assert!(far[0] > 20_000.0);
-        assert!(near[0] < near[1] && far[0] < far[1]);
-    }
-
-    #[test]
-    fn the_land_goes_on_to_the_horizon_the_eye_sees() {
-        // A kilometer away, looking down at 30°: the eye 500 m up sees 80 km away
-        let camera = OrbitCamera {
-            target: [0.0; 3],
-            yaw: 0.0,
-            pitch: 0.52,
-            distance: 1000.0,
-        };
-        let [start, end] = fog(&camera);
-        assert!(end > 75_000.0, "{end}");
-        assert!(start < end);
     }
 
     #[test]

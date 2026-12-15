@@ -350,9 +350,13 @@ impl ViewerApp {
             self.jobs.spawn(async move { Done::Read(read.await) });
         }
         self.open_at = var_os("VIEWER_AT").and_then(|t| t.to_str()?.parse().ok());
-        // The open layout's map in 3D, or in 2D with 0
+        // The open layout's map in 3D, or in 2D with 0; and with it the camera asked for, again:
+        // the layout's 2D left the aircraft's and the pilot's for the free one
         if let Some(three_d) = var_os("VIEWER_3D") {
-            let params = json!({ "three_d": three_d != "0" });
+            let mut params = json!({ "three_d": three_d != "0" });
+            if let Some(camera) = var_os("VIEWER_CAMERA").and_then(|c| c.into_string().ok()) {
+                params["camera"] = json!(camera);
+            }
             let _ = self.viewer.execute(Call::new("map_view_set", params));
         }
         let window = screenshot_window();

@@ -1,14 +1,9 @@
-//! The names of the map over the scene: `dronerefly_map::labels` places them and writes
-//! them in the viewer's fonts, and the scene's renderer draws them over the scene's image.
+//! The names of the map over the scene: the map's view places them and writes them in the
+//! viewer's fonts, and the scene's renderer draws them over the scene's image.
 
 use std::sync::OnceLock;
 
-use dronerefly_map::geo::TileId;
-use dronerefly_map::globe::Globe;
-use dronerefly_map::labels::{Labels, Names, Sight};
-use dronerefly_map::vector::drawing::Label;
-use dronerefly_map::vector::style::Palette;
-use dronerefly_map::OrbitCamera;
+use dronerefly_map::labels::Names;
 use dronerefly_map_text::Typeface;
 use dronerefly_map_wgpu::Renderer;
 use egui::Rect;
@@ -23,41 +18,12 @@ pub(super) fn typeface() -> Typeface {
         .clone()
 }
 
-/// Draws the names of the map over the scene `id` in `rect`: see [`Labels::place`]. Gives
-/// whether to draw again: some are still fading, or wait to be placed.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn draw(
-    labels: &mut Labels,
-    painter: &egui::Painter,
-    rect: Rect,
-    id: u64,
-    camera: &OrbitCamera,
-    globe: &Globe,
-    height_at: &dyn Fn([f64; 2]) -> Option<f32>,
-    fog: [f32; 2],
-    palette: Palette,
-    names: &[(TileId, Label)],
-    now: f64,
-) -> bool {
-    let sight = Sight {
-        origin: rect.min.into(),
-        size: [rect.width(), rect.height()],
-        scale: painter.ctx().pixels_per_point(),
-        camera,
-        globe,
-        height_at,
-        fog,
-        palette,
-    };
-    let placed = labels.place(&sight, names, now);
+/// Draws the names of the map, as its view wrote them, over the scene `id` in `rect`
+pub(super) fn paint(painter: &egui::Painter, rect: Rect, id: u64, names: Names) {
     painter.add(egui_wgpu::Callback::new_paint_callback(
         rect,
-        NamesCallback {
-            id,
-            names: labels.write(&sight, &placed),
-        },
+        NamesCallback { id, names },
     ));
-    placed.again
 }
 
 /// Puts the names on the GPU in `prepare`, then draws them over the scene's image in `paint`

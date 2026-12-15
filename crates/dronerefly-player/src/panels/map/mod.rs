@@ -447,20 +447,20 @@ impl MapView {
 
     /// Whether the 3D map shows the buildings
     pub fn buildings(&self) -> bool {
-        self.scene.show_buildings
+        self.scene.shows_buildings()
     }
 
     pub fn set_buildings(&mut self, shown: bool) {
-        self.scene.show_buildings = shown;
+        self.scene.show_buildings(shown);
     }
 
     /// What the land is painted with
     pub fn basemap(&self) -> Basemap {
-        self.scene.basemap
+        self.scene.basemap()
     }
 
     pub fn set_basemap(&mut self, basemap: Basemap) {
-        self.scene.basemap = basemap;
+        self.scene.set_basemap(basemap);
     }
 
     /// Whether the map is in 3D: its camera tilted, by the user or from the controls; in 2D

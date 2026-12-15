@@ -40,4 +40,4 @@ pub use model::{Model, ModelLayer, ModelLook, ModelSize, Part, Stem};
 pub use server::TileServer;
 pub use symbol::{Disc, Symbol, SymbolLayer};
 pub use tiles::{Draped, ImageTile, MapTile, Piece, MAP_TILE};
-pub use view::{Drag, Gestures, Grip, View};
+pub use view::{Drag, Drawn, Gestures, Grip, Servers, View, Viewport};

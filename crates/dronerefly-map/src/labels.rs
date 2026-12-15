@@ -913,12 +913,12 @@ impl Line {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Writes nothing, each letter as wide as the name is high
     #[derive(Debug)]
-    struct Blank;
+    pub(crate) struct Blank;
 
     impl Lettering for Blank {
         fn begin(&self, _: u64, _: Palette) {}
