@@ -6,12 +6,12 @@
 //! needs them and forgotten once no longer seen; near, the buildings rise from them; the land
 //! fades into the background toward the horizon, and far out it is the globe.
 //!
-//! Its host reads its own input into [`Gestures`] and puts a frame together in steps, each
-//! of them the view's: [`View::begin`], [`View::start`], [`View::handle`], [`View::animate`],
-//! [`View::settle`] and [`View::frame`], which gives the base map as a [`Frame`] and its names.
-//! Between them the host sets what it wants of the camera; to the frame it adds its lines, its
-//! models and its symbols. What it draws over the image with its own UI, it places with the
-//! frame's [`Projector`].
+//! Its host reads its own input into [`Gestures`] and puts a frame together in four steps:
+//! [`View::begin`], [`View::start`] with the first camera, [`View::advance`] with the
+//! camera's viewpoint ([`Viewpoint`]: the user's, a place it follows, someone's eyes), and
+//! [`View::frame`], which gives the base map as a [`Frame`] and its names. To the frame the
+//! host adds its lines, its models and its symbols. What it draws over the image with its own
+//! UI, it places with the frame's [`Projector`].
 //!
 //! The view is measured in a frame of its own, set again each frame where its camera looks: the
 //! map is at the scale of where the view is, and in full precision near it.
@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 pub use gestures::{Drag, Gestures};
 pub use projector::Projector;
-pub use rig::{ease_in_out, Grip, FLAT, NEAREST, SWITCH, TILT};
+pub use rig::{ease_in_out, Eyes, Followed, Viewpoint, FLAT, NEAREST, SWITCH, TILT};
 
 use crate::camera::OrbitCamera;
 use crate::frame::{Frame, Style};
@@ -345,41 +345,19 @@ impl View {
         self.rig.fly_to(camera);
     }
 
-    /// Leaves a flight of the camera where it is
-    pub fn stop_flight(&mut self) {
-        self.rig.stop_flight();
-    }
-
-    /// The view eased from the camera it shows to the one it is given next, rather than cut
-    /// to it
-    pub fn ease(&mut self) {
-        self.rig.ease();
-    }
-
-    /// The camera the user's again, from one that was held or someone's eyes, the view where
-    /// it is. Eyes that looked up, as a pilot's at an aircraft, ease down to the camera that
-    /// looks from there. Its target goes from what it was held on, or ahead of the eyes, to the
-    /// land in the middle of the view, the eye where it is: the view doesn't move, and the
-    /// first pan, which keeps the target on the land, doesn't drop it there.
-    pub fn free(&mut self) {
-        let store = &self.store;
-        self.rig.free(&|world| store.land_at(world));
-    }
-
     /// Starts a frame of the view where it is on its host's surface, at the time of the user's
-    /// moves, with those moves and how they take the camera. The view's frame is set again
-    /// where the camera looks, or before its first camera where `home` says; it is given back.
+    /// moves, with those moves. The view's frame is set again where the camera looks, or
+    /// before its first camera where `home` says; it is given back.
     pub fn begin(
         &mut self,
         gestures: &Gestures,
-        grip: Grip,
         viewport: &Viewport,
         home: impl FnOnce() -> Local,
     ) -> Local {
         self.viewport = *viewport;
         self.again = false;
         self.store.begin(gestures.now);
-        self.rig.begin(gestures, grip, viewport.size, home)
+        self.rig.begin(gestures, viewport.size, home)
     }
 
     /// The first camera, from `whole`, which is given the view's tiles for the land's heights,
@@ -390,26 +368,20 @@ impl View {
         self.rig.start(|| whole(store));
     }
 
-    /// Takes the user's moves of the frame: a drag pans, and turns and tilts with a modifier or
-    /// another button, up to the top where the map is in 2D; held on its target, the camera
-    /// doesn't pan: every drag turns it around it. A pan let go goes on by itself, and a zoom
-    /// goes toward the land under the pointer. True where the user moved the view: a flight of
-    /// the camera stops where it is.
-    pub fn handle(&mut self) -> bool {
+    /// Moves the camera for the frame, from the viewpoint its host gives. The user's moves
+    /// first: a drag
+    /// pans, and turns and tilts with a modifier or another button, up to the top where the
+    /// map is in 2D; a pan let go goes on by itself, and a zoom goes toward the land under the
+    /// pointer. Then the camera's own: a step further on its flight to another, and to 2D or
+    /// to 3D. Then its viewpoint: held on a place it follows, every drag turns it around
+    /// it and it turns with it; from someone's eyes, a drag looks around from where they are.
+    /// From another viewpoint than in the last frame, the view eases to its new camera. The
+    /// free camera's target comes onto the land, at once as a 2D map, and at rest as the land
+    /// under it arrives. True where the user moved the view: a flight of the camera stops
+    /// where it is.
+    pub fn advance(&mut self, viewpoint: &Viewpoint) -> bool {
         let store = &self.store;
-        self.rig.handle(&|world| store.land_at(world))
-    }
-
-    /// The camera a step further on its flight to another, and to 2D or to 3D
-    pub fn animate(&mut self) {
-        self.rig.animate();
-    }
-
-    /// The free camera's target onto the land: at once as a 2D map, and at rest where it is
-    /// under the land, coming up onto it with the eye as the land under it arrives
-    pub fn settle(&mut self) {
-        let store = &self.store;
-        self.rig.settle(&|world| store.land_at(world));
+        self.rig.advance(viewpoint, &|world| store.land_at(world))
     }
 
     /// Ends the frame: what the view draws, none before it was started. The camera is never
@@ -569,11 +541,9 @@ mod tests {
             size: [800.0, 600.0],
             scale: 2.0,
         };
-        view.begin(&gestures, Grip::Free, &viewport, || Local::new(45.0, 6.0));
+        view.begin(&gestures, &viewport, || Local::new(45.0, 6.0));
         view.start(|_| OrbitCamera::fit([0.0; 3], 500.0));
-        view.handle();
-        view.animate();
-        view.settle();
+        view.advance(&Viewpoint::Free);
         view.frame(style()).unwrap()
     }
 

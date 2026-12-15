@@ -1,12 +1,14 @@
 //! The camera of a view and what moves it: the user's moves, the pan going on by itself, the
-//! tilt to 2D and back, the turn north up, the flight to another camera, the view eased from one
-//! camera to the next. It knows the land only as a height at a place of the world, where it is
-//! there: [`super::View`] gives it its tiles'.
+//! tilt to 2D and back, the turn north up, the flight to another camera, the viewpoint its host
+//! gives it ([`Viewpoint`]: a place it follows, someone's eyes), the view eased from one camera to the
+//! next. It knows the land only as a height at a place of the world, where it is there:
+//! [`super::View`] gives it its tiles'.
 
 use super::coast;
 use super::gestures::{Drag, Gestures};
 use crate::camera::{turn_toward, FlightArc, OrbitCamera, FOV_Y, LOWEST, TOP};
 use crate::geo::Local;
+use crate::math::Vec3;
 use crate::{globe, math};
 
 /// The nearest the camera goes to its target, in meters; the farthest, the whole globe in the
@@ -52,9 +54,79 @@ pub fn ease_in_out(t: f64) -> f64 {
     }
 }
 
+/// Seconds the camera takes to turn most of the way to the heading of what it follows: it
+/// follows the turns without the jitter of the heading
+const TURN_LAG: f32 = 0.5;
+/// The farthest the camera starts from what it follows, in meters
+const FOLLOW_DISTANCE: f32 = 200.0;
+/// The steepest someone's eyes look up or down, short of the top, where the view would flatten
+/// as a 2D map
+const EYES_STEEPEST: f32 = TOP - 2.0 * FLAT;
+/// Seconds eyes the user turned take to turn most of the way back to where they look, once
+/// let go
+const LOOK_BACK: f32 = 0.12;
+
+/// A place the camera follows
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Followed {
+    /// In the view's frame, its height above the sea
+    pub at: Vec3,
+    /// Where it heads, in radians clockwise from the north: the camera turns with it
+    pub heading: f32,
+}
+
+/// Someone's eyes the view is seen from
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Eyes {
+    /// Where they are, in the view's frame, their height above the sea
+    pub at: Vec3,
+    /// Where they look, in radians clockwise from the north
+    pub yaw: f32,
+    /// How far down they look, in radians, as a camera's tilt: up below 0
+    pub pitch: f32,
+    /// Meters to what they look at: the camera's target, should the user take it back
+    pub ahead: f32,
+}
+
+/// Where the view is seen from in a frame. Its host names what it follows and whose eyes it
+/// sees from with an `id` of its own: the view eases to the camera of another.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub enum Viewpoint {
+    /// The user's: a drag pans, or turns and tilts; a zoom goes toward the pointer
+    #[default]
+    Free,
+    /// Held on a place it follows, turning with it: every drag turns and tilts around it, a
+    /// zoom goes toward it. Without the place yet, held where it is.
+    Follow { id: u32, at: Option<Followed> },
+    /// Someone's eyes, at their place: a drag looks around from there until it is let go.
+    /// Without them yet, where it is.
+    Eyes { id: u32, at: Option<Eyes> },
+}
+
+impl Viewpoint {
+    /// How the user's moves take the camera
+    fn grip(&self) -> Grip {
+        match self {
+            Viewpoint::Free => Grip::Free,
+            Viewpoint::Follow { .. } => Grip::Held,
+            Viewpoint::Eyes { .. } => Grip::Eyes,
+        }
+    }
+
+    /// What tells it from another: the same from one frame to the next unless the host gives
+    /// the camera another
+    fn key(&self) -> (Grip, u32) {
+        match self {
+            Viewpoint::Free => (Grip::Free, 0),
+            Viewpoint::Follow { id, .. } => (Grip::Held, *id),
+            Viewpoint::Eyes { id, .. } => (Grip::Eyes, *id),
+        }
+    }
+}
+
 /// How the user's moves take the camera
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum Grip {
+enum Grip {
     /// A drag pans, or turns and tilts; a zoom goes toward the pointer
     #[default]
     Free,
@@ -132,6 +204,14 @@ pub struct Rig {
     /// the view in points, and whether something moves by itself, so that it is drawn again
     input: Gestures,
     grip: Grip,
+    /// The viewpoint of the last frame
+    applied: (Grip, u32),
+    /// The heading of what it follows, smoothed, and how far the user turned it from there
+    heading: Option<f32>,
+    offset: f32,
+    /// From someone's eyes, how far a drag turned the view from where they look, right and
+    /// down, in radians: back to none once let go
+    look: [f32; 2],
     size: [f32; 2],
     again: bool,
     /// Whether the camera was tilting to 2D or to 3D, or turning north up, when the frame
@@ -174,6 +254,10 @@ impl Rig {
             local: Local::default(),
             input: Gestures::default(),
             grip: Grip::default(),
+            applied: (Grip::Free, 0),
+            heading: None,
+            offset: 0.0,
+            look: [0.0; 2],
             size,
             again: false,
             still: false,
@@ -343,14 +427,9 @@ impl Rig {
         self.fly = Some(Fly::to(from, self.dressed(camera), self.farthest));
     }
 
-    /// Leaves a flight of the camera where it is
-    pub fn stop_flight(&mut self) {
-        self.fly = None;
-    }
-
     /// The view eased from the camera it shows to the one it is given next, rather than cut
     /// to it
-    pub fn ease(&mut self) {
+    fn ease(&mut self) {
         self.switch = self.shown.map(|shown| (shown, None));
     }
 
@@ -360,7 +439,7 @@ impl Rig {
     /// land in the middle of the view, the eye where it is: the view doesn't move, and the
     /// first pan, which keeps the target on the land, doesn't drop it there. `land` gives the
     /// height of the land at a place of the world, where it is there.
-    pub fn free(&mut self, land: &impl Fn([f64; 2]) -> Option<f32>) {
+    fn free(&mut self, land: &impl Fn([f64; 2]) -> Option<f32>) {
         self.switch = None;
         let Some(camera) = &mut self.camera else {
             return;
@@ -387,18 +466,16 @@ impl Rig {
         }
     }
 
-    /// Starts a frame on a view `size` points wide and high, with the user's moves on it and
-    /// how they take the camera. The view's frame is set again where the camera looks, or
-    /// before its first camera where `home` says; it is given back.
+    /// Starts a frame on a view `size` points wide and high, with the user's moves on it. The
+    /// view's frame is set again where the camera looks, or before its first camera where
+    /// `home` says; it is given back.
     pub fn begin(
         &mut self,
         gestures: &Gestures,
-        grip: Grip,
         size: [f32; 2],
         home: impl FnOnce() -> Local,
     ) -> Local {
         self.input = *gestures;
-        self.grip = grip;
         self.size = size;
         self.again = false;
         self.still = self.glide.is_some();
@@ -467,13 +544,89 @@ impl Rig {
         self.local = to;
     }
 
+    /// Moves the camera for the frame, from the viewpoint its host gives: the user's moves, the camera's
+    /// own, then what it follows or whose eyes it is. `land` gives the height of the land at
+    /// a place of the world, where it is there. True where the user moved the view.
+    pub fn advance(
+        &mut self,
+        viewpoint: &Viewpoint,
+        land: &impl Fn([f64; 2]) -> Option<f32>,
+    ) -> bool {
+        self.grip = viewpoint.grip();
+        let touched = self.handle(land);
+        self.animate();
+        self.take(viewpoint, land);
+        touched
+    }
+
+    /// The camera at the viewpoint its host gives. From another than in the last frame, the
+    /// view eases to its new camera from where the old one left it; the free camera stays
+    /// where the view is: nothing to ease, and easing between two targets of the same view
+    /// would move the eye in and out on the way.
+    fn take(&mut self, viewpoint: &Viewpoint, land: &impl Fn([f64; 2]) -> Option<f32>) {
+        if self.applied != viewpoint.key() {
+            self.fly = None;
+            match viewpoint {
+                Viewpoint::Free => self.free(land),
+                Viewpoint::Eyes { .. } => self.ease(),
+                Viewpoint::Follow { at, .. } => {
+                    self.ease();
+                    // Turning from where it looks: at the angle it is from the heading of
+                    // what it follows, from over it where eyes looked up at it
+                    if let Some(camera) = &mut self.camera {
+                        camera.pitch = camera.pitch.max(LOWEST);
+                        camera.distance = camera.distance.min(FOLLOW_DISTANCE);
+                    }
+                    self.heading = at.map(|followed| followed.heading);
+                }
+            }
+            self.applied = viewpoint.key();
+        }
+        if let (
+            Viewpoint::Follow {
+                at: Some(followed), ..
+            },
+            Some(camera),
+        ) = (viewpoint, &mut self.camera)
+        {
+            camera.target = math::wide(followed.at);
+            if self.still || camera.pitch >= TOP - FLAT {
+                // In 2D, or on the way: north up stays, the heading kept to turn from in 3D
+                self.heading = Some(followed.heading);
+            } else {
+                let heading = self.heading.unwrap_or(followed.heading);
+                // What the user turned since the last frame turns the camera from the heading
+                self.offset = camera.yaw - heading;
+                let share = 1.0 - (-self.input.dt / TURN_LAG).exp();
+                let next = turn_toward(heading, followed.heading, share);
+                self.heading = Some(next);
+                camera.yaw = (next + self.offset).rem_euclid(std::f32::consts::TAU);
+                let left = turn_toward(next, followed.heading, 1.0) - next;
+                if left.abs() > 1e-3 && left.abs() < std::f32::consts::TAU - 1e-3 {
+                    self.again = true;
+                }
+            }
+        }
+        // The free camera's target on the land: as a 2D map, and at rest where it is under it
+        self.settle(land);
+        // At the eyes' place, looking where they look, turned as the user turned them
+        if let Viewpoint::Eyes { at: Some(eyes), .. } = viewpoint {
+            self.camera = Some(OrbitCamera::looking_from(
+                math::wide(eyes.at),
+                (eyes.yaw + self.look[0]).rem_euclid(std::f32::consts::TAU),
+                (eyes.pitch + self.look[1]).clamp(-EYES_STEEPEST, EYES_STEEPEST),
+                eyes.ahead,
+            ));
+        }
+    }
+
     /// Takes the user's moves of the frame: a drag pans, and turns and tilts with a modifier or
     /// another button, up to the top where the map is in 2D; held on its target, the camera
     /// doesn't pan: every drag turns it around it. A pan let go goes on by itself, and a zoom
-    /// goes toward the land under the pointer. `land` gives the height of the land at a place of
-    /// the world, where it is there. True where the user moved the view: a flight of the
-    /// camera stops where it is.
-    pub fn handle(&mut self, land: &impl Fn([f64; 2]) -> Option<f32>) -> bool {
+    /// goes toward the land under the pointer. From someone's eyes, a drag looks around from
+    /// where they are. True where the user moved the view: a flight of the camera stops where
+    /// it is.
+    fn handle(&mut self, land: &impl Fn([f64; 2]) -> Option<f32>) -> bool {
         let Some(mut camera) = self.camera else {
             return false;
         };
@@ -488,6 +641,23 @@ impl Rig {
         if touched {
             self.fly = None;
             self.coast = None;
+        }
+        if !eyes {
+            self.look = [0.0; 2];
+        } else if let (Some((_, delta)), false) = (gestures.drag, still) {
+            // Looking around from where the eyes are: the land follows the pointer, a drag of
+            // the view's height turning it by its field of view
+            let per_point = FOV_Y / height.max(1.0);
+            self.look[0] = (self.look[0] - delta[0] * per_point)
+                .clamp(-std::f32::consts::PI, std::f32::consts::PI);
+            self.look[1] = (self.look[1] - delta[1] * per_point).clamp(-TOP, TOP);
+        } else if self.look != [0.0; 2] {
+            // Let go: back to where the eyes look
+            let keep = (-gestures.dt / LOOK_BACK).exp();
+            self.look = self
+                .look
+                .map(|a| if a.abs() < 1e-3 { 0.0 } else { a * keep });
+            self.again = true;
         }
         if eyes || still {
             // Someone's eyes, or the map going from 2D to 3D or back: no move of the user's
@@ -557,7 +727,7 @@ impl Rig {
     }
 
     /// The camera a step further on its flight to another, and to 2D or to 3D
-    pub fn animate(&mut self) {
+    fn animate(&mut self) {
         let Some(camera) = &mut self.camera else {
             return;
         };
@@ -601,8 +771,8 @@ impl Rig {
     /// The free camera's target onto the land: at once as a 2D map, and at rest where it is
     /// under the land, coming up onto it with the eye as the land under it arrives. Set before
     /// its heights came, the view would turn around a point deep under the land, and what it
-    /// looks at would be off the middle of it. `land` as for [`Rig::handle`].
-    pub fn settle(&mut self, land: &impl Fn([f64; 2]) -> Option<f32>) {
+    /// looks at would be off the middle of it. `land` as for [`Rig::advance`].
+    fn settle(&mut self, land: &impl Fn([f64; 2]) -> Option<f32>) {
         let Some(camera) = &mut self.camera else {
             return;
         };
@@ -631,7 +801,7 @@ impl Rig {
     /// Ends the frame: the camera it is drawn from, none before the view was started. Never
     /// under the land: against it, the camera stops. Only the view is tilted: zooming into a
     /// slope and out again, the camera is tilted as it was. Someone's eyes are where they are.
-    /// `land` as for [`Rig::handle`].
+    /// `land` as for [`Rig::advance`].
     pub fn end(&mut self, land: &impl Fn([f64; 2]) -> Option<f32>) -> Option<OrbitCamera> {
         let mut shown = self.camera?;
         let local = self.local;
@@ -779,6 +949,10 @@ fn zoom_view(
 mod tests {
     use super::*;
 
+    /// Held on something that isn't anywhere yet, and someone's eyes that are nowhere yet
+    const HELD: Viewpoint = Viewpoint::Follow { id: 0, at: None };
+    const EYES: Viewpoint = Viewpoint::Eyes { id: 0, at: None };
+
     /// Flat land at a height everywhere
     fn level(height: f32) -> impl Fn([f64; 2]) -> Option<f32> {
         move |_| Some(height)
@@ -797,18 +971,21 @@ mod tests {
 
     /// A frame of the view at `now` with the user's `moves`, over flat land 100 m up: whether
     /// they moved it, and the camera shown
-    fn frame(view: &mut Rig, now: f64, grip: Grip, moves: Gestures) -> (bool, OrbitCamera) {
+    fn frame(
+        view: &mut Rig,
+        now: f64,
+        viewpoint: Viewpoint,
+        moves: Gestures,
+    ) -> (bool, OrbitCamera) {
         let land = level(100.0);
         let gestures = Gestures {
             now,
             dt: 1.0 / 60.0,
             ..moves
         };
-        view.begin(&gestures, grip, [1600.0, 1000.0], Local::default);
+        view.begin(&gestures, [1600.0, 1000.0], Local::default);
         view.start(|| OrbitCamera::top([0.0, 0.0, 100.0], 1000.0));
-        let touched = view.handle(&land);
-        view.animate();
-        view.settle(&land);
+        let touched = view.advance(&viewpoint, &land);
         (touched, view.end(&land).unwrap())
     }
 
@@ -827,18 +1004,13 @@ mod tests {
     #[test]
     fn the_first_camera_is_the_one_the_view_is_started_with_in_its_dimension() {
         let mut view = Rig::new();
-        let (touched, camera) = frame(&mut view, 0.0, Grip::Free, Gestures::default());
+        let (touched, camera) = frame(&mut view, 0.0, Viewpoint::Free, Gestures::default());
         assert!(!touched && !view.is_moving());
         assert_eq!(camera.distance, 1000.0);
         // In 2D before its first frame: straight down, whatever it is started with
         let mut view = Rig::new();
         view.set_flat(true);
-        view.begin(
-            &Gestures::default(),
-            Grip::Free,
-            [1600.0, 1000.0],
-            Local::default,
-        );
+        view.begin(&Gestures::default(), [1600.0, 1000.0], Local::default);
         view.start(|| OrbitCamera::fit([0.0; 3], 100.0));
         assert_eq!(view.camera().unwrap().pitch, TOP);
         // And never farther than the whole globe on the view
@@ -852,7 +1024,12 @@ mod tests {
         let mut view = tilted();
         let before = view.camera.unwrap();
         let at = world(&view, &before);
-        let (touched, _) = frame(&mut view, 0.0, Grip::Free, drag(Drag::Pan, [50.0, 0.0]));
+        let (touched, _) = frame(
+            &mut view,
+            0.0,
+            Viewpoint::Free,
+            drag(Drag::Pan, [50.0, 0.0]),
+        );
         let after = view.camera.unwrap();
         assert!(touched);
         // The land follows the pointer to the right: the camera looks further west
@@ -860,19 +1037,24 @@ mod tests {
         assert_eq!((after.yaw, after.pitch), (before.yaw, before.pitch));
         // With a modifier or another button, it turns around its target
         let mut view = tilted();
-        frame(&mut view, 0.0, Grip::Free, drag(Drag::Turn, [50.0, 0.0]));
+        frame(
+            &mut view,
+            0.0,
+            Viewpoint::Free,
+            drag(Drag::Turn, [50.0, 0.0]),
+        );
         let after = view.camera.unwrap();
         assert_ne!(after.yaw, before.yaw);
         assert_eq!(world(&view, &after), at);
         // Held on its target, every drag turns it
         let mut view = tilted();
-        frame(&mut view, 0.0, Grip::Held, drag(Drag::Pan, [50.0, 0.0]));
+        frame(&mut view, 0.0, HELD, drag(Drag::Pan, [50.0, 0.0]));
         let after = view.camera.unwrap();
         assert_ne!(after.yaw, before.yaw);
         assert_eq!(world(&view, &after), at);
         // Someone's eyes stay where they are
         let mut view = tilted();
-        let (touched, shown) = frame(&mut view, 0.0, Grip::Eyes, drag(Drag::Pan, [50.0, 0.0]));
+        let (touched, shown) = frame(&mut view, 0.0, EYES, drag(Drag::Pan, [50.0, 0.0]));
         assert!(touched);
         assert_eq!(view.camera.unwrap(), before);
         assert_eq!(shown, before);
@@ -884,18 +1066,23 @@ mod tests {
         let mut now = 0.0;
         for _ in 0..20 {
             now += 1.0 / 60.0;
-            frame(&mut view, now, Grip::Free, drag(Drag::Pan, [10.0, 0.0]));
+            frame(
+                &mut view,
+                now,
+                Viewpoint::Free,
+                drag(Drag::Pan, [10.0, 0.0]),
+            );
         }
         let let_go = world(&view, &view.camera.unwrap());
         let released = Gestures {
             released: true,
             ..Gestures::default()
         };
-        frame(&mut view, now, Grip::Free, released);
+        frame(&mut view, now, Viewpoint::Free, released);
         assert!(view.coast.is_some() && view.is_moving());
         for _ in 0..60 {
             now += 1.0 / 60.0;
-            frame(&mut view, now, Grip::Free, Gestures::default());
+            frame(&mut view, now, Viewpoint::Free, Gestures::default());
         }
         // Further the same way, then still
         assert!(view.coast.is_none() && !view.is_moving());
@@ -905,13 +1092,18 @@ mod tests {
         let mut view = tilted();
         for k in 1..=20 {
             let now = f64::from(k) / 60.0;
-            frame(&mut view, now, Grip::Free, drag(Drag::Pan, [10.0, 0.0]));
+            frame(
+                &mut view,
+                now,
+                Viewpoint::Free,
+                drag(Drag::Pan, [10.0, 0.0]),
+            );
         }
-        frame(&mut view, 20.0 / 60.0, Grip::Free, released);
+        frame(&mut view, 20.0 / 60.0, Viewpoint::Free, released);
         frame(
             &mut view,
             21.0 / 60.0,
-            Grip::Free,
+            Viewpoint::Free,
             drag(Drag::Turn, [1.0, 0.0]),
         );
         assert!(view.coast.is_none());
@@ -926,7 +1118,7 @@ mod tests {
             released: true,
             ..Gestures::default()
         };
-        frame(&mut view, 0.0, Grip::Free, released);
+        frame(&mut view, 0.0, Viewpoint::Free, released);
         assert_eq!(view.camera.unwrap().pitch, TOP);
         assert!(view.is_flat());
     }
@@ -940,16 +1132,18 @@ mod tests {
         };
         let mut view = tilted();
         let before = view.camera.unwrap();
-        let (touched, _) = frame(&mut view, 0.0, Grip::Free, zoom);
+        let (touched, _) = frame(&mut view, 0.0, Viewpoint::Free, zoom);
         let after = view.camera.unwrap();
         assert!(touched);
         assert!(after.eye()[2] < before.eye()[2]);
         assert_ne!(world(&view, &after), world(&tilted(), &before));
-        // Held: nearer its target, which stays
+        // Held: nearer its target, which stays; from no farther than it starts being held
         let mut view = tilted();
-        frame(&mut view, 0.0, Grip::Held, zoom);
+        frame(&mut view, 0.0, HELD, Gestures::default());
+        assert_eq!(view.camera.unwrap().distance, FOLLOW_DISTANCE);
+        frame(&mut view, 0.1, HELD, zoom);
         let after = view.camera.unwrap();
-        assert!((after.distance - before.distance * 0.8).abs() < 1e-2);
+        assert!((after.distance - FOLLOW_DISTANCE * 0.8).abs() < 1e-2);
         assert_eq!(world(&view, &after), world(&tilted(), &before));
     }
 
@@ -959,11 +1153,11 @@ mod tests {
         let to = OrbitCamera::fit([300.0, 200.0, 100.0], 150.0);
         view.fly_to(to);
         assert!(view.is_flying());
-        let (_, start) = frame(&mut view, 0.0, Grip::Free, Gestures::default());
+        let (_, start) = frame(&mut view, 0.0, Viewpoint::Free, Gestures::default());
         assert!(view.is_moving());
-        let (_, half) = frame(&mut view, FLY / 2.0, Grip::Free, Gestures::default());
+        let (_, half) = frame(&mut view, FLY / 2.0, Viewpoint::Free, Gestures::default());
         assert!(half.distance < start.distance && half.distance > to.distance);
-        frame(&mut view, FLY, Grip::Free, Gestures::default());
+        frame(&mut view, FLY, Viewpoint::Free, Gestures::default());
         assert!(!view.is_flying());
         // There, in the frame that followed the camera
         let there = view.camera.unwrap();
@@ -977,8 +1171,8 @@ mod tests {
         // Stopped by a drag where it is
         let mut view = tilted();
         view.fly_to(to);
-        frame(&mut view, 0.0, Grip::Free, Gestures::default());
-        frame(&mut view, 0.3, Grip::Free, drag(Drag::Pan, [1.0, 0.0]));
+        frame(&mut view, 0.0, Viewpoint::Free, Gestures::default());
+        frame(&mut view, 0.3, Viewpoint::Free, drag(Drag::Pan, [1.0, 0.0]));
         assert!(!view.is_flying());
         // In 2D, straight down
         let mut view = tilted();
@@ -1008,9 +1202,14 @@ mod tests {
         let glide = view.glide.unwrap();
         assert_eq!((glide.pitch, glide.yaw), ((1.0, TOP), Some((1.0, 0.0))));
         // The user doesn't move it on the way
-        let (touched, _) = frame(&mut view, 0.0, Grip::Free, drag(Drag::Pan, [50.0, 0.0]));
+        let (touched, _) = frame(
+            &mut view,
+            0.0,
+            Viewpoint::Free,
+            drag(Drag::Pan, [50.0, 0.0]),
+        );
         assert!(!touched);
-        frame(&mut view, GLIDE, Grip::Free, Gestures::default());
+        frame(&mut view, GLIDE, Viewpoint::Free, Gestures::default());
         assert!(!view.is_gliding());
         assert_eq!(view.camera.unwrap().pitch, TOP);
         // And back at once: tilted from the top
@@ -1044,7 +1243,7 @@ mod tests {
         let mut view = tilted();
         let camera = view.camera.as_mut().unwrap();
         (camera.pitch, camera.distance) = (LOWEST, 20.0);
-        let (_, shown) = frame(&mut view, 0.0, Grip::Free, Gestures::default());
+        let (_, shown) = frame(&mut view, 0.0, Viewpoint::Free, Gestures::default());
         assert!(shown.eye()[2] >= 100.0 + f64::from(CLEARANCE) - 1e-3);
         // The camera keeps the user's tilt, to come back to away from the land
         assert_eq!(view.camera.unwrap().pitch, LOWEST);
@@ -1055,37 +1254,153 @@ mod tests {
         let mut view = tilted();
         view.camera.as_mut().unwrap().target[2] = 0.0;
         let mut now = 0.0;
-        frame(&mut view, now, Grip::Free, Gestures::default());
+        frame(&mut view, now, Viewpoint::Free, Gestures::default());
         let first = view.camera.unwrap().target[2];
         assert!(first > 0.0 && first < 100.0 && view.is_moving());
         for _ in 0..200 {
             now += 1.0 / 60.0;
-            frame(&mut view, now, Grip::Free, Gestures::default());
+            frame(&mut view, now, Viewpoint::Free, Gestures::default());
         }
         assert!((view.camera.unwrap().target[2] - 100.0).abs() < 1e-6);
         assert!(!view.is_moving());
     }
 
     #[test]
-    fn the_view_eases_from_the_camera_it_showed_to_another() {
+    fn the_view_eases_to_the_camera_of_its_next_viewpoint() {
         let mut view = tilted();
-        let (_, from) = frame(&mut view, 0.0, Grip::Free, Gestures::default());
-        view.ease();
-        let mut to = from;
-        to.yaw = 1.0;
-        view.set_camera(to);
-        let (_, first) = frame(&mut view, 1.0, Grip::Held, Gestures::default());
+        let (_, from) = frame(&mut view, 0.0, Viewpoint::Free, Gestures::default());
+        // Someone's eyes 200 m over the land, looking east and down
+        let eyes = |id: u32, yaw: f32| Viewpoint::Eyes {
+            id,
+            at: Some(Eyes {
+                at: [0.0, 0.0, 300.0],
+                yaw,
+                pitch: 0.5,
+                ahead: 100.0,
+            }),
+        };
+        let (_, first) = frame(&mut view, 1.0, eyes(1, 1.0), Gestures::default());
         assert!((first.yaw - from.yaw).abs() < 1e-6 && view.is_moving());
         let (_, half) = frame(
             &mut view,
             1.0 + SWITCH / 2.0,
-            Grip::Held,
+            eyes(1, 1.0),
             Gestures::default(),
         );
         assert!(half.yaw > 0.3 && half.yaw < 0.7, "{}", half.yaw);
-        let (_, there) = frame(&mut view, 1.1 + SWITCH, Grip::Held, Gestures::default());
+        let (_, there) = frame(&mut view, 1.1 + SWITCH, eyes(1, 1.0), Gestures::default());
         assert!((there.yaw - 1.0).abs() < 1e-5, "{}", there.yaw);
         assert!(!view.is_moving());
+        // The same eyes turning: followed at once
+        let (_, turned) = frame(&mut view, 3.0, eyes(1, 1.2), Gestures::default());
+        assert!((turned.yaw - 1.2).abs() < 1e-5 && !view.is_moving());
+        // Other eyes: eased to again
+        let (_, other) = frame(&mut view, 4.0, eyes(2, 2.0), Gestures::default());
+        assert!((other.yaw - 1.2).abs() < 1e-5 && view.is_moving());
+    }
+
+    #[test]
+    fn the_camera_follows_a_place_and_turns_with_its_heading() {
+        let mut view = tilted();
+        let follow = |east: f32, heading: f32| Viewpoint::Follow {
+            id: 0,
+            at: Some(Followed {
+                at: [east, 0.0, 150.0],
+                heading,
+            }),
+        };
+        // Taken from far: no farther than it starts from what it follows, looking as it did
+        frame(&mut view, 0.0, follow(0.0, 0.0), Gestures::default());
+        let camera = view.camera.unwrap();
+        assert_eq!(camera.distance, FOLLOW_DISTANCE);
+        assert_eq!((camera.yaw, camera.target[2]), (0.0, 150.0));
+        // The place moves east and turns: the target with it at once, the camera's turn after
+        // it, most of the way in half a second
+        let before = world(&view, &camera);
+        let mut now = 0.0;
+        frame(&mut view, now, follow(50.0, 1.0), Gestures::default());
+        let camera = view.camera.unwrap();
+        assert!(world(&view, &camera)[0] > before[0]);
+        assert!(camera.yaw > 0.0 && camera.yaw < 0.1 && view.is_moving());
+        for _ in 0..30 {
+            now += 1.0 / 60.0;
+            frame(&mut view, now, follow(50.0, 1.0), Gestures::default());
+        }
+        let half = view.camera.unwrap().yaw;
+        assert!(half > 0.55 && half < 0.75, "{half}");
+        for _ in 0..600 {
+            now += 1.0 / 60.0;
+            frame(&mut view, now, follow(50.0, 1.0), Gestures::default());
+        }
+        assert!((view.camera.unwrap().yaw - 1.0).abs() < 2e-3);
+        assert!(!view.is_moving());
+        // What the user turned is kept from the heading
+        frame(
+            &mut view,
+            now,
+            follow(50.0, 1.0),
+            drag(Drag::Pan, [80.0, 0.0]),
+        );
+        let turned = view.camera.unwrap().yaw - 1.0;
+        assert!(turned.abs() > 0.05, "{turned}");
+        for _ in 0..600 {
+            now += 1.0 / 60.0;
+            frame(&mut view, now, follow(50.0, 2.0), Gestures::default());
+        }
+        let kept = view.camera.unwrap().yaw - 2.0;
+        assert!((kept - turned).abs() < 5e-3, "{kept} for {turned}");
+        // In 2D north up stays, whatever the heading
+        view.set_flat(true);
+        frame(&mut view, now, follow(50.0, 3.0), Gestures::default());
+        assert_eq!(view.camera.unwrap().yaw, 0.0);
+    }
+
+    #[test]
+    fn someone_s_eyes_are_where_they_are_and_a_drag_looks_around_until_let_go() {
+        let mut view = tilted();
+        let eyes = Viewpoint::Eyes {
+            id: 0,
+            at: Some(Eyes {
+                at: [10.0, 20.0, 300.0],
+                yaw: 0.5,
+                pitch: 0.2,
+                ahead: 100.0,
+            }),
+        };
+        // Long enough for the view to have eased there
+        frame(&mut view, 0.0, eyes, Gestures::default());
+        let (_, shown) = frame(&mut view, 2.0, eyes, Gestures::default());
+        // In the frame of the first of the two, which followed the camera since
+        assert!((shown.eye()[2] - 300.0).abs() < 1e-3);
+        assert!((shown.yaw - 0.5).abs() < 1e-6 && (shown.pitch - 0.2).abs() < 1e-6);
+        assert_eq!(shown.distance, 100.0);
+        // A drag to the left looks to the right, one down looks up
+        let (_, around) = frame(&mut view, 2.1, eyes, drag(Drag::Pan, [-100.0, 50.0]));
+        assert!(around.yaw > 0.55 && around.pitch < 0.18, "{around:?}");
+        assert!((around.eye()[2] - 300.0).abs() < 1e-3);
+        // Let go: back to where the eyes look
+        let mut now = 2.1;
+        for _ in 0..120 {
+            now += 1.0 / 60.0;
+            frame(&mut view, now, eyes, Gestures::default());
+        }
+        let back = view.camera.unwrap();
+        assert!((back.yaw - 0.5).abs() < 1e-6 && (back.pitch - 0.2).abs() < 1e-6);
+        assert!(!view.is_moving());
+        // Never as far as straight up, where the view would flatten
+        let (_, up) = frame(&mut view, now, eyes, drag(Drag::Pan, [0.0, 5000.0]));
+        assert_eq!(up.pitch, 0.2 - TOP);
+        let level = Viewpoint::Eyes {
+            id: 0,
+            at: Some(Eyes {
+                at: [10.0, 20.0, 300.0],
+                yaw: 0.5,
+                pitch: -0.1,
+                ahead: 100.0,
+            }),
+        };
+        let (_, up) = frame(&mut view, now, level, drag(Drag::Pan, [0.0, 5000.0]));
+        assert_eq!(up.pitch, -EYES_STEEPEST);
     }
 
     #[test]
@@ -1190,7 +1505,7 @@ mod tests {
         let mut view = tilted();
         let eyes = OrbitCamera::looking_from([0.0, 0.0, 101.7], 0.3, -0.15, 180.0);
         view.set_camera(eyes);
-        frame(&mut view, 0.0, Grip::Eyes, Gestures::default());
+        frame(&mut view, 0.0, EYES, Gestures::default());
         let from = view.camera.unwrap().eye();
         view.free(&level(100.0));
         let camera = view.camera.unwrap();

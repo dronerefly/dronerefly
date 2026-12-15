@@ -1,8 +1,9 @@
 //! The aircraft, its home point and the obstacles around it at a time of a flight.
 
 use dronerefly_map::geo::{mercator, Local};
-use dronerefly_map::math::Vec3;
-use dronerefly_map::Line;
+use dronerefly_map::math::{self, Vec3};
+use dronerefly_map::view::NEAREST;
+use dronerefly_map::{Eyes, Followed, Line};
 use dronerefly_model::{Angle, Channel, Direction, FlightLog};
 
 /// Meters within which an obstacle shows around the aircraft, and is close
@@ -33,6 +34,55 @@ pub struct Pose {
     pub obstacles: [Option<[u8; 4]>; 4],
     /// Whether its camera records: its pinhole in the color of a recording
     pub recording: bool,
+}
+
+/// Meters ahead of the aircraft its own camera looks at, and its tilt down where the log has no
+/// gimbal
+const CAMERA_AHEAD: f32 = 100.0;
+const CAMERA_PITCH: f32 = 0.1;
+/// Meters the aircraft's camera keeps above the land under it, where the aircraft would be
+/// under it
+const CAMERA_CLEARANCE: f32 = 1.5;
+
+impl Pose {
+    /// What a camera follows of the aircraft: where it is, in the frame of its position, and
+    /// where it heads
+    pub fn followed(&self) -> Followed {
+        Followed {
+            at: self.position,
+            heading: self.yaw,
+        }
+    }
+
+    /// The aircraft's own camera, as eyes in the frame of its position: in the aircraft's
+    /// place, looking where its gimbal looks, else ahead of it. `land` is the height of the
+    /// land under it, where it is there: never under it, where the log or the elevation is
+    /// off, but on it, where the aircraft was.
+    pub fn camera(&self, land: Option<f32>) -> Eyes {
+        let (pitch, yaw) = self
+            .gimbal
+            .map_or((CAMERA_PITCH, self.yaw), |(pitch, yaw)| (-pitch, yaw));
+        let [east, north, height] = self.position;
+        let height = land.map_or(height, |land| height.max(land + CAMERA_CLEARANCE));
+        Eyes {
+            at: [east, north, height],
+            yaw,
+            pitch,
+            ahead: CAMERA_AHEAD,
+        }
+    }
+
+    /// The eyes of someone at a place of the frame of its position, looking at the aircraft:
+    /// as its pilot does
+    pub fn seen_from(&self, eye: Vec3) -> Eyes {
+        let to = math::between(math::wide(eye), math::wide(self.position));
+        Eyes {
+            at: eye,
+            yaw: to[0].atan2(to[1]),
+            pitch: (-to[2]).atan2(to[0].hypot(to[1])),
+            ahead: math::length(to).max(NEAREST),
+        }
+    }
 }
 
 /// An obstacle near the aircraft, on one of its sides
@@ -134,6 +184,58 @@ pub fn home_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pose() -> Pose {
+        Pose {
+            position: [10.0, 20.0, 150.0],
+            floor: 100.0,
+            yaw: 1.0,
+            pitch: 0.0,
+            roll: 0.0,
+            gimbal: None,
+            ghost: false,
+            obstacles: [None; 4],
+            recording: false,
+        }
+    }
+
+    #[test]
+    fn a_camera_follows_the_aircraft_where_it_is_and_heads() {
+        let followed = pose().followed();
+        assert_eq!((followed.at, followed.heading), ([10.0, 20.0, 150.0], 1.0));
+    }
+
+    #[test]
+    fn the_aircraft_s_camera_looks_where_its_gimbal_does_from_over_the_land() {
+        // Without a gimbal: ahead of the aircraft, slightly down
+        let eyes = pose().camera(Some(100.0));
+        assert_eq!(eyes.at, [10.0, 20.0, 150.0]);
+        assert_eq!((eyes.yaw, eyes.pitch, eyes.ahead), (1.0, 0.1, 100.0));
+        // Its gimbal 30° down, turned from the aircraft: down is up for a gimbal's pitch
+        let mut turned = pose();
+        turned.gimbal = Some((-0.5, 2.0));
+        let eyes = turned.camera(None);
+        assert_eq!((eyes.yaw, eyes.pitch), (2.0, 0.5));
+        // Under the land, where the log or the elevation is off: over it
+        assert_eq!(pose().camera(Some(160.0)).at[2], 161.5);
+        assert_eq!(pose().camera(None).at[2], 150.0);
+    }
+
+    #[test]
+    fn someone_looks_at_the_aircraft_from_where_they_stand() {
+        // From the south, 100 m away on the ground and 100 m under it
+        let eyes = pose().seen_from([10.0, -80.0, 50.0]);
+        assert_eq!(eyes.at, [10.0, -80.0, 50.0]);
+        assert!(eyes.yaw.abs() < 1e-6);
+        // Up: under 0 for a camera's tilt
+        assert!((eyes.pitch + std::f32::consts::FRAC_PI_4).abs() < 1e-6);
+        assert!((eyes.ahead - 100.0 * std::f32::consts::SQRT_2).abs() < 1e-3);
+        // From the west: looking east
+        let eyes = pose().seen_from([-90.0, 20.0, 150.0]);
+        assert!((eyes.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-6 && eyes.pitch.abs() < 1e-6);
+        // Never nearer than a camera goes
+        assert_eq!(pose().seen_from([10.0, 20.0, 149.0]).ahead, NEAREST);
+    }
 
     #[test]
     fn an_obstacle_shows_within_ten_meters_and_is_close_within_four() {

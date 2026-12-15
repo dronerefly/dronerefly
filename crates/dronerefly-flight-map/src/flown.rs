@@ -16,6 +16,10 @@ use crate::pose::{self, Pose};
 /// Room around the track, in meters, and the smallest area
 const MARGIN: f64 = 150.0;
 const MIN_SIZE: f64 = 600.0;
+/// Meters the pilot stands behind the takeoff, against the aircraft's heading there, and the
+/// height of their eyes above the land
+const PILOT_BACK: f32 = 8.0;
+const PILOT_EYES: f32 = 1.7;
 
 /// A flight on the map
 pub struct Flown {
@@ -234,6 +238,19 @@ impl Flown {
             .collect();
         self.shots = Some((track.clone(), shots.clone()));
         shots
+    }
+
+    /// Where the pilot's eyes are, in the frame of its track: behind the takeoff, against the
+    /// aircraft's heading there, over the land, or over the takeoff's until the land there
+    /// came
+    pub fn pilot(&self, store: &Store, track: &Line) -> Option<Vec3> {
+        let first = track.points.first()?;
+        let start = self.pose(store, track, first.t)?;
+        let (east, north) = start.yaw.sin_cos();
+        let [x, y, _] = first.position;
+        let at = [x - east * PILOT_BACK, y - north * PILOT_BACK];
+        let land = store.land_at(track.origin.to_world(f64::from(at[0]), f64::from(at[1])));
+        Some([at[0], at[1], land.unwrap_or(start.floor) + PILOT_EYES])
     }
 
     /// The home point at a time, on the land, in the frame of its track
