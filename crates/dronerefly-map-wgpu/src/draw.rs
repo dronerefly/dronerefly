@@ -7,7 +7,7 @@ use super::map::linear;
 use super::view::View;
 use super::{Renderer, Uniforms};
 use dronerefly_map::camera::OrbitCamera;
-use dronerefly_map::frame::{Frame, TrackShown};
+use dronerefly_map::frame::Frame;
 use dronerefly_map::geo::{Local, Placement, EARTH_RADIUS};
 use dronerefly_map::globe::Globe;
 use dronerefly_map::math::{self, Mat4, Vec3};
@@ -16,8 +16,6 @@ use dronerefly_map::stars;
 use dronerefly_map::tiles::Draped;
 use wgpu::util::DeviceExt as _;
 
-/// The opacity of the track where something hides it
-const HIDDEN_OPACITY: f32 = 0.35;
 /// The opacity of the aircraft as a ghost
 const GHOST_OPACITY: f32 = 0.45;
 /// The opacity of a photo's pinhole, but for the last photo taken
@@ -178,12 +176,11 @@ impl Renderer {
             let [x, y] = frame.local.nearest(origin.world());
             [x as f32, y as f32, (1.0 / origin.meters()) as f32, 1.0]
         };
-        // The flight, in the frame of its track: the aircraft and the home point moved into
-        // the camera's
+        // The flight, in a frame of its own: the aircraft and the home point moved into the
+        // camera's
         let layer = frame.flight.as_ref();
-        let flown = layer.map_or(Mat4::IDENTITY, |layer| from_eye(&layer.track.origin));
         let into_view = |layer: &dronerefly_map::frame::FlightLayer, at: Vec3| {
-            frame.local.place(&layer.track.origin).apply(at)
+            frame.local.place(&layer.origin).apply(at)
         };
         let aircraft = layer.and_then(|layer| {
             let mut pose = layer.aircraft?;
@@ -236,7 +233,7 @@ impl Renderer {
         let photos: Vec<super::PhotoInstance> = layer
             .and_then(|layer| Some((layer, layer.photos.as_ref()?)))
             .map(|(layer, photos)| {
-                let shown = style.track_shown.clamp(0.0, 1.0);
+                let shown = style.photos_shown.clamp(0.0, 1.0);
                 let shots = photos.shots.get(photos.shown.clone()).unwrap_or_default();
                 shots
                     .iter()
@@ -274,13 +271,8 @@ impl Renderer {
             model: model.to_cols_array(),
             color,
             light: [sun[0], sun[1], sun[2], 0.0],
-            // The track's width at one point per pixel is 3.5: the dashes scale with it
-            viewport: [
-                size[0] as f32,
-                size[1] as f32,
-                width,
-                style.line_width / 3.5,
-            ],
+            // A width, and for a line how much longer its dashes are: see below
+            viewport: [size[0] as f32, size[1] as f32, width, 1.0],
             fog_color: linear(style.sky.map_or(style.background, |sky| sky.horizon)),
             fog,
             tint: linear(style.imagery_tint),
@@ -333,20 +325,6 @@ impl Renderer {
             u.dem = [x as f32, y as f32, scale as f32, terrain.cells as f32];
             write(slot, u);
         }
-        // The track's, bent from its frame
-        let track_origin = layer.map_or([0.0; 4], |layer| bent(&layer.track.origin));
-        // As high over the ground as the style has them
-        let risen = style.track_risen.clamp(0.0, 1.0);
-        let track_uniforms = |color: [f32; 4], width: f32| {
-            let mut u = uniforms(flown, color, width);
-            u.origin = track_origin;
-            u.tint = [0.0, 0.0, 0.0, risen];
-            u
-        };
-        // The curtain rises as the buildings do, by the light's last value
-        let mut curtain = track_uniforms([0.0, 0.0, 0.0, style.curtain_shown], 0.0);
-        curtain.light[3] = risen;
-        write(&slots.curtain, curtain);
         // Lines take their opacity from the light's last value, below one
         let faded = |mut u: Uniforms, opacity: f32| {
             if opacity < 1.0 {
@@ -354,21 +332,40 @@ impl Renderer {
             }
             u
         };
-        let shown = style.track_shown.clamp(0.0, 1.0);
-        write(
-            &slots.casing,
-            faded(
-                track_uniforms(linear(style.casing), style.line_width + 3.0),
-                shown,
-            ),
-        );
-        write(
-            &slots.line,
-            faded(track_uniforms(none, style.line_width), shown),
-        );
-        let mut hidden = track_uniforms(none, style.line_width * 0.7);
-        hidden.light = [0.0, 0.0, 0.0, HIDDEN_OPACITY * shown.max(1e-3)];
-        write(&slots.hidden, hidden);
+        // Each line, bent from its frame
+        for (layer, line) in frame.lines.iter().zip(&view.lines) {
+            let style = &layer.style;
+            let (from_eye, origin) = (from_eye(&layer.line.origin), bent(&layer.line.origin));
+            // As high over the ground as the style has it
+            let risen = style.risen.clamp(0.0, 1.0);
+            let line_uniforms = |color: [f32; 4], width: f32| {
+                let mut u = uniforms(from_eye, color, width);
+                // The dashes are made for a width of 3.5 at one point per pixel, and scale
+                // with it
+                u.viewport[3] = style.width / 3.5;
+                u.origin = origin;
+                u.tint = [0.0, 0.0, 0.0, risen];
+                u
+            };
+            // The curtain rises as the buildings do, by the light's last value
+            let mut curtain = line_uniforms([0.0, 0.0, 0.0, style.curtain_shown], 0.0);
+            curtain.light[3] = risen;
+            write(&line.slots.curtain, curtain);
+            let shown = style.shown.clamp(0.0, 1.0);
+            if let Some(casing) = style.casing {
+                write(
+                    &line.slots.casing,
+                    faded(line_uniforms(linear(casing), style.width + 3.0), shown),
+                );
+            }
+            write(
+                &line.slots.line,
+                faded(line_uniforms(none, style.width), shown),
+            );
+            let mut hidden = line_uniforms(none, style.width * 0.7);
+            hidden.light = [0.0, 0.0, 0.0, style.hidden * shown.max(1e-3)];
+            write(&line.slots.hidden, hidden);
+        }
         // The buildings' light turns with the view: from behind the viewer, on the left
         let (sy, cy) = frame.camera.yaw.sin_cos();
         let (back, left) = ([-sy, -cy], [-cy, sy]);
@@ -578,29 +575,24 @@ impl Renderer {
             pass.draw(0..4, 0..*count);
         }
 
-        // As thinned for this view: up to a time, to its last point kept before it
-        let shown = layer
-            .zip(view.track.as_ref())
-            .and_then(|(layer, track)| match layer.shown {
-                TrackShown::All => Some((track.shown()?, u32::MAX)),
-                TrackShown::Until(t) => {
-                    let track = track.shown()?;
-                    Some((track, track.of.segments_until(Some(t)) as u32))
-                }
-                TrackShown::Trail { .. } => {
-                    let trail = view.trail.as_ref()?;
-                    Some((trail.gpu.shown()?, u32::MAX))
-                }
-                TrackShown::Hidden => None,
-            });
-        // The first segments of a track with a pair of pipelines: those drawn whole, then
+        // What shows of each line, as thinned for this view
+        let shown: Vec<_> = frame
+            .lines
+            .iter()
+            .zip(&view.lines)
+            .filter_map(|(layer, line)| {
+                let (level, segments) = line.shown(layer)?;
+                Some((&layer.style, &line.slots, level, segments))
+            })
+            .collect();
+        // The first segments of a line with a pair of pipelines: those drawn whole, then
         // those that leave pixels out, each with its own
         let lines = |pass: &mut wgpu::RenderPass<'_>,
                      pipelines: &[wgpu::RenderPipeline; 2],
                      slot: &Slot,
-                     track: &super::view::TrackLevel,
+                     level: &super::view::LineLevel,
                      segments: u32| {
-            for (pipeline, (buffers, count)) in pipelines.iter().zip(track.lines(segments)) {
+            for (pipeline, (buffers, count)) in pipelines.iter().zip(level.lines(segments)) {
                 if count > 0 {
                     pass.set_pipeline(pipeline);
                     pass.set_bind_group(0, &slot.group, &[]);
@@ -608,9 +600,11 @@ impl Renderer {
                 }
             }
         };
-        if let Some((track, segments)) = shown {
-            lines(&mut pass, &self.casing, &slots.casing, track, segments);
-            lines(&mut pass, &self.line, &slots.line, track, segments);
+        for &(style, slots, level, segments) in &shown {
+            if style.casing.is_some() {
+                lines(&mut pass, &self.casing, &slots.casing, level, segments);
+            }
+            lines(&mut pass, &self.line, &slots.line, level, segments);
         }
 
         pass.set_pipeline(&self.solid);
@@ -630,21 +624,25 @@ impl Renderer {
                 gpu.mesh.draw(&mut pass, u32::MAX);
             }
         }
-        // The track where the buildings or the terrain hide it
-        if let Some((track, segments)) = shown {
-            lines(&mut pass, &self.hidden, &slots.hidden, track, segments);
+        // The lines where the buildings or the terrain hide them
+        for &(style, slots, level, segments) in &shown {
+            if style.hidden > 0.0 {
+                lines(&mut pass, &self.hidden, &slots.hidden, level, segments);
+            }
         }
 
         // Over everything opaque
-        if let Some((track, segments)) = shown.filter(|_| style.curtain_shown > 0.0) {
-            pass.set_pipeline(&self.curtain);
-            pass.set_bind_group(0, &slots.curtain.group, &[]);
-            track.curtain.draw(&mut pass, segments.saturating_mul(6));
+        for &(style, slots, level, segments) in &shown {
+            if style.curtain > 0.0 && style.curtain_shown > 0.0 {
+                pass.set_pipeline(&self.curtain);
+                pass.set_bind_group(0, &slots.curtain.group, &[]);
+                level.curtain.draw(&mut pass, segments.saturating_mul(6));
+            }
         }
         drop(pass);
 
         // The aircraft, its camera and the photos last, over the whole scene: on a depth of
-        // their own, so that neither the track nor the terrain hides them
+        // their own, so that neither a line nor the terrain hides them
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("dronerefly-map aircraft"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

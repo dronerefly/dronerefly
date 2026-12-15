@@ -35,7 +35,8 @@ use dronerefly_map::store::{Skin, Sources, Store};
 use dronerefly_map::tiles::Sight;
 use dronerefly_map::vector::style::Palette;
 use dronerefly_map::{
-    FlightArc, FlightLayer, Frame, OrbitCamera, PathPoint, Photos, Pose, Shot, Track, TrackShown,
+    FlightArc, FlightLayer, Frame, Line, LineLayer, LineShown, OrbitCamera, PathPoint, Photos,
+    Pose, Shot,
 };
 use dronerefly_map_wgpu::Renderer;
 use dronerefly_model::FlightLog;
@@ -605,7 +606,7 @@ pub struct Input<'a> {
     /// Whether the playhead moves on its own
     pub playing: bool,
     /// How much of the track is drawn, and can be picked
-    pub shown: TrackShown,
+    pub shown: LineShown,
     /// The nearby obstacles around the aircraft, their distances in these units; none hidden
     pub obstacles: Option<crate::units::Units>,
     /// The manned aircraft around, their values in these units; none hidden
@@ -1191,7 +1192,7 @@ fn draw(
     };
     // From the aircraft, the view as from its camera: no track
     let shown = if inside {
-        TrackShown::Hidden
+        LineShown::Hidden
     } else {
         input.shown
     };
@@ -1215,9 +1216,28 @@ fn draw(
             )
         });
     let frame = Frame {
-        flight: track.clone().map(|track| FlightLayer {
-            track,
-            shown,
+        // The track, sunk onto the land seen from the top, without its curtain from the
+        // aircraft's own camera
+        lines: track
+            .iter()
+            .map(|track| LineLayer {
+                line: track.clone(),
+                shown,
+                style: {
+                    let mut style = look::track(pixels_per_point);
+                    style.curtain_shown = if inside {
+                        0.0
+                    } else {
+                        stands * outside * curtained
+                    };
+                    style.shown = outside;
+                    style.risen = stands;
+                    style
+                },
+            })
+            .collect(),
+        flight: track.as_ref().map(|track| FlightLayer {
+            origin: track.origin,
             // Not in its own camera's view
             // Its camera's pinhole with the camera
             aircraft: pose.filter(|_| !inside).map(|mut pose| {
@@ -1248,13 +1268,7 @@ fn draw(
         globe: globe.transition,
         style: {
             let mut style = look::style(pixels_per_point);
-            style.curtain_shown = if inside {
-                0.0
-            } else {
-                stands * outside * curtained
-            };
-            style.track_shown = outside;
-            style.track_risen = stands;
+            style.photos_shown = outside;
             if view.mode == MapCamera::Pilot {
                 style.model_meters = Some(AIRCRAFT_WIDTH);
             }
@@ -1457,7 +1471,7 @@ fn fog(camera: &OrbitCamera) -> [f32; 2] {
 fn fit(
     local: &Local,
     flown: &Flown,
-    track: &Track,
+    track: &Line,
     land: &dyn Fn(f64, f64) -> Option<f32>,
 ) -> OrbitCamera {
     let points = &track.points;
@@ -1472,7 +1486,7 @@ fn fit(
 }
 
 /// The camera that fits a track's points, from the land under them up, in `local`
-fn fit_track(local: &Local, track: &Track) -> OrbitCamera {
+fn fit_track(local: &Local, track: &Line) -> OrbitCamera {
     let points = &track.points;
     let placed = local.place(&track.origin);
     let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
@@ -1676,14 +1690,14 @@ mod tests {
         // A track 400 m long over land 300 m up, at 45° north: fitted from a view at the
         // equator, the same place, as far as the track is wide in that view's meters
         let origin = Local::new(45.0, 6.0);
-        let point = |east: f32| dronerefly_map::track::TrackPoint {
+        let point = |east: f32| dronerefly_map::LinePoint {
             t: 0.0,
             position: [east, 0.0, 350.0],
             ground: 300.0,
             color: [0; 4],
             breaks: false,
         };
-        let track = Track {
+        let track = Line {
             origin,
             points: vec![point(-200.0), point(200.0)],
         };

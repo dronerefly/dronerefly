@@ -6,7 +6,7 @@ use dronerefly_map::camera::FOV_Y;
 use dronerefly_map::globe::Globe;
 use dronerefly_map::math::{self, Mat4};
 use dronerefly_map::models::ARC_RADIUS;
-use dronerefly_map::{OrbitCamera, Pose, Track, TrackShown};
+use dronerefly_map::{Line, LineShown, OrbitCamera, Pose};
 use dronerefly_model::Quantity;
 use egui::{vec2, CornerRadius, Pos2, Rect, Stroke};
 
@@ -28,19 +28,19 @@ const PICK_DISTANCE: f32 = 10.0;
 pub(super) fn pick(
     camera: &OrbitCamera,
     globe: &Globe,
-    track: &Track,
+    track: &Line,
     rect: Rect,
     pointer: Pos2,
-    shown: TrackShown,
+    shown: LineShown,
     risen: f32,
 ) -> Option<f64> {
     let size = [rect.width(), rect.height()];
     let placed = globe.local.place(&track.origin);
     let shows = |t: f64| match shown {
-        TrackShown::All => true,
-        TrackShown::Until(until) => t <= until,
-        TrackShown::Trail { now, seconds } => t <= now && t >= now - seconds,
-        TrackShown::Hidden => false,
+        LineShown::All => true,
+        LineShown::Until(until) => t <= until,
+        LineShown::Trail { until, span } => t <= until && t >= until - span,
+        LineShown::Hidden => false,
     };
     track
         .points

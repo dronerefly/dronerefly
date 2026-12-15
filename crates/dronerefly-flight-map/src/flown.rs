@@ -7,7 +7,7 @@ use std::sync::Arc;
 use dronerefly_map::geo::{mercator, Area, Local, TileId};
 use dronerefly_map::math::Vec3;
 use dronerefly_map::store::{Store, ALONG_ZOOM};
-use dronerefly_map::{PathPoint, Pose, Shot, TileServer, Track};
+use dronerefly_map::{Line, PathPoint, Pose, Shot, TileServer};
 use dronerefly_model::{Channel, EventKind, FlightLog};
 
 use crate::pose;
@@ -33,7 +33,7 @@ pub struct Flown {
     /// placed on, with the box of the world it covers
     track: Option<Built>,
     /// The photos taken, placed on the track they were placed for
-    shots: Option<(Arc<Track>, Arc<[Shot]>)>,
+    shots: Option<(Arc<Line>, Arc<[Shot]>)>,
 }
 
 /// A track placed on the land
@@ -42,7 +42,7 @@ struct Built {
     revision: u64,
     /// West, north, east, south, in the world's coordinates
     area: [f64; 4],
-    track: Arc<Track>,
+    track: Arc<Line>,
 }
 
 impl Flown {
@@ -141,7 +141,7 @@ impl Flown {
         store: &Store,
         path_key: u64,
         path: &dyn Fn() -> Vec<PathPoint>,
-    ) -> Arc<Track> {
+    ) -> Arc<Line> {
         let key = path_key ^ u64::from(self.takeoff.is_some());
         let revision = store.revision();
         // The land drawn changes as the view moves: the track is placed again only when it
@@ -161,11 +161,11 @@ impl Flown {
             },
         );
         let track = Arc::new(match self.takeoff {
-            Some(height) => Track::new(self.local(), height, &path, &|lat, lon| {
+            Some(height) => Line::new(self.local(), height, &path, &|lat, lon| {
                 let (x, y) = mercator(lat, lon);
                 self.ground_at(store, [x, y])
             }),
-            None => Track {
+            None => Line {
                 origin: self.local(),
                 points: Vec::new(),
             },
@@ -180,7 +180,7 @@ impl Flown {
     }
 
     /// The aircraft at a time, in the frame of its track, once it is placed on the land
-    pub fn pose(&self, store: &Store, track: &Track, t: f64) -> Option<Pose> {
+    pub fn pose(&self, store: &Store, track: &Line, t: f64) -> Option<Pose> {
         let height = self.takeoff?;
         let land = |world: [f64; 2]| self.ground_at(store, world);
         pose::pose_at(track, height, &land, &self.log, t)
@@ -188,7 +188,7 @@ impl Flown {
 
     /// The photos taken, where the aircraft was on its track and where its gimbal looked: made
     /// again only with the track
-    pub fn shots(&mut self, store: &Store, track: &Arc<Track>) -> Arc<[Shot]> {
+    pub fn shots(&mut self, store: &Store, track: &Arc<Line>) -> Arc<[Shot]> {
         if let Some((of, shots)) = &self.shots {
             if Arc::ptr_eq(of, track) {
                 return shots.clone();
@@ -218,7 +218,7 @@ impl Flown {
     }
 
     /// The home point at a time, on the land, in the frame of its track
-    pub fn home(&self, store: &Store, track: &Track, t: f64) -> Option<Vec3> {
+    pub fn home(&self, store: &Store, track: &Line, t: f64) -> Option<Vec3> {
         self.takeoff?;
         let land = |world: [f64; 2]| self.ground_at(store, world);
         pose::home_at(&track.origin, &land, &self.log, t)

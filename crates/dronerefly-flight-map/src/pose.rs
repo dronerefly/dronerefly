@@ -1,7 +1,7 @@
 //! The aircraft, its home point and the obstacles around it at a time of a flight.
 
 use dronerefly_map::geo::{mercator, Local};
-use dronerefly_map::{Pose, Track};
+use dronerefly_map::{Line, Pose};
 use dronerefly_model::{Angle, Channel, Direction, FlightLog};
 
 /// Meters within which an obstacle shows around the aircraft, and is close
@@ -21,7 +21,7 @@ pub struct Obstacle {
 /// where the log lost it, between the points around the break. `takeoff` is the height of the
 /// takeoff above the sea, and `land` the land's at a place of the world.
 pub fn pose_at(
-    track: &Track,
+    track: &Line,
     takeoff: f32,
     land: &dyn Fn([f64; 2]) -> f32,
     flight: &FlightLog,

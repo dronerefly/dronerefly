@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use dronerefly_map::globe::Globe;
-use dronerefly_map::{OrbitCamera, Photos, Shot, Track, TrackShown};
+use dronerefly_map::{Line, LineShown, OrbitCamera, Photos, Shot};
 use egui::{Pos2, Rect, Stroke};
 
 use crate::theme;
@@ -22,15 +22,15 @@ const MARK: f32 = 3.0;
 const LAST_MARK: f32 = 4.5;
 
 /// The photos the track shows, as it is drawn: their indices
-pub(super) fn shown(shots: &[Shot], shown: TrackShown) -> Range<usize> {
+pub(super) fn shown(shots: &[Shot], shown: LineShown) -> Range<usize> {
     let until = |t: f64| shots.partition_point(|shot| shot.t <= t);
     match shown {
-        TrackShown::All => 0..shots.len(),
-        TrackShown::Until(t) => 0..until(t),
-        TrackShown::Trail { now, seconds } => {
-            shots.partition_point(|shot| shot.t < now - seconds)..until(now)
+        LineShown::All => 0..shots.len(),
+        LineShown::Until(t) => 0..until(t),
+        LineShown::Trail { until: now, span } => {
+            shots.partition_point(|shot| shot.t < now - span)..until(now)
         }
-        TrackShown::Hidden => 0..0,
+        LineShown::Hidden => 0..0,
     }
 }
 
@@ -66,7 +66,7 @@ pub(super) fn last(shots: &[Shot], range: &Range<usize>, t: f64) -> Option<usize
 fn on_screen<'a>(
     camera: &'a OrbitCamera,
     globe: &'a Globe,
-    track: &'a Track,
+    track: &'a Line,
     photos: &'a Photos,
     rect: Rect,
 ) -> impl Iterator<Item = (usize, Pos2)> + 'a {
@@ -84,7 +84,7 @@ pub(super) fn marks(
     painter: &egui::Painter,
     camera: &OrbitCamera,
     globe: &Globe,
-    track: &Track,
+    track: &Line,
     photos: &Photos,
     rect: Rect,
 ) {
@@ -108,7 +108,7 @@ pub(super) fn marks(
 pub(super) fn pick(
     camera: &OrbitCamera,
     globe: &Globe,
-    track: &Track,
+    track: &Line,
     photos: &Photos,
     rect: Rect,
     pointer: Pos2,
@@ -141,15 +141,15 @@ mod tests {
     #[test]
     fn the_photos_shown_follow_the_track() {
         let shots = shots(&[10.0, 20.0, 30.0, 40.0]);
-        assert_eq!(shown(&shots, TrackShown::All), 0..4);
-        assert_eq!(shown(&shots, TrackShown::Until(20.0)), 0..2);
-        assert_eq!(shown(&shots, TrackShown::Until(5.0)), 0..0);
-        let trail = TrackShown::Trail {
-            now: 35.0,
-            seconds: 10.0,
+        assert_eq!(shown(&shots, LineShown::All), 0..4);
+        assert_eq!(shown(&shots, LineShown::Until(20.0)), 0..2);
+        assert_eq!(shown(&shots, LineShown::Until(5.0)), 0..0);
+        let trail = LineShown::Trail {
+            until: 35.0,
+            span: 10.0,
         };
         assert_eq!(shown(&shots, trail), 2..3);
-        assert_eq!(shown(&shots, TrackShown::Hidden), 0..0);
+        assert_eq!(shown(&shots, LineShown::Hidden), 0..0);
     }
 
     #[test]

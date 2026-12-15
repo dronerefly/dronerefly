@@ -22,8 +22,8 @@ struct Uniforms {
     // The camera's target from the eye, and the meters from it where the land starts to fade
     // and where it is gone
     fog: vec4<f32>,
-    // A color the imagery is mixed with, linear, by its alpha. The track's lines: how high they
-    // stand over the ground, from 0 on it to 1 at their heights, in the last value
+    // A color the imagery is mixed with, linear, by its alpha. For a line: how high it
+    // stands over the ground, from 0 on it to 1 at its heights, in the last value
     tint: vec4<f32>,
     // The terrain: the area of it drawn, in its texture coordinates, west, north, east, south
     clip: vec4<f32>,
@@ -391,7 +391,7 @@ fn fs_tint(in: SolidOut) -> @location(0) vec4<f32> {
     return vec4<f32>(u.color.rgb * alpha, alpha);
 }
 
-// The curtain under the track, faint by the color's last value: gone seen from the top
+// The curtain under a line, faint by the color's last value: gone seen from the top
 @fragment
 fn fs_curtain(in: SolidOut) -> @location(0) vec4<f32> {
     let alpha = in.color.a * u.color.a;
@@ -449,7 +449,7 @@ struct LineOut {
     @location(1) @interpolate(linear) along: f32,
 };
 
-// The share of its distance to the eye a track sunk on the land comes nearer by
+// The share of its distance to the eye a line sunk on the land comes nearer by
 const SUNK_PULL: f32 = 0.1;
 
 // Moves a point behind the camera's near plane along its segment, onto the plane
@@ -473,11 +473,11 @@ fn vs_line(
 ) -> LineOut {
     var out: LineOut;
     out.along = -1.0;
-    // The track: as high over the ground under each end as `tint.w`, 1 at its height
+    // The line: as high over the ground under each end as `tint.w`, 1 at its height
     let at_a = vec3<f32>(a.xy, floor.x + (a.z - floor.x) * u.tint.w);
     let at_b = vec3<f32>(b.xy, floor.y + (b.z - floor.y) * u.tint.w);
     // Sunk, on the land: pulled toward the eye along the way it looks at them, where they stay
-    // on the screen, so that the land's mesh, coarser than its heights under the track, doesn't
+    // on the screen, so that the land's mesh, coarser than its heights under the line, doesn't
     // cover it in places
     let pull = 1.0 - SUNK_PULL * (1.0 - u.tint.w);
     let wa = place(at_a);
@@ -515,7 +515,7 @@ fn vs_line(
     } else {
         out.color = vec4<f32>(linear(color.rgb), color.a);
     }
-    // Lines take their opacity from the light's last value, below one: the track where it is
+    // Lines take their opacity from the light's last value, below one: a line where it is
     // hidden
     if (u.light.w > 0.0 && u.light.w < 1.0) {
         out.color.a = out.color.a * u.light.w;
@@ -524,7 +524,7 @@ fn vs_line(
 }
 
 // A segment without dashes, and not wholly clear: no pixel of it is left out. Thousands of them
-// overlap along the track, and the GPU draws them much faster knowing it.
+// overlap along the line, and the GPU draws them much faster knowing it.
 @fragment
 fn fs_line_solid(in: LineOut) -> @location(0) vec4<f32> {
     return vec4<f32>(in.color.rgb * in.color.a, in.color.a);

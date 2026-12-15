@@ -6,16 +6,16 @@ use super::gpu::{upload_image, Buffers, Slot, Target};
 use super::{Renderer, CAMERA_DEPTH};
 use dronerefly_map::buildings::Buildings;
 use dronerefly_map::camera::FOV_Y;
-use dronerefly_map::frame::{Frame, TrackShown};
+use dronerefly_map::frame::{Frame, LineLayer, LineShown};
 use dronerefly_map::geo::EARTH_RADIUS;
 use dronerefly_map::globe::Globe;
 use dronerefly_map::land;
+use dronerefly_map::line::{Line, LineVertex};
 use dronerefly_map::math;
 use dronerefly_map::mesh;
 use dronerefly_map::models::{self, AircraftColors};
 use dronerefly_map::terrain::Dem;
 use dronerefly_map::tiles::{Draped, ImageTile};
-use dronerefly_map::track::{LineVertex, Track};
 
 /// Pixels a tile's surface may be off where it is nearest the eye, drawn with fewer cells
 const LAND_OFF: f32 = 1.0;
@@ -29,13 +29,13 @@ const MEASURED: usize = 120_000;
 /// drawn last: a view that turns or pans back and forth sends each once, not each time it
 /// comes back into the view
 const SPARE: (usize, usize) = (16, 32);
-/// Meters apart the points of the track kept from the first distance it is thinned from, and
+/// Meters apart the points of a line kept from the first distance it is thinned from, and
 /// how many times more from each next
 const THINNED: (f32, f32) = (0.25, 2.0);
-/// Pixels apart the points kept are, at the most, where the track is nearest the eye: under
-/// half the line's width, so that its turns stay round
+/// Pixels apart the points kept are, at the most, where the line is nearest the eye: under
+/// half its width, so that its turns stay round
 const THINNED_PIXELS: f32 = 3.0;
-/// The most levels a track is thinned to: the last has its points a thousand kilometers apart
+/// The most levels a line is thinned to: the last has its points a thousand kilometers apart
 const THINNEST: usize = 23;
 
 /// The heights of an elevation tile on the GPU
@@ -65,20 +65,20 @@ pub(super) struct BuildingsGpu {
     pub(super) slot: Slot,
 }
 
-/// A track on the GPU: as it is, and thinned for the views from far, each made when first drawn
-pub(super) struct TrackGpu {
-    pub(super) of: Arc<Track>,
+/// A line on the GPU: as it is, and thinned for the views from far, each made when first drawn
+pub(super) struct LineGpu {
+    pub(super) of: Arc<Line>,
     /// The curtain's opacity at the top
     curtain: f32,
-    /// The track itself first, then with its points farther and farther apart
-    levels: Vec<Option<TrackLevel>>,
+    /// The line itself first, then with its points farther and farther apart
+    levels: Vec<Option<LineLevel>>,
     /// The one this frame draws
     drawn: usize,
 }
 
-/// A track as drawn from a distance: its points, all of them or those kept, and their buffers
-pub(super) struct TrackLevel {
-    pub(super) of: Arc<Track>,
+/// A line as drawn from a distance: its points, all of them or those kept, and their buffers
+pub(super) struct LineLevel {
+    pub(super) of: Arc<Line>,
     /// Its segments drawn whole, and those that leave pixels out, dashed across a break or
     /// wholly clear: each kind in its own draw
     solid: Buffers,
@@ -88,10 +88,10 @@ pub(super) struct TrackLevel {
     pub(super) curtain: Buffers,
 }
 
-impl TrackLevel {
-    fn new(device: &wgpu::Device, track: Arc<Track>, curtain: f32) -> Self {
-        let segments = track.points.len().saturating_sub(1);
-        let vertices = track.line_vertices();
+impl LineLevel {
+    fn new(device: &wgpu::Device, line: Arc<Line>, curtain: f32) -> Self {
+        let segments = line.points.len().saturating_sub(1);
+        let vertices = line.line_vertices();
         // A clear segment must leave the depth alone, as a dash's gap
         let open = |quad: &[LineVertex]| {
             quad[0].dashed > 0.5 || quad.iter().all(|vertex| vertex.color[3] == 0)
@@ -100,16 +100,16 @@ impl TrackLevel {
             .filter(|&segment| open(&vertices[segment as usize * 4..][..4]))
             .collect();
         let (opened, solid): (Vec<_>, Vec<_>) = vertices.chunks(4).partition(|quad| open(quad));
-        TrackLevel {
+        LineLevel {
             solid: Buffers::new(device, &solid.concat(), &mesh::quad_indices(solid.len())),
             open: Buffers::new(device, &opened.concat(), &mesh::quad_indices(opened.len())),
             opens,
             curtain: Buffers::new(
                 device,
-                &track.curtain_vertices(curtain),
+                &line.curtain_vertices(curtain),
                 &mesh::ring_indices(segments),
             ),
-            of: track,
+            of: line,
         }
     }
 
@@ -129,17 +129,17 @@ fn split(opens: &[u32], points: usize, segments: u32) -> (u32, u32) {
     (all - open, open)
 }
 
-impl TrackGpu {
-    pub(super) fn new(track: Arc<Track>, curtain: f32) -> Self {
-        TrackGpu {
-            of: track,
+impl LineGpu {
+    pub(super) fn new(line: Arc<Line>, curtain: f32) -> Self {
+        LineGpu {
+            of: line,
             curtain,
             levels: Vec::new(),
             drawn: 0,
         }
     }
 
-    /// Readies the track as the frame sees it: thinned so that its points are a few pixels
+    /// Readies the line as the frame sees it: thinned so that its points are a few pixels
     /// apart at the most where it is nearest the eye, no more of them than show
     pub(super) fn ready(&mut self, device: &wgpu::Device, frame: &Frame, size: [u32; 2]) {
         let level = thinned_level(frame, &self.of, size);
@@ -147,17 +147,17 @@ impl TrackGpu {
             self.levels.resize_with(level + 1, || None);
         }
         if self.levels[level].is_none() {
-            let track = match level {
+            let line = match level {
                 0 => self.of.clone(),
                 _ => Arc::new(self.of.thinned(apart(level))),
             };
-            self.levels[level] = Some(TrackLevel::new(device, track, self.curtain));
+            self.levels[level] = Some(LineLevel::new(device, line, self.curtain));
         }
         self.drawn = level;
     }
 
-    /// The track as this frame draws it, once readied
-    pub(super) fn shown(&self) -> Option<&TrackLevel> {
+    /// The line as this frame draws it, once readied
+    pub(super) fn shown(&self) -> Option<&LineLevel> {
         self.levels.get(self.drawn)?.as_ref()
     }
 }
@@ -167,13 +167,13 @@ fn apart(level: usize) -> f32 {
     THINNED.0 * THINNED.1.powi(level as i32 - 1)
 }
 
-/// How much a frame thins a track: 0 as it is, then each level with its points
+/// How much a frame thins a line: 0 as it is, then each level with its points
 /// [`THINNED`] times farther apart, the last whose points are still within
-/// [`THINNED_PIXELS`] where the track is nearest the eye
-fn thinned_level(frame: &Frame, track: &Track, size: [u32; 2]) -> usize {
-    let placed = frame.local.place(&track.origin);
+/// [`THINNED_PIXELS`] where the line is nearest the eye
+fn thinned_level(frame: &Frame, line: &Line, size: [u32; 2]) -> usize {
+    let placed = frame.local.place(&line.origin);
     let eye = frame.camera.eye();
-    let nearest = track
+    let nearest = line
         .points
         .iter()
         .map(|point| math::length(math::between(eye, placed.wide(point.position))))
@@ -181,7 +181,7 @@ fn thinned_level(frame: &Frame, track: &Track, size: [u32; 2]) -> usize {
     if !nearest.is_finite() {
         return 0;
     }
-    // Meters of the track's frame a pixel covers there
+    // Meters of the line's frame a pixel covers there
     let per_pixel = 2.0 * nearest * (FOV_Y / 2.0).tan() / size[1].max(1) as f32;
     let most = per_pixel * THINNED_PIXELS / placed.scale as f32;
     if most < THINNED.0 {
@@ -190,10 +190,71 @@ fn thinned_level(frame: &Frame, track: &Track, size: [u32; 2]) -> usize {
     (1 + (most / THINNED.0).log(THINNED.1).floor() as usize).min(THINNEST)
 }
 
-/// The trail of a view, rebuilt as the time moves: the track it is cut from, and its times
+/// The trail of a line, rebuilt as it moves along the line: where it ends and its span
 pub(super) struct TrailGpu {
-    pub(super) key: (usize, u64, u64),
-    pub(super) gpu: TrackGpu,
+    key: (u64, u64),
+    pub(super) gpu: LineGpu,
+}
+
+/// A line of the frame on the GPU, with its own uniforms, and its trail while that is what
+/// shows of it
+pub(super) struct LineDrawn {
+    gpu: LineGpu,
+    trail: Option<TrailGpu>,
+    pub(super) slots: LineSlots,
+}
+
+/// One uniform slot per draw of a line
+pub(super) struct LineSlots {
+    pub(super) casing: Slot,
+    pub(super) line: Slot,
+    /// Where something hides it
+    pub(super) hidden: Slot,
+    pub(super) curtain: Slot,
+}
+
+impl LineDrawn {
+    /// Whether it is the line of a layer, with its curtain
+    fn is_of(&self, layer: &LineLayer) -> bool {
+        Arc::ptr_eq(&self.gpu.of, &layer.line) && self.gpu.curtain == layer.style.curtain
+    }
+
+    /// Readies what the layer shows of the line: the trail alone when it is the one drawn,
+    /// the line's levels being made as they are first drawn
+    fn ready(&mut self, device: &wgpu::Device, frame: &Frame, layer: &LineLayer, size: [u32; 2]) {
+        match layer.shown {
+            LineShown::All | LineShown::Until(_) => self.gpu.ready(device, frame, size),
+            LineShown::Trail { until, span } => {
+                let key = (until.to_bits(), span.to_bits());
+                let trail = match self.trail.take() {
+                    Some(trail) if trail.key == key => trail,
+                    _ => TrailGpu {
+                        key,
+                        gpu: LineGpu::new(
+                            Arc::new(self.gpu.of.trail(until, span)),
+                            self.gpu.curtain,
+                        ),
+                    },
+                };
+                self.trail.insert(trail).gpu.ready(device, frame, size);
+            }
+            LineShown::Hidden => {}
+        }
+    }
+
+    /// What the layer shows of the line, as thinned for this view, and how many of its first
+    /// segments: up to a value along it, to its last point kept before it
+    pub(super) fn shown(&self, layer: &LineLayer) -> Option<(&LineLevel, u32)> {
+        match layer.shown {
+            LineShown::All => Some((self.gpu.shown()?, u32::MAX)),
+            LineShown::Until(t) => {
+                let level = self.gpu.shown()?;
+                Some((level, level.of.segments_until(Some(t)) as u32))
+            }
+            LineShown::Trail { .. } => Some((self.trail.as_ref()?.gpu.shown()?, u32::MAX)),
+            LineShown::Hidden => None,
+        }
+    }
 }
 
 /// The colors the models are made in: the aircraft's, then the camera's, the photos', the
@@ -228,8 +289,8 @@ pub(super) struct View {
     /// fewer where no more show
     pub(super) cells: Vec<usize>,
     pub(super) buildings: Vec<BuildingsGpu>,
-    pub(super) track: Option<TrackGpu>,
-    pub(super) trail: Option<TrailGpu>,
+    /// The frame's lines, in its order
+    pub(super) lines: Vec<LineDrawn>,
     pub(super) models: Option<Models>,
     pub(super) target: Option<Target>,
     pub(super) slots: Slots,
@@ -241,14 +302,10 @@ pub(super) struct View {
 
 /// One uniform slot per draw
 pub(super) struct Slots {
-    pub(super) casing: Slot,
-    pub(super) line: Slot,
-    pub(super) curtain: Slot,
     pub(super) aircraft: Slot,
     pub(super) camera: Slot,
     pub(super) home: Slot,
     pub(super) stem: Slot,
-    pub(super) hidden: Slot,
     pub(super) sky: Slot,
     pub(super) stars: Slot,
     /// The photos: the projection only, each has its own model
@@ -274,18 +331,24 @@ impl Renderer {
     pub(super) fn slots(&self, device: &wgpu::Device) -> Slots {
         let slot = || self.slot(device);
         Slots {
-            casing: slot(),
-            line: slot(),
-            curtain: slot(),
             aircraft: slot(),
             camera: slot(),
             home: slot(),
             stem: slot(),
-            hidden: slot(),
             sky: slot(),
             stars: slot(),
             photos: slot(),
             obstacles: [slot(), slot(), slot(), slot()],
+        }
+    }
+
+    fn line_slots(&self, device: &wgpu::Device) -> LineSlots {
+        let slot = || self.slot(device);
+        LineSlots {
+            casing: slot(),
+            line: slot(),
+            hidden: slot(),
+            curtain: slot(),
         }
     }
 }
@@ -300,8 +363,7 @@ impl View {
             pieces: Vec::new(),
             cells: Vec::new(),
             buildings: Vec::new(),
-            track: None,
-            trail: None,
+            lines: Vec::new(),
             models: None,
             target: None,
             slots: renderer.slots(device),
@@ -392,45 +454,36 @@ impl View {
         if !self.target.as_ref().is_some_and(|t| t.size == size) {
             self.target = Some(renderer.target(device, size));
         }
-        match &frame.flight {
-            Some(flight) => {
-                if !self
-                    .track
-                    .as_ref()
-                    .is_some_and(|t| Arc::ptr_eq(&t.of, &flight.track))
-                {
-                    self.track = Some(TrackGpu::new(flight.track.clone(), frame.style.curtain));
-                }
-                // The trail alone when it is the one drawn: the track's levels are made as
-                // they are first drawn
-                if !matches!(flight.shown, TrackShown::Trail { .. } | TrackShown::Hidden) {
-                    if let Some(track) = &mut self.track {
-                        track.ready(device, frame, size);
-                    }
-                }
-                if let TrackShown::Trail { now, seconds } = flight.shown {
-                    let key = (
-                        Arc::as_ptr(&flight.track) as usize,
-                        now.to_bits(),
-                        seconds.to_bits(),
-                    );
-                    if !self.trail.as_ref().is_some_and(|t| t.key == key) {
-                        let trail = Arc::new(flight.track.trail(now, seconds));
-                        self.trail = Some(TrailGpu {
-                            key,
-                            gpu: TrackGpu::new(trail, frame.style.curtain),
-                        });
-                    }
-                    if let Some(trail) = &mut self.trail {
-                        trail.gpu.ready(device, frame, size);
-                    }
-                }
-            }
-            None => {
-                self.track = None;
-                self.trail = None;
-            }
-        }
+        // Each line kept while the frames have it, with its uniforms; a new one takes those
+        // of a line no longer drawn
+        let mut old: Vec<Option<LineDrawn>> = std::mem::take(&mut self.lines)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let kept: Vec<Option<LineDrawn>> = frame
+            .lines
+            .iter()
+            .map(|layer| {
+                old.iter_mut()
+                    .find(|line| line.as_ref().is_some_and(|line| line.is_of(layer)))
+                    .and_then(Option::take)
+            })
+            .collect();
+        let mut spare = old.into_iter().flatten().map(|line| line.slots);
+        self.lines = frame
+            .lines
+            .iter()
+            .zip(kept)
+            .map(|(layer, kept)| {
+                let mut line = kept.unwrap_or_else(|| LineDrawn {
+                    gpu: LineGpu::new(layer.line.clone(), layer.style.curtain),
+                    trail: None,
+                    slots: spare.next().unwrap_or_else(|| renderer.line_slots(device)),
+                });
+                line.ready(device, frame, layer, size);
+                line
+            })
+            .collect();
         let style = &frame.style;
         let colors = (
             style.aircraft,
@@ -583,7 +636,7 @@ mod tests {
     }
 
     #[test]
-    fn a_track_is_thinned_twice_as_much_at_each_level() {
+    fn a_line_is_thinned_twice_as_much_at_each_level() {
         assert_eq!(apart(1), THINNED.0);
         assert_eq!(apart(3), THINNED.0 * 4.0);
     }

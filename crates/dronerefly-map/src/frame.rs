@@ -6,10 +6,10 @@ use crate::buildings::Buildings;
 use crate::camera::OrbitCamera;
 use crate::geo::{Local, TileId};
 use crate::land::TileTerrain;
+use crate::line::Line;
 use crate::math::Vec3;
 use crate::models::AircraftColors;
 use crate::tiles::{Draped, Piece};
-use crate::track::Track;
 use crate::vector::style::Palette;
 
 /// The aircraft at a time: where it is and how it is turned, in radians
@@ -47,11 +47,9 @@ pub struct Style {
     pub sky: Option<Sky>,
     /// The land without imagery
     pub ground: [u8; 4],
-    /// A color the imagery is mixed with, by its alpha: to quiet it, so that the track stands
+    /// A color the imagery is mixed with, by its alpha: to quiet it, so that the lines stand
     /// out on it
     pub imagery_tint: [u8; 4],
-    /// The edge of the track
-    pub casing: [u8; 4],
     pub aircraft: AircraftColors,
     /// The camera's pinhole
     pub camera: [u8; 4],
@@ -62,19 +60,8 @@ pub struct Style {
     pub home: [u8; 4],
     /// The line from the aircraft down to the ground
     pub stem: [u8; 4],
-    /// The track's width, in pixels
-    pub line_width: f32,
-    /// The curtain's opacity at the top, from 0 to 1
-    pub curtain: f32,
-    /// How much of that the curtain keeps, from 0 to 1: none seen from the top, as a 2D map,
-    /// where it would only smear the track
-    pub curtain_shown: f32,
-    /// How much of the track shows, from 0 to 1: to fade it in and out
-    pub track_shown: f32,
-    /// How high the track and its curtain stand over the ground under them, from 0 to 1: 1 at
-    /// their heights, 0 on the ground, seen from the top as a 2D map, where the track drawn at
-    /// its height would slide over the land as the view moves
-    pub track_risen: f32,
+    /// How much of the photos shows, from 0 to 1: to fade them in and out
+    pub photos_shown: f32,
     /// Pixels on the screen for a unit of the models, whatever their distance: the aircraft is
     /// about two units wide
     pub model_pixels: f32,
@@ -93,18 +80,56 @@ pub struct Sky {
     pub stars: f32,
 }
 
-/// How much of the track a view draws
+/// How much of a line a view draws, by the values along it of its points
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum TrackShown {
+pub enum LineShown {
     All,
-    /// The part flown up to a time
+    /// The part up to a value
     Until(f64),
-    /// The part flown in the `seconds` up to `now`, fading out with age
+    /// The part within `span` up to `until`, fading out away from it
     Trail {
-        now: f64,
-        seconds: f64,
+        until: f64,
+        span: f64,
     },
     Hidden,
+}
+
+/// How a line is drawn
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LineStyle {
+    /// Its width, in pixels
+    pub width: f32,
+    /// An edge around it, 1.5 pixels on each side, in sRGB: to set it apart from the land
+    pub casing: Option<[u8; 4]>,
+    /// Its opacity where the land or a building hides it, from 0 to 1; 0: hidden there
+    pub hidden: f32,
+    /// The opacity at the top of a curtain from it down to the ground, from 0 to 1; 0: none
+    pub curtain: f32,
+    /// How much of that the curtain keeps, from 0 to 1: none seen from the top, as a 2D map,
+    /// where it would only smear the line
+    pub curtain_shown: f32,
+    /// How much of the line shows, from 0 to 1: to fade it in and out
+    pub shown: f32,
+    /// How high the line and its curtain stand over the ground under them, from 0 to 1: 1 at
+    /// their heights, 0 on the ground, seen from the top as a 2D map, where a line drawn at
+    /// its height would slide over the land as the view moves
+    pub risen: f32,
+}
+
+/// A line over the map: a track, a route, an edge
+#[derive(Debug, Clone)]
+pub struct LineLayer {
+    pub line: Arc<Line>,
+    pub shown: LineShown,
+    pub style: LineStyle,
+}
+
+impl LineLayer {
+    fn same(&self, other: &LineLayer) -> bool {
+        Arc::ptr_eq(&self.line, &other.line)
+            && self.shown == other.shown
+            && self.style == other.style
+    }
 }
 
 /// A part of the land drawn: the terrain of a tile and its texture, over the tile or over one
@@ -168,12 +193,12 @@ impl LandPiece {
     }
 }
 
-/// A flight in the scene, drawn over the map: its track, the aircraft and its home point, all
-/// in the frame of its track, wherever the view is
+/// A flight over the map: the aircraft, its home point and its photos, all in a frame of their
+/// own, wherever the view is. Its track is a line of the frame.
 #[derive(Debug, Clone)]
 pub struct FlightLayer {
-    pub track: Arc<Track>,
-    pub shown: TrackShown,
+    /// The frame its places are in: its track's
+    pub origin: Local,
     pub aircraft: Option<Pose>,
     /// The home point, on the ground
     pub home: Option<Vec3>,
@@ -184,8 +209,7 @@ pub struct FlightLayer {
 
 impl FlightLayer {
     fn same(&self, other: &FlightLayer) -> bool {
-        Arc::ptr_eq(&self.track, &other.track)
-            && self.shown == other.shown
+        self.origin == other.origin
             && self.aircraft == other.aircraft
             && self.home == other.home
             && match (&self.photos, &other.photos) {
@@ -243,6 +267,8 @@ pub struct Frame {
     /// The buildings, as they come, each set with how far it has risen: from 0, flat on the
     /// ground, to 1, at its heights
     pub buildings: Vec<(Arc<Buildings>, f32)>,
+    /// The lines over the map, each drawn over those before it
+    pub lines: Vec<LineLayer>,
     /// The flight over the map; none: the map alone
     pub flight: Option<FlightLayer>,
     pub camera: OrbitCamera,
@@ -269,6 +295,8 @@ impl Frame {
                 .iter()
                 .zip(&other.buildings)
                 .all(|(a, b)| Arc::ptr_eq(&a.0, &b.0) && a.1 == b.1)
+            && self.lines.len() == other.lines.len()
+            && self.lines.iter().zip(&other.lines).all(|(a, b)| a.same(b))
             && match (&self.flight, &other.flight) {
                 (Some(a), Some(b)) => a.same(b),
                 (None, None) => true,
@@ -323,5 +351,37 @@ mod tests {
             clip: within,
         };
         assert_eq!(whole.skin_rect(), [0.0, 0.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn a_line_draws_the_same_with_the_same_points_shown_the_same_way() {
+        let line = Arc::new(Line {
+            origin: Local::new(45.0, 6.0),
+            points: Vec::new(),
+        });
+        let layer = LineLayer {
+            line: line.clone(),
+            shown: LineShown::Until(12.0),
+            style: LineStyle {
+                width: 3.5,
+                casing: None,
+                hidden: 0.35,
+                curtain: 0.0,
+                curtain_shown: 1.0,
+                shown: 1.0,
+                risen: 1.0,
+            },
+        };
+        assert!(layer.same(&layer.clone()));
+        let mut later = layer.clone();
+        later.shown = LineShown::Until(13.0);
+        assert!(!layer.same(&later));
+        let mut sunk = layer.clone();
+        sunk.style.risen = 0.5;
+        assert!(!layer.same(&sunk));
+        // Told by the line itself, not by its points: one placed again is drawn again
+        let mut placed = layer.clone();
+        placed.line = Arc::new(Line::clone(&line));
+        assert!(!layer.same(&placed));
     }
 }

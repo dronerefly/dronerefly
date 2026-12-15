@@ -14,6 +14,7 @@ pub mod globe;
 pub mod imagery;
 pub mod labels;
 pub mod land;
+pub mod line;
 pub mod math;
 pub mod mesh;
 pub mod models;
@@ -23,16 +24,17 @@ pub mod stars;
 pub mod store;
 pub mod terrain;
 pub mod tiles;
-pub mod track;
 mod triangulate;
 pub mod vector;
 
 pub use buildings::{BuildingVertex, Buildings, Footprint, Site};
 pub use camera::{FlightArc, OrbitCamera, FOV_Y};
-pub use frame::{FlightLayer, Frame, LandPiece, Photos, Pose, Shot, Sky, Style, TrackShown};
+pub use frame::{
+    FlightLayer, Frame, LandPiece, LineLayer, LineShown, LineStyle, Photos, Pose, Shot, Sky, Style,
+};
 pub use land::TileTerrain;
+pub use line::{Line, LinePoint, PathPoint};
 pub use mesh::{Mesh, SolidVertex};
 pub use models::AircraftColors;
 pub use server::TileServer;
 pub use tiles::{Draped, ImageTile, MapTile, Piece, MAP_TILE};
-pub use track::{PathPoint, Track};

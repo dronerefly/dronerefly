@@ -1,6 +1,6 @@
 //! How a flight looks in the scene: the scene's colors and the obstacles' in the theme.
 
-use dronerefly_map::{Sky, Style};
+use dronerefly_map::{LineStyle, Sky, Style};
 use dronerefly_model::FlightLog;
 use egui::Color32;
 
@@ -35,6 +35,21 @@ pub(super) fn sky(pixels_per_point: f32) -> Sky {
     }
 }
 
+/// The flight's track: cased, faint where the land or a building hides it, over a curtain
+/// down to the ground
+pub(super) fn track(pixels_per_point: f32) -> LineStyle {
+    LineStyle {
+        width: 3.5 * pixels_per_point,
+        // The imagery is dark and busy in both themes, like the satellite map
+        casing: Some(rgba(theme::DARK.sunken)),
+        hidden: 0.35,
+        curtain: 0.32,
+        curtain_shown: 1.0,
+        shown: 1.0,
+        risen: 1.0,
+    }
+}
+
 /// The scene in the theme's colors
 pub(super) fn style(pixels_per_point: f32) -> Style {
     Style {
@@ -55,8 +70,6 @@ pub(super) fn style(pixels_per_point: f32) -> Style {
                 },
             ]
         },
-        // The imagery is dark and busy in both themes, like the satellite map
-        casing: rgba(theme::DARK.sunken),
         // The camera while it records, as a recorder's light
         recording: rgba(theme::error()),
         // The aircraft and its camera as the attitude panel draws them
@@ -66,11 +79,7 @@ pub(super) fn style(pixels_per_point: f32) -> Style {
         photo: rgba(theme::accent()),
         home: rgba(theme::warning()),
         stem: [0xf4, 0xf5, 0xf7, 0xb0],
-        line_width: 3.5 * pixels_per_point,
-        curtain: 0.32,
-        curtain_shown: 1.0,
-        track_shown: 1.0,
-        track_risen: 1.0,
+        photos_shown: 1.0,
         model_pixels: 24.0 * pixels_per_point,
         model_meters: None,
     }

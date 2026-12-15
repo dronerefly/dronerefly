@@ -821,13 +821,13 @@ fn draw_scene(
         playhead,
         playing: session.is_playing(),
         shown: match view.shown {
-            Shown::Full => dronerefly_map::TrackShown::All,
-            Shown::Flown => dronerefly_map::TrackShown::Until(playhead),
-            Shown::Trail => dronerefly_map::TrackShown::Trail {
-                now: playhead,
-                seconds: TRAIL,
+            Shown::Full => dronerefly_map::LineShown::All,
+            Shown::Flown => dronerefly_map::LineShown::Until(playhead),
+            Shown::Trail => dronerefly_map::LineShown::Trail {
+                until: playhead,
+                span: TRAIL,
             },
-            Shown::None => dronerefly_map::TrackShown::Hidden,
+            Shown::None => dronerefly_map::LineShown::Hidden,
         },
         obstacles: view.obstacles.then_some(units),
         traffic: (view.traffic && !flight.traffic.is_empty()).then_some(units),

@@ -7,9 +7,9 @@ use super::Renderer;
 use dronerefly_map::buildings::BuildingVertex;
 use dronerefly_map::labels::NameVertex;
 use dronerefly_map::land::GridVertex;
+use dronerefly_map::line::LineVertex;
 use dronerefly_map::mesh::SolidVertex;
 use dronerefly_map::stars::StarInstance;
-use dronerefly_map::track::LineVertex;
 
 impl Renderer {
     /// The pipelines for frames of `target` format, the host's
@@ -230,7 +230,7 @@ impl Renderer {
             color: true,
             instance: None,
         });
-        // Sinking onto the ground with the track, as the buildings rise from theirs
+        // Sinking onto the ground with its line, as the buildings rise from theirs
         let curtain = pipeline(Spec {
             layout: &solid_layout,
             vertex: "vs_building",
@@ -244,7 +244,7 @@ impl Renderer {
             color: true,
             instance: None,
         });
-        // The track's segments: those drawn whole, then those that leave pixels out, dashed or
+        // A line's segments: those drawn whole, then those that leave pixels out, dashed or
         // clear
         let lines = |depth_write: bool, compare: wgpu::CompareFunction| {
             ["fs_line_solid", "fs_line"].map(|fragment| {
@@ -278,7 +278,7 @@ impl Renderer {
             color: true,
             instance: None,
         });
-        // The track where something hides it, faintly
+        // A line where something hides it, faintly
         let hidden = lines(false, wgpu::CompareFunction::Greater);
         let ghost_depth = pipeline(Spec {
             layout: &solid_layout,
