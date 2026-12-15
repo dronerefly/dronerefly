@@ -5,6 +5,7 @@ members = [
     "crates/dronerefly-import",
     "crates/dronerefly-session",
     "crates/dronerefly-export",
+    "crates/dronerefly-flight-map",
     "crates/dronerefly-map",
     "crates/dronerefly-map-text",
     "crates/dronerefly-map-wgpu",
@@ -39,6 +40,7 @@ dronerefly-model = { path = "crates/dronerefly-model" }
 dronerefly-import = { path = "crates/dronerefly-import" }
 dronerefly-session = { path = "crates/dronerefly-session" }
 dronerefly-export = { path = "crates/dronerefly-export" }
+dronerefly-flight-map = { path = "crates/dronerefly-flight-map" }
 dronerefly-map = { path = "crates/dronerefly-map" }
 dronerefly-map-text = { path = "crates/dronerefly-map-text" }
 dronerefly-map-wgpu = { path = "crates/dronerefly-map-wgpu" }

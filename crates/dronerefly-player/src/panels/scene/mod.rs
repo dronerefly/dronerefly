@@ -26,6 +26,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use dronerefly_flight_map::Flown;
 use dronerefly_map::camera::{LOWEST, TOP};
 use dronerefly_map::geo::Local;
 use dronerefly_map::globe::{self, Globe};
@@ -40,14 +41,12 @@ use dronerefly_map_wgpu::Renderer;
 use dronerefly_model::FlightLog;
 use egui::{CursorIcon, PointerButton, Pos2, Rect, Sense, Ui};
 
-use self::flown::Flown;
 use super::map::{Basemap, MapCamera, TileServer};
 use crate::theme;
 
 mod captures;
 mod coast;
 pub(crate) mod fetch;
-mod flown;
 mod labels;
 mod look;
 mod overlay;

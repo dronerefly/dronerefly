@@ -1,7 +1,6 @@
-//! A flight in the scene, as a layer over the map: where it took off, its track on the land,
-//! the aircraft and the home point at a time. Built from the flight and the land alone, in the
-//! frame of its track, wherever the view is; its heights are the land's, asked of the tiles of
-//! the scene.
+//! A flight on the map: where it took off, its track on the land, the aircraft and the home
+//! point at a time. Built from the flight and the land alone, in the frame of its track,
+//! wherever the view is; its heights are the land's, asked of the tiles of the map.
 
 use std::sync::Arc;
 
@@ -11,16 +10,18 @@ use dronerefly_map::store::{Store, ALONG_ZOOM};
 use dronerefly_map::{PathPoint, Pose, Shot, TileServer, Track};
 use dronerefly_model::{Channel, EventKind, FlightLog};
 
-use super::look;
+use crate::pose;
 
 /// Room around the track, in meters, and the smallest area
 const MARGIN: f64 = 150.0;
 const MIN_SIZE: f64 = 600.0;
 
-/// A flight in the scene
-pub(super) struct Flown {
-    pub(super) log: Arc<FlightLog>,
-    pub(super) area: Area,
+/// A flight on the map
+pub struct Flown {
+    /// The flight
+    pub log: Arc<FlightLog>,
+    /// The area its track covers, with room around it
+    pub area: Area,
     /// The home point where the aircraft took off; without one, its first position
     takeoff_at: (f64, f64),
     /// The takeoff's height above the sea, once the land there came: the flight is drawn from
@@ -45,8 +46,8 @@ struct Built {
 }
 
 impl Flown {
-    /// The flight in the scene; none without a position
-    pub(super) fn of(log: &Arc<FlightLog>) -> Option<Flown> {
+    /// The flight on the map; none without a position
+    pub fn of(log: &Arc<FlightLog>) -> Option<Flown> {
         let positions: Vec<(f64, f64)> = log
             .track()
             .iter()
@@ -79,24 +80,24 @@ impl Flown {
     }
 
     /// The frame of its track, around the takeoff
-    pub(super) fn local(&self) -> Local {
+    pub fn local(&self) -> Local {
         Local::new(self.takeoff_at.0, self.takeoff_at.1)
     }
 
     /// Half the diagonal of the area, in meters
-    pub(super) fn radius(&self) -> f32 {
+    pub fn radius(&self) -> f32 {
         let (w, h) = self.area.size();
         ((w * w + h * h).sqrt() / 2.0) as f32
     }
 
     /// The takeoff's height above the sea, once its land came
-    pub(super) fn takeoff(&self) -> Option<f32> {
+    pub fn takeoff(&self) -> Option<f32> {
         self.takeoff
     }
 
     /// Keeps the land along its track, the takeoff's first, and takes the takeoff's height
     /// once it came; whether it came now
-    pub(super) fn keep_land(
+    pub fn keep_land(
         &mut self,
         store: &mut Store,
         elevation: Option<&TileServer>,
@@ -135,7 +136,7 @@ impl Flown {
 
     /// Its track on the land, placed again as the land drawn changes; empty until the
     /// takeoff's height is known
-    pub(super) fn track(
+    pub fn track(
         &mut self,
         store: &Store,
         path_key: u64,
@@ -179,15 +180,15 @@ impl Flown {
     }
 
     /// The aircraft at a time, in the frame of its track, once it is placed on the land
-    pub(super) fn pose(&self, store: &Store, track: &Track, t: f64) -> Option<Pose> {
+    pub fn pose(&self, store: &Store, track: &Track, t: f64) -> Option<Pose> {
         let height = self.takeoff?;
         let land = |world: [f64; 2]| self.ground_at(store, world);
-        look::pose_at(track, height, &land, &self.log, t)
+        pose::pose_at(track, height, &land, &self.log, t)
     }
 
     /// The photos taken, where the aircraft was on its track and where its gimbal looked: made
     /// again only with the track
-    pub(super) fn shots(&mut self, store: &Store, track: &Arc<Track>) -> Arc<[Shot]> {
+    pub fn shots(&mut self, store: &Store, track: &Arc<Track>) -> Arc<[Shot]> {
         if let Some((of, shots)) = &self.shots {
             if Arc::ptr_eq(of, track) {
                 return shots.clone();
@@ -217,15 +218,15 @@ impl Flown {
     }
 
     /// The home point at a time, on the land, in the frame of its track
-    pub(super) fn home(&self, store: &Store, track: &Track, t: f64) -> Option<Vec3> {
+    pub fn home(&self, store: &Store, track: &Track, t: f64) -> Option<Vec3> {
         self.takeoff?;
         let land = |world: [f64; 2]| self.ground_at(store, world);
-        look::home_at(&track.origin, &land, &self.log, t)
+        pose::home_at(&track.origin, &land, &self.log, t)
     }
 }
 
 /// The tiles of a zoom under the points, each once, in their order
-pub(super) fn tiles_under(points: impl IntoIterator<Item = [f64; 2]>, z: u8) -> Vec<TileId> {
+pub fn tiles_under(points: impl IntoIterator<Item = [f64; 2]>, z: u8) -> Vec<TileId> {
     let n = f64::from(1u32 << z);
     let last = (1u32 << z) - 1;
     let index = |v: f64| ((v * n).floor().max(0.0) as u32).min(last);

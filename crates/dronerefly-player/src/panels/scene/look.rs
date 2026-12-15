@@ -1,9 +1,7 @@
-//! How a flight looks in the scene: the scene's colors in the theme, and the aircraft and the
-//! home point at a time.
+//! How a flight looks in the scene: the scene's colors and the obstacles' in the theme.
 
-use dronerefly_map::geo::{mercator, Local};
-use dronerefly_map::{Pose, Sky, Style, Track};
-use dronerefly_model::{Angle, Channel, FlightLog};
+use dronerefly_map::{Sky, Style};
+use dronerefly_model::FlightLog;
 use egui::Color32;
 
 use crate::panels::attitude;
@@ -78,97 +76,16 @@ pub(super) fn style(pixels_per_point: f32) -> Style {
     }
 }
 
-/// The aircraft at a time, in the frame of the track: on the track, smoothed as it is; a ghost
-/// where the log lost it, between the points around the break. `takeoff` is the height of the
-/// takeoff above the sea, and `land` the land's at a place of the world.
-pub(super) fn pose_at(
-    track: &Track,
-    takeoff: f32,
-    land: &dyn Fn([f64; 2]) -> f32,
-    flight: &FlightLog,
-    t: f64,
-) -> Option<Pose> {
-    // Where the log lost the aircraft: on the dashes across the break, its angles guessed too
-    let located = track.locate(t);
-    let ghost = located.is_some_and(|(_, lost)| lost.is_some());
-    let value = |channel| {
-        if ghost {
-            flight.value_guessed_at(channel, t)
-        } else {
-            flight.value_at(channel, t)
-        }
-        .filter(|v| !v.is_nan())
-    };
-    let (position, floor) = match located {
-        Some((position, _)) => {
-            let world = track
-                .origin
-                .to_world(f64::from(position[0]), f64::from(position[1]));
-            (position, land(world))
-        }
-        None => {
-            let (lat, lon) = (value(Channel::Latitude)?, value(Channel::Longitude)?);
-            let (x, y) = mercator(lat, lon);
-            let floor = land([x, y]);
-            let height = value(Channel::HeightAboveTakeoff).map_or(floor, |h| takeoff + h as f32);
-            (track.origin.position(lat, lon, height), floor)
-        }
-    };
-    let angle = |a| value(Channel::Attitude(a)).map_or(0.0, |v| (v as f32).to_radians());
-    Some(Pose {
-        position,
-        floor,
-        yaw: angle(Angle::Yaw),
-        pitch: angle(Angle::Pitch),
-        roll: angle(Angle::Roll),
-        gimbal: value(Channel::Gimbal(Angle::Pitch))
-            .zip(value(Channel::Gimbal(Angle::Yaw)))
-            .map(|(pitch, yaw)| ((pitch as f32).to_radians(), (yaw as f32).to_radians())),
-        ghost,
-        obstacles: [None; 4],
-        recording: false,
-    })
-}
-
-/// The obstacles within 10 m on each side, in front, on the right, behind and on the left:
-/// amber, red within 4 m
+/// The obstacles within 10 m on each side, in front, on the right, behind and on the left, each
+/// with its distance: amber, red within 4 m
 pub(super) fn obstacles_at(flight: &FlightLog, t: f64) -> [Option<(f64, Color32)>; 4] {
-    use dronerefly_model::Direction;
-    [
-        Direction::Front,
-        Direction::Right,
-        Direction::Back,
-        Direction::Left,
-    ]
-    .map(|direction| {
-        let distance = flight
-            .value_at(Channel::Obstacle(direction), t)
-            .filter(|d| d.is_finite() && *d <= OBSTACLE_NEAR)?;
-        let color = if distance <= OBSTACLE_CLOSE {
+    dronerefly_flight_map::obstacles_at(flight, t).map(|side| {
+        let side = side?;
+        let color = if side.close {
             theme::error()
         } else {
             theme::warning()
         };
-        Some((distance, color))
+        Some((side.distance, color))
     })
-}
-
-/// Meters within which an obstacle shows around the aircraft, and turns red
-const OBSTACLE_NEAR: f64 = 10.0;
-const OBSTACLE_CLOSE: f64 = 4.0;
-
-/// The home point at a time, on the ground, in the frame of the view
-pub(super) fn home_at(
-    local: &Local,
-    land: &dyn Fn([f64; 2]) -> f32,
-    flight: &FlightLog,
-    t: f64,
-) -> Option<[f32; 3]> {
-    let value = |channel| flight.value_at(channel, t).filter(|v| !v.is_nan());
-    let (lat, lon) = (
-        value(Channel::HomeLatitude)?,
-        value(Channel::HomeLongitude)?,
-    );
-    let (x, y) = mercator(lat, lon);
-    Some(local.position(lat, lon, land([x, y])))
 }

@@ -1841,6 +1841,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dronerefly-flight-map"
+version = "0.1.0"
+dependencies = [
+ "dronerefly-map",
+ "dronerefly-model",
+]
+
+[[package]]
 name = "dronerefly-import"
 version = "0.1.0"
 dependencies = [
@@ -1892,6 +1900,7 @@ dependencies = [
 name = "dronerefly-player"
 version = "0.1.0"
 dependencies = [
+ "dronerefly-flight-map",
  "dronerefly-map",
  "dronerefly-map-text",
  "dronerefly-map-wgpu",

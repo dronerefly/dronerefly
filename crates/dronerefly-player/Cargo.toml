@@ -18,6 +18,7 @@ egui_tiles.workspace = true
 egui_plot.workspace = true
 dronerefly-session.workspace = true
 dronerefly-model.workspace = true
+dronerefly-flight-map.workspace = true
 dronerefly-map.workspace = true
 dronerefly-map-text.workspace = true
 dronerefly-map-wgpu.workspace = true

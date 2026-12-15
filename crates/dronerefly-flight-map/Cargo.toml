@@ -1,0 +1,13 @@
+[package]
+name = "dronerefly-flight-map"
+version = "0.1.0"
+description = "A flight on the map: its track on the land, the aircraft and the home point at a time"
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+dronerefly-map.workspace = true
+dronerefly-model.workspace = true
