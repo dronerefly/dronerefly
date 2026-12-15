@@ -5,11 +5,11 @@
 
 use std::sync::Arc;
 
+use dronerefly_map::geo::{mercator, Area, Local, TileId};
+use dronerefly_map::math::Vec3;
+use dronerefly_map::store::{Store, ALONG_ZOOM};
+use dronerefly_map::{PathPoint, Pose, Shot, TileServer, Track};
 use dronerefly_model::{Channel, EventKind, FlightLog};
-use dronerefly_scene::geo::{mercator, Area, Local, TileId};
-use dronerefly_scene::math::Vec3;
-use dronerefly_scene::store::{Store, ALONG_ZOOM};
-use dronerefly_scene::{PathPoint, Pose, Shot, TileServer, Track};
 
 use super::look;
 

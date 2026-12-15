@@ -1,6 +1,6 @@
-//! The fonts the names of the scene's map are written in: [`Typeface`] lays the names out,
-//! cuts their letters in triangles and draws their glyphs with `epaint`, which the scene
-//! knows nothing of. A host gives one to the [`dronerefly_scene::labels::Labels`] of its views.
+//! The fonts the names of the map are written in: [`Typeface`] lays the names out, cuts
+//! their letters in triangles and draws their glyphs with `epaint`, which the map knows
+//! nothing of. A host gives one to the [`dronerefly_map::labels::Labels`] of its views.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -13,11 +13,9 @@ use epaint::{
     Tessellator, TextShape,
 };
 
-use dronerefly_scene::labels::{
-    points, Atlas, Lettering, Letters, NameVertex, Names, Page, Written,
-};
-use dronerefly_scene::vector::drawing::LabelKind;
-use dronerefly_scene::vector::style::Palette;
+use dronerefly_map::labels::{points, Atlas, Lettering, Letters, NameVertex, Names, Page, Written};
+use dronerefly_map::vector::drawing::LabelKind;
+use dronerefly_map::vector::style::Palette;
 
 /// Where the copies of a letter in the color of the land stand around it, in points: they make
 /// its edge, so that it reads on roads and water alike

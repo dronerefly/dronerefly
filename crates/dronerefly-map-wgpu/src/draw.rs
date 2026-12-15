@@ -6,14 +6,14 @@ use super::gpu::Slot;
 use super::map::linear;
 use super::view::View;
 use super::{Renderer, Uniforms};
-use dronerefly_scene::camera::OrbitCamera;
-use dronerefly_scene::frame::{Frame, TrackShown};
-use dronerefly_scene::geo::{Local, Placement, EARTH_RADIUS};
-use dronerefly_scene::globe::Globe;
-use dronerefly_scene::math::{self, Mat4, Vec3};
-use dronerefly_scene::models;
-use dronerefly_scene::stars;
-use dronerefly_scene::tiles::Draped;
+use dronerefly_map::camera::OrbitCamera;
+use dronerefly_map::frame::{Frame, TrackShown};
+use dronerefly_map::geo::{Local, Placement, EARTH_RADIUS};
+use dronerefly_map::globe::Globe;
+use dronerefly_map::math::{self, Mat4, Vec3};
+use dronerefly_map::models;
+use dronerefly_map::stars;
+use dronerefly_map::tiles::Draped;
 use wgpu::util::DeviceExt as _;
 
 /// The opacity of the track where something hides it
@@ -182,7 +182,7 @@ impl Renderer {
         // the camera's
         let layer = frame.flight.as_ref();
         let flown = layer.map_or(Mat4::IDENTITY, |layer| from_eye(&layer.track.origin));
-        let into_view = |layer: &dronerefly_scene::frame::FlightLayer, at: Vec3| {
+        let into_view = |layer: &dronerefly_map::frame::FlightLayer, at: Vec3| {
             frame.local.place(&layer.track.origin).apply(at)
         };
         let aircraft = layer.and_then(|layer| {
@@ -206,7 +206,7 @@ impl Renderer {
         // Meters per pixel at a distance, so that a model keeps its size on the screen
         let per_pixel = |at: Vec3| {
             let distance = math::length(camera.from_eye(at)).max(0.1);
-            2.0 * distance * (dronerefly_scene::camera::FOV_Y / 2.0).tan() / size[1] as f32
+            2.0 * distance * (dronerefly_map::camera::FOV_Y / 2.0).tan() / size[1] as f32
         };
         // The scale of the models at a place: the aircraft is about two units wide
         let model_scale = |at: Vec3| {
@@ -440,7 +440,7 @@ impl Renderer {
                 math::normalize(right)
             };
             let up = math::cross(right, forward);
-            let half = (dronerefly_scene::camera::FOV_Y / 2.0).tan();
+            let half = (dronerefly_map::camera::FOV_Y / 2.0).tan();
             let basis = Mat4([
                 [
                     right[0] * half * aspect,
@@ -473,7 +473,7 @@ impl Renderer {
         }
         let photos = (!photos.is_empty()).then(|| {
             let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("dronerefly-scene photos"),
+                label: Some("dronerefly-map photos"),
                 contents: bytemuck::cast_slice(&photos),
                 usage: wgpu::BufferUsages::VERTEX,
             });
@@ -487,7 +487,7 @@ impl Renderer {
         };
         let [r, g, b, a] = linear(style.background);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("dronerefly-scene"),
+            label: Some("dronerefly-map"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &target.color,
                 depth_slice: None,
@@ -566,7 +566,7 @@ impl Renderer {
             let (instances, count) = self.star_instances.get_or_init(|| {
                 let instances = stars::instances();
                 let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("dronerefly-scene stars"),
+                    label: Some("dronerefly-map stars"),
                     contents: bytemuck::cast_slice(&instances),
                     usage: wgpu::BufferUsages::VERTEX,
                 });
@@ -646,7 +646,7 @@ impl Renderer {
         // The aircraft, its camera and the photos last, over the whole scene: on a depth of
         // their own, so that neither the track nor the terrain hides them
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("dronerefly-scene aircraft"),
+            label: Some("dronerefly-map aircraft"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &target.color,
                 depth_slice: None,
@@ -723,7 +723,7 @@ fn send(
     }
     let all: Vec<Uniforms> = writes.iter().map(|(_, u)| *u).collect();
     let upload = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("dronerefly-scene uniforms upload"),
+        label: Some("dronerefly-map uniforms upload"),
         contents: bytemuck::cast_slice(&all),
         usage: wgpu::BufferUsages::COPY_SRC,
     });
@@ -736,7 +736,7 @@ fn send(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dronerefly_scene::camera::TOP;
+    use dronerefly_map::camera::TOP;
 
     #[test]
     fn the_nearest_plane_comes_nearer_for_an_eye_close_to_the_land() {

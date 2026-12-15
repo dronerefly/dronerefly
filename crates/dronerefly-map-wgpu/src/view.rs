@@ -4,18 +4,18 @@ use std::sync::Arc;
 
 use super::gpu::{upload_image, Buffers, Slot, Target};
 use super::{Renderer, CAMERA_DEPTH};
-use dronerefly_scene::buildings::Buildings;
-use dronerefly_scene::camera::FOV_Y;
-use dronerefly_scene::frame::{Frame, TrackShown};
-use dronerefly_scene::geo::EARTH_RADIUS;
-use dronerefly_scene::globe::Globe;
-use dronerefly_scene::land;
-use dronerefly_scene::math;
-use dronerefly_scene::mesh;
-use dronerefly_scene::models::{self, AircraftColors};
-use dronerefly_scene::terrain::Dem;
-use dronerefly_scene::tiles::{Draped, ImageTile};
-use dronerefly_scene::track::{LineVertex, Track};
+use dronerefly_map::buildings::Buildings;
+use dronerefly_map::camera::FOV_Y;
+use dronerefly_map::frame::{Frame, TrackShown};
+use dronerefly_map::geo::EARTH_RADIUS;
+use dronerefly_map::globe::Globe;
+use dronerefly_map::land;
+use dronerefly_map::math;
+use dronerefly_map::mesh;
+use dronerefly_map::models::{self, AircraftColors};
+use dronerefly_map::terrain::Dem;
+use dronerefly_map::tiles::{Draped, ImageTile};
+use dronerefly_map::track::{LineVertex, Track};
 
 /// Pixels a tile's surface may be off where it is nearest the eye, drawn with fewer cells
 const LAND_OFF: f32 = 1.0;

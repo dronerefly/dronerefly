@@ -4,8 +4,8 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
+use dronerefly_map_text::Face;
 use dronerefly_model::{BatteryChannel, Channel, Derived, Flag, StateCategory, StateValue};
-use dronerefly_scene_text::Face;
 use egui::epaint::text::VariationCoords;
 use egui::epaint::Shadow;
 use egui::{

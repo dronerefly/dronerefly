@@ -1,9 +1,10 @@
-//! The 3D scene of a flight: the land around the camera in tiles, as on web maps, each on its
-//! heights from elevation tiles with aerial imagery or a map painted from vector tiles on it,
-//! out to the horizon and wherever the camera goes, buildings, the track at its height with a
-//! curtain to the ground, the aircraft turned as it was and the home point. It says what a view
-//! draws in a frame ([`Frame`]) and draws nothing: `dronerefly-scene-wgpu` does, on the GPU. It
-//! has no UI code and fetches nothing, its host gives it the tiles the views choose.
+//! The map in 3D, and a flight over it: the land around the camera in tiles, as on web maps,
+//! each on its heights from elevation tiles with aerial imagery or a map painted from vector
+//! tiles on it, out to the horizon and wherever the camera goes, buildings, the track at its
+//! height with a curtain to the ground, the aircraft turned as it was and the home point. It
+//! says what a view draws in a frame ([`Frame`]) and draws nothing: `dronerefly-map-wgpu` does,
+//! on the GPU. It has no UI code and fetches nothing, its host gives it the tiles the views
+//! choose.
 
 pub mod buildings;
 pub mod camera;

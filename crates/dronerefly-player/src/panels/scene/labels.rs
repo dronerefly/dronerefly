@@ -1,16 +1,16 @@
-//! The names of the map over the scene: `dronerefly_scene::labels` places them and writes
+//! The names of the map over the scene: `dronerefly_map::labels` places them and writes
 //! them in the viewer's fonts, and the scene's renderer draws them over the scene's image.
 
 use std::sync::OnceLock;
 
-use dronerefly_scene::geo::TileId;
-use dronerefly_scene::globe::Globe;
-use dronerefly_scene::labels::{Labels, Names, Sight};
-use dronerefly_scene::vector::drawing::Label;
-use dronerefly_scene::vector::style::Palette;
-use dronerefly_scene::OrbitCamera;
-use dronerefly_scene_text::Typeface;
-use dronerefly_scene_wgpu::Renderer;
+use dronerefly_map::geo::TileId;
+use dronerefly_map::globe::Globe;
+use dronerefly_map::labels::{Labels, Names, Sight};
+use dronerefly_map::vector::drawing::Label;
+use dronerefly_map::vector::style::Palette;
+use dronerefly_map::OrbitCamera;
+use dronerefly_map_text::Typeface;
+use dronerefly_map_wgpu::Renderer;
 use egui::Rect;
 
 use crate::theme;

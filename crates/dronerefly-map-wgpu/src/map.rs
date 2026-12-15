@@ -4,9 +4,9 @@
 use wgpu::util::DeviceExt as _;
 
 use super::gpu::{image_group, COLOR, SAMPLES};
-use dronerefly_scene::tiles::{MapTile, MAP_TILE};
-use dronerefly_scene::vector::drawing::{FillVertex, Step, StrokeVertex};
-use dronerefly_scene::vector::style::{self, Paint};
+use dronerefly_map::tiles::{MapTile, MAP_TILE};
+use dronerefly_map::vector::drawing::{FillVertex, Step, StrokeVertex};
+use dronerefly_map::vector::style::{self, Paint};
 
 /// The paints the shader has room for
 const PAINTS: usize = 48;
@@ -54,11 +54,11 @@ impl MapPainter {
         copy: &wgpu::PipelineLayout,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("dronerefly-scene map"),
+            label: Some("dronerefly-map map"),
             source: wgpu::ShaderSource::Wgsl(include_str!("map.wgsl").into()),
         });
         let uniforms = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("dronerefly-scene map"),
+            label: Some("dronerefly-map map"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -71,7 +71,7 @@ impl MapPainter {
             }],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("dronerefly-scene map"),
+            label: Some("dronerefly-map map"),
             bind_group_layouts: &[Some(&uniforms)],
             immediate_size: 0,
         });
@@ -113,7 +113,7 @@ impl MapPainter {
                 })
                 .collect();
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("dronerefly-scene map"),
+                label: Some("dronerefly-map map"),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
@@ -186,7 +186,7 @@ impl MapPainter {
             color: true,
         });
         let halve = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("dronerefly-scene map mipmaps"),
+            label: Some("dronerefly-map map mipmaps"),
             layout: Some(copy),
             vertex: wgpu::VertexState {
                 module: scene,
@@ -213,7 +213,7 @@ impl MapPainter {
         let target = |format| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
-                    label: Some("dronerefly-scene map target"),
+                    label: Some("dronerefly-map map target"),
                     size: wgpu::Extent3d {
                         width: MAP_TILE,
                         height: MAP_TILE,
@@ -250,7 +250,7 @@ impl MapPainter {
     ) -> wgpu::TextureView {
         let levels = MAP_TILE.ilog2() + 1;
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("dronerefly-scene map tile"),
+            label: Some("dronerefly-map map tile"),
             size: wgpu::Extent3d {
                 width: MAP_TILE,
                 height: MAP_TILE,
@@ -273,7 +273,7 @@ impl MapPainter {
         let drawing = &tile.drawing;
         let buffer = |contents: &[u8], usage| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("dronerefly-scene map"),
+                label: Some("dronerefly-map map"),
                 // A buffer can't be empty
                 contents: if contents.is_empty() {
                     &[0; 32]
@@ -315,7 +315,7 @@ impl MapPainter {
             wgpu::BufferUsages::UNIFORM,
         );
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("dronerefly-scene map"),
+            label: Some("dronerefly-map map"),
             layout: &self.uniforms,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
@@ -326,7 +326,7 @@ impl MapPainter {
         let [r, g, b, _] = linear(tile.palette.land());
         let first = level(0);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("dronerefly-scene map tile"),
+            label: Some("dronerefly-map map tile"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &self.color,
                 depth_slice: None,
@@ -391,7 +391,7 @@ impl MapPainter {
             let below = level(index);
             let source = image_group(device, images, sampler, &above);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("dronerefly-scene map mipmap"),
+                label: Some("dronerefly-map map mipmap"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &below,
                     depth_slice: None,
@@ -471,9 +471,9 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use dronerefly_scene::geo::TileId;
-    use dronerefly_scene::vector::drawing::Drawing;
-    use dronerefly_scene::vector::style::Palette;
+    use dronerefly_map::geo::TileId;
+    use dronerefly_map::vector::drawing::Drawing;
+    use dronerefly_map::vector::style::Palette;
 
     #[test]
     fn a_tile_of_a_higher_zoom_shows_a_part_of_its_vector_tile() {

@@ -6,9 +6,9 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use dronerefly_map::geo::{mercator, TileId};
+use dronerefly_map::terrain::Dem;
 use dronerefly_model::{Channel, Derived, FlightData, FlightLog, Series};
-use dronerefly_scene::geo::{mercator, TileId};
-use dronerefly_scene::terrain::Dem;
 
 pub use dronerefly_session::Channels;
 

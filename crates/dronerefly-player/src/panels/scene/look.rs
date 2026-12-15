@@ -1,9 +1,9 @@
 //! How a flight looks in the scene: the scene's colors in the theme, and the aircraft and the
 //! home point at a time.
 
+use dronerefly_map::geo::{mercator, Local};
+use dronerefly_map::{Pose, Sky, Style, Track};
 use dronerefly_model::{Angle, Channel, FlightLog};
-use dronerefly_scene::geo::{mercator, Local};
-use dronerefly_scene::{Pose, Sky, Style, Track};
 use egui::Color32;
 
 use crate::panels::attitude;

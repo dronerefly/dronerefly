@@ -8,9 +8,9 @@
 
 use std::collections::HashMap;
 
+use dronerefly_map::globe::Globe;
+use dronerefly_map::OrbitCamera;
 use dronerefly_model::{Channel, FlightLog, Quantity, Traffic, TrafficReport, TRAFFIC_HOLD};
-use dronerefly_scene::globe::Globe;
-use dronerefly_scene::OrbitCamera;
 use egui::{vec2, Align2, CornerRadius, Pos2, Rect, Shape, Stroke};
 
 use crate::theme::{self, Hue};

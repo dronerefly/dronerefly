@@ -1,7 +1,7 @@
 [package]
-name = "dronerefly-scene-wgpu"
+name = "dronerefly-map-wgpu"
 version = "0.1.0"
-description = "The 3D scene of a flight drawn with wgpu, into an image its host shows"
+description = "The map in 3D drawn with wgpu, into an image its host shows"
 authors.workspace = true
 repository.workspace = true
 license.workspace = true
@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 bytemuck = { version = "1.25", features = ["derive"] }
-dronerefly-scene.workspace = true
+dronerefly-map.workspace = true
 # The version egui-wgpu draws with, so that its hosts share one device
 wgpu = { version = "30", default-features = false, features = ["wgsl"] }
 

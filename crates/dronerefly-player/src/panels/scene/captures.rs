@@ -3,8 +3,8 @@
 
 use std::ops::Range;
 
-use dronerefly_scene::globe::Globe;
-use dronerefly_scene::{OrbitCamera, Photos, Shot, Track, TrackShown};
+use dronerefly_map::globe::Globe;
+use dronerefly_map::{OrbitCamera, Photos, Shot, Track, TrackShown};
 use egui::{Pos2, Rect, Stroke};
 
 use crate::theme;
@@ -41,7 +41,7 @@ pub(super) fn pinholes(shots: &[Shot], range: &Range<usize>, meters_per_point: f
     let mut ways: Vec<f32> = shown
         .windows(2)
         .map(|pair| {
-            dronerefly_scene::math::length(dronerefly_scene::math::sub(
+            dronerefly_map::math::length(dronerefly_map::math::sub(
                 pair[1].position,
                 pair[0].position,
             ))

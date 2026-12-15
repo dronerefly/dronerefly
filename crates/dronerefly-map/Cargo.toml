@@ -1,7 +1,7 @@
 [package]
-name = "dronerefly-scene"
+name = "dronerefly-map"
 version = "0.1.0"
-description = "The 3D scene of a flight: the terrain of its area with aerial imagery, its track and the aircraft, as a renderer draws them"
+description = "The map in 3D: the terrain with aerial imagery or a painted map on it, and a flight over it, as a renderer draws them"
 authors.workspace = true
 repository.workspace = true
 license.workspace = true

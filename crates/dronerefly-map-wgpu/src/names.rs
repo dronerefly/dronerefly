@@ -3,7 +3,7 @@
 //! image of their view, in the host's frame: a name that fades doesn't draw the scene again.
 
 use super::Renderer;
-use dronerefly_scene::labels::Names;
+use dronerefly_map::labels::Names;
 
 /// The image of the glyphs: their colors as written, in sRGB, not turned to linear light
 const GLYPHS: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -96,7 +96,7 @@ fn store(
     let buffer = match buffer {
         Some(buffer) if buffer.size() >= needed => buffer,
         _ => buffer.insert(device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("dronerefly-scene names"),
+            label: Some("dronerefly-map names"),
             size: needed.next_power_of_two().max(SMALLEST),
             usage: usage | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -117,7 +117,7 @@ fn upload_glyphs(
         depth_or_array_layers: 1,
     };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("dronerefly-scene glyphs"),
+        label: Some("dronerefly-map glyphs"),
         size: extent,
         mip_level_count: 1,
         sample_count: 1,

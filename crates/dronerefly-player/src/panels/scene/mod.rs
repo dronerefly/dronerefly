@@ -1,6 +1,6 @@
 //! The map's scene: the land around the camera from elevation tiles, with aerial imagery or the
 //! map painted from vector tiles draped on it, the buildings near where it looks, the track at
-//! its height and the aircraft as it was turned, drawn by `dronerefly-scene` into an image of its
+//! its height and the aircraft as it was turned, drawn by `dronerefly-map` into an image of its
 //! own. As on web maps, the tiles are chosen from the camera each frame, fetched as the view
 //! needs them, the nearest first, and forgotten once no longer seen: the view starts over the
 //! flight and goes anywhere, the land fading into the background toward the horizon. The user
@@ -26,18 +26,18 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use dronerefly_model::FlightLog;
-use dronerefly_scene::camera::{LOWEST, TOP};
-use dronerefly_scene::geo::Local;
-use dronerefly_scene::globe::{self, Globe};
-use dronerefly_scene::math;
-use dronerefly_scene::store::{Skin, Sources, Store};
-use dronerefly_scene::tiles::Sight;
-use dronerefly_scene::vector::style::Palette;
-use dronerefly_scene::{
+use dronerefly_map::camera::{LOWEST, TOP};
+use dronerefly_map::geo::Local;
+use dronerefly_map::globe::{self, Globe};
+use dronerefly_map::math;
+use dronerefly_map::store::{Skin, Sources, Store};
+use dronerefly_map::tiles::Sight;
+use dronerefly_map::vector::style::Palette;
+use dronerefly_map::{
     FlightArc, FlightLayer, Frame, OrbitCamera, PathPoint, Photos, Pose, Shot, Track, TrackShown,
 };
-use dronerefly_scene_wgpu::Renderer;
+use dronerefly_map_wgpu::Renderer;
+use dronerefly_model::FlightLog;
 use egui::{CursorIcon, PointerButton, Pos2, Rect, Sense, Ui};
 
 use self::flown::Flown;
@@ -71,7 +71,7 @@ const FOLLOW_DISTANCE: f32 = 200.0;
 /// gimbal; its steepest tilt down, short of the top, where the scene would flatten as a 2D map
 const FPV_AHEAD: f32 = 100.0;
 /// The field of view on the height of the view: a drag of the view's height turns it by as much
-const FOV_PER_POINT: f32 = dronerefly_scene::FOV_Y;
+const FOV_PER_POINT: f32 = dronerefly_map::FOV_Y;
 const FPV_PITCH: f32 = 0.1;
 const FPV_STEEPEST: f32 = TOP - 2.0 * FLAT;
 /// Meters the FPV camera keeps above the land under it, where the aircraft would be under it
@@ -242,7 +242,7 @@ pub struct SceneView {
     /// While the camera tilts to 2D or to 3D, or turns north up
     glide: Option<Glide>,
     /// The names of the map, as they were in the last frames
-    labels: dronerefly_scene::labels::Labels,
+    labels: dronerefly_map::labels::Labels,
     /// While the camera flies to the whole track, and whether it is asked to
     fly: Option<Fly>,
     fit: bool,
@@ -312,7 +312,7 @@ impl SceneView {
             heading: None,
             offset: 0.0,
             glide: None,
-            labels: dronerefly_scene::labels::Labels::new(labels::typeface()),
+            labels: dronerefly_map::labels::Labels::new(labels::typeface()),
             fly: None,
             fit: false,
             flat: false,
@@ -800,7 +800,7 @@ fn draw(
             .shown
             .map_or(camera.pitch, |shown| shown.pitch)
             .min(TOP);
-        let horizon = shown.tan() / (dronerefly_scene::FOV_Y / 2.0).tan() * size.y / 2.0;
+        let horizon = shown.tan() / (dronerefly_map::FOV_Y / 2.0).tan() * size.y / 2.0;
         view.coast = view.pans.release(ui.input(|i| i.time), horizon);
         if view.coast.is_none() {
             target_on_land(camera);
@@ -892,7 +892,7 @@ fn draw(
         let share = ease_in_out(progress) as f32;
         camera.pitch = glide.pitch.0 + (glide.pitch.1 - glide.pitch.0) * share;
         if let Some((from, to)) = glide.yaw {
-            camera.yaw = dronerefly_scene::camera::turn_toward(from, to, share);
+            camera.yaw = dronerefly_map::camera::turn_toward(from, to, share);
         }
         if progress >= 1.0 {
             view.glide = None;
@@ -983,10 +983,10 @@ fn draw(
             // What the user turned since the last frame turns the camera from the heading
             view.offset = camera.yaw - heading;
             let share = 1.0 - (-dt / TURN_LAG).exp();
-            let next = dronerefly_scene::camera::turn_toward(heading, pose.yaw, share);
+            let next = dronerefly_map::camera::turn_toward(heading, pose.yaw, share);
             view.heading = Some(next);
             camera.yaw = (next + view.offset).rem_euclid(std::f32::consts::TAU);
-            let left = dronerefly_scene::camera::turn_toward(next, pose.yaw, 1.0) - next;
+            let left = dronerefly_map::camera::turn_toward(next, pose.yaw, 1.0) - next;
             if left.abs() > 1e-3 && left.abs() < std::f32::consts::TAU - 1e-3 {
                 ui.ctx().request_repaint();
             }
@@ -1447,7 +1447,7 @@ fn zoom_view(
 fn fog(camera: &OrbitCamera) -> [f32; 2] {
     let (times, least, most) = HORIZON;
     let height = f64::from(camera.distance * camera.pitch.sin().max(0.0));
-    let horizon = (2.0 * dronerefly_scene::geo::EARTH_RADIUS * height).sqrt() as f32;
+    let horizon = (2.0 * dronerefly_map::geo::EARTH_RADIUS * height).sqrt() as f32;
     let end = (camera.distance * times).max(horizon).clamp(least, most);
     [(end * FADE.0).max(camera.distance * FADE.1).min(end), end]
 }
@@ -1677,7 +1677,7 @@ mod tests {
         // A track 400 m long over land 300 m up, at 45° north: fitted from a view at the
         // equator, the same place, as far as the track is wide in that view's meters
         let origin = Local::new(45.0, 6.0);
-        let point = |east: f32| dronerefly_scene::track::TrackPoint {
+        let point = |east: f32| dronerefly_map::track::TrackPoint {
             t: 0.0,
             position: [east, 0.0, 350.0],
             ground: 300.0,

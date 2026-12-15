@@ -4,22 +4,22 @@ use std::collections::HashMap;
 
 use super::gpu::{heights_group, image_group, upload_heights, upload_image, COLOR, DEPTH, SAMPLES};
 use super::Renderer;
-use dronerefly_scene::buildings::BuildingVertex;
-use dronerefly_scene::labels::NameVertex;
-use dronerefly_scene::land::GridVertex;
-use dronerefly_scene::mesh::SolidVertex;
-use dronerefly_scene::stars::StarInstance;
-use dronerefly_scene::track::LineVertex;
+use dronerefly_map::buildings::BuildingVertex;
+use dronerefly_map::labels::NameVertex;
+use dronerefly_map::land::GridVertex;
+use dronerefly_map::mesh::SolidVertex;
+use dronerefly_map::stars::StarInstance;
+use dronerefly_map::track::LineVertex;
 
 impl Renderer {
     /// The pipelines for frames of `target` format, the host's
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, target: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("dronerefly-scene"),
+            label: Some("dronerefly-map"),
             source: wgpu::ShaderSource::Wgsl(include_str!("scene.wgsl").into()),
         });
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("dronerefly-scene uniforms"),
+            label: Some("dronerefly-map uniforms"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -32,7 +32,7 @@ impl Renderer {
             }],
         });
         let image_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("dronerefly-scene image"),
+            label: Some("dronerefly-map image"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
@@ -53,7 +53,7 @@ impl Renderer {
             ],
         });
         let heights_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("dronerefly-scene elevation"),
+            label: Some("dronerefly-map elevation"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX,
@@ -66,7 +66,7 @@ impl Renderer {
             }],
         });
         let terrain_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("dronerefly-scene terrain"),
+            label: Some("dronerefly-map terrain"),
             bind_group_layouts: &[
                 Some(&uniform_layout),
                 Some(&image_layout),
@@ -75,12 +75,12 @@ impl Renderer {
             immediate_size: 0,
         });
         let solid_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("dronerefly-scene solid"),
+            label: Some("dronerefly-map solid"),
             bind_group_layouts: &[Some(&uniform_layout)],
             immediate_size: 0,
         });
         let blit_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("dronerefly-scene copy"),
+            label: Some("dronerefly-map copy"),
             bind_group_layouts: &[None, Some(&image_layout)],
             immediate_size: 0,
         });
@@ -148,7 +148,7 @@ impl Renderer {
         }
         let pipeline = |spec: Spec| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("dronerefly-scene"),
+                label: Some("dronerefly-map"),
                 layout: Some(spec.layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
@@ -340,7 +340,7 @@ impl Renderer {
         // One triangle over the view, behind everything, drawn after the land where nothing
         // is yet: it leaves the depth as it is
         let sky = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("dronerefly-scene sky"),
+            label: Some("dronerefly-map sky"),
             layout: Some(&solid_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -382,7 +382,7 @@ impl Renderer {
             operation: wgpu::BlendOperation::Add,
         };
         let stars = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("dronerefly-scene stars"),
+            label: Some("dronerefly-map stars"),
             layout: Some(&solid_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -426,7 +426,7 @@ impl Renderer {
             cache: None,
         });
         let blit = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("dronerefly-scene copy"),
+            label: Some("dronerefly-map copy"),
             layout: Some(&blit_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -469,7 +469,7 @@ impl Renderer {
         };
         let name_attributes = attributes(&[Float32x2, Float32x2, Unorm8x4]);
         let names = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("dronerefly-scene names"),
+            label: Some("dronerefly-map names"),
             layout: Some(&blit_layout),
             vertex: wgpu::VertexState {
                 module: &shader,
@@ -502,7 +502,7 @@ impl Renderer {
             cache: None,
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("dronerefly-scene"),
+            label: Some("dronerefly-map"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,

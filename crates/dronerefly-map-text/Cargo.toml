@@ -1,7 +1,7 @@
 [package]
-name = "dronerefly-scene-text"
+name = "dronerefly-map-text"
 version = "0.1.0"
-description = "The names of the scene's map, laid out and cut in triangles by epaint in the fonts of its host"
+description = "The names of the map, laid out and cut in triangles by epaint in the fonts of its host"
 authors.workspace = true
 repository.workspace = true
 license.workspace = true
@@ -9,7 +9,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-dronerefly-scene.workspace = true
+dronerefly-map.workspace = true
 epaint.workspace = true
 
 [dev-dependencies]

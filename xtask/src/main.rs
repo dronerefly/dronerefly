@@ -22,9 +22,9 @@ const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly-import", Layer::Core(1)),
     ("dronerefly-export", Layer::Core(1)),
     ("dronerefly-session", Layer::Core(2)),
-    ("dronerefly-scene", Layer::Core(0)),
-    ("dronerefly-scene-text", Layer::Render),
-    ("dronerefly-scene-wgpu", Layer::Render),
+    ("dronerefly-map", Layer::Core(0)),
+    ("dronerefly-map-text", Layer::Render),
+    ("dronerefly-map-wgpu", Layer::Render),
     ("dronerefly-cli", Layer::App),
     ("dronerefly-player", Layer::Widget),
     ("dronerefly-app", Layer::App),
@@ -38,9 +38,9 @@ const WASM: &[&str] = &[
     "dronerefly-import",
     "dronerefly-export",
     "dronerefly-session",
-    "dronerefly-scene",
-    "dronerefly-scene-text",
-    "dronerefly-scene-wgpu",
+    "dronerefly-map",
+    "dronerefly-map-text",
+    "dronerefly-map-wgpu",
     "dronerefly-player",
     "dronerefly-app",
     "dronerefly-player-js",
@@ -99,7 +99,7 @@ fn main() -> ExitCode {
 }
 
 /// Where the scene keeps its stars, from the root of the workspace
-const STARS: &str = "crates/dronerefly-scene/src/stars.bin";
+const STARS: &str = "crates/dronerefly-map/src/stars.bin";
 
 /// Writes the scene's stars from the Bright Star Catalogue, 5th revised edition (Hoffleit and
 /// Warren, 1991; VizieR V/50): its `catalog.gz`, or `bsc5.dat.gz` at
@@ -483,44 +483,44 @@ mod tests {
     #[test]
     fn a_renderer_uses_what_a_framework_draws_with_but_no_framework() {
         let mut graph = graph(&[
-            ("dronerefly-scene-text", "dronerefly-scene"),
-            ("dronerefly-scene-text", "epaint"),
+            ("dronerefly-map-text", "dronerefly-map"),
+            ("dronerefly-map-text", "epaint"),
             ("epaint", "emath"),
         ]);
-        graph.members.insert("dronerefly-scene".into());
-        graph.members.insert("dronerefly-scene-text".into());
-        graph.members.insert("dronerefly-scene-wgpu".into());
-        let of = graph.dependencies.entry("dronerefly-scene-wgpu".into());
+        graph.members.insert("dronerefly-map".into());
+        graph.members.insert("dronerefly-map-text".into());
+        graph.members.insert("dronerefly-map-wgpu".into());
+        let of = graph.dependencies.entry("dronerefly-map-wgpu".into());
         of.or_default().insert("wgpu".into());
         assert!(violations(&graph).is_empty());
         // A library with no UI may not, nor depend on a renderer
         let mut core = |dep: &str| {
-            let of = graph.dependencies.entry("dronerefly-scene".into());
+            let of = graph.dependencies.entry("dronerefly-map".into());
             of.or_default().insert(dep.into());
             violations(&graph)
         };
         assert_eq!(
             core("emath"),
-            ["dronerefly-scene (layer 0) depends on the UI crate emath"]
+            ["dronerefly-map (layer 0) depends on the UI crate emath"]
         );
         assert_eq!(
             core("wgpu-core")[1],
-            "dronerefly-scene (layer 0) depends on the GPU crate wgpu-core"
+            "dronerefly-map (layer 0) depends on the GPU crate wgpu-core"
         );
         assert_eq!(
-            core("dronerefly-scene-text")[0],
-            "dronerefly-scene (layer 0) depends on dronerefly-scene-text (a renderer)"
+            core("dronerefly-map-text")[0],
+            "dronerefly-map (layer 0) depends on dronerefly-map-text (a renderer)"
         );
         let mut graph = self::graph(&[
-            ("dronerefly-scene-text", "egui-wgpu"),
-            ("dronerefly-scene-text", "dronerefly-cli"),
+            ("dronerefly-map-text", "egui-wgpu"),
+            ("dronerefly-map-text", "dronerefly-cli"),
         ]);
-        graph.members.insert("dronerefly-scene-text".into());
+        graph.members.insert("dronerefly-map-text".into());
         assert_eq!(
             violations(&graph),
             [
-                "dronerefly-scene-text (a renderer) depends on dronerefly-cli",
-                "dronerefly-scene-text (a renderer) depends on the UI framework egui-wgpu",
+                "dronerefly-map-text (a renderer) depends on dronerefly-cli",
+                "dronerefly-map-text (a renderer) depends on the UI framework egui-wgpu",
             ]
         );
     }

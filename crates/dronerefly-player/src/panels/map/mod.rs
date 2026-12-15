@@ -5,9 +5,9 @@
 
 use std::sync::Arc;
 
+pub use dronerefly_map::vector::schema::Schema;
+pub use dronerefly_map::TileServer;
 use dronerefly_model::{BatteryChannel, BatteryId, Channel, FlightLog, Link, Quantity};
-pub use dronerefly_scene::vector::schema::Schema;
-pub use dronerefly_scene::TileServer;
 use dronerefly_session::{Call, Session};
 use egui::{Color32, Rect, Ui};
 use serde::{Deserialize, Serialize};
@@ -788,11 +788,11 @@ fn draw_scene(
     };
     let playhead = session.playhead();
     let dark = theme::palette().dark;
-    let path = || -> Vec<dronerefly_scene::PathPoint> {
+    let path = || -> Vec<dronerefly_map::PathPoint> {
         track
             .points
             .iter()
-            .map(|p| dronerefly_scene::PathPoint {
+            .map(|p| dronerefly_map::PathPoint {
                 t: p.t,
                 lat: p.lat,
                 lon: p.lon,
@@ -821,13 +821,13 @@ fn draw_scene(
         playhead,
         playing: session.is_playing(),
         shown: match view.shown {
-            Shown::Full => dronerefly_scene::TrackShown::All,
-            Shown::Flown => dronerefly_scene::TrackShown::Until(playhead),
-            Shown::Trail => dronerefly_scene::TrackShown::Trail {
+            Shown::Full => dronerefly_map::TrackShown::All,
+            Shown::Flown => dronerefly_map::TrackShown::Until(playhead),
+            Shown::Trail => dronerefly_map::TrackShown::Trail {
                 now: playhead,
                 seconds: TRAIL,
             },
-            Shown::None => dronerefly_scene::TrackShown::Hidden,
+            Shown::None => dronerefly_map::TrackShown::Hidden,
         },
         obstacles: view.obstacles.then_some(units),
         traffic: (view.traffic && !flight.traffic.is_empty()).then_some(units),

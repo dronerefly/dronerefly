@@ -1853,6 +1853,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "dronerefly-map"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "image",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "dronerefly-map-text"
+version = "0.1.0"
+dependencies = [
+ "dronerefly-map",
+ "epaint",
+]
+
+[[package]]
+name = "dronerefly-map-wgpu"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "dronerefly-map",
+ "naga",
+ "wgpu",
+]
+
+[[package]]
 name = "dronerefly-model"
 version = "0.1.0"
 dependencies = [
@@ -1864,10 +1892,10 @@ dependencies = [
 name = "dronerefly-player"
 version = "0.1.0"
 dependencies = [
+ "dronerefly-map",
+ "dronerefly-map-text",
+ "dronerefly-map-wgpu",
  "dronerefly-model",
- "dronerefly-scene",
- "dronerefly-scene-text",
- "dronerefly-scene-wgpu",
  "dronerefly-session",
  "egui",
  "egui-wgpu",
@@ -1898,34 +1926,6 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
-]
-
-[[package]]
-name = "dronerefly-scene"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "image",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "dronerefly-scene-text"
-version = "0.1.0"
-dependencies = [
- "dronerefly-scene",
- "epaint",
-]
-
-[[package]]
-name = "dronerefly-scene-wgpu"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "dronerefly-scene",
- "naga",
- "wgpu",
 ]
 
 [[package]]

@@ -4,8 +4,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-pub(crate) use dronerefly_scene::host::{Failure, PARALLEL};
-use dronerefly_scene::host::{Fetching, Host, Work};
+pub(crate) use dronerefly_map::host::{Failure, PARALLEL};
+use dronerefly_map::host::{Fetching, Host, Work};
 
 use crate::jobs;
 
