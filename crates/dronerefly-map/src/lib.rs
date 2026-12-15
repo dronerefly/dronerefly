@@ -3,8 +3,9 @@
 //! tiles on it, out to the horizon and wherever the camera goes, buildings, and over them
 //! lines at their heights with a curtain to the ground, models and symbols at their places.
 //! It says what a view draws in a frame ([`Frame`]) and draws nothing: `dronerefly-map-wgpu`
-//! does, on the GPU. It has no UI code and fetches nothing, its platform gives it the tiles
-//! the views choose.
+//! does, on the GPU. The camera of a view is moved by the user's gestures, as its host read
+//! them ([`View`]). It has no UI code and fetches nothing, its platform gives it the tiles the
+//! views choose.
 
 pub mod buildings;
 pub mod camera;
@@ -27,6 +28,7 @@ pub mod terrain;
 pub mod tiles;
 mod triangulate;
 pub mod vector;
+pub mod view;
 
 pub use buildings::{BuildingVertex, Buildings, Footprint, Site};
 pub use camera::{FlightArc, OrbitCamera, FOV_Y};
@@ -38,3 +40,4 @@ pub use model::{Model, ModelLayer, ModelLook, ModelSize, Part, Stem};
 pub use server::TileServer;
 pub use symbol::{Disc, Symbol, SymbolLayer};
 pub use tiles::{Draped, ImageTile, MapTile, Piece, MAP_TILE};
+pub use view::{Drag, Gestures, Grip, View};

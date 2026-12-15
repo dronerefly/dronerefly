@@ -7,7 +7,7 @@ use std::sync::Arc;
 use dronerefly_map::geo::{mercator, Area, Local, TileId};
 use dronerefly_map::math::Vec3;
 use dronerefly_map::store::{Store, ALONG_ZOOM};
-use dronerefly_map::{Line, PathPoint, TileServer};
+use dronerefly_map::{Line, OrbitCamera, PathPoint, TileServer};
 use dronerefly_model::{Channel, EventKind, FlightLog};
 
 use crate::photos::Shot;
@@ -83,6 +83,24 @@ impl Flown {
     /// The frame of its track, around the takeoff
     pub fn local(&self) -> Local {
         Local::new(self.takeoff_at.0, self.takeoff_at.1)
+    }
+
+    /// The camera that shows the whole flight from the south, in `local`: its track, or
+    /// without a point, its area, on the land at its middle where it came, `land` giving it at
+    /// a point of `local`
+    pub fn fit(
+        &self,
+        local: &Local,
+        track: &Line,
+        land: &dyn Fn(f64, f64) -> Option<f32>,
+    ) -> OrbitCamera {
+        if !track.points.is_empty() {
+            return track.fit(local);
+        }
+        let (lat, lon) = self.area.center();
+        let [east, north] = local.to_local(lat, lon);
+        let height = land(east, north).unwrap_or_default();
+        OrbitCamera::fit([east, north, f64::from(height)], self.radius() * 0.6)
     }
 
     /// Half the diagonal of the area, in meters

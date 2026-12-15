@@ -3,6 +3,7 @@
 //! or a distance: a part of the line is shown by it.
 
 use crate::buildings::BuildingVertex;
+use crate::camera::OrbitCamera;
 use crate::geo::Local;
 use crate::math::{self, Vec3};
 
@@ -73,6 +74,35 @@ impl Line {
             })
             .collect();
         Line { origin, points }
+    }
+
+    /// The camera that fits the line's points, from the land under them up, in `local`
+    pub fn fit(&self, local: &Local) -> OrbitCamera {
+        let placed = local.place(&self.origin);
+        let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+        for p in &self.points {
+            let position = placed.apply(p.position);
+            for axis in 0..3 {
+                lo[axis] = lo[axis].min(position[axis]);
+                hi[axis] = hi[axis].max(position[axis]);
+            }
+            // Down to the land under it: a height, never east nor north. Taken on every axis,
+            // it stretched the box from the line to the middle of a frame far from it, and the
+            // fit went only part of the way there, each click a little more.
+            lo[2] = lo[2].min(p.ground);
+        }
+        let center = [
+            (lo[0] + hi[0]) / 2.0,
+            (lo[1] + hi[1]) / 2.0,
+            (lo[2] + hi[2]) / 2.0,
+        ];
+        let half = [
+            (hi[0] - lo[0]) / 2.0,
+            (hi[1] - lo[1]) / 2.0,
+            (hi[2] - lo[2]) / 2.0,
+        ];
+        let radius = (half[0] * half[0] + half[1] * half[1] + half[2] * half[2]).sqrt();
+        OrbitCamera::fit(math::wide(center), radius.max(40.0))
     }
 
     /// How many of its segments end at or before a value along it: all of them without one
@@ -433,5 +463,41 @@ mod tests {
         assert!(line.trail(-1.0, 3.0).points.is_empty());
         let curtain = trail.curtain_vertices(0.4);
         assert_eq!(curtain[0].color[3], 0);
+    }
+
+    #[test]
+    fn a_line_is_fitted_alike_from_a_view_far_from_it() {
+        // A line 400 m long over land 300 m up, at 45° north: fitted from a view at the
+        // equator, the same place, as far as the line is wide in that view's meters
+        let origin = Local::new(45.0, 6.0);
+        let point = |east: f32| LinePoint {
+            t: 0.0,
+            position: [east, 0.0, 350.0],
+            ground: 300.0,
+            color: [0; 4],
+            breaks: false,
+        };
+        let line = Line {
+            origin,
+            points: vec![point(-200.0), point(200.0)],
+        };
+        let near = line.fit(&origin);
+        let far = Local::new(0.0, 6.0);
+        let seen = line.fit(&far);
+        let world = |local: &Local, camera: &OrbitCamera| {
+            local.to_world(camera.target[0], camera.target[1])
+        };
+        let (a, b) = (world(&origin, &near), world(&far, &seen));
+        assert!(
+            (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9,
+            "{a:?} {b:?}"
+        );
+        let widened = (far.meters() / origin.meters()) as f32;
+        assert!(
+            (seen.distance / (near.distance * widened) - 1.0).abs() < 0.05,
+            "{} for {}",
+            seen.distance,
+            near.distance * widened
+        );
     }
 }
