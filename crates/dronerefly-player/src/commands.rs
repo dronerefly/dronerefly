@@ -130,9 +130,10 @@ pub(crate) static COMMANDS: [CommandSpec; 7] = [
     CommandSpec {
         id: "map_view_set",
         title: "Set the map's view",
-        summary: "In 3D or in 2D (`three_d`), its camera (`camera`), and what shows over it: the \
-                  status bar, the values, the attitude, the battery, the obstacles, the gimbal, \
-                  the air traffic and the sticks. What is not given stays as it is.",
+        summary: "In 3D or in 2D (`three_d`), its camera (`camera`), nearer or farther by a \
+                  factor as its zoom buttons go (`zoom`), and what shows over it: the status \
+                  bar, the values, the attitude, the battery, the obstacles, the gimbal, the \
+                  air traffic and the sticks. What is not given stays as it is.",
         effects: VIEW,
         requires: Requires::Nothing,
         params: || {
@@ -141,6 +142,10 @@ pub(crate) static COMMANDS: [CommandSpec; 7] = [
             properties.insert(
                 "camera".into(),
                 json!({ "type": "string", "enum": ["free", "follow", "fpv", "pilot"] }),
+            );
+            properties.insert(
+                "zoom".into(),
+                json!({ "type": "number", "exclusiveMinimum": 0 }),
             );
             for overlay in MAP_OVERLAYS {
                 properties.insert(overlay.into(), json!({ "type": "boolean" }));

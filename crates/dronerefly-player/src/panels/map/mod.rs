@@ -225,6 +225,46 @@ impl Basemap {
     }
 }
 
+/// How the map draws the world far out
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Projection {
+    /// On the globe, which turns into the flat map near the land
+    #[default]
+    Globe,
+    /// Flat at every zoom, in Mercator
+    Mercator,
+}
+
+impl Projection {
+    const ALL: [Projection; 2] = [Projection::Globe, Projection::Mercator];
+
+    fn label(self) -> &'static str {
+        match self {
+            Projection::Globe => "Globe",
+            Projection::Mercator => "Flat",
+        }
+    }
+}
+
+impl From<Projection> for dronerefly_map::Projection {
+    fn from(projection: Projection) -> Self {
+        match projection {
+            Projection::Globe => dronerefly_map::Projection::Globe,
+            Projection::Mercator => dronerefly_map::Projection::Mercator,
+        }
+    }
+}
+
+impl From<dronerefly_map::Projection> for Projection {
+    fn from(projection: dronerefly_map::Projection) -> Self {
+        match projection {
+            dronerefly_map::Projection::Globe => Projection::Globe,
+            dronerefly_map::Projection::Mercator => Projection::Mercator,
+        }
+    }
+}
+
 /// Where the map's tiles come from. A source left out leaves out what it gives: the imagery
 /// leaves the land in a plain color, the elevation leaves it flat, the vector tiles leave out the
 /// buildings. Without any, the map draws the track alone and makes no request.
@@ -461,6 +501,20 @@ impl MapView {
 
     pub fn set_basemap(&mut self, basemap: Basemap) {
         self.scene.set_basemap(basemap);
+    }
+
+    /// Nearer for a factor below 1, farther above, as the zoom buttons: in a short glide
+    pub fn zoom_by(&mut self, factor: f32) {
+        self.scene.zoom_by(factor);
+    }
+
+    /// How the map draws the world far out
+    pub fn projection(&self) -> Projection {
+        self.scene.projection()
+    }
+
+    pub fn set_projection(&mut self, projection: Projection) {
+        self.scene.set_projection(projection);
     }
 
     /// Whether the map is in 3D: its camera tilted, by the user or from the controls; in 2D

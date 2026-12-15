@@ -18,19 +18,21 @@
 
 mod coast;
 mod gestures;
+mod projection;
 mod projector;
 mod rig;
 
 use std::sync::Arc;
 
 pub use gestures::{Drag, Gestures};
+pub use projection::Projection;
 pub use projector::Projector;
 pub use rig::{ease_in_out, Eyes, Followed, Viewpoint, FLAT, NEAREST, SWITCH, TILT};
 
 use crate::camera::OrbitCamera;
 use crate::frame::{Frame, Style};
 use crate::geo::{Local, EARTH_RADIUS};
-use crate::globe::{self, Globe};
+use crate::globe::Globe;
 use crate::labels::{self, Labels, Lettering, Names};
 use crate::platform::Platform;
 use crate::server::TileServer;
@@ -275,6 +277,19 @@ impl View {
         self.rig.set_camera(camera);
     }
 
+    /// How the view draws the world far out
+    pub fn projection(&self) -> Projection {
+        self.rig.projection()
+    }
+
+    /// Draws the world far out on the globe, or flat in Mercator at every zoom: from the next
+    /// frame, the camera where it is, nearer where it was farther than it goes. In Mercator
+    /// the world shows once, as wide and as high as the view at the least, and the view stops
+    /// at its north and south ends.
+    pub fn set_projection(&mut self, projection: Projection) {
+        self.rig.set_projection(projection);
+    }
+
     /// The farthest the camera goes from its target, in meters
     pub fn farthest(&self) -> f32 {
         self.rig.farthest()
@@ -430,10 +445,14 @@ impl View {
             skin,
         };
         let fog = fog(&camera);
-        // Far out, the globe, which turns into Mercator as the view nears zoom 12
+        // Far out, the globe, which turns into Mercator as the view nears zoom 12; or Mercator
+        // all along
         let globe = Globe {
             local,
-            transition: globe::transition(&local, camera.meters_per_point(size[1])),
+            transition: self
+                .rig
+                .projection()
+                .transition(&local, camera.meters_per_point(size[1])),
             at: [camera.target[0], camera.target[1]],
         };
         let sight = Sight {
@@ -598,6 +617,27 @@ mod tests {
             .unwrap();
         assert!((middle[0] - 400.0).abs() < 1e-2 && (middle[1] - 300.0).abs() < 1e-2);
         assert_eq!(projector.size(), [800.0, 600.0]);
+    }
+
+    #[test]
+    fn far_out_the_frame_is_the_globe_or_flat_in_mercator() {
+        let mut view = view(Servers::default());
+        frame(&mut view, 0.0);
+        view.set_camera(OrbitCamera::top([0.0; 3], 5_000_000.0));
+        let far = frame(&mut view, 1.0);
+        assert_eq!(far.frame.globe, 1.0);
+        // The other side of the world is behind the globe
+        assert_eq!(far.projector.place(-45.0, -174.0, 0.0), None);
+        view.set_projection(Projection::Mercator);
+        assert_eq!(view.projection(), Projection::Mercator);
+        let flat = frame(&mut view, 2.0);
+        assert_eq!(flat.frame.globe, 0.0);
+        assert!(flat.projector.place(-45.0, -174.0, 0.0).is_some());
+        // Near the land, the same map
+        view.set_camera(OrbitCamera::top([0.0; 3], 500.0));
+        assert_eq!(frame(&mut view, 3.0).frame.globe, 0.0);
+        view.set_projection(Projection::Globe);
+        assert_eq!(frame(&mut view, 4.0).frame.globe, 0.0);
     }
 
     #[test]

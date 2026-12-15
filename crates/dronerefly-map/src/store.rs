@@ -777,32 +777,6 @@ impl Store {
         elevation: Option<&TileServer>,
     ) {
         let (now, frame) = self.arrived();
-        for ended in self.raising.poll() {
-            let Ok((id, lowest, buildings, sources)) = ended else {
-                continue;
-            };
-            if sources != self.sources[Kind::Vector as usize] {
-                continue;
-            }
-            self.being_raised.remove(&id);
-            // Built again for another distance, or on another zoom, they are up already
-            let risen = self
-                .buildings
-                .iter()
-                .filter(|(other, _)| overlap(**other, id))
-                .map(|(_, built)| built.risen)
-                .fold(0.0, f32::max);
-            self.buildings.insert(
-                id,
-                Built {
-                    lowest,
-                    buildings: Arc::new(buildings),
-                    risen,
-                    used: frame,
-                },
-            );
-        }
-
         let zooms = building_zooms(vector);
         let (per_distance, least, most) = BUILDINGS_REACH;
         let reach = (camera.distance * per_distance).clamp(least, most);
@@ -956,9 +930,35 @@ impl Store {
         (now, frame)
     }
 
-    /// Takes in the tiles that came. They come as used now: forgotten before they are drawn,
-    /// they would be asked for again and again.
+    /// Takes in the tiles that came, and the buildings raised, whether the view still raises
+    /// any or not: left where they ended, they would be on their way for ever. They come as
+    /// used now: forgotten before they are drawn, they would be asked for again and again.
     fn receive(&mut self, now: f64, frame: u64) {
+        for ended in self.raising.poll() {
+            let Ok((id, lowest, buildings, sources)) = ended else {
+                continue;
+            };
+            if sources != self.sources[Kind::Vector as usize] {
+                continue;
+            }
+            self.being_raised.remove(&id);
+            // Built again for another distance, or on another zoom, they are up already
+            let risen = self
+                .buildings
+                .iter()
+                .filter(|(other, _)| overlap(**other, id))
+                .map(|(_, built)| built.risen)
+                .fold(0.0, f32::max);
+            self.buildings.insert(
+                id,
+                Built {
+                    lowest,
+                    buildings: Arc::new(buildings),
+                    risen,
+                    used: frame,
+                },
+            );
+        }
         // A job that panicked ends with a failed tile: none lost
         for arrived in self.fetching.poll().into_iter().flatten() {
             if arrived.sources != self.sources[arrived.kind as usize] {

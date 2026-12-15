@@ -6,6 +6,7 @@
 
 use super::coast;
 use super::gestures::{Drag, Gestures};
+use super::projection::Projection;
 use crate::camera::{turn_toward, FlightArc, OrbitCamera, FOV_Y, LOWEST, TOP};
 use crate::geo::Local;
 use crate::math::Vec3;
@@ -217,7 +218,9 @@ pub struct Rig {
     /// Whether the camera was tilting to 2D or to 3D, or turning north up, when the frame
     /// started: the user doesn't move it in that frame, the last of it included
     still: bool,
-    /// The farthest the camera goes from its target on the view as last drawn
+    /// How the view draws the world far out, and the farthest the camera goes from its target
+    /// with it, on the view as last drawn
+    projection: Projection,
     farthest: f32,
     /// While the camera tilts to 2D or to 3D, or turns north up
     glide: Option<Glide>,
@@ -261,7 +264,8 @@ impl Rig {
             size,
             again: false,
             still: false,
-            farthest: globe::farthest(size),
+            projection: Projection::default(),
+            farthest: Projection::default().farthest(&Local::default(), size),
             glide: None,
             fly: None,
             flat: false,
@@ -292,6 +296,17 @@ impl Rig {
     /// Puts the camera where its host wants it, as it is
     pub fn set_camera(&mut self, camera: OrbitCamera) {
         self.camera = Some(camera);
+    }
+
+    /// How the view draws the world far out
+    pub fn projection(&self) -> Projection {
+        self.projection
+    }
+
+    /// Draws the world far out on the globe, or flat in Mercator: from the next frame, the
+    /// camera where it is, nearer where it was farther than it goes
+    pub fn set_projection(&mut self, projection: Projection) {
+        self.projection = projection;
     }
 
     /// The farthest the camera goes from its target, in meters
@@ -483,7 +498,7 @@ impl Rig {
             self.local = home();
         }
         self.recenter();
-        self.farthest = globe::farthest(size);
+        self.farthest = self.projection.farthest(&self.local, size);
         self.local
     }
 
@@ -607,7 +622,11 @@ impl Rig {
                 }
             }
         }
-        // The free camera's target on the land: as a 2D map, and at rest where it is under it
+        // The free camera's target on the land: as a 2D map, and at rest where it is under it;
+        // in Mercator, never past the ends of the world
+        if matches!(viewpoint, Viewpoint::Free) {
+            self.keep_in_world();
+        }
         self.settle(land);
         // At the eyes' place, looking where they look, turned as the user turned them
         if let Viewpoint::Eyes { at: Some(eyes), .. } = viewpoint {
@@ -717,6 +736,7 @@ impl Rig {
                 pointer,
                 self.size,
                 &local,
+                self.projection,
                 &land_under,
                 zooming.map(|zooming| zooming.height),
             );
@@ -724,6 +744,23 @@ impl Rig {
         }
         self.camera = Some(camera);
         touched
+    }
+
+    /// In Mercator, the camera's target where the view from straight above shows nothing past
+    /// the north and south ends of the world's square: it stops there, as the user pans to
+    /// them, and comes away from them as it zooms out
+    fn keep_in_world(&mut self) {
+        let Some(camera) = &mut self.camera else {
+            return;
+        };
+        let at = self.local.to_world(camera.target[0], camera.target[1]);
+        let distance = camera.distance.min(self.farthest);
+        let within = self.projection.within(at, distance, self.size);
+        if within != at {
+            let [east, north] = self.local.from_world(within);
+            camera.target[0] = east;
+            camera.target[1] = north;
+        }
     }
 
     /// The camera a step further on its flight to another, and to 2D or to 3D
@@ -816,7 +853,9 @@ impl Rig {
             self.shown_pitch = Some(shown.pitch);
             // Zoomed out, less and less of the tilt, as on Google Maps: straight down at the
             // globe at the farthest, the tilt kept to zoom back in
-            let kept = globe::tilt_shown(&local, shown.distance, self.size);
+            let kept = self
+                .projection
+                .tilt_shown(&local, shown.distance, self.size);
             shown.pitch = TOP - (TOP - shown.pitch).max(0.0) * kept;
         }
         // From the last camera to the new one, never under the land on the way
@@ -881,14 +920,11 @@ fn zoom_view(
     pointer: Option<[f32; 2]>,
     view_size: [f32; 2],
     local: &Local,
+    projection: Projection,
     land_under: &impl Fn(f64, f64) -> Option<f32>,
     held: Option<Option<f32>>,
 ) -> Option<f32> {
-    // Where the land isn't there yet, nothing stands in the way
-    let land_at = |point: [f32; 3]| {
-        land_under(f64::from(point[0]), f64::from(point[1])).unwrap_or(f32::NEG_INFINITY)
-    };
-    let flat = globe::transition(local, camera.meters_per_point(view_size[1])) <= 0.0;
+    let flat = projection.transition(local, camera.meters_per_point(view_size[1])) <= 0.0;
     // On the globe, the land under the pointer as the globe is drawn, the camera tilted as
     // shown, at the target's height
     if let (Some(at), false) = (pointer, flat) {
@@ -901,6 +937,36 @@ fn zoom_view(
         globe::zoom_toward(camera, factor, limits, at, view_size, local, shown);
         return held.flatten();
     }
+    // In Mercator far out, the camera shows less than its tilt: toward the land under the
+    // pointer as the view shows it, the tilt kept
+    let kept = projection.tilt_shown(local, camera.distance, view_size);
+    if kept < 1.0 {
+        let mut shown = *camera;
+        shown.pitch = TOP - (TOP - shown.pitch).max(0.0) * kept;
+        let height = zoom_flat(
+            &mut shown, factor, limits, pointer, view_size, land_under, held,
+        );
+        camera.target = shown.target;
+        camera.distance = shown.distance;
+        return height;
+    }
+    zoom_flat(camera, factor, limits, pointer, view_size, land_under, held)
+}
+
+/// [`zoom_view`] of a view in Mercator, drawn as its camera is tilted
+fn zoom_flat(
+    camera: &mut OrbitCamera,
+    factor: f32,
+    limits: (f32, f32),
+    pointer: Option<[f32; 2]>,
+    view_size: [f32; 2],
+    land_under: &impl Fn(f64, f64) -> Option<f32>,
+    held: Option<Option<f32>>,
+) -> Option<f32> {
+    // Where the land isn't there yet, nothing stands in the way
+    let land_at = |point: [f32; 3]| {
+        land_under(f64::from(point[0]), f64::from(point[1])).unwrap_or(f32::NEG_INFINITY)
+    };
     // Where the land isn't there yet, as zooming out shows more of it, at the target's height:
     // over none, a way from the eye would meet the first tile there under its land, and take
     // its edge for the land
@@ -1300,6 +1366,60 @@ mod tests {
     }
 
     #[test]
+    fn in_mercator_the_camera_stops_where_the_world_fills_the_view_and_at_its_ends() {
+        let mut view = tilted();
+        view.set_projection(Projection::Mercator);
+        // From too far: no farther than the world as wide as the view, 1600 by 1000 points
+        let mut camera = OrbitCamera::top([0.0, 0.0, 0.0], 1e9);
+        view.set_camera(camera);
+        let (_, shown) = frame(&mut view, 0.0, Viewpoint::Free, Gestures::default());
+        // But for its target brought onto the land, 100 m up
+        let farthest = view.farthest();
+        assert!((shown.distance - farthest).abs() < 200.0);
+        let wide = f64::from(shown.meters_per_point(1000.0)) * 1600.0;
+        assert!((wide / view.local().meters() - 1.0).abs() < 1e-4);
+        // Panned north from 45°, as far as it goes: the top of the view is the end of the
+        // world, which still fills the view, the camera nearer as the meters of the map shorten
+        let mut now = 0.0;
+        for _ in 0..200 {
+            now += 1.0 / 60.0;
+            frame(
+                &mut view,
+                now,
+                Viewpoint::Free,
+                drag(Drag::Pan, [0.0, 400.0]),
+            );
+        }
+        let (_, shown) = frame(&mut view, now + 1.0, Viewpoint::Free, Gestures::default());
+        let at = world(&view, &shown);
+        assert!((at[1] - 0.5 * 1000.0 / 1600.0).abs() < 1e-3, "{at:?}");
+        assert!(shown.distance < farthest * 0.85);
+        assert!((shown.distance - view.farthest()).abs() < 200.0);
+        let wide = f64::from(shown.meters_per_point(1000.0)) * 1600.0;
+        assert!((wide / view.local().meters() - 1.0).abs() < 1e-3);
+        // Tilted, it looks straight down from there, the tilt kept to zoom back in
+        camera = view.camera().unwrap();
+        camera.pitch = TILT;
+        view.set_camera(camera);
+        let (_, shown) = frame(&mut view, now + 2.0, Viewpoint::Free, Gestures::default());
+        assert!((shown.pitch - TOP).abs() < 1e-3 && view.camera().unwrap().pitch == TILT);
+        // The globe goes on past the pole
+        let mut view = tilted();
+        view.set_camera(OrbitCamera::top([0.0, 0.0, 0.0], 1e9));
+        for step in 0..200 {
+            let now = f64::from(step) / 60.0;
+            frame(
+                &mut view,
+                now,
+                Viewpoint::Free,
+                drag(Drag::Pan, [0.0, 400.0]),
+            );
+        }
+        let shown = view.camera().unwrap();
+        assert!(world(&view, &shown)[1] < 0.05);
+    }
+
+    #[test]
     fn the_camera_follows_a_place_and_turns_with_its_heading() {
         let mut view = tilted();
         let follow = |east: f32, heading: f32| Viewpoint::Follow {
@@ -1461,6 +1581,7 @@ mod tests {
             Some(pointer),
             size,
             &local,
+            Projection::Globe,
             &land,
             held,
         );
@@ -1483,6 +1604,7 @@ mod tests {
                     Some([800.0, 400.0]),
                     size,
                     &local,
+                    Projection::Globe,
                     &|_, _| Some(0.0),
                     None,
                 );

@@ -132,6 +132,14 @@ fn launch_state(mut state: ViewerState) -> ViewerState {
     if var_os("VIEWER_HIDE_SERIALS").is_some() {
         state.hide_serials = true;
     }
+    // The world far out flat, in Mercator, or on the globe
+    if let Some(projection) = var_os("VIEWER_PROJECTION") {
+        state.map_projection = if projection == "mercator" {
+            dronerefly_player::panels::map::Projection::Mercator
+        } else {
+            dronerefly_player::panels::map::Projection::Globe
+        };
+    }
     // The land as a map, or as aerial imagery
     if let Some(basemap) = var_os("VIEWER_BASEMAP") {
         state.map_basemap = if basemap == "map" {
@@ -336,8 +344,9 @@ impl ViewerApp {
         }
     }
 
-    /// `VIEWER_OPEN` (a log), `VIEWER_AT` (seconds), `VIEWER_PLAY` (seconds of playback before
-    /// the shot) and `VIEWER_SCREENSHOT` (a PNG, then quit):
+    /// `VIEWER_OPEN` (a log), `VIEWER_AT` (seconds), `VIEWER_ZOOM` (the map nearer or farther
+    /// by a factor), `VIEWER_PLAY` (seconds of playback before the shot) and
+    /// `VIEWER_SCREENSHOT` (a PNG, then quit):
     /// visual checks without a person
     #[cfg(not(target_arch = "wasm32"))]
     fn launch_options(&mut self) {
@@ -364,6 +373,7 @@ impl ViewerApp {
             path: path.into(),
             window,
             settled_since: None,
+            zoom: var_os("VIEWER_ZOOM").and_then(|s| s.to_str()?.parse().ok()),
             play: var_os("VIEWER_PLAY").and_then(|s| s.to_str()?.parse().ok()),
             playing_since: None,
             taken: false,
@@ -713,6 +723,12 @@ impl ViewerApp {
             ctx.request_repaint();
             return;
         }
+        if let Some(factor) = screenshot.zoom.take() {
+            screenshot.settled_since = None;
+            self.dispatch(Call::new("map_view_set", json!({ "zoom": factor })));
+            ctx.request_repaint();
+            return;
+        }
         if let Some(seconds) = screenshot.play {
             match screenshot.playing_since {
                 None => {
@@ -763,6 +779,9 @@ struct Screenshot {
     window: Option<egui::Vec2>,
     /// When the jobs ended: animations (a modal fading in) take a moment after
     settled_since: Option<f64>,
+    /// `VIEWER_ZOOM`: the map nearer or farther by that factor once settled, as its zoom
+    /// buttons go, before the shot
+    zoom: Option<f64>,
     /// `VIEWER_PLAY`: seconds of playback once settled, before the shot, and when it started;
     /// the same frames at each run, to measure what they cost
     play: Option<f64>,

@@ -8,7 +8,9 @@ use dronerefly_session::Session;
 use egui::{vec2, CornerRadius, CursorIcon, Margin, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 
 use super::values::{self, MapValue};
-use super::{hud, ramp, Basemap, ColorBy, MapCamera, MapView, Shown, Switches, TileServer};
+use super::{
+    hud, ramp, Basemap, ColorBy, MapCamera, MapView, Projection, Shown, Switches, TileServer,
+};
 use crate::theme;
 use crate::ui::icons::{self, Icon};
 use crate::ui::widgets;
@@ -825,6 +827,19 @@ fn layers(
         });
         if let Some(index) = picked {
             view.scene.set_basemap(Basemap::ALL[index]);
+        }
+    }
+    {
+        let labels = Projection::ALL.map(Projection::label);
+        let selected = Projection::ALL
+            .iter()
+            .position(|&p| p == view.scene.projection())
+            .unwrap_or(0);
+        let picked = line(ui, "World", &font, |ui| {
+            widgets::segmented_sized(ui, &labels, selected, 12.0, widgets::COMPACT_HEIGHT)
+        });
+        if let Some(index) = picked {
+            view.scene.set_projection(Projection::ALL[index]);
         }
     }
     let labels = Shown::ALL.map(Shown::label);

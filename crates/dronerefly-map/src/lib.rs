@@ -41,5 +41,6 @@ pub use server::TileServer;
 pub use symbol::{Disc, Symbol, SymbolLayer};
 pub use tiles::{Draped, ImageTile, MapTile, Piece, MAP_TILE};
 pub use view::{
-    Drag, Drawn, Eyes, Followed, Gestures, Projector, Servers, View, Viewpoint, Viewport,
+    Drag, Drawn, Eyes, Followed, Gestures, Projection, Projector, Servers, View, Viewpoint,
+    Viewport,
 };

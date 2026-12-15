@@ -42,7 +42,7 @@ use dronerefly_map_wgpu::Renderer;
 use dronerefly_model::FlightLog;
 use egui::{CursorIcon, Pos2, Rect, Sense, Ui};
 
-use super::map::{Basemap, MapCamera, TileServer};
+use super::map::{Basemap, MapCamera, Projection, TileServer};
 use crate::theme;
 
 mod captures;
@@ -161,6 +161,16 @@ impl SceneView {
         };
         self.map
             .paint((self.basemap == Basemap::Map).then_some(palette));
+    }
+
+    /// How the map draws the world far out
+    pub(super) fn projection(&self) -> Projection {
+        self.map.projection().into()
+    }
+
+    /// The world far out on the globe, or flat at every zoom
+    pub(super) fn set_projection(&mut self, projection: Projection) {
+        self.map.set_projection(projection.into());
     }
 
     /// Whether the buildings are shown

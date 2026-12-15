@@ -17,7 +17,7 @@ use crate::layouts::{self, LayoutSpec, Layouts, Removed};
 use crate::panels::charts::ChartsView;
 use crate::panels::frames::FramesView;
 use crate::panels::map::{
-    self, Basemap, MapCamera, MapOverlays, MapSources, MapValue, MapView, TileServer,
+    self, Basemap, MapCamera, MapOverlays, MapSources, MapValue, MapView, Projection, TileServer,
 };
 use crate::panels::scene::platform::ViewerPlatform;
 use crate::panels::{self, Edit, Pane, Panels, Template};
@@ -70,6 +70,8 @@ pub struct ViewerState {
     pub map_buildings: bool,
     /// What the map's land is painted with: aerial imagery, or a map of roads and land
     pub map_basemap: Basemap,
+    /// How the map draws the world far out: on the globe, or flat at every zoom
+    pub map_projection: Projection,
     /// The values of the telemetry under the map, in their order
     pub map_telemetry: Vec<MapValue>,
     /// The parts over the map named as the pointer goes over them
@@ -93,6 +95,7 @@ impl Default for ViewerState {
             map_camera: MapCamera::default(),
             map_buildings: true,
             map_basemap: Basemap::default(),
+            map_projection: Projection::default(),
             map_telemetry: MapValue::defaults(),
             hints: true,
             hide_serials: false,
@@ -222,6 +225,7 @@ impl Viewer {
         map.set_camera(given.map_camera);
         map.set_buildings(given.map_buildings);
         map.set_basemap(given.map_basemap);
+        map.set_projection(given.map_projection);
         map.telemetry_values = given.map_telemetry.clone();
         let mut viewer = Viewer {
             session,
@@ -299,6 +303,7 @@ impl Viewer {
             map_camera: self.map.camera(),
             map_buildings: self.map.buildings(),
             map_basemap: self.map.basemap(),
+            map_projection: self.map.projection(),
             map_telemetry: self.map.telemetry_values.clone(),
             hints: self.hints,
             hide_serials: self.hide_serials,
@@ -645,6 +650,15 @@ impl Viewer {
                     .ok_or_else(|| invalid("`camera` must be free, follow or fpv".into()))?,
             ),
         };
+        let zoom = match params.get("zoom") {
+            None => None,
+            Some(factor) => Some(
+                factor
+                    .as_f64()
+                    .filter(|factor| factor.is_finite() && *factor > 0.0)
+                    .ok_or_else(|| invalid("`zoom` must be a number above 0".into()))?,
+            ),
+        };
         let mut switches = Vec::new();
         for key in std::iter::once("three_d").chain(crate::commands::MAP_OVERLAYS) {
             if let Some(value) = params.get(key) {
@@ -660,6 +674,9 @@ impl Viewer {
         }
         if let Some(camera) = camera {
             self.map.set_camera(camera);
+        }
+        if let Some(factor) = zoom {
+            self.map.zoom_by(factor as f32);
         }
         for (key, on) in switches {
             let map = &mut self.map;
@@ -1150,6 +1167,7 @@ mod tests {
             map_camera: MapCamera::Fpv,
             map_buildings: false,
             map_basemap: Basemap::Map,
+            map_projection: Projection::Mercator,
             ..ViewerState::default()
         };
         let json = serde_json::to_string(&state).unwrap();
@@ -1159,6 +1177,8 @@ mod tests {
         assert_eq!(back.map_camera, MapCamera::Fpv);
         assert!(!back.map_buildings);
         assert_eq!(back.map_basemap, Basemap::Map);
+        assert_eq!(back.map_projection, Projection::Mercator);
+        assert!(json.contains(r#""map_projection":"mercator""#));
         assert!(back.layouts.is_none());
     }
 
@@ -1370,6 +1390,13 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidParams);
         assert_eq!(viewer.state().map_camera, MapCamera::Fpv);
+        // Nearer or farther by a factor, which is above 0
+        for (zoom, right) in [(json!(4.0), true), (json!(0), false), (json!("far"), false)] {
+            let result = viewer
+                .execute(Call::new("map_view_set", json!({ "zoom": zoom })))
+                .unwrap();
+            assert_eq!(result.is_ok(), right);
+        }
     }
 
     #[test]

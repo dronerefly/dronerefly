@@ -53,12 +53,17 @@ pub fn transition(local: &Local, meters_per_point: f32) -> f32 {
 /// less, gently first, as it zooms out, none at all at its farthest, straight down at the globe.
 /// The tilt itself is kept: zooming back in, the camera tilts as it did.
 pub fn tilt_shown(local: &Local, distance: f32, size: [f32; 2]) -> f32 {
+    tilt_shown_within(local, distance, size, farthest(size))
+}
+
+/// [`tilt_shown`] of a camera that goes no farther than `farthest` meters from its target
+pub fn tilt_shown_within(local: &Local, distance: f32, size: [f32; 2], farthest: f32) -> f32 {
     let height = size[1].max(1.0);
     let per_point = |distance: f32| 2.0 * distance * (crate::camera::FOV_Y / 2.0).tan() / height;
     // The distance at zoom 12, and the farthest, on a scale of the logarithm of the distance
     let near = per_point(1.0) as f64;
     let zoom_12 = local.meters() / (512.0 * 2f64.powf(ZOOMS.1)) / near;
-    let far = f64::from(farthest(size)).max(zoom_12 * 1.01);
+    let far = f64::from(farthest).max(zoom_12 * 1.01);
     let share = ((f64::from(distance) / zoom_12).ln() / (far / zoom_12).ln()).clamp(0.0, 1.0);
     // Gently first, as Google Maps' keeps about half its tilt at 1700 km
     (1.0 - share * share) as f32
