@@ -445,9 +445,7 @@ fn draw(
     // The whole track, or the flight's area until it is drawn: tilted, or straight down where
     // the map is in 2D. Without a flight, the whole world straight down.
     let whole = |store: &Store| match (flight, &track) {
-        (Some(flight), Some(track)) => {
-            flight.fit(&local, track, &|east, north| land_under(store, east, north))
-        }
+        (Some(flight), Some(track)) => flight.fit(store, &local, track),
         _ => {
             let [east, north] = local.to_local(0.0, 0.0);
             OrbitCamera::top([east, north, 0.0], farthest)

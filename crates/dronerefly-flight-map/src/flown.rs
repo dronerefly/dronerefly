@@ -90,20 +90,21 @@ impl Flown {
     }
 
     /// The camera that shows the whole flight from the south, in `local`: its track, or
-    /// without a point, its area, on the land at its middle where it came, `land` giving it at
-    /// a point of `local`
-    pub fn fit(
-        &self,
-        local: &Local,
-        track: &Line,
-        land: &dyn Fn(f64, f64) -> Option<f32>,
-    ) -> OrbitCamera {
+    /// without a point, its area, on the land at its middle where it came. The track is taken
+    /// over the land kept along it, not the land drawn: that one may still be a coarse tile,
+    /// tens of meters off, and a map in 2D, whose camera stays as high when the sharper land
+    /// comes, would end nearer or farther as the tiles came in one order or another.
+    pub fn fit(&self, store: &Store, local: &Local, track: &Line) -> OrbitCamera {
         if !track.points.is_empty() {
-            return track.fit(local);
+            let takeoff = self.takeoff.unwrap_or_default();
+            let ground = |world: [f64; 2]| store.land_along(world).unwrap_or(takeoff);
+            return over(track, &ground).fit(local);
         }
         let (lat, lon) = self.area.center();
         let [east, north] = local.to_local(lat, lon);
-        let height = land(east, north).unwrap_or_default();
+        let height = store
+            .land_at(local.to_world(east, north))
+            .unwrap_or_default();
         OrbitCamera::fit([east, north, f64::from(height)], self.radius() * 0.6)
     }
 
@@ -278,9 +279,45 @@ pub fn tiles_under(points: impl IntoIterator<Item = [f64; 2]>, z: u8) -> Vec<Til
         .collect()
 }
 
+/// A track over another ground than the one it was placed on, given at a place of the world:
+/// its points that follow the ground on it, the others at their height
+fn over(track: &Line, ground: &dyn Fn([f64; 2]) -> f32) -> Line {
+    let mut track = track.clone();
+    for point in &mut track.points {
+        let [east, north, height] = point.position;
+        let under = ground(track.origin.to_world(f64::from(east), f64::from(north)));
+        if height == point.ground {
+            point.position[2] = under;
+        }
+        point.ground = under;
+    }
+    track
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_camera_on_a_track_is_the_same_whatever_the_land_it_was_placed_on() {
+        let origin = Local::new(45.0, 6.0);
+        // In the air, then without a height, along the ground
+        let path =
+            [(45.0, 2.0), (45.0002, 5.0), (45.0004, f32::NAN)].map(|(lat, height)| PathPoint {
+                t: 0.0,
+                lat,
+                lon: 6.0,
+                height,
+                color: [0; 4],
+                breaks: false,
+            });
+        // On the land as it is, 36 m up, and on a coarse tile that has it at 15 m
+        let placed = |ground: f32| Line::new(origin, 35.0, &path, &|_, _| ground);
+        let (sharp, coarse) = (placed(36.0), placed(15.0));
+        assert_ne!(sharp.fit(&origin), coarse.fit(&origin));
+        assert_eq!(over(&coarse, &|_| 36.0), sharp);
+        assert_eq!(over(&coarse, &|_| 36.0).fit(&origin), sharp.fit(&origin));
+    }
 
     #[test]
     fn the_tiles_under_points_come_once_each_in_their_order() {
