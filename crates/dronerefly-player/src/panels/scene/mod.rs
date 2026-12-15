@@ -31,6 +31,7 @@ use dronerefly_scene::camera::{LOWEST, TOP};
 use dronerefly_scene::geo::Local;
 use dronerefly_scene::globe::{self, Globe};
 use dronerefly_scene::math;
+use dronerefly_scene::store::{Skin, Sources, Store};
 use dronerefly_scene::tiles::Sight;
 use dronerefly_scene::vector::style::Palette;
 use dronerefly_scene::{
@@ -40,7 +41,6 @@ use dronerefly_scene_wgpu::Renderer;
 use egui::{CursorIcon, PointerButton, Pos2, Rect, Sense, Ui};
 
 use self::flown::Flown;
-use self::store::{Skin, Sources, Store};
 use super::map::{Basemap, MapCamera, TileServer};
 use crate::theme;
 
@@ -51,7 +51,6 @@ mod flown;
 mod labels;
 mod look;
 mod overlay;
-mod store;
 mod traffic;
 
 /// How far the land goes from the camera's target before it is gone into the background, in
@@ -301,7 +300,7 @@ impl SceneView {
             risen: 1.0,
             buildings_near: true,
             basemap: Basemap::default(),
-            store: Store::new(ctx),
+            store: Store::new(fetch::SceneHost::of(ctx)),
             opened: None,
             flight: None,
             moved: false,
@@ -655,6 +654,7 @@ fn draw(
     response: &egui::Response,
     painter: &egui::Painter,
 ) -> Option<f64> {
+    view.store.begin(ui.input(|i| i.time));
     // The land along the track, whatever the view; once the takeoff's came, the flight is
     // drawn, and the camera flies to it, unless the user moved it
     let placed = flight.as_mut().is_some_and(|flight| {

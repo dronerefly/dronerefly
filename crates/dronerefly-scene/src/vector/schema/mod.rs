@@ -11,6 +11,7 @@ mod openmaptiles;
 
 pub use mapbox_streets::MapboxStreets;
 pub use openmaptiles::OpenMapTiles;
+use serde::{Deserialize, Serialize};
 
 use super::drawing::{Drawing, LabelKind};
 use super::mvt::{Feature, Layer};
@@ -90,11 +91,13 @@ pub trait TileSchema {
     fn building(layer: &Layer, keys: &Self::Keys, feature: &Feature) -> Option<Storeys>;
 }
 
-/// A schema, chosen at run time
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+/// A schema, chosen at run time; by its name in settings, `openmaptiles` or `mapbox_streets`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Schema {
     /// OpenMapTiles', as OpenFreeMap and MapTiler serve
     #[default]
+    #[serde(rename = "openmaptiles")]
     OpenMapTiles,
     /// Mapbox Streets v8's
     MapboxStreets,

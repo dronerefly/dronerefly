@@ -1,26 +1,24 @@
 //! The tiles of the land around the camera, as on web maps: its elevation, its imagery or the
 //! map painted from vector tiles, and the buildings near where it looks. Chosen from the camera
 //! each frame, fetched as the view needs them, the nearest first, decoded off the UI thread,
-//! and forgotten once no longer used: the land is there wherever the camera goes.
+//! and forgotten once no longer used: the land is there wherever the camera goes. The host
+//! fetches them and runs the work ([`Host`]); it starts each frame with [`Store::begin`].
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use dronerefly_scene::geo::{Area, Local, TileId};
-use dronerefly_scene::land::cells_for;
-use dronerefly_scene::terrain::Dem;
-use dronerefly_scene::tiles::{self, Piece, Sight};
-use dronerefly_scene::vector::drawing::{Drawing, Label};
-use dronerefly_scene::vector::schema::BuildingZooms;
-use dronerefly_scene::vector::style::Palette;
-use dronerefly_scene::{
-    Buildings, Draped, Footprint, ImageTile, LandPiece, MapTile, OrbitCamera, Site, TileTerrain,
-    MAP_TILE,
-};
-
-use super::fetch::{self, Failure, PARALLEL};
-use crate::jobs::Jobs;
-use crate::panels::map::TileServer;
+use crate::buildings::{Buildings, Footprint, Site};
+use crate::camera::OrbitCamera;
+use crate::frame::LandPiece;
+use crate::geo::{Area, Local, TileId};
+use crate::host::{Failure, Host, Jobs, PARALLEL};
+use crate::land::{cells_for, TileTerrain};
+use crate::server::TileServer;
+use crate::terrain::Dem;
+use crate::tiles::{self, Draped, ImageTile, MapTile, Piece, Sight, MAP_TILE};
+use crate::vector::drawing::{Drawing, Label};
+use crate::vector::schema::BuildingZooms;
+use crate::vector::style::Palette;
 
 /// Tiles kept, those used last: the imagery about 90 MB with its mipmaps, the parts of the map
 /// only names for what the renderer painted
@@ -50,7 +48,7 @@ const BUILDING_JOBS: usize = 4;
 /// The zoom of the tiles of land kept along the track, whatever the view, and the cells of their
 /// terrain on a side, as a tile of 512 pixels: they hold the track's heights where the view
 /// doesn't look
-pub(super) const ALONG_ZOOM: u8 = 15;
+pub const ALONG_ZOOM: u8 = 15;
 /// The zooms up to it, a bit each
 const UP_TO_ALONG: u32 = (1 << (ALONG_ZOOM + 1)) - 1;
 const ALONG_CELLS: usize = 128;
@@ -97,7 +95,7 @@ struct Retry {
 
 /// What the land is painted with
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Skin<'a> {
+pub enum Skin<'a> {
     Imagery(&'a TileServer),
     /// The map in a palette, for a screen of that many pixels a point
     Map(&'a TileServer, Palette, f32),
@@ -107,9 +105,9 @@ pub(super) enum Skin<'a> {
 
 /// The servers of the land
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Sources<'a> {
-    pub(super) elevation: Option<&'a TileServer>,
-    pub(super) skin: Skin<'a>,
+pub struct Sources<'a> {
+    pub elevation: Option<&'a TileServer>,
+    pub skin: Skin<'a>,
 }
 
 /// The heights a tile's terrain is made from: there, none to have (at sea level), or a tile
@@ -121,10 +119,10 @@ enum Heights {
 
 /// The buildings of a vector tile: those at least `lowest` meters high, how far they have risen,
 /// and the frame they were last wanted in
-pub(super) struct Built {
+pub struct Built {
     lowest: f32,
-    pub(super) buildings: Arc<Buildings>,
-    pub(super) risen: f32,
+    pub buildings: Arc<Buildings>,
+    pub risen: f32,
     used: u64,
 }
 
@@ -133,8 +131,11 @@ pub(super) struct Built {
 type Raised = (TileId, f32, Buildings, u64);
 
 /// The tiles of the land
-pub(super) struct Store {
-    ctx: egui::Context,
+pub struct Store {
+    host: Arc<dyn Host>,
+    /// The time of the frame, in seconds, and how many frames there were
+    now: f64,
+    frame: u64,
     /// The tiles asked for, each fetched and decoded in a job
     fetching: Jobs<Arrived>,
     /// Each tile kept with the frame it was last used in
@@ -184,10 +185,14 @@ pub(super) struct Store {
 }
 
 impl Store {
-    pub(super) fn new(ctx: &egui::Context) -> Self {
+    /// With no tile yet: they come through the host
+    pub fn new(host: Arc<dyn Host>) -> Self {
         Store {
-            ctx: ctx.clone(),
-            fetching: Jobs::new(ctx),
+            fetching: Jobs::new(&host),
+            raising: Jobs::new(&host),
+            host,
+            now: 0.0,
+            frame: 0,
             images: HashMap::new(),
             vectors: HashMap::new(),
             dems: HashMap::new(),
@@ -207,20 +212,19 @@ impl Store {
             changes: std::collections::VecDeque::new(),
             buildings: HashMap::new(),
             wanted: HashSet::new(),
-            raising: Jobs::new(ctx),
             being_raised: HashSet::new(),
             sources: [0; 3],
         }
     }
 
     /// Forgets the imagery: another server
-    pub(super) fn clear_imagery(&mut self) {
+    pub fn clear_imagery(&mut self) {
         self.images.clear();
         self.forget_kind(Kind::Imagery);
     }
 
     /// Forgets the vector tiles, the map painted from them and the buildings: another server
-    pub(super) fn clear_vectors(&mut self) {
+    pub fn clear_vectors(&mut self) {
         self.vectors.clear();
         self.map.clear();
         self.buildings.clear();
@@ -239,19 +243,19 @@ impl Store {
     }
 
     /// Whether tiles or buildings are on their way
-    pub(super) fn is_busy(&self) -> bool {
+    pub fn is_busy(&self) -> bool {
         !self.pending.is_empty() || self.raising.is_busy()
     }
 
     /// Whether vector tiles came: the map or buildings are made of them
-    pub(super) fn has_vectors(&self) -> bool {
+    pub fn has_vectors(&self) -> bool {
         !self.vectors.is_empty()
     }
 
     /// The land the camera sees, in parts side by side: each tile as soon as its heights and
     /// its skin are there, the part of its nearest ancestor there over it until then
-    pub(super) fn land(&mut self, sight: &Sight, sources: &Sources) -> Vec<LandPiece> {
-        let (now, frame) = self.begin();
+    pub fn land(&mut self, sight: &Sight, sources: &Sources) -> Vec<LandPiece> {
+        let (now, frame) = self.arrived();
         if let Skin::Map(_, palette, scale) = sources.skin {
             if self.look != (palette, scale) {
                 self.look = (palette, scale);
@@ -595,8 +599,8 @@ impl Store {
 
     /// Keeps the terrain of the tiles along the track, whatever the view: their elevation asked
     /// for before the view's, their terrain made once it came, and kept until another flight
-    pub(super) fn keep_along(&mut self, tiles: &[TileId], elevation: Option<&TileServer>) {
-        let (now, _) = self.begin();
+    pub fn keep_along(&mut self, tiles: &[TileId], elevation: Option<&TileServer>) {
+        let (now, _) = self.arrived();
         let mut added = false;
         for &id in tiles {
             if self.along.contains_key(&id) {
@@ -621,26 +625,26 @@ impl Store {
     }
 
     /// Forgets the tiles kept along the track: another flight
-    pub(super) fn forget_along(&mut self) {
+    pub fn forget_along(&mut self) {
         self.along.clear();
         self.changed(None);
     }
 
     /// The height of the land at a place of the world, above the sea, as it is drawn: on the
     /// land drawn there, else on the tiles along the track; none where neither is yet
-    pub(super) fn land_at(&self, world: [f64; 2]) -> Option<f32> {
+    pub fn land_at(&self, world: [f64; 2]) -> Option<f32> {
         surface(&self.drawn, self.drawn_zooms, world)
             .or_else(|| surface(&self.along, UP_TO_ALONG, world))
     }
 
     /// The height of the land at a place of the world on the tiles along the track only: the
     /// same whatever the view; none until its tile's heights came
-    pub(super) fn land_along(&self, world: [f64; 2]) -> Option<f32> {
+    pub fn land_along(&self, world: [f64; 2]) -> Option<f32> {
         surface(&self.along, UP_TO_ALONG, world)
     }
 
     /// Changes whenever the land drawn or kept along the track changes
-    pub(super) fn revision(&self) -> u64 {
+    pub fn revision(&self) -> u64 {
         self.revision
     }
 
@@ -656,7 +660,7 @@ impl Store {
 
     /// Whether the land in a box of the world, west, north, east, south, changed since a
     /// revision; so far back it isn't known: it did
-    pub(super) fn changed_since(&self, revision: u64, area: [f64; 4]) -> bool {
+    pub fn changed_since(&self, revision: u64, area: [f64; 4]) -> bool {
         if revision == self.revision {
             return false;
         }
@@ -684,7 +688,7 @@ impl Store {
     }
 
     /// The names on the parts of the map drawn: each with the vector tile it is in, once
-    pub(super) fn labels(&self, land: &[LandPiece]) -> Vec<(TileId, Label)> {
+    pub fn labels(&self, land: &[LandPiece]) -> Vec<(TileId, Label)> {
         let mut sources: Vec<TileId> = Vec::new();
         let mut labels = Vec::new();
         for piece in land {
@@ -709,7 +713,7 @@ impl Store {
     /// tiles of one stand in place of those of the other. A tile wanted in place of others is
     /// drawn once all those wanted with it are built, and the others are then no longer: the
     /// same land never has buildings of both zooms, nor none of either.
-    pub(super) fn standing(&self) -> impl Iterator<Item = &Built> {
+    pub fn standing(&self) -> impl Iterator<Item = &Built> {
         let hidden = self.hidden();
         self.buildings
             .iter()
@@ -717,7 +721,7 @@ impl Store {
             .map(|(_, built)| built)
     }
 
-    pub(super) fn standing_mut(&mut self) -> impl Iterator<Item = &mut Built> {
+    pub fn standing_mut(&mut self) -> impl Iterator<Item = &mut Built> {
         let hidden = self.hidden();
         self.buildings
             .iter_mut()
@@ -764,14 +768,14 @@ impl Store {
     /// Raises the buildings of the vector tiles around the camera's target: all of them near
     /// it, only the higher ones farther, those that stand out from afar. Each tile's buildings
     /// are built off the UI thread once its tile and the heights under it are there.
-    pub(super) fn raise(
+    pub fn raise(
         &mut self,
         local: &Local,
         camera: &OrbitCamera,
         vector: &TileServer,
         elevation: Option<&TileServer>,
     ) {
-        let (now, frame) = self.begin();
+        let (now, frame) = self.arrived();
         for ended in self.raising.poll() {
             let Ok((id, lowest, buildings, sources)) = ended else {
                 continue;
@@ -938,10 +942,15 @@ impl Store {
         forget(&mut self.vectors, VECTORS_KEPT, frame);
     }
 
+    /// Starts a frame, at a time in seconds: before anything else is asked of it in the frame
+    pub fn begin(&mut self, now: f64) {
+        self.now = now;
+        self.frame += 1;
+    }
+
     /// The tiles that came, then the time and the frame
-    fn begin(&mut self) -> (f64, u64) {
-        let now = self.ctx.input(|i| i.time);
-        let frame = self.ctx.cumulative_pass_nr();
+    fn arrived(&mut self) -> (f64, u64) {
+        let (now, frame) = (self.now, self.frame);
         self.receive(now, frame);
         (now, frame)
     }
@@ -1039,8 +1048,9 @@ impl Store {
             tile: Err(Failure::Failed(message)),
             sources,
         };
+        let fetching = self.host.fetch(url);
         let fetched = async move {
-            let bytes = fetch::get(url).await;
+            let bytes = fetching.await;
             let undecoded = || Failure::Failed("not a tile".to_owned());
             let tile = bytes.and_then(|bytes| match kind {
                 Kind::Imagery => ImageTile::decode(id, &bytes)
@@ -1079,8 +1089,8 @@ impl Store {
             .map(|retry| retry.at)
             .min_by(f64::total_cmp)
         {
-            self.ctx
-                .request_repaint_after(std::time::Duration::from_secs_f64((at - now).max(0.1)));
+            self.host
+                .wake(std::time::Duration::from_secs_f64((at - now).max(0.1)));
         }
     }
 }
@@ -1181,6 +1191,7 @@ fn forget<K: Copy + Eq + std::hash::Hash, T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::testing::Still;
 
     #[test]
     fn the_tiles_used_the_longest_ago_are_forgotten() {
@@ -1207,7 +1218,7 @@ mod tests {
 
     #[test]
     fn a_tile_the_server_has_not_is_asked_for_as_its_nearest_ancestor() {
-        let mut store = Store::new(&egui::Context::default());
+        let mut store = Store::new(Still::host());
         let id = TileId {
             z: 19,
             x: 270000,
@@ -1242,7 +1253,7 @@ mod tests {
 
     #[test]
     fn the_buildings_of_a_tile_give_way_to_those_of_its_children_once_they_are_all_built() {
-        let mut store = Store::new(&egui::Context::default());
+        let mut store = Store::new(Still::host());
         let parent = TileId {
             z: 15,
             x: 16912,
@@ -1289,7 +1300,7 @@ mod tests {
 
     #[test]
     fn the_land_takes_the_elevation_tile_with_a_pixel_a_cell_or_the_nearest_above() {
-        let store = Store::new(&egui::Context::default());
+        let store = Store::new(Still::host());
         let server = TileServer {
             tile_size: 256,
             max_zoom: 15,
@@ -1326,7 +1337,7 @@ mod tests {
 
     #[test]
     fn a_part_of_the_map_drawn_from_an_ancestor_is_painted_at_its_own_zoom() {
-        let mut store = Store::new(&egui::Context::default());
+        let mut store = Store::new(Still::host());
         let server = TileServer {
             tile_size: 512,
             max_zoom: 14,

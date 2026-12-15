@@ -78,22 +78,15 @@ impl<T: MaybeSend + 'static> Jobs<T> {
 
             let end_on_error = end.clone();
             let failed = Box::new(failed);
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "the one place that starts threads"
-            )]
-            let started = std::thread::Builder::new()
-                .name("viewer-job".into())
-                .spawn(move || {
-                    let ended = match catch_unwind(AssertUnwindSafe(|| pollster::block_on(future)))
-                    {
-                        Ok(output) => Ok(output),
-                        Err(panic) => failed(panic_message(panic.as_ref())),
-                    };
-                    end(ended);
-                });
+            let started = on_a_thread(move || {
+                let ended = match catch_unwind(AssertUnwindSafe(|| pollster::block_on(future))) {
+                    Ok(output) => Ok(output),
+                    Err(panic) => failed(panic_message(panic.as_ref())),
+                };
+                end(ended);
+            });
             if let Err(error) = started {
-                end_on_error(Err(format!("could not start a thread: {error}")));
+                end_on_error(Err(error));
             }
         }
 
@@ -107,6 +100,35 @@ impl<T: MaybeSend + 'static> Jobs<T> {
         self.running -= ended.len();
         ended
     }
+}
+
+/// Runs work that ends by itself off the UI thread, as the jobs do: for what keeps its results
+/// itself, as the scene does. Work that can't start is dropped.
+pub(crate) fn run<F>(work: F)
+where
+    F: Future<Output = ()> + MaybeSend + 'static,
+{
+    #[cfg(not(target_arch = "wasm32"))]
+    // Dropped with its work, which tells whose it is
+    let _ = on_a_thread(move || pollster::block_on(work));
+
+    #[cfg(target_arch = "wasm32")]
+    wasm_bindgen_futures::spawn_local(work);
+}
+
+/// Starts a thread, or says why it couldn't
+#[cfg(not(target_arch = "wasm32"))]
+fn on_a_thread(work: impl FnOnce() + Send + 'static) -> Result<(), String> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one place that starts threads"
+    )]
+    let started = std::thread::Builder::new()
+        .name("viewer-job".into())
+        .spawn(work);
+    started
+        .map(drop)
+        .map_err(|error| format!("could not start a thread: {error}"))
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -11,3 +11,8 @@ publish = false
 [dependencies]
 bytemuck = { version = "1.25", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+# The servers of the tiles are kept in their host's settings
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

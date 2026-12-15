@@ -1,0 +1,312 @@
+//! What the scene asks of its host. The scene fetches nothing and starts no thread, so that
+//! it runs alike in an app, in the browser and without a window: its host fetches the tiles,
+//! runs its work off the UI thread where there are threads, and draws a frame when asked to.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+/// Requests at once to a tile server
+pub const PARALLEL: usize = 12;
+
+/// Why a tile didn't come
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// The server has no such tile: asking again gives the same
+    Missing,
+    /// The request failed, for now
+    Failed(String),
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failure::Missing => f.write_str("no such tile"),
+            Failure::Failed(error) => f.write_str(error),
+        }
+    }
+}
+
+/// What goes to the scene's work: `Send` on native targets, anything on the web, where there
+/// are no threads
+#[cfg(not(target_arch = "wasm32"))]
+pub trait MaybeSend: Send {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Send> MaybeSend for T {}
+#[cfg(target_arch = "wasm32")]
+pub trait MaybeSend {}
+#[cfg(target_arch = "wasm32")]
+impl<T> MaybeSend for T {}
+
+/// What the scene's work shares: `Sync` on native targets, anything on the web
+#[cfg(not(target_arch = "wasm32"))]
+pub trait MaybeSync: Sync {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Sync> MaybeSync for T {}
+#[cfg(target_arch = "wasm32")]
+pub trait MaybeSync {}
+#[cfg(target_arch = "wasm32")]
+impl<T> MaybeSync for T {}
+
+/// Work of the scene, which ends by itself
+#[cfg(not(target_arch = "wasm32"))]
+pub type Work = Pin<Box<dyn Future<Output = ()> + Send>>;
+#[cfg(target_arch = "wasm32")]
+pub type Work = Pin<Box<dyn Future<Output = ()>>>;
+
+/// What is at an address, on its way
+#[cfg(not(target_arch = "wasm32"))]
+pub type Fetching = Pin<Box<dyn Future<Output = Result<Vec<u8>, Failure>> + Send>>;
+#[cfg(target_arch = "wasm32")]
+pub type Fetching = Pin<Box<dyn Future<Output = Result<Vec<u8>, Failure>>>>;
+
+/// The host of the scene
+pub trait Host: MaybeSend + MaybeSync {
+    /// What is at an address: awaited in work given to [`Host::spawn`]
+    fn fetch(&self, url: String) -> Fetching;
+
+    /// Runs work to its end off the UI thread: on a thread where there are threads, else
+    /// between the frames
+    fn spawn(&self, work: Work);
+
+    /// Asks for a frame after a while, at once for none: something came, or is to be asked
+    /// for again
+    fn wake(&self, after: Duration);
+}
+
+/// How a job ended: its output, or why it failed
+pub(crate) type Ended<T> = Result<T, String>;
+
+/// Jobs the host runs, each ending with one result, taken by the scene at a frame: a job that
+/// panics, or that the host drops, ends with an error instead
+pub(crate) struct Jobs<T> {
+    host: Arc<dyn Host>,
+    sender: Sender<Ended<T>>,
+    receiver: Receiver<Ended<T>>,
+    running: usize,
+}
+
+impl<T: MaybeSend + 'static> Jobs<T> {
+    pub(crate) fn new(host: &Arc<dyn Host>) -> Self {
+        let (sender, receiver) = channel();
+        Jobs {
+            host: host.clone(),
+            sender,
+            receiver,
+            running: 0,
+        }
+    }
+
+    /// Whether a job is running
+    pub(crate) fn is_busy(&self) -> bool {
+        self.running > 0
+    }
+
+    /// Runs `future`; its output comes back through [`Jobs::poll`], or an error if it panics
+    pub(crate) fn spawn<F>(&mut self, future: F)
+    where
+        F: Future<Output = T> + MaybeSend + 'static,
+    {
+        self.start(future, Err);
+    }
+
+    /// Like [`Jobs::spawn`], but a panic ends the job with what `failed` makes of its message
+    pub(crate) fn spawn_or<F, E>(&mut self, future: F, failed: E)
+    where
+        F: Future<Output = T> + MaybeSend + 'static,
+        E: FnOnce(String) -> T + MaybeSend + 'static,
+    {
+        self.start(future, move |message| Ok(failed(message)));
+    }
+
+    fn start<F, E>(&mut self, future: F, failed: E)
+    where
+        F: Future<Output = T> + MaybeSend + 'static,
+        E: FnOnce(String) -> Ended<T> + MaybeSend + 'static,
+    {
+        self.running += 1;
+        let mut end = End {
+            to: Some((self.sender.clone(), failed)),
+            host: self.host.clone(),
+        };
+        self.host.spawn(Box::pin(async move {
+            let ended = Caught(Box::pin(future)).await;
+            end.with(ended);
+        }));
+    }
+
+    /// The jobs that ended since the last poll
+    pub(crate) fn poll(&mut self) -> Vec<Ended<T>> {
+        let ended: Vec<_> = self.receiver.try_iter().collect();
+        self.running -= ended.len();
+        ended
+    }
+}
+
+/// The end of a job: its result goes to the scene once, whatever becomes of its work
+struct End<T, E: FnOnce(String) -> Ended<T>> {
+    to: Option<(Sender<Ended<T>>, E)>,
+    host: Arc<dyn Host>,
+}
+
+impl<T, E: FnOnce(String) -> Ended<T>> End<T, E> {
+    fn with(&mut self, ended: Ended<T>) {
+        if let Some((sender, failed)) = self.to.take() {
+            // The receiver only goes away with its jobs
+            let _ = sender.send(ended.or_else(failed));
+            self.host.wake(Duration::ZERO);
+        }
+    }
+}
+
+impl<T, E: FnOnce(String) -> Ended<T>> Drop for End<T, E> {
+    fn drop(&mut self) {
+        self.with(Err("the job was dropped before its end".to_owned()));
+    }
+}
+
+/// A future whose panic is its end, with its message (natively: on the web a panic stops the
+/// app)
+struct Caught<F>(Pin<Box<F>>);
+
+impl<F: Future> Future for Caught<F> {
+    type Output = Ended<F::Output>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use std::panic::{catch_unwind, AssertUnwindSafe};
+
+            match catch_unwind(AssertUnwindSafe(|| self.0.as_mut().poll(cx))) {
+                Ok(polled) => polled.map(Ok),
+                Err(panic) => Poll::Ready(Err(panic_message(panic.as_ref()))),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        self.0.as_mut().poll(cx).map(Ok)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
+    let message = panic
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("unknown cause");
+    format!("the job failed: {message}")
+}
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+    use std::sync::Mutex;
+
+    /// A host that fetches nothing and runs its work when told to, on the thread of the test
+    #[derive(Default)]
+    pub(crate) struct Still {
+        work: Mutex<Vec<Work>>,
+        /// The frames asked for, each after how long
+        pub(crate) woken: Mutex<Vec<Duration>>,
+        /// Drops the work given rather than keep it
+        pub(crate) dropping: bool,
+    }
+
+    impl Still {
+        #[cfg_attr(
+            target_arch = "wasm32",
+            expect(
+                clippy::arc_with_non_send_sync,
+                reason = "on the web the work is not Send, and its host is shared all the same"
+            )
+        )]
+        pub(crate) fn host() -> Arc<dyn Host> {
+            Arc::new(Still::default())
+        }
+
+        /// Runs the work given so far to its end
+        pub(crate) fn run(&self) {
+            let work = std::mem::take(&mut *self.work.lock().unwrap());
+            for mut job in work {
+                let mut cx = Context::from_waker(std::task::Waker::noop());
+                assert!(job.as_mut().poll(&mut cx).is_ready(), "the job waits");
+            }
+        }
+    }
+
+    impl Host for Still {
+        fn fetch(&self, _: String) -> Fetching {
+            Box::pin(async { Err(Failure::Failed("no network".to_owned())) })
+        }
+
+        fn spawn(&self, work: Work) {
+            if !self.dropping {
+                self.work.lock().unwrap().push(work);
+            }
+        }
+
+        fn wake(&self, after: Duration) {
+            self.woken.lock().unwrap().push(after);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::Still;
+    use super::*;
+
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::arc_with_non_send_sync,
+            reason = "on the web the work is not Send, and its host is shared all the same"
+        )
+    )]
+    fn jobs<T: MaybeSend + 'static>(still: Still) -> (Arc<Still>, Jobs<T>) {
+        let still = Arc::new(still);
+        let host: Arc<dyn Host> = still.clone();
+        (still, Jobs::new(&host))
+    }
+
+    #[test]
+    fn a_job_ends_with_its_output_and_asks_for_a_frame() {
+        let (still, mut jobs) = jobs(Still::default());
+        jobs.spawn(async { 40 + 2 });
+        assert!(jobs.is_busy());
+        assert!(jobs.poll().is_empty());
+        still.run();
+        assert_eq!(*still.woken.lock().unwrap(), [Duration::ZERO]);
+        assert_eq!(jobs.poll(), vec![Ok(42)]);
+        assert!(!jobs.is_busy());
+    }
+
+    #[test]
+    fn a_panic_ends_the_job_with_an_error_or_its_failure_value() {
+        let (still, mut jobs) = jobs::<String>(Still::default());
+        jobs.spawn(async { panic!("boom") });
+        jobs.spawn_or(async { panic!("boom") }, |message| {
+            format!("failed: {message}")
+        });
+        still.run();
+        let ended = jobs.poll();
+        assert!(ended[0].as_ref().unwrap_err().contains("boom"));
+        assert!(ended[1].as_ref().unwrap().starts_with("failed: "));
+        assert!(!jobs.is_busy());
+    }
+
+    #[test]
+    fn a_job_the_host_drops_ends_with_an_error() {
+        let mut still = Still::default();
+        still.dropping = true;
+        let (_, mut jobs) = jobs::<u8>(still);
+        jobs.spawn(async { 1 });
+        let ended = jobs.poll();
+        assert_eq!(ended.len(), 1);
+        assert!(ended[0].as_ref().unwrap_err().contains("dropped"));
+        assert!(!jobs.is_busy());
+    }
+}

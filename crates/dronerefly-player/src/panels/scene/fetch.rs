@@ -1,22 +1,37 @@
-//! Tiles from their servers, natively and in the browser.
+//! What the scene asks of the viewer, its host: tiles from their servers, natively and in the
+//! browser, its work run as the viewer's jobs, and a frame of egui when something came.
 
-/// Requests at once to a tile server
-pub(crate) const PARALLEL: usize = 12;
+use std::sync::Arc;
+use std::time::Duration;
 
-/// Why a tile didn't come
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Failure {
-    /// The server has no such tile: asking again gives the same
-    Missing,
-    /// The request failed, for now
-    Failed(String),
+pub(crate) use dronerefly_scene::host::{Failure, PARALLEL};
+use dronerefly_scene::host::{Fetching, Host, Work};
+
+use crate::jobs;
+
+/// The viewer as the scene's host, drawing in a context of egui
+pub(crate) struct SceneHost(egui::Context);
+
+impl SceneHost {
+    pub(crate) fn of(ctx: &egui::Context) -> Arc<dyn Host> {
+        Arc::new(SceneHost(ctx.clone()))
+    }
 }
 
-impl std::fmt::Display for Failure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Failure::Missing => f.write_str("no such tile"),
-            Failure::Failed(error) => f.write_str(error),
+impl Host for SceneHost {
+    fn fetch(&self, url: String) -> Fetching {
+        Box::pin(get(url))
+    }
+
+    fn spawn(&self, work: Work) {
+        jobs::run(work);
+    }
+
+    fn wake(&self, after: Duration) {
+        if after.is_zero() {
+            self.0.request_repaint();
+        } else {
+            self.0.request_repaint_after(after);
         }
     }
 }
