@@ -78,11 +78,11 @@ pub trait Host: MaybeSend + MaybeSync {
 }
 
 /// How a job ended: its output, or why it failed
-pub(crate) type Ended<T> = Result<T, String>;
+pub type Ended<T> = Result<T, String>;
 
-/// Jobs the host runs, each ending with one result, taken by the scene at a frame: a job that
-/// panics, or that the host drops, ends with an error instead
-pub(crate) struct Jobs<T> {
+/// Jobs the host runs, each ending with one result, taken at a frame by who started it: a job
+/// that panics, or that the host drops, ends with an error instead
+pub struct Jobs<T> {
     host: Arc<dyn Host>,
     sender: Sender<Ended<T>>,
     receiver: Receiver<Ended<T>>,
@@ -90,7 +90,7 @@ pub(crate) struct Jobs<T> {
 }
 
 impl<T: MaybeSend + 'static> Jobs<T> {
-    pub(crate) fn new(host: &Arc<dyn Host>) -> Self {
+    pub fn new(host: &Arc<dyn Host>) -> Self {
         let (sender, receiver) = channel();
         Jobs {
             host: host.clone(),
@@ -101,12 +101,12 @@ impl<T: MaybeSend + 'static> Jobs<T> {
     }
 
     /// Whether a job is running
-    pub(crate) fn is_busy(&self) -> bool {
+    pub fn is_busy(&self) -> bool {
         self.running > 0
     }
 
     /// Runs `future`; its output comes back through [`Jobs::poll`], or an error if it panics
-    pub(crate) fn spawn<F>(&mut self, future: F)
+    pub fn spawn<F>(&mut self, future: F)
     where
         F: Future<Output = T> + MaybeSend + 'static,
     {
@@ -114,7 +114,7 @@ impl<T: MaybeSend + 'static> Jobs<T> {
     }
 
     /// Like [`Jobs::spawn`], but a panic ends the job with what `failed` makes of its message
-    pub(crate) fn spawn_or<F, E>(&mut self, future: F, failed: E)
+    pub fn spawn_or<F, E>(&mut self, future: F, failed: E)
     where
         F: Future<Output = T> + MaybeSend + 'static,
         E: FnOnce(String) -> T + MaybeSend + 'static,
@@ -139,7 +139,7 @@ impl<T: MaybeSend + 'static> Jobs<T> {
     }
 
     /// The jobs that ended since the last poll
-    pub(crate) fn poll(&mut self) -> Vec<Ended<T>> {
+    pub fn poll(&mut self) -> Vec<Ended<T>> {
         let ended: Vec<_> = self.receiver.try_iter().collect();
         self.running -= ended.len();
         ended

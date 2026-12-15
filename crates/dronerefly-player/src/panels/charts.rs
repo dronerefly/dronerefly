@@ -9,19 +9,19 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
+use dronerefly_flight_map::ground;
 use dronerefly_model::performance::{yaw_response, Turn};
 use dronerefly_model::{
     alerts, Angle, BatteryChannel, BatteryId, Channel, Direction, FlightLog, Link, Quantity,
     RtkChannel, Stick,
 };
-use dronerefly_session::{Call, Session};
+use dronerefly_session::{Call, Channels, Session};
 use egui::{Id, Stroke, Ui};
 use egui_plot::{AxisHints, Line, Plot, PlotPoints, Points, Polygon};
 use serde_json::json;
 
 use super::pyramid::Pyramid;
 use super::states::{self, Lane};
-use crate::ground::{self, Channels};
 use crate::theme::{self, Hue};
 use crate::timeline::clock;
 use crate::ui::icons::Icon;

@@ -4,6 +4,7 @@
 
 use std::ops::Range;
 
+use dronerefly_flight_map::Ground;
 use dronerefly_model::FlightLog;
 use dronerefly_session::{Apply, Call, Caller, CommandError, Dispatched, ErrorCode, Session};
 use egui::{Rect, Stroke, Ui};
@@ -11,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::features::{Feature, Features, Fixed};
-use crate::ground::Ground;
 use crate::jobs::Jobs;
 use crate::layouts::{self, LayoutSpec, Layouts, Removed};
 use crate::panels::charts::ChartsView;
@@ -19,6 +19,7 @@ use crate::panels::frames::FramesView;
 use crate::panels::map::{
     self, Basemap, MapCamera, MapOverlays, MapSources, MapValue, MapView, TileServer,
 };
+use crate::panels::scene::fetch::SceneHost;
 use crate::panels::{self, Edit, Pane, Panels, Template};
 use crate::shortcuts::NEW_LAYOUT;
 use crate::theme;
@@ -232,7 +233,7 @@ impl Viewer {
             theme,
             palettes: options.palettes,
             charts: ChartsView::with_hidden(given.hidden_lines.iter().cloned().collect()),
-            ground: Ground::new(ctx, options.map.elevation.clone()),
+            ground: Ground::new(SceneHost::of(ctx), options.map.elevation.clone()),
             frames: FramesView::with_columns(
                 given.frame_columns.clone(),
                 given.frame_widths.clone(),

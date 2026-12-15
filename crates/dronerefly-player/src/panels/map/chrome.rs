@@ -256,7 +256,7 @@ pub(super) fn chrome(
             hud::battery(ui, flight, t, tier.bars, rect.center().x, top, from..=right)
         }
     });
-    let channels = crate::ground::Channels { flight, ground };
+    let channels = dronerefly_session::Channels { flight, ground };
     let servers: Vec<TileServer> = view.scene.servers().into_iter().cloned().collect();
     // The credits in the margin under the overlays, which rise for what it can't hold of them
     let credits = Credits::of(ui, rect, &servers);
@@ -342,7 +342,7 @@ impl Bottom {
     fn of(
         ui: &Ui,
         view: &MapView,
-        channels: crate::ground::Channels,
+        channels: dronerefly_session::Channels,
         t: f64,
         units: Units,
         map: Rect,
@@ -445,7 +445,7 @@ struct Row {
 fn bottom_row(
     ui: &mut Ui,
     view: &mut MapView,
-    channels: crate::ground::Channels,
+    channels: dronerefly_session::Channels,
     t: f64,
     units: Units,
     map: Rect,
@@ -486,7 +486,7 @@ fn bottom_row(
 fn bottom_zone(
     ui: &mut Ui,
     view: &MapView,
-    channels: crate::ground::Channels,
+    channels: dronerefly_session::Channels,
     t: f64,
     units: Units,
     map: Rect,
@@ -1738,7 +1738,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut view = MapView::new(&ctx, &MapSources::none());
         view.track = Some(super::super::Track::new(&flight, None, ColorBy::Speed));
-        let channels = crate::ground::Channels {
+        let channels = dronerefly_session::Channels {
             flight: &flight,
             ground: None,
         };
@@ -1816,7 +1816,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut view = MapView::new(&ctx, &MapSources::none());
         view.track = Some(super::super::Track::new(&flight, None, ColorBy::Speed));
-        let channels = crate::ground::Channels {
+        let channels = dronerefly_session::Channels {
             flight: &flight,
             ground: None,
         };

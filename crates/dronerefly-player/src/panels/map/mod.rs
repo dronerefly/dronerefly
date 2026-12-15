@@ -5,10 +5,11 @@
 
 use std::sync::Arc;
 
+use dronerefly_flight_map::ground;
 pub use dronerefly_map::vector::schema::Schema;
 pub use dronerefly_map::TileServer;
 use dronerefly_model::{BatteryChannel, BatteryId, Channel, FlightLog, Link, Quantity};
-use dronerefly_session::{Call, Session};
+use dronerefly_session::{Call, Channels, Session};
 use egui::{Color32, Rect, Ui};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -19,7 +20,6 @@ mod chrome;
 mod hud;
 mod values;
 
-use crate::ground::{self, Channels};
 use crate::theme;
 use crate::units::Units;
 pub use values::MapValue;

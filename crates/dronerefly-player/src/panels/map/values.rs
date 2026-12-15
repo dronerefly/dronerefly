@@ -2,11 +2,11 @@
 //! matters while the flight plays. Picked and ordered in a menu beside the layers' panel, a value
 //! dragged by its row; the last one leaves first when the map has no room for them all.
 
+use dronerefly_flight_map::ground;
 use dronerefly_model::{BatteryChannel, BatteryId, Channel, Derived};
 use egui::{vec2, CornerRadius, CursorIcon, Rect, Sense, Stroke, Ui};
 use serde::{Deserialize, Serialize};
 
-use crate::ground;
 use crate::theme;
 use crate::ui::widgets;
 

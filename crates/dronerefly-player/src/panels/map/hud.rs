@@ -10,10 +10,10 @@ use std::sync::Arc;
 use dronerefly_model::{
     alerts, Angle, BatteryChannel, BatteryId, Channel, Direction, FlightLog, Link,
 };
+use dronerefly_session::Channels;
 use egui::{vec2, Color32, CornerRadius, Galley, Painter, Pos2, Rect, Stroke, Ui, Vec2};
 
 use super::values::{Extremes, MapValue};
-use crate::ground::Channels;
 use crate::theme;
 use crate::ui::hint::{self, Hint, Outline, Side};
 use crate::ui::widgets;

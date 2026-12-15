@@ -1,7 +1,7 @@
 [package]
 name = "dronerefly-flight-map"
 version = "0.1.0"
-description = "A flight on the map: its track on the land, the aircraft and the home point at a time"
+description = "A flight on the map: its track on the land, the aircraft and the home point at a time, and the ground under it"
 authors.workspace = true
 repository.workspace = true
 license.workspace = true

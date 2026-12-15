@@ -4,8 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-pub(crate) use dronerefly_map::host::{Failure, PARALLEL};
-use dronerefly_map::host::{Fetching, Host, Work};
+use dronerefly_map::host::{Failure, Fetching, Host, Work};
 
 use crate::jobs;
 
@@ -47,7 +46,7 @@ fn outcome(status: u16, reason: &str, body: Vec<u8>) -> Result<Vec<u8>, Failure>
 
 /// Fetches an address, in a job
 #[cfg(target_arch = "wasm32")]
-pub(crate) async fn get(url: String) -> Result<Vec<u8>, Failure> {
+async fn get(url: String) -> Result<Vec<u8>, Failure> {
     match ehttp::fetch_async(ehttp::Request::get(url)).await {
         Ok(response) => outcome(response.status, &response.status_text, response.bytes),
         Err(error) => Err(Failure::Failed(error)),
@@ -57,12 +56,12 @@ pub(crate) async fn get(url: String) -> Result<Vec<u8>, Failure> {
 /// Fetches an address, in a job: through one agent for all, which keeps its connections open,
 /// so that a tile doesn't wait for a connection and its handshake of its own
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) async fn get(url: String) -> Result<Vec<u8>, Failure> {
+async fn get(url: String) -> Result<Vec<u8>, Failure> {
     static AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
         ureq::Agent::config_builder()
             .timeout_global(Some(std::time::Duration::from_secs(30)))
             .http_status_as_error(false)
-            .max_idle_connections_per_host(PARALLEL)
+            .max_idle_connections_per_host(dronerefly_map::host::PARALLEL)
             .build()
             .into()
     });

@@ -7,14 +7,10 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use dronerefly_map::geo::{mercator, TileId};
+use dronerefly_map::host::{Failure, Host, Jobs, PARALLEL};
 use dronerefly_map::terrain::Dem;
+use dronerefly_map::TileServer;
 use dronerefly_model::{Channel, Derived, FlightData, FlightLog, Series};
-
-pub use dronerefly_session::Channels;
-
-use crate::jobs::Jobs;
-use crate::panels::map::TileServer;
-use crate::panels::scene::fetch::{self, Failure, PARALLEL};
 
 /// The zoom of the elevation tiles asked for: a few meters a pixel in tiles of 512, sharper than
 /// the land is known in most places; where the server has none, the zooms under it
@@ -32,8 +28,9 @@ pub fn is_ground(channel: Channel) -> bool {
 
 type Fetched = (TileId, Result<Option<Dem>, Failure>);
 
+/// The ground under the open flight, its tiles fetched by the host
 pub struct Ground {
-    ctx: egui::Context,
+    host: Arc<dyn Host>,
     elevation: Option<TileServer>,
     /// The flight the rest is for
     flight: Option<Arc<FlightLog>>,
@@ -48,16 +45,18 @@ pub struct Ground {
 }
 
 impl Ground {
-    pub fn new(ctx: &egui::Context, elevation: Option<TileServer>) -> Self {
+    /// The ground from the tiles of an elevation server, fetched by `host`; without a server,
+    /// no ground
+    pub fn new(host: Arc<dyn Host>, elevation: Option<TileServer>) -> Self {
         Ground {
-            ctx: ctx.clone(),
+            fetching: Jobs::new(&host),
+            host,
             elevation,
             flight: None,
             queue: Vec::new(),
             asked: BTreeSet::new(),
             in_flight: 0,
             dems: HashMap::new(),
-            fetching: Jobs::new(ctx),
             done: true,
         }
     }
@@ -110,7 +109,7 @@ impl Ground {
 
     fn start(&mut self, flight: Option<&Arc<FlightLog>>) {
         // The answers for the flight before are dropped as they come
-        self.fetching = Jobs::new(&self.ctx);
+        self.fetching = Jobs::new(&self.host);
         self.in_flight = 0;
         self.queue.clear();
         self.asked.clear();
@@ -147,9 +146,10 @@ impl Ground {
             let Some(id) = self.queue.pop() else { break };
             let url = server.tile_url(id.z, id.x, id.y);
             self.in_flight += 1;
+            let fetching = self.host.fetch(url);
             self.fetching.spawn_or(
                 async move {
-                    let fetched = fetch::get(url).await;
+                    let fetched = fetching.await;
                     (id, fetched.map(|bytes| Dem::decode(id, &bytes)))
                 },
                 move |message| (id, Err(Failure::Failed(message))),
@@ -235,7 +235,67 @@ fn tile_at(lat: f64, lon: f64, z: u8) -> TileId {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+    use std::task::{Context, Waker};
+    use std::time::Duration;
+
+    use dronerefly_map::host::{Fetching, Work};
+    use dronerefly_model::Timeline;
+
     use super::*;
+
+    /// A host whose servers have no tile, which runs its work at once and keeps the addresses
+    /// asked of it
+    #[derive(Default)]
+    struct Bare {
+        asked: Mutex<Vec<String>>,
+    }
+
+    impl Host for Bare {
+        fn fetch(&self, url: String) -> Fetching {
+            self.asked.lock().unwrap().push(url);
+            Box::pin(async { Err(Failure::Missing) })
+        }
+
+        fn spawn(&self, mut work: Work) {
+            let mut cx = Context::from_waker(Waker::noop());
+            assert!(work.as_mut().poll(&mut cx).is_ready(), "the job waits");
+        }
+
+        fn wake(&self, _: Duration) {}
+    }
+
+    #[test]
+    fn where_the_server_has_no_tile_the_ones_over_it_are_asked_for_then_none() {
+        let host = Arc::new(Bare::default());
+        let server = TileServer::new("tiles/{z}/{x}/{y}", "");
+        let zoom = ZOOM.min(server.max_zoom);
+        let mut ground = Ground::new(host.clone(), Some(server));
+        // A flight that stays over Paris
+        let series = [
+            (Channel::Latitude, Series::F64(vec![48.8566, 48.8566])),
+            (Channel::Longitude, Series::F64(vec![2.3522, 2.3522])),
+        ];
+        let flight = Arc::new(FlightLog::new(FlightData {
+            timeline: Timeline::new(None, vec![0.0, 1.0]),
+            series: series.into_iter().collect(),
+            ..FlightData::default()
+        }));
+        let mut frames = 0;
+        // No channel comes of it: the takeoff has no ground
+        assert!(ground.update(Some(&flight)).is_none());
+        while ground.is_loading() {
+            assert!(ground.update(Some(&flight)).is_none());
+            frames += 1;
+            assert!(frames < 100, "the ground never ends");
+        }
+        // One tile a zoom, from the sharpest to the whole world
+        let asked = host.asked.lock().unwrap();
+        assert_eq!(asked.len(), usize::from(zoom) + 1);
+        let last = tile_at(48.8566, 2.3522, zoom);
+        assert_eq!(asked[0], format!("tiles/{zoom}/{}/{}", last.x, last.y));
+        assert_eq!(asked.last().map(String::as_str), Some("tiles/0/0/0"));
+    }
 
     #[test]
     fn a_place_is_on_the_tile_that_covers_it() {
