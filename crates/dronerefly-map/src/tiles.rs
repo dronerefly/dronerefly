@@ -123,6 +123,8 @@ impl Draped {
 /// far it is
 struct Measured {
     id: TileId,
+    /// The copy of the world it is on, that many worlds east of the world's square
+    copy: i32,
     on_screen: f32,
     distance: f32,
 }
@@ -157,6 +159,10 @@ pub struct Sight<'a> {
     pub reach: f32,
     /// How far the view is on the globe: see [`crate::globe`]
     pub globe: f32,
+    /// Whether the world is repeated east and west, as a flat map far out: a tile then shows
+    /// on each of its copies in the view, which is never wider than the world. Else each
+    /// tile shows once, on its copy nearest the view.
+    pub repeats: bool,
 }
 
 /// A part of the land drawn: a tile's terrain and texture, over the area of itself or of one of
@@ -167,6 +173,9 @@ pub struct Piece {
     pub tile: TileId,
     /// The tile whose area is drawn: the same, or one of its descendants that isn't there yet
     pub clip: TileId,
+    /// The copy of the world it is drawn on, where the world is repeated: that many worlds
+    /// east of the world's square. None, the nearest the view, where the world shows once.
+    pub copy: Option<i32>,
 }
 
 impl Piece {
@@ -187,12 +196,13 @@ impl Piece {
 }
 
 /// The tiles a view chooses: the parts it draws, the tiles it wants that aren't there, the
-/// first to fetch first, and those with nothing there to draw them yet, not even an ancestor
+/// first to fetch first, and those with nothing there to draw them yet, not even an ancestor,
+/// each with the copy of the world it is on, as [`Piece::copy`]
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Chosen {
     pub draw: Vec<Piece>,
     pub want: Vec<TileId>,
-    pub bare: Vec<TileId>,
+    pub bare: Vec<(TileId, Option<i32>)>,
 }
 
 /// The tiles a view draws, of `tile_size` pixels up to `max_zoom`: `ready` tells those whose
@@ -225,15 +235,30 @@ pub fn choose(
     let row = |v: f64| ((v * n).floor() as i64).clamp(0, count - 1) as u32;
     // Across the antimeridian, the columns on the other side of the world
     let column = |v: f64| (v * n).floor() as i64;
+    // Each tile once, on its copy of the world nearest the view; or where the world is
+    // repeated, on each of its copies around the view, which is never wider than the world
+    let repeats = sight.repeats;
+    let across = if repeats { reach.min(1.0) } else { reach };
     let mut base = Vec::new();
     for ty in row(y - reach)..=row(y + reach) {
-        let (first, last) = (column(x - reach), column(x + reach));
-        for tx in first..=last.min(first + count - 1) {
-            base.push(TileId {
+        let (first, last) = (column(x - across), column(x + across));
+        let last = if repeats {
+            last
+        } else {
+            last.min(first + count - 1)
+        };
+        for tx in first..=last {
+            let id = TileId {
                 z: base_zoom,
                 x: tx.rem_euclid(count) as u32,
                 y: ty,
-            });
+            };
+            let copy = if repeats {
+                tx.div_euclid(count) as i32
+            } else {
+                sight.local.nearest_copy(id)
+            };
+            base.push((id, copy));
         }
     }
 
@@ -254,8 +279,8 @@ pub fn choose(
     };
     // How a tile looks: none out of the view or beyond the land's reach, else the pixels of
     // the screen one of its pixels covers, and its distance
-    let measure = |id: TileId| -> Option<Measured> {
-        let [west, north, east, south] = sight.local.tile_edges(id);
+    let measure = |id: TileId, copy: i32| -> Option<Measured> {
+        let [west, north, east, south] = sight.local.tile_edges_on(id, copy);
         let near = [
             target[0].clamp(west, east) - target[0],
             target[1].clamp(south, north) - target[1],
@@ -356,6 +381,7 @@ pub fn choose(
         let pixel = ((east - west) * scale) as f32 / tile_size as f32;
         Some(Measured {
             id,
+            copy,
             on_screen: pixel / (distance * per_meter),
             distance,
         })
@@ -363,23 +389,33 @@ pub fn choose(
 
     // The tile that looks the coarsest split first, so that the tiles there may be go where
     // the camera looks: near it, not over the far land
-    let mut open: std::collections::BinaryHeap<Measured> =
-        base.iter().filter_map(|&id| measure(id)).collect();
-    let mut leaves: Vec<(TileId, f32)> = Vec::new();
+    let mut open: std::collections::BinaryHeap<Measured> = base
+        .iter()
+        .filter_map(|&(id, copy)| measure(id, copy))
+        .collect();
+    let mut leaves: Vec<(TileId, i32, f32)> = Vec::new();
     while let Some(top) = open.pop() {
         let room = open.len() + leaves.len() + 4 <= MOST;
         if top.on_screen <= SPLIT || !room {
-            leaves.push((top.id, top.distance));
-            leaves.extend(open.drain().map(|m| (m.id, m.distance)));
+            leaves.push((top.id, top.copy, top.distance));
+            leaves.extend(open.drain().map(|m| (m.id, m.copy, m.distance)));
             break;
         }
         if top.id.z >= max_zoom {
-            leaves.push((top.id, top.distance));
+            leaves.push((top.id, top.copy, top.distance));
             continue;
         }
-        open.extend(top.id.children().into_iter().filter_map(measure));
+        // On the copy of the world of the tile they are in, where the world is repeated
+        open.extend(top.id.children().into_iter().filter_map(|child| {
+            let copy = if repeats {
+                top.copy
+            } else {
+                sight.local.nearest_copy(child)
+            };
+            measure(child, copy)
+        }));
     }
-    leaves.sort_by(|a, b| a.1.total_cmp(&b.1));
+    leaves.sort_by(|a, b| a.2.total_cmp(&b.2));
 
     // The tiles of the quadtree's start, then a coarse ancestor of each tile drawn, then the
     // tiles themselves, then their parents: a tile not there yet then has an ancestor to stand
@@ -391,11 +427,11 @@ pub fn choose(
         }
         at
     };
-    let drawn = || leaves.iter().map(|&(id, _)| id);
+    let drawn = || leaves.iter().map(|&(id, ..)| id);
     let mut chosen = Chosen::default();
     for id in base
         .iter()
-        .copied()
+        .map(|&(id, _)| id)
         .chain(drawn().map(|id| ancestor(id, COARSE)))
         .chain(drawn())
         .chain(drawn().filter_map(|id| id.parent()))
@@ -407,8 +443,16 @@ pub fn choose(
     // Each tile as itself; else as its sharper tiles there, as the view zooms out from them;
     // else as the part of its nearest ancestor there over it
     let mut pieces: HashSet<Piece> = HashSet::new();
-    for &(clip, _) in &leaves {
-        cover(clip, KEPT_BELOW, &ready, &mut pieces, &mut chosen.bare);
+    for &(clip, copy, _) in &leaves {
+        let copy = repeats.then_some(copy);
+        cover(
+            clip,
+            KEPT_BELOW,
+            copy,
+            &ready,
+            &mut pieces,
+            &mut chosen.bare,
+        );
     }
     chosen.draw = merged(pieces);
     chosen
@@ -418,33 +462,43 @@ pub fn choose(
 /// it comes, those of its descendants down `depth` zooms that are there, each part of it
 /// without them from its nearest ancestor there; else all of it from that ancestor. Zooming
 /// out would otherwise show the land sharp a moment ago coarser than it was, until its tiles
-/// come. A tile with nothing there to cover it goes to `bare`.
+/// come. A tile with nothing there to cover it goes to `bare`. All on the tile's copy of the
+/// world: see [`Piece::copy`].
 fn cover(
     id: TileId,
     depth: u8,
+    copy: Option<i32>,
     ready: &impl Fn(TileId) -> bool,
     pieces: &mut HashSet<Piece>,
-    bare: &mut Vec<TileId>,
+    bare: &mut Vec<(TileId, Option<i32>)>,
 ) {
     if ready(id) {
-        pieces.insert(Piece { tile: id, clip: id });
+        pieces.insert(Piece {
+            tile: id,
+            clip: id,
+            copy,
+        });
         return;
     }
     if depth > 0 && any_below(id, depth, ready) {
         for child in id.children() {
-            cover(child, depth - 1, ready, pieces, bare);
+            cover(child, depth - 1, copy, ready, pieces, bare);
         }
         return;
     }
     let mut at = id.parent();
     while let Some(tile) = at {
         if ready(tile) {
-            pieces.insert(Piece { tile, clip: id });
+            pieces.insert(Piece {
+                tile,
+                clip: id,
+                copy,
+            });
             return;
         }
         at = tile.parent();
     }
-    bare.push(id);
+    bare.push((id, copy));
 }
 
 /// Whether some descendant of a tile down `depth` zooms is there
@@ -466,17 +520,22 @@ fn merged(mut pieces: HashSet<Piece>) -> Vec<Piece> {
                     pieces.contains(&Piece {
                         tile: piece.tile,
                         clip,
+                        copy: piece.copy,
                     })
                 });
-            whole.then_some((piece.tile, parent))
+            whole.then_some((piece.tile, parent, piece.copy))
         });
-        let Some((tile, parent)) = found else {
+        let Some((tile, parent, copy)) = found else {
             break;
         };
         for clip in parent.children() {
-            pieces.remove(&Piece { tile, clip });
+            pieces.remove(&Piece { tile, clip, copy });
         }
-        pieces.insert(Piece { tile, clip: parent });
+        pieces.insert(Piece {
+            tile,
+            clip: parent,
+            copy,
+        });
     }
     let mut pieces: Vec<Piece> = pieces.into_iter().collect();
     // In the same order from a frame to the next, as long as they are the same
@@ -513,6 +572,7 @@ mod tests {
             local,
             reach: 6000.0,
             globe: 0.0,
+            repeats: false,
         }
     }
 
@@ -802,13 +862,15 @@ mod tests {
         let one = choose(&sight, 256, 19, ready, heights);
         assert!(one.draw.contains(&Piece {
             tile: parent,
-            clip: missing
+            clip: missing,
+            copy: None,
         }));
         for brother in parent.children().into_iter().filter(|&b| b != missing) {
             if all.draw.iter().any(|p| p.clip == brother) {
                 assert!(one.draw.contains(&Piece {
                     tile: brother,
-                    clip: brother
+                    clip: brother,
+                    copy: None,
                 }));
             }
         }
@@ -816,15 +878,84 @@ mod tests {
     }
 
     #[test]
+    fn where_the_world_is_repeated_its_tiles_are_on_each_copy_in_the_view() {
+        // From straight above the equator near the antimeridian, as far as the world is as
+        // wide as the view
+        let local = Local::new(0.0, 170.0);
+        let aspect = 1.6;
+        let distance = (local.meters() / (2.0 * f64::from(FOV_Y / 2.0).tan() * aspect)) as f32;
+        let camera = OrbitCamera {
+            target: [0.0; 3],
+            yaw: 0.0,
+            pitch: crate::camera::TOP,
+            distance,
+        };
+        let chosen = |repeats: bool| {
+            choose(
+                &Sight {
+                    reach: distance * 14.0,
+                    repeats,
+                    ..sight(&camera, &local)
+                },
+                256,
+                19,
+                |_| true,
+                |_| Some((0.0, 0.0)),
+            )
+        };
+        // The pieces over a place of the view's middle row, that far east of its middle
+        let over = |chosen: &Chosen, east: f64| {
+            let over = chosen.draw.iter().filter(|piece| {
+                let [west, north, east_edge, south] = match piece.copy {
+                    Some(copy) => local.tile_edges_on(piece.clip, copy),
+                    None => local.tile_edges(piece.clip),
+                };
+                (west..east_edge).contains(&east) && (south..north).contains(&-1.0)
+            });
+            over.count()
+        };
+        let across: Vec<f64> = (0..40)
+            .map(|step| (f64::from(step) / 40.0 - 0.49) * local.meters())
+            .collect();
+        // Repeated: land all across the view, each place once, on two copies of the world
+        let repeated = chosen(true);
+        for &east in &across {
+            assert_eq!(over(&repeated, east), 1, "{east} m east");
+        }
+        let copies: HashSet<Option<i32>> = repeated.draw.iter().map(|piece| piece.copy).collect();
+        assert_eq!(copies, HashSet::from([Some(0), Some(1)]));
+        assert!(repeated.draw.len() <= MOST);
+        // Each tile is wanted once, though it shows twice
+        let ids: HashSet<TileId> = repeated.draw.iter().map(|piece| piece.clip).collect();
+        assert!(ids.len() < repeated.draw.len());
+        // Once: each tile once, on its copy nearest the view, and no land on one side
+        let once = chosen(false);
+        assert!(once.draw.iter().all(|piece| piece.copy.is_none()));
+        let ids: HashSet<TileId> = once.draw.iter().map(|piece| piece.clip).collect();
+        assert_eq!(ids.len(), once.draw.len());
+        assert!(across.iter().any(|&east| over(&once, east) == 0));
+    }
+
+    #[test]
     fn a_part_is_drawn_from_the_texture_of_its_tile_over_its_area() {
         let tile = TileId { z: 10, x: 4, y: 6 };
-        assert_eq!(Piece { tile, clip: tile }.rect(), [0.0, 0.0, 1.0, 1.0]);
+        let whole = Piece {
+            tile,
+            clip: tile,
+            copy: None,
+        };
+        assert_eq!(whole.rect(), [0.0, 0.0, 1.0, 1.0]);
         // Two zooms down, the second column and the last row
         let clip = TileId {
             z: 12,
             x: 4 * 4 + 1,
             y: 6 * 4 + 3,
         };
-        assert_eq!(Piece { tile, clip }.rect(), [0.25, 0.75, 0.5, 1.0]);
+        let part = Piece {
+            tile,
+            clip,
+            copy: None,
+        };
+        assert_eq!(part.rect(), [0.25, 0.75, 0.5, 1.0]);
     }
 }

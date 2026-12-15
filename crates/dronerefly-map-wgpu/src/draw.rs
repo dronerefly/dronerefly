@@ -49,7 +49,7 @@ fn near_plane(frame: &Frame) -> f32 {
         .iter()
         .filter_map(|piece| {
             let terrain = &piece.terrain;
-            let [west, north, east, south] = frame.local.tile_edges(terrain.id);
+            let [west, north, east, south] = piece.edges(&frame.local);
             let (u, v) = (
                 (eye[0] - west) / (east - west),
                 (north - eye[1]) / (north - south),
@@ -246,7 +246,7 @@ impl Renderer {
         let none = [0.0; 4];
         // Each part of the land, with its texture: the map has its own colors
         for (piece, slot) in frame.land.iter().zip(&view.pieces) {
-            let mut u = uniforms(from_eye(&piece.terrain.origin), linear(land), 0.0);
+            let mut u = uniforms(placed(piece.placement(&frame.local)), linear(land), 0.0);
             if let Some(skin) = &piece.skin {
                 u.light[3] = 1.0;
                 if matches!(skin, Draped::Map(_)) {

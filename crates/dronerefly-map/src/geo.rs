@@ -234,9 +234,23 @@ impl Local {
     /// The west, north, east and south edges of a tile, in meters east and north of the place,
     /// on its copy nearest the place
     pub fn tile_edges(&self, id: TileId) -> [f64; 4] {
+        self.tile_edges_on(id, self.nearest_copy(id))
+    }
+
+    /// The copy of the world a tile is on nearest the place, by its middle: that many worlds
+    /// east of the world's square
+    pub fn nearest_copy(&self, id: TileId) -> i32 {
         let n = f64::from(1u32 << id.z);
         let center = (f64::from(id.x) + 0.5) / n;
-        let shift = (self.at[0] - center).round();
+        (self.at[0] - center).round() as i32
+    }
+
+    /// [`Local::tile_edges`] of a tile on a copy of the world, that many worlds east of the
+    /// world's square: where the world is repeated east and west, a tile shows on each of its
+    /// copies in the view
+    pub fn tile_edges_on(&self, id: TileId, copy: i32) -> [f64; 4] {
+        let n = f64::from(1u32 << id.z);
+        let shift = f64::from(copy);
         let [west, north] = self.from_world([f64::from(id.x) / n + shift, f64::from(id.y) / n]);
         let [east, south] =
             self.from_world([f64::from(id.x + 1) / n + shift, f64::from(id.y + 1) / n]);
@@ -265,6 +279,15 @@ impl Local {
     pub fn place(&self, other: &Local) -> Placement {
         Placement {
             offset: self.from_world(self.nearest(other.at)),
+            scale: self.meters / other.meters,
+        }
+    }
+
+    /// [`Local::place`] on a copy of the world, that many worlds east of the world's square,
+    /// for a frame around a place of the square itself
+    pub fn place_on(&self, other: &Local, copy: i32) -> Placement {
+        Placement {
+            offset: self.from_world([other.at[0] + f64::from(copy), other.at[1]]),
             scale: self.meters / other.meters,
         }
     }
@@ -325,8 +348,18 @@ mod tests {
         let [west, _, east, _] = view.tile_edges(TileId { z: 1, x: 0, y: 0 });
         assert!(west > 0.0 && (east - west - view.meters() / 2.0).abs() < 1e-3);
         // The whole world: as it is, from wherever the view is
-        let [west, _, east, _] = Local::new(10.0, 120.0).tile_edges(TileId { z: 0, x: 0, y: 0 });
+        let world = TileId { z: 0, x: 0, y: 0 };
+        let view = Local::new(10.0, 120.0);
+        let [west, _, east, _] = view.tile_edges(world);
         assert!(west < 0.0 && east > 0.0);
+        // And its copy to the east, a world further
+        assert_eq!(view.nearest_copy(world), 0);
+        let [next, _, _, _] = view.tile_edges_on(world, 1);
+        assert!((next - east).abs() < 1e-6);
+        let middle = Local::at_world([0.5, 0.5]);
+        let [there, _] = view.place_on(&middle, 1).offset;
+        assert!((there - (east + next + view.meters()) / 2.0).abs() < 1e-6);
+        assert_eq!(view.place_on(&middle, 0), view.place(&middle));
     }
 
     #[test]

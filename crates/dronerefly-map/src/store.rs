@@ -323,6 +323,7 @@ impl Store {
                     terrain,
                     skin,
                     clip: piece.clip,
+                    copy: piece.copy,
                 });
                 continue;
             }
@@ -348,15 +349,17 @@ impl Store {
                 terrain,
                 skin,
                 clip: piece.clip,
+                copy: piece.copy,
             });
         }
         // Where nothing has come, the land in its color rather than the sky through it
-        for &id in &chosen.bare {
+        for &(id, copy) in &chosen.bare {
             let terrain = self.stand_in(id, sources.elevation, sight, cells);
             land.push(LandPiece {
                 terrain,
                 skin: None,
                 clip: id,
+                copy,
             });
         }
         // The terrains of the parts standing in for tiles not there, while they do
@@ -365,7 +368,7 @@ impl Store {
             .iter()
             .filter(|piece| piece.tile != piece.clip)
             .map(|piece| piece.clip)
-            .chain(chosen.bare.iter().copied())
+            .chain(chosen.bare.iter().map(|&(id, _)| id))
             .collect();
         self.stand_ins.retain(|id, _| standing.contains(id));
         // The land as it is: not the flat land guessed where no heights came, or the track would
@@ -1363,6 +1366,7 @@ mod tests {
         let piece = Piece {
             tile: ancestor(clip, 11),
             clip,
+            copy: None,
         };
         let Some(Draped::Map(map)) = store.skin(piece, &sources, 1) else {
             panic!("no part of the map");

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::buildings::Buildings;
 use crate::camera::OrbitCamera;
-use crate::geo::{Local, TileId};
+use crate::geo::{Local, Placement, TileId};
 use crate::land::TileTerrain;
 use crate::line::Line;
 use crate::model::ModelLayer;
@@ -98,14 +98,35 @@ pub struct LandPiece {
     pub skin: Option<Draped>,
     /// The tile whose area is drawn: the terrain's, or one of its descendants
     pub clip: TileId,
+    /// The copy of the world it is drawn on, where the world is repeated east and west: that
+    /// many worlds east of the world's square. None, the nearest the view.
+    pub copy: Option<i32>,
 }
 
 impl LandPiece {
+    /// Where the points of its terrain are in a view's frame, on its copy of the world
+    pub fn placement(&self, local: &Local) -> Placement {
+        match self.copy {
+            Some(copy) => local.place_on(&self.terrain.origin, copy),
+            None => local.place(&self.terrain.origin),
+        }
+    }
+
+    /// The west, north, east and south edges of its terrain's tile in a view's frame, on its
+    /// copy of the world
+    pub fn edges(&self, local: &Local) -> [f64; 4] {
+        match self.copy {
+            Some(copy) => local.tile_edges_on(self.terrain.id, copy),
+            None => local.tile_edges(self.terrain.id),
+        }
+    }
+
     /// The area drawn, in the texture coordinates of the terrain
     pub fn rect(&self) -> [f32; 4] {
         Piece {
             tile: self.terrain.id,
             clip: self.clip,
+            copy: None,
         }
         .rect()
     }
@@ -117,6 +138,7 @@ impl LandPiece {
             Some(skin) if skin.id().z > self.terrain.id.z => Piece {
                 tile: self.terrain.id,
                 clip: skin.id(),
+                copy: None,
             }
             .rect(),
             Some(skin) if skin.id().z < self.terrain.id.z => {
@@ -124,6 +146,7 @@ impl LandPiece {
                 let [west, north, east, south] = Piece {
                     tile: skin.id(),
                     clip: self.terrain.id,
+                    copy: None,
                 }
                 .rect();
                 let (width, height) = (east - west, south - north);
@@ -141,6 +164,7 @@ impl LandPiece {
     fn same(&self, other: &LandPiece) -> bool {
         Arc::ptr_eq(&self.terrain, &other.terrain)
             && self.clip == other.clip
+            && self.copy == other.copy
             && match (&self.skin, &other.skin) {
                 (Some(a), Some(b)) => a.same(b),
                 (None, None) => true,
@@ -246,6 +270,7 @@ mod tests {
             terrain: terrain.clone(),
             skin: map(within),
             clip: within,
+            copy: None,
         };
         assert_eq!(piece.skin_rect(), [0.25, 0.5, 0.5, 0.75]);
         assert_eq!(piece.skin_rect(), piece.rect());
@@ -254,6 +279,7 @@ mod tests {
             terrain,
             skin: map(tile),
             clip: within,
+            copy: None,
         };
         assert_eq!(whole.skin_rect(), [0.0, 0.0, 1.0, 1.0]);
     }

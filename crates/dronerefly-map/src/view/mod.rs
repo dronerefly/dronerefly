@@ -461,6 +461,7 @@ impl View {
             local: &local,
             reach: fog[1],
             globe: globe.transition,
+            repeats: self.rig.projection() == Projection::Mercator,
         };
         let land = {
             profiling::scope!("land");

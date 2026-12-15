@@ -574,7 +574,7 @@ fn drawn_cells(frame: &Frame, size: [u32; 2]) -> Vec<usize> {
                 None => return full,
             };
             // From the eye to the nearest point of the tile's box, as the land is drawn
-            let [west, north, east, south] = frame.local.tile_edges(terrain.id);
+            let [west, north, east, south] = piece.edges(&frame.local);
             let (low, high) = (f64::from(terrain.heights.0), f64::from(terrain.heights.1));
             let nearest = [
                 eye[0].clamp(west, east),
