@@ -3,7 +3,7 @@
 //! tiles on it, out to the horizon and wherever the camera goes, buildings, the track at its
 //! height with a curtain to the ground, the aircraft turned as it was and the home point. It
 //! says what a view draws in a frame ([`Frame`]) and draws nothing: `dronerefly-map-wgpu` does,
-//! on the GPU. It has no UI code and fetches nothing, its host gives it the tiles the views
+//! on the GPU. It has no UI code and fetches nothing, its platform gives it the tiles the views
 //! choose.
 
 pub mod buildings;
@@ -11,13 +11,13 @@ pub mod camera;
 pub mod frame;
 pub mod geo;
 pub mod globe;
-pub mod host;
 pub mod imagery;
 pub mod labels;
 pub mod land;
 pub mod math;
 pub mod mesh;
 pub mod models;
+pub mod platform;
 pub mod server;
 pub mod stars;
 pub mod store;

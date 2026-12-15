@@ -46,10 +46,10 @@ use crate::theme;
 
 mod captures;
 mod coast;
-pub(crate) mod fetch;
 mod labels;
 mod look;
 mod overlay;
+pub(crate) mod platform;
 mod traffic;
 
 /// How far the land goes from the camera's target before it is gone into the background, in
@@ -299,7 +299,7 @@ impl SceneView {
             risen: 1.0,
             buildings_near: true,
             basemap: Basemap::default(),
-            store: Store::new(fetch::SceneHost::of(ctx)),
+            store: Store::new(platform::ViewerPlatform::of(ctx)),
             opened: None,
             flight: None,
             moved: false,

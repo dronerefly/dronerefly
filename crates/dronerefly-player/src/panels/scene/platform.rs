@@ -1,23 +1,23 @@
-//! What the scene asks of the viewer, its host: tiles from their servers, natively and in the
-//! browser, its work run as the viewer's jobs, and a frame of egui when something came.
+//! The map's platform in the viewer: tiles from their servers, natively and in the browser,
+//! its work run as the viewer's jobs, and a frame of egui when something came.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use dronerefly_map::host::{Failure, Fetching, Host, Work};
+use dronerefly_map::platform::{Failure, Fetching, Platform, Work};
 
 use crate::jobs;
 
-/// The viewer as the scene's host, drawing in a context of egui
-pub(crate) struct SceneHost(egui::Context);
+/// The viewer as the map's platform, drawing in a context of egui
+pub(crate) struct ViewerPlatform(egui::Context);
 
-impl SceneHost {
-    pub(crate) fn of(ctx: &egui::Context) -> Arc<dyn Host> {
-        Arc::new(SceneHost(ctx.clone()))
+impl ViewerPlatform {
+    pub(crate) fn of(ctx: &egui::Context) -> Arc<dyn Platform> {
+        Arc::new(ViewerPlatform(ctx.clone()))
     }
 }
 
-impl Host for SceneHost {
+impl Platform for ViewerPlatform {
     fn fetch(&self, url: String) -> Fetching {
         Box::pin(get(url))
     }
@@ -61,7 +61,7 @@ async fn get(url: String) -> Result<Vec<u8>, Failure> {
         ureq::Agent::config_builder()
             .timeout_global(Some(std::time::Duration::from_secs(30)))
             .http_status_as_error(false)
-            .max_idle_connections_per_host(dronerefly_map::host::PARALLEL)
+            .max_idle_connections_per_host(dronerefly_map::platform::PARALLEL)
             .build()
             .into()
     });

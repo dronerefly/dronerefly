@@ -1,6 +1,7 @@
-//! What the scene asks of its host. The scene fetches nothing and starts no thread, so that
-//! it runs alike in an app, in the browser and without a window: its host fetches the tiles,
+//! What the map asks of its platform. The map fetches nothing and starts no thread, so that it
+//! runs alike in an app, in the browser and without a window: its platform fetches the tiles,
 //! runs its work off the UI thread where there are threads, and draws a frame when asked to.
+//! Whoever shows the map gives it one.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -63,9 +64,9 @@ pub type Fetching = Pin<Box<dyn Future<Output = Result<Vec<u8>, Failure>> + Send
 #[cfg(target_arch = "wasm32")]
 pub type Fetching = Pin<Box<dyn Future<Output = Result<Vec<u8>, Failure>>>>;
 
-/// The host of the scene
-pub trait Host: MaybeSend + MaybeSync {
-    /// What is at an address: awaited in work given to [`Host::spawn`]
+/// The platform of the map
+pub trait Platform: MaybeSend + MaybeSync {
+    /// What is at an address: awaited in work given to [`Platform::spawn`]
     fn fetch(&self, url: String) -> Fetching;
 
     /// Runs work to its end off the UI thread: on a thread where there are threads, else
@@ -80,20 +81,20 @@ pub trait Host: MaybeSend + MaybeSync {
 /// How a job ended: its output, or why it failed
 pub type Ended<T> = Result<T, String>;
 
-/// Jobs the host runs, each ending with one result, taken at a frame by who started it: a job
-/// that panics, or that the host drops, ends with an error instead
+/// Jobs the platform runs, each ending with one result, taken at a frame by who started it: a job
+/// that panics, or that the platform drops, ends with an error instead
 pub struct Jobs<T> {
-    host: Arc<dyn Host>,
+    platform: Arc<dyn Platform>,
     sender: Sender<Ended<T>>,
     receiver: Receiver<Ended<T>>,
     running: usize,
 }
 
 impl<T: MaybeSend + 'static> Jobs<T> {
-    pub fn new(host: &Arc<dyn Host>) -> Self {
+    pub fn new(platform: &Arc<dyn Platform>) -> Self {
         let (sender, receiver) = channel();
         Jobs {
-            host: host.clone(),
+            platform: platform.clone(),
             sender,
             receiver,
             running: 0,
@@ -130,9 +131,9 @@ impl<T: MaybeSend + 'static> Jobs<T> {
         self.running += 1;
         let mut end = End {
             to: Some((self.sender.clone(), failed)),
-            host: self.host.clone(),
+            platform: self.platform.clone(),
         };
-        self.host.spawn(Box::pin(async move {
+        self.platform.spawn(Box::pin(async move {
             let ended = Caught(Box::pin(future)).await;
             end.with(ended);
         }));
@@ -149,7 +150,7 @@ impl<T: MaybeSend + 'static> Jobs<T> {
 /// The end of a job: its result goes to the scene once, whatever becomes of its work
 struct End<T, E: FnOnce(String) -> Ended<T>> {
     to: Option<(Sender<Ended<T>>, E)>,
-    host: Arc<dyn Host>,
+    platform: Arc<dyn Platform>,
 }
 
 impl<T, E: FnOnce(String) -> Ended<T>> End<T, E> {
@@ -157,7 +158,7 @@ impl<T, E: FnOnce(String) -> Ended<T>> End<T, E> {
         if let Some((sender, failed)) = self.to.take() {
             // The receiver only goes away with its jobs
             let _ = sender.send(ended.or_else(failed));
-            self.host.wake(Duration::ZERO);
+            self.platform.wake(Duration::ZERO);
         }
     }
 }
@@ -205,7 +206,7 @@ pub(crate) mod testing {
     use super::*;
     use std::sync::Mutex;
 
-    /// A host that fetches nothing and runs its work when told to, on the thread of the test
+    /// A platform that fetches nothing and runs its work when told to, on the thread of the test
     #[derive(Default)]
     pub(crate) struct Still {
         work: Mutex<Vec<Work>>,
@@ -220,10 +221,10 @@ pub(crate) mod testing {
             target_arch = "wasm32",
             expect(
                 clippy::arc_with_non_send_sync,
-                reason = "on the web the work is not Send, and its host is shared all the same"
+                reason = "on the web the work is not Send, and its platform is shared all the same"
             )
         )]
-        pub(crate) fn host() -> Arc<dyn Host> {
+        pub(crate) fn platform() -> Arc<dyn Platform> {
             Arc::new(Still::default())
         }
 
@@ -237,7 +238,7 @@ pub(crate) mod testing {
         }
     }
 
-    impl Host for Still {
+    impl Platform for Still {
         fn fetch(&self, _: String) -> Fetching {
             Box::pin(async { Err(Failure::Failed("no network".to_owned())) })
         }
@@ -263,13 +264,13 @@ mod tests {
         target_arch = "wasm32",
         expect(
             clippy::arc_with_non_send_sync,
-            reason = "on the web the work is not Send, and its host is shared all the same"
+            reason = "on the web the work is not Send, and its platform is shared all the same"
         )
     )]
     fn jobs<T: MaybeSend + 'static>(still: Still) -> (Arc<Still>, Jobs<T>) {
         let still = Arc::new(still);
-        let host: Arc<dyn Host> = still.clone();
-        (still, Jobs::new(&host))
+        let platform: Arc<dyn Platform> = still.clone();
+        (still, Jobs::new(&platform))
     }
 
     #[test]
@@ -299,7 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn a_job_the_host_drops_ends_with_an_error() {
+    fn a_job_the_platform_drops_ends_with_an_error() {
         let mut still = Still::default();
         still.dropping = true;
         let (_, mut jobs) = jobs::<u8>(still);

@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use dronerefly_map::geo::{mercator, TileId};
-use dronerefly_map::host::{Failure, Host, Jobs, PARALLEL};
+use dronerefly_map::platform::{Failure, Jobs, Platform, PARALLEL};
 use dronerefly_map::terrain::Dem;
 use dronerefly_map::TileServer;
 use dronerefly_model::{Channel, Derived, FlightData, FlightLog, Series};
@@ -28,9 +28,9 @@ pub fn is_ground(channel: Channel) -> bool {
 
 type Fetched = (TileId, Result<Option<Dem>, Failure>);
 
-/// The ground under the open flight, its tiles fetched by the host
+/// The ground under the open flight, its tiles fetched by the platform
 pub struct Ground {
-    host: Arc<dyn Host>,
+    platform: Arc<dyn Platform>,
     elevation: Option<TileServer>,
     /// The flight the rest is for
     flight: Option<Arc<FlightLog>>,
@@ -45,12 +45,12 @@ pub struct Ground {
 }
 
 impl Ground {
-    /// The ground from the tiles of an elevation server, fetched by `host`; without a server,
-    /// no ground
-    pub fn new(host: Arc<dyn Host>, elevation: Option<TileServer>) -> Self {
+    /// The ground from the tiles of an elevation server, fetched by `platform`; without a
+    /// server, no ground
+    pub fn new(platform: Arc<dyn Platform>, elevation: Option<TileServer>) -> Self {
         Ground {
-            fetching: Jobs::new(&host),
-            host,
+            fetching: Jobs::new(&platform),
+            platform,
             elevation,
             flight: None,
             queue: Vec::new(),
@@ -109,7 +109,7 @@ impl Ground {
 
     fn start(&mut self, flight: Option<&Arc<FlightLog>>) {
         // The answers for the flight before are dropped as they come
-        self.fetching = Jobs::new(&self.host);
+        self.fetching = Jobs::new(&self.platform);
         self.in_flight = 0;
         self.queue.clear();
         self.asked.clear();
@@ -146,7 +146,7 @@ impl Ground {
             let Some(id) = self.queue.pop() else { break };
             let url = server.tile_url(id.z, id.x, id.y);
             self.in_flight += 1;
-            let fetching = self.host.fetch(url);
+            let fetching = self.platform.fetch(url);
             self.fetching.spawn_or(
                 async move {
                     let fetched = fetching.await;
@@ -239,19 +239,19 @@ mod tests {
     use std::task::{Context, Waker};
     use std::time::Duration;
 
-    use dronerefly_map::host::{Fetching, Work};
+    use dronerefly_map::platform::{Fetching, Work};
     use dronerefly_model::Timeline;
 
     use super::*;
 
-    /// A host whose servers have no tile, which runs its work at once and keeps the addresses
+    /// A platform whose servers have no tile, which runs its work at once and keeps the addresses
     /// asked of it
     #[derive(Default)]
     struct Bare {
         asked: Mutex<Vec<String>>,
     }
 
-    impl Host for Bare {
+    impl Platform for Bare {
         fn fetch(&self, url: String) -> Fetching {
             self.asked.lock().unwrap().push(url);
             Box::pin(async { Err(Failure::Missing) })
@@ -267,10 +267,10 @@ mod tests {
 
     #[test]
     fn where_the_server_has_no_tile_the_ones_over_it_are_asked_for_then_none() {
-        let host = Arc::new(Bare::default());
+        let platform = Arc::new(Bare::default());
         let server = TileServer::new("tiles/{z}/{x}/{y}", "");
         let zoom = ZOOM.min(server.max_zoom);
-        let mut ground = Ground::new(host.clone(), Some(server));
+        let mut ground = Ground::new(platform.clone(), Some(server));
         // A flight that stays over Paris
         let series = [
             (Channel::Latitude, Series::F64(vec![48.8566, 48.8566])),
@@ -290,7 +290,7 @@ mod tests {
             assert!(frames < 100, "the ground never ends");
         }
         // One tile a zoom, from the sharpest to the whole world
-        let asked = host.asked.lock().unwrap();
+        let asked = platform.asked.lock().unwrap();
         assert_eq!(asked.len(), usize::from(zoom) + 1);
         let last = tile_at(48.8566, 2.3522, zoom);
         assert_eq!(asked[0], format!("tiles/{zoom}/{}/{}", last.x, last.y));

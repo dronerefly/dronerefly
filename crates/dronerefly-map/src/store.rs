@@ -1,8 +1,9 @@
 //! The tiles of the land around the camera, as on web maps: its elevation, its imagery or the
 //! map painted from vector tiles, and the buildings near where it looks. Chosen from the camera
 //! each frame, fetched as the view needs them, the nearest first, decoded off the UI thread,
-//! and forgotten once no longer used: the land is there wherever the camera goes. The host
-//! fetches them and runs the work ([`Host`]); it starts each frame with [`Store::begin`].
+//! and forgotten once no longer used: the land is there wherever the camera goes. The platform
+//! fetches them and runs the work ([`Platform`]); whoever shows the map starts each frame with
+//! [`Store::begin`].
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -11,8 +12,8 @@ use crate::buildings::{Buildings, Footprint, Site};
 use crate::camera::OrbitCamera;
 use crate::frame::LandPiece;
 use crate::geo::{Area, Local, TileId};
-use crate::host::{Failure, Host, Jobs, PARALLEL};
 use crate::land::{cells_for, TileTerrain};
+use crate::platform::{Failure, Jobs, Platform, PARALLEL};
 use crate::server::TileServer;
 use crate::terrain::Dem;
 use crate::tiles::{self, Draped, ImageTile, MapTile, Piece, Sight, MAP_TILE};
@@ -132,7 +133,7 @@ type Raised = (TileId, f32, Buildings, u64);
 
 /// The tiles of the land
 pub struct Store {
-    host: Arc<dyn Host>,
+    platform: Arc<dyn Platform>,
     /// The time of the frame, in seconds, and how many frames there were
     now: f64,
     frame: u64,
@@ -185,12 +186,12 @@ pub struct Store {
 }
 
 impl Store {
-    /// With no tile yet: they come through the host
-    pub fn new(host: Arc<dyn Host>) -> Self {
+    /// With no tile yet: they come through the platform
+    pub fn new(platform: Arc<dyn Platform>) -> Self {
         Store {
-            fetching: Jobs::new(&host),
-            raising: Jobs::new(&host),
-            host,
+            fetching: Jobs::new(&platform),
+            raising: Jobs::new(&platform),
+            platform,
             now: 0.0,
             frame: 0,
             images: HashMap::new(),
@@ -1048,7 +1049,7 @@ impl Store {
             tile: Err(Failure::Failed(message)),
             sources,
         };
-        let fetching = self.host.fetch(url);
+        let fetching = self.platform.fetch(url);
         let fetched = async move {
             let bytes = fetching.await;
             let undecoded = || Failure::Failed("not a tile".to_owned());
@@ -1089,7 +1090,7 @@ impl Store {
             .map(|retry| retry.at)
             .min_by(f64::total_cmp)
         {
-            self.host
+            self.platform
                 .wake(std::time::Duration::from_secs_f64((at - now).max(0.1)));
         }
     }
@@ -1191,7 +1192,7 @@ fn forget<K: Copy + Eq + std::hash::Hash, T>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::testing::Still;
+    use crate::platform::testing::Still;
 
     #[test]
     fn the_tiles_used_the_longest_ago_are_forgotten() {
@@ -1218,7 +1219,7 @@ mod tests {
 
     #[test]
     fn a_tile_the_server_has_not_is_asked_for_as_its_nearest_ancestor() {
-        let mut store = Store::new(Still::host());
+        let mut store = Store::new(Still::platform());
         let id = TileId {
             z: 19,
             x: 270000,
@@ -1253,7 +1254,7 @@ mod tests {
 
     #[test]
     fn the_buildings_of_a_tile_give_way_to_those_of_its_children_once_they_are_all_built() {
-        let mut store = Store::new(Still::host());
+        let mut store = Store::new(Still::platform());
         let parent = TileId {
             z: 15,
             x: 16912,
@@ -1300,7 +1301,7 @@ mod tests {
 
     #[test]
     fn the_land_takes_the_elevation_tile_with_a_pixel_a_cell_or_the_nearest_above() {
-        let store = Store::new(Still::host());
+        let store = Store::new(Still::platform());
         let server = TileServer {
             tile_size: 256,
             max_zoom: 15,
@@ -1337,7 +1338,7 @@ mod tests {
 
     #[test]
     fn a_part_of_the_map_drawn_from_an_ancestor_is_painted_at_its_own_zoom() {
-        let mut store = Store::new(Still::host());
+        let mut store = Store::new(Still::platform());
         let server = TileServer {
             tile_size: 512,
             max_zoom: 14,
