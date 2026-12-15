@@ -40,13 +40,15 @@ use dronerefly_map::{
 };
 use dronerefly_map_wgpu::Renderer;
 use dronerefly_model::FlightLog;
-use egui::{CursorIcon, PointerButton, Pos2, Rect, Sense, Ui};
+use egui::{CursorIcon, Pos2, Rect, Sense, Ui};
 
+use self::gestures::{Drag, Gestures};
 use super::map::{Basemap, MapCamera, TileServer};
 use crate::theme;
 
 mod captures;
 mod coast;
+mod gestures;
 mod labels;
 mod look;
 mod overlay;
@@ -642,22 +644,44 @@ pub fn ui(ui: &mut Ui, view: &mut SceneView, rect: Rect, input: &Input) -> Optio
     let painter = ui.painter().with_clip_rect(rect);
     // The flight out of the view while it is drawn, back after
     let mut flight = view.flight.take();
-    let picked = draw(ui, view, flight.as_mut(), rect, input, &response, &painter);
+    let gestures = gestures::read(ui, &response, rect);
+    let on = On {
+        rect,
+        response: &response,
+        painter: &painter,
+    };
+    let picked = draw(ui, view, flight.as_mut(), input, &gestures, &on);
     view.flight = flight;
     picked
 }
 
-/// Draws the map and the flight over it; gives the time of the track's point the user clicked
+/// Where the scene is drawn in the host's frame
+struct On<'a> {
+    rect: Rect,
+    response: &'a egui::Response,
+    painter: &'a egui::Painter,
+}
+
+/// Draws the map and the flight over it; gives the time of the track's point the user clicked.
+/// The camera moves from `gestures` alone: egui is asked nothing of what the user did but what
+/// was clicked, once all is drawn.
 fn draw(
     ui: &mut Ui,
     view: &mut SceneView,
     mut flight: Option<&mut Flown>,
-    rect: Rect,
     input: &Input,
-    response: &egui::Response,
-    painter: &egui::Painter,
+    gestures: &Gestures,
+    on: &On,
 ) -> Option<f64> {
-    view.store.begin(ui.input(|i| i.time));
+    let On {
+        rect,
+        response,
+        painter,
+    } = *on;
+    let (now, dt) = (gestures.now, gestures.dt);
+    // Whether something still moves by itself: the view is to be drawn again
+    let mut again = false;
+    view.store.begin(now);
     // The land along the track, whatever the view; once the takeoff's came, the flight is
     // drawn, and the camera flies to it, unless the user moved it
     let placed = flight.as_mut().is_some_and(|flight| {
@@ -744,12 +768,9 @@ fn draw(
     // In the aircraft's place, or the pilot's: a drag looks around from there
     let fpv = view.mode == MapCamera::Fpv;
     let eyes = view.mode.from_eyes();
-    let modifier = ui.input(|i| i.modifiers.shift || i.modifiers.ctrl || i.modifiers.command);
     let still = view.glide.is_some();
     // A move of the user's stops the camera's flight where it is
-    let touched = response.dragged()
-        || response.hovered()
-            && ui.input(|i| i.smooth_scroll_delta.y != 0.0 || i.zoom_delta() != 1.0);
+    let touched = gestures.drag.is_some() || gestures.zoom.is_some();
     if touched && !still {
         view.fly = None;
         view.coast = None;
@@ -760,42 +781,37 @@ fn draw(
         view.look = [0.0; 2];
     }
     if eyes {
-        if response.dragged() && !still {
+        if let (Some((_, delta)), false) = (gestures.drag, still) {
             // Looking around from where the eyes are: the land follows the pointer
-            let delta = response.drag_delta();
             let per_point = FOV_PER_POINT / size.y.max(1.0);
-            view.look[0] = (view.look[0] - delta.x * per_point)
+            view.look[0] = (view.look[0] - delta[0] * per_point)
                 .clamp(-std::f32::consts::PI, std::f32::consts::PI);
-            view.look[1] = (view.look[1] - delta.y * per_point).clamp(-TOP, TOP);
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            view.look[1] = (view.look[1] - delta[1] * per_point).clamp(-TOP, TOP);
         } else if view.look != [0.0; 2] {
             // Let go: back to where its camera looks, or to the aircraft
-            let dt = ui.input(|i| i.stable_dt).min(0.1);
             let keep = (-dt / FPV_BACK).exp();
             view.look = view
                 .look
                 .map(|a| if a.abs() < 1e-3 { 0.0 } else { a * keep });
-            ui.ctx().request_repaint();
+            again = true;
         }
     } else if still {
         // The map goes from 2D to 3D or back: no move of the user's
-    } else if response.dragged_by(PointerButton::Secondary)
-        || response.dragged_by(PointerButton::Middle)
-        || (response.dragged_by(PointerButton::Primary) && (modifier || !free))
-    {
-        let delta = response.drag_delta();
-        // Tilting up from where the land held it: at once, not after the tilt it was kept from
-        if delta.y > 0.0 {
-            camera.pitch = camera.pitch.max(view.shown_pitch.unwrap_or(camera.pitch));
+    } else if let Some((drag, delta)) = gestures.drag {
+        if drag == Drag::Turn || !free {
+            // Tilting up from where the land held it: at once, not after the tilt it was kept
+            // from
+            if delta[1] > 0.0 {
+                camera.pitch = camera.pitch.max(view.shown_pitch.unwrap_or(camera.pitch));
+            }
+            camera.orbit(delta[0], delta[1], size.y);
+        } else {
+            // At the height it had when the drag started, so that the view doesn't bob over
+            // the relief: on the land there once let go
+            camera.pan(delta[0], delta[1], size.y);
+            view.pans.record(now, delta);
         }
-        camera.orbit(delta.x, delta.y, size.y);
-    } else if response.dragged_by(PointerButton::Primary) {
-        // At the height it had when the drag started, so that the view doesn't bob over the
-        // relief: on the land there once let go
-        let delta = response.drag_delta();
-        camera.pan(delta.x, delta.y, size.y);
-        view.pans.record(ui.input(|i| i.time), [delta.x, delta.y]);
-    } else if response.drag_stopped() {
+    } else if gestures.released {
         // A pan goes on by itself, as fast as it went at the end, slowing down to a stop; the
         // target on the land once it is over. Never as far as the horizon up the view, as
         // tilted as it is shown.
@@ -804,7 +820,7 @@ fn draw(
             .map_or(camera.pitch, |shown| shown.pitch)
             .min(TOP);
         let horizon = shown.tan() / (dronerefly_map::FOV_Y / 2.0).tan() * size.y / 2.0;
-        view.coast = view.pans.release(ui.input(|i| i.time), horizon);
+        view.coast = view.pans.release(now, horizon);
         if view.coast.is_none() {
             target_on_land(camera);
         }
@@ -814,48 +830,39 @@ fn draw(
         }
     }
     if let (Some(coast), false) = (&mut view.coast, still || eyes) {
-        let (step, over) = coast.step(ui.input(|i| i.time));
+        let (step, over) = coast.step(now);
         camera.pan(step[0], step[1], size.y);
         if over {
             view.coast = None;
             target_on_land(camera);
         } else {
-            ui.ctx().request_repaint();
+            again = true;
         }
     }
     let limits = (NEAREST, farthest);
-    if response.hovered() && !still && !eyes {
-        let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
-        let factor = (-scroll * 0.002).exp() / pinch;
-        if factor != 1.0 {
-            // Toward the land under the pointer, as web maps zoom; locked on the aircraft,
-            // toward it
-            let pointer = response
-                .hover_pos()
-                .filter(|_| free)
-                .map(|at| at - rect.min);
-            let pointer = pointer.map(|at| [at.x, at.y]);
-            let now = ui.input(|i| i.time);
-            let zooming = view
-                .zooming
-                .filter(|zooming| now - zooming.last <= ZOOM_END);
-            let size = [size.x, size.y];
-            let height = zoom_view(
-                camera,
-                factor,
-                limits,
-                pointer,
-                size,
-                &local,
-                &land_under,
-                zooming.map(|zooming| zooming.height),
-            );
-            view.zooming = Some(Zooming { last: now, height });
-        }
+    if let (Some(factor), false, false) = (gestures.zoom, still, eyes) {
+        // Toward the land under the pointer, as web maps zoom; locked on the aircraft, toward
+        // it
+        let pointer = gestures.pointer.filter(|_| free);
+        let zooming = view
+            .zooming
+            .filter(|zooming| now - zooming.last <= ZOOM_END);
+        let size = [size.x, size.y];
+        let height = zoom_view(
+            camera,
+            factor,
+            limits,
+            pointer,
+            size,
+            &local,
+            &land_under,
+            zooming.map(|zooming| zooming.height),
+        );
+        view.zooming = Some(Zooming { last: now, height });
     }
     // The whole track, in the free camera only: the others stay on the aircraft until the user
     // leaves them from the controls
-    if response.double_clicked() && free && !still {
+    if gestures.double_click && free && !still {
         view.flat = camera.pitch >= TOP - FLAT;
         view.fit = true;
     }
@@ -868,7 +875,6 @@ fn draw(
         }
     }
     if let Some(fly) = &mut view.fly {
-        let now = ui.input(|i| i.time);
         let started = *fly.started.get_or_insert(now);
         let progress = ((now - started) / fly.seconds).clamp(0.0, 1.0);
         let share = ease_in_out(progress) as f32;
@@ -884,12 +890,11 @@ fn draw(
         if progress >= 1.0 {
             view.fly = None;
         } else {
-            ui.ctx().request_repaint();
+            again = true;
         }
     }
     // A step to 2D or to 3D
     if let Some(glide) = &mut view.glide {
-        let now = ui.input(|i| i.time);
         let started = *glide.started.get_or_insert(now);
         let progress = ((now - started) / GLIDE).clamp(0.0, 1.0);
         let share = ease_in_out(progress) as f32;
@@ -900,11 +905,8 @@ fn draw(
         if progress >= 1.0 {
             view.glide = None;
         } else {
-            ui.ctx().request_repaint();
+            again = true;
         }
-    }
-    if response.dragged() {
-        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
     }
 
     // The flight at the playhead, once it is placed on the land: in its track's frame for
@@ -981,7 +983,6 @@ fn draw(
             // In 2D, or on the way: north up stays, the heading kept to turn from in 3D
             view.heading = Some(pose.yaw);
         } else if view.mode == MapCamera::Follow {
-            let dt = ui.input(|i| i.stable_dt).min(0.1);
             let heading = view.heading.unwrap_or(pose.yaw);
             // What the user turned since the last frame turns the camera from the heading
             view.offset = camera.yaw - heading;
@@ -991,18 +992,18 @@ fn draw(
             camera.yaw = (next + view.offset).rem_euclid(std::f32::consts::TAU);
             let left = dronerefly_map::camera::turn_toward(next, pose.yaw, 1.0) - next;
             if left.abs() > 1e-3 && left.abs() < std::f32::consts::TAU - 1e-3 {
-                ui.ctx().request_repaint();
+                again = true;
             }
         }
     }
-    if free && !still && !response.dragged() && camera.pitch >= TOP - FLAT {
+    if free && !still && gestures.drag.is_none() && camera.pitch >= TOP - FLAT {
         // As a 2D map: on the ground under the target
         target_on_land(camera);
     }
     // At rest, a target under the land comes up onto it with the eye, as the land under it
     // arrives: set before its heights came, the view would turn around a point deep under the
     // land, and the track would be off the middle of it
-    let resting = free && !still && !response.dragged() && view.fly.is_none();
+    let resting = free && !still && gestures.drag.is_none() && view.fly.is_none();
     if let (true, None, Some(land)) = (
         resting,
         &view.coast,
@@ -1010,14 +1011,13 @@ fn draw(
     ) {
         let under = f64::from(land) - camera.target[2];
         if under > SETTLED {
-            let dt = f64::from(ui.input(|i| i.stable_dt).min(0.1));
-            let share = 1.0 - (-dt / ONTO_LAND).exp();
+            let share = 1.0 - (-f64::from(dt) / ONTO_LAND).exp();
             camera.target[2] += if under < 2.0 * SETTLED {
                 under
             } else {
                 under * share
             };
-            ui.ctx().request_repaint();
+            again = true;
         }
     }
     // In the aircraft's place, looking where its camera looks, else ahead of it
@@ -1076,12 +1076,11 @@ fn draw(
         }
         // From the last camera to the new one, never under the land on the way
         if let Some((from, started)) = &mut view.switch {
-            let now = ui.input(|i| i.time);
             let progress = ((now - *started.get_or_insert(now)) / SWITCH).clamp(0.0, 1.0);
             if progress < 1.0 {
                 shown = from.between(&shown, ease_in_out(progress) as f32);
                 shown.keep_above(land_at, CLEARANCE);
-                ui.ctx().request_repaint();
+                again = true;
             } else {
                 view.switch = None;
             }
@@ -1093,9 +1092,9 @@ fn draw(
     // out, as long as the view takes
     let goal = if fpv { 0.0 } else { 1.0 };
     if view.outside != goal {
-        let step = ui.input(|i| i.stable_dt).min(0.1) / SWITCH as f32;
+        let step = dt / SWITCH as f32;
         view.outside += (goal - view.outside).clamp(-step, step);
-        ui.ctx().request_repaint();
+        again = true;
     }
     let outside = ease_in_out(f64::from(view.outside)) as f32;
     // The curtain, out of the pilot's sight as long as the view takes to come there
@@ -1105,9 +1104,9 @@ fn draw(
         1.0
     };
     if view.curtained != goal {
-        let step = ui.input(|i| i.stable_dt).min(0.1) / SWITCH as f32;
+        let step = dt / SWITCH as f32;
         view.curtained += (goal - view.curtained).clamp(-step, step);
-        ui.ctx().request_repaint();
+        again = true;
     }
     let curtained = ease_in_out(f64::from(view.curtained)) as f32;
     // In the aircraft's place, once the view has come there
@@ -1134,14 +1133,14 @@ fn draw(
     view.buildings_near = camera.meters_per_point(size.y) <= BUILDINGS_SCALE;
     // The buildings rise as they come and as they are shown, and sink as they are hidden
     if view.is_moving() {
-        let step = ui.input(|i| i.stable_dt).min(0.1) / RISE;
+        let step = dt / RISE;
         let target = if view.buildings_up() { 1.0 } else { 0.0 };
         view.risen += (target - view.risen).clamp(-step, step);
         let towards = if view.buildings_near { step } else { -step };
         for built in view.store.standing_mut() {
             built.risen = (built.risen + towards).clamp(0.0, 1.0);
         }
-        ui.ctx().request_repaint();
+        again = true;
     }
 
     let pixels_per_point = ui.ctx().pixels_per_point();
@@ -1322,7 +1321,6 @@ fn draw(
     if let Some(palette) = map {
         let height = |world: [f64; 2]| view.store.land_at(world);
         profiling::scope!("labels");
-        let now = ui.input(|i| i.time);
         let fading = labels::draw(
             &mut view.labels,
             painter,
@@ -1336,9 +1334,13 @@ fn draw(
             &names,
             now,
         );
-        if fading {
-            ui.ctx().request_repaint();
-        }
+        again |= fading;
+    }
+    if again {
+        ui.ctx().request_repaint();
+    }
+    if gestures.drag.is_some() {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
     }
 
     // The video the camera records, by its pinhole, but from its own view
@@ -1349,7 +1351,7 @@ fn draw(
     let aircraft = aircraft.map(sunk);
     if let (Some(recording), Some(pose)) = (recording, &aircraft) {
         // Its dot blinks while the playback runs, as a recorder's light
-        let lit = !input.playing || ui.input(|i| i.time).fract() < 0.5;
+        let lit = !input.playing || now.fract() < 0.5;
         if input.playing {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(100));
