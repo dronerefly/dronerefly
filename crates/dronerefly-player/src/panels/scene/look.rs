@@ -86,7 +86,6 @@ pub(super) fn colors() -> Colors {
         recording: rgba(theme::error()),
         photo: rgba(theme::accent()),
         // Dark in both themes, as the track's edge
-        mark_ring: rgba(theme::DARK.sunken),
         home: rgba(theme::warning()),
         stem: [0xf4, 0xf5, 0xf7, 0xb0],
     }

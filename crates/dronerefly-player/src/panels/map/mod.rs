@@ -395,7 +395,7 @@ pub struct MapView {
     /// The camera at the playhead: its pinhole on the aircraft, and a badge by it while it
     /// records
     pub camera: bool,
-    /// The photos taken: pinholes where they were taken, marks on the track from far
+    /// The photos taken: pinholes where they were taken, but from far
     pub photos: bool,
     /// The values of the telemetry under the map, in their order
     pub telemetry_values: Vec<MapValue>,

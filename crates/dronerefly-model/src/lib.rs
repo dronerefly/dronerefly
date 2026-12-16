@@ -154,6 +154,7 @@ impl FlightLog {
                 severity: Severity::Info,
                 message: None,
                 value: None,
+                count: 1,
             });
             // A log that ends in the air has no landing
             if segment.end < timeline.len() {
@@ -163,6 +164,7 @@ impl FlightLog {
                     severity: Severity::Info,
                     message: None,
                     value: None,
+                    count: 1,
                 });
             }
         }
@@ -488,6 +490,7 @@ mod tests {
                 severity: Severity::Info,
                 message: None,
                 value: None,
+                count: 1,
             }],
             ..FlightData::default()
         })
@@ -501,6 +504,26 @@ mod tests {
         assert_eq!(log.summary.takeoffs, Some(1));
         assert_eq!(log.summary.max_height, Some(30.0));
         assert_eq!(log.summary.photos, 1);
+    }
+
+    #[test]
+    fn the_photos_are_those_the_app_counted_when_the_log_misses_some() {
+        let photos = |reported: Option<u32>| {
+            let mut data = FlightData {
+                timeline: Timeline::new(None, vec![0.0, 1.0]),
+                events: flight().events,
+                ..FlightData::default()
+            };
+            data.events.retain(|e| e.kind == EventKind::Photo);
+            data.meta.reported = Some(Reported {
+                photos: reported,
+                ..Reported::default()
+            });
+            FlightLog::new(data).summary.photos
+        };
+        assert_eq!(photos(None), 1);
+        assert_eq!(photos(Some(0)), 1);
+        assert_eq!(photos(Some(488)), 488);
     }
 
     #[test]

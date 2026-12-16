@@ -47,6 +47,8 @@ pub struct Summary {
     pub charge_used: Option<f64>,
     /// Volts
     pub lowest_cell_voltage: Option<f64>,
+    /// The photos found in the log, or the app's own count when it is higher: some aircraft don't
+    /// log each photo
     pub photos: u32,
     pub videos: u32,
     /// Events of warning severity or higher
@@ -175,7 +177,19 @@ pub(crate) fn summary(log: &FlightLog, airborne: Option<&[Range<usize>]>) -> Sum
         max_descent_speed: min(Channel::VerticalSpeed).filter(|v| *v < 0.0).map(|v| -v),
         charge_used,
         lowest_cell_voltage,
-        photos: count(EventKind::Photo),
+        photos: log
+            .events
+            .iter()
+            .filter(|e| e.kind == EventKind::Photo)
+            .map(|e| e.count)
+            .sum::<u32>()
+            .max(
+                log.meta
+                    .reported
+                    .as_ref()
+                    .and_then(|r| r.photos)
+                    .unwrap_or(0),
+            ),
         videos: count(EventKind::VideoStart),
         warnings: log
             .events

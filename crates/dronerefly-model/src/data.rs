@@ -179,6 +179,9 @@ pub struct Event {
     pub message: Option<String>,
     /// A measure the message tells, stored in its SI unit, for the reader to show in theirs
     pub value: Option<(Quantity, f64)>,
+    /// How many it stands for: the photos of a series, a burst or an exposure bracket, which
+    /// starts at `t`; 1 for the others
+    pub count: u32,
 }
 
 impl Event {

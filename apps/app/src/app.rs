@@ -60,6 +60,8 @@ pub struct ViewerApp {
     pub renderer: String,
     /// A log opened without its keys: it opens again once a key is set
     waiting: Option<Source>,
+    /// Whether the log being opened was asked for before a key was set
+    opening_without_key: bool,
     /// The dialog of the log that waits: why, or none when no key is set
     pub key_needed: Option<Option<String>>,
     jobs: Jobs<Done>,
@@ -256,6 +258,7 @@ impl ViewerApp {
             about: false,
             renderer: crate::about::renderer(cc.wgpu_render_state.as_ref()),
             waiting: None,
+            opening_without_key: false,
             key_needed: None,
             jobs: Jobs::new(&cc.egui_ctx),
             open_at: None,
@@ -333,11 +336,21 @@ impl ViewerApp {
         self.save_now = true;
     }
 
+    /// No key was found: the log that waited for it asks for one
+    fn no_key(&mut self, key: KeyState) {
+        self.key = key;
+        if self.waiting.is_some() {
+            self.activity = None;
+            self.key_needed = Some(None);
+        }
+    }
+
     /// Gives the key to the session, then opens again the log that waited for it
     fn use_key(&mut self, key: Key) {
         self.key = KeyState::Set(key.stored);
         let api = DjiApi::new(key.value).with_endpoint(key::ENDPOINT);
         self.viewer.session.set_keychains(Arc::new(api));
+        self.key_needed = None;
         if let Some(source) = self.waiting.take() {
             self.open(source);
             self.activity = Some("Fetching the keys of the log".into());
@@ -433,6 +446,7 @@ impl ViewerApp {
     fn open(&mut self, source: Source) {
         self.activity = Some(format!("Opening {}", source.name));
         self.opening = Some(source.clone());
+        self.opening_without_key = !matches!(self.key, KeyState::Set(_));
         self.dispatch(Call::new("flight_open", json!({})).with_source(source));
     }
 
@@ -446,8 +460,8 @@ impl ViewerApp {
             }
             Ok(Done::KeyLoaded(loaded)) => match loaded {
                 Ok(Some(key)) => self.use_key(key),
-                Ok(None) => self.key = KeyState::Missing,
-                Err(error) => self.key = KeyState::Failed(error),
+                Ok(None) => self.no_key(KeyState::Missing),
+                Err(error) => self.no_key(KeyState::Failed(error)),
             },
             Ok(Done::KeyChecked(value, checked)) => {
                 self.settings.key_checking = false;
@@ -528,6 +542,22 @@ impl ViewerApp {
                 self.activity = None;
                 // Kept: it opens again once a key is set, or a better one
                 self.waiting = self.opening.take();
+                match self.key {
+                    // The key is still being read, the system may be asking the user for it: the
+                    // log opens, or asks for a key, once that ends
+                    KeyState::Loading => {
+                        self.activity = Some("Reading the App Key".into());
+                        return;
+                    }
+                    // The key came while the log was opening without it
+                    KeyState::Set(_) if self.opening_without_key => {
+                        if let Some(source) = self.waiting.take() {
+                            self.open(source);
+                        }
+                        return;
+                    }
+                    _ => {}
+                }
                 // Its own words when DJI was asked, the dialog's when there was no key to ask
                 self.key_needed = Some(match self.key {
                     KeyState::Set(_) => Some(error.message.clone()),

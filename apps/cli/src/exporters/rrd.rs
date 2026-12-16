@@ -1371,22 +1371,24 @@ fn flight_mode(mode: FlightMode) -> StateValue {
     use FlightMode::*;
     let (label, color) = match mode {
         Manual => ("Manual", WARNING),
+        PreManual => ("Pre-manual", WARNING),
         Atti | AttiCourseLock | AttiHover | AttiLimited => ("Atti", WARNING),
-        GPSSport => ("Sport", WARNING),
+        GPSSport | Sport => ("Sport", WARNING),
         Hover | GPSBlake | GPSAtti => ("P-GPS", BLUE),
         GPSCourseLock => ("Course lock", AQUA),
         GPSHomeLock => ("Home lock", AQUA),
-        GPSHotPoint => ("POI", AQUA),
+        GPSHotPoint | POI => ("POI", AQUA),
+        SmartTrack => ("Smart track", AQUA),
         GPSWaypoint => ("Waypoints", AQUA),
         GPSFollowMe => ("Follow me", AQUA),
         TrackHeadlock | QuickShot => ("QuickShot", AQUA),
         PalmControl => ("Palm control", AQUA),
         MasterShots => ("MasterShots", AQUA),
-        ActiveTrack | TapFly | Draw | TerrainTracking | Tripod | Cinematic | Pano => {
+        ActiveTrack | TapFly | Draw | TerrainTracking | Tripod | Cinematic | Pano | Timelapse => {
             return StateValue::from_enum(mode, AQUA)
         }
         AssistedTakeoff | AutoTakeoff | EngineStart => ("Takeoff", ORANGE),
-        AutoLanding | AttiLanding | ConfirmLanding => ("Landing", ORANGE),
+        AutoLanding | AttiLanding | ConfirmLanding | MotorStopLanding => ("Landing", ORANGE),
         GoHome => ("Go home", ORANGE),
         _ => return StateValue::from_enum(mode, BLUE),
     };

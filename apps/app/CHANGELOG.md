@@ -74,3 +74,7 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - Map: the world far out on the globe or flat, chosen in the map's layers or in the settings and kept between launches, the globe unrolling into the map and rolling back in a short while; flat, the map goes out to the whole world and stops at its north and south ends
 - Map: a drag keeps the land it took under the pointer, tilted, far out or on the globe, from where the button went down; flat, a pan north or south keeps the map's scale
 - Map: a flight opens on the same view each time, where in 2D it could be a tenth nearer as its land came in one order or another
+- Photo series: the photos of a burst or an exposure bracket are one event, "Series of 5 photos", and one mark on the map with their number; the summary still counts each photo
+- DJI API key: an encrypted log opened while the app still reads the key from the keychain waits for it, instead of asking for a key that is set
+- Map: from far, where their pinholes would pile up, the photos no longer show, instead of blue dots on the track
+- Details: the number of photos is the one the flight app counted when the log misses some, as on the mapping flights of the Matrice 4E

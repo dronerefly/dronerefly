@@ -1728,8 +1728,7 @@ dependencies = [
 [[package]]
 name = "dji-log-parser"
 version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a85faf93e9112b27750494f805e62e4361713f6ec691412e64e823e37706bcc"
+source = "git+https://github.com/dronerefly/dji-log-parser?rev=36817836e9d35ad97388192dde7cd1a893123c2e#36817836e9d35ad97388192dde7cd1a893123c2e"
 dependencies = [
  "aes",
  "base64 0.23.1",

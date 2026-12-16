@@ -36,7 +36,7 @@ use dronerefly_map::vector::style::Palette;
 use dronerefly_map::view::{ease_in_out, FLAT, SWITCH};
 use dronerefly_map::{
     Drawn, Frame, Gestures, LineLayer, LineShown, Model, ModelLayer, OrbitCamera, PathPoint,
-    Servers, SymbolLayer, View, Viewpoint, Viewport,
+    Servers, View, Viewpoint, Viewport,
 };
 use dronerefly_map_wgpu::Renderer;
 use dronerefly_model::FlightLog;
@@ -338,7 +338,7 @@ pub struct Input<'a> {
     /// The camera at the playhead: its pinhole on the aircraft, and a badge by it while it
     /// records, with the time it has been recording
     pub camera: bool,
-    /// The photos taken, as pinholes near and as marks on the track from far
+    /// The photos taken, as pinholes, near enough only
     pub photos: bool,
 }
 
@@ -591,8 +591,8 @@ fn draw(
     } else {
         input.shown
     };
-    // The photos the track shows, the last one taken in full: pinholes near, marks from far,
-    // none from the aircraft's own camera
+    // The photos the track shows, the last one taken in full; none from the
+    // aircraft's own camera
     let photos = shots.filter(|_| !inside).map(|shots| {
         let range = captures::shown(&shots, shown);
         Photos {
@@ -643,15 +643,6 @@ fn draw(
                 })
         })
         .collect();
-    // From far, where pinholes would pile up, the photos as marks on the track
-    let symbols: Vec<SymbolLayer> = track
-        .iter()
-        .zip(photos.as_ref().filter(|_| !pinholes))
-        .map(|(track, photos)| SymbolLayer {
-            origin: track.origin,
-            symbols: view.models.marks(photos, pixels_per_point),
-        })
-        .collect();
     // The track, sunk onto the land seen from the top, without its curtain from the aircraft's
     // own camera
     let lines: Vec<LineLayer> = track
@@ -673,16 +664,11 @@ fn draw(
         })
         .collect();
     // What a click picks, as the frame draws it: the photos' pinholes, the first of the models
-    // when there are any, or their marks, and the track
+    // when there are any, and the track
     let pinholes = models.first().filter(|_| pinholes && photos.is_some());
-    let picking = (
-        pinholes.cloned(),
-        symbols.first().cloned(),
-        lines.first().cloned(),
-    );
+    let picking = (pinholes.cloned(), lines.first().cloned());
     frame.lines = lines;
     frame.models = models;
-    frame.symbols = symbols;
     painter.add(egui_wgpu::Callback::new_paint_callback(
         rect,
         SceneCallback {
@@ -699,6 +685,14 @@ fn draw(
     }
     if gestures.drag.is_some() {
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+    }
+
+    // How many photos the series have, by their pinholes
+    let series = photos.as_ref().zip(picking.1.as_ref());
+    if let Some((photos, track)) = series.filter(|_| picking.0.is_some()) {
+        let place = local.place(&track.line.origin);
+        let placed = |position| place.apply(position);
+        overlay::series(painter, rect, &projector, photos, placed);
     }
 
     // The video the camera records, by its pinhole, but from its own view
@@ -744,15 +738,15 @@ fn draw(
         .interact_pointer_pos()
         .filter(|_| response.clicked());
     let hover = response.hover_pos().filter(|_| !response.dragged());
-    let (pinholes, marks, track) = picking;
+    let (pinholes, track) = picking;
     let track = track?;
     // A photo first, then the track around it
     let picked = |at: Pos2| {
         let at = (at - rect.min).into();
-        let layers = (pinholes.as_ref(), marks.as_ref());
         photos
             .as_ref()
-            .and_then(|photos| captures::pick(&projector, photos, layers, pixels_per_point, at))
+            .zip(pinholes.as_ref())
+            .and_then(|(photos, pinholes)| captures::pick(&projector, photos, pinholes, at))
             .or_else(|| overlay::pick(&projector, &track, at))
     };
     if let Some(at) = pointer {
@@ -847,6 +841,7 @@ mod tests {
             pitch: 0.0,
             heading: 0.0,
             attitude: [0.0; 3],
+            photos: 1,
         }]);
         assert!(Arc::ptr_eq(&view.sunk_shots(shots.clone(), 1.0), &shots));
         let flat = view.sunk_shots(shots.clone(), 0.0);

@@ -1,10 +1,10 @@
 //! What is drawn over the scene's image, by egui: the distances of the nearby obstacles by
-//! their arcs, the badge of a recording; and which point of the track a click picks. Each is
+//! their arcs, the badges of a recording and of the series of photos; and which point of the track a click picks. Each is
 //! placed by the projector of the frame the map's view drew. The names of the map are in
 //! `labels`.
 
 use dronerefly_flight_map::models::ARC_RADIUS;
-use dronerefly_flight_map::Pose;
+use dronerefly_flight_map::{Photos, Pose};
 use dronerefly_map::math::{self, Mat4};
 use dronerefly_map::{LineLayer, Projector};
 use dronerefly_model::Quantity;
@@ -105,6 +105,62 @@ pub(super) fn obstacles(
 
 /// How far the badge of a recording keeps from the camera's pinhole, in points
 const BADGE_GAP: f32 = 6.0;
+
+/// How far the badge of a series keeps from its photo's place, in points
+const SERIES_GAP: f32 = 8.0;
+
+/// How many photos the series have, bursts and exposure brackets: a badge by each of them, on
+/// the other side of the way their pinholes look. A badge that would cover another one is left
+/// out, the last photo's shown first. `placed` brings the photos into the view's frame.
+pub(super) fn series(
+    painter: &egui::Painter,
+    rect: Rect,
+    projector: &Projector,
+    photos: &Photos,
+    placed: impl Fn([f32; 3]) -> [f32; 3],
+) {
+    let screen = |point: [f32; 3]| projector.point(point).map(|[x, y]| rect.min + vec2(x, y));
+    let mut pills: Vec<Rect> = Vec::new();
+    let others = photos.shown.clone().filter(|&i| photos.last != Some(i));
+    for index in photos.last.into_iter().chain(others) {
+        let Some(shot) = photos.shots.get(index).filter(|shot| shot.photos > 1) else {
+            continue;
+        };
+        let position = placed(shot.position);
+        let Some(center) = screen(position).filter(|at| rect.contains(*at)) else {
+            continue;
+        };
+        let unit = projector.meters_per_point(position) * MODEL_POINTS;
+        let [x, y, z] = position;
+        let tip = screen([
+            x + shot.heading.sin() * shot.pitch.cos() * unit,
+            y + shot.heading.cos() * shot.pitch.cos() * unit,
+            z + shot.pitch.sin() * unit,
+        ]);
+        // Above when the camera looks along the view
+        let away = tip
+            .map(|tip| center - tip)
+            .filter(|away| away.length() > 2.0)
+            .map_or(vec2(0.0, -1.0), |away| away.normalized());
+        let text = format!("×{}", shot.photos);
+        let galley = painter.layout_no_wrap(text, theme::mono(10.0), theme::ink());
+        let size = galley.size() + vec2(10.0, 4.0);
+        let reach = SERIES_GAP + 0.5 * (away.x.abs() * size.x + away.y.abs() * size.y);
+        let pill = Rect::from_center_size(center + away * reach, size);
+        if pills.iter().any(|other| other.intersects(pill)) {
+            continue;
+        }
+        pills.push(pill);
+        painter.rect(
+            pill,
+            CornerRadius::same((pill.height() / 2.0) as u8),
+            theme::overlay(),
+            Stroke::new(1.0, theme::accent()),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(pill.min + vec2(5.0, 2.0), galley, theme::ink());
+    }
+}
 
 /// The video the camera records: a badge past its pinhole, red as it is, with a recorder's dot,
 /// shown when `lit`, and the time it has been recording, as the air traffic's badges

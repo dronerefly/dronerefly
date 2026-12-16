@@ -117,5 +117,27 @@ pub fn text(event: &Event, units: Units) -> String {
             let shown = units.convert(quantity, value);
             format!("{shown:.0} {}", units.unit(quantity))
         })
-        .unwrap_or_else(|| kind_label(event.kind).to_owned())
+        .unwrap_or_else(|| match (event.kind, event.count) {
+            (EventKind::Photo, count @ 2..) => format!("Series of {count} photos"),
+            (kind, _) => kind_label(kind).to_owned(),
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_series_of_photos_tells_how_many() {
+        let photos = |count: u32| Event {
+            t: 0.0,
+            kind: EventKind::Photo,
+            severity: Severity::Info,
+            message: None,
+            value: None,
+            count,
+        };
+        assert_eq!(text(&photos(1), Units::default()), "Photo");
+        assert_eq!(text(&photos(5), Units::default()), "Series of 5 photos");
+    }
 }

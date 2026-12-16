@@ -4,6 +4,10 @@ Changes of the `dronerefly` CLI. Each version reads the logs with the `dji-log-p
 
 ## [Unreleased]
 
+### Added
+
+- The CSV has a `CAMERA.continuesSeries` column, true when the photo of the row is in the same burst or exposure bracket as the photo before it.
+
 ## [0.8.0] - 2026-12-03
 
 ### Changed

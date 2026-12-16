@@ -776,9 +776,11 @@ fn flight_mode(mode: FlightMode) -> StateValue {
     use StateCategory::{Attitude, Intelligent, Landing, Positioning, ReturnHome, Sport, Takeoff};
     let (label, category) = match mode {
         Manual => ("Manual", StateCategory::Manual),
+        PreManual => ("Pre-manual", StateCategory::Manual),
         Atti | AttiCourseLock | AttiHover | AttiLimited => ("Atti", Attitude),
         Hover | GPSBlake | GPSAtti => ("P-GPS", Positioning),
-        GPSSport => ("Sport", Sport),
+        Normal => ("Normal", Positioning),
+        GPSSport | FlightMode::Sport => ("Sport", Sport),
         Tripod => ("Tripod", Positioning),
         Cinematic => ("Cine", Positioning),
         GPSNovice => ("Beginner", Positioning),
@@ -788,21 +790,23 @@ fn flight_mode(mode: FlightMode) -> StateValue {
         FPV => ("FPV", Positioning),
         GPSCourseLock => ("Course lock", Intelligent),
         GPSHomeLock => ("Home lock", Intelligent),
-        GPSHotPoint => ("POI", Intelligent),
+        GPSHotPoint | POI => ("POI", Intelligent),
         GPSWaypoint => ("Waypoints", Intelligent),
         GPSFollowMe => ("Follow me", Intelligent),
         ActiveTrack => ("ActiveTrack", Intelligent),
         TrackHeadlock | QuickShot => ("QuickShot", Intelligent),
+        SmartTrack => ("Smart track", Intelligent),
         TapFly => ("TapFly", Intelligent),
         Draw => ("Draw", Intelligent),
         Pano => ("Pano", Intelligent),
+        Timelapse => ("Timelapse", Intelligent),
         TerrainTracking => ("Terrain follow", Intelligent),
         Farming => ("Farming", Intelligent),
         ClickGo => ("Click and go", Intelligent),
         PalmControl => ("Palm control", Intelligent),
         MasterShots => ("MasterShots", Intelligent),
         EngineStart | AssistedTakeoff | AutoTakeoff => ("Takeoff", Takeoff),
-        AutoLanding | AttiLanding | ConfirmLanding => ("Landing", Landing),
+        AutoLanding | AttiLanding | ConfirmLanding | MotorStopLanding => ("Landing", Landing),
         GoHome => ("Go home", ReturnHome),
         Unknown(code) => return unknown(code),
     };
@@ -826,14 +830,18 @@ fn return_home(status: GoHomeStatus) -> StateValue {
 
 fn events(frames: &[Frame]) -> Vec<Event> {
     let mut events = Vec::new();
+    // The photos of a series, one a frame, are one event
+    let mut photos: Vec<Event> = Vec::new();
+    let event = |t: f64, kind, severity, message: Option<&str>| Event {
+        t,
+        kind,
+        severity,
+        message: message.map(str::to_owned),
+        value: None,
+        count: 1,
+    };
     let mut push = |t: f64, kind, severity, message: Option<&str>| {
-        events.push(Event {
-            t,
-            kind,
-            severity,
-            message: message.map(str::to_owned),
-            value: None,
-        })
+        events.push(event(t, kind, severity, message))
     };
     let mut previous: Option<&Frame> = None;
     for frame in frames {
@@ -850,7 +858,10 @@ fn events(frames: &[Frame]) -> Vec<Event> {
             push(t, EventKind::Warning, Severity::Warning, Some(warning));
         }
         if frame.camera.is_photo {
-            push(t, EventKind::Photo, Severity::Info, None);
+            match photos.last_mut() {
+                Some(first) if frame.camera.continues_series => first.count += 1,
+                _ => photos.push(event(t, EventKind::Photo, Severity::Info, None)),
+            }
         }
         if rose(|f| f.camera.is_video) {
             push(t, EventKind::VideoStart, Severity::Info, None);
@@ -873,6 +884,7 @@ fn events(frames: &[Frame]) -> Vec<Event> {
         }
         previous = Some(frame);
     }
+    events.extend(photos);
     events
 }
 
@@ -1279,6 +1291,30 @@ mod tests {
             .map(|e| (e.t, e.message))
             .collect();
         assert_eq!(events, [(1.0, Some("Return home: low voltage".into()))]);
+    }
+
+    #[test]
+    fn the_photos_of_a_series_are_one_event() {
+        let photo = |t: f64, continues_series: bool| {
+            let mut frame = frame(0.0, 0.0, t, None);
+            frame.camera.is_photo = true;
+            frame.camera.continues_series = continues_series;
+            frame
+        };
+        let frames = [
+            photo(1.0, false),
+            photo(2.0, false),
+            photo(2.1, true),
+            frame(0.0, 0.0, 2.2, None),
+            photo(2.3, true),
+            photo(3.0, false),
+        ];
+        let events: Vec<(f64, EventKind, u32)> = events(&frames)
+            .into_iter()
+            .map(|e| (e.t, e.kind, e.count))
+            .collect();
+        let photo = EventKind::Photo;
+        assert_eq!(events, [(1.0, photo, 1), (2.0, photo, 3), (3.0, photo, 1)]);
     }
 
     #[test]

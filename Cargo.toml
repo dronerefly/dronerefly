@@ -84,3 +84,7 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Unreleased version of the parser, until its next release
+[patch.crates-io]
+dji-log-parser = { git = "https://github.com/dronerefly/dji-log-parser", rev = "36817836e9d35ad97388192dde7cd1a893123c2e" }

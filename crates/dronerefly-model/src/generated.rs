@@ -81,6 +81,7 @@ fn event(t: f64, kind: EventKind, severity: Severity, message: String) -> Event 
         severity,
         message: Some(message),
         value: None,
+        count: 1,
     }
 }
 

@@ -17,6 +17,8 @@ pub struct Shot {
     pub heading: f32,
     /// The aircraft's heading, pitch and roll, as in [`crate::Pose`]: where its lens was
     pub attitude: [f32; 3],
+    /// How many were taken: those of a series, from the first one; 1 for a single photo
+    pub photos: u32,
 }
 
 /// The photos of a flight that show at a time
@@ -30,26 +32,6 @@ pub struct Photos {
 }
 
 impl Photos {
-    /// Those drawn that there are, in their order
-    fn there(&self) -> std::ops::Range<usize> {
-        let count = self.shots.len();
-        self.shown.start.min(count)..self.shown.end.min(count)
-    }
-
-    /// The photos drawn in the order of their marks ([`crate::Look::marks`]): the last one
-    /// taken after the others, over them
-    pub fn marked(&self) -> impl Iterator<Item = usize> + '_ {
-        let there = self.there();
-        let last = self.last.filter(|last| there.contains(last));
-        there.filter(move |&index| Some(index) != last).chain(last)
-    }
-
-    /// The photo of a mark, by the mark's index among those [`crate::Look::marks`] gives: its
-    /// index in `shots`
-    pub fn of_mark(&self, mark: usize) -> Option<usize> {
-        self.marked().nth(mark)
-    }
-
     /// The photo of a pinhole, by the pinhole's index among those [`crate::Look::photos`]
     /// gives: its index in `shots`
     pub fn of_pinhole(&self, pinhole: usize) -> Option<usize> {
@@ -70,6 +52,7 @@ mod tests {
             pitch: 0.0,
             heading: 0.0,
             attitude: [0.0; 3],
+            photos: 1,
         };
         Photos {
             shots: (0..count).map(shot).collect(),
@@ -79,24 +62,14 @@ mod tests {
     }
 
     #[test]
-    fn a_mark_and_a_pinhole_are_those_of_a_photo_drawn() {
+    fn a_pinhole_is_that_of_a_photo_drawn() {
         // Five photos, the second to the fourth drawn, the third the last taken
         let some = photos(5, 1..4, Some(2));
-        assert_eq!(some.marked().collect::<Vec<_>>(), [1, 3, 2]);
-        assert_eq!(some.of_mark(0), Some(1));
-        assert_eq!(some.of_mark(2), Some(2));
-        assert_eq!(some.of_mark(3), None);
         assert_eq!(some.of_pinhole(0), Some(1));
         assert_eq!(some.of_pinhole(2), Some(3));
         assert_eq!(some.of_pinhole(3), None);
-        // The last taken not among those drawn: each in its turn
-        let earlier = photos(5, 1..4, Some(4));
-        assert_eq!(earlier.marked().collect::<Vec<_>>(), [1, 2, 3]);
-        let none = photos(5, 1..4, None);
-        assert_eq!(none.marked().collect::<Vec<_>>(), [1, 2, 3]);
-        // More drawn than there are: no pinhole, and the marks of those there are
+        // More drawn than there are: no pinhole
         let past = photos(2, 1..4, None);
         assert_eq!(past.of_pinhole(0), None);
-        assert_eq!(past.marked().collect::<Vec<_>>(), [1]);
     }
 }

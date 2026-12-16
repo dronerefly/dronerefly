@@ -294,33 +294,34 @@ fn get_headers(frame: &Frame) -> Vec<String> {
         "GIMBAL.isYawAtLimit".to_string(), // Indicates if gimbal yaw is at its limit
         "GIMBAL.isStuck".to_string(), // Indicates if the gimbal is stuck
         "CAMERA.isPhoto".to_string(), // Indicates if the camera is in photo mode
-        "CAMERA.isVideo".to_string(), // Indicates if the camera is in video mode
+        "CAMERA.continuesSeries".to_string(), // Indicates if the photo is in the same series as the one before
+        "CAMERA.isVideo".to_string(),         // Indicates if the camera is in video mode
         "CAMERA.sdCardIsInserted".to_string(), // Indicates if an SD card is inserted
-        "CAMERA.sdCardState".to_string(), // Current state of the SD card
-        "RC.downlinkSignal".to_string(), // Downlink signal strength
-        "RC.uplinkSignal".to_string(), // Uplink signal strength
-        "RC.aileron".to_string(),  // Right stick horizontal position (aileron)
-        "RC.elevator".to_string(), // Right stick vertical position (elevator)
-        "RC.throttle".to_string(), // Left stick vertical position (throttle)
-        "RC.rudder".to_string(),   // Left stick horizontal position (rudder)
-        "RC.modeSwitch".to_string(), // Position of the flight mode switch
-        "RC.returnButton".to_string(), // The return to home button is pressed
-        "RC.shutterButton".to_string(), // The shutter button is pressed
-        "RC.recordButton".to_string(), // The video recording button is pressed
-        "RC.playbackButton".to_string(), // The playback button is pressed
-        "RC.c1Button".to_string(), // The C1 custom button is pressed
-        "RC.c2Button".to_string(), // The C2 custom button is pressed
-        "RC.aileronNormalized".to_string(), // Right stick horizontal position, from -1 to 1
-        "RC.elevatorNormalized".to_string(), // Right stick vertical position, from -1 to 1
-        "RC.throttleNormalized".to_string(), // Left stick vertical position, from -1 to 1
-        "RC.rudderNormalized".to_string(), // Left stick horizontal position, from -1 to 1
+        "CAMERA.sdCardState".to_string(),     // Current state of the SD card
+        "RC.downlinkSignal".to_string(),      // Downlink signal strength
+        "RC.uplinkSignal".to_string(),        // Uplink signal strength
+        "RC.aileron".to_string(),             // Right stick horizontal position (aileron)
+        "RC.elevator".to_string(),            // Right stick vertical position (elevator)
+        "RC.throttle".to_string(),            // Left stick vertical position (throttle)
+        "RC.rudder".to_string(),              // Left stick horizontal position (rudder)
+        "RC.modeSwitch".to_string(),          // Position of the flight mode switch
+        "RC.returnButton".to_string(),        // The return to home button is pressed
+        "RC.shutterButton".to_string(),       // The shutter button is pressed
+        "RC.recordButton".to_string(),        // The video recording button is pressed
+        "RC.playbackButton".to_string(),      // The playback button is pressed
+        "RC.c1Button".to_string(),            // The C1 custom button is pressed
+        "RC.c2Button".to_string(),            // The C2 custom button is pressed
+        "RC.aileronNormalized".to_string(),   // Right stick horizontal position, from -1 to 1
+        "RC.elevatorNormalized".to_string(),  // Right stick vertical position, from -1 to 1
+        "RC.throttleNormalized".to_string(),  // Left stick vertical position, from -1 to 1
+        "RC.rudderNormalized".to_string(),    // Left stick horizontal position, from -1 to 1
         "RC.failSafeAction".to_string(), // Action when the signal of the remote controller is lost
         "BATTERY.chargeLevel".to_string(), // Battery charge level in percentage
-        "BATTERY.voltage".to_string(), // Battery voltage
-        "BATTERY.current".to_string(), // Battery current
+        "BATTERY.voltage".to_string(),   // Battery voltage
+        "BATTERY.current".to_string(),   // Battery current
         "BATTERY.currentCapacity".to_string(), // Current battery capacity
         "BATTERY.fullCapacity".to_string(), // Full battery capacity
-        "BATTERY.cellNum".to_string(), // Number of battery cells
+        "BATTERY.cellNum".to_string(),   // Number of battery cells
         "BATTERY.isCellVoltageEstimated".to_string(), // Indicates if cell voltage is derived from global voltage
     ];
 

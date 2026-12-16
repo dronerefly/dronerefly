@@ -665,6 +665,8 @@ fn event_json(event: &Event) -> Value {
             "value": value,
             "unit": quantity.unit(),
         })),
+        // The photos of a series, 1 for the other events
+        "count": event.count,
     })
 }
 

@@ -1,4 +1,4 @@
-//! A flight as models and symbols on the map: the aircraft with its camera and the obstacles
+//! A flight as models on the map: the aircraft with its camera and the obstacles
 //! around it, its home point and the photos it took, in the colors their host gives.
 
 use std::f32::consts::FRAC_PI_2;
@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use dronerefly_map::math::{Mat4, Vec3};
-use dronerefly_map::{Disc, Mesh, Model, ModelLook, ModelSize, Part, SolidVertex, Stem, Symbol};
+use dronerefly_map::{Mesh, Model, ModelLook, ModelSize, Part, SolidVertex, Stem};
 
 use crate::models::{self, AircraftColors, CAMERA_DEPTH};
 use crate::photos::{Photos, Shot};
@@ -20,10 +20,6 @@ const PHOTO_OPACITY: f32 = 0.45;
 const STEM_FROM: f32 = 0.5;
 /// The stem's width, in pixels
 const STEM_WIDTH: f32 = 1.5;
-/// The radius of a photo's mark and the width of the ring around it, in points, and its
-/// opacity; then the last photo's, in full
-const MARK: (f32, f32, f32) = (3.0, 1.0, 0.7);
-const LAST_MARK: (f32, f32, f32) = (4.5, 1.5, 1.0);
 /// The size of a unit of the home point's model, in the aircraft's
 const HOME_SIZE: f32 = 1.6;
 
@@ -35,10 +31,8 @@ pub struct Colors {
     pub camera: [u8; 4],
     /// The camera's pinhole while it records; clear: as when it doesn't
     pub recording: [u8; 4],
-    /// The pinholes of the photos taken, and their marks from far: set apart from the camera's
+    /// The pinholes of the photos taken: set apart from the camera's
     pub photo: [u8; 4],
-    /// The ring around a photo's mark, to stand out on the track
-    pub mark_ring: [u8; 4],
     pub home: [u8; 4],
     /// The line from the aircraft down to the ground
     pub stem: [u8; 4],
@@ -55,18 +49,13 @@ pub struct Look {
     photo: Arc<Mesh<SolidVertex>>,
     home: Arc<Mesh<SolidVertex>>,
     arc: Arc<Mesh<SolidVertex>>,
-    /// The photos as last made into models, and into marks
+    /// The photos as last made into models
     photos: Option<(PhotosKey, Arc<[Model]>)>,
-    marks: Option<(MarksKey, Arc<[Symbol]>)>,
 }
 
 /// What the models of the photos are made from: the photos, those shown, the last one, their
 /// size and how much they show
 type PhotosKey = (Arc<[Shot]>, Range<usize>, Option<usize>, ModelSize, f32);
-/// What the marks of the photos are made from: the photos, those shown, the last one and the
-/// pixels of a point
-type MarksKey = (Arc<[Shot]>, Range<usize>, Option<usize>, f32);
-
 impl Look {
     pub fn new(colors: Colors) -> Look {
         let camera = |color| Arc::new(models::camera_mesh(color, CAMERA_DEPTH));
@@ -79,7 +68,6 @@ impl Look {
             home: Arc::new(models::home_mesh(colors.home)),
             arc: Arc::new(models::arc_mesh()),
             photos: None,
-            marks: None,
         }
     }
 
@@ -202,49 +190,6 @@ impl Look {
         self.photos = Some((key, models.clone()));
         models
     }
-
-    /// The photos shown as marks on the track, from far, where pinholes would cover each
-    /// other: discs in the photos' color, ringed, the last one taken larger, in full and over
-    /// the others. `scale` is the pixels of a point. Made again only when they change.
-    pub fn marks(&mut self, photos: &Photos, scale: f32) -> Arc<[Symbol]> {
-        if let Some(((shots, range, last, scaled), marks)) = &self.marks {
-            if Arc::ptr_eq(shots, &photos.shots)
-                && *range == photos.shown
-                && *last == photos.last
-                && *scaled == scale
-            {
-                return marks.clone();
-            }
-        }
-        let [r, g, b, a] = self.colors.photo;
-        let mark = |shot: &Shot, (radius, ring, opacity): (f32, f32, f32)| Symbol {
-            position: shot.position,
-            icon: Disc {
-                radius: radius * scale,
-                color: [r, g, b, (f32::from(a) * opacity).round() as u8],
-                ring_width: ring * scale,
-                ring: self.colors.mark_ring,
-            },
-        };
-        let marks: Arc<[Symbol]> = photos
-            .marked()
-            .filter_map(|index| {
-                let last = photos.last == Some(index);
-                Some(mark(
-                    photos.shots.get(index)?,
-                    if last { LAST_MARK } else { MARK },
-                ))
-            })
-            .collect();
-        let key = (
-            photos.shots.clone(),
-            photos.shown.clone(),
-            photos.last,
-            scale,
-        );
-        self.marks = Some((key, marks.clone()));
-        marks
-    }
 }
 
 /// The aircraft's model turned as the aircraft is: its roll, its pitch, then its heading
@@ -278,7 +223,6 @@ mod tests {
             camera: [255; 4],
             recording: [255, 0, 0, 255],
             photo: [0, 0, 255, 255],
-            mark_ring: [10, 10, 10, 255],
             home: [255, 200, 0, 255],
             stem: [240; 4],
         })
@@ -363,6 +307,7 @@ mod tests {
             pitch: -1.0,
             heading: 0.5,
             attitude: [0.5, 0.0, 0.0],
+            photos: 1,
         };
         let shots: Arc<[Shot]> = vec![shot(1.0), shot(2.0), shot(3.0)].into();
         let mut look = look();
@@ -384,42 +329,5 @@ mod tests {
         };
         assert_eq!(look.photos(&more, SIZE, 0.5).len(), 3);
         assert_eq!(look.photos(&more, SIZE, 0.5)[2].look, ModelLook::Clear(0.5));
-    }
-
-    #[test]
-    fn the_marks_of_the_photos_end_with_the_last_one_taken_larger_and_in_full() {
-        let shot = |t: f64| Shot {
-            t,
-            position: [t as f32, 0.0, 120.0],
-            floor: 100.0,
-            pitch: -1.0,
-            heading: 0.0,
-            attitude: [0.0; 3],
-        };
-        let shots: Arc<[Shot]> = vec![shot(1.0), shot(2.0), shot(3.0)].into();
-        let mut look = look();
-        let photos = Photos {
-            shots,
-            shown: 0..3,
-            last: Some(1),
-        };
-        // At two pixels per point
-        let marks = look.marks(&photos, 2.0);
-        let places: Vec<f32> = marks.iter().map(|mark| mark.position[0]).collect();
-        assert_eq!(places, [1.0, 3.0, 2.0]);
-        assert_eq!(marks[0].icon.radius, 6.0);
-        assert_eq!(marks[0].icon.color, [0, 0, 255, 179]);
-        assert_eq!(marks[2].icon.radius, 9.0);
-        assert_eq!(marks[2].icon.ring_width, 3.0);
-        assert_eq!(marks[2].icon.color, [0, 0, 255, 255]);
-        assert!(Arc::ptr_eq(&marks, &look.marks(&photos, 2.0)));
-        // The last one taken not among those shown: none larger
-        let before = Photos {
-            shown: 2..3,
-            ..photos
-        };
-        let marks = look.marks(&before, 2.0);
-        assert_eq!(marks.len(), 1);
-        assert_eq!(marks[0].icon.radius, 6.0);
     }
 }

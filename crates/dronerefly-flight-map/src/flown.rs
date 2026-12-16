@@ -234,6 +234,7 @@ impl Flown {
                     pitch,
                     heading,
                     attitude: [pose.yaw, pose.pitch, pose.roll],
+                    photos: event.count,
                 })
             })
             .collect();
