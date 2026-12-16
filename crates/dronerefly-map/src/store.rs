@@ -14,7 +14,7 @@ use crate::frame::LandPiece;
 use crate::geo::{Area, Local, TileId};
 use crate::land::{cells_for, TileTerrain};
 use crate::platform::{Failure, Jobs, Platform, PARALLEL};
-use crate::server::TileServer;
+use crate::server::{described, TileServer};
 use crate::terrain::Dem;
 use crate::tiles::{self, Draped, ImageTile, MapTile, Piece, Sight, MAP_TILE};
 use crate::vector::drawing::{Drawing, Label};
@@ -94,6 +94,28 @@ struct Retry {
     at: f64,
 }
 
+/// Where the vector tiles are, as the description of their server tells
+struct Description {
+    /// The address of the tiles, once known
+    tiles: Option<String>,
+    asking: Jobs<Option<String>>,
+    /// Asked for again until it comes, however long: no tile comes without it
+    retry: Retry,
+}
+
+impl Description {
+    fn new(platform: &Arc<dyn Platform>) -> Self {
+        Description {
+            tiles: None,
+            asking: Jobs::new(platform),
+            retry: Retry {
+                failures: 0,
+                at: 0.0,
+            },
+        }
+    }
+}
+
 /// What the land is painted with
 #[derive(Debug, Clone, Copy)]
 pub enum Skin<'a> {
@@ -139,6 +161,8 @@ pub struct Store {
     frame: u64,
     /// The tiles asked for, each fetched and decoded in a job
     fetching: Jobs<Arrived>,
+    /// Where the vector tiles are, when their server has a description that tells it
+    described: Description,
     /// Each tile kept with the frame it was last used in
     images: HashMap<TileId, (Arc<ImageTile>, u64)>,
     vectors: HashMap<TileId, (Arc<VectorTile>, u64)>,
@@ -190,6 +214,7 @@ impl Store {
     pub fn new(platform: Arc<dyn Platform>) -> Self {
         Store {
             fetching: Jobs::new(&platform),
+            described: Description::new(&platform),
             raising: Jobs::new(&platform),
             platform,
             now: 0.0,
@@ -231,6 +256,7 @@ impl Store {
         self.buildings.clear();
         self.wanted.clear();
         self.being_raised.clear();
+        self.described = Description::new(&self.platform);
         self.forget_kind(Kind::Vector);
     }
 
@@ -245,7 +271,7 @@ impl Store {
 
     /// Whether tiles or buildings are on their way
     pub fn is_busy(&self) -> bool {
-        !self.pending.is_empty() || self.raising.is_busy()
+        !self.pending.is_empty() || self.raising.is_busy() || self.described.asking.is_busy()
     }
 
     /// Whether vector tiles came: the map or buildings are made of them
@@ -962,6 +988,14 @@ impl Store {
                 },
             );
         }
+        for ended in self.described.asking.poll() {
+            let Description { tiles, retry, .. } = &mut self.described;
+            *tiles = ended.ok().flatten();
+            if tiles.is_none() {
+                retry.failures += 1;
+                retry.at = now + RETRY_AFTER * f64::from(1u32 << retry.failures.min(RETRIES + 1));
+            }
+        }
         // A job that panicked ends with a failed tile: none lost
         for arrived in self.fetching.poll().into_iter().flatten() {
             if arrived.sources != self.sources[arrived.kind as usize] {
@@ -1038,14 +1072,17 @@ impl Store {
         if there
             || self.missing.contains(&key)
             || self.failed.get(&key).is_some_and(|retry| retry.at > now)
-            || !self.pending.insert(key)
+            || self.pending.contains(&key)
         {
             return;
         }
+        let Some(url) = self.address(kind, server, now).map(|tiles| id.url(tiles)) else {
+            return;
+        };
+        self.pending.insert(key);
         let zooms = building_zooms(server);
         let buildings = id.z == zooms.all || id.z == zooms.tall;
         let (schema, sources) = (server.schema, self.sources[kind as usize]);
-        let url = id.url(&server.url);
         let failed = move |message: String| Arrived {
             kind,
             id,
@@ -1085,12 +1122,33 @@ impl Store {
         self.fetching.spawn_or(fetched, failed);
     }
 
-    /// A frame when the next tile that failed is asked for again
+    /// The address of the tiles of a server. Where only a description tells it, it is asked for
+    /// first, and the tiles once it came.
+    fn address<'a>(&'a mut self, kind: Kind, server: &'a TileServer, now: f64) -> Option<&'a str> {
+        if kind != Kind::Vector || server.names_tiles() {
+            return Some(&server.url);
+        }
+        let description = &mut self.described;
+        if description.tiles.is_none()
+            && !description.asking.is_busy()
+            && description.retry.at <= now
+        {
+            let fetching = self.platform.fetch(server.url.clone());
+            description
+                .asking
+                .spawn(async move { described(&fetching.await.ok()?) });
+        }
+        description.tiles.as_deref()
+    }
+
+    /// A frame when the next tile that failed is asked for again, or the description of the tiles
     fn retry_later(&self, now: f64) {
+        let described = Some(self.described.retry.at).filter(|at| *at > now);
         if let Some(at) = self
             .failed
             .values()
             .map(|retry| retry.at)
+            .chain(described)
             .min_by(f64::total_cmp)
         {
             self.platform
@@ -1234,6 +1292,49 @@ mod tests {
         assert_eq!(store.nearest_had(Kind::Imagery, id), ancestor(id, 17));
         // Another kind's missing tiles don't count
         assert_eq!(store.nearest_had(Kind::Elevation, id), id);
+    }
+
+    #[test]
+    fn the_vector_tiles_are_asked_for_where_their_description_says() {
+        let still = Still::shared();
+        let mut store = Store::new(still.clone());
+        let server = TileServer::new("https://t/planet", "");
+        let id = TileId { z: 3, x: 2, y: 1 };
+        let asked = || std::mem::take(&mut *still.asked.lock().unwrap());
+
+        // One request for the description, none for a tile, and again a while after a failure
+        store.request(Kind::Vector, id, &server, 0.0);
+        store.request(Kind::Vector, id.parent().unwrap(), &server, 0.0);
+        assert_eq!(asked(), ["https://t/planet"]);
+        assert!(store.is_busy());
+        still.run();
+        store.receive(1.0, 1);
+        assert!(!store.is_busy());
+        store.request(Kind::Vector, id, &server, 1.0);
+        assert!(asked().is_empty());
+        still.woken.lock().unwrap().clear();
+        store.retry_later(1.0);
+        assert_eq!(still.woken.lock().unwrap().len(), 1);
+
+        let json = br#"{"tiles": ["https://t/planet/v2/{z}/{x}/{y}.pbf"]}"#;
+        let answer = ("https://t/planet".to_owned(), json.to_vec());
+        still.answers.lock().unwrap().extend([answer]);
+        store.request(Kind::Vector, id, &server, 10.0);
+        assert_eq!(asked(), ["https://t/planet"]);
+        still.run();
+        store.receive(10.0, 2);
+        store.request(Kind::Vector, id, &server, 10.0);
+        assert_eq!(asked(), ["https://t/planet/v2/3/2/1.pbf"]);
+
+        // Another server: its own description
+        store.clear_vectors();
+        store.request(
+            Kind::Vector,
+            id,
+            &TileServer::new("https://u/map", ""),
+            10.0,
+        );
+        assert_eq!(asked(), ["https://u/map"]);
     }
 
     #[test]

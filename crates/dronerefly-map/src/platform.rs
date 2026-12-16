@@ -206,10 +206,14 @@ pub(crate) mod testing {
     use super::*;
     use std::sync::Mutex;
 
-    /// A platform that fetches nothing and runs its work when told to, on the thread of the test
+    /// A platform that fetches only what it is given and runs its work when told to, on the thread of the test
     #[derive(Default)]
     pub(crate) struct Still {
         work: Mutex<Vec<Work>>,
+        /// What is at some addresses; nothing is at the others
+        pub(crate) answers: Mutex<std::collections::HashMap<String, Vec<u8>>>,
+        /// The addresses asked for
+        pub(crate) asked: Mutex<Vec<String>>,
         /// The frames asked for, each after how long
         pub(crate) woken: Mutex<Vec<Duration>>,
         /// Drops the work given rather than keep it
@@ -224,8 +228,12 @@ pub(crate) mod testing {
                 reason = "on the web the work is not Send, and its platform is shared all the same"
             )
         )]
-        pub(crate) fn platform() -> Arc<dyn Platform> {
+        pub(crate) fn shared() -> Arc<Still> {
             Arc::new(Still::default())
+        }
+
+        pub(crate) fn platform() -> Arc<dyn Platform> {
+            Still::shared()
         }
 
         /// Runs the work given so far to its end
@@ -239,8 +247,10 @@ pub(crate) mod testing {
     }
 
     impl Platform for Still {
-        fn fetch(&self, _: String) -> Fetching {
-            Box::pin(async { Err(Failure::Failed("no network".to_owned())) })
+        fn fetch(&self, url: String) -> Fetching {
+            let answer = self.answers.lock().unwrap().get(&url).cloned();
+            self.asked.lock().unwrap().push(url);
+            Box::pin(async { answer.ok_or_else(|| Failure::Failed("no network".to_owned())) })
         }
 
         fn spawn(&self, work: Work) {

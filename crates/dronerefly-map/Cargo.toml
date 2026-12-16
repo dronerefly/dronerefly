@@ -15,6 +15,5 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 profiling = "1"
 # The servers of the tiles are kept in their host's settings
 serde.workspace = true
-
-[dev-dependencies]
+# Reads where a server's tiles are
 serde_json.workspace = true

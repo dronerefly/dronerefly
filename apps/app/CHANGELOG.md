@@ -78,3 +78,4 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - DJI API key: an encrypted log opened while the app still reads the key from the keychain waits for it, instead of asking for a key that is set
 - Map: from far, where their pinholes would pile up, the photos no longer show, instead of blue dots on the track
 - Details: the number of photos is the one the flight app counted when the log misses some, as on the mapping flights of the Matrice 4E
+- Map: the roads, buildings and names come from the latest version of the map, whose address is asked for at launch, where it was a version fixed in the app, which would have aged and one day gone
