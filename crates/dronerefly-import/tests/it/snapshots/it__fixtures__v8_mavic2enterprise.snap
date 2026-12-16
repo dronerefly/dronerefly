@@ -18,14 +18,17 @@ expression: digest(& import(stringify! (v8_mavic2enterprise)))
   "frames": 130,
   "gaps": 0,
   "meta": {
+    "address": null,
     "aircraft": {
       "firmware": null,
-      "model": "Mavic2Enterprise",
+      "manufacturer": "DJI",
+      "model": "Mavic 2 Enterprise",
       "name": null,
-      "serial": "0000000000000000"
+      "serial": null
     },
     "app": {
-      "name": "IOS",
+      "name": null,
+      "platform": "iOS",
       "version": "0.0.0"
     },
     "batteries": [
@@ -35,20 +38,25 @@ expression: digest(& import(stringify! (v8_mavic2enterprise)))
         "firmware": "2.74.6.11",
         "full_capacity": 3691,
         "health": null,
-        "id": "Total",
+        "pack": null,
         "serial": null
       }
     ],
-    "camera_firmware": [
-      "0.6.0.56"
+    "cameras": [
+      {
+        "firmware": "0.6.0.56",
+        "model": null,
+        "serial": null
+      }
     ],
-    "camera_serial": null,
-    "gimbal_firmware": [
-      "0.1.10.62"
+    "gimbals": [
+      {
+        "firmware": "0.1.10.62",
+        "model": null,
+        "serial": null
+      }
     ],
-    "location": null,
-    "remote_firmware": null,
-    "remote_serial": null,
+    "remote": null,
     "reported": {
       "distance": 0.3144083023071289,
       "duration": 12.9,
@@ -62,7 +70,8 @@ expression: digest(& import(stringify! (v8_mavic2enterprise)))
       "format": "DJI flight record",
       "format_version": "8",
       "importer": "dronerefly-import 0.1.0"
-    }
+    },
+    "utc_offset": null
   },
   "phases": [
     "Ground 0.0–12.9"
@@ -71,7 +80,7 @@ expression: digest(& import(stringify! (v8_mavic2enterprise)))
     "Latitude",
     "Longitude",
     "AltitudeMsl",
-    "VisionHeight",
+    "HeightAboveGroundMeasured",
     "Attitude(Pitch)",
     "Attitude(Roll)",
     "Attitude(Yaw)",
@@ -91,25 +100,31 @@ expression: digest(& import(stringify! (v8_mavic2enterprise)))
     "Battery(Total, CellVoltage(2))",
     "Battery(Total, CellVoltage(3))",
     "Battery(Total, CellVoltage(4))",
-    "Battery(Total, CellDeviation)",
+    "Battery(Total, CellImbalance)",
     "Battery(Total, ReturnCharge)",
     "Battery(Total, LandCharge)",
-    "Battery(Total, LowWarning)",
-    "Battery(Total, CriticalWarning)",
+    "Battery(Total, LowThreshold)",
+    "Battery(Total, CriticalThreshold)",
     "Stick(Roll)",
     "Stick(Pitch)",
     "Stick(Throttle)",
     "Stick(Yaw)",
     "Satellites",
-    "PositionQuality",
+    "GnssSignalLevel",
     "Obstacle(Front)",
     "Obstacle(Back)",
-    "NearbyAircraft",
+    "TrafficCount",
     "Derived(BatteryPower)",
     "Derived(EnergyUsed)",
     "Derived(YawRate)"
   ],
   "states": {
+    "CameraRecording": [
+      "Off (Off)"
+    ],
+    "CameraStorageState": [
+      "Slow card (On)"
+    ],
     "Flag(CompassError)": [
       "Off (Off)",
       "On (On)"
@@ -121,9 +136,6 @@ expression: digest(& import(stringify! (v8_mavic2enterprise)))
     "GimbalMode": [
       "Follow (Other)"
     ],
-    "GoHomeStatus": [
-      "Unknown (7) (Other)"
-    ],
     "MotorsOn": [
       "On (On)",
       "Off (Off)"
@@ -131,14 +143,11 @@ expression: digest(& import(stringify! (v8_mavic2enterprise)))
     "OnGround": [
       "On ground (On)"
     ],
-    "Recording": [
-      "Off (Off)"
+    "ReturnHomeStatus": [
+      "Unknown (7) (Other)"
     ],
     "SignalLostAction": [
       "Hover (Other)"
-    ],
-    "StorageState": [
-      "Slow card (On)"
     ]
   },
   "summary": {

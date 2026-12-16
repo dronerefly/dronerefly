@@ -67,12 +67,12 @@ pub const CELL_VOLTAGE: Zones = Zones::below(3.5, 3.3);
 /// Volts between the highest and the lowest cell. Under load the cells part for a moment even
 /// in a sound battery: the most of a flight passes 0.07 V in two flights out of five of the
 /// corpus, 0.15 V in one out of twenty.
-pub const CELL_DEVIATION: Zones = Zones::above(0.07, 0.15);
+pub const CELL_IMBALANCE: Zones = Zones::above(0.07, 0.15);
 /// Satellites in view. In the air, a flight sees fewer than 8 in one flight out of eight of the
 /// corpus, fewer than 6 in one out of eighteen; fewer than 10 would color one flight in four.
 pub const SATELLITES: Zones = Zones::below(8.0, 6.0);
 /// The position's quality, from 0 to 5: 2 and under is a weak fix, 1 and under hardly any
-pub const POSITION_QUALITY: Zones = Zones::below(3.0, 2.0);
+pub const GNSS_SIGNAL_LEVEL: Zones = Zones::below(3.0, 2.0);
 /// The radio link, in percent: the logs of the corpus have none, these are the usual marks
 pub const SIGNAL: Zones = Zones::below(40.0, 20.0);
 /// Meters to the nearest obstacle a sensor sees
@@ -88,9 +88,9 @@ pub fn alert(flight: &FlightLog, channel: Channel, frame: usize, value: f64) -> 
     match channel {
         Channel::Battery(_, BatteryChannel::ChargeLevel) => charge(flight, frame, value),
         Channel::Battery(_, BatteryChannel::CellVoltage(_)) => CELL_VOLTAGE.of(value),
-        Channel::Battery(_, BatteryChannel::CellDeviation) => CELL_DEVIATION.of(value),
+        Channel::Battery(_, BatteryChannel::CellImbalance) => CELL_IMBALANCE.of(value),
         Channel::Satellites => SATELLITES.of(value),
-        Channel::PositionQuality => POSITION_QUALITY.of(value),
+        Channel::GnssSignalLevel => GNSS_SIGNAL_LEVEL.of(value),
         Channel::Signal(_) => SIGNAL.of(value),
         Channel::Obstacle(_) => OBSTACLE.of(value),
         _ => None,
@@ -107,8 +107,8 @@ pub fn charge_zones(flight: &FlightLog, frame: usize) -> Zones {
     };
     Zones {
         // At the warning, not under it: the aircraft warns as the charge reaches it
-        caution: set(BatteryChannel::LowWarning).map_or(CHARGE.caution, |w| w + 0.5),
-        danger: set(BatteryChannel::CriticalWarning).map_or(CHARGE.danger, |w| w + 0.5),
+        caution: set(BatteryChannel::LowThreshold).map_or(CHARGE.caution, |w| w + 0.5),
+        danger: set(BatteryChannel::CriticalThreshold).map_or(CHARGE.danger, |w| w + 0.5),
         below: true,
     }
 }
@@ -141,9 +141,9 @@ mod tests {
         assert_eq!(CELL_VOLTAGE.of(3.6), None);
         assert_eq!(CELL_VOLTAGE.of(3.45), Some(Alert::Caution));
         assert_eq!(CELL_VOLTAGE.of(3.2), Some(Alert::Danger));
-        assert_eq!(CELL_DEVIATION.of(0.069), None);
-        assert_eq!(CELL_DEVIATION.of(0.07), Some(Alert::Caution));
-        assert_eq!(CELL_DEVIATION.of(0.15), Some(Alert::Danger));
+        assert_eq!(CELL_IMBALANCE.of(0.069), None);
+        assert_eq!(CELL_IMBALANCE.of(0.07), Some(Alert::Caution));
+        assert_eq!(CELL_IMBALANCE.of(0.15), Some(Alert::Danger));
         assert_eq!(SATELLITES.of(f64::NAN), None);
     }
 
@@ -170,8 +170,8 @@ mod tests {
 
         // The pilot's warnings, from the value they are set at
         let set = flight(vec![
-            (BatteryChannel::LowWarning, 20.0),
-            (BatteryChannel::CriticalWarning, 10.0),
+            (BatteryChannel::LowThreshold, 20.0),
+            (BatteryChannel::CriticalThreshold, 10.0),
         ]);
         assert_eq!(alert(&set, charge, 0, 25.0), None);
         assert_eq!(alert(&set, charge, 0, 20.0), Some(Alert::Caution));
@@ -179,8 +179,8 @@ mod tests {
 
         // At what it needs to return home, then at what it needs to land
         let far = flight(vec![
-            (BatteryChannel::LowWarning, 20.0),
-            (BatteryChannel::CriticalWarning, 10.0),
+            (BatteryChannel::LowThreshold, 20.0),
+            (BatteryChannel::CriticalThreshold, 10.0),
             (BatteryChannel::ReturnCharge, 40.0),
             (BatteryChannel::LandCharge, 30.0),
         ]);

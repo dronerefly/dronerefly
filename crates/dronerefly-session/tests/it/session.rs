@@ -65,6 +65,14 @@ fn an_opened_flight_has_a_summary_and_channels_with_unique_ids() {
         .collect();
     assert!(ids.contains(&"height_above_takeoff"));
     assert_eq!(ids.iter().collect::<BTreeSet<_>>().len(), ids.len());
+    // What the log has is recorded, what is worked out from it is told so
+    let computed = |id: &str| {
+        let channels = channels["channels"].as_array().unwrap();
+        channels.iter().find(|c| c["id"] == id).unwrap()["computed"].clone()
+    };
+    assert_eq!(computed("height_above_takeoff"), false);
+    assert_eq!(computed("horizontal_speed"), false);
+    assert_eq!(computed("speed_3d"), true);
 }
 
 #[test]
@@ -172,13 +180,13 @@ fn events_are_listed_by_page() {
     let tips = run(
         &mut session,
         "event_list",
-        json!({ "kind": "tip", "limit": 1000 }),
+        json!({ "kind": "message", "limit": 1000 }),
     );
     assert!(tips["events"]
         .as_array()
         .unwrap()
         .iter()
-        .all(|e| e["kind"] == "tip" && e["message"].is_string()));
+        .all(|e| e["kind"] == "message" && e["message"].is_string()));
     assert_eq!(tips["next_offset"], Value::Null);
 }
 
@@ -402,4 +410,50 @@ fn the_ground_given_is_read_with_the_flight_until_it_closes() {
     ));
     assert!(!other.set_ground(short));
     assert!(other.ground().is_none());
+}
+
+#[test]
+fn the_aircraft_around_are_records_not_values() {
+    let mut session = session();
+    let call = Call::new("flight_open", json!({})).with_source(source("v8_mavic2enterprise.txt"));
+    block_on(session.run(call)).unwrap();
+    let list = run(&mut session, "channel_list", json!({}));
+    let traffic = list["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|channel| channel["id"] == "traffic")
+        .unwrap();
+    assert_eq!(traffic["kind"], "records");
+
+    let duration = run(&mut session, "flight_summary", json!({}))["summary"]["duration"]
+        .as_f64()
+        .unwrap();
+    let seen = (0..duration as u32).find_map(|t| {
+        let now = run(&mut session, "telemetry_at", json!({ "t": t }));
+        let aircraft = now["records"]["traffic"].as_array()?.first()?.clone();
+        Some((aircraft, now["values"]["traffic_count"].clone()))
+    });
+    let (aircraft, count) = seen.unwrap();
+    assert_eq!(aircraft["id_type"], "icao");
+    assert!(count.as_f64().unwrap() >= 1.0);
+
+    for (id, params) in [
+        ("channel_values", json!({ "channel": "traffic" })),
+        (
+            "flight_export",
+            json!({ "format": "csv", "channels": ["time", "traffic"] }),
+        ),
+        (
+            "flight_export",
+            json!({ "format": "csv", "channels": ["traffic"] }),
+        ),
+    ] {
+        let error = block_on(session.run(Call::new(id, params))).unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidParams);
+    }
+    let csv = run(&mut session, "flight_export", json!({ "format": "csv" }));
+    let header = csv["content"].as_str().unwrap().lines().next().unwrap();
+    let columns: Vec<&str> = header.split(',').collect();
+    assert!(columns.contains(&"traffic_count") && !columns.contains(&"traffic"));
 }

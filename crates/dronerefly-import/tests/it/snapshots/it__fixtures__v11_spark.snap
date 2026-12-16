@@ -26,14 +26,17 @@ expression: digest(& import(stringify! (v11_spark)))
   "frames": 3042,
   "gaps": 0,
   "meta": {
+    "address": null,
     "aircraft": {
       "firmware": "3.2.43.20",
+      "manufacturer": "DJI",
       "model": "Spark",
       "name": "Profesor",
       "serial": "0BMUF9M00102DG"
     },
     "app": {
-      "name": "Android",
+      "name": null,
+      "platform": "Android",
       "version": "4.3.12"
     },
     "batteries": [
@@ -43,20 +46,25 @@ expression: digest(& import(stringify! (v11_spark)))
         "firmware": "1.0.0.85",
         "full_capacity": null,
         "health": 100,
-        "id": "Total",
+        "pack": null,
         "serial": "0C0AF9NB3303CS"
       }
     ],
-    "camera_firmware": [
-      "0.0.18.2"
+    "cameras": [
+      {
+        "firmware": "0.0.18.2",
+        "model": null,
+        "serial": null
+      }
     ],
-    "camera_serial": null,
-    "gimbal_firmware": [
-      "1.0.1.30"
+    "gimbals": [
+      {
+        "firmware": "1.0.1.30",
+        "model": null,
+        "serial": null
+      }
     ],
-    "location": null,
-    "remote_firmware": null,
-    "remote_serial": null,
+    "remote": null,
     "reported": {
       "distance": 449.17498779296875,
       "duration": 304.1,
@@ -70,7 +78,8 @@ expression: digest(& import(stringify! (v11_spark)))
       "format": "DJI flight record",
       "format_version": "11",
       "importer": "dronerefly-import 0.1.0"
-    }
+    },
+    "utc_offset": null
   },
   "phases": [
     "Ground 0.0–5.5",
@@ -81,7 +90,7 @@ expression: digest(& import(stringify! (v11_spark)))
     "Longitude",
     "HeightAboveTakeoff",
     "AltitudeMsl",
-    "VisionHeight",
+    "HeightAboveGroundMeasured",
     "Velocity(North)",
     "Velocity(East)",
     "HorizontalSpeed",
@@ -107,20 +116,20 @@ expression: digest(& import(stringify! (v11_spark)))
     "Battery(Total, CellVoltage(1))",
     "Battery(Total, CellVoltage(2))",
     "Battery(Total, CellVoltage(3))",
-    "Battery(Total, CellDeviation)",
-    "Battery(Total, FlightTimeLeft)",
+    "Battery(Total, CellImbalance)",
+    "Battery(Total, RemainingFlightTime)",
     "Battery(Total, ReturnTime)",
     "Battery(Total, ReturnCharge)",
     "Battery(Total, LandCharge)",
     "Battery(Total, LandTime)",
-    "Battery(Total, LowWarning)",
-    "Battery(Total, CriticalWarning)",
+    "Battery(Total, LowThreshold)",
+    "Battery(Total, CriticalThreshold)",
     "Stick(Roll)",
     "Stick(Pitch)",
     "Stick(Throttle)",
     "Stick(Yaw)",
     "Satellites",
-    "PositionQuality",
+    "GnssSignalLevel",
     "Obstacle(Front)",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
@@ -129,6 +138,10 @@ expression: digest(& import(stringify! (v11_spark)))
     "Derived(YawRate)"
   ],
   "states": {
+    "CameraRecording": [
+      "Off (Off)",
+      "Recording (On)"
+    ],
     "Flag(LowBattery)": [
       "Off (Off)",
       "On (On)"
@@ -144,9 +157,6 @@ expression: digest(& import(stringify! (v11_spark)))
       "Follow (Other)",
       "FPV (Other)"
     ],
-    "GoHomeStatus": [
-      "Standby (Off)"
-    ],
     "MotorsOn": [
       "On (On)",
       "Off (Off)"
@@ -155,9 +165,8 @@ expression: digest(& import(stringify! (v11_spark)))
       "On ground (On)",
       "In air (Off)"
     ],
-    "Recording": [
-      "Off (Off)",
-      "Recording (On)"
+    "ReturnHomeStatus": [
+      "Standby (Off)"
     ],
     "SignalLostAction": [
       "Return home (Other)"

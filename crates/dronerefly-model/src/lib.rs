@@ -5,8 +5,11 @@
 //! ground station of TUDSaT (channels with typed access, sampled series and states), adapted to
 //! logs that are complete when loaded: one time axis for all the frame channels, states stored as
 //! their changes, and phases and a summary computed once.
+//!
+//! The README of the crate is its specification, for any language: every channel, the conventions,
+//! the rules of what is computed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use serde::Serialize;
@@ -15,6 +18,7 @@ pub mod alerts;
 pub mod cells;
 mod channel;
 mod data;
+mod error;
 mod generated;
 mod meta;
 pub mod performance;
@@ -26,6 +30,7 @@ pub mod typed;
 
 pub use channel::*;
 pub use data::*;
+pub use error::FlightError;
 pub use meta::*;
 pub use phases::Phase;
 pub use summary::{Area, Summary};
@@ -39,7 +44,12 @@ pub struct Recording {
     pub started: bool,
     pub stopped: bool,
 }
-pub use traffic::{Traffic, TrafficReport, TRAFFIC_HOLD};
+pub use traffic::{Report, Traffic, TrafficId, TrafficReport, TrafficSource, TRAFFIC_HOLD};
+
+/// The examples of the README, run as tests
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
 
 /// One log file: one flight, which may have no takeoff or several
 #[derive(Debug, Clone, Serialize)]
@@ -48,11 +58,14 @@ pub struct FlightLog {
     pub timeline: Timeline,
     /// Sampled channels, one value per frame
     pub series: BTreeMap<Channel, Series>,
+    /// Those of `series` the log doesn't have, worked out from the others
+    pub computed: BTreeSet<Channel>,
     /// State channels, as their changes
     pub states: BTreeMap<Channel, States>,
     /// Sorted by time
     pub events: Vec<Event>,
-    /// The manned aircraft around, as reported by ADS-B, sorted by time
+    /// The records of [`Channel::Traffic`]: the aircraft around, as the drone received them,
+    /// sorted by time
     pub traffic: Vec<TrafficReport>,
     /// Over the whole log, in seconds
     pub phases: Vec<(Range<f64>, Phase)>,
@@ -106,8 +119,16 @@ impl FlightLog {
     /// Builds a flight: adds the derived channels, the phases with their takeoff and landing
     /// events, and the summary.
     ///
-    /// Panics when a series doesn't have one value per frame.
+    /// Panics when the data doesn't hold together: see [`FlightLog::try_new`], for what comes from
+    /// a file.
     pub fn new(data: FlightData) -> Self {
+        Self::try_new(data).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// Builds a flight, as [`FlightLog::new`], or tells what is wrong with its data. The derived
+    /// events given are left out, found again as on the first time.
+    pub fn try_new(data: FlightData) -> Result<Self, FlightError> {
+        error::check(&data)?;
         let FlightData {
             meta,
             timeline,
@@ -117,16 +138,11 @@ impl FlightLog {
             mut traffic,
         } = data;
         traffic.sort_by(|a, b| a.t.total_cmp(&b.t));
-        for (channel, values) in &series {
-            assert_eq!(
-                values.len(),
-                timeline.len(),
-                "{channel:?} doesn't have one value per frame"
-            );
-        }
-        derive(&timeline, &mut series);
+        events.retain(|event| event.origin == EventOrigin::Recorded);
+        let mut computed = derive(&timeline, &mut series);
         if let Some(counts) = traffic::counts(&traffic, &timeline.t) {
-            series.insert(Channel::NearbyAircraft, Series::F32(counts));
+            series.insert(Channel::TrafficCount, Series::F32(counts));
+            computed.insert(Channel::TrafficCount);
         }
 
         let airborne = phases::airborne_segments(
@@ -155,6 +171,7 @@ impl FlightLog {
                 message: None,
                 value: None,
                 count: 1,
+                origin: EventOrigin::Derived,
             });
             // A log that ends in the air has no landing
             if segment.end < timeline.len() {
@@ -165,6 +182,7 @@ impl FlightLog {
                     message: None,
                     value: None,
                     count: 1,
+                    origin: EventOrigin::Derived,
                 });
             }
         }
@@ -174,6 +192,7 @@ impl FlightLog {
             meta,
             timeline,
             series,
+            computed,
             states,
             events,
             traffic,
@@ -181,23 +200,53 @@ impl FlightLog {
             summary: Summary::default(),
         };
         log.summary = summary::summary(&log, airborne.as_deref());
-        log
+        Ok(log)
+    }
+
+    /// What the log recorded, without what the model adds: the data to build the flight again,
+    /// or to write it
+    pub fn data(&self) -> FlightData {
+        let recorded = |(channel, _): &(&Channel, &Series)| !self.computed.contains(channel);
+        let series = self.series.iter().filter(recorded);
+        let events = self.events.iter();
+        FlightData {
+            meta: self.meta.clone(),
+            timeline: self.timeline.clone(),
+            series: series.map(|(c, s)| (*c, s.clone())).collect(),
+            states: self.states.clone(),
+            events: events
+                .filter(|event| event.origin == EventOrigin::Recorded)
+                .cloned()
+                .collect(),
+            traffic: self.traffic.clone(),
+        }
     }
 
     /// The channels the flight has
     pub fn channels(&self) -> impl Iterator<Item = Channel> + '_ {
-        self.series.keys().chain(self.states.keys()).copied()
+        let traffic = (!self.traffic.is_empty()).then_some(Channel::Traffic);
+        let channels = self.series.keys().chain(self.states.keys());
+        channels.copied().chain(traffic)
     }
 
     pub fn has(&self, channel: Channel) -> bool {
-        self.series.contains_key(&channel) || self.states.contains_key(&channel)
+        match channel.info().kind {
+            ChannelKind::Sampled => self.series.contains_key(&channel),
+            ChannelKind::State => self.states.contains_key(&channel),
+            ChannelKind::Records => channel == Channel::Traffic && !self.traffic.is_empty(),
+        }
+    }
+
+    /// Whether a channel was worked out from the others, as the log doesn't have it
+    pub fn is_computed(&self, channel: Channel) -> bool {
+        self.computed.contains(&channel)
     }
 
     pub fn series(&self, channel: Channel) -> Option<&Series> {
         self.series.get(&channel)
     }
 
-    /// The last ADS-B report at or before `t`, while it holds ([`TRAFFIC_HOLD`])
+    /// The last report of the aircraft around at or before `t`, while it holds ([`TRAFFIC_HOLD`])
     pub fn traffic_at(&self, t: f64) -> Option<&TrafficReport> {
         traffic::report_at(&self.traffic, t)
     }
@@ -315,7 +364,7 @@ impl FlightLog {
     /// log from its start, one not stopped to its end
     pub fn recordings(&self) -> Vec<Recording> {
         let t = &self.timeline.t;
-        let Some(states) = self.states(Channel::Recording) else {
+        let Some(states) = self.states(Channel::CameraRecording) else {
             return Vec::new();
         };
         states
@@ -349,18 +398,98 @@ impl FlightLog {
 }
 
 /// Adds the channels computed from others, when those are there
-fn derive(timeline: &Timeline, series: &mut BTreeMap<Channel, Series>) {
-    let frames = timeline.len();
-    let get = |series: &BTreeMap<Channel, Series>, channel| series.get(&channel).cloned();
+/// Adds the channels the log doesn't have and the others tell, and returns which: a log that
+/// records one keeps its own
+fn derive(timeline: &Timeline, series: &mut BTreeMap<Channel, Series>) -> BTreeSet<Channel> {
+    /// Meters per second under which the aircraft doesn't move, and has no direction of travel
+    const STILL: f64 = 0.1;
 
+    let frames = timeline.len();
+    let mut computed = BTreeSet::new();
+    let mut add = |series: &mut BTreeMap<Channel, Series>, channel: Channel, values: Vec<f32>| {
+        let missing = !series.contains_key(&channel);
+        if missing && values.iter().any(|value| !value.is_nan()) {
+            series.insert(channel, Series::F32(values));
+            computed.insert(channel);
+        }
+    };
+    let get = |series: &BTreeMap<Channel, Series>, channel| series.get(&channel).cloned();
+    let per_frame = |value: &dyn Fn(usize) -> f64| (0..frames).map(|i| value(i) as f32).collect();
+    // The sum over time of a rate, by trapezoids: nothing across a gap nor beside a missing value
+    let integral = |rate: &Series, per: f64| {
+        let mut total = 0.0f64;
+        let sum = |i: usize| {
+            if i > 0 && !timeline.is_gap(i - 1) {
+                let (a, b) = (rate.get(i - 1), rate.get(i));
+                if !a.is_nan() && !b.is_nan() {
+                    total += (a + b) / 2.0 * (timeline.t[i] - timeline.t[i - 1]) / per;
+                }
+            }
+            total as f32
+        };
+        (0..frames).map(sum).collect::<Vec<f32>>()
+    };
+
+    if let (Some(north), Some(east)) = (
+        get(series, Channel::Velocity(Axis::North)),
+        get(series, Channel::Velocity(Axis::East)),
+    ) {
+        let speed = per_frame(&|i| north.get(i).hypot(east.get(i)));
+        add(series, Channel::HorizontalSpeed, speed);
+        let direction = per_frame(&|i| {
+            let (north, east) = (north.get(i), east.get(i));
+            if north.hypot(east) < STILL {
+                f64::NAN
+            } else {
+                east.atan2(north).to_degrees().rem_euclid(360.0)
+            }
+        });
+        add(series, Channel::DirectionOfTravel, direction);
+    }
+    if let Some(speed) = get(series, Channel::HorizontalSpeed) {
+        let traveled = integral(&speed, 1.0);
+        add(series, Channel::DistanceTraveled, traveled);
+    }
     if let (Some(h), Some(v)) = (
         get(series, Channel::HorizontalSpeed),
         get(series, Channel::VerticalSpeed),
     ) {
-        let speed = (0..frames)
-            .map(|i| h.get(i).hypot(v.get(i)) as f32)
+        let speed = per_frame(&|i| h.get(i).hypot(v.get(i)));
+        add(series, Channel::Derived(Derived::Speed3d), speed);
+    }
+
+    // Each battery: the whole one, and the packs that have cells
+    let batteries: BTreeSet<BatteryId> = series
+        .keys()
+        .filter_map(|channel| match channel {
+            Channel::Battery(id, _) => Some(*id),
+            _ => None,
+        })
+        .collect();
+    for id in batteries {
+        let cells: Vec<Series> = series
+            .iter()
+            .filter(|(channel, _)| {
+                matches!(channel, Channel::Battery(of, BatteryChannel::CellVoltage(_)) if *of == id)
+            })
+            .map(|(_, cell)| cell.clone())
             .collect();
-        series.insert(Channel::Derived(Derived::Speed3d), Series::F32(speed));
+        if cells.len() > 1 {
+            let imbalance = per_frame(&|i| {
+                let measured = cells.iter().map(|cell| cell.get(i)).filter(|v| !v.is_nan());
+                let (low, high, count) = measured.fold(
+                    (f64::INFINITY, f64::NEG_INFINITY, 0),
+                    |(low, high, count), v| (low.min(v), high.max(v), count + 1),
+                );
+                if count < 2 {
+                    f64::NAN
+                } else {
+                    high - low
+                }
+            });
+            let channel = Channel::Battery(id, BatteryChannel::CellImbalance);
+            add(series, channel, imbalance);
+        }
     }
 
     let battery = |channel| Channel::Battery(BatteryId::Total, channel);
@@ -368,62 +497,50 @@ fn derive(timeline: &Timeline, series: &mut BTreeMap<Channel, Series>) {
         get(series, battery(BatteryChannel::Voltage)),
         get(series, battery(BatteryChannel::Current)),
     ) {
-        let power: Vec<f32> = (0..frames)
-            .map(|i| (voltage.get(i) * current.get(i)) as f32)
-            .collect();
-        let mut energy = Vec::with_capacity(frames);
-        let mut total = 0.0f64;
-        for i in 0..frames {
-            if i > 0 && !timeline.is_gap(i - 1) {
-                let (a, b) = (f64::from(power[i - 1]), f64::from(power[i]));
-                if !a.is_nan() && !b.is_nan() {
-                    total += (a + b) / 2.0 * (timeline.t[i] - timeline.t[i - 1]) / 3600.0;
-                }
-            }
-            energy.push(total as f32);
-        }
-        series.insert(Channel::Derived(Derived::BatteryPower), Series::F32(power));
-        series.insert(Channel::Derived(Derived::EnergyUsed), Series::F32(energy));
+        let power = per_frame(&|i| voltage.get(i) * current.get(i));
+        add(series, Channel::Derived(Derived::BatteryPower), power);
+    }
+    if let Some(power) = get(series, Channel::Derived(Derived::BatteryPower)) {
+        let energy = integral(&power, 3600.0);
+        add(series, Channel::Derived(Derived::EnergyUsed), energy);
     }
 
-    if let (Some(lat), Some(lon), Some(pilot_lat), Some(pilot_lon)) = (
-        get(series, Channel::Latitude),
-        get(series, Channel::Longitude),
-        get(series, Channel::PilotLatitude),
-        get(series, Channel::PilotLongitude),
-    ) {
-        // NaN where either position is missing
-        let distance = (0..frames)
-            .map(|i| {
-                let aircraft = [lat.get(i), lon.get(i)];
-                let pilot = [pilot_lat.get(i), pilot_lon.get(i)];
-                summary::meters_apart(aircraft, pilot) as f32
-            })
-            .collect();
-        series.insert(
-            Channel::Derived(Derived::DistanceToPilot),
-            Series::F32(distance),
+    let distance = |series: &BTreeMap<Channel, Series>, latitude, longitude| {
+        let aircraft = (
+            get(series, Channel::Latitude)?,
+            get(series, Channel::Longitude)?,
         );
+        let other = (get(series, latitude)?, get(series, longitude)?);
+        // NaN where either position is missing
+        Some(per_frame(&|i| {
+            let aircraft = [aircraft.0.get(i), aircraft.1.get(i)];
+            summary::meters_apart(aircraft, [other.0.get(i), other.1.get(i)])
+        }))
+    };
+    if let Some(distance) = distance(series, Channel::HomeLatitude, Channel::HomeLongitude) {
+        add(series, Channel::DistanceToHome, distance);
+    }
+    if let Some(distance) = distance(series, Channel::PilotLatitude, Channel::PilotLongitude) {
+        add(series, Channel::Derived(Derived::DistanceToPilot), distance);
     }
 
     if let Some(heading) = get(series, Channel::Attitude(Angle::Yaw)) {
         // Between the frames around each, the shortest way round; none across a gap
-        let rate = (0..frames)
-            .map(|i| {
-                let (before, after) = (i.saturating_sub(1), (i + 1).min(frames - 1));
-                let dt = timeline.t[after] - timeline.t[before];
-                let gap = (before..after).any(|j| timeline.is_gap(j));
-                let turned =
-                    (heading.get(after) - heading.get(before) + 180.0).rem_euclid(360.0) - 180.0;
-                if gap || dt <= 0.0 {
-                    f32::NAN
-                } else {
-                    (turned / dt) as f32
-                }
-            })
-            .collect();
-        series.insert(Channel::Derived(Derived::YawRate), Series::F32(rate));
+        let rate = per_frame(&|i| {
+            let (before, after) = (i.saturating_sub(1), (i + 1).min(frames - 1));
+            let dt = timeline.t[after] - timeline.t[before];
+            let gap = (before..after).any(|j| timeline.is_gap(j));
+            let turned =
+                (heading.get(after) - heading.get(before) + 180.0).rem_euclid(360.0) - 180.0;
+            if gap || dt <= 0.0 {
+                f64::NAN
+            } else {
+                turned / dt
+            }
+        });
+        add(series, Channel::Derived(Derived::YawRate), rate);
     }
+    computed
 }
 
 #[cfg(test)]
@@ -476,7 +593,7 @@ mod tests {
             Channel::FlightMode,
             States::from_frames((0..frames).map(|i| match i {
                 ..300 => StateValue::new("GPS", StateCategory::Positioning),
-                300..400 => StateValue::new("Waypoints", StateCategory::Intelligent),
+                300..400 => StateValue::new("Waypoints", StateCategory::Automatic),
                 _ => StateValue::new("GPS", StateCategory::Positioning),
             })),
         );
@@ -491,9 +608,207 @@ mod tests {
                 message: None,
                 value: None,
                 count: 1,
+                origin: EventOrigin::Recorded,
             }],
             ..FlightData::default()
         })
+    }
+
+    #[test]
+    fn a_flight_built_again_from_its_own_data_is_the_same() {
+        let log = flight();
+        assert!(log.events.iter().any(|e| e.kind == EventKind::Takeoff));
+        let again = FlightLog::try_new(log.data()).unwrap();
+        // Their text: a missing value isn't equal to itself
+        assert_eq!(format!("{:?}", again.series), format!("{:?}", log.series));
+        assert_eq!(again.computed, log.computed);
+        assert_eq!(again.events, log.events);
+        assert_eq!(again.summary, log.summary);
+    }
+
+    #[test]
+    fn what_a_later_version_wrote_is_read_with_its_unknown_parts_set_aside() {
+        let event: Event = serde_json::from_str(
+            r#"{"t": 1.5, "kind": "eclipse", "severity": "info", "value": 3.0, "unit": "g/m3", "moon": 1}"#,
+        )
+        .unwrap();
+        assert_eq!(event.kind, EventKind::Unknown);
+        assert_eq!(event.value, Some((Quantity::Other, 3.0)));
+        assert_eq!((event.count, event.origin), (1, EventOrigin::Recorded));
+        let value: StateValue =
+            serde_json::from_str(r#"{"label": "Hover", "category": "hovering", "code": 7}"#)
+                .unwrap();
+        assert_eq!(value.category, StateCategory::Other);
+        let meta: LogMeta =
+            serde_json::from_str(r#"{"aircraft": {"model": "Mini"}, "pilot": "someone"}"#).unwrap();
+        assert_eq!(meta.aircraft.model.as_deref(), Some("Mini"));
+        assert_eq!(meta.batteries, []);
+    }
+
+    #[test]
+    fn what_the_log_lacks_is_worked_out_and_what_it_has_is_kept() {
+        let series = |values: [f32; 4]| Series::F32(values.to_vec());
+        let cell = |cell| Channel::Battery(BatteryId::Pack(2), BatteryChannel::CellVoltage(cell));
+        let mut data = FlightData {
+            timeline: Timeline::new(None, vec![0.0, 1.0, 2.0, 3.0]),
+            ..FlightData::default()
+        };
+        data.series.extend([
+            (Channel::Velocity(Axis::North), series([0.0, 3.0, 0.0, 0.0])),
+            (Channel::Velocity(Axis::East), series([0.0, 4.0, 2.0, 0.05])),
+            (cell(1), series([3.91, 3.90, 3.90, f32::NAN])),
+            (cell(2), series([3.95, f32::NAN, f32::NAN, f32::NAN])),
+            (cell(3), series([3.88, 3.86, f32::NAN, f32::NAN])),
+        ]);
+        let flight = FlightLog::new(data.clone());
+        let values = |channel| flight.series(channel).unwrap().iter().collect::<Vec<f64>>();
+
+        assert_eq!(values(Channel::HorizontalSpeed)[..3], [0.0, 5.0, 2.0]);
+        let direction = values(Channel::DirectionOfTravel);
+        // Still: no direction
+        assert!(direction[0].is_nan() && direction[3].is_nan());
+        assert!((direction[1] - 53.13).abs() < 0.01 && direction[2] == 90.0);
+        let traveled = values(Channel::DistanceTraveled);
+        assert_eq!(&traveled[..3], [0.0, 2.5, 6.0]);
+        // The highest cell less the lowest, of those measured: none with a single one
+        let imbalance = values(Channel::Battery(
+            BatteryId::Pack(2),
+            BatteryChannel::CellImbalance,
+        ));
+        assert!((imbalance[0] - 0.07).abs() < 1e-6 && (imbalance[1] - 0.04).abs() < 1e-6);
+        assert!(imbalance[2].is_nan() && imbalance[3].is_nan());
+        assert!(flight.is_computed(Channel::HorizontalSpeed));
+        // Built again from what was recorded: the same
+        let recorded = flight.data().series;
+        assert_eq!(format!("{recorded:?}"), format!("{:?}", data.series));
+
+        // A log with its own speed keeps it
+        let own = series([9.0; 4]);
+        data.series.insert(Channel::HorizontalSpeed, own.clone());
+        let flight = FlightLog::new(data);
+        assert_eq!(flight.series(Channel::HorizontalSpeed), Some(&own));
+        assert!(!flight.is_computed(Channel::HorizontalSpeed));
+    }
+
+    #[test]
+    fn a_video_and_a_battery_warning_are_found_in_the_states() {
+        let frames = |on: [bool; 5]| States::from_frames(on.map(StateValue::bool));
+        let mut data = FlightData {
+            timeline: Timeline::new(None, vec![0.0, 1.0, 2.0, 3.0, 4.0]),
+            ..FlightData::default()
+        };
+        data.states.extend([
+            // Recording from before the log, then a second video
+            (
+                Channel::CameraRecording,
+                frames([true, false, false, true, true]),
+            ),
+            (
+                Channel::Flag(Flag::LowBattery),
+                frames([false, false, true, true, true]),
+            ),
+        ]);
+        let flight = FlightLog::new(data);
+        let found: Vec<(f64, EventKind)> = flight.events.iter().map(|e| (e.t, e.kind)).collect();
+        assert_eq!(
+            found,
+            [
+                (0.0, EventKind::VideoStart),
+                (1.0, EventKind::VideoStop),
+                (2.0, EventKind::LowBattery),
+                (3.0, EventKind::VideoStart),
+            ]
+        );
+        assert_eq!(flight.summary.videos, 2);
+        assert!(flight.data().events.is_empty());
+    }
+
+    #[test]
+    fn the_aircraft_around_are_a_channel_of_records() {
+        let mut data = FlightData {
+            timeline: Timeline::new(None, vec![0.0, 1.0]),
+            ..FlightData::default()
+        };
+        let without = FlightLog::new(data.clone());
+        assert!(!without.has(Channel::Traffic));
+        assert_eq!(without.channels().count(), 0);
+
+        data.traffic.push(TrafficReport {
+            t: 0.5,
+            records: Vec::new(),
+        });
+        let with = FlightLog::new(data.clone());
+        assert!(with.has(Channel::Traffic));
+        let channels: Vec<Channel> = with.channels().collect();
+        assert_eq!(channels, [Channel::TrafficCount, Channel::Traffic]);
+
+        // Its records aren't values
+        data.series
+            .insert(Channel::Traffic, Series::F32(vec![0.0; 2]));
+        let error = FlightLog::try_new(data).unwrap_err();
+        assert_eq!(error, FlightError::Kind("traffic".into()));
+    }
+
+    #[test]
+    fn the_json_of_the_readme_is_read_and_written_the_same() {
+        /// Without its nulls, which mean the same as nothing
+        fn bare(value: serde_json::Value) -> serde_json::Value {
+            use serde_json::Value;
+            match value {
+                Value::Object(fields) => fields
+                    .into_iter()
+                    .filter(|(_, value)| !value.is_null())
+                    .map(|(name, value)| (name, bare(value)))
+                    .collect(),
+                Value::Array(items) => items.into_iter().map(bare).collect(),
+                value => value,
+            }
+        }
+        fn check<T: serde::de::DeserializeOwned + Serialize>(json: &str) {
+            let read: T = serde_json::from_str(json).unwrap();
+            let written = serde_json::to_value(&read).unwrap();
+            assert_eq!(
+                bare(written),
+                serde_json::from_str::<serde_json::Value>(json).unwrap()
+            );
+        }
+        let readme = include_str!("../README.md");
+        let json: Vec<&str> = readme
+            .split("```json\n")
+            .skip(1)
+            .filter_map(|rest| rest.split("```").next())
+            .collect();
+        let [event, state, traffic, meta] = json[..] else {
+            panic!("{} examples in JSON", json.len());
+        };
+        check::<Event>(event);
+        check::<StateValue>(state);
+        check::<TrafficReport>(traffic);
+        check::<LogMeta>(meta);
+    }
+
+    #[test]
+    fn what_is_written_reads_back_the_same() {
+        let mut meta = LogMeta::default();
+        meta.aircraft.serial = Some("1581F5".into());
+        meta.batteries.push(BatteryInfo {
+            id: BatteryId::Pack(2),
+            serial: None,
+            cell_count: Some(4),
+            cycle_count: None,
+            full_capacity: None,
+            health: None,
+            firmware: None,
+        });
+        meta.reported = Some(Reported {
+            photos: Some(3),
+            ..Reported::default()
+        });
+        let json = serde_json::to_string(&meta).unwrap();
+        assert_eq!(serde_json::from_str::<LogMeta>(&json).unwrap(), meta);
+        let events = flight().events;
+        let json = serde_json::to_string(&events).unwrap();
+        assert_eq!(serde_json::from_str::<Vec<Event>>(&json).unwrap(), events);
     }
 
     #[test]
@@ -643,7 +958,7 @@ mod tests {
                 gaps: Vec::new(),
             },
             states: BTreeMap::from([(
-                Channel::Recording,
+                Channel::CameraRecording,
                 States::from_frames((0..=100).map(|i| StateValue::bool(recording(i)))),
             )]),
             ..FlightData::default()

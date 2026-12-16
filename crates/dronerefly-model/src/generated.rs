@@ -1,4 +1,5 @@
-//! Events found in the channels of any log, as the apps would announce them: the changes of flight
+//! Events found in the channels of any log, as the apps would announce them: a video started or
+//! stopped and the battery warnings, which the states tell, the changes of flight
 //! mode and the steps of a return home, the home point recorded or moved, the limits changed in
 //! flight (by the pilot, or by the aircraft without GNSS), every ten percent of charge, the farthest point from home, the GNSS left unused and the
 //! signal lost.
@@ -7,8 +8,8 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use crate::{
-    BatteryChannel, BatteryId, Channel, Event, EventKind, Quantity, Series, Severity,
-    StateCategory, States, Timeline,
+    BatteryChannel, BatteryId, Channel, Event, EventKind, EventOrigin, Flag, Quantity, Series,
+    Severity, StateCategory, States, Timeline,
 };
 
 /// Seconds a flight mode holds before its change is an event: shorter, it is a flicker
@@ -71,6 +72,7 @@ pub(crate) fn events(sources: &Sources) -> Vec<Event> {
     farthest(sources, &mut events);
     gnss_unused(sources, &mut events);
     signal_lost(sources, &mut events);
+    turned_on(sources, &mut events);
     events
 }
 
@@ -82,6 +84,49 @@ fn event(t: f64, kind: EventKind, severity: Severity, message: String) -> Event 
         message: Some(message),
         value: None,
         count: 1,
+        origin: EventOrigin::Derived,
+    }
+}
+
+/// What a state tells by turning on: a video starts and stops with the camera's recording, a
+/// battery warning rises with its flag. So that a log which only has the states has the events.
+fn turned_on(sources: &Sources, events: &mut Vec<Event>) {
+    let frames = sources.timeline.len();
+    let runs = |channel: Channel| {
+        let states = sources.states.get(&channel);
+        states
+            .into_iter()
+            .flat_map(move |s| s.runs(frames))
+            .enumerate()
+    };
+    let mut push = |frame: usize, kind, severity| {
+        events.push(Event {
+            message: None,
+            ..event(sources.t(frame), kind, severity, String::new())
+        });
+    };
+    for (index, (start, _, value)) in runs(Channel::CameraRecording) {
+        match value.category {
+            StateCategory::On => push(start, EventKind::VideoStart, Severity::Info),
+            // Off from the first frame is no video stopped
+            StateCategory::Off if index > 0 => push(start, EventKind::VideoStop, Severity::Info),
+            _ => {}
+        }
+    }
+    let warnings = [
+        (Flag::LowBattery, EventKind::LowBattery, Severity::Caution),
+        (
+            Flag::CriticalBattery,
+            EventKind::CriticalBattery,
+            Severity::Critical,
+        ),
+    ];
+    for (flag, kind, severity) in warnings {
+        for (_, (start, _, value)) in runs(Channel::Flag(flag)) {
+            if value.category == StateCategory::On {
+                push(start, kind, severity);
+            }
+        }
     }
 }
 
@@ -133,7 +178,7 @@ fn flight_modes(sources: &Sources, events: &mut Vec<Event>) {
 
 /// Each step of a return home: braking or going around an obstacle calls for care
 fn return_home(sources: &Sources, events: &mut Vec<Event>) {
-    let Some(states) = sources.states.get(&Channel::GoHomeStatus) else {
+    let Some(states) = sources.states.get(&Channel::ReturnHomeStatus) else {
         return;
     };
     for (start, _, value) in held(sources, states, 0.0) {

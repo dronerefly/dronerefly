@@ -15,6 +15,7 @@ const MERGE_GROUND: f64 = 10.0;
 const MIN_AIRBORNE: f64 = 5.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Phase {
     /// On the ground, motors on or off
     Ground,

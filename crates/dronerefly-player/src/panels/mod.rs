@@ -63,7 +63,7 @@ pub const CATALOG: [(&str, &[Pane]); 4] = [
             Pane::Chart(charts::Chart::Current),
             Pane::Chart(charts::Chart::Temperature),
             Pane::Chart(charts::Chart::Cells(1)),
-            Pane::Chart(charts::Chart::CellDeviation),
+            Pane::Chart(charts::Chart::CellImbalance),
             Pane::Chart(charts::Chart::Attitude),
             Pane::Chart(charts::Chart::Gimbal),
             Pane::Chart(charts::Chart::Sticks),
@@ -269,7 +269,7 @@ impl Template {
                             Node::row(
                                 vec![
                                     Node::column(charts(&[Voltage, Current, Temperature]), &[]),
-                                    Node::column(charts(&[Cells(1), CellDeviation]), &[2.0, 1.0]),
+                                    Node::column(charts(&[Cells(1), CellImbalance]), &[2.0, 1.0]),
                                 ],
                                 &[],
                             ),

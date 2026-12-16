@@ -5,7 +5,7 @@ use std::sync::Arc;
 use dronerefly_export::Format;
 use dronerefly_import::dji::Keychains;
 use dronerefly_import::{ImportError, KeychainError, Opened};
-use dronerefly_model::{Channel, Event, EventFilter, EventKind, FlightLog};
+use dronerefly_model::{Channel, ChannelKind, Event, EventFilter, EventKind, FlightLog};
 use serde_json::{json, Value};
 
 use crate::params::{integer, number, required_number, required_string, string};
@@ -97,7 +97,7 @@ static COMMANDS: &[Command] = &[
         spec: CommandSpec {
         id: "channel_list",
         title: "List the channels",
-        summary: "The channels the open flight has, with their unit; with the ground's once the host gave them: the height above the ground and the ground's height.",
+        summary: "The channels the open flight has, with their unit and whether each was recorded or computed from the others; with the ground's once the host gave them: the height above the ground and the ground's height.",
         effects: READ,
         requires: Requires::OpenFlight,
         params: || json!({ "type": "object", "properties": {} }),
@@ -130,7 +130,7 @@ static COMMANDS: &[Command] = &[
         spec: CommandSpec {
         id: "telemetry_at",
         title: "Telemetry at a time",
-        summary: "The value of every channel at a time, the playhead when not given.",
+        summary: "The value of every channel at a time, the playhead when not given: the sampled ones in `values`, the states in `states`, and those with several records at a time, such as the aircraft around, in `records`.",
         effects: READ.union(Effects::LOG_CONTENT),
         requires: Requires::OpenFlight,
         params: || {
@@ -146,7 +146,7 @@ static COMMANDS: &[Command] = &[
         spec: CommandSpec {
         id: "event_list",
         title: "List the events",
-        summary: "Tips, warnings, photos, videos, takeoffs and landings, in a range of time.",
+        summary: "The messages of the app, photos, videos, takeoffs, landings and what else happened, in a range of time.",
         effects: READ.union(Effects::LOG_CONTENT),
         requires: Requires::OpenFlight,
         params: || {
@@ -329,8 +329,7 @@ pub(crate) fn run_of(id: &str) -> Option<&'static Run> {
 }
 
 const EVENT_KINDS: &[(&str, EventKind)] = &[
-    ("tip", EventKind::Tip),
-    ("warning", EventKind::Warning),
+    ("message", EventKind::Message),
     ("photo", EventKind::Photo),
     ("video_start", EventKind::VideoStart),
     ("video_stop", EventKind::VideoStop),
@@ -347,6 +346,7 @@ const EVENT_KINDS: &[(&str, EventKind)] = &[
     ("farthest", EventKind::Farthest),
     ("gnss_unused", EventKind::GnssUnused),
     ("signal_lost", EventKind::SignalLost),
+    ("unknown", EventKind::Unknown),
 ];
 
 fn event_kind(params: &Value) -> Result<Option<EventKind>, CommandError> {
@@ -480,6 +480,19 @@ fn flight_export(session: &Session, call: Call) -> Result<Work, CommandError> {
             ))
         }
     };
+    if let Some(channel) = channels
+        .iter()
+        .flatten()
+        .find(|channel| channel.info().kind == ChannelKind::Records)
+    {
+        return Err(CommandError::new(
+            ErrorCode::InvalidParams,
+            format!(
+                "`{}` has several records at a time, which don't fit in a row of a CSV",
+                channel.id()
+            ),
+        ));
+    }
     let serials = match call.params.get("serials") {
         None | Some(Value::Null) => true,
         Some(Value::Bool(serials)) => *serials,
@@ -539,7 +552,8 @@ fn flight_summary(session: &mut Session, _call: &Call) -> Result<Value, CommandE
 }
 
 fn channel_list(session: &mut Session, _call: &Call) -> Result<Value, CommandError> {
-    let channels: Vec<Value> = channels(session)
+    let all = channels(session);
+    let channels: Vec<Value> = all
         .channels()
         .map(|channel| {
             let info = channel.info();
@@ -549,8 +563,10 @@ fn channel_list(session: &mut Session, _call: &Call) -> Result<Value, CommandErr
                 "description": channel.description(),
                 "kind": info.kind,
                 "quantity": info.quantity,
-                "unit": info.quantity.unit(),
+                "unit": info.unit,
                 "precision": info.precision,
+                // Worked out from the other channels, as the log doesn't have it
+                "computed": all.is_computed(channel),
             })
         })
         .collect();
@@ -577,7 +593,12 @@ fn channel_values(session: &mut Session, call: &Call) -> Result<Value, CommandEr
     let Some(series) = log.series(channel) else {
         return Err(CommandError::new(
             ErrorCode::InvalidParams,
-            format!("`{id}` is a state: see telemetry_at or the summary"),
+            match channel.info().kind {
+                ChannelKind::Records => {
+                    format!("`{id}` has several records at a time: see telemetry_at")
+                }
+                _ => format!("`{id}` is a state: see telemetry_at or the summary"),
+            },
         ));
     };
     let t = &log.flight.timeline.t;
@@ -593,7 +614,7 @@ fn channel_values(session: &mut Session, call: &Call) -> Result<Value, CommandEr
     let picked = reduce(&frames, max_points, |i| series.get(i));
     Ok(json!({
         "channel": id,
-        "unit": channel.info().quantity.unit(),
+        "unit": channel.info().unit,
         "t": picked.iter().map(|i| t[*i]).collect::<Vec<_>>(),
         // NaN, a missing value, is null in JSON
         "values": picked.iter().map(|i| series.get(*i)).collect::<Vec<_>>(),
@@ -645,12 +666,17 @@ fn telemetry_at(session: &mut Session, call: &Call) -> Result<Value, CommandErro
             Some((channel.id(), json!(state.label)))
         })
         .collect();
+    let mut records = serde_json::Map::new();
+    if let Some(report) = log.traffic_at(t) {
+        records.insert(Channel::Traffic.id(), json!(report.records));
+    }
     Ok(json!({
         "t": t,
         "date_time": log.timeline.date_time(t),
         "phase": log.phase_at(t),
         "values": values,
         "states": states,
+        "records": records,
     }))
 }
 
@@ -661,10 +687,8 @@ fn event_json(event: &Event) -> Value {
         "severity": event.severity,
         // The value written in its SI unit, and given apart for a reader to convert it
         "message": event.text(|quantity, value| format!("{value:.0} {}", quantity.unit())),
-        "value": event.value.map(|(quantity, value)| json!({
-            "value": value,
-            "unit": quantity.unit(),
-        })),
+        "value": event.value.map(|(_, value)| value),
+        "unit": event.value.map(|(quantity, _)| quantity.unit()),
         // The photos of a series, 1 for the other events
         "count": event.count,
     })

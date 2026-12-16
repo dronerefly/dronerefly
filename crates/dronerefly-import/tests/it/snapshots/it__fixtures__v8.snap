@@ -28,14 +28,17 @@ expression: digest(& import(stringify! (v8)))
   "frames": 8984,
   "gaps": 20,
   "meta": {
+    "address": null,
     "aircraft": {
       "firmware": "87.10.1.3",
-      "model": "Phantom4",
+      "manufacturer": "DJI",
+      "model": "Phantom 4",
       "name": "Trollcopter",
       "serial": "07JDD4E0010227"
     },
     "app": {
-      "name": "IOS",
+      "name": null,
+      "platform": "iOS",
       "version": "3.0.1"
     },
     "batteries": [
@@ -45,21 +48,30 @@ expression: digest(& import(stringify! (v8)))
         "firmware": "45.0.0.2",
         "full_capacity": 5458,
         "health": 100,
-        "id": "Total",
+        "pack": null,
         "serial": "082AD4J03109KR"
       }
     ],
-    "camera_firmware": [
-      "116.19.13.1"
+    "cameras": [
+      {
+        "firmware": "116.19.13.1",
+        "model": null,
+        "serial": "07RDD4P0S301H6"
+      }
     ],
-    "camera_serial": "07RDD4P0S301H6",
-    "gimbal_firmware": [
-      "40.12.50.1",
-      "0.0.2.1"
+    "gimbals": [
+      {
+        "firmware": "40.12.50.1",
+        "model": null,
+        "serial": null
+      },
+      {
+        "firmware": "0.0.2.1",
+        "model": null,
+        "serial": null
+      }
     ],
-    "location": null,
-    "remote_firmware": null,
-    "remote_serial": null,
+    "remote": null,
     "reported": {
       "distance": 3295.107421875,
       "duration": 954.3,
@@ -73,7 +85,8 @@ expression: digest(& import(stringify! (v8)))
       "format": "DJI flight record",
       "format_version": "8",
       "importer": "dronerefly-import 0.1.0"
-    }
+    },
+    "utc_offset": null
   },
   "phases": [
     "Ground 0.0–3.6",
@@ -84,7 +97,7 @@ expression: digest(& import(stringify! (v8)))
     "Longitude",
     "HeightAboveTakeoff",
     "AltitudeMsl",
-    "VisionHeight",
+    "HeightAboveGroundMeasured",
     "Velocity(North)",
     "Velocity(East)",
     "HorizontalSpeed",
@@ -113,20 +126,20 @@ expression: digest(& import(stringify! (v8)))
     "Battery(Total, CellVoltage(2))",
     "Battery(Total, CellVoltage(3))",
     "Battery(Total, CellVoltage(4))",
-    "Battery(Total, CellDeviation)",
-    "Battery(Total, FlightTimeLeft)",
+    "Battery(Total, CellImbalance)",
+    "Battery(Total, RemainingFlightTime)",
     "Battery(Total, ReturnTime)",
     "Battery(Total, ReturnCharge)",
     "Battery(Total, LandCharge)",
     "Battery(Total, LandTime)",
-    "Battery(Total, LowWarning)",
-    "Battery(Total, CriticalWarning)",
+    "Battery(Total, LowThreshold)",
+    "Battery(Total, CriticalThreshold)",
     "Stick(Roll)",
     "Stick(Pitch)",
     "Stick(Throttle)",
     "Stick(Yaw)",
     "Satellites",
-    "PositionQuality",
+    "GnssSignalLevel",
     "Obstacle(Front)",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
@@ -135,6 +148,10 @@ expression: digest(& import(stringify! (v8)))
     "Derived(YawRate)"
   ],
   "states": {
+    "CameraRecording": [
+      "Off (Off)",
+      "Recording (On)"
+    ],
     "Flag(CompassError)": [
       "Off (Off)",
       "On (On)"
@@ -151,9 +168,6 @@ expression: digest(& import(stringify! (v8)))
     "GimbalMode": [
       "Follow (Other)"
     ],
-    "GoHomeStatus": [
-      "Standby (Off)"
-    ],
     "MotorsOn": [
       "On (On)"
     ],
@@ -161,9 +175,8 @@ expression: digest(& import(stringify! (v8)))
       "On ground (On)",
       "In air (Off)"
     ],
-    "Recording": [
-      "Off (Off)",
-      "Recording (On)"
+    "ReturnHomeStatus": [
+      "Standby (Off)"
     ],
     "SignalLostAction": [
       "Hover (Other)"

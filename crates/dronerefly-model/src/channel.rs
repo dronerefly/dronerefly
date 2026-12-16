@@ -1,7 +1,12 @@
 //! What a flight records, named in words that apply to any drone: the log formats map their own
 //! fields to these channels.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+pub use custom::{CustomChannel, CustomError};
+
+mod custom;
+mod ids;
 
 /// A value recorded over a flight
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -17,7 +22,7 @@ pub enum Channel {
     /// Meters above sea level
     AltitudeMsl,
     /// Meters above the ground measured by the downward sensors, NaN out of their range
-    VisionHeight,
+    HeightAboveGroundMeasured,
 
     // Motion
     /// Meters per second along an axis
@@ -67,32 +72,34 @@ pub enum Channel {
     // Navigation
     Satellites,
     /// From 0 (no position) to 5
-    PositionQuality,
+    GnssSignalLevel,
     Rtk(RtkChannel),
 
     // Environment
     /// Meters per second
     WindSpeed,
+    /// Degrees clockwise from north, where the wind comes from
+    WindDirection,
 
     // Obstacles
     /// Meters to the nearest obstacle, NaN out of range
     Obstacle(Direction),
-    /// Manned aircraft received by ADS-B, from the last report while it holds
-    NearbyAircraft,
+    /// Aircraft around the drone it receives, from the last report while it holds
+    TrafficCount,
+    /// The aircraft around themselves, each with its position: see [`crate::Traffic`]
+    Traffic,
 
     // States
     FlightMode,
-    GoHomeStatus,
+    ReturnHomeStatus,
     MotorsOn,
     OnGround,
     GimbalMode,
     /// Whether the camera records a video
-    Recording,
+    CameraRecording,
     RemoteModeSwitch,
     PositionSource,
     RtkSolution,
-    /// The direction the wind comes from
-    WindDirection,
     /// Why the aircraft doesn't use its GNSS position, off while it does
     GnssUnused,
     /// Why the motors failed to start, off while they didn't
@@ -100,13 +107,16 @@ pub enum Channel {
     /// Why the motors failed, off while they didn't
     MotorFailure,
     /// What is wrong with the camera's storage, off while it is sound
-    StorageState,
+    CameraStorageState,
     /// What the aircraft does when it loses the remote, as set
     SignalLostAction,
     Flag(Flag),
 
     /// Computed from other channels when the model is built
     Derived(Derived),
+
+    /// A channel this version doesn't know, as the file it comes from describes it
+    Custom(&'static CustomChannel),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -123,8 +133,9 @@ pub enum Angle {
 }
 
 /// The whole battery, or one of the packs of a drone with two
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BatteryId {
+    #[default]
     Total,
     Pack(u8),
 }
@@ -144,9 +155,9 @@ pub enum BatteryChannel {
     /// Volts of a cell, from 1
     CellVoltage(u8),
     /// Volts between the highest and the lowest cell
-    CellDeviation,
+    CellImbalance,
     /// Seconds of flight left, as the aircraft estimates them
-    FlightTimeLeft,
+    RemainingFlightTime,
     /// Seconds the aircraft needs to return home
     ReturnTime,
     /// Percent of charge the aircraft needs to return home
@@ -156,9 +167,9 @@ pub enum BatteryChannel {
     /// Seconds the aircraft needs to land where it is
     LandTime,
     /// Percent of charge of the low battery warning, as the pilot set it
-    LowWarning,
+    LowThreshold,
     /// Percent of charge of the critical battery warning, as the pilot set it
-    CriticalWarning,
+    CriticalThreshold,
 }
 
 /// The sticks, named after what they do in the usual mode 2
@@ -180,6 +191,8 @@ pub enum Link {
     Uplink,
     /// From the aircraft to the remote
     Downlink,
+    /// Of a log that gives one strength, without telling which way
+    Overall,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -210,11 +223,11 @@ pub enum Flag {
     Vibrating,
     OutOfLimit,
     MotorBlocked,
-    NotEnoughForce,
+    InsufficientThrust,
     LowBattery,
     CriticalBattery,
     AvoidingObstacle,
-    Braking,
+    ObstacleBraking,
     NearDistanceLimit,
     NearHeightLimit,
     AtDistanceLimit,
@@ -245,8 +258,23 @@ pub enum Derived {
     YawRate,
 }
 
+/// A name of the code in words: `CompassError` is "Compass error"
+fn words(name: &str) -> String {
+    let mut words = String::new();
+    for (index, letter) in name.chars().enumerate() {
+        if letter.is_uppercase() && index > 0 {
+            words.push(' ');
+            words.extend(letter.to_lowercase());
+        } else {
+            words.push(letter);
+        }
+    }
+    words
+}
+
 /// What a channel measures, to show it in the user's units
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Quantity {
     /// Degrees of latitude or longitude
     Coordinate,
@@ -273,9 +301,16 @@ pub enum Quantity {
     /// Seconds
     Duration,
     Percent,
+    /// A part of a whole, 1 for all of it, negative the other way: without unit
+    Ratio,
     Count,
     /// A value from a list: flight mode, status
     State,
+    /// Records with fields of their own: the aircraft around
+    Records,
+    /// A measure of a later version: the channel tells its unit
+    #[serde(other)]
+    Other,
 }
 
 impl Quantity {
@@ -294,24 +329,60 @@ impl Quantity {
             Quantity::Energy => "Wh",
             Quantity::Duration => "s",
             Quantity::Percent => "%",
-            Quantity::Count | Quantity::State => "",
+            Quantity::Ratio
+            | Quantity::Count
+            | Quantity::State
+            | Quantity::Records
+            | Quantity::Other => "",
         }
+    }
+
+    /// What an event's value measures, from its unit in a file
+    pub fn from_unit(unit: &str) -> Quantity {
+        const MEASURES: [Quantity; 12] = [
+            Quantity::Length,
+            Quantity::Speed,
+            Quantity::Angle,
+            Quantity::AngularSpeed,
+            Quantity::Voltage,
+            Quantity::Current,
+            Quantity::Temperature,
+            Quantity::Charge,
+            Quantity::Power,
+            Quantity::Energy,
+            Quantity::Duration,
+            Quantity::Percent,
+        ];
+        let known = MEASURES
+            .into_iter()
+            .find(|quantity| quantity.unit() == unit);
+        known.unwrap_or(if unit.is_empty() {
+            Quantity::Count
+        } else {
+            Quantity::Other
+        })
     }
 }
 
 /// How a channel is stored and read
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ChannelKind {
     /// One value per frame, interpolated between frames
     Sampled,
     /// A value that holds until the next change
     State,
+    /// Any number of records at a time, each with several fields, at times of their own: kept as
+    /// the type of the channel, [`crate::FlightLog::traffic`]
+    Records,
 }
 
 /// How to show and read a channel
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChannelInfo {
     pub quantity: Quantity,
+    /// The unit values are stored in
+    pub unit: &'static str,
     pub kind: ChannelKind,
     /// Decimals shown
     pub precision: u8,
@@ -325,32 +396,35 @@ impl Channel {
         let (quantity, precision) = match self {
             Latitude | Longitude | HomeLatitude | HomeLongitude | PilotLatitude
             | PilotLongitude => (Quantity::Coordinate, 7),
-            HeightAboveTakeoff | AltitudeMsl | VisionHeight | DistanceToHome | DistanceTraveled => {
-                (Quantity::Length, 1)
-            }
+            HeightAboveTakeoff
+            | AltitudeMsl
+            | HeightAboveGroundMeasured
+            | DistanceToHome
+            | DistanceTraveled => (Quantity::Length, 1),
             ReturnHomeHeight | HeightLimit => (Quantity::Length, 0),
             Velocity(_) | HorizontalSpeed | VerticalSpeed | WindSpeed => (Quantity::Speed, 1),
             DirectionOfTravel | Attitude(_) | Gimbal(_) => (Quantity::Angle, 1),
+            WindDirection => (Quantity::Angle, 0),
             Battery(_, channel) => match channel {
                 BatteryChannel::ChargeLevel => (Quantity::Percent, 0),
                 BatteryChannel::Voltage => (Quantity::Voltage, 2),
-                BatteryChannel::CellVoltage(_) | BatteryChannel::CellDeviation => {
+                BatteryChannel::CellVoltage(_) | BatteryChannel::CellImbalance => {
                     (Quantity::Voltage, 3)
                 }
                 BatteryChannel::Current => (Quantity::Current, 1),
                 BatteryChannel::Temperature => (Quantity::Temperature, 1),
                 BatteryChannel::RemainingCapacity => (Quantity::Charge, 0),
-                BatteryChannel::FlightTimeLeft
+                BatteryChannel::RemainingFlightTime
                 | BatteryChannel::ReturnTime
                 | BatteryChannel::LandTime => (Quantity::Duration, 0),
                 BatteryChannel::ReturnCharge
                 | BatteryChannel::LandCharge
-                | BatteryChannel::LowWarning
-                | BatteryChannel::CriticalWarning => (Quantity::Percent, 0),
+                | BatteryChannel::LowThreshold
+                | BatteryChannel::CriticalThreshold => (Quantity::Percent, 0),
             },
-            Stick(_) => (Quantity::Percent, 2),
+            Stick(_) => (Quantity::Ratio, 2),
             Signal(_) => (Quantity::Percent, 0),
-            Satellites | PositionQuality | NearbyAircraft => (Quantity::Count, 0),
+            Satellites | GnssSignalLevel | TrafficCount => (Quantity::Count, 0),
             Rtk(RtkChannel::Satellites) => (Quantity::Count, 0),
             Rtk(_) => (Quantity::Length, 3),
             Obstacle(_) => (Quantity::Length, 1),
@@ -363,53 +437,41 @@ impl Channel {
                 | self::Derived::GroundHeight
                 | self::Derived::DistanceToPilot,
             ) => (Quantity::Length, 1),
-            FlightMode | GoHomeStatus | MotorsOn | OnGround | GimbalMode | Recording
-            | RemoteModeSwitch | PositionSource | RtkSolution | WindDirection | GnssUnused
-            | MotorStartFailure | MotorFailure | StorageState | SignalLostAction | Flag(_) => {
+            FlightMode | ReturnHomeStatus | MotorsOn | OnGround | GimbalMode | CameraRecording
+            | RemoteModeSwitch | PositionSource | RtkSolution | GnssUnused | MotorStartFailure
+            | MotorFailure | CameraStorageState | SignalLostAction | Flag(_) => {
                 (Quantity::State, 0)
             }
+            Traffic => (Quantity::Records, 0),
+            Custom(channel) => match channel.kind() {
+                ChannelKind::Sampled => (Quantity::Other, 2),
+                ChannelKind::State => (Quantity::State, 0),
+                ChannelKind::Records => (Quantity::Records, 0),
+            },
         };
-        let kind = if quantity == Quantity::State {
-            ChannelKind::State
-        } else {
-            ChannelKind::Sampled
+        let unit = match self {
+            Custom(channel) => channel.unit(),
+            _ => quantity.unit(),
+        };
+        let kind = match quantity {
+            Quantity::State => ChannelKind::State,
+            Quantity::Records => ChannelKind::Records,
+            _ => ChannelKind::Sampled,
         };
         let wraps = matches!(
             self,
-            DirectionOfTravel | Attitude(self::Angle::Yaw) | Gimbal(self::Angle::Yaw)
+            DirectionOfTravel
+                | WindDirection
+                | Attitude(self::Angle::Yaw)
+                | Gimbal(self::Angle::Yaw)
         );
         ChannelInfo {
             quantity,
+            unit,
             kind,
             precision,
             wraps,
         }
-    }
-
-    /// Stable id for commands and exports, in snake case: `height_above_takeoff`,
-    /// `battery_1_cell_3_voltage`, `flag_compass_error`
-    pub fn id(&self) -> String {
-        let label = match self {
-            Channel::Flag(_) => format!("flag {}", self.label()),
-            Channel::Attitude(_) => format!("attitude {}", self.label()),
-            Channel::Derived(_) => self.label().replace("3D", "3d"),
-            _ => self.label(),
-        };
-        let mut id = String::new();
-        let mut previous: Option<char> = None;
-        for c in label.chars() {
-            if c.is_alphanumeric() {
-                // Words of the flags are in camel case: CompassError
-                if c.is_uppercase() && previous.is_some_and(|p| p.is_lowercase()) {
-                    id.push('_');
-                }
-                id.extend(c.to_lowercase());
-            } else if !id.is_empty() && !id.ends_with('_') {
-                id.push('_');
-            }
-            previous = Some(c);
-        }
-        id.trim_end_matches('_').to_owned()
     }
 
     /// Name shown to people, without the unit
@@ -420,7 +482,7 @@ impl Channel {
             Longitude => "Longitude".into(),
             HeightAboveTakeoff => "Height above takeoff".into(),
             AltitudeMsl => "Altitude".into(),
-            VisionHeight => "Vision height".into(),
+            HeightAboveGroundMeasured => "Measured height above ground".into(),
             Velocity(Axis::North) => "Velocity north".into(),
             Velocity(Axis::East) => "Velocity east".into(),
             HorizontalSpeed => "Horizontal speed".into(),
@@ -444,14 +506,14 @@ impl Channel {
                     BatteryChannel::Temperature => "temperature".into(),
                     BatteryChannel::RemainingCapacity => "remaining capacity".into(),
                     BatteryChannel::CellVoltage(cell) => format!("cell {cell} voltage"),
-                    BatteryChannel::CellDeviation => "cell deviation".into(),
-                    BatteryChannel::FlightTimeLeft => "flight time left".into(),
+                    BatteryChannel::CellImbalance => "cell imbalance".into(),
+                    BatteryChannel::RemainingFlightTime => "remaining flight time".into(),
                     BatteryChannel::ReturnTime => "time to return home".into(),
                     BatteryChannel::ReturnCharge => "charge to return home".into(),
                     BatteryChannel::LandCharge => "charge to land".into(),
                     BatteryChannel::LandTime => "time to land".into(),
-                    BatteryChannel::LowWarning => "low warning".into(),
-                    BatteryChannel::CriticalWarning => "critical warning".into(),
+                    BatteryChannel::LowThreshold => "low threshold".into(),
+                    BatteryChannel::CriticalThreshold => "critical threshold".into(),
                 };
                 match id {
                     BatteryId::Total => format!("Battery {channel}"),
@@ -461,21 +523,23 @@ impl Channel {
             Stick(stick) => format!("{stick:?} stick"),
             Signal(Link::Uplink) => "Uplink signal".into(),
             Signal(Link::Downlink) => "Downlink signal".into(),
+            Signal(Link::Overall) => "Signal".into(),
             Satellites => "Satellites".into(),
-            PositionQuality => "Position quality".into(),
+            GnssSignalLevel => "GNSS signal level".into(),
             Rtk(RtkChannel::LatitudeDeviation) => "RTK latitude deviation".into(),
             Rtk(RtkChannel::LongitudeDeviation) => "RTK longitude deviation".into(),
             Rtk(RtkChannel::AltitudeDeviation) => "RTK altitude deviation".into(),
             Rtk(RtkChannel::Satellites) => "RTK satellites".into(),
             WindSpeed => "Wind speed".into(),
-            NearbyAircraft => "Nearby aircraft".into(),
+            TrafficCount => "Nearby aircraft".into(),
+            Traffic => "Traffic".into(),
             Obstacle(direction) => format!("Obstacle {}", format!("{direction:?}").to_lowercase()),
             FlightMode => "Flight mode".into(),
-            GoHomeStatus => "Go home status".into(),
+            ReturnHomeStatus => "Return home status".into(),
             MotorsOn => "Motors on".into(),
             OnGround => "On ground".into(),
             GimbalMode => "Gimbal mode".into(),
-            Recording => "Recording".into(),
+            CameraRecording => "Camera recording".into(),
             RemoteModeSwitch => "Mode switch".into(),
             PositionSource => "Position source".into(),
             RtkSolution => "RTK solution".into(),
@@ -483,16 +547,17 @@ impl Channel {
             GnssUnused => "GNSS unused".into(),
             MotorStartFailure => "Motor start failure".into(),
             MotorFailure => "Motor failure".into(),
-            StorageState => "Storage".into(),
+            CameraStorageState => "Camera storage".into(),
             SignalLostAction => "Signal lost action".into(),
-            Flag(flag) => format!("{flag:?}"),
+            Flag(flag) => words(&format!("{flag:?}")),
             Derived(self::Derived::Speed3d) => "3D speed".into(),
             Derived(self::Derived::BatteryPower) => "Battery power".into(),
             Derived(self::Derived::EnergyUsed) => "Energy used".into(),
             Derived(self::Derived::HeightAboveGround) => "Height above ground".into(),
-            Derived(self::Derived::GroundHeight) => "Ground height".into(),
+            Derived(self::Derived::GroundHeight) => "Ground height above takeoff".into(),
             Derived(self::Derived::DistanceToPilot) => "Distance to pilot".into(),
             Derived(self::Derived::YawRate) => "Yaw rate".into(),
+            Custom(channel) => channel.label().into(),
         }
     }
 
@@ -505,8 +570,8 @@ impl Channel {
             }
             HeightAboveTakeoff => "How high the aircraft is above the point it took off from.",
             AltitudeMsl => "How high the aircraft is above sea level.",
-            VisionHeight => {
-                "The height over the ground measured by the downward sensors; empty out of their \
+            HeightAboveGroundMeasured => {
+                "The height above the ground measured by the downward sensors; empty out of their \
                  range."
             }
             Velocity(Axis::North) => "The speed toward the north, negative toward the south.",
@@ -542,19 +607,19 @@ impl Channel {
                 BatteryChannel::Temperature => "The battery's temperature.",
                 BatteryChannel::RemainingCapacity => "The charge left, in milliampere-hours.",
                 BatteryChannel::CellVoltage(_) => "The voltage of one cell of the battery.",
-                BatteryChannel::CellDeviation => {
+                BatteryChannel::CellImbalance => {
                     "The voltage between the highest and the lowest cell: a high one means an \
                      unbalanced battery."
                 }
-                BatteryChannel::FlightTimeLeft => {
+                BatteryChannel::RemainingFlightTime => {
                     "The flight time left, as the aircraft estimates it."
                 }
                 BatteryChannel::ReturnTime => "The time the aircraft needs to return home.",
                 BatteryChannel::ReturnCharge => "The charge the aircraft needs to return home.",
                 BatteryChannel::LandCharge => "The charge the aircraft needs to land where it is.",
                 BatteryChannel::LandTime => "The time the aircraft needs to land where it is.",
-                BatteryChannel::LowWarning => "The charge of the low battery warning, as set.",
-                BatteryChannel::CriticalWarning => {
+                BatteryChannel::LowThreshold => "The charge under which the aircraft warns of a low battery, as set.",
+                BatteryChannel::CriticalThreshold => {
                     "The charge of the critical battery warning, as set."
                 }
             },
@@ -564,32 +629,37 @@ impl Channel {
             Stick(self::Stick::Yaw) => "The left stick, sideways: right positive.",
             Signal(Link::Uplink) => "The strength of the signal from the remote to the aircraft.",
             Signal(Link::Downlink) => "The strength of the signal from the aircraft to the remote.",
+            Signal(Link::Overall) => {
+                "The strength of the signal between the remote and the aircraft, when the log gives \
+                 one."
+            }
             Satellites => "The satellites the aircraft's GNSS uses.",
-            PositionQuality => "How good the position is, from 0 (none) to 5.",
+            GnssSignalLevel => "How good the GNSS signal is, from 0 (none) to 5: the bars the apps show.",
             Rtk(RtkChannel::Satellites) => "The satellites the RTK module uses.",
             Rtk(_) => "How precise the RTK position is: its standard deviation.",
             WindSpeed => "The wind's speed, as the aircraft estimates it.",
-            NearbyAircraft => "The manned aircraft the drone receives by ADS-B, kilometers around.",
+            WindDirection => "Where the wind comes from, clockwise from north.",
+            TrafficCount => "How many aircraft the drone receives around it, by ADS-B for example.",
+            Traffic => "The aircraft the drone receives around it, each with its position, its height and its heading.",
             Obstacle(_) => {
                 "How far the nearest obstacle is on this side; empty out of the sensors' range."
             }
             FlightMode => "How the aircraft flies: with GNSS, sport, attitude, returning home…",
-            GoHomeStatus => "Where the return home is at, while the aircraft returns.",
+            ReturnHomeStatus => "Where the return home is at, while the aircraft returns.",
             MotorsOn => "Whether the motors turn.",
             OnGround => "Whether the aircraft stands on the ground.",
             GimbalMode => "How the camera follows the aircraft.",
-            Recording => "Whether the camera records a video.",
+            CameraRecording => "Whether the camera records a video.",
             RemoteModeSwitch => "The position of the flight mode switch on the remote.",
             PositionSource => "Where the position comes from: GNSS, RTK, vision…",
             RtkSolution => "How the RTK position was solved: fixed, float, single…",
-            WindDirection => "Where the wind comes from.",
             GnssUnused => {
                 "Why the aircraft doesn't fly on its GNSS position: too few satellites, a \
                  compass or yaw error…"
             }
             MotorStartFailure => "Why the motors refused to start.",
             MotorFailure => "Why the motors failed.",
-            StorageState => "What is wrong with the camera's memory card: full, slow, missing…",
+            CameraStorageState => "What is wrong with the camera's memory card: full, slow, missing…",
             SignalLostAction => {
                 "What the aircraft does when it loses the remote's signal: return home, land or \
                  hover, as set."
@@ -598,11 +668,11 @@ impl Channel {
             Flag(self::Flag::Vibrating) => "The aircraft vibrates too much.",
             Flag(self::Flag::OutOfLimit) => "The aircraft is past a limit set for it.",
             Flag(self::Flag::MotorBlocked) => "A motor is blocked.",
-            Flag(self::Flag::NotEnoughForce) => "The motors can't give the thrust asked for.",
+            Flag(self::Flag::InsufficientThrust) => "The motors can't give the thrust asked for.",
             Flag(self::Flag::LowBattery) => "The charge is under the low warning.",
             Flag(self::Flag::CriticalBattery) => "The charge is under the critical warning.",
             Flag(self::Flag::AvoidingObstacle) => "The aircraft is going around an obstacle.",
-            Flag(self::Flag::Braking) => "The aircraft brakes before an obstacle.",
+            Flag(self::Flag::ObstacleBraking) => "The aircraft brakes before an obstacle.",
             Flag(self::Flag::NearDistanceLimit) => "The aircraft is near its distance limit.",
             Flag(self::Flag::NearHeightLimit) => "The aircraft is near its height limit.",
             Flag(self::Flag::AtDistanceLimit) => "The aircraft is at its distance limit.",
@@ -641,23 +711,7 @@ impl Channel {
             Derived(self::Derived::YawRate) => {
                 "How fast the nose turns, right positive, computed from the heading."
             }
+            Custom(_) => "A channel this version doesn't know, named by the file.",
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ids_are_snake_case() {
-        assert_eq!(Channel::HeightAboveTakeoff.id(), "height_above_takeoff");
-        assert_eq!(
-            Channel::Battery(BatteryId::Pack(1), BatteryChannel::CellVoltage(3)).id(),
-            "battery_1_cell_3_voltage"
-        );
-        assert_eq!(Channel::Flag(Flag::CompassError).id(), "flag_compass_error");
-        assert_eq!(Channel::Attitude(Angle::Yaw).id(), "attitude_yaw");
-        assert_eq!(Channel::Derived(Derived::Speed3d).id(), "3d_speed");
     }
 }

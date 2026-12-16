@@ -402,7 +402,9 @@ fn install_fonts(ctx: &egui::Context) {
 /// color of their own are drawn in ink. The light theme takes deeper ones, readable on white.
 pub fn channel_color(channel: Channel) -> Color32 {
     hue(match channel {
-        Channel::HeightAboveTakeoff | Channel::AltitudeMsl | Channel::VisionHeight => Hue::Blue,
+        Channel::HeightAboveTakeoff | Channel::AltitudeMsl | Channel::HeightAboveGroundMeasured => {
+            Hue::Blue
+        }
         Channel::HorizontalSpeed => Hue::Green,
         Channel::VerticalSpeed => Hue::Pink,
         Channel::Battery(_, BatteryChannel::ChargeLevel | BatteryChannel::Voltage) => Hue::Amber,
@@ -482,8 +484,8 @@ pub fn state_color(channel: Channel, value: &StateValue) -> Option<Color32> {
         Channel::OnGround => Some(if on { states::NEUTRAL } else { states::NORMAL }),
         Channel::MotorsOn => on.then_some(success()),
         // Red as the camera on the map while it records
-        Channel::Recording => on.then_some(error()),
-        Channel::GoHomeStatus => on.then_some(states::AUTOMATIC),
+        Channel::CameraRecording => on.then_some(error()),
+        Channel::ReturnHomeStatus => on.then_some(states::AUTOMATIC),
         Channel::Flag(
             Flag::CriticalBattery
             | Flag::MotorBlocked
@@ -492,13 +494,13 @@ pub fn state_color(channel: Channel, value: &StateValue) -> Option<Color32> {
             | Flag::AccelerometerOverRange,
         ) => on.then_some(error()),
         Channel::MotorStartFailure | Channel::MotorFailure => on.then_some(error()),
-        Channel::GnssUnused | Channel::StorageState => on.then_some(warning()),
+        Channel::GnssUnused | Channel::CameraStorageState => on.then_some(warning()),
         Channel::Flag(_) => on.then_some(warning()),
         _ => match value.category {
             C::Off => None,
             C::Positioning => Some(states::NORMAL),
             C::Sport | C::Attitude | C::Manual => Some(warning()),
-            C::Intelligent => Some(states::ASSISTED),
+            C::Automatic => Some(states::ASSISTED),
             C::Takeoff | C::Landing | C::ReturnHome => Some(states::AUTOMATIC),
             C::On | C::Other => Some(states::NEUTRAL),
         },

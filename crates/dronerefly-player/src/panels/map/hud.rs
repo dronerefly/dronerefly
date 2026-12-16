@@ -444,7 +444,7 @@ fn status_parts(ui: &Ui, flight: &FlightLog, t: f64, style: BarStyle) -> (Vec<Li
         parts.push(line);
     }
     if let Some(satellites) = value(flight, Channel::Satellites, t) {
-        let quality = value(flight, Channel::PositionQuality, t);
+        let quality = value(flight, Channel::GnssSignalLevel, t);
         hints.push(Hint {
             title: "Positioning",
             values: std::iter::once(("Satellites", format!("{satellites:.0}")))
@@ -462,9 +462,9 @@ fn status_parts(ui: &Ui, flight: &FlightLog, t: f64, style: BarStyle) -> (Vec<Li
             theme::mono(style.text),
             ink,
         );
-        if let Some(quality) = value(flight, Channel::PositionQuality, t) {
+        if let Some(quality) = value(flight, Channel::GnssSignalLevel, t) {
             let lit = quality.clamp(0.0, 5.0).round() as usize;
-            let color = alerts::POSITION_QUALITY
+            let color = alerts::GNSS_SIGNAL_LEVEL
                 .of(quality.round())
                 .map_or(theme::ink_2(), theme::alert);
             line.push(Piece::Gap(5.0)).push(Piece::Bars {
@@ -606,8 +606,8 @@ impl Charge {
         let level = battery(BatteryChannel::ChargeLevel)?;
         let land = battery(BatteryChannel::LandCharge);
         let home = battery(BatteryChannel::ReturnCharge);
-        let low = battery(BatteryChannel::LowWarning);
-        let critical = battery(BatteryChannel::CriticalWarning);
+        let low = battery(BatteryChannel::LowThreshold);
+        let critical = battery(BatteryChannel::CriticalThreshold);
         // Red once it can only land, or past the critical warning; amber once it must return
         // home, or past the low warning
         let charge = Channel::Battery(BatteryId::Total, BatteryChannel::ChargeLevel);
@@ -638,7 +638,7 @@ fn battery_line(
     let charge = Charge::at(flight, t)?;
     let left = value(
         flight,
-        Channel::Battery(BatteryId::Total, BatteryChannel::FlightTimeLeft),
+        Channel::Battery(BatteryId::Total, BatteryChannel::RemainingFlightTime),
         t,
     );
     if charge.land.is_none() && charge.home.is_none() && left.is_none() {

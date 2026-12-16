@@ -19,9 +19,9 @@ pub struct Timeline {
 }
 
 impl Timeline {
-    /// A timeline from the times of the frames, which must not go back
+    /// A timeline from the times of the frames, which must not go back: checked when the flight
+    /// is built
     pub fn new(start: Option<DateTime<Utc>>, t: Vec<f64>) -> Self {
-        debug_assert!(t.windows(2).all(|w| w[1] >= w[0]), "time goes back");
         let gaps = gaps(&t);
         Timeline { start, t, gaps }
     }

@@ -73,7 +73,8 @@ export interface MapOverlays {
 
 /** A server of map tiles, and the credit its terms ask for. */
 export interface TileServer {
-  /** With {z}, {x} and {y} in it */
+  /** With {z}, {x} and {y} in it; for vector tiles, it can be the address of their TileJSON
+   * instead */
   url: string;
   credit: string;
   credit_url: string;

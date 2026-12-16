@@ -18,14 +18,17 @@ expression: digest(& import(stringify! (v4)))
   "frames": 857,
   "gaps": 0,
   "meta": {
+    "address": null,
     "aircraft": {
       "firmware": null,
-      "model": "Phantom3Pro",
+      "manufacturer": "DJI",
+      "model": "Phantom 3 Pro",
       "name": "moo",
       "serial": "03Z0265508"
     },
     "app": {
-      "name": "Android",
+      "name": null,
+      "platform": "Android",
       "version": "2.4.3"
     },
     "batteries": [
@@ -35,16 +38,23 @@ expression: digest(& import(stringify! (v4)))
         "firmware": null,
         "full_capacity": 4349,
         "health": 100,
-        "id": "Total",
+        "pack": null,
         "serial": null
       }
     ],
-    "camera_firmware": [],
-    "camera_serial": "048LA08500",
-    "gimbal_firmware": [],
-    "location": null,
-    "remote_firmware": null,
-    "remote_serial": "04DJA64612",
+    "cameras": [
+      {
+        "firmware": null,
+        "model": null,
+        "serial": "048LA08500"
+      }
+    ],
+    "gimbals": [],
+    "remote": {
+      "firmware": null,
+      "model": null,
+      "serial": "04DJA64612"
+    },
     "reported": {
       "distance": 22.441694259643555,
       "duration": 92.941,
@@ -58,7 +68,8 @@ expression: digest(& import(stringify! (v4)))
       "format": "DJI flight record",
       "format_version": "4",
       "importer": "dronerefly-import 0.1.0"
-    }
+    },
+    "utc_offset": null
   },
   "phases": [
     "Ground 0.0–2.8",
@@ -70,7 +81,7 @@ expression: digest(& import(stringify! (v4)))
     "Longitude",
     "HeightAboveTakeoff",
     "AltitudeMsl",
-    "VisionHeight",
+    "HeightAboveGroundMeasured",
     "Velocity(North)",
     "Velocity(East)",
     "HorizontalSpeed",
@@ -93,35 +104,35 @@ expression: digest(& import(stringify! (v4)))
     "Battery(Total, CellVoltage(2))",
     "Battery(Total, CellVoltage(3))",
     "Battery(Total, CellVoltage(4))",
-    "Battery(Total, CellDeviation)",
-    "Battery(Total, FlightTimeLeft)",
+    "Battery(Total, CellImbalance)",
+    "Battery(Total, RemainingFlightTime)",
     "Battery(Total, ReturnTime)",
     "Battery(Total, ReturnCharge)",
     "Battery(Total, LandCharge)",
     "Battery(Total, LandTime)",
-    "Battery(Total, LowWarning)",
-    "Battery(Total, CriticalWarning)",
+    "Battery(Total, LowThreshold)",
+    "Battery(Total, CriticalThreshold)",
     "Stick(Roll)",
     "Stick(Pitch)",
     "Stick(Throttle)",
     "Stick(Yaw)",
     "Satellites",
-    "PositionQuality",
+    "GnssSignalLevel",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
     "Derived(EnergyUsed)",
     "Derived(YawRate)"
   ],
   "states": {
+    "CameraRecording": [
+      "Off (Off)"
+    ],
     "FlightMode": [
       "P-GPS (Positioning)",
       "Takeoff (Takeoff)"
     ],
     "GimbalMode": [
       "Follow (Other)"
-    ],
-    "GoHomeStatus": [
-      "Standby (Off)"
     ],
     "MotorsOn": [
       "On (On)"
@@ -130,8 +141,8 @@ expression: digest(& import(stringify! (v4)))
       "On ground (On)",
       "In air (Off)"
     ],
-    "Recording": [
-      "Off (Off)"
+    "ReturnHomeStatus": [
+      "Standby (Off)"
     ]
   },
   "summary": {

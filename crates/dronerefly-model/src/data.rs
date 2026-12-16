@@ -1,6 +1,6 @@
 //! How channels are stored: sampled series, states and events.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::Quantity;
 
@@ -57,7 +57,7 @@ impl Series {
 }
 
 /// A value of a state channel
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct StateValue {
     /// Text shown to people, the format's own name when there's no better one
     pub label: String,
@@ -91,7 +91,8 @@ impl StateValue {
 
 /// A generic category of a state value, that applies to any drone: colors and phases depend on
 /// it, not on the format's own values
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum StateCategory {
     On,
     Off,
@@ -101,11 +102,12 @@ pub enum StateCategory {
     Positioning,
     /// Faster than positioning, with less protection
     Sport,
-    Intelligent,
+    Automatic,
     Takeoff,
     Landing,
     ReturnHome,
-    /// Anything else, or unknown
+    /// Anything else, or a category of a later version
+    #[serde(other)]
     Other,
 }
 
@@ -168,20 +170,87 @@ impl States {
 }
 
 /// An instant of the flight
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "EventFields", into = "EventFields")]
 pub struct Event {
     /// Seconds since the first frame
     pub t: f64,
     pub kind: EventKind,
     pub severity: Severity,
-    /// The app's text, for tips and warnings; what the aircraft did, for an automatic action;
-    /// what happened, for an event found in the channels. A value is written in place of `{}`
+    /// The app's text, for a message; what the aircraft did, for an automatic action; what
+    /// happened, for an event found in the channels. A value is written in place of `{}`
     pub message: Option<String>,
-    /// A measure the message tells, stored in its SI unit, for the reader to show in theirs
+    /// A measure the message tells, stored in its SI unit, for the reader to show in theirs:
+    /// written as `value` and `unit`
     pub value: Option<(Quantity, f64)>,
     /// How many it stands for: the photos of a series, a burst or an exposure bracket, which
     /// starts at `t`; 1 for the others
     pub count: u32,
+    pub origin: EventOrigin,
+}
+
+/// An event as written in a file
+#[derive(Serialize, Deserialize)]
+struct EventFields {
+    t: f64,
+    kind: EventKind,
+    severity: Severity,
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default)]
+    value: Option<f64>,
+    /// The unit of `value`, one of those of the channels
+    #[serde(default)]
+    unit: Option<String>,
+    #[serde(default = "one")]
+    count: u32,
+    #[serde(default)]
+    origin: EventOrigin,
+}
+
+impl From<EventFields> for Event {
+    fn from(fields: EventFields) -> Self {
+        let unit = fields.unit.as_deref().unwrap_or_default();
+        Event {
+            t: fields.t,
+            kind: fields.kind,
+            severity: fields.severity,
+            message: fields.message,
+            value: fields.value.map(|value| (Quantity::from_unit(unit), value)),
+            count: fields.count,
+            origin: fields.origin,
+        }
+    }
+}
+
+impl From<Event> for EventFields {
+    fn from(event: Event) -> Self {
+        EventFields {
+            t: event.t,
+            kind: event.kind,
+            severity: event.severity,
+            message: event.message,
+            value: event.value.map(|(_, value)| value),
+            unit: event.value.map(|(quantity, _)| quantity.unit().to_owned()),
+            count: event.count,
+            origin: event.origin,
+        }
+    }
+}
+
+fn one() -> u32 {
+    1
+}
+
+/// Where an event comes from
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventOrigin {
+    /// Given by the importer
+    #[default]
+    Recorded,
+    /// Found in the channels when the flight is built, and again each time it is
+    Derived,
 }
 
 impl Event {
@@ -195,10 +264,11 @@ impl Event {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum EventKind {
-    Tip,
-    Warning,
+    /// A text of the app for the pilot: its severity tells a tip from a warning
+    Message,
     Photo,
     VideoStart,
     VideoStop,
@@ -225,9 +295,13 @@ pub enum EventKind {
     /// What the aircraft did by itself: return home or land on a low battery, a lost signal, a
     /// failure; the message tells which
     AutomaticAction,
+    /// A kind of a later version
+    #[serde(other)]
+    Unknown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Severity {
     Info,
     Caution,

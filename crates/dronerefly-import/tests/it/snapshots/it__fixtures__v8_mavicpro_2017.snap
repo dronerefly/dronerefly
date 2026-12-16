@@ -28,14 +28,17 @@ expression: digest(& import(stringify! (v8_mavicpro_2017)))
   "frames": 4515,
   "gaps": 0,
   "meta": {
+    "address": null,
     "aircraft": {
       "firmware": "13.30.2.3",
-      "model": "MavicPro",
+      "manufacturer": "DJI",
+      "model": "Mavic Pro",
       "name": "DF020",
       "serial": "08RDE5F001007H"
     },
     "app": {
-      "name": "IOS",
+      "name": null,
+      "platform": "iOS",
       "version": "4.1.5"
     },
     "batteries": [
@@ -45,20 +48,25 @@ expression: digest(& import(stringify! (v8_mavicpro_2017)))
         "firmware": "24.7.0.1",
         "full_capacity": 3662,
         "health": null,
-        "id": "Total",
+        "pack": null,
         "serial": "093AE5J0320485"
       }
     ],
-    "camera_firmware": [
-      "253.21.2.2"
+    "cameras": [
+      {
+        "firmware": "253.21.2.2",
+        "model": null,
+        "serial": "08TLE4700X0040"
+      }
     ],
-    "camera_serial": "08TLE4700X0040",
-    "gimbal_firmware": [
-      "1.12.50.1"
+    "gimbals": [
+      {
+        "firmware": "1.12.50.1",
+        "model": null,
+        "serial": null
+      }
     ],
-    "location": null,
-    "remote_firmware": null,
-    "remote_serial": null,
+    "remote": null,
     "reported": {
       "distance": 2073.08203125,
       "duration": 451.8,
@@ -72,7 +80,8 @@ expression: digest(& import(stringify! (v8_mavicpro_2017)))
       "format": "DJI flight record",
       "format_version": "8",
       "importer": "dronerefly-import 0.1.0"
-    }
+    },
+    "utc_offset": null
   },
   "phases": [
     "Ground 0.0–1.9",
@@ -85,7 +94,7 @@ expression: digest(& import(stringify! (v8_mavicpro_2017)))
     "Longitude",
     "HeightAboveTakeoff",
     "AltitudeMsl",
-    "VisionHeight",
+    "HeightAboveGroundMeasured",
     "Velocity(North)",
     "Velocity(East)",
     "HorizontalSpeed",
@@ -110,20 +119,20 @@ expression: digest(& import(stringify! (v8_mavicpro_2017)))
     "Battery(Total, CellVoltage(1))",
     "Battery(Total, CellVoltage(2))",
     "Battery(Total, CellVoltage(3))",
-    "Battery(Total, CellDeviation)",
-    "Battery(Total, FlightTimeLeft)",
+    "Battery(Total, CellImbalance)",
+    "Battery(Total, RemainingFlightTime)",
     "Battery(Total, ReturnTime)",
     "Battery(Total, ReturnCharge)",
     "Battery(Total, LandCharge)",
     "Battery(Total, LandTime)",
-    "Battery(Total, LowWarning)",
-    "Battery(Total, CriticalWarning)",
+    "Battery(Total, LowThreshold)",
+    "Battery(Total, CriticalThreshold)",
     "Stick(Roll)",
     "Stick(Pitch)",
     "Stick(Throttle)",
     "Stick(Yaw)",
     "Satellites",
-    "PositionQuality",
+    "GnssSignalLevel",
     "Obstacle(Front)",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
@@ -131,11 +140,11 @@ expression: digest(& import(stringify! (v8_mavicpro_2017)))
     "Derived(YawRate)"
   ],
   "states": {
-    "Flag(AtDistanceLimit)": [
+    "CameraRecording": [
       "Off (Off)",
-      "On (On)"
+      "Recording (On)"
     ],
-    "Flag(Braking)": [
+    "Flag(AtDistanceLimit)": [
       "Off (Off)",
       "On (On)"
     ],
@@ -147,23 +156,21 @@ expression: digest(& import(stringify! (v8_mavicpro_2017)))
       "Off (Off)",
       "On (On)"
     ],
+    "Flag(ObstacleBraking)": [
+      "Off (Off)",
+      "On (On)"
+    ],
     "FlightMode": [
       "Takeoff (Takeoff)",
       "P-GPS (Positioning)",
       "Joystick (Positioning)",
-      "TapFly (Intelligent)",
+      "TapFly (Automatic)",
       "Go home (ReturnHome)",
       "Landing (Landing)"
     ],
     "GimbalMode": [
       "Follow (Other)",
       "Free (Other)"
-    ],
-    "GoHomeStatus": [
-      "Standby (Off)",
-      "Aligning (On)",
-      "Ascending (On)",
-      "Cruising (On)"
     ],
     "MotorsOn": [
       "On (On)"
@@ -172,9 +179,11 @@ expression: digest(& import(stringify! (v8_mavicpro_2017)))
       "On ground (On)",
       "In air (Off)"
     ],
-    "Recording": [
-      "Off (Off)",
-      "Recording (On)"
+    "ReturnHomeStatus": [
+      "Standby (Off)",
+      "Aligning (On)",
+      "Ascending (On)",
+      "Cruising (On)"
     ],
     "SignalLostAction": [
       "Unknown (Other)",

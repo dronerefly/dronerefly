@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use dji_log_parser::frame::Frame;
-use dji_log_parser::layout::details::Details;
+use dji_log_parser::layout::details::{Details, Platform, ProductType};
+use dji_log_parser::record::adsb_flight_data::AltitudeType;
 use dji_log_parser::record::camera::SDCardState;
 use dji_log_parser::record::gimbal::GimbalMode;
 use dji_log_parser::record::mc_param::FailSafeProtectionType;
@@ -19,9 +20,10 @@ use dji_log_parser::record::rc_display_field::RCModeSwitch;
 use dji_log_parser::record::rtk_difference::RtkSolution;
 use dji_log_parser::DJILog;
 use dronerefly_model::{
-    Aircraft, Angle, App, Axis, BatteryChannel, BatteryId, BatteryInfo, Channel, Direction, Event,
-    EventKind, Flag, FlightData, FlightLog, Link, LogMeta, Reported, RtkChannel, Series, Severity,
-    Source, StateCategory, StateValue, States, Stick, Timeline, Traffic, TrafficReport,
+    Aircraft, Angle, App, Axis, BatteryChannel, BatteryId, BatteryInfo, Channel, Device, Direction,
+    Event, EventKind, EventOrigin, Flag, FlightData, FlightLog, Link, LogMeta, Reported,
+    RtkChannel, Series, Severity, Source, StateCategory, StateValue, States, Stick, Timeline,
+    Traffic, TrafficId, TrafficReport, TrafficSource,
 };
 
 use crate::{Confidence, ImportContext, ImportError, Importer, Needs};
@@ -74,7 +76,7 @@ impl Importer for DjiImporter {
         let frames = log
             .frames(ctx.keychains.clone())
             .map_err(|error| ImportError::Parse(error.to_string()))?;
-        Ok(flight_log(&log, &frames))
+        flight_log(&log, &frames)
     }
 }
 
@@ -83,8 +85,8 @@ fn parse(bytes: &[u8]) -> Result<DJILog, ImportError> {
 }
 
 /// The flight of a parsed log and its frames, for callers that already have them
-pub fn flight_log(log: &DJILog, frames: &[Frame]) -> FlightLog {
-    FlightLog::new(FlightData {
+pub fn flight_log(log: &DJILog, frames: &[Frame]) -> Result<FlightLog, ImportError> {
+    FlightLog::try_new(FlightData {
         meta: meta(log, frames),
         timeline: timeline(frames, &log.details),
         series: series(frames),
@@ -92,6 +94,7 @@ pub fn flight_log(log: &DJILog, frames: &[Frame]) -> FlightLog {
         events: events(frames),
         traffic: traffic(frames),
     })
+    .map_err(|error| ImportError::Parse(error.to_string()))
 }
 
 fn timeline(frames: &[Frame], details: &Details) -> Timeline {
@@ -186,7 +189,7 @@ fn series(frames: &[Frame]) -> BTreeMap<Channel, Series> {
         Some(home) if f.home.altitude == 0.0 => f.osd.height + home,
         _ => f.osd.altitude,
     });
-    f32s(Channel::VisionHeight, &|f| {
+    f32s(Channel::HeightAboveGroundMeasured, &|f| {
         nan_if(f.osd.vps_height <= 0.0, f.osd.vps_height)
     });
 
@@ -247,7 +250,7 @@ fn series(frames: &[Frame]) -> BTreeMap<Channel, Series> {
     // What the aircraft works out from the charge, and the warnings the pilot set: 0 when the
     // log doesn't give them
     f32s(
-        total(BatteryChannel::FlightTimeLeft),
+        total(BatteryChannel::RemainingFlightTime),
         &battery(|f| given(f.battery.useful_time.map(f32::from))),
     );
     f32s(
@@ -267,15 +270,15 @@ fn series(frames: &[Frame]) -> BTreeMap<Channel, Series> {
         &battery(|f| given(f.battery.land_time.map(f32::from))),
     );
     f32s(
-        total(BatteryChannel::LowWarning),
+        total(BatteryChannel::LowThreshold),
         &battery(|f| given(f.battery.low_warning.map(f32::from))),
     );
     f32s(
-        total(BatteryChannel::CriticalWarning),
+        total(BatteryChannel::CriticalThreshold),
         &battery(|f| given(f.battery.serious_low_warning.map(f32::from))),
     );
     f32s(
-        total(BatteryChannel::CellDeviation),
+        total(BatteryChannel::CellImbalance),
         &battery(|f| {
             nan_if(
                 f.battery.is_cell_voltage_estimated,
@@ -330,23 +333,8 @@ fn series(frames: &[Frame]) -> BTreeMap<Channel, Series> {
                 nan_if(voltage <= 0.0, voltage)
             });
         }
-        // The log gives the deviation of the whole battery only, which on these aircraft is the
-        // first pack's: each pack's from its cells, as the log's is, the highest less the lowest
-        if cells > 1 {
-            f32s(id(BatteryChannel::CellDeviation), &|f| {
-                let measured = get(f)
-                    .cell_voltages
-                    .iter()
-                    .flatten()
-                    .copied()
-                    .filter(|v| *v > 0.0);
-                let (low, high, count) = measured.fold(
-                    (f32::INFINITY, f32::NEG_INFINITY, 0),
-                    |(low, high, count), v| (low.min(v), high.max(v), count + 1),
-                );
-                nan_if(count < 2, high - low)
-            });
-        }
+        // The imbalance of each pack is worked out from its cells by the model: the log gives the
+        // whole battery's only, which on these aircraft is the first pack's
     }
 
     // Remote
@@ -365,7 +353,7 @@ fn series(frames: &[Frame]) -> BTreeMap<Channel, Series> {
 
     // Navigation
     f32s(Channel::Satellites, &|f| f32::from(f.osd.gps_num));
-    f32s(Channel::PositionQuality, &|f| f32::from(f.osd.gps_level));
+    f32s(Channel::GnssSignalLevel, &|f| f32::from(f.osd.gps_level));
     f32s(Channel::Rtk(RtkChannel::LatitudeDeviation), &|f| {
         opt(f.rtk.std_latitude)
     });
@@ -381,6 +369,21 @@ fn series(frames: &[Frame]) -> BTreeMap<Channel, Series> {
 
     // Environment and obstacles
     f32s(Channel::WindSpeed, &|f| opt(f.osd.wind_speed));
+    // The log tells one of eight sectors: its middle
+    f32s(Channel::WindDirection, &|f| {
+        let sector = f.osd.wind_direction.and_then(|direction| match direction {
+            WindDirection::North => Some(0.0),
+            WindDirection::NorthEast => Some(45.0),
+            WindDirection::East => Some(90.0),
+            WindDirection::SouthEast => Some(135.0),
+            WindDirection::South => Some(180.0),
+            WindDirection::SouthWest => Some(225.0),
+            WindDirection::West => Some(270.0),
+            WindDirection::NorthWest => Some(315.0),
+            WindDirection::Unknown(_) => None,
+        });
+        opt(sector)
+    });
     f32s(Channel::Obstacle(Direction::Front), &|f| {
         opt(f.vision.front_distance)
     });
@@ -514,7 +517,7 @@ fn states(frames: &[Frame]) -> BTreeMap<Channel, States> {
     let other = |label: &str| StateValue::new(label, StateCategory::Other);
 
     add(Channel::FlightMode, &|f| f.osd.flyc_state.map(flight_mode));
-    add(Channel::GoHomeStatus, &|f| {
+    add(Channel::ReturnHomeStatus, &|f| {
         f.osd.go_home_status.map(return_home)
     });
     add(Channel::MotorsOn, &|f| {
@@ -534,7 +537,7 @@ fn states(frames: &[Frame]) -> BTreeMap<Channel, States> {
             GimbalMode::Unknown(code) => unknown(code),
         })
     });
-    add(Channel::Recording, &|f| {
+    add(Channel::CameraRecording, &|f| {
         Some(match f.camera.is_video {
             true => StateValue::new("Recording", StateCategory::On),
             false => StateValue::new("Off", StateCategory::Off),
@@ -565,22 +568,6 @@ fn states(frames: &[Frame]) -> BTreeMap<Channel, States> {
             RtkSolution::Float => other("Float"),
             RtkSolution::Fixed => other("Fixed"),
             RtkSolution::Unknown(code) => unknown(code),
-        })
-    });
-    add(Channel::WindDirection, &|f| {
-        f.osd.wind_direction.map(|direction| {
-            use WindDirection::*;
-            match direction {
-                North => other("From N"),
-                NorthEast => other("From NE"),
-                East => other("From E"),
-                SouthEast => other("From SE"),
-                South => other("From S"),
-                SouthWest => other("From SW"),
-                West => other("From W"),
-                NorthWest => other("From NW"),
-                Unknown(code) => unknown(code),
-            }
         })
     });
 
@@ -627,7 +614,7 @@ fn states(frames: &[Frame]) -> BTreeMap<Channel, States> {
             MotorFailReason::Unknown(code) => problem(format!("Unknown ({code})")),
         })
     });
-    failure(Channel::StorageState, &|f| {
+    failure(Channel::CameraStorageState, &|f| {
         f.camera.sd_card_state.map(|state| match state {
             SDCardState::Normal | SDCardState::Initialize => off(),
             SDCardState::NoCard => problem("No card".into()),
@@ -660,11 +647,11 @@ fn states(frames: &[Frame]) -> BTreeMap<Channel, States> {
         (Flag::Vibrating, |f| f.osd.is_vibrating),
         (Flag::OutOfLimit, |f| f.osd.is_out_of_limit),
         (Flag::MotorBlocked, |f| f.osd.is_motor_blocked),
-        (Flag::NotEnoughForce, |f| f.osd.is_not_enough_force),
+        (Flag::InsufficientThrust, |f| f.osd.is_not_enough_force),
         (Flag::LowBattery, |f| f.battery.is_low_warning),
         (Flag::CriticalBattery, |f| f.battery.is_serious_low_warning),
         (Flag::AvoidingObstacle, |f| f.vision.is_avoiding_obstacle),
-        (Flag::Braking, |f| f.vision.is_braking),
+        (Flag::ObstacleBraking, |f| f.vision.is_braking),
         (Flag::NearDistanceLimit, |f| f.home.is_near_distance_limit),
         (Flag::NearHeightLimit, |f| f.home.is_near_height_limit),
         (Flag::AtDistanceLimit, |f| f.vision.is_at_distance_limit),
@@ -689,15 +676,23 @@ fn states(frames: &[Frame]) -> BTreeMap<Channel, States> {
     map
 }
 
-/// The versions known, each once: two cameras alike have the same
-fn distinct(versions: [Option<String>; 2]) -> Vec<String> {
-    let mut distinct: Vec<String> = Vec::new();
-    for version in versions.into_iter().flatten() {
-        if !distinct.contains(&version) {
-            distinct.push(version);
-        }
-    }
-    distinct
+/// The cameras or the gimbals: the first with the serial number the log has, a second one when
+/// its version is known and differs, as two alike write the same twice
+fn devices(serial: Option<String>, [first, second]: [Option<String>; 2]) -> Vec<Device> {
+    let second = second.filter(|version| Some(version) != first.as_ref());
+    let devices = [
+        Device {
+            model: None,
+            serial,
+            firmware: first,
+        },
+        Device {
+            model: None,
+            serial: None,
+            firmware: second,
+        },
+    ];
+    devices.into_iter().filter_map(Device::known).collect()
 }
 
 /// The words of a name in camel case, the first capitalized: `IMUNeedCalibration` is
@@ -773,7 +768,7 @@ fn unknown(code: u8) -> StateValue {
 /// show under one name are one value: P-GPS covers three of them.
 fn flight_mode(mode: FlightMode) -> StateValue {
     use FlightMode::*;
-    use StateCategory::{Attitude, Intelligent, Landing, Positioning, ReturnHome, Sport, Takeoff};
+    use StateCategory::{Attitude, Automatic, Landing, Positioning, ReturnHome, Sport, Takeoff};
     let (label, category) = match mode {
         Manual => ("Manual", StateCategory::Manual),
         PreManual => ("Pre-manual", StateCategory::Manual),
@@ -788,23 +783,23 @@ fn flight_mode(mode: FlightMode) -> StateValue {
         GPSAttiWristband => ("Wristband", Positioning),
         Joystick => ("Joystick", Positioning),
         FPV => ("FPV", Positioning),
-        GPSCourseLock => ("Course lock", Intelligent),
-        GPSHomeLock => ("Home lock", Intelligent),
-        GPSHotPoint | POI => ("POI", Intelligent),
-        GPSWaypoint => ("Waypoints", Intelligent),
-        GPSFollowMe => ("Follow me", Intelligent),
-        ActiveTrack => ("ActiveTrack", Intelligent),
-        TrackHeadlock | QuickShot => ("QuickShot", Intelligent),
-        SmartTrack => ("Smart track", Intelligent),
-        TapFly => ("TapFly", Intelligent),
-        Draw => ("Draw", Intelligent),
-        Pano => ("Pano", Intelligent),
-        Timelapse => ("Timelapse", Intelligent),
-        TerrainTracking => ("Terrain follow", Intelligent),
-        Farming => ("Farming", Intelligent),
-        ClickGo => ("Click and go", Intelligent),
-        PalmControl => ("Palm control", Intelligent),
-        MasterShots => ("MasterShots", Intelligent),
+        GPSCourseLock => ("Course lock", Automatic),
+        GPSHomeLock => ("Home lock", Automatic),
+        GPSHotPoint | POI => ("POI", Automatic),
+        GPSWaypoint => ("Waypoints", Automatic),
+        GPSFollowMe => ("Follow me", Automatic),
+        ActiveTrack => ("ActiveTrack", Automatic),
+        TrackHeadlock | QuickShot => ("QuickShot", Automatic),
+        SmartTrack => ("Smart track", Automatic),
+        TapFly => ("TapFly", Automatic),
+        Draw => ("Draw", Automatic),
+        Pano => ("Pano", Automatic),
+        Timelapse => ("Timelapse", Automatic),
+        TerrainTracking => ("Terrain follow", Automatic),
+        Farming => ("Farming", Automatic),
+        ClickGo => ("Click and go", Automatic),
+        PalmControl => ("Palm control", Automatic),
+        MasterShots => ("MasterShots", Automatic),
         EngineStart | AssistedTakeoff | AutoTakeoff => ("Takeoff", Takeoff),
         AutoLanding | AttiLanding | ConfirmLanding | MotorStopLanding => ("Landing", Landing),
         GoHome => ("Go home", ReturnHome),
@@ -839,6 +834,7 @@ fn events(frames: &[Frame]) -> Vec<Event> {
         message: message.map(str::to_owned),
         value: None,
         count: 1,
+        origin: EventOrigin::Recorded,
     };
     let mut push = |t: f64, kind, severity, message: Option<&str>| {
         events.push(event(t, kind, severity, message))
@@ -846,34 +842,19 @@ fn events(frames: &[Frame]) -> Vec<Event> {
     let mut previous: Option<&Frame> = None;
     for frame in frames {
         let t = frame.custom.time;
-        let rose = |on: fn(&Frame) -> bool| on(frame) && !previous.is_some_and(on);
-        let fell = |on: fn(&Frame) -> bool| !on(frame) && previous.is_some_and(on);
-
         // The parser resets tips, warnings and the photo flag at each frame
         // The parser joins the messages of a frame with `; `: each is an event
         for tip in messages(&frame.app.tip) {
-            push(t, EventKind::Tip, Severity::Info, Some(tip));
+            push(t, EventKind::Message, Severity::Info, Some(tip));
         }
         for warning in messages(&frame.app.warn) {
-            push(t, EventKind::Warning, Severity::Warning, Some(warning));
+            push(t, EventKind::Message, Severity::Warning, Some(warning));
         }
         if frame.camera.is_photo {
             match photos.last_mut() {
                 Some(first) if frame.camera.continues_series => first.count += 1,
                 _ => photos.push(event(t, EventKind::Photo, Severity::Info, None)),
             }
-        }
-        if rose(|f| f.camera.is_video) {
-            push(t, EventKind::VideoStart, Severity::Info, None);
-        }
-        if fell(|f| f.camera.is_video) {
-            push(t, EventKind::VideoStop, Severity::Info, None);
-        }
-        if rose(|f| f.battery.is_low_warning) {
-            push(t, EventKind::LowBattery, Severity::Caution, None);
-        }
-        if rose(|f| f.battery.is_serious_low_warning) {
-            push(t, EventKind::CriticalBattery, Severity::Critical, None);
         }
         // The action holds until the next one: an event when it changes
         let action = |f: &Frame| f.osd.flight_action.and_then(automatic_action);
@@ -902,7 +883,7 @@ fn traffic(frames: &[Frame]) -> Vec<TrafficReport> {
             .iter()
             .rev()
             .take_while(|r| t - r.t <= RECENT)
-            .flat_map(|r| r.aircraft.iter())
+            .flat_map(|r| r.records.iter())
             .collect();
         let aircraft = frame
             .adsb
@@ -916,56 +897,78 @@ fn traffic(frames: &[Frame]) -> Vec<TrafficReport> {
                 let nearest = || {
                     recent
                         .iter()
-                        .filter(|seen| seen.icao.starts_with(&prefix))
+                        .filter(|seen| seen.id.starts_with(&prefix))
                         .min_by(|x, y| {
                             let d = |s: &Traffic| {
                                 (s.latitude - a.latitude).hypot(s.longitude - a.longitude)
                             };
                             d(x).total_cmp(&d(y))
                         })
-                        .map(|seen| seen.icao.clone())
+                        .map(|seen| seen.id.clone())
                 };
-                let icao = if index == 0 {
+                let id = if index == 0 {
                     nearest().unwrap_or(raw)
                 } else {
                     raw
                 };
                 Traffic {
-                    icao,
+                    id,
+                    id_type: TrafficId::Icao,
+                    source: Some(TrafficSource::AdsB),
                     latitude: a.latitude,
                     longitude: a.longitude,
-                    relative_altitude: f64::from(a.relative_altitude),
-                    altitude: a.altitude.map(f64::from),
-                    heading: f64::from(a.heading),
-                    speed: a.speed.map(f64::from),
-                    distance: f64::from(a.distance),
-                    warning_level: a.warning_level,
+                    height_above_drone: Some(f64::from(a.relative_altitude)),
+                    // The only reference of the model: the ellipsoid is tens of meters away from it
+                    altitude_msl: a
+                        .altitude
+                        .filter(|_| a.altitude_type == Some(AltitudeType::SeaLevel))
+                        .map(f64::from),
+                    heading: Some(f64::from(yaw(a.heading))),
+                    horizontal_speed: a.speed.map(f64::from),
+                    distance: Some(f64::from(a.distance)),
+                    severity: Some(collision_risk(a.warning_level)),
                 }
             })
             .collect();
-        reports.push(TrafficReport { t, aircraft });
+        reports.push(TrafficReport {
+            t,
+            records: aircraft,
+        });
     }
     // An address still broken: the one of the log with the same first five characters, when a
     // single one has them; else its broken character shown as `?`
     let is_address = |icao: &str| icao.len() == 6 && icao.chars().all(|c| c.is_ascii_hexdigit());
     let addresses: std::collections::BTreeSet<String> = reports
         .iter()
-        .flat_map(|r| r.aircraft.iter())
-        .map(|a| a.icao.clone())
+        .flat_map(|r| r.records.iter())
+        .map(|a| a.id.clone())
         .filter(|icao| is_address(icao))
         .collect();
-    for aircraft in reports.iter_mut().flat_map(|r| r.aircraft.iter_mut()) {
-        if is_address(&aircraft.icao) {
+    for aircraft in reports.iter_mut().flat_map(|r| r.records.iter_mut()) {
+        if is_address(&aircraft.id) {
             continue;
         }
-        let prefix: String = aircraft.icao.chars().take(5).collect();
+        let prefix: String = aircraft.id.chars().take(5).collect();
         let mut same = addresses.iter().filter(|icao| icao.starts_with(&prefix));
-        aircraft.icao = match (same.next(), same.next()) {
+        aircraft.id = match (same.next(), same.next()) {
             (Some(icao), None) => icao.clone(),
-            _ => format!("{prefix}?"),
+            _ => {
+                aircraft.id_type = TrafficId::Other;
+                format!("{prefix}?")
+            }
         };
     }
     reports
+}
+
+/// The risk of an aircraft around from its level of warning, 0 to 4: from 2 the app tells to
+/// descend, and from 3 the aircraft is about to pass very close
+fn collision_risk(level: u8) -> Severity {
+    match level {
+        0 | 1 => Severity::Info,
+        2 => Severity::Warning,
+        _ => Severity::Critical,
+    }
 }
 
 /// The messages the parser joined in one text, but the changes of flight mode it adds itself
@@ -974,6 +977,116 @@ fn messages(text: &str) -> impl Iterator<Item = &str> {
     text.split("; ")
         .map(str::trim)
         .filter(|m| !m.is_empty() && !m.starts_with("Flight mode changed to "))
+}
+
+/// The model of the aircraft under its commercial name, none when the log has none. Flights are
+/// grouped by it: a name given here never changes, whatever the parser calls the model.
+fn model(product: &ProductType) -> Option<String> {
+    let name = match product {
+        ProductType::None => return None,
+        ProductType::Inspire1 => "Inspire 1",
+        ProductType::Phantom3Standard => "Phantom 3 Standard",
+        ProductType::Phantom3Advanced => "Phantom 3 Advanced",
+        ProductType::Phantom3Pro => "Phantom 3 Pro",
+        ProductType::OSMO => "Osmo",
+        ProductType::Matrice100 => "Matrice 100",
+        ProductType::Phantom4 => "Phantom 4",
+        ProductType::LB2 => "Lightbridge 2",
+        ProductType::Inspire1Pro => "Inspire 1 Pro",
+        ProductType::A3 => "A3",
+        ProductType::Matrice600 => "Matrice 600",
+        ProductType::Phantom34K => "Phantom 3 4K",
+        ProductType::MavicPro => "Mavic Pro",
+        ProductType::ZenmuseXT => "Zenmuse XT",
+        ProductType::Inspire1RAW => "Inspire 1 RAW",
+        ProductType::A2 => "A2",
+        ProductType::Inspire2 => "Inspire 2",
+        ProductType::OSMOPro => "Osmo Pro",
+        ProductType::OSMORaw => "Osmo RAW",
+        ProductType::OSMOPlus => "Osmo Plus",
+        ProductType::Mavic => "Mavic",
+        ProductType::OSMOMobile => "Osmo Mobile",
+        ProductType::OrangeCV600 => "Orange CV600",
+        ProductType::Phantom4Pro => "Phantom 4 Pro",
+        ProductType::N3FC => "N3",
+        ProductType::Spark => "Spark",
+        ProductType::Matrice600Pro => "Matrice 600 Pro",
+        ProductType::Phantom4Advanced => "Phantom 4 Advanced",
+        ProductType::Phantom3SE => "Phantom 3 SE",
+        ProductType::AG405 => "AG405",
+        ProductType::Matrice200 => "Matrice 200",
+        ProductType::Matrice210 => "Matrice 210",
+        ProductType::Matrice210RTK => "Matrice 210 RTK",
+        ProductType::MavicAir => "Mavic Air",
+        ProductType::Mavic2 => "Mavic 2",
+        ProductType::Phantom4ProV2 => "Phantom 4 Pro V2",
+        ProductType::Phantom4RTK => "Phantom 4 RTK",
+        ProductType::Phantom4Multispectral => "Phantom 4 Multispectral",
+        ProductType::Mavic2Enterprise => "Mavic 2 Enterprise",
+        ProductType::MavicMini => "Mavic Mini",
+        ProductType::Matrice200V2 => "Matrice 200 V2",
+        ProductType::Matrice210V2 => "Matrice 210 V2",
+        ProductType::Matrice210RTKV2 => "Matrice 210 RTK V2",
+        ProductType::MavicAir2 => "Mavic Air 2",
+        ProductType::Matrice300RTK => "Matrice 300 RTK",
+        ProductType::FPV => "FPV",
+        ProductType::MavicAir2S => "Air 2S",
+        ProductType::Mini2 => "Mini 2",
+        ProductType::Mavic3 => "Mavic 3",
+        ProductType::MiniSE => "Mini SE",
+        ProductType::Mini3Pro => "Mini 3 Pro",
+        ProductType::Mavic3Pro => "Mavic 3 Pro",
+        ProductType::Mini3 => "Mini 3",
+        ProductType::Mini2SE => "Mini 2 SE",
+        ProductType::Matrice30 => "Matrice 30",
+        ProductType::Mavic3Enterprise => "Mavic 3 Enterprise",
+        ProductType::Avata => "Avata",
+        ProductType::Mini4Pro => "Mini 4 Pro",
+        ProductType::Mavic4Pro => "Mavic 4 Pro",
+        ProductType::Mini5Pro => "Mini 5 Pro",
+        ProductType::Avata2 => "Avata 2",
+        ProductType::Neo2 => "Neo 2",
+        ProductType::LitoX1 => "Lito X1",
+        ProductType::Matrice350RTK => "Matrice 350 RTK",
+        ProductType::Matrice400 => "Matrice 400",
+        ProductType::Neo => "Neo",
+        ProductType::Flip => "Flip",
+        ProductType::Air3S => "Air 3S",
+        ProductType::Unknown(code) => return Some(format!("Unknown ({code})")),
+    };
+    Some(name.to_owned())
+}
+
+/// The app that recorded the flight, or the system it ran on: the log tells one of the two
+fn app(platform: &Platform, version: Option<String>) -> App {
+    let system = match platform {
+        Platform::DJIFly => {
+            return App {
+                name: Some("DJI Fly".to_owned()),
+                platform: None,
+                version,
+            }
+        }
+        Platform::IOS => "iOS".to_owned(),
+        Platform::Android => "Android".to_owned(),
+        Platform::Windows => "Windows".to_owned(),
+        Platform::Mac => "macOS".to_owned(),
+        Platform::Linux => "Linux".to_owned(),
+        Platform::Unknown(code) => format!("Unknown ({code})"),
+    };
+    App {
+        name: None,
+        platform: Some(system),
+        version,
+    }
+}
+
+/// A serial number, none when it is empty or repeats one character: the zeros some logs have in its
+/// place are the same for aircraft of different models, which would pass for one
+fn serial_number(value: &str) -> Option<String> {
+    let value = value.trim();
+    let first = value.chars().next()?;
+    value.chars().any(|c| c != first).then(|| value.to_owned())
 }
 
 fn meta(log: &DJILog, frames: &[Frame]) -> LogMeta {
@@ -987,7 +1100,7 @@ fn meta(log: &DJILog, frames: &[Frame]) -> LogMeta {
         frames
             .iter()
             .rev()
-            .find_map(|f| get(f).as_deref().and_then(text))
+            .find_map(|f| get(f).as_deref().and_then(serial_number))
     };
     let last = |get: fn(&Frame) -> Option<u32>| frames.iter().rev().find_map(get);
     // The last firmware version the frames carry; 0.0.0.0 is none
@@ -1076,27 +1189,36 @@ fn meta(log: &DJILog, frames: &[Frame]) -> LogMeta {
         },
         aircraft: Aircraft {
             name: text(&details.aircraft_name),
-            model: Some(format!("{:?}", details.product_type)),
-            serial: serial(|f| &f.serial.aircraft).or_else(|| text(&details.aircraft_sn)),
+            manufacturer: Some("DJI".to_owned()),
+            model: model(&details.product_type),
+            serial: serial(|f| &f.serial.aircraft).or_else(|| serial_number(&details.aircraft_sn)),
             firmware: firmware(|f| &f.firmware.aircraft),
         },
-        camera_serial: text(&details.camera_sn),
-        remote_serial: serial(|f| &f.serial.remote_controller).or_else(|| text(&details.rc_sn)),
-        remote_firmware: firmware(|f| &f.firmware.remote_controller),
-        camera_firmware: distinct([
-            firmware(|f| &f.firmware.camera1),
-            firmware(|f| &f.firmware.camera2),
-        ]),
-        gimbal_firmware: distinct([
-            firmware(|f| &f.firmware.gimbal1),
-            firmware(|f| &f.firmware.gimbal2),
-        ]),
+        remote: Device {
+            model: None,
+            serial: serial(|f| &f.serial.remote_controller)
+                .or_else(|| serial_number(&details.rc_sn)),
+            firmware: firmware(|f| &f.firmware.remote_controller),
+        }
+        .known(),
+        cameras: devices(
+            serial_number(&details.camera_sn),
+            [
+                firmware(|f| &f.firmware.camera1),
+                firmware(|f| &f.firmware.camera2),
+            ],
+        ),
+        gimbals: devices(
+            None,
+            [
+                firmware(|f| &f.firmware.gimbal1),
+                firmware(|f| &f.firmware.gimbal2),
+            ],
+        ),
         batteries,
-        app: Some(App {
-            name: format!("{:?}", details.app_platform),
-            version: text(&details.app_version),
-        }),
-        location: text(&location),
+        app: Some(app(&details.app_platform, text(&details.app_version))),
+        address: text(&location),
+        utc_offset: None,
         reported: Some(Reported {
             duration: positive(details.total_time),
             distance: positive(f64::from(details.total_distance)),
@@ -1151,32 +1273,6 @@ mod tests {
             .iter()
             .map(|t| timeline.date_time(*t).map(|d| d.to_rfc3339()))
             .collect()
-    }
-
-    #[test]
-    fn each_pack_has_the_deviation_of_its_cells() {
-        let with_cells = |cells: Option<Vec<f32>>| {
-            let mut frame = frame(0.0, 0.0, 0.0, None);
-            frame.battery2.cell_voltages = cells;
-            frame
-        };
-        let frames = [
-            with_cells(Some(vec![3.91, 3.95, 3.88, 3.93])),
-            // A cell not measured, then a single one: no deviation
-            with_cells(Some(vec![3.90, 0.0, 3.86])),
-            with_cells(Some(vec![3.90, 0.0, 0.0])),
-            with_cells(None),
-        ];
-        let series = series(&frames);
-        let deviation =
-            &series[&Channel::Battery(BatteryId::Pack(2), BatteryChannel::CellDeviation)];
-        let values: Vec<f64> = deviation.iter().collect();
-        assert!((values[0] - 0.07).abs() < 1e-6, "{values:?}");
-        assert!((values[1] - 0.04).abs() < 1e-6, "{values:?}");
-        assert!(values[2].is_nan() && values[3].is_nan(), "{values:?}");
-        // The first pack has no cells in these frames: no deviation
-        let first = Channel::Battery(BatteryId::Pack(1), BatteryChannel::CellDeviation);
-        assert!(!series.contains_key(&first));
     }
 
     #[test]
@@ -1322,5 +1418,31 @@ mod tests {
         assert_eq!(yaw(-90.0), 270.0);
         assert_eq!(yaw(535.0), 175.0);
         assert_eq!(yaw(10.0), 10.0);
+    }
+
+    #[test]
+    fn a_serial_of_one_repeated_character_is_none() {
+        assert_eq!(serial_number(" 1581F5BKD "), Some("1581F5BKD".to_owned()));
+        for placeholder in ["", "  ", "0", "00000000000000", "FFFF"] {
+            assert_eq!(serial_number(placeholder), None, "{placeholder:?}");
+        }
+    }
+
+    #[test]
+    fn each_model_has_its_own_readable_name() {
+        let mut names = std::collections::BTreeSet::new();
+        for code in 0..=u8::MAX {
+            let product = ProductType::from(code);
+            let name = model(&product);
+            assert_eq!(name.is_none(), product == ProductType::None);
+            if let Some(name) = name {
+                assert!(names.insert(name.clone()), "{name} names two models");
+            }
+        }
+        assert_eq!(model(&ProductType::Mini4Pro).as_deref(), Some("Mini 4 Pro"));
+        assert_eq!(
+            model(&ProductType::Unknown(250)).as_deref(),
+            Some("Unknown (250)")
+        );
     }
 }

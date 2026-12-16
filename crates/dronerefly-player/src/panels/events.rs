@@ -89,8 +89,7 @@ pub(super) fn severity_color(severity: Severity) -> egui::Color32 {
 /// The name of an event without its own message
 pub fn kind_label(kind: EventKind) -> &'static str {
     match kind {
-        EventKind::Tip => "Tip",
-        EventKind::Warning => "Warning",
+        EventKind::Message => "Message",
         EventKind::Photo => "Photo",
         EventKind::VideoStart => "Video started",
         EventKind::VideoStop => "Video stopped",
@@ -107,6 +106,7 @@ pub fn kind_label(kind: EventKind) -> &'static str {
         EventKind::Farthest => "Farthest from home",
         EventKind::GnssUnused => "GNSS unused",
         EventKind::SignalLost => "Signal lost",
+        EventKind::Unknown => "Event",
     }
 }
 
@@ -136,6 +136,7 @@ mod tests {
             message: None,
             value: None,
             count,
+            origin: dronerefly_model::EventOrigin::Recorded,
         };
         assert_eq!(text(&photos(1), Units::default()), "Photo");
         assert_eq!(text(&photos(5), Units::default()), "Series of 5 photos");

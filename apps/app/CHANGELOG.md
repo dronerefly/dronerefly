@@ -79,3 +79,14 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - Map: from far, where their pinholes would pile up, the photos no longer show, instead of blue dots on the track
 - Details: the number of photos is the one the flight app counted when the log misses some, as on the mapping flights of the Matrice 4E
 - Map: the roads, buildings and names come from the latest version of the map, whose address is asked for at launch, where it was a version fixed in the app, which would have aged and one day gone
+- Details: no more serial number made of zeros, as some logs have in place of the real one
+- A log whose data doesn't hold together is an error shown, where it could stop the app
+- Details: the aircraft's model under its commercial name, Mini 4 Pro, and the app's, DJI Fly
+- CSV export and commands: clearer channel names, frozen from now on: `altitude_msl`, `speed_3d`, `height_above_ground_measured`, `gnss_signal_level`, `return_home_status`, `camera_recording`, `camera_storage_state`, `remote_mode_switch`, `traffic_count`, `battery_cell_imbalance`, `battery_remaining_flight_time`, `battery_low_threshold`, `flag_insufficient_thrust`, `flag_obstacle_braking`, `stick_roll` and the other sticks, `signal_uplink` and `signal_downlink`
+- CSV export and commands: the sticks are without unit, from -1 to 1 as they always were, instead of named percent: `stick_roll`
+- Aircraft around: how each was received, in its hint; the altitude of those whose log gives it above the ellipsoid is left out, rather than shown as above the sea
+- Commands: the aircraft around are a channel, `traffic`, in channel_list, and those at a time are in telemetry_at, under `records`
+- Wind direction: in degrees, where it comes from, as any other direction, so that it can be charted and exported; the Data table shows it as a point of the compass, From NE
+- Events: the tips and the warnings of the app are one kind, `message`, told apart by their severity; in the commands, an event's value and its unit are two fields, and the names of kinds, categories and severities are in lower case
+- Details and charts: Cell imbalance instead of Cell deviation
+- Commands: channel_list tells whether each channel was recorded by the log or computed from the others, under `computed`

@@ -101,7 +101,7 @@ impl MapValue {
             MapValue::Dist => Channel::DistanceToHome,
             MapValue::VSpeed => Channel::VerticalSpeed,
             MapValue::HSpeed => Channel::HorizontalSpeed,
-            MapValue::Vps => Channel::VisionHeight,
+            MapValue::Vps => Channel::HeightAboveGroundMeasured,
             MapValue::Agl => ground::ABOVE_GROUND,
             MapValue::Altitude => Channel::AltitudeMsl,
             MapValue::Flown => Channel::DistanceTraveled,

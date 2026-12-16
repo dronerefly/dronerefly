@@ -390,7 +390,7 @@ pub struct MapView {
     pub obstacles: bool,
     /// The gimbal's pitch, on a scale down the right side
     pub gimbal: bool,
-    /// The manned aircraft around, received by ADS-B
+    /// The aircraft around, as the drone received them
     pub traffic: bool,
     /// The camera at the playhead: its pinhole on the aircraft, and a badge by it while it
     /// records
@@ -947,11 +947,16 @@ mod tests {
         ]));
         let ground = log(vec![(ground::ABOVE_GROUND, vec![0.0, 10.0, 30.0, 20.0])]);
 
-        // Without its ground yet: what the flight has, and the time
+        // Without its ground yet: what the flight has, the distance its speed tells, and the time
         let track = Track::new(&flight, None, ColorBy::Signal);
         assert_eq!(
             track.offered,
-            [ColorBy::Speed, ColorBy::Signal, ColorBy::Time]
+            [
+                ColorBy::Speed,
+                ColorBy::Distance,
+                ColorBy::Signal,
+                ColorBy::Time
+            ]
         );
         // By the link it has: the weakest in the last color, the red, as what to look at
         assert_eq!(track.range, Some((40.0, 100.0)));

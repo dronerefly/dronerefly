@@ -16,7 +16,7 @@ embed, and a CLI. DJI logs are read by [dji-log-parser](https://github.com/drone
 | `crates/dronerefly-map-wgpu`   | `dronerefly-map-wgpu`   | The map drawn with wgpu                                        |
 | `crates/dronerefly-map-text`   | `dronerefly-map-text`   | The names of the map, written with epaint                      |
 | `crates/dronerefly-flight-map` | `dronerefly-flight-map` | A flight on the map: its track, its models and the ground      |
-| `crates/dronerefly-model`      | `dronerefly-model`      | The flight model: channels, states, events, phases and summary |
+| `crates/dronerefly-model`      | `dronerefly-model`      | The flight model, and its [specification](crates/dronerefly-model/README.md) for any drone and language |
 
 ```sh
 cargo run -p dronerefly-app --release   # the app

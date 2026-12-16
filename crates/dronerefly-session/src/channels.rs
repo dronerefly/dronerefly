@@ -32,6 +32,12 @@ impl<'a> Channels<'a> {
         self.log(channel).has(channel)
     }
 
+    /// Whether a channel was worked out and not recorded: the ground's all are, from the
+    /// elevation
+    pub fn is_computed(&self, channel: Channel) -> bool {
+        self.ground.is_some_and(|ground| ground.has(channel)) || self.flight.is_computed(channel)
+    }
+
     pub fn series(&self, channel: Channel) -> Option<&'a Series> {
         self.log(channel).series(channel)
     }

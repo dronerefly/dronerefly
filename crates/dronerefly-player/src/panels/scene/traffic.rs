@@ -1,5 +1,5 @@
-//! The manned aircraft around the drone, received by ADS-B, drawn over the scene in 2D and 3D: a
-//! small plane turned to its heading, at its height, named with its height above the drone. The
+//! The aircraft around the drone, as it received them, drawn over the scene in 2D and 3D: a
+//! small plane turned to its heading, or a dot when nothing tells it, at its height, named with its height above the drone. The
 //! reports come every second or two, but often repeat an aircraft's last position for several
 //! of them, and leave out some aircraft of some reports: an aircraft glides from one position it
 //! was reported at to the next different one, across the reports that left it out, however long;
@@ -9,7 +9,10 @@
 use std::collections::HashMap;
 
 use dronerefly_map::Projector;
-use dronerefly_model::{Channel, FlightLog, Quantity, Traffic, TrafficReport, TRAFFIC_HOLD};
+use dronerefly_model::{
+    Channel, FlightLog, Quantity, Severity, Traffic, TrafficId, TrafficReport, TrafficSource,
+    TRAFFIC_HOLD,
+};
 use egui::{vec2, Align2, CornerRadius, Pos2, Rect, Shape, Stroke};
 
 use crate::theme::{self, Hue};
@@ -33,55 +36,97 @@ const EDGE: egui::Margin = egui::Margin {
 /// An aircraft at a time, as drawn
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Plane {
-    pub icao: String,
+    pub id: String,
+    pub id_type: TrafficId,
+    pub source: Option<TrafficSource>,
     pub latitude: f64,
     pub longitude: f64,
-    /// Meters above the takeoff, as the log measures heights
+    /// Meters above the takeoff, as the log measures heights: the drone's when it isn't known
     pub height: f64,
     /// Meters above the drone at that time
-    pub relative_altitude: f64,
+    pub relative_altitude: Option<f64>,
     pub altitude: Option<f64>,
-    pub heading: f64,
+    pub heading: Option<f64>,
     pub speed: Option<f64>,
-    pub distance: f64,
-    pub warning_level: u8,
+    pub distance: Option<f64>,
+    pub severity: Option<Severity>,
+}
+
+/// What the drone's log tells at a time, to place the aircraft from it
+struct Drone<'a> {
+    /// Meters above the takeoff
+    height: &'a dyn Fn(f64) -> f64,
+    /// Meters above sea level
+    altitude: &'a dyn Fn(f64) -> Option<f64>,
+}
+
+impl Drone<'_> {
+    /// The height of an aircraft above the takeoff: from its height above the drone, else from
+    /// both altitudes
+    fn height_of(&self, t: f64, aircraft: &Traffic) -> Option<f64> {
+        let above = aircraft
+            .height_above_drone
+            .or_else(|| Some(aircraft.altitude_msl? - (self.altitude)(t)?))?;
+        Some((self.height)(t) + above)
+    }
 }
 
 /// The aircraft at `t`: each between its report before and its report after, however far apart,
 /// or carried on from its last one for a few seconds
 pub(super) fn planes(flight: &FlightLog, t: f64) -> Vec<Plane> {
-    let drone = |t: f64| {
+    let value = |channel, t| {
         flight
-            .value_guessed_at(Channel::HeightAboveTakeoff, t)
-            .filter(|h| h.is_finite())
-            .unwrap_or(0.0)
+            .value_guessed_at(channel, t)
+            .filter(|value| value.is_finite())
     };
-    at(&flight.traffic, t, &drone)
+    let drone = Drone {
+        height: &|t| value(Channel::HeightAboveTakeoff, t).unwrap_or(0.0),
+        altitude: &|t| value(Channel::AltitudeMsl, t),
+    };
+    let mut planes = at(&flight.traffic, t, &drone);
+    let position = value(Channel::Latitude, t).zip(value(Channel::Longitude, t));
+    for plane in &mut planes {
+        plane.distance = plane.distance.or_else(|| {
+            let (north, east) = apart(position?, (plane.latitude, plane.longitude));
+            Some(north.hypot(east))
+        });
+    }
+    planes
 }
 
-/// As [`planes`], with the drone's height above the takeoff at a time
-fn at(reports: &[TrafficReport], t: f64, drone: &dyn Fn(f64) -> f64) -> Vec<Plane> {
+/// Meters from a position to another, to the north and to the east
+fn apart((lat1, lon1): (f64, f64), (lat2, lon2): (f64, f64)) -> (f64, f64) {
+    let middle = ((lat1 + lat2) / 2.0).to_radians();
+    (
+        (lat2 - lat1) * METERS_PER_DEGREE,
+        (lon2 - lon1) * METERS_PER_DEGREE * middle.cos(),
+    )
+}
+
+/// As [`planes`], from what the drone's log tells
+fn at(reports: &[TrafficReport], t: f64, drone: &Drone) -> Vec<Plane> {
     // Each aircraft's reports over the flight, in the order they were first received
-    let mut tracks: Vec<(&str, Vec<(f64, &Traffic)>)> = Vec::new();
-    let mut index: HashMap<&str, usize> = HashMap::new();
+    let mut tracks: Vec<Vec<(f64, &Traffic)>> = Vec::new();
+    let mut index: HashMap<(TrafficId, &str), usize> = HashMap::new();
     for report in reports {
-        for aircraft in &report.aircraft {
-            let track = *index.entry(&aircraft.icao).or_insert_with(|| {
-                tracks.push((&aircraft.icao, Vec::new()));
+        for aircraft in &report.records {
+            let key = (aircraft.id_type, aircraft.id.as_str());
+            let track = *index.entry(key).or_insert_with(|| {
+                tracks.push(Vec::new());
                 tracks.len() - 1
             });
-            tracks[track].1.push((report.t, aircraft));
+            tracks[track].push((report.t, aircraft));
         }
     }
     tracks
         .iter()
-        .filter_map(|(_, track)| follow(track, t, drone))
+        .filter_map(|track| follow(track, t, drone))
         .collect()
 }
 
 /// An aircraft at `t` from its reports: between the positions it was reported at, each where it
 /// first was, across the reports that left it out; else on from the last one, while it holds
-fn follow(track: &[(f64, &Traffic)], t: f64, drone: &dyn Fn(f64) -> f64) -> Option<Plane> {
+fn follow(track: &[(f64, &Traffic)], t: f64, drone: &Drone) -> Option<Plane> {
     let index = track.partition_point(|(rt, _)| *rt <= t).checked_sub(1)?;
     // No longer received: gone once its last report no longer holds
     if index + 1 == track.len() && t - track[index].0 > TRAFFIC_HOLD {
@@ -105,69 +150,75 @@ fn follow(track: &[(f64, &Traffic)], t: f64, drone: &dyn Fn(f64) -> f64) -> Opti
 }
 
 /// An aircraft between two of its reports
-fn between(
-    (t0, a): (f64, &Traffic),
-    (t1, b): (f64, &Traffic),
-    t: f64,
-    drone: &dyn Fn(f64) -> f64,
-) -> Plane {
+fn between((t0, a): (f64, &Traffic), (t1, b): (f64, &Traffic), t: f64, drone: &Drone) -> Plane {
     let f = ((t - t0) / (t1 - t0).max(f64::EPSILON)).clamp(0.0, 1.0);
     let lerp = |x: f64, y: f64| x + (y - x) * f;
-    // The short way round
-    let turn = (b.heading - a.heading + 540.0).rem_euclid(360.0) - 180.0;
-    let (h0, h1) = (
-        drone(t0) + a.relative_altitude,
-        drone(t1) + b.relative_altitude,
-    );
-    let height = lerp(h0, h1);
+    let both = |x: Option<f64>, y: Option<f64>| x.zip(y).map(|(x, y)| lerp(x, y));
+    let heading = match (a.heading, b.heading) {
+        // The short way round
+        (Some(from), Some(to)) => {
+            let turn = (to - from + 540.0).rem_euclid(360.0) - 180.0;
+            Some((from + turn * f).rem_euclid(360.0))
+        }
+        // Not told: toward its next position
+        _ => {
+            let (north, east) = apart((a.latitude, a.longitude), (b.latitude, b.longitude));
+            Some(east.atan2(north).to_degrees().rem_euclid(360.0))
+        }
+    };
+    let height = both(drone.height_of(t0, a), drone.height_of(t1, b));
+    let here = (drone.height)(t);
     Plane {
-        icao: a.icao.clone(),
+        id: a.id.clone(),
+        id_type: a.id_type,
+        source: a.source,
         latitude: lerp(a.latitude, b.latitude),
         longitude: lerp(a.longitude, b.longitude),
-        height,
-        relative_altitude: height - drone(t),
-        altitude: a.altitude.zip(b.altitude).map(|(x, y)| lerp(x, y)),
-        heading: (a.heading + turn * f).rem_euclid(360.0),
-        speed: a.speed.zip(b.speed).map(|(x, y)| lerp(x, y)).or(a.speed),
-        distance: lerp(a.distance, b.distance),
-        warning_level: if f < 0.5 {
-            a.warning_level
-        } else {
-            b.warning_level
-        },
+        height: height.unwrap_or(here),
+        relative_altitude: height.map(|height| height - here),
+        altitude: both(a.altitude_msl, b.altitude_msl),
+        heading,
+        speed: both(a.horizontal_speed, b.horizontal_speed).or(a.horizontal_speed),
+        distance: both(a.distance, b.distance),
+        severity: if f < 0.5 { a.severity } else { b.severity },
     }
 }
 
 /// An aircraft after its last report: on along its heading at its speed, where known
-fn onward((t0, a): (f64, &Traffic), t: f64, drone: &dyn Fn(f64) -> f64) -> Plane {
-    let meters = a.speed.unwrap_or(0.0) * (t - t0).max(0.0);
-    let heading = a.heading.to_radians();
+fn onward((t0, a): (f64, &Traffic), t: f64, drone: &Drone) -> Plane {
+    // Where it stays when its heading or its speed isn't known
+    let (heading, speed) = a.heading.zip(a.horizontal_speed).unwrap_or_default();
+    let meters = speed * (t - t0).max(0.0);
+    let heading = heading.to_radians();
     let north = meters * heading.cos();
     let east = meters * heading.sin();
     let latitude = a.latitude + north / METERS_PER_DEGREE;
     let longitude =
         a.longitude + east / (METERS_PER_DEGREE * a.latitude.to_radians().cos().max(0.01));
-    let height = drone(t0) + a.relative_altitude;
+    let height = drone.height_of(t0, a);
+    let here = (drone.height)(t);
     Plane {
-        icao: a.icao.clone(),
+        id: a.id.clone(),
+        id_type: a.id_type,
+        source: a.source,
         latitude,
         longitude,
-        height,
-        relative_altitude: height - drone(t),
-        altitude: a.altitude,
+        height: height.unwrap_or(here),
+        relative_altitude: height.map(|height| height - here),
+        altitude: a.altitude_msl,
         heading: a.heading,
-        speed: a.speed,
+        speed: a.horizontal_speed,
         distance: a.distance,
-        warning_level: a.warning_level,
+        severity: a.severity,
     }
 }
 
 /// The color of an aircraft: as the others, amber or red as its warning rises
 fn color(plane: &Plane) -> egui::Color32 {
-    match plane.warning_level {
-        0..=1 => theme::hue(Hue::Purple),
-        2 => theme::warning(),
-        _ => theme::error(),
+    match plane.severity {
+        None | Some(Severity::Info) => theme::hue(Hue::Purple),
+        Some(Severity::Caution | Severity::Warning) => theme::warning(),
+        Some(Severity::Critical) => theme::error(),
     }
 }
 
@@ -198,23 +249,32 @@ pub(super) fn draw(
             arrow(painter, inside, at, plane, color, units);
             continue;
         }
-        // Its heading on the screen: toward a point a little ahead of it
-        let heading = plane.heading.to_radians();
-        let ahead = 50.0 / METERS_PER_DEGREE;
-        let toward = screen(
-            plane.latitude + ahead * heading.cos(),
-            plane.longitude + ahead * heading.sin() / plane.latitude.to_radians().cos().max(0.01),
-            plane.height,
-        )
-        .map_or(vec2(0.0, -1.0), |p| (p - at).normalized());
-        let toward = if toward.is_finite() && toward.length() > 0.5 {
-            toward
+        if let Some(heading) = plane.heading {
+            // Its heading on the screen: toward a point a little ahead of it
+            let heading = heading.to_radians();
+            let ahead = 50.0 / METERS_PER_DEGREE;
+            let toward = screen(
+                plane.latitude + ahead * heading.cos(),
+                plane.longitude
+                    + ahead * heading.sin() / plane.latitude.to_radians().cos().max(0.01),
+                plane.height,
+            )
+            .map_or(vec2(0.0, -1.0), |p| (p - at).normalized());
+            let toward = if toward.is_finite() && toward.length() > 0.5 {
+                toward
+            } else {
+                vec2(0.0, -1.0)
+            };
+            silhouette(painter, at, toward, color);
         } else {
-            vec2(0.0, -1.0)
-        };
-        silhouette(painter, at, toward, color);
+            let rim = Stroke::new(1.0, theme::overlay());
+            painter.circle(at, PLANE / 2.0, color, rim);
+        }
 
-        let text = format!("{} {}", plane.icao.to_uppercase(), height(plane, units));
+        let text = match height(plane, units) {
+            Some(height) => format!("{} {height}", plane.id.to_uppercase()),
+            None => plane.id.to_uppercase(),
+        };
         let galley = painter.layout_no_wrap(text, theme::mono(10.0), theme::ink());
         let pill_size = galley.size() + vec2(10.0, 4.0);
         // On its right, or on its left where it would leave the view
@@ -235,7 +295,7 @@ pub(super) fn draw(
         painter.galley(pill.min + vec2(5.0, 2.0), galley, theme::ink());
 
         let area = Rect::from_center_size(at, egui::Vec2::splat(2.0 * PLANE)).union(pill);
-        if let Some((response, _)) = hint::hovered(ui, area, &format!("traffic {}", plane.icao)) {
+        if let Some((response, _)) = hint::hovered(ui, area, &format!("traffic {}", plane.id)) {
             hint::show(
                 ui,
                 &response,
@@ -309,7 +369,10 @@ fn arrow(
         color,
         Stroke::new(1.0, theme::overlay()),
     ));
-    let (distance, unit) = units.distance(plane.distance);
+    let Some(distance) = plane.distance else {
+        return;
+    };
+    let (distance, unit) = units.distance(distance);
     let text = format!("{} {unit}", widgets::number(distance, 1));
     let anchor = tip - way * 10.0;
     let align = Align2([
@@ -342,27 +405,44 @@ fn arrow(
 }
 
 /// Its height above the drone, signed, in the user's units
-fn height(plane: &Plane, units: Units) -> String {
-    let value = units.convert(Quantity::Length, plane.relative_altitude);
+fn height(plane: &Plane, units: Units) -> Option<String> {
+    let value = units.convert(Quantity::Length, plane.relative_altitude?);
     let sign = if value >= 0.0 { "+" } else { "" };
-    format!(
+    Some(format!(
         "{sign}{}{}",
         widgets::number(value, 0),
         units.unit(Quantity::Length)
-    )
+    ))
 }
 
 /// What the hint of an aircraft tells
 fn details(plane: &Plane, units: Units) -> Hint {
-    let (distance, unit) = units.distance(plane.distance);
-    let mut values = vec![
-        ("ICAO", plane.icao.to_uppercase()),
-        (
+    let id = match plane.id_type {
+        TrafficId::Icao => "ICAO",
+        TrafficId::Flarm => "FLARM",
+        TrafficId::Serial => "Serial number",
+        TrafficId::Other => "Identifier",
+    };
+    let mut values = vec![(id, plane.id.to_uppercase())];
+    let source = plane.source.and_then(|source| match source {
+        TrafficSource::AdsB => Some("ADS-B"),
+        TrafficSource::Flarm => Some("FLARM"),
+        TrafficSource::RemoteId => Some("Remote ID"),
+        TrafficSource::Other => None,
+    });
+    if let Some(source) = source {
+        values.push(("Received by", source.to_owned()));
+    }
+    if let Some(distance) = plane.distance {
+        let (distance, unit) = units.distance(distance);
+        values.push((
             "Distance",
             format!("{} {unit}", widgets::number(distance, 1)),
-        ),
-        ("Above the drone", height(plane, units)),
-    ];
+        ));
+    }
+    if let Some(height) = height(plane, units) {
+        values.push(("Above the drone", height));
+    }
     if let Some(altitude) = plane.altitude {
         values.push((
             "Altitude",
@@ -383,11 +463,14 @@ fn details(plane: &Plane, units: Units) -> Hint {
             ),
         ));
     }
-    values.push(("Heading", format!("{:.0}°", plane.heading)));
+    if let Some(heading) = plane.heading {
+        values.push(("Heading", format!("{heading:.0}°")));
+    }
     Hint {
         title: "Aircraft",
         values,
-        detail: (plane.warning_level >= 2).then_some("The drone warns of this aircraft."),
+        detail: (plane.severity >= Some(Severity::Caution))
+            .then_some("The drone warns of this aircraft."),
     }
 }
 
@@ -395,22 +478,37 @@ fn details(plane: &Plane, units: Units) -> Hint {
 mod tests {
     use super::*;
 
-    fn traffic(icao: &str, latitude: f64, heading: f64, speed: Option<f64>) -> Traffic {
+    /// The aircraft at `t`, from a drone at a height
+    fn seen(reports: &[TrafficReport], t: f64, height: &dyn Fn(f64) -> f64) -> Vec<Plane> {
+        let altitude = |t| Some(500.0 + height(t));
+        at(
+            reports,
+            t,
+            &Drone {
+                height,
+                altitude: &altitude,
+            },
+        )
+    }
+
+    fn traffic(id: &str, latitude: f64, heading: f64, speed: Option<f64>) -> Traffic {
         Traffic {
-            icao: icao.into(),
+            id: id.into(),
+            id_type: TrafficId::Icao,
+            source: None,
             latitude,
             longitude: 0.0,
-            relative_altitude: 100.0,
-            altitude: None,
-            heading,
-            speed,
-            distance: 1000.0,
-            warning_level: 1,
+            height_above_drone: Some(100.0),
+            altitude_msl: None,
+            heading: Some(heading),
+            horizontal_speed: speed,
+            distance: Some(1000.0),
+            severity: None,
         }
     }
 
-    fn report(t: f64, aircraft: Vec<Traffic>) -> TrafficReport {
-        TrafficReport { t, aircraft }
+    fn report(t: f64, records: Vec<Traffic>) -> TrafficReport {
+        TrafficReport { t, records }
     }
 
     #[test]
@@ -419,25 +517,50 @@ mod tests {
             report(0.0, vec![traffic("a", 0.0, 350.0, None)]),
             report(1.0, vec![traffic("a", 0.001, 10.0, None)]),
         ];
-        let planes = at(&reports, 0.5, &|t| t * 10.0);
+        let planes = seen(&reports, 0.5, &|t| t * 10.0);
         assert_eq!(planes.len(), 1);
         let plane = &planes[0];
         assert!((plane.latitude - 0.0005).abs() < 1e-9);
-        assert!(plane.heading < 1e-9 || (plane.heading - 360.0).abs() < 1e-9);
+        let heading = plane.heading.unwrap();
+        assert!(heading < 1e-9 || (heading - 360.0).abs() < 1e-9);
         // Its height above the takeoff from the drone's at each report
         assert!((plane.height - 105.0).abs() < 1e-9);
-        assert!((plane.relative_altitude - 100.0).abs() < 1e-9);
+        assert!((plane.relative_altitude.unwrap() - 100.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn what_a_report_leaves_out_is_worked_out_or_left_out() {
+        let bare = |longitude| Traffic {
+            longitude,
+            height_above_drone: None,
+            heading: None,
+            distance: None,
+            ..traffic("a", 0.0, 0.0, None)
+        };
+        let reports = [report(0.0, vec![bare(0.0)]), report(1.0, vec![bare(0.001)])];
+        // Toward its next position, the east; its height unknown, drawn at the drone's
+        let plane = &seen(&reports, 0.5, &|_| 30.0)[0];
+        assert!((plane.heading.unwrap() - 90.0).abs() < 1e-6);
+        assert_eq!((plane.height, plane.relative_altitude), (30.0, None));
+        assert_eq!(plane.distance, None);
+        // After the last, nothing tells its heading
+        assert_eq!(seen(&reports, 2.0, &|_| 30.0)[0].heading, None);
+        // Its height from its altitude and the drone's, 530 m
+        let mut high = bare(0.0);
+        high.altitude_msl = Some(600.0);
+        let plane = &seen(&[report(0.0, vec![high])], 0.0, &|_| 30.0)[0];
+        assert_eq!((plane.height, plane.relative_altitude), (100.0, Some(70.0)));
     }
 
     #[test]
     fn after_its_last_report_an_aircraft_goes_on_then_is_gone() {
         let reports = [report(0.0, vec![traffic("a", 0.0, 0.0, Some(111.32))])];
-        let planes = at(&reports, 2.0, &|_| 0.0);
+        let planes = seen(&reports, 2.0, &|_| 0.0);
         assert!((planes[0].latitude - 0.002).abs() < 1e-9);
-        assert!(at(&reports, TRAFFIC_HOLD + 0.1, &|_| 0.0).is_empty());
+        assert!(seen(&reports, TRAFFIC_HOLD + 0.1, &|_| 0.0).is_empty());
         // Not before its first report
         let later = [report(3.0, vec![traffic("a", 0.0, 0.0, None)])];
-        assert!(at(&later, 2.0, &|_| 0.0).is_empty());
+        assert!(seen(&later, 2.0, &|_| 0.0).is_empty());
     }
 
     #[test]
@@ -448,7 +571,7 @@ mod tests {
             report(2.0, vec![traffic("a", 0.0, 0.0, None)]),
             report(3.0, vec![traffic("a", 0.003, 0.0, None)]),
         ];
-        let planes = at(&reports, 1.5, &|_| 0.0);
+        let planes = seen(&reports, 1.5, &|_| 0.0);
         assert!((planes[0].latitude - 0.0015).abs() < 1e-9);
     }
 
@@ -460,14 +583,14 @@ mod tests {
             reports.push(report(f64::from(t), vec![traffic("b", 0.5, 0.0, None)]));
         }
         reports.push(report(20.0, vec![traffic("a", 0.02, 0.0, None)]));
-        let planes = at(&reports, 15.0, &|_| 0.0);
-        let a = planes.iter().find(|p| p.icao == "a").unwrap();
+        let planes = seen(&reports, 15.0, &|_| 0.0);
+        let a = planes.iter().find(|p| p.id == "a").unwrap();
         assert!((a.latitude - 0.015).abs() < 1e-9);
         // However far apart
         let far = [
             report(0.0, vec![traffic("a", 0.0, 0.0, None)]),
             report(600.0, vec![traffic("a", 0.6, 0.0, None)]),
         ];
-        assert!((at(&far, 300.0, &|_| 0.0)[0].latitude - 0.3).abs() < 1e-9);
+        assert!((seen(&far, 300.0, &|_| 0.0)[0].latitude - 0.3).abs() < 1e-9);
     }
 }

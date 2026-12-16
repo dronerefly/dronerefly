@@ -62,12 +62,16 @@ pub fn properties(flight: &FlightLog) -> JsonObject {
     let summary = &flight.summary;
     let text = |value: &Option<String>| value.clone().map_or(JsonValue::Null, JsonValue::from);
     let number = |value: Option<f64>| value.map_or(JsonValue::Null, number);
+    let camera = meta
+        .cameras
+        .first()
+        .and_then(|camera| camera.serial.clone());
     [
         ("aircraftName", text(&meta.aircraft.name)),
         ("aircraftModel", text(&meta.aircraft.model)),
         ("aircraftSN", text(&meta.aircraft.serial)),
-        ("cameraSN", text(&meta.camera_serial)),
-        ("location", text(&meta.location)),
+        ("cameraSN", text(&camera)),
+        ("location", text(&meta.address)),
         (
             "startTime",
             summary
@@ -151,7 +155,10 @@ mod tests {
     fn serials_left_out_are_null() {
         let mut flight = flight(&[(0.0, 0.0, 0.0)], None);
         flight.meta.aircraft.serial = Some("08QUE5D00A1B7B".into());
-        flight.meta.camera_serial = Some("12345".into());
+        flight.meta.cameras.push(dronerefly_model::Device {
+            serial: Some("12345".into()),
+            ..Default::default()
+        });
         let mut properties = properties(&flight);
         assert_eq!(properties["aircraftSN"], "08QUE5D00A1B7B");
         leave_out_serials(&mut properties);

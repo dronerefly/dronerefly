@@ -55,7 +55,7 @@ pub enum Chart {
     /// The cells of a pack, on aircraft with two: of the whole battery on the others
     Cells(u8),
     /// The voltage between the highest and the lowest cell, of each pack on aircraft with two
-    CellDeviation,
+    CellImbalance,
     Attitude,
     Gimbal,
     Sticks,
@@ -138,7 +138,7 @@ const fn cell(cell: u8, hue: Hue, name: &'static str) -> Series {
 const HEIGHT: &[Series] = &[
     series(Channel::HeightAboveTakeoff, Hue::Blue, "Height"),
     series(ground::ABOVE_GROUND, Hue::Green, "AGL"),
-    series(Channel::VisionHeight, Hue::Orange, "VPS"),
+    series(Channel::HeightAboveGroundMeasured, Hue::Orange, "VPS"),
     Series {
         pen: Pen::Ground,
         ..series(ground::GROUND_HEIGHT, Hue::Gray, "Ground")
@@ -163,7 +163,11 @@ const BATTERY: &[Series] = &[
     },
 ];
 const FLIGHT_TIME: &[Series] = &[
-    series(battery(BatteryChannel::FlightTimeLeft), Hue::Green, "Left"),
+    series(
+        battery(BatteryChannel::RemainingFlightTime),
+        Hue::Green,
+        "Left",
+    ),
     series(battery(BatteryChannel::ReturnTime), Hue::Purple, "Return"),
     series(battery(BatteryChannel::LandTime), Hue::Pink, "Land"),
 ];
@@ -209,7 +213,7 @@ const CELLS: &[Series] = &[
 /// The deviation, in a chart of its own: next to the cells, a few hundredths of a volt would
 /// squash their scale
 const DEVIATION: &[Series] = &[series(
-    battery(BatteryChannel::CellDeviation),
+    battery(BatteryChannel::CellImbalance),
     Hue::Teal,
     "Deviation",
 )];
@@ -250,7 +254,7 @@ const SIGNAL: &[Series] = &[
 ];
 const GPS: &[Series] = &[
     series(Channel::Satellites, Hue::Blue, "Satellites"),
-    series(Channel::PositionQuality, Hue::Amber, "Level"),
+    series(Channel::GnssSignalLevel, Hue::Amber, "Level"),
     series(Channel::Rtk(RtkChannel::Satellites), Hue::Teal, "RTK"),
 ];
 const RTK: &[Series] = &[
@@ -299,7 +303,7 @@ impl Chart {
         Chart::Current,
         Chart::Temperature,
         Chart::Cells(1),
-        Chart::CellDeviation,
+        Chart::CellImbalance,
         Chart::Attitude,
         Chart::Gimbal,
         Chart::Sticks,
@@ -321,7 +325,7 @@ impl Chart {
             Chart::Current => "Current",
             Chart::Temperature => "Temperature",
             Chart::Cells(_) => "Cell voltages",
-            Chart::CellDeviation => "Cell deviation",
+            Chart::CellImbalance => "Cell imbalance",
             // Apart from the attitude instrument
             Chart::Attitude => "Pitch, roll, yaw",
             Chart::Gimbal => "Gimbal",
@@ -349,7 +353,7 @@ impl Chart {
             Chart::Temperature => "temperature",
             Chart::Cells(2) => "cells_2",
             Chart::Cells(_) => "cells",
-            Chart::CellDeviation => "cell_deviation",
+            Chart::CellImbalance => "cell_imbalance",
             Chart::Attitude => "attitude",
             Chart::Gimbal => "gimbal",
             Chart::Sticks => "sticks",
@@ -380,7 +384,7 @@ impl Chart {
                         .chain(BATTERY[1..].iter().copied())
                         .collect();
                 }
-                Chart::Voltage | Chart::Current | Chart::Temperature | Chart::CellDeviation => {
+                Chart::Voltage | Chart::Current | Chart::Temperature | Chart::CellImbalance => {
                     return per_pack(self.series(false).as_slice());
                 }
                 Chart::Cells(pack) => {
@@ -405,7 +409,7 @@ impl Chart {
             Chart::Current => CURRENT,
             Chart::Temperature => TEMPERATURE,
             Chart::Cells(_) => CELLS,
-            Chart::CellDeviation => DEVIATION,
+            Chart::CellImbalance => DEVIATION,
             Chart::Attitude => ATTITUDE,
             Chart::Gimbal => GIMBAL,
             Chart::Sticks => STICKS,
@@ -475,13 +479,9 @@ fn two_packs(flight: &FlightLog) -> bool {
     flight.meta.batteries.len() > 1
 }
 
-/// A value as drawn: in the user's units, and the sticks in percent rather than from -1 to 1
+/// A value as drawn: in the user's units
 fn shown(channel: Channel, units: Units, value: f64) -> f64 {
-    let value = units.convert(channel.info().quantity, value);
-    match channel {
-        Channel::Stick(_) => value * 100.0,
-        _ => value,
-    }
+    units.convert(channel.info().quantity, value)
 }
 
 /// The key of a line of a chart among the hidden ones: the chart's id and the channel's
@@ -781,7 +781,7 @@ pub fn ui(
             .custom_y_axes(vec![axis(AxisHints::new_y())
                 .label_spacing(egui::Rangef::new(14.0, 20.0))
                 .min_thickness(36.0)])
-    } else if chart == Chart::CellDeviation {
+    } else if chart == Chart::CellImbalance {
         // From none to the most of the whole flight, past the red zone: not only what the time
         // shown has, so that the scale holds still as it moves, and the zones are seen
         let most = series
@@ -826,7 +826,7 @@ pub fn ui(
                 | Chart::FlightTime
                 | Chart::Battery
                 | Chart::Obstacles
-                | Chart::CellDeviation
+                | Chart::CellImbalance
                 | Chart::YawResponse
         );
     let lane_count = view.lanes.len();
@@ -872,8 +872,8 @@ pub fn ui(
                     .filter(|v| v.is_finite() && *v > 0.0)
                     .last()
             };
-            let critical = set(BatteryChannel::CriticalWarning);
-            let low = set(BatteryChannel::LowWarning);
+            let critical = set(BatteryChannel::CriticalThreshold);
+            let low = set(BatteryChannel::LowThreshold);
             let zones = [
                 critical.map(|c| (0.0, c, theme::error())),
                 low.map(|l| (critical.unwrap_or(0.0), l, theme::warning())),
@@ -915,13 +915,13 @@ pub fn ui(
                 );
             }
         }
-        if chart == Chart::CellDeviation {
+        if chart == Chart::CellImbalance {
             // The unbalanced and the badly unbalanced zones, faint, under the lines: the red
             // one up past the top of the chart, however far its scale is dragged
             let ceiling = bounds.max()[1] + bounds.height();
             let alerts::Zones {
                 caution, danger, ..
-            } = alerts::CELL_DEVIATION;
+            } = alerts::CELL_IMBALANCE;
             for (low, high, bad) in [(caution, danger, false), (danger, ceiling, true)] {
                 let color = if bad {
                     theme::error()
@@ -1215,7 +1215,7 @@ fn values(
                 );
             // Degrees of an angle stick to the number; other units, °C included, after a space;
             // durations in minutes and seconds, without one
-            let unit = match units.unit(channel.info().quantity) {
+            let unit = match units.channel_unit(channel) {
                 _ if duration => String::new(),
                 "°" => "°".to_owned(),
                 "" => String::new(),
@@ -1564,7 +1564,7 @@ mod tests {
         assert!(cells.len() > 1 && pack(&cells, 2) == cells.len());
         assert_eq!(pack(&Chart::Voltage.series(false), 1), 0);
         // The deviation of each pack, in a chart of its own
-        let deviation = Chart::CellDeviation.series(true);
+        let deviation = Chart::CellImbalance.series(true);
         assert_eq!(
             (deviation.len(), pack(&deviation, 1), pack(&deviation, 2)),
             (2, 1, 1)
@@ -1576,16 +1576,16 @@ mod tests {
         let is_deviation = |s: &Series| {
             matches!(
                 s.channel,
-                Channel::Battery(_, BatteryChannel::CellDeviation)
+                Channel::Battery(_, BatteryChannel::CellImbalance)
             )
         };
         for two in [false, true] {
             assert!(!Chart::Cells(1).series(two).iter().any(is_deviation));
-            assert!(Chart::CellDeviation.series(two).iter().all(is_deviation));
+            assert!(Chart::CellImbalance.series(two).iter().all(is_deviation));
         }
         assert_eq!(
-            Pane::from("chart_cell_deviation".to_owned()),
-            Pane::Chart(Chart::CellDeviation)
+            Pane::from("chart_cell_imbalance".to_owned()),
+            Pane::Chart(Chart::CellImbalance)
         );
     }
 

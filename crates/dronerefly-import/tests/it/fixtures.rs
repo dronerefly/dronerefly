@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use dronerefly_import::dji::{DjiImporter, Keychains};
 use dronerefly_import::{ImportContext, ImportError, Importer, Needs};
-use dronerefly_model::{EventKind, FlightLog};
+use dronerefly_model::{EventKind, FlightLog, Severity};
 use serde_json::{json, Value};
 
 fn fixtures() -> PathBuf {
@@ -26,6 +26,11 @@ fn import(name: &str) -> FlightLog {
 /// What a snapshot keeps of a flight
 fn digest(log: &FlightLog) -> Value {
     let count = |kind: EventKind| log.events.iter().filter(|e| e.kind == kind).count();
+    // The messages of the app, by their severity
+    let messages = |severity: Severity| {
+        let messages = log.events.iter().filter(|e| e.kind == EventKind::Message);
+        messages.filter(|e| e.severity == severity).count()
+    };
     json!({
         "summary": log.summary,
         "meta": log.meta,
@@ -37,8 +42,8 @@ fn digest(log: &FlightLog) -> Value {
         }).collect::<std::collections::BTreeMap<_, _>>(),
         "phases": log.phases.iter().map(|(r, p)| format!("{p:?} {:.1}–{:.1}", r.start, r.end)).collect::<Vec<_>>(),
         "events": {
-            "tips": count(EventKind::Tip),
-            "warnings": count(EventKind::Warning),
+            "tips": messages(Severity::Info),
+            "warnings": messages(Severity::Warning),
             "photos": count(EventKind::Photo),
             "videos": count(EventKind::VideoStart),
             "takeoffs": count(EventKind::Takeoff),
@@ -55,7 +60,7 @@ fn digest(log: &FlightLog) -> Value {
         // The ADS-B reports, and the aircraft by their addresses: each of 6 hexadecimal digits
         "traffic": {
             "reports": log.traffic.len(),
-            "aircraft": log.traffic.iter().flat_map(|r| r.aircraft.iter().map(|a| a.icao.clone()))
+            "aircraft": log.traffic.iter().flat_map(|r| r.records.iter().map(|a| a.id.clone()))
                 .collect::<std::collections::BTreeSet<_>>(),
         },
     })

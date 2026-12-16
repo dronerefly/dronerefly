@@ -152,7 +152,7 @@ fn run(args: Cli) -> Result<(), Box<dyn Error>> {
 
     // Built from the records above rather than with parser.frames(), which would parse the log again
     let frames = records_to_frames(&records, parser.details.clone());
-    let flight = dronerefly_import::dji::flight_log(&parser, &frames);
+    let flight = dronerefly_import::dji::flight_log(&parser, &frames)?;
 
     let exporters: Vec<Box<dyn Exporter>> = vec![
         Box::new(JsonExporter),

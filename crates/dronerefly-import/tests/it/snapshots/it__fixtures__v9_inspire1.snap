@@ -15,14 +15,17 @@ expression: digest(& import(stringify! (v9_inspire1)))
   "frames": 258,
   "gaps": 12,
   "meta": {
+    "address": null,
     "aircraft": {
       "firmware": "1.11.1.50",
-      "model": "Inspire1",
+      "manufacturer": "DJI",
+      "model": "Inspire 1",
       "name": "RGP Craft",
       "serial": "0410059536"
     },
     "app": {
-      "name": "Android",
+      "name": null,
+      "platform": "Android",
       "version": "3.1.38"
     },
     "batteries": [
@@ -32,18 +35,23 @@ expression: digest(& import(stringify! (v9_inspire1)))
         "firmware": "1.11.1.50",
         "full_capacity": 4214,
         "health": 98,
-        "id": "Total",
+        "pack": null,
         "serial": "1163701876"
       }
     ],
-    "camera_firmware": [
-      "1.11.1.50"
+    "cameras": [
+      {
+        "firmware": "1.11.1.50",
+        "model": null,
+        "serial": null
+      }
     ],
-    "camera_serial": null,
-    "gimbal_firmware": [],
-    "location": null,
-    "remote_firmware": null,
-    "remote_serial": "03LD015147",
+    "gimbals": [],
+    "remote": {
+      "firmware": null,
+      "model": null,
+      "serial": "03LD015147"
+    },
     "reported": {
       "distance": null,
       "duration": 39.987,
@@ -57,7 +65,8 @@ expression: digest(& import(stringify! (v9_inspire1)))
       "format": "DJI flight record",
       "format_version": "9",
       "importer": "dronerefly-import 0.1.0"
-    }
+    },
+    "utc_offset": null
   },
   "phases": [
     "Ground 0.0–39.8"
@@ -65,7 +74,7 @@ expression: digest(& import(stringify! (v9_inspire1)))
   "series": [
     "HeightAboveTakeoff",
     "AltitudeMsl",
-    "VisionHeight",
+    "HeightAboveGroundMeasured",
     "VerticalSpeed",
     "Attitude(Pitch)",
     "Attitude(Roll)",
@@ -86,11 +95,11 @@ expression: digest(& import(stringify! (v9_inspire1)))
     "Battery(Total, CellVoltage(4))",
     "Battery(Total, CellVoltage(5))",
     "Battery(Total, CellVoltage(6))",
-    "Battery(Total, CellDeviation)",
+    "Battery(Total, CellImbalance)",
     "Battery(Total, ReturnCharge)",
     "Battery(Total, LandCharge)",
-    "Battery(Total, LowWarning)",
-    "Battery(Total, CriticalWarning)",
+    "Battery(Total, LowThreshold)",
+    "Battery(Total, CriticalThreshold)",
     "Stick(Roll)",
     "Stick(Pitch)",
     "Stick(Throttle)",
@@ -100,7 +109,10 @@ expression: digest(& import(stringify! (v9_inspire1)))
     "Derived(YawRate)"
   ],
   "states": {
-    "Flag(NotEnoughForce)": [
+    "CameraRecording": [
+      "Off (Off)"
+    ],
+    "Flag(InsufficientThrust)": [
       "Off (Off)",
       "On (On)"
     ],
@@ -112,9 +124,6 @@ expression: digest(& import(stringify! (v9_inspire1)))
     "GimbalMode": [
       "Follow (Other)"
     ],
-    "GoHomeStatus": [
-      "Standby (Off)"
-    ],
     "MotorsOn": [
       "On (On)"
     ],
@@ -122,8 +131,8 @@ expression: digest(& import(stringify! (v9_inspire1)))
       "On ground (On)",
       "In air (Off)"
     ],
-    "Recording": [
-      "Off (Off)"
+    "ReturnHomeStatus": [
+      "Standby (Off)"
     ],
     "SignalLostAction": [
       "Return home (Other)"

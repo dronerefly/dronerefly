@@ -333,7 +333,7 @@ pub struct Input<'a> {
     pub shown: LineShown,
     /// The nearby obstacles around the aircraft, their distances in these units; none hidden
     pub obstacles: Option<crate::units::Units>,
-    /// The manned aircraft around, their values in these units; none hidden
+    /// The aircraft around, their values in these units; none hidden
     pub traffic: Option<crate::units::Units>,
     /// The camera at the playhead: its pinhole on the aircraft, and a badge by it while it
     /// records, with the time it has been recording
@@ -727,7 +727,7 @@ fn draw(
         }
     }
 
-    // The manned aircraft around
+    // The aircraft around
     let placed = flight.and_then(|flight| Some((flight, flight.takeoff()?)));
     if let (Some(units), Some((flight, height))) = (input.traffic, placed) {
         let planes = traffic::planes(&flight.log, input.playhead);

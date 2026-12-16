@@ -9,7 +9,7 @@ use std::sync::Arc;
 use dronerefly_model::cells::cell_health;
 use dronerefly_model::performance::{efficiency, yaw_response, Turns};
 use dronerefly_model::{
-    alerts, BatteryChannel, BatteryId, BatteryInfo, Channel, FlightLog, Quantity, Series,
+    alerts, BatteryChannel, BatteryId, BatteryInfo, Channel, Device, FlightLog, Quantity, Series,
 };
 use egui::{vec2, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 
@@ -380,7 +380,7 @@ fn sections(flight: &FlightLog, units: Units, hide_serials: bool) -> Vec<Section
         ("Air time", summary.air_time.map(clock)),
         ("Takeoffs", summary.takeoffs.map(count)),
         ("Yaw response", yaw),
-        ("Location", meta.location.clone()),
+        ("Location", meta.address.clone()),
         ("Max ascent speed", summary.max_ascent_speed.map(speed)),
         ("Max descent speed", summary.max_descent_speed.map(speed)),
         (
@@ -416,17 +416,22 @@ fn sections(flight: &FlightLog, units: Units, hide_serials: bool) -> Vec<Section
         ),
     ];
     // Two cameras or gimbals, side by side
-    let versions = |versions: &[String]| (!versions.is_empty()).then(|| versions.join(", "));
+    let all = |values: Vec<String>| (!values.is_empty()).then(|| values.join(", "));
+    let versions =
+        |devices: &[Device]| all(devices.iter().filter_map(|d| d.firmware.clone()).collect());
+    let serials =
+        |devices: &[Device]| all(devices.iter().filter_map(|d| serial(&d.serial)).collect());
+    let remote = meta.remote.as_ref();
     let aircraft_rows = [
         ("Name", meta.aircraft.name.clone()),
         ("Model", meta.aircraft.model.clone()),
         ("Serial", serial(&meta.aircraft.serial)),
         ("Firmware", meta.aircraft.firmware.clone()),
-        ("Camera serial", serial(&meta.camera_serial)),
-        ("Camera firmware", versions(&meta.camera_firmware)),
-        ("Gimbal firmware", versions(&meta.gimbal_firmware)),
-        ("Remote serial", serial(&meta.remote_serial)),
-        ("Remote firmware", meta.remote_firmware.clone()),
+        ("Camera serial", serials(&meta.cameras)),
+        ("Camera firmware", versions(&meta.cameras)),
+        ("Gimbal firmware", versions(&meta.gimbals)),
+        ("Remote serial", remote.and_then(|r| serial(&r.serial))),
+        ("Remote firmware", remote.and_then(|r| r.firmware.clone())),
     ];
     let mut flight_section = section(Icon::Info, "Flight", flight_rows);
     flight_section
@@ -470,7 +475,10 @@ fn sections(flight: &FlightLog, units: Units, hide_serials: bool) -> Vec<Section
         Icon::List,
         "Log",
         [
-            ("App", app.map(|a| a.name.clone())),
+            (
+                "App",
+                app.and_then(|a| a.name.clone().or(a.platform.clone())),
+            ),
             ("App version", app.and_then(|a| a.version.clone())),
             ("Format", Some(meta.source.format.clone())),
             ("Format version", meta.source.format_version.clone()),
@@ -522,9 +530,9 @@ fn battery_section(
             danger: critical,
             ..
         } = alerts::CHARGE;
-        let color = if end <= warning(BatteryChannel::CriticalWarning, critical) {
+        let color = if end <= warning(BatteryChannel::CriticalThreshold, critical) {
             theme::error()
-        } else if end <= warning(BatteryChannel::LowWarning, low) {
+        } else if end <= warning(BatteryChannel::LowThreshold, low) {
             theme::warning()
         } else {
             theme::success()
@@ -554,7 +562,7 @@ fn battery_section(
         format!("{} – {}", show(low), show(high))
     };
     let volts = |v: f64| format!("{v:.2} V");
-    let deviation = most(BatteryChannel::CellDeviation);
+    let deviation = most(BatteryChannel::CellImbalance);
     // How the cells held in the air: the pack's own, or the whole battery's for the first
     let cells = cell_health(flight, id).or_else(|| {
         first
@@ -566,7 +574,7 @@ fn battery_section(
         if unbalanced < 0.5 {
             "Balanced".to_owned()
         } else {
-            let caution = alerts::CELL_DEVIATION.caution;
+            let caution = alerts::CELL_IMBALANCE.caution;
             format!("{} past {caution:.2} V", duration(unbalanced))
         }
     });
@@ -608,7 +616,7 @@ fn battery_section(
                 range(BatteryChannel::Voltage).map(|[low, high]| format!("{low:.2} – {high:.2} V")),
             ),
             ("Lowest cell", lowest_cell.map(volts)),
-            ("Cell deviation", deviation.map(|v| format!("{v:.3} V"))),
+            ("Cell imbalance", deviation.map(|v| format!("{v:.3} V"))),
             ("Cell balance", balance),
             (
                 "Weak cell",
@@ -670,8 +678,8 @@ fn battery_section(
         }
     };
     color_rows(
-        &["Cell deviation"],
-        deviation.and_then(|v| alerts::CELL_DEVIATION.of(v)),
+        &["Cell imbalance"],
+        deviation.and_then(|v| alerts::CELL_IMBALANCE.of(v)),
     );
     color_rows(
         &["Cell balance", "Weak cell"],
@@ -770,15 +778,15 @@ mod tests {
         use dronerefly_model::{FlightData, Series, Timeline};
 
         let color = |most: f32| {
-            let channel = Channel::Battery(BatteryId::Total, BatteryChannel::CellDeviation);
+            let channel = Channel::Battery(BatteryId::Total, BatteryChannel::CellImbalance);
             let flight = FlightLog::new(FlightData {
                 timeline: Timeline::new(None, vec![0.0, 1.0]),
                 series: [(channel, Series::F32(vec![0.02, most]))].into(),
                 ..FlightData::default()
             });
             let section = battery_section(&flight, "Battery", None, true, Units::default(), false);
-            let row = section.rows.iter().find(|row| row.0 == "Cell deviation");
-            row.expect("a cell deviation row").2
+            let row = section.rows.iter().find(|row| row.0 == "Cell imbalance");
+            row.expect("a cell imbalance row").2
         };
         assert_eq!(color(0.05), None);
         assert_eq!(color(0.12), Some(theme::warning()));
@@ -803,7 +811,7 @@ mod tests {
                         Series::F32(vec![15.2, 14.8]),
                     ),
                     (
-                        battery(BatteryChannel::CellDeviation),
+                        battery(BatteryChannel::CellImbalance),
                         Series::F32(vec![0.02, most]),
                     ),
                 ]
@@ -818,6 +826,6 @@ mod tests {
             short.rows.iter().map(|row| row.0).collect::<Vec<_>>()
         };
         assert_eq!(rows(0.05), ["Charge"]);
-        assert_eq!(rows(0.12), ["Charge", "Cell deviation"]);
+        assert_eq!(rows(0.12), ["Charge", "Cell imbalance"]);
     }
 }

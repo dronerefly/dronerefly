@@ -53,7 +53,7 @@ fn default_columns(flight: &FlightLog) -> Vec<Channel> {
         Channel::FlightMode,
         Channel::Satellites,
         Channel::HeightAboveTakeoff,
-        Channel::VisionHeight,
+        Channel::HeightAboveGroundMeasured,
         Channel::HorizontalSpeed,
         Channel::DistanceToHome,
         Channel::Attitude(Angle::Yaw),
@@ -64,7 +64,7 @@ fn default_columns(flight: &FlightLog) -> Vec<Channel> {
     .into_iter()
     .chain(cells)
     .chain([
-        battery(BatteryChannel::CellDeviation),
+        battery(BatteryChannel::CellImbalance),
         Channel::Signal(Link::Uplink),
     ])
     .filter(|&c| has_values(flight, c))
@@ -710,18 +710,20 @@ fn check_row(ui: &mut Ui, label: &str, checked: bool) -> egui::Response {
 fn group(channel: Channel) -> &'static str {
     use Channel::*;
     match channel {
-        Latitude | Longitude | HeightAboveTakeoff | AltitudeMsl | VisionHeight => "Position",
+        Latitude | Longitude | HeightAboveTakeoff | AltitudeMsl | HeightAboveGroundMeasured => {
+            "Position"
+        }
         Velocity(_) | HorizontalSpeed | VerticalSpeed | DirectionOfTravel => "Motion",
         Attitude(_) | Gimbal(_) => "Attitude",
         HomeLatitude | HomeLongitude | DistanceToHome | DistanceTraveled | ReturnHomeHeight
         | HeightLimit => "Home",
         Battery(..) => "Battery",
         Stick(_) | Signal(_) | PilotLatitude | PilotLongitude => "Remote",
-        Satellites | PositionQuality | Rtk(_) => "Navigation",
-        WindSpeed | Obstacle(_) | NearbyAircraft => "Surroundings",
-        FlightMode | GoHomeStatus | MotorsOn | OnGround | GimbalMode | Recording
-        | RemoteModeSwitch | PositionSource | RtkSolution | WindDirection | GnssUnused
-        | MotorStartFailure | MotorFailure | StorageState | SignalLostAction => "States",
+        Satellites | GnssSignalLevel | Rtk(_) => "Navigation",
+        WindSpeed | WindDirection | Obstacle(_) | TrafficCount | Traffic => "Surroundings",
+        FlightMode | ReturnHomeStatus | MotorsOn | OnGround | GimbalMode | CameraRecording
+        | RemoteModeSwitch | PositionSource | RtkSolution | GnssUnused | MotorStartFailure
+        | MotorFailure | CameraStorageState | SignalLostAction => "States",
         Flag(_) => "Flags",
         Derived(_) => "Computed",
         _ => "Other",
@@ -731,10 +733,10 @@ fn group(channel: Channel) -> &'static str {
 /// A column's header: the channel's name, and its unit in the user's units
 fn header(channel: Channel, units: Units) -> String {
     let quantity = channel.info().quantity;
-    let unit = match channel {
-        Channel::Stick(_) => "%",
-        _ if quantity == Quantity::Duration => "",
-        _ => units.unit(quantity),
+    let unit = match (channel, quantity) {
+        // Written as a point of the compass
+        (Channel::WindDirection, _) | (_, Quantity::Duration) => "",
+        _ => units.channel_unit(channel),
     };
     let name = short_name(channel);
     if unit.is_empty() {
@@ -788,15 +790,15 @@ fn short_name(channel: Channel) -> String {
         BatteryChannel::Temperature => "Temp.".to_owned(),
         BatteryChannel::RemainingCapacity => "Capacity".to_owned(),
         BatteryChannel::CellVoltage(cell) => format!("Cell {cell}"),
-        BatteryChannel::CellDeviation => "Deviation".to_owned(),
-        BatteryChannel::FlightTimeLeft => "Time left".to_owned(),
+        BatteryChannel::CellImbalance => "Deviation".to_owned(),
+        BatteryChannel::RemainingFlightTime => "Time left".to_owned(),
         _ => Channel::Battery(BatteryId::Total, channel).label(),
     };
     match channel {
         Channel::FlightMode => "Mode".into(),
         Channel::Satellites => "Sats".into(),
         Channel::HeightAboveTakeoff => "Height".into(),
-        Channel::VisionHeight => "VPS".into(),
+        Channel::HeightAboveGroundMeasured => "VPS".into(),
         Channel::HorizontalSpeed => "Speed".into(),
         Channel::VerticalSpeed => "V. speed".into(),
         Channel::DistanceToHome => "To home".into(),
@@ -822,17 +824,19 @@ fn value(flight: &FlightLog, channel: Channel, frame: usize, units: Units) -> Op
         return None;
     }
     let info = channel.info();
+    if channel == Channel::WindDirection {
+        return Some(format!("From {}", compass(value)));
+    }
     Some(match info.quantity {
         Quantity::Duration => crate::timeline::clock(value),
-        quantity => {
-            let value = units.convert(quantity, value);
-            let value = match channel {
-                Channel::Stick(_) => value * 100.0,
-                _ => value,
-            };
-            widgets::number(value, usize::from(info.precision))
-        }
+        quantity => widgets::number(units.convert(quantity, value), usize::from(info.precision)),
     })
+}
+
+/// The point of the compass nearest to a direction, of eight
+fn compass(degrees: f64) -> &'static str {
+    const POINTS: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+    POINTS[(degrees.rem_euclid(360.0) / 45.0).round() as usize % 8]
 }
 
 /// A time from the start of the log, to the tenth of a second: frames come several a second
@@ -869,6 +873,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_direction_of_the_wind_reads_as_a_point_of_the_compass() {
+        let points = [0.0, 44.0, 90.0, 200.0, 338.0, 359.0].map(compass);
+        assert_eq!(points, ["N", "NE", "E", "S", "N", "N"]);
+    }
+
+    #[test]
     fn a_column_dragged_goes_before_the_one_it_is_dropped_on() {
         let columns = ['a', 'b', 'c', 'd'];
         assert_eq!(moved(&columns, 0, 2), Some(vec!['b', 'a', 'c', 'd']));
@@ -890,7 +900,7 @@ mod tests {
                 battery(BatteryChannel::Voltage),
                 battery(BatteryChannel::CellVoltage(1)),
                 battery(BatteryChannel::CellVoltage(2)),
-                battery(BatteryChannel::CellDeviation),
+                battery(BatteryChannel::CellImbalance),
                 Channel::Signal(Link::Uplink),
             ]
             .into_iter()
@@ -905,7 +915,7 @@ mod tests {
                 battery(BatteryChannel::Voltage),
                 battery(BatteryChannel::CellVoltage(1)),
                 battery(BatteryChannel::CellVoltage(2)),
-                battery(BatteryChannel::CellDeviation),
+                battery(BatteryChannel::CellImbalance),
                 Channel::Signal(Link::Uplink),
             ]
         );
@@ -954,7 +964,7 @@ mod tests {
             "Cell 3"
         );
         assert_eq!(
-            short_name(battery(BatteryChannel::CellDeviation)),
+            short_name(battery(BatteryChannel::CellImbalance)),
             "Deviation"
         );
         assert_eq!(

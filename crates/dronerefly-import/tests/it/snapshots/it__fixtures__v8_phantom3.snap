@@ -18,14 +18,17 @@ expression: digest(& import(stringify! (v8_phantom3)))
   "frames": 747,
   "gaps": 0,
   "meta": {
+    "address": "Humacao, PR",
     "aircraft": {
       "firmware": "22.20.4.2",
-      "model": "Phantom3Standard",
+      "manufacturer": "DJI",
+      "model": "Phantom 3 Standard",
       "name": "Red Cat",
       "serial": "03Z1437134"
     },
     "app": {
-      "name": "IOS",
+      "name": null,
+      "platform": "iOS",
       "version": "3.1.27"
     },
     "batteries": [
@@ -35,20 +38,29 @@ expression: digest(& import(stringify! (v8_phantom3)))
         "firmware": null,
         "full_capacity": 4434,
         "health": 99,
-        "id": "Total",
+        "pack": null,
         "serial": "1225065009568"
       }
     ],
-    "camera_firmware": [
-      "56.19.14.1"
+    "cameras": [
+      {
+        "firmware": "56.19.14.1",
+        "model": null,
+        "serial": "EA06041036"
+      }
     ],
-    "camera_serial": "EA06041036",
-    "gimbal_firmware": [
-      "0.0.51.1"
+    "gimbals": [
+      {
+        "firmware": "0.0.51.1",
+        "model": null,
+        "serial": null
+      }
     ],
-    "location": "Humacao, PR",
-    "remote_firmware": null,
-    "remote_serial": "05LU0199SP",
+    "remote": {
+      "firmware": null,
+      "model": null,
+      "serial": "05LU0199SP"
+    },
     "reported": {
       "distance": 50.49990463256836,
       "duration": 74.5,
@@ -62,7 +74,8 @@ expression: digest(& import(stringify! (v8_phantom3)))
       "format": "DJI flight record",
       "format_version": "8",
       "importer": "dronerefly-import 0.1.0"
-    }
+    },
+    "utc_offset": null
   },
   "phases": [
     "Ground 0.0–3.1",
@@ -100,19 +113,19 @@ expression: digest(& import(stringify! (v8_phantom3)))
     "Battery(Total, CellVoltage(2))",
     "Battery(Total, CellVoltage(3))",
     "Battery(Total, CellVoltage(4))",
-    "Battery(Total, CellDeviation)",
-    "Battery(Total, FlightTimeLeft)",
+    "Battery(Total, CellImbalance)",
+    "Battery(Total, RemainingFlightTime)",
     "Battery(Total, ReturnTime)",
     "Battery(Total, ReturnCharge)",
     "Battery(Total, LandCharge)",
     "Battery(Total, LandTime)",
-    "Battery(Total, LowWarning)",
-    "Battery(Total, CriticalWarning)",
+    "Battery(Total, LowThreshold)",
+    "Battery(Total, CriticalThreshold)",
     "Stick(Roll)",
     "Stick(Pitch)",
     "Stick(Yaw)",
     "Satellites",
-    "PositionQuality",
+    "GnssSignalLevel",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
     "Derived(EnergyUsed)",
@@ -120,6 +133,9 @@ expression: digest(& import(stringify! (v8_phantom3)))
     "Derived(YawRate)"
   ],
   "states": {
+    "CameraRecording": [
+      "Recording (On)"
+    ],
     "FlightMode": [
       "P-GPS (Positioning)",
       "Takeoff (Takeoff)",
@@ -129,9 +145,6 @@ expression: digest(& import(stringify! (v8_phantom3)))
       "Unknown (Other)",
       "Follow (Other)"
     ],
-    "GoHomeStatus": [
-      "Standby (Off)"
-    ],
     "MotorsOn": [
       "On (On)",
       "Off (Off)"
@@ -140,8 +153,8 @@ expression: digest(& import(stringify! (v8_phantom3)))
       "On ground (On)",
       "In air (Off)"
     ],
-    "Recording": [
-      "Recording (On)"
+    "ReturnHomeStatus": [
+      "Standby (Off)"
     ],
     "SignalLostAction": [
       "Return home (Other)"

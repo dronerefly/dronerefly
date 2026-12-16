@@ -120,7 +120,7 @@ pub fn ui(ui: &mut Ui, flight: &FlightLog, t: f64, units: Units) {
             .is_some_and(|value| value.category == StateCategory::On)
     };
     let chips: Vec<_> = [
-        (Flag::Braking, "Braking", theme::error()),
+        (Flag::ObstacleBraking, "Braking", theme::error()),
         (Flag::AvoidingObstacle, "Avoiding", theme::warning()),
     ]
     .into_iter()

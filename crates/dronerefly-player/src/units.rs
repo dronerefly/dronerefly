@@ -1,7 +1,7 @@
 //! The units values are shown in, chosen in the settings: the model keeps SI units, the viewer
-//! converts them when it shows them. The choices are those of the DJI apps.
+//! converts them when it shows them, and shows a ratio in percent. The choices are those of the DJI apps.
 
-use dronerefly_model::Quantity;
+use dronerefly_model::{Channel, Quantity};
 use serde::{Deserialize, Serialize};
 
 const FEET_PER_METER: f64 = 3.280_84;
@@ -42,6 +42,7 @@ impl Units {
             (Units::Imperial, Quantity::Speed) => value * MPH_PER_METER_PER_SECOND,
             (Units::Imperial, Quantity::Temperature) => value * 9.0 / 5.0 + 32.0,
             (Units::MetricKmh, Quantity::Speed) => value * KMH_PER_METER_PER_SECOND,
+            (_, Quantity::Ratio) => value * 100.0,
             _ => value,
         }
     }
@@ -53,7 +54,18 @@ impl Units {
             (Units::Imperial, Quantity::Speed) => "mph",
             (Units::Imperial, Quantity::Temperature) => "°F",
             (Units::MetricKmh, Quantity::Speed) => "km/h",
+            (_, Quantity::Ratio) => Quantity::Percent.unit(),
             _ => quantity.unit(),
+        }
+    }
+
+    /// The unit a channel is shown in
+    pub fn channel_unit(self, channel: Channel) -> &'static str {
+        let info = channel.info();
+        match info.quantity {
+            // Shown as the file gives it
+            Quantity::Other => info.unit,
+            quantity => self.unit(quantity),
         }
     }
 
@@ -88,6 +100,8 @@ mod tests {
         assert!((kmh - 36.0).abs() < 1e-9);
         assert_eq!(Units::Imperial.convert(Quantity::Temperature, 100.0), 212.0);
         assert_eq!(Units::Imperial.convert(Quantity::Percent, 50.0), 50.0);
+        assert_eq!(Units::Metric.convert(Quantity::Ratio, -0.5), -50.0);
+        assert_eq!(Units::Metric.unit(Quantity::Ratio), "%");
         assert_eq!(Units::Metric.unit(Quantity::Speed), "m/s");
         assert_eq!(Units::Imperial.distance(1609.344), (1.0, "mi"));
     }

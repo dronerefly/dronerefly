@@ -1,8 +1,9 @@
 //! Every channel of the flight in CSV, one row per frame: the time, then the sampled channels in
 //! the units of the model (meters, meters per second, degrees, volts…), then the states as their
-//! labels. A value the frame doesn't have is an empty field.
+//! labels. A value the frame doesn't have is an empty field. The channels of records are left out:
+//! several at a time don't fit in a row.
 
-use dronerefly_model::{Channel, FlightLog, Quantity};
+use dronerefly_model::{Channel, ChannelKind, FlightLog, Quantity};
 
 /// The CSV of the flight's channels
 pub fn csv(flight: &FlightLog) -> Result<Vec<u8>, csv::Error> {
@@ -16,6 +17,7 @@ pub fn csv_of(flight: &FlightLog, channels: Option<&[Channel]>) -> Result<Vec<u8
             .iter()
             .copied()
             .filter(|&channel| flight.has(channel))
+            .filter(|channel| channel.info().kind != ChannelKind::Records)
             .collect(),
         None => flight
             .series
@@ -77,7 +79,8 @@ pub fn csv_of(flight: &FlightLog, channels: Option<&[Channel]>) -> Result<Vec<u8
 
 /// The name of a sampled channel's column: its id, then its unit in words
 fn column(channel: Channel) -> String {
-    let unit = match channel.info().quantity {
+    let info = channel.info();
+    let unit = match info.quantity {
         Quantity::Coordinate | Quantity::Angle => "deg",
         Quantity::Length => "m",
         Quantity::Speed => "m_s",
@@ -90,7 +93,8 @@ fn column(channel: Channel) -> String {
         Quantity::Energy => "wh",
         Quantity::Duration => "s",
         Quantity::Percent => "percent",
-        Quantity::Count | Quantity::State => "",
+        Quantity::Ratio | Quantity::Count | Quantity::State | Quantity::Records => "",
+        Quantity::Other => info.unit,
     };
     let id = channel.id();
     if unit.is_empty() {
@@ -116,13 +120,19 @@ mod tests {
         let header: Vec<&str> = lines.next().unwrap().split(',').collect();
         assert_eq!(&header[..2], ["time_s", "date_time"]);
         assert!(header.contains(&"latitude_deg"));
-        assert!(header.contains(&"altitude_m"));
+        assert!(header.contains(&"altitude_msl_m"));
         let latitude = header.iter().position(|h| *h == "latitude_deg").unwrap();
         let rows: Vec<Vec<&str>> = lines.map(|line| line.split(',').collect()).collect();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0][latitude], "");
         assert_eq!(rows[1][latitude], "48.8566");
         assert_eq!(rows[1][1], "2024-09-08T12:54:46.150Z");
+    }
+
+    #[test]
+    fn the_sticks_have_no_unit() {
+        use dronerefly_model::Stick;
+        assert_eq!(column(Channel::Stick(Stick::Roll)), "stick_roll");
     }
 
     #[test]

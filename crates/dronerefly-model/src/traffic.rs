@@ -1,38 +1,83 @@
-//! The manned aircraft around the drone, as its ADS-B receiver reported them: a report every
-//! second or so, each with all the aircraft received then. Kept as reported: where an aircraft
-//! is between two reports is for whoever draws it to work out.
+//! The aircraft around the drone, as it received them, by ADS-B for example: a report every
+//! second or so, each with all the aircraft received then. Like a channel with several records at
+//! a time, beside the channels, which have one: each aircraft is followed by its identifier. Kept
+//! as reported: where an aircraft is between two reports is for whoever draws it to work out.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-/// The aircraft received at a time
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct TrafficReport {
+use crate::Severity;
+
+/// The records of a channel received at a time
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Report<R> {
     /// Seconds since the first frame
     pub t: f64,
-    pub aircraft: Vec<Traffic>,
+    pub records: Vec<R>,
 }
 
+/// The aircraft received at a time
+pub type TrafficReport = Report<Traffic>;
+
 /// An aircraft of a report
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Traffic {
-    /// Its ICAO address, 6 hexadecimal characters: the same aircraft from report to report
-    pub icao: String,
+    /// What tells it from the others: the same aircraft from report to report has the same, with
+    /// the same `id_type`. In lower case for an ICAO or a FLARM address.
+    pub id: String,
+    pub id_type: TrafficId,
+    /// How it was received, when the log tells
+    #[serde(default)]
+    pub source: Option<TrafficSource>,
     /// Degrees
     pub latitude: f64,
     /// Degrees
     pub longitude: f64,
     /// Meters above the drone, negative under it
-    pub relative_altitude: f64,
-    /// Meters above sea level, when the drone reports it
-    pub altitude: Option<f64>,
+    #[serde(default)]
+    pub height_above_drone: Option<f64>,
+    /// Meters above sea level
+    #[serde(default)]
+    pub altitude_msl: Option<f64>,
     /// Degrees clockwise from north
-    pub heading: f64,
-    /// Meters per second over the ground, when the drone reports it
-    pub speed: Option<f64>,
+    #[serde(default)]
+    pub heading: Option<f64>,
+    /// Meters per second over the ground
+    #[serde(default)]
+    pub horizontal_speed: Option<f64>,
     /// Meters from the drone, horizontally
-    pub distance: f64,
-    /// 0 to 4, 1 when there is no particular risk
-    pub warning_level: u8,
+    #[serde(default)]
+    pub distance: Option<f64>,
+    /// The risk of a collision, as the drone judges it
+    #[serde(default)]
+    pub severity: Option<Severity>,
+}
+
+/// What the identifier of an aircraft is
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrafficId {
+    /// Its ICAO address, 6 hexadecimal digits
+    Icao,
+    /// The address of its FLARM device, 6 hexadecimal digits
+    Flarm,
+    /// Its serial number, as drones broadcast it
+    Serial,
+    /// Any other, good within this flight only, or one of a later version
+    #[serde(other)]
+    Other,
+}
+
+/// How an aircraft was received
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrafficSource {
+    #[serde(rename = "adsb")]
+    AdsB,
+    Flarm,
+    RemoteId,
+    /// Any other, or one of a later version
+    #[serde(other)]
+    Other,
 }
 
 /// How long a report still tells the aircraft around, in seconds: the reports come every second
@@ -53,7 +98,7 @@ pub(crate) fn counts(reports: &[TrafficReport], t: &[f64]) -> Option<Vec<f32>> {
     }
     Some(
         t.iter()
-            .map(|&t| report_at(reports, t).map_or(0.0, |r| r.aircraft.len() as f32))
+            .map(|&t| report_at(reports, t).map_or(0.0, |r| r.records.len() as f32))
             .collect(),
     )
 }
@@ -64,20 +109,31 @@ mod tests {
 
     fn report(t: f64, count: usize) -> TrafficReport {
         let traffic = Traffic {
-            icao: "abc123".into(),
+            id: "abc123".into(),
+            id_type: TrafficId::Icao,
+            source: None,
             latitude: 0.0,
             longitude: 0.0,
-            relative_altitude: 0.0,
-            altitude: None,
-            heading: 0.0,
-            speed: None,
-            distance: 0.0,
-            warning_level: 1,
+            height_above_drone: None,
+            altitude_msl: None,
+            heading: None,
+            horizontal_speed: None,
+            distance: None,
+            severity: None,
         };
         TrafficReport {
             t,
-            aircraft: vec![traffic; count],
+            records: vec![traffic; count],
         }
+    }
+
+    #[test]
+    fn a_position_and_an_identifier_are_enough() {
+        let json = r#"{"id":"x","id_type":"balloon","source":"radar","latitude":1,"longitude":2}"#;
+        let traffic: Traffic = serde_json::from_str(json).unwrap();
+        assert_eq!(traffic.id_type, TrafficId::Other);
+        assert_eq!(traffic.source, Some(TrafficSource::Other));
+        assert_eq!((traffic.heading, traffic.severity), (None, None));
     }
 
     #[test]

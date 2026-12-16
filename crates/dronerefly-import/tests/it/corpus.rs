@@ -18,7 +18,7 @@ use dronerefly_import::dji::{DjiImporter, Keychains};
 use dronerefly_import::{ImportContext, Importer};
 use dronerefly_model::cells::cell_health;
 use dronerefly_model::performance::{efficiency, yaw_response};
-use dronerefly_model::BatteryId;
+use dronerefly_model::{BatteryId, Channel, FlightLog};
 use serde_json::{json, Value};
 
 fn cache() -> PathBuf {
@@ -98,6 +98,23 @@ fn corpus() {
                 "area inverted",
             );
         }
+
+        // Built again from its own data, as from a file: nothing more, nothing less
+        let again = FlightLog::try_new(log.data()).unwrap();
+        check(
+            again.series.keys().eq(log.series.keys()) && again.computed == log.computed,
+            "other channels when built again",
+        );
+        check(again.events == log.events, "other events when built again");
+        check(
+            again.summary == log.summary,
+            "other summary when built again",
+        );
+        check(
+            log.channels()
+                .all(|channel| Channel::from_id(&channel.id()) == Some(channel)),
+            "a channel its id doesn't give back",
+        );
 
         // The cells of each battery: a pack's own, or the whole battery's
         let cells: Vec<_> = log

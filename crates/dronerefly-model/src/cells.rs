@@ -89,7 +89,7 @@ pub fn cell_health(flight: &FlightLog, battery: BatteryId) -> Option<CellHealth>
         })
         .collect();
     cells.sort_by_key(|(cell, _)| *cell);
-    let deviation = flight.series(Channel::Battery(battery, BatteryChannel::CellDeviation));
+    let deviation = flight.series(Channel::Battery(battery, BatteryChannel::CellImbalance));
     if cells.is_empty() && deviation.is_none() {
         return None;
     }
@@ -133,7 +133,7 @@ pub fn cell_health(flight: &FlightLog, battery: BatteryId) -> Option<CellHealth>
             });
 
         if let Some(spread) = spread {
-            let zone = alerts::CELL_DEVIATION.of(spread);
+            let zone = alerts::CELL_IMBALANCE.of(spread);
             add(&mut health.unbalanced, zone, dt);
             if zone.is_some() {
                 let lowest_cell = cells
