@@ -11,7 +11,6 @@ our own flight files (`.refly`).
 | `apps/app`                     | `dronerefly-app`        | DroneRefly, the app (shown as Refly): desktop and web          |
 | `apps/cli`                     | `dronerefly-cli`        | The `dronerefly` command: `.refly`, JSON, CSV, GPX, KML, GeoJSON, Rerun |
 | `crates/dronerefly-player`     | `dronerefly-player`     | The player as a widget an app embeds, on egui                  |
-| `crates/dronerefly-player-js`  | `dronerefly-player-js`  | The player as a JavaScript library                             |
 | `crates/dronerefly-session`    | `dronerefly-session`    | The session of one flight and its commands                     |
 | `crates/dronerefly-import`     | `dronerefly-import`     | Importers of flight logs into the model                        |
 | `crates/dronerefly-parquet`    | `dronerefly-parquet`    | The flight file, `.refly`: a flight of the model in Parquet    |

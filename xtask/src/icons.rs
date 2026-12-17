@@ -6,7 +6,7 @@ use kurbo::{BezPath, Circle, Line, PathEl, RoundedRect, Shape};
 use serde_json::Value;
 
 /// Where the icons go, from the root of the repo
-const ICONS: &str = "crates/dronerefly-player/assets/icons/icons.txt";
+const ICONS: &str = "apps/app/assets/icons/icons.txt";
 
 /// How far the lines may be from the curves they stand for, on the icons' 24-unit grid
 const TOLERANCE: f64 = 0.03;

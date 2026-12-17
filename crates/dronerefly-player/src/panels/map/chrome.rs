@@ -11,9 +11,7 @@ use dronerefly_session::Session;
 use egui::{vec2, CornerRadius, CursorIcon, Margin, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 
 use super::values::{self, MapValue};
-use super::{
-    hud, ramp, Basemap, ColorBy, MapCamera, MapView, Projection, Shown, Switches, TileServer,
-};
+use super::{hud, ramp, Basemap, ColorBy, MapCamera, MapView, Projection, Shown, TileServer};
 use crate::panels::{sticks, NO_DATA};
 use crate::theme;
 use crate::ui::icons::{self, Icon};
@@ -219,7 +217,6 @@ pub(super) fn chrome(
     session: &Session,
     ground: Option<&dronerefly_model::FlightLog>,
     units: Units,
-    switches: Switches,
     rect: Rect,
 ) {
     let Some(flight) = session.flight() else {
@@ -300,7 +297,7 @@ pub(super) fn chrome(
         credits.written(ui, rect, &servers);
     }
     let present = Present::of(ui.ctx(), channels);
-    controls(ui, view, rect, &row, switches, &present);
+    controls(ui, view, rect, &row, &present);
 }
 
 /// A pass over the bottom of a map
@@ -670,14 +667,7 @@ impl Present {
 
 /// The stack of controls down the map's right side
 #[profiling::function]
-fn controls(
-    ui: &mut Ui,
-    view: &mut MapView,
-    map: Rect,
-    under: &[Rect],
-    switches: Switches,
-    present: &Present,
-) {
+fn controls(ui: &mut Ui, view: &mut MapView, map: Rect, under: &[Rect], present: &Present) {
     let m = margin(map);
     let shown = stack(stack_room(map, under));
     let left = map.right() - m - SIDE;
@@ -762,7 +752,7 @@ fn controls(
                     .align(egui::RectAlign::LEFT_START)
                     // Rows of their own, not of a menu: room around them
                     .frame(widgets::popup_frame().inner_margin(Margin::symmetric(10, 6)))
-                    .show(|ui| layers(ui, view, switches, &shown, present));
+                    .show(|ui| layers(ui, view, &shown, present));
                 // Closed by a click outside it, its button and the values' menu, or by Escape,
                 // as a menu
                 if let Some(panel) = shown_panel {
@@ -794,13 +784,7 @@ fn controls(
 /// list to choose from or a switch.
 #[profiling::function]
 /// Gives where the values' menu is, when open.
-fn layers(
-    ui: &mut Ui,
-    view: &mut MapView,
-    switches: Switches,
-    stacked: &[Control],
-    present: &Present,
-) -> Option<Rect> {
+fn layers(ui: &mut Ui, view: &mut MapView, stacked: &[Control], present: &Present) -> Option<Rect> {
     const WIDTH: f32 = 172.0;
     let font = theme::mono(12.0);
     ui.set_width(WIDTH);
@@ -1035,7 +1019,7 @@ fn layers(
     if switch_of(ui, "Gimbal", view.gimbal, present.gimbal) {
         view.gimbal = !view.gimbal;
     }
-    if switches.sticks && switch_of(ui, "Sticks", view.sticks, present.sticks) {
+    if switch_of(ui, "Sticks", view.sticks, present.sticks) {
         view.sticks = !view.sticks;
     }
     if switch(ui, "Legend", view.legend) {
@@ -1667,7 +1651,7 @@ impl Credits {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panels::map::{MapSources, MapView, Switches};
+    use crate::panels::map::{MapSources, MapView};
 
     /// A frame of the map's controls, with a click there if any
     fn frame(ctx: &egui::Context, view: &mut MapView, map: Rect, click: Option<Pos2>) {
@@ -1688,7 +1672,7 @@ mod tests {
         }
         let mut output = ctx.run_ui(input, |ui| {
             let present = Present::in_flight(&FlightLog::new(Default::default()));
-            controls(ui, view, map, &[], Switches { sticks: true }, &present);
+            controls(ui, view, map, &[], &present);
         });
         output.textures_delta.clear();
     }

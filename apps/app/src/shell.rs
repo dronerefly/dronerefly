@@ -6,7 +6,7 @@ use dronerefly_export::Format as Export;
 use dronerefly_model::FlightLog;
 use dronerefly_player::ui::icons::Icon;
 use dronerefly_player::ui::widgets::{self, Kind};
-use dronerefly_player::{theme, Feature};
+use dronerefly_player::theme;
 use egui::{
     Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Order, Rect, Sense, Stroke,
     StrokeKind, Ui, Vec2,
@@ -24,7 +24,7 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
     egui::Panel::bottom("timeline")
         .frame(chrome.inner_margin(Margin::symmetric(theme::PANEL_GAP, 8)))
         .show_separator_line(false)
-        .show(ui, |ui| app.viewer.timeline(ui));
+        .show(ui, |ui| app.workspace.player.timeline(ui));
     egui::CentralPanel::no_frame()
         .frame(chrome.inner_margin(Margin::symmetric(theme::PANEL_GAP, 0)))
         .show(ui, |ui| {
@@ -35,18 +35,18 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
                 .inner_margin(0)
                 .show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
-                    if app.viewer.session.flight().is_some() {
-                        app.viewer.panels(ui);
+                    if app.workspace.player.session.flight().is_some() {
+                        app.workspace.panels(ui);
                     } else {
                         empty_state(app, ui);
                     }
                 });
         });
     let busy = app.is_busy();
-    let (mut units, mut choice) = (app.viewer.units(), app.viewer.theme());
-    let mut projection = app.viewer.map_projection();
-    let mut hints = app.viewer.hints();
-    let mut hide_serials = app.viewer.hide_serials();
+    let before = app.workspace.player.settings().clone();
+    let (mut units, mut choice) = (before.units, before.theme);
+    let mut projection = before.map.projection;
+    let (mut hints, mut hide_serials) = (before.hints, before.hide_serials);
     let values = crate::settings::Values {
         key: &app.key,
         units: &mut units,
@@ -57,11 +57,22 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
         busy,
     };
     let action = crate::settings::ui(&mut app.settings, values, ui.ctx());
-    app.viewer.set_units(units);
-    app.viewer.set_theme(choice);
-    app.viewer.set_map_projection(projection);
-    app.viewer.set_hints(hints);
-    app.viewer.set_hide_serials(hide_serials);
+    let player = &mut app.workspace.player;
+    if units != before.units {
+        player.set_units(units);
+    }
+    if choice != before.theme {
+        player.set_theme(choice);
+    }
+    if projection != before.map.projection {
+        player.set_map_projection(projection);
+    }
+    if hints != before.hints {
+        player.set_hints(hints);
+    }
+    if hide_serials != before.hide_serials {
+        player.set_hide_serials(hide_serials);
+    }
     if let Some(action) = action {
         app.settings_action(action);
     }
@@ -78,14 +89,14 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
         }
     }
     drop_target(ui);
-    app.viewer.toasts(ui);
+    app.workspace.toasts(ui);
 }
 
 /// Between the groups of the top bar
 const BAR_GAP: f32 = 12.0;
 
 fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
-    let flight = app.viewer.session.flight().cloned();
+    let flight = app.workspace.player.session.flight().cloned();
     // The whole bar, its margins included, is the window's title bar
     let bar = ui
         .max_rect()
@@ -93,7 +104,7 @@ fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
     let empty = crate::window::title_bar(ui, bar);
     app.title_bar.over_control = crate::window::over_control(ui, &empty);
     ui.horizontal(|ui| {
-        ui.set_height(dronerefly_player::layouts::BAR_HEIGHT);
+        ui.set_height(crate::layouts::BAR_HEIGHT);
         // After the system's window buttons, the app's menu: its mark and its name. On macOS
         // the menu bar names the app and has its menu: the layouts come first
         let buttons = app.title_bar.buttons;
@@ -113,13 +124,13 @@ fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
             ui.add_space(BAR_GAP);
         }
         let max_width = ui.available_width() - RIGHT_ROOM;
-        app.viewer.layout_bar(ui, max_width);
+        app.workspace.layout_bar(ui, max_width);
         // What the content is about, and what to do with it, on the right
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             // The settings are in the app's menu
             ui.add_space(BAR_EDGE);
             if let Some(flight) = &flight {
-                dronerefly_player::flight_title(ui, flight);
+                crate::workspace::flight_title(ui, flight);
             }
             if let Some(activity) = &app.activity {
                 ui.add_space(BAR_GAP);
@@ -202,7 +213,7 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&FlightLog>) {
             if widgets::menu_shortcut_row(ui, Some(Icon::Open), "Open…", &open_keys).clicked() {
                 action = Some(MenuAction::Open);
             }
-            if flight.is_some() && app.viewer.has(Feature::Export) {
+            if flight.is_some() {
                 let chosen = widgets::submenu_row(ui, Some(Icon::Export), "Export", |ui| {
                     ui.set_width(280.0);
                     Export::ALL.into_iter().find(|format| {

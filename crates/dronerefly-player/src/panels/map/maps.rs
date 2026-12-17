@@ -1,12 +1,11 @@
-//! The maps of the open layout, each with its camera and its tiles. A layout opened takes over
-//! the map of the one left, where it was: the land is there at once, and what the user chose of
-//! it goes along.
+//! The maps of the views, each with its camera and its tiles. A view added takes over the map of
+//! one that left, where it was: the land is there at once, and what the user chose of it goes along.
 
 use super::{Basemap, MapCamera, MapOverlays, MapSources, MapValue, MapView, Projection};
 use super::{TileServer, ViewId};
 
-/// What the user chooses of a map that no layout keeps: it goes from layout to layout, and a
-/// map more starts from the last chosen
+/// What the user chooses of a map that its view doesn't keep: it goes from a view that left to
+/// the one that takes its map over, and a map more starts from the last chosen
 #[derive(Debug, Clone, PartialEq)]
 pub struct MapChoices {
     pub camera: MapCamera,
@@ -24,29 +23,33 @@ struct Shown {
     choices: MapChoices,
 }
 
+impl Default for MapChoices {
+    fn default() -> Self {
+        MapChoices {
+            camera: MapCamera::default(),
+            buildings: true,
+            basemap: Basemap::default(),
+            projection: Projection::default(),
+            telemetry: MapValue::defaults(),
+        }
+    }
+}
+
 pub struct Maps {
     ctx: egui::Context,
     sources: MapSources,
-    /// Those of the open layout; without any there, the last one, for the next layout
+    /// Those of the views; while there are none, the last one, for the next
     shown: Vec<Shown>,
     last: MapChoices,
-    /// Shown or not by the host, whatever the views say
-    sticks: Option<bool>,
 }
 
 impl Maps {
-    pub fn new(
-        ctx: &egui::Context,
-        sources: MapSources,
-        last: MapChoices,
-        sticks: Option<bool>,
-    ) -> Self {
+    pub fn new(ctx: &egui::Context, sources: MapSources, last: MapChoices) -> Self {
         Maps {
             ctx: ctx.clone(),
             sources,
             shown: Vec::new(),
             last,
-            sticks,
         }
     }
 
@@ -70,17 +73,14 @@ impl Maps {
                 kept.len() - 1
             });
             let shown = &mut kept[index];
-            let before = shown.overlays.replace(overlays);
-            if before != Some(overlays) {
-                let fixed = MapOverlays {
-                    sticks: self.sticks.unwrap_or(overlays.sticks),
-                    ..overlays
-                };
-                if before.is_some_and(|before| before.three_d == overlays.three_d) {
-                    shown.map.set_layers(fixed);
-                } else {
-                    shown.map.set_overlays(fixed);
+            match shown.overlays.replace(overlays) {
+                Some(before) if before == overlays => {}
+                // Under the user's eyes: the camera goes there
+                Some(_) => {
+                    shown.map.switch_dimension(overlays.three_d);
+                    shown.map.set_layers(overlays);
                 }
+                None => shown.map.set_overlays(overlays),
             }
         }
         if kept.is_empty() {
@@ -101,25 +101,12 @@ impl Maps {
         }
     }
 
-    /// What the user changed since the last time, by view
-    pub fn changed(&mut self) -> Vec<(ViewId, MapOverlays)> {
+    /// What this view shows now, when the user changed it since the last time
+    pub fn changed(&mut self, view: ViewId) -> Option<MapOverlays> {
         self.follow_choices();
-        let sticks = self.sticks;
-        self.shown
-            .iter_mut()
-            .filter_map(|shown| {
-                let kept = shown.overlays?;
-                let mut live = shown.map.overlays();
-                // Those the host fixed aren't the view's
-                if sticks.is_some() {
-                    live.sticks = kept.sticks;
-                }
-                (live != kept).then(|| {
-                    shown.overlays = Some(live);
-                    (shown.view, live)
-                })
-            })
-            .collect()
+        let shown = self.shown.iter_mut().find(|shown| shown.view == view)?;
+        let live = shown.map.overlays();
+        (shown.overlays? != live).then(|| *shown.overlays.insert(live))
     }
 
     fn follow_choices(&mut self) {
@@ -162,15 +149,6 @@ impl Maps {
         self.each().for_each(|map| map.zoom_by(factor));
     }
 
-    /// To 3D or back to 2D, the cameras going from one to the other
-    pub fn switch_dimension(&mut self, three_d: bool) {
-        self.each().for_each(|map| map.switch_dimension(three_d));
-    }
-
-    pub fn sources(&self) -> &MapSources {
-        &self.sources
-    }
-
     pub fn set_imagery(&mut self, imagery: Option<TileServer>) {
         self.each().for_each(|map| map.set_imagery(imagery.clone()));
         self.sources.imagery = imagery;
@@ -193,18 +171,12 @@ mod tests {
     use crate::panels::{Pane, View};
 
     fn maps() -> Maps {
-        let last = MapChoices {
-            camera: MapCamera::Free,
-            buildings: true,
-            basemap: Basemap::Satellite,
-            projection: Projection::Globe,
-            telemetry: MapValue::defaults(),
-        };
-        Maps::new(&egui::Context::default(), MapSources::none(), last, None)
+        let ctx = egui::Context::default();
+        Maps::new(&ctx, MapSources::none(), MapChoices::default())
     }
 
     #[test]
-    fn two_maps_of_a_layout_are_apart() {
+    fn two_maps_are_apart() {
         let mut maps = maps();
         let [a, b] = [(); 2].map(|()| View::new(Pane::Map).id());
         let all = MapOverlays::default();
@@ -214,7 +186,7 @@ mod tests {
             ..all
         };
         maps.show(&[(a, all), (b, by_height)]);
-        assert!(maps.changed().is_empty());
+        assert!(maps.changed(a).is_none() && maps.changed(b).is_none());
         assert!(!maps.get_mut(a).unwrap().three_d() && maps.get_mut(b).unwrap().three_d());
 
         // What changes in one stays in it, its land too
@@ -225,8 +197,8 @@ mod tests {
             legend: false,
             ..by_height
         };
-        assert_eq!(maps.changed(), [(b, changed)]);
-        assert!(maps.changed().is_empty());
+        assert_eq!((maps.changed(a), maps.changed(b)), (None, Some(changed)));
+        assert_eq!(maps.changed(b), None);
         let map = maps.get_mut(a).unwrap();
         assert!(map.legend && map.basemap() == Basemap::Satellite);
         // A map more starts from the last choice
@@ -236,13 +208,13 @@ mod tests {
     }
 
     #[test]
-    fn a_layout_opened_takes_over_the_map_of_the_one_left() {
+    fn a_view_added_takes_over_the_map_of_one_that_left() {
         let mut maps = maps();
         let [a, b] = [(); 2].map(|()| View::new(Pane::Map).id());
         let all = MapOverlays::default();
         maps.show(&[(a, all)]);
         maps.get_mut(a).unwrap().set_basemap(Basemap::Map);
-        // By a layout without a map, where it waits
+        // With no map for a while, where it waits
         maps.show(&[]);
         assert!(maps.get_mut(a).is_some());
         maps.show(&[(

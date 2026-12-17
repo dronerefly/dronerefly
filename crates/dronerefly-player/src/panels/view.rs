@@ -1,5 +1,5 @@
-//! A view: a panel where it is in a layout, with what the user chose in it. Two views of a same
-//! panel are apart: each has its own options, which go with it to another layout.
+//! A view: a panel where its host puts it, with what the user chose in it. Two views of a same
+//! panel are apart: each has its own options, which the host keeps with it.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};

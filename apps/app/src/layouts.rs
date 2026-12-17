@@ -5,12 +5,21 @@ use egui::{Color32, CornerRadius, CursorIcon, Rect, Sense, Stroke, Ui, Vec2};
 use egui_tiles::{Tile, TileId, Tree};
 use serde::{Deserialize, Serialize};
 
-use crate::panels::map::MapOverlays;
-use crate::panels::{self, Node, Pane, Template, View, ViewId};
-use crate::theme;
-use crate::ui::icons::{self, Icon};
-use crate::ui::library;
-use crate::ui::widgets;
+use dronerefly_player::panels::map::MapOverlays;
+use dronerefly_player::panels::View;
+#[cfg(any(test, target_os = "macos"))]
+use dronerefly_player::panels::{Pane, ViewId};
+use dronerefly_player::ui::icons::{self, Icon};
+use dronerefly_player::ui::widgets;
+use dronerefly_player::{shortcut_tip, theme};
+
+use crate::docking;
+use crate::library;
+use crate::templates::Template;
+
+/// Adds an empty layout
+pub const NEW_LAYOUT: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::T);
 
 /// The version of what is saved: another one starts again from the default layouts
 const VERSION: u32 = 2;
@@ -35,10 +44,6 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub fn id(&self) -> u64 {
-        self.id
-    }
-
     pub fn views(&self) -> impl Iterator<Item = &View> {
         self.tree.tiles.tiles().filter_map(|tile| match tile {
             Tile::Pane(view) => Some(view),
@@ -54,6 +59,7 @@ impl Layout {
     }
 
     /// Its maps and what they show, always in the same order
+    #[cfg(any(test, target_os = "macos"))]
     pub fn maps(&self) -> Vec<(ViewId, MapOverlays)> {
         let mut maps: Vec<_> = self
             .views()
@@ -65,6 +71,7 @@ impl Layout {
     }
 
     /// Changes what its maps show, and those added later
+    #[cfg(any(test, not(target_arch = "wasm32")))]
     pub fn change_maps(&mut self, change: impl Fn(&mut MapOverlays)) {
         change(&mut self.map);
         self.views_mut()
@@ -107,27 +114,6 @@ impl Default for Layouts {
     }
 }
 
-/// A layout as a host gives it: a template, its own panels, or its panels with the template to
-/// reset them to. Named after its template, or `Layout`, without a name.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct LayoutSpec {
-    pub name: Option<String>,
-    pub template: Option<Template>,
-    pub panels: Option<Node>,
-    /// What its map shows: its template's, or everything in 2D, without
-    pub map: Option<MapOverlays>,
-}
-
-impl LayoutSpec {
-    pub fn template(template: Template) -> Self {
-        LayoutSpec {
-            template: Some(template),
-            ..LayoutSpec::default()
-        }
-    }
-}
-
 impl Layouts {
     fn none() -> Self {
         Layouts {
@@ -149,19 +135,6 @@ impl Layouts {
         layouts
     }
 
-    /// The layouts a host gives, the first one open; the default ones without any
-    pub fn from_specs(specs: &[LayoutSpec]) -> Self {
-        if specs.is_empty() {
-            return Layouts::default();
-        }
-        let mut layouts = Layouts::none();
-        for spec in specs {
-            layouts.add_spec(spec);
-        }
-        layouts.active = 0;
-        layouts
-    }
-
     /// What was saved, unless it is of another version or holds nothing
     pub fn loaded(self) -> Option<Self> {
         if self.version != VERSION || self.tabs.is_empty() {
@@ -175,6 +148,7 @@ impl Layouts {
         &mut self.tabs[self.active]
     }
 
+    #[cfg(any(test, target_os = "macos"))]
     pub fn active(&self) -> &Layout {
         &self.tabs[self.active]
     }
@@ -198,39 +172,18 @@ impl Layouts {
         self.next_id
     }
 
-    /// Adds a layout after the others and opens it
+    /// Adds a layout after the others, empty without a template, and opens it
     pub fn add(&mut self, template: Option<Template>) {
-        self.add_spec(&LayoutSpec {
-            template,
-            ..LayoutSpec::default()
-        });
-    }
-
-    /// Adds a layout after the others and opens it
-    pub fn add_spec(&mut self, spec: &LayoutSpec) {
         let id = self.take_id();
         let tree_id = Layouts::tree_id(id);
-        let base = match (&spec.name, spec.template) {
-            (Some(name), _) => name.as_str(),
-            (None, Some(template)) => template.title(),
-            (None, None) => "Layout",
-        };
-        let tree = match (&spec.panels, spec.template) {
-            (Some(panels), _) => panels.tree(tree_id),
-            (None, Some(template)) => template.tree(tree_id),
-            (None, None) => Tree::empty(tree_id),
-        };
         let layout = Layout {
             id,
-            name: self.unique_name(base),
-            template: spec.template,
+            name: self.unique_name(template.map_or("Layout", Template::title)),
+            template,
             icon: None,
-            tree,
+            tree: template.map_or_else(|| Tree::empty(tree_id), |t| t.tree(tree_id)),
             maximized: None,
-            map: spec
-                .map
-                .or(spec.template.map(Template::map))
-                .unwrap_or_default(),
+            map: template.map(Template::map).unwrap_or_default(),
         };
         self.tabs.push(layout);
         self.active = self.tabs.len() - 1;
@@ -316,13 +269,13 @@ impl Layouts {
         // A panel added beside a group shown alone would show beside it only
         let target = &mut self.tabs[to];
         if target.maximized.take().is_some() {
-            panels::restore(&mut target.tree);
+            docking::restore(&mut target.tree);
         }
         let target = &mut target.tree;
-        if panels::panes(target).contains(&view.pane) {
-            panels::show_pane(target, view.pane);
+        if docking::panes(target).contains(&view.pane) {
+            docking::show_pane(target, view.pane);
         } else {
-            panels::add_pane(target, None, view);
+            docking::add_pane(target, None, view);
         }
     }
 
@@ -460,23 +413,16 @@ fn faded(galley: &egui::Galley, width: f32, color: Color32) -> egui::Galley {
 }
 
 /// The tabs of the layouts, which float in the bar like a browser's, and the `+` that adds one,
-/// in `max_width` at most: tabs that don't fit get narrower, their names cut. Not `editable`, the
-/// tabs only open their layout. The `+` offers an empty layout and the `templates`. Returns the
-/// layout the user removed, to undo.
-pub fn bar(
-    ui: &mut Ui,
-    layouts: &mut Layouts,
-    max_width: f32,
-    editable: bool,
-    templates: &[Template],
-) -> Option<Removed> {
+/// in `max_width` at most: tabs that don't fit get narrower, their names cut. The `+`
+/// offers an empty layout and the templates. Returns the layout the user removed, to undo.
+pub fn bar(ui: &mut Ui, layouts: &mut Layouts, max_width: f32) -> Option<Removed> {
     let mut action = None;
     let mut removed = None;
     let font = theme::medium(13.0);
     const GAP: f32 = 3.0;
     let count = layouts.tabs.len();
     // The last layout stays
-    let closable = editable && count > 1;
+    let closable = count > 1;
     let end = if closable {
         TAB_ICON_GAP + TAB_CLOSE + TAB_CLOSE_PAD
     } else {
@@ -503,8 +449,7 @@ pub fn bar(
         })
         .collect();
     // The room of the tabs: the bar's, but the add button and the gaps
-    let add_room = if editable { ADD_ROOM } else { 0.0 };
-    let room = max_width - add_room - GAP * natural.len().saturating_sub(1) as f32;
+    let room = max_width - ADD_ROOM - GAP * natural.len().saturating_sub(1) as f32;
     let widths = fit_open(
         &natural,
         room,
@@ -589,12 +534,7 @@ pub fn bar(
         let response = if renaming {
             None
         } else {
-            let sense = if editable {
-                Sense::click_and_drag()
-            } else {
-                Sense::click()
-            };
-            let response = ui.interact(cell, tab_id(layout), sense);
+            let response = ui.interact(cell, tab_id(layout), Sense::click_and_drag());
             response.widget_info(|| {
                 egui::WidgetInfo::selected(egui::Role::Tab, true, is_active, &layout.name)
             });
@@ -713,15 +653,12 @@ pub fn bar(
                 action = Some(Action::Remove(index));
             }
         }
-        if editable && response.double_clicked() {
+        if response.double_clicked() {
             action = Some(Action::Rename(index));
         } else if response.clicked() {
             action = Some(Action::Open(index));
         }
         let response = response.on_hover_cursor(CursorIcon::PointingHand);
-        if !editable {
-            continue;
-        }
         if layouts.choosing == Some(layout.id) {
             let mut open = true;
             let chosen = icon_picker(&response, layout, &mut open);
@@ -765,7 +702,7 @@ pub fn bar(
     // A line after each tab, but beside those with a ground; after the last, before the add button
     for (index, cell) in drawn.iter().enumerate() {
         let next = filled.get(index + 1).copied();
-        if filled[index] || next.unwrap_or(!editable) {
+        if filled[index] || next.unwrap_or(false) {
             continue;
         }
         ui.painter().vline(
@@ -779,57 +716,49 @@ pub fn bar(
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
     }
 
-    if editable {
-        ui.add_space(ADD_GAP);
-        let add = widgets::compact_icon_button(
-            ui,
-            Icon::Add,
-            &crate::shortcuts::shortcut_tip(
-                ui.ctx(),
-                "Add a layout",
-                &crate::shortcuts::NEW_LAYOUT,
-            ),
-        );
-        egui::Popup::menu(&add)
-            .gap(2.0)
-            .width(260.0)
-            .align(egui::RectAlign::BOTTOM_START)
-            .frame(widgets::popup_frame())
-            .show(|ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
+    ui.add_space(ADD_GAP);
+    let add = widgets::compact_icon_button(
+        ui,
+        Icon::Add,
+        &shortcut_tip(ui.ctx(), "Add a layout", &NEW_LAYOUT),
+    );
+    egui::Popup::menu(&add)
+        .gap(2.0)
+        .width(260.0)
+        .align(egui::RectAlign::BOTTOM_START)
+        .frame(widgets::popup_frame())
+        .show(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
+            if widgets::menu_row(
+                ui,
+                Some(Icon::Layout),
+                "Empty layout",
+                Some("Add the panels yourself"),
+                false,
+            )
+            .clicked()
+            {
+                action = Some(Action::Add(None));
+            }
+            ui.add_space(4.0);
+            widgets::menu_heading(ui, "Templates");
+            for template in Template::ALL {
                 if widgets::menu_row(
                     ui,
-                    Some(Icon::Layout),
-                    "Empty layout",
-                    Some("Add the panels yourself"),
+                    Some(template.icon()),
+                    template.title(),
+                    Some(template.detail()),
                     false,
                 )
                 .clicked()
                 {
-                    action = Some(Action::Add(None));
+                    action = Some(Action::Add(Some(template)));
                 }
-                if !templates.is_empty() {
-                    ui.add_space(4.0);
-                    widgets::menu_heading(ui, "Templates");
-                }
-                for &template in templates {
-                    if widgets::menu_row(
-                        ui,
-                        Some(template.icon()),
-                        template.title(),
-                        Some(template.detail()),
-                        false,
-                    )
-                    .clicked()
-                    {
-                        action = Some(Action::Add(Some(template)));
-                    }
-                }
-                if action.is_some() {
-                    ui.close();
-                }
-            });
-    }
+            }
+            if action.is_some() {
+                ui.close();
+            }
+        });
 
     match action {
         Some(Action::Open(index)) => layouts.open(index),
@@ -937,6 +866,8 @@ fn drop_index(cells: &[Rect], from: usize, drawn: Rect) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use dronerefly_player::panels::map::ColorBy;
+
     use super::*;
 
     fn names(layouts: &Layouts) -> Vec<&str> {
@@ -1012,7 +943,7 @@ mod tests {
                 ..Default::default()
             };
             let mut output = ctx.run_ui(input, |ui| {
-                ui.horizontal(|ui| bar(ui, layouts, 700.0, true, &[]));
+                ui.horizontal(|ui| bar(ui, layouts, 700.0));
             });
             output.textures_delta.clear();
         };
@@ -1064,7 +995,7 @@ mod tests {
                     ..Default::default()
                 };
                 let mut output = ctx.run_ui(input, |ui| {
-                    ui.horizontal(|ui| bar(ui, layouts, 700.0, true, &[]));
+                    ui.horizontal(|ui| bar(ui, layouts, 700.0));
                 });
                 output.textures_delta.clear();
                 found = output
@@ -1101,7 +1032,7 @@ mod tests {
                 ..Default::default()
             };
             let mut output = ctx.run_ui(input, |ui| {
-                ui.horizontal(|ui| bar(ui, layouts, 700.0, true, &[]));
+                ui.horizontal(|ui| bar(ui, layouts, 700.0));
             });
             output.textures_delta.clear();
         };
@@ -1140,10 +1071,10 @@ mod tests {
     fn a_panel_moves_to_another_layout() {
         let mut layouts = Layouts::of(&[Some(Template::Flight), None]);
         layouts.open(0);
-        let tile = panels::find(&layouts.tabs[0].tree, Pane::Map).unwrap();
+        let tile = docking::find(&layouts.tabs[0].tree, Pane::Map).unwrap();
         layouts.move_pane(tile, 1);
-        assert!(!panels::panes(&layouts.tabs[0].tree).contains(&Pane::Map));
-        assert_eq!(panels::panes(&layouts.tabs[1].tree), [Pane::Map]);
+        assert!(!docking::panes(&layouts.tabs[0].tree).contains(&Pane::Map));
+        assert_eq!(docking::panes(&layouts.tabs[1].tree), [Pane::Map]);
     }
 
     #[test]
@@ -1174,7 +1105,7 @@ mod tests {
 
         let json = json.replace("\"events\"", "\"from_the_future\"");
         let back: Layouts = serde_json::from_str(&json).unwrap();
-        assert!(panels::panes(&back.tabs[0].tree)
+        assert!(docking::panes(&back.tabs[0].tree)
             .iter()
             .all(|p| *p != Pane::Events));
     }
@@ -1188,10 +1119,10 @@ mod tests {
             all_panes_must_have_tabs: true,
             ..Default::default()
         });
-        let map = panels::find(tree, Pane::Map).unwrap();
+        let map = docking::find(tree, Pane::Map).unwrap();
         let group = tree.tiles.parent_of(map).unwrap();
-        let details = panels::find(tree, Pane::Details).unwrap();
-        panels::maximize(tree, group);
+        let details = docking::find(tree, Pane::Details).unwrap();
+        docking::maximize(tree, group);
         assert!(tree.tiles.is_visible(group) && tree.tiles.is_visible(map));
         let hidden = |tree: &Tree<View>, tile| {
             std::iter::successors(Some(tile), |&t| tree.tiles.parent_of(t))
@@ -1199,23 +1130,28 @@ mod tests {
         };
         assert!(hidden(tree, details));
         assert!(!hidden(tree, map));
-        panels::restore(tree);
+        docking::restore(tree);
         assert!(!hidden(tree, details));
     }
 
     #[test]
-    fn a_layouts_map_is_its_templates_or_the_hosts_and_reset_brings_back_the_template() {
-        let specs: Vec<LayoutSpec> = serde_json::from_str(
-            r#"[{"template": "trajectory"}, {"template": "data", "map": {"three_d": true}}, {}]"#,
-        )
-        .unwrap();
-        let mut layouts = Layouts::from_specs(&specs);
-        assert!(!layouts.tabs[0].map.sticks && layouts.tabs[0].map.telemetry);
-        // What the host leaves out is on
-        assert!(layouts.tabs[1].map.three_d && layouts.tabs[1].map.telemetry);
-        assert_eq!(layouts.tabs[2].map, MapOverlays::default());
-        layouts.reset(1);
-        assert_eq!(layouts.tabs[1].map, Template::Data.map());
+    fn a_layouts_map_is_its_templates_and_reset_brings_it_back() {
+        let mut layouts = Layouts::of(&[Some(Template::Data), None]);
+        assert_eq!(layouts.tabs[0].map, Template::Data.map());
+        assert_eq!(layouts.tabs[1].map, MapOverlays::default());
+        let three_d = |map: &mut MapOverlays| map.three_d = true;
+        for view in layouts.tabs[0].views_mut() {
+            view.settle(
+                Template::Data.map(),
+                &Default::default(),
+                &Default::default(),
+            );
+        }
+        layouts.tabs[0].change_maps(three_d);
+        assert!(layouts.tabs[0].map.three_d && layouts.tabs[0].maps()[0].1.three_d);
+        layouts.reset(0);
+        assert_eq!(layouts.tabs[0].map, Template::Data.map());
+        assert_eq!(layouts.tabs[0].maps()[0].1, Template::Data.map());
     }
 
     #[test]
@@ -1226,33 +1162,12 @@ mod tests {
     }
 
     #[test]
-    fn a_host_gives_templates_and_its_own_panels() {
-        let specs: Vec<LayoutSpec> = serde_json::from_str(
-            r#"[
-                {"template": "battery"},
-                {"name": "Mine", "panels": {"row": ["map", {"tabs": ["chart_height", "nope"]}], "shares": [2, 1]}},
-                {"panels": "attitude"}
-            ]"#,
-        )
-        .unwrap();
-        let layouts = Layouts::from_specs(&specs);
-        assert_eq!(names(&layouts), ["Battery", "Mine", "Layout"]);
-        assert_eq!(layouts.active, 0);
-        // The unknown panel left out, in no order
-        let mine = panels::panes(&layouts.tabs[1].tree);
-        assert_eq!(mine.len(), 2);
-        assert!(mine.contains(&Pane::Map));
-        assert!(mine.contains(&Pane::Chart(panels::charts::Chart::Height)));
-        assert_eq!(panels::panes(&layouts.tabs[2].tree), [Pane::Attitude]);
-    }
-
-    #[test]
     fn every_panel_of_the_catalog_is_in_a_default_layout() {
         let placed: Vec<Pane> = Template::ALL
             .iter()
-            .flat_map(|template| panels::panes(&template.tree(egui::Id::unique("layout"))))
+            .flat_map(|template| docking::panes(&template.tree(egui::Id::unique("layout"))))
             .collect();
-        for (_, group) in panels::CATALOG {
+        for (_, group) in docking::CATALOG {
             for pane in group {
                 assert!(placed.contains(pane), "{} is in no layout", pane.title());
             }
@@ -1266,23 +1181,8 @@ mod tests {
             let layout = layouts.tabs.iter().find(|l| l.template == Some(template));
             layout.unwrap().map.colors
         };
-        assert_eq!(colors(Template::Flight), panels::map::ColorBy::Speed);
-        assert_eq!(colors(Template::Trajectory), panels::map::ColorBy::Height);
-        assert_eq!(colors(Template::Sensors), panels::map::ColorBy::Signal);
-        // A host's own choice, by its name
-        let specs: Vec<LayoutSpec> =
-            serde_json::from_str(r#"[{"template": "flight", "map": {"colors": "battery"}}]"#)
-                .unwrap();
-        let layouts = Layouts::from_specs(&specs);
-        assert_eq!(layouts.tabs[0].map.colors, panels::map::ColorBy::Battery);
-    }
-
-    #[test]
-    fn a_template_is_data_that_survives_a_round_trip() {
-        for template in Template::ALL {
-            let json = serde_json::to_string(&template.panels()).unwrap();
-            let back: Node = serde_json::from_str(&json).unwrap();
-            assert_eq!(back, template.panels());
-        }
+        assert_eq!(colors(Template::Flight), ColorBy::Speed);
+        assert_eq!(colors(Template::Trajectory), ColorBy::Height);
+        assert_eq!(colors(Template::Sensors), ColorBy::Signal);
     }
 }

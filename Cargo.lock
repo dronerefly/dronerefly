@@ -1929,7 +1929,6 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "egui_plot",
- "egui_tiles",
  "ehttp",
  "pollster 0.4.0",
  "profiling",
@@ -1937,24 +1936,6 @@ dependencies = [
  "serde_json",
  "ureq",
  "wasm-bindgen-futures",
-]
-
-[[package]]
-name = "dronerefly-player-js"
-version = "0.1.0"
-dependencies = [
- "dronerefly-import",
- "dronerefly-player",
- "dronerefly-session",
- "eframe",
- "egui",
- "js-sys",
- "serde",
- "serde-wasm-bindgen",
- "serde_json",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
 ]
 
 [[package]]

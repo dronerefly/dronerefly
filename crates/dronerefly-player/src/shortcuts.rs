@@ -1,8 +1,4 @@
-//! The shortcuts of the viewer, and how tooltips name them: with ⌘ on macOS and Ctrl elsewhere
-
-/// Adds an empty layout
-pub const NEW_LAYOUT: egui::KeyboardShortcut =
-    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::T);
+//! How tooltips name the shortcuts: with ⌘ on macOS and Ctrl elsewhere
 
 /// A tooltip with its shortcut: "Settings (⌘,)" on macOS, "Settings (Ctrl+,)" elsewhere, keys
 /// by their symbol. egui's `format_shortcut` would write `Ctrl+Comma`.
@@ -36,9 +32,5 @@ mod tests {
         assert_eq!(shortcut_tip(&ctx, "Settings", &comma), "Settings (⌘,)");
         ctx.set_os(egui::os::OperatingSystem::Windows);
         assert_eq!(shortcut_tip(&ctx, "Settings", &comma), "Settings (Ctrl+,)");
-        assert_eq!(
-            shortcut_tip(&ctx, "Add a layout", &NEW_LAYOUT),
-            "Add a layout (Ctrl+T)"
-        );
     }
 }

@@ -9,12 +9,13 @@ use dronerefly_player::jobs::{Ended, Jobs};
 #[cfg(not(target_arch = "wasm32"))]
 use dronerefly_player::panels::map::{MapSources, TileServer};
 use dronerefly_player::ui::widgets::Tone;
-use dronerefly_player::{Event, Viewer, ViewerOptions, ViewerState};
+use dronerefly_player::Event;
 use dronerefly_session::{Call, CommandError, ErrorCode, Session, Source};
 use serde_json::json;
 
 use crate::key::{self, Key};
 use crate::settings::{Action, KeyState, Settings};
+use crate::workspace::{State, Workspace};
 use crate::{files, shell};
 
 /// What a job brings back
@@ -49,8 +50,8 @@ pub const SETTINGS: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Comma);
 
 pub struct ViewerApp {
-    /// The viewer of the open flight: the app is its host
-    pub viewer: Viewer,
+    /// The open flight's player and the layouts its views are in
+    pub workspace: Workspace,
     /// The top bar as the window's title bar
     pub title_bar: crate::window::TitleBar,
     /// What runs now, shown in the top bar
@@ -96,9 +97,9 @@ fn stored<T: serde::de::DeserializeOwned>(
 }
 
 /// The state as earlier builds saved it, each part under its own key
-fn stored_apart(cc: &eframe::CreationContext<'_>) -> ViewerState {
-    let default = ViewerState::default();
-    ViewerState {
+fn stored_apart(cc: &eframe::CreationContext<'_>) -> State {
+    let default = State::default();
+    State {
         theme: stored(cc, "theme").unwrap_or(default.theme),
         units: stored(cc, "units").unwrap_or(default.units),
         layouts: stored(cc, "layouts"),
@@ -125,7 +126,7 @@ fn launch_map(mut map: MapSources) -> MapSources {
 
 /// What the environment asks for at launch, to look at the viewer in a given state
 #[cfg(not(target_arch = "wasm32"))]
-fn launch_state(mut state: ViewerState) -> ViewerState {
+fn launch_state(mut state: State) -> State {
     use std::env::var_os;
 
     if let Some(units) =
@@ -174,12 +175,12 @@ fn launch_state(mut state: ViewerState) -> ViewerState {
         let templates: Vec<_> = names
             .split(',')
             .map(|name| {
-                dronerefly_player::panels::Template::ALL
+                crate::templates::Template::ALL
                     .into_iter()
                     .find(|t| t.title().eq_ignore_ascii_case(name))
             })
             .collect();
-        state.layouts = Some(dronerefly_player::layouts::Layouts::of(&templates));
+        state.layouts = Some(crate::layouts::Layouts::of(&templates));
     }
     // What the track's colors show, in every layout: speed, height, agl, distance, battery,
     // signal, satellites or time
@@ -199,10 +200,10 @@ fn launch_state(mut state: ViewerState) -> ViewerState {
             ..Default::default()
         });
         let pane = dronerefly_player::panels::Pane::from(pane);
-        if let Some(group) = dronerefly_player::panels::find(&layout.tree, pane)
+        if let Some(group) = crate::docking::find(&layout.tree, pane)
             .and_then(|tile| layout.tree.tiles.parent_of(tile))
         {
-            dronerefly_player::panels::maximize(&mut layout.tree, group);
+            crate::docking::maximize(&mut layout.tree, group);
             layout.maximized = Some(group);
         }
     }
@@ -212,17 +213,6 @@ fn launch_state(mut state: ViewerState) -> ViewerState {
         state.theme = choice;
     }
     state
-}
-
-/// The features to switch off at launch, by name, to look at the viewer as a host would set it
-#[cfg(not(target_arch = "wasm32"))]
-fn launch_features() -> dronerefly_player::Features {
-    let names = std::env::var("VIEWER_DISABLE").unwrap_or_default();
-    dronerefly_player::Features::without(
-        names
-            .split(',')
-            .filter_map(|name| serde_json::from_value(json!(name.trim())).ok()),
-    )
 }
 
 impl ViewerApp {
@@ -241,17 +231,10 @@ impl ViewerApp {
         let map = settings.map_sources();
         #[cfg(not(target_arch = "wasm32"))]
         let map = launch_map(map);
-        let options = ViewerOptions {
-            state,
-            #[cfg(not(target_arch = "wasm32"))]
-            features: launch_features(),
-            map,
-            ..ViewerOptions::default()
-        };
         // The 3D scene draws with wgpu, which eframe always uses here
         dronerefly_player::install_map_renderer(cc.wgpu_render_state.as_ref());
         let mut app = ViewerApp {
-            viewer: Viewer::new(&cc.egui_ctx, Session::new(), options),
+            workspace: Workspace::new(&cc.egui_ctx, Session::new(), state, map),
             activity: None,
             key: KeyState::Loading,
             settings,
@@ -310,7 +293,7 @@ impl ViewerApp {
                 .jobs
                 .spawn(async { Done::KeyRemoved(key::remove().await) }),
             Action::ResetLayouts => {
-                self.viewer.reset_layouts();
+                self.workspace.reset_layouts();
                 self.save_now = true;
             }
             Action::CheckToken(token) => {
@@ -332,8 +315,8 @@ impl ViewerApp {
     fn set_mapbox(&mut self, token: Option<String>) {
         self.settings.mapbox = token;
         let sources = self.settings.map_sources();
-        self.viewer.set_map_imagery(sources.imagery);
-        self.viewer.set_map_vector(sources.vector);
+        self.workspace.player.set_map_imagery(sources.imagery);
+        self.workspace.player.set_map_vector(sources.vector);
         self.save_now = true;
     }
 
@@ -350,7 +333,7 @@ impl ViewerApp {
     fn use_key(&mut self, key: Key) {
         self.key = KeyState::Set(key.stored);
         let api = DjiApi::new(key.value).with_endpoint(key::ENDPOINT);
-        self.viewer.session.set_keychains(Arc::new(api));
+        self.workspace.player.session.set_keychains(Arc::new(api));
         self.key_needed = None;
         if let Some(source) = self.waiting.take() {
             self.open(source);
@@ -381,14 +364,11 @@ impl ViewerApp {
             };
             self.settings.open = true;
         }
-        // The open layout's map in 3D, or in 2D with 0; and with it the camera asked for, again:
-        // the layout's 2D left the aircraft's and the pilot's for the free one
+        // The open layout's map in 3D, or in 2D with 0
         if let Some(three_d) = var_os("VIEWER_3D") {
-            let mut params = json!({ "three_d": three_d != "0" });
-            if let Some(camera) = var_os("VIEWER_CAMERA").and_then(|c| c.into_string().ok()) {
-                params["camera"] = json!(camera);
-            }
-            let _ = self.viewer.execute(Call::new("map_view_set", params));
+            let three_d = three_d != "0";
+            let layout = self.workspace.layouts.active_mut();
+            layout.change_maps(|map| map.three_d = three_d);
         }
         let window = screenshot_window();
         self.screenshot = var_os("VIEWER_SCREENSHOT").map(|path| Screenshot {
@@ -405,16 +385,16 @@ impl ViewerApp {
     /// Runs a command: its result at once, or once its work ends (`Event::Finished`)
     pub fn dispatch(&mut self, call: Call) {
         let id = call.id.clone();
-        if let Some(result) = self.viewer.execute(call) {
+        if let Some(result) = self.workspace.player.execute(call) {
             self.finished(&id, result);
         }
     }
 
     /// Names the window after the open flight, else after the app
     fn name_window(&mut self, ctx: &egui::Context) {
-        let title = match self.viewer.session.flight() {
+        let title = match self.workspace.player.session.flight() {
             Some(flight) => {
-                let name = dronerefly_player::title(flight);
+                let name = crate::workspace::title(flight);
                 match flight.summary.start {
                     Some(start) => format!("{name} — {}", start.format("%Y-%m-%d %H:%M")),
                     None => name,
@@ -441,7 +421,7 @@ impl ViewerApp {
     }
 
     pub fn is_busy(&self) -> bool {
-        self.jobs.is_busy() || self.viewer.is_busy()
+        self.jobs.is_busy() || self.workspace.player.is_busy()
     }
 
     fn open(&mut self, source: Source) {
@@ -457,7 +437,7 @@ impl ViewerApp {
             Ok(Done::Picked(None)) => {}
             Ok(Done::Read(Err(error))) | Err(error) => {
                 self.activity = None;
-                self.viewer.toast(error, Tone::Error);
+                self.workspace.toast(error, Tone::Error);
             }
             Ok(Done::KeyLoaded(loaded)) => match loaded {
                 Ok(Some(key)) => self.use_key(key),
@@ -481,7 +461,7 @@ impl ViewerApp {
             Ok(Done::KeySaved(saved, unchecked)) => match saved {
                 Ok(key) => {
                     match unchecked {
-                        Some(why) => self.viewer.toast(
+                        Some(why) => self.workspace.toast(
                             format!(
                                 "The key is kept in {}, but couldn't be checked: {why}.",
                                 key.stored
@@ -489,7 +469,7 @@ impl ViewerApp {
                             Tone::Warning,
                         ),
                         None => self
-                            .viewer
+                            .workspace
                             .toast(format!("The key is kept in {}.", key.stored), Tone::Neutral),
                     }
                     self.settings.draft.clear();
@@ -499,21 +479,21 @@ impl ViewerApp {
                     }
                     self.use_key(key);
                 }
-                Err(error) => self.viewer.toast(error, Tone::Error),
+                Err(error) => self.workspace.toast(error, Tone::Error),
             },
             Ok(Done::KeyRemoved(removed)) => match removed {
                 Ok(()) => {
-                    self.viewer.session.set_keychains(Arc::new(NoKeychains));
+                    self.workspace.player.session.set_keychains(Arc::new(NoKeychains));
                     self.key = KeyState::Missing;
                 }
-                Err(error) => self.viewer.toast(error, Tone::Error),
+                Err(error) => self.workspace.toast(error, Tone::Error),
             },
             Ok(Done::Exported(Ok(Some(name)))) => {
-                self.viewer
+                self.workspace
                     .toast(format!("Exported to {name}."), Tone::Neutral);
             }
             Ok(Done::Exported(Ok(None))) => {}
-            Ok(Done::Exported(Err(error))) => self.viewer.toast(error, Tone::Error),
+            Ok(Done::Exported(Err(error))) => self.workspace.toast(error, Tone::Error),
             Ok(Done::TokenChecked(token, checked)) => {
                 self.settings.checking = false;
                 match checked {
@@ -583,7 +563,7 @@ impl ViewerApp {
         }
         if let Err(error) = result {
             self.activity = None;
-            self.viewer.toast(error.for_people(), Tone::Error);
+            self.workspace.toast(error.for_people(), Tone::Error);
         }
     }
 
@@ -597,7 +577,7 @@ impl ViewerApp {
             self.jobs.spawn(async move { Done::Read(read.await) });
         }
         if dropped.next().is_some() {
-            self.viewer.toast(
+            self.workspace.toast(
                 "One flight at a time: the first file is opened.".into(),
                 Tone::Neutral,
             );
@@ -626,44 +606,21 @@ impl ViewerApp {
     /// What the menu bar shows: the flight's layouts, its map and its playback
     #[cfg(target_os = "macos")]
     fn menu_state(&mut self) -> crate::menu::MenuState {
-        let flight = self.viewer.session.flight().is_some();
-        let layouts = self
-            .viewer
-            .execute(Call::new("layout_list", json!({})))
-            .and_then(Result::ok)
-            .unwrap_or_default();
-        let names = layouts["layouts"]
-            .as_array()
-            .map(|layouts| {
-                layouts
-                    .iter()
-                    .map(|layout| layout["name"].as_str().unwrap_or_default().to_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
-        let state = self.viewer.state();
-        let map = self.viewer.map_overlays();
+        let flight = self.workspace.player.session.flight().is_some();
+        let layouts = &self.workspace.layouts;
+        let settings = self.workspace.player.settings();
+        let mut map = self.workspace.map_overlays();
         crate::menu::MenuState {
             flight,
-            exporting: flight && self.viewer.has(dronerefly_player::Feature::Export),
-            layouts: names,
-            active: layouts["active"].as_u64().unwrap_or_default() as usize,
+            exporting: flight,
+            layouts: layouts.tabs.iter().map(|tab| tab.name.clone()).collect(),
+            active: layouts.active,
             three_d: map.three_d,
-            camera: state.map_camera,
-            overlays: [
-                map.status,
-                map.telemetry,
-                map.attitude,
-                map.battery,
-                map.obstacles,
-                map.gimbal,
-                map.traffic,
-                map.sticks,
-                map.legend,
-            ],
-            units: state.units,
-            playing: self.viewer.session.is_playing(),
-            speed: self.viewer.session.speed(),
+            camera: settings.map.camera,
+            overlays: crate::menu::OVERLAYS.map(|(_, shown)| *shown(&mut map)),
+            units: settings.units,
+            playing: self.workspace.player.session.is_playing(),
+            speed: self.workspace.player.session.speed(),
         }
     }
 
@@ -675,7 +632,7 @@ impl ViewerApp {
         const SKIP: f64 = 10.0;
         let direction =
             |sign: i8| json!({ "direction": if sign < 0 { "previous" } else { "next" } });
-        let session = &self.viewer.session;
+        let session = &self.workspace.player.session;
         let call = match command {
             Command::About => {
                 self.about = true;
@@ -685,19 +642,19 @@ impl ViewerApp {
             Command::Open => return self.pick(),
             Command::Export(format) => return self.export(format),
             Command::Quit => return ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            Command::Units(units) => return self.viewer.set_units(units),
-            Command::Layout(index) => Call::new("layout_open", json!({ "index": index })),
+            Command::Units(units) => return self.workspace.player.set_units(units),
+            Command::Layout(index) => return self.workspace.layouts.open(index),
             Command::ThreeD => {
-                let three_d = !self.viewer.map_overlays().three_d;
-                Call::new("map_view_set", json!({ "three_d": three_d }))
+                let three_d = !self.workspace.map_overlays().three_d;
+                let layout = self.workspace.layouts.active_mut();
+                return layout.change_maps(|map| map.three_d = three_d);
             }
-            Command::Camera(camera) => {
-                Call::new("map_view_set", json!({ "camera": camera.name() }))
-            }
+            Command::Camera(camera) => return self.workspace.player.set_map_camera(camera),
             Command::Overlay(index) => {
-                let state = self.menu_state();
-                let (name, _) = OVERLAYS[index];
-                Call::new("map_view_set", json!({ name: !state.overlays[index] }))
+                let (_, shown) = OVERLAYS[index];
+                let on = !*shown(&mut self.workspace.map_overlays());
+                let layout = self.workspace.layouts.active_mut();
+                return layout.change_maps(|map| *shown(map) = on);
             }
             Command::PlayPause if session.is_playing() => Call::new("playback_pause", json!({})),
             Command::PlayPause => Call::new("playback_play", json!({})),
@@ -714,8 +671,8 @@ impl ViewerApp {
             Command::Start => Call::new("playback_seek", json!({ "t": session.start() })),
             Command::End => Call::new("playback_seek", json!({ "t": session.end() })),
         };
-        if let Some(Err(error)) = self.viewer.execute(call) {
-            self.viewer.toast(error.for_people(), Tone::Error);
+        if let Some(Err(error)) = self.workspace.player.execute(call) {
+            self.workspace.toast(error.for_people(), Tone::Error);
         }
     }
 
@@ -750,7 +707,7 @@ impl ViewerApp {
                 screenshot.window = None;
             }
         }
-        if self.jobs.is_busy() || self.viewer.is_busy() {
+        if self.jobs.is_busy() || self.workspace.player.is_busy() {
             screenshot.settled_since = None;
             return;
         }
@@ -761,7 +718,7 @@ impl ViewerApp {
         }
         if let Some(factor) = screenshot.zoom.take() {
             screenshot.settled_since = None;
-            self.dispatch(Call::new("map_view_set", json!({ "zoom": factor })));
+            self.workspace.player.zoom_maps(factor);
             ctx.request_repaint();
             return;
         }
@@ -817,7 +774,7 @@ struct Screenshot {
     settled_since: Option<f64>,
     /// `VIEWER_ZOOM`: the map nearer or farther by that factor once settled, as its zoom
     /// buttons go, before the shot
-    zoom: Option<f64>,
+    zoom: Option<f32>,
     /// `VIEWER_PLAY`: seconds of playback once settled, before the shot, and when it started;
     /// the same frames at each run, to measure what they cost
     play: Option<f64>,
@@ -827,14 +784,13 @@ struct Screenshot {
 
 impl eframe::App for ViewerApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.viewer.begin_frame(ctx);
+        self.workspace.player.begin_frame(ctx);
         for ended in self.jobs.poll() {
             self.ended(ended);
         }
         self.dropped_files(ctx);
         self.shortcuts(ctx);
-        self.viewer.logic(ctx);
-        for event in self.viewer.events() {
+        for event in self.workspace.logic(ctx) {
             // `VIEWER_EVENTS=1`: what a host would be told, on the standard error
             #[cfg(not(target_arch = "wasm32"))]
             if std::env::var_os("VIEWER_EVENTS").is_some() {
@@ -862,7 +818,7 @@ impl eframe::App for ViewerApp {
         }
         #[cfg(target_os = "macos")]
         {
-            let height = dronerefly_player::layouts::BAR_HEIGHT;
+            let height = crate::layouts::BAR_HEIGHT;
             self.title_bar.place_buttons(_frame, ui.ctx(), height);
         }
         self.name_window(ui.ctx());
@@ -877,7 +833,7 @@ impl eframe::App for ViewerApp {
         if self.screenshot.is_some() {
             return;
         }
-        eframe::set_value(storage, STATE_KEY, &self.viewer.state());
+        eframe::set_value(storage, STATE_KEY, &self.workspace.state());
         eframe::set_value(storage, MAPBOX_KEY, &self.settings.mapbox);
     }
 
@@ -893,5 +849,50 @@ impl eframe::App for ViewerApp {
     /// Only what the app saves itself: egui's memory holds the zoom of charts of past flights
     fn persist_egui_memory(&self) -> bool {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use super::*;
+    use crate::layouts::Layouts;
+
+    #[derive(Default)]
+    struct Kept(BTreeMap<String, String>);
+
+    impl eframe::Storage for Kept {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.to_owned(), value);
+        }
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+        fn flush(&mut self) {}
+    }
+
+    #[test]
+    fn the_layouts_come_back_from_the_apps_storage_with_their_options() {
+        let mut layouts = Layouts::default();
+        let hidden = BTreeSet::from(["height/height_above_ground".to_owned()]);
+        for layout in &mut layouts.tabs {
+            let map = layout.map;
+            for view in layout.views_mut() {
+                view.settle(map, &hidden, &Default::default());
+            }
+        }
+        let state = State {
+            layouts: Some(layouts),
+            ..State::default()
+        };
+        let mut kept = Kept::default();
+        eframe::set_value(&mut kept, STATE_KEY, &state);
+        let back: State = eframe::get_value(&kept, STATE_KEY).expect("the state read back");
+        let json = |state: &State| serde_json::to_value(state).unwrap();
+        assert_eq!(json(&back), json(&state));
     }
 }

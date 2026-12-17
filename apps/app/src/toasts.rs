@@ -1,11 +1,11 @@
-//! The toasts: short messages over the viewer, which go away by themselves
+//! The toasts: short messages over the app, which go away by themselves
 
+use dronerefly_player::theme;
+use dronerefly_player::ui::icons::Icon;
+use dronerefly_player::ui::widgets::{self, Kind, Tone};
 use egui::{Align2, CornerRadius, Frame, Margin, Order, Sense, Stroke, Ui, Vec2};
 
 use crate::layouts::Removed;
-use crate::theme;
-use crate::ui::icons::Icon;
-use crate::ui::widgets::{self, Kind, Tone};
 
 pub struct Toast {
     pub message: String,
@@ -37,10 +37,14 @@ pub fn expire(toasts: &mut Vec<Toast>, ctx: &egui::Context) {
     }
 }
 
-/// Draws the toasts over the viewer, and gives what the user did to one
+/// Draws the toasts over the app, and gives what the user did to one
 pub fn ui(toasts: &[Toast], ui: &Ui) -> Option<Action> {
     if toasts.is_empty() {
         return None;
+    }
+    // A new one waits for the next frame to have its time
+    if toasts.iter().any(|toast| toast.until.is_nan()) {
+        ui.ctx().request_repaint();
     }
     let mut closed = None;
     let mut undone = None;

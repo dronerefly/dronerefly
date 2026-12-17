@@ -2,15 +2,21 @@
 
 mod about;
 mod app;
+mod docking;
 mod files;
 mod key;
 mod key_needed;
+mod layouts;
+mod library;
 mod logo;
 #[cfg(target_os = "macos")]
 mod menu;
 mod settings;
 mod shell;
+mod templates;
+mod toasts;
 mod window;
+mod workspace;
 
 /// The app's name: the window's title without a flight, and the brand of the web page
 const TITLE: &str = "Refly";

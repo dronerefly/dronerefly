@@ -7,23 +7,26 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
 use dronerefly_export::Format as Export;
-use dronerefly_player::panels::map::MapCamera;
+use dronerefly_player::panels::map::{MapCamera, MapOverlays};
 use dronerefly_player::units::Units;
 use dronerefly_player::SPEEDS;
 use muda::accelerator::{Accelerator, Code, Modifiers};
 use muda::{CheckMenuItem, ContextMenu, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 
-/// What may show over the map: its name in the viewer's commands, its title in the menu
-pub const OVERLAYS: [(&str, &str); 9] = [
-    ("status", "Status Bar"),
-    ("telemetry", "Telemetry"),
-    ("attitude", "Attitude"),
-    ("battery", "Battery"),
-    ("obstacles", "Obstacles"),
-    ("gimbal", "Gimbal"),
-    ("traffic", "Air Traffic"),
-    ("sticks", "Sticks"),
-    ("legend", "Legend"),
+/// What a map shows or not, to read and to change
+type Switch = fn(&mut MapOverlays) -> &mut bool;
+
+/// What may show over the map: its title in the menu, and whether it does
+pub const OVERLAYS: [(&str, Switch); 9] = [
+    ("Status Bar", |map| &mut map.status),
+    ("Telemetry", |map| &mut map.telemetry),
+    ("Attitude", |map| &mut map.attitude),
+    ("Battery", |map| &mut map.battery),
+    ("Obstacles", |map| &mut map.obstacles),
+    ("Gimbal", |map| &mut map.gimbal),
+    ("Air Traffic", |map| &mut map.traffic),
+    ("Sticks", |map| &mut map.sticks),
+    ("Legend", |map| &mut map.legend),
 ];
 
 /// The layouts that ⌘1 to ⌘9 open
@@ -243,7 +246,7 @@ impl NativeMenu {
         let overlays: Vec<CheckMenuItem> = OVERLAYS
             .iter()
             .enumerate()
-            .map(|(index, (_, title))| check(Command::Overlay(index), title, None))
+            .map(|(index, (title, _))| check(Command::Overlay(index), title, None))
             .collect();
         let show = submenu("Show on the Map", &overlays)?;
         let units: Vec<CheckMenuItem> = Units::ALL

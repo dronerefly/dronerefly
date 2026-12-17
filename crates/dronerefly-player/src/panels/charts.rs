@@ -300,6 +300,13 @@ const OBSTACLES: &[Series] = &[
 ];
 
 impl Chart {
+    /// Every chart, those of both packs
+    pub fn all() -> impl Iterator<Item = Chart> {
+        Chart::LINES
+            .into_iter()
+            .chain([Chart::Cells(2), Chart::States])
+    }
+
     /// The charts drawn as lines, every one but the states
     const LINES: [Chart; 18] = [
         Chart::Height,

@@ -1,27 +1,24 @@
-//! The flight log viewer as a widget that an app embeds: the panels, the layouts, the timeline
-//! and the theme, drawn with egui. It opens no window and no file, keeps no key and saves nothing:
-//! its host gives it a session and options, draws its parts where it wants them, commands it, and
-//! reads what happened in it with [`Viewer::events`]. The work of its commands (opening a log, an
-//! export) runs off the UI thread by itself.
+//! The player of a flight as a widget that an app embeds: views of one flight, the map, the charts,
+//! the instruments and the lists, all on the same clock, drawn with egui. It opens no window and no
+//! file, keeps no key, has no layout and saves nothing: its host gives it a session and options, says
+//! which views there are and draws each where it wants it, commands it, and reads what happened with
+//! [`Player::events`]. The work of its commands (opening a log, an export) runs off the UI thread by
+//! itself.
 
-pub mod commands;
-pub mod features;
 pub mod jobs;
-pub mod layouts;
 pub mod panels;
+mod player;
 mod shortcuts;
 pub mod theme;
 mod timeline;
-mod toasts;
 pub mod ui;
 pub mod units;
-mod viewer;
 
-pub use features::{Feature, Features, Fixed};
-pub use shortcuts::{shortcut_keys, shortcut_tip, NEW_LAYOUT};
+pub use player::{Event, Player, PlayerOptions, Settings};
+pub use shortcuts::{shortcut_keys, shortcut_tip};
 pub use timeline::{clock, SPEEDS};
-pub use viewer::{flight_title, title, Event, Viewer, ViewerOptions, ViewerState};
-/// Gives the map its renderer: once, before the first viewer, with the render state of egui's
+
+/// Gives the map its renderer: once, before the first player, with the render state of egui's
 /// wgpu backend
 ///
 /// # Panics

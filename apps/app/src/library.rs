@@ -14,7 +14,7 @@ pub struct LibraryIcon {
 }
 
 static ICONS: LazyLock<Vec<LibraryIcon>> = LazyLock::new(|| {
-    include_str!("../../assets/icons/icons.txt")
+    include_str!("../assets/icons/icons.txt")
         .lines()
         .filter_map(parse)
         .collect()
@@ -55,9 +55,9 @@ impl LibraryIcon {
         }
     }
 
-    /// Paints it in the square `rect`, as [`super::icons::paint`]
+    /// Paints it in the square `rect`, as [`dronerefly_player::ui::icons::paint`]
     pub fn paint(&self, painter: &Painter, rect: Rect, color: Color32) {
-        let color = crate::theme::over(color, crate::theme::bg());
+        let color = dronerefly_player::theme::over(color, dronerefly_player::theme::bg());
         let scale = rect.width().min(rect.height()) / 24.0;
         let origin = rect.center() - Vec2::splat(12.0 * scale);
         let stroke = Stroke::new((1.75 * scale).max(1.0), color);
@@ -86,7 +86,7 @@ mod tests {
 
     #[test]
     fn every_icon_is_read_and_fits_its_grid() {
-        let file = include_str!("../../assets/icons/icons.txt");
+        let file = include_str!("../assets/icons/icons.txt");
         assert_eq!(all().len(), file.lines().count());
         for icon in all() {
             assert!(!icon.lines.is_empty(), "{}", icon.name);

@@ -1,0 +1,675 @@
+//! The player: the session it shows and its clock, what every view of the flight shares, and what
+//! happens to them between frames. Its host says which views there are, draws each where it wants
+//! it with [`Player::show`], commands it, and reads its events.
+
+use std::collections::{BTreeSet, HashMap};
+use std::ops::Range;
+
+use dronerefly_flight_map::Ground;
+use dronerefly_session::{Apply, Call, Channels, CommandError, Dispatched, ErrorCode, Session};
+use egui::Ui;
+use serde_json::{json, Value};
+
+use crate::jobs::Jobs;
+use crate::panels::charts::{self, ChartsView};
+use crate::panels::frames::{self, FramesOptions, FramesView};
+use crate::panels::map::{
+    self, MapCamera, MapChoices, MapOverlays, MapSources, Maps, Projection, TileServer,
+};
+use crate::panels::scene::platform::ViewerPlatform;
+use crate::panels::{
+    attitude, details, events, proximity, sticks, Pane, View, ViewId, PANEL_MARGIN,
+};
+use crate::theme;
+use crate::timeline;
+use crate::ui::widgets::{self, Tone};
+use crate::units::Units;
+
+/// The time between the frames of the playback: under a 60th of a second, so that the next one
+/// is on the screen's next frame at 60 Hz, and on its second at 120 Hz
+const PLAYBACK_FRAME: std::time::Duration = std::time::Duration::from_micros(14_000);
+/// How far an arrow moves the playhead, in seconds
+const ARROW_STEP: f64 = 10.0;
+
+/// How a player starts
+#[derive(Default)]
+pub struct PlayerOptions {
+    /// The colors of the host, one palette per theme: the player's own by default
+    pub palettes: theme::Palettes,
+    pub settings: Settings,
+    /// Where the map's tiles come from
+    pub map: MapSources,
+}
+
+/// What every view follows, and where the views added start from: the host keeps it where it
+/// wants, from [`Player::settings`]
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    pub theme: theme::Choice,
+    pub units: Units,
+    /// The parts over the map named as the pointer goes over them
+    pub hints: bool,
+    /// The serial numbers shown only by their ends, and left out of the exports
+    pub hide_serials: bool,
+    /// What was last chosen of a map, but what its view keeps
+    pub map: MapChoices,
+    /// The lines last hidden in each chart, as `chart/channel`
+    pub hidden_lines: BTreeSet<String>,
+    /// The columns last chosen for a table of the frames
+    pub frames: FramesOptions,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            theme: theme::Choice::default(),
+            units: Units::default(),
+            hints: true,
+            hide_serials: false,
+            map: MapChoices::default(),
+            hidden_lines: BTreeSet::new(),
+            frames: FramesOptions::default(),
+        }
+    }
+}
+
+/// What happened in the player, for its host: drained once per frame with [`Player::events`]
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Event {
+    /// A command whose work ran off the UI thread (opening a log, an export) ended
+    Finished {
+        id: String,
+        result: Result<Value, CommandError>,
+    },
+    /// A message for the user, such as the error of a command a view asked for
+    Notified {
+        message: String,
+        tone: Tone,
+    },
+    /// A flight opened: imported, or given by the host
+    FlightLoaded,
+    FlightClosed,
+    /// A log couldn't be opened
+    FlightFailed {
+        error: CommandError,
+    },
+    /// An encrypted log waits for its keychains: open it again with them, or with a way to get
+    /// them
+    KeychainsNeeded {
+        error: CommandError,
+    },
+    /// The playhead moved, at most once per frame: seconds since the flight's first frame
+    PlayheadChanged {
+        t: f64,
+    },
+    PlayingChanged {
+        playing: bool,
+    },
+    SpeedChanged {
+        speed: f64,
+    },
+    SelectionChanged {
+        selection: Option<Range<f64>>,
+    },
+    /// Channels came after the flight opened: those of the ground under it, the height above the
+    /// ground and the ground's height. `channel_list` has them from now on.
+    ChannelsChanged,
+}
+
+/// The end of a command's work, with the command's id
+type Ran = (String, Result<Apply, CommandError>);
+
+pub struct Player {
+    pub session: Session,
+    /// When the playback last moved the playhead, on egui's clock: none while paused
+    ticked: Option<f64>,
+    /// The maps of the views
+    maps: Maps,
+    settings: Settings,
+    palettes: theme::Palettes,
+    charts: ChartsView,
+    /// What the tables of the frames keep, by view
+    frames: HashMap<ViewId, FramesView>,
+    /// The ground under the open flight, from the elevation tiles
+    ground: Ground,
+    /// What the views ask for, run once they are drawn
+    calls: Vec<Call>,
+    /// The views whose options the user changed this frame
+    changed: Vec<ViewId>,
+    ctx: egui::Context,
+    /// The work of the commands, off the UI thread
+    jobs: Jobs<Ran>,
+    /// What happened, until the host reads it
+    events: Vec<Event>,
+}
+
+impl Player {
+    /// A player of this session. The map's renderer must be installed before
+    /// ([`crate::install_map_renderer`]).
+    pub fn new(ctx: &egui::Context, session: Session, options: PlayerOptions) -> Self {
+        let PlayerOptions {
+            palettes,
+            settings,
+            map,
+        } = options;
+        theme::apply(ctx, &palettes, settings.theme);
+        let elevation = map.elevation.clone();
+        Player {
+            session,
+            ticked: None,
+            maps: Maps::new(ctx, map, settings.map.clone()),
+            settings,
+            palettes,
+            charts: ChartsView::default(),
+            frames: HashMap::new(),
+            ground: Ground::new(ViewerPlatform::of(ctx), elevation),
+            calls: Vec::new(),
+            changed: Vec::new(),
+            ctx: ctx.clone(),
+            jobs: Jobs::new(ctx),
+            events: Vec::new(),
+        }
+    }
+
+    /// First in a frame: the theme chosen, then the palette of the theme egui resolved from it
+    /// and from the system, for everything drawn in this frame
+    pub fn begin_frame(&mut self, ctx: &egui::Context) {
+        if ctx.options(|o| o.theme_preference) != self.settings.theme.into() {
+            ctx.set_theme(self.settings.theme);
+        }
+        theme::follow(ctx, &self.palettes);
+        crate::ui::hint::set_shown(ctx, self.settings.hints);
+    }
+
+    /// What was chosen, to keep for next time
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// Follows from the next frame on
+    pub fn set_theme(&mut self, theme: theme::Choice) {
+        self.settings.theme = theme;
+        self.ctx.request_repaint();
+    }
+
+    pub fn set_units(&mut self, units: Units) {
+        self.settings.units = units;
+        self.ctx.request_repaint();
+    }
+
+    /// Whether the parts over the map are named as the pointer goes over them
+    pub fn set_hints(&mut self, hints: bool) {
+        self.settings.hints = hints;
+        self.ctx.request_repaint();
+    }
+
+    /// Whether the serial numbers are shown only by their ends, and left out of the exports
+    pub fn set_hide_serials(&mut self, hide: bool) {
+        self.settings.hide_serials = hide;
+        self.ctx.request_repaint();
+    }
+
+    /// How every map draws the world far out
+    pub fn set_map_projection(&mut self, projection: Projection) {
+        self.settings.map.projection = projection;
+        self.maps.set_projection(projection);
+        self.ctx.request_repaint();
+    }
+
+    /// How the camera of every map moves with the aircraft
+    pub fn set_map_camera(&mut self, camera: MapCamera) {
+        self.settings.map.camera = camera;
+        self.maps.set_camera(camera);
+        self.ctx.request_repaint();
+    }
+
+    /// Every map nearer for a factor below 1, farther above, as their zoom buttons: in a short
+    /// glide
+    pub fn zoom_maps(&mut self, factor: f32) {
+        self.maps.zoom_by(factor);
+        self.ctx.request_repaint();
+    }
+
+    /// The imagery draped on the land, none for a plain color: the land is fetched again
+    pub fn set_map_imagery(&mut self, imagery: Option<TileServer>) {
+        self.maps.set_imagery(imagery);
+        self.ctx.request_repaint();
+    }
+
+    /// The vector tiles the maps and their buildings are made of, none to leave them out: what
+    /// was made of the others is made again
+    pub fn set_map_vector(&mut self, vector: Option<TileServer>) {
+        self.maps.set_vector(vector);
+        self.ctx.request_repaint();
+    }
+
+    /// Draws in other colors from the next frame on
+    pub fn set_palettes(&mut self, ctx: &egui::Context, palettes: theme::Palettes) {
+        theme::set_palettes(ctx, &palettes);
+        self.palettes = palettes;
+    }
+
+    /// Between frames, before drawing: the work that ended and the playback
+    #[profiling::function]
+    pub fn logic(&mut self, ctx: &egui::Context) {
+        for ended in self.jobs.poll() {
+            // A job that panics ends with an error of its command: `spawn_or` below
+            let Ok((id, done)) = ended else { continue };
+            let result = self.session.apply(done);
+            if let ("flight_open", Err(error)) = (id.as_str(), &result) {
+                let error = error.clone();
+                self.events.push(if error.code == ErrorCode::Pending {
+                    Event::KeychainsNeeded { error }
+                } else {
+                    Event::FlightFailed { error }
+                });
+            }
+            self.events.push(Event::Finished { id, result });
+        }
+        // The ground's channels once its tiles came, for the panels and the commands alike
+        if let Some(ground) = self.ground.update(self.session.flight()) {
+            self.session.set_ground(ground);
+        }
+        if self.session.is_playing() {
+            // The time since the last tick, by the clock: egui's `stable_dt` is a fixed 60th of a
+            // second after a repaint asked with a delay, as below, however soon the frame comes.
+            // A long frame (the window was hidden) doesn't jump the playhead.
+            let now = ctx.input(|i| i.time);
+            let dt = self.ticked.map_or(0.0, |ticked| now - ticked);
+            self.ticked = Some(now);
+            self.session.tick(dt.clamp(0.0, 0.1));
+            // At 60 frames a second, not at the screen's 120: the log has ten values a second,
+            // the frames between them only cost. Asked a little early, so that a 120 Hz screen
+            // draws every other frame rather than missing one in two.
+            ctx.request_repaint_after(PLAYBACK_FRAME);
+        } else {
+            self.ticked = None;
+        }
+    }
+
+    /// Runs a command of the session: its result when it ran at once, `None` when its work runs
+    /// off the UI thread, whose result comes as [`Event::Finished`]
+    pub fn execute(&mut self, mut call: Call) -> Option<Result<Value, CommandError>> {
+        // The exports leave the serial numbers out when they are hidden, unless the caller says
+        if self.settings.hide_serials && call.id == "flight_export" {
+            if let Some(params) = call.params.as_object_mut() {
+                params.entry("serials").or_insert(Value::Bool(false));
+            }
+        }
+        let id = call.id.clone();
+        match self.session.dispatch(call) {
+            Dispatched::Done(result) => Some(result),
+            Dispatched::Work(work) => {
+                let failed_id = id.clone();
+                self.jobs
+                    .spawn_or(async move { (id, work.await) }, move |message| {
+                        (
+                            failed_id,
+                            Err(CommandError::new(ErrorCode::Internal, message)),
+                        )
+                    });
+                None
+            }
+        }
+    }
+
+    /// What happened since the last time: the host reads it once per frame
+    pub fn events(&mut self) -> Vec<Event> {
+        let changes = self.session.changes();
+        if changes.flight {
+            self.events.push(match self.session.flight() {
+                Some(_) => Event::FlightLoaded,
+                None => Event::FlightClosed,
+            });
+        }
+        if changes.playhead {
+            let t = self.session.playhead();
+            self.events.push(Event::PlayheadChanged { t });
+        }
+        if changes.playing {
+            let playing = self.session.is_playing();
+            self.events.push(Event::PlayingChanged { playing });
+        }
+        if changes.speed {
+            let speed = self.session.speed();
+            self.events.push(Event::SpeedChanged { speed });
+        }
+        if changes.selection {
+            let selection = self.session.selection();
+            self.events.push(Event::SelectionChanged { selection });
+        }
+        if changes.ground && self.session.ground().is_some() {
+            self.events.push(Event::ChannelsChanged);
+        }
+        std::mem::take(&mut self.events)
+    }
+
+    /// Runs a command the views asked for: its error is a message for the user
+    fn run(&mut self, call: Call) {
+        if let Some(Err(error)) = self.execute(call) {
+            self.events.push(Event::Notified {
+                message: error.for_people(),
+                tone: Tone::Error,
+            });
+            // For the host to read it
+            self.ctx.request_repaint();
+        }
+    }
+
+    /// Whether work of a command runs, or the map or the ground still loads what it shows
+    pub fn is_busy(&self) -> bool {
+        self.jobs.is_busy() || self.maps.is_loading() || self.ground.is_loading()
+    }
+
+    /// The keys of the playback, for a host that wants them: Space, and the arrows to move the
+    /// playhead by a few seconds, with Shift to the events, with Alt to the changes of flight
+    /// mode. Not while the user types.
+    pub fn shortcuts(&mut self, ctx: &egui::Context) {
+        let typing = ctx.egui_wants_keyboard_input();
+        if !typing
+            && self.session.flight().is_some()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space))
+        {
+            let id = if self.session.is_playing() {
+                "playback_pause"
+            } else {
+                "playback_play"
+            };
+            self.run(Call::new(id, json!({})));
+        }
+        if typing || self.session.flight().is_none() {
+            return;
+        }
+        for (key, direction, sign) in [
+            (egui::Key::ArrowLeft, "previous", -1.0),
+            (egui::Key::ArrowRight, "next", 1.0),
+        ] {
+            let params = json!({ "direction": direction });
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key)) {
+                let t = self.session.playhead() + sign * ARROW_STEP;
+                self.run(Call::new("playback_seek", json!({ "t": t })));
+            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, key)) {
+                self.run(Call::new("playback_step_event", params));
+            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, key)) {
+                self.run(Call::new("playback_step_flight_mode", params));
+            }
+        }
+    }
+
+    /// The views there are from now on, with or without a flight: each is given the options it
+    /// doesn't have yet, `map` for a map, what was last chosen for the others. A map takes over
+    /// the land and the camera of one that left.
+    pub fn set_views<'a>(&mut self, views: impl Iterator<Item = &'a mut View>, map: MapOverlays) {
+        let mut maps: Vec<(ViewId, MapOverlays)> = Vec::new();
+        for view in views {
+            view.settle(map, &self.settings.hidden_lines, &self.settings.frames);
+            maps.extend(view.map.map(|map| (view.id(), map)));
+        }
+        // Always in the same order
+        maps.sort_by_key(|(id, _)| *id);
+        self.maps.show(&maps);
+        self.settings.map = self.maps.choices().clone();
+    }
+
+    /// Draws a view in `ui`, one of those given to [`Player::set_views`]
+    #[profiling::function]
+    pub fn show(&mut self, ui: &mut Ui, view: &mut View) {
+        let id = view.id();
+        if let (Pane::Map, Some(_), Some(map)) =
+            (view.pane, self.session.flight(), self.maps.get_mut(id))
+        {
+            map::ui(
+                ui,
+                map,
+                &self.session,
+                self.session.ground().map(|g| &**g),
+                self.settings.units,
+                &mut self.calls,
+            );
+            if let Some(overlays) = self.maps.changed(id) {
+                view.map = Some(overlays);
+                self.changed.push(id);
+            }
+            self.settings.map = self.maps.choices().clone();
+            return;
+        }
+        // A chart runs closer to its panel's edges: its axes have room of their own
+        let margin = match view.pane {
+            // The lanes of the states scroll up and down: under the top edge, their bar in the
+            // right margin, on the edge
+            Pane::Chart(charts::Chart::States) => egui::Margin {
+                left: 6,
+                right: 10,
+                top: 0,
+                bottom: 4,
+            },
+            Pane::Chart(_) => egui::Margin {
+                left: 6,
+                right: 10,
+                top: 4,
+                bottom: 4,
+            },
+            // A list scrolls to its panel's edges, its margin inside what scrolls
+            Pane::Events | Pane::Details | Pane::BatteryDetails | Pane::Frames => {
+                egui::Margin::ZERO
+            }
+            _ => egui::Margin::same(PANEL_MARGIN),
+        };
+        egui::Frame::new().inner_margin(margin).show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            match (&mut view.pane, self.session.flight()) {
+                (Pane::Chart(chart), Some(_)) => {
+                    let options = view.chart.get_or_insert_default();
+                    let before = options.clone();
+                    charts::ui(
+                        ui,
+                        &mut self.charts,
+                        id,
+                        options,
+                        &self.session,
+                        self.session.ground(),
+                        self.settings.units,
+                        &mut self.calls,
+                        chart,
+                    );
+                    if *options != before {
+                        options.keep(*chart, &mut self.settings.hidden_lines);
+                        self.changed.push(id);
+                    }
+                }
+                (Pane::Attitude, Some(flight)) => attitude::ui(ui, flight, self.session.playhead()),
+                (Pane::Sticks, Some(flight)) => sticks::ui(ui, flight, self.session.playhead()),
+                (Pane::Proximity, Some(flight)) => {
+                    proximity::ui(ui, flight, self.session.playhead(), self.settings.units)
+                }
+                (Pane::Events, Some(flight)) => events::ui(
+                    ui,
+                    flight,
+                    self.session.playhead(),
+                    self.settings.units,
+                    &mut self.calls,
+                ),
+                (pane @ (Pane::Details | Pane::BatteryDetails), Some(flight)) => {
+                    let part = match pane {
+                        Pane::Details => details::Part::All,
+                        _ => details::Part::Batteries,
+                    };
+                    let channels = Channels {
+                        flight,
+                        ground: self.session.ground().map(|ground| &**ground),
+                    };
+                    details::ui(
+                        ui,
+                        channels,
+                        self.settings.units,
+                        self.settings.hide_serials,
+                        part,
+                    )
+                }
+                (Pane::Frames, Some(_)) => {
+                    let options = view.frames.get_or_insert_default();
+                    let before = options.clone();
+                    frames::ui(
+                        ui,
+                        self.frames.entry(id).or_default(),
+                        options,
+                        &self.session,
+                        self.settings.units,
+                        &mut self.calls,
+                    );
+                    if *options != before {
+                        self.settings.frames = options.clone();
+                        self.changed.push(id);
+                    }
+                }
+                (Pane::Unknown, _) => {}
+                (pane, Some(_)) => {
+                    widgets::placeholder(ui, pane.icon(), pane.title(), "Coming in the viewer v0.1")
+                }
+                (pane, None) => {
+                    widgets::placeholder(ui, pane.icon(), pane.title(), "No flight open")
+                }
+            }
+        });
+    }
+
+    /// Once every view is drawn: runs what they asked for, and gives those whose options the
+    /// user changed
+    pub fn end_views(&mut self) -> Vec<ViewId> {
+        self.charts.end_frame(&self.ctx);
+        for call in std::mem::take(&mut self.calls) {
+            self.run(call);
+        }
+        std::mem::take(&mut self.changed)
+    }
+
+    /// The timeline: the playback controls and the time bar
+    pub fn timeline(&mut self, ui: &mut Ui) {
+        for call in timeline::ui(&self.session, ui) {
+            self.run(call);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn player() -> Player {
+        let ctx = egui::Context::default();
+        let options = PlayerOptions {
+            map: MapSources::none(),
+            ..PlayerOptions::default()
+        };
+        Player::new(&ctx, Session::new(), options)
+    }
+
+    /// Native only: the import is awaited with pollster
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_session_changes_are_events() {
+        let mut player = player();
+        let source = dronerefly_session::Source {
+            name: "spark.txt".into(),
+            bytes: include_bytes!("../../../tests/fixtures/v11_spark.txt").to_vec(),
+        };
+        let call = Call::new("flight_open", json!({})).with_source(source);
+        pollster::block_on(player.session.run(call)).unwrap();
+        assert!(matches!(player.events().as_slice(), [Event::FlightLoaded]));
+        player
+            .execute(Call::new("playback_seek", json!({ "t": 12 })))
+            .unwrap()
+            .unwrap();
+        player
+            .execute(Call::new("playback_seek", json!({ "t": 15 })))
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            player.events().as_slice(),
+            [Event::PlayheadChanged { t }] if *t == 15.0
+        ));
+        player.session.close_flight();
+        // The playhead back to 0 with it
+        assert!(matches!(
+            player.events().as_slice(),
+            [Event::FlightClosed, Event::PlayheadChanged { .. }]
+        ));
+    }
+
+    /// Native only: the import is awaited with pollster
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_playback_follows_the_clock_at_any_frame_rate() {
+        let mut player = player();
+        let source = dronerefly_session::Source {
+            name: "spark.txt".into(),
+            bytes: include_bytes!("../../../tests/fixtures/v11_spark.txt").to_vec(),
+        };
+        let call = Call::new("flight_open", json!({})).with_source(source);
+        pollster::block_on(player.session.run(call)).unwrap();
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        for rate in [30, 60, 120, 240] {
+            for (id, params) in [
+                ("playback_seek", json!({ "t": 5 })),
+                ("playback_play", json!({})),
+            ] {
+                player.execute(Call::new(id, params)).unwrap().unwrap();
+            }
+            // The frame it starts on, then two seconds of them
+            for _ in 0..=2 * rate {
+                let input = egui::RawInput {
+                    time: Some(time),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| player.logic(ui.ctx()));
+                output.textures_delta.clear();
+                time += 1.0 / f64::from(rate);
+            }
+            let t = player.session.playhead();
+            assert!((t - 7.0).abs() < 1e-6, "{t} at {rate} frames a second");
+            player
+                .execute(Call::new("playback_pause", json!({})))
+                .unwrap()
+                .unwrap();
+            player.logic(&ctx);
+            // Paused for long: nothing to catch up
+            time += 60.0;
+        }
+    }
+
+    #[test]
+    fn a_view_added_starts_from_what_was_last_chosen() {
+        let mut player = player();
+        player.settings.hidden_lines.insert("height/a".into());
+        player.settings.frames.columns = Some(vec!["satellites".into()]);
+        let panes = [Pane::Map, Pane::Chart(charts::Chart::Height), Pane::Frames];
+        let mut views = panes.map(View::new);
+        let map = MapOverlays {
+            legend: false,
+            ..MapOverlays::default()
+        };
+        player.set_views(views.iter_mut(), map);
+        let [of_map, chart, frames] = &views;
+        assert_eq!(of_map.map, Some(map));
+        assert!(chart.chart.as_ref().unwrap().hidden.contains("a"));
+        assert_eq!(frames.frames.as_ref(), Some(&player.settings.frames));
+    }
+
+    #[test]
+    fn a_camera_set_is_kept_until_2d_leaves_the_eyes_it_sees_from() {
+        let mut player = player();
+        let mut views = [View::new(Pane::Map)];
+        let three_d = MapOverlays {
+            three_d: true,
+            ..MapOverlays::default()
+        };
+        player.set_map_camera(MapCamera::Fpv);
+        player.set_views(views.iter_mut(), three_d);
+        assert_eq!(player.settings().map.camera, MapCamera::Fpv);
+        views[0].map = Some(MapOverlays::default());
+        player.set_views(views.iter_mut(), three_d);
+        assert_eq!(player.settings().map.camera, MapCamera::Free);
+    }
+}

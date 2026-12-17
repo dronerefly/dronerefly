@@ -34,7 +34,6 @@ const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly-cli", Layer::App),
     ("dronerefly-player", Layer::Widget),
     ("dronerefly-app", Layer::App),
-    ("dronerefly-player-js", Layer::App),
     ("xtask", Layer::Tool),
 ];
 
@@ -51,7 +50,6 @@ const WASM: &[&str] = &[
     "dronerefly-map-wgpu",
     "dronerefly-player",
     "dronerefly-app",
-    "dronerefly-player-js",
 ];
 
 /// UI frameworks, with their windows, their input and their widgets, matched by prefix: only
@@ -67,8 +65,8 @@ const PAINT: &[&str] = &["epaint", "emath", "ecolor"];
 const GPU: &[&str] = &["wgpu", "naga"];
 
 /// Crates that only the apps may use, and no widget: a widget is drawn in its host's window,
-/// reads no file and keeps no key
-const HOST: &[&str] = &["eframe", "winit", "rfd", "keyring"];
+/// reads no file, keeps no key and has no docking
+const HOST: &[&str] = &["eframe", "winit", "rfd", "keyring", "egui_tiles"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Layer {
@@ -78,7 +76,8 @@ enum Layer {
     /// library, on the GPU and on what a UI framework draws with, but on no UI framework
     Render,
     /// UI libraries that apps embed: may depend on any core library, on any renderer and on UI
-    /// crates, but on nothing that belongs to a host (a window, file dialogs, the key storage)
+    /// crates, but on nothing that belongs to a host (a window, file dialogs, the key storage,
+    /// the docking)
     Widget,
     /// Binaries and bindings: may depend on any library and on UI crates
     App,

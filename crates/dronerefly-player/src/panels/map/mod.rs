@@ -443,7 +443,7 @@ impl MapView {
         }
     }
 
-    /// What the user chose of it that no layout keeps
+    /// What the user chose of it that its view doesn't keep
     pub(super) fn choices(&self) -> MapChoices {
         MapChoices {
             camera: self.camera(),
@@ -811,12 +811,6 @@ fn lerp(a: Color32, b: Color32, f: f32) -> Color32 {
     Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
 }
 
-/// The choices over the map its user may change: the others are the host's
-#[derive(Debug, Clone, Copy)]
-pub struct Switches {
-    pub sticks: bool,
-}
-
 /// The map pane, edge to edge
 #[profiling::function]
 pub fn ui(
@@ -825,7 +819,6 @@ pub fn ui(
     session: &Session,
     ground: Option<&FlightLog>,
     units: Units,
-    switches: Switches,
     calls: &mut Vec<Call>,
 ) {
     let Some(flight) = session.flight() else {
@@ -842,7 +835,7 @@ pub fn ui(
     }
     let rect = ui.available_rect_before_wrap();
     draw_scene(ui, view, session, units, rect, calls);
-    chrome::chrome(ui, view, session, ground, units, switches, rect);
+    chrome::chrome(ui, view, session, ground, units, rect);
 }
 
 /// The scene in the map's rectangle

@@ -136,7 +136,6 @@ pub fn ui(
     session: &Session,
     units: Units,
     calls: &mut Vec<Call>,
-    can_export: bool,
 ) {
     let Some(flight) = session.flight() else {
         return;
@@ -155,9 +154,7 @@ pub fn ui(
     };
     let export = egui::Frame::new()
         .inner_margin(margin)
-        .show(ui, |ui| {
-            toolbar(ui, options, flight, &channels, count, can_export)
-        })
+        .show(ui, |ui| toolbar(ui, options, flight, &channels, count))
         .inner;
     if export {
         let ids: Vec<String> = channels.iter().map(Channel::id).collect();
@@ -548,7 +545,6 @@ fn toolbar(
     flight: &FlightLog,
     shown: &[Channel],
     count: usize,
-    can_export: bool,
 ) -> bool {
     let mut export = false;
     let width = ui.available_width();
@@ -560,12 +556,10 @@ fn toolbar(
             // The actions together on the left, alike; what the log holds on the right
             let response = widgets::button(ui, Kind::Secondary, Some(Icon::Table), "Columns");
             columns_menu(&response, options, flight, shown);
-            if can_export {
-                ui.add_space(6.0);
-                export = widgets::button(ui, Kind::Secondary, Some(Icon::Export), "CSV")
-                    .on_hover_text("Export these columns, in the log's own units")
-                    .clicked();
-            }
+            ui.add_space(6.0);
+            export = widgets::button(ui, Kind::Secondary, Some(Icon::Export), "CSV")
+                .on_hover_text("Export these columns, in the log's own units")
+                .clicked();
             let text = match rate(flight) {
                 Some(rate) => format!("{} frames · {rate} Hz", thousands(count)),
                 None => format!("{} frames", thousands(count)),
@@ -1014,7 +1008,6 @@ mod scrolling {
                 session,
                 Units::default(),
                 &mut Vec::new(),
-                false,
             );
         });
         output.textures_delta.clear();
