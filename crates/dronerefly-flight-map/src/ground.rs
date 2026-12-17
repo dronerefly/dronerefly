@@ -21,11 +21,6 @@ pub const ABOVE_GROUND: Channel = Channel::Derived(Derived::HeightAboveGround);
 /// The height of the ground under the aircraft above the takeoff's
 pub const GROUND_HEIGHT: Channel = Channel::Derived(Derived::GroundHeight);
 
-/// Whether a channel is the ground's, not the log's
-pub fn is_ground(channel: Channel) -> bool {
-    channel == ABOVE_GROUND || channel == GROUND_HEIGHT
-}
-
 type Fetched = (TileId, Result<Option<Dem>, Failure>);
 
 /// The ground under the open flight, its tiles fetched by the platform

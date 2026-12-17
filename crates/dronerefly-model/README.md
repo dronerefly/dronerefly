@@ -514,7 +514,8 @@ An event is something that happened at an instant.
 
 - The events of the log have the origin `recorded`. A message without a severity in the log is `info`.
 - What a state tells is given as the state, not as events: a producer gives `camera_recording`, and the reader finds where the
-  videos start. A log that only tells when a video starts and stops gives the state from it.
+  videos start. A log that only tells when a video starts and stops gives the state from it; one that only tells when it starts
+  gives `video_start` events, without the state.
 - A reader MUST set aside the derived events it is given when it finds its own.
 
 ## 9. Metadata
@@ -717,6 +718,10 @@ What logs often write another way:
 | A flight mode in plain text | The text as the label, and its category |
 | A column that says a photo is being taken | A `photo` event each time it turns on |
 | A column that says a video is being recorded | The state `camera_recording` |
+| A column that marks only the start of a video | A `video_start` event, recorded: the log can't tell when it stops |
+| A 0 where the sensor has no value: a voltage, a distance measured | A missing value |
+| A channel at 0 all along, for a sensor the aircraft doesn't have | No channel |
+| Times that start late or go back | Times from 0, in order |
 | Messages without a severity | `message` events of severity `info` |
 | A local time | `start` in UTC, and `utc_offset` |
 | A position at 0°, 0° | A missing position |

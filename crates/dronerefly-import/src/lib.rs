@@ -7,6 +7,8 @@
 
 use dronerefly_model::FlightLog;
 
+#[cfg(feature = "airdata")]
+pub mod airdata;
 #[cfg(feature = "dji")]
 pub mod dji;
 #[cfg(feature = "dji")]
@@ -90,6 +92,8 @@ pub fn importers() -> Vec<&'static dyn Importer> {
     vec![
         #[cfg(feature = "dji")]
         &dji::DjiImporter,
+        #[cfg(feature = "airdata")]
+        &airdata::AirdataImporter,
     ]
 }
 

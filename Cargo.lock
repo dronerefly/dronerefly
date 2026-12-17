@@ -1852,6 +1852,7 @@ name = "dronerefly-import"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "csv",
  "dji-log-parser",
  "dronerefly-model",
  "insta",

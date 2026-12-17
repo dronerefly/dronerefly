@@ -314,7 +314,7 @@ fn empty_state(app: &mut ViewerApp, ui: &mut Ui) {
     painter.text(
         center + Vec2::new(0.0, 8.0),
         Align2::CENTER_CENTER,
-        "Drop a DJI flight record (.txt) here, or choose one.",
+        "Drop a DJI flight record (.txt) or an Airdata CSV here, or choose one.",
         theme::body(14.0),
         theme::ink_3(),
     );

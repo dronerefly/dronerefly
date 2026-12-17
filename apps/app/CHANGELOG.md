@@ -90,5 +90,6 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - Events: the tips and the warnings of the app are one kind, `message`, told apart by their severity; in the commands, an event's value and its unit are two fields, and the names of kinds, categories and severities are in lower case
 - Details and charts: Cell imbalance instead of Cell deviation
 - Commands: channel_list tells whether each channel was recorded by the log or computed from the others, under `computed`
+- Airdata: the CSV it exports for a flight opens like a log, in feet or in metric units; it doesn't tell the aircraft, the home point nor when the aircraft is on the ground, so these and the air time are missing
 - Battery temperature: missing until the battery sends its first one, where it was 0 °C at the start of some flights
 - Battery temperature: also given for the flights of 2016 and before, where it was missing

@@ -552,10 +552,14 @@ impl ChartsView {
         if same {
             return;
         }
-        self.pyramids
-            .retain(|(channel, _)| !ground::is_ground(*channel));
+        self.pyramids.retain(|(channel, _)| flight.has(*channel));
         if let Some(ground) = ground {
-            for channel in [ground::GROUND_HEIGHT, ground::ABOVE_GROUND] {
+            // Those the log recorded stay
+            let only_ground = |channel: &Channel| !flight.has(*channel);
+            for channel in [ground::GROUND_HEIGHT, ground::ABOVE_GROUND]
+                .into_iter()
+                .filter(only_ground)
+            {
                 if let Some(series) = ground.series(channel).filter(|s| s.has_values()) {
                     let pyramid = Pyramid::new(&ground.timeline, series);
                     self.pyramids.push((channel, pyramid));

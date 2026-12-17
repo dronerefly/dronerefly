@@ -9,7 +9,7 @@ use dronerefly_session::Source;
 pub fn pick() -> impl Future<Output = Option<Source>> {
     let dialog = rfd::AsyncFileDialog::new()
         .set_title("Open a flight log")
-        .add_filter("DJI flight record", &["txt"]);
+        .add_filter("Flight log", &["txt", "csv"]);
     async move {
         let file = dialog.pick_file().await?;
         Some(Source {
