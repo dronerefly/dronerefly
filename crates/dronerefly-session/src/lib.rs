@@ -4,7 +4,9 @@
 //!
 //! A command has a stable id in snake case (`playback_seek`), declares its effects and what it
 //! requires, and takes its parameters as JSON, so that a host lists the same commands the viewer
-//! runs. Commands read no file: `flight_open` brings its file with the call, read by the host.
+//! runs. Commands read no file: `flight_open` brings its file with the call, read by the host. It is a
+//! flight file (`.refly`), the one format known here: a host imports the logs by itself, and gives
+//! their flight ([`Session::set_flight`]).
 //! What the commands change is kept in a journal ([`Session::changes`]), which the viewer turns
 //! into events for its host.
 
@@ -21,8 +23,7 @@ mod registry;
 mod session;
 
 pub use channels::Channels;
-pub use dronerefly_import::Source;
-pub use registry::{command, commands, exported, waiting};
+pub use registry::{command, commands};
 pub use session::{work, Changes, MaybeSend, Session};
 
 /// A call of a command
@@ -30,8 +31,8 @@ pub use session::{work, Changes, MaybeSend, Session};
 pub struct Call {
     pub id: String,
     pub params: Value,
-    /// A file brought with the call, for the commands that import
-    pub source: Option<Source>,
+    /// A flight file brought with the call, for `flight_open`
+    pub file: Option<Vec<u8>>,
     pub caller: Caller,
 }
 
@@ -40,13 +41,13 @@ impl Call {
         Call {
             id: id.to_owned(),
             params,
-            source: None,
+            file: None,
             caller: Caller::Ui,
         }
     }
 
-    pub fn with_source(mut self, source: Source) -> Self {
-        self.source = Some(source);
+    pub fn with_file(mut self, file: Vec<u8>) -> Self {
+        self.file = Some(file);
         self
     }
 
@@ -135,7 +136,7 @@ impl fmt::Debug for CommandSpec {
 pub(crate) enum Run {
     /// Runs on the session at once
     Now(fn(&mut Session, &Call) -> Result<Value, CommandError>),
-    /// Starts work off the session (an import), then applies its result to the session
+    /// Starts work off the session (reading a file), then applies its result to the session
     Later(fn(&Session, Call) -> Result<Work, CommandError>),
 }
 
@@ -182,11 +183,6 @@ impl CommandError {
         self
     }
 
-    /// Whether the same call may work later
-    pub fn retryable(&self) -> bool {
-        matches!(self.code, ErrorCode::Pending | ErrorCode::Network)
-    }
-
     /// The message and the fix, for people
     pub fn for_people(&self) -> String {
         match &self.fix {
@@ -204,10 +200,10 @@ pub enum ErrorCode {
     InvalidParams,
     Unavailable,
     NotFound,
+    /// Not a flight file
     UnknownFormat,
+    /// A flight file newer than what is read here
+    UnsupportedVersion,
     Parse,
-    /// The flight waits for its keychains
-    Pending,
-    Network,
     Internal,
 }

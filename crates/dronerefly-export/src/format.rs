@@ -50,11 +50,6 @@ impl Format {
         }
     }
 
-    /// Whether the content is text, rather than bytes
-    pub fn is_text(self) -> bool {
-        self != Format::Refly
-    }
-
     pub fn title(self) -> &'static str {
         match self {
             Format::Refly => "Refly",

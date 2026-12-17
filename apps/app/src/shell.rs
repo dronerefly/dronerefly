@@ -2,7 +2,7 @@
 //! with the viewer's panels or the empty state, the viewer's timeline at the bottom, and what
 //! floats over them (the settings, the about window, the drop target).
 
-use dronerefly_export::Format as Export;
+use dronerefly_export::Format;
 use dronerefly_model::FlightLog;
 use dronerefly_player::ui::icons::Icon;
 use dronerefly_player::ui::widgets::{self, Kind};
@@ -216,7 +216,7 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&FlightLog>) {
             if flight.is_some() {
                 let chosen = widgets::submenu_row(ui, Some(Icon::Export), "Export", |ui| {
                     ui.set_width(280.0);
-                    Export::ALL.into_iter().find(|format| {
+                    Format::ALL.into_iter().find(|format| {
                         widgets::menu_row(ui, None, format.title(), Some(format.detail()), false)
                             .clicked()
                     })
@@ -288,7 +288,7 @@ fn no_key(ui: &mut Ui) -> egui::Response {
 enum MenuAction {
     About,
     Open,
-    Export(Export),
+    Export(Format),
     Settings,
 }
 

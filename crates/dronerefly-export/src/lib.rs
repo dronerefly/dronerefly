@@ -7,6 +7,7 @@ mod format;
 mod geojson;
 mod gpx;
 mod kml;
+mod options;
 mod refly;
 
 pub use csv::{csv, csv_of};
@@ -14,6 +15,7 @@ pub use format::Format;
 pub use geojson::{geojson, leave_out_serials, properties};
 pub use gpx::gpx;
 pub use kml::kml;
+pub use options::Export;
 pub use refly::{refly, without_serials};
 
 #[cfg(test)]

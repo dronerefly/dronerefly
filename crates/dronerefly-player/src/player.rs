@@ -6,6 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
 use dronerefly_flight_map::Ground;
+use dronerefly_model::Channel;
 use dronerefly_session::{Apply, Call, Channels, CommandError, Dispatched, ErrorCode, Session};
 use egui::Ui;
 use serde_json::{json, Value};
@@ -39,6 +40,9 @@ pub struct PlayerOptions {
     pub settings: Settings,
     /// Where the map's tiles come from
     pub map: MapSources,
+    /// Whether the table offers its columns as a file, for the host to make:
+    /// [`Event::ExportRequested`]
+    pub export: bool,
 }
 
 /// What every view follows, and where the views added start from: the host keeps it where it
@@ -77,7 +81,7 @@ impl Default for Settings {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Event {
-    /// A command whose work ran off the UI thread (opening a log, an export) ended
+    /// A command whose work ran off the UI thread (opening a file) ended
     Finished {
         id: String,
         result: Result<Value, CommandError>,
@@ -87,17 +91,17 @@ pub enum Event {
         message: String,
         tone: Tone,
     },
-    /// A flight opened: imported, or given by the host
+    /// A flight opened: from its file, or given by the host
     FlightLoaded,
     FlightClosed,
-    /// A log couldn't be opened
+    /// A flight file couldn't be opened
     FlightFailed {
         error: CommandError,
     },
-    /// An encrypted log waits for its keychains: open it again with them, or with a way to get
-    /// them
-    KeychainsNeeded {
-        error: CommandError,
+    /// The user asked for the columns of the table as a file, which the host makes: only with
+    /// [`PlayerOptions::export`]
+    ExportRequested {
+        channels: Vec<Channel>,
     },
     /// The playhead moved, at most once per frame: seconds since the flight's first frame
     PlayheadChanged {
@@ -124,6 +128,8 @@ pub struct Player {
     pub session: Session,
     /// When the playback last moved the playhead, on egui's clock: none while paused
     ticked: Option<f64>,
+    /// Whether the table offers its columns as a file
+    export: bool,
     /// The maps of the views
     maps: Maps,
     settings: Settings,
@@ -152,12 +158,14 @@ impl Player {
             palettes,
             settings,
             map,
+            export,
         } = options;
         theme::apply(ctx, &palettes, settings.theme);
         let elevation = map.elevation.clone();
         Player {
             session,
             ticked: None,
+            export,
             maps: Maps::new(ctx, map, settings.map.clone()),
             settings,
             palettes,
@@ -204,7 +212,7 @@ impl Player {
         self.ctx.request_repaint();
     }
 
-    /// Whether the serial numbers are shown only by their ends, and left out of the exports
+    /// Whether the serial numbers are shown only by their ends
     pub fn set_hide_serials(&mut self, hide: bool) {
         self.settings.hide_serials = hide;
         self.ctx.request_repaint();
@@ -259,11 +267,7 @@ impl Player {
             let result = self.session.apply(done);
             if let ("flight_open", Err(error)) = (id.as_str(), &result) {
                 let error = error.clone();
-                self.events.push(if error.code == ErrorCode::Pending {
-                    Event::KeychainsNeeded { error }
-                } else {
-                    Event::FlightFailed { error }
-                });
+                self.events.push(Event::FlightFailed { error });
             }
             self.events.push(Event::Finished { id, result });
         }
@@ -290,13 +294,7 @@ impl Player {
 
     /// Runs a command of the session: its result when it ran at once, `None` when its work runs
     /// off the UI thread, whose result comes as [`Event::Finished`]
-    pub fn execute(&mut self, mut call: Call) -> Option<Result<Value, CommandError>> {
-        // The exports leave the serial numbers out when they are hidden, unless the caller says
-        if self.settings.hide_serials && call.id == "flight_export" {
-            if let Some(params) = call.params.as_object_mut() {
-                params.entry("serials").or_insert(Value::Bool(false));
-            }
-        }
+    pub fn execute(&mut self, call: Call) -> Option<Result<Value, CommandError>> {
         let id = call.id.clone();
         match self.session.dispatch(call) {
             Dispatched::Done(result) => Some(result),
@@ -510,14 +508,20 @@ impl Player {
                 (Pane::Frames, Some(_)) => {
                     let options = view.frames.get_or_insert_default();
                     let before = options.clone();
-                    frames::ui(
+                    let export = frames::ui(
                         ui,
                         self.frames.entry(id).or_default(),
                         options,
                         &self.session,
                         self.settings.units,
+                        self.export,
                         &mut self.calls,
                     );
+                    if let Some(channels) = export {
+                        self.events.push(Event::ExportRequested { channels });
+                        // For the host to read it
+                        self.ctx.request_repaint();
+                    }
                     if *options != before {
                         self.settings.frames = options.clone();
                         self.changed.push(id);
@@ -565,17 +569,21 @@ mod tests {
         Player::new(&ctx, Session::new(), options)
     }
 
-    /// Native only: the import is awaited with pollster
-    #[cfg(not(target_arch = "wasm32"))]
+    /// The flight of a log, of 304 s
+    fn flight() -> std::sync::Arc<dronerefly_model::FlightLog> {
+        use dronerefly_import::{importer_for, ImportContext};
+        let log = include_bytes!("../../../tests/fixtures/v11_spark.txt");
+        let importer = importer_for("spark.txt", log).unwrap();
+        importer
+            .import(log, &ImportContext::default())
+            .unwrap()
+            .into()
+    }
+
     #[test]
     fn the_session_changes_are_events() {
         let mut player = player();
-        let source = dronerefly_session::Source {
-            name: "spark.txt".into(),
-            bytes: include_bytes!("../../../tests/fixtures/v11_spark.txt").to_vec(),
-        };
-        let call = Call::new("flight_open", json!({})).with_source(source);
-        pollster::block_on(player.session.run(call)).unwrap();
+        player.session.set_flight(flight());
         assert!(matches!(player.events().as_slice(), [Event::FlightLoaded]));
         player
             .execute(Call::new("playback_seek", json!({ "t": 12 })))
@@ -597,17 +605,10 @@ mod tests {
         ));
     }
 
-    /// Native only: the import is awaited with pollster
-    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn the_playback_follows_the_clock_at_any_frame_rate() {
         let mut player = player();
-        let source = dronerefly_session::Source {
-            name: "spark.txt".into(),
-            bytes: include_bytes!("../../../tests/fixtures/v11_spark.txt").to_vec(),
-        };
-        let call = Call::new("flight_open", json!({})).with_source(source);
-        pollster::block_on(player.session.run(call)).unwrap();
+        player.session.set_flight(flight());
         let ctx = egui::Context::default();
         let mut time = 0.0;
         for rate in [30, 60, 120, 240] {

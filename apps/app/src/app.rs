@@ -3,20 +3,20 @@
 
 use std::sync::Arc;
 
-use dronerefly_export::Format as Export;
-use dronerefly_import::{DjiApi, NoKeychains};
+use dronerefly_export::{Export, Format};
+use dronerefly_import::{DjiApi, KeychainProvider, NoKeychains, Source};
 use dronerefly_player::jobs::{Ended, Jobs};
 #[cfg(not(target_arch = "wasm32"))]
 use dronerefly_player::panels::map::{MapSources, TileServer};
 use dronerefly_player::ui::widgets::Tone;
 use dronerefly_player::Event;
-use dronerefly_session::{Call, CommandError, ErrorCode, Session, Source};
+use dronerefly_session::{Call, Session};
 use serde_json::json;
 
 use crate::key::{self, Key};
 use crate::settings::{Action, KeyState, Settings};
 use crate::workspace::{State, Workspace};
-use crate::{files, shell};
+use crate::{files, flights, shell};
 
 /// What a job brings back
 pub enum Done {
@@ -24,12 +24,16 @@ pub enum Done {
     Picked(Option<Source>),
     /// A dropped file, or one given at launch, was read
     Read(Result<Source, String>),
+    /// A log was imported, or not
+    Opened(Source, Result<flights::Opened, String>),
     KeyLoaded(Result<Option<Key>, String>),
     /// What DJI said of a key typed, before it is kept
     KeyChecked(String, key::Check),
     /// The key kept, with why it couldn't be checked, or why it wasn't kept
     KeySaved(Result<Key, String>, Option<String>),
     KeyRemoved(Result<(), String>),
+    /// An export was made, to save under this name
+    Made(Format, String, Result<Vec<u8>, String>),
     /// An export was saved, under this name, or its dialog closed
     Exported(Result<Option<String>, String>),
     /// A tile came with a Mapbox token, or why not
@@ -62,6 +66,8 @@ pub struct ViewerApp {
     pub about: bool,
     /// What draws the app, for the about window
     pub renderer: String,
+    /// Where the keys of the encrypted logs come from
+    keychains: Arc<dyn KeychainProvider>,
     /// A log opened without its keys: it opens again once a key is set
     waiting: Option<Source>,
     /// Whether the log being opened was asked for before a key was set
@@ -75,8 +81,6 @@ pub struct ViewerApp {
     flight_name: Option<String>,
     /// The window's title, set when it changes
     window_title: String,
-    /// The log being opened, kept in case it must wait for its keys
-    opening: Option<Source>,
     /// A setting was chosen: saved at the end of this frame rather than at the next autosave,
     /// which a quit without the app's own (a kill, Ctrl-C) would never reach
     save_now: bool,
@@ -240,6 +244,7 @@ impl ViewerApp {
             settings,
             about: false,
             renderer: crate::about::renderer(cc.wgpu_render_state.as_ref()),
+            keychains: Arc::new(NoKeychains),
             waiting: None,
             opening_without_key: false,
             title_bar: crate::window::TitleBar::default(),
@@ -248,7 +253,6 @@ impl ViewerApp {
             open_at: None,
             flight_name: None,
             window_title: String::new(),
-            opening: None,
             save_now: false,
             #[cfg(not(target_arch = "wasm32"))]
             screenshot: None,
@@ -329,11 +333,11 @@ impl ViewerApp {
         }
     }
 
-    /// Gives the key to the session, then opens again the log that waited for it
+    /// Reads the encrypted logs with the key, then opens again the log that waited for it
     fn use_key(&mut self, key: Key) {
         self.key = KeyState::Set(key.stored);
         let api = DjiApi::new(key.value).with_endpoint(key::ENDPOINT);
-        self.workspace.player.session.set_keychains(Arc::new(api));
+        self.keychains = Arc::new(api);
         self.key_needed = None;
         if let Some(source) = self.waiting.take() {
             self.open(source);
@@ -382,11 +386,10 @@ impl ViewerApp {
         });
     }
 
-    /// Runs a command: its result at once, or once its work ends (`Event::Finished`)
-    pub fn dispatch(&mut self, call: Call) {
-        let id = call.id.clone();
-        if let Some(result) = self.workspace.player.execute(call) {
-            self.finished(&id, result);
+    /// Runs a command of the playback, its error told to the user
+    fn dispatch(&mut self, call: Call) {
+        if let Some(Err(error)) = self.workspace.player.execute(call) {
+            self.workspace.toast(error.for_people(), Tone::Error);
         }
     }
 
@@ -396,7 +399,10 @@ impl ViewerApp {
             Some(flight) => {
                 let name = crate::workspace::title(flight);
                 match flight.summary.start {
-                    Some(start) => format!("{name} — {}", start.format("%Y-%m-%d %H:%M")),
+                    Some(start) => {
+                        let start = flight.meta.local_time(start);
+                        format!("{name} — {}", start.format("%Y-%m-%d %H:%M"))
+                    }
                     None => name,
                 }
             }
@@ -409,9 +415,25 @@ impl ViewerApp {
     }
 
     /// Exports the open flight, then asks where to save it
-    pub fn export(&mut self, format: Export) {
+    pub fn export(&mut self, format: Format) {
+        self.make(Export::new(format));
+    }
+
+    /// Makes an export off the UI thread: the serial numbers are left out when they are hidden
+    fn make(&mut self, mut export: Export) {
+        let player = &self.workspace.player;
+        let Some(flight) = player.session.flight().cloned() else {
+            return;
+        };
+        let ground = player.session.ground().cloned();
+        export.serials = !player.settings().hide_serials;
+        let format = export.format;
+        let name = format.file_name(self.flight_name.as_deref().unwrap_or_default());
         self.activity = Some(format!("Exporting {}", format.title()));
-        self.dispatch(Call::new("flight_export", json!({ "format": format.id() })));
+        self.jobs.spawn(async move {
+            let made = flights::export(&export, &flight, ground.as_deref());
+            Done::Made(format, name, made)
+        });
     }
 
     /// Asks the user for a log, then opens it
@@ -426,9 +448,42 @@ impl ViewerApp {
 
     fn open(&mut self, source: Source) {
         self.activity = Some(format!("Opening {}", source.name));
-        self.opening = Some(source.clone());
         self.opening_without_key = !matches!(self.key, KeyState::Set(_));
-        self.dispatch(Call::new("flight_open", json!({})).with_source(source));
+        let keychains = Arc::clone(&self.keychains);
+        self.jobs.spawn(async move {
+            let opened = flights::open(&source, &*keychains).await;
+            Done::Opened(source, opened)
+        });
+    }
+
+    fn opened(&mut self, source: Source, opened: Result<flights::Opened, String>) {
+        self.activity = None;
+        match opened {
+            Ok(flights::Opened::Flight(flight)) => {
+                self.workspace.player.session.set_flight(flight);
+                self.flight_name = Some(source.name);
+                if let Some(t) = self.open_at.take() {
+                    self.dispatch(Call::new("playback_seek", json!({ "t": t })));
+                }
+            }
+            // A log waiting for its keys: a dialog says why, and leads to the key
+            Ok(flights::Opened::Waiting(why)) => match self.key {
+                // The key is still being read, the system may be asking the user for it: the
+                // log opens, or asks for a key, once that ends
+                KeyState::Loading => {
+                    self.waiting = Some(source);
+                    self.activity = Some("Reading the App Key".into());
+                }
+                // The key came while the log was opening without it
+                KeyState::Set(_) if self.opening_without_key => self.open(source),
+                _ => {
+                    // Kept: it opens again once a key is set, or a better one
+                    self.waiting = Some(source);
+                    self.key_needed = Some(why);
+                }
+            },
+            Err(error) => self.workspace.toast(error, Tone::Error),
+        }
     }
 
     fn ended(&mut self, ended: Ended<Done>) {
@@ -439,6 +494,7 @@ impl ViewerApp {
                 self.activity = None;
                 self.workspace.toast(error, Tone::Error);
             }
+            Ok(Done::Opened(source, opened)) => self.opened(source, opened),
             Ok(Done::KeyLoaded(loaded)) => match loaded {
                 Ok(Some(key)) => self.use_key(key),
                 Ok(None) => self.no_key(KeyState::Missing),
@@ -483,11 +539,21 @@ impl ViewerApp {
             },
             Ok(Done::KeyRemoved(removed)) => match removed {
                 Ok(()) => {
-                    self.workspace.player.session.set_keychains(Arc::new(NoKeychains));
+                    self.keychains = Arc::new(NoKeychains);
                     self.key = KeyState::Missing;
                 }
                 Err(error) => self.workspace.toast(error, Tone::Error),
             },
+            Ok(Done::Made(format, name, made)) => {
+                self.activity = None;
+                match made {
+                    Ok(content) => {
+                        let save = files::save(name, format.title(), format.id(), content);
+                        self.jobs.spawn(async move { Done::Exported(save.await) });
+                    }
+                    Err(error) => self.workspace.toast(error, Tone::Error),
+                }
+            }
             Ok(Done::Exported(Ok(Some(name)))) => {
                 self.workspace
                     .toast(format!("Exported to {name}."), Tone::Neutral);
@@ -505,65 +571,6 @@ impl ViewerApp {
                     Err(problem) => self.settings.problem = Some(problem),
                 }
             }
-        }
-    }
-
-    fn finished(&mut self, id: &str, result: Result<serde_json::Value, CommandError>) {
-        match (id, &result) {
-            ("flight_open", Ok(opened)) => {
-                self.activity = None;
-                self.opening = None;
-                self.flight_name = opened["name"].as_str().map(str::to_owned);
-                if let Some(t) = self.open_at.take() {
-                    self.dispatch(Call::new("playback_seek", json!({ "t": t })));
-                }
-            }
-            // A log waiting for its keys: a dialog says why, and leads to the key
-            ("flight_open", Err(error)) if error.code == ErrorCode::Pending => {
-                self.activity = None;
-                // Kept: it opens again once a key is set, or a better one
-                self.waiting = self.opening.take();
-                match self.key {
-                    // The key is still being read, the system may be asking the user for it: the
-                    // log opens, or asks for a key, once that ends
-                    KeyState::Loading => {
-                        self.activity = Some("Reading the App Key".into());
-                        return;
-                    }
-                    // The key came while the log was opening without it
-                    KeyState::Set(_) if self.opening_without_key => {
-                        if let Some(source) = self.waiting.take() {
-                            self.open(source);
-                        }
-                        return;
-                    }
-                    _ => {}
-                }
-                // Its own words when DJI was asked, the dialog's when there was no key to ask
-                self.key_needed = Some(match self.key {
-                    KeyState::Set(_) => Some(error.message.clone()),
-                    _ => None,
-                });
-                return;
-            }
-            ("flight_export", Ok(export)) => {
-                self.activity = None;
-                if let Some((format, content)) = dronerefly_session::exported(export) {
-                    let log = self.flight_name.as_deref().unwrap_or_default();
-                    let save = files::save(
-                        format.file_name(log),
-                        format.title(),
-                        format.id(),
-                        content,
-                    );
-                    self.jobs.spawn(async move { Done::Exported(save.await) });
-                }
-            }
-            _ => {}
-        }
-        if let Err(error) = result {
-            self.activity = None;
-            self.workspace.toast(error.for_people(), Tone::Error);
         }
     }
 
@@ -671,9 +678,7 @@ impl ViewerApp {
             Command::Start => Call::new("playback_seek", json!({ "t": session.start() })),
             Command::End => Call::new("playback_seek", json!({ "t": session.end() })),
         };
-        if let Some(Err(error)) = self.workspace.player.execute(call) {
-            self.workspace.toast(error.for_people(), Tone::Error);
-        }
+        self.dispatch(call);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -796,11 +801,11 @@ impl eframe::App for ViewerApp {
             if std::env::var_os("VIEWER_EVENTS").is_some() {
                 eprintln!("{event:?}");
             }
-            // More kinds of events come with the host API: the app reads those it needs
-            #[expect(clippy::single_match, reason = "the events will have more kinds")]
-            match event {
-                Event::Finished { id, result } => self.finished(&id, result),
-                _ => {}
+            if let Event::ExportRequested { channels } = event {
+                self.make(Export {
+                    channels: Some(channels),
+                    ..Export::new(Format::Csv)
+                });
             }
         }
         #[cfg(not(target_arch = "wasm32"))]

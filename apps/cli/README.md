@@ -123,3 +123,5 @@ dronerefly --help
 ## License
 
 dronerefly is available under the MIT license. See the [LICENSE](../../LICENSE) file for more info.
+
+The map of the time zones it holds is © OpenStreetMap contributors, under the [ODbL](https://opendatacommons.org/licenses/odbl/).

@@ -7,3 +7,10 @@ rewrite = "/dji-api/keychains"
 # The DJI API refuses requests whose Origin is another site (an empty 403), so this local relay
 # gives the API's own origin. For `trunk serve` only: a deployed relay sends no browser Origin.
 request_headers = { Origin = "https://dev.dji.com" }
+
+# The map of the time zones, beside the app: fetched for the first flight that needs it, rather
+# than 3.5 MB in the wasm
+[[hooks]]
+stage = "post_build"
+command = "cargo"
+command_arguments = ["xtask", "time-zones"]

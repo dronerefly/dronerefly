@@ -3,20 +3,20 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use dronerefly_import::dji::{Keychains, KeychainsRequest};
-use dronerefly_import::{BoxFuture, KeychainError, KeychainProvider};
-use dronerefly_session::{commands, Call, Caller, ErrorCode, Session, Source};
+use dronerefly_import::{importer_for, ImportContext};
+use dronerefly_model::FlightLog;
+use dronerefly_session::{commands, Call, Caller, ErrorCode, Session};
 use pollster::block_on;
 use serde_json::{json, Value};
 
-fn source(name: &str) -> Source {
+/// The flight of a log of the fixtures
+fn flight(name: &str) -> Arc<FlightLog> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures")
         .join(name);
-    Source {
-        name: name.to_owned(),
-        bytes: fs::read(path).unwrap(),
-    }
+    let bytes = fs::read(path).unwrap();
+    let importer = importer_for(name, &bytes).unwrap();
+    Arc::new(importer.import(&bytes, &ImportContext::default()).unwrap())
 }
 
 fn session() -> Session {
@@ -30,9 +30,7 @@ fn run(session: &mut Session, id: &str, params: Value) -> Value {
 /// A session with the Spark fixture open: 304 s, one flight, tips and a warning
 fn open() -> Session {
     let mut session = session();
-    let call = Call::new("flight_open", json!({})).with_source(source("v11_spark.txt"));
-    let opened = block_on(session.run(call)).unwrap();
-    assert_eq!(opened["name"], "v11_spark.txt");
+    session.set_flight(flight("v11_spark.txt"));
     session
 }
 
@@ -191,78 +189,31 @@ fn events_are_listed_by_page() {
 }
 
 #[test]
-fn an_encrypted_log_without_key_is_a_pending_error() {
+fn a_flight_file_opens_as_the_flight_it_was() {
+    let flight = flight("v11_spark.txt");
+    let file = dronerefly_parquet::write(&flight).unwrap();
     let mut session = session();
-    let call = Call::new("flight_open", json!({})).with_source(source("v14_mini4pro.txt"));
-    let error = block_on(session.run(call)).unwrap_err();
-    assert_eq!(error.code, ErrorCode::Pending);
-    assert!(error.retryable());
-    assert!(error.for_people().contains("DJI API key"));
-    assert!(session.flight().is_none());
-}
-
-/// The keychains of the v14 fixture, as the DJI API would give them
-fn fixture_keychains() -> Value {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/v14_mini4pro.keychains.json");
-    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
-}
-
-struct FixtureKeychains;
-
-impl KeychainProvider for FixtureKeychains {
-    fn fetch<'a>(
-        &'a self,
-        requests: &'a [KeychainsRequest],
-    ) -> BoxFuture<'a, Result<Keychains, KeychainError>> {
-        Box::pin(async move {
-            assert!(!requests.is_empty());
-            Ok(serde_json::from_value(fixture_keychains()).unwrap())
-        })
-    }
+    block_on(session.run(Call::new("flight_open", json!({})).with_file(file))).unwrap();
+    let opened = session.flight().unwrap();
+    assert_eq!(opened.summary, flight.summary);
+    assert_eq!(opened.events, flight.events);
+    assert_eq!(opened.meta, flight.meta);
 }
 
 #[test]
-fn an_encrypted_log_opens_with_the_keychains_given() {
-    let mut session = session();
-    let call = Call::new("flight_open", json!({ "keychains": fixture_keychains() }))
-        .with_source(source("v14_mini4pro.txt"));
-    let opened = block_on(session.run(call)).unwrap();
-    assert_eq!(opened["name"], "v14_mini4pro.txt");
+fn another_file_is_an_error_and_leaves_the_flight_open() {
+    let mut session = open();
+    let mut error = |call| block_on(session.run(call)).unwrap_err();
+    let log = Call::new("flight_open", json!({})).with_file(b"# Notes".to_vec());
+    assert_eq!(error(log).code, ErrorCode::UnknownFormat);
+    let nothing = Call::new("flight_open", json!({}));
+    assert_eq!(error(nothing).code, ErrorCode::InvalidParams);
     assert!(session.flight().is_some());
-
-    let call = Call::new("flight_open", json!({ "keychains": "not keychains" }))
-        .with_source(source("v14_mini4pro.txt"));
-    let error = block_on(session.run(call)).unwrap_err();
-    assert_eq!(error.code, ErrorCode::InvalidParams);
-}
-
-#[test]
-fn an_encrypted_log_opens_with_the_keychains_of_the_provider() {
-    let mut session = session();
-    session.set_keychains(Arc::new(FixtureKeychains));
-    let call = Call::new("flight_open", json!({})).with_source(source("v14_mini4pro.txt"));
-    block_on(session.run(call)).unwrap();
-    assert!(session.flight().is_some());
-}
-
-#[test]
-fn a_file_of_no_known_format_is_an_error() {
-    let mut session = session();
-    let call = Call::new("flight_open", json!({})).with_source(Source {
-        name: "notes.md".to_owned(),
-        bytes: b"# Notes".to_vec(),
-    });
-    let error = block_on(session.run(call)).unwrap_err();
-    assert_eq!(error.code, ErrorCode::UnknownFormat);
-    assert!(error.message.contains("notes.md"));
 }
 
 #[test]
 fn a_flight_given_by_the_host_opens_without_a_file() {
-    let log = open().flight().cloned().unwrap();
-    let mut session = session();
-    session.set_flight(log);
+    let mut session = open();
     let summary = run(&mut session, "flight_summary", json!({}));
     assert_eq!(summary["meta"]["aircraft"]["model"], "Spark");
     run(&mut session, "flight_close", json!({}));
@@ -275,54 +226,8 @@ fn read_only_commands_change_nothing() {
         let reads = spec.id.ends_with("_list")
             || spec.id.ends_with("_summary")
             || spec.id.ends_with("_values")
-            || spec.id.ends_with("_at")
-            // The content is returned: the caller writes the file
-            || spec.id.ends_with("_export");
+            || spec.id.ends_with("_at");
         assert_eq!(spec.effects.is_read_only(), reads, "{}", spec.id);
-    }
-}
-
-#[test]
-fn the_flight_exports_in_each_format() {
-    let mut session = open();
-    let content = |session: &mut Session, format: &str| {
-        let export = run(session, "flight_export", json!({ "format": format }));
-        assert_eq!(export["extension"], format);
-        export["content"].as_str().unwrap().to_owned()
-    };
-    assert!(content(&mut session, "gpx").contains("<trkpt"));
-    assert!(content(&mut session, "kml").contains("<LineString>"));
-    assert!(content(&mut session, "geojson").contains("\"LineString\""));
-    let csv = content(&mut session, "csv");
-    assert!(csv.starts_with("time_s,date_time,"));
-    // A header, then a row per frame
-    assert!(csv.lines().count() > 100);
-
-    let error =
-        block_on(session.run(Call::new("flight_export", json!({ "format": "pdf" })))).unwrap_err();
-    assert_eq!(error.code, ErrorCode::InvalidParams);
-}
-
-#[test]
-fn a_flight_file_opens_again_as_the_flight_it_was() {
-    let mut session = open();
-    let flight = Arc::clone(session.flight().unwrap());
-    assert!(flight.meta.aircraft.serial.is_some());
-    for serials in [true, false] {
-        let params = json!({ "format": "refly", "serials": serials });
-        let export = run(&mut session, "flight_export", params);
-        assert_eq!(export["encoding"], "base64");
-        let (format, bytes) = dronerefly_session::exported(&export).unwrap();
-        let mut other = self::session();
-        let call = Call::new("flight_open", json!({})).with_source(Source {
-            name: format.file_name("log.txt"),
-            bytes,
-        });
-        block_on(other.run(call)).unwrap();
-        let again = other.flight().unwrap();
-        assert_eq!(again.summary, flight.summary);
-        assert_eq!(again.events, flight.events);
-        assert_eq!(again.meta.aircraft.serial.is_some(), serials);
     }
 }
 
@@ -400,28 +305,6 @@ fn the_ground_given_is_read_with_the_flight_until_it_closes() {
     assert_eq!(now["values"][&above], 12.0);
     let values = run(&mut session, "channel_values", json!({ "channel": above }));
     assert_eq!(values["values"][0], 12.0);
-    // In the CSV, all of them or only those asked
-    let csv = run(&mut session, "flight_export", json!({ "format": "csv" }));
-    assert!(csv["content"]
-        .as_str()
-        .unwrap()
-        .lines()
-        .next()
-        .unwrap()
-        .contains(&above));
-    let csv = run(
-        &mut session,
-        "flight_export",
-        json!({ "format": "csv", "channels": ["height_above_takeoff", above] }),
-    );
-    let header = csv["content"]
-        .as_str()
-        .unwrap()
-        .lines()
-        .next()
-        .unwrap()
-        .to_owned();
-    assert!(header.ends_with(&format!("{above}_m")), "{header}");
 
     // Gone with its flight, and refused on another timeline
     run(&mut session, "flight_close", json!({}));
@@ -438,8 +321,7 @@ fn the_ground_given_is_read_with_the_flight_until_it_closes() {
 #[test]
 fn the_aircraft_around_are_records_not_values() {
     let mut session = session();
-    let call = Call::new("flight_open", json!({})).with_source(source("v8_mavic2enterprise.txt"));
-    block_on(session.run(call)).unwrap();
+    session.set_flight(flight("v8_mavic2enterprise.txt"));
     let list = run(&mut session, "channel_list", json!({}));
     let traffic = list["channels"]
         .as_array()
@@ -461,22 +343,7 @@ fn the_aircraft_around_are_records_not_values() {
     assert_eq!(aircraft["id_type"], "icao");
     assert!(count.as_f64().unwrap() >= 1.0);
 
-    for (id, params) in [
-        ("channel_values", json!({ "channel": "traffic" })),
-        (
-            "flight_export",
-            json!({ "format": "csv", "channels": ["time", "traffic"] }),
-        ),
-        (
-            "flight_export",
-            json!({ "format": "csv", "channels": ["traffic"] }),
-        ),
-    ] {
-        let error = block_on(session.run(Call::new(id, params))).unwrap_err();
-        assert_eq!(error.code, ErrorCode::InvalidParams);
-    }
-    let csv = run(&mut session, "flight_export", json!({ "format": "csv" }));
-    let header = csv["content"].as_str().unwrap().lines().next().unwrap();
-    let columns: Vec<&str> = header.split(',').collect();
-    assert!(columns.contains(&"traffic_count") && !columns.contains(&"traffic"));
+    let values = Call::new("channel_values", json!({ "channel": "traffic" }));
+    let error = block_on(session.run(values)).unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidParams);
 }

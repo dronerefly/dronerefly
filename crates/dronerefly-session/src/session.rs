@@ -1,7 +1,6 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use dronerefly_import::{KeychainProvider, NoKeychains};
 use dronerefly_model::FlightLog;
 use serde_json::Value;
 
@@ -34,11 +33,9 @@ impl Changes {
 }
 
 /// What the viewer works on: the open flight and its playback. It has no backend: a flight is
-/// given to it, or imported from a file brought with `flight_open`. View state (panel sizes, the
+/// given to it, or read from a flight file brought with `flight_open`. View state (panel sizes, the
 /// layout) belongs to the viewer.
 pub struct Session {
-    /// Where the keychains of an encrypted log come from
-    keychains: Arc<dyn KeychainProvider>,
     flight: Option<Arc<FlightLog>>,
     /// The channels of the ground under the flight, on its timeline: from elevation data the
     /// host gives, a moment after the flight
@@ -53,10 +50,9 @@ pub struct Session {
 }
 
 impl Session {
-    /// A session with no flight, and no way to get keychains: see [`Session::set_keychains`]
+    /// A session with no flight
     pub fn new() -> Self {
         Session {
-            keychains: Arc::new(NoKeychains),
             flight: None,
             ground: None,
             playhead: 0.0,
@@ -70,16 +66,6 @@ impl Session {
     /// What changed since the last call: the viewer reads it once per frame
     pub fn changes(&mut self) -> Changes {
         std::mem::take(&mut self.changes)
-    }
-
-    /// Where `flight_open` gets the keychains of an encrypted log: the host's, or the DJI API
-    /// with a key
-    pub fn set_keychains(&mut self, keychains: Arc<dyn KeychainProvider>) {
-        self.keychains = keychains;
-    }
-
-    pub(crate) fn keychains(&self) -> Arc<dyn KeychainProvider> {
-        Arc::clone(&self.keychains)
     }
 
     pub fn flight(&self) -> Option<&Arc<FlightLog>> {
@@ -243,7 +229,7 @@ impl Session {
             .unwrap_or(0.0)
     }
 
-    /// Opens a flight already imported, which the host gives
+    /// Opens a flight the host gives: imported from a log, or kept from before
     pub fn set_flight(&mut self, log: Arc<FlightLog>) {
         self.set_playhead(log.timeline.t.first().copied().unwrap_or(0.0));
         self.drop_ground();

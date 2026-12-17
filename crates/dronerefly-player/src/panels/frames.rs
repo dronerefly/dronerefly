@@ -128,6 +128,7 @@ struct Column {
     width: f32,
 }
 
+/// The table. Gives its columns when the user asks for them as a file, with `can_export`.
 #[profiling::function]
 pub fn ui(
     ui: &mut Ui,
@@ -135,11 +136,10 @@ pub fn ui(
     options: &mut FramesOptions,
     session: &Session,
     units: Units,
+    can_export: bool,
     calls: &mut Vec<Call>,
-) {
-    let Some(flight) = session.flight() else {
-        return;
-    };
+) -> Option<Vec<Channel>> {
+    let flight = session.flight()?;
     let count = flight.timeline.len();
     let start = flight.timeline.t.first().copied().unwrap_or(0.0);
     let playhead = session.playhead();
@@ -154,15 +154,11 @@ pub fn ui(
     };
     let export = egui::Frame::new()
         .inner_margin(margin)
-        .show(ui, |ui| toolbar(ui, options, flight, &channels, count))
+        .show(ui, |ui| {
+            toolbar(ui, options, flight, &channels, count, can_export)
+        })
         .inner;
-    if export {
-        let ids: Vec<String> = channels.iter().map(Channel::id).collect();
-        calls.push(Call::new(
-            "flight_export",
-            json!({ "format": "csv", "channels": ids }),
-        ));
-    }
+    let export = export.then(|| channels.clone());
 
     let font = theme::mono(12.0);
     let header_font = theme::medium(12.0);
@@ -515,6 +511,7 @@ pub fn ui(
         view.seeked = Some(t);
         calls.push(Call::new("playback_seek", json!({ "t": t })));
     }
+    export
 }
 
 /// The columns with the one at `from` put before the one at `place` (at the end past the last),
@@ -545,6 +542,7 @@ fn toolbar(
     flight: &FlightLog,
     shown: &[Channel],
     count: usize,
+    can_export: bool,
 ) -> bool {
     let mut export = false;
     let width = ui.available_width();
@@ -556,10 +554,12 @@ fn toolbar(
             // The actions together on the left, alike; what the log holds on the right
             let response = widgets::button(ui, Kind::Secondary, Some(Icon::Table), "Columns");
             columns_menu(&response, options, flight, shown);
-            ui.add_space(6.0);
-            export = widgets::button(ui, Kind::Secondary, Some(Icon::Export), "CSV")
-                .on_hover_text("Export these columns, in the log's own units")
-                .clicked();
+            if can_export {
+                ui.add_space(6.0);
+                export = widgets::button(ui, Kind::Secondary, Some(Icon::Export), "CSV")
+                    .on_hover_text("Export these columns, in the log's own units")
+                    .clicked();
+            }
             let text = match rate(flight) {
                 Some(rate) => format!("{} frames · {rate} Hz", thousands(count)),
                 None => format!("{} frames", thousands(count)),
@@ -1007,6 +1007,7 @@ mod scrolling {
                 &mut super::FramesOptions::default(),
                 session,
                 Units::default(),
+                true,
                 &mut Vec::new(),
             );
         });

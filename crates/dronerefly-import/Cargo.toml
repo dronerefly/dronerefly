@@ -26,16 +26,24 @@ gutma = ["airdata", "dep:serde_json"]
 parrot = ["airdata", "dep:serde_json"]
 # Keychains fetched from the DJI API with the user's key
 dji-api = ["dji"]
+# The local time of the flights whose log doesn't tell it, with a map of the time zones the caller
+# gives
+time-zones = ["dep:jiff", "dep:tzf-rs"]
+# The same, the map in the program: 3.5 MB
+time-zones-bundled = ["time-zones", "dep:tzf-dist"]
 
 [dependencies]
 chrono = { workspace = true }
 csv = { workspace = true, optional = true }
 dji-log-parser = { workspace = true, optional = true }
 dronerefly-model.workspace = true
+jiff = { workspace = true, optional = true }
 dronerefly-parquet = { workspace = true, features = ["read"], optional = true }
 serde_json = { workspace = true, optional = true }
 sha2.workspace = true
 thiserror.workspace = true
+tzf-dist = { workspace = true, optional = true }
+tzf-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
 dronerefly-parquet = { workspace = true, features = ["read", "write"] }

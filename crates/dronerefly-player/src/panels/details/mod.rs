@@ -382,9 +382,13 @@ fn sections(flight: &FlightLog, units: Units, hide_serials: bool) -> Vec<Section
     let flight_rows = [
         (
             "Start",
-            summary
-                .start
-                .map(|t| t.format("%Y-%m-%d %H:%M:%S UTC").to_string()),
+            summary.start.map(|t| {
+                format!(
+                    "{} {}",
+                    meta.local_time(t).format("%Y-%m-%d %H:%M:%S"),
+                    meta.zone()
+                )
+            }),
         ),
         ("Air time", summary.air_time.map(clock)),
         ("Takeoffs", summary.takeoffs.map(count)),

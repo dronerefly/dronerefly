@@ -2,11 +2,8 @@
 
 use std::sync::Arc;
 
-use base64::prelude::{Engine, BASE64_STANDARD};
-use dronerefly_export::Format;
-use dronerefly_import::dji::Keychains;
-use dronerefly_import::{ImportError, KeychainError, Opened};
 use dronerefly_model::{Channel, ChannelKind, Event, EventFilter, EventKind, FlightLog};
+use dronerefly_parquet::FileError;
 use serde_json::{json, Value};
 
 use crate::params::{integer, number, required_number, required_string, string};
@@ -32,18 +29,11 @@ static COMMANDS: &[Command] = &[
     Command {
         spec: CommandSpec {
         id: "flight_open",
-        title: "Open a flight log",
-        summary: "Imports a log file brought with the call and opens its flight. An encrypted log is read with the keychains given, else with those the keychain provider of the session fetches.",
-        effects: Effects::SESSION.union(Effects::NETWORK),
+        title: "Open a flight",
+        summary: "Opens the flight of a flight file (refly) brought with the call.",
+        effects: Effects::SESSION,
         requires: Requires::Nothing,
-        params: || {
-            json!({
-                "type": "object",
-                "properties": {
-                    "keychains": { "type": "array", "description": "The keychains of an encrypted log, as the DJI API gives them" }
-                }
-            })
-        },
+        params: || json!({ "type": "object", "properties": {} }),
         },
         run: Run::Later(flight_open),
     },
@@ -60,28 +50,6 @@ static COMMANDS: &[Command] = &[
             session.close_flight();
             Ok(json!({}))
         }),
-    },
-    Command {
-        spec: CommandSpec {
-        id: "flight_export",
-        title: "Export the flight",
-        summary: "The open flight as a file: whole in a flight file (refly), to open again, or for other tools its track in GPX, KML or GeoJSON, or all its channels in CSV, one row per frame, with the ground's once the host gave them. Returns the file's content, its encoding (`utf8`, or `base64` for a flight file) and its extension, for the caller to save.",
-        effects: READ.union(Effects::LOG_CONTENT),
-        requires: Requires::OpenFlight,
-        params: || {
-            json!({
-                "type": "object",
-                "properties": {
-                    "format": { "type": "string", "enum": Format::ALL.map(Format::id) },
-                    "name": { "type": "string", "description": "Name of the track, in GPX and KML; the aircraft's by default" },
-                    "channels": { "type": "array", "items": { "type": "string" }, "description": "In CSV, only these channels, by id, in this order; all of them by default" },
-                    "serials": { "type": "boolean", "description": "Whether the serial numbers are in the file (flight file, GeoJSON); true by default" }
-                },
-                "required": ["format"]
-            })
-        },
-        },
-        run: Run::Later(flight_export),
     },
     Command {
         spec: CommandSpec {
@@ -386,184 +354,28 @@ fn channels(session: &Session) -> crate::Channels<'_> {
         .expect("checked by the availability of the command")
 }
 
-/// Imports the file of the call, with no backend: the keychains of an encrypted log are those
-/// given, else those the session's provider fetches
-fn flight_open(session: &Session, call: Call) -> Result<Work, CommandError> {
-    let source = call.source.ok_or_else(|| {
+/// Reads the flight file of the call, off the UI thread: a long flight's takes a while
+fn flight_open(_session: &Session, call: Call) -> Result<Work, CommandError> {
+    let file = call.file.ok_or_else(|| {
         CommandError::new(ErrorCode::InvalidParams, "no file brought with the call")
     })?;
-    let known: Option<Keychains> = match call.params.get("keychains") {
-        None | Some(Value::Null) => None,
-        Some(keychains) => Some(serde_json::from_value(keychains.clone()).map_err(|_| {
-            CommandError::new(
-                ErrorCode::InvalidParams,
-                "`keychains` must be the keychains of the log, as the DJI API gives them",
-            )
-        })?),
-    };
-    let provider = session.keychains();
     Ok(work(async move {
-        match dronerefly_import::open(&source, known, &*provider).await {
-            Ok(Opened::Flight { log, .. }) => {
-                let log = Arc::from(log);
-                let name = source.name;
-                Ok(Box::new(move |session: &mut Session| {
-                    session.set_flight(log);
-                    Ok(json!({ "name": name }))
-                }) as crate::Apply)
-            }
-            Ok(Opened::Waiting(error)) => Err(waiting(&error)),
-            Err(error) => Err(import_error(&source.name, &error)),
-        }
-    }))
-}
-
-/// Why a log waits for its keychains, and what to do
-pub fn waiting(error: &KeychainError) -> CommandError {
-    match error {
-        KeychainError::NoKey => CommandError::new(
-            ErrorCode::Pending,
-            "This log is encrypted, and its keys must be fetched from DJI.",
-        )
-        .with_fix("Give the keychains of the log, or a DJI API key."),
-        KeychainError::Api(error) => CommandError::new(
-            ErrorCode::Pending,
-            format!("The keys of this log could not be fetched from DJI: {error}."),
-        )
-        .with_fix("Check the DJI API key, and the network."),
-    }
-}
-
-/// Why the file `name` couldn't be imported
-fn import_error(name: &str, error: &ImportError) -> CommandError {
-    match error {
-        ImportError::UnknownFormat => CommandError::new(
-            ErrorCode::UnknownFormat,
-            format!("the format of {name} isn't known"),
-        )
-        .with_fix("Open a DJI flight record (.txt), a flight from Litchi or Airdata (.csv), a DroneDeploy log (.log), a flight from Parrot (.pud, .json, .gutma), or a flight file (.refly)."),
-        ImportError::NeedsKeychains => waiting(&KeychainError::NoKey),
-        error => CommandError::new(ErrorCode::Parse, format!("{name} can't be read: {error}")),
-    }
-}
-
-/// The content of an export, made off the UI thread: a long flight's CSV takes a while
-fn flight_export(session: &Session, call: Call) -> Result<Work, CommandError> {
-    let format = Format::from_id(required_string(&call.params, "format")?).ok_or_else(|| {
-        CommandError::new(
-            ErrorCode::InvalidParams,
-            "`format` must be refly, gpx, kml, geojson or csv",
-        )
-    })?;
-    let log = Arc::clone(flight(session));
-    let ground = session.ground().cloned();
-    let all = channels(session);
-    let channels = match call.params.get("channels") {
-        None | Some(Value::Null) => None,
-        Some(Value::Array(ids)) => Some(
-            ids.iter()
-                .map(|id| {
-                    id.as_str()
-                        .and_then(|id| all.channels().find(|c| c.id() == id))
-                        .ok_or_else(|| {
-                            CommandError::new(
-                                ErrorCode::InvalidParams,
-                                format!("`channels` has {id}, not a channel of this flight"),
-                            )
-                        })
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-        ),
-        Some(_) => {
-            return Err(CommandError::new(
-                ErrorCode::InvalidParams,
-                "`channels` must be a list of channel ids",
-            ))
-        }
-    };
-    if let Some(channel) = channels
-        .iter()
-        .flatten()
-        .find(|channel| channel.info().kind == ChannelKind::Records)
-    {
-        return Err(CommandError::new(
-            ErrorCode::InvalidParams,
-            format!(
-                "`{}` has several records at a time, which don't fit in a row of a CSV",
-                channel.id()
-            ),
-        ));
-    }
-    let serials = match call.params.get("serials") {
-        None | Some(Value::Null) => true,
-        Some(Value::Bool(serials)) => *serials,
-        Some(_) => {
-            return Err(CommandError::new(
-                ErrorCode::InvalidParams,
-                "`serials` must be true or false",
-            ))
-        }
-    };
-    let name = string(&call.params, "name")?
-        .map(str::to_owned)
-        .or_else(|| log.meta.aircraft.name.clone())
-        .unwrap_or_else(|| "Flight".to_owned());
-    Ok(work(async move {
-        // In CSV, the ground's channels with the flight's, once the host gave them
-        let merged = match (format, &ground) {
-            (Format::Csv, Some(ground)) => Some(
-                crate::Channels {
-                    flight: &log,
-                    ground: Some(ground),
-                }
-                .merged(),
-            ),
-            _ => None,
-        };
-        let log = merged.as_ref().unwrap_or(&log);
-        let content = match (format, &channels) {
-            (Format::Csv, Some(channels)) => {
-                dronerefly_export::csv_of(log, Some(channels)).map_err(|error| error.to_string())
-            }
-            (Format::Refly, _) if !serials => {
-                format.content(&dronerefly_export::without_serials(log), &name)
-            }
-            (Format::GeoJson, _) if !serials => {
-                let mut properties = dronerefly_export::properties(log);
-                dronerefly_export::leave_out_serials(&mut properties);
-                Ok(dronerefly_export::geojson(log, properties)
-                    .to_string()
-                    .into_bytes())
-            }
-            _ => format.content(log, &name),
-        }
-        .and_then(|bytes| match format.is_text() {
-            true => String::from_utf8(bytes).map_err(|error| error.to_string()),
-            false => Ok(BASE64_STANDARD.encode(bytes)),
-        })
-        .map_err(|error| {
-            CommandError::new(ErrorCode::Internal, format!("the export failed: {error}"))
-        })?;
-        Ok(Box::new(move |_: &mut Session| {
-            Ok(json!({
-                "format": format.id(),
-                "extension": format.id(),
-                "encoding": if format.is_text() { "utf8" } else { "base64" },
-                "content": content,
-            }))
+        let log = Arc::new(dronerefly_parquet::read(&file).map_err(|error| file_error(&error))?);
+        Ok(Box::new(move |session: &mut Session| {
+            session.set_flight(log);
+            Ok(json!({}))
         }) as crate::Apply)
     }))
 }
 
-/// The format and the bytes of the file `flight_export` gave, to save
-pub fn exported(export: &Value) -> Option<(Format, Vec<u8>)> {
-    let format = Format::from_id(export["format"].as_str()?)?;
-    let content = export["content"].as_str()?;
-    let bytes = match export["encoding"].as_str() {
-        Some("base64") => BASE64_STANDARD.decode(content).ok()?,
-        _ => content.as_bytes().to_vec(),
+/// Why a file couldn't be opened
+fn file_error(error: &FileError) -> CommandError {
+    let code = match error {
+        FileError::NotAFlight => ErrorCode::UnknownFormat,
+        FileError::TooRecent { .. } => ErrorCode::UnsupportedVersion,
+        _ => ErrorCode::Parse,
     };
-    Some((format, bytes))
+    CommandError::new(code, format!("The flight can't be opened: {error}."))
 }
 
 fn flight_summary(session: &mut Session, _call: &Call) -> Result<Value, CommandError> {

@@ -25,6 +25,8 @@ pub mod litchi;
 pub mod parrot;
 #[cfg(feature = "airdata")]
 mod table;
+#[cfg(feature = "time-zones")]
+pub mod time_zone;
 
 #[cfg(feature = "dji-api")]
 pub use keychains::DjiApi;

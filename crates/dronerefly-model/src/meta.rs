@@ -1,3 +1,4 @@
+use chrono::{DateTime, FixedOffset, Offset, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::BatteryId;
@@ -21,6 +22,28 @@ pub struct LogMeta {
     pub utc_offset: Option<i32>,
     /// Totals the app computed, to compare with ours: never used in their place
     pub reported: Option<Reported>,
+}
+
+impl LogMeta {
+    /// A date in the local time of the flight, in UTC when it isn't known: see
+    /// [`LogMeta::zone`] for what to write after it
+    pub fn local_time(&self, at: DateTime<Utc>) -> DateTime<FixedOffset> {
+        let offset = self.utc_offset.and_then(FixedOffset::east_opt);
+        at.with_timezone(&offset.unwrap_or(Utc.fix()))
+    }
+
+    /// What the dates of [`LogMeta::local_time`] are told in: "UTC+2", "UTC−3:30", "UTC"
+    pub fn zone(&self) -> String {
+        let offset = self.utc_offset.and_then(FixedOffset::east_opt);
+        let seconds = offset.map_or(0, |offset| offset.local_minus_utc());
+        let sign = if seconds < 0 { '−' } else { '+' };
+        let minutes = seconds.abs() / 60;
+        match (minutes / 60, minutes % 60) {
+            (0, 0) => "UTC".to_owned(),
+            (hours, 0) => format!("UTC{sign}{hours}"),
+            (hours, minutes) => format!("UTC{sign}{hours}:{minutes:02}"),
+        }
+    }
 }
 
 /// Where a flight comes from: an import is done again when its importer changes
@@ -126,4 +149,29 @@ pub struct Reported {
     pub photos: Option<u32>,
     /// Seconds
     pub video_time: Option<f64>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_are_told_in_the_local_time_and_its_zone() {
+        let at = "2026-06-26T22:30:00Z".parse().unwrap();
+        let told = |utc_offset| {
+            let meta = LogMeta {
+                utc_offset,
+                ..LogMeta::default()
+            };
+            let time = meta.local_time(at).format("%Y-%m-%d %H:%M");
+            format!("{time} {}", meta.zone())
+        };
+        assert_eq!(told(None), "2026-06-26 22:30 UTC");
+        assert_eq!(told(Some(0)), "2026-06-26 22:30 UTC");
+        assert_eq!(told(Some(7200)), "2026-06-27 00:30 UTC+2");
+        assert_eq!(told(Some(20_700)), "2026-06-27 04:15 UTC+5:45");
+        assert_eq!(told(Some(-12_600)), "2026-06-26 19:00 UTC−3:30");
+        // No zone is that far: left out
+        assert_eq!(told(Some(1_000_000)), "2026-06-26 22:30 UTC");
+    }
 }

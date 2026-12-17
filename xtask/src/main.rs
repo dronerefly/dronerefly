@@ -9,6 +9,8 @@
 //!   Catalogue
 //! - `icons <folder>`: the icons the user can give a layout, from the unpacked `lucide-static`
 //!   package
+//! - `time-zones [<file>]`: the map of the time zones the app fetches on the web, written to a file,
+//!   or where trunk builds the app
 
 mod icons;
 
@@ -26,7 +28,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly-parquet", Layer::Core(1)),
     ("dronerefly-import", Layer::Core(2)),
     ("dronerefly-export", Layer::Core(2)),
-    ("dronerefly-session", Layer::Core(3)),
+    ("dronerefly-session", Layer::Core(2)),
     ("dronerefly-map", Layer::Core(0)),
     ("dronerefly-flight-map", Layer::Core(1)),
     ("dronerefly-map-text", Layer::Render),
@@ -65,8 +67,17 @@ const PAINT: &[&str] = &["epaint", "emath", "ecolor"];
 const GPU: &[&str] = &["wgpu", "naga"];
 
 /// Crates that only the apps may use, and no widget: a widget is drawn in its host's window,
-/// reads no file, keeps no key and has no docking
-const HOST: &[&str] = &["eframe", "winit", "rfd", "keyring", "egui_tiles"];
+/// reads no file, keeps no key and has no docking. The logs and the exports are the host's too: the
+/// player knows flights only, which keeps every log format out of the pages that show one
+const HOST: &[&str] = &[
+    "eframe",
+    "winit",
+    "rfd",
+    "keyring",
+    "egui_tiles",
+    "dronerefly-import",
+    "dronerefly-export",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Layer {
@@ -92,8 +103,9 @@ fn main() -> ExitCode {
         Some("wasm") => wasm(&env::args().skip(2).collect::<Vec<_>>()),
         Some("stars") => stars(env::args().nth(2).as_deref()),
         Some("icons") => icons::icons(env::args().nth(2).as_deref()),
+        Some("time-zones") => time_zones(env::args().nth(2)),
         _ => {
-            eprintln!("usage: cargo xtask <layers|wasm [--exclude <crate>]…|stars <catalogue>|icons <folder>>");
+            eprintln!("usage: cargo xtask <layers|wasm [--exclude <crate>]…|stars <catalogue>|icons <folder>|time-zones [<file>]>");
             return ExitCode::FAILURE;
         }
     };
@@ -379,6 +391,17 @@ fn layers() -> Result<(), String> {
     } else {
         Err(format!("layers:\n  {}", errors.join("\n  ")))
     }
+}
+
+/// Writes the map of the time zones to a file, or beside the app that trunk is building
+fn time_zones(file: Option<String>) -> Result<(), String> {
+    let path = match (file, env::var_os("TRUNK_STAGING_DIR")) {
+        (Some(file), _) => file.into(),
+        (None, Some(folder)) => Path::new(&folder).join("timezones.tzb"),
+        (None, None) => return Err("time-zones: which file to write?".into()),
+    };
+    std::fs::write(&path, tzf_dist::load_lite_tzb())
+        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn wasm(args: &[String]) -> Result<(), String> {

@@ -6,7 +6,7 @@
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
-use dronerefly_export::Format as Export;
+use dronerefly_export::Format;
 use dronerefly_player::panels::map::{MapCamera, MapOverlays};
 use dronerefly_player::units::Units;
 use dronerefly_player::SPEEDS;
@@ -51,7 +51,7 @@ pub enum Command {
     About,
     Settings,
     Open,
-    Export(Export),
+    Export(Format),
     Quit,
     /// Opens the layout at this index
     Layout(usize),
@@ -102,7 +102,7 @@ impl Command {
             let index = value.parse::<usize>().ok();
             let sign = value.parse::<i8>().ok();
             return match kind {
-                "export" => Export::ALL
+                "export" => Format::ALL
                     .into_iter()
                     .find(|format| format.title() == value)
                     .map(Command::Export),
@@ -218,7 +218,7 @@ impl NativeMenu {
             ],
         )
         .ok()?;
-        let exports: Vec<MenuItem> = Export::ALL
+        let exports: Vec<MenuItem> = Format::ALL
             .into_iter()
             .map(|format| item(Command::Export(format), format.title(), None))
             .collect();

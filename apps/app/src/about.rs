@@ -90,6 +90,7 @@ pub fn ui(open: &mut bool, renderer: &str, ctx: &egui::Context) {
                 ("Compiler", COMPILER.to_owned()),
                 ("License", LICENSE.to_owned()),
                 ("Renderer", renderer.to_owned()),
+                ("Time zones", "© OpenStreetMap contributors (ODbL)".to_owned()),
             ];
             egui::Grid::new("about_rows")
                 .num_columns(2)

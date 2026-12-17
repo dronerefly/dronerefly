@@ -133,6 +133,7 @@ impl Workspace {
         let options = PlayerOptions {
             settings: state.settings(),
             map,
+            export: true,
             ..PlayerOptions::default()
         };
         Workspace {
@@ -336,7 +337,10 @@ pub fn flight_title(ui: &mut Ui, flight: &FlightLog) {
     let date = flight
         .summary
         .start
-        .map(|start| start.format("%Y-%m-%d %H:%M UTC").to_string())
+        .map(|start| {
+            let start = flight.meta.local_time(start).format("%Y-%m-%d %H:%M");
+            format!("{start} {}", flight.meta.zone())
+        })
         .filter(|text| {
             room -= width(text, theme::body(13.0));
             room >= 0.0

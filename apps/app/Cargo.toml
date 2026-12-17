@@ -36,7 +36,7 @@ dronerefly-player.workspace = true
 # Fetches a tile of the imagery set up in the settings, before it is kept
 ehttp = { version = "0.7", features = ["native-async"] }
 dronerefly-export.workspace = true
-dronerefly-import = { workspace = true, features = ["dji-api"] }
+dronerefly-import = { workspace = true, features = ["dji-api", "time-zones"] }
 dronerefly-session.workspace = true
 dronerefly-model.workspace = true
 # Scopes for the profiler of the `profile` feature, free without it
@@ -46,6 +46,8 @@ serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The map of the time zones in the app; on the web, a file beside it, see Trunk.toml
+dronerefly-import = { workspace = true, features = ["time-zones-bundled"] }
 keyring.workspace = true
 png.workspace = true
 pollster.workspace = true

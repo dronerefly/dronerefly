@@ -4,6 +4,7 @@ use dji_log_parser::keychain::KeychainFeaturePoint;
 use dji_log_parser::layout::auxiliary::Department;
 use dji_log_parser::record::Record;
 use dji_log_parser::DJILog;
+use dronerefly_import::time_zone::{find_local_time, TimeZones};
 use dronerefly_model::FlightLog;
 use exporters::{
     CSVExporter, GeoJsonExporter, GpxExporter, ImageExporter, JsonExporter, KmlExporter,
@@ -161,6 +162,7 @@ fn run(args: Cli) -> Result<(), Box<dyn Error>> {
     let frames = records_to_frames(&records, parser.details.clone());
     let mut flight = dronerefly_import::dji::flight_log(&parser, &frames)?;
     flight.meta.source.sha256 = Some(hash);
+    find_local_time(&mut flight, TimeZones::bundled());
 
     let exporters: Vec<Box<dyn Exporter>> = vec![
         Box::new(JsonExporter),

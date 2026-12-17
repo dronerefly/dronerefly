@@ -9,3 +9,4 @@ publish = false
 [dependencies]
 kurbo = "0.13"
 serde_json.workspace = true
+tzf-dist.workspace = true

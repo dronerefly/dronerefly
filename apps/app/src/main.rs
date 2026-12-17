@@ -4,6 +4,7 @@ mod about;
 mod app;
 mod docking;
 mod files;
+mod flights;
 mod key;
 mod key_needed;
 mod layouts;

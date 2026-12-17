@@ -35,5 +35,7 @@ wasm-bindgen-futures.workspace = true
 ehttp = "0.7"
 
 [dev-dependencies]
+# The flight of a real log, for the tests: the player reads no log
+dronerefly-import.workspace = true
 # The tests await the session's calls on every target
 pollster.workspace = true
