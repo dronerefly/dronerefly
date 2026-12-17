@@ -13,6 +13,10 @@ pub mod airdata;
 pub mod dji;
 #[cfg(feature = "dji")]
 pub mod keychains;
+#[cfg(feature = "litchi")]
+pub mod litchi;
+#[cfg(feature = "airdata")]
+mod table;
 
 #[cfg(feature = "dji-api")]
 pub use keychains::DjiApi;
@@ -94,6 +98,8 @@ pub fn importers() -> Vec<&'static dyn Importer> {
         &dji::DjiImporter,
         #[cfg(feature = "airdata")]
         &airdata::AirdataImporter,
+        #[cfg(feature = "litchi")]
+        &litchi::LitchiImporter,
     ]
 }
 

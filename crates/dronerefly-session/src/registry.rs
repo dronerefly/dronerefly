@@ -440,7 +440,7 @@ fn import_error(name: &str, error: &ImportError) -> CommandError {
             ErrorCode::UnknownFormat,
             format!("the format of {name} isn't known"),
         )
-        .with_fix("Open a DJI flight record (.txt) or a flight exported from Airdata (.csv)."),
+        .with_fix("Open a DJI flight record (.txt), or a flight from Litchi or Airdata (.csv)."),
         ImportError::NeedsKeychains => waiting(&KeychainError::NoKey),
         error => CommandError::new(ErrorCode::Parse, format!("{name} can't be read: {error}")),
     }

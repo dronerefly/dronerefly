@@ -782,7 +782,7 @@ fn unknown(code: u8) -> StateValue {
 
 /// A flight mode, with the name the DJI apps show and its generic category. The modes the apps
 /// show under one name are one value: P-GPS covers three of them.
-fn flight_mode(mode: FlightMode) -> StateValue {
+pub(crate) fn flight_mode(mode: FlightMode) -> StateValue {
     use FlightMode::*;
     use StateCategory::{Attitude, Automatic, Landing, Positioning, ReturnHome, Sport, Takeoff};
     let (label, category) = match mode {

@@ -9,15 +9,15 @@
 //! 360 subscription" instead of a number and the next ones are empty: the flight then doesn't have
 //! these channels.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
-use chrono::{NaiveDateTime, TimeDelta};
 use dronerefly_model::{
     Angle, Axis, BatteryChannel, BatteryId, Channel, Derived, Event, EventKind, EventOrigin,
     FlightData, FlightLog, LogMeta, Series, Severity, Source, StateCategory, StateValue, States,
     Stick, Timeline,
 };
 
+use crate::table::{insert, rises, without_zeros, Table};
 use crate::{Confidence, ImportContext, ImportError, Importer, Needs, IMPORTER};
 
 /// The raw value of a stick at its center, and from there to its end
@@ -34,7 +34,9 @@ impl Importer for AirdataImporter {
         let head = String::from_utf8_lossy(head).to_ascii_lowercase();
         let header = head.lines().next().unwrap_or_default();
         let has = |name: &str| header.contains(name);
-        if has("time(millisecond)") && has("datetime(utc)") && has("latitude") {
+        // Litchi names these three the same
+        let litchi = has("isflying") || has("planename") || has("dronetype");
+        if has("time(millisecond)") && has("datetime(utc)") && has("latitude") && !litchi {
             Confidence::Sure
         } else {
             Confidence::No
@@ -47,7 +49,7 @@ impl Importer for AirdataImporter {
 
     fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<FlightLog, ImportError> {
         let table = Table::read(bytes)?;
-        let timeline = timeline(&table)?;
+        let timeline = table.timeline();
         let (videos, recording) = videos(&table);
         let mut states = BTreeMap::new();
         states.extend(recording.map(|states| (Channel::CameraRecording, states)));
@@ -71,164 +73,20 @@ impl Importer for AirdataImporter {
     }
 }
 
-/// The cells of the file, by the name of their column in lower case, without its unit
-struct Table {
-    /// The place and the unit of each column
-    columns: HashMap<String, (usize, String)>,
-    rows: Vec<csv::StringRecord>,
-}
-
-impl Table {
-    fn read(bytes: &[u8]) -> Result<Self, ImportError> {
-        let text = String::from_utf8_lossy(bytes);
-        let mut reader = csv::ReaderBuilder::new()
-            .flexible(true)
-            .trim(csv::Trim::All)
-            .from_reader(text.trim_start_matches('\u{feff}').as_bytes());
-        let parse = |error: csv::Error| ImportError::Parse(error.to_string());
-        let header = reader.headers().map_err(parse)?.clone();
-        let mut columns = HashMap::new();
-        for (place, name) in header.iter().enumerate() {
-            let name = name.to_ascii_lowercase();
-            let (name, unit) = match name.split_once('(') {
-                Some((name, unit)) => (name, unit.trim_end_matches(')')),
-                None => (name.as_str(), ""),
-            };
-            // The sticks have two columns of the same name: their raw values, and in percent
-            let name = match unit {
-                "percent" => format!("{name}_percent"),
-                _ => name.to_owned(),
-            };
-            columns.entry(name).or_insert((place, unit.to_owned()));
-        }
-        let rows: Vec<_> = reader.records().collect::<Result<_, _>>().map_err(parse)?;
-        if rows.is_empty() {
-            return Err(ImportError::Parse("the file has no rows".to_owned()));
-        }
-        let mut table = Table { columns, rows };
-        // Some rows aren't in the order of their times
-        if let Some(times) = table.numbers("time") {
-            let mut order: Vec<usize> = (0..times.len()).collect();
-            order.sort_by(|&a, &b| times[a].total_cmp(&times[b]));
-            table.rows = order.iter().map(|&row| table.rows[row].clone()).collect();
-        }
-        Ok(table)
-    }
-
-    /// The texts of a column, empty where it has none
-    fn texts(&self, name: &str) -> Option<impl Iterator<Item = &str>> {
-        let (place, _) = *self.columns.get(name).as_ref()?;
-        Some(
-            self.rows
-                .iter()
-                .map(move |row| row.get(*place).unwrap_or_default()),
-        )
-    }
-
-    /// The numbers of a column, NaN where it has none
-    fn numbers(&self, name: &str) -> Option<Vec<f64>> {
-        let number = |text: &str| text.parse().ok().filter(|v: &f64| v.is_finite());
-        Some(
-            self.texts(name)?
-                .map(|text| number(text).unwrap_or(f64::NAN))
-                .collect(),
-        )
-    }
-
-    /// The numbers of a column in the unit of the model; none in a unit not known, rather than
-    /// wrong ones
-    fn measures(&self, name: &str) -> Option<Vec<f64>> {
-        let (_, unit) = self.columns.get(name)?;
-        let to_model: fn(f64) -> f64 = match unit.as_str() {
-            "feet" | "ft" => |v| v * 0.3048,
-            "mph" => |v| v * 0.44704,
-            "km/h" | "kmh" | "kmph" | "kph" => |v| v / 3.6,
-            "knots" | "kn" => |v| v * 1852.0 / 3600.0,
-            "f" => |v| (v - 32.0) / 1.8,
-            "ma" => |v| v / 1000.0,
-            "" | "meters" | "meter" | "m" | "m/s" | "c" | "v" | "a" | "degrees" | "percent" => {
-                |v| v
-            }
-            _ => return None,
-        };
-        Some(self.numbers(name)?.into_iter().map(to_model).collect())
-    }
-
-    /// Where a column of 0 and 1 is 1
-    fn marks(&self, name: &str) -> Option<Vec<bool>> {
-        Some(self.numbers(name)?.into_iter().map(|v| v == 1.0).collect())
-    }
-}
-
-fn timeline(table: &Table) -> Result<Timeline, ImportError> {
-    let missing = || ImportError::Parse("the time of some rows is missing".to_owned());
-    let mut ms = table.numbers("time").ok_or_else(missing)?;
-    if ms.iter().any(|ms| ms.is_nan()) {
-        return Err(missing());
-    }
-    // Some flights start later than 0: their times count from when the aircraft was turned on
-    let first = ms[0];
-    ms.iter_mut().for_each(|ms| *ms -= first);
-    // The dates are to the second: the start each tells is off by less than one, either way, and
-    // their middle is close
-    let dates = table.texts("datetime").into_iter().flatten();
-    let mut starts: Vec<_> = dates
-        .zip(&ms)
-        .filter_map(|(date, ms)| {
-            let date = NaiveDateTime::parse_from_str(date, "%Y-%m-%d %H:%M:%S").ok()?;
-            Some(date.and_utc() - TimeDelta::milliseconds(*ms as i64))
-        })
-        .collect();
-    starts.sort_unstable();
-    Ok(Timeline::new(
-        starts.get(starts.len() / 2).copied(),
-        ms.into_iter().map(|ms| ms / 1000.0).collect(),
-    ))
-}
-
 fn series(table: &Table) -> BTreeMap<Channel, Series> {
     let mut series = BTreeMap::new();
-    let mut add = |channel, values: Option<Vec<f64>>| {
-        let Some(values) = values.filter(|values| values.iter().any(|v| !v.is_nan())) else {
-            return;
-        };
-        series.insert(
-            channel,
-            match channel {
-                Channel::Latitude | Channel::Longitude => Series::F64(values),
-                _ => Series::F32(values.into_iter().map(|v| v as f32).collect()),
-            },
-        );
-    };
+    let mut add = |channel, values| insert(&mut series, channel, values);
     let measures = |name| table.measures(name);
     // A 0 is what Airdata writes for a value the log doesn't have: it can't be one of these
-    let not_zero = |name: &str| {
-        let values = table.measures(name)?;
-        Some(
-            values
-                .into_iter()
-                .map(|v| if v == 0.0 { f64::NAN } else { v })
-                .collect::<Vec<_>>(),
-        )
-    };
+    let not_zero = |name: &str| table.measures(name).map(without_zeros);
     // Likewise, but for one that can be 0: when it always is
     let not_all_zero = |name| measures(name).filter(|v| v.iter().any(|v| *v != 0.0 && !v.is_nan()));
 
-    // Without a position, both are 0
     let mut located = Vec::new();
-    if let (Some(mut latitude), Some(mut longitude)) = (measures("latitude"), measures("longitude"))
-    {
-        for (latitude, longitude) in latitude.iter_mut().zip(&mut longitude) {
-            let there = (*latitude != 0.0 || *longitude != 0.0)
-                && latitude.abs() <= 90.0
-                && longitude.abs() <= 180.0;
-            if !there {
-                (*latitude, *longitude) = (f64::NAN, f64::NAN);
-            }
-            located.push(there);
-        }
+    if let Some((latitude, longitude, there)) = table.positions("latitude", "longitude") {
         add(Channel::Latitude, Some(latitude));
         add(Channel::Longitude, Some(longitude));
+        located = there;
     }
     add(
         Channel::HeightAboveTakeoff,
@@ -367,11 +225,6 @@ fn videos(table: &Table) -> (Vec<usize>, Option<States>) {
     (rises(&marks).collect(), None)
 }
 
-/// The rows where a mark appears
-fn rises(marks: &[bool]) -> impl Iterator<Item = usize> + '_ {
-    (0..marks.len()).filter(|&i| marks[i] && (i == 0 || !marks[i - 1]))
-}
-
 fn events(table: &Table, timeline: &Timeline, videos: &[usize]) -> Vec<Event> {
     let event = |row: usize, kind, message: Option<&str>| Event {
         t: timeline.t[row],
@@ -423,7 +276,7 @@ fn flight_modes(table: &Table) -> Option<States> {
 
 /// A flight mode from its name in the file, such as `Assisted_Takeoff`: under the name pilots
 /// know where it has one, else its own
-fn flight_mode(name: &str) -> StateValue {
+pub(crate) fn flight_mode(name: &str) -> StateValue {
     use StateCategory::*;
     let key: String = name
         .chars()
@@ -434,11 +287,13 @@ fn flight_mode(name: &str) -> StateValue {
     let (label, category) = match key.as_str() {
         "" => ("Unknown", Other),
         "manual" => ("Manual", Manual),
-        "pgps" | "gpsatti" | "hover" => ("P-GPS", Positioning),
-        "atti" | "patti" | "attihover" | "attilimited" => ("Atti", Attitude),
+        "pgps" | "gps" | "fgps" | "gpsatti" | "hover" => ("P-GPS", Positioning),
+        "atti" | "patti" | "fatti" | "attihover" | "attilimited" => ("Atti", Attitude),
         "tripod" => ("Tripod", Positioning),
         "cinematic" | "cine" => ("Cine", Positioning),
-        "waypoint" | "waypoints" | "gpswaypoint" => ("Waypoints", Automatic),
+        "waypoint" | "waypoints" | "gpswaypoint" | "wp" | "fwp" | "navi" => {
+            ("Waypoints", Automatic)
+        }
         "activetrack" => ("ActiveTrack", Automatic),
         "tapfly" => ("TapFly", Automatic),
         "quickshot" => ("QuickShot", Automatic),

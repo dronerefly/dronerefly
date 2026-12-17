@@ -2,7 +2,7 @@
 
 Flight log analysis for drones: an app on the desktop and in the browser, a player that other apps
 embed, and a CLI. DJI logs are read by [dji-log-parser](https://github.com/dronerefly/dji-log-parser), and the flights
-exported from Airdata in CSV too.
+of Litchi and those exported from Airdata, both in CSV, too.
 
 | Path                           | Package                 | What it is                                                     |
 |--------------------------------|-------------------------|----------------------------------------------------------------|

@@ -740,6 +740,7 @@ What logs often write another way:
 | Sticks as raw numbers, such as 364 to 1,684, or as percents | -1 to 1, with 0 at the center |
 | One column named "altitude" | The channel of its real reference: most often `height_above_takeoff` |
 | A heading from -180 to 180 | 0 to 360 |
+| One column named "speed", above 0 in a climb on the spot | Nothing from it: it is the speed in three dimensions. `velocity_north` and `velocity_east` give `horizontal_speed` |
 | A vertical speed positive down | Positive up |
 | A flight mode in plain text | The text as the label, and its category |
 | A column that says a photo is being taken | A `photo` event each time it turns on |
@@ -748,6 +749,7 @@ What logs often write another way:
 | A 0 where the sensor has no value: a voltage, a distance measured | A missing value |
 | A channel at 0 all along, for a sensor the aircraft doesn't have | No channel |
 | Times that start late or go back | Times from 0, in order |
+| A last row cut short | No such frame: its last number may be cut too |
 | Messages without a severity | `message` events of severity `info` |
 | A local time | `start` in UTC, and `utc_offset` |
 | A position at 0°, 0° | A missing position |
