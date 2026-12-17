@@ -34,3 +34,7 @@ ureq = "3"
 wasm-bindgen-futures.workspace = true
 # Tiles for the 3D view in the browser
 ehttp = "0.7"
+
+[dev-dependencies]
+# The tests await the session's calls on every target
+pollster.workspace = true

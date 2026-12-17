@@ -567,6 +567,8 @@ fn row(ui: &mut Ui, name: &str, detail: &str, control: impl FnOnce(&mut Ui)) {
 }
 
 /// The host of a URL, the credit of a server given none
+// Only the environment gives one a URL alone, and the web has none
+#[cfg(any(test, not(target_arch = "wasm32")))]
 pub fn host_of(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     rest.split('/').next().unwrap_or(rest).to_owned()

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use dronerefly_export::Format as Export;
 use dronerefly_import::{DjiApi, NoKeychains};
 use dronerefly_player::jobs::{Ended, Jobs};
+#[cfg(not(target_arch = "wasm32"))]
 use dronerefly_player::panels::map::{MapSources, TileServer};
 use dronerefly_player::ui::widgets::Tone;
 use dronerefly_player::{Event, Viewer, ViewerOptions, ViewerState};
