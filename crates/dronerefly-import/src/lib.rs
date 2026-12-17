@@ -2,8 +2,7 @@
 //!
 //! Importers do no network and hold no secret: what a file needs from outside, such as the
 //! keychains of a DJI log of version 13 or later, is asked with [`Importer::needs`] and given back
-//! in the [`ImportContext`]. [`open`] does the whole of it for one file, with a
-//! [`KeychainProvider`] for what the file needs.
+//! in the [`ImportContext`]. The crate `dronerefly-convert` does the whole of it for one file.
 
 use dronerefly_model::FlightLog;
 
@@ -138,50 +137,4 @@ pub fn sha256(bytes: &[u8]) -> String {
 
     let hash = sha2::Sha256::digest(bytes);
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// What opening a file gave
-#[cfg(feature = "dji")]
-#[derive(Debug)]
-pub enum Opened {
-    Flight {
-        log: Box<FlightLog>,
-        /// The keychains it was read with, to keep for the next time
-        keychains: Option<dji::Keychains>,
-    },
-    /// The file needs keychains, and the provider gave none
-    Waiting(KeychainError),
-}
-
-/// Opens a file: finds its importer, gets what it needs from the provider (unless `known`
-/// keychains are given), and imports it. The flight keeps the hash of its file, or that of the log a
-/// flight file was made from.
-#[cfg(feature = "dji")]
-pub async fn open(
-    source: &Source,
-    known: Option<dji::Keychains>,
-    provider: &dyn KeychainProvider,
-) -> Result<Opened, ImportError> {
-    let head = &source.bytes[..source.bytes.len().min(4096)];
-    let importer = importer_for(&source.name, head).ok_or(ImportError::UnknownFormat)?;
-    let keychains = match known {
-        Some(keychains) => Some(keychains),
-        None => match importer.needs(&source.bytes)? {
-            Needs::Keychains(requests) => match provider.fetch(&requests).await {
-                Ok(keychains) => Some(keychains),
-                Err(error) => return Ok(Opened::Waiting(error)),
-            },
-            _ => None,
-        },
-    };
-    let ctx = ImportContext {
-        keychains: keychains.clone(),
-    };
-    let mut log = importer.import(&source.bytes, &ctx)?;
-    let hash = &mut log.meta.source.sha256;
-    hash.get_or_insert_with(|| sha256(&source.bytes));
-    Ok(Opened::Flight {
-        log: Box::new(log),
-        keychains,
-    })
 }

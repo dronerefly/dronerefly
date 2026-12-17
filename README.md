@@ -11,10 +11,12 @@ our own flight files (`.refly`).
 | `apps/app`                     | `dronerefly-app`        | DroneRefly, the app (shown as Refly): desktop and web          |
 | `apps/cli`                     | `dronerefly-cli`        | The `dronerefly` command: `.refly`, JSON, CSV, GPX, KML, GeoJSON, Rerun |
 | `crates/dronerefly-player`     | `dronerefly-player`     | The player as a widget an app embeds, on egui                  |
+| `crates/dronerefly-convert-js` | `@dronerefly/convert`   | Logs to `.refly`, GPX, KML, GeoJSON and CSV, in JavaScript     |
 | `crates/dronerefly-session`    | `dronerefly-session`    | The session of one flight and its commands                     |
 | `crates/dronerefly-import`     | `dronerefly-import`     | Importers of flight logs into the model                        |
 | `crates/dronerefly-parquet`    | `dronerefly-parquet`    | The flight file, `.refly`: a flight of the model in Parquet    |
 | `crates/dronerefly-export`     | `dronerefly-export`     | Flight file, GPX, KML, GeoJSON and CSV exports of the model    |
+| `crates/dronerefly-convert`    | `dronerefly-convert`    | A log to a flight with its local time, a flight to a file: for every host |
 | `crates/dronerefly-map`        | `dronerefly-map`        | The map in 3D, lines and models over it, as a renderer draws   |
 | `crates/dronerefly-map-wgpu`   | `dronerefly-map-wgpu`   | The map drawn with wgpu                                        |
 | `crates/dronerefly-map-text`   | `dronerefly-map-text`   | The names of the map, written with epaint                      |

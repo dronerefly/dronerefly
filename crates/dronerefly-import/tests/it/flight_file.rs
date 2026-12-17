@@ -1,11 +1,9 @@
 //! The flights of real logs, written in flight files and read back.
 
-use std::fs;
-
-use dronerefly_import::{open, sha256, ImportError, NoKeychains, Opened, Source};
+use dronerefly_import::sha256;
 use dronerefly_model::FlightLog;
 
-use crate::fixtures::{fixtures, import};
+use crate::fixtures::import;
 
 /// What differs in a flight once written and read back, if anything
 pub fn difference(flight: &FlightLog) -> Option<String> {
@@ -42,37 +40,6 @@ fn a_flight_file_keeps_the_whole_flight() {
     for name in ["v4", "v8_mavicpro", "v11_spark", "v14_mini4pro"] {
         assert_eq!(difference(&import(name)), None, "{name}");
     }
-}
-
-/// Opens a file as the app does, without a key
-fn opened(name: &str, bytes: Vec<u8>) -> Result<FlightLog, ImportError> {
-    let name = name.to_owned();
-    match pollster::block_on(open(&Source { name, bytes }, None, &NoKeychains))? {
-        Opened::Flight { log, .. } => Ok(*log),
-        Opened::Waiting(error) => panic!("{error}"),
-    }
-}
-
-#[test]
-fn a_flight_file_opens_like_its_log_and_keeps_its_hash() {
-    let bytes = fs::read(fixtures().join("v11_spark.txt")).unwrap();
-    let hash = sha256(&bytes);
-    let log = opened("log.txt", bytes).unwrap();
-    assert_eq!(log.meta.source.sha256, Some(hash));
-
-    let file = dronerefly_parquet::write(&log).unwrap();
-    // Whatever its name
-    for name in ["flight.refly", "flight.parquet", "flight.txt"] {
-        let again = opened(name, file.clone()).unwrap();
-        assert_eq!(again.meta, log.meta);
-        assert_eq!(again.summary, log.summary);
-    }
-}
-
-#[test]
-fn the_flight_of_an_encrypted_log_needs_no_key() {
-    let file = dronerefly_parquet::write(&import("v14_mini4pro")).unwrap();
-    assert!(opened("flight.refly", file).is_ok());
 }
 
 #[test]

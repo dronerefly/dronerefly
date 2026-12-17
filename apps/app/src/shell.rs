@@ -2,7 +2,7 @@
 //! with the viewer's panels or the empty state, the viewer's timeline at the bottom, and what
 //! floats over them (the settings, the about window, the drop target).
 
-use dronerefly_export::Format;
+use dronerefly_convert::Format;
 use dronerefly_model::FlightLog;
 use dronerefly_player::ui::icons::Icon;
 use dronerefly_player::ui::widgets::{self, Kind};

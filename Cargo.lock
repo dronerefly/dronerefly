@@ -1782,8 +1782,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 name = "dronerefly-app"
 version = "0.1.0"
 dependencies = [
- "dronerefly-export",
- "dronerefly-import",
+ "dronerefly-convert",
  "dronerefly-model",
  "dronerefly-player",
  "dronerefly-session",
@@ -1825,6 +1824,32 @@ dependencies = [
  "rerun",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "dronerefly-convert"
+version = "0.1.0"
+dependencies = [
+ "dronerefly-export",
+ "dronerefly-import",
+ "dronerefly-model",
+ "dronerefly-parquet",
+ "pollster 0.4.0",
+ "serde_json",
+]
+
+[[package]]
+name = "dronerefly-convert-js"
+version = "0.1.0"
+dependencies = [
+ "dronerefly-convert",
+ "dronerefly-model",
+ "dronerefly-parquet",
+ "js-sys",
+ "serde",
+ "serde-wasm-bindgen",
+ "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]

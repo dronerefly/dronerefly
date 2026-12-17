@@ -29,6 +29,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly-import", Layer::Core(2)),
     ("dronerefly-export", Layer::Core(2)),
     ("dronerefly-session", Layer::Core(2)),
+    ("dronerefly-convert", Layer::Core(3)),
     ("dronerefly-map", Layer::Core(0)),
     ("dronerefly-flight-map", Layer::Core(1)),
     ("dronerefly-map-text", Layer::Render),
@@ -36,6 +37,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly-cli", Layer::App),
     ("dronerefly-player", Layer::Widget),
     ("dronerefly-app", Layer::App),
+    ("dronerefly-convert-js", Layer::App),
     ("xtask", Layer::Tool),
 ];
 
@@ -45,6 +47,8 @@ const WASM: &[&str] = &[
     "dronerefly-parquet",
     "dronerefly-import",
     "dronerefly-export",
+    "dronerefly-convert",
+    "dronerefly-convert-js",
     "dronerefly-session",
     "dronerefly-map",
     "dronerefly-flight-map",
@@ -77,6 +81,7 @@ const HOST: &[&str] = &[
     "egui_tiles",
     "dronerefly-import",
     "dronerefly-export",
+    "dronerefly-convert",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

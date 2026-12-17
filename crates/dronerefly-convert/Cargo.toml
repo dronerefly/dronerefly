@@ -1,0 +1,26 @@
+[package]
+name = "dronerefly-convert"
+version = "0.1.0"
+description = "A flight log of any format to a flight of the model, with its local time, and the flight to a file of another format: what every host of the player does with logs"
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+edition.workspace = true
+publish = false
+
+[features]
+# The map of the time zones in the program: 3.5 MB. Without it, the caller gives it
+time-zones-bundled = ["dronerefly-import/time-zones-bundled"]
+# Keychains fetched from the DJI API with the user's key
+dji-api = ["dronerefly-import/dji-api"]
+
+[dependencies]
+dronerefly-export.workspace = true
+dronerefly-import = { workspace = true, features = ["time-zones"] }
+dronerefly-model.workspace = true
+dronerefly-parquet = { workspace = true, features = ["read"] }
+
+[dev-dependencies]
+dronerefly-parquet = { workspace = true, features = ["read", "write"] }
+pollster.workspace = true
+serde_json.workspace = true

@@ -3,9 +3,10 @@
 
 use std::sync::Arc;
 
-use dronerefly_export::Export;
-use dronerefly_import::time_zone::{find_local_time, needs_local_time, TimeZones};
-use dronerefly_import::{ImportError, KeychainError, KeychainProvider, Source};
+use dronerefly_convert::{
+    find_local_time, needs_local_time, ErrorCode, Export, Format, KeychainProvider, Source,
+    TimeZones,
+};
 use dronerefly_model::FlightLog;
 use dronerefly_session::Channels;
 
@@ -16,30 +17,22 @@ pub enum Opened {
     Waiting(Option<String>),
 }
 
-/// Imports a log, off the UI thread. The error is for people.
+/// Imports a log, off the UI thread, with its local time. The error is for people.
 pub async fn open(source: &Source, keychains: &dyn KeychainProvider) -> Result<Opened, String> {
-    match dronerefly_import::open(source, None, keychains).await {
-        Ok(dronerefly_import::Opened::Flight { mut log, .. }) => {
-            if needs_local_time(&log) {
+    match dronerefly_convert::open(source, keychains).await {
+        Ok(mut flight) => {
+            if needs_local_time(&flight) {
                 if let Some(zones) = time_zones().await {
-                    find_local_time(&mut log, zones);
+                    find_local_time(&mut flight, zones);
                 }
             }
-            Ok(Opened::Flight(log.into()))
+            Ok(Opened::Flight(flight.into()))
         }
-        Ok(dronerefly_import::Opened::Waiting(error)) => Ok(Opened::Waiting(match error {
-            KeychainError::NoKey => None,
-            KeychainError::Api(error) => Some(format!(
-                "The keys of this log could not be fetched from DJI: {error}."
-            )),
-        })),
-        Err(ImportError::UnknownFormat) => Err(format!(
-            "The format of {} isn't known. Open a DJI flight record (.txt), a flight from Litchi \
-             or Airdata (.csv), a DroneDeploy log (.log), a flight from Parrot (.pud, .json, \
-             .gutma), or a flight file (.refly).",
-            source.name
-        )),
-        Err(error) => Err(format!("{} can't be read: {error}", source.name)),
+        Err(error) => match error.code {
+            ErrorCode::KeychainsNeeded => Ok(Opened::Waiting(None)),
+            ErrorCode::KeychainsFailed => Ok(Opened::Waiting(Some(error.message))),
+            _ => Err(error.message),
+        },
     }
 }
 
@@ -50,11 +43,16 @@ pub fn export(
     flight: &FlightLog,
     ground: Option<&FlightLog>,
 ) -> Result<Vec<u8>, String> {
-    let content = match ground.filter(|_| export.format == dronerefly_export::Format::Csv) {
-        Some(_) => export.content(&Channels { flight, ground }.merged()),
-        None => export.content(flight),
-    };
-    content.map_err(|error| format!("The export failed: {error}."))
+    let merged = ground
+        .filter(|_| export.format == Format::Csv)
+        .map(|ground| {
+            Channels {
+                flight,
+                ground: Some(ground),
+            }
+            .merged()
+        });
+    dronerefly_convert::export(export, merged.as_ref().unwrap_or(flight)).map_err(|e| e.message)
 }
 
 /// The map of the time zones, in the app
@@ -87,8 +85,7 @@ async fn time_zones() -> Option<&'static TimeZones> {
 /// Native only: the import is awaited with pollster
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use dronerefly_export::Format;
-    use dronerefly_import::NoKeychains;
+    use dronerefly_convert::NoKeychains;
     use dronerefly_model::{Channel, Derived, FlightData, Series};
     use pollster::block_on;
 
