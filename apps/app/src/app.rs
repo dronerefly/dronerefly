@@ -186,7 +186,7 @@ fn launch_state(mut state: ViewerState) -> ViewerState {
     if let Some(colors) = var_os("VIEWER_COLORS").and_then(|c| c.into_string().ok()) {
         if let Ok(colors) = serde_json::from_value(serde_json::Value::String(colors)) {
             for layout in &mut state.layouts.get_or_insert_default().tabs {
-                layout.map.colors = colors;
+                layout.change_maps(|map| map.colors = colors);
             }
         }
     }
@@ -199,10 +199,7 @@ fn launch_state(mut state: ViewerState) -> ViewerState {
             ..Default::default()
         });
         let pane = dronerefly_player::panels::Pane::from(pane);
-        if let Some(group) = layout
-            .tree
-            .tiles
-            .find_pane(&pane)
+        if let Some(group) = dronerefly_player::panels::find(&layout.tree, pane)
             .and_then(|tile| layout.tree.tiles.parent_of(tile))
         {
             dronerefly_player::panels::maximize(&mut layout.tree, group);

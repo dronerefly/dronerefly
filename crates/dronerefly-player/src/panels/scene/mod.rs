@@ -257,6 +257,7 @@ impl SceneView {
     }
 
     /// The imagery draped on the land
+    #[cfg(test)]
     pub(super) fn imagery(&self) -> Option<&TileServer> {
         self.map.imagery()
     }
@@ -269,11 +270,6 @@ impl SceneView {
     /// Other vector tiles, or none: the map and the buildings made of them again as they come
     pub(super) fn set_vector(&mut self, vector: Option<TileServer>) {
         self.map.set_vector(vector);
-    }
-
-    /// The vector tiles of the map and the buildings
-    pub(super) fn vector(&self) -> Option<&TileServer> {
-        self.map.vector()
     }
 
     /// Whether the ground of the flight, tiles or buildings are on their way

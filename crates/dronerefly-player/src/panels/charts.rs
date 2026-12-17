@@ -18,10 +18,12 @@ use dronerefly_model::{
 use dronerefly_session::{Call, Channels, Session};
 use egui::{Id, Stroke, Ui};
 use egui_plot::{AxisHints, Line, Plot, PlotPoints, Points, Polygon};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::pyramid::Pyramid;
 use super::states::{self, Lane};
+use super::ViewId;
 use crate::theme::{self, Hue};
 use crate::timeline::clock;
 use crate::ui::icons::Icon;
@@ -346,6 +348,15 @@ impl Chart {
         }
     }
 
+    /// Whether `id` is its own, or the one of the cells of the other pack: one panel
+    fn is(self, id: &str) -> bool {
+        id == self.id()
+            || matches!(self, Chart::Cells(_))
+                && [Chart::Cells(1), Chart::Cells(2)]
+                    .map(Chart::id)
+                    .contains(&id)
+    }
+
     /// The id its panel is saved by, after `chart_`
     pub fn id(self) -> &'static str {
         match self {
@@ -490,18 +501,37 @@ fn shown(channel: Channel, units: Units, value: f64) -> f64 {
     units.convert(channel.info().quantity, value)
 }
 
-/// The key of a line of a chart among the hidden ones: the chart's id and the channel's
-fn line_key(chart: Chart, channel: Channel) -> String {
-    format!("{}/{}", chart.id(), channel.id())
+/// What the user chose of a chart
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChartOptions {
+    /// The lines hidden, by channel id
+    pub hidden: BTreeSet<String>,
+}
+
+impl ChartOptions {
+    /// Those of `chart` among the lines last hidden in every chart, as `chart/channel`
+    pub fn of(chart: Chart, lines: &BTreeSet<String>) -> Self {
+        let hidden = lines
+            .iter()
+            .filter_map(|line| line.split_once('/'))
+            .filter(|(id, _)| chart.is(id))
+            .map(|(_, channel)| channel.to_owned())
+            .collect();
+        ChartOptions { hidden }
+    }
+
+    /// Puts them among the lines last hidden, in the place of the chart's
+    pub fn keep(&self, chart: Chart, lines: &mut BTreeSet<String>) {
+        lines.retain(|line| !line.split_once('/').is_some_and(|(id, _)| chart.is(id)));
+        let id = chart.id();
+        lines.extend(self.hidden.iter().map(|channel| format!("{id}/{channel}")));
+    }
 }
 
 /// What the charts share between frames
 #[derive(Default)]
 pub struct ChartsView {
-    /// The lines the user hid, by [`line_key`]: kept in the viewer's state
-    pub hidden: BTreeSet<String>,
-    /// The hidden lines changed this frame
-    hidden_changed: bool,
     flight: Option<Arc<FlightLog>>,
     /// The ground's channels whose levels are among them, once known
     ground: Option<Arc<FlightLog>>,
@@ -512,17 +542,17 @@ pub struct ChartsView {
     /// The turns of the yaw response, and how far each side of 0 its chart shows
     yaw_turns: Vec<Turn>,
     yaw_shown: f64,
-    /// The top of the lanes shown that their scroll bar asks for, from the next frame on
-    lanes_top: Option<f64>,
+    /// The top of the lanes shown that the scroll bar of a view asks for, from the next frame on
+    lanes_top: Option<(ViewId, f64)>,
     /// The charts whose scale the user set, by dragging it: theirs to keep and to move up and
     /// down, until a double click or another flight
-    scaled: HashSet<Chart>,
+    scaled: HashSet<(ViewId, Chart)>,
     /// The time under the pointer, on any chart, last frame: every chart shows its values there
     hover: Option<f64>,
     /// The pointer was close enough to the playhead to grab it, last frame
     near_playhead: bool,
-    /// The chart whose playhead is being dragged
-    scrubbing: Option<Chart>,
+    /// The view whose playhead is being dragged
+    scrubbing: Option<ViewId>,
     /// What the charts see this frame, shown from the next one
     next_hover: Option<f64>,
     next_near_playhead: bool,
@@ -608,19 +638,6 @@ impl ChartsView {
         self.flight = Some(flight.clone());
     }
 
-    /// The charts with these lines hidden, by [`line_key`]
-    pub fn with_hidden(hidden: BTreeSet<String>) -> Self {
-        ChartsView {
-            hidden,
-            ..ChartsView::default()
-        }
-    }
-
-    /// Whether the user hid or showed a line since last asked
-    pub fn take_hidden_changed(&mut self) -> bool {
-        std::mem::take(&mut self.hidden_changed)
-    }
-
     /// Once every panel is drawn: what the charts saw becomes what they show. A chart drawn
     /// before the hovered one learns the time a frame late, so a change asks for one more.
     pub fn end_frame(&mut self, ctx: &egui::Context) {
@@ -643,9 +660,12 @@ impl ChartsView {
 }
 
 #[profiling::function]
+#[expect(clippy::too_many_arguments, reason = "what a chart is drawn from")]
 pub fn ui(
     ui: &mut Ui,
     view: &mut ChartsView,
+    id: ViewId,
+    options: &mut ChartOptions,
     session: &Session,
     ground: Option<&Arc<FlightLog>>,
     units: Units,
@@ -666,7 +686,7 @@ pub fn ui(
     // The lines the user hid are only named above the chart, struck through
     let hidden: Vec<bool> = series
         .iter()
-        .map(|s| s.drawn && view.hidden.contains(&line_key(chart, s.channel)))
+        .map(|s| s.drawn && options.hidden.contains(&s.channel.id()))
         .collect();
     let has_data = match chart {
         Chart::States => !view.lanes.is_empty(),
@@ -718,17 +738,16 @@ pub fn ui(
             *pane = Chart::Cells(pack);
         }
         if let Some(channel) = toggled {
-            let key = line_key(chart, channel);
-            if !view.hidden.remove(&key) {
-                view.hidden.insert(key);
+            let channel = channel.id();
+            if !options.hidden.remove(&channel) {
+                options.hidden.insert(channel);
             }
-            view.hidden_changed = true;
         }
     }
     for (line, hidden) in series.iter_mut().zip(&hidden) {
         line.drawn &= !hidden;
     }
-    let scaled = view.scaled.contains(&chart);
+    let scaled = view.scaled.contains(&(id, chart));
     // One group per flight, so that a new flight starts unzoomed
     let group = Id::unique(("charts", Arc::as_ptr(flight)));
     let plot = Plot::new(("chart", chart, Arc::as_ptr(flight)))
@@ -840,7 +859,10 @@ pub fn ui(
                 | Chart::YawResponse
         );
     let lane_count = view.lanes.len();
-    let lanes_top = view.lanes_top.take();
+    let lanes_top = view
+        .lanes_top
+        .take_if(|(of, _)| *of == id)
+        .map(|(_, top)| top);
     let response = plot.show(ui, |plot_ui| {
         // Before the time shown is set, which this would else undo
         if fitted {
@@ -1050,10 +1072,10 @@ pub fn ui(
             .flatten()
     });
     if chart != Chart::States && dragged_from.is_some_and(|at| on_scale(at, area, frame)) {
-        view.scaled.insert(chart);
+        view.scaled.insert((id, chart));
     }
     if response.response.double_clicked() {
-        view.scaled.remove(&chart);
+        view.scaled.remove(&(id, chart));
     }
     if follow && response.response.double_clicked() {
         view.span = duration;
@@ -1085,9 +1107,9 @@ pub fn ui(
     }
     // A press on the playhead drags it until the button is released, wherever the pointer goes
     if view.near_playhead && near_playhead && ui.input(|i| i.pointer.primary_pressed()) {
-        view.scrubbing = Some(chart);
+        view.scrubbing = Some(id);
     }
-    if view.scrubbing == Some(chart) {
+    if view.scrubbing == Some(id) {
         let (down, at) = ui.input(|i| (i.pointer.primary_down(), i.pointer.interact_pos()));
         match (down, at) {
             (true, Some(at)) => seek = Some(t_of(at.x)),
@@ -1137,10 +1159,14 @@ pub fn ui(
     if chart == Chart::States {
         let over = response.response.contains_pointer();
         let scrolling = over && ui.input(|i| i.smooth_scroll_delta.y != 0.0);
-        let id = response.response.id.with("lanes_scroll");
+        let bar = response.response.id.with("lanes_scroll");
         // In the panel's margin, on its edge
         let edge = ui.clip_rect().right();
-        view.lanes_top = states::scroll_bar(ui, id, edge, &transform, lane_count, over, scrolling);
+        if let Some(top) =
+            states::scroll_bar(ui, bar, edge, &transform, lane_count, over, scrolling)
+        {
+            view.lanes_top = Some((id, top));
+        }
     }
 
     if let Some(t) = seek {

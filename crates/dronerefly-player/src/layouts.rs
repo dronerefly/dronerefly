@@ -2,11 +2,11 @@
 //! template, and saved between launches. View state of the shell, not commands of the session.
 
 use egui::{Color32, CornerRadius, CursorIcon, Rect, Sense, Stroke, Ui, Vec2};
-use egui_tiles::{TileId, Tree};
+use egui_tiles::{Tile, TileId, Tree};
 use serde::{Deserialize, Serialize};
 
 use crate::panels::map::MapOverlays;
-use crate::panels::{self, Node, Pane, Template};
+use crate::panels::{self, Node, Pane, Template, View, ViewId};
 use crate::theme;
 use crate::ui::icons::{self, Icon};
 use crate::ui::library;
@@ -25,11 +25,11 @@ pub struct Layout {
     /// The icon the user chose in the library, in the place of its template's
     #[serde(default)]
     icon: Option<String>,
-    pub tree: Tree<Pane>,
+    pub tree: Tree<View>,
     /// The group of tabs shown alone
     #[serde(default)]
     pub maximized: Option<TileId>,
-    /// What its map shows
+    /// What a map added to it shows: as the last one changed in it
     #[serde(default)]
     pub map: MapOverlays,
 }
@@ -37,6 +37,39 @@ pub struct Layout {
 impl Layout {
     pub fn id(&self) -> u64 {
         self.id
+    }
+
+    pub fn views(&self) -> impl Iterator<Item = &View> {
+        self.tree.tiles.tiles().filter_map(|tile| match tile {
+            Tile::Pane(view) => Some(view),
+            Tile::Container(_) => None,
+        })
+    }
+
+    pub fn views_mut(&mut self) -> impl Iterator<Item = &mut View> {
+        self.tree.tiles.tiles_mut().filter_map(|tile| match tile {
+            Tile::Pane(view) => Some(view),
+            Tile::Container(_) => None,
+        })
+    }
+
+    /// Its maps and what they show, always in the same order
+    pub fn maps(&self) -> Vec<(ViewId, MapOverlays)> {
+        let mut maps: Vec<_> = self
+            .views()
+            .filter(|view| view.pane == Pane::Map)
+            .map(|view| (view.id(), view.map.unwrap_or(self.map)))
+            .collect();
+        maps.sort_by_key(|(id, _)| *id);
+        maps
+    }
+
+    /// Changes what its maps show, and those added later
+    pub fn change_maps(&mut self, change: impl Fn(&mut MapOverlays)) {
+        change(&mut self.map);
+        self.views_mut()
+            .filter_map(|view| view.map.as_mut())
+            .for_each(change);
     }
 
     /// Paints its icon: the one chosen, else its template's
@@ -146,10 +179,6 @@ impl Layouts {
         &self.tabs[self.active]
     }
 
-    pub fn by_id_mut(&mut self, id: u64) -> Option<&mut Layout> {
-        self.tabs.iter_mut().find(|layout| layout.id == id)
-    }
-
     /// The names of the layouts other than the open one, with their index
     pub fn others(&self) -> Vec<(usize, String)> {
         self.tabs
@@ -215,7 +244,7 @@ impl Layouts {
             Some(root) => Tree::new(Layouts::tree_id(id), root, source.tree.tiles.clone()),
             None => Tree::empty(Layouts::tree_id(id)),
         };
-        let layout = Layout {
+        let mut layout = Layout {
             id,
             name: self.unique_name(&source.name),
             template: source.template,
@@ -224,6 +253,8 @@ impl Layouts {
             maximized: source.maximized,
             map: source.map,
         };
+        // Copies, not the same views
+        layout.views_mut().for_each(View::renew);
         self.tabs.insert(index + 1, layout);
         self.active = index + 1;
     }
@@ -278,7 +309,7 @@ impl Layouts {
             return;
         }
         let tree = &mut self.tabs[self.active].tree;
-        let Some(&pane) = tree.tiles.get_pane(&tile) else {
+        let Some(view) = tree.tiles.get_pane(&tile).cloned() else {
             return;
         };
         tree.remove_recursively(tile);
@@ -288,10 +319,10 @@ impl Layouts {
             panels::restore(&mut target.tree);
         }
         let target = &mut target.tree;
-        if panels::panes(target).contains(&pane) {
-            panels::show_pane(target, pane);
+        if panels::panes(target).contains(&view.pane) {
+            panels::show_pane(target, view.pane);
         } else {
-            panels::add_pane(target, None, pane);
+            panels::add_pane(target, None, view);
         }
     }
 
@@ -1109,10 +1140,26 @@ mod tests {
     fn a_panel_moves_to_another_layout() {
         let mut layouts = Layouts::of(&[Some(Template::Flight), None]);
         layouts.open(0);
-        let tile = layouts.tabs[0].tree.tiles.find_pane(&Pane::Map).unwrap();
+        let tile = panels::find(&layouts.tabs[0].tree, Pane::Map).unwrap();
         layouts.move_pane(tile, 1);
         assert!(!panels::panes(&layouts.tabs[0].tree).contains(&Pane::Map));
         assert_eq!(panels::panes(&layouts.tabs[1].tree), [Pane::Map]);
+    }
+
+    #[test]
+    fn a_copy_of_a_layout_has_views_of_its_own_with_the_same_options() {
+        let mut layouts = Layouts::of(&[Some(Template::Flight)]);
+        let map = MapOverlays {
+            legend: false,
+            ..MapOverlays::default()
+        };
+        for view in layouts.tabs[0].views_mut() {
+            view.settle(map, &Default::default(), &Default::default());
+        }
+        layouts.duplicate(0);
+        let [of, copy] = [0, 1].map(|tab| layouts.tabs[tab].maps()[0]);
+        assert_ne!(of.0, copy.0);
+        assert_eq!((of.1, copy.1), (map, map));
     }
 
     #[test]
@@ -1141,12 +1188,12 @@ mod tests {
             all_panes_must_have_tabs: true,
             ..Default::default()
         });
-        let map = tree.tiles.find_pane(&Pane::Map).unwrap();
+        let map = panels::find(tree, Pane::Map).unwrap();
         let group = tree.tiles.parent_of(map).unwrap();
-        let details = tree.tiles.find_pane(&Pane::Details).unwrap();
+        let details = panels::find(tree, Pane::Details).unwrap();
         panels::maximize(tree, group);
         assert!(tree.tiles.is_visible(group) && tree.tiles.is_visible(map));
-        let hidden = |tree: &Tree<Pane>, tile| {
+        let hidden = |tree: &Tree<View>, tile| {
             std::iter::successors(Some(tile), |&t| tree.tiles.parent_of(t))
                 .any(|t| !tree.tiles.is_visible(t))
         };

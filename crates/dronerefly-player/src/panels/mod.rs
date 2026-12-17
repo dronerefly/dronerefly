@@ -1,6 +1,7 @@
 //! The panels, as tiles the user can split, move and tab. A panel reads the session and asks for
 //! commands; it never changes the session itself nor talks to another panel.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use dronerefly_model::FlightLog;
@@ -27,6 +28,8 @@ mod pyramid;
 pub(crate) mod scene;
 mod states;
 mod sticks;
+mod view;
+pub use view::{View, ViewId};
 
 /// A panel. Saved by its id (`map`, `chart_height`), never by its place in the enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -366,7 +369,7 @@ impl Template {
     }
 
     /// The tree of tiles, under `id`
-    pub fn tree(self, id: egui::Id) -> egui_tiles::Tree<Pane> {
+    pub fn tree(self, id: egui::Id) -> egui_tiles::Tree<View> {
         self.panels().tree(id)
     }
 }
@@ -416,7 +419,7 @@ impl Node {
     }
 
     /// Its tree of tiles, under `id`; panels unknown to this version are left out
-    pub fn tree(&self, id: egui::Id) -> egui_tiles::Tree<Pane> {
+    pub fn tree(&self, id: egui::Id) -> egui_tiles::Tree<View> {
         let mut tiles = Tiles::default();
         match self.insert(&mut tiles) {
             Some(root) => egui_tiles::Tree::new(id, root, tiles),
@@ -425,8 +428,8 @@ impl Node {
     }
 
     /// Its children first, then itself; nothing for a group left without a known panel
-    fn insert(&self, tiles: &mut Tiles<Pane>) -> Option<TileId> {
-        fn children(tiles: &mut Tiles<Pane>, nodes: &[Node]) -> Vec<TileId> {
+    fn insert(&self, tiles: &mut Tiles<View>) -> Option<TileId> {
+        fn children(tiles: &mut Tiles<View>, nodes: &[Node]) -> Vec<TileId> {
             nodes.iter().filter_map(|node| node.insert(tiles)).collect()
         }
         // The shares of the children kept, a share staying with its node
@@ -440,7 +443,7 @@ impl Node {
         }
         let (tile, children, shares) = match self {
             Node::Panel(Pane::Unknown) => return None,
-            Node::Panel(pane) => return Some(tiles.insert_pane(*pane)),
+            Node::Panel(pane) => return Some(tiles.insert_pane(View::new(*pane))),
             Node::Tabs { tabs } => {
                 let tabs = children(tiles, tabs);
                 return (!tabs.is_empty()).then(|| tiles.insert_tab_tile(tabs));
@@ -501,23 +504,30 @@ impl Node {
 const GRID_COLUMNS: usize = 2;
 
 /// The panels of a tree
-pub fn panes(tree: &egui_tiles::Tree<Pane>) -> Vec<Pane> {
+pub fn panes(tree: &egui_tiles::Tree<View>) -> Vec<Pane> {
     tree.tiles
         .tiles()
         .filter_map(|tile| match tile {
-            egui_tiles::Tile::Pane(pane) if *pane != Pane::Unknown => Some(*pane),
+            egui_tiles::Tile::Pane(view) if view.pane != Pane::Unknown => Some(view.pane),
             _ => None,
         })
         .collect()
 }
 
-/// Adds `pane` as a tab of the group `to`, else beside everything on the right
-pub fn add_pane(tree: &mut egui_tiles::Tree<Pane>, to: Option<TileId>, pane: Pane) {
+/// The tile of a panel: of one of them when the tree has several
+pub fn find(tree: &egui_tiles::Tree<View>, pane: Pane) -> Option<TileId> {
+    tree.tiles.iter().find_map(|(id, tile)| {
+        matches!(tile, egui_tiles::Tile::Pane(view) if view.pane == pane).then_some(*id)
+    })
+}
+
+/// Adds `view` as a tab of the group `to`, else beside everything on the right
+pub fn add_pane(tree: &mut egui_tiles::Tree<View>, to: Option<TileId>, view: View) {
     if panes(tree).is_empty() {
-        *tree = egui_tiles::Tree::new_tabs(tree.id(), vec![pane]);
+        *tree = egui_tiles::Tree::new_tabs(tree.id(), vec![view]);
         return;
     }
-    let id = tree.tiles.insert_pane(pane);
+    let id = tree.tiles.insert_pane(view);
     if let Some(egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs))) =
         to.and_then(|to| tree.tiles.get_mut(to))
     {
@@ -544,8 +554,8 @@ pub fn add_pane(tree: &mut egui_tiles::Tree<Pane>, to: Option<TileId>, pane: Pan
 }
 
 /// Shows the tab of `pane`
-pub fn show_pane(tree: &mut egui_tiles::Tree<Pane>, pane: Pane) {
-    tree.make_active(|_, tile| matches!(tile, egui_tiles::Tile::Pane(p) if *p == pane));
+pub fn show_pane(tree: &mut egui_tiles::Tree<View>, pane: Pane) {
+    tree.make_active(|_, tile| matches!(tile, egui_tiles::Tile::Pane(view) if view.pane == pane));
 }
 
 /// The color of the panels' tab bar, lighter than a wash: the open tab, of the content's color,
@@ -582,7 +592,7 @@ fn bar_button(ui: &mut Ui, icon: Icon, tooltip: &str, open: bool) -> egui::Respo
 }
 
 /// Shows the group `tile` alone: every other branch on the way to the root is hidden
-pub fn maximize(tree: &mut egui_tiles::Tree<Pane>, tile: TileId) {
+pub fn maximize(tree: &mut egui_tiles::Tree<View>, tile: TileId) {
     restore(tree);
     let mut child = tile;
     while let Some(parent) = tree.tiles.parent_of(child) {
@@ -609,7 +619,7 @@ pub fn maximize(tree: &mut egui_tiles::Tree<Pane>, tile: TileId) {
 }
 
 /// Shows every tile again
-pub fn restore(tree: &mut egui_tiles::Tree<Pane>) {
+pub fn restore(tree: &mut egui_tiles::Tree<View>) {
     let ids: Vec<TileId> = tree.tiles.tile_ids().collect();
     for id in ids {
         tree.tiles.set_visible(id, true);
@@ -633,11 +643,12 @@ pub enum Edit {
 /// What panels see while they draw
 pub struct Panels<'a> {
     pub session: &'a Session,
-    pub map: &'a mut map::MapView,
+    pub maps: &'a mut map::Maps,
     pub charts: &'a mut charts::ChartsView,
     /// The ground's channels of the open flight, once known
     pub ground: Option<&'a Arc<FlightLog>>,
-    pub frames: &'a mut frames::FramesView,
+    /// What the tables of frames keep, by view
+    pub frames: &'a mut HashMap<ViewId, frames::FramesView>,
     pub units: Units,
     /// The serial numbers shown only by their ends
     pub hide_serials: bool,
@@ -652,6 +663,8 @@ pub struct Panels<'a> {
     /// The names of the other layouts, with their index, for Move to
     pub others: Vec<(usize, String)>,
     pub edits: &'a mut Vec<Edit>,
+    /// The views whose options the user changed, but the maps': see [`map::Maps::changed`]
+    pub changed: &'a mut Vec<ViewId>,
     /// The group of tabs shown alone, over the whole layout
     pub maximized: Option<TileId>,
 }
@@ -673,13 +686,16 @@ const BAR_BUTTONS_PAD: f32 = 5.0;
 /// Points between a panel's edges and its content: inside what scrolls, for a list
 pub const PANEL_MARGIN: i8 = 12;
 
-impl Behavior<Pane> for Panels<'_> {
+impl Behavior<View> for Panels<'_> {
     #[profiling::function]
-    fn pane_ui(&mut self, ui: &mut Ui, _tile_id: TileId, pane: &mut Pane) -> UiResponse {
-        if *pane == Pane::Map && self.session.flight().is_some() {
+    fn pane_ui(&mut self, ui: &mut Ui, _tile_id: TileId, view: &mut View) -> UiResponse {
+        let id = view.id();
+        if let (Pane::Map, Some(_), Some(map)) =
+            (view.pane, self.session.flight(), self.maps.get_mut(id))
+        {
             map::ui(
                 ui,
-                self.map,
+                map,
                 self.session,
                 self.ground.map(|g| &**g),
                 self.units,
@@ -689,7 +705,7 @@ impl Behavior<Pane> for Panels<'_> {
             return UiResponse::None;
         }
         // A chart runs closer to its panel's edges: its axes have room of their own
-        let margin = match pane {
+        let margin = match view.pane {
             // The lanes of the states scroll up and down: under the top edge, their bar in the
             // right margin, on the edge
             Pane::Chart(charts::Chart::States) => egui::Margin {
@@ -712,16 +728,25 @@ impl Behavior<Pane> for Panels<'_> {
         };
         egui::Frame::new().inner_margin(margin).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
-            match (pane, self.session.flight()) {
-                (Pane::Chart(chart), Some(_)) => charts::ui(
-                    ui,
-                    self.charts,
-                    self.session,
-                    self.ground,
-                    self.units,
-                    self.calls,
-                    chart,
-                ),
+            match (&mut view.pane, self.session.flight()) {
+                (Pane::Chart(chart), Some(_)) => {
+                    let options = view.chart.get_or_insert_default();
+                    let before = options.clone();
+                    charts::ui(
+                        ui,
+                        self.charts,
+                        id,
+                        options,
+                        self.session,
+                        self.ground,
+                        self.units,
+                        self.calls,
+                        chart,
+                    );
+                    if *options != before {
+                        self.changed.push(id);
+                    }
+                }
                 (Pane::Attitude, Some(flight)) => attitude::ui(ui, flight, self.session.playhead()),
                 (Pane::Sticks, Some(flight)) => sticks::ui(ui, flight, self.session.playhead()),
                 (Pane::Proximity, Some(flight)) => {
@@ -743,14 +768,20 @@ impl Behavior<Pane> for Panels<'_> {
                 }
                 (Pane::Frames, Some(_)) => {
                     let export = self.features.has(Feature::Export);
+                    let options = view.frames.get_or_insert_default();
+                    let before = options.clone();
                     frames::ui(
                         ui,
-                        self.frames,
+                        self.frames.entry(id).or_default(),
+                        options,
                         self.session,
                         self.units,
                         self.calls,
                         export,
-                    )
+                    );
+                    if *options != before {
+                        self.changed.push(id);
+                    }
                 }
                 (Pane::Unknown, _) => {}
                 (pane, Some(_)) => {
@@ -764,32 +795,32 @@ impl Behavior<Pane> for Panels<'_> {
         UiResponse::None
     }
 
-    fn tab_title_for_pane(&mut self, pane: &Pane) -> WidgetText {
-        pane.title().into()
+    fn tab_title_for_pane(&mut self, view: &View) -> WidgetText {
+        view.pane.title().into()
     }
 
-    fn retain_pane(&mut self, pane: &Pane) -> bool {
-        *pane != Pane::Unknown
+    fn retain_pane(&mut self, view: &View) -> bool {
+        view.pane != Pane::Unknown
     }
 
-    fn is_tab_closable(&self, _tiles: &Tiles<Pane>, _tile_id: TileId) -> bool {
+    fn is_tab_closable(&self, _tiles: &Tiles<View>, _tile_id: TileId) -> bool {
         self.features.has(Feature::PanelClose)
     }
 
-    fn is_tile_draggable(&self, _tiles: &Tiles<Pane>, _tile_id: TileId) -> bool {
+    fn is_tile_draggable(&self, _tiles: &Tiles<View>, _tile_id: TileId) -> bool {
         self.features.has(Feature::PanelMove)
     }
 
     fn tab_ui(
         &mut self,
-        tiles: &mut Tiles<Pane>,
+        tiles: &mut Tiles<View>,
         ui: &mut Ui,
         id: egui::Id,
         tile_id: TileId,
         state: &TabState,
     ) -> egui::Response {
         let title = match tiles.get(tile_id) {
-            Some(egui_tiles::Tile::Pane(pane)) => pane.title(),
+            Some(egui_tiles::Tile::Pane(view)) => view.pane.title(),
             _ => "",
         };
         let font = theme::body(13.0);
@@ -886,7 +917,7 @@ impl Behavior<Pane> for Panels<'_> {
 
     fn on_tab_button(
         &mut self,
-        tiles: &mut Tiles<Pane>,
+        tiles: &mut Tiles<View>,
         tile_id: TileId,
         response: egui::Response,
     ) -> egui::Response {
@@ -921,7 +952,7 @@ impl Behavior<Pane> for Panels<'_> {
 
     fn top_bar_right_ui(
         &mut self,
-        _tiles: &Tiles<Pane>,
+        _tiles: &Tiles<View>,
         ui: &mut Ui,
         tile_id: TileId,
         _tabs: &egui_tiles::Tabs,

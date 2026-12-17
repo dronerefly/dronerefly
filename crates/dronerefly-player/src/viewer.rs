@@ -2,6 +2,7 @@
 //! between frames. Its host draws its parts (the layouts' tabs, the panels, the timeline, the
 //! toasts) where it wants them, commands it, and reads its events.
 
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
 use dronerefly_flight_map::Ground;
@@ -15,12 +16,13 @@ use crate::features::{Feature, Features, Fixed};
 use crate::jobs::Jobs;
 use crate::layouts::{self, LayoutSpec, Layouts, Removed};
 use crate::panels::charts::ChartsView;
-use crate::panels::frames::FramesView;
+use crate::panels::frames::{FramesOptions, FramesView};
 use crate::panels::map::{
-    self, Basemap, MapCamera, MapOverlays, MapSources, MapValue, MapView, Projection, TileServer,
+    self, Basemap, MapCamera, MapChoices, MapOverlays, MapSources, MapValue, Maps, Projection,
+    TileServer,
 };
 use crate::panels::scene::platform::ViewerPlatform;
-use crate::panels::{self, Edit, Pane, Panels, Template};
+use crate::panels::{self, Edit, Pane, Panels, Template, View, ViewId};
 use crate::shortcuts::NEW_LAYOUT;
 use crate::theme;
 use crate::timeline;
@@ -78,11 +80,11 @@ pub struct ViewerState {
     pub hints: bool,
     /// The serial numbers shown only by their ends, and left out of the exports
     pub hide_serials: bool,
-    /// The lines the user hid in the charts, as `chart/channel`
+    /// The lines the user last hid in each chart, as `chart/channel`: where one added starts from
     pub hidden_lines: Vec<String>,
-    /// The columns of the frames table, by channel id: the default ones when none
+    /// The columns last chosen for a table of the frames, by channel id: the default ones when none
     pub frame_columns: Option<Vec<String>>,
-    /// The widths the user gave the columns of the frames table, by channel id
+    /// The widths last given to the columns of a table of the frames, by channel id
     pub frame_widths: std::collections::BTreeMap<String, f32>,
 }
 
@@ -164,7 +166,8 @@ type Ran = (String, Result<Apply, CommandError>);
 pub struct Viewer {
     pub session: Session,
     layouts: Layouts,
-    map: MapView,
+    /// The maps of the open layout
+    maps: Maps,
     /// Chosen in the settings
     units: Units,
     /// The parts over the map named on hover
@@ -174,7 +177,11 @@ pub struct Viewer {
     theme: theme::Choice,
     palettes: theme::Palettes,
     charts: ChartsView,
-    frames: FramesView,
+    /// What the tables of the frames keep, by view
+    frames: HashMap<ViewId, FramesView>,
+    /// The lines last hidden and the columns last chosen: where a view added starts from
+    hidden_lines: BTreeSet<String>,
+    columns: FramesOptions,
     /// The ground under the open flight, from the elevation tiles
     ground: Ground,
     toasts: Vec<Toast>,
@@ -184,8 +191,6 @@ pub struct Viewer {
     default_layouts: Layouts,
     templates: Vec<Template>,
     catalog: Option<Vec<Pane>>,
-    /// The layout whose map shows, by its id, and what it showed when it was last kept there
-    map_of: Option<(u64, MapOverlays)>,
     /// The state given at creation, whose settings the host fixed are kept for when it no
     /// longer does
     given: ViewerState,
@@ -217,34 +222,37 @@ impl Viewer {
             .and_then(Layouts::loaded)
             .unwrap_or_else(|| default_layouts.clone());
         let open_layout = (layouts.active, layouts.tabs[layouts.active].name.clone());
-        let mut map = MapView::new(ctx, &options.map);
-        map.set_camera(given.map_camera);
-        map.set_buildings(given.map_buildings);
-        map.set_basemap(given.map_basemap);
-        map.set_projection(given.map_projection);
-        map.telemetry_values = given.map_telemetry.clone();
+        let choices = MapChoices {
+            camera: given.map_camera,
+            buildings: given.map_buildings,
+            basemap: given.map_basemap,
+            projection: given.map_projection,
+            telemetry: given.map_telemetry.clone(),
+        };
+        let elevation = options.map.elevation.clone();
         let mut viewer = Viewer {
             session,
             layouts,
-            map,
+            maps: Maps::new(ctx, options.map, choices, fixed.sticks),
             units: fixed.units.unwrap_or(given.units),
             hints: given.hints,
             hide_serials: given.hide_serials,
             theme,
             palettes: options.palettes,
-            charts: ChartsView::with_hidden(given.hidden_lines.iter().cloned().collect()),
-            ground: Ground::new(ViewerPlatform::of(ctx), options.map.elevation.clone()),
-            frames: FramesView::with_columns(
-                given.frame_columns.clone(),
-                given.frame_widths.clone(),
-            ),
+            charts: ChartsView::default(),
+            ground: Ground::new(ViewerPlatform::of(ctx), elevation),
+            frames: HashMap::new(),
+            hidden_lines: given.hidden_lines.iter().cloned().collect(),
+            columns: FramesOptions {
+                columns: given.frame_columns.clone(),
+                widths: given.frame_widths.clone(),
+            },
             toasts: Vec::new(),
             features: options.features,
             fixed,
             default_layouts,
             templates: options.templates.unwrap_or_else(|| Template::ALL.to_vec()),
             catalog: options.panels,
-            map_of: None,
             given,
             open_layout,
             state_dirty: false,
@@ -253,7 +261,7 @@ impl Viewer {
             jobs: Jobs::new(ctx),
             events: Vec::new(),
         };
-        viewer.sync_map();
+        viewer.sync_views();
         viewer.state_hash = viewer.state_hash();
         viewer
     }
@@ -278,77 +286,75 @@ impl Viewer {
             }
         }
         let (fixed, given) = (&self.fixed, &self.given);
+        let maps = self.maps.choices();
         ViewerState {
             theme: mine(fixed.theme.is_some(), given.theme, self.theme),
             units: mine(fixed.units.is_some(), given.units, self.units),
             // Not those of the host while the user may not change them
             layouts: if self.has(Feature::LayoutEdit) {
-                let mut layouts = self.layouts.clone();
-                // What the map shows, kept in its layout from the next frame on
-                if let Some((id, loaded)) = self.map_of {
-                    if let Some(layout) = layouts.by_id_mut(id) {
-                        layout.map = self.live_overlays(loaded);
-                    }
-                }
-                Some(layouts)
+                Some(self.layouts.clone())
             } else {
                 given.layouts.clone()
             },
-            map_camera: self.map.camera(),
-            map_buildings: self.map.buildings(),
-            map_basemap: self.map.basemap(),
-            map_projection: self.map.projection(),
-            map_telemetry: self.map.telemetry_values.clone(),
+            map_camera: maps.camera,
+            map_buildings: maps.buildings,
+            map_basemap: maps.basemap,
+            map_projection: maps.projection,
+            map_telemetry: maps.telemetry.clone(),
             hints: self.hints,
             hide_serials: self.hide_serials,
-            hidden_lines: self.charts.hidden.iter().cloned().collect(),
-            frame_columns: self.frames.columns.clone(),
-            frame_widths: self.frames.widths.clone(),
+            hidden_lines: self.hidden_lines.iter().cloned().collect(),
+            frame_columns: self.columns.columns.clone(),
+            frame_widths: self.columns.widths.clone(),
         }
     }
 
-    /// What the map shows now, as its layout keeps it: the sticks the host fixed aren't the
-    /// layout's
-    fn live_overlays(&self, kept: MapOverlays) -> MapOverlays {
-        let mut live = self.map.overlays();
-        if self.fixed.sticks.is_some() {
-            live.sticks = kept.sticks;
-        }
-        live
-    }
-
-    /// Keeps what the user changed on the map in its layout, then shows what the open layout
-    /// shows: when another one opened, or its own changed (a reset)
-    fn sync_map(&mut self) {
-        if let Some((id, kept)) = self.map_of {
-            let live = self.live_overlays(kept);
-            if live != kept {
-                if let Some(layout) = self.layouts.by_id_mut(id) {
-                    layout.map = live;
+    /// Keeps what the user changed on the maps in their views
+    fn keep_maps(&mut self) {
+        for (id, overlays) in self.maps.changed() {
+            for layout in &mut self.layouts.tabs {
+                let view = layout.views_mut().find(|view| view.id() == id);
+                if view.map(|view| view.map = Some(overlays)).is_some() {
+                    layout.map = overlays;
                 }
-                self.map_of = Some((id, live));
             }
-        }
-        let active = self.layouts.active();
-        let open = (active.id(), active.map);
-        if self.map_of != Some(open) {
-            self.map.set_overlays(open.1);
-            if let Some(sticks) = self.fixed.sticks {
-                self.map.sticks = sticks;
-            }
-            self.map_of = Some(open);
         }
     }
 
-    /// What the map of the open layout shows
+    /// Keeps what the user changed on the maps, then has those of the open layout: when another
+    /// one opened, or its own views changed (a reset)
+    fn sync_views(&mut self) {
+        self.keep_maps();
+        let layout = self.layouts.active_mut();
+        let map = layout.map;
+        for view in layout.views_mut() {
+            view.settle(map, &self.hidden_lines, &self.columns);
+        }
+        self.maps.show(&layout.maps());
+    }
+
+    /// What the user last chose in the charts and the tables, for the views added later
+    fn keep_options(&mut self, changed: &[ViewId]) {
+        for view in self.layouts.active().views() {
+            if !changed.contains(&view.id()) {
+                continue;
+            }
+            if let (Pane::Chart(chart), Some(options)) = (view.pane, &view.chart) {
+                options.keep(chart, &mut self.hidden_lines);
+            }
+            if let Some(options) = &view.frames {
+                self.columns = options.clone();
+            }
+        }
+    }
+
+    /// What the map of the open layout shows: the first one when it has several
     pub fn map_overlays(&self) -> MapOverlays {
-        let active = self.layouts.active();
-        match self.map_of {
-            Some((id, _)) if id == active.id() => self.map.overlays(),
-            _ => MapOverlays {
-                sticks: self.fixed.sticks.unwrap_or(active.map.sticks),
-                ..active.map
-            },
+        let layout = self.layouts.active();
+        let map = layout.maps().first().map_or(layout.map, |(_, map)| *map);
+        MapOverlays {
+            sticks: self.fixed.sticks.unwrap_or(map.sticks),
+            ..map
         }
     }
 
@@ -378,12 +384,12 @@ impl Viewer {
 
     /// How the map draws the world far out
     pub fn map_projection(&self) -> Projection {
-        self.map.projection()
+        self.maps.choices().projection
     }
 
     pub fn set_map_projection(&mut self, projection: Projection) {
-        if projection != self.map.projection() {
-            self.map.set_projection(projection);
+        if projection != self.map_projection() {
+            self.maps.set_projection(projection);
             self.state_changed();
         }
     }
@@ -407,23 +413,23 @@ impl Viewer {
     /// Nothing when the host fixed the units
     /// The imagery draped on the map's land, none for a plain color: the land is fetched again
     pub fn set_map_imagery(&mut self, imagery: Option<TileServer>) {
-        self.map.set_imagery(imagery);
+        self.maps.set_imagery(imagery);
     }
 
     /// The imagery draped on the map's land
     pub fn map_imagery(&self) -> Option<&TileServer> {
-        self.map.imagery()
+        self.maps.sources().imagery.as_ref()
     }
 
     /// The vector tiles the map and its buildings are made of, none to leave them out: what was
     /// made of the others is made again
     pub fn set_map_vector(&mut self, vector: Option<TileServer>) {
-        self.map.set_vector(vector);
+        self.maps.set_vector(vector);
     }
 
     /// The vector tiles the map and its buildings are made of
     pub fn map_vector(&self) -> Option<&TileServer> {
-        self.map.vector()
+        self.maps.sources().vector.as_ref()
     }
 
     pub fn set_units(&mut self, units: Units) {
@@ -626,12 +632,12 @@ impl Viewer {
             },
             "map_imagery_set" => match call.params.get("imagery") {
                 Some(Value::Null) => {
-                    self.map.set_imagery(None);
+                    self.maps.set_imagery(None);
                     Ok(json!({}))
                 }
                 Some(server) => match serde_json::from_value::<TileServer>(server.clone()) {
                     Ok(server) => {
-                        self.map.set_imagery(Some(server));
+                        self.maps.set_imagery(Some(server));
                         Ok(json!({}))
                     }
                     Err(error) => Err(invalid(&format!("not a tile server: {error}"))),
@@ -645,8 +651,8 @@ impl Viewer {
 
     /// The map's view as `map_view_set` asks, all of it or nothing when a value is wrong
     fn set_map_view(&mut self, params: &Value) -> Result<Value, CommandError> {
-        // To the open layout
-        self.sync_map();
+        // To the maps of the open layout
+        self.sync_views();
         let invalid = |message: String| CommandError::new(ErrorCode::InvalidParams, message);
         let camera = match params.get("camera") {
             None => None,
@@ -679,26 +685,34 @@ impl Viewer {
             return Err(CommandError::new(ErrorCode::Unavailable, message));
         }
         if let Some(camera) = camera {
-            self.map.set_camera(camera);
+            self.maps.set_camera(camera);
         }
         if let Some(factor) = zoom {
-            self.map.zoom_by(factor as f32);
+            self.maps.zoom_by(factor as f32);
         }
-        for (key, on) in switches {
-            let map = &mut self.map;
-            match key {
-                "three_d" => map.switch_dimension(on),
-                "status" => map.status = on,
-                "telemetry" => map.telemetry = on,
-                "attitude" => map.attitude = on,
-                "battery" => map.battery = on,
-                "obstacles" => map.obstacles = on,
-                "gimbal" => map.gimbal = on,
-                "traffic" => map.traffic = on,
-                "sticks" => map.sticks = on,
-                _ => map.legend = on,
+        for &(key, on) in &switches {
+            if key == "three_d" {
+                self.maps.switch_dimension(on);
             }
         }
+        self.keep_maps();
+        self.layouts.active_mut().change_maps(|map| {
+            for (key, on) in &switches {
+                match *key {
+                    "three_d" => map.three_d = *on,
+                    "status" => map.status = *on,
+                    "telemetry" => map.telemetry = *on,
+                    "attitude" => map.attitude = *on,
+                    "battery" => map.battery = *on,
+                    "obstacles" => map.obstacles = *on,
+                    "gimbal" => map.gimbal = *on,
+                    "traffic" => map.traffic = *on,
+                    "sticks" => map.sticks = *on,
+                    _ => map.legend = *on,
+                }
+            }
+        });
+        self.sync_views();
         Ok(json!({}))
     }
 
@@ -773,7 +787,7 @@ impl Viewer {
 
     /// Whether work of a command runs, or the map or the ground still loads what it shows
     pub fn is_busy(&self) -> bool {
-        self.jobs.is_busy() || self.map.is_loading() || self.ground.is_loading()
+        self.jobs.is_busy() || self.maps.is_loading() || self.ground.is_loading()
     }
 
     /// A layout was removed: a toast offers to put it back
@@ -870,7 +884,7 @@ impl Viewer {
 
     /// The panels of the open layout, or the catalog when it has none, in the host's frame
     pub fn panels(&mut self, ui: &mut Ui) {
-        self.sync_map();
+        self.sync_views();
         let others = self.layouts.others();
         let layout = self.layouts.active_mut();
         // The group shown alone was closed or moved: everything shows again
@@ -889,15 +903,16 @@ impl Viewer {
             }
             let flight = self.session.flight().map(|f| &**f);
             if let Some(pane) = panels::catalog_grid(ui, flight, self.catalog.as_deref()) {
-                panels::add_pane(tree, None, pane);
+                panels::add_pane(tree, None, View::new(pane));
             }
             return;
         }
         let mut calls = Vec::new();
         let mut edits = Vec::new();
+        let mut changed = Vec::new();
         let mut behavior = Panels {
             session: &self.session,
-            map: &mut self.map,
+            maps: &mut self.maps,
             charts: &mut self.charts,
             ground: self.session.ground(),
             frames: &mut self.frames,
@@ -912,6 +927,7 @@ impl Viewer {
             present,
             others,
             edits: &mut edits,
+            changed: &mut changed,
             maximized,
         };
         let area = ui.max_rect();
@@ -919,13 +935,16 @@ impl Viewer {
         // The frame's edge is around its line (1 point): the tiles touch it, with no margin
         round_corners(ui, area.expand(1.0));
         self.charts.end_frame(ui.ctx());
-        if self.charts.take_hidden_changed() | self.frames.take_changed() {
+        self.keep_maps();
+        if !changed.is_empty() {
+            self.keep_options(&changed);
             self.state_changed();
         }
         for edit in edits {
             match edit {
                 Edit::Add { to, pane } => {
-                    panels::add_pane(&mut self.layouts.active_mut().tree, Some(to), pane)
+                    let tree = &mut self.layouts.active_mut().tree;
+                    panels::add_pane(tree, Some(to), View::new(pane))
                 }
                 Edit::Show(pane) => panels::show_pane(&mut self.layouts.active_mut().tree, pane),
                 Edit::Move { tile, to } => self.layouts.move_pane(tile, to),
@@ -1408,6 +1427,46 @@ mod tests {
         let layouts = viewer.state().layouts.unwrap();
         assert!(layouts.tabs[0].map.three_d);
         assert!(layouts.tabs[5].map.telemetry && !layouts.tabs[5].map.three_d);
+    }
+
+    #[test]
+    fn a_map_added_shows_what_the_last_one_of_the_layout_did() {
+        let mut viewer = viewer(ViewerOptions::default());
+        let sticks = |on: bool| Call::new("map_view_set", json!({ "sticks": on }));
+        viewer.execute(sticks(false)).unwrap().unwrap();
+        let tree = &mut viewer.layouts.active_mut().tree;
+        tree.remove_recursively(panels::find(tree, Pane::Map).unwrap());
+        viewer.sync_views();
+        assert!(!viewer.map_overlays().sticks);
+        // Changed while there is none, for the next one
+        viewer.execute(sticks(true)).unwrap().unwrap();
+        let tree = &mut viewer.layouts.active_mut().tree;
+        panels::add_pane(tree, None, View::new(Pane::Map));
+        viewer.sync_views();
+        assert!(viewer.map_overlays().sticks);
+    }
+
+    #[test]
+    fn two_maps_of_a_layout_are_saved_apart() {
+        let twice = r#"[{"panels": {"row": ["map", "map"]}, "map": {"legend": false}}]"#;
+        let mut viewer = viewer(ViewerOptions {
+            layouts: serde_json::from_str(twice).unwrap(),
+            ..ViewerOptions::default()
+        });
+        let maps = viewer.layouts.active().maps();
+        assert!(maps.len() == 2 && maps[0].0 != maps[1].0);
+        assert!(maps.iter().all(|(_, map)| !map.legend));
+        // One of them changed by the user, and saved so
+        viewer.maps.get_mut(maps[1].0).unwrap().legend = true;
+        viewer.keep_maps();
+        let json = serde_json::to_string(&viewer.state()).unwrap();
+        let back: ViewerState = serde_json::from_str(&json).unwrap();
+        let mut legends: Vec<bool> = back.layouts.unwrap().tabs[0]
+            .views()
+            .map(|view| view.map.unwrap().legend)
+            .collect();
+        legends.sort_unstable();
+        assert_eq!(legends, [false, true]);
     }
 
     #[test]

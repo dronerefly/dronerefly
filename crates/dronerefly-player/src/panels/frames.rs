@@ -15,6 +15,7 @@ use dronerefly_model::{
 };
 use dronerefly_session::{Call, Session};
 use egui::{Align2, CornerRadius, Rect, Sense, Stroke, Ui, Vec2};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::events;
@@ -72,15 +73,19 @@ fn default_columns(flight: &FlightLog) -> Vec<Channel> {
     .collect()
 }
 
-/// What the table keeps between frames
+/// What the user chose of a table
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FramesOptions {
+    /// The columns, by channel id, in their order; the default ones while none
+    pub columns: Option<Vec<String>>,
+    /// The widths given to columns, by channel id, the time's as `time`
+    pub widths: BTreeMap<String, f32>,
+}
+
+/// What a table keeps between frames
 #[derive(Default)]
 pub struct FramesView {
-    /// The columns the user chose, by channel id, in their order; the default ones while none
-    pub columns: Option<Vec<String>>,
-    /// The widths the user gave columns, by channel id, the time's as `time`
-    pub widths: BTreeMap<String, f32>,
-    /// The columns changed this frame
-    changed: bool,
     /// The playhead last frame: the rows follow it when it moves
     playhead: Option<f64>,
     /// Where the table last sent the playhead: it doesn't follow a move of its own
@@ -93,20 +98,7 @@ pub struct FramesView {
     moving: Option<usize>,
 }
 
-impl FramesView {
-    pub fn with_columns(columns: Option<Vec<String>>, widths: BTreeMap<String, f32>) -> Self {
-        FramesView {
-            columns,
-            widths,
-            ..FramesView::default()
-        }
-    }
-
-    /// Whether the user changed the columns since last asked
-    pub fn take_changed(&mut self) -> bool {
-        std::mem::take(&mut self.changed)
-    }
-
+impl FramesOptions {
     /// The columns of this flight: those chosen that it has, in their order
     fn columns(&self, flight: &FlightLog) -> Vec<Channel> {
         match &self.columns {
@@ -120,7 +112,6 @@ impl FramesView {
 
     fn set_columns(&mut self, columns: &[Channel]) {
         self.columns = Some(columns.iter().map(Channel::id).collect());
-        self.changed = true;
     }
 }
 
@@ -141,6 +132,7 @@ struct Column {
 pub fn ui(
     ui: &mut Ui,
     view: &mut FramesView,
+    options: &mut FramesOptions,
     session: &Session,
     units: Units,
     calls: &mut Vec<Call>,
@@ -153,7 +145,7 @@ pub fn ui(
     let start = flight.timeline.t.first().copied().unwrap_or(0.0);
     let playhead = session.playhead();
     let current = flight.timeline.frame_at(playhead);
-    let channels = view.columns(flight);
+    let channels = options.columns(flight);
 
     let margin = egui::Margin {
         left: PAD as i8,
@@ -164,7 +156,7 @@ pub fn ui(
     let export = egui::Frame::new()
         .inner_margin(margin)
         .show(ui, |ui| {
-            toolbar(ui, view, flight, &channels, count, can_export)
+            toolbar(ui, options, flight, &channels, count, can_export)
         })
         .inner;
     if export {
@@ -183,7 +175,7 @@ pub fn ui(
             let header = header(channel, units);
             let id = channel.id();
             // As wide as its name, or as its values at the start, middle, end and playhead
-            let width = view.widths.get(&id).copied().unwrap_or_else(|| {
+            let width = options.widths.get(&id).copied().unwrap_or_else(|| {
                 let measure = |text: String, font: &egui::FontId| {
                     ui.painter()
                         .layout_no_wrap(text, font.clone(), theme::ink())
@@ -206,7 +198,7 @@ pub fn ui(
             }
         })
         .collect();
-    let time_width = view.widths.get(TIME).copied().unwrap_or(TIME_COLUMN) + EVENTS_MARGIN;
+    let time_width = options.widths.get(TIME).copied().unwrap_or(TIME_COLUMN) + EVENTS_MARGIN;
     let content_width = time_width + columns.iter().map(|c| c.width).sum::<f32>();
 
     // The header, scrolled sideways as the rows were last frame
@@ -335,7 +327,7 @@ pub fn ui(
                 .flatten()
         }) {
             if let Some(order) = moved(&channels, from, place(x)) {
-                view.set_columns(&order);
+                options.set_columns(&order);
             }
             view.moving = None;
         } else if released {
@@ -366,10 +358,7 @@ pub fn ui(
         );
         if response.dragged() {
             let width = (width + response.drag_delta().x).max(MIN_COLUMN);
-            view.widths.insert(id, width);
-        }
-        if response.drag_stopped() {
-            view.changed = true;
+            options.widths.insert(id, width);
         }
     }
 
@@ -555,7 +544,7 @@ fn continue_header(x: &mut f32, column: &Column, edges: &mut Vec<(String, f32, f
 /// when asked for
 fn toolbar(
     ui: &mut Ui,
-    view: &mut FramesView,
+    options: &mut FramesOptions,
     flight: &FlightLog,
     shown: &[Channel],
     count: usize,
@@ -570,7 +559,7 @@ fn toolbar(
             ui.set_min_size(Vec2::new(width, TOOLBAR_HEIGHT));
             // The actions together on the left, alike; what the log holds on the right
             let response = widgets::button(ui, Kind::Secondary, Some(Icon::Table), "Columns");
-            columns_menu(&response, view, flight, shown);
+            columns_menu(&response, options, flight, shown);
             if can_export {
                 ui.add_space(6.0);
                 export = widgets::button(ui, Kind::Secondary, Some(Icon::Export), "CSV")
@@ -598,7 +587,7 @@ fn toolbar(
 /// takes it away
 fn columns_menu(
     response: &egui::Response,
-    view: &mut FramesView,
+    options: &mut FramesOptions,
     flight: &FlightLog,
     shown: &[Channel],
 ) {
@@ -638,11 +627,10 @@ fn columns_menu(
                     }
                 });
             widgets::menu_separator(ui);
-            let defaults = view.columns.is_some();
+            let defaults = options.columns.is_some();
             ui.add_enabled_ui(defaults, |ui| {
                 if widgets::menu_row(ui, None, "Default columns", None, false).clicked() {
-                    view.columns = None;
-                    view.changed = true;
+                    options.columns = None;
                 }
             });
             if let Some(channel) = toggled {
@@ -653,7 +641,7 @@ fn columns_menu(
                     }
                     None => columns.push(channel),
                 }
-                view.set_columns(&columns);
+                options.set_columns(&columns);
             }
         });
 }
@@ -1022,6 +1010,7 @@ mod scrolling {
             super::ui(
                 panel,
                 view,
+                &mut super::FramesOptions::default(),
                 session,
                 Units::default(),
                 &mut Vec::new(),

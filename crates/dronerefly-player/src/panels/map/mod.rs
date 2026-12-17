@@ -15,13 +15,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::scene::{self, SceneView};
+use super::ViewId;
 
 mod chrome;
 mod hud;
+mod maps;
 mod values;
 
 use crate::theme;
 use crate::units::Units;
+pub use maps::{MapChoices, Maps};
 pub use values::MapValue;
 
 /// Seconds of the Gaussian that smooths the track: the noise of the position, a meter or so
@@ -328,8 +331,8 @@ impl Shown {
 /// Seconds of the trail
 const TRAIL: f64 = 5.0;
 
-/// What a layout shows of its map: in 2D or 3D, what its track's colors show, and what is over
-/// it. Each layout has its own, the other choices of the map are the viewer's.
+/// What a view shows of the map: in 2D or 3D, what its track's colors show, and what is over
+/// it. Each view has its own; the other choices go with the map ([`MapChoices`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MapOverlays {
@@ -440,7 +443,26 @@ impl MapView {
         }
     }
 
-    /// What it shows, in the open layout
+    /// What the user chose of it that no layout keeps
+    pub(super) fn choices(&self) -> MapChoices {
+        MapChoices {
+            camera: self.camera(),
+            buildings: self.buildings(),
+            basemap: self.basemap(),
+            projection: self.projection(),
+            telemetry: self.telemetry_values.clone(),
+        }
+    }
+
+    pub(super) fn set_choices(&mut self, choices: &MapChoices) {
+        self.set_camera(choices.camera);
+        self.set_buildings(choices.buildings);
+        self.set_basemap(choices.basemap);
+        self.set_projection(choices.projection);
+        self.telemetry_values = choices.telemetry.clone();
+    }
+
+    /// What it shows, as its view keeps it
     pub fn overlays(&self) -> MapOverlays {
         MapOverlays {
             three_d: self.three_d(),
@@ -459,9 +481,14 @@ impl MapView {
         }
     }
 
-    /// What another layout shows, at once
+    /// What its view says, at once
     pub fn set_overlays(&mut self, overlays: MapOverlays) {
         self.set_three_d(overlays.three_d);
+        self.set_layers(overlays);
+    }
+
+    /// The same without its dimension, which the camera may be on its way to
+    fn set_layers(&mut self, overlays: MapOverlays) {
         self.color_by = overlays.colors;
         self.legend = overlays.legend;
         self.status = overlays.status;
@@ -534,20 +561,10 @@ impl MapView {
         self.scene.set_imagery(imagery);
     }
 
-    /// The imagery draped on the land
-    pub fn imagery(&self) -> Option<&TileServer> {
-        self.scene.imagery()
-    }
-
     /// The vector tiles the map and the buildings are made of, from the next frame on; none
     /// leaves out the buildings and the map
     pub fn set_vector(&mut self, vector: Option<TileServer>) {
         self.scene.set_vector(vector);
-    }
-
-    /// The vector tiles the map and the buildings are made of
-    pub fn vector(&self) -> Option<&TileServer> {
-        self.scene.vector()
     }
 
     /// To 3D or back to 2D, the camera going from one to the other
@@ -1059,6 +1076,6 @@ mod tests {
         view.set_three_d(true);
         assert!(view.three_d());
         view.set_imagery(Some(TileServer::new("https://t/{z}/{x}/{y}", "T")));
-        assert_eq!(view.imagery().map(|s| s.credit.as_str()), Some("T"));
+        assert_eq!(view.scene.imagery().map(|s| s.credit.as_str()), Some("T"));
     }
 }
