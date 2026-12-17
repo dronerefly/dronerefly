@@ -4,6 +4,9 @@
 //! the sticks over the telemetry at the bottom, the compass in its corner. On a small map the controls that matter least leave
 //! the stack for the panel, and the overlays that don't fit leave the map.
 
+use dronerefly_model::{
+    Angle, BatteryChannel, BatteryId, Channel, Direction, EventKind, FlightLog,
+};
 use dronerefly_session::Session;
 use egui::{vec2, CornerRadius, CursorIcon, Margin, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 
@@ -11,6 +14,7 @@ use super::values::{self, MapValue};
 use super::{
     hud, ramp, Basemap, ColorBy, MapCamera, MapView, Projection, Shown, Switches, TileServer,
 };
+use crate::panels::{sticks, NO_DATA};
 use crate::theme;
 use crate::ui::icons::{self, Icon};
 use crate::ui::widgets;
@@ -295,7 +299,7 @@ pub(super) fn chrome(
     if let Some(credits) = credits {
         credits.written(ui, rect, &servers);
     }
-    let present = hud::present(ui.ctx(), channels, &MapValue::ALL);
+    let present = Present::of(ui.ctx(), channels);
     controls(ui, view, rect, &row, switches, &present);
 }
 
@@ -607,6 +611,63 @@ fn gimbal(
     hud::gimbal(ui, flight, t, x, top..=top + height);
 }
 
+/// What the open flight has of what the layers show. A switch is the layout's, for any flight: the
+/// flight never changes it nor hides it, it only tells that it has nothing to show for it.
+struct Present {
+    values: Vec<MapValue>,
+    photos: bool,
+    obstacles: bool,
+    traffic: bool,
+    battery: bool,
+    attitude: bool,
+    gimbal: bool,
+    sticks: bool,
+}
+
+impl Present {
+    fn of(ctx: &egui::Context, channels: dronerefly_session::Channels) -> Present {
+        let flight = channels.flight;
+        Present {
+            values: hud::present(ctx, channels, &MapValue::ALL),
+            ..Present::in_flight(flight)
+        }
+    }
+
+    /// All but the values of the telemetry
+    fn in_flight(flight: &FlightLog) -> Present {
+        let has = |channel| flight.series(channel).is_some_and(|s| s.has_values());
+        let battery = |channel| has(Channel::Battery(BatteryId::Total, channel));
+        Present {
+            values: Vec::new(),
+            photos: flight.events.iter().any(|e| e.kind == EventKind::Photo),
+            // Those drawn around the aircraft
+            obstacles: [
+                Direction::Front,
+                Direction::Right,
+                Direction::Back,
+                Direction::Left,
+            ]
+            .into_iter()
+            .any(|direction| has(Channel::Obstacle(direction))),
+            traffic: !flight.traffic.is_empty(),
+            // As its bar, which needs more than the charge
+            battery: battery(BatteryChannel::ChargeLevel)
+                && [
+                    BatteryChannel::LandCharge,
+                    BatteryChannel::ReturnCharge,
+                    BatteryChannel::RemainingFlightTime,
+                ]
+                .into_iter()
+                .any(battery),
+            attitude: [Angle::Pitch, Angle::Roll, Angle::Yaw]
+                .into_iter()
+                .all(|angle| has(Channel::Attitude(angle))),
+            gimbal: has(Channel::Gimbal(Angle::Pitch)),
+            sticks: sticks::has_sticks(flight),
+        }
+    }
+}
+
 /// The stack of controls down the map's right side
 #[profiling::function]
 fn controls(
@@ -615,7 +676,7 @@ fn controls(
     map: Rect,
     under: &[Rect],
     switches: Switches,
-    present: &[MapValue],
+    present: &Present,
 ) {
     let m = margin(map);
     let shown = stack(stack_room(map, under));
@@ -738,7 +799,7 @@ fn layers(
     view: &mut MapView,
     switches: Switches,
     stacked: &[Control],
-    present: &[MapValue],
+    present: &Present,
 ) -> Option<Rect> {
     const WIDTH: f32 = 172.0;
     let font = theme::mono(12.0);
@@ -883,6 +944,19 @@ fn layers(
     let switch = |ui: &mut Ui, label: &str, on: bool| {
         line(ui, label, &font, |ui| widgets::switch(ui, on, label, 16.0))
     };
+    // That of what this flight may not have: faded then, as the layout set it, and left alone
+    let switch_of = |ui: &mut Ui, label: &str, on: bool, present: bool| {
+        if present {
+            return switch(ui, label, on);
+        }
+        let row = ui
+            .add_enabled_ui(false, |ui| switch(ui, label, on))
+            .response;
+        let id = ui.scope_id().with((label, "no data"));
+        ui.interact(row.rect, id, Sense::hover())
+            .on_hover_text(NO_DATA);
+        false
+    };
     // In the scene, at their places
     heading(ui, "Scene", false);
     if switch(ui, "Buildings", view.scene.shows_buildings()) {
@@ -891,13 +965,13 @@ fn layers(
     if switch(ui, "Camera", view.camera) {
         view.camera = !view.camera;
     }
-    if switch(ui, "Photos", view.photos) {
+    if switch_of(ui, "Photos", view.photos, present.photos) {
         view.photos = !view.photos;
     }
-    if switch(ui, "Obstacles", view.obstacles) {
+    if switch_of(ui, "Obstacles", view.obstacles, present.obstacles) {
         view.obstacles = !view.obstacles;
     }
-    if switch(ui, "Air traffic", view.traffic) {
+    if switch_of(ui, "Air traffic", view.traffic, present.traffic) {
         view.traffic = !view.traffic;
     }
     // Over the view, at its edges: the instruments of the flight at the playhead
@@ -905,7 +979,7 @@ fn layers(
     if switch(ui, "Status bar", view.status) {
         view.status = !view.status;
     }
-    if switch(ui, "Battery", view.battery) {
+    if switch_of(ui, "Battery", view.battery, present.battery) {
         view.battery = !view.battery;
     }
     // Its switch, and before it a button that opens the menu of its values
@@ -937,7 +1011,7 @@ fn layers(
         .frame(widgets::popup_frame().inner_margin(Margin::symmetric(6, 6)))
         .show(|ui| {
             values::menu(ui, &mut view.telemetry_values, |value| {
-                present.contains(&value)
+                present.values.contains(&value)
             })
         });
         if let Some(shown) = shown {
@@ -955,13 +1029,13 @@ fn layers(
             menu = Some(rect);
         }
     }
-    if switch(ui, "Attitude", view.attitude) {
+    if switch_of(ui, "Attitude", view.attitude, present.attitude) {
         view.attitude = !view.attitude;
     }
-    if switch(ui, "Gimbal", view.gimbal) {
+    if switch_of(ui, "Gimbal", view.gimbal, present.gimbal) {
         view.gimbal = !view.gimbal;
     }
-    if switches.sticks && switch(ui, "Sticks", view.sticks) {
+    if switches.sticks && switch_of(ui, "Sticks", view.sticks, present.sticks) {
         view.sticks = !view.sticks;
     }
     if switch(ui, "Legend", view.legend) {
@@ -1613,9 +1687,47 @@ mod tests {
             }
         }
         let mut output = ctx.run_ui(input, |ui| {
-            controls(ui, view, map, &[], Switches { sticks: true }, &[]);
+            let present = Present::in_flight(&FlightLog::new(Default::default()));
+            controls(ui, view, map, &[], Switches { sticks: true }, &present);
         });
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn the_layers_know_what_the_flight_has() {
+        use dronerefly_model::{Event, EventOrigin, FlightData, Series, Severity, Timeline};
+
+        let none = Present::in_flight(&FlightLog::new(FlightData::default()));
+        assert!(!none.photos && !none.obstacles && !none.traffic);
+        assert!(!none.battery && !none.attitude && !none.gimbal && !none.sticks);
+
+        let values = |value| Series::F32(vec![value; 2]);
+        let present = Present::in_flight(&FlightLog::new(FlightData {
+            timeline: Timeline::new(None, vec![0.0, 1.0]),
+            series: [
+                (Channel::Obstacle(Direction::Left), values(5.0)),
+                // Sent, and never known
+                (Channel::Gimbal(Angle::Pitch), values(f32::NAN)),
+                // The charge alone makes no bar
+                (
+                    Channel::Battery(BatteryId::Total, BatteryChannel::ChargeLevel),
+                    values(80.0),
+                ),
+            ]
+            .into(),
+            events: vec![Event {
+                t: 0.5,
+                kind: EventKind::Photo,
+                severity: Severity::Info,
+                message: None,
+                value: None,
+                count: 1,
+                origin: EventOrigin::Recorded,
+            }],
+            ..FlightData::default()
+        }));
+        assert!(present.photos && present.obstacles);
+        assert!(!present.gimbal && !present.battery);
     }
 
     #[test]

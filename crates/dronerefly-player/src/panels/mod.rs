@@ -1065,7 +1065,7 @@ fn offered(catalog: Option<&[Pane]>) -> Vec<(&'static str, Vec<Pane>)> {
         .collect()
 }
 
-/// Why a panel of the catalog is disabled
+/// Why a panel of the catalog, or a switch of the map's layers, is disabled
 const NO_DATA: &str = "No data in this flight";
 
 /// The catalog as a grid of cards, for an empty layout. Returns the panel chosen.
