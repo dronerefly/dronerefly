@@ -57,6 +57,8 @@ const SIDEBAR: [(&str, &[Page]); 2] = [
 #[derive(Default)]
 pub struct Settings {
     pub open: bool,
+    /// How far the user moved the window from the middle of the app's
+    pub moved: Vec2,
     pub page: Page,
     /// The key being typed
     pub draft: String,
@@ -166,10 +168,19 @@ pub fn ui(settings: &mut Settings, values: Values<'_>, ctx: &egui::Context) -> O
         return None;
     }
     let mut action = None;
-    let response = egui::Modal::new(egui::Id::unique("settings"))
+    let id = egui::Id::unique("settings");
+    // Whole in the app's window, also once that one is smaller
+    let room = ((ctx.content_rect().size() - SIZE) / 2.0).max(Vec2::ZERO);
+    settings.moved = settings.moved.clamp(-room, room);
+    let area = egui::Modal::default_area(id).anchor(egui::Align2::CENTER_CENTER, settings.moved);
+    let response = egui::Modal::new(id)
+        .area(area)
         .frame(widgets::dialog_frame().inner_margin(Margin::ZERO))
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(SIZE, Sense::hover());
+            // Its top moves it, as a title bar, where no control is
+            let top = rect.with_max_y(rect.top() + HEADER_HEIGHT);
+            settings.moved += ui.interact(top, id.with("top"), Sense::drag()).drag_delta();
             let (side, page) = rect.split_left_right_at_x(rect.left() + SIDEBAR_WIDTH);
             sidebar(ui, side, &mut settings.page);
             let mut page_ui = ui.new_child(UiBuilder::new().max_rect(page));
@@ -626,6 +637,61 @@ fn set_line(ui: &mut Ui, text: &str, remove: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_is_moved_by_its_top_and_stays_in_the_app() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx, &theme::Palettes::default(), theme::Choice::Dark);
+        let mut settings = Settings {
+            open: true,
+            ..Settings::default()
+        };
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    SIZE + Vec2::splat(200.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let values = Values {
+                    key: &KeyState::Missing,
+                    units: &mut Units::default(),
+                    theme: &mut theme::Choice::Dark,
+                    projection: &mut Projection::default(),
+                    hints: &mut true,
+                    hide_serials: &mut false,
+                    busy: false,
+                };
+                super::ui(&mut settings, values, ui.ctx());
+            });
+            output.textures_delta.clear();
+            (settings.moved, settings.open)
+        };
+        let button = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        // In the header, right of the page's title
+        let from = egui::pos2(600.0, 120.0);
+        for events in [vec![], vec![], vec![egui::Event::PointerMoved(from)]] {
+            frame(events);
+        }
+        frame(vec![button(from, true)]);
+        let to = from + Vec2::new(-30.0, 40.0);
+        assert_eq!(
+            frame(vec![egui::Event::PointerMoved(to)]).0,
+            Vec2::new(-30.0, 40.0)
+        );
+        frame(vec![egui::Event::PointerMoved(from + Vec2::splat(900.0))]);
+        assert_eq!(frame(vec![]).0, Vec2::splat(100.0));
+        frame(vec![button(from + Vec2::splat(900.0), false)]);
+        assert_eq!(frame(vec![]), (Vec2::splat(100.0), true));
+    }
 
     #[test]
     fn a_server_is_credited_to_its_host() {
