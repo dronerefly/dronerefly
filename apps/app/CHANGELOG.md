@@ -97,6 +97,8 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - Events: the serious messages of the DJI app's status bar, such as "No satellite positioning", when its warnings don't say them already, and its countdowns, such as the return to home's, in the flights of the recent apps
 - Litchi: the CSV it records for each flight opens like a log, with the aircraft, the battery, the home point, the sticks and the messages of the app; speeds over the ground are found from those to the north and the east, as the speed it writes counts the climb too
 - DroneDeploy: the log its app records for each flight opens too, with the aircraft, the battery and its cells, the sticks, the photos and the messages; the columns its Android app writes under the wrong names or units are put right
+- Parrot: the flights of the Bebop, the Disco and the Anafi open too, in the files of the aircraft (`.pud`) and in the JSON of Parrot's apps, with the attitude, the battery, the flips, the loss of the GPS and what stopped the motors
+- GUTMA: the flight logs in this open format (`.gutma`, `.json`), which Parrot's and senseFly's aircraft write, open too, with the battery, the photos and the videos; the height is counted from the takeoff, as their altitude isn't above the sea
 - Distance to takeoff: shown in the place of the distance to home in the flights whose log doesn't tell the home point, such as Parrot's: in the details, on the map, in its chart and in the events
 - Speeds: found from the positions and the height in the flights whose log doesn't tell them, and the distance flown with them
 - Altitude: found from the elevation of the ground at the takeoff in the flights whose log doesn't tell it, such as those of Litchi and DroneDeploy

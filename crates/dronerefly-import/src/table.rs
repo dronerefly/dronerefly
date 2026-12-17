@@ -42,7 +42,25 @@ impl Table {
             };
             columns.entry(name).or_insert((place, unit.to_owned()));
         }
-        let rows: Vec<_> = reader.records().collect::<Result<_, _>>().map_err(parse)?;
+        let rows = reader.records().collect::<Result<_, _>>().map_err(parse)?;
+        Table::new(columns, rows)
+    }
+
+    /// The table of a file that isn't in CSV, its columns without units
+    #[cfg(any(feature = "gutma", feature = "parrot"))]
+    pub(crate) fn from_names<'a>(
+        names: impl IntoIterator<Item = &'a str>,
+        rows: Vec<csv::StringRecord>,
+    ) -> Result<Self, ImportError> {
+        let columns = names.into_iter().enumerate();
+        let columns = columns.map(|(place, name)| (name.to_owned(), (place, String::new())));
+        Table::new(columns.collect(), rows)
+    }
+
+    fn new(
+        columns: HashMap<String, (usize, String)>,
+        rows: Vec<csv::StringRecord>,
+    ) -> Result<Self, ImportError> {
         if rows.is_empty() {
             return Err(ImportError::Parse("the file has no rows".to_owned()));
         }
@@ -223,6 +241,34 @@ pub(crate) fn on_ground(flying: bool) -> StateValue {
         true => StateValue::new("In air", StateCategory::Off),
         false => StateValue::new("On ground", StateCategory::On),
     }
+}
+
+/// A row of a table in JSON: a list of numbers, of which `null` is none
+#[cfg(any(feature = "gutma", feature = "parrot"))]
+pub(crate) fn json_row(row: &serde_json::Value) -> csv::StringRecord {
+    let cells = row.as_array().into_iter().flatten();
+    let cells = cells.map(|cell| match cell {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    });
+    cells.collect()
+}
+
+/// A date and the time zone it is told in: "2015-10-24T175916+0000", "2019-06-01T10:20:30+02:00".
+/// None before there was any such file: that of an aircraft that didn't know it, in 1970
+#[cfg(any(feature = "gutma", feature = "parrot"))]
+pub(crate) fn zoned_date(text: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    use chrono::{DateTime, Datelike};
+    let compact = || DateTime::parse_from_str(text, "%Y-%m-%dT%H%M%S%z");
+    let date = DateTime::parse_from_rfc3339(text).or_else(|_| compact());
+    date.ok().filter(|date| date.year() > 2005)
+}
+
+/// Seconds the time zone of a date is ahead of UTC: a date in UTC doesn't tell the local time
+#[cfg(any(feature = "gutma", feature = "parrot"))]
+pub(crate) fn utc_offset(date: &chrono::DateTime<chrono::FixedOffset>) -> Option<i32> {
+    Some(date.offset().local_minus_utc()).filter(|offset| *offset != 0)
 }
 
 /// The rows where a mark appears

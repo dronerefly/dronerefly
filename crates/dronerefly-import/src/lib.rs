@@ -13,10 +13,14 @@ pub mod airdata;
 pub mod dji;
 #[cfg(feature = "dronedeploy")]
 pub mod dronedeploy;
+#[cfg(feature = "gutma")]
+pub mod gutma;
 #[cfg(feature = "dji")]
 pub mod keychains;
 #[cfg(feature = "litchi")]
 pub mod litchi;
+#[cfg(feature = "parrot")]
+pub mod parrot;
 #[cfg(feature = "airdata")]
 mod table;
 
@@ -104,6 +108,10 @@ pub fn importers() -> Vec<&'static dyn Importer> {
         &litchi::LitchiImporter,
         #[cfg(feature = "dronedeploy")]
         &dronedeploy::DroneDeployImporter,
+        #[cfg(feature = "parrot")]
+        &parrot::ParrotImporter,
+        #[cfg(feature = "gutma")]
+        &gutma::GutmaImporter,
     ]
 }
 
