@@ -1728,7 +1728,7 @@ dependencies = [
 [[package]]
 name = "dji-log-parser"
 version = "0.9.0"
-source = "git+https://github.com/dronerefly/dji-log-parser?rev=03af7a7f390ff575118c643fc758e0bf058919bf#03af7a7f390ff575118c643fc758e0bf058919bf"
+source = "git+https://github.com/dronerefly/dji-log-parser?rev=11abba2b1251482092974b90a0be0cfb3b20cd13#11abba2b1251482092974b90a0be0cfb3b20cd13"
 dependencies = [
  "aes",
  "base64 0.23.1",

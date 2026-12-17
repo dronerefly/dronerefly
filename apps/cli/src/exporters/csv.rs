@@ -37,8 +37,8 @@ impl Exporter for CSVExporter {
                 return Ok(());
             };
 
-            // The columns of the separate batteries, of the RTK, of the sticks and position of the
-            // app, of the serial numbers and of the firmware versions only when the log has them
+            // The columns of the separate batteries, of the RTK, of the status bar, sticks and
+            // position of the app, of the serial numbers and of the firmware versions only when the log has them
             let has = |found: fn(&Frame) -> bool| frames.iter().any(found);
             let has_app_sticks = has(|frame| frame.app.aileron.is_some());
             let missing_sections: Vec<&str> = [
@@ -53,6 +53,8 @@ impl Exporter for CSVExporter {
                     has(|frame| frame.battery2.cell_voltages.is_some()),
                 ),
                 ("RTK.", has(|frame| frame.rtk.solution.is_some())),
+                // Also its level
+                ("APP.status", has(|frame| frame.app.status.is_some())),
                 // Also the normalized sticks: their names start with the same prefixes
                 ("APP.aileron", has_app_sticks),
                 ("APP.elevator", has_app_sticks),
@@ -401,6 +403,8 @@ fn get_headers(frame: &Frame) -> Vec<String> {
         "RECOVER.batterySerial".to_string(), // Serial number of the battery
         "APP.tip".to_string(),       // App tip
         "APP.warn".to_string(),      // App warning
+        "APP.status".to_string(),    // Status bar of the app
+        "APP.statusLevel".to_string(), // Level of the status bar, from 1 to 3, the most serious
         "APP.aileron".to_string(),   // Right stick horizontal position of the app
         "APP.elevator".to_string(),  // Right stick vertical position of the app
         "APP.throttle".to_string(),  // Left stick vertical position of the app

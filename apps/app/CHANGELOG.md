@@ -94,3 +94,4 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - Battery temperature: missing until the battery sends its first one, where it was 0 °C at the start of some flights
 - Battery temperature: also given for the flights of 2016 and before, where it was missing
 - Air time, takeoffs and landings: found from the height and the speeds in the files that don't tell when the aircraft is on the ground, such as Airdata's
+- Events: the serious messages of the DJI app's status bar, such as "No satellite positioning", when its warnings don't say them already, and its countdowns, such as the return to home's, in the flights of the recent apps

@@ -882,7 +882,111 @@ fn events(frames: &[Frame]) -> Vec<Event> {
         previous = Some(frame);
     }
     events.extend(photos);
+    let bar = status_bar(
+        frames
+            .iter()
+            .map(|f| (f.custom.time, f.app.status.as_deref(), f.app.status_level)),
+        &events,
+    );
+    events.extend(bar);
     events
+}
+
+/// The messages of the app's status bar: those it shows as serious, and the countdowns, such as
+/// the return to home's. The rest is the normal state, such as "In flight".
+fn status_bar<'a>(
+    frames: impl Iterator<Item = (f64, Option<&'a str>, Option<u8>)>,
+    shown: &[Event],
+) -> Vec<Event> {
+    /// The level from which a message is a warning: as for the other messages
+    const SERIOUS: u8 = 2;
+    /// A message that comes back sooner is the same one, taking turns with another, in seconds
+    const SAME: f64 = 30.0;
+    /// The app often shows the same among its warnings, with more to say, this close, in seconds
+    const TOGETHER: f64 = 10.0;
+
+    struct Shown {
+        from: f64,
+        to: f64,
+        text: String,
+        level: u8,
+        countdown: bool,
+    }
+    let mut messages: Vec<Shown> = Vec::new();
+    let mut last = None;
+    for (t, text, level) in frames {
+        if let (Some(message), true) = (messages.last_mut(), last == Some((text, level))) {
+            message.to = t;
+            continue;
+        }
+        last = Some((text, level));
+        // An empty one too, to tell when the one before ended
+        let text = text.unwrap_or_default();
+        let (text, countdown) = match without_countdown(text) {
+            Some(text) => (text, true),
+            None => (text, false),
+        };
+        messages.push(Shown {
+            from: t,
+            to: t,
+            text: text.split_whitespace().collect::<Vec<_>>().join(" "),
+            level: level.unwrap_or_default(),
+            countdown,
+        });
+    }
+
+    // Before the position is found, the app shows its normal state as serious
+    let normal = |text: &str| {
+        let mut same = messages.iter().filter(|m| m.text == text && !m.countdown);
+        same.any(|m| m.level < SERIOUS)
+    };
+    let mut events: Vec<Event> = Vec::new();
+    let mut until: BTreeMap<&str, f64> = BTreeMap::new();
+    for message in &messages {
+        let text = message.text.as_str();
+        let serious = message.level >= SERIOUS && !normal(text);
+        if text.is_empty() || !(serious || message.countdown) {
+            continue;
+        }
+        let before = until.insert(text, message.to);
+        let same = before.is_some_and(|before| message.from - before < SAME);
+        let among_others = shown.iter().any(|event| {
+            let says = |m: &String| {
+                let words: Vec<_> = m.split_whitespace().collect();
+                words.join(" ").to_lowercase()
+            };
+            event.kind == EventKind::Message
+                && (event.t - message.from).abs() < TOGETHER
+                && event
+                    .message
+                    .as_ref()
+                    .is_some_and(|m| says(m).starts_with(&text.to_lowercase()))
+        });
+        if same || among_others {
+            continue;
+        }
+        events.push(Event {
+            t: message.from,
+            kind: EventKind::Message,
+            severity: if serious {
+                Severity::Warning
+            } else {
+                Severity::Info
+            },
+            message: Some(text.to_owned()),
+            value: None,
+            count: 1,
+            origin: EventOrigin::Recorded,
+        });
+    }
+    events
+}
+
+/// The text before its countdown, "Auto returning to home..." of "Auto returning to home...(14s)"
+fn without_countdown(text: &str) -> Option<&str> {
+    let (text, seconds) = text.trim_end().strip_suffix("s)")?.rsplit_once('(')?;
+    let number = !seconds.is_empty() && seconds.bytes().all(|b| b.is_ascii_digit());
+    number.then(|| text.trim_end())
 }
 
 /// The ADS-B reports, at the frames that read one. In logs of versions 8 and 11, the last
@@ -1289,6 +1393,53 @@ mod tests {
             .iter()
             .map(|t| timeline.date_time(*t).map(|d| d.to_rfc3339()))
             .collect()
+    }
+
+    #[test]
+    fn the_status_bar_gives_its_serious_messages_and_one_per_countdown() {
+        let bar = [
+            (0.0, "Ready", 2),
+            (5.0, "Ready", 1),
+            (10.0, "No\u{a0}position", 2),
+            (13.0, "Ready", 1),
+            // Two errors that take turns
+            (20.0, "Battery error", 3),
+            (23.0, "Cell error", 3),
+            (26.0, "Battery error", 3),
+            (29.0, "Cell error", 3),
+            (32.0, "Ready", 1),
+            (40.0, "Low battery", 3),
+            (50.0, "Returning...", 1),
+            (53.0, "Returning...(9s)", 1),
+            (56.0, "Returning...(6s)", 1),
+            (59.0, "Ready", 1),
+        ];
+        let shown = [Event {
+            t: 41.0,
+            kind: EventKind::Message,
+            severity: Severity::Warning,
+            message: Some("LOW battery. Land now".into()),
+            value: None,
+            count: 1,
+            origin: EventOrigin::Recorded,
+        }];
+        let frames = bar
+            .iter()
+            .map(|&(t, text, level)| (t, Some(text), Some(level)));
+        let events = status_bar(frames, &shown);
+        let events: Vec<_> = events
+            .iter()
+            .map(|e| (e.t, e.message.as_deref().unwrap(), e.severity))
+            .collect();
+        assert_eq!(
+            events,
+            [
+                (10.0, "No position", Severity::Warning),
+                (20.0, "Battery error", Severity::Warning),
+                (23.0, "Cell error", Severity::Warning),
+                (53.0, "Returning...", Severity::Info),
+            ]
+        );
     }
 
     #[test]
