@@ -8,7 +8,7 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use dronerefly_model::{
-    alerts, Angle, BatteryChannel, BatteryId, Channel, Direction, FlightLog, Link,
+    alerts, Angle, BatteryChannel, BatteryId, Channel, Derived, Direction, FlightLog, Link,
 };
 use dronerefly_session::Channels;
 use egui::{vec2, Color32, CornerRadius, Galley, Painter, Pos2, Rect, Stroke, Ui, Vec2};
@@ -877,7 +877,7 @@ pub(super) fn present(ctx: &egui::Context, flight: Channels, values: &[MapValue]
     values
         .iter()
         .copied()
-        .filter(|value| range(ctx, flight, value.channel()).is_some())
+        .filter(|value| range(ctx, flight, value.channel_of(flight)).is_some())
         .collect()
 }
 
@@ -892,7 +892,7 @@ fn readings(
     present(ctx, flight, values)
         .into_iter()
         .map(|value| {
-            let (channel, precision) = (value.channel(), value.precision());
+            let (channel, precision) = (value.channel_of(flight), value.precision());
             let now = reading(flight, channel, t, units, precision);
             let room = |unsigned| widest(ctx, flight, channel, units, precision, unsigned);
             let (now, widest) = if value == MapValue::VSpeed {
@@ -945,7 +945,7 @@ fn values_hints(
     present(ctx, flight, values)
         .into_iter()
         .map(|value| {
-            let (channel, precision) = (value.channel(), value.precision());
+            let (channel, precision) = (value.channel_of(flight), value.precision());
             let extremes: Vec<(&'static str, Option<String>)> = match value.extremes() {
                 Extremes::Highest => vec![("Highest", most(channel, precision, true))],
                 Extremes::Lowest => vec![("Lowest", most(channel, precision, false))],
@@ -956,7 +956,10 @@ fn values_hints(
                 Extremes::None => Vec::new(),
             };
             Hint {
-                title: value.title(),
+                title: match channel {
+                    Channel::Derived(Derived::DistanceToTakeoff) => "Distance to takeoff",
+                    _ => value.title(),
+                },
                 values: std::iter::once(("Now", now(channel, precision)))
                     .chain(extremes.into_iter().filter_map(|(k, v)| Some((k, v?))))
                     .collect(),

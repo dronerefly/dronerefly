@@ -252,6 +252,8 @@ pub enum Derived {
     /// Meters of the ground under the aircraft above the ground at the takeoff, from elevation
     /// data out of the log
     GroundHeight,
+    /// Meters, horizontal, from where it took off, in the logs that don't tell the distance to home
+    DistanceToTakeoff,
     /// Meters, horizontal, from the pilot's device
     DistanceToPilot,
     /// Degrees per second the heading turns, clockwise positive
@@ -435,6 +437,7 @@ impl Channel {
             Derived(
                 self::Derived::HeightAboveGround
                 | self::Derived::GroundHeight
+                | self::Derived::DistanceToTakeoff
                 | self::Derived::DistanceToPilot,
             ) => (Quantity::Length, 1),
             FlightMode | ReturnHomeStatus | MotorsOn | OnGround | GimbalMode | CameraRecording
@@ -555,6 +558,7 @@ impl Channel {
             Derived(self::Derived::EnergyUsed) => "Energy used".into(),
             Derived(self::Derived::HeightAboveGround) => "Height above ground".into(),
             Derived(self::Derived::GroundHeight) => "Ground height above takeoff".into(),
+            Derived(self::Derived::DistanceToTakeoff) => "Distance to takeoff".into(),
             Derived(self::Derived::DistanceToPilot) => "Distance to pilot".into(),
             Derived(self::Derived::YawRate) => "Yaw rate".into(),
             Custom(channel) => channel.label().into(),
@@ -704,6 +708,10 @@ impl Channel {
             Derived(self::Derived::GroundHeight) => {
                 "How high the ground under the aircraft is above the ground it took off from, \
                  from elevation data."
+            }
+            Derived(self::Derived::DistanceToTakeoff) => {
+                "How far the aircraft is from where it took off, horizontally: the log doesn't \
+                 tell its home point."
             }
             Derived(self::Derived::DistanceToPilot) => {
                 "How far the aircraft is from the pilot's device, horizontally."

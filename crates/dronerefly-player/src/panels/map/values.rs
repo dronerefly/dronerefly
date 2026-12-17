@@ -4,6 +4,7 @@
 
 use dronerefly_flight_map::ground;
 use dronerefly_model::{BatteryChannel, BatteryId, Channel, Derived};
+use dronerefly_session::Channels;
 use egui::{vec2, CornerRadius, CursorIcon, Rect, Sense, Stroke, Ui};
 use serde::{Deserialize, Serialize};
 
@@ -95,7 +96,17 @@ impl MapValue {
         }
     }
 
-    pub fn channel(self) -> Channel {
+    /// The channel it shows of a flight: the distance is from the takeoff where the log doesn't
+    /// tell the one to home
+    pub fn channel_of(self, flight: Channels) -> Channel {
+        let takeoff = Channel::Derived(Derived::DistanceToTakeoff);
+        match self {
+            MapValue::Dist if flight.has(takeoff) => takeoff,
+            _ => self.channel(),
+        }
+    }
+
+    fn channel(self) -> Channel {
         match self {
             MapValue::Height => Channel::HeightAboveTakeoff,
             MapValue::Dist => Channel::DistanceToHome,

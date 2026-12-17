@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use crate::{
-    BatteryChannel, BatteryId, Channel, Event, EventKind, EventOrigin, Flag, Quantity, Series,
-    Severity, StateCategory, States, Timeline,
+    BatteryChannel, BatteryId, Channel, Derived, Event, EventKind, EventOrigin, Flag, Quantity,
+    Series, Severity, StateCategory, States, Timeline,
 };
 
 /// Seconds a flight mode holds before its change is an event: shorter, it is a flicker
@@ -336,10 +336,14 @@ fn charge_steps(sources: &Sources, events: &mut Vec<Event>) {
     }
 }
 
-/// The farthest point from home, with the charge left there
+/// The farthest point from home, or else from the takeoff, with the charge left there
 fn farthest(sources: &Sources, events: &mut Vec<Event>) {
-    let Some(distance) = sources.series.get(&Channel::DistanceToHome) else {
-        return;
+    let series = |channel| sources.series.get(&channel);
+    let takeoff = Channel::Derived(Derived::DistanceToTakeoff);
+    let (distance, place) = match (series(Channel::DistanceToHome), series(takeoff)) {
+        (Some(distance), _) => (distance, "home"),
+        (None, Some(distance)) => (distance, "takeoff"),
+        (None, None) => return,
     };
     let Some((frame, most)) = distance
         .iter()
@@ -361,8 +365,8 @@ fn farthest(sources: &Sources, events: &mut Vec<Event>) {
         .map(|charge| charge.get(frame))
         .filter(|c| !c.is_nan());
     let message = match charge {
-        Some(charge) => format!("Farthest from home: {{}}, battery at {charge:.0}%"),
-        None => "Farthest from home: {}".to_owned(),
+        Some(charge) => format!("Farthest from {place}: {{}}, battery at {charge:.0}%"),
+        None => format!("Farthest from {place}: {{}}"),
     };
     events.push(Event {
         value: Some((Quantity::Length, most)),
@@ -375,14 +379,19 @@ fn farthest(sources: &Sources, events: &mut Vec<Event>) {
     });
 }
 
-/// The aircraft flying without its GNSS position for a while, and why
+/// The aircraft flying without its GNSS position for a while: how long, and why if the log tells
 fn gnss_unused(sources: &Sources, events: &mut Vec<Event>) {
     let Some(states) = sources.states.get(&Channel::GnssUnused) else {
         return;
     };
-    for (start, _, value) in held(sources, states, GNSS_UNUSED_FOR) {
+    let last = sources.timeline.len() - 1;
+    for (start, end, value) in held(sources, states, GNSS_UNUSED_FOR) {
         if value.category == StateCategory::On && sources.in_air(start) {
-            let message = format!("GNSS unused: {}", value.label.to_lowercase());
+            let time = duration(sources.t(end.min(last)) - sources.t(start));
+            let message = match value.label.as_str() {
+                "On" => format!("GNSS lost for {time}"),
+                cause => format!("GNSS unused for {time}: {}", cause.to_lowercase()),
+            };
             events.push(event(
                 sources.t(start),
                 EventKind::GnssUnused,
@@ -557,6 +566,27 @@ mod tests {
             .map(|e| (e.t, e.severity))
             .collect();
         assert_eq!(lost, [(22.0, Severity::Warning)]);
+    }
+
+    #[test]
+    fn the_gnss_left_unused_is_told_with_its_time_and_its_cause_if_known() {
+        let cause = |i: usize| match i {
+            10..15 => StateValue::new("Compass error", StateCategory::On),
+            30..35 => StateValue::bool(true),
+            _ => StateValue::bool(false),
+        };
+        let log = flight(
+            vec![],
+            vec![(Channel::GnssUnused, (0..60).map(cause).collect())],
+            None,
+        );
+        assert_eq!(
+            generated(&log, EventKind::GnssUnused),
+            [
+                (10.0, "GNSS unused for 5 s: compass error".to_owned()),
+                (30.0, "GNSS lost for 5 s".to_owned())
+            ]
+        );
     }
 
     #[test]

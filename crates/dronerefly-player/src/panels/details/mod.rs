@@ -11,6 +11,7 @@ use dronerefly_model::performance::{efficiency, yaw_response, Turns};
 use dronerefly_model::{
     alerts, BatteryChannel, BatteryId, BatteryInfo, Channel, Device, FlightLog, Quantity, Series,
 };
+use dronerefly_session::Channels;
 use egui::{vec2, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 
 use crate::theme;
@@ -74,7 +75,8 @@ fn shown_serial(serial: Option<&str>, hidden: bool) -> Option<String> {
 }
 
 #[profiling::function]
-pub fn ui(ui: &mut Ui, flight: &FlightLog, units: Units, hide_serials: bool, part: Part) {
+pub fn ui(ui: &mut Ui, channels: Channels, units: Units, hide_serials: bool, part: Part) {
+    let flight = channels.flight;
     // The same through the flight: worked out once, from its whole series, for its units
     // and the colors of the theme
     let id = egui::Id::unique((
@@ -82,6 +84,7 @@ pub fn ui(ui: &mut Ui, flight: &FlightLog, units: Units, hide_serials: bool, par
         part,
         std::ptr::from_ref(flight) as usize,
         flight.series.len(),
+        channels.ground.is_some(),
         std::mem::discriminant(&units),
         ui.visuals().dark_mode,
         hide_serials,
@@ -91,7 +94,7 @@ pub fn ui(ui: &mut Ui, flight: &FlightLog, units: Units, hide_serials: bool, par
         .unwrap_or_else(|| {
             let content = Arc::new(Content {
                 tiles: match part {
-                    Part::All => tiles(flight, units),
+                    Part::All => tiles(channels, units),
                     Part::Batteries => Vec::new(),
                 },
                 sections: sections(flight, units, hide_serials)
@@ -143,8 +146,8 @@ pub fn ui(ui: &mut Ui, flight: &FlightLog, units: Units, hide_serials: bool, par
 }
 
 /// The main figures of the flight, a name above a value
-fn tiles(flight: &FlightLog, units: Units) -> Vec<(&'static str, String)> {
-    let summary = &flight.summary;
+fn tiles(channels: Channels, units: Units) -> Vec<(&'static str, String)> {
+    let summary = &channels.flight.summary;
     let measure = |quantity: Quantity, precision: usize| {
         move |v: f64| {
             format!(
@@ -158,9 +161,8 @@ fn tiles(flight: &FlightLog, units: Units) -> Vec<(&'static str, String)> {
         let (value, unit) = units.distance(m);
         format!("{} {unit}", widgets::number(value, 2))
     };
-    let max_altitude = flight
-        .series
-        .get(&Channel::AltitudeMsl)
+    let max_altitude = channels
+        .series(Channel::AltitudeMsl)
         .and_then(|s| fold(s, f64::max));
     [
         ("Duration", Some(clock(summary.duration))),
@@ -183,6 +185,13 @@ fn tiles(flight: &FlightLog, units: Units) -> Vec<(&'static str, String)> {
             "Max from home",
             summary
                 .max_distance_to_home
+                .map(measure(Quantity::Length, 0)),
+        ),
+        // In its place, as the log doesn't tell its home point
+        (
+            "Max from takeoff",
+            summary
+                .max_distance_to_takeoff
                 .map(measure(Quantity::Length, 0)),
         ),
     ]

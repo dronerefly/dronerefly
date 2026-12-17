@@ -197,6 +197,7 @@ expression: digest(& import(stringify! (v11_mavic2enterprise)))
     "max_descent_speed": 3.0,
     "max_distance_to_home": 478.2291564941406,
     "max_distance_to_pilot": 484.2472229003906,
+    "max_distance_to_takeoff": null,
     "max_height": 15.600000381469727,
     "max_horizontal_speed": 14.22146224975586,
     "photos": 0,

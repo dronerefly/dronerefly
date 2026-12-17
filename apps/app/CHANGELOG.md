@@ -97,5 +97,9 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - Events: the serious messages of the DJI app's status bar, such as "No satellite positioning", when its warnings don't say them already, and its countdowns, such as the return to home's, in the flights of the recent apps
 - Litchi: the CSV it records for each flight opens like a log, with the aircraft, the battery, the home point, the sticks and the messages of the app; speeds over the ground are found from those to the north and the east, as the speed it writes counts the climb too
 - DroneDeploy: the log its app records for each flight opens too, with the aircraft, the battery and its cells, the sticks, the photos and the messages; the columns its Android app writes under the wrong names or units are put right
+- Distance to takeoff: shown in the place of the distance to home in the flights whose log doesn't tell the home point, such as Parrot's: in the details, on the map, in its chart and in the events
+- Speeds: found from the positions and the height in the flights whose log doesn't tell them, and the distance flown with them
+- Altitude: found from the elevation of the ground at the takeoff in the flights whose log doesn't tell it, such as those of Litchi and DroneDeploy
+- Events: how long the aircraft flew without its GNSS position, as for a lost signal
 - App of the flight: DJI Pilot and the other DJI apps are named in the details, and the DJI logs of other apps, such as Dronelink, are told as those of a third-party app
 - Distance flown: found from the positions where they show that the speed is wrong, as on an aircraft carried by the wind, in the flights whose log doesn't tell it

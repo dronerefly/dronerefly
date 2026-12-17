@@ -83,6 +83,10 @@ pub fn properties(flight: &FlightLog) -> JsonObject {
         ("airTime", number(summary.air_time)),
         ("totalDistance", number(summary.distance_traveled)),
         ("maxDistanceToHome", number(summary.max_distance_to_home)),
+        (
+            "maxDistanceToTakeoff",
+            number(summary.max_distance_to_takeoff),
+        ),
         ("maxHeight", number(summary.max_height)),
         ("maxHorizontalSpeed", number(summary.max_horizontal_speed)),
         ("maxAscentSpeed", number(summary.max_ascent_speed)),

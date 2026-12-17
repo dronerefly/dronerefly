@@ -198,6 +198,7 @@ expression: digest(& import(stringify! (v11_spark)))
     "max_descent_speed": 2.0999999046325684,
     "max_distance_to_home": 184.88931274414063,
     "max_distance_to_pilot": 213.93565368652344,
+    "max_distance_to_takeoff": null,
     "max_height": 30.700000762939453,
     "max_horizontal_speed": 13.743725776672363,
     "photos": 0,

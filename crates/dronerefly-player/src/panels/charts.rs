@@ -173,6 +173,12 @@ const FLIGHT_TIME: &[Series] = &[
 ];
 const DISTANCE: &[Series] = &[
     series(Channel::DistanceToHome, Hue::Purple, "Home"),
+    // Where the log doesn't tell the one to home
+    series(
+        Channel::Derived(dronerefly_model::Derived::DistanceToTakeoff),
+        Hue::Purple,
+        "Takeoff",
+    ),
     series(
         Channel::Derived(dronerefly_model::Derived::DistanceToPilot),
         Hue::Teal,

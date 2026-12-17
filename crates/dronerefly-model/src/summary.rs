@@ -1,5 +1,6 @@
 //! The catalog row of a flight, computed from the model.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use chrono::{DateTime, Utc};
@@ -31,6 +32,8 @@ pub struct Summary {
     pub area: Option<Area>,
     /// Meters
     pub max_distance_to_home: Option<f64>,
+    /// Meters, horizontal, from where it took off, in the logs that don't tell the distance to home
+    pub max_distance_to_takeoff: Option<f64>,
     /// Meters, horizontal, from the pilot's device
     pub max_distance_to_pilot: Option<f64>,
     /// Meters
@@ -64,27 +67,41 @@ pub struct Area {
     pub east: f64,
 }
 
+/// The frames with a position, and their latitude and longitude
+pub(crate) fn positions(
+    frames: usize,
+    series: &BTreeMap<Channel, Series>,
+) -> Vec<(usize, [f64; 2])> {
+    let latitude = series.get(&Channel::Latitude);
+    let Some((lat, lon)) = latitude.zip(series.get(&Channel::Longitude)) else {
+        return Vec::new();
+    };
+    (0..frames)
+        .map(|i| (i, [lat.get(i), lon.get(i)]))
+        .filter(|(_, [lat, lon])| !lat.is_nan() && !lon.is_nan())
+        .collect()
+}
+
+/// The first position in the air, or else the first one
+pub(crate) fn takeoff_position(
+    positions: &[(usize, [f64; 2])],
+    airborne: Option<&[Range<usize>]>,
+) -> Option<[f64; 2]> {
+    let first = airborne.and_then(|segments| segments.first());
+    first
+        .and_then(|segment| positions.iter().find(|(i, _)| *i >= segment.start))
+        .or(positions.first())
+        .map(|(_, position)| *position)
+}
+
 pub(crate) fn summary(log: &FlightLog, airborne: Option<&[Range<usize>]>) -> Summary {
     let timeline = &log.timeline;
     let series = |channel| log.series.get(&channel);
     let max = |channel| series(channel).and_then(|s| fold(s, f64::max));
     let min = |channel| series(channel).and_then(|s| fold(s, f64::min));
 
-    let positions: Vec<(usize, [f64; 2])> =
-        match (series(Channel::Latitude), series(Channel::Longitude)) {
-            (Some(lat), Some(lon)) => (0..timeline.len())
-                .map(|i| (i, [lat.get(i), lon.get(i)]))
-                .filter(|(_, [lat, lon])| !lat.is_nan() && !lon.is_nan())
-                .collect(),
-            _ => Vec::new(),
-        };
-    let first_takeoff = airborne
-        .and_then(|segments| segments.first())
-        .map(|s| s.start);
-    let takeoff_position = first_takeoff
-        .and_then(|frame| positions.iter().find(|(i, _)| *i >= frame))
-        .or(positions.first())
-        .map(|(_, position)| *position);
+    let positions = positions(timeline.len(), &log.series);
+    let takeoff_position = takeoff_position(&positions, airborne);
     let area = positions
         .iter()
         .fold(None, |area: Option<Area>, (_, [lat, lon])| {
@@ -169,6 +186,7 @@ pub(crate) fn summary(log: &FlightLog, airborne: Option<&[Range<usize>]>) -> Sum
         satellites: range(Channel::Satellites, |v| v > 0.0),
         area,
         max_distance_to_home: max(Channel::DistanceToHome),
+        max_distance_to_takeoff: max(Channel::Derived(crate::Derived::DistanceToTakeoff)),
         max_distance_to_pilot: max(Channel::Derived(crate::Derived::DistanceToPilot)),
         distance_traveled: series(Channel::DistanceTraveled).and_then(last_value),
         max_height: max(Channel::HeightAboveTakeoff),

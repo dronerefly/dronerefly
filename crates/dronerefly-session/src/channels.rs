@@ -1,5 +1,5 @@
 //! The flight's channels and those of its ground, read alike: the ground's, the height above the
-//! ground and the ground's height, come from elevation data out of the log, a moment after the
+//! ground, the ground's height and the altitude a log doesn't have, come from elevation data out of the log, a moment after the
 //! flight, when the host has them. A height above the ground the log recorded stays the flight's.
 
 use dronerefly_model::{Channel, FlightLog, Series};

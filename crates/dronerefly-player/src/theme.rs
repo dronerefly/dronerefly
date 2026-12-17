@@ -408,7 +408,9 @@ pub fn channel_color(channel: Channel) -> Color32 {
         Channel::HorizontalSpeed => Hue::Green,
         Channel::VerticalSpeed => Hue::Pink,
         Channel::Battery(_, BatteryChannel::ChargeLevel | BatteryChannel::Voltage) => Hue::Amber,
-        Channel::DistanceToHome | Channel::DistanceTraveled => Hue::Purple,
+        Channel::DistanceToHome
+        | Channel::DistanceTraveled
+        | Channel::Derived(Derived::DistanceToTakeoff) => Hue::Purple,
         Channel::Derived(Derived::HeightAboveGround) => Hue::Green,
         Channel::Signal(_) | Channel::Derived(Derived::GroundHeight) => Hue::Gray,
         _ => return ink_2(),

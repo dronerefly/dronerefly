@@ -23,6 +23,7 @@ mod generated;
 mod meta;
 pub mod performance;
 mod phases;
+mod rates;
 mod summary;
 mod timeline;
 mod traffic;
@@ -146,16 +147,29 @@ impl FlightLog {
             computed.insert(Channel::TrafficCount);
         }
 
+        // Those worked out from the positions and the height tremble on the ground too: they don't
+        // tell whether the aircraft moves
+        let from_positions = computed.contains(&Channel::Velocity(Axis::North));
+        let told = |channel| {
+            let trembles = channel == Channel::VerticalSpeed || from_positions;
+            let speed = series.get(&channel);
+            speed.filter(|_| !(trembles && computed.contains(&channel)))
+        };
         let airborne = phases::airborne_segments(
             &timeline,
             phases::Sources {
                 motors_on: states.get(&Channel::MotorsOn),
                 on_ground: states.get(&Channel::OnGround),
                 height: series.get(&Channel::HeightAboveTakeoff),
-                horizontal_speed: series.get(&Channel::HorizontalSpeed),
-                vertical_speed: series.get(&Channel::VerticalSpeed),
+                horizontal_speed: told(Channel::HorizontalSpeed),
+                vertical_speed: told(Channel::VerticalSpeed),
             },
         );
+        if let Some(distance) = distance_to_takeoff(timeline.len(), &series, airborne.as_deref()) {
+            let channel = Channel::Derived(Derived::DistanceToTakeoff);
+            series.insert(channel, distance);
+            computed.insert(channel);
+        }
         let phases = phases::phases(
             &timeline,
             airborne.as_deref().unwrap_or_default(),
@@ -403,7 +417,24 @@ impl FlightLog {
     }
 }
 
-/// Adds the channels computed from others, when those are there
+/// How far the aircraft is from where it took off, for the logs without the distance to home nor
+/// what gives it
+fn distance_to_takeoff(
+    frames: usize,
+    series: &BTreeMap<Channel, Series>,
+    airborne: Option<&[Range<usize>]>,
+) -> Option<Series> {
+    let channel = Channel::Derived(Derived::DistanceToTakeoff);
+    if series.contains_key(&Channel::DistanceToHome) || series.contains_key(&channel) {
+        return None;
+    }
+    let takeoff = summary::takeoff_position(&summary::positions(frames, series), airborne)?;
+    let latitude = series.get(&Channel::Latitude)?;
+    let longitude = series.get(&Channel::Longitude)?;
+    let distance = |i| summary::meters_apart(takeoff, [latitude.get(i), longitude.get(i)]) as f32;
+    Some(Series::F32((0..frames).map(distance).collect()))
+}
+
 /// Adds the channels the log doesn't have and the others tell, and returns which: a log that
 /// records one keeps its own
 fn derive(timeline: &Timeline, series: &mut BTreeMap<Channel, Series>) -> BTreeSet<Channel> {
@@ -436,6 +467,26 @@ fn derive(timeline: &Timeline, series: &mut BTreeMap<Channel, Series>) -> BTreeS
         (0..frames).map(sum).collect::<Vec<f32>>()
     };
 
+    let velocity = [Axis::North, Axis::East].map(Channel::Velocity);
+    if let (Some(lat), Some(lon), false) = (
+        get(series, Channel::Latitude),
+        get(series, Channel::Longitude),
+        velocity.iter().any(|channel| series.contains_key(channel)),
+    ) {
+        let rates = rates::rates(timeline, |i| [lat.get(i), lon.get(i)]);
+        let degree = summary::meters_apart([0.0, 0.0], [1.0, 0.0]);
+        let north = per_frame(&|i| rates[i][0] * degree);
+        let east = per_frame(&|i| rates[i][1] * degree * lat.get(i).to_radians().cos());
+        add(series, velocity[0], north);
+        add(series, velocity[1], east);
+    }
+    if let (Some(height), false) = (
+        get(series, Channel::HeightAboveTakeoff),
+        series.contains_key(&Channel::VerticalSpeed),
+    ) {
+        let rates = rates::rates(timeline, |i| [height.get(i)]);
+        add(series, Channel::VerticalSpeed, per_frame(&|i| rates[i][0]));
+    }
     if let (Some(north), Some(east)) = (
         get(series, Channel::Velocity(Axis::North)),
         get(series, Channel::Velocity(Axis::East)),
@@ -862,11 +913,63 @@ mod tests {
                 EventKind::Photo,
                 EventKind::FlightMode,
                 EventKind::FlightMode,
-                EventKind::Landing
+                EventKind::Landing,
+                EventKind::Farthest
             ]
         );
         assert_eq!(log.phase_at(30.0), Some(Phase::Flight));
         assert_eq!(log.phase_at(55.0), Some(Phase::Ground));
+    }
+
+    #[test]
+    fn a_log_with_only_positions_and_heights_has_the_rest_computed() {
+        // Still for 10 s, then to the south east and up for 20 s, then still for 10 s
+        let moved = |i: usize| i.saturating_sub(10).min(20) as f64;
+        let degree = summary::meters_apart([0.0, 0.0], [1.0, 0.0]);
+        let mut data = FlightData {
+            timeline: Timeline::new(None, (0..41).map(f64::from).collect()),
+            ..FlightData::default()
+        };
+        let mut add = |channel, value: &dyn Fn(usize) -> f64| {
+            let values = Series::F64((0..41).map(value).collect());
+            data.series.insert(channel, values);
+        };
+        add(Channel::Latitude, &|i| moved(i) * -3.0 / degree);
+        add(Channel::Longitude, &|i| moved(i) * 4.0 / degree);
+        add(Channel::HeightAboveTakeoff, &|i| moved(i) * 2.0);
+
+        let flight = FlightLog::new(data);
+        let close = |channel, expected: f64| {
+            let value = flight.value_at(channel, 20.0).unwrap();
+            assert!((value - expected).abs() < 0.01, "{channel:?}: {value}");
+            assert!(flight.is_computed(channel));
+        };
+
+        close(Channel::Velocity(Axis::North), -3.0);
+        close(Channel::Velocity(Axis::East), 4.0);
+        close(Channel::HorizontalSpeed, 5.0);
+        close(Channel::VerticalSpeed, 2.0);
+        close(Channel::DirectionOfTravel, 126.87);
+        close(Channel::Derived(Derived::DistanceToTakeoff), 45.0);
+        let farthest = flight.summary.max_distance_to_takeoff.unwrap();
+        assert!((farthest - 95.0).abs() < 0.1, "{farthest}");
+        let flown = flight.summary.distance_traveled.unwrap();
+        assert!((flown - 100.0).abs() < 0.5, "{flown}");
+        let mut messages = flight.events.iter().filter_map(|e| e.message.as_deref());
+        assert!(messages.any(|message| message == "Farthest from takeoff: {}"));
+        assert_eq!(flight.data().series.len(), 3);
+    }
+
+    #[test]
+    fn the_distance_to_takeoff_is_left_out_with_the_one_to_home() {
+        let mut data = flight().data();
+        let distance = Series::F32(vec![1.0; data.timeline.len()]);
+        data.series.insert(Channel::DistanceToHome, distance);
+
+        let flight = FlightLog::new(data);
+
+        assert!(!flight.has(Channel::Derived(Derived::DistanceToTakeoff)));
+        assert_eq!(flight.summary.max_distance_to_takeoff, None);
     }
 
     #[test]

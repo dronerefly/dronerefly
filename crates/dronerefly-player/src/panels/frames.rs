@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use dronerefly_model::{
-    alerts, Angle, BatteryChannel, BatteryId, Channel, FlightLog, Link, Quantity,
+    alerts, Angle, BatteryChannel, BatteryId, Channel, Derived, FlightLog, Link, Quantity,
 };
 use dronerefly_session::{Call, Session};
 use egui::{Align2, CornerRadius, Rect, Sense, Stroke, Ui, Vec2};
@@ -56,6 +56,7 @@ fn default_columns(flight: &FlightLog) -> Vec<Channel> {
         Channel::HeightAboveGroundMeasured,
         Channel::HorizontalSpeed,
         Channel::DistanceToHome,
+        Channel::Derived(Derived::DistanceToTakeoff),
         Channel::Attitude(Angle::Yaw),
         Channel::Gimbal(Angle::Pitch),
         battery(BatteryChannel::ChargeLevel),
@@ -802,6 +803,7 @@ fn short_name(channel: Channel) -> String {
         Channel::HorizontalSpeed => "Speed".into(),
         Channel::VerticalSpeed => "V. speed".into(),
         Channel::DistanceToHome => "To home".into(),
+        Channel::Derived(Derived::DistanceToTakeoff) => "To takeoff".into(),
         Channel::Gimbal(angle) => format!("Gimbal {}", format!("{angle:?}").to_lowercase()),
         Channel::Signal(Link::Uplink) => "Uplink".into(),
         Channel::Signal(Link::Downlink) => "Downlink".into(),

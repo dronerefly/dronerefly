@@ -1,6 +1,6 @@
 //! The ground under the flight: the elevation tiles under its track, fetched once per flight
-//! whatever the panels shown, and the channels they give, the height above the ground and the
-//! ground's height above the takeoff's. They come a moment after the flight, and never without
+//! whatever the panels shown, and the channels they give, the height above the ground, the
+//! ground's height above the takeoff's, and the altitude where the log has none. They come a moment after the flight, and never without
 //! an elevation source or its tiles.
 
 use std::collections::{BTreeSet, HashMap};
@@ -178,10 +178,14 @@ impl Ground {
                 above[i] = height.get(i) as f32 - ground[i];
             }
         }
-        let series = [
+        let mut series = vec![
             (GROUND_HEIGHT, Series::F32(ground)),
             (ABOVE_GROUND, Series::F32(above)),
         ];
+        if let Some(height) = height.filter(|_| !flight.has(Channel::AltitudeMsl)) {
+            let altitude = height.iter().map(|height| height as f32 + base);
+            series.push((Channel::AltitudeMsl, Series::F32(altitude.collect())));
+        }
         Some(FlightLog::new(FlightData {
             timeline: flight.timeline.clone(),
             series: series.into_iter().collect(),

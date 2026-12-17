@@ -116,6 +116,7 @@ ids! {
     Derived(Derived::EnergyUsed) => "energy_used",
     Derived(Derived::HeightAboveGround) => "height_above_ground",
     Derived(Derived::GroundHeight) => "ground_height_above_takeoff",
+    Derived(Derived::DistanceToTakeoff) => "distance_to_takeoff",
     Derived(Derived::DistanceToPilot) => "distance_to_pilot",
     Derived(Derived::YawRate) => "yaw_rate",
 }
@@ -273,6 +274,7 @@ mod tests {
         Derived(EnergyUsed) = energy_used
         Derived(HeightAboveGround) = height_above_ground
         Derived(GroundHeight) = ground_height_above_takeoff
+        Derived(DistanceToTakeoff) = distance_to_takeoff
         Derived(DistanceToPilot) = distance_to_pilot
         Derived(YawRate) = yaw_rate
         Battery(Total, ChargeLevel) = battery_charge_level

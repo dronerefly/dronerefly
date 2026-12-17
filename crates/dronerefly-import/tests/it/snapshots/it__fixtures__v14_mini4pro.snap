@@ -196,6 +196,7 @@ expression: digest(& import(stringify! (v14_mini4pro)))
     "max_descent_speed": 5.0,
     "max_distance_to_home": 118.19849395751953,
     "max_distance_to_pilot": 119.0360336303711,
+    "max_distance_to_takeoff": null,
     "max_height": 55.099998474121094,
     "max_horizontal_speed": 11.371894836425781,
     "photos": 5,

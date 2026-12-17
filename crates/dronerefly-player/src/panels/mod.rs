@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use dronerefly_model::FlightLog;
-use dronerefly_session::{Call, Session};
+use dronerefly_session::{Call, Channels, Session};
 use egui::{Stroke, Ui, WidgetText};
 use egui_tiles::{Behavior, SimplificationOptions, TabState, TileId, Tiles, UiResponse};
 
@@ -732,16 +732,16 @@ impl Behavior<Pane> for Panels<'_> {
                 (Pane::Events, Some(flight)) => {
                     events::ui(ui, flight, self.session.playhead(), self.units, self.calls)
                 }
-                (Pane::Details, Some(flight)) => details::ui(
-                    ui,
-                    flight,
-                    self.units,
-                    self.hide_serials,
-                    details::Part::All,
-                ),
-                (Pane::BatteryDetails, Some(flight)) => {
-                    let part = details::Part::Batteries;
-                    details::ui(ui, flight, self.units, self.hide_serials, part)
+                (pane @ (Pane::Details | Pane::BatteryDetails), Some(flight)) => {
+                    let part = match pane {
+                        Pane::Details => details::Part::All,
+                        _ => details::Part::Batteries,
+                    };
+                    let channels = Channels {
+                        flight,
+                        ground: self.ground.map(|ground| &**ground),
+                    };
+                    details::ui(ui, channels, self.units, self.hide_serials, part)
                 }
                 (Pane::Frames, Some(_)) => {
                     let export = self.features.has(Feature::Export);

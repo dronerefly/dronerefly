@@ -12,7 +12,8 @@ expression: digest(& import(stringify! (v11_mavic2)))
     "warnings": 6
   },
   "found": [
-    "10.6 Info Height limit: 120 m"
+    "10.6 Info Height limit: 120 m",
+    "20.5 Info Farthest from takeoff: 4 m, battery at 99%"
   ],
   "frames": 252,
   "gaps": 0,
@@ -119,6 +120,7 @@ expression: digest(& import(stringify! (v11_mavic2)))
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
     "Derived(EnergyUsed)",
+    "Derived(DistanceToTakeoff)",
     "Derived(YawRate)"
   ],
   "states": {
@@ -184,6 +186,7 @@ expression: digest(& import(stringify! (v11_mavic2)))
     "max_descent_speed": 0.6000000238418579,
     "max_distance_to_home": null,
     "max_distance_to_pilot": null,
+    "max_distance_to_takeoff": 3.842040777206421,
     "max_height": 1.7999999523162842,
     "max_horizontal_speed": 1.2649110555648804,
     "photos": 0,

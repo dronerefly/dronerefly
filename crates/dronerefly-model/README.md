@@ -247,6 +247,7 @@ A log that gives the camera's yaw from the nose MUST be converted: add `attitude
 | `height_limit` | m | — | Height above the takeoff point the aircraft may not pass, as set. |
 | `pilot_latitude` | ° | -90 to 90 | Latitude of the pilot's remote or device. |
 | `pilot_longitude` | ° | -180 to 180 | Longitude of the pilot's remote or device. |
+| `distance_to_takeoff` | m | ≥ 0 | Horizontal distance to the takeoff point, in a flight without `distance_to_home`. |
 | `distance_to_pilot` | m | ≥ 0 | Horizontal distance to the pilot. |
 
 ### Remote
@@ -381,21 +382,33 @@ row says otherwise, a value is missing where one of those it comes from is.
 
 | Id | Formula |
 |---|---|
+| `velocity_north`, `velocity_east` | [Change](#speeds-from-the-positions-and-the-height) of `latitude` and `longitude`, in meters. Where the flight has neither |
+| `vertical_speed` | [Change](#speeds-from-the-positions-and-the-height) of `height_above_takeoff` |
 | `horizontal_speed` | `hypot(velocity_north, velocity_east)` |
 | `direction_of_travel` | `atan2(velocity_east, velocity_north)`, brought into 0 to 360. Missing under 0.1 m/s |
 | `speed_3d` | `hypot(horizontal_speed, vertical_speed)` |
 | `distance_traveled` | Sum of `horizontal_speed` over time, by trapezoids since the first frame. Nothing is added across a gap, nor next to a missing value. Then [mended from the positions](#distance-when-the-speed-is-wrong) |
 | `distance_to_home` | [Distance](#distance-between-two-positions) from the aircraft to the home point |
+| `distance_to_takeoff` | [Distance](#distance-between-two-positions) from the aircraft to the [`takeoff_position`](#summary). Where the flight has no `distance_to_home`, even computed |
 | `distance_to_pilot` | [Distance](#distance-between-two-positions) from the aircraft to the pilot |
 | `yaw_rate` | Change of `attitude_yaw` between the frames before and after, the short way round, divided by the time between them. Missing next to a gap |
 | `cell_imbalance` | The highest less the lowest of the cells measured, of the same battery. Missing with fewer than two |
 | `battery_power` | `battery_voltage × battery_current` |
 | `energy_used` | Sum of `battery_power` over time, by trapezoids like `distance_traveled`, divided by 3,600 |
 | `traffic_count` | The records of the last report of `traffic`, 0 once it no longer holds |
+| `altitude_msl` | The elevation of the takeoff point, from an elevation model, plus `height_above_takeoff` |
 | `height_above_ground` | `height_above_takeoff` less `ground_height_above_takeoff` |
 | `ground_height_above_takeoff` | The elevation under the aircraft less the elevation under the takeoff point, from an elevation model |
 
 They are applied in this order, as some build on others.
+
+### Speeds from the positions and the height
+
+The change per second between the first and the last frame within 1 s of the frame, before and after, that have a value: at least
+the frames next to it, and never across a gap. Missing when they are less than 0.5 s apart.
+
+Against the recorded speeds of 133 real flights, the highest horizontal speed found this way is between 6% under and 1% over for
+eight flights in ten, the distance flown between 2% under and 5% over, and the highest climb between 20% under and 9% over.
 
 ### Distance when the speed is wrong
 
@@ -592,7 +605,8 @@ in the air otherwise:
   in the middle of the flight is not the ground: recent aircraft hover without moving at all.
 
 Against the `on_ground` of 196 real flights, the air time found this way is within 5 s for 187 of them, and within 0.3 s for half.
-Without `height_above_takeoff` either, the log can't tell: the air time, the takeoffs and the landings are missing.
+Speeds computed from the positions or the height count as missing here: they tremble on the ground too. Without
+`height_above_takeoff` either, the log can't tell: the air time, the takeoffs and the landings are missing.
 
 The segments in the air are then cleaned, in this order:
 
@@ -638,7 +652,7 @@ One line for a flight in a list. What can't be computed is missing, not 0.
 | `last_home_position` | [°, °] | The last one, if more than 10 m from the first |
 | `area` | ° | `south`, `west`, `north`, `east` of all the positions |
 | `distance_traveled` | m | The last value of the channel |
-| `max_distance_to_home`, `max_distance_to_pilot` | m | Highest values |
+| `max_distance_to_home`, `max_distance_to_takeoff`, `max_distance_to_pilot` | m | Highest values |
 | `max_height` | m | Highest `height_above_takeoff` |
 | `max_horizontal_speed`, `max_ascent_speed`, `max_descent_speed` | m/s | Highest values, all positive |
 | `charge_used` | points of % | First charge minus the last |
@@ -790,7 +804,7 @@ MAY add them, others, or none; all have the origin `derived`.
 | `home_point` | The first home point, then each move of more than 10 m. Not within 5 s of a message that says it | `info` |
 | `setting` | A change of `return_home_height` or `height_limit` of 0.5 m or more, that holds 2 s | `info` |
 | `battery_level` | `battery_charge_level` reaches a multiple of ten or goes under it; the lowest, when it passes several at once | `info` |
-| `farthest` | The highest `distance_to_home` | `info` |
+| `farthest` | The highest `distance_to_home`, or else `distance_to_takeoff` | `info` |
 | `gnss_unused` | `gnss_unused` is `on` for 2 s, from a frame in the air | `warning` |
 | `signal_lost` | A gap of 2 s or more, in the air | `warning` from 5 s, else `caution` |
 
@@ -878,8 +892,8 @@ to the yaw stick, range of a full charge).
 - Two rules read texts in English: the severity of the steps of a return home (the labels "Braking" and "Bypassing"), and the
   home point a message says already.
 - `area` is wrong for a flight across the 180° meridian.
-- `height_above_ground` and `ground_height_above_takeoff` are only named here: the elevation isn't in the log, and whoever has it
-  computes them.
+- `height_above_ground`, `ground_height_above_takeoff` and the computed `altitude_msl` are only named here: the elevation isn't in
+  the log, and whoever has it computes them.
 - The channels of a second gimbal or camera, such as `gimbal_2_pitch`, aren't there yet.
 
 ### Changing it
