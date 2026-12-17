@@ -26,6 +26,7 @@ mod phases;
 mod summary;
 mod timeline;
 mod traffic;
+mod traveled;
 pub mod typed;
 
 pub use channel::*;
@@ -452,7 +453,10 @@ fn derive(timeline: &Timeline, series: &mut BTreeMap<Channel, Series>) -> BTreeS
         add(series, Channel::DirectionOfTravel, direction);
     }
     if let Some(speed) = get(series, Channel::HorizontalSpeed) {
-        let traveled = integral(&speed, 1.0);
+        let latitude = get(series, Channel::Latitude);
+        let longitude = get(series, Channel::Longitude);
+        let positions = latitude.as_ref().zip(longitude.as_ref());
+        let traveled = traveled::distance_traveled(timeline, &speed, positions);
         add(series, Channel::DistanceTraveled, traveled);
     }
     if let (Some(h), Some(v)) = (

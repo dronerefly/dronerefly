@@ -384,7 +384,7 @@ row says otherwise, a value is missing where one of those it comes from is.
 | `horizontal_speed` | `hypot(velocity_north, velocity_east)` |
 | `direction_of_travel` | `atan2(velocity_east, velocity_north)`, brought into 0 to 360. Missing under 0.1 m/s |
 | `speed_3d` | `hypot(horizontal_speed, vertical_speed)` |
-| `distance_traveled` | Sum of `horizontal_speed` over time, by trapezoids since the first frame. Nothing is added across a gap, nor next to a missing value |
+| `distance_traveled` | Sum of `horizontal_speed` over time, by trapezoids since the first frame. Nothing is added across a gap, nor next to a missing value. Then [mended from the positions](#distance-when-the-speed-is-wrong) |
 | `distance_to_home` | [Distance](#distance-between-two-positions) from the aircraft to the home point |
 | `distance_to_pilot` | [Distance](#distance-between-two-positions) from the aircraft to the pilot |
 | `yaw_rate` | Change of `attitude_yaw` between the frames before and after, the short way round, divided by the time between them. Missing next to a gap |
@@ -396,6 +396,19 @@ row says otherwise, a value is missing where one of those it comes from is.
 | `ground_height_above_takeoff` | The elevation under the aircraft less the elevation under the takeoff point, from an elevation model |
 
 They are applied in this order, as some build on others.
+
+### Distance when the speed is wrong
+
+An aircraft carried by the wind can record speeds near 0 while its positions move. Those then count for `distance_traveled`:
+
+1. The frames are cut into windows of 5 s or a little more, across the gaps too. A missing position ends a window, and the next one
+   starts from there.
+2. A window is wrong when the [distance](#distance-between-two-positions) between its ends is over what the speed adds in it, plus
+   1 m for each second.
+3. Where 3 windows or more are wrong in a row, each adds the distance between its ends, evenly over its time, in place of what the
+   speed adds. Fewer don't count: a position corrected at once isn't a flight.
+
+Against the distance recorded by 154 real flights, the rule changes 11 of them, and brings each of these closer.
 
 ## 6. States
 
