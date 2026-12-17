@@ -99,6 +99,7 @@ expression: digest(& import(stringify! (v4)))
     "Battery(Total, ChargeLevel)",
     "Battery(Total, Voltage)",
     "Battery(Total, Current)",
+    "Battery(Total, Temperature)",
     "Battery(Total, RemainingCapacity)",
     "Battery(Total, CellVoltage(1))",
     "Battery(Total, CellVoltage(2))",

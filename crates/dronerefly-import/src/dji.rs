@@ -167,6 +167,18 @@ fn opt(value: Option<f32>) -> f32 {
     value.unwrap_or(f32::NAN)
 }
 
+/// The temperature is 0 until the battery sends its first one, up to minutes after the rest. A
+/// battery at 0 °C is still told: its temperature goes on from there, and doesn't jump.
+fn leave_out_zeros_before_the_first(temperatures: &mut [f32]) {
+    const JUMP: f32 = 2.0;
+    let Some(first) = temperatures.iter().position(|t| !t.is_nan() && *t != 0.0) else {
+        return;
+    };
+    if temperatures[first].abs() > JUMP {
+        temperatures[..first].fill(f32::NAN);
+    }
+}
+
 fn series(frames: &[Frame]) -> BTreeMap<Channel, Series> {
     let mut map = BTreeMap::new();
     let mut f32s = |channel: Channel, value: &dyn Fn(&Frame) -> f32| {
@@ -435,6 +447,10 @@ fn series(frames: &[Frame]) -> BTreeMap<Channel, Series> {
         };
         map.insert(Channel::PilotLatitude, series(|(lat, _)| lat));
         map.insert(Channel::PilotLongitude, series(|(_, lon)| lon));
+    }
+    let temperature = Channel::Battery(BatteryId::Total, BatteryChannel::Temperature);
+    if let Some(Series::F32(values)) = map.get_mut(&temperature) {
+        leave_out_zeros_before_the_first(values);
     }
     map
 }
@@ -1273,6 +1289,26 @@ mod tests {
             .iter()
             .map(|t| timeline.date_time(*t).map(|d| d.to_rfc3339()))
             .collect()
+    }
+
+    #[test]
+    fn a_temperature_is_missing_until_the_battery_sends_one() {
+        let mended = |mut temperatures: Vec<f32>| {
+            leave_out_zeros_before_the_first(&mut temperatures);
+            temperatures
+                .iter()
+                .map(|t| (!t.is_nan()).then_some(*t))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            mended(vec![f32::NAN, 0.0, 0.0, 34.0, 0.0]),
+            [None, None, None, Some(34.0), Some(0.0)]
+        );
+        // In the cold, it comes from 0
+        assert_eq!(
+            mended(vec![0.0, -0.1, -0.2]),
+            [Some(0.0), Some(-0.1), Some(-0.2)]
+        );
     }
 
     #[test]
