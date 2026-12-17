@@ -17,14 +17,8 @@ use crate::settings::{KeyState, Page};
 
 pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
     let chrome = Frame::new().fill(theme::chrome());
-    // No margin below: the open layout's tab reaches down to the content's frame
     egui::Panel::top("top_bar")
-        .frame(chrome.inner_margin(Margin {
-            left: theme::PANEL_GAP,
-            right: theme::PANEL_GAP,
-            top: BAR_TOP,
-            bottom: 0,
-        }))
+        .frame(chrome.inner_margin(Margin::symmetric(theme::PANEL_GAP, 0)))
         .show_separator_line(false)
         .show(ui, |ui| top_bar(app, ui));
     egui::Panel::bottom("timeline")
@@ -48,8 +42,6 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
                     }
                 });
         });
-    // Drawn after the frame: the open layout's tab joined to it
-    app.viewer.join_layout_tab(ui);
     let busy = app.is_busy();
     let (mut units, mut choice) = (app.viewer.units(), app.viewer.theme());
     let mut projection = app.viewer.map_projection();
@@ -89,12 +81,6 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
     app.viewer.toasts(ui);
 }
 
-/// Where the top bar's controls are centered, from the window's top: the system's window buttons
-/// are placed there too
-#[cfg(target_os = "macos")]
-pub const BAR_CENTER: f32 = BAR_TOP as f32 + dronerefly_player::layouts::TAB_HEIGHT / 2.0;
-/// Above the layouts' tabs, which reach down to the content's frame
-const BAR_TOP: i8 = 6;
 /// Between the groups of the top bar
 const BAR_GAP: f32 = 12.0;
 
@@ -104,13 +90,13 @@ fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
     let bar = ui
         .max_rect()
         .expand2(Vec2::new(f32::from(theme::PANEL_GAP), 0.0));
-    let bar = bar.with_min_y(bar.top() - f32::from(BAR_TOP));
-    crate::window::title_bar(ui, bar);
+    let empty = crate::window::title_bar(ui, bar);
+    app.title_bar.over_control = crate::window::over_control(ui, &empty);
     ui.horizontal(|ui| {
-        ui.set_height(dronerefly_player::layouts::TAB_HEIGHT);
+        ui.set_height(dronerefly_player::layouts::BAR_HEIGHT);
         // After the system's window buttons, the app's menu: its mark and its name. On macOS
         // the menu bar names the app and has its menu: the layouts come first
-        let buttons = crate::window::buttons_width(ui.ctx());
+        let buttons = app.title_bar.buttons;
         if buttons > 0.0 {
             ui.add_space(buttons - f32::from(theme::PANEL_GAP));
         }

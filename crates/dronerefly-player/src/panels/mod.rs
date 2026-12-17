@@ -654,8 +654,6 @@ pub struct Panels<'a> {
     pub edits: &'a mut Vec<Edit>,
     /// The group of tabs shown alone, over the whole layout
     pub maximized: Option<TileId>,
-    /// The open tabs drawn this frame, where the layout's tab must not merge with them
-    pub open_tabs: Vec<egui::Rect>,
 }
 
 /// The height of the tab bars of the panels
@@ -817,7 +815,6 @@ impl Behavior<Pane> for Panels<'_> {
             // The lines are translucent: none is drawn over another. A tab draws the line on
             // its right only, the one on its left is the previous tab's.
             if state.active {
-                self.open_tabs.push(rect);
                 // Cut out of the strip: the color of the content, over the line below
                 painter.rect_filled(rect, 0.0, theme::bg());
                 painter.vline(rect.right() - 0.5, rect.y_range(), line);

@@ -50,6 +50,8 @@ pub const SETTINGS: egui::KeyboardShortcut =
 pub struct ViewerApp {
     /// The viewer of the open flight: the app is its host
     pub viewer: Viewer,
+    /// The top bar as the window's title bar
+    pub title_bar: crate::window::TitleBar,
     /// What runs now, shown in the top bar
     pub activity: Option<String>,
     pub key: KeyState,
@@ -259,6 +261,7 @@ impl ViewerApp {
             renderer: crate::about::renderer(cc.wgpu_render_state.as_ref()),
             waiting: None,
             opening_without_key: false,
+            title_bar: crate::window::TitleBar::default(),
             key_needed: None,
             jobs: Jobs::new(&cc.egui_ctx),
             open_at: None,
@@ -863,9 +866,14 @@ impl eframe::App for ViewerApp {
             profiling::scope!("repaint causes", &causes.join(" | "));
         }
         #[cfg(target_os = "macos")]
-        crate::window::place_buttons(_frame, ui.ctx(), shell::BAR_CENTER);
+        {
+            let height = dronerefly_player::layouts::BAR_HEIGHT;
+            self.title_bar.place_buttons(_frame, ui.ctx(), height);
+        }
         self.name_window(ui.ctx());
         shell::ui(self, ui);
+        #[cfg(target_os = "macos")]
+        crate::window::set_movable(_frame, !self.title_bar.over_control);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

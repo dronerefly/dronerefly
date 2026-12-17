@@ -317,18 +317,29 @@ enum Action {
     Add(Option<Template>),
 }
 
-/// The height of a tab: the top bar's row, down to the content's frame
-pub const TAB_HEIGHT: f32 = 34.0;
+/// The height of the bar the tabs are in: a browser's
+pub const BAR_HEIGHT: f32 = 40.0;
+/// The height of a tab, which floats in the bar
+const TAB_HEIGHT: f32 = 32.0;
 /// Room on each side of a tab's icon and name
-const TAB_PAD: f32 = 14.0;
+const TAB_PAD: f32 = 12.0;
 /// The icon of a tab, and the space after it
 const TAB_ICON: f32 = 14.0;
-const TAB_ICON_GAP: f32 = 7.0;
-/// The radius of a tab's top corners
-const TAB_RADIUS: u8 = 7;
+const TAB_ICON_GAP: f32 = 6.0;
+const TAB_RADIUS: CornerRadius = CornerRadius::same(8);
+/// The close button of the open tab, and the space on its right. Every tab keeps its room: none
+/// moves when another one opens.
+const TAB_CLOSE: f32 = 16.0;
+const TAB_CLOSE_PAD: f32 = 8.0;
+/// Over how much of its end a name cut to fit fades out
+const TAB_FADE: f32 = 16.0;
+/// How long the tabs take to slide to their place, around a dragged one
+const TAB_SLIDE: f32 = 0.12;
+/// The height of the line between two tabs
+const TAB_LINE: f32 = 14.0;
 
 /// The space before the add button, and the room it takes with it
-const ADD_GAP: f32 = 0.0;
+const ADD_GAP: f32 = 4.0;
 const ADD_ROOM: f32 = ADD_GAP + widgets::COMPACT_HEIGHT;
 
 /// The widths of tabs whose `natural` widths may not fit in `room`: the widest are narrowed to one
@@ -355,41 +366,81 @@ fn fit(natural: &[f32], room: f32, min: f32) -> Vec<f32> {
     natural.iter().map(|width| width.min(cap)).collect()
 }
 
-/// What the bar gives back once drawn
-#[derive(Default)]
-pub struct Bar {
-    /// A layout the user removed, to undo
-    pub removed: Option<Removed>,
-    /// The open tab, to join to the frame once it is drawn (`join_to_frame`)
-    pub open: Option<Rect>,
+/// The drag of a tab, kept between frames
+#[derive(Clone, Copy, Default)]
+struct Drag {
+    /// Where the pointer holds the tab, from its left edge
+    grab: f32,
+    /// Until when the tabs slide to their place; they are put there otherwise, as the window
+    /// resizes
+    slide_until: f64,
 }
 
-/// The tabs of the layouts, attached to the content's frame like the tabs of a folder, and the
-/// `+` that adds one, in `max_width` at most: tabs that don't fit get narrower, their names cut.
-/// Not `editable`, the tabs only open their layout. The `+` offers an empty layout and the
-/// `templates`.
+/// The widths of the tabs as `fit` gives them, with the `open` one wide enough for its close button
+fn fit_open(natural: &[f32], room: f32, min: f32, open: usize, open_min: f32) -> Vec<f32> {
+    let widths = fit(natural, room, min);
+    if widths.get(open).is_none_or(|width| *width >= open_min) {
+        return widths;
+    }
+    let mut others = natural.to_vec();
+    others.remove(open);
+    let mut widths = fit(&others, room - open_min, min);
+    widths.insert(open, open_min);
+    widths
+}
+
+/// A name in `color` that fades out before `width`
+fn faded(galley: &egui::Galley, width: f32, color: Color32) -> egui::Galley {
+    let mut galley = galley.clone();
+    let fade = TAB_FADE.min(width);
+    for placed in &mut galley.rows {
+        let left = placed.pos.x;
+        let row = std::sync::Arc::make_mut(&mut placed.row);
+        for vertex in &mut row.visuals.mesh.vertices {
+            let shown = ((width - left - vertex.pos.x) / fade).clamp(0.0, 1.0);
+            vertex.color = color.gamma_multiply(shown);
+        }
+    }
+    galley
+}
+
+/// The tabs of the layouts, which float in the bar like a browser's, and the `+` that adds one,
+/// in `max_width` at most: tabs that don't fit get narrower, their names cut. Not `editable`, the
+/// tabs only open their layout. The `+` offers an empty layout and the `templates`. Returns the
+/// layout the user removed, to undo.
 pub fn bar(
     ui: &mut Ui,
     layouts: &mut Layouts,
     max_width: f32,
     editable: bool,
     templates: &[Template],
-) -> Bar {
+) -> Option<Removed> {
     let mut action = None;
-    let mut bar = Bar::default();
-    let font = theme::medium(14.0);
-    const GAP: f32 = 2.0;
-    let chrome = 2.0 * TAB_PAD + TAB_ICON + TAB_ICON_GAP;
-    let natural: Vec<f32> = layouts
+    let mut removed = None;
+    let font = theme::medium(13.0);
+    const GAP: f32 = 3.0;
+    let count = layouts.tabs.len();
+    // The last layout stays
+    let closable = editable && count > 1;
+    let end = if closable {
+        TAB_ICON_GAP + TAB_CLOSE + TAB_CLOSE_PAD
+    } else {
+        TAB_PAD
+    };
+    let chrome = TAB_PAD + TAB_ICON + TAB_ICON_GAP + end;
+    let galleys: Vec<_> = layouts
         .tabs
         .iter()
-        .enumerate()
-        .map(|(index, layout)| {
-            let text = ui
-                .painter()
+        .map(|layout| {
+            ui.painter()
                 .layout_no_wrap(layout.name.clone(), font.clone(), Color32::PLACEHOLDER)
-                .size()
-                .x;
+        })
+        .collect();
+    let natural: Vec<f32> = galleys
+        .iter()
+        .enumerate()
+        .map(|(index, galley)| {
+            let text = galley.size().x;
             match &layouts.renaming {
                 Some((renaming, _)) if *renaming == index => (chrome + text).max(160.0),
                 _ => chrome + text,
@@ -399,21 +450,13 @@ pub fn bar(
     // The room of the tabs: the bar's, but the add button and the gaps
     let add_room = if editable { ADD_ROOM } else { 0.0 };
     let room = max_width - add_room - GAP * natural.len().saturating_sub(1) as f32;
-    let widths = fit(&natural, room, 2.0 * TAB_PAD + TAB_ICON);
-    let galleys: Vec<_> = layouts
-        .tabs
-        .iter()
-        .zip(&widths)
-        .map(|(layout, width)| {
-            let mut job = egui::text::LayoutJob::simple_singleline(
-                layout.name.clone(),
-                font.clone(),
-                Color32::PLACEHOLDER,
-            );
-            job.wrap = egui::text::TextWrapping::truncate_at_width((width - chrome).max(0.0));
-            ui.painter().layout_job(job)
-        })
-        .collect();
+    let widths = fit_open(
+        &natural,
+        room,
+        2.0 * TAB_PAD + TAB_ICON,
+        layouts.active,
+        TAB_PAD + TAB_ICON + end,
+    );
     let total = widths.iter().sum::<f32>() + GAP * widths.len().saturating_sub(1) as f32;
     let (row, _) = ui.allocate_exact_size(Vec2::new(total, TAB_HEIGHT), Sense::hover());
 
@@ -427,13 +470,68 @@ pub fn bar(
         x += width + GAP;
     }
 
-    let mut dragged = None;
-    let count = layouts.tabs.len();
-    for (index, (galley, cell)) in galleys.into_iter().zip(cells.iter().copied()).enumerate() {
+    // A dragged tab follows the pointer, and the others slide out of its way
+    let scope = ui.scope_id();
+    let tab_id = |layout: &Layout| scope.with(("layout", layout.id));
+    let dragged = (layouts.tabs.iter()).position(|l| ui.ctx().is_being_dragged(tab_id(l)));
+    let drag_id = scope.with("layout_drag");
+    let mut drag: Drag = ui.data(|d| d.get_temp(drag_id)).unwrap_or_default();
+    let now = ui.input(|i| i.time);
+    if let Some(index) = dragged {
+        if ui.ctx().drag_started_id() == Some(tab_id(&layouts.tabs[index])) {
+            let held = ui.input(|i| i.pointer.press_origin());
+            drag.grab = held.map_or(0.0, |p| p.x - cells[index].left());
+            action = Some(Action::Open(index));
+        }
+        drag.slide_until = now + f64::from(TAB_SLIDE);
+        ui.data_mut(|d| d.insert_temp(drag_id, drag));
+    }
+    let drawn: Vec<Rect> = (cells.iter().enumerate())
+        .map(|(index, cell)| {
+            let held = (dragged == Some(index))
+                .then(|| ui.input(|i| i.pointer.interact_pos()))
+                .flatten();
+            let target = match held {
+                Some(pointer) => {
+                    let last = (row.right() - cell.width()).max(row.left());
+                    (pointer.x - drag.grab).clamp(row.left(), last)
+                }
+                None => cell.left(),
+            };
+            let time = if held.is_none() && now < drag.slide_until {
+                TAB_SLIDE
+            } else {
+                0.0
+            };
+            let id = tab_id(&layouts.tabs[index]).with("x");
+            let x = (ui.ctx()).animate_value_with_time(id, target - row.left(), time);
+            cell.with_min_x(row.left() + x)
+                .with_max_x(row.left() + x + cell.width())
+        })
+        .collect();
+    if let (Some(from), None) = (dragged, &action) {
+        let to = drop_index(&cells, from, drawn[from]);
+        if to != from {
+            action = Some(Action::Reorder(from, to));
+        }
+    }
+    // The dragged tab is over the others
+    let mut order: Vec<usize> = (0..count).collect();
+    order.sort_by_key(|index| dragged == Some(*index));
+
+    // The tabs with a ground, which need no line beside them
+    let mut filled = vec![false; count];
+    for index in order {
+        let (galley, cell) = (galleys[index].clone(), drawn[index]);
         let layout = &layouts.tabs[index];
         let is_active = index == layouts.active;
         let icon = layout.template.map_or(Icon::Layout, Template::icon);
         let renaming = matches!(&layouts.renaming, Some((i, _)) if *i == index);
+        // The name up to the close button, or over its room in the tabs without one
+        let text_left = cell.left() + TAB_PAD + TAB_ICON + TAB_ICON_GAP;
+        let text_end = if is_active { end } else { TAB_PAD };
+        let text_room = (cell.right() - text_end - text_left).max(0.0);
+        let cut = galley.size().x > text_room + 0.5;
         let response = if renaming {
             None
         } else {
@@ -442,12 +540,12 @@ pub fn bar(
             } else {
                 Sense::click()
             };
-            let response = ui.interact(cell, ui.scope_id().with(("layout", layout.id)), sense);
+            let response = ui.interact(cell, tab_id(layout), sense);
             response.widget_info(|| {
                 egui::WidgetInfo::selected(egui::Role::Tab, true, is_active, &layout.name)
             });
             // A name cut to fit, whole on hover
-            Some(if galley.elided {
+            Some(if cut {
                 response.on_hover_text(&layout.name)
             } else {
                 response
@@ -456,12 +554,16 @@ pub fn bar(
         let hovered = response
             .as_ref()
             .is_some_and(|r| r.hovered() || r.dragged());
+        filled[index] = is_active || hovered;
+        if dragged == Some(index) {
+            // Nothing shows through it
+            ui.painter().rect_filled(cell, TAB_RADIUS, theme::chrome());
+        }
         if is_active {
-            paint_attached(ui, cell);
-            bar.open = Some(cell);
+            ui.painter()
+                .rect_filled(cell, TAB_RADIUS, theme::wash_hover());
         } else if hovered {
-            // The shape of the open tab, washed and without its line: where a click would open
-            ui.painter().rect_filled(cell, top_corners(), theme::wash());
+            ui.painter().rect_filled(cell, TAB_RADIUS, theme::wash());
         }
         let ink = if is_active {
             theme::ink()
@@ -470,23 +572,15 @@ pub fn bar(
         } else {
             theme::ink_3()
         };
-        // The icon and the name, centered in the tab
-        let content = TAB_ICON + TAB_ICON_GAP + galley.size().x;
-        let left = if renaming {
-            cell.left() + TAB_PAD
-        } else {
-            cell.center().x - content / 2.0
-        };
         icons::paint(
             ui.painter(),
             Rect::from_center_size(
-                egui::pos2(left + TAB_ICON / 2.0, cell.center().y),
+                egui::pos2(cell.left() + TAB_PAD + TAB_ICON / 2.0, cell.center().y),
                 Vec2::splat(TAB_ICON),
             ),
             icon,
             if is_active { theme::ink_2() } else { ink },
         );
-        let text_left = left + TAB_ICON + TAB_ICON_GAP;
 
         if renaming {
             if let Some((_, name)) = &mut layouts.renaming {
@@ -525,27 +619,52 @@ pub fn bar(
             }
             continue;
         }
-        ui.painter().galley(
-            egui::pos2(text_left, cell.center().y - galley.size().y / 2.0),
-            galley,
-            ink,
-        );
+        let at = egui::pos2(text_left, cell.center().y - galley.size().y / 2.0);
+        if !cut {
+            ui.painter().galley(at, galley, ink);
+        } else if text_room > 0.0 {
+            let galley = faded(&galley, text_room, ink);
+            let clip = cell.with_max_x(text_left + text_room);
+            ui.painter()
+                .with_clip_rect(clip.intersect(ui.clip_rect()))
+                .galley(at, galley.into(), ink);
+        }
         let Some(response) = response else {
             continue;
         };
 
+        if is_active && closable {
+            let close = Rect::from_center_size(
+                egui::pos2(
+                    cell.right() - TAB_CLOSE_PAD - TAB_CLOSE / 2.0,
+                    cell.center().y,
+                ),
+                Vec2::splat(TAB_CLOSE),
+            );
+            let button = ui
+                .interact(close, response.id.with("close"), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Delete");
+            button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Delete"));
+            let color = if button.hovered() {
+                ui.painter().rect_filled(
+                    close,
+                    CornerRadius::same(theme::CONTROL_RADIUS),
+                    theme::wash_hover(),
+                );
+                theme::ink()
+            } else {
+                theme::ink_2()
+            };
+            icons::paint(ui.painter(), close.shrink(1.0), Icon::Close, color);
+            if button.clicked() {
+                action = Some(Action::Remove(index));
+            }
+        }
         if editable && response.double_clicked() {
             action = Some(Action::Rename(index));
         } else if response.clicked() {
             action = Some(Action::Open(index));
-        }
-        if response.dragged() {
-            dragged = Some(index);
-        }
-        if response.drag_stopped() {
-            if let Some(to) = drop_index(ui, &cells, index) {
-                action = Some(Action::Reorder(index, to));
-            }
         }
         let response = response.on_hover_cursor(CursorIcon::PointingHand);
         if !editable {
@@ -578,23 +697,21 @@ pub fn bar(
         });
     }
 
-    // Where a dragged tab would go
-    if let Some(from) = dragged {
-        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-        if let Some(to) = drop_index(ui, &cells, from) {
-            if to != from {
-                let x = if to > from {
-                    cells[to].right() + GAP / 2.0
-                } else {
-                    cells[to].left() - GAP / 2.0
-                };
-                ui.painter().vline(
-                    x,
-                    row.y_range().shrink(6.0),
-                    Stroke::new(2.0, theme::accent()),
-                );
-            }
+    // A line after each tab, but beside those with a ground; after the last, before the add button
+    for (index, cell) in drawn.iter().enumerate() {
+        let next = filled.get(index + 1).copied();
+        if filled[index] || next.unwrap_or(!editable) {
+            continue;
         }
+        ui.painter().vline(
+            cell.right() + GAP / 2.0,
+            egui::Rangef::point(cell.center().y).expand(TAB_LINE / 2.0),
+            Stroke::new(1.0, theme::line()),
+        );
+    }
+
+    if dragged.is_some() {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
     }
 
     if editable {
@@ -656,73 +773,24 @@ pub fn bar(
         }
         Some(Action::Duplicate(index)) => layouts.duplicate(index),
         Some(Action::Reset(index)) => layouts.reset(index),
-        Some(Action::Remove(index)) => bar.removed = layouts.remove(index),
+        Some(Action::Remove(index)) => removed = layouts.remove(index),
         Some(Action::Reorder(from, to)) => layouts.reorder(from, to),
         Some(Action::Add(template)) => layouts.add(template),
         None => {}
     }
-    bar
+    removed
 }
 
-/// The open tab: the color of the panels' tab bar, a line on three sides and round top corners. Its bottom is
-/// the frame's top edge (`join_to_frame`).
-fn paint_attached(ui: &Ui, cell: Rect) {
-    let radius = top_corners();
-    // One shape for the fill and the line, so that their edges are smoothed together at the
-    // corners; taller, and cut at the bottom: no line along the bottom edge
-    let clip = Rect::from_min_max(cell.min - Vec2::splat(1.0), cell.max + Vec2::new(1.0, 0.0));
-    ui.painter().with_clip_rect(clip).rect(
-        cell.with_max_y(cell.bottom() + 4.0),
-        radius,
-        crate::panels::bar_color(),
-        Stroke::new(1.0, theme::line()),
-        egui::StrokeKind::Inside,
-    );
-}
-
-/// Joins the open tab to the frame: the frame's top line under it is covered, except above the
-/// open tabs of the panels right below, which it would merge with
-pub fn join_to_frame(ui: &Ui, tab: Rect, panel_tabs: &[Rect]) {
-    let line = tab.bottom()..=tab.bottom() + 1.0;
-    let under = Rect::from_x_y_ranges(tab.left() + 1.0..=tab.right() - 1.0, line.clone());
-    let painter = ui.painter();
-    painter.rect_filled(under, 0.0, crate::panels::bar_color());
-    for panel_tab in panel_tabs {
-        // At the top of the tiles only
-        if panel_tab.top() > tab.bottom() + 2.0 {
-            continue;
-        }
-        let left = panel_tab.left().max(under.left());
-        let right = panel_tab.right().min(under.right());
-        if left < right {
-            painter.rect_filled(
-                Rect::from_x_y_ranges(left..=right, line.clone()),
-                0.0,
-                theme::line(),
-            );
-        }
-    }
-}
-
-/// The corners of a tab: round at the top, square where it stands on the frame
-fn top_corners() -> CornerRadius {
-    CornerRadius {
-        nw: TAB_RADIUS,
-        ne: TAB_RADIUS,
-        sw: 0,
-        se: 0,
-    }
-}
-
-/// The index a tab dragged from `from` would take, from the pointer
-fn drop_index(ui: &Ui, cells: &[Rect], from: usize) -> Option<usize> {
-    let x = ui.input(|i| i.pointer.interact_pos())?.x;
-    let before = cells
+/// The place among the tabs, at `cells`, of the one dragged from `from` to `drawn`: past those
+/// whose middle it covers
+fn drop_index(cells: &[Rect], from: usize, drawn: Rect) -> usize {
+    let before = cells[..from]
         .iter()
-        .enumerate()
-        .filter(|(index, cell)| *index != from && cell.center().x < x)
-        .count();
-    Some(before)
+        .position(|cell| drawn.left() < cell.center().x);
+    let after = cells[from + 1..]
+        .iter()
+        .rposition(|cell| drawn.right() > cell.center().x);
+    before.or(after.map(|i| from + 1 + i)).unwrap_or(from)
 }
 
 #[cfg(test)]
@@ -748,6 +816,13 @@ mod tests {
         assert_eq!(fit(&[50.0, 80.0], 200.0, 40.0), [50.0, 80.0]);
         assert_eq!(fit(&[50.0, 100.0, 120.0], 210.0, 40.0), [50.0, 80.0, 80.0]);
         assert_eq!(fit(&[100.0, 100.0], 20.0, 40.0), [40.0, 40.0]);
+    }
+
+    #[test]
+    fn the_open_tab_keeps_its_close_button() {
+        let natural = [100.0, 100.0, 100.0];
+        assert_eq!(fit_open(&natural, 300.0, 34.0, 1, 51.0), natural);
+        assert_eq!(fit_open(&natural, 131.0, 34.0, 1, 51.0), [40.0, 51.0, 40.0]);
     }
 
     #[test]
@@ -777,6 +852,60 @@ mod tests {
         layouts.reorder(0, 2);
         assert_eq!(names(&layouts), ["Battery", "Layout", "Flight"]);
         assert_eq!(layouts.active, 2);
+    }
+
+    #[test]
+    fn a_dragged_tab_takes_the_place_of_those_it_covers() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx, &theme::Palettes::default(), theme::Choice::Dark);
+        let mut layouts = Layouts::of(&[Some(Template::Flight), Some(Template::Battery), None]);
+        let mut time = 0.0;
+        let mut frame = |layouts: &mut Layouts, events: Vec<egui::Event>| {
+            time += 0.05;
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 100.0));
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                ui.horizontal(|ui| bar(ui, layouts, 700.0, true, &[]));
+            });
+            output.textures_delta.clear();
+        };
+        let at = |x: f32| egui::pos2(x, 12.0);
+        let button = |x: f32, pressed: bool| egui::Event::PointerButton {
+            pos: at(x),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut layouts, vec![egui::Event::PointerMoved(at(30.0))]);
+        frame(&mut layouts, vec![]);
+        frame(&mut layouts, vec![button(30.0, true)]);
+        for x in [45.0, 60.0] {
+            frame(&mut layouts, vec![egui::Event::PointerMoved(at(x))]);
+        }
+        // It opens, and stays until it covers the middle of the next one
+        assert_eq!(names(&layouts), ["Flight", "Battery", "Layout"]);
+        assert_eq!(layouts.active, 0);
+        for x in [100.0, 130.0, 130.0] {
+            frame(&mut layouts, vec![egui::Event::PointerMoved(at(x))]);
+        }
+        assert_eq!(names(&layouts), ["Battery", "Flight", "Layout"]);
+        for x in [400.0, 400.0] {
+            frame(&mut layouts, vec![egui::Event::PointerMoved(at(x))]);
+        }
+        assert_eq!(names(&layouts), ["Battery", "Layout", "Flight"]);
+        for x in [5.0, 5.0] {
+            frame(&mut layouts, vec![egui::Event::PointerMoved(at(x))]);
+        }
+        assert_eq!(names(&layouts), ["Flight", "Battery", "Layout"]);
+        frame(&mut layouts, vec![button(5.0, false)]);
+        frame(&mut layouts, vec![]);
+        assert_eq!(names(&layouts), ["Flight", "Battery", "Layout"]);
+        assert_eq!(layouts.active, 0);
     }
 
     #[test]

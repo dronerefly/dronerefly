@@ -177,10 +177,6 @@ pub struct Viewer {
     frames: FramesView,
     /// The ground under the open flight, from the elevation tiles
     ground: Ground,
-    /// The open layout's tab, and the panels' open tabs, drawn this frame: joined once the
-    /// frame is drawn
-    layout_tab: Option<Rect>,
-    panel_tabs: Vec<Rect>,
     toasts: Vec<Toast>,
     features: Features,
     fixed: Fixed,
@@ -242,8 +238,6 @@ impl Viewer {
                 given.frame_columns.clone(),
                 given.frame_widths.clone(),
             ),
-            layout_tab: None,
-            panel_tabs: Vec::new(),
             toasts: Vec::new(),
             features: options.features,
             fixed,
@@ -861,31 +855,21 @@ impl Viewer {
     /// The tabs of the layouts, in `max_width` at most, for the host's top bar: the main
     /// navigation. Nothing without a flight.
     pub fn layout_bar(&mut self, ui: &mut Ui, max_width: f32) {
-        self.layout_tab = None;
         if self.session.flight().is_none() || !self.has(Feature::LayoutTabs) {
             return;
         }
         let editable = self.has(Feature::LayoutEdit);
-        let bar = layouts::bar(ui, &mut self.layouts, max_width, editable, &self.templates);
+        let removed = layouts::bar(ui, &mut self.layouts, max_width, editable, &self.templates);
         if ui.input(|i| !i.events.is_empty()) {
             self.state_changed();
         }
-        self.layout_tab = bar.open;
-        if let Some(removed) = bar.removed {
+        if let Some(removed) = removed {
             self.removed(removed);
-        }
-    }
-
-    /// Joins the open layout's tab to the frame of the panels: once that frame is drawn
-    pub fn join_layout_tab(&self, ui: &Ui) {
-        if let Some(tab) = self.layout_tab {
-            layouts::join_to_frame(ui, tab, &self.panel_tabs);
         }
     }
 
     /// The panels of the open layout, or the catalog when it has none, in the host's frame
     pub fn panels(&mut self, ui: &mut Ui) {
-        self.panel_tabs.clear();
         self.sync_map();
         let others = self.layouts.others();
         let layout = self.layouts.active_mut();
@@ -929,18 +913,15 @@ impl Viewer {
             others,
             edits: &mut edits,
             maximized,
-            open_tabs: Vec::new(),
         };
         let area = ui.max_rect();
         tree.ui(&mut behavior, ui);
-        let open_tabs = std::mem::take(&mut behavior.open_tabs);
         // The frame's edge is around its line (1 point): the tiles touch it, with no margin
         round_corners(ui, area.expand(1.0));
         self.charts.end_frame(ui.ctx());
         if self.charts.take_hidden_changed() | self.frames.take_changed() {
             self.state_changed();
         }
-        self.panel_tabs = open_tabs;
         for edit in edits {
             match edit {
                 Edit::Add { to, pane } => {
@@ -979,19 +960,14 @@ impl Viewer {
         let chrome = Frame::new().fill(theme::chrome());
         let gap = theme::PANEL_GAP;
         let flight = self.session.flight().cloned();
-        // The tabs reach down to the panels' frame: no margin below
-        if self.has(Feature::LayoutTabs) && flight.is_some() {
+        let tabs = self.has(Feature::LayoutTabs) && flight.is_some();
+        if tabs {
             egui::Panel::top("viewer_top")
-                .frame(chrome.inner_margin(Margin {
-                    left: gap,
-                    right: gap,
-                    top: 6,
-                    bottom: 0,
-                }))
+                .frame(chrome.inner_margin(Margin::symmetric(gap, 0)))
                 .show_separator_line(false)
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.set_height(layouts::TAB_HEIGHT);
+                        ui.set_height(layouts::BAR_HEIGHT);
                         let max_width = ui.available_width() - 16.0;
                         self.layout_bar(ui, max_width);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1001,8 +977,6 @@ impl Viewer {
                         });
                     });
                 });
-        } else {
-            self.layout_tab = None;
         }
         if self.has(Feature::Timeline) {
             egui::Panel::bottom("viewer_timeline")
@@ -1010,7 +984,7 @@ impl Viewer {
                 .show_separator_line(false)
                 .show(ui, |ui| self.timeline(ui));
         }
-        let top = if self.layout_tab.is_some() { 0 } else { gap };
+        let top = if tabs { 0 } else { gap };
         egui::CentralPanel::no_frame()
             .frame(chrome.inner_margin(Margin {
                 left: gap,
@@ -1042,7 +1016,6 @@ impl Viewer {
                         }
                     });
             });
-        self.join_layout_tab(ui);
         self.toasts(ui);
     }
 
