@@ -600,8 +600,7 @@ pub fn bar(
                 let edit = child.add(
                     egui::TextEdit::singleline(name)
                         .font(font.clone())
-                        .frame(egui::Frame::NONE)
-                        .margin(egui::Margin::symmetric(4, 0))
+                        .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 0)))
                         .desired_width(field.width() - 8.0),
                 );
                 if !edit.has_focus() && !edit.lost_focus() {
@@ -906,6 +905,41 @@ mod tests {
         frame(&mut layouts, vec![]);
         assert_eq!(names(&layouts), ["Flight", "Battery", "Layout"]);
         assert_eq!(layouts.active, 0);
+    }
+
+    #[test]
+    fn a_name_stays_at_its_place_while_it_is_edited() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx, &theme::Palettes::default(), theme::Choice::Dark);
+        let mut layouts = Layouts::of(&[Some(Template::Battery), Some(Template::Flight)]);
+        let place = |layouts: &mut Layouts| {
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 100.0));
+            let mut found = None;
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    ui.horizontal(|ui| bar(ui, layouts, 700.0, true, &[]));
+                });
+                output.textures_delta.clear();
+                found = output
+                    .shapes
+                    .iter()
+                    .find_map(|clipped| match &clipped.shape {
+                        egui::Shape::Text(text) if text.galley.text() == "Flight" => {
+                            Some(text.galley.rows[0].pos + text.pos.to_vec2())
+                        }
+                        _ => None,
+                    });
+            }
+            found.unwrap()
+        };
+        let read = place(&mut layouts);
+        layouts.renaming = Some((1, "Flight".to_owned()));
+        let edited = place(&mut layouts);
+        assert!((read - edited).length() < 0.6, "{read} {edited}");
     }
 
     #[test]
