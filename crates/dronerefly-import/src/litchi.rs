@@ -13,7 +13,9 @@ use dronerefly_model::{
     Source, StateCategory, StateValue, States, Stick, Timeline,
 };
 
-use crate::table::{date, insert, rises, without_zeros, Table};
+use crate::table::{
+    date, headings, insert, negated, on_ground, rises, volts, without_zeros, Table,
+};
 use crate::{airdata, dji, Confidence, ImportContext, ImportError, Importer, Needs, IMPORTER};
 
 /// The raw value of a stick at its end, from 0 at its center
@@ -149,21 +151,6 @@ fn series(table: &Table) -> BTreeMap<Channel, Series> {
     };
     // The raw values are in decimeters, decimeters per second and tenths of a degree
     let raw_or = |raw: &str, name: &str| scaled(raw, 0.1).or_else(|| table.measures(name));
-    let negated = |values: Option<Vec<f64>>| -> Option<Vec<f64>> {
-        Some(values?.into_iter().map(|v| 0.0 - v).collect())
-    };
-    let heading = |values: Option<Vec<f64>>| -> Option<Vec<f64>> {
-        Some(values?.into_iter().map(|v| v.rem_euclid(360.0)).collect())
-    };
-    // Millivolts, or volts: no cell nor battery is near 100 V
-    let volts = |values: Option<Vec<f64>>| -> Option<Vec<f64>> {
-        let values = without_zeros(values?).into_iter();
-        Some(
-            values
-                .map(|v| if v > 100.0 { v / 1000.0 } else { v })
-                .collect(),
-        )
-    };
     // 0 all along on the aircraft or the phones that don't have it
     let not_all_zero =
         |values: Option<Vec<f64>>| values.filter(|v| v.iter().any(|v| *v != 0.0 && !v.is_nan()));
@@ -216,7 +203,7 @@ fn series(table: &Table) -> BTreeMap<Channel, Series> {
     add(Channel::VerticalSpeed, negated(down));
 
     let yaw = raw_or("yawraw", "yaw");
-    add(Channel::Attitude(Angle::Yaw), heading(yaw));
+    add(Channel::Attitude(Angle::Yaw), headings(yaw));
     // The raw one is positive nose down, the other nose up
     let pitch = negated(scaled("pitchraw", 0.1)).or_else(|| table.measures("pitch"));
     add(Channel::Attitude(Angle::Pitch), pitch);
@@ -229,7 +216,7 @@ fn series(table: &Table) -> BTreeMap<Channel, Series> {
     add(Channel::Gimbal(Angle::Pitch), gimbal("pitch"));
     add(Channel::Gimbal(Angle::Roll), gimbal("roll"));
     // It can go past a turn
-    add(Channel::Gimbal(Angle::Yaw), heading(gimbal("yaw")));
+    add(Channel::Gimbal(Angle::Yaw), headings(gimbal("yaw")));
 
     for (stick, name) in [
         (Stick::Roll, "rc_aileron"),
@@ -316,10 +303,7 @@ fn states(table: &Table) -> BTreeMap<Channel, States> {
         }
     }
     if let Some(flying) = table.marks("isflying") {
-        let values = flying.into_iter().map(|flying| match flying {
-            true => StateValue::new("In air", StateCategory::Off),
-            false => StateValue::new("On ground", StateCategory::On),
-        });
+        let values = flying.into_iter().map(on_ground);
         states.insert(Channel::OnGround, States::from_frames(values));
     }
     let rows = table.rows.len();
@@ -337,7 +321,7 @@ fn states(table: &Table) -> BTreeMap<Channel, States> {
 
 /// A flight mode from its number, the same in all the versions of Litchi while its name changes:
 /// "NAVI", "WP" and "F-WP" are one mode
-fn flight_mode(code: f64, name: &str) -> StateValue {
+pub(crate) fn flight_mode(code: f64, name: &str) -> StateValue {
     // Positioned by the camera below, without satellites: under the number of P-GPS
     if name.to_ascii_lowercase().contains("opti") {
         return StateValue::new("OPTI", StateCategory::Positioning);

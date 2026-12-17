@@ -11,6 +11,8 @@ use dronerefly_model::FlightLog;
 pub mod airdata;
 #[cfg(feature = "dji")]
 pub mod dji;
+#[cfg(feature = "dronedeploy")]
+pub mod dronedeploy;
 #[cfg(feature = "dji")]
 pub mod keychains;
 #[cfg(feature = "litchi")]
@@ -100,6 +102,8 @@ pub fn importers() -> Vec<&'static dyn Importer> {
         &airdata::AirdataImporter,
         #[cfg(feature = "litchi")]
         &litchi::LitchiImporter,
+        #[cfg(feature = "dronedeploy")]
+        &dronedeploy::DroneDeployImporter,
     ]
 }
 

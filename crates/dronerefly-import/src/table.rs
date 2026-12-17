@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::{NaiveDateTime, TimeDelta};
-use dronerefly_model::{Channel, Quantity, Series, Timeline};
+use dronerefly_model::{Channel, Quantity, Series, StateCategory, StateValue, Timeline};
 
 use crate::ImportError;
 
@@ -17,17 +17,21 @@ pub(crate) struct Table {
 impl Table {
     pub(crate) fn read(bytes: &[u8]) -> Result<Self, ImportError> {
         let text = String::from_utf8_lossy(bytes);
-        let mut reader = csv::ReaderBuilder::new()
+        let reader = csv::ReaderBuilder::new()
             .flexible(true)
             .trim(csv::Trim::All)
             .from_reader(text.trim_start_matches('\u{feff}').as_bytes());
+        Table::from_csv(reader)
+    }
+
+    pub(crate) fn from_csv(mut reader: csv::Reader<&[u8]>) -> Result<Self, ImportError> {
         let parse = |error: csv::Error| ImportError::Parse(error.to_string());
         let header = reader.headers().map_err(parse)?.clone();
         let mut columns = HashMap::new();
         for (place, name) in header.iter().enumerate() {
             let name = name.to_ascii_lowercase();
             let (name, unit) = match name.split_once('(') {
-                Some((name, unit)) => (name, unit.trim_end_matches(')')),
+                Some((name, unit)) => (name.trim_end(), unit.trim_end_matches(')')),
                 None => (name.as_str(), ""),
             };
             // Some have two columns of the same name: the sticks, their raw values and in percent;
@@ -43,24 +47,33 @@ impl Table {
             return Err(ImportError::Parse("the file has no rows".to_owned()));
         }
         let mut table = Table { columns, rows };
-        // Some rows aren't in the order of their times, and one without time has no place
-        let times = table.times().unwrap_or_default();
+        table.sort()?;
+        Ok(table)
+    }
+
+    /// Puts the rows in the order of their times, which some aren't in, without those that have none
+    pub(crate) fn sort(&mut self) -> Result<(), ImportError> {
+        let times = self.times();
         let mut order: Vec<usize> = (0..times.len()).filter(|&i| !times[i].is_nan()).collect();
         if order.is_empty() {
             return Err(ImportError::Parse("the rows have no time".to_owned()));
         }
         order.sort_by(|&a, &b| times[a].total_cmp(&times[b]));
-        table.rows = order.iter().map(|&row| table.rows[row].clone()).collect();
-        Ok(table)
+        self.rows = order.iter().map(|&row| self.rows[row].clone()).collect();
+        Ok(())
     }
 
     /// Milliseconds of each row, NaN where it has none: from its date in a file without times
-    pub(crate) fn times(&self) -> Option<Vec<f64>> {
-        self.numbers("time").or_else(|| {
+    pub(crate) fn times(&self) -> Vec<f64> {
+        let elapsed = self.numbers("elapsed time");
+        let seconds = elapsed.map(|v| v.into_iter().map(|v| v * 1000.0).collect());
+        let dated = || {
             let millis = |text| date(text).map(|date| date.and_utc().timestamp_millis() as f64);
             let dates = self.texts("datetime")?;
             Some(dates.map(|text| millis(text).unwrap_or(f64::NAN)).collect())
-        })
+        };
+        let times = self.numbers("time").or(seconds).or_else(dated);
+        times.unwrap_or_else(|| vec![f64::NAN; self.rows.len()])
     }
 
     /// The texts of a column, empty where it has none
@@ -75,7 +88,9 @@ impl Table {
 
     /// The numbers of a column, NaN where it has none
     pub(crate) fn numbers(&self, name: &str) -> Option<Vec<f64>> {
-        let number = |text: &str| text.parse().ok().filter(|v: &f64| v.is_finite());
+        let finite = |text: &str| text.parse().ok().filter(|v: &f64| v.is_finite());
+        // Some phones write the decimals after a comma, as their language does
+        let number = |text: &str| finite(text).or_else(|| finite(&text.replacen(',', ".", 1)));
         Some(
             self.texts(name)?
                 .map(|text| number(text).unwrap_or(f64::NAN))
@@ -92,10 +107,10 @@ impl Table {
             "mph" => |v| v * 0.44704,
             "km/h" | "kmh" | "kmph" | "kph" => |v| v / 3.6,
             "knots" | "kn" => |v| v * 1852.0 / 3600.0,
-            "f" => |v| (v - 32.0) / 1.8,
-            "ma" => |v| v / 1000.0,
-            "" | "meters" | "meter" | "m" | "m/s" | "mps" | "c" | "v" | "a" | "degrees" | "deg"
-            | "percent" => |v| v,
+            "f" | "fahrenheit" => |v| (v - 32.0) / 1.8,
+            "ma" | "mv" => |v| v / 1000.0,
+            "" | "meters" | "meter" | "m" | "m/s" | "mps" | "c" | "celsius" | "v" | "a"
+            | "degrees" | "deg" | "percent" => |v| v,
             _ => return None,
         };
         Some(self.numbers(name)?.into_iter().map(to_model).collect())
@@ -108,7 +123,7 @@ impl Table {
 
     /// The times from 0, and the date they start
     pub(crate) fn timeline(&self) -> Timeline {
-        let mut ms = self.times().unwrap_or_default();
+        let mut ms = self.times();
         // Some flights start later than 0: their times count from when the aircraft was turned on
         let first = ms.first().copied().unwrap_or_default();
         ms.iter_mut().for_each(|ms| *ms -= first);
@@ -153,7 +168,9 @@ impl Table {
 
 /// A date as the files write them, with or without its milliseconds
 pub(crate) fn date(text: &str) -> Option<NaiveDateTime> {
-    NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.f").ok()
+    ["%Y-%m-%d %H:%M:%S%.f", "%m/%d/%Y %H:%M:%S%.f"]
+        .into_iter()
+        .find_map(|format| NaiveDateTime::parse_from_str(text, format).ok())
 }
 
 /// Adds a channel, unless it has no value at all
@@ -178,6 +195,34 @@ pub(crate) fn without_zeros(mut values: Vec<f64>) -> Vec<f64> {
         *value = f64::NAN;
     }
     values
+}
+
+/// Volts from volts or millivolts, missing where they are 0: no battery is near 100 V
+pub(crate) fn volts(values: Option<Vec<f64>>) -> Option<Vec<f64>> {
+    let values = without_zeros(values?).into_iter();
+    Some(
+        values
+            .map(|v| if v > 100.0 { v / 1000.0 } else { v })
+            .collect(),
+    )
+}
+
+/// Headings from 0 to 360
+pub(crate) fn headings(values: Option<Vec<f64>>) -> Option<Vec<f64>> {
+    Some(values?.into_iter().map(|v| v.rem_euclid(360.0)).collect())
+}
+
+/// The values but for their sign: a speed positive down, a current negative when discharging
+pub(crate) fn negated(values: Option<Vec<f64>>) -> Option<Vec<f64>> {
+    Some(values?.into_iter().map(|v| 0.0 - v).collect())
+}
+
+/// The state of [`Channel::OnGround`], from whether the aircraft flies
+pub(crate) fn on_ground(flying: bool) -> StateValue {
+    match flying {
+        true => StateValue::new("In air", StateCategory::Off),
+        false => StateValue::new("On ground", StateCategory::On),
+    }
 }
 
 /// The rows where a mark appears

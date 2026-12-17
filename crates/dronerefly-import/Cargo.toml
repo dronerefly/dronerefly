@@ -9,13 +9,15 @@ edition.workspace = true
 publish = false
 
 [features]
-default = ["airdata", "dji", "litchi"]
+default = ["airdata", "dji", "dronedeploy", "litchi"]
 # The CSV Airdata makes of a flight
 airdata = ["dep:csv"]
 # DJI flight records (.txt), read by dji-log-parser
 dji = ["dep:dji-log-parser"]
 # The CSV Litchi records on the phone: the numbers of its flight modes are DJI's
 litchi = ["airdata", "dji"]
+# The logs of DroneDeploy's app (.log)
+dronedeploy = ["litchi", "dep:serde_json"]
 # Keychains fetched from the DJI API with the user's key
 dji-api = ["dji"]
 
@@ -24,6 +26,7 @@ chrono = { workspace = true }
 csv = { workspace = true, optional = true }
 dji-log-parser = { workspace = true, optional = true }
 dronerefly-model.workspace = true
+serde_json = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [dev-dependencies]
