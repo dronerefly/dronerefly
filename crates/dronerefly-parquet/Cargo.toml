@@ -1,0 +1,25 @@
+[package]
+name = "dronerefly-parquet"
+version = "0.1.0"
+description = "The flight file, .refly: a flight of the model in Parquet, written and read back"
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+edition.workspace = true
+publish = false
+
+[features]
+default = ["read", "write"]
+# Apart, as each weighs about as much on the web
+read = []
+write = []
+
+[dependencies]
+bytes.workspace = true
+chrono.workspace = true
+dronerefly-model.workspace = true
+parquet.workspace = true
+serde = { workspace = true, features = ["derive"] }
+# Numbers read back to the last bit
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+thiserror.workspace = true

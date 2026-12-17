@@ -1326,6 +1326,7 @@ fn meta(log: &DJILog, frames: &[Frame]) -> LogMeta {
             format: DjiImporter.format().to_owned(),
             format_version: Some(log.version.to_string()),
             importer: crate::IMPORTER.to_owned(),
+            sha256: None,
         },
         aircraft: Aircraft {
             name: text(&details.aircraft_name),

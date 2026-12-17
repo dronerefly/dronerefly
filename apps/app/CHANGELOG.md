@@ -107,3 +107,4 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - Icons of the layouts: chosen among 30 from a layout's menu, in the place of its template's
 - App of the flight: DJI Pilot and the other DJI apps are named in the details, and the DJI logs of other apps, such as Dronelink, are told as those of a third-party app
 - Distance flown: found from the positions where they show that the speed is wrong, as on an aircraft carried by the wind, in the flights whose log doesn't tell it
+- Flight files: a flight exports whole to a `.refly` file, which opens again like a log without a DJI key, and which the tools that read Parquet read too; without its serial numbers when they are hidden

@@ -1,7 +1,7 @@
 [package]
 name = "dronerefly-export"
 version = "0.1.0"
-description = "Exports of a flight of the model: GPX, KML, GeoJSON and CSV, with no log format"
+description = "Exports of a flight of the model: flight file, GPX, KML, GeoJSON and CSV, with no log format"
 authors.workspace = true
 repository.workspace = true
 license.workspace = true
@@ -12,6 +12,7 @@ publish = false
 chrono.workspace = true
 csv.workspace = true
 dronerefly-model.workspace = true
+dronerefly-parquet = { workspace = true, features = ["write"] }
 geojson.workspace = true
 kml.workspace = true
 serde_json.workspace = true

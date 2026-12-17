@@ -9,6 +9,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+base64.workspace = true
 dronerefly-export.workspace = true
 dronerefly-import.workspace = true
 dronerefly-model.workspace = true

@@ -22,7 +22,7 @@ mod session;
 
 pub use channels::Channels;
 pub use dronerefly_import::Source;
-pub use registry::{command, commands, waiting};
+pub use registry::{command, commands, exported, waiting};
 pub use session::{work, Changes, MaybeSend, Session};
 
 /// A call of a command

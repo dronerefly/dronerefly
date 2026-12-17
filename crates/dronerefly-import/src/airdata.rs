@@ -60,6 +60,7 @@ impl Importer for AirdataImporter {
                     format: self.format().to_owned(),
                     format_version: None,
                     importer: IMPORTER.to_owned(),
+                    sha256: None,
                 },
                 ..LogMeta::default()
             },

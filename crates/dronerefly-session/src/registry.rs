@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use base64::prelude::{Engine, BASE64_STANDARD};
 use dronerefly_export::Format;
 use dronerefly_import::dji::Keychains;
 use dronerefly_import::{ImportError, KeychainError, Opened};
@@ -64,7 +65,7 @@ static COMMANDS: &[Command] = &[
         spec: CommandSpec {
         id: "flight_export",
         title: "Export the flight",
-        summary: "The open flight as a file for other tools: its track in GPX, KML or GeoJSON, or all its channels in CSV, one row per frame, with the ground's once the host gave them. Returns the file's content and extension, for the caller to save.",
+        summary: "The open flight as a file: whole in a flight file (refly), to open again, or for other tools its track in GPX, KML or GeoJSON, or all its channels in CSV, one row per frame, with the ground's once the host gave them. Returns the file's content, its encoding (`utf8`, or `base64` for a flight file) and its extension, for the caller to save.",
         effects: READ.union(Effects::LOG_CONTENT),
         requires: Requires::OpenFlight,
         params: || {
@@ -74,7 +75,7 @@ static COMMANDS: &[Command] = &[
                     "format": { "type": "string", "enum": Format::ALL.map(Format::id) },
                     "name": { "type": "string", "description": "Name of the track, in GPX and KML; the aircraft's by default" },
                     "channels": { "type": "array", "items": { "type": "string" }, "description": "In CSV, only these channels, by id, in this order; all of them by default" },
-                    "serials": { "type": "boolean", "description": "Whether the serial numbers of the aircraft and its camera are in the file (GeoJSON); true by default" }
+                    "serials": { "type": "boolean", "description": "Whether the serial numbers are in the file (flight file, GeoJSON); true by default" }
                 },
                 "required": ["format"]
             })
@@ -440,7 +441,7 @@ fn import_error(name: &str, error: &ImportError) -> CommandError {
             ErrorCode::UnknownFormat,
             format!("the format of {name} isn't known"),
         )
-        .with_fix("Open a DJI flight record (.txt), a flight from Litchi or Airdata (.csv), a DroneDeploy log (.log), or a flight from Parrot (.pud, .json, .gutma)."),
+        .with_fix("Open a DJI flight record (.txt), a flight from Litchi or Airdata (.csv), a DroneDeploy log (.log), a flight from Parrot (.pud, .json, .gutma), or a flight file (.refly)."),
         ImportError::NeedsKeychains => waiting(&KeychainError::NoKey),
         error => CommandError::new(ErrorCode::Parse, format!("{name} can't be read: {error}")),
     }
@@ -451,7 +452,7 @@ fn flight_export(session: &Session, call: Call) -> Result<Work, CommandError> {
     let format = Format::from_id(required_string(&call.params, "format")?).ok_or_else(|| {
         CommandError::new(
             ErrorCode::InvalidParams,
-            "`format` must be gpx, kml, geojson or csv",
+            "`format` must be refly, gpx, kml, geojson or csv",
         )
     })?;
     let log = Arc::clone(flight(session));
@@ -521,23 +522,48 @@ fn flight_export(session: &Session, call: Call) -> Result<Work, CommandError> {
         };
         let log = merged.as_ref().unwrap_or(&log);
         let content = match (format, &channels) {
-            (Format::Csv, Some(channels)) => dronerefly_export::csv_of(log, Some(channels))
-                .map_err(|error| error.to_string())
-                .and_then(|bytes| String::from_utf8(bytes).map_err(|error| error.to_string())),
+            (Format::Csv, Some(channels)) => {
+                dronerefly_export::csv_of(log, Some(channels)).map_err(|error| error.to_string())
+            }
+            (Format::Refly, _) if !serials => {
+                format.content(&dronerefly_export::without_serials(log), &name)
+            }
             (Format::GeoJson, _) if !serials => {
                 let mut properties = dronerefly_export::properties(log);
                 dronerefly_export::leave_out_serials(&mut properties);
-                Ok(dronerefly_export::geojson(log, properties).to_string())
+                Ok(dronerefly_export::geojson(log, properties)
+                    .to_string()
+                    .into_bytes())
             }
             _ => format.content(log, &name),
         }
+        .and_then(|bytes| match format.is_text() {
+            true => String::from_utf8(bytes).map_err(|error| error.to_string()),
+            false => Ok(BASE64_STANDARD.encode(bytes)),
+        })
         .map_err(|error| {
             CommandError::new(ErrorCode::Internal, format!("the export failed: {error}"))
         })?;
         Ok(Box::new(move |_: &mut Session| {
-            Ok(json!({ "format": format.id(), "extension": format.id(), "content": content }))
+            Ok(json!({
+                "format": format.id(),
+                "extension": format.id(),
+                "encoding": if format.is_text() { "utf8" } else { "base64" },
+                "content": content,
+            }))
         }) as crate::Apply)
     }))
+}
+
+/// The format and the bytes of the file `flight_export` gave, to save
+pub fn exported(export: &Value) -> Option<(Format, Vec<u8>)> {
+    let format = Format::from_id(export["format"].as_str()?)?;
+    let content = export["content"].as_str()?;
+    let bytes = match export["encoding"].as_str() {
+        Some("base64") => BASE64_STANDARD.decode(content).ok()?,
+        _ => content.as_bytes().to_vec(),
+    };
+    Some((format, bytes))
 }
 
 fn flight_summary(session: &mut Session, _call: &Call) -> Result<Value, CommandError> {

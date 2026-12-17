@@ -5,6 +5,8 @@ use dronerefly_model::FlightLog;
 /// A format a flight exports to
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
+    /// The flight file
+    Refly,
     Gpx,
     Kml,
     GeoJson,
@@ -12,11 +14,18 @@ pub enum Format {
 }
 
 impl Format {
-    pub const ALL: [Format; 4] = [Format::Gpx, Format::Kml, Format::GeoJson, Format::Csv];
+    pub const ALL: [Format; 5] = [
+        Format::Refly,
+        Format::Gpx,
+        Format::Kml,
+        Format::GeoJson,
+        Format::Csv,
+    ];
 
     /// The format's id, also the file's extension
     pub fn id(self) -> &'static str {
         match self {
+            Format::Refly => "refly",
             Format::Gpx => "gpx",
             Format::Kml => "kml",
             Format::GeoJson => "geojson",
@@ -29,18 +38,26 @@ impl Format {
     }
 
     /// The content of the file of a flight; `name` names the track in GPX and KML
-    pub fn content(self, flight: &FlightLog, name: &str) -> Result<String, String> {
-        let text = |bytes: Vec<u8>| String::from_utf8(bytes).map_err(|error| error.to_string());
+    pub fn content(self, flight: &FlightLog, name: &str) -> Result<Vec<u8>, String> {
         match self {
-            Format::Gpx => Ok(crate::gpx(flight, name)),
-            Format::Kml => text(crate::kml(flight, name).map_err(|error| error.to_string())?),
-            Format::GeoJson => Ok(crate::geojson(flight, crate::properties(flight)).to_string()),
-            Format::Csv => text(crate::csv(flight).map_err(|error| error.to_string())?),
+            Format::Refly => crate::refly(flight).map_err(|error| error.to_string()),
+            Format::Gpx => Ok(crate::gpx(flight, name).into_bytes()),
+            Format::Kml => crate::kml(flight, name).map_err(|error| error.to_string()),
+            Format::GeoJson => Ok(crate::geojson(flight, crate::properties(flight))
+                .to_string()
+                .into_bytes()),
+            Format::Csv => crate::csv(flight).map_err(|error| error.to_string()),
         }
+    }
+
+    /// Whether the content is text, rather than bytes
+    pub fn is_text(self) -> bool {
+        self != Format::Refly
     }
 
     pub fn title(self) -> &'static str {
         match self {
+            Format::Refly => "Refly",
             Format::Gpx => "GPX",
             Format::Kml => "KML",
             Format::GeoJson => "GeoJSON",
@@ -51,6 +68,7 @@ impl Format {
     /// What it holds, and what for
     pub fn detail(self) -> &'static str {
         match self {
+            Format::Refly => "The whole flight, to open again",
             Format::Gpx => "Track with times and speed, to geotag photos",
             Format::Kml => "Track in 3D, for Google Earth",
             Format::GeoJson => "Track and summary, for maps and GIS",

@@ -33,6 +33,10 @@ pub struct Source {
     pub format_version: Option<String>,
     /// Name and version of the importer, which change when it improves
     pub importer: String,
+    /// SHA-256 of the file of the log, in hexadecimal: the same flight has the same wherever it
+    /// was opened, and keeps it in a flight file
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

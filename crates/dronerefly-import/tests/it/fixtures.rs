@@ -9,11 +9,11 @@ use dronerefly_import::{ImportContext, ImportError, Importer, Needs};
 use dronerefly_model::{EventKind, FlightLog, Severity};
 use serde_json::{json, Value};
 
-fn fixtures() -> PathBuf {
+pub fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures")
 }
 
-fn import(name: &str) -> FlightLog {
+pub fn import(name: &str) -> FlightLog {
     let bytes = fs::read(fixtures().join(format!("{name}.txt"))).unwrap();
     let keychains: Option<Keychains> = fs::read(fixtures().join(format!("{name}.keychains.json")))
         .ok()

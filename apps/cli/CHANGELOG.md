@@ -6,6 +6,7 @@ Changes of the `dronerefly` CLI. Each version reads the logs with the `dji-log-p
 
 ### Added
 
+- `--refly <FILE>`, the whole flight in a flight file, in Parquet: its channels, states, events and metadata, which the app opens again without keychains.
 - The CSV has a `CAMERA.continuesSeries` column, true when the photo of the row is in the same burst or exposure bracket as the photo before it.
 - The CSV has the `APP.status` and `APP.statusLevel` columns for the logs of the recent apps: the status bar of the app, such as "In flight", and its level, from 1 to 3, the higher the more serious.
 

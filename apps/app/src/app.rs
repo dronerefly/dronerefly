@@ -570,16 +570,13 @@ impl ViewerApp {
             }
             ("flight_export", Ok(export)) => {
                 self.activity = None;
-                let format = Export::ALL
-                    .into_iter()
-                    .find(|format| export["format"] == format.id());
-                if let (Some(format), Some(content)) = (format, export["content"].as_str()) {
+                if let Some((format, content)) = dronerefly_session::exported(export) {
                     let log = self.flight_name.as_deref().unwrap_or_default();
                     let save = files::save(
                         format.file_name(log),
                         format.title(),
                         format.id(),
-                        content.as_bytes().to_vec(),
+                        content,
                     );
                     self.jobs.spawn(async move { Done::Exported(save.await) });
                 }

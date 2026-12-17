@@ -1,5 +1,5 @@
-//! Exports of a flight of the model, for other tools: its track in GPX, KML and GeoJSON, and all
-//! its channels in CSV. They read the model only, whatever the log's format, and are shared by the
+//! Exports of a flight of the model: whole in a flight file, to open again, and for other tools its
+//! track in GPX, KML and GeoJSON, and all its channels in CSV. They read the model only, whatever the log's format, and are shared by the
 //! CLI and the viewer.
 
 mod csv;
@@ -7,12 +7,14 @@ mod format;
 mod geojson;
 mod gpx;
 mod kml;
+mod refly;
 
 pub use csv::{csv, csv_of};
 pub use format::Format;
 pub use geojson::{geojson, leave_out_serials, properties};
 pub use gpx::gpx;
 pub use kml::kml;
+pub use refly::{refly, without_serials};
 
 #[cfg(test)]
 pub(crate) mod tests {

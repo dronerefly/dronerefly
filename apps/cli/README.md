@@ -65,6 +65,7 @@ Several exports can be written in one run:
 |---|---|
 | `-o, --output frames.json` | Frames in JSON. Without this option, they go to stdout when no other export is given |
 | `-r, --raw` | Raw records instead of frames in the JSON output |
+| `--refly flight.refly` | The whole flight in a flight file, in Parquet: DroneRefly opens it again without keychains, DuckDB and pandas read it |
 | `-c, --csv frames.csv` | Frames in CSV, one column per field |
 | `-g, --geojson track.json` | Flight track in GeoJSON, with the details of the flight and the date and time of each position (`coordTimes`) |
 | `-k, --kml track.kml` | Flight track in KML |

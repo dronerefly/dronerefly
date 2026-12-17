@@ -9,7 +9,7 @@ edition.workspace = true
 publish = false
 
 [features]
-default = ["airdata", "dji", "dronedeploy", "gutma", "litchi", "parrot"]
+default = ["airdata", "dji", "dronedeploy", "flight-file", "gutma", "litchi", "parrot"]
 # The CSV Airdata makes of a flight
 airdata = ["dep:csv"]
 # DJI flight records (.txt), read by dji-log-parser
@@ -18,6 +18,8 @@ dji = ["dep:dji-log-parser"]
 litchi = ["airdata", "dji"]
 # The logs of DroneDeploy's app (.log)
 dronedeploy = ["litchi", "dep:serde_json"]
+# Our own flight files (.refly)
+flight-file = ["dep:dronerefly-parquet"]
 # The flight logs in GUTMA's format (.gutma), which Parrot's recent aircraft write
 gutma = ["airdata", "dep:serde_json"]
 # The flights of Parrot's apps (.pud, .json)
@@ -30,9 +32,13 @@ chrono = { workspace = true }
 csv = { workspace = true, optional = true }
 dji-log-parser = { workspace = true, optional = true }
 dronerefly-model.workspace = true
+dronerefly-parquet = { workspace = true, features = ["read"], optional = true }
 serde_json = { workspace = true, optional = true }
+sha2.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+dronerefly-parquet = { workspace = true, features = ["read", "write"] }
 insta = { workspace = true, features = ["json"] }
+pollster.workspace = true
 serde_json.workspace = true

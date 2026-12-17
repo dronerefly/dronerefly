@@ -300,7 +300,7 @@ fn empty_state(app: &mut ViewerApp, ui: &mut Ui) {
     painter.text(
         center + Vec2::new(0.0, 8.0),
         Align2::CENTER_CENTER,
-        "Drop or choose a flight: a DJI record (.txt), a CSV from Litchi or Airdata, a DroneDeploy log (.log), or a flight from Parrot (.pud, .json, .gutma).",
+        "Drop or choose a flight: a DJI record (.txt), a CSV from Litchi or Airdata, a DroneDeploy log (.log), a flight from Parrot (.pud, .json, .gutma), or a flight file (.refly).",
         theme::body(14.0),
         theme::ink_3(),
     );

@@ -116,6 +116,13 @@ fn corpus() {
             "a channel its id doesn't give back",
         );
 
+        if let Some(difference) = crate::flight_file::difference(&log) {
+            check(
+                false,
+                &format!("{difference} when read back from its flight file"),
+            );
+        }
+
         // The cells of each battery: a pack's own, or the whole battery's
         let cells: Vec<_> = log
             .meta

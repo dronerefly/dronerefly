@@ -4,6 +4,7 @@ mod gpx;
 mod image;
 mod json;
 mod kml;
+mod refly;
 mod rrd;
 
 pub use csv::CSVExporter;
@@ -12,6 +13,7 @@ pub use gpx::GpxExporter;
 pub use image::ImageExporter;
 pub use json::JsonExporter;
 pub use kml::KmlExporter;
+pub use refly::ReflyExporter;
 pub use rrd::RrdExporter;
 
 #[cfg(test)]

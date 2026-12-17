@@ -7,7 +7,7 @@ use dji_log_parser::DJILog;
 use dronerefly_model::FlightLog;
 use exporters::{
     CSVExporter, GeoJsonExporter, GpxExporter, ImageExporter, JsonExporter, KmlExporter,
-    RrdExporter,
+    ReflyExporter, RrdExporter,
 };
 use std::error::Error;
 use std::fs;
@@ -35,6 +35,11 @@ pub(crate) struct Cli {
     /// Extract thumbnails (use %d for sequence, e.g., thumb%d.jpeg)
     #[arg(short, long)]
     thumbnails: Option<String>,
+
+    /// Generate a flight file (.refly): the whole flight in Parquet, which DroneRefly opens again
+    /// without keychains
+    #[arg(long, value_name = "FILE")]
+    refly: Option<String>,
 
     /// Generate GeoJSON file
     #[arg(short, long)]
@@ -91,6 +96,7 @@ impl Cli {
     fn has_other_exports(&self) -> bool {
         self.images.is_some()
             || self.thumbnails.is_some()
+            || self.refly.is_some()
             || self.geojson.is_some()
             || self.kml.is_some()
             || self.gpx.is_some()
@@ -132,6 +138,7 @@ fn main() -> ExitCode {
 fn run(args: Cli) -> Result<(), Box<dyn Error>> {
     let bytes = fs::read(&args.filepath)
         .map_err(|error| format!("unable to read {}: {error}", args.filepath))?;
+    let hash = dronerefly_import::sha256(&bytes);
     let parser = DJILog::from_bytes(bytes)
         .map_err(|error| format!("unable to parse {}: {error}", args.filepath))?;
     if parser.is_truncated {
@@ -152,11 +159,13 @@ fn run(args: Cli) -> Result<(), Box<dyn Error>> {
 
     // Built from the records above rather than with parser.frames(), which would parse the log again
     let frames = records_to_frames(&records, parser.details.clone());
-    let flight = dronerefly_import::dji::flight_log(&parser, &frames)?;
+    let mut flight = dronerefly_import::dji::flight_log(&parser, &frames)?;
+    flight.meta.source.sha256 = Some(hash);
 
     let exporters: Vec<Box<dyn Exporter>> = vec![
         Box::new(JsonExporter),
         Box::new(ImageExporter),
+        Box::new(ReflyExporter),
         Box::new(GeoJsonExporter),
         Box::new(KmlExporter),
         Box::new(GpxExporter),

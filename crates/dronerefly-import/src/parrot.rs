@@ -165,6 +165,7 @@ fn meta(about: &Value, format: &str) -> LogMeta {
             format: format.to_owned(),
             format_version: text("version"),
             importer: IMPORTER.to_owned(),
+            sha256: None,
         },
         aircraft: Aircraft {
             name: None,

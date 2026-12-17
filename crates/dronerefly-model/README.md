@@ -553,6 +553,7 @@ What the log says once. Every field MAY be missing.
 | `source.format` | text | The format of the log |
 | `source.format_version` | text | Its version |
 | `source.importer` | text | The producer and its version |
+| `source.sha256` | text | SHA-256 of the file of the log, in lower case hexadecimal: it tells the flight from any other |
 | `aircraft.name` | text | The name its owner gave it |
 | `aircraft.manufacturer` | text | Its maker: "DJI" |
 | `aircraft.model` | text | Its commercial name, without the maker: "Mini 4 Pro" |

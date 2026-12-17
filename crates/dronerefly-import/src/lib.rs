@@ -13,6 +13,8 @@ pub mod airdata;
 pub mod dji;
 #[cfg(feature = "dronedeploy")]
 pub mod dronedeploy;
+#[cfg(feature = "flight-file")]
+pub mod flight_file;
 #[cfg(feature = "gutma")]
 pub mod gutma;
 #[cfg(feature = "dji")]
@@ -112,6 +114,8 @@ pub fn importers() -> Vec<&'static dyn Importer> {
         &parrot::ParrotImporter,
         #[cfg(feature = "gutma")]
         &gutma::GutmaImporter,
+        #[cfg(feature = "flight-file")]
+        &flight_file::FlightFileImporter,
     ]
 }
 
@@ -123,6 +127,15 @@ pub fn importer_for(name: &str, head: &[u8]) -> Option<&'static dyn Importer> {
         .filter(|(confidence, _)| *confidence > Confidence::No)
         .max_by_key(|(confidence, _)| *confidence)
         .map(|(_, importer)| importer)
+}
+
+/// SHA-256 of a file, in hexadecimal: what tells a log from any other, see
+/// [`dronerefly_model::Source::sha256`]
+pub fn sha256(bytes: &[u8]) -> String {
+    use sha2::Digest;
+
+    let hash = sha2::Sha256::digest(bytes);
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// What opening a file gave
@@ -139,7 +152,8 @@ pub enum Opened {
 }
 
 /// Opens a file: finds its importer, gets what it needs from the provider (unless `known`
-/// keychains are given), and imports it
+/// keychains are given), and imports it. The flight keeps the hash of its file, or that of the log a
+/// flight file was made from.
 #[cfg(feature = "dji")]
 pub async fn open(
     source: &Source,
@@ -161,7 +175,9 @@ pub async fn open(
     let ctx = ImportContext {
         keychains: keychains.clone(),
     };
-    let log = importer.import(&source.bytes, &ctx)?;
+    let mut log = importer.import(&source.bytes, &ctx)?;
+    let hash = &mut log.meta.source.sha256;
+    hash.get_or_insert_with(|| sha256(&source.bytes));
     Ok(Opened::Flight {
         log: Box::new(log),
         keychains,

@@ -304,6 +304,29 @@ fn the_flight_exports_in_each_format() {
 }
 
 #[test]
+fn a_flight_file_opens_again_as_the_flight_it_was() {
+    let mut session = open();
+    let flight = Arc::clone(session.flight().unwrap());
+    assert!(flight.meta.aircraft.serial.is_some());
+    for serials in [true, false] {
+        let params = json!({ "format": "refly", "serials": serials });
+        let export = run(&mut session, "flight_export", params);
+        assert_eq!(export["encoding"], "base64");
+        let (format, bytes) = dronerefly_session::exported(&export).unwrap();
+        let mut other = self::session();
+        let call = Call::new("flight_open", json!({})).with_source(Source {
+            name: format.file_name("log.txt"),
+            bytes,
+        });
+        block_on(other.run(call)).unwrap();
+        let again = other.flight().unwrap();
+        assert_eq!(again.summary, flight.summary);
+        assert_eq!(again.events, flight.events);
+        assert_eq!(again.meta.aircraft.serial.is_some(), serials);
+    }
+}
+
+#[test]
 fn the_journal_tells_what_changed_once() {
     let mut session = open();
     let opened = session.changes();

@@ -3,17 +3,19 @@
 Flight log analysis for drones: an app on the desktop and in the browser, a player that other apps
 embed, and a CLI. DJI logs are read by [dji-log-parser](https://github.com/dronerefly/dji-log-parser), also those
 of the apps built on DJI's SDK, such as Dronelink. The flights of Litchi and those exported from Airdata, both in CSV,
-the logs of DroneDeploy, the flights of Parrot's apps and the logs in GUTMA's open format open too.
+the logs of DroneDeploy, the flights of Parrot's apps and the logs in GUTMA's open format open too, as do
+our own flight files (`.refly`).
 
 | Path                           | Package                 | What it is                                                     |
 |--------------------------------|-------------------------|----------------------------------------------------------------|
 | `apps/app`                     | `dronerefly-app`        | DroneRefly, the app (shown as Refly): desktop and web          |
-| `apps/cli`                     | `dronerefly-cli`        | The `dronerefly` command: JSON, CSV, GPX, KML, GeoJSON, Rerun  |
+| `apps/cli`                     | `dronerefly-cli`        | The `dronerefly` command: `.refly`, JSON, CSV, GPX, KML, GeoJSON, Rerun |
 | `crates/dronerefly-player`     | `dronerefly-player`     | The player as a widget an app embeds, on egui                  |
 | `crates/dronerefly-player-js`  | `dronerefly-player-js`  | The player as a JavaScript library                             |
 | `crates/dronerefly-session`    | `dronerefly-session`    | The session of one flight and its commands                     |
 | `crates/dronerefly-import`     | `dronerefly-import`     | Importers of flight logs into the model                        |
-| `crates/dronerefly-export`     | `dronerefly-export`     | GPX, KML, GeoJSON and CSV exports of the model                 |
+| `crates/dronerefly-parquet`    | `dronerefly-parquet`    | The flight file, `.refly`: a flight of the model in Parquet    |
+| `crates/dronerefly-export`     | `dronerefly-export`     | Flight file, GPX, KML, GeoJSON and CSV exports of the model    |
 | `crates/dronerefly-map`        | `dronerefly-map`        | The map in 3D, lines and models over it, as a renderer draws   |
 | `crates/dronerefly-map-wgpu`   | `dronerefly-map-wgpu`   | The map drawn with wgpu                                        |
 | `crates/dronerefly-map-text`   | `dronerefly-map-text`   | The names of the map, written with epaint                      |

@@ -23,9 +23,10 @@ use serde_json::Value;
 /// be added here, or `layers` fails.
 const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly-model", Layer::Core(0)),
-    ("dronerefly-import", Layer::Core(1)),
-    ("dronerefly-export", Layer::Core(1)),
-    ("dronerefly-session", Layer::Core(2)),
+    ("dronerefly-parquet", Layer::Core(1)),
+    ("dronerefly-import", Layer::Core(2)),
+    ("dronerefly-export", Layer::Core(2)),
+    ("dronerefly-session", Layer::Core(3)),
     ("dronerefly-map", Layer::Core(0)),
     ("dronerefly-flight-map", Layer::Core(1)),
     ("dronerefly-map-text", Layer::Render),
@@ -40,6 +41,7 @@ const LAYERS: &[(&str, Layer)] = &[
 /// Crates that must build for the browser
 const WASM: &[&str] = &[
     "dronerefly-model",
+    "dronerefly-parquet",
     "dronerefly-import",
     "dronerefly-export",
     "dronerefly-session",
@@ -471,7 +473,7 @@ mod tests {
         let graph = graph(&[("dronerefly-model", "dronerefly-import")]);
         assert_eq!(
             violations(&graph),
-            ["dronerefly-model (layer 0) depends on dronerefly-import (layer 1)"]
+            ["dronerefly-model (layer 0) depends on dronerefly-import (layer 2)"]
         );
     }
 
@@ -483,7 +485,7 @@ mod tests {
         ]);
         assert_eq!(
             violations(&graph),
-            ["dronerefly-import (layer 1) depends on the UI crate egui"]
+            ["dronerefly-import (layer 2) depends on the UI crate egui"]
         );
     }
 
