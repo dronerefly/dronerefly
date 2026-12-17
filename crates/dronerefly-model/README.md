@@ -567,8 +567,21 @@ These rules make two programs find the same results in the same flight. They nee
 
 ### In the air
 
-A frame is in the air when `on_ground` is not `on`, and `motors_on` is `on` or absent. Without `on_ground`, the log can't tell:
-the air time, the takeoffs and the landings are missing. The segments in the air are then cleaned, in this order:
+A frame is in the air when `on_ground` is not `on`, and `motors_on` is `on` or absent.
+
+Without `on_ground`, the height and the speeds stand for it. A frame is then on the ground when it is in one of these cases, and
+in the air otherwise:
+
+- `height_above_takeoff` is within 0.15 m of 0, and `horizontal_speed` and `vertical_speed` are within 0.05 m/s of 0. A missing
+  value counts as 0.
+- The aircraft stands still up to the last frame, or from the first one, for 5 s or more: both speeds within 0.05 m/s of 0, and the
+  height within 0.15 m of that of the last or the first frame. The landing can be higher or lower than the takeoff. Standing still
+  in the middle of the flight is not the ground: recent aircraft hover without moving at all.
+
+Against the `on_ground` of 196 real flights, the air time found this way is within 5 s for 187 of them, and within 0.3 s for half.
+Without `height_above_takeoff` either, the log can't tell: the air time, the takeoffs and the landings are missing.
+
+The segments in the air are then cleaned, in this order:
 
 1. Merge two segments less than 1 s apart.
 2. Drop those shorter than 5 s.

@@ -147,8 +147,13 @@ impl FlightLog {
 
         let airborne = phases::airborne_segments(
             &timeline,
-            states.get(&Channel::MotorsOn),
-            states.get(&Channel::OnGround),
+            phases::Sources {
+                motors_on: states.get(&Channel::MotorsOn),
+                on_ground: states.get(&Channel::OnGround),
+                height: series.get(&Channel::HeightAboveTakeoff),
+                horizontal_speed: series.get(&Channel::HorizontalSpeed),
+                vertical_speed: series.get(&Channel::VerticalSpeed),
+            },
         );
         let phases = phases::phases(
             &timeline,

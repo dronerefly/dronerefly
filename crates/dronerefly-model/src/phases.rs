@@ -1,10 +1,10 @@
-//! Phases of a flight, from the states the aircraft reports.
+//! Phases of a flight, from the states the aircraft reports, else from its height and its speeds.
 
 use std::ops::Range;
 
 use serde::Serialize;
 
-use crate::{StateCategory, States, Timeline};
+use crate::{Series, StateCategory, States, Timeline};
 
 /// Ground shorter than this between two airborne segments is a flicker of the flag, in seconds
 const FLICKER: f64 = 1.0;
@@ -13,6 +13,27 @@ const MERGE_GROUND: f64 = 10.0;
 /// Airborne segments shorter than this are dropped, in seconds: on the corpus, the raw flag gives
 /// blips under 1.5 s at the start or the end of the logs
 const MIN_AIRBORNE: f64 = 5.0;
+
+/// Without the aircraft telling, it is in the air further than this from the takeoff's height, in
+/// meters, above or below. The logs round it to 0.1 m: 0.2 m counts
+const OFF_HEIGHT: f64 = 0.15;
+/// ... or faster than this, horizontally or vertically, in m/s. The logs round it to 0.1 m/s
+const MOVING: f64 = 0.05;
+/// Standing still this long up to the end of the log, or from its start, is the ground at any
+/// height, in seconds: the landing can be higher or lower than the takeoff. In the middle of the
+/// log it is not, as recent aircraft hover without moving at all
+const STANDING: f64 = 5.0;
+
+/// What tells whether the aircraft is in the air
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Sources<'a> {
+    pub motors_on: Option<&'a States>,
+    pub on_ground: Option<&'a States>,
+    /// Those below stand for `on_ground` in the logs without it
+    pub height: Option<&'a Series>,
+    pub horizontal_speed: Option<&'a Series>,
+    pub vertical_speed: Option<&'a Series>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -29,19 +50,19 @@ pub enum Phase {
 /// None when the log has no way to tell.
 pub(crate) fn airborne_segments(
     timeline: &Timeline,
-    motors_on: Option<&States>,
-    on_ground: Option<&States>,
+    sources: Sources,
 ) -> Option<Vec<Range<usize>>> {
     let frames = timeline.len();
-    let airborne: Vec<bool> = match (motors_on, on_ground) {
-        (_, None) => return None,
-        (motors_on, Some(on_ground)) => (0..frames)
-            .map(|i| {
-                let motors = motors_on.is_none_or(|m| is_on(m, i));
-                motors && !is_on(on_ground, i)
-            })
-            .collect(),
+    let mut airborne: Vec<bool> = match (sources.on_ground, sources.height) {
+        (Some(on_ground), _) => (0..frames).map(|i| !is_on(on_ground, i)).collect(),
+        (None, Some(height)) => off_the_ground(timeline, height, &sources),
+        (None, None) => return None,
     };
+    if let Some(motors_on) = sources.motors_on {
+        for (i, air) in airborne.iter_mut().enumerate() {
+            *air &= is_on(motors_on, i);
+        }
+    }
 
     let mut raw: Vec<Range<usize>> = Vec::new();
     let mut start = None;
@@ -74,6 +95,40 @@ pub(crate) fn airborne_segments(
     let mut segments = merge(raw, FLICKER);
     segments.retain(|segment| t(segment.end) - t(segment.start) >= MIN_AIRBORNE);
     Some(merge(segments, MERGE_GROUND))
+}
+
+/// Whether the aircraft is in the air at each frame, from its height and its speeds
+fn off_the_ground(timeline: &Timeline, height: &Series, sources: &Sources) -> Vec<bool> {
+    let frames = timeline.len();
+    // False for a missing value too
+    let faster = |speed: Option<&Series>, i| speed.is_some_and(|s| s.get(i).abs() > MOVING);
+    let moves = |i| faster(sources.horizontal_speed, i) || faster(sources.vertical_speed, i);
+    let mut airborne: Vec<bool> = (0..frames)
+        .map(|i| height.get(i).abs() > OFF_HEIGHT || moves(i))
+        .collect();
+
+    // How many frames it stands still from one end of the log, in their order
+    let stands = |order: &mut dyn Iterator<Item = usize>| {
+        let mut at = None;
+        order
+            .take_while(|&i| {
+                let here = height.get(i);
+                let at = *at.get_or_insert(here);
+                let away = (here - at).abs() > OFF_HEIGHT;
+                !moves(i) && !away
+            })
+            .count()
+    };
+    let start = stands(&mut (0..frames));
+    let end = frames - stands(&mut (0..frames).rev());
+    let t = &timeline.t;
+    if start > 0 && t[start - 1] - t[0] >= STANDING {
+        airborne[..start].fill(false);
+    }
+    if end < frames && t[frames - 1] - t[end] >= STANDING {
+        airborne[end..].fill(false);
+    }
+    airborne
 }
 
 /// The phases over the whole log, in seconds
@@ -154,15 +209,72 @@ mod tests {
         // A blip at the start, a flight with a 3 s touch, a 20 s stop, a second flight
         let on_ground = not_in(frames, &[0.0..0.5, 2.0..30.0, 33.0..50.0, 70.0..90.0]);
 
-        let segments = airborne_segments(&timeline, Some(&motors), Some(&on_ground)).unwrap();
+        let segments = airborne_segments(
+            &timeline,
+            Sources {
+                motors_on: Some(&motors),
+                on_ground: Some(&on_ground),
+                ..Sources::default()
+            },
+        )
+        .unwrap();
 
         assert_eq!(segments, [20..500, 700..900]);
     }
 
     #[test]
-    fn no_phases_without_on_ground() {
+    fn no_phases_without_on_ground_nor_height() {
         let timeline = timeline(10);
-        assert!(airborne_segments(&timeline, None, None).is_none());
+        assert!(airborne_segments(&timeline, Sources::default()).is_none());
+    }
+
+    /// The segments of a flight that only has the height and the vertical speed, given by second
+    fn from_height(seconds: usize, height: fn(f64) -> f64, speed: fn(f64) -> f64) -> Vec<[f64; 2]> {
+        let timeline = timeline(seconds * 10);
+        let series = |value: fn(f64) -> f64| {
+            Series::F32(timeline.t.iter().map(|&t| value(t) as f32).collect())
+        };
+        let segments = airborne_segments(
+            &timeline,
+            Sources {
+                height: Some(&series(height)),
+                vertical_speed: Some(&series(speed)),
+                ..Sources::default()
+            },
+        );
+        let t = |i: usize| timeline.t[i.min(timeline.len() - 1)];
+        let segments = segments.unwrap();
+        segments.iter().map(|s| [t(s.start), t(s.end)]).collect()
+    }
+
+    #[test]
+    fn without_on_ground_the_height_and_the_speeds_tell() {
+        // Up at 10 s, still in the air until 80 s, back at its height
+        let height = |t: f64| if (10.0..80.0).contains(&t) { 20.0 } else { 0.0 };
+        assert_eq!(from_height(100, height, |_| 0.0), [[10.0, 80.0]]);
+        // Below the takeoff's height too
+        assert_eq!(
+            from_height(
+                100,
+                |t| if (10.0..80.0).contains(&t) { -3.0 } else { 0.0 },
+                |_| 0.0
+            ),
+            [[10.0, 80.0]]
+        );
+    }
+
+    #[test]
+    fn a_landing_at_another_height_is_on_the_ground() {
+        // It comes down on a hill, 8 m over the takeoff, and stands there
+        let height = |t: f64| match t {
+            t if t < 10.0 => 0.0,
+            t if t < 60.0 => 30.0,
+            _ => 8.0,
+        };
+        let speed = |t: f64| if (55.0..60.0).contains(&t) { -4.0 } else { 0.0 };
+        assert_eq!(from_height(100, height, speed), [[10.0, 60.0]]);
+        // A log that stops right after tells nothing of the kind
+        assert_eq!(from_height(63, height, speed), [[10.0, 62.9]]);
     }
 
     #[test]
