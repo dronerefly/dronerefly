@@ -548,7 +548,7 @@ What the log says once. Every field MAY be missing.
 | `remote` | device | The remote controller |
 | `cameras`, `gimbals` | lists of devices | In the order of their numbers: the first is the one of `gimbal_pitch`, the second of `gimbal_2_pitch` |
 | `batteries` | list | See below |
-| `app.name` | text | The app that recorded the flight |
+| `app.name` | text | The app that recorded the flight: "DJI Fly". "Third-party app" when the log only tells that it isn't its maker's |
 | `app.platform` | text | The system it ran on: "iOS", "Android" |
 | `app.version` | text | Its version |
 | `address` | text | The address of the flight, as the app wrote it |

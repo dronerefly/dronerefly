@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use dji_log_parser::frame::Frame;
+use dji_log_parser::layout::auxiliary::Department;
 use dji_log_parser::layout::details::{Details, Platform, ProductType};
 use dji_log_parser::record::adsb_flight_data::AltitudeType;
 use dji_log_parser::record::camera::SDCardState;
@@ -1177,28 +1178,47 @@ fn model(product: &ProductType) -> Option<String> {
     Some(name.to_owned())
 }
 
-/// The app that recorded the flight, or the system it ran on: the log tells one of the two
-fn app(platform: &Platform, version: Option<String>) -> App {
+/// The app that recorded the flight, which the recent logs tell by its kind, and the system it ran
+/// on, which DJI Fly doesn't tell
+fn app(log: &DJILog, version: Option<String>) -> App {
+    let platform = &log.details.app_platform;
     let system = match platform {
-        Platform::DJIFly => {
-            return App {
-                name: Some("DJI Fly".to_owned()),
-                platform: None,
-                version,
-            }
-        }
-        Platform::IOS => "iOS".to_owned(),
-        Platform::Android => "Android".to_owned(),
-        Platform::Windows => "Windows".to_owned(),
-        Platform::Mac => "macOS".to_owned(),
-        Platform::Linux => "Linux".to_owned(),
-        Platform::Unknown(code) => format!("Unknown ({code})"),
+        Platform::DJIFly => None,
+        Platform::IOS => Some("iOS".to_owned()),
+        Platform::Android => Some("Android".to_owned()),
+        Platform::Windows => Some("Windows".to_owned()),
+        Platform::Mac => Some("macOS".to_owned()),
+        Platform::Linux => Some("Linux".to_owned()),
+        Platform::Unknown(code) => Some(format!("Unknown ({code})")),
+    };
+    // The first request has the kind of app the log tells: DJI Fly for one it doesn't know
+    let kind = match log.version {
+        13.. => log.keychains_requests().ok(),
+        _ => None,
+    };
+    let kind = kind.and_then(|requests| Some(Department::from(requests.first()?.department)));
+    let name = match platform {
+        Platform::DJIFly => Some("DJI Fly"),
+        _ => kind.and_then(app_name),
     };
     App {
-        name: None,
-        platform: Some(system),
+        name: name.map(str::to_owned),
+        platform: system,
         version,
     }
+}
+
+fn app_name(kind: Department) -> Option<&'static str> {
+    Some(match kind {
+        Department::DJIFly => "DJI Fly",
+        Department::DJIGO => "DJI GO",
+        Department::DJIPilot => "DJI Pilot",
+        Department::GSPro => "DJI GS Pro",
+        Department::Terra => "DJI Terra",
+        // Made with DJI's tools by others, such as Dronelink: the log doesn't tell which
+        Department::SDK => "Third-party app",
+        _ => return None,
+    })
 }
 
 /// A serial number, none when it is empty or repeats one character: the zeros some logs have in its
@@ -1336,7 +1356,7 @@ fn meta(log: &DJILog, frames: &[Frame]) -> LogMeta {
             ],
         ),
         batteries,
-        app: Some(app(&details.app_platform, text(&details.app_version))),
+        app: Some(app(log, text(&details.app_version))),
         address: text(&location),
         utc_offset: None,
         reported: Some(Reported {
@@ -1354,6 +1374,14 @@ fn meta(log: &DJILog, frames: &[Frame]) -> LogMeta {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_apps_are_named_by_their_kind() {
+        let name = |kind: u8| app_name(Department::from(kind));
+        assert_eq!(name(1), Some("Third-party app"));
+        assert_eq!(name(7), Some("DJI Pilot"));
+        assert_eq!(name(200), None);
+    }
 
     #[test]
     fn sniff_reads_the_version_of_the_prefix() {

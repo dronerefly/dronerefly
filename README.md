@@ -1,8 +1,9 @@
 # DroneRefly
 
 Flight log analysis for drones: an app on the desktop and in the browser, a player that other apps
-embed, and a CLI. DJI logs are read by [dji-log-parser](https://github.com/dronerefly/dji-log-parser), and the flights
-of Litchi and those exported from Airdata, both in CSV, and the logs of DroneDeploy, too.
+embed, and a CLI. DJI logs are read by [dji-log-parser](https://github.com/dronerefly/dji-log-parser), also those
+of the apps built on DJI's SDK, such as Dronelink. The flights of Litchi and those exported from Airdata, both in CSV,
+and the logs of DroneDeploy open too.
 
 | Path                           | Package                 | What it is                                                     |
 |--------------------------------|-------------------------|----------------------------------------------------------------|
