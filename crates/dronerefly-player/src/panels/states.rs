@@ -94,7 +94,7 @@ fn name(channel: Channel) -> &'static str {
         Channel::CameraRecording => "Camera",
         Channel::PositionSource => "Position",
         Channel::RtkSolution => "RTK",
-        Channel::GnssUnused => "GNSS unused",
+        Channel::GnssUnused => "GPS not used",
         Channel::MotorStartFailure => "Motor start",
         Channel::MotorFailure => "Motor failure",
         Channel::CameraStorageState => "SD card",

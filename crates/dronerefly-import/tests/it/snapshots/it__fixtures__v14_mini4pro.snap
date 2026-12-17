@@ -158,7 +158,7 @@ expression: digest(& import(stringify! (v14_mini4pro)))
       "In air (Off)"
     ],
     "PositionSource": [
-      "GNSS (Other)"
+      "GPS (Other)"
     ],
     "RemoteModeSwitch": [
       "Normal (N) (Positioning)"

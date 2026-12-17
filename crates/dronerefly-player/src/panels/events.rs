@@ -104,7 +104,7 @@ pub fn kind_label(kind: EventKind) -> &'static str {
         EventKind::Setting => "Setting",
         EventKind::BatteryLevel => "Battery level",
         EventKind::Farthest => "Farthest point",
-        EventKind::GnssUnused => "GNSS unused",
+        EventKind::GnssUnused => "GPS not used",
         EventKind::SignalLost => "Signal lost",
         EventKind::Unknown => "Event",
     }

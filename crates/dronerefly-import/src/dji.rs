@@ -573,7 +573,7 @@ fn states(frames: &[Frame]) -> BTreeMap<Channel, States> {
     add(Channel::PositionSource, &|f| {
         f.osd.position_source.map(|source| match source {
             PositionSource::Vision => other("Vision"),
-            PositionSource::Gnss => other("GNSS"),
+            PositionSource::Gnss => other("GPS"),
             PositionSource::RtkFixed => other("RTK fixed"),
             PositionSource::Unknown(code) => unknown(code),
         })

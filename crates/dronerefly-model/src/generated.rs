@@ -389,8 +389,8 @@ fn gnss_unused(sources: &Sources, events: &mut Vec<Event>) {
         if value.category == StateCategory::On && sources.in_air(start) {
             let time = duration(sources.t(end.min(last)) - sources.t(start));
             let message = match value.label.as_str() {
-                "On" => format!("GNSS lost for {time}"),
-                cause => format!("GNSS unused for {time}: {}", cause.to_lowercase()),
+                "On" => format!("GPS lost for {time}"),
+                cause => format!("GPS not used for {time}: {}", cause.to_lowercase()),
             };
             events.push(event(
                 sources.t(start),
@@ -583,8 +583,8 @@ mod tests {
         assert_eq!(
             generated(&log, EventKind::GnssUnused),
             [
-                (10.0, "GNSS unused for 5 s: compass error".to_owned()),
-                (30.0, "GNSS lost for 5 s".to_owned())
+                (10.0, "GPS not used for 5 s: compass error".to_owned()),
+                (30.0, "GPS lost for 5 s".to_owned())
             ]
         );
     }

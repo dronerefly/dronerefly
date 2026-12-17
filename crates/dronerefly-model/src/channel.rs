@@ -528,7 +528,7 @@ impl Channel {
             Signal(Link::Downlink) => "Downlink signal".into(),
             Signal(Link::Overall) => "Signal".into(),
             Satellites => "Satellites".into(),
-            GnssSignalLevel => "GNSS signal level".into(),
+            GnssSignalLevel => "GPS signal level".into(),
             Rtk(RtkChannel::LatitudeDeviation) => "RTK latitude deviation".into(),
             Rtk(RtkChannel::LongitudeDeviation) => "RTK longitude deviation".into(),
             Rtk(RtkChannel::AltitudeDeviation) => "RTK altitude deviation".into(),
@@ -547,7 +547,7 @@ impl Channel {
             PositionSource => "Position source".into(),
             RtkSolution => "RTK solution".into(),
             WindDirection => "Wind direction".into(),
-            GnssUnused => "GNSS unused".into(),
+            GnssUnused => "GPS not used".into(),
             MotorStartFailure => "Motor start failure".into(),
             MotorFailure => "Motor failure".into(),
             CameraStorageState => "Camera storage".into(),
@@ -570,7 +570,7 @@ impl Channel {
         use Channel::*;
         match self {
             Latitude | Longitude => {
-                "Where the aircraft is, from its GNSS; empty without a position."
+                "Where the aircraft is, from its GPS; empty without a position."
             }
             HeightAboveTakeoff => "How high the aircraft is above the point it took off from.",
             AltitudeMsl => "How high the aircraft is above sea level.",
@@ -602,7 +602,7 @@ impl Channel {
             }
             HeightLimit => "The height above takeoff the aircraft may not fly over, as set.",
             PilotLatitude | PilotLongitude => {
-                "Where the device of the app that flew the aircraft is, from its own GNSS."
+                "Where the device of the app that flew the aircraft is, from its own GPS."
             }
             Battery(_, channel) => match channel {
                 BatteryChannel::ChargeLevel => "The charge left, as the battery reports it.",
@@ -637,8 +637,8 @@ impl Channel {
                 "The strength of the signal between the remote and the aircraft, when the log gives \
                  one."
             }
-            Satellites => "The satellites the aircraft's GNSS uses.",
-            GnssSignalLevel => "How good the GNSS signal is, from 0 (none) to 5: the bars the apps show.",
+            Satellites => "The satellites the aircraft's GPS uses.",
+            GnssSignalLevel => "How good the GPS signal is, from 0 (none) to 5: the bars the apps show.",
             Rtk(RtkChannel::Satellites) => "The satellites the RTK module uses.",
             Rtk(_) => "How precise the RTK position is: its standard deviation.",
             WindSpeed => "The wind's speed, as the aircraft estimates it.",
@@ -648,17 +648,17 @@ impl Channel {
             Obstacle(_) => {
                 "How far the nearest obstacle is on this side; empty out of the sensors' range."
             }
-            FlightMode => "How the aircraft flies: with GNSS, sport, attitude, returning home…",
+            FlightMode => "How the aircraft flies: with GPS, sport, attitude, returning home…",
             ReturnHomeStatus => "Where the return home is at, while the aircraft returns.",
             MotorsOn => "Whether the motors turn.",
             OnGround => "Whether the aircraft stands on the ground.",
             GimbalMode => "How the camera follows the aircraft.",
             CameraRecording => "Whether the camera records a video.",
             RemoteModeSwitch => "The position of the flight mode switch on the remote.",
-            PositionSource => "Where the position comes from: GNSS, RTK, vision…",
+            PositionSource => "Where the position comes from: GPS, RTK, vision…",
             RtkSolution => "How the RTK position was solved: fixed, float, single…",
             GnssUnused => {
-                "Why the aircraft doesn't fly on its GNSS position: too few satellites, a \
+                "Why the aircraft doesn't fly on its GPS position: too few satellites, a \
                  compass or yaw error…"
             }
             MotorStartFailure => "Why the motors refused to start.",
