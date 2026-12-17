@@ -1,10 +1,11 @@
 [package]
 name = "xtask"
 version = "0.1.0"
-description = "Project tasks: checks of the layers of the crates and of the WebAssembly builds, and the stars of the scene"
+description = "Project tasks: checks of the layers of the crates and of the WebAssembly builds, the stars of the scene and the icons of the layouts"
 edition.workspace = true
 license.workspace = true
 publish = false
 
 [dependencies]
+kurbo = "0.13"
 serde_json.workspace = true

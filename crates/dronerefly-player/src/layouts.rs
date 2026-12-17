@@ -9,6 +9,7 @@ use crate::panels::map::MapOverlays;
 use crate::panels::{self, Node, Pane, Template};
 use crate::theme;
 use crate::ui::icons::{self, Icon};
+use crate::ui::library;
 use crate::ui::widgets;
 
 /// The version of what is saved: another one starts again from the default layouts
@@ -21,6 +22,9 @@ pub struct Layout {
     pub name: String,
     /// The template it was made from, for Reset
     pub template: Option<Template>,
+    /// The icon the user chose in the library, in the place of its template's
+    #[serde(default)]
+    icon: Option<String>,
     pub tree: Tree<Pane>,
     /// The group of tabs shown alone
     #[serde(default)]
@@ -34,6 +38,17 @@ impl Layout {
     pub fn id(&self) -> u64 {
         self.id
     }
+
+    /// Paints its icon: the one chosen, else its template's
+    fn paint_icon(&self, painter: &egui::Painter, rect: Rect, color: Color32) {
+        match self.icon.as_deref().and_then(library::by_name) {
+            Some(icon) => icon.paint(painter, rect, color),
+            None => {
+                let icon = self.template.map_or(Icon::Layout, Template::icon);
+                icons::paint(painter, rect, icon, color);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -45,6 +60,9 @@ pub struct Layouts {
     /// The layout being renamed, and its new name
     #[serde(skip)]
     renaming: Option<(usize, String)>,
+    /// The layout whose icon is being chosen, by its id
+    #[serde(skip)]
+    choosing: Option<u64>,
 }
 
 impl Default for Layouts {
@@ -85,6 +103,7 @@ impl Layouts {
             active: 0,
             next_id: 0,
             renaming: None,
+            choosing: None,
         }
     }
 
@@ -176,6 +195,7 @@ impl Layouts {
             id,
             name: self.unique_name(base),
             template: spec.template,
+            icon: None,
             tree,
             maximized: None,
             map: spec
@@ -199,6 +219,7 @@ impl Layouts {
             id,
             name: self.unique_name(&source.name),
             template: source.template,
+            icon: source.icon.clone(),
             tree,
             maximized: source.maximized,
             map: source.map,
@@ -207,13 +228,14 @@ impl Layouts {
         self.active = index + 1;
     }
 
-    /// Back to its template
+    /// Back to its template, but for its name
     fn reset(&mut self, index: usize) {
         let layout = &mut self.tabs[index];
         if let Some(template) = layout.template {
             layout.tree = template.tree(Layouts::tree_id(layout.id));
             layout.maximized = None;
             layout.map = template.map();
+            layout.icon = None;
         }
     }
 
@@ -310,6 +332,8 @@ impl Removed {
 enum Action {
     Open(usize),
     Rename(usize),
+    ChooseIcon(usize),
+    SetIcon(usize, Option<&'static str>),
     Duplicate(usize),
     Reset(usize),
     Remove(usize),
@@ -525,7 +549,6 @@ pub fn bar(
         let (galley, cell) = (galleys[index].clone(), drawn[index]);
         let layout = &layouts.tabs[index];
         let is_active = index == layouts.active;
-        let icon = layout.template.map_or(Icon::Layout, Template::icon);
         let renaming = matches!(&layouts.renaming, Some((i, _)) if *i == index);
         // The name up to the close button, or over its room in the tabs without one
         let text_left = cell.left() + TAB_PAD + TAB_ICON + TAB_ICON_GAP;
@@ -572,13 +595,12 @@ pub fn bar(
         } else {
             theme::ink_3()
         };
-        icons::paint(
+        layout.paint_icon(
             ui.painter(),
             Rect::from_center_size(
                 egui::pos2(cell.left() + TAB_PAD + TAB_ICON / 2.0, cell.center().y),
                 Vec2::splat(TAB_ICON),
             ),
-            icon,
             if is_active { theme::ink_2() } else { ink },
         );
 
@@ -669,10 +691,23 @@ pub fn bar(
         if !editable {
             continue;
         }
+        if layouts.choosing == Some(layout.id) {
+            let mut open = true;
+            let chosen = icon_picker(&response, layout, &mut open);
+            if let Some(icon) = chosen {
+                action = Some(Action::SetIcon(index, icon));
+            }
+            if chosen.is_some() || !open {
+                layouts.choosing = None;
+            }
+        }
         widgets::context_menu(&response, 180.0, |ui| {
             let row = |ui: &mut Ui, label: &str| widgets::menu_row(ui, None, label, None, false);
             if row(ui, "Rename").clicked() {
                 action = Some(Action::Rename(index));
+            }
+            if row(ui, "Change icon…").clicked() {
+                action = Some(Action::ChooseIcon(index));
             }
             if row(ui, "Duplicate").clicked() {
                 action = Some(Action::Duplicate(index));
@@ -770,6 +805,14 @@ pub fn bar(
         Some(Action::Rename(index)) => {
             layouts.renaming = Some((index, layouts.tabs[index].name.clone()));
         }
+        // Shown from the next frame: the click that asked for it would close it
+        Some(Action::ChooseIcon(index)) => {
+            layouts.choosing = Some(layouts.tabs[index].id);
+            ui.ctx().request_repaint();
+        }
+        Some(Action::SetIcon(index, icon)) => {
+            layouts.tabs[index].icon = icon.map(str::to_owned);
+        }
         Some(Action::Duplicate(index)) => layouts.duplicate(index),
         Some(Action::Reset(index)) => layouts.reset(index),
         Some(Action::Remove(index)) => removed = layouts.remove(index),
@@ -778,6 +821,75 @@ pub fn bar(
         None => {}
     }
     removed
+}
+
+/// The icons of the library under a tab. Returns the one chosen,
+/// `Some(None)` for the template's; `open` turns false when the user leaves.
+fn icon_picker(
+    tab: &egui::Response,
+    layout: &Layout,
+    open: &mut bool,
+) -> Option<Option<&'static str>> {
+    const COLUMNS: usize = 6;
+    const CELL: f32 = 28.0;
+    const ICON: f32 = 16.0;
+    let mut chosen = None;
+    egui::Popup::from_response(tab)
+        .id(tab.id.with("icons"))
+        .open_bool(open)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .gap(4.0)
+        .align(egui::RectAlign::BOTTOM_START)
+        .frame(widgets::popup_frame())
+        .show(|ui| {
+            let width = COLUMNS as f32 * CELL;
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            let rows = library::all().len().div_ceil(COLUMNS);
+            let size = Vec2::new(width, rows as f32 * CELL);
+            let (grid, _) = ui.allocate_exact_size(size, Sense::hover());
+            for (i, icon) in library::all().iter().enumerate() {
+                let place = Vec2::new((i % COLUMNS) as f32, (i / COLUMNS) as f32) * CELL;
+                let cell = Rect::from_min_size(grid.min + place, Vec2::splat(CELL));
+                let selected = layout.icon.as_deref() == Some(icon.name);
+                let title = icon.title();
+                let response = ui.interact(cell, tab.id.with(icon.name), Sense::click());
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Button, true, selected, &title)
+                });
+                let ground = if response.hovered() {
+                    Some(theme::wash_hover())
+                } else {
+                    selected.then(theme::wash_selected)
+                };
+                if let Some(ground) = ground {
+                    let radius = CornerRadius::same(theme::CONTROL_RADIUS);
+                    ui.painter().rect_filled(cell.shrink(1.0), radius, ground);
+                }
+                let ink = if selected || response.hovered() {
+                    theme::ink()
+                } else {
+                    theme::ink_2()
+                };
+                let rect = Rect::from_center_size(cell.center(), Vec2::splat(ICON));
+                icon.paint(ui.painter(), rect, ink);
+                if response
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text(title)
+                    .clicked()
+                {
+                    chosen = Some(Some(icon.name));
+                }
+            }
+            if layout.icon.is_some() {
+                widgets::menu_separator(ui);
+                let default = layout.template.map_or(Icon::Layout, Template::icon);
+                if widgets::menu_row(ui, Some(default), "Default icon", None, false).clicked() {
+                    chosen = Some(None);
+                }
+            }
+        });
+    chosen
 }
 
 /// The place among the tabs, at `cells`, of the one dragged from `from` to `drawn`: past those
@@ -940,6 +1052,57 @@ mod tests {
         layouts.renaming = Some((1, "Flight".to_owned()));
         let edited = place(&mut layouts);
         assert!((read - edited).length() < 0.6, "{read} {edited}");
+    }
+
+    #[test]
+    fn an_icon_chosen_in_the_library_is_kept() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx, &theme::Palettes::default(), theme::Choice::Dark);
+        let mut layouts = Layouts::of(&[Some(Template::Battery), Some(Template::Flight)]);
+        let mut time = 0.0;
+        let mut frame = |layouts: &mut Layouts, events: Vec<egui::Event>| {
+            time += 0.05;
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 500.0));
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                ui.horizontal(|ui| bar(ui, layouts, 700.0, true, &[]));
+            });
+            output.textures_delta.clear();
+        };
+        // The first icon of the last row, clicked
+        layouts.choosing = Some(layouts.tabs[0].id);
+        for _ in 0..3 {
+            frame(&mut layouts, vec![]);
+        }
+        let layer = ctx.memory(|m| m.areas().visible_layer_ids());
+        let area = layer.iter().find(|l| l.order == egui::Order::Foreground);
+        let rect = ctx.memory(|m| m.area_rect(area.unwrap().id)).unwrap();
+        let at = rect.left_bottom() + Vec2::new(3.0 + 14.0, -3.0 - 14.0);
+        frame(&mut layouts, vec![egui::Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            let button = egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(&mut layouts, vec![button]);
+        }
+        assert_eq!(layouts.tabs[0].icon.as_deref(), Some("camera"));
+        assert!(layouts.choosing.is_none());
+
+        // Saved, copied with the layout, and left by a reset
+        let saved = serde_json::to_string(&layouts).unwrap();
+        let mut layouts: Layouts = serde_json::from_str(&saved).unwrap();
+        layouts.duplicate(0);
+        layouts.reset(0);
+        assert_eq!(layouts.tabs[0].icon, None);
+        assert_eq!(layouts.tabs[1].icon.as_deref(), Some("camera"));
     }
 
     #[test]

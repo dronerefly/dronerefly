@@ -7,6 +7,10 @@
 //!   `wasm32-unknown-unknown`
 //! - `stars <catalogue>`: the stars the scene draws behind the globe, from the Bright Star
 //!   Catalogue
+//! - `icons <folder>`: the icons the user can give a layout, from the unpacked `lucide-static`
+//!   package
+
+mod icons;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -86,8 +90,9 @@ fn main() -> ExitCode {
         Some("layers") => layers(),
         Some("wasm") => wasm(&env::args().skip(2).collect::<Vec<_>>()),
         Some("stars") => stars(env::args().nth(2).as_deref()),
+        Some("icons") => icons::icons(env::args().nth(2).as_deref()),
         _ => {
-            eprintln!("usage: cargo xtask <layers|wasm [--exclude <crate>]…|stars <catalogue>>");
+            eprintln!("usage: cargo xtask <layers|wasm [--exclude <crate>]…|stars <catalogue>|icons <folder>>");
             return ExitCode::FAILURE;
         }
     };
