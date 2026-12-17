@@ -18,6 +18,7 @@ use dronerefly_model::{Angle, Channel, Direction, FlightLog};
 
 use crate::theme;
 use crate::ui::hint::{self, Hint, Outline, Side};
+use crate::ui::widgets;
 
 /// What is drawn, in degrees: pitch up and roll right positive, headings clockwise from north
 #[derive(Debug, Clone, Copy, Default)]
@@ -59,6 +60,13 @@ type Point = [f32; 3];
 /// The panel: the drawing as large as the panel lets it, the values under it
 #[profiling::function]
 pub fn ui(ui: &mut Ui, flight: &FlightLog, t: f64) {
+    let angles = [Angle::Pitch, Angle::Roll, Angle::Yaw];
+    if !angles.iter().all(|a| flight.has(Channel::Attitude(*a))) {
+        let pane = super::Pane::Attitude;
+        let detail = "This log has no attitude";
+        widgets::placeholder(ui, pane.icon(), pane.title(), detail);
+        return;
+    }
     let attitude = attitude_at(flight, t);
     // The values across the panel's width, and the drawing in the height they leave
     let rows = attitude

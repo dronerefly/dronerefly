@@ -6,12 +6,18 @@ use egui::{Align2, CornerRadius, Sense, Ui, Vec2};
 use serde_json::json;
 
 use crate::theme;
+use crate::ui::widgets;
 use crate::units::Units;
 
 const ROW_HEIGHT: f32 = 22.0;
 
 #[profiling::function]
 pub fn ui(ui: &mut Ui, flight: &FlightLog, playhead: f64, units: Units, calls: &mut Vec<Call>) {
+    if flight.events.is_empty() {
+        let pane = super::Pane::Events;
+        widgets::placeholder(ui, pane.icon(), pane.title(), "No events in this flight");
+        return;
+    }
     let start = flight.timeline.t.first().copied().unwrap_or(0.0);
     // The last event at or before the playhead
     let current = flight
