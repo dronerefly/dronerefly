@@ -10,9 +10,62 @@ let ready;
 export async function createViewer(options = {}) {
   const { assets, ...settings } = options;
   const folder = assets ? new URL(assets.endsWith("/") ? assets : `${assets}/`, location.href) : new URL("./wasm/", import.meta.url);
-  ready ??= init({ module_or_path: new URL("dronerefly_viewer_js_bg.wasm", folder) });
+  if (!ready) {
+    const module = new URL("dronerefly_viewer_js_bg.wasm", folder);
+    ready = init({ module_or_path: module }).then(() => decodeInWorkers(module));
+  }
   await ready;
   return new Viewer(await wasm.createViewer(settings));
+}
+
+/**
+ * The images of the map's tiles decoded in workers, rather than between the frames: a few, each
+ * with the wasm. A tile a worker can't decode, or all of them where workers don't start, are
+ * decoded on the page's thread, as without them.
+ */
+function decodeInWorkers(module) {
+  if (typeof Worker === "undefined") return;
+  const count = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
+  const workers = [];
+  const waiting = new Map();
+  let next = 0;
+  let broken = false;
+  const stop = () => {
+    broken = true;
+    for (const { resolve } of waiting.values()) resolve(undefined);
+    waiting.clear();
+  };
+  for (let i = 0; i < count; i++) {
+    let worker;
+    try {
+      worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+    } catch {
+      break;
+    }
+    const entry = { worker, busy: 0 };
+    worker.onmessage = ({ data }) => {
+      if (data.broken) return stop();
+      const asked = waiting.get(data.n);
+      if (!asked) return;
+      waiting.delete(data.n);
+      asked.entry.busy--;
+      asked.resolve(data.failed ? undefined : data.tile);
+    };
+    worker.onerror = stop;
+    worker.postMessage({ wasm: module.href });
+    workers.push(entry);
+  }
+  if (workers.length === 0) return;
+  wasm.setTileDecoder((raster, z, x, y, bytes) => {
+    if (broken) return Promise.resolve(undefined);
+    const entry = workers.reduce((a, b) => (b.busy < a.busy ? b : a));
+    const n = next++;
+    entry.busy++;
+    return new Promise((resolve) => {
+      waiting.set(n, { resolve, entry });
+      entry.worker.postMessage({ n, raster, z, x, y, bytes }, [bytes.buffer]);
+    });
+  });
 }
 
 class Viewer {

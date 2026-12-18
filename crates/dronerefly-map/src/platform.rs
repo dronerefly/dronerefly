@@ -10,6 +10,9 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use crate::geo::TileId;
+use crate::raster::{self, Raster, RasterTile};
+
 /// Requests at once to a tile server
 pub const PARALLEL: usize = 12;
 
@@ -64,6 +67,12 @@ pub type Fetching = Pin<Box<dyn Future<Output = Result<Vec<u8>, Failure>> + Send
 #[cfg(target_arch = "wasm32")]
 pub type Fetching = Pin<Box<dyn Future<Output = Result<Vec<u8>, Failure>>>>;
 
+/// A tile's image on its way to be decoded
+#[cfg(not(target_arch = "wasm32"))]
+pub type Decoding = Pin<Box<dyn Future<Output = Option<RasterTile>> + Send>>;
+#[cfg(target_arch = "wasm32")]
+pub type Decoding = Pin<Box<dyn Future<Output = Option<RasterTile>>>>;
+
 /// The platform of the map
 pub trait Platform: MaybeSend + MaybeSync {
     /// What is at an address: awaited in work given to [`Platform::spawn`]
@@ -76,6 +85,13 @@ pub trait Platform: MaybeSend + MaybeSync {
     /// Asks for a frame after a while, at once for none: something came, or is to be asked
     /// for again
     fn wake(&self, after: Duration);
+
+    /// Decodes a tile's image, in work given to [`Platform::spawn`]: there by default. Where
+    /// that work holds up the frames, as on the web, elsewhere: the frames of a turning map
+    /// waited for the images of the tiles coming in sight.
+    fn decode(&self, raster: Raster, id: TileId, bytes: Vec<u8>) -> Decoding {
+        Box::pin(async move { raster::decode(raster, id, &bytes) })
+    }
 }
 
 /// How a job ended: its output, or why it failed

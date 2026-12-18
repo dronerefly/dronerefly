@@ -473,6 +473,9 @@ impl Page {
                 time,
                 system_theme,
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1.0, 1.0))),
+                // As the canvases': egui clears the glyphs of its fonts when a pass's text
+                // options differ from the last one's, so each frame would draw them all again
+                max_texture_side: Some(gpu.max_side as usize),
                 ..Default::default()
             };
             let viewer = &mut slot.viewer;

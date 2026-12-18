@@ -14,6 +14,7 @@ use crate::frame::LandPiece;
 use crate::geo::{Area, Local, TileId};
 use crate::land::{cells_for, TileTerrain};
 use crate::platform::{Failure, Jobs, Platform, PARALLEL};
+use crate::raster::{Raster, RasterTile};
 use crate::server::{described, TileServer};
 use crate::terrain::Dem;
 use crate::tiles::{self, Draped, ImageTile, MapTile, Piece, Sight, MAP_TILE};
@@ -30,6 +31,22 @@ const DEMS_KEPT: usize = 128;
 /// The tiles whose lowest and highest points are kept, before they are all worked out again
 const RANGES_KEPT: usize = 16_384;
 const TERRAINS_KEPT: usize = 384;
+/// The lowest and highest points of a tile, and the elevation tile they are from
+#[derive(Debug, Clone, Copy)]
+struct Range {
+    heights: (f32, f32),
+    from: TileId,
+}
+
+/// Whether a tile is `above` or one of the tiles it is made of
+fn within(id: TileId, above: TileId) -> bool {
+    let shift = match id.z.checked_sub(above.z) {
+        Some(shift) => u32::from(shift),
+        None => return false,
+    };
+    id.x >> shift == above.x && id.y >> shift == above.y
+}
+
 /// The steps of the height of the flat land drawn where no elevation has come, in meters
 const FLAT_STEP: f32 = 10.0;
 /// Meters a coarse elevation tile may be off the land, up or down, where it smooths it away
@@ -169,8 +186,8 @@ pub struct Store {
     dems: HashMap<TileId, (Arc<Dem>, u64)>,
     /// The lowest and highest points of the tiles asked for, from the elevation tiles above
     /// them: asked for again each frame, for every tile the view may draw, and a scan of the
-    /// heights each time. Forgotten as elevation tiles come or go.
-    ranges: std::cell::RefCell<HashMap<TileId, (f32, f32)>>,
+    /// heights each time. Forgotten as a sharper elevation tile comes, or theirs goes.
+    ranges: std::cell::RefCell<HashMap<TileId, Range>>,
     terrains: HashMap<TileId, (Arc<TileTerrain>, u64)>,
     /// The parts of the map, and what they were made for: a palette, and the pixels a point
     /// Keyed by the tile and the vector tile it is painted from
@@ -463,7 +480,10 @@ impl Store {
         let dems = self.dems.len();
         forget(&mut self.dems, DEMS_KEPT, frame);
         if self.dems.len() != dems {
-            self.ranges.get_mut().clear();
+            let kept = &self.dems;
+            self.ranges
+                .get_mut()
+                .retain(|_, range| kept.contains_key(&range.from));
         }
         forget(&mut self.terrains, TERRAINS_KEPT, frame);
         land
@@ -529,7 +549,7 @@ impl Store {
     /// which may be far from the land, and the tiles seen taken for out of the view
     fn heights_from_above(&self, id: TileId) -> Option<(f32, f32)> {
         if let Some(range) = self.ranges.borrow().get(&id) {
-            return Some(*range);
+            return Some(range.heights);
         }
         let mut at = Some(id);
         while let Some(tile) = at {
@@ -547,7 +567,13 @@ impl Store {
                 if ranges.len() >= RANGES_KEPT {
                     ranges.clear();
                 }
-                ranges.insert(id, range);
+                ranges.insert(
+                    id,
+                    Range {
+                        heights: range,
+                        from: tile,
+                    },
+                );
                 return Some(range);
             }
             at = tile.parent();
@@ -1015,7 +1041,13 @@ impl Store {
                         }
                         Decoded::Elevation(dem) => {
                             self.dems.insert(arrived.id, (Arc::new(dem), frame));
-                            self.ranges.get_mut().clear();
+                            // Only the tiles it is sharper for than the one they were from: all
+                            // of them at each arrival made a scan of the tiles seen, each of a
+                            // whole elevation tile, a frame of a tenth of a second on the web
+                            let sharper = arrived.id;
+                            self.ranges.get_mut().retain(|id, range| {
+                                !(within(*id, sharper) && range.from.z <= sharper.z)
+                            });
                         }
                     }
                 }
@@ -1090,14 +1122,23 @@ impl Store {
             sources,
         };
         let fetching = self.platform.fetch(url);
+        let platform = self.platform.clone();
         let fetched = async move {
             let bytes = fetching.await;
             let undecoded = || Failure::Failed("not a tile".to_owned());
-            let tile = bytes.and_then(|bytes| match kind {
-                Kind::Imagery => ImageTile::decode(id, &bytes)
-                    .map(Decoded::Image)
-                    .ok_or_else(undecoded),
-                Kind::Vector => schema
+            let raster = match kind {
+                Kind::Imagery => Some(Raster::Imagery),
+                Kind::Elevation => Some(Raster::Elevation),
+                Kind::Vector => None,
+            };
+            let tile = match (bytes, raster) {
+                (Err(failure), _) => Err(failure),
+                (Ok(bytes), Some(raster)) => match platform.decode(raster, id, bytes).await {
+                    Some(RasterTile::Image(tile)) => Ok(Decoded::Image(tile)),
+                    Some(RasterTile::Elevation(dem)) => Ok(Decoded::Elevation(dem)),
+                    None => Err(undecoded()),
+                },
+                (Ok(bytes), None) => schema
                     .drawing(&bytes)
                     .map(|drawing| {
                         let footprints =
@@ -1108,10 +1149,7 @@ impl Store {
                         })
                     })
                     .ok_or_else(undecoded),
-                Kind::Elevation => Dem::decode(id, &bytes)
-                    .map(Decoded::Elevation)
-                    .ok_or_else(undecoded),
-            });
+            };
             Arrived {
                 kind,
                 id,
@@ -1254,6 +1292,15 @@ fn forget<K: Copy + Eq + std::hash::Hash, T>(
 mod tests {
     use super::*;
     use crate::platform::testing::Still;
+
+    #[test]
+    fn a_tile_is_within_itself_and_the_tiles_it_is_made_of() {
+        let above = TileId { z: 3, x: 5, y: 2 };
+        assert!(within(above, above));
+        assert!(within(TileId { z: 5, x: 21, y: 11 }, above));
+        assert!(!within(TileId { z: 5, x: 24, y: 11 }, above));
+        assert!(!within(TileId { z: 2, x: 2, y: 1 }, above));
+    }
 
     #[test]
     fn the_tiles_used_the_longest_ago_are_forgotten() {

@@ -21,6 +21,7 @@ pub mod math;
 pub mod mesh;
 pub mod model;
 pub mod platform;
+pub mod raster;
 pub mod server;
 pub mod stars;
 pub mod store;

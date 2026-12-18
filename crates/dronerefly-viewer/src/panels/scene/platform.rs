@@ -5,6 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dronerefly_map::platform::{Failure, Fetching, Platform, Work};
+#[cfg(target_arch = "wasm32")]
+use dronerefly_map::{geo::TileId, platform::Decoding, raster::Raster};
 
 use crate::jobs;
 
@@ -33,6 +35,31 @@ impl Platform for ViewerPlatform {
             self.0.request_repaint_after(after);
         }
     }
+
+    /// Where the host decodes, else in the work: on the page's thread, between the frames
+    #[cfg(target_arch = "wasm32")]
+    fn decode(&self, raster: Raster, id: TileId, bytes: Vec<u8>) -> Decoding {
+        match DECODER.with_borrow(Clone::clone) {
+            Some(decoder) => decoder(raster, id, bytes),
+            None => Box::pin(async move { dronerefly_map::raster::decode(raster, id, &bytes) }),
+        }
+    }
+}
+
+/// What decodes the images of the tiles apart from the page's thread: workers of the page
+#[cfg(target_arch = "wasm32")]
+pub type Decoder = std::rc::Rc<dyn Fn(Raster, TileId, Vec<u8>) -> Decoding>;
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static DECODER: std::cell::RefCell<Option<Decoder>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Has the images of the tiles decoded by `decoder`, for every map of the page from then on.
+/// Without one they are decoded between the frames, which a turning map waits for.
+#[cfg(target_arch = "wasm32")]
+pub fn set_tile_decoder(decoder: Decoder) {
+    DECODER.set(Some(decoder));
 }
 
 /// What came of a request, by its status

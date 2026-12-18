@@ -1984,6 +1984,7 @@ dependencies = [
 name = "dronerefly-viewer-js"
 version = "0.1.0"
 dependencies = [
+ "dronerefly-map",
  "dronerefly-model",
  "dronerefly-parquet",
  "dronerefly-session",

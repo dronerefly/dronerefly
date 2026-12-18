@@ -2,6 +2,7 @@
 //! `VIEWER_API.d.ts` with. Options and settings go as JSON, merged and checked here.
 
 mod canvas;
+mod decode;
 mod page;
 mod wake;
 

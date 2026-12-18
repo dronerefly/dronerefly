@@ -33,6 +33,15 @@ impl Dem {
         Some(Dem { id, size, heights })
     }
 
+    /// The tile of its heights, row by row from the north; none if they aren't `size` squared
+    pub fn from_heights(id: TileId, size: u32, heights: Vec<f32>) -> Option<Dem> {
+        (size > 0 && heights.len() == size as usize * size as usize).then_some(Dem {
+            id,
+            size,
+            heights,
+        })
+    }
+
     /// The whole world at one height: the land where no elevation has come yet, rather than at
     /// the sea's level
     pub fn flat(height: f32) -> Dem {

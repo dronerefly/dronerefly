@@ -142,8 +142,16 @@ fn modifiers(event: &MouseEvent, mac: bool) -> Modifiers {
 /// Where the pointer is in the canvas, in points
 fn position(canvas: &Canvas, event: &MouseEvent) -> Pos2 {
     let rect = canvas.element.get_bounding_client_rect();
-    let x = f64::from(event.client_x()) - rect.left();
-    let y = f64::from(event.client_y()) - rect.top();
+    // As the browser gives them, in fractions of a point: web-sys rounds them to whole points,
+    // two pixels on a Retina screen, and a slow drag then moved the map by jumps
+    let exact = |name: &str, whole: i32| {
+        js_sys::Reflect::get(event, &name.into())
+            .ok()
+            .and_then(|value| value.as_f64())
+            .unwrap_or(f64::from(whole))
+    };
+    let x = exact("clientX", event.client_x()) - rect.left();
+    let y = exact("clientY", event.client_y()) - rect.top();
     Pos2::new(x as f32, y as f32)
 }
 
