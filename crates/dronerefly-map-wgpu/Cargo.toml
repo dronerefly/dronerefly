@@ -16,4 +16,4 @@ wgpu = { version = "30", default-features = false, features = ["wgsl"] }
 
 [dev-dependencies]
 # To check the shaders without a GPU: the version wgpu has
-naga = { version = "30", features = ["wgsl-in"] }
+naga = { version = "30", features = ["wgsl-in", "glsl-out"] }

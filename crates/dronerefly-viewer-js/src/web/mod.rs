@@ -36,6 +36,8 @@ pub async fn create_viewer(given: JsValue) -> Result<Viewer, JsValue> {
     let mut given = from_js(given)?;
     let elevation =
         settings::take_elevation(&mut given).map_err(|error| js_error("options", &error))?;
+    let backend =
+        settings::take_backend(&mut given).map_err(|error| js_error("options", &error))?;
     let merged = options::merge(&settings::defaults(), &given);
     let checked = settings::check(&merged).map_err(|error| js_error("options", &error))?;
     if !has_page() {
@@ -43,10 +45,17 @@ pub async fn create_viewer(given: JsValue) -> Result<Viewer, JsValue> {
         std::panic::set_hook(Box::new(|info| {
             web_sys::console::error_1(&info.to_string().into())
         }));
-        let gpu = Gpu::new()
+        let gpu = Gpu::new(backend)
             .await
             .map_err(|error| js_error("no_gpu", &error))?;
         start(gpu);
+    } else if let Some(asked) = backend {
+        // One engine draws the page: the first viewer chose
+        let drawn = with_page(|page| page.backend()).unwrap_or(asked);
+        if drawn != asked {
+            let warning = format!("the page already draws with {}", drawn.name());
+            web_sys::console::warn_1(&warning.into());
+        }
     }
     let id = with_page(|page| {
         let options = dronerefly_viewer::ViewerOptions {
@@ -126,6 +135,14 @@ impl Viewer {
             result
         })?;
         result.map(|value| to_js(&value))
+    }
+
+    /// "webgpu" or "webgl": what the page's views are drawn with
+    #[wasm_bindgen(getter)]
+    pub fn backend(&self) -> String {
+        with_page(|page| page.backend().name())
+            .unwrap_or("webgpu")
+            .to_string()
     }
 
     #[wasm_bindgen(getter, js_name = hasFlight)]

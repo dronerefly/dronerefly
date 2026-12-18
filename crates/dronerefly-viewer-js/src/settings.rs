@@ -190,6 +190,36 @@ pub fn defaults() -> Value {
     serde_json::to_value(settings).unwrap_or_default()
 }
 
+/// What the page's views are drawn with
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Backend {
+    WebGpu,
+    WebGl,
+}
+
+impl Backend {
+    pub fn name(self) -> &'static str {
+        match self {
+            Backend::WebGpu => "webgpu",
+            Backend::WebGl => "webgl",
+        }
+    }
+}
+
+/// The backend taken out of what `createViewer` was given: none when left out, WebGPU then
+pub fn take_backend(given: &mut Value) -> Result<Option<Backend>, String> {
+    let taken = given
+        .as_object_mut()
+        .and_then(|given| given.remove("backend"));
+    match taken {
+        None | Some(Value::Null) => Ok(None),
+        Some(backend) => serde_json::from_value(backend)
+            .map(Some)
+            .map_err(|_| "backend is \"webgpu\" or \"webgl\"".to_string()),
+    }
+}
+
 /// The elevation's server taken out of what `createViewer` was given: ours when left out, none
 /// for null
 pub fn take_elevation(given: &mut Value) -> Result<Option<TileServer>, String> {
@@ -294,5 +324,20 @@ mod tests {
         // Not a setting: set() refuses it
         assert!(given(json!({ "elevation": server })).is_err());
         assert!(given(json!({ "tiles": { "elevation": server } })).is_err());
+    }
+
+    #[test]
+    fn the_backend_is_given_apart_from_the_settings() {
+        let mut created = json!({ "theme": "dark", "backend": "webgl" });
+        assert_eq!(take_backend(&mut created), Ok(Some(Backend::WebGl)));
+        assert_eq!(created, json!({ "theme": "dark" }));
+        assert_eq!(take_backend(&mut json!({})), Ok(None));
+        assert_eq!(
+            take_backend(&mut json!({ "backend": "webgpu" })),
+            Ok(Some(Backend::WebGpu))
+        );
+        assert!(take_backend(&mut json!({ "backend": "gl" })).is_err());
+        // Not a setting: set() refuses it
+        assert!(given(json!({ "backend": "webgl" })).is_err());
     }
 }

@@ -172,16 +172,47 @@ impl Renderer {
 }
 
 #[cfg(test)]
-mod shader_tests {
-    #[test]
-    fn the_shaders_are_valid() {
-        let module = naga::front::wgsl::parse_str(include_str!("scene.wgsl"))
-            .unwrap_or_else(|error| panic!("{}", error.emit_to_string(include_str!("scene.wgsl"))));
-        naga::valid::Validator::new(
+pub(crate) mod shader_tests {
+    /// A shader valid, and each of its entry points written for WebGL 2: the GLSL it has is
+    /// narrower than what WebGPU takes
+    pub(crate) fn check(source: &str) {
+        let module = naga::front::wgsl::parse_str(source)
+            .unwrap_or_else(|error| panic!("{}", error.emit_to_string(source)));
+        let info = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::empty(),
         )
         .validate(&module)
         .unwrap_or_else(|error| panic!("{error:?}"));
+        let options = naga::back::glsl::Options {
+            version: naga::back::glsl::Version::Embedded {
+                version: 300,
+                is_webgl: true,
+            },
+            ..Default::default()
+        };
+        for entry in &module.entry_points {
+            let pipeline = naga::back::glsl::PipelineOptions {
+                shader_stage: entry.stage,
+                entry_point: entry.name.clone(),
+                multiview: None,
+            };
+            let mut glsl = String::new();
+            naga::back::glsl::Writer::new(
+                &mut glsl,
+                &module,
+                &info,
+                &options,
+                &pipeline,
+                naga::proc::BoundsCheckPolicies::default(),
+            )
+            .and_then(|mut writer| writer.write())
+            .unwrap_or_else(|error| panic!("{} for WebGL: {error}", entry.name));
+        }
+    }
+
+    #[test]
+    fn the_shaders_are_valid_for_webgpu_and_webgl() {
+        check(include_str!("scene.wgsl"));
     }
 }

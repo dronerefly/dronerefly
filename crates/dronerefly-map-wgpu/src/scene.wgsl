@@ -446,8 +446,11 @@ fn fs_building(in: SolidOut) -> @location(0) vec4<f32> {
 struct LineOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) color: vec4<f32>,
-    // Pixels from the segment's start on the screen, for the dashes; below zero, solid
-    @location(1) @interpolate(linear) along: f32,
+    // Pixels from the segment's start on the screen, for the dashes, below zero solid: times the
+    // clip's w, and its w, so that their ratio is the same across the screen as it would be
+    // without perspective, which WebGL can't interpolate
+    @location(1) along: f32,
+    @location(2) w: f32,
 };
 
 // The share of its distance to the eye a line sunk on the land comes nearer by
@@ -488,6 +491,7 @@ fn vs_line(
     if (ca.w < 1e-4 && cb.w < 1e-4) {
         out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
         out.color = vec4<f32>(0.0);
+        out.w = 1.0;
         return out;
     }
     let pa = clip_to_near(ca, cb);
@@ -510,6 +514,8 @@ fn vs_line(
     var p = select(pa, pb, corner.x > 0.5);
     p = vec4<f32>(p.xy + offset / (size * 0.5) * p.w, p.z, p.w);
     out.clip = p;
+    out.along = out.along * p.w;
+    out.w = p.w;
     if (u.color.a > 0.0) {
         // The casing, as transparent as the line over it
         out.color = vec4<f32>(u.color.rgb, u.color.a * color.a);
@@ -537,7 +543,8 @@ fn fs_line(in: LineOut) -> @location(0) vec4<f32> {
         discard;
     }
     // Dashes of 6 points and gaps of 4, as on the 2D map
-    if (in.along >= 0.0 && fract(in.along / (10.0 * u.viewport.w)) > 0.6) {
+    let along = in.along / in.w;
+    if (along >= 0.0 && fract(along / (10.0 * u.viewport.w)) > 0.6) {
         discard;
     }
     return vec4<f32>(in.color.rgb * in.color.a, in.color.a);

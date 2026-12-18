@@ -1,5 +1,5 @@
 /**
- * @dronerefly/viewer: each view of a flight in a canvas of the page, on WebGPU.
+ * @dronerefly/viewer: each view of a flight in a canvas of the page, on WebGPU or WebGL 2.
  *
  * Rules:
  * - keys and the values of options are in camelCase
@@ -21,7 +21,13 @@ export interface ViewerOptions extends Partial<Settings> {
   assets?: string;
   /** Where the relief comes from, for every flight this viewer opens: ours when left out, none for null */
   elevation?: TileServer | null;
+  /** What the page's views are drawn with: WebGPU, else WebGL 2, by default. One asked that the
+   * browser hasn't falls back to the other, with a warning in the console. The page's first viewer
+   * chooses: one engine draws every view. */
+  backend?: Backend;
 }
+
+export type Backend = "webgpu" | "webgl";
 
 /** What every view follows. Changed at any time with `viewer.set`. */
 export interface Settings {
@@ -46,6 +52,8 @@ export interface Viewer {
   open(refly: Uint8Array | ArrayBuffer, options?: OpenOptions): Promise<Flight>;
   close(): void;
   readonly flight: Flight | null;
+  /** What the page's views are drawn with */
+  readonly backend: Backend;
 
   // The clock, shared by every view
   play(): void;

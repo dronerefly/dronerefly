@@ -17,6 +17,7 @@ use super::canvas::Listeners;
 use super::wake;
 use crate::input;
 use crate::options::{self, Kind, Wheel};
+use crate::settings::Backend;
 
 /// The GPU, which draws in every canvas
 pub struct Gpu {
@@ -28,11 +29,70 @@ pub struct Gpu {
     renderer: Arc<RwLock<egui_wgpu::Renderer>>,
     /// The largest side of a canvas, in pixels
     max_side: u32,
+    /// With WebGL, the one canvas it draws in, off the page: the image of each view then goes
+    /// into the view's canvas. WebGPU draws in each canvas.
+    shared: Option<Shared>,
+}
+
+/// The canvas WebGL draws every view in, as large as the last one drawn
+struct Shared {
+    canvas: web_sys::OffscreenCanvas,
+    surface: wgpu::Surface<'static>,
+    size: Cell<[u32; 2]>,
+}
+
+/// Where the frames of a view go
+enum Target {
+    /// WebGPU's surface of its canvas
+    Surface(wgpu::Surface<'static>),
+    /// Its canvas, which takes the image WebGL drew
+    Bitmap(web_sys::ImageBitmapRenderingContext),
 }
 
 impl Gpu {
-    /// WebGPU's device, or why there is none
-    pub async fn new() -> Result<Gpu, String> {
+    /// The device of the backend asked, else of the other, or why there is none: WebGPU first
+    /// when none is asked
+    pub async fn new(asked: Option<Backend>) -> Result<Gpu, String> {
+        let first = asked.unwrap_or(Backend::WebGpu);
+        let open = |backend| async move {
+            match backend {
+                Backend::WebGpu => Gpu::webgpu().await,
+                Backend::WebGl => Gpu::webgl().await,
+            }
+        };
+        let why = match open(first).await {
+            Ok(gpu) => return Ok(gpu),
+            Err(why) => why,
+        };
+        let other = match first {
+            Backend::WebGpu => Backend::WebGl,
+            Backend::WebGl => Backend::WebGpu,
+        };
+        if asked.is_some() {
+            let warning = format!("no {} ({why}): drawn with {}", first.name(), other.name());
+            web_sys::console::warn_1(&warning.into());
+        }
+        open(other).await.map_err(|other_why| {
+            format!(
+                "no {} ({why}) nor {} ({other_why})",
+                first.name(),
+                other.name()
+            )
+        })
+    }
+
+    /// What the views are drawn with
+    pub fn backend(&self) -> Backend {
+        match self.shared {
+            Some(_) => Backend::WebGl,
+            None => Backend::WebGpu,
+        }
+    }
+
+    async fn webgpu() -> Result<Gpu, String> {
+        if !wgpu::util::is_browser_webgpu_supported().await {
+            return Err("the browser has no navigator.gpu".into());
+        }
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = wgpu::Backends::BROWSER_WEBGPU;
         let instance = wgpu::Instance::new(descriptor);
@@ -40,6 +100,47 @@ impl Gpu {
             .request_adapter(&wgpu::RequestAdapterOptions::default())
             .await
             .map_err(|error| error.to_string())?;
+        Gpu::with(instance, adapter, preferred_format(), None).await
+    }
+
+    /// WebGL's context belongs to one canvas: one off the page, for every view
+    async fn webgl() -> Result<Gpu, String> {
+        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+        descriptor.backends = wgpu::Backends::GL;
+        let instance = wgpu::Instance::new(descriptor);
+        let canvas = web_sys::OffscreenCanvas::new(1, 1).map_err(|e| format!("{e:?}"))?;
+        let surface = instance
+            .create_surface(wgpu::SurfaceTarget::OffscreenCanvas(canvas.clone()))
+            .map_err(|error| error.to_string())?;
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                compatible_surface: Some(&surface),
+                ..Default::default()
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+        // egui's colors are written as they are: a format that doesn't make them linear
+        let formats = surface.get_capabilities(&adapter).formats;
+        let format = formats
+            .iter()
+            .copied()
+            .find(|format| !format.is_srgb())
+            .or(formats.first().copied())
+            .ok_or("no format to draw in")?;
+        let shared = Shared {
+            canvas,
+            surface,
+            size: Cell::new([0, 0]),
+        };
+        Gpu::with(instance, adapter, format, Some(shared)).await
+    }
+
+    async fn with(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        format: wgpu::TextureFormat,
+        shared: Option<Shared>,
+    ) -> Result<Gpu, String> {
         let descriptor = wgpu::DeviceDescriptor {
             label: Some("dronerefly"),
             required_limits: adapter.limits(),
@@ -49,7 +150,6 @@ impl Gpu {
             .request_device(&descriptor)
             .await
             .map_err(|error| error.to_string())?;
-        let format = preferred_format();
         let renderer = egui_wgpu::Renderer::new(&device, format, Default::default());
         let max_side = device.limits().max_texture_dimension_2d;
         device.set_device_lost_callback(|_, _| {
@@ -64,7 +164,42 @@ impl Gpu {
             format,
             renderer: Arc::new(RwLock::new(renderer)),
             max_side,
+            shared,
         })
+    }
+
+    /// Where the frames of a canvas go
+    fn target(&self, element: &HtmlCanvasElement) -> Result<Target, String> {
+        if self.shared.is_some() {
+            let context = element
+                .get_context("bitmaprenderer")
+                .map_err(|e| format!("{e:?}"))?
+                .ok_or("the canvas has another context")?;
+            return Ok(Target::Bitmap(context.unchecked_into()));
+        }
+        let target = wgpu::SurfaceTarget::Canvas(element.clone());
+        let surface = self
+            .instance
+            .create_surface(target)
+            .map_err(|error| error.to_string())?;
+        Ok(Target::Surface(surface))
+    }
+
+    /// The surface a canvas's frame is drawn in, of its size
+    fn surface<'a>(&'a self, canvas: &'a Canvas) -> &'a wgpu::Surface<'static> {
+        match (&canvas.target, &self.shared) {
+            (Target::Surface(surface), _) => surface,
+            (Target::Bitmap(_), Some(shared)) => {
+                if shared.size.get() != canvas.size {
+                    shared.canvas.set_width(canvas.size[0]);
+                    shared.canvas.set_height(canvas.size[1]);
+                    self.configure(&shared.surface, canvas.size);
+                    shared.size.set(canvas.size);
+                }
+                &shared.surface
+            }
+            (Target::Bitmap(_), None) => unreachable!("a canvas of WebGL with WebGPU"),
+        }
     }
 
     /// What egui's wgpu backend gives the map's renderer
@@ -108,7 +243,7 @@ impl Gpu {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let commands =
             renderer.update_buffers(&self.device, &self.queue, &mut encoder, &jobs, &screen);
-        let frame = match canvas.surface.get_current_texture() {
+        let frame = match self.surface(canvas).get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Some(frame),
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
@@ -141,6 +276,12 @@ impl Gpu {
             self.queue
                 .submit(commands.into_iter().chain([encoder.finish()]));
             self.queue.present(frame);
+            // WebGL's image, into the view's canvas
+            if let (Target::Bitmap(context), Some(shared)) = (&canvas.target, &self.shared) {
+                if let Ok(image) = shared.canvas.transfer_to_image_bitmap() {
+                    context.transfer_from_image_bitmap(&image);
+                }
+            }
         }
         for id in &output.textures_delta.free {
             renderer.free_texture(id);
@@ -174,7 +315,7 @@ pub struct Input {
 pub struct Canvas {
     pub id: u32,
     pub element: HtmlCanvasElement,
-    surface: wgpu::Surface<'static>,
+    target: Target,
     viewport: ViewportId,
     pub kind: Kind,
     /// Its panel and options
@@ -350,6 +491,11 @@ pub fn start(gpu: Gpu) {
 }
 
 impl Page {
+    /// What the views are drawn with
+    pub fn backend(&self) -> Backend {
+        self.gpu.backend()
+    }
+
     fn next_id(&mut self) -> u32 {
         self.next += 1;
         self.next
@@ -398,19 +544,14 @@ impl Page {
         let mut view = View::new(checked.pane(kind));
         let choices = checked.write(kind, &mut view);
         let id = self.next_id();
-        let target = wgpu::SurfaceTarget::Canvas(element.clone());
-        let surface = self
-            .gpu
-            .instance
-            .create_surface(target)
-            .map_err(|error| error.to_string())?;
+        let target = self.gpu.target(&element)?;
         let listeners = Listeners::new(&element, viewer, id).map_err(|e| format!("{e:?}"))?;
         let slot = self.slot(viewer).ok_or("this viewer was destroyed")?;
         let view_id = view.id();
         slot.canvases.push(Canvas {
             id,
             element,
-            surface,
+            target,
             viewport: ViewportId::from_hash_of(("view", id)),
             kind,
             view,
@@ -563,8 +704,10 @@ fn draw(
     if size != canvas.size {
         canvas.element.set_width(size[0]);
         canvas.element.set_height(size[1]);
-        gpu.configure(&canvas.surface, size);
         canvas.size = size;
+        if let Target::Surface(surface) = &canvas.target {
+            gpu.configure(surface, size);
+        }
     }
     // From the page rather than its events: a canvas focused by a click is while it handles it
     let document = web_sys::window().and_then(|w| w.document());

@@ -45,6 +45,7 @@
   </select>
   <select id="theme"><option>system</option><option>dark</option><option>light</option></select>
   <select id="units"><option>metric</option><option>kmh</option><option>imperial</option></select>
+  <select id="backend" aria-label="Drawn with" title="Drawn with: the page reloads"><option>webgpu</option><option>webgl</option></select>
   <button id="reset">Reset the layout</button>
   <output id="status"></output>
 </header>
@@ -86,7 +87,9 @@ the menus are the page's, in HTML. The views' options are saved in the page's st
   const saved = JSON.parse(localStorage.getItem("dronerefly-layout") ?? "{}");
 
   try {
-    const viewer = await createViewer({ theme: "system", shortcuts: true });
+    // ?backend=webgl draws with WebGL, as in a browser without WebGPU
+    const backend = new URLSearchParams(location.search).get("backend") ?? undefined;
+    const viewer = await createViewer({ theme: "system", shortcuts: true, backend });
     const flight = await viewer.open(await fetch("flight.refly").then((r) => r.arrayBuffer()));
 
     // A saved dashboard: the layout is the page's, the options of each view as the viewer gives them
@@ -131,6 +134,13 @@ the menus are the page's, in HTML. The views' options are saved in the page's st
     $("next").onclick = () => viewer.step("next");
     $("theme").onchange = (e) => viewer.set({ theme: e.target.value });
     $("units").onchange = (e) => viewer.set({ units: e.target.value });
+    // The page's first viewer chooses what draws: another one, on reload
+    $("backend").value = viewer.backend;
+    $("backend").onchange = (e) => {
+      const url = new URL(location.href);
+      url.searchParams.set("backend", e.target.value);
+      location.assign(url);
+    };
     $("reset").onclick = () => { localStorage.removeItem("dronerefly-layout"); location.reload(); };
 
     // The map's options from the page's controls, and back when the user changes them in the map

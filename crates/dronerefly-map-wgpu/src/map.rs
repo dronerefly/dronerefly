@@ -508,14 +508,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shaders_are_valid() {
-        let module = naga::front::wgsl::parse_str(include_str!("map.wgsl"))
-            .unwrap_or_else(|error| panic!("{}", error.emit_to_string(include_str!("map.wgsl"))));
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::empty(),
-        )
-        .validate(&module)
-        .unwrap_or_else(|error| panic!("{error:?}"));
+    fn the_shaders_are_valid_for_webgpu_and_webgl() {
+        crate::shader_tests::check(include_str!("map.wgsl"));
     }
 }

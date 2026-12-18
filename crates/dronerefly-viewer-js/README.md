@@ -1,6 +1,6 @@
 # dronerefly-viewer-js
 
-The viewer in JavaScript (`@dronerefly/viewer`): each view of a flight drawn in a canvas of the host's page, laid out by its CSS. One engine for the page draws every view of every viewer, on WebGPU.
+The viewer in JavaScript (`@dronerefly/viewer`): each view of a flight drawn in a canvas of the host's page, laid out by its CSS. One engine for the page draws every view of every viewer, on WebGPU, else on WebGL 2: there, in one canvas off the page, each view's image then going into its own canvas. `backend: "webgl"` asks for WebGL where a browser draws badly with WebGPU.
 
 ```js
 import { createViewer } from "@dronerefly/viewer";
@@ -20,4 +20,4 @@ A chart draws one of the presets, retouched or not, or the host's own lines, nev
 
 The images of the map's tiles are decoded in a few workers of the page (`worker.js`, beside `index.js`), each with the wasm: the frames of a turning map no longer wait for them. Where workers don't start, a strict Content Security Policy for one, they are decoded on the page's thread as before.
 
-Build: `node build.mjs` writes the package in `pkg/`, and `node build.mjs --example` the flight of `examples/index.html` too. Serve the crate's folder and open `examples/index.html` in a browser with WebGPU.
+Build: `node build.mjs` writes the package in `pkg/`, and `node build.mjs --example` the flight of `examples/index.html` too. Serve the crate's folder and open `examples/index.html`: its menu `webgpu`/`webgl` reloads it drawn with the other (`?backend=webgl`).

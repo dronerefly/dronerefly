@@ -136,6 +136,10 @@ class Viewer {
     return this.#flight;
   }
 
+  get backend() {
+    return this.#raw.backend;
+  }
+
   play() {
     if (this.#flight) this.#call("playback_play");
   }
