@@ -179,7 +179,11 @@ pub(super) fn recording(
     };
     // The far end of the pinhole, as the scene draws it: along the gimbal, else the nose
     let unit = projector.meters_per_point(pose.position) * MODEL_POINTS;
-    let (pitch, heading) = pose.gimbal.unwrap_or((pose.pitch, pose.yaw));
+    let (pitch, heading) = pose
+        .gimbal
+        .map_or((pose.pitch, pose.yaw), |(pitch, heading, _)| {
+            (pitch, heading)
+        });
     let reach = PINHOLE_DEPTH * unit;
     let [x, y, z] = pose.position;
     let tip = screen([

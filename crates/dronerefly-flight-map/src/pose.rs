@@ -23,9 +23,11 @@ pub struct Pose {
     pub pitch: f32,
     /// Right side down
     pub roll: f32,
-    /// The gimbal's pitch, up positive, and its heading clockwise from the north: its own
+    /// The gimbal's pitch, up positive, its heading clockwise from the north and its roll,
+    /// right side down, 0 where the log doesn't tell it: its camera's own angles, not the
+    /// aircraft's. A gimbal that only tilts, as on an FPV aircraft, rolls with the aircraft
     /// angles, not the aircraft's
-    pub gimbal: Option<(f32, f32)>,
+    pub gimbal: Option<(f32, f32, f32)>,
     /// Where the log lost the aircraft and its pose is guessed: drawn as a ghost, faint and
     /// pale, without its stem
     pub ghost: bool,
@@ -55,15 +57,21 @@ impl Pose {
     }
 
     /// The aircraft's own camera, as eyes in the frame of its position: in the aircraft's
-    /// place, looking where its gimbal looks, level; else fixed on the aircraft, ahead of it a
+    /// place, looking and rolling as its gimbal does; else fixed on the aircraft, ahead of it a
     /// little down, tilting and rolling with it. `land` is the height of the
     /// land under it, where it is there: never under it, where the log or the elevation is
     /// off, but on it, where the aircraft was.
     pub fn camera(&self, land: Option<f32>) -> Eyes {
-        let (pitch, yaw, roll) = self.gimbal.map_or(
-            (CAMERA_PITCH - self.pitch, self.yaw, self.roll),
-            |(pitch, yaw)| (-pitch, yaw, 0.0),
-        );
+        let (pitch, yaw, roll) = match self.gimbal {
+            Some((pitch, yaw, roll)) => {
+                let (yaw, pitch, roll) = upright(yaw, pitch, roll);
+                (-pitch, yaw, roll)
+            }
+            None => {
+                let (yaw, pitch, roll) = upright(self.yaw, self.pitch, self.roll);
+                (CAMERA_PITCH - pitch, yaw, roll)
+            }
+        };
         let [east, north, height] = self.position;
         let height = land.map_or(height, |land| height.max(land + CAMERA_CLEARANCE));
         Eyes {
@@ -96,6 +104,19 @@ pub struct Obstacle {
     pub distance: f64,
     /// Within 4 m
     pub close: bool,
+}
+
+/// The same turn, its pitch within a quarter turn up or down: past it, as a camera over the
+/// top of a flip, a log can tell it the other way round, heading back and upside down
+fn upright(yaw: f32, pitch: f32, roll: f32) -> (f32, f32, f32) {
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
+    let half_turn = |angle: f32| (angle + PI).rem_euclid(TAU) - PI;
+    let pitch = half_turn(pitch);
+    if pitch.abs() <= FRAC_PI_2 {
+        return (yaw, pitch, half_turn(roll));
+    }
+    let over = PI.copysign(pitch) - pitch;
+    ((yaw + PI).rem_euclid(TAU), over, half_turn(roll + PI))
 }
 
 /// The aircraft at a time, in the frame of the track: on the track, smoothed as it is; a ghost
@@ -143,7 +164,12 @@ pub fn pose_at(
         roll: angle(Angle::Roll),
         gimbal: value(Channel::Gimbal(Angle::Pitch))
             .zip(value(Channel::Gimbal(Angle::Yaw)))
-            .map(|(pitch, yaw)| ((pitch as f32).to_radians(), (yaw as f32).to_radians())),
+            .map(|(pitch, yaw)| {
+                let roll = value(Channel::Gimbal(Angle::Roll)).unwrap_or(0.0);
+                [pitch, yaw, roll]
+                    .map(|angle| (angle as f32).to_radians())
+                    .into()
+            }),
         ghost,
         obstacles: [None; 4],
         recording: false,
@@ -217,7 +243,7 @@ mod tests {
         assert_eq!((eyes.yaw, eyes.pitch, eyes.ahead), (1.0, 0.1, 100.0));
         // Its gimbal 30° down, turned from the aircraft: down is up for a gimbal's pitch
         let mut turned = pose();
-        turned.gimbal = Some((-0.5, 2.0));
+        turned.gimbal = Some((-0.5, 2.0, 0.0));
         let eyes = turned.camera(None);
         assert_eq!((eyes.yaw, eyes.pitch), (2.0, 0.5));
         // Under the land, where the log or the elevation is off: over it
@@ -236,13 +262,37 @@ mod tests {
         let eyes = nose_down.camera(None);
 
         assert!((eyes.pitch - (CAMERA_PITCH + 0.2)).abs() < 1e-6);
-        assert_eq!((eyes.yaw, eyes.roll), (1.0, 0.3));
-        // A gimbal holds its camera level, whatever the aircraft does
+        assert!((eyes.yaw - 1.0).abs() < 1e-6 && (eyes.roll - 0.3).abs() < 1e-6);
+        // A gimbal holds its camera as it tells, whatever the aircraft does
         let held = Pose {
-            gimbal: Some((-0.5, 2.0)),
+            gimbal: Some((-0.5, 2.0, 0.0)),
             ..nose_down
         };
         assert_eq!(held.camera(None).roll, 0.0);
+    }
+
+    #[test]
+    fn a_gimbal_that_only_tilts_rolls_and_flips_with_the_aircraft() {
+        let degrees = |angles: [f32; 3]| angles.map(f32::to_radians);
+        let camera = |[pitch, yaw, roll]: [f32; 3]| {
+            let eyes = Pose {
+                gimbal: Some((pitch, yaw, roll)),
+                ..pose()
+            }
+            .camera(None);
+            [eyes.pitch, eyes.yaw, eyes.roll].map(f32::to_degrees)
+        };
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3);
+
+        // Rolled 60° to the left in a turn, 10° down
+        assert!(near(
+            camera(degrees([-10.0, 30.0, -60.0])),
+            [10.0, 30.0, -60.0]
+        ));
+        // Over the top of a flip, as the log tells it: 134° down, heading back. The same as
+        // 46° down, heading on, upside down
+        let flip = camera(degrees([-134.0, 165.0, -30.0]));
+        assert!(near(flip, [46.0, 345.0, 150.0]), "{flip:?}");
     }
 
     #[test]

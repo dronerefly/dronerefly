@@ -1199,32 +1199,187 @@ const GIMBAL_UP: f32 = 30.0;
 const GIMBAL_DOWN: f32 = -90.0;
 const GIMBAL_STEP: f32 = 7.5;
 
-/// The top of the gimbal's scale: level, or the next dash above the highest pitch of the flight
-fn gimbal_top(flight: &FlightLog) -> f32 {
-    let highest = flight
-        .series(Channel::Gimbal(Angle::Pitch))
-        .map_or(0.0, |series| {
-            series
-                .iter()
-                .filter(|v| v.is_finite())
-                .fold(0.0_f64, f64::max) as f32
-        });
+/// The top of the gimbal's scale: level, or the next dash above the highest tilt of the flight
+fn gimbal_top(highest: f32) -> f32 {
     if highest <= 0.5 {
         return 0.0;
     }
     ((highest / GIMBAL_STEP).ceil() * GIMBAL_STEP).min(GIMBAL_UP)
 }
 
+/// The tilt the pilot set the gimbal to with the wheel, over a flight: at each frame, whether
+/// the gimbal is fixed on the aircraft, as an FPV aircraft's in manual, rather than kept level,
+/// and its tilt, from the aircraft then, else from level; and the highest of them
+#[derive(Clone)]
+struct Holds {
+    on_aircraft: Arc<[bool]>,
+    tilt: Arc<[f32]>,
+    highest: f32,
+}
+
+/// The tilt the wheel set holds still: its median over this many seconds around a frame. From
+/// level, the log tells it; from the aircraft, worked out from the aircraft's angles and the
+/// gimbal's, rounded and logged a little apart, it wavers a few degrees, more in a flip. A
+/// median keeps the wheel's turns as they were, only those back within half of it leave
+const SETTLED_LEVEL: f64 = 1.0;
+const SETTLED_ON_AIRCRAFT: f64 = 5.0;
+
+/// A run of frames where the gimbal is on the aircraft holds its tilt from the aircraft much
+/// steadier than its pitch from level, by this factor at least
+const STEADIER: f64 = 2.0;
+/// The fewest frames with a tilt for a run to tell
+const FEWEST: usize = 20;
+
+/// The gimbal's tilt from the aircraft, up positive, in degrees: the angle of its camera above
+/// the aircraft's nose plane, from both their angles from level
+fn tilt_on_aircraft(aircraft: [f64; 3], gimbal: [f64; 2]) -> f64 {
+    let [yaw, pitch, roll] = aircraft.map(f64::to_radians);
+    let [gimbal_yaw, gimbal_pitch] = gimbal.map(f64::to_radians);
+    // Where the camera looks, north, east and down
+    let look = [
+        gimbal_yaw.cos() * gimbal_pitch.cos(),
+        gimbal_yaw.sin() * gimbal_pitch.cos(),
+        -gimbal_pitch.sin(),
+    ];
+    let ((sy, cy), (sp, cp), (sr, cr)) = (yaw.sin_cos(), pitch.sin_cos(), roll.sin_cos());
+    // The aircraft's down, north, east and down
+    let down = [cy * sp * cr + sy * sr, sy * sp * cr - cy * sr, cp * cr];
+    let below: f64 = look.iter().zip(down).map(|(a, b)| a * b).sum();
+    (-below).clamp(-1.0, 1.0).asin().to_degrees()
+}
+
+/// The gimbal's angles at a frame, or at a time: its tilt from the aircraft and its pitch from
+/// level
+fn gimbal_angles(get: impl Fn(Channel) -> Option<f64>) -> Option<(f64, Option<f64>)> {
+    let pitch = get(Channel::Gimbal(Angle::Pitch))?;
+    let aircraft = [Angle::Yaw, Angle::Pitch, Angle::Roll].map(|a| get(Channel::Attitude(a)));
+    let tilt = match (aircraft, get(Channel::Gimbal(Angle::Yaw))) {
+        ([Some(yaw), Some(aircraft_pitch), Some(roll)], Some(gimbal_yaw)) => Some(
+            tilt_on_aircraft([yaw, aircraft_pitch, roll], [gimbal_yaw, pitch]),
+        ),
+        _ => None,
+    };
+    Some((pitch, tilt))
+}
+
+/// How the gimbal holds its camera, run of flight mode by run of flight mode: on the aircraft
+/// where its tilt from it is the steadier. Found once, kept by the series it is of
+fn holds(ctx: &egui::Context, flight: &FlightLog) -> Option<Holds> {
+    let series = flight.series(Channel::Gimbal(Angle::Pitch))?;
+    let data = series.as_f32().map_or_else(
+        || series.as_f64().map_or(0, |v| v.as_ptr() as usize),
+        |v| v.as_ptr() as usize,
+    );
+    let id = egui::Id::unique(("hud gimbal holds", data, series.len()));
+    if let Some(holds) = ctx.data(|d| d.get_temp::<Holds>(id)) {
+        return Some(holds);
+    }
+    let frames = flight.timeline.len();
+    let at = |i: usize| {
+        gimbal_angles(|channel| {
+            flight
+                .series(channel)
+                .map(|series| series.get(i))
+                .filter(|v| v.is_finite())
+        })
+    };
+    let angles: Vec<_> = (0..frames).map(at).collect();
+    let runs: Vec<(usize, usize)> = flight.states(Channel::FlightMode).map_or_else(
+        || vec![(0, frames)],
+        |modes| {
+            modes
+                .runs(frames)
+                .map(|(start, end, _)| (start, end))
+                .collect()
+        },
+    );
+    let spread = |values: &[f64]| {
+        let mean = values.iter().sum::<f64>() / values.len() as f64;
+        (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / values.len() as f64).sqrt()
+    };
+    let mut on_aircraft = vec![false; frames];
+    for (start, end) in runs {
+        let (pitches, tilts): (Vec<f64>, Vec<f64>) = angles[start..end.min(frames)]
+            .iter()
+            .filter_map(|angles| angles.and_then(|(pitch, tilt)| Some((pitch, tilt?))))
+            .unzip();
+        if tilts.len() >= FEWEST && spread(&tilts) * STEADIER < spread(&pitches) {
+            on_aircraft[start..end.min(frames)].fill(true);
+        }
+    }
+    let raw: Vec<f64> = angles
+        .iter()
+        .zip(&on_aircraft)
+        .map(|(angles, on)| {
+            angles
+                .and_then(|(pitch, tilt)| if *on { tilt } else { Some(pitch) })
+                .unwrap_or(f64::NAN)
+        })
+        .collect();
+    let times = &flight.timeline.t;
+    let tilt: Vec<f32> = (0..frames)
+        .map(|i| {
+            if !raw[i].is_finite() {
+                return f32::NAN;
+            }
+            let half = if on_aircraft[i] {
+                SETTLED_ON_AIRCRAFT
+            } else {
+                SETTLED_LEVEL
+            } / 2.0;
+            let from = times.partition_point(|t| *t < times[i] - half);
+            let to = times.partition_point(|t| *t <= times[i] + half);
+            let mut around: Vec<f64> = (from..to)
+                .filter(|j| on_aircraft[*j] == on_aircraft[i])
+                .map(|j| raw[j])
+                .filter(|v| v.is_finite())
+                .collect();
+            around.sort_by(f64::total_cmp);
+            around[around.len() / 2] as f32
+        })
+        .collect();
+    let highest = tilt
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite())
+        .fold(0.0_f32, f32::max);
+    let holds = Holds {
+        on_aircraft: on_aircraft.into(),
+        tilt: tilt.into(),
+        highest,
+    };
+    ctx.data_mut(|d| d.insert_temp(id, holds.clone()));
+    Some(holds)
+}
+
 /// The gimbal's pitch on a vertical scale at `x` across `span`: rings at level and straight down,
-/// a dash every 7.5°, a dot at the pitch with its value on its left. Nothing without a gimbal.
+/// a dash every 7.5°, a dot at the pitch with its value on its left; where the gimbal is fixed on
+/// the aircraft, its tilt from it instead. Nothing without a gimbal.
 #[profiling::function]
 pub(super) fn gimbal(ui: &Ui, flight: &FlightLog, t: f64, x: f32, span: RangeInclusive<f32>) {
-    let Some(pitch) = value(flight, Channel::Gimbal(Angle::Pitch), t) else {
+    let Some(holds) = holds(ui.ctx(), flight) else {
         return;
     };
+    // The tilt the wheel set, between the frames around `t`
+    let Some(i) = flight.timeline.frame_at(t) else {
+        return;
+    };
+    let times = &flight.timeline.t;
+    let (a, b) = (holds.tilt[i], holds.tilt.get(i + 1).copied());
+    let pitch = f64::from(match b {
+        Some(b) if b.is_finite() && times[i + 1] > times[i] => {
+            let along = ((t - times[i]) / (times[i + 1] - times[i])).clamp(0.0, 1.0) as f32;
+            a + (b - a) * along
+        }
+        _ => a,
+    });
+    if !pitch.is_finite() {
+        return;
+    }
+    let on_aircraft = holds.on_aircraft[i];
     let painter = ui.painter();
     let (top, bottom) = (*span.start(), *span.end());
-    let up = gimbal_top(flight);
+    let up = gimbal_top(holds.highest);
     let y_of = |degrees: f32| top + (up - degrees) / (up - GIMBAL_DOWN) * (bottom - top);
     // Each mark over a darker one, to read over the land
     let halo = Stroke::new(3.5, theme::panel().gamma_multiply(0.6));
@@ -1267,9 +1422,13 @@ pub(super) fn gimbal(ui: &Ui, flight: &FlightLog, t: f64, x: f32, span: RangeInc
             let yaw = value(flight, Channel::Gimbal(Angle::Yaw), t);
             let hint = Hint {
                 title: "Gimbal",
-                values: std::iter::once(("Pitch", format!("{:.0}°", pitch.round())))
-                    .chain(yaw.map(|y| ("Heading", format!("{:.0}°", y.rem_euclid(360.0).round()))))
-                    .collect(),
+                values: std::iter::once(if on_aircraft {
+                    ("Tilt", format!("{:.0}° from the aircraft", pitch.round()))
+                } else {
+                    ("Pitch", format!("{:.0}°", pitch.round()))
+                })
+                .chain(yaw.map(|y| ("Heading", format!("{:.0}°", y.rem_euclid(360.0).round()))))
+                .collect(),
                 detail: None,
             };
             hint::show(ui, &response, Outline::Rect(column), Side::Left, 6.0, hint);
@@ -1517,5 +1676,33 @@ impl Curve {
             }
         }
         egui::Shape::mesh(mesh)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tilt_on_aircraft;
+
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-6
+    }
+
+    #[test]
+    fn a_gimbal_s_tilt_is_from_the_aircraft_s_nose_plane() {
+        // Level aircraft: the tilt is the pitch
+        assert!(near(
+            tilt_on_aircraft([30.0, 0.0, 0.0], [30.0, -20.0]),
+            -20.0
+        ));
+        // Nose 25° down, the camera 7° down from level: 18° up from the aircraft
+        assert!(near(
+            tilt_on_aircraft([90.0, -25.0, 0.0], [90.0, -7.0]),
+            18.0
+        ));
+        // Rolled on its side, the camera along the nose: still level from the aircraft
+        assert!(near(tilt_on_aircraft([0.0, 0.0, 80.0], [0.0, 0.0]), 0.0));
+        // Over the top of a flip, heading back and upside down: 18° up from the aircraft still
+        let flip = tilt_on_aircraft([0.0, -60.0, 180.0], [180.0, -102.0]);
+        assert!(near(flip, 18.0), "{flip}");
     }
 }

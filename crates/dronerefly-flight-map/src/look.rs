@@ -86,7 +86,7 @@ impl Look {
             placed: body,
             tint: None,
         }];
-        if let Some((pitch, heading)) = pose.gimbal {
+        if let Some((pitch, heading, _)) = pose.gimbal {
             // In red while it records
             let mesh = if pose.recording && self.colors.recording[3] > 0 {
                 &self.recording
@@ -235,7 +235,7 @@ mod tests {
             yaw: 0.0,
             pitch: 0.0,
             roll: 0.0,
-            gimbal: Some((-0.5, 0.0)),
+            gimbal: Some((-0.5, 0.0, 0.0)),
             ghost: false,
             obstacles: [None; 4],
             recording: false,

@@ -226,7 +226,7 @@ impl Flown {
             .filter_map(|event| {
                 let pose = self.pose(store, track, event.t)?;
                 // Without a gimbal, ahead of the aircraft
-                let (pitch, heading) = pose.gimbal.unwrap_or((0.0, pose.yaw));
+                let (pitch, heading, _) = pose.gimbal.unwrap_or((0.0, pose.yaw, 0.0));
                 Some(Shot {
                     t: event.t,
                     position: pose.position,
