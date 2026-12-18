@@ -44,7 +44,7 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - The track always smoothed, the Smooth track choice gone
 - Map: no more blurry roads hundreds of meters wide flashing on the land while its tiles come, a tile waiting for its own drawn from its parent's data at its own zoom
 - Follow camera turning with the aircraft's heading in 3D, at the angle the user sets, north up in 2D
-- FPV camera for the 3D map: the view from the aircraft, looking where its gimbal looks, nothing to move by hand, without the aircraft nor the track, never under the land
+- FPV camera for the 3D map: the view from the aircraft, looking where its gimbal looks, nothing to move by hand, without the aircraft nor the track, never under the land; in a log without a gimbal, as on most ArduPilot aircraft, the camera is fixed on the aircraft and tilts and rolls with it
 - Pilot camera for the 3D map: the view from the ground behind the takeoff, at the height of the eyes, following the aircraft drawn at its real size, small far away and large near; a drag looks around, back to the aircraft once let go
 - Lighter on the CPU and the GPU: no frame drawn while nothing changes, the playback at 60 frames a second whatever the screen, the attitude's aircraft cut in no more pieces than the screen shows, the track placed again only when the land under it changes, the figures of the whole flight worked out once, the haze of the 3D map worked out only as far as it shows, and the tiles fetched over connections kept open; a `profile` feature to see where each frame's time goes with puffin
 - Map zoom toward the pointer with the wheel or a pinch, the land under it staying under it, as on web maps

@@ -590,6 +590,7 @@ mod tests {
                 yaw: 0.0,
                 pitch: 0.15,
                 distance,
+                roll: 0.0,
             };
             let chosen = choose(
                 &Sight {
@@ -625,6 +626,7 @@ mod tests {
                 yaw: 0.7,
                 pitch: 0.08,
                 distance,
+                roll: 0.0,
             };
             let eye = camera.eye();
             let chosen = choose(
@@ -756,6 +758,7 @@ mod tests {
             yaw: 0.0,
             pitch: 0.25,
             distance: 120.0,
+            roll: 0.0,
         };
         let sight = sight(&camera, &local);
         let chosen = choose(&sight, 256, 19, |_| true, |_| Some((0.0, 0.0)));
@@ -896,6 +899,7 @@ mod tests {
             yaw: 0.0,
             pitch: crate::camera::TOP,
             distance,
+            roll: 0.0,
         };
         let chosen = |world_copies: bool| {
             choose(

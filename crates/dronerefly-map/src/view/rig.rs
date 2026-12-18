@@ -141,6 +141,9 @@ pub struct Eyes {
     pub pitch: f32,
     /// Meters to what they look at: the camera's target, should the user take it back
     pub ahead: f32,
+    /// How far they lean around the way they look, in radians, clockwise: a camera fixed on an
+    /// aircraft that rolls
+    pub roll: f32,
 }
 
 /// Where the view is seen from in a frame. Its host names what it follows and whose eyes it
@@ -714,12 +717,18 @@ impl Rig {
         self.settle(land);
         // At the eyes' place, looking where they look, turned as the user turned them
         if let Viewpoint::Eyes { at: Some(eyes), .. } = viewpoint {
-            self.camera = Some(OrbitCamera::looking_from(
-                math::wide(eyes.at),
-                (eyes.yaw + self.look[0]).rem_euclid(std::f32::consts::TAU),
-                (eyes.pitch + self.look[1]).clamp(-EYES_STEEPEST, EYES_STEEPEST),
-                eyes.ahead,
-            ));
+            self.camera = Some(OrbitCamera {
+                roll: eyes.roll,
+                ..OrbitCamera::looking_from(
+                    math::wide(eyes.at),
+                    (eyes.yaw + self.look[0]).rem_euclid(std::f32::consts::TAU),
+                    (eyes.pitch + self.look[1]).clamp(-EYES_STEEPEST, EYES_STEEPEST),
+                    eyes.ahead,
+                )
+            });
+        } else if let Some(camera) = &mut self.camera {
+            // Level out of someone's eyes: the view eases there from the one it showed
+            camera.roll = 0.0;
         }
     }
 
@@ -1590,6 +1599,7 @@ mod tests {
                 yaw,
                 pitch: 0.5,
                 ahead: 100.0,
+                roll: 0.0,
             }),
         };
         let (_, first) = frame(&mut view, 1.0, eyes(1, 1.0), Gestures::default());
@@ -1964,6 +1974,7 @@ mod tests {
                 yaw: 0.5,
                 pitch: 0.2,
                 ahead: 100.0,
+                roll: 0.0,
             }),
         };
         // Long enough for the view to have eased there
@@ -1996,6 +2007,7 @@ mod tests {
                 yaw: 0.5,
                 pitch: -0.1,
                 ahead: 100.0,
+                roll: 0.0,
             }),
         };
         let (_, up) = frame(&mut view, now, level, drag(Drag::Pan, [0.0, 5000.0]));

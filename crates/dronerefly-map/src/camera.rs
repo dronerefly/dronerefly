@@ -25,6 +25,9 @@ pub struct OrbitCamera {
     pub pitch: f32,
     /// Meters from the target
     pub distance: f32,
+    /// Radians the view turns around the way it looks, clockwise: a camera fixed on an
+    /// aircraft that rolls to its right. 0, level, but for someone's eyes
+    pub roll: f32,
 }
 
 impl OrbitCamera {
@@ -36,6 +39,7 @@ impl OrbitCamera {
             yaw: 0.0,
             pitch: 0.6,
             distance,
+            roll: 0.0,
         }
     }
 
@@ -46,6 +50,7 @@ impl OrbitCamera {
             yaw: 0.0,
             pitch: TOP,
             distance,
+            roll: 0.0,
         }
     }
 
@@ -121,6 +126,7 @@ impl OrbitCamera {
             yaw: turn_toward(self.yaw, other.yaw, share),
             pitch: lerp(self.pitch, other.pitch),
             distance: (lerp(self.distance.max(1e-3).ln(), other.distance.max(1e-3).ln())).exp(),
+            roll: lerp(self.roll, other.roll),
         }
     }
 
@@ -132,6 +138,23 @@ impl OrbitCamera {
         math::scale([-sy * cp, -cy * cp, sp], self.distance)
     }
 
+    /// The way it looks, and its right and its up as the view shows them: turned by its roll
+    pub fn basis(&self) -> [Vec3; 3] {
+        let forward = math::normalize(math::scale(self.back(), -1.0));
+        let right = math::cross(forward, [0.0, 0.0, 1.0]);
+        // Straight down, the right of its heading
+        let right = if math::length(right) < 1e-4 {
+            [self.yaw.cos(), -self.yaw.sin(), 0.0]
+        } else {
+            math::normalize(right)
+        };
+        let up = math::cross(right, forward);
+        let (sr, cr) = self.roll.sin_cos();
+        let turned_right = math::add(math::scale(right, cr), math::scale(up, -sr));
+        let turned_up = math::add(math::scale(up, cr), math::scale(right, sr));
+        [forward, turned_right, turned_up]
+    }
+
     /// From a point, looking to `yaw` and down by `pitch` (up where negative), as a camera on
     /// the aircraft: its target `distance` meters ahead, as far as the view goes from it
     pub fn looking_from(eye: DVec3, yaw: f32, pitch: f32, distance: f32) -> Self {
@@ -140,6 +163,7 @@ impl OrbitCamera {
             yaw,
             pitch,
             distance,
+            roll: 0.0,
         };
         let back = camera.back();
         camera.target = [0, 1, 2].map(|k| eye[k] - f64::from(back[k]));
@@ -167,7 +191,8 @@ impl OrbitCamera {
     /// [`OrbitCamera::view_projection`] with its nearest plane that many meters from the eye:
     /// points land at the same places of the image, whatever the plane
     pub fn view_projection_from(&self, aspect: f32, near: f32) -> Mat4 {
-        let view = Mat4::look_at([0.0; 3], math::scale(self.back(), -1.0), [0.0, 0.0, 1.0]);
+        let [forward, _, up] = self.basis();
+        let view = Mat4::look_at([0.0; 3], forward, up);
         let far = self.distance * 20.0 + 50_000.0;
         Mat4::perspective(FOV_Y, aspect.max(0.01), near, far).mul(&view)
     }
@@ -248,9 +273,7 @@ impl OrbitCamera {
     /// The direction from the eye through a point of a view of that size, from its top-left
     /// corner
     pub fn ray(&self, at: [f32; 2], size: [f32; 2]) -> Vec3 {
-        let forward = math::normalize(math::scale(self.back(), -1.0));
-        let right = math::normalize(math::cross(forward, [0.0, 0.0, 1.0]));
-        let up = math::cross(right, forward);
+        let [forward, right, up] = self.basis();
         let half = (FOV_Y / 2.0).tan();
         let x = (2.0 * at[0] / size[0].max(1.0) - 1.0) * half * size[0] / size[1].max(1.0);
         let y = (1.0 - 2.0 * at[1] / size[1].max(1.0)) * half;
@@ -682,6 +705,7 @@ mod tests {
             yaw: 6.0,
             pitch: 0.6,
             distance: 10.0,
+            roll: 0.0,
         };
         let half = top.between(&tilted, 0.5);
         assert_eq!(half.target, [50.0, 0.0, 10.0]);
@@ -734,6 +758,29 @@ mod tests {
         // Looking up, the sky
         let up = OrbitCamera::looking_from(at, 0.0, -0.3, 100.0);
         assert!(up.target[2] > at[2]);
+    }
+
+    #[test]
+    fn a_rolled_camera_turns_the_view_and_its_rays_with_it() {
+        let at = [0.0, 0.0, 100.0];
+        let level = OrbitCamera::looking_from(at, 0.0, 0.0, 100.0);
+        // Its right side down: the horizon on the right rises in the view
+        let rolled = OrbitCamera { roll: 0.3, ..level };
+        let size = [1600.0, 1000.0];
+        let right = [30.0, 100.0, 100.0];
+        let [_, level_y] = level.project(right, size).unwrap();
+        let [_, rolled_y] = rolled.project(right, size).unwrap();
+        assert!((level_y - 500.0).abs() < 1.0, "{level_y}");
+        assert!(rolled_y < 400.0, "{rolled_y}");
+        // A point of the view is where its ray goes
+        let pointer = [1300.0, 300.0];
+        let way = rolled.ray(pointer, size);
+        let point = [0, 1, 2].map(|k| at[k] as f32 + way[k] * 50.0);
+        let [x, y] = rolled.project(point, size).unwrap();
+        assert!(
+            (x - pointer[0]).abs() < 0.5 && (y - pointer[1]).abs() < 0.5,
+            "{x} {y}"
+        );
     }
 
     #[test]

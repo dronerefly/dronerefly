@@ -585,6 +585,7 @@ mod tests {
             yaw: 0.0,
             pitch: 0.52,
             distance: 1000.0,
+            roll: 0.0,
         };
         let [start, end] = fog(&camera);
         assert!(end > 75_000.0, "{end}");

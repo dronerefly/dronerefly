@@ -55,13 +55,15 @@ impl Pose {
     }
 
     /// The aircraft's own camera, as eyes in the frame of its position: in the aircraft's
-    /// place, looking where its gimbal looks, else ahead of it. `land` is the height of the
+    /// place, looking where its gimbal looks, level; else fixed on the aircraft, ahead of it a
+    /// little down, tilting and rolling with it. `land` is the height of the
     /// land under it, where it is there: never under it, where the log or the elevation is
     /// off, but on it, where the aircraft was.
     pub fn camera(&self, land: Option<f32>) -> Eyes {
-        let (pitch, yaw) = self
-            .gimbal
-            .map_or((CAMERA_PITCH, self.yaw), |(pitch, yaw)| (-pitch, yaw));
+        let (pitch, yaw, roll) = self.gimbal.map_or(
+            (CAMERA_PITCH - self.pitch, self.yaw, self.roll),
+            |(pitch, yaw)| (-pitch, yaw, 0.0),
+        );
         let [east, north, height] = self.position;
         let height = land.map_or(height, |land| height.max(land + CAMERA_CLEARANCE));
         Eyes {
@@ -69,6 +71,7 @@ impl Pose {
             yaw,
             pitch,
             ahead: CAMERA_AHEAD,
+            roll,
         }
     }
 
@@ -81,6 +84,7 @@ impl Pose {
             yaw: to[0].atan2(to[1]),
             pitch: (-to[2]).atan2(to[0].hypot(to[1])),
             ahead: math::length(to).max(NEAREST),
+            roll: 0.0,
         }
     }
 }
@@ -219,6 +223,26 @@ mod tests {
         // Under the land, where the log or the elevation is off: over it
         assert_eq!(pose().camera(Some(160.0)).at[2], 161.5);
         assert_eq!(pose().camera(None).at[2], 150.0);
+    }
+
+    #[test]
+    fn without_a_gimbal_the_camera_tilts_and_rolls_with_the_aircraft() {
+        let nose_down = Pose {
+            pitch: -0.2,
+            roll: 0.3,
+            ..pose()
+        };
+
+        let eyes = nose_down.camera(None);
+
+        assert!((eyes.pitch - (CAMERA_PITCH + 0.2)).abs() < 1e-6);
+        assert_eq!((eyes.yaw, eyes.roll), (1.0, 0.3));
+        // A gimbal holds its camera level, whatever the aircraft does
+        let held = Pose {
+            gimbal: Some((-0.5, 2.0)),
+            ..nose_down
+        };
+        assert_eq!(held.camera(None).roll, 0.0);
     }
 
     #[test]

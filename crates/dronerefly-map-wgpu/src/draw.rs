@@ -455,17 +455,10 @@ impl Renderer {
             }
         }
 
-        // The sky: the camera's right and up, to the edges of the view, and its forward
+        // The sky: the camera's right and up, to the edges of the view, and its forward, turned
+        // with its roll
         if style.sky.is_some() {
-            let forward = math::normalize(math::between(eye, camera.target));
-            let right = math::cross(forward, [0.0, 0.0, 1.0]);
-            // Straight down, the right of its heading
-            let right = if math::length(right) < 1e-4 {
-                [camera.yaw.cos(), -camera.yaw.sin(), 0.0]
-            } else {
-                math::normalize(right)
-            };
-            let up = math::cross(right, forward);
+            let [forward, right, up] = camera.basis();
             let half = (dronerefly_map::camera::FOV_Y / 2.0).tan();
             let basis = Mat4([
                 [
@@ -849,6 +842,7 @@ mod tests {
             yaw: 0.3,
             pitch,
             distance,
+            roll: 0.0,
         };
         let (aspect, fog) = (16.0 / 9.0, Some([60_000.0, 90_000.0]));
         // A flight seen whole, from above or tilted: no air to walk through
