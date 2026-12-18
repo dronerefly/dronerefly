@@ -560,6 +560,9 @@ pub struct ChartsView {
     near_playhead: bool,
     /// The view whose playhead is being dragged
     scrubbing: Option<ViewId>,
+    /// The viewport of its chart: a host may draw each view in a viewport of its own, whose
+    /// input the others' passes don't have
+    scrubbing_in: Option<egui::ViewportId>,
     /// What the charts see this frame, shown from the next one
     next_hover: Option<f64>,
     next_near_playhead: bool,
@@ -651,8 +654,10 @@ impl ChartsView {
         if self.next_hover != self.hover || self.next_near_playhead != self.near_playhead {
             ctx.request_repaint();
         }
-        // A drag ended while its chart wasn't drawn
-        if !ctx.input(|i| i.pointer.primary_down()) {
+        // A drag ended while its chart wasn't drawn, in the viewport whose input this is: in
+        // another, its chart ends it once drawn, as the button's release draws it
+        let same = self.scrubbing_in == Some(ctx.viewport_id());
+        if same && !ctx.input(|i| i.pointer.primary_down()) {
             self.scrubbing = None;
         }
         if let Some(playhead) = self.next_playhead.take() {
@@ -1115,6 +1120,7 @@ pub fn ui(
     // A press on the playhead drags it until the button is released, wherever the pointer goes
     if view.near_playhead && near_playhead && ui.input(|i| i.pointer.primary_pressed()) {
         view.scrubbing = Some(id);
+        view.scrubbing_in = Some(ui.ctx().viewport_id());
     }
     if view.scrubbing == Some(id) {
         let (down, at) = ui.input(|i| (i.pointer.primary_down(), i.pointer.interact_pos()));
