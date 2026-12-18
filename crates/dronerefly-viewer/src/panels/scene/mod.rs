@@ -31,6 +31,7 @@ use std::sync::Arc;
 use dronerefly_flight_map::{Flown, Look, Photos, Pose, Shot};
 use dronerefly_map::camera::TOP;
 use dronerefly_map::geo::Local;
+use dronerefly_map::globe;
 use dronerefly_map::store::Store;
 use dronerefly_map::vector::style::Palette;
 use dronerefly_map::view::{ease_in_out, FLAT, SWITCH};
@@ -60,6 +61,11 @@ const PILOT_EYES: u32 = 1;
 const AIRCRAFT_WIDTH: f32 = 0.45;
 /// Radians under the top where the curtain starts to fade and the flight to sink onto the land
 const FLATTEN: f32 = 0.25;
+/// The farthest zoom the aircraft around are drawn at, in tiles of 512 points: a view of 1000
+/// points some 240 km across at 40° of latitude, the aircraft reported tens of kilometers from
+/// the drone still apart in it
+const TRAFFIC_FARTHEST: f64 = 8.0;
+
 /// Photos sunk toward the land: the photos, how high they stand, from 0 to 1, and as drawn
 type Sunk = (Arc<[Shot]>, f32, Arc<[Shot]>);
 
@@ -738,9 +744,11 @@ fn draw(
         }
     }
 
-    // The aircraft around
+    // The aircraft around: near the flight only, as the photos and the obstacles, though from
+    // farther, as they are reported tens of kilometers away; in Mercator too
     let placed = flight.and_then(|flight| Some((flight, flight.takeoff()?)));
-    if let (Some(units), Some((flight, height))) = (input.traffic, placed) {
+    let near = globe::zoom(&local, camera.meters_per_point(size.y)) >= TRAFFIC_FARTHEST;
+    if let (Some(units), Some((flight, height)), true) = (input.traffic, placed, near) {
         let planes = traffic::planes(&flight.log, input.playhead);
         traffic::draw(ui, painter, rect, &projector, height, &planes, units);
     }
