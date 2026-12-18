@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use crate::camera::{OrbitCamera, FOV_Y};
 use crate::geo::{mercator, Local, TileId};
-use crate::imagery::mips;
 use crate::globe::Globe;
+use crate::imagery::mips;
 use crate::math::{self, DVec3, Vec3};
 use crate::vector::drawing::Drawing;
 use crate::vector::style::Palette;
@@ -369,7 +369,10 @@ pub fn choose(
         let distance = corners
             .iter()
             .map(|&c| math::length(c))
-            .fold(math::length(math::between(eye, globe.bend(nearest))), f32::min)
+            .fold(
+                math::length(math::between(eye, globe.bend(nearest))),
+                f32::min,
+            )
             .max(0.1);
         // Its meters in the view's frame, those of Mercator at the view's latitude; on the
         // globe, its own at its side nearest the equator, as wide as the sphere has it: a tile
@@ -638,7 +641,11 @@ mod tests {
                 let [west, north, east, south] = local.tile_edges(piece.clip);
                 (west..=east).contains(&eye[0]) && (south..=north).contains(&eye[1])
             });
-            assert_eq!(under.count(), 1, "{distance} m away, {over} m over the land");
+            assert_eq!(
+                under.count(),
+                1,
+                "{distance} m away, {over} m over the land"
+            );
         }
     }
 

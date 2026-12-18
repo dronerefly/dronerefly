@@ -35,8 +35,8 @@ use dronerefly_map::store::Store;
 use dronerefly_map::vector::style::Palette;
 use dronerefly_map::view::{ease_in_out, FLAT, SWITCH};
 use dronerefly_map::{
-    Drawn, Frame, Gestures, Light, LineLayer, LineShown, Model, ModelLayer, OrbitCamera,
-    PathPoint, Servers, View, Viewpoint, Viewport,
+    Drawn, Frame, Gestures, Light, LineLayer, LineShown, Model, ModelLayer, OrbitCamera, PathPoint,
+    Servers, View, Viewpoint, Viewport,
 };
 use dronerefly_map_wgpu::Renderer;
 use dronerefly_model::FlightLog;

@@ -24,15 +24,13 @@ impl Sun {
         let n = unix / 86_400.0 + 2_440_587.5 - 2_451_545.0;
         let mean = (280.460 + 0.985_647_4 * n).rem_euclid(360.0);
         let anomaly = (357.528 + 0.985_600_3 * n).rem_euclid(360.0).to_radians();
-        let ecliptic =
-            (mean + 1.915 * anomaly.sin() + 0.020 * (2.0 * anomaly).sin()).to_radians();
+        let ecliptic = (mean + 1.915 * anomaly.sin() + 0.020 * (2.0 * anomaly).sin()).to_radians();
         let obliquity = (23.439 - 0.000_000_4 * n).to_radians();
         let ascension = (obliquity.cos() * ecliptic.sin()).atan2(ecliptic.cos());
         let declination = (obliquity.sin() * ecliptic.sin()).asin();
         // The sidereal time there, then how far the sun is past its noon
         let sidereal = (280.460_618_37 + 360.985_647_366_29 * n + lon).to_radians();
-        let hour = (sidereal - ascension + std::f64::consts::PI)
-            .rem_euclid(std::f64::consts::TAU)
+        let hour = (sidereal - ascension + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
             - std::f64::consts::PI;
         let lat = lat.to_radians();
         let elevation =
@@ -149,10 +147,7 @@ impl Light {
             colors(twilight).mix(&colors(TimeOfDay::Day), ramp(TWILIGHT_TO, DAY_FROM))
         };
         let sun_way = toward(sun.azimuth, sun.elevation.max(LOWEST_LIGHT.to_radians()));
-        let moon_way = toward(
-            sun.azimuth + std::f64::consts::PI,
-            MOON_HEIGHT.to_radians(),
-        );
+        let moon_way = toward(sun.azimuth + std::f64::consts::PI, MOON_HEIGHT.to_radians());
         light.toward = crate::math::normalize(lerp3(sun_way, moon_way, light.night));
         light
     }

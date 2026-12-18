@@ -4,9 +4,9 @@
 
 use dronerefly_convert::Format;
 use dronerefly_model::FlightLog;
+use dronerefly_viewer::theme;
 use dronerefly_viewer::ui::icons::Icon;
 use dronerefly_viewer::ui::widgets::{self, Kind};
-use dronerefly_viewer::theme;
 use egui::{
     Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Order, Rect, Sense, Stroke,
     StrokeKind, Ui, Vec2,

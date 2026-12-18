@@ -20,4 +20,4 @@ A chart draws one of the presets, retouched or not, or the host's own lines, nev
 
 The images of the map's tiles are decoded in a few workers of the page (`worker.js`, beside `index.js`), each with the wasm: the frames of a turning map no longer wait for them. Where workers don't start, a strict Content Security Policy for one, they are decoded on the page's thread as before.
 
-Build: `node build.mjs` writes the package in `pkg/`, and `node build.mjs --example` the flight of `examples/index.html` too. Serve the crate's folder and open `examples/index.html`: its menu `webgpu`/`webgl` reloads it drawn with the other (`?backend=webgl`).
+Build: `node build.mjs` writes the package in `pkg/`, with the licences of the fonts it draws with, and `node build.mjs --example` the flight of `examples/index.html` too. Serve the crate's folder and open `examples/index.html`: its menu `webgpu`/`webgl` reloads it drawn with the other (`?backend=webgl`).

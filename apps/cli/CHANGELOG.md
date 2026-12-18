@@ -25,7 +25,7 @@ Changes of the `dronerefly` CLI. Each version reads the logs with the `dji-log-p
 
 ## [0.7.0] - 2026-11-29
 
-This release adds a [Rerun](https://rerun.io) export to the CLI, to explore a flight in 3D, on a map and in plots: try the [demos](https://github.com/dronerefly/dji-log-parser#try-it-in-your-browser) in your browser. A [step-by-step guide](https://github.com/dronerefly/dronerefly/blob/master/docs/getting-started.md) goes from the log on the phone to the flight in the viewer.
+This release adds a [Rerun](https://rerun.io) export to the CLI, to explore a flight in 3D, on a map and in plots: try the [demos](https://github.com/dronerefly/dji-log-parser#try-it-in-your-browser) in your browser. A [step-by-step guide](https://github.com/dronerefly/dji-log-parser/blob/master/docs/getting-started.md) goes from the log on the phone to the flight in the viewer.
 
 ### Changed
 

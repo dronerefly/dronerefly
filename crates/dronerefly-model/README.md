@@ -814,7 +814,7 @@ Where the log can't tell what is in the air, all of it counts for the last two.
 ## The Rust crate
 
 `dronerefly-model` implements this model: the formulas of section 5, all of section 10 and the annex. The importers of
-`dronerefly-import` are producers; the player, the exports and the commands are readers.
+`dronerefly-import` are producers; the viewer, the exports and the commands are readers.
 
 ```toml
 [dependencies]

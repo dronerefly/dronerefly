@@ -27,7 +27,11 @@ impl TitleBar {
         // The window's points are the system's, egui's follow its zoom
         let zoom = ctx.zoom_factor();
         let end = (!full_screen)
-            .then(|| with_window(frame, |window| center_buttons(window, f64::from(height * zoom))))
+            .then(|| {
+                with_window(frame, |window| {
+                    center_buttons(window, f64::from(height * zoom))
+                })
+            })
             .flatten();
         self.buttons = end.map_or(0.0, |end| end as f32 / zoom + GAP);
     }

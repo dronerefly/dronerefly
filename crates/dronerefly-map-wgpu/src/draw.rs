@@ -329,10 +329,7 @@ impl Renderer {
         let key = if level > SUN_LEVEL {
             [sun[0] / level, sun[1] / level]
         } else {
-            [
-                back[0] * c35 + left[0] * s35,
-                back[1] * c35 + left[1] * s35,
-            ]
+            [back[0] * c35 + left[0] * s35, back[1] * c35 + left[1] * s35]
         };
         // How far each set has risen, in the light's last value
         for (gpu, (buildings, risen)) in view.buildings.iter().zip(&frame.buildings) {

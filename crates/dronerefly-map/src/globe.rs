@@ -129,7 +129,9 @@ pub fn zoom_toward(
     // From exactly to roughly as the place is far round the globe or near the horizon, and
     // all the way as no target north up keeps it under the pointer
     let margin = under(&zoomed, &globe_of(&zoomed), pointer, size, zoomed.target[2])
-        .map_or(0.0, |now| north_up_margin(lat_lon(camera.target), lat_lon(now), want));
+        .map_or(0.0, |now| {
+            north_up_margin(lat_lon(camera.target), lat_lon(now), want)
+        });
     let room = remap(margin, MARGINS);
     let blend = remap(d_lon_raw.abs(), LONGITUDES)
         .max(near_horizon)
@@ -494,7 +496,10 @@ impl Globe {
         let (lat0, _) = mercator_inverse(x0, y0);
         let (sin0, cos0) = lat0.to_radians().sin_cos();
         let (east, north, up) = (on[0], on[1], on[2]);
-        let lat = (north * cos0 + up * sin0).clamp(-1.0, 1.0).asin().to_degrees();
+        let lat = (north * cos0 + up * sin0)
+            .clamp(-1.0, 1.0)
+            .asin()
+            .to_degrees();
         let dl = east.atan2(up * cos0 - north * sin0);
         let x = x0 + dl / (2.0 * PI);
         let (_, y) = mercator(lat, 0.0);
@@ -555,11 +560,11 @@ impl Globe {
 fn between(from: (f64, f64), to: (f64, f64)) -> (f64, f64) {
     let (lat1, lat2) = (from.0.to_radians(), to.0.to_radians());
     let dl = (to.1 - from.1).to_radians();
-    let a = ((lat2 - lat1) / 2.0).sin().powi(2)
-        + lat1.cos() * lat2.cos() * (dl / 2.0).sin().powi(2);
+    let a =
+        ((lat2 - lat1) / 2.0).sin().powi(2) + lat1.cos() * lat2.cos() * (dl / 2.0).sin().powi(2);
     let angle = 2.0 * a.sqrt().min(1.0).asin();
-    let bearing = (dl.sin() * lat2.cos())
-        .atan2(lat1.cos() * lat2.sin() - lat1.sin() * lat2.cos() * dl.cos());
+    let bearing =
+        (dl.sin() * lat2.cos()).atan2(lat1.cos() * lat2.sin() - lat1.sin() * lat2.cos() * dl.cos());
     (angle, bearing)
 }
 
@@ -588,8 +593,8 @@ fn toward(to: (f64, f64), (angle, bearing): (f64, f64)) -> Option<(f64, f64)> {
 fn away(from: (f64, f64), (angle, bearing): (f64, f64)) -> (f64, f64) {
     let lat1 = from.0.to_radians();
     let lat2 = (lat1.sin() * angle.cos() + lat1.cos() * angle.sin() * bearing.cos()).asin();
-    let dl = (bearing.sin() * angle.sin() * lat1.cos())
-        .atan2(angle.cos() - lat1.sin() * lat2.sin());
+    let dl =
+        (bearing.sin() * angle.sin() * lat1.cos()).atan2(angle.cos() - lat1.sin() * lat2.sin());
     (lat2.to_degrees(), from.1 + dl.to_degrees())
 }
 
@@ -642,12 +647,19 @@ mod tests {
             let camera = OrbitCamera::top([0.0; 3], farthest(size));
             // The edge of the Earth, seen from the camera: in the view, near its side
             let distance = f64::from(farthest(size));
-            let edge = (EARTH_RADIUS / (EARTH_RADIUS + distance)).acos().to_degrees();
+            let edge = (EARTH_RADIUS / (EARTH_RADIUS + distance))
+                .acos()
+                .to_degrees();
             let [east, north] = globe.local.to_local(0.0, edge - 0.1);
-            let [x, _] = globe.project(&camera, [east as f32, north as f32, 0.0], size).unwrap();
+            let [x, _] = globe
+                .project(&camera, [east as f32, north as f32, 0.0], size)
+                .unwrap();
             let shorter = size[0].min(size[1]);
             let from_middle = (x - size[0] / 2.0) / (shorter / 2.0);
-            assert!((0.75..0.85).contains(&from_middle), "{size:?} {from_middle}");
+            assert!(
+                (0.75..0.85).contains(&from_middle),
+                "{size:?} {from_middle}"
+            );
         }
     }
 
@@ -737,7 +749,10 @@ mod tests {
             .collect();
         let largest = steps.iter().copied().fold(0.0, f32::max);
         let typical = steps[steps.len() / 4];
-        assert!(largest < 8.0 * typical, "{largest} m for {typical} m: {steps:?}");
+        assert!(
+            largest < 8.0 * typical,
+            "{largest} m for {typical} m: {steps:?}"
+        );
     }
 
     #[test]
@@ -782,7 +797,15 @@ mod tests {
         }
         // Past the edge of the globe: nothing under the pointer, toward the middle
         let mut camera = OrbitCamera::top([0.0; 3], 20_000_000.0);
-        assert!(!zoom_toward(&mut camera, 0.7, (1.0, 1e9), [5.0, 5.0], size, &local, |c| *c));
+        assert!(!zoom_toward(
+            &mut camera,
+            0.7,
+            (1.0, 1e9),
+            [5.0, 5.0],
+            size,
+            &local,
+            |c| *c
+        ));
         assert_eq!(camera.target, [0.0; 3]);
         assert!((camera.distance - 14_000_000.0).abs() < 1.0);
     }
@@ -824,7 +847,10 @@ mod tests {
         let near = globe.bend([1000.0, -500.0, 0.0]);
         assert!((near[0] - 1000.0).abs() < 1.0 && (near[1] + 500.0).abs() < 1.0);
         // Below the plane by the curve of the Earth: about d² / 2R
-        assert!((near[2] + 1_250_000.0 / (2.0 * EARTH_RADIUS)).abs() < 0.05, "{near:?}");
+        assert!(
+            (near[2] + 1_250_000.0 / (2.0 * EARTH_RADIUS)).abs() < 0.05,
+            "{near:?}"
+        );
     }
 
     #[test]

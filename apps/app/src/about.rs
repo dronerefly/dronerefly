@@ -90,7 +90,15 @@ pub fn ui(open: &mut bool, renderer: &str, ctx: &egui::Context) {
                 ("Compiler", COMPILER.to_owned()),
                 ("License", LICENSE.to_owned()),
                 ("Renderer", renderer.to_owned()),
-                ("Time zones", "© OpenStreetMap contributors (ODbL)".to_owned()),
+                (
+                    "Time zones",
+                    "© OpenStreetMap contributors (ODbL)".to_owned(),
+                ),
+                (
+                    "Fonts",
+                    "Inter, Geist Mono (SIL Open Font License 1.1)".to_owned(),
+                ),
+                ("Icons", "Lucide (ISC License)".to_owned()),
             ];
             egui::Grid::new("about_rows")
                 .num_columns(2)

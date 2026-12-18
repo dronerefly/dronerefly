@@ -1,6 +1,6 @@
 # Test fixtures
 
-Real DJI flight logs used by the tests of the importer, the session, the player and the CLI,
+Real DJI flight logs used by the tests of the importer, the session, the viewer and the CLI,
 copied from dji-log-parser. They are kept small and limited to logs under a permissive license: a
 wider set of logs, downloaded on demand, is described in
 [the corpus of dji-log-parser](https://github.com/dronerefly/dji-log-parser/blob/master/dji-log-parser/tests/corpus/README.md).

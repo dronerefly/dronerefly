@@ -13,6 +13,10 @@ run("wasm-pack", ["build", "--target", "web", "--no-pack", "--no-typescript", "-
 rmSync(`${here}pkg/wasm/.gitignore`, { force: true });
 cpSync(`${here}js`, `${here}pkg`, { recursive: true });
 cpSync(`${here}../../LICENSE`, `${here}pkg/LICENSE`);
+// The fonts in the wasm come with their licence
+for (const font of ["Inter", "GeistMono"]) {
+  cpSync(`${here}../dronerefly-viewer/assets/fonts/${font}-OFL.txt`, `${here}pkg/${font}-OFL.txt`);
+}
 
 if (process.argv.includes("--example")) {
   const log = `${here}../../tests/fixtures/v11_mavic2enterprise.txt`;

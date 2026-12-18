@@ -9,7 +9,10 @@ use dronerefly_convert::Source;
 pub fn pick() -> impl Future<Output = Option<Source>> {
     let dialog = rfd::AsyncFileDialog::new()
         .set_title("Open a flight log")
-        .add_filter("Flight log", &["txt", "csv", "log", "tsv", "pud", "json", "gutma", "refly"]);
+        .add_filter(
+            "Flight log",
+            &["txt", "csv", "log", "tsv", "pud", "json", "gutma", "refly"],
+        );
     async move {
         let file = dialog.pick_file().await?;
         Some(Source {

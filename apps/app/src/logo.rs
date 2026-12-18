@@ -48,7 +48,11 @@ pub fn paint(painter: &Painter, rect: Rect, ink: Color32) {
     // along rays from the center through the outline's points and the play's corners.
     let outline = body_outline(body, ROTORS.map(p), scale);
     let play = PLAY.map(p).to_vec();
-    let mut angles: Vec<f32> = outline.iter().chain(&play).map(|&q| (q - body).angle()).collect();
+    let mut angles: Vec<f32> = outline
+        .iter()
+        .chain(&play)
+        .map(|&q| (q - body).angle())
+        .collect();
     angles.sort_by(f32::total_cmp);
     let mut mesh = egui::Mesh::default();
     for &angle in &angles {
@@ -152,9 +156,8 @@ pub fn icon_rgba(size: u32) -> Vec<u8> {
                         let off_gap = angle_between(offset.angle(), toward) > gap;
                         (offset.length() - ROTOR_RADIUS).abs() <= ROTOR_STROKE / 2.0 && off_gap
                     });
-                    let on_body = star.contains(point)
-                        && inside(&outline, point)
-                        && !inside(&play, point);
+                    let on_body =
+                        star.contains(point) && inside(&outline, point) && !inside(&play, point);
                     if on_rotor || on_body {
                         ink += 1;
                     }

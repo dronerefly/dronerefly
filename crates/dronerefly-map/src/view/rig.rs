@@ -1408,7 +1408,10 @@ mod tests {
         // Under way from its first steps, and its fastest well under the 3 of one slow at
         // both ends
         let first = (steps[10] - steps[0]) / 0.01;
-        let fastest = steps.windows(2).map(|w| (w[1] - w[0]) * 1000.0).fold(0.0, f64::max);
+        let fastest = steps
+            .windows(2)
+            .map(|w| (w[1] - w[0]) * 1000.0)
+            .fold(0.0, f64::max);
         assert!(first > 0.3 && first < 0.5, "{first}");
         assert!(fastest < 2.4, "{fastest}");
         // Most of the way done at half the time, the rest a gentle landing
@@ -1422,12 +1425,32 @@ mod tests {
         let turned = OrbitCamera { yaw: 1.0, ..from };
         assert_eq!(Fly::to(from, turned, 2.0e7).seconds, SHORTEST_FLY);
         // A zoom alone: as long as the zoom
-        let far = OrbitCamera { distance: from.distance * 8.0, ..from };
+        let far = OrbitCamera {
+            distance: from.distance * 8.0,
+            ..from
+        };
         let zoom = Fly::to(from, far, 2.0e7).seconds;
-        assert!((zoom - 8.0_f64.ln() / 1.42 / ARC_PACE).abs() < 1e-3, "{zoom}");
+        assert!(
+            (zoom - 8.0_f64.ln() / 1.42 / ARC_PACE).abs() < 1e-3,
+            "{zoom}"
+        );
         // Across the land, longer the further, up to across the world
-        let near = Fly::to(from, OrbitCamera { target: [3_000.0, 0.0, 0.0], ..from }, 2.0e7);
-        let away = Fly::to(from, OrbitCamera { target: [300_000.0, 0.0, 0.0], ..from }, 2.0e7);
+        let near = Fly::to(
+            from,
+            OrbitCamera {
+                target: [3_000.0, 0.0, 0.0],
+                ..from
+            },
+            2.0e7,
+        );
+        let away = Fly::to(
+            from,
+            OrbitCamera {
+                target: [300_000.0, 0.0, 0.0],
+                ..from
+            },
+            2.0e7,
+        );
         assert!(near.seconds < away.seconds && away.seconds <= LONGEST_FLY);
     }
 
@@ -1440,7 +1463,12 @@ mod tests {
         let (_, start) = frame(&mut view, 0.0, Viewpoint::Free, Gestures::default());
         assert!(view.is_moving());
         let seconds = view.fly.unwrap().seconds;
-        let (_, half) = frame(&mut view, seconds / 2.0, Viewpoint::Free, Gestures::default());
+        let (_, half) = frame(
+            &mut view,
+            seconds / 2.0,
+            Viewpoint::Free,
+            Gestures::default(),
+        );
         assert!(half.distance < start.distance && half.distance > to.distance);
         frame(&mut view, seconds, Viewpoint::Free, Gestures::default());
         assert!(!view.is_flying());
