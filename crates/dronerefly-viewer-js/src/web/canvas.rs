@@ -9,6 +9,7 @@ use web_sys::{HtmlCanvasElement, IntersectionObserver, MouseEvent, ResizeObserve
 use super::page::{with_page, Canvas};
 use super::wake;
 use crate::input;
+use crate::options::Wheel;
 
 type Listener = Closure<dyn FnMut(web_sys::Event)>;
 
@@ -148,6 +149,12 @@ fn position(canvas: &Canvas, event: &MouseEvent) -> Pos2 {
 
 /// An event of the browser as egui's
 fn handle(canvas: &mut Canvas, name: &str, event: &web_sys::Event, mac: bool) {
+    // The menu of a right click, or of Ctrl and a click on a Mac, would end the drag that turns
+    // the map. First, as browsers give it as a pointer's event.
+    if name == "contextmenu" {
+        event.prevent_default();
+        return;
+    }
     if let Some(pointer) = event.dyn_ref::<web_sys::PointerEvent>() {
         return handle_pointer(canvas, name, pointer, mac);
     }
@@ -155,10 +162,19 @@ fn handle(canvas: &mut Canvas, name: &str, event: &web_sys::Event, mac: bool) {
         let Some(unit) = input::wheel_unit(wheel.delta_mode()) else {
             return;
         };
-        // Left to the page, as the host asked: it scrolls
+        // Left to the page, as the host asked: it scrolls, and the view tells how to zoom
         if !canvas.wheel.takes(wheel.ctrl_key() || wheel.meta_key()) {
+            if canvas.wheel == Wheel::Modifier {
+                let text = if mac {
+                    "Use Cmd + scroll to zoom"
+                } else {
+                    "Use Ctrl + scroll to zoom"
+                };
+                canvas.zoom_hint = Some((wake::now(), text));
+            }
             return;
         }
+        canvas.zoom_hint = None;
         let modifiers = modifiers(wheel, mac);
         let (dx, dy) = (wheel.delta_x() as f32, wheel.delta_y() as f32);
         let event = if wheel.ctrl_key() && !canvas.input.modifiers.ctrl {
@@ -222,7 +238,6 @@ fn handle(canvas: &mut Canvas, name: &str, event: &web_sys::Event, mac: bool) {
             hold(canvas, Modifiers::NONE);
             canvas.input.events.push(Event::WindowFocused(false));
         }
-        "contextmenu" => event.prevent_default(),
         _ => {}
     }
 }

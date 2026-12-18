@@ -183,6 +183,8 @@ pub struct Canvas {
     pub options: Value,
     /// What the wheel does over it, which the page keeps: the view knows nothing of it
     pub wheel: Wheel,
+    /// Since when, and in which words, it tells how to zoom: the wheel was left to the page
+    pub zoom_hint: Option<(f64, &'static str)>,
     /// In pixels, as last configured
     size: [u32; 2],
     pub input: Input,
@@ -414,6 +416,7 @@ impl Page {
             view,
             options: Value::Null,
             wheel,
+            zoom_hint: None,
             size: [0, 0],
             input: Input::default(),
             visible: true,
@@ -518,6 +521,22 @@ impl Page {
     }
 }
 
+/// Milliseconds the hint of the zoom is shown, the last of them fading
+const HINT_SHOWN: f64 = 1500.0;
+const HINT_FADE: f64 = 300.0;
+
+/// How to zoom, over the middle of the view: as pages that embed a map tell it
+fn zoom_hint(ui: &egui::Ui, rect: Rect, text: &str, opacity: f32) {
+    let layer = egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("zoom_hint"));
+    let painter = ui.painter().clone().with_layer_id(layer);
+    let color = theme::ink().gamma_multiply(opacity);
+    let galley = painter.layout_no_wrap(text.to_owned(), theme::body(14.0), color);
+    let plate = Rect::from_center_size(rect.center(), galley.size() + egui::vec2(28.0, 16.0));
+    let radius = egui::CornerRadius::same(theme::PANEL_RADIUS);
+    painter.rect_filled(plate, radius, theme::panel().gamma_multiply(0.92 * opacity));
+    painter.galley(plate.center() - galley.size() / 2.0, galley, color);
+}
+
 /// Draws a view in its canvas
 fn draw(
     gpu: &Gpu,
@@ -568,6 +587,16 @@ fn draw(
         system_theme,
         ..Default::default()
     };
+    // How to zoom, a while after the wheel was left to the page, then fading
+    let hint = canvas.zoom_hint.and_then(|(since, text)| {
+        let shown = (HINT_SHOWN - (wake::now() - since)) / HINT_FADE;
+        (shown > 0.0).then_some((text, shown.min(1.0) as f32))
+    });
+    if hint.is_some() {
+        wake::ask(canvas.viewport, 1000.0 / 30.0);
+    } else {
+        canvas.zoom_hint = None;
+    }
     let (id, view) = (canvas.id, &mut canvas.view);
     let output = ctx.run_ui(input, |ui| {
         viewer.begin_frame(ui.ctx());
@@ -580,6 +609,9 @@ fn draw(
             ui.painter().rect_filled(rect, 0.0, theme::bg());
             viewer.show(ui, view);
         });
+        if let Some((text, opacity)) = hint {
+            zoom_hint(ui, rect, text, opacity);
+        }
     });
     let cursor = input::cursor(output.platform_output.cursor_icon);
     if cursor != canvas.cursor {
