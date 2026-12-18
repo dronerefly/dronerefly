@@ -408,6 +408,13 @@ impl FlightArc {
         self.length
     }
 
+    /// The length of a flight that only zooms, staying over the same point, in the same
+    /// ρ-screenfuls as an arc: as long to fly at the same pace
+    pub fn zoom_length(from: &OrbitCamera, to: &OrbitCamera) -> f64 {
+        let ratio = f64::from(to.distance.max(1e-3)) / f64::from(from.distance.max(1e-3));
+        ratio.ln().abs() / CURVE
+    }
+
     /// The camera `share` of the way: its distance and its way across from the arc, its turn
     /// and tilt as the share
     pub fn at(&self, from: &OrbitCamera, to: &OrbitCamera, share: f32) -> OrbitCamera {

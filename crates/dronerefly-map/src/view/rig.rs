@@ -30,9 +30,10 @@ const SETTLED: f64 = 1.0;
 const ONTO_LAND: f64 = 0.25;
 /// Seconds from 2D to 3D or back
 const GLIDE: f64 = 1.2;
-/// Seconds the camera takes to fly to another, at the least
-const FLY: f64 = 1.2;
-/// The pace of a flight along an arc, in its lengths a second, as web maps fly; and the longest
+/// Seconds the camera takes to fly to another, at the least: a turn or a tilt alone, or a step
+/// of a few meters, still eased
+const SHORTEST_FLY: f64 = 0.5;
+/// The pace of a flight, in ρ-screenfuls of its arc or of its zoom a second; and the longest
 /// it takes, in seconds, from across the world
 const ARC_PACE: f64 = 1.2;
 const LONGEST_FLY: f64 = 5.0;
@@ -60,6 +61,52 @@ pub fn ease_in_out(t: f64) -> f64 {
     } else {
         1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
     }
+}
+
+/// From 0 to 1, at once and slowing down to the end: the cubic Bézier curve from (0, 0) to
+/// (1, 1) through (0.25, 0.1) and (0.25, 1). A flight answers the click right away and comes
+/// to rest gently, where one slow at both ends seems to wait, then rush.
+pub fn ease(t: f64) -> f64 {
+    const X1: f64 = 0.25;
+    const Y1: f64 = 0.1;
+    const X2: f64 = 0.25;
+    const Y2: f64 = 1.0;
+    let t = t.clamp(0.0, 1.0);
+    // The curve's coordinate at parameter u, for control points a and b
+    let along = |u: f64, a: f64, b: f64| {
+        (((1.0 - 3.0 * b + 3.0 * a) * u + 3.0 * b - 6.0 * a) * u + 3.0 * a) * u
+    };
+    let slope = |u: f64, a: f64, b: f64| {
+        (3.0 * (1.0 - 3.0 * b + 3.0 * a) * u + 2.0 * (3.0 * b - 6.0 * a)) * u + 3.0 * a
+    };
+    // The parameter where the curve is at t across: Newton's steps, halving where they stall
+    let mut u = t;
+    for _ in 0..8 {
+        let off = along(u, X1, X2) - t;
+        if off.abs() < 1e-7 {
+            return along(u, Y1, Y2);
+        }
+        let d = slope(u, X1, X2);
+        if d.abs() < 1e-6 {
+            break;
+        }
+        u -= off / d;
+    }
+    let (mut low, mut high) = (0.0, 1.0);
+    u = t;
+    for _ in 0..40 {
+        let x = along(u, X1, X2);
+        if (x - t).abs() < 1e-7 {
+            break;
+        }
+        if x < t {
+            low = u;
+        } else {
+            high = u;
+        }
+        u = (low + high) / 2.0;
+    }
+    along(u, Y1, Y2)
 }
 
 /// Seconds the camera takes to turn most of the way to the heading of what it follows: it
@@ -173,11 +220,12 @@ struct Fly {
 }
 
 impl Fly {
-    /// A flight to a camera far or near: along an arc where it goes across the land, as long
-    /// as the arc is
+    /// A flight to a camera far or near, as long as its way at an even pace: along an arc
+    /// where it goes across the land, its zoom alone where it stays over the same point
     fn to(from: OrbitCamera, to: OrbitCamera, farthest: f32) -> Fly {
         let arc = FlightArc::new(&from, &to, farthest);
-        let seconds = arc.map_or(FLY, |arc| (arc.length() / ARC_PACE).clamp(FLY, LONGEST_FLY));
+        let length = arc.map_or_else(|| FlightArc::zoom_length(&from, &to), |arc| arc.length());
+        let seconds = (length / ARC_PACE).clamp(SHORTEST_FLY, LONGEST_FLY);
         Fly {
             started: None,
             from,
@@ -871,7 +919,7 @@ impl Rig {
         if let Some(fly) = &mut self.fly {
             let started = *fly.started.get_or_insert(now);
             let progress = ((now - started) / fly.seconds).clamp(0.0, 1.0);
-            let share = ease_in_out(progress) as f32;
+            let share = ease(progress) as f32;
             let between = match &fly.arc {
                 Some(arc) => arc.at(&fly.from, &fly.to, share),
                 None => fly.from.between(&fly.to, share),
@@ -1352,6 +1400,38 @@ mod tests {
     }
 
     #[test]
+    fn a_flight_starts_at_once_and_slows_down_to_its_end() {
+        assert_eq!(ease(0.0), 0.0);
+        assert!((ease(1.0) - 1.0).abs() < 1e-6);
+        let steps: Vec<f64> = (0..=1000).map(|i| ease(f64::from(i) / 1000.0)).collect();
+        assert!(steps.windows(2).all(|w| w[1] >= w[0]));
+        // Under way from its first steps, and its fastest well under the 3 of one slow at
+        // both ends
+        let first = (steps[10] - steps[0]) / 0.01;
+        let fastest = steps.windows(2).map(|w| (w[1] - w[0]) * 1000.0).fold(0.0, f64::max);
+        assert!(first > 0.3 && first < 0.5, "{first}");
+        assert!(fastest < 2.4, "{fastest}");
+        // Most of the way done at half the time, the rest a gentle landing
+        assert!((ease(0.5) - 0.8024).abs() < 1e-3, "{}", ease(0.5));
+    }
+
+    #[test]
+    fn a_flight_takes_as_long_as_its_way() {
+        let from = OrbitCamera::fit([0.0; 3], 500.0);
+        // A turn alone: still eased
+        let turned = OrbitCamera { yaw: 1.0, ..from };
+        assert_eq!(Fly::to(from, turned, 2.0e7).seconds, SHORTEST_FLY);
+        // A zoom alone: as long as the zoom
+        let far = OrbitCamera { distance: from.distance * 8.0, ..from };
+        let zoom = Fly::to(from, far, 2.0e7).seconds;
+        assert!((zoom - 8.0_f64.ln() / 1.42 / ARC_PACE).abs() < 1e-3, "{zoom}");
+        // Across the land, longer the further, up to across the world
+        let near = Fly::to(from, OrbitCamera { target: [3_000.0, 0.0, 0.0], ..from }, 2.0e7);
+        let away = Fly::to(from, OrbitCamera { target: [300_000.0, 0.0, 0.0], ..from }, 2.0e7);
+        assert!(near.seconds < away.seconds && away.seconds <= LONGEST_FLY);
+    }
+
+    #[test]
     fn the_camera_flies_to_another_until_the_user_moves_it() {
         let mut view = tilted();
         let to = OrbitCamera::fit([300.0, 200.0, 100.0], 150.0);
@@ -1359,9 +1439,10 @@ mod tests {
         assert!(view.is_flying());
         let (_, start) = frame(&mut view, 0.0, Viewpoint::Free, Gestures::default());
         assert!(view.is_moving());
-        let (_, half) = frame(&mut view, FLY / 2.0, Viewpoint::Free, Gestures::default());
+        let seconds = view.fly.unwrap().seconds;
+        let (_, half) = frame(&mut view, seconds / 2.0, Viewpoint::Free, Gestures::default());
         assert!(half.distance < start.distance && half.distance > to.distance);
-        frame(&mut view, FLY, Viewpoint::Free, Gestures::default());
+        frame(&mut view, seconds, Viewpoint::Free, Gestures::default());
         assert!(!view.is_flying());
         // There, in the frame that followed the camera
         let there = view.camera.unwrap();
@@ -1911,7 +1992,7 @@ mod tests {
             started: None,
             from,
             to,
-            seconds: FLY,
+            seconds: SHORTEST_FLY,
             zoom_only: false,
             arc: None,
         });
