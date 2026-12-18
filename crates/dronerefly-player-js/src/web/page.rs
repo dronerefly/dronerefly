@@ -1,0 +1,583 @@
+//! The engine of the page: the GPU, egui's context, the players and their canvases, and the frame
+//! that draws them.
+
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use dronerefly_player::panels::map::MapOverlays;
+use dronerefly_player::panels::{Pane, View};
+use dronerefly_player::{theme, Event as PlayerEvent, Player};
+use egui::epaint::mutex::RwLock;
+use egui::{Event, Modifiers, Pos2, RawInput, Rect, Theme, ViewportId, ViewportInfo};
+use wasm_bindgen::prelude::*;
+use web_sys::HtmlCanvasElement;
+
+use super::canvas::Listeners;
+use super::wake;
+use crate::input;
+use crate::kind::Kind;
+
+/// The GPU, which draws in every canvas
+pub struct Gpu {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    format: wgpu::TextureFormat,
+    renderer: Arc<RwLock<egui_wgpu::Renderer>>,
+    /// The largest side of a canvas, in pixels
+    max_side: u32,
+}
+
+impl Gpu {
+    /// WebGPU's device, or why there is none
+    pub async fn new() -> Result<Gpu, String> {
+        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+        descriptor.backends = wgpu::Backends::BROWSER_WEBGPU;
+        let instance = wgpu::Instance::new(descriptor);
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions::default())
+            .await
+            .map_err(|error| error.to_string())?;
+        let descriptor = wgpu::DeviceDescriptor {
+            label: Some("dronerefly"),
+            required_limits: adapter.limits(),
+            ..Default::default()
+        };
+        let (device, queue) = adapter
+            .request_device(&descriptor)
+            .await
+            .map_err(|error| error.to_string())?;
+        let format = preferred_format();
+        let renderer = egui_wgpu::Renderer::new(&device, format, Default::default());
+        let max_side = device.limits().max_texture_dimension_2d;
+        Ok(Gpu {
+            instance,
+            adapter,
+            device,
+            queue,
+            format,
+            renderer: Arc::new(RwLock::new(renderer)),
+            max_side,
+        })
+    }
+
+    /// What egui's wgpu backend gives the map's renderer
+    fn render_state(&self) -> egui_wgpu::RenderState {
+        egui_wgpu::RenderState {
+            adapter: self.adapter.clone(),
+            instance: self.instance.clone(),
+            device: self.device.clone(),
+            queue: self.queue.clone(),
+            target_format: self.format,
+            renderer: self.renderer.clone(),
+        }
+    }
+
+    fn configure(&self, surface: &wgpu::Surface<'static>, [width, height]: [u32; 2]) {
+        let Some(mut config) = surface.get_default_config(&self.adapter, width, height) else {
+            return;
+        };
+        config.format = self.format;
+        surface.configure(&self.device, &config);
+    }
+
+    /// The textures egui made or changed, and those it no longer uses, of a pass drawn or not
+    fn textures(&self, delta: &egui::TexturesDelta, renderer: &mut egui_wgpu::Renderer) {
+        for (id, images) in &delta.set {
+            for image in images {
+                renderer.update_texture(&self.device, &self.queue, *id, image);
+            }
+        }
+    }
+
+    /// Draws what egui gave into a canvas
+    fn paint(&self, ctx: &egui::Context, canvas: &mut Canvas, output: egui::FullOutput) {
+        let mut renderer = self.renderer.write();
+        self.textures(&output.textures_delta, &mut renderer);
+        let jobs = ctx.tessellate(output.shapes, output.pixels_per_point);
+        let screen = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: canvas.size,
+            pixels_per_point: output.pixels_per_point,
+        };
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let commands =
+            renderer.update_buffers(&self.device, &self.queue, &mut encoder, &jobs, &screen);
+        let frame = match canvas.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Some(frame),
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                // Drawn again, configured again
+                canvas.size = [0, 0];
+                canvas.due = true;
+                None
+            }
+            _ => None,
+        };
+        if let Some(frame) = frame {
+            let target = frame.texture.create_view(&Default::default());
+            let attachment = wgpu::RenderPassColorAttachment {
+                view: &target,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            };
+            let descriptor = wgpu::RenderPassDescriptor {
+                label: Some("view"),
+                color_attachments: &[Some(attachment)],
+                ..Default::default()
+            };
+            let mut pass = encoder.begin_render_pass(&descriptor).forget_lifetime();
+            renderer.render(&mut pass, &jobs, &screen);
+            drop(pass);
+            self.queue
+                .submit(commands.into_iter().chain([encoder.finish()]));
+            self.queue.present(frame);
+        }
+        for id in &output.textures_delta.free {
+            renderer.free_texture(id);
+        }
+    }
+}
+
+/// The format the browser draws canvases in fastest: `navigator.gpu.getPreferredCanvasFormat()`
+fn preferred_format() -> wgpu::TextureFormat {
+    let preferred = (|| {
+        let navigator = web_sys::window()?.navigator();
+        let gpu = js_sys::Reflect::get(&navigator, &"gpu".into()).ok()?;
+        let method = js_sys::Reflect::get(&gpu, &"getPreferredCanvasFormat".into()).ok()?;
+        let method: js_sys::Function = method.dyn_into().ok()?;
+        method.call0(&gpu).ok()?.as_string()
+    })();
+    match preferred.as_deref() {
+        Some("rgba8unorm") => wgpu::TextureFormat::Rgba8Unorm,
+        _ => wgpu::TextureFormat::Bgra8Unorm,
+    }
+}
+
+/// What a canvas was given since its last frame
+#[derive(Default)]
+pub struct Input {
+    pub events: Vec<Event>,
+    pub modifiers: Modifiers,
+}
+
+/// A view in a canvas
+pub struct Canvas {
+    pub id: u32,
+    pub element: HtmlCanvasElement,
+    surface: wgpu::Surface<'static>,
+    viewport: ViewportId,
+    pub kind: Kind,
+    /// Its panel and options: a placeholder for the timeline
+    view: View,
+    /// In pixels, as last configured
+    size: [u32; 2],
+    pub input: Input,
+    /// Whether some of it is on screen
+    pub visible: bool,
+    /// Whether it must be drawn again
+    pub due: bool,
+    cursor: &'static str,
+    listeners: Option<Listeners>,
+}
+
+impl Canvas {
+    /// Leaves the canvas as it was given
+    fn leave(&mut self) {
+        if let Some(listeners) = self.listeners.take() {
+            listeners.remove(&self.element);
+        }
+    }
+}
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        self.leave();
+    }
+}
+
+/// A player and its canvases
+pub struct Slot {
+    pub id: u32,
+    pub player: Player,
+    pub canvases: Vec<Canvas>,
+    /// What hears its events: `(type, value)`
+    pub listener: Option<js_sys::Function>,
+    /// The viewport its logic runs in, before its views: the playback, the work that ended
+    logic: ViewportId,
+}
+
+impl Slot {
+    /// Every canvas drawn on the next frame: what they all show changed
+    pub fn all_due(&mut self) {
+        for canvas in &mut self.canvases {
+            canvas.due = true;
+        }
+        wake::soon();
+    }
+
+    /// Tells the player which views there are
+    fn set_views(&mut self) {
+        let views = self
+            .canvases
+            .iter_mut()
+            .filter(|c| matches!(c.kind, Kind::Pane(_)));
+        self.player
+            .set_views(views.map(|canvas| &mut canvas.view), MapOverlays::default());
+    }
+}
+
+/// An event for JavaScript, sent once the page is no longer borrowed: its listener may call the
+/// player back
+pub type Out = (js_sys::Function, &'static str, JsValue);
+
+pub struct Page {
+    gpu: Gpu,
+    pub ctx: egui::Context,
+    pub slots: Vec<Slot>,
+    next: u32,
+    /// Whether ⌘ is the command key
+    pub mac: bool,
+}
+
+thread_local! {
+    static PAGE: RefCell<Option<Page>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` with the page: none before the first player, nor while a frame runs
+pub fn with_page<R>(f: impl FnOnce(&mut Page) -> R) -> Option<R> {
+    PAGE.with(|page| page.try_borrow_mut().ok()?.as_mut().map(f))
+}
+
+pub fn has_page() -> bool {
+    PAGE.with(|page| page.try_borrow().is_ok_and(|page| page.is_some()))
+}
+
+/// Starts the page with its GPU: once
+pub fn start(gpu: Gpu) {
+    if has_page() {
+        return;
+    }
+    let ctx = egui::Context::default();
+    ctx.set_request_repaint_callback(|info| {
+        let delay = info.delay.as_secs_f64() * 1000.0;
+        wake::ask(info.viewport_id, delay.min(1e9));
+    });
+    // The browser zooms the page
+    ctx.options_mut(|options| options.zoom_with_keyboard = false);
+    dronerefly_player::install_map_renderer(Some(&gpu.render_state()));
+    let agent = web_sys::window().and_then(|w| w.navigator().user_agent().ok());
+    let mac = agent.is_some_and(|agent| agent.contains("Mac"));
+    let page = Page {
+        gpu,
+        ctx,
+        slots: Vec::new(),
+        next: 1,
+        mac,
+    };
+    PAGE.with(|cell| *cell.borrow_mut() = Some(page));
+    wake::install(frame);
+}
+
+impl Page {
+    fn next_id(&mut self) -> u32 {
+        self.next += 1;
+        self.next
+    }
+
+    pub fn add(&mut self, player: Player) -> u32 {
+        let id = self.next_id();
+        self.slots.push(Slot {
+            id,
+            player,
+            canvases: Vec::new(),
+            listener: None,
+            logic: ViewportId::from_hash_of(("player", id)),
+        });
+        id
+    }
+
+    pub fn slot(&mut self, id: u32) -> Option<&mut Slot> {
+        self.slots.iter_mut().find(|slot| slot.id == id)
+    }
+
+    pub fn canvas(&mut self, player: u32, id: u32) -> Option<&mut Canvas> {
+        let slot = self.slot(player)?;
+        slot.canvases.iter_mut().find(|canvas| canvas.id == id)
+    }
+
+    /// Draws a view in a canvas from the next frame on
+    pub fn mount(
+        &mut self,
+        player: u32,
+        element: HtmlCanvasElement,
+        kind: Kind,
+    ) -> Result<u32, String> {
+        if self
+            .slots
+            .iter()
+            .flat_map(|s| &s.canvases)
+            .any(|c| c.element == element)
+        {
+            return Err("this canvas already shows a view".into());
+        }
+        let id = self.next_id();
+        let target = wgpu::SurfaceTarget::Canvas(element.clone());
+        let surface = self
+            .gpu
+            .instance
+            .create_surface(target)
+            .map_err(|error| error.to_string())?;
+        let listeners = Listeners::new(&element, player, id).map_err(|e| format!("{e:?}"))?;
+        let slot = self.slot(player).ok_or("this player was destroyed")?;
+        let pane = match kind {
+            Kind::Pane(pane) => pane,
+            Kind::Timeline => Pane::Unknown,
+        };
+        slot.canvases.push(Canvas {
+            id,
+            element,
+            surface,
+            viewport: ViewportId::from_hash_of(("view", id)),
+            kind,
+            view: View::new(pane),
+            size: [0, 0],
+            input: Input::default(),
+            visible: true,
+            due: true,
+            cursor: "default",
+            listeners: Some(listeners),
+        });
+        slot.set_views();
+        wake::soon();
+        Ok(id)
+    }
+
+    pub fn unmount(&mut self, player: u32, id: u32) {
+        let Some(slot) = self.slot(player) else {
+            return;
+        };
+        slot.canvases.retain(|canvas| canvas.id != id);
+        slot.set_views();
+    }
+
+    /// Whether egui knows the viewport as one of a canvas or of a player's logic
+    fn knows(&self, viewport: ViewportId) -> bool {
+        let views = self.slots.iter().flat_map(|slot| &slot.canvases);
+        self.slots.iter().any(|slot| slot.logic == viewport)
+            || views.into_iter().any(|canvas| canvas.viewport == viewport)
+    }
+
+    /// A frame: each player's logic, then its views that must be drawn and are on screen
+    fn frame(&mut self, now: f64, due: &[ViewportId], out: &mut Vec<Out>) {
+        // A repaint asked out of a pass: a tile came, work ended
+        let everything = due.iter().any(|viewport| !self.knows(*viewport));
+        let time = Some(now / 1000.0);
+        let system_theme = Some(system_theme());
+        let Page {
+            gpu, ctx, slots, ..
+        } = self;
+        for slot in slots {
+            let input = RawInput {
+                viewport_id: slot.logic,
+                viewports: std::iter::once((slot.logic, ViewportInfo::default())).collect(),
+                time,
+                system_theme,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1.0, 1.0))),
+                ..Default::default()
+            };
+            let player = &mut slot.player;
+            let output = ctx.run_ui(input, |ui| {
+                player.begin_frame(ui.ctx());
+                player.logic(ui.ctx());
+            });
+            {
+                let mut renderer = gpu.renderer.write();
+                gpu.textures(&output.textures_delta, &mut renderer);
+                for id in &output.textures_delta.free {
+                    renderer.free_texture(id);
+                }
+            }
+            let events = slot.player.events();
+            if everything || !events.is_empty() {
+                slot.canvases
+                    .iter_mut()
+                    .for_each(|canvas| canvas.due = true);
+            }
+            emit(slot, events, out);
+            for canvas in &mut slot.canvases {
+                canvas.due |= due.contains(&canvas.viewport) || !canvas.input.events.is_empty();
+                if canvas.due && canvas.visible {
+                    canvas.due = false;
+                    draw(gpu, ctx, &mut slot.player, canvas, time, system_theme);
+                }
+            }
+            // The views' changes to their options are for the API's `change`, to come
+            let _ = slot.player.end_views();
+            let events = slot.player.events();
+            if !events.is_empty() {
+                slot.all_due();
+            }
+            emit(slot, events, out);
+        }
+    }
+}
+
+/// Draws a view in its canvas
+fn draw(
+    gpu: &Gpu,
+    ctx: &egui::Context,
+    player: &mut Player,
+    canvas: &mut Canvas,
+    time: Option<f64>,
+    system_theme: Option<Theme>,
+) {
+    let (width, height) = (
+        canvas.element.client_width(),
+        canvas.element.client_height(),
+    );
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    let density = web_sys::window().map_or(1.0, |w| w.device_pixel_ratio()) as f32;
+    let pixels = |points: i32| ((points as f32 * density).round() as u32).clamp(1, gpu.max_side);
+    let size = [pixels(width), pixels(height)];
+    if size != canvas.size {
+        canvas.element.set_width(size[0]);
+        canvas.element.set_height(size[1]);
+        gpu.configure(&canvas.surface, size);
+        canvas.size = size;
+    }
+    // From the page rather than its events: a canvas focused by a click is while it handles it
+    let document = web_sys::window().and_then(|w| w.document());
+    let active = document.and_then(|d| d.active_element());
+    let focused = active.is_some_and(|element| &element == canvas.element.as_ref());
+    let info = ViewportInfo {
+        native_pixels_per_point: Some(density),
+        focused: Some(focused),
+        ..Default::default()
+    };
+    let input = RawInput {
+        viewport_id: canvas.viewport,
+        viewports: std::iter::once((canvas.viewport, info)).collect(),
+        screen_rect: Some(Rect::from_min_size(
+            Pos2::ZERO,
+            egui::vec2(width as f32, height as f32),
+        )),
+        max_texture_side: Some(gpu.max_side as usize),
+        time,
+        predicted_dt: 1.0 / 60.0,
+        events: std::mem::take(&mut canvas.input.events),
+        focused,
+        system_theme,
+        ..Default::default()
+    };
+    let (kind, id, view) = (canvas.kind, canvas.id, &mut canvas.view);
+    let output = ctx.run_ui(input, |ui| {
+        player.begin_frame(ui.ctx());
+        if focused {
+            player.shortcuts(ui.ctx());
+        }
+        let rect = ui.max_rect();
+        // Ids apart from the other views', which share egui's memory
+        ui.push_id(id, |ui| match kind {
+            Kind::Pane(_) => {
+                ui.painter().rect_filled(rect, 0.0, theme::bg());
+                player.show(ui, view);
+            }
+            Kind::Timeline => {
+                let margin = egui::Margin::symmetric(theme::PANEL_GAP, 8);
+                egui::Frame::new()
+                    .fill(theme::chrome())
+                    .inner_margin(margin)
+                    .show(ui, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        player.timeline(ui);
+                    });
+            }
+        });
+    });
+    let cursor = input::cursor(output.platform_output.cursor_icon);
+    if cursor != canvas.cursor {
+        canvas.cursor = cursor;
+        let _ = canvas.element.style().set_property("cursor", cursor);
+    }
+    for command in &output.platform_output.commands {
+        run(command);
+    }
+    gpu.paint(ctx, canvas, output);
+}
+
+/// What egui asks of the browser
+fn run(command: &egui::OutputCommand) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    match command {
+        egui::OutputCommand::CopyText(text) => {
+            let _ = window.navigator().clipboard().write_text(text);
+        }
+        egui::OutputCommand::OpenUrl(open) => {
+            let _ = window.open_with_url_and_target(&open.url, "_blank");
+        }
+        _ => {}
+    }
+}
+
+/// The theme of the system, which "system" follows
+fn system_theme() -> Theme {
+    let dark = web_sys::window()
+        .and_then(|w| w.match_media("(prefers-color-scheme: dark)").ok().flatten())
+        .is_some_and(|query| query.matches());
+    if dark {
+        Theme::Dark
+    } else {
+        Theme::Light
+    }
+}
+
+/// The player's events, as JavaScript hears them
+fn emit(slot: &Slot, events: Vec<PlayerEvent>, out: &mut Vec<Out>) {
+    let Some(listener) = &slot.listener else {
+        return;
+    };
+    for event in events {
+        let (name, value): (&'static str, JsValue) = match event {
+            PlayerEvent::FlightLoaded => ("opened", JsValue::NULL),
+            PlayerEvent::FlightClosed => ("closed", JsValue::NULL),
+            PlayerEvent::PlayheadChanged { t } => ("time", t.into()),
+            PlayerEvent::PlayingChanged { playing } => ("playing", playing.into()),
+            PlayerEvent::SpeedChanged { speed } => ("speed", speed.into()),
+            PlayerEvent::SelectionChanged { selection } => (
+                "selection",
+                selection.map_or(JsValue::NULL, |range| {
+                    js_sys::Array::of2(&range.start.into(), &range.end.into()).into()
+                }),
+            ),
+            PlayerEvent::ChannelsChanged => ("channels", JsValue::NULL),
+            PlayerEvent::Notified { message, .. } => ("message", message.into()),
+            PlayerEvent::ExportRequested { channels } => (
+                "exportRequested",
+                serde_wasm_bindgen::to_value(&channels).unwrap_or(JsValue::NULL),
+            ),
+            _ => continue,
+        };
+        out.push((listener.clone(), name, value));
+    }
+}
+
+/// A frame of the page, asked by [`wake`]
+fn frame() {
+    let now = wake::now();
+    let due = wake::due(now);
+    let mut out = Vec::new();
+    with_page(|page| page.frame(now, &due, &mut out));
+    for (listener, name, value) in out {
+        let _ = listener.call2(&JsValue::NULL, &name.into(), &value);
+    }
+    wake::plan();
+}

@@ -38,6 +38,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly-player", Layer::Widget),
     ("dronerefly-app", Layer::App),
     ("dronerefly-convert-js", Layer::App),
+    ("dronerefly-player-js", Layer::App),
     ("xtask", Layer::Tool),
 ];
 
@@ -49,6 +50,7 @@ const WASM: &[&str] = &[
     "dronerefly-export",
     "dronerefly-convert",
     "dronerefly-convert-js",
+    "dronerefly-player-js",
     "dronerefly-session",
     "dronerefly-map",
     "dronerefly-flight-map",

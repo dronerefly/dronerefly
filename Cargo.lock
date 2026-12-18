@@ -1968,6 +1968,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "dronerefly-player-js"
+version = "0.1.0"
+dependencies = [
+ "dronerefly-parquet",
+ "dronerefly-player",
+ "dronerefly-session",
+ "egui",
+ "egui-wgpu",
+ "js-sys",
+ "serde",
+ "serde-wasm-bindgen",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+]
+
+[[package]]
 name = "dronerefly-session"
 version = "0.1.0"
 dependencies = [

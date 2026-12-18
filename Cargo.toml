@@ -13,6 +13,7 @@ members = [
     "crates/dronerefly-map-wgpu",
     "crates/dronerefly-player",
     "crates/dronerefly-convert-js",
+    "crates/dronerefly-player-js",
     "apps/cli",
     "apps/app",
     "xtask",

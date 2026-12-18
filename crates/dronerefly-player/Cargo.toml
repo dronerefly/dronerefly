@@ -10,7 +10,8 @@ publish = false
 
 [dependencies]
 egui.workspace = true
-egui-wgpu = "0.38"
+# Its backends are those of the host: the app's eframe, the WebGPU of the JavaScript library
+egui-wgpu = { version = "0.38", default-features = false, features = ["fragile-send-sync-non-atomic-wasm"] }
 # Scopes for a profiler, free unless the app turns one on
 profiling = "1"
 

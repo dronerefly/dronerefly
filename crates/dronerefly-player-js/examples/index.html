@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DroneRefly player: several canvases</title>
+<style>
+  body { margin: 0; font: 14px system-ui, sans-serif; background: #15171a; color: #d8dade; }
+  header { display: flex; gap: 12px; align-items: center; padding: 10px 16px; }
+  header output { font-variant-numeric: tabular-nums; }
+  main { display: grid; grid-template-columns: 2fr 1fr; grid-auto-rows: 220px; gap: 8px; padding: 0 16px; }
+  canvas { width: 100%; height: 100%; display: block; border-radius: 10px; }
+  .map { grid-row: span 2; }
+  .timeline { position: sticky; bottom: 0; height: 56px; width: 100%; border-radius: 0; }
+  p { padding: 0 16px; max-width: 60em; }
+  .far { margin-top: 900px; height: 260px; padding: 0 16px; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Host page</strong>
+  <button id="play">Play</button>
+  <select id="theme"><option>system</option><option>dark</option><option>light</option></select>
+  <output id="time">0.0 s</output>
+  <output id="status"></output>
+</header>
+<main>
+  <canvas class="map" data-view="map"></canvas>
+  <canvas data-view="attitude"></canvas>
+  <canvas data-view="events"></canvas>
+  <canvas data-view="chart_height"></canvas>
+  <canvas data-view="chart_battery"></canvas>
+</main>
+<p>Each view is a canvas of this page, laid out by its CSS; one engine draws them all. Scroll down: the views off screen aren't drawn.</p>
+<div class="far"><canvas data-view="chart_speed"></canvas></div>
+<canvas class="timeline" data-view="timeline"></canvas>
+<script type="module">
+  import { createPlayer } from "../pkg/index.js";
+
+  const $ = (id) => document.getElementById(id);
+  try {
+    const player = await createPlayer({ theme: "system" });
+    player.onEvent((type, value) => {
+      if (type === "time") $("time").value = `${value.toFixed(1)} s`;
+      if (type === "playing") $("play").textContent = value ? "Pause" : "Play";
+    });
+    const refly = await fetch("flight.refly").then((r) => r.arrayBuffer());
+    player.open(new Uint8Array(refly));
+    for (const canvas of document.querySelectorAll("canvas")) player.mount(canvas, canvas.dataset.view);
+    $("play").onclick = () => (player.playing ? player.pause() : player.play());
+    $("theme").onchange = (e) => player.setTheme(e.target.value);
+    window.player = player;
+    $("status").value = "ready";
+  } catch (error) {
+    $("status").value = `${error.code ?? ""} ${error.message}`;
+  }
+</script>
+</body>
+</html>
