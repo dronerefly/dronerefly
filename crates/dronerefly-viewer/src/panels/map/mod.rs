@@ -314,7 +314,7 @@ impl MapSources {
 
 /// How much of the track the map draws
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum Shown {
+pub enum Shown {
     #[default]
     Full,
     /// The part flown up to the playhead
@@ -339,6 +339,37 @@ impl Shown {
 
 /// Seconds of the trail
 const TRAIL: f64 = 5.0;
+
+/// The controls of the stack down the map's right side that a host leaves to the user: all by
+/// default. One left out is in the layers' panel neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MapControls {
+    /// Nearer and further
+    pub zoom: bool,
+    /// Back to the whole track
+    pub fit: bool,
+    /// How the camera moves with the aircraft
+    pub camera: bool,
+    /// The layers' panel
+    pub layers: bool,
+    /// 2D or 3D
+    pub dimension: bool,
+    /// Back to the north
+    pub compass: bool,
+}
+
+impl Default for MapControls {
+    fn default() -> Self {
+        MapControls {
+            zoom: true,
+            fit: true,
+            camera: true,
+            layers: true,
+            dimension: true,
+            compass: true,
+        }
+    }
+}
 
 /// What a view shows of the map: in 2D or 3D, what its track's colors show, and what is over
 /// it. Each view has its own; the other choices go with the map ([`MapChoices`]).
@@ -388,6 +419,8 @@ pub struct MapView {
     color_by: ColorBy,
     /// How much of the track is drawn
     shown: Shown,
+    /// The controls the host leaves to the user
+    controls: MapControls,
     /// What the track's colors show, over the map: their name, their gradient and its ends
     pub legend: bool,
     /// The sticks of the remote controller over the map
@@ -433,6 +466,7 @@ impl MapView {
         MapView {
             color_by: ColorBy::Speed,
             shown: Shown::default(),
+            controls: MapControls::default(),
             legend: true,
             sticks: true,
             status: true,
@@ -460,6 +494,8 @@ impl MapView {
             basemap: self.basemap(),
             projection: self.projection(),
             telemetry: self.telemetry_values.clone(),
+            track: self.shown,
+            controls: self.controls,
         }
     }
 
@@ -469,6 +505,8 @@ impl MapView {
         self.set_basemap(choices.basemap);
         self.set_projection(choices.projection);
         self.telemetry_values = choices.telemetry.clone();
+        self.shown = choices.track;
+        self.controls = choices.controls;
     }
 
     /// What it shows, as its view keeps it

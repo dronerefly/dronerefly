@@ -16,7 +16,7 @@ use web_sys::HtmlCanvasElement;
 use super::canvas::Listeners;
 use super::wake;
 use crate::input;
-use crate::options::{self, Kind};
+use crate::options::{self, Kind, Wheel};
 
 /// The GPU, which draws in every canvas
 pub struct Gpu {
@@ -181,6 +181,8 @@ pub struct Canvas {
     view: View,
     /// Its options as JavaScript last read them: a change of the user's raises `change`
     pub options: Value,
+    /// What the wheel does over it, which the page keeps: the view knows nothing of it
+    pub wheel: Wheel,
     /// In pixels, as last configured
     size: [u32; 2],
     pub input: Input,
@@ -193,6 +195,13 @@ pub struct Canvas {
 }
 
 impl Canvas {
+    /// What the wheel does over it, and the fingers with it
+    pub fn set_wheel(&mut self, wheel: Wheel) {
+        self.wheel = wheel;
+        let style = self.element.style();
+        let _ = style.set_property("touch-action", wheel.touch_action());
+    }
+
     /// The viewer's id of its view
     pub fn view_id(&self) -> dronerefly_viewer::panels::ViewId {
         self.view.id()
@@ -250,7 +259,12 @@ impl Slot {
     pub fn read(&self, id: u32) -> Option<Value> {
         let canvas = self.canvases.iter().find(|canvas| canvas.id == id)?;
         let choices = self.viewer.map_choices(canvas.view.id());
-        Some(options::read(canvas.kind, &canvas.view, choices.as_ref()))
+        Some(options::read(
+            canvas.kind,
+            &canvas.view,
+            choices.as_ref(),
+            canvas.wheel,
+        ))
     }
 
     /// Options given over those of a view: why not, for the host. Never a `change`.
@@ -260,6 +274,7 @@ impl Slot {
         let kind = canvas.kind;
         let checked = options::check(kind, &options::merge(&current, given))?;
         let view_id = canvas.view.id();
+        canvas.set_wheel(checked.wheel());
         let choices = checked.write(kind, &mut canvas.view);
         self.set_views();
         if let Some(choices) = choices {
@@ -377,6 +392,7 @@ impl Page {
             return Err("this canvas already shows a view".into());
         }
         let checked = options::check(kind, &options::merge(&kind.defaults(), given))?;
+        let wheel = checked.wheel();
         let mut view = View::new(checked.pane(kind));
         let choices = checked.write(kind, &mut view);
         let id = self.next_id();
@@ -397,6 +413,7 @@ impl Page {
             kind,
             view,
             options: Value::Null,
+            wheel,
             size: [0, 0],
             input: Input::default(),
             visible: true,
@@ -410,6 +427,7 @@ impl Page {
         }
         let now = slot.read(id).unwrap_or_default();
         if let Some(canvas) = slot.canvas(id) {
+            canvas.set_wheel(wheel);
             canvas.options = now;
         }
         wake::soon();

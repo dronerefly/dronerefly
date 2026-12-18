@@ -37,6 +37,12 @@
   <button id="fit">Fit</button>
   <select id="preset" aria-label="Second chart"></select>
   <select id="color-by" aria-label="Track colored by"></select>
+  <select id="track" aria-label="Track drawn"><option>full</option><option>flown</option><option>trail</option><option>none</option></select>
+  <select id="wheel" aria-label="The wheel over the views">
+    <option value="modifier">Ctrl + wheel zooms</option>
+    <option value="always">Wheel zooms</option>
+    <option value="never">Wheel scrolls only</option>
+  </select>
   <select id="theme"><option>system</option><option>dark</option><option>light</option></select>
   <select id="units"><option>metric</option><option>kmh</option><option>imperial</option></select>
   <button id="reset">Reset the layout</button>
@@ -51,7 +57,7 @@
   <ol id="events"></ol>
 </main>
 <p>Each view is a canvas of this page, laid out by its CSS; one engine draws them all. The buttons, the list of events and
-the menus are the page's, in HTML. The views' options are saved in the page's storage whenever the user changes them: reload to see them back. Scroll down: the views off screen aren't drawn.</p>
+the menus are the page's, in HTML. The views' options are saved in the page's storage whenever the user changes them: reload to see them back. Scroll down: the views off screen aren't drawn, and the wheel over a view scrolls the page: it zooms with Ctrl or Cmd held, as the menu of the wheel says.</p>
 <div class="far"><canvas id="speed"></canvas></div>
 <footer>
   <output id="clock">0:00 / 0:00</output>
@@ -63,12 +69,13 @@ the menus are the page's, in HTML. The views' options are saved in the page's st
 
   const $ = (id) => document.getElementById(id);
   const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+  // The views leave the wheel to the page, which scrolls, unless Ctrl or Cmd is held
   const layout = {
-    map: ["map", { threeD: false }],
+    map: ["map", { threeD: false, wheel: "modifier" }],
     attitude: ["attitude"],
-    height: ["chart", { preset: "height" }],
-    second: ["chart", { preset: "battery" }],
-    speed: ["chart", { preset: "speed" }],
+    height: ["chart", { preset: "height", wheel: "modifier" }],
+    second: ["chart", { preset: "battery", wheel: "modifier" }],
+    speed: ["chart", { preset: "speed", wheel: "modifier" }],
   };
   const saved = JSON.parse(localStorage.getItem("dronerefly-layout") ?? "{}");
 
@@ -81,10 +88,22 @@ the menus are the page's, in HTML. The views' options are saved in the page's st
     const save = () => localStorage.setItem("dronerefly-layout", JSON.stringify(
       Object.fromEntries(Object.entries(views).map(([slot, view]) => [slot, view.options])),
     ));
+    // Options saved by another version may be refused: the view starts again from the page's
+    const create = (slot, kind, options) => {
+      try {
+        // Over the page's: an option newer than the saved ones takes the page's
+        return viewer.createView(kind, $(slot), { ...options, ...saved[slot] });
+      } catch (error) {
+        if (error.code !== "options" || !saved[slot]) throw error;
+        console.warn(`the options saved for "${slot}" were left out: ${error.message}`);
+        return viewer.createView(kind, $(slot), options);
+      }
+    };
     for (const [slot, [kind, options]] of Object.entries(layout)) {
-      views[slot] = viewer.createView(kind, $(slot), saved[slot] ?? options);
+      views[slot] = create(slot, kind, options);
       views[slot].on("change", save);
     }
+    save();
 
     // The page's own buttons
     // The page's own timeline, on the viewer's clock
@@ -112,7 +131,10 @@ the menus are the page's, in HTML. The views' options are saved in the page's st
     const map = views.map;
     $("three-d").checked = map.options.threeD;
     $("three-d").onchange = (e) => { map.set({ threeD: e.target.checked }); save(); };
-    map.on("change", (options) => ($("three-d").checked = options.threeD));
+    map.on("change", (options) => {
+      $("three-d").checked = options.threeD;
+      $("track").value = options.track;
+    });
     $("fit").onclick = () => map.fit();
 
     // The presets the flight has something for, the others grayed
@@ -125,6 +147,16 @@ the menus are the page's, in HTML. The views' options are saved in the page's st
     }));
     $("preset").onchange = (e) => { views.second.set({ preset: e.target.value }); save(); };
     $("color-by").onchange = (e) => { map.set({ colorBy: e.target.value }); save(); };
+    $("track").value = map.options.track;
+    $("track").onchange = (e) => { map.set({ track: e.target.value }); save(); };
+
+    // What the wheel does, for every view that zooms with it
+    const zooming = Object.values(views).filter((view) => "wheel" in view.options);
+    $("wheel").value = map.options.wheel;
+    $("wheel").onchange = (e) => {
+      for (const view of zooming) view.set({ wheel: e.target.value });
+      save();
+    };
 
     // What comes of the flight, again when it is completed: the ground brings "agl" and the altitude
     const show = (flight) => {

@@ -148,7 +148,7 @@ export type AnyView = Views[ViewKind];
 export interface ViewOptions {
   map: MapOptions;
   chart: ChartOptions;
-  states: {};
+  states: { wheel?: Wheel };
   attitude: {};
   sticks: {};
   proximity: {};
@@ -163,6 +163,8 @@ export interface MapOptions {
   style?: "satellite" | "map";
   /** "globe" by default */
   projection?: "globe" | "flat";
+  /** "full" by default. "flown" up to the playhead, "trail" just behind it. */
+  track?: "full" | "flown" | "trail" | "none";
   /** What the track's gradient shows: "speed" by default. One the flight lacks falls back, and the option
    * stays: `flight.available.colorBy` has those it can show. */
   colorBy?: ColorBy;
@@ -172,6 +174,11 @@ export interface MapOptions {
   hud?: boolean | MapHud;
   /** The values of the telemetry, in their order */
   telemetry?: readonly TelemetryValue[];
+  /** The buttons down the right side: all by default. One left out is in the layers' panel neither. */
+  controls?: boolean | MapControls;
+  /** What the wheel does over the view: it zooms "always", by default, or only with Ctrl or Cmd held or a
+   * pinch, for a page that scrolls ("modifier"), or "never". Unless "always", a finger scrolls the page too. */
+  wheel?: Wheel;
 }
 
 export type ColorBy = "speed" | "height" | "agl" | "distance" | "battery" | "signal" | "satellites" | "time";
@@ -196,6 +203,20 @@ export type MapHud = {
   legend?: boolean;
 };
 
+export type MapControls = {
+  zoom?: boolean;
+  fit?: boolean;
+  camera?: boolean;
+  /** The layers' panel */
+  layers?: boolean;
+  /** 2D or 3D */
+  dimension?: boolean;
+  /** Back to the north */
+  compass?: boolean;
+};
+
+export type Wheel = "always" | "modifier" | "never";
+
 export type TelemetryValue =
   | "height" | "distance" | "verticalSpeed" | "horizontalSpeed" | "vps" | "agl"
   | "altitude" | "flown" | "speed" | "heading" | "wind" | "voltage";
@@ -206,6 +227,9 @@ export interface ChartOptions {
   preset?: ChartPreset;
   /** The lines the user hid, by channel */
   hidden?: readonly ChannelId[];
+  /** What the wheel does over the view: it zooms "always", by default, or only with Ctrl or Cmd held or a
+   * pinch, for a page that scrolls ("modifier"), or "never". Unless "always", a finger scrolls the page too. */
+  wheel?: Wheel;
 }
 
 export type ChartPreset =

@@ -11,7 +11,8 @@ use dronerefly_session::Session;
 use egui::{vec2, CornerRadius, CursorIcon, Margin, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 
 use super::values::{self, MapValue};
-use super::{hud, ramp, Basemap, ColorBy, MapCamera, MapView, Projection, Shown, TileServer};
+use super::TileServer;
+use super::{hud, ramp, Basemap, ColorBy, MapCamera, MapControls, MapView, Projection, Shown};
 use crate::panels::{sticks, NO_DATA};
 use crate::theme;
 use crate::ui::icons::{self, Icon};
@@ -168,6 +169,17 @@ enum Control {
 }
 
 impl Control {
+    fn enabled(self, controls: MapControls) -> bool {
+        match self {
+            Control::Zoom => controls.zoom,
+            Control::Fit => controls.fit,
+            Control::Camera => controls.camera,
+            Control::Layers => controls.layers,
+            Control::Dimension => controls.dimension,
+            Control::Compass => controls.compass,
+        }
+    }
+
     fn height(self) -> f32 {
         if self == Control::Zoom {
             2.0 * SIDE
@@ -192,12 +204,15 @@ fn stack_room(map: Rect, under: &[Rect]) -> f32 {
 
 /// The controls that fit in `height` points, from the top: the zoom first left out, then the
 /// camera, the dimension and the compass, those two into the layers' panel. Fit and the layers
-/// stay.
-fn stack(height: f32) -> Vec<Control> {
+/// stay. Only those the host leaves to the user.
+fn stack(height: f32, enabled: MapControls) -> Vec<Control> {
     use Control::*;
-    let mut shown = vec![Zoom, Fit, Camera, Layers, Dimension, Compass];
+    let mut shown: Vec<Control> = [Zoom, Fit, Camera, Layers, Dimension, Compass]
+        .into_iter()
+        .filter(|control| control.enabled(enabled))
+        .collect();
     let need = |shown: &[Control]| {
-        shown.iter().map(|c| c.height()).sum::<f32>() + GAP * (shown.len() - 1) as f32
+        shown.iter().map(|c| c.height()).sum::<f32>() + GAP * shown.len().saturating_sub(1) as f32
     };
     for leaving in [Zoom, Camera, Dimension, Compass] {
         if need(&shown) <= height {
@@ -669,7 +684,7 @@ impl Present {
 #[profiling::function]
 fn controls(ui: &mut Ui, view: &mut MapView, map: Rect, under: &[Rect], present: &Present) {
     let m = margin(map);
-    let shown = stack(stack_room(map, under));
+    let shown = stack(stack_room(map, under), view.controls);
     let left = map.right() - m - SIDE;
     let mut top = map.top() + m;
     for control in &shown {
@@ -845,12 +860,12 @@ fn layers(ui: &mut Ui, view: &mut MapView, stacked: &[Control], present: &Presen
         );
     };
     heading(ui, "Map", true);
-    if !stacked.contains(&Control::Dimension) {
+    if view.controls.dimension && !stacked.contains(&Control::Dimension) {
         if let Some(index) = choose(ui, "View", &["2D", "3D"], usize::from(view.three_d())) {
             view.switch_dimension(index == 1);
         }
     }
-    if !stacked.contains(&Control::Camera) {
+    if view.controls.camera && !stacked.contains(&Control::Camera) {
         let labels = ["Free", "Follow", "FPV", "Pilot"];
         let selected = MapCamera::ALL
             .iter()
@@ -1723,7 +1738,7 @@ mod tests {
         let m = margin(map);
         let mut top = map.top() + m;
         let mut button = Rect::NOTHING;
-        for control in stack(stack_room(map, &[])) {
+        for control in stack(stack_room(map, &[]), MapControls::default()) {
             let rect = Rect::from_min_size(
                 Pos2::new(map.right() - m - SIDE, top),
                 vec2(SIDE, control.height()),
@@ -2047,14 +2062,38 @@ mod tests {
     #[test]
     fn a_small_map_keeps_fit_and_the_layers_and_leaves_out_the_zoom_first() {
         use Control::*;
+        let all = MapControls::default();
         assert_eq!(
-            stack(400.0),
+            stack(400.0, all),
             vec![Zoom, Fit, Camera, Layers, Dimension, Compass]
         );
         // No room for the zoom's two buttons
-        assert_eq!(stack(200.0), vec![Fit, Camera, Layers, Dimension, Compass]);
-        assert_eq!(stack(150.0), vec![Fit, Layers, Dimension, Compass]);
-        assert_eq!(stack(60.0), vec![Fit, Layers]);
-        assert_eq!(stack(0.0), vec![Fit, Layers]);
+        assert_eq!(
+            stack(200.0, all),
+            vec![Fit, Camera, Layers, Dimension, Compass]
+        );
+        assert_eq!(stack(150.0, all), vec![Fit, Layers, Dimension, Compass]);
+        assert_eq!(stack(60.0, all), vec![Fit, Layers]);
+        assert_eq!(stack(0.0, all), vec![Fit, Layers]);
+    }
+
+    #[test]
+    fn the_controls_a_host_leaves_out_take_no_room() {
+        use Control::*;
+        let some = MapControls {
+            zoom: false,
+            layers: false,
+            ..MapControls::default()
+        };
+        assert_eq!(stack(400.0, some), vec![Fit, Camera, Dimension, Compass]);
+        let none = MapControls {
+            zoom: false,
+            fit: false,
+            camera: false,
+            layers: false,
+            dimension: false,
+            compass: false,
+        };
+        assert_eq!(stack(0.0, none), vec![]);
     }
 }

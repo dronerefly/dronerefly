@@ -1,7 +1,8 @@
 //! The maps of the views, each with its camera and its tiles. A view added takes over the map of
 //! one that left, where it was: the land is there at once, and what the user chose of it goes along.
 
-use super::{Basemap, MapCamera, MapOverlays, MapSources, MapValue, MapView, Projection};
+use super::{Basemap, MapCamera, MapControls, MapOverlays, MapSources, MapValue, MapView};
+use super::{Projection, Shown as TrackShown};
 use super::{TileServer, ViewId};
 
 /// What the user chooses of a map that its view doesn't keep: it goes from a view that left to
@@ -13,6 +14,9 @@ pub struct MapChoices {
     pub basemap: Basemap,
     pub projection: Projection,
     pub telemetry: Vec<MapValue>,
+    /// How much of the track is drawn
+    pub track: TrackShown,
+    pub controls: MapControls,
 }
 
 struct Shown {
@@ -31,6 +35,8 @@ impl Default for MapChoices {
             basemap: Basemap::default(),
             projection: Projection::default(),
             telemetry: MapValue::defaults(),
+            track: TrackShown::default(),
+            controls: MapControls::default(),
         }
     }
 }

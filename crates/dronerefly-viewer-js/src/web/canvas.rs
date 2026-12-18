@@ -155,6 +155,10 @@ fn handle(canvas: &mut Canvas, name: &str, event: &web_sys::Event, mac: bool) {
         let Some(unit) = input::wheel_unit(wheel.delta_mode()) else {
             return;
         };
+        // Left to the page, as the host asked: it scrolls
+        if !canvas.wheel.takes(wheel.ctrl_key() || wheel.meta_key()) {
+            return;
+        }
         let modifiers = modifiers(wheel, mac);
         let (dx, dy) = (wheel.delta_x() as f32, wheel.delta_y() as f32);
         let event = if wheel.ctrl_key() && !canvas.input.modifiers.ctrl {

@@ -85,6 +85,7 @@ impl State {
                 basemap: self.map_basemap,
                 projection: self.map_projection,
                 telemetry: self.map_telemetry.clone(),
+                ..MapChoices::default()
             },
             hidden_lines: self.hidden_lines.iter().cloned().collect(),
             frames: FramesOptions {

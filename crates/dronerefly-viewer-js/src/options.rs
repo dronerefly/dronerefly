@@ -8,7 +8,7 @@
 use dronerefly_session::Channels;
 use dronerefly_viewer::panels::charts::{Chart, ChartOptions as Hidden};
 use dronerefly_viewer::panels::map::{
-    Basemap, ColorBy, MapCamera, MapChoices, MapOverlays, MapValue, Projection,
+    Basemap, ColorBy, MapCamera, MapChoices, MapControls, MapOverlays, MapValue, Projection, Shown,
 };
 use dronerefly_viewer::panels::{Pane, View};
 use serde::{Deserialize, Serialize};
@@ -43,10 +43,18 @@ impl Kind {
     /// The options a view of this kind has before any is given
     pub fn defaults(self) -> Value {
         match self {
-            Kind::Map => read_map(&MapOverlays::default(), &MapChoices::default()),
+            Kind::Map => read_map(
+                &MapOverlays::default(),
+                &MapChoices::default(),
+                Wheel::default(),
+            ),
             Kind::Chart => to_json(&ChartOptions {
                 preset: Preset::Height,
                 hidden: Vec::new(),
+                wheel: Wheel::default(),
+            }),
+            Kind::States => to_json(&StatesOptions {
+                wheel: Wheel::default(),
             }),
             _ => Value::Object(Map::new()),
         }
@@ -100,10 +108,45 @@ pub fn available(channels: &Channels) -> Value {
     json!({ "views": views, "charts": charts, "colorBy": ColorBy::offered(channels) })
 }
 
+/// What the wheel does over a view that zooms with it: the map, the charts
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Wheel {
+    /// It zooms, and the page doesn't scroll over the view
+    #[default]
+    Always,
+    /// It zooms with Ctrl or Cmd held, or a pinch; else the page scrolls
+    Modifier,
+    /// The page scrolls
+    Never,
+}
+
+impl Wheel {
+    /// Whether the view takes a turn of the wheel, with Ctrl or Cmd held or not; a pinch on a
+    /// trackpad is a turn with Ctrl
+    pub fn takes(self, held: bool) -> bool {
+        match self {
+            Wheel::Always => true,
+            Wheel::Modifier => held,
+            Wheel::Never => false,
+        }
+    }
+
+    /// What the fingers do over the view: move it, or scroll the page for a view the wheel
+    /// doesn't always zoom, a pinch still for the view
+    pub fn touch_action(self) -> &'static str {
+        match self {
+            Wheel::Always => "none",
+            Wheel::Modifier | Wheel::Never => "pan-x pan-y",
+        }
+    }
+}
+
 /// Options checked, ready to write into a view
 pub enum Checked {
-    Map(MapOverlays, MapChoices),
-    Chart(Chart, Hidden),
+    Map(MapOverlays, MapChoices, Wheel),
+    Chart(Chart, Hidden, Wheel),
+    States(Wheel),
     None,
 }
 
@@ -113,15 +156,20 @@ pub fn check(kind: Kind, options: &Value) -> Result<Checked, String> {
     Ok(match kind {
         Kind::Map => {
             let map: MapOptions = serde_json::from_value(options.clone()).map_err(error)?;
+            let wheel = map.wheel;
             let (overlays, choices) = map.split();
-            Checked::Map(overlays, choices)
+            Checked::Map(overlays, choices, wheel)
         }
         Kind::Chart => {
             let chart: ChartOptions = serde_json::from_value(options.clone()).map_err(error)?;
             let hidden = Hidden {
                 hidden: chart.hidden.into_iter().collect(),
             };
-            Checked::Chart(chart.preset.chart(), hidden)
+            Checked::Chart(chart.preset.chart(), hidden, chart.wheel)
+        }
+        Kind::States => {
+            let states: StatesOptions = serde_json::from_value(options.clone()).map_err(error)?;
+            Checked::States(states.wheel)
         }
         _ => {
             let none: NoOptions = serde_json::from_value(options.clone()).map_err(error)?;
@@ -132,10 +180,18 @@ pub fn check(kind: Kind, options: &Value) -> Result<Checked, String> {
 }
 
 impl Checked {
+    /// What the wheel does over the view
+    pub fn wheel(&self) -> Wheel {
+        match self {
+            Checked::Map(.., wheel) | Checked::Chart(.., wheel) | Checked::States(wheel) => *wheel,
+            Checked::None => Wheel::Never,
+        }
+    }
+
     /// The panel of the view
     pub fn pane(&self, kind: Kind) -> Pane {
         match (self, kind) {
-            (Checked::Chart(chart, _), _) => Pane::Chart(*chart),
+            (Checked::Chart(chart, ..), _) => Pane::Chart(*chart),
             (_, Kind::Map) => Pane::Map,
             (_, Kind::States) => Pane::Chart(Chart::States),
             (_, Kind::Attitude) => Pane::Attitude,
@@ -149,23 +205,24 @@ impl Checked {
     pub fn write(self, kind: Kind, view: &mut View) -> Option<MapChoices> {
         view.pane = self.pane(kind);
         match self {
-            Checked::Map(overlays, choices) => {
+            Checked::Map(overlays, choices, _) => {
                 view.map = Some(overlays);
                 return Some(choices);
             }
-            Checked::Chart(_, hidden) => view.chart = Some(hidden),
-            Checked::None => {}
+            Checked::Chart(_, hidden, _) => view.chart = Some(hidden),
+            Checked::States(_) | Checked::None => {}
         }
         None
     }
 }
 
-/// The options of a view as they are now: those its map keeps apart with them
-pub fn read(kind: Kind, view: &View, choices: Option<&MapChoices>) -> Value {
+/// The options of a view as they are now: those its map keeps apart, and what the wheel does,
+/// which the page keeps, with them
+pub fn read(kind: Kind, view: &View, choices: Option<&MapChoices>, wheel: Wheel) -> Value {
     match (kind, view.pane) {
         (Kind::Map, _) => {
             let overlays = view.map.unwrap_or_default();
-            read_map(&overlays, &choices.cloned().unwrap_or_default())
+            read_map(&overlays, &choices.cloned().unwrap_or_default(), wheel)
         }
         (Kind::Chart, Pane::Chart(chart)) => to_json(&ChartOptions {
             preset: Preset::of(chart),
@@ -173,17 +230,21 @@ pub fn read(kind: Kind, view: &View, choices: Option<&MapChoices>) -> Value {
                 .chart
                 .as_ref()
                 .map_or_else(Vec::new, |options| options.hidden.iter().cloned().collect()),
+            wheel,
         }),
+        (Kind::States, _) => to_json(&StatesOptions { wheel }),
         (kind, _) => kind.defaults(),
     }
 }
 
-fn read_map(overlays: &MapOverlays, choices: &MapChoices) -> Value {
+fn read_map(overlays: &MapOverlays, choices: &MapChoices, wheel: Wheel) -> Value {
+    let controls = choices.controls;
     to_json(&MapOptions {
         three_d: overlays.three_d,
         camera: Camera::of(choices.camera),
         style: choices.basemap,
         projection: Flatness::of(choices.projection),
+        track: Track::of(choices.track),
         color_by: overlays.colors,
         scene: MapScene {
             buildings: choices.buildings,
@@ -206,6 +267,15 @@ fn read_map(overlays: &MapOverlays, choices: &MapChoices) -> Value {
             .iter()
             .map(|v| Telemetry::of(*v))
             .collect(),
+        controls: Controls {
+            zoom: controls.zoom,
+            fit: controls.fit,
+            camera: controls.camera,
+            layers: controls.layers,
+            dimension: controls.dimension,
+            compass: controls.compass,
+        },
+        wheel,
     })
 }
 
@@ -220,10 +290,30 @@ struct MapOptions {
     camera: Camera,
     style: Basemap,
     projection: Flatness,
+    track: Track,
     color_by: ColorBy,
     scene: MapScene,
     hud: MapHud,
     telemetry: Vec<Telemetry>,
+    controls: Controls,
+    wheel: Wheel,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Controls {
+    zoom: bool,
+    fit: bool,
+    camera: bool,
+    layers: bool,
+    dimension: bool,
+    compass: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatesOptions {
+    wheel: Wheel,
 }
 
 impl MapOptions {
@@ -249,6 +339,15 @@ impl MapOptions {
             basemap: self.style,
             projection: self.projection.projection(),
             telemetry: self.telemetry.iter().map(|value| value.value()).collect(),
+            track: self.track.shown(),
+            controls: MapControls {
+                zoom: self.controls.zoom,
+                fit: self.controls.fit,
+                camera: self.controls.camera,
+                layers: self.controls.layers,
+                dimension: self.controls.dimension,
+                compass: self.controls.compass,
+            },
         };
         (overlays, choices)
     }
@@ -314,6 +413,13 @@ names!(Flatness, Projection, projection, {
     "flat" => Flat = Projection::Mercator,
 });
 
+names!(Track, Shown, shown, {
+    "full" => Full = Shown::Full,
+    "flown" => Flown = Shown::Flown,
+    "trail" => Trail = Shown::Trail,
+    "none" => None = Shown::None,
+});
+
 names!(Telemetry, MapValue, value, {
     "height" => Height = MapValue::Height,
     "distance" => Distance = MapValue::Dist,
@@ -355,6 +461,7 @@ names!(Preset, Chart, chart, {
 struct ChartOptions {
     preset: Preset,
     hidden: Vec<String>,
+    wheel: Wheel,
 }
 
 #[cfg(test)]
@@ -367,9 +474,10 @@ mod tests {
     fn round_trip(kind: Kind, given: Value) -> Result<(Value, View), String> {
         let merged = merge(&kind.defaults(), &given);
         let checked = check(kind, &merged)?;
+        let wheel = checked.wheel();
         let mut view = View::new(checked.pane(kind));
         let choices = checked.write(kind, &mut view);
-        Ok((read(kind, &view, choices.as_ref()), view))
+        Ok((read(kind, &view, choices.as_ref(), wheel), view))
     }
 
     #[test]
@@ -382,9 +490,16 @@ mod tests {
             "scene": false,
             "telemetry": ["wind", "height"],
             "colorBy": "battery",
+            "track": "trail",
+            "controls": { "layers": false },
+            "wheel": "modifier",
         });
         let (read, view) = round_trip(Kind::Map, given).unwrap();
         assert_eq!(read["colorBy"], "battery");
+        assert_eq!(read["track"], "trail");
+        assert_eq!(read["wheel"], "modifier");
+        assert_eq!(read["controls"]["layers"], false);
+        assert_eq!(read["controls"]["zoom"], true);
         assert_eq!(read["threeD"], true);
         assert_eq!(read["camera"], "fpv");
         assert_eq!(read["projection"], "flat");
@@ -442,19 +557,34 @@ mod tests {
         )
         .unwrap();
         assert_eq!(view.pane, Pane::Chart(Chart::CellImbalance));
-        assert_eq!(read, json!({ "preset": "cellImbalance", "hidden": ["a"] }));
+        let expected = json!({ "preset": "cellImbalance", "hidden": ["a"], "wheel": "always" });
+        assert_eq!(read, expected);
     }
 
     #[test]
     fn what_isnt_an_option_is_refused() {
         assert!(round_trip(Kind::Map, json!({ "camera": "drone" })).is_err());
         assert!(round_trip(Kind::Map, json!({ "colors": "speed" })).is_err());
+        assert!(round_trip(Kind::Map, json!({ "wheel": "sometimes" })).is_err());
+        assert!(round_trip(Kind::Attitude, json!({ "wheel": "never" })).is_err());
+        let (read, _) = round_trip(Kind::States, json!({ "wheel": "never" })).unwrap();
+        assert_eq!(read, json!({ "wheel": "never" }));
         assert!(round_trip(Kind::Map, json!({ "hud": { "clock": true } })).is_err());
         assert!(round_trip(Kind::Attitude, json!({ "limit": 3 })).is_err());
         // The views of text are the host's, from the flight's data
         let text = ["details", "events", "frames", "timeline"];
         assert!(text.iter().all(|name| Kind::from_name(name).is_none()));
         assert!(round_trip(Kind::Chart, json!({ "preset": null })).is_err());
+    }
+
+    #[test]
+    fn the_wheel_zooms_as_the_host_says() {
+        assert!(Wheel::Always.takes(false) && Wheel::Always.takes(true));
+        assert!(!Wheel::Modifier.takes(false) && Wheel::Modifier.takes(true));
+        assert!(!Wheel::Never.takes(true));
+        // A finger scrolls the page over a view the wheel doesn't always zoom
+        assert_eq!(Wheel::Always.touch_action(), "none");
+        assert_eq!(Wheel::Modifier.touch_action(), "pan-x pan-y");
     }
 
     #[test]
