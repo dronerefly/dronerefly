@@ -465,8 +465,8 @@ impl Channel {
             self,
             DirectionOfTravel
                 | WindDirection
-                | Attitude(self::Angle::Yaw)
-                | Gimbal(self::Angle::Yaw)
+                | Attitude(self::Angle::Yaw | self::Angle::Roll)
+                | Gimbal(self::Angle::Yaw | self::Angle::Roll)
         );
         ChannelInfo {
             quantity,

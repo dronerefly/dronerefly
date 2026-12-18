@@ -24,6 +24,8 @@ pub mod keychains;
 pub mod litchi;
 #[cfg(feature = "parrot")]
 pub mod parrot;
+#[cfg(feature = "ardupilot")]
+mod sampling;
 #[cfg(feature = "airdata")]
 mod table;
 #[cfg(feature = "time-zones")]

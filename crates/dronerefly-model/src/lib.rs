@@ -25,6 +25,7 @@ mod meta;
 pub mod performance;
 mod phases;
 mod rates;
+pub mod rotation;
 mod summary;
 mod timeline;
 mod traffic;
@@ -304,11 +305,56 @@ impl FlightLog {
         let f = (t - timeline.t[i]) / span;
         let value = if channel.info().wraps {
             let delta = (b - a + 540.0).rem_euclid(360.0) - 180.0;
-            (a + delta * f).rem_euclid(360.0)
+            // In the range the log gives it: from 0 to 360, else within a half turn
+            match a < 0.0 || b < 0.0 {
+                true => (a + delta * f + 180.0).rem_euclid(360.0) - 180.0,
+                false => (a + delta * f).rem_euclid(360.0),
+            }
         } else {
             a + (b - a) * f
         };
         Some(value)
+    }
+
+    /// The roll, pitch and yaw of the aircraft at a time, in degrees: between the frames around
+    /// it, the shortest turn from one to the other, as through a flip, except across a gap.
+    /// Each angle on its own where the log lacks one of them
+    pub fn attitude_at(&self, t: f64) -> [Option<f64>; 3] {
+        self.attitude(t, false)
+    }
+
+    /// The attitude at a time as [`FlightLog::attitude_at`], across the gaps of the log too
+    pub fn attitude_guessed_at(&self, t: f64) -> [Option<f64>; 3] {
+        self.attitude(t, true)
+    }
+
+    fn attitude(&self, t: f64, across_gaps: bool) -> [Option<f64>; 3] {
+        let channels = [Angle::Roll, Angle::Pitch, Angle::Yaw].map(Channel::Attitude);
+        let each = channels.map(|channel| self.interpolated(channel, t, across_gaps));
+        let timeline = &self.timeline;
+        let Some(i) = timeline.frame_at(t) else {
+            return each;
+        };
+        if i + 1 >= timeline.len() || (timeline.is_gap(i) && !across_gaps) {
+            return each;
+        }
+        let at = |frame: usize| -> Option<[f64; 3]> {
+            let angles = channels.map(|channel| self.series.get(&channel).map(|s| s.get(frame)));
+            match angles {
+                [Some(roll), Some(pitch), Some(yaw)] => {
+                    Some([roll, pitch, yaw]).filter(|a| a.iter().all(|v| v.is_finite()))
+                }
+                _ => None,
+            }
+        };
+        let span = timeline.t[i + 1] - timeline.t[i];
+        match (at(i), at(i + 1)) {
+            (Some(a), Some(b)) if span > 0.0 => {
+                let ratio = ((t - timeline.t[i]) / span).clamp(0.0, 1.0);
+                rotation::between(a, b, ratio).map(Some)
+            }
+            _ => each,
+        }
     }
 
     /// The value of a state channel at a time: the last change at or before it

@@ -155,13 +155,22 @@ pub fn pose_at(
             (track.origin.position(lat, lon, height), floor)
         }
     };
-    let angle = |a| value(Channel::Attitude(a)).map_or(0.0, |v| (v as f32).to_radians());
+    // The shortest turn between the frames, smooth through a flip
+    let [roll, pitch, yaw] = match ghost {
+        true => flight.attitude_guessed_at(t),
+        false => flight.attitude_at(t),
+    }
+    .map(|angle| {
+        angle
+            .filter(|v| !v.is_nan())
+            .map_or(0.0, |v| (v as f32).to_radians())
+    });
     Some(Pose {
         position,
         floor,
-        yaw: angle(Angle::Yaw),
-        pitch: angle(Angle::Pitch),
-        roll: angle(Angle::Roll),
+        yaw,
+        pitch,
+        roll,
         gimbal: value(Channel::Gimbal(Angle::Pitch))
             .zip(value(Channel::Gimbal(Angle::Yaw)))
             .map(|(pitch, yaw)| {

@@ -99,10 +99,13 @@ fn attitude_at(flight: &FlightLog, t: f64) -> Option<Attitude> {
         // Right over the home, it lies nowhere
         .filter(|(aircraft, home)| distance(*aircraft, *home) > 1.0)
         .map(|(aircraft, home)| bearing(aircraft, home));
+    let [roll, pitch, yaw] = flight
+        .attitude_at(t)
+        .map(|angle| angle.filter(|v| v.is_finite()));
     Some(Attitude {
-        pitch: at(Channel::Attitude(Angle::Pitch))?,
-        roll: at(Channel::Attitude(Angle::Roll))?,
-        yaw: at(Channel::Attitude(Angle::Yaw))?,
+        pitch: pitch?,
+        roll: roll?,
+        yaw: yaw?,
         gimbal,
         home,
         recording: flight.recording_at(t).is_some(),

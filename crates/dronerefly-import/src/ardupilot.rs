@@ -3,7 +3,8 @@
 //! Plane, Rover and Sub write them alike, each with its own flight modes.
 //!
 //! - Each type of record has its own rate, from once to hundreds of times a second: the values
-//!   are sampled ten times a second, between two records at most [`MAX_GAP`] apart.
+//!   are sampled ten times a second, between two records at most
+//!   [`MAX_GAP`](sampling::MAX_GAP) apart.
 //! - The times count microseconds since the autopilot started; the GPS tells the date, in its
 //!   own time, which leap seconds put ahead of UTC.
 //! - Several GPS, batteries or rangefinders are told apart by their instance: the first is the
@@ -22,15 +23,12 @@ use dronerefly_model::{
     Stick, Timeline,
 };
 
+use crate::sampling::{self, Track, STEP};
 use crate::table::{headings, insert, on_ground};
 use crate::{Confidence, ImportContext, ImportError, Importer, Needs, IMPORTER};
 use codes::Vehicle;
 use dataflash::{Keep, Log, Messages};
 
-/// Seconds between two frames
-const STEP: f64 = 0.1;
-/// Seconds between two records of a value beyond which it is missing between them
-const MAX_GAP: f64 = 3.0;
 /// Frames beyond which the times of a log can't be right: 55 hours
 const MAX_FRAMES: usize = 2_000_000;
 /// Seconds within which a message said again isn't an event of its own
@@ -124,9 +122,6 @@ fn parse(error: impl ToString) -> ImportError {
     ImportError::Parse(error.to_string())
 }
 
-/// Values at times, in seconds since the first frame
-type Track = Vec<(f64, f64)>;
-
 /// Which records of a type to keep
 type Filter<'f> = &'f dyn Fn(&Messages, usize) -> bool;
 
@@ -182,7 +177,7 @@ impl<'a> Flight<'a> {
     }
 
     fn frame_times(&self) -> Vec<f64> {
-        (0..self.frames).map(|i| i as f64 * STEP).collect()
+        sampling::times(self.frames)
     }
 
     /// Seconds since the first frame of a time of the log
@@ -222,57 +217,17 @@ impl<'a> Flight<'a> {
 
     /// The values at each frame, in a line between the records around
     fn sampled(&self, track: &Track) -> Vec<f64> {
-        self.at_frames(track, |a, b, ratio| a + (b - a) * ratio)
+        sampling::sampled(self.frames, track)
     }
 
     /// Angles at each frame, the short way round between the records around
     fn angles(&self, track: &Track) -> Vec<f64> {
-        self.at_frames(track, |a, b, ratio| {
-            let turn = (b - a + 180.0).rem_euclid(360.0) - 180.0;
-            a + turn * ratio
-        })
-    }
-
-    fn at_frames(&self, track: &Track, between: impl Fn(f64, f64, f64) -> f64) -> Vec<f64> {
-        let mut values = vec![f64::NAN; self.frames];
-        if track.is_empty() {
-            return values;
-        }
-        let mut next = 0;
-        for (frame, value) in values.iter_mut().enumerate() {
-            let t = frame as f64 * STEP;
-            while next < track.len() && track[next].0 < t {
-                next += 1;
-            }
-            // The record at the time, else those before and after it
-            if let Some(&(_, at)) = track.get(next).filter(|(at, _)| *at == t) {
-                *value = at;
-                continue;
-            }
-            let (Some(before), Some(after)) = (next.checked_sub(1), track.get(next)) else {
-                continue;
-            };
-            let (a, b) = (track[before], *after);
-            if b.0 - a.0 <= MAX_GAP {
-                *value = between(a.1, b.1, (t - a.0) / (b.0 - a.0));
-            }
-        }
-        values
+        sampling::angles(self.frames, track)
     }
 
     /// The last value at or before each frame, the first one before it
     fn held(&self, track: &Track) -> Vec<f64> {
-        let mut values = Vec::with_capacity(self.frames);
-        let mut next = 0;
-        for frame in 0..self.frames {
-            let t = frame as f64 * STEP;
-            while next < track.len() && track[next].0 <= t {
-                next += 1;
-            }
-            let at = next.checked_sub(1).or((!track.is_empty()).then_some(0));
-            values.push(at.map_or(f64::NAN, |at| track[at].1));
-        }
-        values
+        sampling::held(self.frames, track)
     }
 
     /// The value at each frame of a parameter, as it was set from time to time
@@ -428,15 +383,24 @@ impl<'a> Flight<'a> {
             self.held_from(&self.track("GPS", "NSats", first)),
         );
 
-        add(
-            Channel::Attitude(Angle::Roll),
-            self.sampled(&self.track("ATT", "Roll", all)),
-        );
-        add(
-            Channel::Attitude(Angle::Pitch),
-            self.sampled(&self.track("ATT", "Pitch", all)),
-        );
-        let yaw = self.angles(&self.track("ATT", "Yaw", all));
+        // The shortest turn between the records, smooth through a flip or a loop
+        let [roll, pitch, yaw] =
+            ["Roll", "Pitch", "Yaw"].map(|field| self.track("ATT", field, all));
+        let (roll, pitch, yaw) = match roll.len() == pitch.len() && roll.len() == yaw.len() {
+            true => {
+                let attitudes: Vec<(f64, [f64; 3])> = roll
+                    .iter()
+                    .zip(&pitch)
+                    .zip(&yaw)
+                    .map(|((&(t, roll), &(_, pitch)), &(_, yaw))| (t, [roll, pitch, yaw]))
+                    .collect();
+                let [roll, pitch, yaw] = sampling::attitudes(self.frames, &attitudes);
+                (roll, pitch, yaw)
+            }
+            false => (self.sampled(&roll), self.sampled(&pitch), self.angles(&yaw)),
+        };
+        add(Channel::Attitude(Angle::Roll), roll);
+        add(Channel::Attitude(Angle::Pitch), pitch);
         add(
             Channel::Attitude(Angle::Yaw),
             headings(Some(yaw)).unwrap_or_default(),
@@ -490,11 +454,7 @@ impl<'a> Flight<'a> {
 
     /// The last value at or before each frame, missing before the first
     fn held_from(&self, track: &Track) -> Vec<f64> {
-        let mut values = self.held(track);
-        let first = track.first().map_or(f64::INFINITY, |(t, _)| *t);
-        let before = (first / STEP).ceil().max(0.0) as usize;
-        values.iter_mut().take(before).for_each(|v| *v = f64::NAN);
-        values
+        sampling::held_from(self.frames, track)
     }
 
     fn batteries(&self) -> Vec<(Channel, Vec<f64>)> {
