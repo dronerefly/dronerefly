@@ -1,13 +1,312 @@
-// @dronerefly/player: each view of a flight in a canvas of the page. The wasm loads with the first
-// player. The typed API of PLAYER_API.d.ts comes over this in the next step.
+// @dronerefly/player: each view of a flight in a canvas of the page, one engine for all. The API of
+// index.d.ts, written over the classes of the wasm (src/web/mod.rs), which merge and check the
+// options and the settings.
 
 import init, * as wasm from "./wasm/dronerefly_player_js.js";
 
 let ready;
 
-/** Starts a player. Rejects with the code "no_gpu" where WebGPU isn't there. */
-export async function createPlayer(options) {
-  ready ??= init({ module_or_path: new URL("./wasm/dronerefly_player_js_bg.wasm", import.meta.url) });
+/** Loads the wasm the first time, then starts a player. Rejects with "no_gpu" where it can't draw. */
+export async function createPlayer(options = {}) {
+  const { assets, ...settings } = options;
+  const folder = assets ? new URL(assets.endsWith("/") ? assets : `${assets}/`, location.href) : new URL("./wasm/", import.meta.url);
+  ready ??= init({ module_or_path: new URL("dronerefly_player_js_bg.wasm", folder) });
   await ready;
-  return wasm.createPlayer(options);
+  return new Player(await wasm.createPlayer(settings));
+}
+
+class Player {
+  #raw;
+  #listeners = new Map();
+  #views = new Map();
+  #flight = null;
+  /** Changes with each flight: a Flight of another answers no more */
+  #generation = 0;
+
+  constructor(raw) {
+    this.#raw = raw;
+    raw.onEvent((type, value) => this.#heard(type, value));
+  }
+
+  #heard(type, value) {
+    switch (type) {
+      case "change": {
+        const [id, options] = value;
+        this.#views.get(id)?._changed(options);
+        return;
+      }
+      case "opened":
+        return this.#emit("opened", this.#flight);
+      case "channels":
+        this.#flight?._channelsChanged();
+        return this.#emit("channels", this.#flight?.channels ?? []);
+      case "message":
+        // The error of something the user asked in a view: the view tells it already
+        return console.warn(value);
+      case "exportRequested":
+        return;
+      default:
+        this.#emit(type, value);
+    }
+  }
+
+  #emit(type, value) {
+    for (const listener of this.#listeners.get(type) ?? []) {
+      try {
+        listener(value);
+      } catch (error) {
+        queueMicrotask(() => { throw error; });
+      }
+    }
+  }
+
+  #call(id, params) {
+    return this.#raw.call(id, params);
+  }
+
+  async open(refly, options = {}) {
+    this.#raw.open(toBytes(refly), options.utcOffset ?? undefined);
+    this.#generation += 1;
+    this.#flight = new Flight(this.#raw, () => this.#generation);
+    return this.#flight;
+  }
+
+  close() {
+    this.#raw.close();
+    this.#generation += 1;
+    this.#flight = null;
+  }
+
+  get flight() {
+    return this.#flight;
+  }
+
+  play() {
+    if (this.#flight) this.#call("playback_play");
+  }
+
+  pause() {
+    if (this.#flight) this.#call("playback_pause");
+  }
+
+  seek(t) {
+    if (this.#flight) this.#call("playback_seek", { t });
+  }
+
+  step(direction, to = "event") {
+    if (!this.#flight) return;
+    this.#call(to === "flightMode" ? "playback_step_flight_mode" : "playback_step_event", { direction });
+  }
+
+  get time() {
+    return this.#raw.time;
+  }
+
+  get playing() {
+    return this.#raw.playing;
+  }
+
+  get speed() {
+    return this.#raw.speed;
+  }
+
+  set speed(speed) {
+    this.#call("playback_set_speed", { speed });
+  }
+
+  get selection() {
+    return this.#raw.selection;
+  }
+
+  set selection(range) {
+    if (!this.#flight) return;
+    if (range) this.#call("selection_set", { from: range[0], to: range[1] });
+    else this.#call("selection_clear");
+  }
+
+  mount(canvas, kind, options) {
+    const id = this.#raw.mount(canvas, kind, options);
+    const view = new (kind === "map" ? MapView : View)(this.#raw, id, kind, canvas, () => this.#views.delete(id));
+    this.#views.set(id, view);
+    return view;
+  }
+
+  get views() {
+    return [...this.#views.values()];
+  }
+
+  set(settings) {
+    this.#raw.set(settings);
+  }
+
+  get settings() {
+    return this.#raw.settings();
+  }
+
+  on(event, listener) {
+    const listeners = this.#listeners.get(event) ?? new Set();
+    this.#listeners.set(event, listeners);
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
+
+  destroy() {
+    this.#raw.destroy();
+    this.#raw.free();
+    this.#views.clear();
+    this.#listeners.clear();
+    this.#flight = null;
+  }
+}
+
+class View {
+  #raw;
+  #id;
+  #gone;
+  #listeners = new Set();
+
+  constructor(raw, id, kind, canvas, gone) {
+    this.#raw = raw;
+    this.#id = id;
+    this.#gone = gone;
+    this.kind = kind;
+    this.canvas = canvas;
+  }
+
+  get options() {
+    return this.#raw.options(this.#id);
+  }
+
+  set(options) {
+    this.#raw.setOptions(this.#id, options);
+  }
+
+  on(event, listener) {
+    if (event !== "change") throw new TypeError(`a view has no event "${event}"`);
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  unmount() {
+    this.#raw.unmount(this.#id);
+    this.#gone();
+  }
+
+  /** @internal */
+  _changed(options) {
+    for (const listener of this.#listeners) listener(options);
+  }
+
+  /** @internal */
+  get _id() {
+    return this.#id;
+  }
+
+  /** @internal */
+  get _raw() {
+    return this.#raw;
+  }
+}
+
+class MapView extends View {
+  fit() {
+    this._raw.fit(this._id);
+  }
+
+  zoomBy(factor) {
+    this._raw.zoomBy(this._id, factor);
+  }
+}
+
+/** The most points of a series without `points`: those of a flight of more than half an hour are thinned */
+const ALL_POINTS = 20000;
+
+class Flight {
+  #raw;
+  #generation;
+  #mine;
+  #channels;
+
+  constructor(raw, generation) {
+    this.#raw = raw;
+    this.#generation = generation;
+    this.#mine = generation();
+    const { meta, summary } = raw.call("flight_summary");
+    this.meta = Object.freeze(flightMeta(meta));
+    this.summary = Object.freeze(flightSummary(summary));
+    const { events } = raw.call("event_list", { limit: 1000000 });
+    this.events = Object.freeze(events.map((e) => Object.freeze({
+      t: e.t, kind: e.kind, severity: e.severity, message: e.message ?? null, count: e.count,
+    })));
+    this._channelsChanged();
+  }
+
+  #call(id, params) {
+    if (this.#generation() !== this.#mine) {
+      throw Object.assign(new Error("another flight was opened since"), { code: "closed" });
+    }
+    return this.#raw.call(id, params);
+  }
+
+  get channels() {
+    return this.#channels;
+  }
+
+  at(t) {
+    const { values, states } = this.#call("telemetry_at", { t });
+    return { ...values, ...states };
+  }
+
+  series(channel, options = {}) {
+    const params = { channel, max_points: options.points ?? ALL_POINTS };
+    if (options.from != null) params.from = options.from;
+    if (options.to != null) params.to = options.to;
+    const { t, values } = this.#call("channel_values", params);
+    return { t: Float64Array.from(t), values: Float64Array.from(values, (v) => v ?? NaN) };
+  }
+
+  has(kind, options) {
+    if (this.#generation() !== this.#mine) return false;
+    return this.#raw.has(kind, options);
+  }
+
+  /** @internal The ground's channels came */
+  _channelsChanged() {
+    if (this.#generation() !== this.#mine) return;
+    const { channels } = this.#raw.call("channel_list");
+    this.#channels = Object.freeze(channels.map((c) => Object.freeze({
+      id: c.id,
+      label: c.label,
+      description: c.description,
+      kind: c.kind === "sampled" ? "number" : c.kind,
+      unit: c.unit ?? null,
+      precision: c.precision,
+      computed: c.computed,
+    })));
+  }
+}
+
+/** The keys in camel case, as JavaScript writes them */
+function camel(value) {
+  if (Array.isArray(value)) return value.map(camel);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([key, v]) => [key.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase()), camel(v)]));
+}
+
+function flightMeta(meta) {
+  const { source, reported, ...rest } = camel(meta);
+  return { id: source?.sha256 ?? null, format: source?.format ?? null, importer: source?.importer ?? null, ...rest };
+}
+
+function flightSummary(summary) {
+  const camelled = camel(summary);
+  const date = (text) => (text == null ? null : new Date(text));
+  return { ...camelled, start: date(camelled.start), end: date(camelled.end) };
+}
+
+function toBytes(data) {
+  if (data instanceof Uint8Array) return data;
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  throw new TypeError("expected a Uint8Array or an ArrayBuffer");
 }

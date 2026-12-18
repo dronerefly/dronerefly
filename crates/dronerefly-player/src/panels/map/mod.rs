@@ -530,6 +530,11 @@ impl MapView {
         self.scene.set_basemap(basemap);
     }
 
+    /// Back to the whole track, as its button
+    pub fn fit(&mut self) {
+        self.scene.reset_camera();
+    }
+
     /// Nearer for a factor below 1, farther above, as the zoom buttons: in a short glide
     pub fn zoom_by(&mut self, factor: f32) {
         self.scene.zoom_by(factor);

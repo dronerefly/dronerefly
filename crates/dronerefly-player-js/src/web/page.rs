@@ -1,21 +1,22 @@
 //! The engine of the page: the GPU, egui's context, the players and their canvases, and the frame
 //! that draws them.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use dronerefly_player::panels::map::MapOverlays;
-use dronerefly_player::panels::{Pane, View};
+use dronerefly_player::panels::View;
 use dronerefly_player::{theme, Event as PlayerEvent, Player};
 use egui::epaint::mutex::RwLock;
 use egui::{Event, Modifiers, Pos2, RawInput, Rect, Theme, ViewportId, ViewportInfo};
+use serde_json::Value;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
 use super::canvas::Listeners;
 use super::wake;
 use crate::input;
-use crate::kind::Kind;
+use crate::options::{self, Kind};
 
 /// The GPU, which draws in every canvas
 pub struct Gpu {
@@ -51,6 +52,10 @@ impl Gpu {
         let format = preferred_format();
         let renderer = egui_wgpu::Renderer::new(&device, format, Default::default());
         let max_side = device.limits().max_texture_dimension_2d;
+        device.set_device_lost_callback(|_, _| {
+            LOST.set(true);
+            wake::soon();
+        });
         Ok(Gpu {
             instance,
             adapter,
@@ -174,6 +179,8 @@ pub struct Canvas {
     pub kind: Kind,
     /// Its panel and options: a placeholder for the timeline
     view: View,
+    /// Its options as JavaScript last read them: a change of the user's raises `change`
+    pub options: Value,
     /// In pixels, as last configured
     size: [u32; 2],
     pub input: Input,
@@ -186,6 +193,11 @@ pub struct Canvas {
 }
 
 impl Canvas {
+    /// The player's id of its view
+    pub fn view_id(&self) -> dronerefly_player::panels::ViewId {
+        self.view.id()
+    }
+
     /// Leaves the canvas as it was given
     fn leave(&mut self) {
         if let Some(listeners) = self.listeners.take() {
@@ -209,6 +221,10 @@ pub struct Slot {
     pub listener: Option<js_sys::Function>,
     /// The viewport its logic runs in, before its views: the playback, the work that ended
     logic: ViewportId,
+    /// Its settings, as JavaScript last set them
+    pub settings: Value,
+    /// Whether the keys of the playback work in its views
+    pub shortcuts: bool,
 }
 
 impl Slot {
@@ -225,15 +241,52 @@ impl Slot {
         let views = self
             .canvases
             .iter_mut()
-            .filter(|c| matches!(c.kind, Kind::Pane(_)));
+            .filter(|c| c.kind != Kind::Timeline);
         self.player
             .set_views(views.map(|canvas| &mut canvas.view), MapOverlays::default());
+    }
+
+    pub fn canvas(&mut self, id: u32) -> Option<&mut Canvas> {
+        self.canvases.iter_mut().find(|canvas| canvas.id == id)
+    }
+
+    /// The options of a view as they are now
+    pub fn read(&self, id: u32) -> Option<Value> {
+        let canvas = self.canvases.iter().find(|canvas| canvas.id == id)?;
+        let choices = self.player.map_choices(canvas.view.id());
+        Some(options::read(canvas.kind, &canvas.view, choices.as_ref()))
+    }
+
+    /// Options given over those of a view: why not, for the host. Never a `change`.
+    pub fn set_options(&mut self, id: u32, given: &Value) -> Result<(), String> {
+        let current = self.read(id).ok_or("this view was unmounted")?;
+        let canvas = self.canvas(id).ok_or("this view was unmounted")?;
+        let kind = canvas.kind;
+        let checked = options::check(kind, &options::merge(&current, given))?;
+        let view_id = canvas.view.id();
+        let choices = checked.write(kind, &mut canvas.view);
+        self.set_views();
+        if let Some(choices) = choices {
+            self.player.set_map_choices(view_id, &choices);
+        }
+        let now = self.read(id);
+        if let (Some(canvas), Some(now)) = (self.canvas(id), now) {
+            canvas.options = now;
+            canvas.due = true;
+        }
+        wake::soon();
+        Ok(())
     }
 }
 
 /// An event for JavaScript, sent once the page is no longer borrowed: its listener may call the
 /// player back
 pub type Out = (js_sys::Function, &'static str, JsValue);
+
+thread_local! {
+    /// Whether the GPU was lost: told to every player at the next frame
+    static LOST: Cell<bool> = const { Cell::new(false) };
+}
 
 pub struct Page {
     gpu: Gpu,
@@ -289,7 +342,7 @@ impl Page {
         self.next
     }
 
-    pub fn add(&mut self, player: Player) -> u32 {
+    pub fn add(&mut self, player: Player, settings: Value, shortcuts: bool) -> u32 {
         let id = self.next_id();
         self.slots.push(Slot {
             id,
@@ -297,6 +350,8 @@ impl Page {
             canvases: Vec::new(),
             listener: None,
             logic: ViewportId::from_hash_of(("player", id)),
+            settings,
+            shortcuts,
         });
         id
     }
@@ -306,16 +361,16 @@ impl Page {
     }
 
     pub fn canvas(&mut self, player: u32, id: u32) -> Option<&mut Canvas> {
-        let slot = self.slot(player)?;
-        slot.canvases.iter_mut().find(|canvas| canvas.id == id)
+        self.slot(player)?.canvas(id)
     }
 
-    /// Draws a view in a canvas from the next frame on
+    /// Draws a view in a canvas from the next frame on, with these options over its defaults
     pub fn mount(
         &mut self,
         player: u32,
         element: HtmlCanvasElement,
         kind: Kind,
+        given: &Value,
     ) -> Result<u32, String> {
         if self
             .slots
@@ -325,6 +380,9 @@ impl Page {
         {
             return Err("this canvas already shows a view".into());
         }
+        let checked = options::check(kind, &options::merge(&kind.defaults(), given))?;
+        let mut view = View::new(checked.pane(kind));
+        let choices = checked.write(kind, &mut view);
         let id = self.next_id();
         let target = wgpu::SurfaceTarget::Canvas(element.clone());
         let surface = self
@@ -334,17 +392,15 @@ impl Page {
             .map_err(|error| error.to_string())?;
         let listeners = Listeners::new(&element, player, id).map_err(|e| format!("{e:?}"))?;
         let slot = self.slot(player).ok_or("this player was destroyed")?;
-        let pane = match kind {
-            Kind::Pane(pane) => pane,
-            Kind::Timeline => Pane::Unknown,
-        };
+        let view_id = view.id();
         slot.canvases.push(Canvas {
             id,
             element,
             surface,
             viewport: ViewportId::from_hash_of(("view", id)),
             kind,
-            view: View::new(pane),
+            view,
+            options: Value::Null,
             size: [0, 0],
             input: Input::default(),
             visible: true,
@@ -353,6 +409,13 @@ impl Page {
             listeners: Some(listeners),
         });
         slot.set_views();
+        if let Some(choices) = choices {
+            slot.player.set_map_choices(view_id, &choices);
+        }
+        let now = slot.read(id).unwrap_or_default();
+        if let Some(canvas) = slot.canvas(id) {
+            canvas.options = now;
+        }
         wake::soon();
         Ok(id)
     }
@@ -378,10 +441,15 @@ impl Page {
         let everything = due.iter().any(|viewport| !self.knows(*viewport));
         let time = Some(now / 1000.0);
         let system_theme = Some(system_theme());
+        let lost = LOST.replace(false);
         let Page {
             gpu, ctx, slots, ..
         } = self;
         for slot in slots {
+            if let (true, Some(listener)) = (lost, &slot.listener) {
+                let error = js_error("gpu_lost", "the GPU was lost: reload the page");
+                out.push((listener.clone(), "error", error));
+            }
             let input = RawInput {
                 viewport_id: slot.logic,
                 viewports: std::iter::once((slot.logic, ViewportInfo::default())).collect(),
@@ -413,11 +481,20 @@ impl Page {
                 canvas.due |= due.contains(&canvas.viewport) || !canvas.input.events.is_empty();
                 if canvas.due && canvas.visible {
                     canvas.due = false;
-                    draw(gpu, ctx, &mut slot.player, canvas, time, system_theme);
+                    let shortcuts = slot.shortcuts;
+                    draw(
+                        gpu,
+                        ctx,
+                        &mut slot.player,
+                        canvas,
+                        time,
+                        system_theme,
+                        shortcuts,
+                    );
                 }
             }
-            // The views' changes to their options are for the API's `change`, to come
-            let _ = slot.player.end_views();
+            slot.player.end_views();
+            changes(slot, out);
             let events = slot.player.events();
             if !events.is_empty() {
                 slot.all_due();
@@ -435,6 +512,7 @@ fn draw(
     canvas: &mut Canvas,
     time: Option<f64>,
     system_theme: Option<Theme>,
+    shortcuts: bool,
 ) {
     let (width, height) = (
         canvas.element.client_width(),
@@ -479,16 +557,12 @@ fn draw(
     let (kind, id, view) = (canvas.kind, canvas.id, &mut canvas.view);
     let output = ctx.run_ui(input, |ui| {
         player.begin_frame(ui.ctx());
-        if focused {
+        if focused && shortcuts {
             player.shortcuts(ui.ctx());
         }
         let rect = ui.max_rect();
         // Ids apart from the other views', which share egui's memory
         ui.push_id(id, |ui| match kind {
-            Kind::Pane(_) => {
-                ui.painter().rect_filled(rect, 0.0, theme::bg());
-                player.show(ui, view);
-            }
             Kind::Timeline => {
                 let margin = egui::Margin::symmetric(theme::PANEL_GAP, 8);
                 egui::Frame::new()
@@ -498,6 +572,10 @@ fn draw(
                         ui.set_min_size(ui.available_size());
                         player.timeline(ui);
                     });
+            }
+            _ => {
+                ui.painter().rect_filled(rect, 0.0, theme::bg());
+                player.show(ui, view);
             }
         });
     });
@@ -538,6 +616,38 @@ fn system_theme() -> Theme {
     } else {
         Theme::Light
     }
+}
+
+/// An error with its code, as the API's
+pub fn js_error(code: &str, message: &str) -> JsValue {
+    let error = js_sys::Error::new(message);
+    let _ = js_sys::Reflect::set(&error, &"code".into(), &code.into());
+    error.into()
+}
+
+/// The options the user changed in the views: `change`, with the view's id and its options
+fn changes(slot: &mut Slot, out: &mut Vec<Out>) {
+    let ids: Vec<u32> = slot.canvases.iter().map(|canvas| canvas.id).collect();
+    for id in ids {
+        let Some(now) = slot.read(id) else { continue };
+        let Some(canvas) = slot.canvas(id) else {
+            continue;
+        };
+        if canvas.options == now {
+            continue;
+        }
+        canvas.options = now.clone();
+        if let Some(listener) = &slot.listener {
+            let value = js_sys::Array::of2(&id.into(), &to_js(&now));
+            out.push((listener.clone(), "change", value.into()));
+        }
+    }
+}
+
+/// JSON as JavaScript's objects, its maps as objects
+pub fn to_js(value: &impl serde::Serialize) -> JsValue {
+    let serializer = serde_wasm_bindgen::Serializer::json_compatible();
+    value.serialize(&serializer).unwrap_or(JsValue::NULL)
 }
 
 /// The player's events, as JavaScript hears them

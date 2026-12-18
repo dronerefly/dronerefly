@@ -119,6 +119,20 @@ impl Maps {
         }
     }
 
+    /// What the map of this view chose that its view doesn't keep
+    pub fn choices_of(&self, view: ViewId) -> Option<MapChoices> {
+        let shown = self.shown.iter().find(|shown| shown.view == view)?;
+        Some(shown.map.choices())
+    }
+
+    /// Sets them for this view's map alone
+    pub fn set_choices_of(&mut self, view: ViewId, choices: &MapChoices) {
+        if let Some(map) = self.get_mut(view) {
+            map.set_choices(choices);
+        }
+        self.follow_choices();
+    }
+
     pub fn get_mut(&mut self, view: ViewId) -> Option<&mut MapView> {
         self.shown
             .iter_mut()

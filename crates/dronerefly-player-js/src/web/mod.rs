@@ -1,5 +1,5 @@
-//! The classes JavaScript sees. The typed API of `PLAYER_API.d.ts` is written over them, in the
-//! next step: these are as few as the page needs to try the engine.
+//! The classes wasm-bindgen gives JavaScript: what `js/index.js` writes the API of
+//! `PLAYER_API.d.ts` with. Options and settings go as JSON, merged and checked here.
 
 mod canvas;
 mod page;
@@ -8,45 +8,32 @@ mod wake;
 use std::sync::Arc;
 
 use dronerefly_parquet::FileError;
-use dronerefly_player::theme::Choice;
-use dronerefly_player::units::Units;
-use dronerefly_player::{PlayerOptions, Settings};
-use dronerefly_session::Call;
-use serde::Deserialize;
-use serde_json::json;
+use dronerefly_session::{Call, Dispatched};
+use serde_json::Value;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
-use crate::kind::Kind;
-use page::{has_page, start, with_page, Gpu};
-
-/// An error with its code, as the API's
-fn js_error(code: &str, message: &str) -> JsValue {
-    let error = js_sys::Error::new(message);
-    let _ = js_sys::Reflect::set(&error, &"code".into(), &code.into());
-    error.into()
-}
+use crate::options::{self, Kind};
+use crate::settings;
+use page::{has_page, js_error, start, to_js, with_page, Gpu, Slot};
 
 fn destroyed() -> JsValue {
     js_error("destroyed", "this player was destroyed")
 }
 
-/// What `createPlayer` is given, all optional
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Options {
-    theme: Option<Choice>,
-    units: Option<Units>,
+/// What JavaScript gave, as JSON: none for `undefined`
+fn from_js(value: JsValue) -> Result<Value, JsValue> {
+    if value.is_undefined() || value.is_null() {
+        return Ok(Value::Object(Default::default()));
+    }
+    serde_wasm_bindgen::from_value(value).map_err(|error| js_error("options", &error.to_string()))
 }
 
 /// A player: its flight, its clock and its views. The page's engine starts with the first.
 #[wasm_bindgen(js_name = createPlayer)]
-pub async fn create_player(options: JsValue) -> Result<Player, JsValue> {
-    let options: Options = match options.is_undefined() || options.is_null() {
-        true => Options::default(),
-        false => serde_wasm_bindgen::from_value(options)
-            .map_err(|error| js_error("options", &error.to_string()))?,
-    };
+pub async fn create_player(given: JsValue) -> Result<Player, JsValue> {
+    let merged = options::merge(&settings::defaults(), &from_js(given)?);
+    let checked = settings::check(&merged).map_err(|error| js_error("options", &error))?;
     if !has_page() {
         // A panic says where in the console, before the trap
         std::panic::set_hook(Box::new(|info| {
@@ -57,18 +44,20 @@ pub async fn create_player(options: JsValue) -> Result<Player, JsValue> {
             .map_err(|error| js_error("no_gpu", &error))?;
         start(gpu);
     }
-    let settings = Settings {
-        theme: options.theme.unwrap_or_default(),
-        units: options.units.unwrap_or_default(),
-        ..Settings::default()
-    };
     let id = with_page(|page| {
-        let options = PlayerOptions {
-            settings,
-            ..PlayerOptions::default()
+        let options = dronerefly_player::PlayerOptions {
+            palettes: checked.palettes,
+            settings: dronerefly_player::Settings {
+                theme: checked.theme,
+                units: checked.units,
+                hide_serials: checked.hide_serials,
+                ..Default::default()
+            },
+            map: checked.tiles,
+            export: false,
         };
         let player = dronerefly_player::Player::new(&page.ctx, Default::default(), options);
-        page.add(player)
+        page.add(player, merged, checked.shortcuts)
     });
     id.map(|id| Player { id }).ok_or_else(destroyed)
 }
@@ -79,37 +68,28 @@ pub struct Player {
 }
 
 impl Player {
-    fn with<R>(&self, f: impl FnOnce(&mut page::Slot) -> R) -> Result<R, JsValue> {
+    fn with<R>(&self, f: impl FnOnce(&mut Slot) -> R) -> Result<R, JsValue> {
         with_page(|page| page.slot(self.id).map(f))
             .flatten()
             .ok_or_else(destroyed)
-    }
-
-    fn command(&self, id: &str, params: serde_json::Value) -> Result<(), JsValue> {
-        let result = self.with(|slot| {
-            let result = slot.player.execute(Call::new(id, params));
-            slot.all_due();
-            result
-        })?;
-        match result {
-            Some(Err(error)) => Err(js_error("command", &error.for_people())),
-            _ => Ok(()),
-        }
     }
 }
 
 #[wasm_bindgen]
 impl Player {
-    /// Replaces the flight with that of a `.refly`
-    pub fn open(&self, refly: &[u8]) -> Result<(), JsValue> {
-        let flight = dronerefly_parquet::read(refly).map_err(|error| {
+    /// Replaces the flight with that of a `.refly`; `utc_offset` for a file that doesn't tell
+    pub fn open(&self, refly: &[u8], utc_offset: Option<f64>) -> Result<(), JsValue> {
+        let mut flight = dronerefly_parquet::read(refly).map_err(|error| {
             let code = match error {
                 FileError::NotAFlight => "not_refly",
                 FileError::TooRecent { .. } => "unsupported_version",
                 _ => "damaged",
             };
-            js_error(code, &format!("{error}"))
+            js_error(code, &error.to_string())
         })?;
+        if let (None, Some(offset)) = (flight.meta.utc_offset, utc_offset) {
+            flight.meta.utc_offset = Some(offset.round() as i32);
+        }
         self.with(|slot| {
             slot.player.session.set_flight(Arc::new(flight));
             slot.all_due();
@@ -123,32 +103,28 @@ impl Player {
         })
     }
 
-    /// Draws a view in a canvas, sized by the page: `map`, `chart_height`, `events`, `timeline`…
-    pub fn mount(&self, canvas: HtmlCanvasElement, kind: &str) -> Result<View, JsValue> {
-        let Some(of_kind) = Kind::from_name(kind) else {
-            return Err(js_error("unknown_view", &format!("no view `{kind}`")));
-        };
-        let mounted =
-            with_page(|page| page.mount(self.id, canvas, of_kind)).ok_or_else(destroyed)?;
-        let id = mounted.map_err(|error| js_error("mount", &error))?;
-        Ok(View {
-            player: self.id,
-            id,
-            kind: kind.to_owned(),
-        })
+    /// Runs a command of the session that answers at once: its result as JSON
+    pub fn call(&self, id: &str, params: JsValue) -> Result<JsValue, JsValue> {
+        let call = Call::new(id, from_js(params)?);
+        let result = self.with(|slot| {
+            let result = match slot.player.session.dispatch(call) {
+                Dispatched::Done(result) => {
+                    result.map_err(|e| js_error("command", &e.for_people()))
+                }
+                Dispatched::Work(_) => {
+                    Err(js_error("command", "this command doesn't answer at once"))
+                }
+            };
+            slot.all_due();
+            result
+        })?;
+        result.map(|value| to_js(&value))
     }
 
-    pub fn play(&self) -> Result<(), JsValue> {
-        self.command("playback_play", json!({}))
-    }
-
-    pub fn pause(&self) -> Result<(), JsValue> {
-        self.command("playback_pause", json!({}))
-    }
-
-    /// Kept within the flight
-    pub fn seek(&self, t: f64) -> Result<(), JsValue> {
-        self.command("playback_seek", json!({ "t": t }))
+    #[wasm_bindgen(getter, js_name = hasFlight)]
+    pub fn has_flight(&self) -> bool {
+        self.with(|slot| slot.player.session.flight().is_some())
+            .unwrap_or(false)
     }
 
     #[wasm_bindgen(getter)]
@@ -163,25 +139,126 @@ impl Player {
             .unwrap_or(false)
     }
 
-    /// "dark", "light" or "system"
-    #[wasm_bindgen(js_name = setTheme)]
-    pub fn set_theme(&self, theme: JsValue) -> Result<(), JsValue> {
-        let theme: Choice = serde_wasm_bindgen::from_value(theme)
-            .map_err(|error| js_error("options", &error.to_string()))?;
-        self.with(|slot| {
-            slot.player.set_theme(theme);
-            slot.all_due();
+    #[wasm_bindgen(getter)]
+    pub fn speed(&self) -> f64 {
+        self.with(|slot| slot.player.session.speed()).unwrap_or(1.0)
+    }
+
+    /// `[from, to]`, or null
+    #[wasm_bindgen(getter)]
+    pub fn selection(&self) -> JsValue {
+        let selection = self
+            .with(|slot| slot.player.session.selection())
+            .ok()
+            .flatten();
+        selection.map_or(JsValue::NULL, |range| {
+            js_sys::Array::of2(&range.start.into(), &range.end.into()).into()
         })
     }
 
-    /// "metric", "kmh" or "imperial"
-    #[wasm_bindgen(js_name = setUnits)]
-    pub fn set_units(&self, units: JsValue) -> Result<(), JsValue> {
-        let units: Units = serde_wasm_bindgen::from_value(units)
-            .map_err(|error| js_error("options", &error.to_string()))?;
-        self.with(|slot| {
-            slot.player.set_units(units);
+    /// Every setting, with its default if not given
+    pub fn settings(&self) -> Result<JsValue, JsValue> {
+        self.with(|slot| to_js(&slot.settings))
+    }
+
+    /// Settings merged over the current ones: none changes if one is wrong
+    pub fn set(&self, given: JsValue) -> Result<(), JsValue> {
+        let given = from_js(given)?;
+        with_page(|page| {
+            let ctx = page.ctx.clone();
+            let slot = page.slot(self.id).ok_or_else(destroyed)?;
+            let merged = options::merge(&slot.settings, &given);
+            let checked = settings::check(&merged).map_err(|error| js_error("options", &error))?;
+            let before =
+                settings::check(&slot.settings).map_err(|error| js_error("options", &error))?;
+            if checked.tiles.elevation != before.tiles.elevation {
+                let message = "tiles.elevation is given to createPlayer only";
+                return Err(js_error("options", message));
+            }
+            let player = &mut slot.player;
+            player.set_theme(checked.theme);
+            player.set_units(checked.units);
+            player.set_hide_serials(checked.hide_serials);
+            if checked.palettes != before.palettes {
+                player.set_palettes(&ctx, checked.palettes);
+            }
+            if checked.tiles.imagery != before.tiles.imagery {
+                player.set_map_imagery(checked.tiles.imagery);
+            }
+            if checked.tiles.vector != before.tiles.vector {
+                player.set_map_vector(checked.tiles.vector);
+            }
+            slot.shortcuts = checked.shortcuts;
+            slot.settings = merged;
             slot.all_due();
+            Ok(())
+        })
+        .unwrap_or_else(|| Err(destroyed()))
+    }
+
+    /// Draws a view in a canvas, sized by the page: its id
+    pub fn mount(
+        &self,
+        canvas: HtmlCanvasElement,
+        kind: &str,
+        given: JsValue,
+    ) -> Result<u32, JsValue> {
+        let Some(of_kind) = Kind::from_name(kind) else {
+            return Err(js_error("options", &format!("no view `{kind}`")));
+        };
+        let given = from_js(given)?;
+        let mounted = with_page(|page| page.mount(self.id, canvas, of_kind, &given));
+        mounted
+            .ok_or_else(destroyed)?
+            .map_err(|error| js_error("options", &error))
+    }
+
+    /// Leaves the canvas of a view to the page
+    pub fn unmount(&self, view: u32) {
+        with_page(|page| page.unmount(self.id, view));
+    }
+
+    /// Every option of a view, with its default if not given
+    pub fn options(&self, view: u32) -> Result<JsValue, JsValue> {
+        let read = self.with(|slot| slot.read(view))?;
+        read.map(|options| to_js(&options)).ok_or_else(destroyed)
+    }
+
+    /// Options merged over those of a view: none changes if one is wrong
+    #[wasm_bindgen(js_name = setOptions)]
+    pub fn set_options(&self, view: u32, given: JsValue) -> Result<(), JsValue> {
+        let given = from_js(given)?;
+        self.with(|slot| slot.set_options(view, &given))?
+            .map_err(|error| js_error("options", &error))
+    }
+
+    /// A map back to the whole flight
+    pub fn fit(&self, view: u32) -> Result<(), JsValue> {
+        self.map(view, |map| map.fit())
+    }
+
+    /// A map nearer for a factor above 1
+    #[wasm_bindgen(js_name = zoomBy)]
+    pub fn zoom_by(&self, view: u32, factor: f32) -> Result<(), JsValue> {
+        if !(factor.is_finite() && factor > 0.0) {
+            return Err(js_error("options", "the factor is a number above 0"));
+        }
+        // The player's factor is that of the distance
+        self.map(view, |map| map.zoom_by(1.0 / factor))
+    }
+
+    /// Whether a view of this kind and options would have something to show of the flight
+    pub fn has(&self, kind: &str, given: JsValue) -> Result<bool, JsValue> {
+        let Some(of_kind) = Kind::from_name(kind) else {
+            return Err(js_error("options", &format!("no view `{kind}`")));
+        };
+        let merged = options::merge(&of_kind.defaults(), &from_js(given)?);
+        let checked =
+            options::check(of_kind, &merged).map_err(|error| js_error("options", &error))?;
+        let pane = checked.pane(of_kind);
+        self.with(|slot| {
+            let flight = slot.player.session.flight();
+            flight.is_some() && pane.has_data(flight.map(|flight| &**flight))
         })
     }
 
@@ -197,23 +274,21 @@ impl Player {
     }
 }
 
-/// A view in a canvas
-#[wasm_bindgen]
-pub struct View {
-    player: u32,
-    id: u32,
-    kind: String,
-}
-
-#[wasm_bindgen]
-impl View {
-    #[wasm_bindgen(getter)]
-    pub fn kind(&self) -> String {
-        self.kind.clone()
-    }
-
-    /// Leaves the canvas to the page
-    pub fn unmount(&self) {
-        with_page(|page| page.unmount(self.player, self.id));
+impl Player {
+    fn map(
+        &self,
+        view: u32,
+        f: impl FnOnce(&mut dronerefly_player::panels::map::MapView),
+    ) -> Result<(), JsValue> {
+        self.with(|slot| {
+            let canvas = slot.canvases.iter().find(|canvas| canvas.id == view);
+            let Some(id) = canvas.filter(|c| c.kind == Kind::Map).map(|c| c.view_id()) else {
+                return;
+            };
+            if let Some(map) = slot.player.map_mut(id) {
+                f(map);
+            }
+            slot.all_due();
+        })
     }
 }

@@ -252,6 +252,24 @@ impl Player {
         self.ctx.request_repaint();
     }
 
+    /// What the map of a view chose that the view doesn't keep: its camera, its land, its
+    /// projection, its buildings and its values. None until [`Player::set_views`] gave the view.
+    pub fn map_choices(&self, view: ViewId) -> Option<MapChoices> {
+        self.maps.choices_of(view)
+    }
+
+    /// Sets them for the map of this view alone
+    pub fn set_map_choices(&mut self, view: ViewId, choices: &MapChoices) {
+        self.maps.set_choices_of(view, choices);
+        self.settings.map = self.maps.choices().clone();
+        self.ctx.request_repaint();
+    }
+
+    /// The map of a view, to move its camera
+    pub fn map_mut(&mut self, view: ViewId) -> Option<&mut map::MapView> {
+        self.maps.get_mut(view)
+    }
+
     /// Draws in other colors from the next frame on
     pub fn set_palettes(&mut self, ctx: &egui::Context, palettes: theme::Palettes) {
         theme::set_palettes(ctx, &palettes);

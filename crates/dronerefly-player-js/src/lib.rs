@@ -6,7 +6,8 @@
 //! `PLAYER_DESIGN.md`, "One engine, several canvases".
 
 mod input;
-mod kind;
+mod options;
+mod settings;
 
 #[cfg(target_arch = "wasm32")]
 mod web;

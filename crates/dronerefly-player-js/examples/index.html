@@ -3,56 +3,125 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DroneRefly player: several canvases</title>
+<title>DroneRefly player: a host page</title>
 <style>
   body { margin: 0; font: 14px system-ui, sans-serif; background: #15171a; color: #d8dade; }
-  header { display: flex; gap: 12px; align-items: center; padding: 10px 16px; }
-  header output { font-variant-numeric: tabular-nums; }
-  main { display: grid; grid-template-columns: 2fr 1fr; grid-auto-rows: 220px; gap: 8px; padding: 0 16px; }
+  header { display: flex; gap: 10px; align-items: center; padding: 10px 16px; flex-wrap: wrap; }
+  header output { font-variant-numeric: tabular-nums; min-width: 5em; }
+  main { display: grid; grid-template-columns: 2fr 1fr 18em; grid-template-rows: repeat(3, 220px); gap: 8px; padding: 0 16px;
+    grid-template-areas: "map attitude events" "map details events" "height second events"; }
+  #map { grid-area: map; } #attitude { grid-area: attitude; } #details { grid-area: details; }
+  #height { grid-area: height; } #second { grid-area: second; } #events { grid-area: events; }
   canvas { width: 100%; height: 100%; display: block; border-radius: 10px; }
-  .map { grid-row: span 2; }
   .timeline { position: sticky; bottom: 0; height: 56px; width: 100%; border-radius: 0; }
+  ol { margin: 0; padding: 0; list-style: none; overflow: auto; background: #1b1d21; border-radius: 10px; }
+  li { padding: 6px 10px; cursor: pointer; display: flex; gap: 8px; }
+  li:hover { background: #262a30; }
+  li time { font-variant-numeric: tabular-nums; color: #8a9099; }
+  li.warning time, li.critical time { color: #f0b43c; }
   p { padding: 0 16px; max-width: 60em; }
-  .far { margin-top: 900px; height: 260px; padding: 0 16px; }
+  .far { margin-top: 700px; height: 260px; padding: 0 16px; }
 </style>
 </head>
 <body>
 <header>
   <strong>Host page</strong>
+  <button id="previous" title="Previous event">⏮</button>
   <button id="play">Play</button>
+  <button id="next" title="Next event">⏭</button>
+  <output id="time">0:00</output>
+  <label><input type="checkbox" id="three-d"> 3D</label>
+  <button id="fit">Fit</button>
+  <select id="preset"></select>
   <select id="theme"><option>system</option><option>dark</option><option>light</option></select>
-  <output id="time">0.0 s</output>
+  <select id="units"><option>metric</option><option>kmh</option><option>imperial</option></select>
+  <button id="reset">Reset the layout</button>
   <output id="status"></output>
 </header>
 <main>
-  <canvas class="map" data-view="map"></canvas>
-  <canvas data-view="attitude"></canvas>
-  <canvas data-view="events"></canvas>
-  <canvas data-view="chart_height"></canvas>
-  <canvas data-view="chart_battery"></canvas>
+  <canvas id="map"></canvas>
+  <canvas id="attitude"></canvas>
+  <canvas id="details"></canvas>
+  <canvas id="height"></canvas>
+  <canvas id="second"></canvas>
+  <ol id="events"></ol>
 </main>
-<p>Each view is a canvas of this page, laid out by its CSS; one engine draws them all. Scroll down: the views off screen aren't drawn.</p>
-<div class="far"><canvas data-view="chart_speed"></canvas></div>
-<canvas class="timeline" data-view="timeline"></canvas>
+<p>Each view is a canvas of this page, laid out by its CSS; one engine draws them all. The buttons, the list of events and
+the menus are the page's, in HTML. The views' options are saved in the page's storage whenever the user changes them: reload to see them back. Scroll down: the views off screen aren't drawn.</p>
+<div class="far"><canvas id="speed"></canvas></div>
+<canvas class="timeline" id="timeline"></canvas>
 <script type="module">
   import { createPlayer } from "../pkg/index.js";
 
   const $ = (id) => document.getElementById(id);
+  const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+  const layout = {
+    map: ["map", { threeD: false }],
+    attitude: ["attitude"],
+    details: ["details"],
+    height: ["chart", { preset: "height" }],
+    second: ["chart", { preset: "battery" }],
+    speed: ["chart", { preset: "speed" }],
+    timeline: ["timeline"],
+  };
+  const saved = JSON.parse(localStorage.getItem("dronerefly-layout") ?? "{}");
+
   try {
-    const player = await createPlayer({ theme: "system" });
-    player.onEvent((type, value) => {
-      if (type === "time") $("time").value = `${value.toFixed(1)} s`;
-      if (type === "playing") $("play").textContent = value ? "Pause" : "Play";
-    });
-    const refly = await fetch("flight.refly").then((r) => r.arrayBuffer());
-    player.open(new Uint8Array(refly));
-    for (const canvas of document.querySelectorAll("canvas")) player.mount(canvas, canvas.dataset.view);
+    const player = await createPlayer({ theme: "system", shortcuts: true });
+    const flight = await player.open(await fetch("flight.refly").then((r) => r.arrayBuffer()));
+
+    // A saved dashboard: the layout is the page's, the options of each view as the player gives them
+    const views = {};
+    const save = () => localStorage.setItem("dronerefly-layout", JSON.stringify(
+      Object.fromEntries(Object.entries(views).map(([slot, view]) => [slot, view.options])),
+    ));
+    for (const [slot, [kind, options]] of Object.entries(layout)) {
+      views[slot] = player.mount($(slot), kind, saved[slot] ?? options);
+      views[slot].on("change", save);
+    }
+
+    // The page's own buttons
+    player.on("time", (t) => ($("time").value = clock(t)));
+    player.on("playing", (playing) => ($("play").textContent = playing ? "Pause" : "Play"));
     $("play").onclick = () => (player.playing ? player.pause() : player.play());
-    $("theme").onchange = (e) => player.setTheme(e.target.value);
+    $("previous").onclick = () => player.step("previous");
+    $("next").onclick = () => player.step("next");
+    $("theme").onchange = (e) => player.set({ theme: e.target.value });
+    $("units").onchange = (e) => player.set({ units: e.target.value });
+    $("reset").onclick = () => { localStorage.removeItem("dronerefly-layout"); location.reload(); };
+
+    // The map's options from the page's controls, and back when the user changes them in the map
+    const map = views.map;
+    $("three-d").checked = map.options.threeD;
+    $("three-d").onchange = (e) => { map.set({ threeD: e.target.checked }); save(); };
+    map.on("change", (options) => ($("three-d").checked = options.threeD));
+    $("fit").onclick = () => map.fit();
+
+    // The presets the flight has something for, the others grayed
+    const presets = ["battery", "speed", "distance", "voltage", "temperature", "cells", "attitude", "gimbal", "signal", "gps", "rtk", "obstacles"];
+    for (const preset of presets) {
+      const option = new Option(preset, preset, false, views.second.options.preset === preset);
+      option.disabled = !flight.has("chart", { preset });
+      $("preset").append(option);
+    }
+    $("preset").onchange = (e) => { views.second.set({ preset: e.target.value }); save(); };
+
+    // The flight's events in the page's HTML
+    $("events").append(...flight.events.map((event) => {
+      const row = document.createElement("li");
+      row.className = event.severity;
+      row.innerHTML = `<time>${clock(event.t)}</time><span></span>`;
+      const kind = event.kind.replaceAll("_", " ");
+      row.lastChild.textContent = event.message ?? kind[0].toUpperCase() + kind.slice(1);
+      row.onclick = () => player.seek(event.t);
+      return row;
+    }));
+
     window.player = player;
-    $("status").value = "ready";
+    $("status").value = `${flight.meta.aircraft.name ?? flight.meta.aircraft.model ?? "A flight"}, ${flight.summary.start?.toLocaleString() ?? ""}`;
   } catch (error) {
     $("status").value = `${error.code ?? ""} ${error.message}`;
+    console.error(error);
   }
 </script>
 </body>
