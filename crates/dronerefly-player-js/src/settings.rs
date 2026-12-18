@@ -83,7 +83,7 @@ impl Overrides {
             Ok(())
         };
         set(&mut palette.accent, &self.accent)?;
-        // The page is the frame of the views: behind them and the timeline alike
+        // The page is the frame of the views: behind them all
         set(&mut palette.bg, &self.background)?;
         set(&mut palette.chrome, &self.background)?;
         set(&mut palette.panel, &self.panel)?;

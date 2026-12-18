@@ -9,7 +9,8 @@ use std::sync::Arc;
 use dronerefly_model::cells::cell_health;
 use dronerefly_model::performance::{efficiency, yaw_response, Turns};
 use dronerefly_model::{
-    alerts, BatteryChannel, BatteryId, BatteryInfo, Channel, Device, FlightLog, Quantity, Series,
+    alerts, analysis, BatteryChannel, BatteryId, BatteryInfo, Channel, Device, FlightLog, Quantity,
+    Series,
 };
 use dronerefly_session::Channels;
 use egui::{vec2, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
@@ -524,13 +525,9 @@ fn battery_section(
         })
     };
     let ends = |channel| series(channel).and_then(ends);
-    let range = |channel| {
-        let series = series(channel)?;
-        Some([fold(series, f64::min)?, fold(series, f64::max)?])
-    };
-    let most = |channel| series(channel).and_then(|s| fold(s, f64::max));
+    let figures = analysis::battery(flight, battery, first);
 
-    let charge = ends(BatteryChannel::ChargeLevel).map(|[start, end]| {
+    let charge = figures.charge.map(|[start, end]| {
         let warning = |channel, default| {
             ends(channel)
                 .map(|[_, last]| last)
@@ -552,18 +549,8 @@ fn battery_section(
         };
         Charge { start, end, color }
     });
-    let consumed = ends(BatteryChannel::RemainingCapacity)
-        .map(|[start, end]| start - end)
-        .filter(|used| *used > 0.0);
-    let lowest_cell = flight
-        .series
-        .iter()
-        .filter(|(channel, _)| {
-            matches!(channel, Channel::Battery(b, BatteryChannel::CellVoltage(_)) if *b == id)
-        })
-        .filter_map(|(_, series)| fold(series, f64::min))
-        .reduce(f64::min)
-        .or_else(|| first.then_some(flight.summary.lowest_cell_voltage).flatten());
+    let consumed = figures.consumed;
+    let lowest_cell = figures.lowest_cell;
     let temperature = |c: f64| {
         format!(
             "{}{}",
@@ -575,7 +562,7 @@ fn battery_section(
         format!("{} – {}", show(low), show(high))
     };
     let volts = |v: f64| format!("{v:.2} V");
-    let deviation = most(BatteryChannel::CellImbalance);
+    let deviation = figures.cell_imbalance;
     // How the cells held in the air: the pack's own, or the whole battery's for the first
     let cells = cell_health(flight, id).or_else(|| {
         first
@@ -626,7 +613,9 @@ fn battery_section(
             ("Per full charge", full_charge),
             (
                 "Voltage",
-                range(BatteryChannel::Voltage).map(|[low, high]| format!("{low:.2} – {high:.2} V")),
+                figures
+                    .voltage
+                    .map(|[low, high]| format!("{low:.2} – {high:.2} V")),
             ),
             ("Lowest cell", lowest_cell.map(volts)),
             ("Cell imbalance", deviation.map(|v| format!("{v:.3} V"))),
@@ -641,13 +630,11 @@ fn battery_section(
             ("Low cells", low_cells),
             (
                 "Temperature",
-                range(BatteryChannel::Temperature).map(|t| between(t, &temperature)),
+                figures.temperature.map(|t| between(t, &temperature)),
             ),
             (
                 "Peak draw",
-                most(BatteryChannel::Current)
-                    .filter(|a| *a > 0.0)
-                    .map(|a| format!("{a:.1} A")),
+                figures.peak_current.map(|a| format!("{a:.1} A")),
             ),
             (
                 "Health",

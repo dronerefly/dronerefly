@@ -1,12 +1,11 @@
 //! The options of the views, as JavaScript writes them: read from the player, merged over the
 //! current ones, checked, and written back. Apart from the browser, so that it is tested natively.
+//! The views of text (the details, the events, the table) and the timeline aren't among them: a
+//! host writes them in its own HTML, from the flight's data and the player's clock.
 
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
-use std::collections::BTreeMap;
-
 use dronerefly_player::panels::charts::{Chart, ChartOptions as Hidden};
-use dronerefly_player::panels::frames::FramesOptions as Columns;
 use dronerefly_player::panels::map::{
     Basemap, ColorBy, MapCamera, MapChoices, MapOverlays, MapValue, Projection,
 };
@@ -20,13 +19,9 @@ pub enum Kind {
     Map,
     Chart,
     States,
-    Timeline,
     Attitude,
     Sticks,
     Proximity,
-    Events,
-    Details,
-    Frames,
 }
 
 impl Kind {
@@ -35,13 +30,9 @@ impl Kind {
             "map" => Kind::Map,
             "chart" => Kind::Chart,
             "states" => Kind::States,
-            "timeline" => Kind::Timeline,
             "attitude" => Kind::Attitude,
             "sticks" => Kind::Sticks,
             "proximity" => Kind::Proximity,
-            "events" => Kind::Events,
-            "details" => Kind::Details,
-            "frames" => Kind::Frames,
             _ => return None,
         })
     }
@@ -53,11 +44,6 @@ impl Kind {
             Kind::Chart => json(&ChartOptions {
                 preset: Preset::Height,
                 hidden: Vec::new(),
-            }),
-            Kind::Details => json(&DetailsOptions { part: Part::All }),
-            Kind::Frames => json(&FramesOptions {
-                columns: None,
-                widths: BTreeMap::new(),
             }),
             _ => Value::Object(Map::new()),
         }
@@ -95,8 +81,6 @@ pub fn merge(current: &Value, given: &Value) -> Value {
 pub enum Checked {
     Map(MapOverlays, MapChoices),
     Chart(Chart, Hidden),
-    Details(Pane),
-    Frames(Columns),
     None,
 }
 
@@ -116,20 +100,6 @@ pub fn check(kind: Kind, options: &Value) -> Result<Checked, String> {
             };
             Checked::Chart(chart.preset.chart(), hidden)
         }
-        Kind::Details => {
-            let details: DetailsOptions = serde_json::from_value(options.clone()).map_err(error)?;
-            Checked::Details(match details.part {
-                Part::All => Pane::Details,
-                Part::Batteries => Pane::BatteryDetails,
-            })
-        }
-        Kind::Frames => {
-            let frames: FramesOptions = serde_json::from_value(options.clone()).map_err(error)?;
-            Checked::Frames(Columns {
-                columns: frames.columns,
-                widths: frames.widths,
-            })
-        }
         _ => {
             let none: NoOptions = serde_json::from_value(options.clone()).map_err(error)?;
             let NoOptions {} = none;
@@ -143,14 +113,11 @@ impl Checked {
     pub fn pane(&self, kind: Kind) -> Pane {
         match (self, kind) {
             (Checked::Chart(chart, _), _) => Pane::Chart(*chart),
-            (Checked::Details(pane), _) => *pane,
             (_, Kind::Map) => Pane::Map,
             (_, Kind::States) => Pane::Chart(Chart::States),
             (_, Kind::Attitude) => Pane::Attitude,
             (_, Kind::Sticks) => Pane::Sticks,
             (_, Kind::Proximity) => Pane::Proximity,
-            (_, Kind::Events) => Pane::Events,
-            (_, Kind::Frames) => Pane::Frames,
             _ => Pane::Unknown,
         }
     }
@@ -164,8 +131,7 @@ impl Checked {
                 return Some(choices);
             }
             Checked::Chart(_, hidden) => view.chart = Some(hidden),
-            Checked::Frames(columns) => view.frames = Some(columns),
-            Checked::Details(_) | Checked::None => {}
+            Checked::None => {}
         }
         None
     }
@@ -185,19 +151,6 @@ pub fn read(kind: Kind, view: &View, choices: Option<&MapChoices>) -> Value {
                 .as_ref()
                 .map_or_else(Vec::new, |options| options.hidden.iter().cloned().collect()),
         }),
-        (Kind::Details, pane) => json(&DetailsOptions {
-            part: match pane {
-                Pane::BatteryDetails => Part::Batteries,
-                _ => Part::All,
-            },
-        }),
-        (Kind::Frames, _) => {
-            let frames = view.frames.clone().unwrap_or_default();
-            json(&FramesOptions {
-                columns: frames.columns,
-                widths: frames.widths,
-            })
-        }
         (kind, _) => kind.defaults(),
     }
 }
@@ -378,26 +331,6 @@ struct ChartOptions {
     hidden: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Part {
-    All,
-    Batteries,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DetailsOptions {
-    part: Part,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FramesOptions {
-    columns: Option<Vec<String>>,
-    widths: BTreeMap<String, f32>,
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -442,9 +375,7 @@ mod tests {
 
     #[test]
     fn the_defaults_read_back_as_they_are() {
-        for name in [
-            "map", "chart", "states", "timeline", "events", "details", "frames",
-        ] {
+        for name in ["map", "chart", "states", "attitude", "sticks", "proximity"] {
             let kind = Kind::from_name(name).unwrap();
             let (read, _) = round_trip(kind, json!({})).unwrap();
             assert_eq!(read, kind.defaults(), "{name}");
@@ -460,15 +391,16 @@ mod tests {
         .unwrap();
         assert_eq!(view.pane, Pane::Chart(Chart::CellImbalance));
         assert_eq!(read, json!({ "preset": "cellImbalance", "hidden": ["a"] }));
-        let (_, view) = round_trip(Kind::Details, json!({ "part": "batteries" })).unwrap();
-        assert_eq!(view.pane, Pane::BatteryDetails);
     }
 
     #[test]
     fn what_isnt_an_option_is_refused() {
         assert!(round_trip(Kind::Map, json!({ "camera": "drone" })).is_err());
         assert!(round_trip(Kind::Map, json!({ "hud": { "clock": true } })).is_err());
-        assert!(round_trip(Kind::Events, json!({ "limit": 3 })).is_err());
+        assert!(round_trip(Kind::Attitude, json!({ "limit": 3 })).is_err());
+        // The views of text are the host's, from the flight's data
+        let text = ["details", "events", "frames", "timeline"];
+        assert!(text.iter().all(|name| Kind::from_name(name).is_none()));
         assert!(round_trip(Kind::Chart, json!({ "preset": null })).is_err());
     }
 

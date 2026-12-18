@@ -177,7 +177,7 @@ pub struct Canvas {
     surface: wgpu::Surface<'static>,
     viewport: ViewportId,
     pub kind: Kind,
-    /// Its panel and options: a placeholder for the timeline
+    /// Its panel and options
     view: View,
     /// Its options as JavaScript last read them: a change of the user's raises `change`
     pub options: Value,
@@ -238,12 +238,8 @@ impl Slot {
 
     /// Tells the player which views there are
     fn set_views(&mut self) {
-        let views = self
-            .canvases
-            .iter_mut()
-            .filter(|c| c.kind != Kind::Timeline);
-        self.player
-            .set_views(views.map(|canvas| &mut canvas.view), MapOverlays::default());
+        let views = self.canvases.iter_mut().map(|canvas| &mut canvas.view);
+        self.player.set_views(views, MapOverlays::default());
     }
 
     pub fn canvas(&mut self, id: u32) -> Option<&mut Canvas> {
@@ -554,7 +550,7 @@ fn draw(
         system_theme,
         ..Default::default()
     };
-    let (kind, id, view) = (canvas.kind, canvas.id, &mut canvas.view);
+    let (id, view) = (canvas.id, &mut canvas.view);
     let output = ctx.run_ui(input, |ui| {
         player.begin_frame(ui.ctx());
         if focused && shortcuts {
@@ -562,21 +558,9 @@ fn draw(
         }
         let rect = ui.max_rect();
         // Ids apart from the other views', which share egui's memory
-        ui.push_id(id, |ui| match kind {
-            Kind::Timeline => {
-                let margin = egui::Margin::symmetric(theme::PANEL_GAP, 8);
-                egui::Frame::new()
-                    .fill(theme::chrome())
-                    .inner_margin(margin)
-                    .show(ui, |ui| {
-                        ui.set_min_size(ui.available_size());
-                        player.timeline(ui);
-                    });
-            }
-            _ => {
-                ui.painter().rect_filled(rect, 0.0, theme::bg());
-                player.show(ui, view);
-            }
+        ui.push_id(id, |ui| {
+            ui.painter().rect_filled(rect, 0.0, theme::bg());
+            player.show(ui, view);
         });
     });
     let cursor = input::cursor(output.platform_output.cursor_icon);

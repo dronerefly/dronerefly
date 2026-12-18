@@ -231,9 +231,9 @@ class Flight {
     this.#raw = raw;
     this.#generation = generation;
     this.#mine = generation();
-    const { meta, summary } = raw.call("flight_summary");
+    const { meta, summary, analysis } = raw.call("flight_summary");
     this.meta = Object.freeze(flightMeta(meta));
-    this.summary = Object.freeze(flightSummary(summary));
+    this.summary = Object.freeze(flightSummary(summary, analysis));
     const { events } = raw.call("event_list", { limit: 1000000 });
     this.events = Object.freeze(events.map((e) => Object.freeze({
       t: e.t, kind: e.kind, severity: e.severity, message: e.message ?? null, count: e.count,
@@ -298,8 +298,9 @@ function flightMeta(meta) {
   return { id: source?.sha256 ?? null, format: source?.format ?? null, importer: source?.importer ?? null, ...rest };
 }
 
-function flightSummary(summary) {
-  const camelled = camel(summary);
+/** What the file keeps, then what the channels come to */
+function flightSummary(summary, analysis) {
+  const camelled = { ...camel(summary), ...camel(analysis) };
   const date = (text) => (text == null ? null : new Date(text));
   return { ...camelled, start: date(camelled.start), end: date(camelled.end) };
 }

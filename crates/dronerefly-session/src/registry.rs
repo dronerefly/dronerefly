@@ -55,7 +55,7 @@ static COMMANDS: &[Command] = &[
         spec: CommandSpec {
         id: "flight_summary",
         title: "Summary of the flight",
-        summary: "Totals, maxima, phases and metadata of the open flight.",
+        summary: "Totals, maxima, phases, what the channels come to (batteries, flight modes) and metadata of the open flight.",
         effects: READ.union(Effects::LOG_CONTENT),
         requires: Requires::OpenFlight,
         params: || json!({ "type": "object", "properties": {} }),
@@ -379,9 +379,16 @@ fn file_error(error: &FileError) -> CommandError {
 }
 
 fn flight_summary(session: &mut Session, _call: &Call) -> Result<Value, CommandError> {
-    let log = flight(session);
+    let all = channels(session);
+    let log = all.flight;
+    let mut analysis = log.analysis();
+    // From the ground's altitude when the log has none
+    let altitude = all.series(Channel::AltitudeMsl);
+    analysis.max_altitude =
+        altitude.and_then(|s| s.iter().filter(|v| !v.is_nan()).reduce(f64::max));
     Ok(json!({
         "summary": log.summary,
+        "analysis": analysis,
         "meta": log.meta,
         "phases": log.phases.iter().map(|(range, phase)| json!({
             "phase": phase, "from": range.start, "to": range.end

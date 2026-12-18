@@ -15,6 +15,7 @@ use std::ops::Range;
 use serde::Serialize;
 
 pub mod alerts;
+pub mod analysis;
 pub mod cells;
 mod channel;
 mod data;

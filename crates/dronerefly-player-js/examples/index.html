@@ -13,12 +13,15 @@
   #map { grid-area: map; } #attitude { grid-area: attitude; } #details { grid-area: details; }
   #height { grid-area: height; } #second { grid-area: second; } #events { grid-area: events; }
   canvas { width: 100%; height: 100%; display: block; border-radius: 10px; }
-  .timeline { position: sticky; bottom: 0; height: 56px; width: 100%; border-radius: 0; }
+  footer { position: sticky; bottom: 0; display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: #1b1d21; }
+  footer input { flex: 1; }
   ol { margin: 0; padding: 0; list-style: none; overflow: auto; background: #1b1d21; border-radius: 10px; }
   li { padding: 6px 10px; cursor: pointer; display: flex; gap: 8px; }
   li:hover { background: #262a30; }
   li time { font-variant-numeric: tabular-nums; color: #8a9099; }
   li.warning time, li.critical time { color: #f0b43c; }
+  dl { margin: 0; padding: 10px 14px; background: #1b1d21; border-radius: 10px; display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; align-content: start; overflow: auto; }
+  dt { color: #8a9099; } dd { margin: 0; font-variant-numeric: tabular-nums; }
   p { padding: 0 16px; max-width: 60em; }
   .far { margin-top: 700px; height: 260px; padding: 0 16px; }
 </style>
@@ -41,7 +44,7 @@
 <main>
   <canvas id="map"></canvas>
   <canvas id="attitude"></canvas>
-  <canvas id="details"></canvas>
+  <dl id="details"></dl>
   <canvas id="height"></canvas>
   <canvas id="second"></canvas>
   <ol id="events"></ol>
@@ -49,7 +52,11 @@
 <p>Each view is a canvas of this page, laid out by its CSS; one engine draws them all. The buttons, the list of events and
 the menus are the page's, in HTML. The views' options are saved in the page's storage whenever the user changes them: reload to see them back. Scroll down: the views off screen aren't drawn.</p>
 <div class="far"><canvas id="speed"></canvas></div>
-<canvas class="timeline" id="timeline"></canvas>
+<footer>
+  <output id="clock">0:00 / 0:00</output>
+  <input type="range" id="scrubber" min="0" step="0.1" value="0" aria-label="Time">
+  <select id="rate" aria-label="Speed"><option>0.5</option><option selected>1</option><option>2</option><option>4</option><option>8</option></select>
+</footer>
 <script type="module">
   import { createPlayer } from "../pkg/index.js";
 
@@ -58,11 +65,9 @@ the menus are the page's, in HTML. The views' options are saved in the page's st
   const layout = {
     map: ["map", { threeD: false }],
     attitude: ["attitude"],
-    details: ["details"],
     height: ["chart", { preset: "height" }],
     second: ["chart", { preset: "battery" }],
     speed: ["chart", { preset: "speed" }],
-    timeline: ["timeline"],
   };
   const saved = JSON.parse(localStorage.getItem("dronerefly-layout") ?? "{}");
 
@@ -81,7 +86,19 @@ the menus are the page's, in HTML. The views' options are saved in the page's st
     }
 
     // The page's own buttons
-    player.on("time", (t) => ($("time").value = clock(t)));
+    // The page's own timeline, on the player's clock
+    const duration = flight.summary.duration;
+    $("scrubber").max = duration;
+    const tick = (t) => {
+      $("time").value = clock(t);
+      $("clock").value = `${clock(t)} / ${clock(duration)}`;
+      $("scrubber").value = t;
+    };
+    tick(player.time);
+    player.on("time", tick);
+    $("scrubber").oninput = () => player.seek($("scrubber").valueAsNumber);
+    $("rate").onchange = () => (player.speed = Number($("rate").value));
+    player.on("speed", (speed) => ($("rate").value = String(speed)));
     player.on("playing", (playing) => ($("play").textContent = playing ? "Pause" : "Play"));
     $("play").onclick = () => (player.playing ? player.pause() : player.play());
     $("previous").onclick = () => player.step("previous");
@@ -105,6 +122,26 @@ the menus are the page's, in HTML. The views' options are saved in the page's st
       $("preset").append(option);
     }
     $("preset").onchange = (e) => { views.second.set({ preset: e.target.value }); save(); };
+
+    // The flight's figures in the page's HTML, from the raw values of its summary
+    const s = flight.summary;
+    const [battery] = s.batteries;
+    const figures = [
+      ["Duration", clock(s.duration)],
+      ["Distance flown", s.distanceTraveled && `${(s.distanceTraveled / 1000).toFixed(2)} km`],
+      ["Max height", s.maxHeight && `${s.maxHeight.toFixed(0)} m`],
+      ["Max altitude", s.maxAltitude && `${s.maxAltitude.toFixed(0)} m`],
+      ["Max speed", s.maxHorizontalSpeed && `${s.maxHorizontalSpeed.toFixed(1)} m/s`],
+      ["Max from home", s.maxDistanceToHome && `${s.maxDistanceToHome.toFixed(0)} m`],
+      ["Charge", battery?.charge && `${battery.charge[0]}% → ${battery.charge[1]}%`],
+      ["Lowest cell", battery?.lowestCell && `${battery.lowestCell.toFixed(2)} V`],
+      ["Full charge", s.fullCharge && `${(s.fullCharge.time / 60).toFixed(0)} min`],
+      ["Modes", s.flightModes.map((m) => `${m.mode} ${clock(m.time)}`).join(", ")],
+    ];
+    for (const [name, value] of figures.filter(([, value]) => value)) {
+      $("details").append(Object.assign(document.createElement("dt"), { textContent: name }));
+      $("details").append(Object.assign(document.createElement("dd"), { textContent: value }));
+    }
 
     // The flight's events in the page's HTML
     $("events").append(...flight.events.map((event) => {

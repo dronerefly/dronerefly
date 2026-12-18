@@ -9,8 +9,8 @@ const player = await createPlayer({ theme: "system", shortcuts: true });
 const flight = await player.open(await (await fetch("flight.refly")).arrayBuffer());
 const map = player.mount(document.querySelector("#map"), "map", { threeD: true, hud: { legend: false } });
 player.mount(document.querySelector("#battery"), "chart", { preset: "battery" });
-player.mount(document.querySelector("#timeline"), "timeline");
-player.on("time", (t) => (clock.textContent = t.toFixed(1)));
+player.on("time", (t) => (scrubber.value = t));
+scrubber.oninput = () => player.seek(scrubber.valueAsNumber);
 map.on("change", (options) => save(options));
 ```
 

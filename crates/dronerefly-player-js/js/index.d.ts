@@ -134,13 +134,9 @@ export interface Views {
   map: MapView;
   chart: View<"chart">;
   states: View<"states">;
-  timeline: View<"timeline">;
   attitude: View<"attitude">;
   sticks: View<"sticks">;
   proximity: View<"proximity">;
-  events: View<"events">;
-  details: View<"details">;
-  frames: View<"frames">;
 }
 export type ViewKind = keyof Views;
 export type AnyView = Views[ViewKind];
@@ -149,13 +145,9 @@ export interface ViewOptions {
   map: MapOptions;
   chart: ChartOptions;
   states: {};
-  timeline: TimelineOptions;
   attitude: {};
   sticks: {};
   proximity: {};
-  events: {};
-  details: DetailsOptions;
-  frames: FramesOptions;
 }
 
 export interface MapOptions {
@@ -214,21 +206,10 @@ export type ChartPreset =
   | "cells" | "cellImbalance" | "attitude" | "gimbal" | "sticks" | "yawResponse" | "signal" | "gps" | "rtk"
   | "obstacles";
 
-export interface TimelineOptions {}
-
-export interface DetailsOptions {
-  /** "all" by default */
-  part?: "all" | "batteries";
-}
-
-export interface FramesOptions {
-  /** In their order; null, by default, for those that suit the flight */
-  columns?: readonly ChannelId[] | null;
-  /** In points, by channel */
-  widths?: Readonly<Record<ChannelId, number>>;
-}
 
 // ───────────────────────────── The flight, for a host that shows it itself ─────────────────────────────
+// The text of a flight (its details, its events, its frames) and its timeline are the host's to lay out:
+// no view draws them. A timeline is `time`, `duration`, `seek`, `play`, `speed` and the event "time".
 
 export interface Flight {
   readonly meta: FlightMeta;
@@ -307,25 +288,84 @@ export interface FlightMeta {
 
 type Position = readonly [latitude: number, longitude: number];
 
+/** The flight's totals, as its file keeps them, then what its channels come to */
 export interface FlightSummary {
   readonly start: Date | null;
   readonly end: Date | null;
+  /** From the first to the last frame */
   readonly duration: number;
   readonly airTime: number | null;
+  readonly takeoffs: number | null;
   readonly takeoffPosition: Position | null;
   readonly homePosition: Position | null;
+  /** When the home point moved during the flight */
+  readonly lastHomePosition: Position | null;
+  /** The lowest and highest set during the flight */
+  readonly returnHomeHeight: Range | null;
+  readonly heightLimit: Range | null;
+  /** The fewest and most seen, once some were */
+  readonly satellites: Range | null;
   readonly area: { readonly south: number; readonly west: number; readonly north: number; readonly east: number } | null;
   readonly distanceTraveled: number | null;
   readonly maxDistanceToHome: number | null;
+  /** In the logs that don't tell the distance to home */
+  readonly maxDistanceToTakeoff: number | null;
+  readonly maxDistanceToPilot: number | null;
+  /** Above the takeoff */
   readonly maxHeight: number | null;
+  /** Above the sea */
+  readonly maxAltitude: number | null;
   readonly maxHorizontalSpeed: number | null;
   readonly maxAscentSpeed: number | null;
+  /** Positive */
   readonly maxDescentSpeed: number | null;
+  /** Percentage points */
   readonly chargeUsed: number | null;
+  readonly lowestCellVoltage: number | null;
   readonly photos: number;
   readonly videos: number;
+  /** Events of warning severity or higher */
   readonly warnings: number;
+  /** The time in each, the longest first */
+  readonly flightModes: readonly { readonly mode: string; readonly time: number }[];
+  /** The mean delay of the heading after the yaw stick, in seconds */
+  readonly yawResponse: { readonly left: number | null; readonly right: number | null } | null;
+  /** How long and how far a full charge would carry the aircraft at the flight's pace */
+  readonly fullCharge: { readonly time: number; readonly distance: number | null } | null;
+  /** What the aircraft does when the link is lost, as set at the end */
+  readonly signalLostAction: string | null;
+  /** One per battery of `meta.batteries`, in their order, or one for the whole battery */
+  readonly batteries: readonly BatterySummary[];
 }
+
+/** A battery over the flight */
+export interface BatterySummary {
+  /** From 1; null for the only battery */
+  readonly pack: number | null;
+  /** Percent, at the start and at the end */
+  readonly charge: readonly [start: number, end: number] | null;
+  /** mAh */
+  readonly consumed: number | null;
+  readonly voltage: Range | null;
+  readonly lowestCell: number | null;
+  /** The widest gap between its highest and lowest cell, in volts */
+  readonly cellImbalance: number | null;
+  /** Seconds in the air out of their zones: past caution, then danger */
+  readonly cells: {
+    readonly time: number;
+    readonly unbalanced: readonly [caution: number, danger: number];
+    readonly low: readonly [caution: number, danger: number];
+    /** The cell that sagged most, from 1, when one stands out */
+    readonly weakCell: number | null;
+  } | null;
+  /** °C */
+  readonly temperature: Range | null;
+  /** Amperes */
+  readonly peakCurrent: number | null;
+}
+
+/** The lowest and the highest */
+type Range = readonly [low: number, high: number];
 
 // ───────────────────────────── Tiles and colors ─────────────────────────────
 
