@@ -47,6 +47,8 @@ serde_json.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The map of the time zones in the app; on the web, a file beside it, see Trunk.toml
 dronerefly-convert = { workspace = true, features = ["time-zones-bundled"] }
+# egui's fonts behind ours, for the emojis; not on the web, where they weigh 1.4 MB
+eframe = { workspace = true, features = ["default_fonts"] }
 keyring.workspace = true
 png.workspace = true
 pollster.workspace = true

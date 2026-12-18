@@ -320,7 +320,7 @@ const INTER: &[u8] = include_bytes!("../assets/fonts/Inter-Variable.ttf");
 const GEIST_MONO: &[u8] = include_bytes!("../assets/fonts/GeistMono-Variable.ttf");
 
 /// The fonts the names of the map are written in, as the text of the viewer: Inter, then
-/// egui's own for the characters it doesn't have
+/// egui's own for the characters it doesn't have, where they are built in (not on the web)
 pub(crate) fn map_faces() -> Vec<Face> {
     let own = FontDefinitions::default();
     let mut faces = vec![Face::new(INTER).axis(*b"wght", 400.0)];
@@ -338,8 +338,9 @@ pub(crate) fn map_faces() -> Vec<Face> {
     faces
 }
 
-/// Inter for text and Geist Mono for numbers and labels, each at the weights we use. egui's
-/// own fonts stay behind them, for the characters they don't have.
+/// Inter for text and Geist Mono for numbers and labels, each at the weights we use, Inter behind
+/// Geist Mono for the letters it doesn't have. egui's own fonts stay behind them where they are
+/// built in: natively, for the emojis; not on the web, where they would weigh 1.4 MB.
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let at_weight = |bytes: &'static [u8], weight: f32| {
@@ -353,11 +354,16 @@ fn install_fonts(ctx: &egui::Context) {
         .get(&FontFamily::Proportional)
         .cloned()
         .unwrap_or_default();
-    let monospace = fonts
-        .families
-        .get(&FontFamily::Monospace)
-        .cloned()
-        .unwrap_or_default();
+    let monospace: Vec<String> = ["inter".to_owned()]
+        .into_iter()
+        .chain(
+            fonts
+                .families
+                .get(&FontFamily::Monospace)
+                .cloned()
+                .unwrap_or_default(),
+        )
+        .collect();
     for (family, name, bytes, weight, fallback) in [
         (
             FontFamily::Proportional,
