@@ -694,7 +694,7 @@ fn controls(ui: &mut Ui, view: &mut MapView, map: Rect, under: &[Rect], present:
         top += control.height() + GAP;
         match control {
             Control::Zoom => {
-                plate(ui, rect);
+                control_plate(ui, rect);
                 let (upper, lower) = rect.split_top_bottom_at_fraction(0.5);
                 ui.painter().hline(
                     rect.x_range().shrink(6.0),
@@ -710,13 +710,13 @@ fn controls(ui: &mut Ui, view: &mut MapView, map: Rect, under: &[Rect], present:
                 }
             }
             Control::Fit => {
-                plate(ui, rect);
+                control_plate(ui, rect);
                 if icon_button(ui, rect, "map_fit", Icon::Fit, "Fit the track", false).clicked() {
                     view.scene.reset_camera();
                 }
             }
             Control::Dimension => {
-                plate(ui, rect);
+                control_plate(ui, rect);
                 let three_d = view.three_d();
                 let (label, tooltip) = if three_d {
                     ("2D", "Switch to 2D")
@@ -729,47 +729,59 @@ fn controls(ui: &mut Ui, view: &mut MapView, map: Rect, under: &[Rect], present:
             }
             Control::Compass => compass(ui, view, rect),
             Control::Camera => {
-                plate(ui, rect);
                 // Lit while it moves with the aircraft
                 let locked = view.scene.mode != MapCamera::Free;
-                let response = icon_button(ui, rect, "map_camera", Icon::Camera, "Camera", locked);
-                egui::Popup::menu(&response)
-                    .gap(GAP)
-                    .align(egui::RectAlign::LEFT_START)
-                    .frame(widgets::popup_frame())
-                    .show(|ui| {
-                        ui.set_width(150.0);
-                        ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
-                        for mode in MapCamera::ALL {
-                            let chosen = view.scene.mode == mode;
-                            if widgets::menu_row(ui, None, mode.label(), None, chosen).clicked() {
-                                view.scene.mode = mode;
+                let menu = ui.scope_id().with("map_camera").with("popup");
+                let open = egui::Popup::is_id_open(ui.ctx(), menu);
+                let response = opened(ui, open, |ui| {
+                    control_plate(ui, rect);
+                    icon_button(ui, rect, "map_camera", Icon::Camera, "Camera", locked)
+                });
+                // A menu of the window's, in its theme
+                theme::window(ui, |_| {
+                    egui::Popup::menu(&response)
+                        .gap(GAP)
+                        .align(egui::RectAlign::LEFT_START)
+                        .frame(widgets::popup_frame())
+                        .show(|ui| {
+                            ui.set_width(150.0);
+                            ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+                            for mode in MapCamera::ALL {
+                                let chosen = view.scene.mode == mode;
+                                let row = widgets::menu_row(ui, None, mode.label(), None, chosen);
+                                if row.clicked() {
+                                    view.scene.mode = mode;
+                                }
                             }
-                        }
-                    });
+                        });
+                });
             }
             Control::Layers => {
-                plate(ui, rect);
                 // A list of the panel open: a click outside the panel is for the list
                 let list_open = egui::Popup::is_any_open(ui.ctx());
-                if view.layers_open {
-                    ui.painter().rect_filled(
-                        rect.shrink(3.0),
-                        CornerRadius::same(theme::CONTROL_RADIUS),
-                        theme::wash_hover(),
-                    );
-                }
-                let response = icon_button(ui, rect, "map_layers", Icon::Layers, "Layers", false);
+                let response = opened(ui, view.layers_open, |ui| {
+                    control_plate(ui, rect);
+                    if view.layers_open {
+                        ui.painter().rect_filled(
+                            rect.shrink(3.0),
+                            CornerRadius::same(theme::CONTROL_RADIUS),
+                            theme::wash_hover(),
+                        );
+                    }
+                    icon_button(ui, rect, "map_layers", Icon::Layers, "Layers", false)
+                });
                 if response.clicked() {
                     view.layers_open = !view.layers_open;
                 }
-                let shown_panel = egui::Popup::from_response(&response)
-                    .open(view.layers_open)
-                    .gap(GAP)
-                    .align(egui::RectAlign::LEFT_START)
-                    // Rows of their own, not of a menu: room around them
-                    .frame(widgets::popup_frame().inner_margin(Margin::symmetric(10, 6)))
-                    .show(|ui| layers(ui, view, &shown, present));
+                let shown_panel = theme::window(ui, |_| {
+                    egui::Popup::from_response(&response)
+                        .open(view.layers_open)
+                        .gap(GAP)
+                        .align(egui::RectAlign::LEFT_START)
+                        // Rows of their own, not of a menu: room around them
+                        .frame(widgets::popup_frame().inner_margin(Margin::symmetric(10, 6)))
+                        .show(|ui| layers(ui, view, &shown, present))
+                });
                 // Closed by a click outside it, its button and the values' menu, or by Escape,
                 // as a menu
                 if let Some(panel) = shown_panel {
@@ -792,6 +804,16 @@ fn controls(ui: &mut Ui, view: &mut MapView, map: Rect, under: &[Rect], present:
                 }
             }
         }
+    }
+}
+
+/// A control whose menu is open in the window's theme, as the menu it opened: the two read as
+/// one, whatever the land under the others
+fn opened<R>(ui: &mut Ui, open: bool, content: impl FnOnce(&mut Ui) -> R) -> R {
+    if open {
+        theme::window(ui, content)
+    } else {
+        content(ui)
     }
 }
 
@@ -1406,7 +1428,9 @@ fn legend(
     }
     let labels: Vec<&str> = offered.iter().map(|by| by.label()).collect();
     let selected = offered.iter().position(|&by| by == drawn_by).unwrap_or(0);
-    let picked = widgets::dropdown_list(ui, &response, popup, &labels, selected, rect.width());
+    let picked = theme::window(ui, |ui| {
+        widgets::dropdown_list(ui, &response, popup, &labels, selected, rect.width())
+    });
     if let Some(index) = picked {
         view.color_by = offered[index];
     }
@@ -1418,6 +1442,27 @@ fn plate(ui: &Ui, rect: Rect) {
         rect,
         CornerRadius::same(theme::CONTROL_RADIUS + 3),
         theme::overlay(),
+        Stroke::new(1.0, theme::line()),
+        egui::StrokeKind::Inside,
+    );
+}
+
+/// Under a control, close: it lies on the map rather than floats over it
+const CONTROL_SHADOW: egui::epaint::Shadow = egui::epaint::Shadow {
+    offset: [0, 1],
+    blur: 4,
+    spread: 0,
+    color: egui::Color32::from_black_alpha(60),
+};
+
+/// The solid plate of a control, raised over the map
+fn control_plate(ui: &Ui, rect: Rect) {
+    let radius = CornerRadius::same(theme::CONTROL_RADIUS + 3);
+    ui.painter().add(CONTROL_SHADOW.as_shape(rect, radius));
+    ui.painter().rect(
+        rect,
+        radius,
+        theme::panel(),
         Stroke::new(1.0, theme::line()),
         egui::StrokeKind::Inside,
     );
@@ -1498,10 +1543,11 @@ fn compass(ui: &mut Ui, view: &mut MapView, rect: Rect) {
         view.scene.face_north();
     }
     let painter = ui.painter();
+    painter.add(CONTROL_SHADOW.as_shape(rect, CornerRadius::same(radius as u8)));
     painter.circle(
         center,
         radius - 0.5,
-        theme::overlay(),
+        theme::panel(),
         Stroke::new(1.0, theme::line()),
     );
     if response.hovered() {

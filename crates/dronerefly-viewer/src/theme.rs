@@ -181,6 +181,8 @@ thread_local! {
     /// The palette of the viewer drawing now. Viewers draw one after the other on the thread of
     /// their window, or of the page: each sets its own before it draws.
     static IN_USE: Cell<Palette> = const { Cell::new(DARK) };
+    /// The palettes of that viewer, for what floats over its map in a theme of its own
+    static PALETTES_IN_USE: Cell<Palettes> = const { Cell::new(Palettes { dark: DARK, light: LIGHT }) };
 }
 
 /// The palette in use
@@ -196,6 +198,46 @@ pub fn follow(ctx: &egui::Context, palettes: &Palettes) {
         Theme::Dark => palettes.dark,
     };
     IN_USE.with(|in_use| in_use.set(palette));
+    PALETTES_IN_USE.with(|in_use| in_use.set(*palettes));
+}
+
+/// Draws `content` in `theme` whatever the one chosen: what floats over the map, which takes
+/// the theme of the land under it rather than that of the window. Its tooltips and the menus it
+/// opens through [`window`] stay in the window's.
+pub fn drawn_in<R>(ui: &mut egui::Ui, theme: Theme, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let palettes = PALETTES_IN_USE.with(Cell::get);
+    let (palette, style) = match theme {
+        Theme::Dark => (palettes.dark, ui.ctx().options(|o| o.dark_style.clone())),
+        Theme::Light => (palettes.light, ui.ctx().options(|o| o.light_style.clone())),
+    };
+    with(ui, palette, style, content)
+}
+
+/// Draws `content` in the window's theme, inside [`drawn_in`]: the menus and panels a control
+/// over the map opens, which are the window's
+pub fn window<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let palettes = PALETTES_IN_USE.with(Cell::get);
+    let palette = match ui.ctx().theme() {
+        Theme::Dark => palettes.dark,
+        Theme::Light => palettes.light,
+    };
+    let style = ui.ctx().global_style();
+    with(ui, palette, style, content)
+}
+
+fn with<R>(
+    ui: &mut egui::Ui,
+    palette: Palette,
+    style: Arc<egui::Style>,
+    content: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let (in_use, before) = (self::palette(), ui.style().clone());
+    IN_USE.with(|cell| cell.set(palette));
+    ui.set_style(style);
+    let inner = content(ui);
+    ui.set_style(before);
+    IN_USE.with(|cell| cell.set(in_use));
+    inner
 }
 
 pub fn chrome() -> Color32 {

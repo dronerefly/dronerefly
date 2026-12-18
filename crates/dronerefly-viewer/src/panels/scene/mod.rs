@@ -172,6 +172,12 @@ impl SceneView {
         self.lighting = lighting;
     }
 
+    /// Whether the land is light: a map by day. The imagery is dark and busy, and so is a map
+    /// at night.
+    pub(super) fn light_land(&self) -> bool {
+        self.basemap == Basemap::Map && self.light.night < 0.5
+    }
+
     /// The land as its basemap says, a map in the palette of the light: dark at night
     fn paint(&mut self) {
         let palette = if self.light.night >= 0.5 {

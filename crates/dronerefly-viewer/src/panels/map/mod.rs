@@ -929,8 +929,17 @@ pub fn ui(
         view.track = Some(Track::new(flight, ground, view.color_by));
     }
     let rect = ui.available_rect_before_wrap();
-    draw_scene(ui, view, session, units, rect, calls);
-    chrome::chrome(ui, view, session, ground, units, rect);
+    // In the theme of the land rather than of the window: light over a map by day, dark over
+    // the imagery and by night
+    let land = if view.scene.light_land() {
+        egui::Theme::Light
+    } else {
+        egui::Theme::Dark
+    };
+    theme::drawn_in(ui, land, |ui| {
+        draw_scene(ui, view, session, units, rect, calls);
+        chrome::chrome(ui, view, session, ground, units, rect);
+    });
 }
 
 /// The scene in the map's rectangle
@@ -946,7 +955,6 @@ fn draw_scene(
         return;
     };
     let playhead = session.playhead();
-    let dark = theme::palette().dark;
     let path = || -> Vec<dronerefly_map::PathPoint> {
         track
             .points
@@ -970,7 +978,6 @@ fn draw_scene(
         if track.drawn_by == ColorBy::Agl {
             track.ground.hash(&mut hasher);
         }
-        dark.hash(&mut hasher);
         hasher.finish()
     };
     let input = scene::Input {
