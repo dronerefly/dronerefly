@@ -55,7 +55,7 @@ pub fn pinch(delta_y: f32) -> f32 {
 }
 
 /// The keys whose own action in the page the view takes over while it has the focus: the page
-/// doesn't scroll under a player played with Space
+/// doesn't scroll under a viewer played with Space
 pub fn taken(key: Key) -> bool {
     matches!(
         key,

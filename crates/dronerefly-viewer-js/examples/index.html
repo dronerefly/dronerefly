@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DroneRefly player: a host page</title>
+<title>DroneRefly viewer: a host page</title>
 <style>
   body { margin: 0; font: 14px system-ui, sans-serif; background: #15171a; color: #d8dade; }
   header { display: flex; gap: 10px; align-items: center; padding: 10px 16px; flex-wrap: wrap; }
@@ -35,7 +35,8 @@
   <output id="time">0:00</output>
   <label><input type="checkbox" id="three-d"> 3D</label>
   <button id="fit">Fit</button>
-  <select id="preset"></select>
+  <select id="preset" aria-label="Second chart"></select>
+  <select id="color-by" aria-label="Track colored by"></select>
   <select id="theme"><option>system</option><option>dark</option><option>light</option></select>
   <select id="units"><option>metric</option><option>kmh</option><option>imperial</option></select>
   <button id="reset">Reset the layout</button>
@@ -58,7 +59,7 @@ the menus are the page's, in HTML. The views' options are saved in the page's st
   <select id="rate" aria-label="Speed"><option>0.5</option><option selected>1</option><option>2</option><option>4</option><option>8</option></select>
 </footer>
 <script type="module">
-  import { createPlayer } from "../pkg/index.js";
+  import { createViewer } from "../pkg/index.js";
 
   const $ = (id) => document.getElementById(id);
   const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
@@ -72,21 +73,21 @@ the menus are the page's, in HTML. The views' options are saved in the page's st
   const saved = JSON.parse(localStorage.getItem("dronerefly-layout") ?? "{}");
 
   try {
-    const player = await createPlayer({ theme: "system", shortcuts: true });
-    const flight = await player.open(await fetch("flight.refly").then((r) => r.arrayBuffer()));
+    const viewer = await createViewer({ theme: "system", shortcuts: true });
+    const flight = await viewer.open(await fetch("flight.refly").then((r) => r.arrayBuffer()));
 
-    // A saved dashboard: the layout is the page's, the options of each view as the player gives them
+    // A saved dashboard: the layout is the page's, the options of each view as the viewer gives them
     const views = {};
     const save = () => localStorage.setItem("dronerefly-layout", JSON.stringify(
       Object.fromEntries(Object.entries(views).map(([slot, view]) => [slot, view.options])),
     ));
     for (const [slot, [kind, options]] of Object.entries(layout)) {
-      views[slot] = player.mount($(slot), kind, saved[slot] ?? options);
+      views[slot] = viewer.createView(kind, $(slot), saved[slot] ?? options);
       views[slot].on("change", save);
     }
 
     // The page's own buttons
-    // The page's own timeline, on the player's clock
+    // The page's own timeline, on the viewer's clock
     const duration = flight.summary.duration;
     $("scrubber").max = duration;
     const tick = (t) => {
@@ -94,17 +95,17 @@ the menus are the page's, in HTML. The views' options are saved in the page's st
       $("clock").value = `${clock(t)} / ${clock(duration)}`;
       $("scrubber").value = t;
     };
-    tick(player.time);
-    player.on("time", tick);
-    $("scrubber").oninput = () => player.seek($("scrubber").valueAsNumber);
-    $("rate").onchange = () => (player.speed = Number($("rate").value));
-    player.on("speed", (speed) => ($("rate").value = String(speed)));
-    player.on("playing", (playing) => ($("play").textContent = playing ? "Pause" : "Play"));
-    $("play").onclick = () => (player.playing ? player.pause() : player.play());
-    $("previous").onclick = () => player.step("previous");
-    $("next").onclick = () => player.step("next");
-    $("theme").onchange = (e) => player.set({ theme: e.target.value });
-    $("units").onchange = (e) => player.set({ units: e.target.value });
+    tick(viewer.time);
+    viewer.on("time", tick);
+    $("scrubber").oninput = () => viewer.seek($("scrubber").valueAsNumber);
+    $("rate").onchange = () => (viewer.speed = Number($("rate").value));
+    viewer.on("speed", (speed) => ($("rate").value = String(speed)));
+    viewer.on("playing", (playing) => ($("play").textContent = playing ? "Pause" : "Play"));
+    $("play").onclick = () => (viewer.playing ? viewer.pause() : viewer.play());
+    $("previous").onclick = () => viewer.step("previous");
+    $("next").onclick = () => viewer.step("next");
+    $("theme").onchange = (e) => viewer.set({ theme: e.target.value });
+    $("units").onchange = (e) => viewer.set({ units: e.target.value });
     $("reset").onclick = () => { localStorage.removeItem("dronerefly-layout"); location.reload(); };
 
     // The map's options from the page's controls, and back when the user changes them in the map
@@ -116,32 +117,45 @@ the menus are the page's, in HTML. The views' options are saved in the page's st
 
     // The presets the flight has something for, the others grayed
     const presets = ["battery", "speed", "distance", "voltage", "temperature", "cells", "attitude", "gimbal", "signal", "gps", "rtk", "obstacles"];
-    for (const preset of presets) {
-      const option = new Option(preset, preset, false, views.second.options.preset === preset);
-      option.disabled = !flight.has("chart", { preset });
-      $("preset").append(option);
-    }
+    const colorBy = ["speed", "height", "agl", "distance", "battery", "signal", "satellites", "time"];
+    const menu = (select, names, available, chosen) => select.replaceChildren(...names.map((name) => {
+      const option = new Option(name, name, false, chosen === name);
+      option.disabled = !available.includes(name);
+      return option;
+    }));
     $("preset").onchange = (e) => { views.second.set({ preset: e.target.value }); save(); };
+    $("color-by").onchange = (e) => { map.set({ colorBy: e.target.value }); save(); };
+
+    // What comes of the flight, again when it is completed: the ground brings "agl" and the altitude
+    const show = (flight) => {
+      menu($("preset"), presets, flight.available.charts, views.second.options.preset);
+      menu($("color-by"), colorBy, flight.available.colorBy, map.options.colorBy);
+      figures(flight.summary);
+    };
+    viewer.on("updated", show);
 
     // The flight's figures in the page's HTML, from the raw values of its summary
-    const s = flight.summary;
-    const [battery] = s.batteries;
-    const figures = [
-      ["Duration", clock(s.duration)],
-      ["Distance flown", s.distanceTraveled && `${(s.distanceTraveled / 1000).toFixed(2)} km`],
-      ["Max height", s.maxHeight && `${s.maxHeight.toFixed(0)} m`],
-      ["Max altitude", s.maxAltitude && `${s.maxAltitude.toFixed(0)} m`],
-      ["Max speed", s.maxHorizontalSpeed && `${s.maxHorizontalSpeed.toFixed(1)} m/s`],
-      ["Max from home", s.maxDistanceToHome && `${s.maxDistanceToHome.toFixed(0)} m`],
-      ["Charge", battery?.charge && `${battery.charge[0]}% → ${battery.charge[1]}%`],
-      ["Lowest cell", battery?.lowestCell && `${battery.lowestCell.toFixed(2)} V`],
-      ["Full charge", s.fullCharge && `${(s.fullCharge.time / 60).toFixed(0)} min`],
-      ["Modes", s.flightModes.map((m) => `${m.mode} ${clock(m.time)}`).join(", ")],
-    ];
-    for (const [name, value] of figures.filter(([, value]) => value)) {
-      $("details").append(Object.assign(document.createElement("dt"), { textContent: name }));
-      $("details").append(Object.assign(document.createElement("dd"), { textContent: value }));
-    }
+    const figures = (s) => {
+      const [battery] = s.batteries;
+      const rows = [
+        ["Duration", clock(s.duration)],
+        ["Distance flown", s.distanceTraveled && `${(s.distanceTraveled / 1000).toFixed(2)} km`],
+        ["Max height", s.maxHeight && `${s.maxHeight.toFixed(0)} m`],
+        ["Max altitude", s.maxAltitude && `${s.maxAltitude.toFixed(0)} m`],
+        ["Max speed", s.maxHorizontalSpeed && `${s.maxHorizontalSpeed.toFixed(1)} m/s`],
+        ["Max from home", s.maxDistanceToHome && `${s.maxDistanceToHome.toFixed(0)} m`],
+        ["Charge", battery?.charge && `${battery.charge[0]}% → ${battery.charge[1]}%`],
+        ["Lowest cell", battery?.lowestCell && `${battery.lowestCell.toFixed(2)} V`],
+        ["Full charge", s.fullCharge && `${(s.fullCharge.time / 60).toFixed(0)} min`],
+        ["Modes", s.flightModes.map((m) => `${m.mode} ${clock(m.time)}`).join(", ")],
+      ];
+      $("details").replaceChildren();
+      for (const [name, value] of rows.filter(([, value]) => value)) {
+        $("details").append(Object.assign(document.createElement("dt"), { textContent: name }));
+        $("details").append(Object.assign(document.createElement("dd"), { textContent: value }));
+      }
+    };
+    show(flight);
 
     // The flight's events in the page's HTML
     $("events").append(...flight.events.map((event) => {
@@ -150,11 +164,11 @@ the menus are the page's, in HTML. The views' options are saved in the page's st
       row.innerHTML = `<time>${clock(event.t)}</time><span></span>`;
       const kind = event.kind.replaceAll("_", " ");
       row.lastChild.textContent = event.message ?? kind[0].toUpperCase() + kind.slice(1);
-      row.onclick = () => player.seek(event.t);
+      row.onclick = () => viewer.seek(event.t);
       return row;
     }));
 
-    window.player = player;
+    window.viewer = viewer;
     $("status").value = `${flight.meta.aircraft.name ?? flight.meta.aircraft.model ?? "A flight"}, ${flight.summary.start?.toLocaleString() ?? ""}`;
   } catch (error) {
     $("status").value = `${error.code ?? ""} ${error.message}`;

@@ -1,8 +1,8 @@
 //! The toasts: short messages over the app, which go away by themselves
 
-use dronerefly_player::theme;
-use dronerefly_player::ui::icons::Icon;
-use dronerefly_player::ui::widgets::{self, Kind, Tone};
+use dronerefly_viewer::theme;
+use dronerefly_viewer::ui::icons::Icon;
+use dronerefly_viewer::ui::widgets::{self, Kind, Tone};
 use egui::{Align2, CornerRadius, Frame, Margin, Order, Sense, Stroke, Ui, Vec2};
 
 use crate::layouts::Removed;

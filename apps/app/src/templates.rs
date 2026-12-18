@@ -1,7 +1,7 @@
 //! The layouts the app has ready, each the panels of one question on the flight
 
-use dronerefly_player::panels::{charts, map, Pane, View};
-use dronerefly_player::ui::icons::Icon;
+use dronerefly_viewer::panels::{charts, map, Pane, View};
+use dronerefly_viewer::ui::icons::Icon;
 use egui_tiles::{Container, Tile, TileId, Tiles, Tree};
 use serde::{Deserialize, Serialize};
 

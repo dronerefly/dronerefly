@@ -2,9 +2,9 @@
 
 use egui::{Align, CornerRadius, Layout, RichText, Sense, Stroke, Ui, Vec2};
 
-use dronerefly_player::theme;
-use dronerefly_player::ui::icons::Icon;
-use dronerefly_player::ui::widgets;
+use dronerefly_viewer::theme;
+use dronerefly_viewer::ui::icons::Icon;
+use dronerefly_viewer::ui::widgets;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");

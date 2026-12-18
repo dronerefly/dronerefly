@@ -4,9 +4,9 @@
 
 use dronerefly_convert::Format;
 use dronerefly_model::FlightLog;
-use dronerefly_player::ui::icons::Icon;
-use dronerefly_player::ui::widgets::{self, Kind};
-use dronerefly_player::theme;
+use dronerefly_viewer::ui::icons::Icon;
+use dronerefly_viewer::ui::widgets::{self, Kind};
+use dronerefly_viewer::theme;
 use egui::{
     Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Order, Rect, Sense, Stroke,
     StrokeKind, Ui, Vec2,
@@ -24,7 +24,7 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
     egui::Panel::bottom("timeline")
         .frame(chrome.inner_margin(Margin::symmetric(theme::PANEL_GAP, 8)))
         .show_separator_line(false)
-        .show(ui, |ui| app.workspace.player.timeline(ui));
+        .show(ui, |ui| app.workspace.viewer.timeline(ui));
     egui::CentralPanel::no_frame()
         .frame(chrome.inner_margin(Margin::symmetric(theme::PANEL_GAP, 0)))
         .show(ui, |ui| {
@@ -35,7 +35,7 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
                 .inner_margin(0)
                 .show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
-                    if app.workspace.player.session.flight().is_some() {
+                    if app.workspace.viewer.session.flight().is_some() {
                         app.workspace.panels(ui);
                     } else {
                         empty_state(app, ui);
@@ -43,7 +43,7 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
                 });
         });
     let busy = app.is_busy();
-    let before = app.workspace.player.settings().clone();
+    let before = app.workspace.viewer.settings().clone();
     let (mut units, mut choice) = (before.units, before.theme);
     let mut projection = before.map.projection;
     let (mut hints, mut hide_serials) = (before.hints, before.hide_serials);
@@ -57,21 +57,21 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
         busy,
     };
     let action = crate::settings::ui(&mut app.settings, values, ui.ctx());
-    let player = &mut app.workspace.player;
+    let viewer = &mut app.workspace.viewer;
     if units != before.units {
-        player.set_units(units);
+        viewer.set_units(units);
     }
     if choice != before.theme {
-        player.set_theme(choice);
+        viewer.set_theme(choice);
     }
     if projection != before.map.projection {
-        player.set_map_projection(projection);
+        viewer.set_map_projection(projection);
     }
     if hints != before.hints {
-        player.set_hints(hints);
+        viewer.set_hints(hints);
     }
     if hide_serials != before.hide_serials {
-        player.set_hide_serials(hide_serials);
+        viewer.set_hide_serials(hide_serials);
     }
     if let Some(action) = action {
         app.settings_action(action);
@@ -96,7 +96,7 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
 const BAR_GAP: f32 = 12.0;
 
 fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
-    let flight = app.workspace.player.session.flight().cloned();
+    let flight = app.workspace.viewer.session.flight().cloned();
     // The whole bar, its margins included, is the window's title bar
     let bar = ui
         .max_rect()
@@ -199,8 +199,8 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&FlightLog>) {
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Menu");
 
-    let open_keys = dronerefly_player::shortcut_keys(ui.ctx(), &crate::app::OPEN);
-    let settings_keys = dronerefly_player::shortcut_keys(ui.ctx(), &crate::app::SETTINGS);
+    let open_keys = dronerefly_viewer::shortcut_keys(ui.ctx(), &crate::app::OPEN);
+    let settings_keys = dronerefly_viewer::shortcut_keys(ui.ctx(), &crate::app::SETTINGS);
     let mut action = None;
     egui::Popup::menu(&response)
         .id(popup)
@@ -272,7 +272,7 @@ fn no_key(ui: &mut Ui) -> egui::Response {
         egui::pos2(rect.left() + PAD + ICON / 2.0, rect.center().y),
         Vec2::splat(ICON),
     );
-    dronerefly_player::ui::icons::paint(painter, icon, Icon::Warning, theme::warning());
+    dronerefly_viewer::ui::icons::paint(painter, icon, Icon::Warning, theme::warning());
     let top = rect.center().y - galley.size().y / 2.0;
     painter.galley(
         egui::pos2(icon.right() + 5.0, top),

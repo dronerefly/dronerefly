@@ -139,6 +139,15 @@ impl ColorBy {
         }
     }
 
+    /// What can color the track of a flight and its ground: the time always, the others with
+    /// values in the flight
+    pub fn offered(channels: &Channels) -> Vec<ColorBy> {
+        ColorBy::ALL
+            .into_iter()
+            .filter(|by| *by == ColorBy::Time || by.channel(channels).is_some())
+            .collect()
+    }
+
     /// The channel it reads of a flight and its ground: the first with values; none for the
     /// time, or when they have none of them
     fn channel(self, channels: &Channels) -> Option<Channel> {
@@ -621,10 +630,7 @@ impl Track {
             .find(|by| *by == ColorBy::Time || by.channel(&channels).is_some())
             .unwrap_or(color_by);
         let series = drawn_by.channel(&channels).and_then(|c| channels.series(c));
-        let offered = ColorBy::ALL
-            .into_iter()
-            .filter(|by| *by == ColorBy::Time || by.channel(&channels).is_some())
-            .collect();
+        let offered = ColorBy::offered(&channels);
         let heights = flight
             .series(Channel::HeightAboveTakeoff)
             .filter(|s| s.has_values());

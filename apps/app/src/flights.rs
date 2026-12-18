@@ -1,5 +1,5 @@
 //! Flights in and out of the app: the import of a log, whatever its format, with the local time of
-//! its flight, and the exports. The player only knows flights.
+//! its flight, and the exports. The viewer only knows flights.
 
 use std::sync::Arc;
 

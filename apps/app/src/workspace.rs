@@ -1,20 +1,20 @@
-//! The flight's content in the app: the player, the layouts its views are in, and the toasts over
+//! The flight's content in the app: the viewer, the layouts its views are in, and the toasts over
 //! them.
 
 use std::collections::BTreeMap;
 
 use dronerefly_model::FlightLog;
-use dronerefly_player::panels::frames::FramesOptions;
+use dronerefly_session::Session;
+use dronerefly_viewer::panels::frames::FramesOptions;
 #[cfg(any(test, target_os = "macos"))]
-use dronerefly_player::panels::map::MapOverlays;
-use dronerefly_player::panels::map::{
+use dronerefly_viewer::panels::map::MapOverlays;
+use dronerefly_viewer::panels::map::{
     Basemap, MapCamera, MapChoices, MapSources, MapValue, Projection,
 };
-use dronerefly_player::panels::View;
-use dronerefly_player::ui::widgets::Tone;
-use dronerefly_player::units::Units;
-use dronerefly_player::{theme, Event, Player, PlayerOptions, Settings};
-use dronerefly_session::Session;
+use dronerefly_viewer::panels::View;
+use dronerefly_viewer::ui::widgets::Tone;
+use dronerefly_viewer::units::Units;
+use dronerefly_viewer::{theme, Event, Settings, Viewer, ViewerOptions};
 use egui::{Rect, Stroke, Ui};
 use serde::{Deserialize, Serialize};
 
@@ -123,21 +123,21 @@ impl State {
 }
 
 pub struct Workspace {
-    pub player: Player,
+    pub viewer: Viewer,
     pub layouts: Layouts,
     toasts: Vec<Toast>,
 }
 
 impl Workspace {
     pub fn new(ctx: &egui::Context, session: Session, state: State, map: MapSources) -> Self {
-        let options = PlayerOptions {
+        let options = ViewerOptions {
             settings: state.settings(),
             map,
             export: true,
-            ..PlayerOptions::default()
+            ..ViewerOptions::default()
         };
         Workspace {
-            player: Player::new(ctx, session, options),
+            viewer: Viewer::new(ctx, session, options),
             layouts: state.layouts.and_then(Layouts::loaded).unwrap_or_default(),
             toasts: Vec::new(),
         }
@@ -145,15 +145,15 @@ impl Workspace {
 
     /// What to keep for next time
     pub fn state(&self) -> State {
-        State::of(self.player.settings(), &self.layouts)
+        State::of(self.viewer.settings(), &self.layouts)
     }
 
-    /// Between frames, before drawing: the shortcuts, the player's work, the toasts. Gives what
-    /// happened in the player, but its messages, which are toasts.
+    /// Between frames, before drawing: the shortcuts, the viewer's work, the toasts. Gives what
+    /// happened in the viewer, but its messages, which are toasts.
     pub fn logic(&mut self, ctx: &egui::Context) -> Vec<Event> {
         self.shortcuts(ctx);
-        self.player.logic(ctx);
-        let mut events = self.player.events();
+        self.viewer.logic(ctx);
+        let mut events = self.viewer.events();
         events.retain(|event| match event {
             Event::Notified { message, tone } => {
                 self.toast(message.clone(), *tone);
@@ -166,7 +166,7 @@ impl Workspace {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.player.session.flight().is_some()
+        if self.viewer.session.flight().is_some()
             && ctx.input_mut(|i| i.consume_shortcut(&NEW_LAYOUT))
         {
             self.layouts.add(None);
@@ -189,7 +189,7 @@ impl Workspace {
                 self.layouts.open(index);
             }
         }
-        self.player.shortcuts(ctx);
+        self.viewer.shortcuts(ctx);
     }
 
     /// What the map of the open layout shows, for the menu bar: the first one when it has several
@@ -223,7 +223,7 @@ impl Workspace {
     /// The tabs of the layouts, in `max_width` at most: the main navigation. Nothing without a
     /// flight.
     pub fn layout_bar(&mut self, ui: &mut Ui, max_width: f32) {
-        if self.player.session.flight().is_none() {
+        if self.viewer.session.flight().is_none() {
             return;
         }
         if let Some(removed) = layouts::bar(ui, &mut self.layouts, max_width) {
@@ -238,7 +238,7 @@ impl Workspace {
         let others = self.layouts.others();
         let layout = self.layouts.active_mut();
         let map = layout.map;
-        self.player.set_views(layout.views_mut(), map);
+        self.viewer.set_views(layout.views_mut(), map);
         // The group shown alone was closed or moved: everything shows again
         if let Some(tile) = layout.maximized {
             if layout.tree.tiles.get(tile).is_none() {
@@ -248,7 +248,7 @@ impl Workspace {
         }
         let present = docking::panes(&layout.tree);
         if present.is_empty() {
-            let flight = self.player.session.flight().map(|f| &**f);
+            let flight = self.viewer.session.flight().map(|f| &**f);
             if let Some(pane) = docking::catalog_grid(ui, flight) {
                 docking::add_pane(&mut layout.tree, None, View::new(pane));
             }
@@ -256,7 +256,7 @@ impl Workspace {
         }
         let mut edits = Vec::new();
         let mut docking = Docking {
-            player: &mut self.player,
+            viewer: &mut self.viewer,
             present,
             others,
             edits: &mut edits,
@@ -267,7 +267,7 @@ impl Workspace {
         // The frame's edge is around its line (1 point): the tiles touch it, with no margin
         round_corners(ui, area.expand(1.0));
         // A map added to this layout shows what the last one changed in it does
-        let changed = self.player.end_views();
+        let changed = self.viewer.end_views();
         let changed = layout
             .views()
             .find(|view| changed.contains(&view.id()) && view.map.is_some());
@@ -408,7 +408,7 @@ fn round_corners(ui: &Ui, frame: Rect) {
 
 #[cfg(test)]
 mod tests {
-    use dronerefly_player::panels::Pane;
+    use dronerefly_viewer::panels::Pane;
 
     use super::*;
 
@@ -421,7 +421,7 @@ mod tests {
     fn set_views(workspace: &mut Workspace) {
         let layout = workspace.layouts.active_mut();
         let map = layout.map;
-        workspace.player.set_views(layout.views_mut(), map);
+        workspace.viewer.set_views(layout.views_mut(), map);
     }
 
     #[test]

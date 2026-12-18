@@ -1,7 +1,7 @@
 [package]
 name = "dronerefly-convert"
 version = "0.1.0"
-description = "A flight log of any format to a flight of the model, with its local time, and the flight to a file of another format: what every host of the player does with logs"
+description = "A flight log of any format to a flight of the model, with its local time, and the flight to a file of another format: what every host of the viewer does with logs"
 authors.workspace = true
 repository.workspace = true
 license.workspace = true

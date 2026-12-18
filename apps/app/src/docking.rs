@@ -1,12 +1,12 @@
 //! The panels of a layout as tiles the user splits, moves and tabs, and the catalog they are added
-//! from. What is in a panel is the player's: see [`Player::show`].
+//! from. What is in a panel is the viewer's: see [`Viewer::show`].
 
 use dronerefly_model::FlightLog;
-use dronerefly_player::panels::{bar_color, charts, Pane, View, NO_DATA};
-use dronerefly_player::theme;
-use dronerefly_player::ui::icons::{self, Icon};
-use dronerefly_player::ui::widgets;
-use dronerefly_player::Player;
+use dronerefly_viewer::panels::{bar_color, charts, Pane, View, NO_DATA};
+use dronerefly_viewer::theme;
+use dronerefly_viewer::ui::icons::{self, Icon};
+use dronerefly_viewer::ui::widgets;
+use dronerefly_viewer::Viewer;
 use egui::{Stroke, Ui, WidgetText};
 use egui_tiles::{Behavior, SimplificationOptions, TabState, TileId, Tiles, UiResponse};
 
@@ -190,7 +190,7 @@ pub enum Edit {
 
 /// What draws the tiles of a layout
 pub struct Docking<'a> {
-    pub player: &'a mut Player,
+    pub viewer: &'a mut Viewer,
     /// The panels in this layout, checked in the catalog
     pub present: Vec<Pane>,
     /// The names of the other layouts, with their index, for Move to
@@ -216,7 +216,7 @@ const BAR_BUTTONS_PAD: f32 = 5.0;
 
 impl Behavior<View> for Docking<'_> {
     fn pane_ui(&mut self, ui: &mut Ui, _tile_id: TileId, view: &mut View) -> UiResponse {
-        self.player.show(ui, view);
+        self.viewer.show(ui, view);
         UiResponse::None
     }
 
@@ -403,7 +403,7 @@ impl Behavior<View> for Docking<'_> {
             .align(egui::RectAlign::BOTTOM_END)
             .frame(widgets::popup_frame())
             .show(|ui| {
-                let flight = self.player.session.flight().map(|f| &**f);
+                let flight = self.viewer.session.flight().map(|f| &**f);
                 if let Some(pane) = catalog_menu(ui, &self.present, flight) {
                     self.edits.push(if self.present.contains(&pane) {
                         Edit::Show(pane)

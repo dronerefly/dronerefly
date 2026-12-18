@@ -1,6 +1,6 @@
 # DroneRefly
 
-Flight log analysis for drones: an app on the desktop and in the browser, a player that other apps
+Flight log analysis for drones: an app on the desktop and in the browser, a viewer that other apps
 embed, and a CLI. DJI logs are read by [dji-log-parser](https://github.com/dronerefly/dji-log-parser), also those
 of the apps built on DJI's SDK, such as Dronelink. The flights of Litchi and those exported from Airdata, both in CSV,
 the logs of DroneDeploy, the flights of Parrot's apps and the logs in GUTMA's open format open too, as do
@@ -10,9 +10,9 @@ our own flight files (`.refly`).
 |--------------------------------|-------------------------|----------------------------------------------------------------|
 | `apps/app`                     | `dronerefly-app`        | DroneRefly, the app (shown as Refly): desktop and web          |
 | `apps/cli`                     | `dronerefly-cli`        | The `dronerefly` command: `.refly`, JSON, CSV, GPX, KML, GeoJSON, Rerun |
-| `crates/dronerefly-player`     | `dronerefly-player`     | The player as a widget an app embeds, on egui                  |
+| `crates/dronerefly-viewer`     | `dronerefly-viewer`     | The viewer of a flight on egui, its views on one clock, as widgets an app embeds |
 | `crates/dronerefly-convert-js` | `@dronerefly/convert`   | Logs to `.refly`, GPX, KML, GeoJSON and CSV, in JavaScript     |
-| `crates/dronerefly-player-js`  | `@dronerefly/player`    | The player in JavaScript: each view of a flight in a canvas of the page, on WebGPU |
+| `crates/dronerefly-viewer-js`  | `@dronerefly/viewer`    | The viewer in JavaScript: each view of a flight in a canvas of the page, on WebGPU |
 | `crates/dronerefly-session`    | `dronerefly-session`    | The session of one flight and its commands                     |
 | `crates/dronerefly-import`     | `dronerefly-import`     | Importers of flight logs into the model                        |
 | `crates/dronerefly-parquet`    | `dronerefly-parquet`    | The flight file, `.refly`: a flight of the model in Parquet    |

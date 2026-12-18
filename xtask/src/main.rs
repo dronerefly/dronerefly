@@ -35,10 +35,10 @@ const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly-map-text", Layer::Render),
     ("dronerefly-map-wgpu", Layer::Render),
     ("dronerefly-cli", Layer::App),
-    ("dronerefly-player", Layer::Widget),
+    ("dronerefly-viewer", Layer::Widget),
     ("dronerefly-app", Layer::App),
     ("dronerefly-convert-js", Layer::App),
-    ("dronerefly-player-js", Layer::App),
+    ("dronerefly-viewer-js", Layer::App),
     ("xtask", Layer::Tool),
 ];
 
@@ -50,13 +50,13 @@ const WASM: &[&str] = &[
     "dronerefly-export",
     "dronerefly-convert",
     "dronerefly-convert-js",
-    "dronerefly-player-js",
+    "dronerefly-viewer-js",
     "dronerefly-session",
     "dronerefly-map",
     "dronerefly-flight-map",
     "dronerefly-map-text",
     "dronerefly-map-wgpu",
-    "dronerefly-player",
+    "dronerefly-viewer",
     "dronerefly-app",
 ];
 
@@ -74,7 +74,7 @@ const GPU: &[&str] = &["wgpu", "naga"];
 
 /// Crates that only the apps may use, and no widget: a widget is drawn in its host's window,
 /// reads no file, keeps no key and has no docking. The logs and the exports are the host's too: the
-/// player knows flights only, which keeps every log format out of the pages that show one
+/// viewer knows flights only, which keeps every log format out of the pages that show one
 const HOST: &[&str] = &[
     "eframe",
     "winit",
@@ -464,9 +464,9 @@ mod tests {
         let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let all = wasm_packages(&[]).unwrap();
         assert_eq!(all, WASM);
-        let some = wasm_packages(&args(&["--exclude", "dronerefly-player"])).unwrap();
+        let some = wasm_packages(&args(&["--exclude", "dronerefly-viewer"])).unwrap();
         assert_eq!(some.len(), WASM.len() - 1);
-        assert!(!some.contains(&"dronerefly-player"));
+        assert!(!some.contains(&"dronerefly-viewer"));
         assert!(wasm_packages(&args(&["--exclude", "nope"])).is_err());
         assert!(wasm_packages(&args(&["--exclude"])).is_err());
     }

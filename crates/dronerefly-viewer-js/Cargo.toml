@@ -1,7 +1,7 @@
 [package]
-name = "dronerefly-player-js"
+name = "dronerefly-viewer-js"
 version = "0.1.0"
-description = "The player as a JavaScript library: each view of a flight in a canvas of the host's page, one engine for all, on WebGPU"
+description = "The viewer as a JavaScript library: each view of a flight in a canvas of the host's page, one engine for all, on WebGPU"
 authors.workspace = true
 repository.workspace = true
 license.workspace = true
@@ -12,14 +12,17 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-dronerefly-player.workspace = true
+dronerefly-session.workspace = true
+dronerefly-viewer.workspace = true
 egui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+dronerefly-model.workspace = true
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 dronerefly-parquet = { workspace = true, features = ["read"] }
-dronerefly-session.workspace = true
 # WebGPU alone: the layer that runs WebGL is 1.3 MB more
 egui-wgpu = { version = "0.38", default-features = false, features = ["fragile-send-sync-non-atomic-wasm"] }
 wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "webgpu", "fragile-send-sync-non-atomic-wasm"] }

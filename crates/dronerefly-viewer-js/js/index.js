@@ -1,21 +1,21 @@
-// @dronerefly/player: each view of a flight in a canvas of the page, one engine for all. The API of
+// @dronerefly/viewer: each view of a flight in a canvas of the page, one engine for all. The API of
 // index.d.ts, written over the classes of the wasm (src/web/mod.rs), which merge and check the
 // options and the settings.
 
-import init, * as wasm from "./wasm/dronerefly_player_js.js";
+import init, * as wasm from "./wasm/dronerefly_viewer_js.js";
 
 let ready;
 
-/** Loads the wasm the first time, then starts a player. Rejects with "no_gpu" where it can't draw. */
-export async function createPlayer(options = {}) {
+/** Loads the wasm the first time, then starts a viewer. Rejects with "no_gpu" where it can't draw. */
+export async function createViewer(options = {}) {
   const { assets, ...settings } = options;
   const folder = assets ? new URL(assets.endsWith("/") ? assets : `${assets}/`, location.href) : new URL("./wasm/", import.meta.url);
-  ready ??= init({ module_or_path: new URL("dronerefly_player_js_bg.wasm", folder) });
+  ready ??= init({ module_or_path: new URL("dronerefly_viewer_js_bg.wasm", folder) });
   await ready;
-  return new Player(await wasm.createPlayer(settings));
+  return new Viewer(await wasm.createViewer(settings));
 }
 
-class Player {
+class Viewer {
   #raw;
   #listeners = new Map();
   #views = new Map();
@@ -37,9 +37,11 @@ class Player {
       }
       case "opened":
         return this.#emit("opened", this.#flight);
-      case "channels":
-        this.#flight?._channelsChanged();
-        return this.#emit("channels", this.#flight?.channels ?? []);
+      case "updated":
+        // The flight was completed: its ground came, with channels and figures of its own
+        if (!this.#flight) return;
+        this.#flight._refresh();
+        return this.#emit("updated", this.#flight);
       case "message":
         // The error of something the user asked in a view: the view tells it already
         return console.warn(value);
@@ -124,7 +126,7 @@ class Player {
     else this.#call("selection_clear");
   }
 
-  mount(canvas, kind, options) {
+  createView(kind, canvas, options) {
     const id = this.#raw.mount(canvas, kind, options);
     const view = new (kind === "map" ? MapView : View)(this.#raw, id, kind, canvas, () => this.#views.delete(id));
     this.#views.set(id, view);
@@ -187,7 +189,7 @@ class View {
     return () => this.#listeners.delete(listener);
   }
 
-  unmount() {
+  destroy() {
     this.#raw.unmount(this.#id);
     this.#gone();
   }
@@ -225,20 +227,19 @@ class Flight {
   #raw;
   #generation;
   #mine;
+  #summary;
   #channels;
+  #available;
 
   constructor(raw, generation) {
     this.#raw = raw;
     this.#generation = generation;
     this.#mine = generation();
-    const { meta, summary, analysis } = raw.call("flight_summary");
-    this.meta = Object.freeze(flightMeta(meta));
-    this.summary = Object.freeze(flightSummary(summary, analysis));
     const { events } = raw.call("event_list", { limit: 1000000 });
     this.events = Object.freeze(events.map((e) => Object.freeze({
       t: e.t, kind: e.kind, severity: e.severity, message: e.message ?? null, count: e.count,
     })));
-    this._channelsChanged();
+    this._refresh();
   }
 
   #call(id, params) {
@@ -248,8 +249,16 @@ class Flight {
     return this.#raw.call(id, params);
   }
 
+  get summary() {
+    return this.#summary;
+  }
+
   get channels() {
     return this.#channels;
+  }
+
+  get available() {
+    return this.#available;
   }
 
   at(t) {
@@ -265,14 +274,18 @@ class Flight {
     return { t: Float64Array.from(t), values: Float64Array.from(values, (v) => v ?? NaN) };
   }
 
-  has(kind, options) {
-    if (this.#generation() !== this.#mine) return false;
-    return this.#raw.has(kind, options);
-  }
-
-  /** @internal The ground's channels came */
-  _channelsChanged() {
+  /** @internal What may change while the flight is open: read again before "updated" */
+  _refresh() {
     if (this.#generation() !== this.#mine) return;
+    const { meta, summary, analysis } = this.#raw.call("flight_summary");
+    this.meta = Object.freeze(flightMeta(meta));
+    this.#summary = Object.freeze(flightSummary(summary, analysis));
+    const available = this.#raw.available;
+    this.#available = Object.freeze({
+      views: Object.freeze(available.views),
+      charts: Object.freeze(available.charts),
+      colorBy: Object.freeze(available.colorBy),
+    });
     const { channels } = this.#raw.call("channel_list");
     this.#channels = Object.freeze(channels.map((c) => Object.freeze({
       id: c.id,

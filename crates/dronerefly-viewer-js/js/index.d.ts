@@ -1,44 +1,46 @@
 /**
- * @dronerefly/player: each view of a flight in a canvas of the page, on WebGPU.
+ * @dronerefly/viewer: each view of a flight in a canvas of the page, on WebGPU.
  *
  * Rules:
  * - keys and the values of options are in camelCase
  * - ids that come from the flight file (channels, kinds of events, states) are as in the file
  * - times are seconds since the flight's first frame; measures are in SI units, angles in degrees
  * - what is missing is null, never NaN nor undefined, but in the typed arrays, where it is NaN
- * - options are merged: over the defaults at `mount`, over the current ones at `set`. So are the objects
+ * - options are merged: over the defaults at `createView`, over the current ones at `set`. So are the objects
  *   within them, `hud: { legend: false }` leaving the rest; a list is replaced whole. One that is wrong
  *   throws with the code "options", and nothing changes
  * - setting an option never raises "change": only the user does
  */
-/** Loads the wasm the first time, then starts a player. Rejects with "no_gpu" where it can't draw. */
-export function createPlayer(options?: PlayerOptions): Promise<Player>;
+/** Loads the wasm the first time, then starts a viewer. Rejects with "no_gpu" where it can't draw. */
+export function createViewer(options?: ViewerOptions): Promise<Viewer>;
 
-// ───────────────────────────── Player ─────────────────────────────
+// ───────────────────────────── Viewer ─────────────────────────────
 
-export interface PlayerOptions extends Partial<Settings> {
+export interface ViewerOptions extends Partial<Settings> {
   /** The folder the wasm is served from: the script's by default */
   assets?: string;
+  /** Where the relief comes from, for every flight this viewer opens: ours when left out, none for null */
+  elevation?: TileServer | null;
 }
 
-/** What every view follows. Changed at any time with `player.set`. */
+/** What every view follows. Changed at any time with `viewer.set`. */
 export interface Settings {
   /** "system" by default */
   theme: "dark" | "light" | "system";
-  /** Over the player's own */
+  /** Over the viewer's own */
   colors: { dark?: Colors; light?: Colors };
   /** "metric" by default: meters and m/s; "kmh": meters and km/h; "imperial": feet, mph, °F */
   units: "metric" | "kmh" | "imperial";
-  /** Where the map's tiles come from. One set to null makes no request, one left out is ours. The
-   * elevation is given to createPlayer only. */
-  tiles: { imagery?: TileServer | null; elevation?: TileServer | null; vector?: TileServer | null };
+  /** Where the map's tiles come from. One set to null makes no request, one left out is ours.
+   * `imagery` is the photo of the style "satellite"; `vector` the style "map" and the buildings. */
+  tiles: { imagery?: TileServer | null; vector?: TileServer | null };
   /** Serial numbers shown only by their ends. False by default. */
   hideSerials: boolean;
   /** Space and the arrows, while a view has the focus. False by default. */
   shortcuts: boolean;
 }
 
-export interface Player {
+export interface Viewer {
   // The flight
   /** Replaces the flight */
   open(refly: Uint8Array | ArrayBuffer, options?: OpenOptions): Promise<Flight>;
@@ -61,7 +63,7 @@ export interface Player {
 
   // The views
   /** Draws a view in a canvas, which keeps the size the page gives it. With or without a flight. */
-  mount<K extends ViewKind>(canvas: HTMLCanvasElement, kind: K, options?: ViewOptions[K]): Views[K];
+  createView<K extends ViewKind>(kind: K, canvas: HTMLCanvasElement, options?: ViewOptions[K]): Views[K];
   readonly views: readonly AnyView[];
 
   /** Changes those given, for every view */
@@ -69,7 +71,7 @@ export interface Player {
   readonly settings: Readonly<Settings>;
 
   /** Gives the function that stops it */
-  on<E extends keyof PlayerEvents>(event: E, listener: (value: PlayerEvents[E]) => void): () => void;
+  on<E extends keyof ViewerEvents>(event: E, listener: (value: ViewerEvents[E]) => void): () => void;
 
   /** Leaves every canvas, and frees the flight */
   destroy(): void;
@@ -82,22 +84,24 @@ export interface OpenOptions {
 
 export type TimeRange = readonly [from: number, to: number];
 
-export interface PlayerEvents {
+export interface ViewerEvents {
   opened: Flight;
+  /** The same flight, completed: its ground came. Its `summary`, `channels` and `available` are read
+   * again before. */
+  updated: Flight;
   closed: null;
   /** Once per frame drawn at most */
   time: number;
   playing: boolean;
   speed: number;
   selection: TimeRange | null;
-  /** The ground under the flight came: its channels are there from now on */
-  channels: readonly Channel[];
   /** What fails with no call to answer: the tiles, the GPU lost */
-  error: PlayerError;
+  error: ViewerError;
 }
 
-export interface PlayerError extends Error {
-  code: "no_gpu" | "gpu_lost" | "not_refly" | "unsupported_version" | "damaged" | "options" | "command" | "closed" | "destroyed";
+export interface ViewerError extends Error {
+  /** "internal" is a fault of ours */
+  code: "no_gpu" | "gpu_lost" | "not_refly" | "unsupported_version" | "damaged" | "options" | "closed" | "destroyed" | "internal";
 }
 
 // ───────────────────────────── Views ─────────────────────────────
@@ -105,14 +109,14 @@ export interface PlayerError extends Error {
 export interface View<K extends ViewKind> {
   readonly kind: K;
   readonly canvas: HTMLCanvasElement;
-  /** Every option, with its default if not given: plain JSON, to mount the view again as it is */
+  /** Every option, with its default if not given: plain JSON, to create the view again as it is */
   readonly options: Resolved<ViewOptions[K]>;
   /** Merged over the current ones */
   set(options: ViewOptions[K]): void;
   /** The user changed an option with the view's own controls */
   on(event: "change", listener: (options: Resolved<ViewOptions[K]>) => void): () => void;
   /** Leaves the canvas to the page */
-  unmount(): void;
+  destroy(): void;
 }
 
 /** Options with every value: an object that could be given as true or false is written in full */
@@ -159,8 +163,9 @@ export interface MapOptions {
   style?: "satellite" | "map";
   /** "globe" by default */
   projection?: "globe" | "flat";
-  /** What colors the track. One the flight lacks falls back, and the option stays. */
-  colors?: "speed" | "height" | "agl" | "distance" | "battery" | "signal" | "satellites" | "time";
+  /** What the track's gradient shows: "speed" by default. One the flight lacks falls back, and the option
+   * stays: `flight.available.colorBy` has those it can show. */
+  colorBy?: ColorBy;
   /** What stands on the map: all by default. True or false for all at once. */
   scene?: boolean | MapScene;
   /** What is written over the map: all by default */
@@ -168,6 +173,8 @@ export interface MapOptions {
   /** The values of the telemetry, in their order */
   telemetry?: readonly TelemetryValue[];
 }
+
+export type ColorBy = "speed" | "height" | "agl" | "distance" | "battery" | "signal" | "satellites" | "time";
 
 export type MapScene = {
   buildings?: boolean;
@@ -193,7 +200,7 @@ export type TelemetryValue =
   | "height" | "distance" | "verticalSpeed" | "horizontalSpeed" | "vps" | "agl"
   | "altitude" | "flown" | "speed" | "heading" | "wind" | "voltage";
 
-/** A chart of the player. The lines of the host's own, their scale and zones come later. */
+/** A chart of the viewer. The lines of the host's own, their scale and zones come later. */
 export interface ChartOptions {
   /** "height" by default */
   preset?: ChartPreset;
@@ -213,17 +220,22 @@ export type ChartPreset =
 
 export interface Flight {
   readonly meta: FlightMeta;
+  /** Completed when the ground comes: see the event "updated" */
   readonly summary: FlightSummary;
   readonly events: readonly FlightEvent[];
-  /** Those of the ground are added once known: see the event "channels" */
+  /** Those of the ground are added once known: see the event "updated" */
   readonly channels: readonly Channel[];
+  /** What it can show, for the host's menus: the others would be empty, or fall back */
+  readonly available: {
+    readonly views: readonly ViewKind[];
+    readonly charts: readonly ChartPreset[];
+    readonly colorBy: readonly ColorBy[];
+  };
   /** What each channel reads at a time: a number, or the name of a state */
   at(t: number): Record<ChannelId, number | string | null>;
   /** A channel of numbers over time; with `points`, thinned to that many, its peaks kept: to 20,000
    * without, more than half an hour of a log of ten values a second */
   series(channel: ChannelId, options?: { from?: number; to?: number; points?: number }): Series;
-  /** Whether a view would have something to show, to gray it or leave it out */
-  has<K extends ViewKind>(kind: K, options?: ViewOptions[K]): boolean;
 }
 
 /** As in the flight file: "height_above_takeoff", "battery_charge_level" */

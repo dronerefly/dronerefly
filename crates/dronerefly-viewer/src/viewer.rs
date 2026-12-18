@@ -1,6 +1,6 @@
-//! The player: the session it shows and its clock, what every view of the flight shares, and what
+//! The viewer: the session it shows and its clock, what every view of the flight shares, and what
 //! happens to them between frames. Its host says which views there are, draws each where it wants
-//! it with [`Player::show`], commands it, and reads its events.
+//! it with [`Viewer::show`], commands it, and reads its events.
 
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
@@ -32,10 +32,10 @@ const PLAYBACK_FRAME: std::time::Duration = std::time::Duration::from_micros(14_
 /// How far an arrow moves the playhead, in seconds
 const ARROW_STEP: f64 = 10.0;
 
-/// How a player starts
+/// How a viewer starts
 #[derive(Default)]
-pub struct PlayerOptions {
-    /// The colors of the host, one palette per theme: the player's own by default
+pub struct ViewerOptions {
+    /// The colors of the host, one palette per theme: the viewer's own by default
     pub palettes: theme::Palettes,
     pub settings: Settings,
     /// Where the map's tiles come from
@@ -46,7 +46,7 @@ pub struct PlayerOptions {
 }
 
 /// What every view follows, and where the views added start from: the host keeps it where it
-/// wants, from [`Player::settings`]
+/// wants, from [`Viewer::settings`]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub theme: theme::Choice,
@@ -77,7 +77,7 @@ impl Default for Settings {
     }
 }
 
-/// What happened in the player, for its host: drained once per frame with [`Player::events`]
+/// What happened in the viewer, for its host: drained once per frame with [`Viewer::events`]
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Event {
@@ -99,7 +99,7 @@ pub enum Event {
         error: CommandError,
     },
     /// The user asked for the columns of the table as a file, which the host makes: only with
-    /// [`PlayerOptions::export`]
+    /// [`ViewerOptions::export`]
     ExportRequested {
         channels: Vec<Channel>,
     },
@@ -124,7 +124,7 @@ pub enum Event {
 /// The end of a command's work, with the command's id
 type Ran = (String, Result<Apply, CommandError>);
 
-pub struct Player {
+pub struct Viewer {
     pub session: Session,
     /// When the playback last moved the playhead, on egui's clock: none while paused
     ticked: Option<f64>,
@@ -150,11 +150,11 @@ pub struct Player {
     events: Vec<Event>,
 }
 
-impl Player {
-    /// A player of this session. The map's renderer must be installed before
+impl Viewer {
+    /// A viewer of this session. The map's renderer must be installed before
     /// ([`crate::install_map_renderer`]).
-    pub fn new(ctx: &egui::Context, session: Session, options: PlayerOptions) -> Self {
-        let PlayerOptions {
+    pub fn new(ctx: &egui::Context, session: Session, options: ViewerOptions) -> Self {
+        let ViewerOptions {
             palettes,
             settings,
             map,
@@ -162,7 +162,7 @@ impl Player {
         } = options;
         theme::apply(ctx, &palettes, settings.theme);
         let elevation = map.elevation.clone();
-        Player {
+        Viewer {
             session,
             ticked: None,
             export,
@@ -253,7 +253,7 @@ impl Player {
     }
 
     /// What the map of a view chose that the view doesn't keep: its camera, its land, its
-    /// projection, its buildings and its values. None until [`Player::set_views`] gave the view.
+    /// projection, its buildings and its values. None until [`Viewer::set_views`] gave the view.
     pub fn map_choices(&self, view: ViewId) -> Option<MapChoices> {
         self.maps.choices_of(view)
     }
@@ -428,7 +428,7 @@ impl Player {
         self.settings.map = self.maps.choices().clone();
     }
 
-    /// Draws a view in `ui`, one of those given to [`Player::set_views`]
+    /// Draws a view in `ui`, one of those given to [`Viewer::set_views`]
     #[profiling::function]
     pub fn show(&mut self, ui: &mut Ui, view: &mut View) {
         let id = view.id();
@@ -578,13 +578,13 @@ impl Player {
 mod tests {
     use super::*;
 
-    fn player() -> Player {
+    fn viewer() -> Viewer {
         let ctx = egui::Context::default();
-        let options = PlayerOptions {
+        let options = ViewerOptions {
             map: MapSources::none(),
-            ..PlayerOptions::default()
+            ..ViewerOptions::default()
         };
-        Player::new(&ctx, Session::new(), options)
+        Viewer::new(&ctx, Session::new(), options)
     }
 
     /// The flight of a log, of 304 s
@@ -600,33 +600,33 @@ mod tests {
 
     #[test]
     fn the_session_changes_are_events() {
-        let mut player = player();
-        player.session.set_flight(flight());
-        assert!(matches!(player.events().as_slice(), [Event::FlightLoaded]));
-        player
+        let mut viewer = viewer();
+        viewer.session.set_flight(flight());
+        assert!(matches!(viewer.events().as_slice(), [Event::FlightLoaded]));
+        viewer
             .execute(Call::new("playback_seek", json!({ "t": 12 })))
             .unwrap()
             .unwrap();
-        player
+        viewer
             .execute(Call::new("playback_seek", json!({ "t": 15 })))
             .unwrap()
             .unwrap();
         assert!(matches!(
-            player.events().as_slice(),
+            viewer.events().as_slice(),
             [Event::PlayheadChanged { t }] if *t == 15.0
         ));
-        player.session.close_flight();
+        viewer.session.close_flight();
         // The playhead back to 0 with it
         assert!(matches!(
-            player.events().as_slice(),
+            viewer.events().as_slice(),
             [Event::FlightClosed, Event::PlayheadChanged { .. }]
         ));
     }
 
     #[test]
     fn the_playback_follows_the_clock_at_any_frame_rate() {
-        let mut player = player();
-        player.session.set_flight(flight());
+        let mut viewer = viewer();
+        viewer.session.set_flight(flight());
         let ctx = egui::Context::default();
         let mut time = 0.0;
         for rate in [30, 60, 120, 240] {
@@ -634,7 +634,7 @@ mod tests {
                 ("playback_seek", json!({ "t": 5 })),
                 ("playback_play", json!({})),
             ] {
-                player.execute(Call::new(id, params)).unwrap().unwrap();
+                viewer.execute(Call::new(id, params)).unwrap().unwrap();
             }
             // The frame it starts on, then two seconds of them
             for _ in 0..=2 * rate {
@@ -642,17 +642,17 @@ mod tests {
                     time: Some(time),
                     ..Default::default()
                 };
-                let mut output = ctx.run_ui(input, |ui| player.logic(ui.ctx()));
+                let mut output = ctx.run_ui(input, |ui| viewer.logic(ui.ctx()));
                 output.textures_delta.clear();
                 time += 1.0 / f64::from(rate);
             }
-            let t = player.session.playhead();
+            let t = viewer.session.playhead();
             assert!((t - 7.0).abs() < 1e-6, "{t} at {rate} frames a second");
-            player
+            viewer
                 .execute(Call::new("playback_pause", json!({})))
                 .unwrap()
                 .unwrap();
-            player.logic(&ctx);
+            viewer.logic(&ctx);
             // Paused for long: nothing to catch up
             time += 60.0;
         }
@@ -660,35 +660,35 @@ mod tests {
 
     #[test]
     fn a_view_added_starts_from_what_was_last_chosen() {
-        let mut player = player();
-        player.settings.hidden_lines.insert("height/a".into());
-        player.settings.frames.columns = Some(vec!["satellites".into()]);
+        let mut viewer = viewer();
+        viewer.settings.hidden_lines.insert("height/a".into());
+        viewer.settings.frames.columns = Some(vec!["satellites".into()]);
         let panes = [Pane::Map, Pane::Chart(charts::Chart::Height), Pane::Frames];
         let mut views = panes.map(View::new);
         let map = MapOverlays {
             legend: false,
             ..MapOverlays::default()
         };
-        player.set_views(views.iter_mut(), map);
+        viewer.set_views(views.iter_mut(), map);
         let [of_map, chart, frames] = &views;
         assert_eq!(of_map.map, Some(map));
         assert!(chart.chart.as_ref().unwrap().hidden.contains("a"));
-        assert_eq!(frames.frames.as_ref(), Some(&player.settings.frames));
+        assert_eq!(frames.frames.as_ref(), Some(&viewer.settings.frames));
     }
 
     #[test]
     fn a_camera_set_is_kept_until_2d_leaves_the_eyes_it_sees_from() {
-        let mut player = player();
+        let mut viewer = viewer();
         let mut views = [View::new(Pane::Map)];
         let three_d = MapOverlays {
             three_d: true,
             ..MapOverlays::default()
         };
-        player.set_map_camera(MapCamera::Fpv);
-        player.set_views(views.iter_mut(), three_d);
-        assert_eq!(player.settings().map.camera, MapCamera::Fpv);
+        viewer.set_map_camera(MapCamera::Fpv);
+        viewer.set_views(views.iter_mut(), three_d);
+        assert_eq!(viewer.settings().map.camera, MapCamera::Fpv);
         views[0].map = Some(MapOverlays::default());
-        player.set_views(views.iter_mut(), three_d);
-        assert_eq!(player.settings().map.camera, MapCamera::Free);
+        viewer.set_views(views.iter_mut(), three_d);
+        assert_eq!(viewer.settings().map.camera, MapCamera::Free);
     }
 }

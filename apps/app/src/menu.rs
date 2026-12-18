@@ -7,9 +7,9 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
 use dronerefly_convert::Format;
-use dronerefly_player::panels::map::{MapCamera, MapOverlays};
-use dronerefly_player::units::Units;
-use dronerefly_player::SPEEDS;
+use dronerefly_viewer::panels::map::{MapCamera, MapOverlays};
+use dronerefly_viewer::units::Units;
+use dronerefly_viewer::SPEEDS;
 use muda::accelerator::{Accelerator, Code, Modifiers};
 use muda::{CheckMenuItem, ContextMenu, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 

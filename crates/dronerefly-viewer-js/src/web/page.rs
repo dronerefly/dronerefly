@@ -1,12 +1,12 @@
-//! The engine of the page: the GPU, egui's context, the players and their canvases, and the frame
+//! The engine of the page: the GPU, egui's context, the viewers and their canvases, and the frame
 //! that draws them.
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
-use dronerefly_player::panels::map::MapOverlays;
-use dronerefly_player::panels::View;
-use dronerefly_player::{theme, Event as PlayerEvent, Player};
+use dronerefly_viewer::panels::map::MapOverlays;
+use dronerefly_viewer::panels::View;
+use dronerefly_viewer::{theme, Event as ViewerEvent, Viewer};
 use egui::epaint::mutex::RwLock;
 use egui::{Event, Modifiers, Pos2, RawInput, Rect, Theme, ViewportId, ViewportInfo};
 use serde_json::Value;
@@ -193,8 +193,8 @@ pub struct Canvas {
 }
 
 impl Canvas {
-    /// The player's id of its view
-    pub fn view_id(&self) -> dronerefly_player::panels::ViewId {
+    /// The viewer's id of its view
+    pub fn view_id(&self) -> dronerefly_viewer::panels::ViewId {
         self.view.id()
     }
 
@@ -212,10 +212,10 @@ impl Drop for Canvas {
     }
 }
 
-/// A player and its canvases
+/// A viewer and its canvases
 pub struct Slot {
     pub id: u32,
-    pub player: Player,
+    pub viewer: Viewer,
     pub canvases: Vec<Canvas>,
     /// What hears its events: `(type, value)`
     pub listener: Option<js_sys::Function>,
@@ -236,10 +236,10 @@ impl Slot {
         wake::soon();
     }
 
-    /// Tells the player which views there are
+    /// Tells the viewer which views there are
     fn set_views(&mut self) {
         let views = self.canvases.iter_mut().map(|canvas| &mut canvas.view);
-        self.player.set_views(views, MapOverlays::default());
+        self.viewer.set_views(views, MapOverlays::default());
     }
 
     pub fn canvas(&mut self, id: u32) -> Option<&mut Canvas> {
@@ -249,7 +249,7 @@ impl Slot {
     /// The options of a view as they are now
     pub fn read(&self, id: u32) -> Option<Value> {
         let canvas = self.canvases.iter().find(|canvas| canvas.id == id)?;
-        let choices = self.player.map_choices(canvas.view.id());
+        let choices = self.viewer.map_choices(canvas.view.id());
         Some(options::read(canvas.kind, &canvas.view, choices.as_ref()))
     }
 
@@ -263,7 +263,7 @@ impl Slot {
         let choices = checked.write(kind, &mut canvas.view);
         self.set_views();
         if let Some(choices) = choices {
-            self.player.set_map_choices(view_id, &choices);
+            self.viewer.set_map_choices(view_id, &choices);
         }
         let now = self.read(id);
         if let (Some(canvas), Some(now)) = (self.canvas(id), now) {
@@ -276,11 +276,11 @@ impl Slot {
 }
 
 /// An event for JavaScript, sent once the page is no longer borrowed: its listener may call the
-/// player back
+/// viewer back
 pub type Out = (js_sys::Function, &'static str, JsValue);
 
 thread_local! {
-    /// Whether the GPU was lost: told to every player at the next frame
+    /// Whether the GPU was lost: told to every viewer at the next frame
     static LOST: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -297,7 +297,7 @@ thread_local! {
     static PAGE: RefCell<Option<Page>> = const { RefCell::new(None) };
 }
 
-/// Runs `f` with the page: none before the first player, nor while a frame runs
+/// Runs `f` with the page: none before the first viewer, nor while a frame runs
 pub fn with_page<R>(f: impl FnOnce(&mut Page) -> R) -> Option<R> {
     PAGE.with(|page| page.try_borrow_mut().ok()?.as_mut().map(f))
 }
@@ -318,7 +318,7 @@ pub fn start(gpu: Gpu) {
     });
     // The browser zooms the page
     ctx.options_mut(|options| options.zoom_with_keyboard = false);
-    dronerefly_player::install_map_renderer(Some(&gpu.render_state()));
+    dronerefly_viewer::install_map_renderer(Some(&gpu.render_state()));
     let agent = web_sys::window().and_then(|w| w.navigator().user_agent().ok());
     let mac = agent.is_some_and(|agent| agent.contains("Mac"));
     let page = Page {
@@ -338,14 +338,14 @@ impl Page {
         self.next
     }
 
-    pub fn add(&mut self, player: Player, settings: Value, shortcuts: bool) -> u32 {
+    pub fn add(&mut self, viewer: Viewer, settings: Value, shortcuts: bool) -> u32 {
         let id = self.next_id();
         self.slots.push(Slot {
             id,
-            player,
+            viewer,
             canvases: Vec::new(),
             listener: None,
-            logic: ViewportId::from_hash_of(("player", id)),
+            logic: ViewportId::from_hash_of(("viewer", id)),
             settings,
             shortcuts,
         });
@@ -356,14 +356,14 @@ impl Page {
         self.slots.iter_mut().find(|slot| slot.id == id)
     }
 
-    pub fn canvas(&mut self, player: u32, id: u32) -> Option<&mut Canvas> {
-        self.slot(player)?.canvas(id)
+    pub fn canvas(&mut self, viewer: u32, id: u32) -> Option<&mut Canvas> {
+        self.slot(viewer)?.canvas(id)
     }
 
     /// Draws a view in a canvas from the next frame on, with these options over its defaults
     pub fn mount(
         &mut self,
-        player: u32,
+        viewer: u32,
         element: HtmlCanvasElement,
         kind: Kind,
         given: &Value,
@@ -386,8 +386,8 @@ impl Page {
             .instance
             .create_surface(target)
             .map_err(|error| error.to_string())?;
-        let listeners = Listeners::new(&element, player, id).map_err(|e| format!("{e:?}"))?;
-        let slot = self.slot(player).ok_or("this player was destroyed")?;
+        let listeners = Listeners::new(&element, viewer, id).map_err(|e| format!("{e:?}"))?;
+        let slot = self.slot(viewer).ok_or("this viewer was destroyed")?;
         let view_id = view.id();
         slot.canvases.push(Canvas {
             id,
@@ -406,7 +406,7 @@ impl Page {
         });
         slot.set_views();
         if let Some(choices) = choices {
-            slot.player.set_map_choices(view_id, &choices);
+            slot.viewer.set_map_choices(view_id, &choices);
         }
         let now = slot.read(id).unwrap_or_default();
         if let Some(canvas) = slot.canvas(id) {
@@ -416,22 +416,22 @@ impl Page {
         Ok(id)
     }
 
-    pub fn unmount(&mut self, player: u32, id: u32) {
-        let Some(slot) = self.slot(player) else {
+    pub fn unmount(&mut self, viewer: u32, id: u32) {
+        let Some(slot) = self.slot(viewer) else {
             return;
         };
         slot.canvases.retain(|canvas| canvas.id != id);
         slot.set_views();
     }
 
-    /// Whether egui knows the viewport as one of a canvas or of a player's logic
+    /// Whether egui knows the viewport as one of a canvas or of a viewer's logic
     fn knows(&self, viewport: ViewportId) -> bool {
         let views = self.slots.iter().flat_map(|slot| &slot.canvases);
         self.slots.iter().any(|slot| slot.logic == viewport)
             || views.into_iter().any(|canvas| canvas.viewport == viewport)
     }
 
-    /// A frame: each player's logic, then its views that must be drawn and are on screen
+    /// A frame: each viewer's logic, then its views that must be drawn and are on screen
     fn frame(&mut self, now: f64, due: &[ViewportId], out: &mut Vec<Out>) {
         // A repaint asked out of a pass: a tile came, work ended
         let everything = due.iter().any(|viewport| !self.knows(*viewport));
@@ -454,10 +454,10 @@ impl Page {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1.0, 1.0))),
                 ..Default::default()
             };
-            let player = &mut slot.player;
+            let viewer = &mut slot.viewer;
             let output = ctx.run_ui(input, |ui| {
-                player.begin_frame(ui.ctx());
-                player.logic(ui.ctx());
+                viewer.begin_frame(ui.ctx());
+                viewer.logic(ui.ctx());
             });
             {
                 let mut renderer = gpu.renderer.write();
@@ -466,7 +466,7 @@ impl Page {
                     renderer.free_texture(id);
                 }
             }
-            let events = slot.player.events();
+            let events = slot.viewer.events();
             if everything || !events.is_empty() {
                 slot.canvases
                     .iter_mut()
@@ -481,7 +481,7 @@ impl Page {
                     draw(
                         gpu,
                         ctx,
-                        &mut slot.player,
+                        &mut slot.viewer,
                         canvas,
                         time,
                         system_theme,
@@ -489,9 +489,9 @@ impl Page {
                     );
                 }
             }
-            slot.player.end_views();
+            slot.viewer.end_views();
             changes(slot, out);
-            let events = slot.player.events();
+            let events = slot.viewer.events();
             if !events.is_empty() {
                 slot.all_due();
             }
@@ -504,7 +504,7 @@ impl Page {
 fn draw(
     gpu: &Gpu,
     ctx: &egui::Context,
-    player: &mut Player,
+    viewer: &mut Viewer,
     canvas: &mut Canvas,
     time: Option<f64>,
     system_theme: Option<Theme>,
@@ -552,15 +552,15 @@ fn draw(
     };
     let (id, view) = (canvas.id, &mut canvas.view);
     let output = ctx.run_ui(input, |ui| {
-        player.begin_frame(ui.ctx());
+        viewer.begin_frame(ui.ctx());
         if focused && shortcuts {
-            player.shortcuts(ui.ctx());
+            viewer.shortcuts(ui.ctx());
         }
         let rect = ui.max_rect();
         // Ids apart from the other views', which share egui's memory
         ui.push_id(id, |ui| {
             ui.painter().rect_filled(rect, 0.0, theme::bg());
-            player.show(ui, view);
+            viewer.show(ui, view);
         });
     });
     let cursor = input::cursor(output.platform_output.cursor_icon);
@@ -634,27 +634,27 @@ pub fn to_js(value: &impl serde::Serialize) -> JsValue {
     value.serialize(&serializer).unwrap_or(JsValue::NULL)
 }
 
-/// The player's events, as JavaScript hears them
-fn emit(slot: &Slot, events: Vec<PlayerEvent>, out: &mut Vec<Out>) {
+/// The viewer's events, as JavaScript hears them
+fn emit(slot: &Slot, events: Vec<ViewerEvent>, out: &mut Vec<Out>) {
     let Some(listener) = &slot.listener else {
         return;
     };
     for event in events {
         let (name, value): (&'static str, JsValue) = match event {
-            PlayerEvent::FlightLoaded => ("opened", JsValue::NULL),
-            PlayerEvent::FlightClosed => ("closed", JsValue::NULL),
-            PlayerEvent::PlayheadChanged { t } => ("time", t.into()),
-            PlayerEvent::PlayingChanged { playing } => ("playing", playing.into()),
-            PlayerEvent::SpeedChanged { speed } => ("speed", speed.into()),
-            PlayerEvent::SelectionChanged { selection } => (
+            ViewerEvent::FlightLoaded => ("opened", JsValue::NULL),
+            ViewerEvent::FlightClosed => ("closed", JsValue::NULL),
+            ViewerEvent::PlayheadChanged { t } => ("time", t.into()),
+            ViewerEvent::PlayingChanged { playing } => ("playing", playing.into()),
+            ViewerEvent::SpeedChanged { speed } => ("speed", speed.into()),
+            ViewerEvent::SelectionChanged { selection } => (
                 "selection",
                 selection.map_or(JsValue::NULL, |range| {
                     js_sys::Array::of2(&range.start.into(), &range.end.into()).into()
                 }),
             ),
-            PlayerEvent::ChannelsChanged => ("channels", JsValue::NULL),
-            PlayerEvent::Notified { message, .. } => ("message", message.into()),
-            PlayerEvent::ExportRequested { channels } => (
+            ViewerEvent::ChannelsChanged => ("updated", JsValue::NULL),
+            ViewerEvent::Notified { message, .. } => ("message", message.into()),
+            ViewerEvent::ExportRequested { channels } => (
                 "exportRequested",
                 serde_wasm_bindgen::to_value(&channels).unwrap_or(JsValue::NULL),
             ),

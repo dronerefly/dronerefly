@@ -1784,8 +1784,8 @@ version = "0.1.0"
 dependencies = [
  "dronerefly-convert",
  "dronerefly-model",
- "dronerefly-player",
  "dronerefly-session",
+ "dronerefly-viewer",
  "eframe",
  "egui",
  "egui_tiles",
@@ -1945,7 +1945,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "dronerefly-player"
+name = "dronerefly-session"
+version = "0.1.0"
+dependencies = [
+ "dronerefly-import",
+ "dronerefly-model",
+ "dronerefly-parquet",
+ "pollster 0.4.0",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "dronerefly-viewer"
 version = "0.1.0"
 dependencies = [
  "dronerefly-flight-map",
@@ -1968,12 +1981,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "dronerefly-player-js"
+name = "dronerefly-viewer-js"
 version = "0.1.0"
 dependencies = [
+ "dronerefly-model",
  "dronerefly-parquet",
- "dronerefly-player",
  "dronerefly-session",
+ "dronerefly-viewer",
  "egui",
  "egui-wgpu",
  "js-sys",
@@ -1984,19 +1998,6 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
-]
-
-[[package]]
-name = "dronerefly-session"
-version = "0.1.0"
-dependencies = [
- "dronerefly-import",
- "dronerefly-model",
- "dronerefly-parquet",
- "pollster 0.4.0",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
 ]
 
 [[package]]

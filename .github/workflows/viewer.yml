@@ -1,6 +1,6 @@
 name: Viewer
 
-# The player and the app, native and web. They depend on the core crates, so their changes run it
+# The viewer and the app, native and web. They depend on the core crates, so their changes run it
 # too.
 on:
   push:
@@ -41,8 +41,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: viewer-clippy
-      - run: cargo clippy -p dronerefly-player -p dronerefly-app --all-targets -- -D warnings
-      - run: cargo clippy -p dronerefly-player -p dronerefly-app --all-targets --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo clippy -p dronerefly-viewer -p dronerefly-app --all-targets -- -D warnings
+      - run: cargo clippy -p dronerefly-viewer -p dronerefly-app --all-targets --target wasm32-unknown-unknown -- -D warnings
 
   test:
     name: Test (${{ matrix.os }})
@@ -60,7 +60,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: viewer-test
-      - run: cargo test -p dronerefly-player -p dronerefly-app
+      - run: cargo test -p dronerefly-viewer -p dronerefly-app
 
   # The build served on the web, as it will be deployed
   web:

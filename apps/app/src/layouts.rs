@@ -5,13 +5,13 @@ use egui::{Color32, CornerRadius, CursorIcon, Rect, Sense, Stroke, Ui, Vec2};
 use egui_tiles::{Tile, TileId, Tree};
 use serde::{Deserialize, Serialize};
 
-use dronerefly_player::panels::map::MapOverlays;
-use dronerefly_player::panels::View;
+use dronerefly_viewer::panels::map::MapOverlays;
+use dronerefly_viewer::panels::View;
 #[cfg(any(test, target_os = "macos"))]
-use dronerefly_player::panels::{Pane, ViewId};
-use dronerefly_player::ui::icons::{self, Icon};
-use dronerefly_player::ui::widgets;
-use dronerefly_player::{shortcut_tip, theme};
+use dronerefly_viewer::panels::{Pane, ViewId};
+use dronerefly_viewer::ui::icons::{self, Icon};
+use dronerefly_viewer::ui::widgets;
+use dronerefly_viewer::{shortcut_tip, theme};
 
 use crate::docking;
 use crate::library;
@@ -866,7 +866,7 @@ fn drop_index(cells: &[Rect], from: usize, drawn: Rect) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use dronerefly_player::panels::map::ColorBy;
+    use dronerefly_viewer::panels::map::ColorBy;
 
     use super::*;
 

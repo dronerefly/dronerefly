@@ -55,9 +55,9 @@ impl LibraryIcon {
         }
     }
 
-    /// Paints it in the square `rect`, as [`dronerefly_player::ui::icons::paint`]
+    /// Paints it in the square `rect`, as [`dronerefly_viewer::ui::icons::paint`]
     pub fn paint(&self, painter: &Painter, rect: Rect, color: Color32) {
-        let color = dronerefly_player::theme::over(color, dronerefly_player::theme::bg());
+        let color = dronerefly_viewer::theme::over(color, dronerefly_viewer::theme::bg());
         let scale = rect.width().min(rect.height()) / 24.0;
         let origin = rect.center() - Vec2::splat(12.0 * scale);
         let stroke = Stroke::new((1.75 * scale).max(1.0), color);

@@ -1,17 +1,18 @@
-//! The options of the views, as JavaScript writes them: read from the player, merged over the
+//! The options of the views, as JavaScript writes them: read from the viewer, merged over the
 //! current ones, checked, and written back. Apart from the browser, so that it is tested natively.
 //! The views of text (the details, the events, the table) and the timeline aren't among them: a
-//! host writes them in its own HTML, from the flight's data and the player's clock.
+//! host writes them in its own HTML, from the flight's data and the viewer's clock.
 
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
-use dronerefly_player::panels::charts::{Chart, ChartOptions as Hidden};
-use dronerefly_player::panels::map::{
+use dronerefly_session::Channels;
+use dronerefly_viewer::panels::charts::{Chart, ChartOptions as Hidden};
+use dronerefly_viewer::panels::map::{
     Basemap, ColorBy, MapCamera, MapChoices, MapOverlays, MapValue, Projection,
 };
-use dronerefly_player::panels::{Pane, View};
+use dronerefly_viewer::panels::{Pane, View};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 /// What a canvas shows, by the name JavaScript gives it
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,23 +26,25 @@ pub enum Kind {
 }
 
 impl Kind {
+    const ALL: [(&'static str, Kind); 6] = [
+        ("map", Kind::Map),
+        ("chart", Kind::Chart),
+        ("states", Kind::States),
+        ("attitude", Kind::Attitude),
+        ("sticks", Kind::Sticks),
+        ("proximity", Kind::Proximity),
+    ];
+
     pub fn from_name(name: &str) -> Option<Kind> {
-        Some(match name {
-            "map" => Kind::Map,
-            "chart" => Kind::Chart,
-            "states" => Kind::States,
-            "attitude" => Kind::Attitude,
-            "sticks" => Kind::Sticks,
-            "proximity" => Kind::Proximity,
-            _ => return None,
-        })
+        let mut all = Kind::ALL.into_iter();
+        all.find(|(n, _)| *n == name).map(|(_, kind)| kind)
     }
 
     /// The options a view of this kind has before any is given
     pub fn defaults(self) -> Value {
         match self {
             Kind::Map => read_map(&MapOverlays::default(), &MapChoices::default()),
-            Kind::Chart => json(&ChartOptions {
+            Kind::Chart => to_json(&ChartOptions {
                 preset: Preset::Height,
                 hidden: Vec::new(),
             }),
@@ -50,7 +53,7 @@ impl Kind {
     }
 }
 
-fn json(options: &impl Serialize) -> Value {
+fn to_json(options: &impl Serialize) -> Value {
     serde_json::to_value(options).unwrap_or_default()
 }
 
@@ -75,6 +78,26 @@ pub fn merge(current: &Value, given: &Value) -> Value {
         }
         _ => given.clone(),
     }
+}
+
+/// What a flight and its ground can show: the kinds of views, the charts, and what can color a
+/// map's track. A host's menus are made of them.
+pub fn available(channels: &Channels) -> Value {
+    let flight = Some(channels.flight);
+    let charts: Vec<Preset> = Preset::ALL
+        .iter()
+        .copied()
+        .filter(|preset| Pane::Chart(preset.chart()).has_data(flight))
+        .collect();
+    let views: Vec<&str> = Kind::ALL
+        .into_iter()
+        .filter(|(_, kind)| match kind {
+            Kind::Chart => !charts.is_empty(),
+            _ => Checked::None.pane(*kind).has_data(flight),
+        })
+        .map(|(name, _)| name)
+        .collect();
+    json!({ "views": views, "charts": charts, "colorBy": ColorBy::offered(channels) })
 }
 
 /// Options checked, ready to write into a view
@@ -144,7 +167,7 @@ pub fn read(kind: Kind, view: &View, choices: Option<&MapChoices>) -> Value {
             let overlays = view.map.unwrap_or_default();
             read_map(&overlays, &choices.cloned().unwrap_or_default())
         }
-        (Kind::Chart, Pane::Chart(chart)) => json(&ChartOptions {
+        (Kind::Chart, Pane::Chart(chart)) => to_json(&ChartOptions {
             preset: Preset::of(chart),
             hidden: view
                 .chart
@@ -156,12 +179,12 @@ pub fn read(kind: Kind, view: &View, choices: Option<&MapChoices>) -> Value {
 }
 
 fn read_map(overlays: &MapOverlays, choices: &MapChoices) -> Value {
-    json(&MapOptions {
+    to_json(&MapOptions {
         three_d: overlays.three_d,
         camera: Camera::of(choices.camera),
         style: choices.basemap,
         projection: Flatness::of(choices.projection),
-        colors: overlays.colors,
+        color_by: overlays.colors,
         scene: MapScene {
             buildings: choices.buildings,
             camera: overlays.camera,
@@ -197,7 +220,7 @@ struct MapOptions {
     camera: Camera,
     style: Basemap,
     projection: Flatness,
-    colors: ColorBy,
+    color_by: ColorBy,
     scene: MapScene,
     hud: MapHud,
     telemetry: Vec<Telemetry>,
@@ -207,7 +230,7 @@ impl MapOptions {
     fn split(self) -> (MapOverlays, MapChoices) {
         let overlays = MapOverlays {
             three_d: self.three_d,
-            colors: self.colors,
+            colors: self.color_by,
             legend: self.hud.legend,
             status: self.hud.status,
             telemetry: self.hud.telemetry,
@@ -253,7 +276,7 @@ struct MapHud {
     legend: bool,
 }
 
-/// Pairs of a name of JavaScript and a value of the player, both ways
+/// Pairs of a name of JavaScript and a value of the viewer, both ways
 macro_rules! names {
     ($name:ident, $of:ty, $to:ident, { $($js:literal => $variant:ident = $value:expr),* $(,)? }) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,6 +285,9 @@ macro_rules! names {
         }
 
         impl $name {
+            #[allow(dead_code)]
+            const ALL: &'static [$name] = &[$($name::$variant,)*];
+
             fn of(value: $of) -> Self {
                 $(if value == $value { return $name::$variant; })*
                 unreachable!("every value has its name")
@@ -355,8 +381,10 @@ mod tests {
             "hud": { "legend": false },
             "scene": false,
             "telemetry": ["wind", "height"],
+            "colorBy": "battery",
         });
         let (read, view) = round_trip(Kind::Map, given).unwrap();
+        assert_eq!(read["colorBy"], "battery");
         assert_eq!(read["threeD"], true);
         assert_eq!(read["camera"], "fpv");
         assert_eq!(read["projection"], "flat");
@@ -383,6 +411,30 @@ mod tests {
     }
 
     #[test]
+    fn a_flight_offers_what_it_has_values_for() {
+        use dronerefly_model::{Channel, FlightData, FlightLog, Series, Timeline};
+
+        let flight = FlightLog::new(FlightData {
+            timeline: Timeline::new(None, vec![0.0, 1.0]),
+            series: [(Channel::HeightAboveTakeoff, Series::F32(vec![0.0, 10.0]))].into(),
+            ..FlightData::default()
+        });
+        let available = available(&Channels {
+            flight: &flight,
+            ground: None,
+        });
+        let has = |list: &str, name: &str| {
+            let list = available[list].as_array().unwrap();
+            list.iter().any(|value| value == name)
+        };
+        assert!(has("views", "map") && has("views", "chart"));
+        assert!(!has("views", "proximity") && !has("views", "sticks"));
+        assert!(has("charts", "height") && !has("charts", "rtk"));
+        assert!(has("colorBy", "height") && has("colorBy", "time"));
+        assert!(!has("colorBy", "agl") && !has("colorBy", "battery"));
+    }
+
+    #[test]
     fn a_preset_is_the_chart_of_the_app() {
         let (read, view) = round_trip(
             Kind::Chart,
@@ -396,6 +448,7 @@ mod tests {
     #[test]
     fn what_isnt_an_option_is_refused() {
         assert!(round_trip(Kind::Map, json!({ "camera": "drone" })).is_err());
+        assert!(round_trip(Kind::Map, json!({ "colors": "speed" })).is_err());
         assert!(round_trip(Kind::Map, json!({ "hud": { "clock": true } })).is_err());
         assert!(round_trip(Kind::Attitude, json!({ "limit": 3 })).is_err());
         // The views of text are the host's, from the flight's data

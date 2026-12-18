@@ -1,5 +1,5 @@
 //! The classes wasm-bindgen gives JavaScript: what `js/index.js` writes the API of
-//! `PLAYER_API.d.ts` with. Options and settings go as JSON, merged and checked here.
+//! `VIEWER_API.d.ts` with. Options and settings go as JSON, merged and checked here.
 
 mod canvas;
 mod page;
@@ -18,7 +18,7 @@ use crate::settings;
 use page::{has_page, js_error, start, to_js, with_page, Gpu, Slot};
 
 fn destroyed() -> JsValue {
-    js_error("destroyed", "this player was destroyed")
+    js_error("destroyed", "this viewer was destroyed")
 }
 
 /// What JavaScript gave, as JSON: none for `undefined`
@@ -29,10 +29,13 @@ fn from_js(value: JsValue) -> Result<Value, JsValue> {
     serde_wasm_bindgen::from_value(value).map_err(|error| js_error("options", &error.to_string()))
 }
 
-/// A player: its flight, its clock and its views. The page's engine starts with the first.
-#[wasm_bindgen(js_name = createPlayer)]
-pub async fn create_player(given: JsValue) -> Result<Player, JsValue> {
-    let merged = options::merge(&settings::defaults(), &from_js(given)?);
+/// A viewer: its flight, its clock and its views. The page's engine starts with the first.
+#[wasm_bindgen(js_name = createViewer)]
+pub async fn create_viewer(given: JsValue) -> Result<Viewer, JsValue> {
+    let mut given = from_js(given)?;
+    let elevation =
+        settings::take_elevation(&mut given).map_err(|error| js_error("options", &error))?;
+    let merged = options::merge(&settings::defaults(), &given);
     let checked = settings::check(&merged).map_err(|error| js_error("options", &error))?;
     if !has_page() {
         // A panic says where in the console, before the trap
@@ -45,29 +48,32 @@ pub async fn create_player(given: JsValue) -> Result<Player, JsValue> {
         start(gpu);
     }
     let id = with_page(|page| {
-        let options = dronerefly_player::PlayerOptions {
+        let options = dronerefly_viewer::ViewerOptions {
             palettes: checked.palettes,
-            settings: dronerefly_player::Settings {
+            settings: dronerefly_viewer::Settings {
                 theme: checked.theme,
                 units: checked.units,
                 hide_serials: checked.hide_serials,
                 ..Default::default()
             },
-            map: checked.tiles,
+            map: dronerefly_viewer::panels::map::MapSources {
+                elevation,
+                ..checked.tiles
+            },
             export: false,
         };
-        let player = dronerefly_player::Player::new(&page.ctx, Default::default(), options);
-        page.add(player, merged, checked.shortcuts)
+        let viewer = dronerefly_viewer::Viewer::new(&page.ctx, Default::default(), options);
+        page.add(viewer, merged, checked.shortcuts)
     });
-    id.map(|id| Player { id }).ok_or_else(destroyed)
+    id.map(|id| Viewer { id }).ok_or_else(destroyed)
 }
 
 #[wasm_bindgen]
-pub struct Player {
+pub struct Viewer {
     id: u32,
 }
 
-impl Player {
+impl Viewer {
     fn with<R>(&self, f: impl FnOnce(&mut Slot) -> R) -> Result<R, JsValue> {
         with_page(|page| page.slot(self.id).map(f))
             .flatten()
@@ -76,7 +82,7 @@ impl Player {
 }
 
 #[wasm_bindgen]
-impl Player {
+impl Viewer {
     /// Replaces the flight with that of a `.refly`; `utc_offset` for a file that doesn't tell
     pub fn open(&self, refly: &[u8], utc_offset: Option<f64>) -> Result<(), JsValue> {
         let mut flight = dronerefly_parquet::read(refly).map_err(|error| {
@@ -91,14 +97,14 @@ impl Player {
             flight.meta.utc_offset = Some(offset.round() as i32);
         }
         self.with(|slot| {
-            slot.player.session.set_flight(Arc::new(flight));
+            slot.viewer.session.set_flight(Arc::new(flight));
             slot.all_due();
         })
     }
 
     pub fn close(&self) -> Result<(), JsValue> {
         self.with(|slot| {
-            slot.player.session.close_flight();
+            slot.viewer.session.close_flight();
             slot.all_due();
         })
     }
@@ -107,12 +113,12 @@ impl Player {
     pub fn call(&self, id: &str, params: JsValue) -> Result<JsValue, JsValue> {
         let call = Call::new(id, from_js(params)?);
         let result = self.with(|slot| {
-            let result = match slot.player.session.dispatch(call) {
+            let result = match slot.viewer.session.dispatch(call) {
                 Dispatched::Done(result) => {
-                    result.map_err(|e| js_error("command", &e.for_people()))
+                    result.map_err(|e| js_error("internal", &e.for_people()))
                 }
                 Dispatched::Work(_) => {
-                    Err(js_error("command", "this command doesn't answer at once"))
+                    Err(js_error("internal", "this command doesn't answer at once"))
                 }
             };
             slot.all_due();
@@ -123,32 +129,32 @@ impl Player {
 
     #[wasm_bindgen(getter, js_name = hasFlight)]
     pub fn has_flight(&self) -> bool {
-        self.with(|slot| slot.player.session.flight().is_some())
+        self.with(|slot| slot.viewer.session.flight().is_some())
             .unwrap_or(false)
     }
 
     #[wasm_bindgen(getter)]
     pub fn time(&self) -> f64 {
-        self.with(|slot| slot.player.session.playhead())
+        self.with(|slot| slot.viewer.session.playhead())
             .unwrap_or(0.0)
     }
 
     #[wasm_bindgen(getter)]
     pub fn playing(&self) -> bool {
-        self.with(|slot| slot.player.session.is_playing())
+        self.with(|slot| slot.viewer.session.is_playing())
             .unwrap_or(false)
     }
 
     #[wasm_bindgen(getter)]
     pub fn speed(&self) -> f64 {
-        self.with(|slot| slot.player.session.speed()).unwrap_or(1.0)
+        self.with(|slot| slot.viewer.session.speed()).unwrap_or(1.0)
     }
 
     /// `[from, to]`, or null
     #[wasm_bindgen(getter)]
     pub fn selection(&self) -> JsValue {
         let selection = self
-            .with(|slot| slot.player.session.selection())
+            .with(|slot| slot.viewer.session.selection())
             .ok()
             .flatten();
         selection.map_or(JsValue::NULL, |range| {
@@ -171,22 +177,18 @@ impl Player {
             let checked = settings::check(&merged).map_err(|error| js_error("options", &error))?;
             let before =
                 settings::check(&slot.settings).map_err(|error| js_error("options", &error))?;
-            if checked.tiles.elevation != before.tiles.elevation {
-                let message = "tiles.elevation is given to createPlayer only";
-                return Err(js_error("options", message));
-            }
-            let player = &mut slot.player;
-            player.set_theme(checked.theme);
-            player.set_units(checked.units);
-            player.set_hide_serials(checked.hide_serials);
+            let viewer = &mut slot.viewer;
+            viewer.set_theme(checked.theme);
+            viewer.set_units(checked.units);
+            viewer.set_hide_serials(checked.hide_serials);
             if checked.palettes != before.palettes {
-                player.set_palettes(&ctx, checked.palettes);
+                viewer.set_palettes(&ctx, checked.palettes);
             }
             if checked.tiles.imagery != before.tiles.imagery {
-                player.set_map_imagery(checked.tiles.imagery);
+                viewer.set_map_imagery(checked.tiles.imagery);
             }
             if checked.tiles.vector != before.tiles.vector {
-                player.set_map_vector(checked.tiles.vector);
+                viewer.set_map_vector(checked.tiles.vector);
             }
             slot.shortcuts = checked.shortcuts;
             slot.settings = merged;
@@ -243,26 +245,20 @@ impl Player {
         if !(factor.is_finite() && factor > 0.0) {
             return Err(js_error("options", "the factor is a number above 0"));
         }
-        // The player's factor is that of the distance
+        // The viewer's factor is that of the distance
         self.map(view, |map| map.zoom_by(1.0 / factor))
     }
 
-    /// Whether a view of this kind and options would have something to show of the flight
-    pub fn has(&self, kind: &str, given: JsValue) -> Result<bool, JsValue> {
-        let Some(of_kind) = Kind::from_name(kind) else {
-            return Err(js_error("options", &format!("no view `{kind}`")));
-        };
-        let merged = options::merge(&of_kind.defaults(), &from_js(given)?);
-        let checked =
-            options::check(of_kind, &merged).map_err(|error| js_error("options", &error))?;
-        let pane = checked.pane(of_kind);
-        self.with(|slot| {
-            let flight = slot.player.session.flight();
-            flight.is_some() && pane.has_data(flight.map(|flight| &**flight))
+    /// What the flight and its ground can show, for the host's menus: null with no flight
+    #[wasm_bindgen(getter)]
+    pub fn available(&self) -> Result<JsValue, JsValue> {
+        self.with(|slot| match slot.viewer.session.channels() {
+            Some(channels) => to_js(&options::available(&channels)),
+            None => JsValue::NULL,
         })
     }
 
-    /// What hears the player's events, called with their type and value: one at a time
+    /// What hears the viewer's events, called with their type and value: one at a time
     #[wasm_bindgen(js_name = onEvent)]
     pub fn on_event(&self, listener: Option<js_sys::Function>) -> Result<(), JsValue> {
         self.with(|slot| slot.listener = listener)
@@ -274,18 +270,18 @@ impl Player {
     }
 }
 
-impl Player {
+impl Viewer {
     fn map(
         &self,
         view: u32,
-        f: impl FnOnce(&mut dronerefly_player::panels::map::MapView),
+        f: impl FnOnce(&mut dronerefly_viewer::panels::map::MapView),
     ) -> Result<(), JsValue> {
         self.with(|slot| {
             let canvas = slot.canvases.iter().find(|canvas| canvas.id == view);
             let Some(id) = canvas.filter(|c| c.kind == Kind::Map).map(|c| c.view_id()) else {
                 return;
             };
-            if let Some(map) = slot.player.map_mut(id) {
+            if let Some(map) = slot.viewer.map_mut(id) {
                 f(map);
             }
             slot.all_due();

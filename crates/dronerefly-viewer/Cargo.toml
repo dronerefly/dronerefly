@@ -1,5 +1,5 @@
 [package]
-name = "dronerefly-player"
+name = "dronerefly-viewer"
 version = "0.1.0"
 description = "Views of a flight as a widget that an app embeds: map, charts, instruments, lists and timeline, on egui"
 authors.workspace = true
@@ -36,7 +36,7 @@ wasm-bindgen-futures.workspace = true
 ehttp = "0.7"
 
 [dev-dependencies]
-# The flight of a real log, for the tests: the player reads no log
+# The flight of a real log, for the tests: the viewer reads no log
 dronerefly-import.workspace = true
 # The tests await the session's calls on every target
 pollster.workspace = true

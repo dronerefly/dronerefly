@@ -6,11 +6,11 @@
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
 
 use crate::key::{self, Stored};
-use dronerefly_player::panels::map::{MapSources, Projection, TileServer};
-use dronerefly_player::theme;
-use dronerefly_player::ui::icons::{self, Icon};
-use dronerefly_player::ui::widgets::{self, Kind};
-use dronerefly_player::units::Units;
+use dronerefly_viewer::panels::map::{MapSources, Projection, TileServer};
+use dronerefly_viewer::theme;
+use dronerefly_viewer::ui::icons::{self, Icon};
+use dronerefly_viewer::ui::widgets::{self, Kind};
+use dronerefly_viewer::units::Units;
 
 /// Where the key stands
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,11 +1,12 @@
-//! What every view of a player follows, as JavaScript writes it: merged over the current
-//! settings and checked, as the options of the views
+//! What every view of a viewer follows, as JavaScript writes it: merged over the current
+//! settings and checked, as the options of the views. The elevation is apart: given to
+//! `createViewer` only, as the ground it makes is that of every flight opened.
 
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
-use dronerefly_player::panels::map::{MapSources, Schema, TileServer};
-use dronerefly_player::theme::{Choice, Palette, Palettes, DARK, LIGHT};
-use dronerefly_player::units::Units;
+use dronerefly_viewer::panels::map::{MapSources, Schema, TileServer};
+use dronerefly_viewer::theme::{Choice, Palette, Palettes, DARK, LIGHT};
+use dronerefly_viewer::units::Units;
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -74,7 +75,7 @@ fn color(hex: &str) -> Result<Color32, String> {
 }
 
 impl Overrides {
-    /// Over one of the player's
+    /// Over one of the viewer's
     fn over(&self, mut palette: Palette) -> Result<Palette, String> {
         let set = |to: &mut Color32, hex: &Option<String>| -> Result<(), String> {
             if let Some(hex) = hex {
@@ -107,7 +108,6 @@ impl Overrides {
 #[serde(deny_unknown_fields)]
 struct Tiles {
     imagery: Option<Server>,
-    elevation: Option<Server>,
     vector: Option<Server>,
 }
 
@@ -182,7 +182,6 @@ pub fn defaults() -> Value {
         units: Units::Metric,
         tiles: Tiles {
             imagery: tiles.imagery.as_ref().map(Server::of),
-            elevation: tiles.elevation.as_ref().map(Server::of),
             vector: tiles.vector.as_ref().map(Server::of),
         },
         hide_serials: false,
@@ -191,7 +190,23 @@ pub fn defaults() -> Value {
     serde_json::to_value(settings).unwrap_or_default()
 }
 
-/// Checks settings merged: why not, for the host
+/// The elevation's server taken out of what `createViewer` was given: ours when left out, none
+/// for null
+pub fn take_elevation(given: &mut Value) -> Result<Option<TileServer>, String> {
+    let taken = given
+        .as_object_mut()
+        .and_then(|given| given.remove("elevation"));
+    match taken {
+        None => Ok(MapSources::default().elevation),
+        Some(Value::Null) => Ok(None),
+        Some(server) => {
+            let server: Server = serde_json::from_value(server).map_err(|e| e.to_string())?;
+            Ok(Some(server.server()))
+        }
+    }
+}
+
+/// Checks settings merged: why not, for the host. Their tiles have no elevation, which is apart.
 pub fn check(settings: &Value) -> Result<Checked, String> {
     let settings: Settings =
         serde_json::from_value(settings.clone()).map_err(|error| error.to_string())?;
@@ -200,18 +215,14 @@ pub fn check(settings: &Value) -> Result<Checked, String> {
         dark: dark.map_or(Ok(DARK), |colors| colors.over(DARK))?,
         light: light.map_or(Ok(LIGHT), |colors| colors.over(LIGHT))?,
     };
-    let Tiles {
-        imagery,
-        elevation,
-        vector,
-    } = settings.tiles;
+    let Tiles { imagery, vector } = settings.tiles;
     Ok(Checked {
         theme: settings.theme,
         palettes,
         units: settings.units,
         tiles: MapSources {
             imagery: imagery.map(Server::server),
-            elevation: elevation.map(Server::server),
+            elevation: None,
             vector: vector.map(Server::server),
         },
         hide_serials: settings.hide_serials,
@@ -231,10 +242,12 @@ mod tests {
     }
 
     #[test]
-    fn the_defaults_are_the_players() {
+    fn the_defaults_are_the_views() {
         let checked = given(json!({})).unwrap();
         assert_eq!(checked.theme, Choice::System);
-        assert_eq!(checked.tiles, MapSources::default());
+        let tiles = MapSources::default();
+        assert_eq!(checked.tiles.imagery, tiles.imagery);
+        assert_eq!(checked.tiles.vector, tiles.vector);
         assert_eq!(checked.palettes, Palettes::default());
         assert!(!checked.shortcuts && !checked.hide_serials);
     }
@@ -259,8 +272,27 @@ mod tests {
         let checked = given(json!({ "tiles": { "imagery": server, "vector": null } })).unwrap();
         let imagery = checked.tiles.imagery.unwrap();
         assert_eq!((imagery.tile_size, imagery.max_zoom), (256, 19));
-        assert!(checked.tiles.vector.is_none() && checked.tiles.elevation.is_some());
+        assert!(checked.tiles.vector.is_none());
         assert!(given(json!({ "units": "feet" })).is_err());
         assert!(given(json!({ "zoom": 2 })).is_err());
+    }
+
+    #[test]
+    fn the_elevation_is_given_apart_from_the_settings() {
+        let server = json!({ "url": "https://dem/{z}/{x}/{y}.png", "credit": "Dem" });
+        let mut created = json!({ "theme": "dark", "elevation": server });
+        let elevation = take_elevation(&mut created).unwrap().unwrap();
+        assert_eq!(elevation.url, "https://dem/{z}/{x}/{y}.png");
+        assert_eq!(created, json!({ "theme": "dark" }));
+        assert!(take_elevation(&mut json!({ "elevation": null }))
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            take_elevation(&mut json!({})).unwrap(),
+            MapSources::default().elevation
+        );
+        // Not a setting: set() refuses it
+        assert!(given(json!({ "elevation": server })).is_err());
+        assert!(given(json!({ "tiles": { "elevation": server } })).is_err());
     }
 }

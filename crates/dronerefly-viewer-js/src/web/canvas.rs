@@ -1,5 +1,5 @@
 //! The input of a canvas: its pointer, wheel, keys and focus as egui's events, its size and
-//! whether it is on screen. The player takes nothing of the page but its canvases.
+//! whether it is on screen. The viewer takes nothing of the page but its canvases.
 
 use egui::{Event, Modifiers, PointerButton, Pos2, TouchDeviceId, TouchId, TouchPhase};
 use wasm_bindgen::prelude::*;
@@ -38,13 +38,13 @@ const EVENTS: [&str; 13] = [
 ];
 
 impl Listeners {
-    pub fn new(element: &HtmlCanvasElement, player: u32, view: u32) -> Result<Self, JsValue> {
+    pub fn new(element: &HtmlCanvasElement, viewer: u32, view: u32) -> Result<Self, JsValue> {
         let mut events = Vec::new();
         for name in EVENTS {
             let listener = Listener::new(move |event: web_sys::Event| {
                 let handled = with_page(|page| {
                     let mac = page.mac;
-                    let canvas = page.canvas(player, view)?;
+                    let canvas = page.canvas(viewer, view)?;
                     handle(canvas, name, &event, mac);
                     canvas.due = true;
                     Some(())
@@ -64,13 +64,13 @@ impl Listeners {
             events.push((name, listener));
         }
         let resized = Closure::<dyn FnMut(js_sys::Array)>::new(move |_| {
-            due(player, view, None);
+            due(viewer, view, None);
         });
         let shown = Closure::<dyn FnMut(js_sys::Array)>::new(move |entries: js_sys::Array| {
             let last = entries.iter().last();
             let entry = last.and_then(|e| e.dyn_into::<web_sys::IntersectionObserverEntry>().ok());
             if let Some(entry) = entry {
-                due(player, view, Some(entry.is_intersecting()));
+                due(viewer, view, Some(entry.is_intersecting()));
             }
         });
         let resize = ResizeObserver::new(resized.as_ref().unchecked_ref())?;
@@ -106,9 +106,9 @@ impl Listeners {
 }
 
 /// A canvas drawn again: resized, or shown or hidden
-fn due(player: u32, view: u32, visible: Option<bool>) {
+fn due(viewer: u32, view: u32, visible: Option<bool>) {
     let shown = with_page(|page| {
-        let canvas = page.canvas(player, view)?;
+        let canvas = page.canvas(viewer, view)?;
         if let Some(visible) = visible {
             canvas.visible = visible;
         }

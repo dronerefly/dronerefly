@@ -4,12 +4,12 @@
 use std::sync::Arc;
 
 use dronerefly_convert::{DjiApi, Export, Format, KeychainProvider, NoKeychains, Source};
-use dronerefly_player::jobs::{Ended, Jobs};
-#[cfg(not(target_arch = "wasm32"))]
-use dronerefly_player::panels::map::{MapSources, TileServer};
-use dronerefly_player::ui::widgets::Tone;
-use dronerefly_player::Event;
 use dronerefly_session::{Call, Session};
+use dronerefly_viewer::jobs::{Ended, Jobs};
+#[cfg(not(target_arch = "wasm32"))]
+use dronerefly_viewer::panels::map::{MapSources, TileServer};
+use dronerefly_viewer::ui::widgets::Tone;
+use dronerefly_viewer::Event;
 use serde_json::json;
 
 use crate::key::{self, Key};
@@ -53,7 +53,7 @@ pub const SETTINGS: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Comma);
 
 pub struct ViewerApp {
-    /// The open flight's player and the layouts its views are in
+    /// The open flight's viewer and the layouts its views are in
     pub workspace: Workspace,
     /// The top bar as the window's title bar
     pub title_bar: crate::window::TitleBar,
@@ -133,7 +133,7 @@ fn launch_state(mut state: State) -> State {
     use std::env::var_os;
 
     if let Some(units) =
-        var_os("VIEWER_UNITS").and_then(|u| dronerefly_player::units::Units::from_name(u.to_str()?))
+        var_os("VIEWER_UNITS").and_then(|u| dronerefly_viewer::units::Units::from_name(u.to_str()?))
     {
         state.units = units;
     }
@@ -144,33 +144,33 @@ fn launch_state(mut state: State) -> State {
     // The world far out flat, in Mercator, or on the globe
     if let Some(projection) = var_os("VIEWER_PROJECTION") {
         state.map_projection = if projection == "mercator" {
-            dronerefly_player::panels::map::Projection::Mercator
+            dronerefly_viewer::panels::map::Projection::Mercator
         } else {
-            dronerefly_player::panels::map::Projection::Globe
+            dronerefly_viewer::panels::map::Projection::Globe
         };
     }
     // The land as a map, or as aerial imagery
     if let Some(basemap) = var_os("VIEWER_BASEMAP") {
         state.map_basemap = if basemap == "map" {
-            dronerefly_player::panels::map::Basemap::Map
+            dronerefly_viewer::panels::map::Basemap::Map
         } else {
-            dronerefly_player::panels::map::Basemap::Satellite
+            dronerefly_viewer::panels::map::Basemap::Satellite
         };
     }
     // The telemetry under the map, in its order, by the values' ids: `height,agl,wind`
     if let Some(values) = var_os("VIEWER_TELEMETRY").and_then(|v| v.into_string().ok()) {
         state.map_telemetry = values
             .split(',')
-            .filter_map(dronerefly_player::panels::map::MapValue::from_id)
+            .filter_map(dronerefly_viewer::panels::map::MapValue::from_id)
             .collect();
     }
     // The 3D camera: free, follow, fpv or pilot
     if let Some(camera) = var_os("VIEWER_CAMERA").and_then(|c| c.into_string().ok()) {
         state.map_camera = match camera.as_str() {
-            "follow" => dronerefly_player::panels::map::MapCamera::Follow,
-            "fpv" => dronerefly_player::panels::map::MapCamera::Fpv,
-            "pilot" => dronerefly_player::panels::map::MapCamera::Pilot,
-            _ => dronerefly_player::panels::map::MapCamera::Free,
+            "follow" => dronerefly_viewer::panels::map::MapCamera::Follow,
+            "fpv" => dronerefly_viewer::panels::map::MapCamera::Fpv,
+            "pilot" => dronerefly_viewer::panels::map::MapCamera::Pilot,
+            _ => dronerefly_viewer::panels::map::MapCamera::Free,
         };
     }
     // Layouts by template name, `empty` for an empty one, the last one open
@@ -202,7 +202,7 @@ fn launch_state(mut state: State) -> State {
             all_panes_must_have_tabs: true,
             ..Default::default()
         });
-        let pane = dronerefly_player::panels::Pane::from(pane);
+        let pane = dronerefly_viewer::panels::Pane::from(pane);
         if let Some(group) = crate::docking::find(&layout.tree, pane)
             .and_then(|tile| layout.tree.tiles.parent_of(tile))
         {
@@ -211,7 +211,7 @@ fn launch_state(mut state: State) -> State {
         }
     }
     if let Some(choice) = var_os("VIEWER_THEME")
-        .and_then(|t| dronerefly_player::theme::Choice::from_name(t.to_str()?))
+        .and_then(|t| dronerefly_viewer::theme::Choice::from_name(t.to_str()?))
     {
         state.theme = choice;
     }
@@ -235,7 +235,7 @@ impl ViewerApp {
         #[cfg(not(target_arch = "wasm32"))]
         let map = launch_map(map);
         // The 3D scene draws with wgpu, which eframe always uses here
-        dronerefly_player::install_map_renderer(cc.wgpu_render_state.as_ref());
+        dronerefly_viewer::install_map_renderer(cc.wgpu_render_state.as_ref());
         let mut app = ViewerApp {
             workspace: Workspace::new(&cc.egui_ctx, Session::new(), state, map),
             activity: None,
@@ -318,8 +318,8 @@ impl ViewerApp {
     fn set_mapbox(&mut self, token: Option<String>) {
         self.settings.mapbox = token;
         let sources = self.settings.map_sources();
-        self.workspace.player.set_map_imagery(sources.imagery);
-        self.workspace.player.set_map_vector(sources.vector);
+        self.workspace.viewer.set_map_imagery(sources.imagery);
+        self.workspace.viewer.set_map_vector(sources.vector);
         self.save_now = true;
     }
 
@@ -387,14 +387,14 @@ impl ViewerApp {
 
     /// Runs a command of the playback, its error told to the user
     fn dispatch(&mut self, call: Call) {
-        if let Some(Err(error)) = self.workspace.player.execute(call) {
+        if let Some(Err(error)) = self.workspace.viewer.execute(call) {
             self.workspace.toast(error.for_people(), Tone::Error);
         }
     }
 
     /// Names the window after the open flight, else after the app
     fn name_window(&mut self, ctx: &egui::Context) {
-        let title = match self.workspace.player.session.flight() {
+        let title = match self.workspace.viewer.session.flight() {
             Some(flight) => {
                 let name = crate::workspace::title(flight);
                 match flight.summary.start {
@@ -420,12 +420,12 @@ impl ViewerApp {
 
     /// Makes an export off the UI thread: the serial numbers are left out when they are hidden
     fn make(&mut self, mut export: Export) {
-        let player = &self.workspace.player;
-        let Some(flight) = player.session.flight().cloned() else {
+        let viewer = &self.workspace.viewer;
+        let Some(flight) = viewer.session.flight().cloned() else {
             return;
         };
-        let ground = player.session.ground().cloned();
-        export.serials = !player.settings().hide_serials;
+        let ground = viewer.session.ground().cloned();
+        export.serials = !viewer.settings().hide_serials;
         let format = export.format;
         let name = format.file_name(self.flight_name.as_deref().unwrap_or_default());
         self.activity = Some(format!("Exporting {}", format.title()));
@@ -442,7 +442,7 @@ impl ViewerApp {
     }
 
     pub fn is_busy(&self) -> bool {
-        self.jobs.is_busy() || self.workspace.player.is_busy()
+        self.jobs.is_busy() || self.workspace.viewer.is_busy()
     }
 
     fn open(&mut self, source: Source) {
@@ -459,7 +459,7 @@ impl ViewerApp {
         self.activity = None;
         match opened {
             Ok(flights::Opened::Flight(flight)) => {
-                self.workspace.player.session.set_flight(flight);
+                self.workspace.viewer.session.set_flight(flight);
                 self.flight_name = Some(source.name);
                 if let Some(t) = self.open_at.take() {
                     self.dispatch(Call::new("playback_seek", json!({ "t": t })));
@@ -612,9 +612,9 @@ impl ViewerApp {
     /// What the menu bar shows: the flight's layouts, its map and its playback
     #[cfg(target_os = "macos")]
     fn menu_state(&mut self) -> crate::menu::MenuState {
-        let flight = self.workspace.player.session.flight().is_some();
+        let flight = self.workspace.viewer.session.flight().is_some();
         let layouts = &self.workspace.layouts;
-        let settings = self.workspace.player.settings();
+        let settings = self.workspace.viewer.settings();
         let mut map = self.workspace.map_overlays();
         crate::menu::MenuState {
             flight,
@@ -625,8 +625,8 @@ impl ViewerApp {
             camera: settings.map.camera,
             overlays: crate::menu::OVERLAYS.map(|(_, shown)| *shown(&mut map)),
             units: settings.units,
-            playing: self.workspace.player.session.is_playing(),
-            speed: self.workspace.player.session.speed(),
+            playing: self.workspace.viewer.session.is_playing(),
+            speed: self.workspace.viewer.session.speed(),
         }
     }
 
@@ -638,7 +638,7 @@ impl ViewerApp {
         const SKIP: f64 = 10.0;
         let direction =
             |sign: i8| json!({ "direction": if sign < 0 { "previous" } else { "next" } });
-        let session = &self.workspace.player.session;
+        let session = &self.workspace.viewer.session;
         let call = match command {
             Command::About => {
                 self.about = true;
@@ -648,14 +648,14 @@ impl ViewerApp {
             Command::Open => return self.pick(),
             Command::Export(format) => return self.export(format),
             Command::Quit => return ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            Command::Units(units) => return self.workspace.player.set_units(units),
+            Command::Units(units) => return self.workspace.viewer.set_units(units),
             Command::Layout(index) => return self.workspace.layouts.open(index),
             Command::ThreeD => {
                 let three_d = !self.workspace.map_overlays().three_d;
                 let layout = self.workspace.layouts.active_mut();
                 return layout.change_maps(|map| map.three_d = three_d);
             }
-            Command::Camera(camera) => return self.workspace.player.set_map_camera(camera),
+            Command::Camera(camera) => return self.workspace.viewer.set_map_camera(camera),
             Command::Overlay(index) => {
                 let (_, shown) = OVERLAYS[index];
                 let on = !*shown(&mut self.workspace.map_overlays());
@@ -671,7 +671,7 @@ impl ViewerApp {
             Command::Event(sign) => Call::new("playback_step_event", direction(sign)),
             Command::FlightMode(sign) => Call::new("playback_step_flight_mode", direction(sign)),
             Command::Speed(index) => {
-                let (speed, _) = dronerefly_player::SPEEDS[index];
+                let (speed, _) = dronerefly_viewer::SPEEDS[index];
                 Call::new("playback_set_speed", json!({ "speed": speed }))
             }
             Command::Start => Call::new("playback_seek", json!({ "t": session.start() })),
@@ -711,7 +711,7 @@ impl ViewerApp {
                 screenshot.window = None;
             }
         }
-        if self.jobs.is_busy() || self.workspace.player.is_busy() {
+        if self.jobs.is_busy() || self.workspace.viewer.is_busy() {
             screenshot.settled_since = None;
             return;
         }
@@ -722,7 +722,7 @@ impl ViewerApp {
         }
         if let Some(factor) = screenshot.zoom.take() {
             screenshot.settled_since = None;
-            self.workspace.player.zoom_maps(factor);
+            self.workspace.viewer.zoom_maps(factor);
             ctx.request_repaint();
             return;
         }
@@ -788,7 +788,7 @@ struct Screenshot {
 
 impl eframe::App for ViewerApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.workspace.player.begin_frame(ctx);
+        self.workspace.viewer.begin_frame(ctx);
         for ended in self.jobs.poll() {
             self.ended(ended);
         }

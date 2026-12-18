@@ -1,4 +1,4 @@
-//! What every host of the player does with logs, done once: a log of any format becomes a flight
+//! What every host of the viewer does with logs, done once: a log of any format becomes a flight
 //! of the model, with the hash of its file and its local time, and a flight becomes a file of
 //! another format. The app, the package `@dronerefly/convert` and a server share it.
 //!
