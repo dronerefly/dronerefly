@@ -274,7 +274,7 @@ impl Slot {
         let current = self.read(id).ok_or("this view was unmounted")?;
         let canvas = self.canvas(id).ok_or("this view was unmounted")?;
         let kind = canvas.kind;
-        let checked = options::check(kind, &options::merge(&current, given))?;
+        let checked = options::check(kind, &options::over(kind, &current, given)?)?;
         let view_id = canvas.view.id();
         canvas.set_wheel(checked.wheel());
         let choices = checked.write(kind, &mut canvas.view);
@@ -393,7 +393,7 @@ impl Page {
         {
             return Err("this canvas already shows a view".into());
         }
-        let checked = options::check(kind, &options::merge(&kind.defaults(), given))?;
+        let checked = options::check(kind, &options::over(kind, &kind.defaults(), given)?)?;
         let wheel = checked.wheel();
         let mut view = View::new(checked.pane(kind));
         let choices = checked.write(kind, &mut view);

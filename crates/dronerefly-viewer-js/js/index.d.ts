@@ -110,11 +110,11 @@ export interface View<K extends ViewKind> {
   readonly kind: K;
   readonly canvas: HTMLCanvasElement;
   /** Every option, with its default if not given: plain JSON, to create the view again as it is */
-  readonly options: Resolved<ViewOptions[K]>;
+  readonly options: K extends "chart" ? ResolvedChart : Resolved<ViewOptions[K]>;
   /** Merged over the current ones */
   set(options: ViewOptions[K]): void;
   /** The user changed an option with the view's own controls */
-  on(event: "change", listener: (options: Resolved<ViewOptions[K]>) => void): () => void;
+  on(event: "change", listener: (options: K extends "chart" ? ResolvedChart : Resolved<ViewOptions[K]>) => void): () => void;
   /** Leaves the canvas to the page */
   destroy(): void;
 }
@@ -221,15 +221,57 @@ export type TelemetryValue =
   | "height" | "distance" | "verticalSpeed" | "horizontalSpeed" | "vps" | "agl"
   | "altitude" | "flown" | "speed" | "heading" | "wind" | "voltage";
 
-/** A chart of the viewer. The lines of the host's own, their scale and zones come later. */
-export interface ChartOptions {
-  /** "height" by default */
-  preset?: ChartPreset;
+/** One component for every chart: it draws a preset, retouched or not, or lines of the host's. Giving one
+ * drops the other; giving both is refused. */
+export type ChartOptions = ChartLook & (
+  | {
+      /** "height" by default */
+      preset?: ChartPreset;
+      lines?: undefined;
+    }
+  | {
+      /** A channel, or a channel and how it is drawn. The lines share a scale by unit, the first on the
+       * left, the second on the right: a third unit is only named above the chart. */
+      lines: readonly (ChannelId | ChartLine)[];
+      preset?: undefined;
+    }
+);
+
+/** A chart's options as read: its preset or its lines, and the rest in full */
+export type ResolvedChart = Resolved<ChartLook> & (
+  | { readonly preset: ChartPreset; readonly lines?: undefined }
+  | { readonly lines: readonly (ChannelId | ChartLine)[]; readonly preset?: undefined }
+);
+
+/** What a chart of a preset or of lines has alike */
+export interface ChartLook {
+  /** The bounds of the left scale, in SI units whatever the units shown: a missing one follows the values */
+  range?: { readonly min?: number | null; readonly max?: number | null } | null;
+  /** Bands behind the lines, on the left scale, in place of the preset's. In SI units, as `range`. */
+  zones?: readonly ChartZone[] | null;
   /** The lines the user hid, by channel */
   hidden?: readonly ChannelId[];
+  /** The names and values above the lines, where a click hides one. True by default. */
+  legend?: boolean;
   /** What the wheel does over the view: it zooms "always", by default, or only with Ctrl or Cmd held or a
    * pinch, for a page that scrolls ("modifier"), or "never". Unless "always", a finger scrolls the page too. */
   wheel?: Wheel;
+}
+
+export interface ChartLine {
+  channel: ChannelId;
+  /** The channel's by default */
+  label?: string;
+  /** "#rgb", "#rrggbb" or "#rrggbbaa"; the next of the palette by default, which follows the theme */
+  color?: string;
+  /** "solid" by default; "area" is filled down to the bottom */
+  style?: "solid" | "thin" | "area";
+}
+
+export interface ChartZone {
+  from: number;
+  to: number;
+  tone: "caution" | "danger";
 }
 
 export type ChartPreset =

@@ -14,7 +14,7 @@ pub struct Channels<'a> {
 impl<'a> Channels<'a> {
     /// The log that has a channel: the flight's, else the ground's. What was recorded is never
     /// replaced by what is computed
-    fn log(&self, channel: Channel) -> &'a FlightLog {
+    pub fn log(&self, channel: Channel) -> &'a FlightLog {
         self.ground
             .filter(|ground| !self.flight.has(channel) && ground.has(channel))
             .unwrap_or(self.flight)

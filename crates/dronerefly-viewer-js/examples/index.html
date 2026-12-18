@@ -57,7 +57,7 @@
   <ol id="events"></ol>
 </main>
 <p>Each view is a canvas of this page, laid out by its CSS; one engine draws them all. The buttons, the list of events and
-the menus are the page's, in HTML. The views' options are saved in the page's storage whenever the user changes them: reload to see them back. Scroll down: the views off screen aren't drawn, and the wheel over a view scrolls the page: it zooms with Ctrl or Cmd held, as the menu of the wheel says.</p>
+the menus are the page's, in HTML. The views' options are saved in the page's storage whenever the user changes them: reload to see them back. Scroll down: the views off screen aren't drawn, and the wheel over a view scrolls the page: it zooms with Ctrl or Cmd held, as the menu of the wheel says. The chart down there is of the page's own lines, on two scales.</p>
 <div class="far"><canvas id="speed"></canvas></div>
 <footer>
   <output id="clock">0:00 / 0:00</output>
@@ -75,7 +75,13 @@ the menus are the page's, in HTML. The views' options are saved in the page's st
     attitude: ["attitude"],
     height: ["chart", { preset: "height", wheel: "modifier" }],
     second: ["chart", { preset: "battery", wheel: "modifier" }],
-    speed: ["chart", { preset: "speed", wheel: "modifier" }],
+    // A chart of the page's own lines: the height on the left, the charge on the right, a band near
+    // the ground
+    speed: ["chart", {
+      lines: ["height_above_takeoff", { channel: "battery_charge_level", label: "Charge", color: "#ffb020", style: "area" }],
+      zones: [{ from: 0, to: 5, tone: "caution" }],
+      wheel: "modifier",
+    }],
   };
   const saved = JSON.parse(localStorage.getItem("dronerefly-layout") ?? "{}");
 

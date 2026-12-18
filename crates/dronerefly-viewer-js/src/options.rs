@@ -6,7 +6,9 @@
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
 use dronerefly_session::Channels;
-use dronerefly_viewer::panels::charts::{Chart, ChartOptions as Hidden};
+use dronerefly_viewer::panels::charts::{
+    Chart, ChartOptions as Drawn, LineSpec, LineStyle, Tone, ValueRange, Zone,
+};
 use dronerefly_viewer::panels::map::{
     Basemap, ColorBy, MapCamera, MapChoices, MapControls, MapOverlays, MapValue, Projection, Shown,
 };
@@ -49,8 +51,12 @@ impl Kind {
                 Wheel::default(),
             ),
             Kind::Chart => to_json(&ChartOptions {
-                preset: Preset::Height,
+                preset: Some(Preset::Height),
+                lines: None,
+                range: None,
+                zones: None,
                 hidden: Vec::new(),
+                legend: true,
                 wheel: Wheel::default(),
             }),
             Kind::States => to_json(&StatesOptions {
@@ -63,6 +69,35 @@ impl Kind {
 
 fn to_json(options: &impl Serialize) -> Value {
     serde_json::to_value(options).unwrap_or_default()
+}
+
+/// Options given over a view's: merged, but a chart's preset and lines are two ways to say what it
+/// draws, so that one given drops the other
+pub fn over(kind: Kind, current: &Value, given: &Value) -> Result<Value, String> {
+    let mut current = current.clone();
+    if let (Kind::Chart, Value::Object(given), Value::Object(current)) = (kind, given, &mut current)
+    {
+        if let Some(key) = ["preset", "lines"]
+            .into_iter()
+            .find(|key| given.get(*key).is_some_and(Value::is_null))
+        {
+            return Err(format!(
+                "a chart's {key} can't be null: give a preset or lines"
+            ));
+        }
+        let has = |key: &str| given.contains_key(key);
+        match (has("preset"), has("lines")) {
+            (true, true) => return Err("a chart has a preset or lines, not both".to_owned()),
+            (true, false) => {
+                current.remove("lines");
+            }
+            (false, true) => {
+                current.remove("preset");
+            }
+            (false, false) => {}
+        }
+    }
+    Ok(merge(&current, given))
 }
 
 /// `given` over `current`: an object over an object is merged, a boolean over an object of
@@ -145,7 +180,7 @@ impl Wheel {
 /// Options checked, ready to write into a view
 pub enum Checked {
     Map(MapOverlays, MapChoices, Wheel),
-    Chart(Chart, Hidden, Wheel),
+    Chart(Chart, Drawn, Wheel),
     States(Wheel),
     None,
 }
@@ -162,10 +197,9 @@ pub fn check(kind: Kind, options: &Value) -> Result<Checked, String> {
         }
         Kind::Chart => {
             let chart: ChartOptions = serde_json::from_value(options.clone()).map_err(error)?;
-            let hidden = Hidden {
-                hidden: chart.hidden.into_iter().collect(),
-            };
-            Checked::Chart(chart.preset.chart(), hidden, chart.wheel)
+            let wheel = chart.wheel;
+            let (pane, drawn) = chart.split()?;
+            Checked::Chart(pane, drawn, wheel)
         }
         Kind::States => {
             let states: StatesOptions = serde_json::from_value(options.clone()).map_err(error)?;
@@ -209,7 +243,7 @@ impl Checked {
                 view.map = Some(overlays);
                 return Some(choices);
             }
-            Checked::Chart(_, hidden, _) => view.chart = Some(hidden),
+            Checked::Chart(_, drawn, _) => view.chart = Some(drawn),
             Checked::States(_) | Checked::None => {}
         }
         None
@@ -224,14 +258,10 @@ pub fn read(kind: Kind, view: &View, choices: Option<&MapChoices>, wheel: Wheel)
             let overlays = view.map.unwrap_or_default();
             read_map(&overlays, &choices.cloned().unwrap_or_default(), wheel)
         }
-        (Kind::Chart, Pane::Chart(chart)) => to_json(&ChartOptions {
-            preset: Preset::of(chart),
-            hidden: view
-                .chart
-                .as_ref()
-                .map_or_else(Vec::new, |options| options.hidden.iter().cloned().collect()),
-            wheel,
-        }),
+        (Kind::Chart, Pane::Chart(chart)) => {
+            let drawn = view.chart.clone().unwrap_or_default();
+            to_json(&ChartOptions::of(chart, drawn, wheel))
+        }
         (Kind::States, _) => to_json(&StatesOptions { wheel }),
         (kind, _) => kind.defaults(),
     }
@@ -459,9 +489,190 @@ names!(Preset, Chart, chart, {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ChartOptions {
-    preset: Preset,
+    /// What the chart draws: a preset, or lines
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preset: Option<Preset>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lines: Option<Vec<GivenLine>>,
+    range: Option<GivenRange>,
+    zones: Option<Vec<GivenZone>>,
     hidden: Vec<String>,
+    legend: bool,
     wheel: Wheel,
+}
+
+/// A line: its channel alone, or with how it is drawn
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum GivenLine {
+    Channel(String),
+    Drawn(LineObject),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LineObject {
+    channel: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    style: Option<LineStyle>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GivenRange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GivenZone {
+    from: f64,
+    to: f64,
+    tone: Tone,
+}
+
+impl ChartOptions {
+    /// The chart, and what its view draws: why not, for the host
+    fn split(self) -> Result<(Chart, Drawn), String> {
+        let lines: Option<Vec<LineSpec>> = self
+            .lines
+            .map(|lines| lines.into_iter().map(GivenLine::spec).collect())
+            .transpose()?;
+        let chart = match (self.preset, &lines) {
+            (Some(_), Some(_)) => return Err("a chart has a preset or lines, not both".to_owned()),
+            (Some(preset), None) => preset.chart(),
+            (None, Some(lines)) if !lines.is_empty() => Chart::Lines,
+            (None, Some(_)) => return Err("a chart's lines can't be none".to_owned()),
+            (None, None) => return Err("a chart has a preset or lines".to_owned()),
+        };
+        let range = self.range.map(|range| ValueRange {
+            min: range.min,
+            max: range.max,
+        });
+        if let Some(ValueRange {
+            min: Some(min),
+            max: Some(max),
+        }) = range
+        {
+            if min >= max {
+                return Err(format!("the range's min {min} isn't under its max {max}"));
+            }
+        }
+        let zones = self.zones.map(|zones| {
+            zones
+                .into_iter()
+                .map(|zone| Zone {
+                    from: zone.from,
+                    to: zone.to,
+                    tone: zone.tone,
+                })
+                .collect::<Vec<_>>()
+        });
+        if let Some(zone) = zones.iter().flatten().find(|zone| zone.from >= zone.to) {
+            let (from, to) = (zone.from, zone.to);
+            return Err(format!("a zone's from {from} isn't under its to {to}"));
+        }
+        let drawn = Drawn {
+            hidden: self.hidden.into_iter().collect(),
+            lines,
+            range,
+            zones,
+            legend: self.legend,
+        };
+        Ok((chart, drawn))
+    }
+
+    /// As JavaScript reads them
+    fn of(chart: Chart, drawn: Drawn, wheel: Wheel) -> Self {
+        ChartOptions {
+            preset: (chart != Chart::Lines).then(|| Preset::of(chart)),
+            lines: drawn
+                .lines
+                .filter(|_| chart == Chart::Lines)
+                .map(|lines| lines.into_iter().map(GivenLine::of).collect()),
+            range: drawn.range.map(|range| GivenRange {
+                min: range.min,
+                max: range.max,
+            }),
+            zones: drawn.zones.map(|zones| {
+                zones
+                    .into_iter()
+                    .map(|zone| GivenZone {
+                        from: zone.from,
+                        to: zone.to,
+                        tone: zone.tone,
+                    })
+                    .collect()
+            }),
+            hidden: drawn.hidden.into_iter().collect(),
+            legend: drawn.legend,
+            wheel,
+        }
+    }
+}
+
+impl GivenLine {
+    fn spec(self) -> Result<LineSpec, String> {
+        Ok(match self {
+            GivenLine::Channel(channel) => LineSpec {
+                channel,
+                label: None,
+                color: None,
+                style: LineStyle::Solid,
+            },
+            GivenLine::Drawn(line) => LineSpec {
+                color: line.color.as_deref().map(color).transpose()?,
+                channel: line.channel,
+                label: line.label,
+                style: line.style.unwrap_or_default(),
+            },
+        })
+    }
+
+    /// The channel alone when nothing else was given
+    fn of(spec: LineSpec) -> Self {
+        let plain = spec.label.is_none() && spec.color.is_none() && spec.style == LineStyle::Solid;
+        if plain {
+            return GivenLine::Channel(spec.channel);
+        }
+        GivenLine::Drawn(LineObject {
+            channel: spec.channel,
+            label: spec.label,
+            color: spec.color.map(|[r, g, b, a]| {
+                if a == 255 {
+                    format!("#{r:02x}{g:02x}{b:02x}")
+                } else {
+                    format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+                }
+            }),
+            style: (spec.style != LineStyle::Solid).then_some(spec.style),
+        })
+    }
+}
+
+/// A color as CSS writes it in hexadecimal: `#rgb`, `#rrggbb` or `#rrggbbaa`
+fn color(text: &str) -> Result<[u8; 4], String> {
+    let wrong = || format!("the color {text} isn't #rgb, #rrggbb or #rrggbbaa");
+    let digits = text.strip_prefix('#').ok_or_else(wrong)?;
+    let values: Vec<u8> = digits
+        .chars()
+        .map(|c| c.to_digit(16).map(|d| d as u8))
+        .collect::<Option<_>>()
+        .ok_or_else(wrong)?;
+    let pair = |i: usize| values[i] * 16 + values[i + 1];
+    match values.len() {
+        3 => Ok([values[0] * 17, values[1] * 17, values[2] * 17, 255]),
+        6 => Ok([pair(0), pair(2), pair(4), 255]),
+        8 => Ok([pair(0), pair(2), pair(4), pair(6)]),
+        _ => Err(wrong()),
+    }
 }
 
 #[cfg(test)]
@@ -472,7 +683,7 @@ mod tests {
 
     /// Options given over the defaults, written into a view, and read back
     fn round_trip(kind: Kind, given: Value) -> Result<(Value, View), String> {
-        let merged = merge(&kind.defaults(), &given);
+        let merged = over(kind, &kind.defaults(), &given)?;
         let checked = check(kind, &merged)?;
         let wheel = checked.wheel();
         let mut view = View::new(checked.pane(kind));
@@ -557,8 +768,100 @@ mod tests {
         )
         .unwrap();
         assert_eq!(view.pane, Pane::Chart(Chart::CellImbalance));
-        let expected = json!({ "preset": "cellImbalance", "hidden": ["a"], "wheel": "always" });
+        let expected = json!({
+            "preset": "cellImbalance",
+            "range": null,
+            "zones": null,
+            "hidden": ["a"],
+            "legend": true,
+            "wheel": "always",
+        });
         assert_eq!(read, expected);
+    }
+
+    #[test]
+    fn a_chart_of_lines_reads_back_as_given() {
+        let given = json!({
+            "lines": [
+                "height_above_takeoff",
+                { "channel": "battery_charge_level", "color": "#FB0", "style": "area" },
+                { "channel": "horizontal_speed", "label": "Speed", "color": "#11223380" },
+            ],
+            "range": { "max": 120 },
+            "zones": [{ "from": 100, "to": 120, "tone": "danger" }],
+            "legend": false,
+        });
+        let (read, view) = round_trip(Kind::Chart, given).unwrap();
+        assert_eq!(view.pane, Pane::Chart(Chart::Lines));
+        let lines = view.chart.as_ref().unwrap().lines.as_ref().unwrap();
+        assert_eq!(lines[1].color, Some([0xff, 0xbb, 0x00, 255]));
+        assert_eq!(lines[1].style, LineStyle::Area);
+        assert!(read.get("preset").is_none());
+        assert_eq!(
+            read["lines"],
+            json!([
+                "height_above_takeoff",
+                { "channel": "battery_charge_level", "color": "#ffbb00", "style": "area" },
+                { "channel": "horizontal_speed", "label": "Speed", "color": "#11223380" },
+            ])
+        );
+        assert_eq!(read["range"], json!({ "max": 120.0 }));
+        assert_eq!(
+            read["zones"],
+            json!([{ "from": 100.0, "to": 120.0, "tone": "danger" }])
+        );
+        assert_eq!(read["legend"], json!(false));
+        // A preset whose scale the host sets
+        let (read, view) = round_trip(
+            Kind::Chart,
+            json!({ "preset": "speed", "range": { "max": 20 } }),
+        )
+        .unwrap();
+        assert_eq!(view.pane, Pane::Chart(Chart::Speed));
+        assert_eq!(read["range"], json!({ "max": 20.0 }));
+    }
+
+    #[test]
+    fn a_preset_or_lines_given_drops_the_other() {
+        let lines = over(
+            Kind::Chart,
+            &Kind::Chart.defaults(),
+            &json!({ "lines": ["a"] }),
+        )
+        .unwrap();
+        assert!(lines.get("preset").is_none() && lines["lines"] == json!(["a"]));
+        let preset = over(Kind::Chart, &lines, &json!({ "preset": "gps" })).unwrap();
+        assert!(preset.get("lines").is_none() && preset["preset"] == json!("gps"));
+        // What else they had stays
+        let legend = over(Kind::Chart, &lines, &json!({ "legend": false })).unwrap();
+        assert_eq!(legend["lines"], json!(["a"]));
+    }
+
+    #[test]
+    fn lines_ranges_and_zones_that_cant_be_drawn_are_refused() {
+        let refused = |given: Value| round_trip(Kind::Chart, given).is_err();
+        assert!(refused(json!({ "lines": [] })));
+        assert!(refused(json!({ "preset": "speed", "lines": ["a"] })));
+        assert!(refused(
+            json!({ "lines": [{ "channel": "a", "color": "red" }] })
+        ));
+        assert!(refused(
+            json!({ "lines": [{ "channel": "a", "color": "#12345" }] })
+        ));
+        assert!(refused(
+            json!({ "lines": [{ "channel": "a", "width": 2 }] })
+        ));
+        assert!(refused(
+            json!({ "lines": [{ "channel": "a", "style": "dashed" }] })
+        ));
+        assert!(refused(json!({ "range": { "min": 5, "max": 1 } })));
+        assert!(refused(json!({ "range": { "low": 5 } })));
+        assert!(refused(
+            json!({ "zones": [{ "from": 3, "to": 1, "tone": "danger" }] })
+        ));
+        assert!(refused(
+            json!({ "zones": [{ "from": 1, "to": 3, "tone": "red" }] })
+        ));
     }
 
     #[test]
@@ -575,6 +878,8 @@ mod tests {
         let text = ["details", "events", "frames", "timeline"];
         assert!(text.iter().all(|name| Kind::from_name(name).is_none()));
         assert!(round_trip(Kind::Chart, json!({ "preset": null })).is_err());
+        assert!(round_trip(Kind::Chart, json!({ "lines": null })).is_err());
+        assert!(round_trip(Kind::Chart, json!({ "preset": "chart" })).is_err());
     }
 
     #[test]

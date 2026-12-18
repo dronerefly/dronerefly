@@ -69,6 +69,8 @@ pub enum Chart {
     Obstacles,
     /// The states as lanes, on the same time axis
     States,
+    /// The lines a host gives, and nothing else
+    Lines,
 }
 
 /// A line of a chart: its channel, its color, its name beside the others and its pen. A value
@@ -82,12 +84,12 @@ struct Series {
     pen: Pen,
 }
 
-/// How a line is drawn: a total beside its packs thinner, the ground filled under it
+/// How a line is drawn: a total beside its packs thinner, the ground filled down to the bottom
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pen {
     Solid,
     Thin,
-    Ground,
+    Area,
 }
 
 const fn series(channel: Channel, hue: Hue, name: &'static str) -> Series {
@@ -142,7 +144,7 @@ const HEIGHT: &[Series] = &[
     series(ground::ABOVE_GROUND, Hue::Green, "AGL"),
     series(Channel::HeightAboveGroundMeasured, Hue::Orange, "VPS"),
     Series {
-        pen: Pen::Ground,
+        pen: Pen::Area,
         ..series(ground::GROUND_HEIGHT, Hue::Gray, "Ground")
     },
 ];
@@ -304,7 +306,7 @@ impl Chart {
     pub fn all() -> impl Iterator<Item = Chart> {
         Chart::LINES
             .into_iter()
-            .chain([Chart::Cells(2), Chart::States])
+            .chain([Chart::Cells(2), Chart::States, Chart::Lines])
     }
 
     /// The charts drawn as lines, every one but the states
@@ -352,6 +354,7 @@ impl Chart {
             Chart::Rtk => "RTK precision",
             Chart::Obstacles => "Obstacles",
             Chart::States => "Flight states",
+            Chart::Lines => "Chart",
         }
     }
 
@@ -387,6 +390,7 @@ impl Chart {
             Chart::Rtk => "rtk",
             Chart::Obstacles => "obstacles",
             Chart::States => "states",
+            Chart::Lines => "lines",
         }
     }
 
@@ -442,7 +446,7 @@ impl Chart {
             Chart::Gps => GPS,
             Chart::Rtk => RTK,
             Chart::Obstacles => OBSTACLES,
-            Chart::States => &[],
+            Chart::States | Chart::Lines => &[],
         };
         series.to_vec()
     }
@@ -451,6 +455,8 @@ impl Chart {
     pub fn has_data(self, flight: &FlightLog) -> bool {
         match self {
             Chart::States => !states::lanes(flight).is_empty(),
+            // Of the host's lines, which the chart knows only when drawn
+            Chart::Lines => true,
             _ => self
                 .series(two_packs(flight))
                 .iter()
@@ -508,12 +514,227 @@ fn shown(channel: Channel, units: Units, value: f64) -> f64 {
     units.convert(channel.info().quantity, value)
 }
 
-/// What the user chose of a chart
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// What the user chose of a chart, and what its host gave it in place of its own: lines, a scale,
+/// zones
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ChartOptions {
     /// The lines hidden, by channel id
     pub hidden: BTreeSet<String>,
+    /// In place of the chart's. They share a scale by unit, the first on the left, the second on
+    /// the right: a third unit is only named above the chart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<LineSpec>>,
+    /// The bounds of the left scale, in SI units: one that isn't there follows the values
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range: Option<ValueRange>,
+    /// Bands under the lines, on the left scale, in place of the chart's
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zones: Option<Vec<Zone>>,
+    /// The names and values above the lines
+    #[serde(skip_serializing_if = "is_true")]
+    pub legend: bool,
+}
+
+impl Default for ChartOptions {
+    fn default() -> Self {
+        ChartOptions {
+            hidden: BTreeSet::new(),
+            lines: None,
+            range: None,
+            zones: None,
+            legend: true,
+        }
+    }
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+/// A line a host gives a chart: its channel, by id, and how it is drawn
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LineSpec {
+    pub channel: String,
+    /// The channel's by default
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Red, green, blue and opacity; the next of the palette by default, which follows the theme
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 4]>,
+    #[serde(default)]
+    pub style: LineStyle,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LineStyle {
+    #[default]
+    Solid,
+    Thin,
+    /// Filled down to the bottom of the chart
+    Area,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ValueRange {
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+}
+
+/// A band under the lines, in SI units
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Zone {
+    pub from: f64,
+    pub to: f64,
+    pub tone: Tone,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tone {
+    Caution,
+    Danger,
+}
+
+/// The colors of the host's lines that have none, in turn
+const PALETTE: [Hue; 8] = [
+    Hue::Blue,
+    Hue::Green,
+    Hue::Amber,
+    Hue::Pink,
+    Hue::Purple,
+    Hue::Teal,
+    Hue::Orange,
+    Hue::Gray,
+];
+
+/// A line as drawn this frame: the chart's own, or a host's, in its color, on its scale
+#[derive(Debug, Clone)]
+struct Trace {
+    channel: Channel,
+    color: egui::Color32,
+    name: String,
+    drawn: bool,
+    pen: Pen,
+    /// On the scale on the right: the second unit of a host's lines
+    right: bool,
+}
+
+/// The lines of a chart: the host's, else its own
+fn traces(
+    chart: Chart,
+    options: &ChartOptions,
+    two_packs: bool,
+    channels: Channels,
+    units: Units,
+) -> Vec<Trace> {
+    let Some(specs) = &options.lines else {
+        return chart
+            .series(two_packs)
+            .into_iter()
+            .map(|s| Trace {
+                channel: s.channel,
+                color: theme::hue(s.hue),
+                name: s.name.to_owned(),
+                drawn: s.drawn,
+                pen: s.pen,
+                right: false,
+            })
+            .collect();
+    };
+    let mut scales: Vec<&str> = Vec::new();
+    specs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, spec)| {
+            let channel = Channel::from_id(&spec.channel)
+                .or_else(|| channels.channels().find(|c| c.id() == spec.channel))?;
+            // A scale per unit, in their order: past the second, only named above the chart
+            let unit = units.channel_unit(channel);
+            let scale = scales.iter().position(|u| *u == unit).unwrap_or_else(|| {
+                scales.push(unit);
+                scales.len() - 1
+            });
+            let color = spec.color.map_or_else(
+                || theme::hue(PALETTE[i % PALETTE.len()]),
+                |[r, g, b, a]| egui::Color32::from_rgba_unmultiplied(r, g, b, a),
+            );
+            Some(Trace {
+                channel,
+                color,
+                name: spec.label.clone().unwrap_or_else(|| channel.label()),
+                drawn: scale < 2,
+                pen: match spec.style {
+                    LineStyle::Solid => Pen::Solid,
+                    LineStyle::Thin => Pen::Thin,
+                    LineStyle::Area => Pen::Area,
+                },
+                right: scale == 1,
+            })
+        })
+        .collect()
+}
+
+/// From the values of the right scale to the place on the left one they are drawn at, and back
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Rescale {
+    right: (f64, f64),
+    left: (f64, f64),
+}
+
+impl Rescale {
+    fn to_left(self, value: f64) -> f64 {
+        let (r0, r1) = self.right;
+        let (l0, l1) = self.left;
+        l0 + (value - r0) * (l1 - l0) / (r1 - r0)
+    }
+
+    fn to_right(self, value: f64) -> f64 {
+        let (r0, r1) = self.right;
+        let (l0, l1) = self.left;
+        r0 + (value - l0) * (r1 - r0) / (l1 - l0)
+    }
+}
+
+/// The lowest and highest values of lines over the time shown, as drawn, a little room around
+/// them; none without values
+fn extent<'a>(
+    view: &ChartsView,
+    lines: impl Iterator<Item = &'a Trace>,
+    (from, to): (f64, f64),
+    max: usize,
+    units: Units,
+) -> Option<(f64, f64)> {
+    let (low, high) = lines
+        .flat_map(|line| {
+            let channel = line.channel;
+            view.pyramid(channel)
+                .into_iter()
+                .flat_map(move |pyramid| pyramid.visible(from, to, max).iter())
+                .map(move |point| shown(channel, units, point[1]))
+        })
+        .filter(|v| v.is_finite())
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+            (lo.min(v), hi.max(v))
+        });
+    if low > high {
+        return None;
+    }
+    let room = if high > low { (high - low) * 0.05 } else { 1.0 };
+    Some((low - room, high + room))
+}
+
+/// The labels of a scale whose marks fall anywhere, as the right one's: decimals enough for a
+/// step between them
+fn decimals_for(span: f64) -> usize {
+    let step = (span / 5.0).abs();
+    if step >= 10.0 || step == 0.0 || !step.is_finite() {
+        0
+    } else {
+        (-step.log10().floor()).clamp(0.0, 4.0) as usize
+    }
 }
 
 impl ChartOptions {
@@ -525,7 +746,10 @@ impl ChartOptions {
             .filter(|(id, _)| chart.is(id))
             .map(|(_, channel)| channel.to_owned())
             .collect();
-        ChartOptions { hidden }
+        ChartOptions {
+            hidden,
+            ..ChartOptions::default()
+        }
     }
 
     /// Puts them among the lines last hidden, in the place of the chart's
@@ -586,6 +810,17 @@ impl ChartsView {
             .map(|(_, p)| p)
     }
 
+    /// The levels of a channel none of the charts has, as a host's line: once it has values
+    fn ensure(&mut self, channel: Channel, channels: Channels) {
+        if self.pyramid(channel).is_some() {
+            return;
+        }
+        if let Some(series) = channels.series(channel).filter(|s| s.has_values()) {
+            let pyramid = Pyramid::new(&channels.log(channel).timeline, series);
+            self.pyramids.push((channel, pyramid));
+        }
+    }
+
     /// The levels of the flight's channels, built once per flight, and of its ground's once
     /// they come
     fn prepare(&mut self, flight: &Arc<FlightLog>, ground: Option<&Arc<FlightLog>>) {
@@ -606,6 +841,9 @@ impl ChartsView {
                 .into_iter()
                 .filter(only_ground)
             {
+                if self.pyramid(channel).is_some() {
+                    continue;
+                }
                 if let Some(series) = ground.series(channel).filter(|s| s.has_values()) {
                     let pyramid = Pyramid::new(&ground.timeline, series);
                     self.pyramids.push((channel, pyramid));
@@ -694,7 +932,10 @@ pub fn ui(
         ground: ground.map(|g| &**g),
     };
     let two_packs = two_packs(flight);
-    let mut series = chart.series(two_packs);
+    let mut series = traces(chart, options, two_packs, channels, units);
+    for line in &series {
+        view.ensure(line.channel, channels);
+    }
     // The lines the user hid are only named above the chart, struck through
     let hidden: Vec<bool> = series
         .iter()
@@ -705,7 +946,11 @@ pub fn ui(
         _ => series.iter().any(|s| view.pyramid(s.channel).is_some()),
     };
     if !has_data {
-        let detail = format!("This log has no {}", lower_first(chart.title()));
+        let detail = if options.lines.is_some() || chart == Chart::Lines {
+            "This log has none of the chart's channels".to_owned()
+        } else {
+            format!("This log has no {}", lower_first(chart.title()))
+        };
         widgets::placeholder(ui, Icon::Chart, chart.title(), &detail);
         return;
     }
@@ -731,7 +976,7 @@ pub fn ui(
     let lines = ui.painter().add(egui::Shape::Noop);
 
     ui.spacing_mut().item_spacing.y = 0.0;
-    if chart != Chart::States {
+    if chart != Chart::States && options.legend {
         let pack = match chart {
             Chart::Cells(pack) if two_packs => Some(pack),
             _ => None,
@@ -760,6 +1005,16 @@ pub fn ui(
         line.drawn &= !hidden;
     }
     let scaled = view.scaled.contains(&(id, chart));
+    // The scale the host set, or two of them for its lines of two units: worked out each frame
+    // from what the time shown has, rather than fitted by the plot
+    let right_drawn = series.iter().any(|s| s.right && s.drawn);
+    let given_scale = options.range.is_some() || right_drawn;
+    let left_quantity = series
+        .iter()
+        .find(|s| !s.right)
+        .map(|s| s.channel.info().quantity);
+    let from_si = move |value: f64| left_quantity.map_or(value, |q| units.convert(q, value));
+    let rescale: std::rc::Rc<std::cell::Cell<Option<Rescale>>> = Default::default();
     // One group per flight, so that a new flight starts unzoomed
     let group = Id::unique(("charts", Arc::as_ptr(flight)));
     let plot = Plot::new(("chart", chart, Arc::as_ptr(flight)))
@@ -783,7 +1038,27 @@ pub fn ui(
             // Closer than the default, for charts side by side
             .label_spacing(egui::Rangef::new(40.0, 56.0))])
         .label_formatter(|_| None);
-    let plot = if chart == Chart::States {
+    let plot = if given_scale {
+        let mut axes = vec![axis(AxisHints::new_y())
+            .label_spacing(egui::Rangef::new(14.0, 20.0))
+            .min_thickness(36.0)];
+        if right_drawn {
+            let rescale = rescale.clone();
+            axes.push(
+                axis(AxisHints::new_y())
+                    .placement(egui_plot::HPlacement::Right)
+                    .formatter(move |mark, _| {
+                        rescale.get().map_or_else(String::new, |scale| {
+                            let decimals = decimals_for(scale.right.1 - scale.right.0);
+                            format!("{:.*}", decimals, scale.to_right(mark.value))
+                        })
+                    })
+                    .label_spacing(egui::Rangef::new(14.0, 20.0))
+                    .min_thickness(36.0),
+            );
+        }
+        plot.auto_bounds([false, false]).custom_y_axes(axes)
+    } else if chart == Chart::States {
         // One lane per unit of the y axis, the first at the top, named above its bar: no axis
         // on the left, the bars take the whole width
         let count = view.lanes.len();
@@ -861,6 +1136,7 @@ pub fn ui(
     };
     // The charts whose scale holds the values of the time shown, until the user sets it
     let fitted = !scaled
+        && !given_scale
         && !matches!(
             chart,
             Chart::States
@@ -907,7 +1183,59 @@ pub fn ui(
         let (from, to) = window.unwrap_or((bounds.min()[0], bounds.max()[0]));
         let width = plot_ui.response().rect.width();
         let max = (width * POINTS_PER_PIXEL).max(64.0) as usize;
-        if chart == Chart::Battery {
+        // The bounds of the left scale this frame, which the plot tells from the next one on
+        let mut given_left = None;
+        if given_scale {
+            let left = series.iter().filter(|s| s.drawn && !s.right);
+            let data = extent(view, left, (from, to), max, units);
+            let range = options.range.unwrap_or_default();
+            let low = range.min.map(from_si).or(data.map(|d| d.0));
+            let high = range.max.map(from_si).or(data.map(|d| d.1));
+            let last = plot_ui.plot_bounds();
+            let mut left = (last.min()[1], last.max()[1]);
+            if let (false, Some(low), Some(high)) = (scaled, low, high) {
+                if high > low {
+                    // The plot shows them from now on, but tells the last frame's until then
+                    plot_ui.set_plot_bounds_y(low..=high);
+                    left = (low, high);
+                    given_left = Some(left);
+                }
+            }
+            let right = series.iter().filter(|s| s.drawn && s.right);
+            rescale.set(
+                extent(view, right, (from, to), max, units).map(|right| Rescale { right, left }),
+            );
+        }
+        let bounds = plot_ui.plot_bounds();
+        let rescale = rescale.get();
+        let drawn_at = |line: &Trace, value: f64| {
+            let value = shown(line.channel, units, value);
+            match (line.right, rescale) {
+                (true, Some(scale)) => scale.to_left(value),
+                _ => value,
+            }
+        };
+        if let Some(zones) = &options.zones {
+            for zone in zones {
+                let color = match zone.tone {
+                    Tone::Caution => theme::warning(),
+                    Tone::Danger => theme::error(),
+                };
+                let (low, high) = (from_si(zone.from), from_si(zone.to));
+                plot_ui.polygon(
+                    Polygon::new(
+                        "zone",
+                        PlotPoints::new(vec![[from, low], [to, low], [to, high], [from, high]]),
+                    )
+                    .id(("given zone", low.to_bits(), high.to_bits()))
+                    .fill_color(color.gamma_multiply(0.1))
+                    .stroke(egui::Stroke::NONE)
+                    .allow_hover(false),
+                );
+            }
+        }
+        let own_zones = options.zones.is_none();
+        if chart == Chart::Battery && own_zones {
             // Under the critical warning red, under the low one amber, as the pilot set them
             let set = |channel| {
                 flight
@@ -935,7 +1263,7 @@ pub fn ui(
                 );
             }
         }
-        if chart == Chart::Obstacles {
+        if chart == Chart::Obstacles && own_zones {
             // The near and close zones, faint, under the lines
             for (low, high, close) in OBSTACLES_ZONES {
                 let color = if close {
@@ -959,7 +1287,7 @@ pub fn ui(
                 );
             }
         }
-        if chart == Chart::CellImbalance {
+        if chart == Chart::CellImbalance && own_zones {
             // The unbalanced and the badly unbalanced zones, faint, under the lines: the red
             // one up past the top of the chart, however far its scale is dragged
             let ceiling = bounds.max()[1] + bounds.height();
@@ -1017,25 +1345,28 @@ pub fn ui(
         }
         // The ground under the lines, filled down to the bottom of the chart: its scale holds
         // the ground's lowest, so that nothing is under it
-        let bottom = bounds.min()[1] as f32;
-        let ground_first = series
+        let bottom = given_left.map_or(bounds.min()[1], |(low, _)| low) as f32;
+        let areas_first = series
             .iter()
-            .filter(|s| s.pen == Pen::Ground)
-            .chain(series.iter().filter(|s| s.pen != Pen::Ground));
-        for line in ground_first.filter(|s| s.drawn) {
+            .filter(|s| s.pen == Pen::Area)
+            .chain(series.iter().filter(|s| s.pen != Pen::Area));
+        for line in areas_first.filter(|s| s.drawn) {
             let channel = line.channel;
             let Some(pyramid) = view.pyramid(channel) else {
                 continue;
             };
-            let color = theme::hue(line.hue);
+            if line.right && rescale.is_none() {
+                continue;
+            }
+            let color = line.color;
             let wraps = channel.info().wraps;
             for (part, mut points) in runs(pyramid.visible(from, to, max), wraps).enumerate() {
                 for point in &mut points {
-                    point[1] = shown(channel, units, point[1]);
+                    point[1] = drawn_at(line, point[1]);
                 }
                 let width = match line.pen {
                     Pen::Solid => 1.5,
-                    Pen::Thin | Pen::Ground => 1.0,
+                    Pen::Thin | Pen::Area => 1.0,
                 };
                 let mut drawn = Line::new(channel.label(), PlotPoints::new(points))
                     .id(("line", channel.id(), part))
@@ -1045,7 +1376,7 @@ pub fn ui(
                     // steep segments thinner than flat ones
                     .allow_band(false)
                     .allow_hover(false);
-                if line.pen == Pen::Ground {
+                if line.pen == Pen::Area {
                     drawn = drawn.fill(bottom).fill_alpha(GROUND_FILL);
                 }
                 plot_ui.line(drawn);
@@ -1058,9 +1389,9 @@ pub fn ui(
                     continue;
                 };
                 plot_ui.points(
-                    Points::new(channel.label(), vec![[t, shown(channel, units, value)]])
+                    Points::new(channel.label(), vec![[t, drawn_at(line, value)]])
                         .id(("hover", channel.id()))
-                        .color(theme::hue(line.hue))
+                        .color(line.color)
                         .radius(3.5)
                         .allow_hover(false),
                 );
@@ -1204,7 +1535,7 @@ fn following(playhead: f64, span: f64, start: f64, end: f64) -> (f64, f64) {
 fn values(
     ui: &mut Ui,
     chart: Chart,
-    series: &[Series],
+    series: &[Trace],
     hidden: &[bool],
     channels: Channels,
     units: Units,
@@ -1277,7 +1608,7 @@ fn values(
             };
             let mut label = egui::RichText::new(text)
                 .font(theme::mono(11.0))
-                .color(theme::hue(line.hue));
+                .color(line.color);
             if hidden {
                 label = label.strikethrough();
             }
@@ -1589,6 +1920,60 @@ mod tests {
             assert!(!chart.series(false).is_empty(), "{chart:?}");
             assert!(!chart.series(true).is_empty(), "{chart:?}");
         }
+    }
+
+    #[test]
+    fn a_hosts_lines_take_a_scale_per_unit_the_third_only_named() {
+        let flight = FlightLog::new(dronerefly_model::FlightData::default());
+        let channels = Channels {
+            flight: &flight,
+            ground: None,
+        };
+        let spec = |channel: &str| LineSpec {
+            channel: channel.to_owned(),
+            label: None,
+            color: None,
+            style: LineStyle::Solid,
+        };
+        let options = ChartOptions {
+            lines: Some(vec![
+                spec("height_above_takeoff"),
+                spec("battery_charge_level"),
+                spec("horizontal_speed"),
+                spec("height_above_ground_measured"),
+                spec("no_such_channel"),
+            ]),
+            ..ChartOptions::default()
+        };
+        let lines = traces(Chart::Lines, &options, false, channels, Units::Metric);
+        let scales: Vec<(bool, bool)> = lines.iter().map(|t| (t.drawn, t.right)).collect();
+        // Meters on the left, percent on the right, the speed only named, the other height on
+        // the left: a channel this flight hasn't is left out
+        assert_eq!(
+            scales,
+            [(true, false), (true, true), (false, false), (true, false)]
+        );
+        assert_eq!(lines[0].name, Channel::HeightAboveTakeoff.label());
+        // Without lines, the chart's own
+        let own = traces(
+            Chart::Speed,
+            &ChartOptions::default(),
+            false,
+            channels,
+            Units::Metric,
+        );
+        assert_eq!(own.len(), SPEED.len());
+    }
+
+    #[test]
+    fn the_right_scale_is_drawn_over_the_left_one_and_read_back() {
+        let scale = Rescale {
+            right: (70.0, 90.0),
+            left: (0.0, 10.0),
+        };
+        assert_eq!(scale.to_left(80.0), 5.0);
+        assert_eq!(scale.to_right(scale.to_left(73.0)), 73.0);
+        assert_eq!((decimals_for(20.0), decimals_for(0.3)), (0, 2));
     }
 
     #[test]
