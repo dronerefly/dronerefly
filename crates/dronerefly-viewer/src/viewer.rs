@@ -15,7 +15,7 @@ use crate::jobs::Jobs;
 use crate::panels::charts::{self, ChartsView};
 use crate::panels::frames::{self, FramesOptions, FramesView};
 use crate::panels::map::{
-    self, MapCamera, MapChoices, MapOverlays, MapSources, Maps, Projection, TileServer,
+    self, Lighting, MapCamera, MapChoices, MapOverlays, MapSources, Maps, Projection, TileServer,
 };
 use crate::panels::scene::platform::ViewerPlatform;
 use crate::panels::{
@@ -222,6 +222,13 @@ impl Viewer {
     pub fn set_map_projection(&mut self, projection: Projection) {
         self.settings.map.projection = projection;
         self.maps.set_projection(projection);
+        self.ctx.request_repaint();
+    }
+
+    /// The light of every map
+    pub fn set_map_lighting(&mut self, lighting: Lighting) {
+        self.settings.map.lighting = lighting;
+        self.maps.set_lighting(lighting);
         self.ctx.request_repaint();
     }
 

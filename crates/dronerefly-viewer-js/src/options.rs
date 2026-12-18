@@ -10,7 +10,8 @@ use dronerefly_viewer::panels::charts::{
     Chart, ChartOptions as Drawn, LineSpec, LineStyle, Tone, ValueRange, Zone,
 };
 use dronerefly_viewer::panels::map::{
-    Basemap, ColorBy, MapCamera, MapChoices, MapControls, MapOverlays, MapValue, Projection, Shown,
+    Basemap, ColorBy, Lighting, MapCamera, MapChoices, MapControls, MapOverlays, MapValue,
+    Projection, Shown,
 };
 use dronerefly_viewer::panels::{Pane, View};
 use serde::{Deserialize, Serialize};
@@ -274,6 +275,7 @@ fn read_map(overlays: &MapOverlays, choices: &MapChoices, wheel: Wheel) -> Value
         camera: Camera::of(choices.camera),
         style: choices.basemap,
         projection: Flatness::of(choices.projection),
+        lighting: choices.lighting,
         track: Track::of(choices.track),
         color_by: overlays.colors,
         scene: MapScene {
@@ -320,6 +322,7 @@ struct MapOptions {
     camera: Camera,
     style: Basemap,
     projection: Flatness,
+    lighting: Lighting,
     track: Track,
     color_by: ColorBy,
     scene: MapScene,
@@ -368,6 +371,7 @@ impl MapOptions {
             buildings: self.scene.buildings,
             basemap: self.style,
             projection: self.projection.projection(),
+            lighting: self.lighting,
             telemetry: self.telemetry.iter().map(|value| value.value()).collect(),
             track: self.track.shown(),
             controls: MapControls {
@@ -697,6 +701,7 @@ mod tests {
             "threeD": true,
             "camera": "fpv",
             "projection": "flat",
+            "lighting": "dusk",
             "hud": { "legend": false },
             "scene": false,
             "telemetry": ["wind", "height"],
@@ -714,6 +719,7 @@ mod tests {
         assert_eq!(read["threeD"], true);
         assert_eq!(read["camera"], "fpv");
         assert_eq!(read["projection"], "flat");
+        assert_eq!(read["lighting"], "dusk");
         assert_eq!(read["style"], "satellite");
         assert_eq!(read["hud"]["legend"], false);
         assert_eq!(read["hud"]["status"], true);

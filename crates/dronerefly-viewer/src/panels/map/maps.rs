@@ -2,7 +2,7 @@
 //! one that left, where it was: the land is there at once, and what the user chose of it goes along.
 
 use super::{Basemap, MapCamera, MapControls, MapOverlays, MapSources, MapValue, MapView};
-use super::{Projection, Shown as TrackShown};
+use super::{Lighting, Projection, Shown as TrackShown};
 use super::{TileServer, ViewId};
 
 /// What the user chooses of a map that its view doesn't keep: it goes from a view that left to
@@ -13,6 +13,7 @@ pub struct MapChoices {
     pub buildings: bool,
     pub basemap: Basemap,
     pub projection: Projection,
+    pub lighting: Lighting,
     pub telemetry: Vec<MapValue>,
     /// How much of the track is drawn
     pub track: TrackShown,
@@ -34,6 +35,7 @@ impl Default for MapChoices {
             buildings: true,
             basemap: Basemap::default(),
             projection: Projection::default(),
+            lighting: Lighting::default(),
             telemetry: MapValue::defaults(),
             track: TrackShown::default(),
             controls: MapControls::default(),
@@ -163,6 +165,11 @@ impl Maps {
     pub fn set_projection(&mut self, projection: Projection) {
         self.last.projection = projection;
         self.each().for_each(|map| map.set_projection(projection));
+    }
+
+    pub fn set_lighting(&mut self, lighting: Lighting) {
+        self.last.lighting = lighting;
+        self.each().for_each(|map| map.set_lighting(lighting));
     }
 
     pub fn zoom_by(&mut self, factor: f32) {

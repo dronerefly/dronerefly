@@ -13,16 +13,14 @@ use dronerefly_map::globe::Globe;
 use dronerefly_map::math::{self, Mat4, Vec3};
 use dronerefly_map::model::ModelLook;
 use dronerefly_map::stars;
-use dronerefly_map::tiles::Draped;
 use wgpu::util::DeviceExt as _;
 
-/// Toward the sun: from the south-west, high
-const SUN: Vec3 = [-0.45, -0.55, 0.7];
 /// The air around the globe: the height of its shell, how much it shows (none without a sky),
 /// and the height over which its density falls by a third
 const AIR: [f32; 4] = [150_000.0, 1.0, 10_000.0, 0.0];
-/// The deep blue of thin air, seen from space against black or over the land straight down
-const HAZE: [u8; 4] = [0x2a, 0x5c, 0xd8, 0xff];
+/// How far from straight up the sun must be, as the length of its way's level part, for the
+/// buildings' light to come from its side of the sky
+const SUN_LEVEL: f32 = 0.05;
 /// The meters to the farthest land a view sees from which the air starts to show over it, and
 /// from which it shows in full: nearer, it would tint the land by a few hundredths at the
 /// most, for a walk through it at each pixel
@@ -118,13 +116,14 @@ fn air_over(camera: &OrbitCamera, aspect: f32, lowest: f32, fog: Option<[f32; 2]
 }
 
 /// How much the stars show in a frame, from 0 to 1: none under a sky without them, and then
-/// nothing of them is drawn
+/// nothing of them is drawn; past the globe in space, and from the land as much as the light
+/// of the hour shows them
 fn stars_shown(frame: &Frame, globe: &Globe, aspect: f32) -> f32 {
     let wanted = frame.style.sky.is_some_and(|sky| sky.stars > 0.0);
     if !wanted {
         return 0.0;
     }
-    stars_past(globe, &frame.camera, aspect)
+    stars_past(globe, &frame.camera, aspect).max(frame.style.light.stars.clamp(0.0, 1.0))
 }
 
 /// [`stars_shown`] of a camera over a globe: as far as the view is on the globe, where it sees
@@ -200,7 +199,9 @@ impl Renderer {
             let distance = math::length(camera.from_eye(at)).max(0.1);
             2.0 * distance * (dronerefly_map::camera::FOV_Y / 2.0).tan() / size[1] as f32
         };
-        let sun = math::normalize(SUN);
+        let light = &style.light;
+        let sun = math::normalize(light.toward);
+        let rgb1 = |[r, g, b]: [f32; 3], w: f32| [r, g, b, w];
         let land = frame.map.map_or(style.ground, |palette| palette.land());
         // From the camera's target, seen from the eye; none: so far that nothing fades
         let middle = math::between(eye, camera.target);
@@ -216,9 +217,13 @@ impl Renderer {
             light: [sun[0], sun[1], sun[2], 0.0],
             // A width, and for a line how much longer its dashes are: see below
             viewport: [size[0] as f32, size[1] as f32, width, 1.0],
-            fog_color: linear(style.sky.map_or(style.background, |sky| sky.horizon)),
+            // The land fades into the thick air at the horizon, under a sky
+            fog_color: match style.sky {
+                Some(_) => rgb1(light.air_pale, 1.0),
+                None => linear(style.background),
+            },
             fog,
-            tint: linear(style.imagery_tint),
+            tint: [0.0; 4],
             clip: [0.0, 0.0, 1.0, 1.0],
             skin: [0.0, 0.0, 1.0, 1.0],
             origin: [0.0; 4],
@@ -233,9 +238,13 @@ impl Renderer {
                 ]
             },
             air: [AIR[0], AIR[1] * air, AIR[2], 0.0],
-            air_color: linear(HAZE),
+            air_color: rgb1(light.air, 1.0),
             tile: [0.0; 4],
             dem: [0.0; 4],
+            sun: rgb1(light.sun, light.stars.clamp(0.0, 1.0)),
+            ambient: rgb1(light.ambient, 0.0),
+            air_pale: rgb1(light.air_pale, 1.0),
+            glow: light.glow,
         };
         // Gathered, then sent at once: a write of its own each would ask a buffer of its own
         let writes = std::cell::RefCell::new(Vec::new());
@@ -247,11 +256,13 @@ impl Renderer {
         // Each part of the land, with its texture: the map has its own colors
         for (piece, slot) in frame.land.iter().zip(&view.pieces) {
             let mut u = uniforms(placed(piece.placement(&frame.local)), linear(land), 0.0);
-            if let Some(skin) = &piece.skin {
+            if piece.skin.is_some() {
                 u.light[3] = 1.0;
-                if matches!(skin, Draped::Map(_)) {
-                    u.tint = [0.0; 4];
-                }
+            }
+            // A map in its own colors, its palette dark at night: its land too where it isn't
+            // painted yet
+            if frame.map.is_some() {
+                u.ambient[3] = 1.0;
             }
             u.clip = piece.rect();
             u.skin = piece.skin_rect();
@@ -309,22 +320,31 @@ impl Renderer {
             hidden.light = [0.0, 0.0, 0.0, style.hidden * shown.max(1e-3)];
             write(&line.slots.hidden, hidden);
         }
-        // The buildings' light turns with the view: from behind the viewer, on the left
+        // The buildings' light comes from the sun's side of the sky; with the sun straight up,
+        // it turns with the view: from behind the viewer, on the left
         let (sy, cy) = frame.camera.yaw.sin_cos();
         let (back, left) = ([-sy, -cy], [-cy, sy]);
         let (s35, c35) = 0.6f32.sin_cos();
+        let level = sun[0].hypot(sun[1]);
+        let key = if level > SUN_LEVEL {
+            [sun[0] / level, sun[1] / level]
+        } else {
+            [
+                back[0] * c35 + left[0] * s35,
+                back[1] * c35 + left[1] * s35,
+            ]
+        };
         // How far each set has risen, in the light's last value
         for (gpu, (buildings, risen)) in view.buildings.iter().zip(&frame.buildings) {
             // On a map, in its color
             let walls = frame.map.map_or(none, |palette| linear(palette.walls()));
             let mut lit = uniforms(from_eye(&buildings.origin), walls, 0.0);
             lit.origin = bent(&buildings.origin);
-            lit.light = [
-                back[0] * c35 + left[0] * s35,
-                back[1] * c35 + left[1] * s35,
-                0.0,
-                risen.clamp(0.0, 1.0),
-            ];
+            lit.light = [key[0], key[1], 0.0, risen.clamp(0.0, 1.0)];
+            // A map's in its own colors, as the map
+            if frame.map.is_some() {
+                lit.ambient[3] = 1.0;
+            }
             write(&gpu.slot, lit);
         }
         // The models, each layer in a frame of its own: moved into the camera's, on the globe
@@ -439,7 +459,7 @@ impl Renderer {
         }
 
         // The sky: the camera's right and up, to the edges of the view, and its forward
-        if let Some(sky) = style.sky {
+        if style.sky.is_some() {
             let forward = math::normalize(math::between(eye, camera.target));
             let right = math::cross(forward, [0.0, 0.0, 1.0]);
             // Straight down, the right of its heading
@@ -462,7 +482,7 @@ impl Renderer {
                 [0.0, 0.0, 0.0, 1.0],
             ]);
             // The sky itself in full, wherever it shows
-            let mut u = uniforms(basis, linear(sky.zenith), 0.0);
+            let mut u = uniforms(basis, none, 0.0);
             u.air[1] = AIR[1];
             write(&slots.sky, u);
         }

@@ -6,6 +6,7 @@ use crate::buildings::Buildings;
 use crate::camera::OrbitCamera;
 use crate::geo::{Local, Placement, TileId};
 use crate::land::TileTerrain;
+use crate::light::Light;
 use crate::line::Line;
 use crate::model::ModelLayer;
 use crate::symbol::SymbolLayer;
@@ -21,16 +22,14 @@ pub struct Style {
     pub sky: Option<Sky>,
     /// The land without imagery
     pub ground: [u8; 4],
-    /// A color the imagery is mixed with, by its alpha: to quiet it, so that the lines stand
-    /// out on it
-    pub imagery_tint: [u8; 4],
+    /// The light of the hour: on the land, the buildings and the models, and the air's colors
+    pub light: Light,
 }
 
-/// The colors of a sky, in sRGB: pale and hazy at the horizon, bluer up toward the zenith
+/// A sky behind the land, in the colors of the light's air: pale and hazy at the horizon,
+/// bluer up toward the zenith
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sky {
-    pub horizon: [u8; 4],
-    pub zenith: [u8; 4],
     /// The stars in the space behind the globe: the pixels of a point, which their widths are
     /// in; 0: none. See [`crate::stars`].
     pub stars: f32,

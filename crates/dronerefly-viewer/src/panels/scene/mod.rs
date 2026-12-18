@@ -35,15 +35,14 @@ use dronerefly_map::store::Store;
 use dronerefly_map::vector::style::Palette;
 use dronerefly_map::view::{ease_in_out, FLAT, SWITCH};
 use dronerefly_map::{
-    Drawn, Frame, Gestures, LineLayer, LineShown, Model, ModelLayer, OrbitCamera, PathPoint,
-    Servers, View, Viewpoint, Viewport,
+    Drawn, Frame, Gestures, Light, LineLayer, LineShown, Model, ModelLayer, OrbitCamera,
+    PathPoint, Servers, View, Viewpoint, Viewport,
 };
 use dronerefly_map_wgpu::Renderer;
 use dronerefly_model::FlightLog;
 use egui::{CursorIcon, Pos2, Rect, Sense, Ui};
 
-use super::map::{Basemap, MapCamera, Projection, TileServer};
-use crate::theme;
+use super::map::{Basemap, Lighting, MapCamera, Projection, TileServer};
 
 mod captures;
 mod gestures;
@@ -106,6 +105,9 @@ pub struct SceneView {
     sunk_shots: Option<Sunk>,
     /// The flight's models, in the theme's colors they were made in
     models: Look,
+    /// The light the user chose, and the light it gave in the last frame
+    lighting: Lighting,
+    light: Light,
 }
 
 impl SceneView {
@@ -136,6 +138,8 @@ impl SceneView {
             sunk_shots: None,
             models: Look::new(look::colors()),
             curtained: 1.0,
+            lighting: Lighting::default(),
+            light: Light::default(),
         };
         view.paint();
         view
@@ -152,9 +156,19 @@ impl SceneView {
         self.paint();
     }
 
-    /// The land as its basemap says, a map in the theme's palette
+    /// The light of the scene
+    pub(super) fn lighting(&self) -> Lighting {
+        self.lighting
+    }
+
+    /// Lights the scene as the flight's hour, or another
+    pub(super) fn set_lighting(&mut self, lighting: Lighting) {
+        self.lighting = lighting;
+    }
+
+    /// The land as its basemap says, a map in the palette of the light: dark at night
     fn paint(&mut self) {
-        let palette = if theme::palette().dark {
+        let palette = if self.light.night >= 0.5 {
             Palette::Dark
         } else {
             Palette::Light
@@ -550,9 +564,10 @@ fn draw(
     // where it changed. The aircraft's own camera is where the aircraft was, only raised onto
     // the land. Over the imagery, the land seen from the air under its sky; from far, the globe
     // in black space among the stars, its air a band around it
+    view.light = look::light(view.lighting, input.flight.map(|f| &**f), input.playhead);
     view.paint();
     let map = view.map.painted();
-    let mut style = look::style();
+    let mut style = look::style(view.light);
     if map.is_none() {
         style.sky = Some(look::sky(pixels_per_point));
     }

@@ -9,7 +9,7 @@ use dronerefly_viewer::panels::frames::FramesOptions;
 #[cfg(any(test, target_os = "macos"))]
 use dronerefly_viewer::panels::map::MapOverlays;
 use dronerefly_viewer::panels::map::{
-    Basemap, MapCamera, MapChoices, MapSources, MapValue, Projection,
+    Basemap, Lighting, MapCamera, MapChoices, MapSources, MapValue, Projection,
 };
 use dronerefly_viewer::panels::View;
 use dronerefly_viewer::ui::widgets::Tone;
@@ -38,6 +38,8 @@ pub struct State {
     pub map_basemap: Basemap,
     /// How the map draws the world far out: on the globe, or flat at every zoom
     pub map_projection: Projection,
+    /// The light of the map's scene: of the flight's hour, or of one chosen
+    pub map_lighting: Lighting,
     /// The values of the telemetry under the map, in their order
     pub map_telemetry: Vec<MapValue>,
     /// The parts over the map named as the pointer goes over them
@@ -62,6 +64,7 @@ impl Default for State {
             map_buildings: true,
             map_basemap: Basemap::default(),
             map_projection: Projection::default(),
+            map_lighting: Lighting::default(),
             map_telemetry: MapValue::defaults(),
             hints: true,
             hide_serials: false,
@@ -84,6 +87,7 @@ impl State {
                 buildings: self.map_buildings,
                 basemap: self.map_basemap,
                 projection: self.map_projection,
+                lighting: self.map_lighting,
                 telemetry: self.map_telemetry.clone(),
                 ..MapChoices::default()
             },
@@ -113,6 +117,7 @@ impl State {
             map_buildings: map.buildings,
             map_basemap: map.basemap,
             map_projection: map.projection,
+            map_lighting: map.lighting,
             map_telemetry: map.telemetry,
             hints,
             hide_serials,
@@ -434,6 +439,7 @@ mod tests {
             map_buildings: false,
             map_basemap: Basemap::Map,
             map_projection: Projection::Mercator,
+            map_lighting: Lighting::Dusk,
             hints: false,
             hide_serials: true,
             hidden_lines: vec!["cells/battery_cell_1_voltage".to_owned()],

@@ -12,7 +12,9 @@ use egui::{vec2, CornerRadius, CursorIcon, Margin, Pos2, Rect, Sense, Shape, Str
 
 use super::values::{self, MapValue};
 use super::TileServer;
-use super::{hud, ramp, Basemap, ColorBy, MapCamera, MapControls, MapView, Projection, Shown};
+use super::{
+    hud, ramp, Basemap, ColorBy, Lighting, MapCamera, MapControls, MapView, Projection, Shown,
+};
 use crate::panels::{sticks, NO_DATA};
 use crate::theme;
 use crate::ui::icons::{self, Icon};
@@ -900,6 +902,16 @@ fn layers(ui: &mut Ui, view: &mut MapView, stacked: &[Control], present: &Presen
         });
         if let Some(index) = picked {
             view.scene.set_projection(Projection::ALL[index]);
+        }
+    }
+    {
+        let labels = Lighting::ALL.map(Lighting::label);
+        let selected = Lighting::ALL
+            .iter()
+            .position(|&l| l == view.scene.lighting())
+            .unwrap_or(0);
+        if let Some(index) = choose(ui, "Light", &labels, selected) {
+            view.scene.set_lighting(Lighting::ALL[index]);
         }
     }
     let labels = Shown::ALL.map(Shown::label);

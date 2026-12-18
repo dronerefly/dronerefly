@@ -11,7 +11,7 @@ struct Uniforms {
     // Lines: the color over the vertices', with their opacity, when its alpha isn't zero. Terrain: its color
     // without imagery. Linear.
     color: vec4<f32>,
-    // The direction to the sun, and whether the terrain has imagery. Lines: their opacity, when
+    // The direction to the light, the sun's or the moon's, and whether the terrain has imagery. Lines: their opacity, when
     // it is between 0 and 1
     light: vec4<f32>,
     // The size of the image in pixels, the width of lines in pixels, and pixels per point
@@ -22,8 +22,8 @@ struct Uniforms {
     // The camera's target from the eye, and the meters from it where the land starts to fade
     // and where it is gone
     fog: vec4<f32>,
-    // A color the imagery is mixed with, linear, by its alpha. For a line: how high it
-    // stands over the ground, from 0 on it to 1 at its heights, in the last value
+    // A line: how high it stands over the ground, from 0 on it to 1 at its heights, in the
+    // last value
     tint: vec4<f32>,
     // The terrain: the area of it drawn, in its texture coordinates, west, north, east, south
     clip: vec4<f32>,
@@ -47,6 +47,16 @@ struct Uniforms {
     // A tile of land: where its north-west corner is on its elevation tile and its width, in
     // shares of the elevation tile, and the cells of its grid on a side
     dem: vec4<f32>,
+    // The light from the sun, linear, and how much the stars show through the air
+    sun: vec4<f32>,
+    // The light of the sky all around, linear, and how much a draw is lit by day whatever the
+    // hour, from 0 to 1: a map in its own colors
+    ambient: vec4<f32>,
+    // The air's color thick, toward the horizon, linear
+    air_pale: vec4<f32>,
+    // The thick air's color toward the sun low over the horizon, linear, and how much of it
+    // shows
+    glow: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -60,6 +70,18 @@ fn linear(srgb: vec3<f32>) -> vec3<f32> {
     let high = pow((srgb + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
     return select(high, low, srgb <= vec3<f32>(0.04045));
 }
+
+// The light on a surface: `around` of the sky's all around, and `direct` of the sun's as much as
+// it faces it, `lambert`. By day both are white, and the colors stay as they are. As much as
+// `glow`, it is lit as by day whatever the hour, as what shines in its own colors.
+fn lit(lambert: f32, around: f32, direct: f32, glow: f32) -> vec3<f32> {
+    let scene = u.ambient.rgb * around + u.sun.rgb * (direct * lambert);
+    return mix(scene, vec3<f32>(around + direct * lambert), glow);
+}
+
+// How much the models are lit as by day whatever the hour: the aircraft and the marks stay
+// clear at night
+const MODEL_GLOW: f32 = 0.5;
 
 fn gamma(rgb: vec3<f32>) -> vec3<f32> {
     let low = rgb * 12.92;
@@ -136,11 +158,11 @@ fn fogged(rgb: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 // meters at the land's density: little straight down, much aslant, most grazing the sphere,
 // none past it into space. Its light, against black space, shows by `AIR_SKY` meters of it;
 // over the land, the land fades by `AIR_LAND`, so that the land near keeps its colors; thin,
-// the air is `air_color`'s deep blue, thick, `AIR_PALE`, toward the horizon.
+// the air is `air_color`'s deep blue, thick, `air_pale`, toward the horizon, and `glow` toward
+// the sun low over it.
 const AIR_SKY: f32 = 4000.0;
 const AIR_LAND: f32 = 60000.0;
 const AIR_THICK: f32 = 150000.0;
-const AIR_PALE: vec3<f32> = vec3<f32>(0.62, 0.72, 0.88);
 const AIR_STEPS: i32 = 24;
 // The longest step, in meters: the air's density changes little over it, so that a way to the
 // land near the eye takes one or two steps, and only the long ways of the sky take them all
@@ -176,18 +198,26 @@ fn air_through(way: vec3<f32>, far: f32) -> f32 {
     return sum * step;
 }
 
-// The air's color through that much of it: pale thick, near the land; from space, blue
-// even grazing the globe, its edge no white ring, paler only half as much `AIR_SPACE` up
-fn air_tint(through: f32) -> vec3<f32> {
+// The air's color through that much of it along `way`: pale thick, near the land, and in the
+// glow's colors toward the sun low over the horizon; from space, blue even grazing the globe,
+// its edge no white ring, paler only half as much `AIR_SPACE` up
+fn air_tint(through: f32, way: vec3<f32>) -> vec3<f32> {
     let height = length(u.eye.xyz + vec3<f32>(0.0, 0.0, u.eye.w)) - u.eye.w;
     let pale = (1.0 - exp(-through / AIR_THICK)) * AIR_SPACE / (AIR_SPACE + max(height, 0.0));
-    return mix(u.air_color.rgb, AIR_PALE, pale);
+    var thick = u.air_pale.rgb;
+    let lengths = length(way.xy) * length(u.light.xy);
+    if (u.glow.a > 0.0 && lengths > 1e-4) {
+        // All around the horizon a little, most toward the sun
+        let toward = dot(way.xy, u.light.xy) / lengths * 0.5 + 0.5;
+        thick = mix(thick, u.glow.rgb, u.glow.a * (0.2 + 0.8 * toward * toward * toward));
+    }
+    return mix(u.air_color.rgb, thick, pale);
 }
 
 // The sky along a way: the light of the air it goes through, against black space
 fn air_sky(way: vec3<f32>) -> vec3<f32> {
     let through = air_through(way, 1e12);
-    return air_tint(through) * (1.0 - exp(-through / AIR_SKY));
+    return air_tint(through, way) * (1.0 - exp(-through / AIR_SKY));
 }
 
 // The land seen through the air between it and the eye
@@ -207,7 +237,7 @@ fn hazed(rgb: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let far = length(seen);
     let through = air_through(seen / far, far);
     let haze = strength * (1.0 - exp(-through / AIR_LAND));
-    return mix(rgb, air_tint(through), haze);
+    return mix(rgb, air_tint(through, seen / far), haze);
 }
 
 // Terrain
@@ -273,15 +303,16 @@ fn vs_terrain(@location(0) grid: vec4<f32>) -> TerrainOut {
 // The texture of a tile of land at a point of it
 fn skin(in: TerrainOut) -> vec3<f32> {
     let st = (in.uv - u.skin.xy) / (u.skin.zw - u.skin.xy);
-    return mix(textureSample(image, image_sampler, st).rgb, u.tint.rgb, u.tint.a);
+    return textureSample(image, image_sampler, st).rgb;
 }
 
-// The land in its texture's color, lit and seen through the air
+// The land in its texture's color, lit by the hour and seen through the air
 fn land(in: TerrainOut, sampled: vec3<f32>) -> vec4<f32> {
     let base = mix(u.color.rgb, sampled, u.light.w);
     // Imagery has its own shadows: a light touch of shading shows the relief on it
     let lambert = max(dot(normalize(in.normal), u.light.xyz), 0.0);
-    let shade = mix(0.45 + 0.55 * lambert, 0.8 + 0.3 * lambert, u.light.w);
+    let glow = u.ambient.w;
+    let shade = mix(lit(lambert, 0.45, 0.55, glow), lit(lambert, 0.8, 0.3, glow), u.light.w);
     return vec4<f32>(fogged(base * shade, in.world), 1.0);
 }
 
@@ -377,7 +408,7 @@ fn fs_solid(in: SolidOut) -> @location(0) vec4<f32> {
     var rgb = in.color.rgb;
     if (dot(in.normal, in.normal) > 0.0) {
         let lambert = max(dot(normalize(in.normal), u.light.xyz), 0.0);
-        rgb = rgb * (0.5 + 0.6 * lambert);
+        rgb = rgb * lit(lambert, 0.5, 0.6, MODEL_GLOW);
     }
     rgb = fogged(rgb, in.world);
     // Premultiplied, as egui blends
@@ -406,15 +437,15 @@ fn fs_ghost(in: SolidOut) -> @location(0) vec4<f32> {
     var rgb = in.color.rgb;
     if (dot(in.normal, in.normal) > 0.0) {
         let lambert = max(dot(normalize(in.normal), u.light.xyz), 0.0);
-        rgb = rgb * (0.5 + 0.6 * lambert);
+        rgb = rgb * lit(lambert, 0.5, 0.6, MODEL_GLOW);
     }
     rgb = mix(rgb, vec3<f32>(dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722))), 0.6);
     let alpha = in.color.a * u.light.w;
     return vec4<f32>(rgb * alpha, alpha);
 }
 
-// Buildings: `light.xy` is the direction to a light that
-// turns with the view, high in the sky. Roofs in their full color; walls darker, from under half the
+// Buildings: `light.xy` is the direction to the sun, or to a light that turns with the view
+// where it is straight up, high in the sky; all of them in the light of the hour. Roofs in their full color; walls darker, from under half the
 // color away from the light to near the full color facing it, with a little of a fill light
 // turned 100 degrees from it, so that two walls the light sees alike still differ.
 @fragment
@@ -437,7 +468,7 @@ fn fs_building(in: SolidOut) -> @location(0) vec4<f32> {
     // much flatter
     // On a map, in the color of its buildings: the uniform's, by its alpha
     let base = mix(in.color.rgb, u.color.rgb, u.color.a);
-    let rgb = fogged(base * pow(shade, 2.2), in.world);
+    let rgb = fogged(base * pow(shade, 2.2) * lit(1.0, 0.6, 0.4, u.ambient.w), in.world);
     return vec4<f32>(rgb * in.color.a, in.color.a);
 }
 
@@ -635,8 +666,10 @@ fn vs_star(
     if (at.w <= 0.0 || any(abs(at.xy) > (vec2<f32>(1.0) + size) * at.w)) {
         return out;
     }
-    // Through the air, as much of its light as the sky leaves of the black behind it
-    let shown = u.color.a * exp(-air_through(way, 1e12) / AIR_SKY);
+    // Through the air, as much of its light as the sky leaves of the black behind it: at night,
+    // dark, it leaves them all but toward the horizon
+    let clear = mix(AIR_SKY, AIR_THICK, u.sun.w);
+    let shown = u.color.a * exp(-air_through(way, 1e12) / clear);
     out.light = tint.rgb * (light * shown * wanted * wanted / (half * half));
     out.clip = vec4<f32>(at.xy + out.corner * size * at.w, at.w, at.w);
     return out;

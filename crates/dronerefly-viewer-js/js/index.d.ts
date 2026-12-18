@@ -171,6 +171,9 @@ export interface MapOptions {
   style?: "satellite" | "map";
   /** "globe" by default */
   projection?: "globe" | "flat";
+  /** The scene's light: "auto" by default, as the sun was where and when the flight was at the playhead,
+   * from night through dawn to day and dusk; by day for a flight without its date or place. Or an hour. */
+  lighting?: "auto" | "dawn" | "day" | "dusk" | "night";
   /** "full" by default. "flown" up to the playhead, "trail" just behind it. */
   track?: "full" | "flown" | "trail" | "none";
   /** What the track's gradient shows: "speed" by default. One the flight lacks falls back, and the option

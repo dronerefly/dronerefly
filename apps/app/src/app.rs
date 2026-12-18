@@ -157,6 +157,14 @@ fn launch_state(mut state: State) -> State {
             dronerefly_viewer::panels::map::Basemap::Satellite
         };
     }
+    // The light of the scene: auto, dawn, day, dusk or night
+    if let Some(lighting) = var_os("VIEWER_LIGHTING").and_then(|l| l.into_string().ok()) {
+        use dronerefly_viewer::panels::map::Lighting;
+        state.map_lighting = Lighting::ALL
+            .into_iter()
+            .find(|l| format!("{l:?}").eq_ignore_ascii_case(&lighting))
+            .unwrap_or_default();
+    }
     // The telemetry under the map, in its order, by the values' ids: `height,agl,wind`
     if let Some(values) = var_os("VIEWER_TELEMETRY").and_then(|v| v.into_string().ok()) {
         state.map_telemetry = values

@@ -52,6 +52,16 @@ struct Uniforms {
     /// A tile of land: where its north-west corner is on its elevation tile and its width, in
     /// shares of the elevation tile, and the cells of its grid on a side
     dem: [f32; 4],
+    /// The light from the sun, linear, and how much the stars show through the air
+    sun: [f32; 4],
+    /// The light of the sky all around, linear, and how much a draw is lit by day whatever
+    /// the hour, from 0 to 1
+    ambient: [f32; 4],
+    /// The air's color thick, toward the horizon, linear
+    air_pale: [f32; 4],
+    /// The thick air's color toward the sun low over the horizon, linear, and how much of it
+    /// shows
+    glow: [f32; 4],
 }
 
 /// A model drawn as one among many of its mesh, as the shader reads an instance: where its

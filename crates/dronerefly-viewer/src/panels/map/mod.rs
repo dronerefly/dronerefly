@@ -277,6 +277,41 @@ impl From<dronerefly_map::Projection> for Projection {
     }
 }
 
+/// The light of the scene: of the hour of the flight, where the sun was where and when it
+/// flew, or of an hour chosen
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Lighting {
+    /// As the sun was at the playhead: night, dawn, day or dusk, and from one to the next as it
+    /// rose or set; by day without a flight, or one without its date or place
+    #[default]
+    Auto,
+    Dawn,
+    Day,
+    Dusk,
+    Night,
+}
+
+impl Lighting {
+    pub const ALL: [Lighting; 5] = [
+        Lighting::Auto,
+        Lighting::Dawn,
+        Lighting::Day,
+        Lighting::Dusk,
+        Lighting::Night,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Lighting::Auto => "Flight time",
+            Lighting::Dawn => "Dawn",
+            Lighting::Day => "Day",
+            Lighting::Dusk => "Dusk",
+            Lighting::Night => "Night",
+        }
+    }
+}
+
 /// Where the map's tiles come from. A source left out leaves out what it gives: the imagery
 /// leaves the land in a plain color, the elevation leaves it flat, the vector tiles leave out the
 /// buildings. Without any, the map draws the track alone and makes no request.
@@ -493,6 +528,7 @@ impl MapView {
             buildings: self.buildings(),
             basemap: self.basemap(),
             projection: self.projection(),
+            lighting: self.lighting(),
             telemetry: self.telemetry_values.clone(),
             track: self.shown,
             controls: self.controls,
@@ -504,6 +540,7 @@ impl MapView {
         self.set_buildings(choices.buildings);
         self.set_basemap(choices.basemap);
         self.set_projection(choices.projection);
+        self.set_lighting(choices.lighting);
         self.telemetry_values = choices.telemetry.clone();
         self.shown = choices.track;
         self.controls = choices.controls;
@@ -594,6 +631,15 @@ impl MapView {
 
     pub fn set_projection(&mut self, projection: Projection) {
         self.scene.set_projection(projection);
+    }
+
+    /// The light of the scene
+    pub fn lighting(&self) -> Lighting {
+        self.scene.lighting()
+    }
+
+    pub fn set_lighting(&mut self, lighting: Lighting) {
+        self.scene.set_lighting(lighting);
     }
 
     /// Whether the map is in 3D: its camera tilted, by the user or from the controls; in 2D

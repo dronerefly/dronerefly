@@ -1,17 +1,16 @@
 //! How a flight looks in the scene: the scene's colors and the obstacles' in the theme.
 
 use dronerefly_flight_map::Colors;
-use dronerefly_map::{LineStyle, ModelSize, Sky, Style};
+use dronerefly_map::{Light, LineStyle, ModelSize, Sky, Style, Sun, TimeOfDay};
 use dronerefly_model::FlightLog;
 use egui::Color32;
 
 use crate::panels::attitude;
+use crate::panels::map::Lighting;
 use crate::theme;
 
 /// Points on the screen for a unit of the aircraft's model, which is about two wide
 pub(super) const MODEL_POINTS: f32 = 24.0;
-/// How much of the background the imagery takes in the dark theme, out of 255
-const IMAGERY_DIM: u8 = 40;
 /// The camera at rest and the starts and stops of the videos: white, neutral, as the camera
 /// is red while it records and the photos in the accent
 pub(super) const WHITE: [u8; 4] = [0xf4, 0xf5, 0xf7, 0xff];
@@ -20,22 +19,36 @@ fn rgba(color: Color32) -> [u8; 4] {
     color.to_srgba_unmultiplied()
 }
 
-/// The sky over the imagery: a hazy horizon, blue above, a little quieter in the dark theme;
-/// from space, the stars behind the globe
+/// The sky over the imagery, in the colors of the light's air; from space, and at night from
+/// the land, the stars
 pub(super) fn sky(pixels_per_point: f32) -> Sky {
-    if theme::palette().dark {
-        Sky {
-            horizon: [0xa4, 0xb4, 0xc6, 0xff],
-            zenith: [0x3a, 0x66, 0x9c, 0xff],
-            stars: pixels_per_point,
-        }
-    } else {
-        Sky {
-            horizon: [0xc9, 0xd7, 0xe6, 0xff],
-            zenith: [0x56, 0x8a, 0xc8, 0xff],
-            stars: pixels_per_point,
-        }
+    Sky {
+        stars: pixels_per_point,
     }
+}
+
+/// Where the sun was over the flight at `playhead` seconds into it: at its takeoff, or its
+/// home; none without its date or place
+pub(super) fn sun(flight: &FlightLog, playhead: f64) -> Option<Sun> {
+    let start = flight.timeline.start?;
+    let summary = &flight.summary;
+    let [lat, lon] = summary.takeoff_position.or(summary.home_position)?;
+    let unix = start.timestamp_millis() as f64 / 1000.0 + playhead;
+    Some(Sun::at(unix, lat, lon))
+}
+
+/// The light of the scene: as the sun was at the playhead, or of the hour chosen from the side
+/// of the sky the sun was on; by day without a flight, or one without its date or place
+pub(super) fn light(lighting: Lighting, flight: Option<&FlightLog>, playhead: f64) -> Light {
+    let sun = flight.and_then(|flight| sun(flight, playhead));
+    let time = match lighting {
+        Lighting::Auto => return sun.map_or_else(Light::default, Light::under),
+        Lighting::Dawn => TimeOfDay::Dawn,
+        Lighting::Day => TimeOfDay::Day,
+        Lighting::Dusk => TimeOfDay::Dusk,
+        Lighting::Night => TimeOfDay::Night,
+    };
+    Light::of(time, sun)
 }
 
 /// The flight's track: cased, faint where the land or a building hides it, over a curtain
@@ -53,26 +66,13 @@ pub(super) fn track(pixels_per_point: f32) -> LineStyle {
     }
 }
 
-/// The scene in the theme's colors
-pub(super) fn style() -> Style {
+/// The scene in the theme's colors around it, lit by the hour whatever the theme
+pub(super) fn style(light: Light) -> Style {
     Style {
         background: rgba(theme::bg()),
         sky: None,
         ground: rgba(theme::panel()),
-        // Quieter in the dark theme, so that the track stands out on the imagery
-        imagery_tint: {
-            let [r, g, b, _] = rgba(theme::bg());
-            [
-                r,
-                g,
-                b,
-                if theme::palette().dark {
-                    IMAGERY_DIM
-                } else {
-                    0
-                },
-            ]
-        },
+        light,
     }
 }
 

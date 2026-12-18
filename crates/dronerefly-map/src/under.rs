@@ -353,7 +353,7 @@ mod tests {
                 background: [0, 0, 0, 255],
                 sky: None,
                 ground: [10, 10, 10, 255],
-                imagery_tint: [0; 4],
+                light: crate::light::Light::default(),
             },
         };
         let middle = [400.0, 300.0];
