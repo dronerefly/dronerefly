@@ -101,8 +101,8 @@ impl From<KeychainError> for Error {
 
 /// The formats a log may be in, for people
 pub const FORMATS: &str = "a DJI flight record (.txt), a flight from Litchi or Airdata (.csv), a \
-                           DroneDeploy log (.log), a flight from Parrot (.pud, .json, .gutma), or \
-                           a flight file (.refly)";
+                           DroneDeploy log (.log), a flight from Parrot (.pud, .json, .gutma), an \
+                           ArduPilot log (.bin, .log), or a flight file (.refly)";
 
 /// A log, and the importer of its format
 pub struct Log {

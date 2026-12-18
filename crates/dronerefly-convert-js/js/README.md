@@ -2,7 +2,7 @@
 
 Flight logs turned into `.refly` flight files, in a page, in a worker or in Node. Nothing is sent anywhere: the log stays where it is read.
 
-It reads DJI flight records (`.txt`), the CSV of Litchi and Airdata, the logs of DroneDeploy, the flights of Parrot and those in the GUTMA format.
+It reads DJI flight records (`.txt`), the CSV of Litchi and Airdata, the logs of DroneDeploy, the flights of Parrot, those in the GUTMA format and the logs of ArduPilot (`.bin`, `.log`).
 
 ```js
 import { convert, exportFlight, readHeader } from "@dronerefly/convert";

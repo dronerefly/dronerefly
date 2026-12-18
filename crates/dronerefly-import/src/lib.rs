@@ -8,6 +8,8 @@ use dronerefly_model::FlightLog;
 
 #[cfg(feature = "airdata")]
 pub mod airdata;
+#[cfg(feature = "ardupilot")]
+pub mod ardupilot;
 #[cfg(feature = "dji")]
 pub mod dji;
 #[cfg(feature = "dronedeploy")]
@@ -115,6 +117,8 @@ pub fn importers() -> Vec<&'static dyn Importer> {
         &parrot::ParrotImporter,
         #[cfg(feature = "gutma")]
         &gutma::GutmaImporter,
+        #[cfg(feature = "ardupilot")]
+        &ardupilot::ArduPilotImporter,
         #[cfg(feature = "flight-file")]
         &flight_file::FlightFileImporter,
     ]
