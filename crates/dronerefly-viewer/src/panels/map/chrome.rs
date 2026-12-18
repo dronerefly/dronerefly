@@ -8,7 +8,9 @@ use dronerefly_model::{
     Angle, BatteryChannel, BatteryId, Channel, Direction, EventKind, FlightLog,
 };
 use dronerefly_session::Session;
-use egui::{vec2, CornerRadius, CursorIcon, Margin, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
+use egui::{
+    vec2, Color32, CornerRadius, CursorIcon, Margin, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2,
+};
 
 use super::values::{self, MapValue};
 use super::TileServer;
@@ -773,19 +775,55 @@ fn controls(ui: &mut Ui, view: &mut MapView, map: Rect, under: &[Rect], present:
                 if response.clicked() {
                     view.layers_open = !view.layers_open;
                 }
+                // Beside its button where it holds under it in the window; raised as far as it
+                // must, up to the window's top or the host's bars, where it doesn't; scrolled
+                // where the window is too short for it all: a map drawn alone, small in a page
+                let tall = ui.scope_id().with("map_layers_tall");
+                let mut window = ui.ctx().content_rect().shrink(m);
+                if let Some(top) = ui
+                    .ctx()
+                    .data(|d| d.get_temp::<f32>(egui::Id::unique(crate::ui::MENUS_BELOW)))
+                {
+                    window.min.y = window.min.y.max(top + m).min(window.max.y);
+                }
                 let shown_panel = theme::window(ui, |_| {
+                    // Rows of their own, not of a menu: room around them, less on the right where
+                    // its bar goes when it scrolls
+                    let frame = widgets::popup_frame().inner_margin(Margin {
+                        left: 10,
+                        right: 3,
+                        top: 6,
+                        bottom: 6,
+                    });
+                    let margins = frame.total_margin().sum().y;
+                    let height = response
+                        .ctx
+                        .data(|d| d.get_temp::<f32>(tall))
+                        .unwrap_or(0.0);
+                    let top = rect
+                        .top()
+                        .min(window.bottom() - height - margins)
+                        .max(window.top());
+                    let anchor = Rect::from_min_max(Pos2::new(left, top), Pos2::new(left, top));
                     egui::Popup::from_response(&response)
+                        .anchor(anchor)
                         .open(view.layers_open)
                         .gap(GAP)
                         .align(egui::RectAlign::LEFT_START)
-                        // Rows of their own, not of a menu: room around them
-                        .frame(widgets::popup_frame().inner_margin(Margin::symmetric(10, 6)))
-                        .show(|ui| layers(ui, view, &shown, present))
+                        .frame(frame)
+                        .show(|ui| {
+                            let room = window.bottom() - top - margins;
+                            scrolled(ui, room, |ui| layers(ui, view, &shown, present))
+                        })
                 });
+                if let Some(panel) = &shown_panel {
+                    let height = panel.inner.1;
+                    ui.ctx().data_mut(|d| d.insert_temp(tall, height));
+                }
                 // Closed by a click outside it, its button and the values' menu, or by Escape,
                 // as a menu
                 if let Some(panel) = shown_panel {
-                    let menu = panel.inner;
+                    let menu = panel.inner.0;
                     let outside = ui.input(|i| {
                         i.pointer.any_click()
                             && i.pointer.interact_pos().is_some_and(|at| {
@@ -805,6 +843,52 @@ fn controls(ui: &mut Ui, view: &mut MapView, map: Rect, under: &[Rect], present:
             }
         }
     }
+}
+
+/// `content`, scrolled when taller than `height`, faded at the edges it goes on past; and how
+/// tall it is
+fn scrolled<R>(ui: &mut Ui, height: f32, content: impl FnOnce(&mut Ui) -> R) -> (R, f32) {
+    const FADE: f32 = 20.0;
+    let height = height.max(FADE * 3.0);
+    // As tall as there is room when it scrolls, whatever egui gives its popups; its bar right of
+    // the rows, not over their switches
+    let output = egui::ScrollArea::vertical()
+        .max_height(height)
+        .min_scrolled_height(height)
+        .content_margin(Margin {
+            right: 7,
+            ..Margin::ZERO
+        })
+        .show(ui, content);
+    let rect = output.inner_rect;
+    let offset = output.state.clamped_offset().y;
+    let fill = theme::panel();
+    let band =
+        |top: f32| Rect::from_min_size(Pos2::new(rect.left(), top), vec2(rect.width(), FADE));
+    if offset > 0.5 {
+        fade(ui.painter(), band(rect.top()), fill, Color32::TRANSPARENT);
+    }
+    if offset + rect.height() < output.content_size.y - 0.5 {
+        fade(
+            ui.painter(),
+            band(rect.bottom() - FADE),
+            Color32::TRANSPARENT,
+            fill,
+        );
+    }
+    (output.inner, output.content_size.y)
+}
+
+/// A band from `top`'s color to `bottom`'s
+fn fade(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) {
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.left_top(), top);
+    mesh.colored_vertex(rect.right_top(), top);
+    mesh.colored_vertex(rect.left_bottom(), bottom);
+    mesh.colored_vertex(rect.right_bottom(), bottom);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(1, 3, 2);
+    painter.add(Shape::mesh(mesh));
 }
 
 /// A control whose menu is open in the window's theme, as the menu it opened: the two read as
@@ -1452,7 +1536,7 @@ const CONTROL_SHADOW: egui::epaint::Shadow = egui::epaint::Shadow {
     offset: [0, 1],
     blur: 4,
     spread: 0,
-    color: egui::Color32::from_black_alpha(60),
+    color: Color32::from_black_alpha(60),
 };
 
 /// The solid plate of a control, raised over the map

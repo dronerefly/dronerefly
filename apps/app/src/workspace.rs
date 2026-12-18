@@ -241,6 +241,8 @@ impl Workspace {
 
     /// The panels of the open layout, or the catalog when it has none
     pub fn panels(&mut self, ui: &mut Ui) {
+        // The menus raised to hold in the window stop under the top bar
+        self.viewer.set_menus_below(ui.ctx(), ui.max_rect().top());
         let others = self.layouts.others();
         let layout = self.layouts.active_mut();
         let map = layout.map;

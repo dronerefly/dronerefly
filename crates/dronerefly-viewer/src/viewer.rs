@@ -206,6 +206,12 @@ impl Viewer {
         self.ctx.request_repaint();
     }
 
+    /// Keeps the panels' menus under `top`, where the host's own bars end: a menu raised to hold
+    /// in the window stops there. By default they go up to the window's top.
+    pub fn set_menus_below(&mut self, ctx: &egui::Context, top: f32) {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(crate::ui::MENUS_BELOW), top));
+    }
+
     /// Whether the parts over the map are named as the pointer goes over them
     pub fn set_hints(&mut self, hints: bool) {
         self.settings.hints = hints;
