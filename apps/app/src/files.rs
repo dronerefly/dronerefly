@@ -11,7 +11,10 @@ pub fn pick() -> impl Future<Output = Option<Source>> {
         .set_title("Open a flight log")
         .add_filter(
             "Flight log",
-            &["txt", "csv", "log", "tsv", "pud", "json", "gutma", "bin", "BIN", "refly"],
+            &[
+                "txt", "csv", "log", "tsv", "pud", "json", "gutma", "bin", "BIN", "bbl", "BBL",
+                "bfl", "BFL", "refly",
+            ],
         );
     async move {
         let file = dialog.pick_file().await?;

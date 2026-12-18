@@ -88,6 +88,11 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
             None => {}
         }
     }
+    if let Some(why) = &app.open_failed {
+        if crate::open_failed::ui(why, ui.ctx()) {
+            app.open_failed = None;
+        }
+    }
     drop_target(ui);
     app.workspace.toasts(ui);
 }
@@ -311,7 +316,7 @@ fn empty_state(app: &mut ViewerApp, ui: &mut Ui) {
     painter.text(
         center + Vec2::new(0.0, 8.0),
         Align2::CENTER_CENTER,
-        "Drop or choose a flight: a DJI record (.txt), a CSV from Litchi or Airdata, a DroneDeploy log (.log), a flight from Parrot (.pud, .json, .gutma), an ArduPilot log (.bin, .log), or a flight file (.refly).",
+        "Drop or choose a flight: a DJI record (.txt), a CSV from Litchi or Airdata, a DroneDeploy log (.log), a flight from Parrot (.pud, .json, .gutma), an ArduPilot log (.bin, .log), a Blackbox log of Betaflight or INAV with a GPS (.bbl, .bfl), or a flight file (.refly).",
         theme::body(14.0),
         theme::ink_3(),
     );

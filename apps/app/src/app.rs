@@ -73,6 +73,8 @@ pub struct ViewerApp {
     opening_without_key: bool,
     /// The dialog of the log that waits: why, or none when no key is set
     pub key_needed: Option<Option<String>>,
+    /// Why the last log didn't open, in a dialog until read
+    pub open_failed: Option<String>,
     jobs: Jobs<Done>,
     /// Where to put the playhead once the flight is open
     open_at: Option<f64>,
@@ -256,6 +258,7 @@ impl ViewerApp {
             opening_without_key: false,
             title_bar: crate::window::TitleBar::default(),
             key_needed: None,
+            open_failed: None,
             jobs: Jobs::new(&cc.egui_ctx),
             open_at: None,
             flight_name: None,
@@ -489,7 +492,7 @@ impl ViewerApp {
                     self.key_needed = Some(why);
                 }
             },
-            Err(error) => self.workspace.toast(error, Tone::Error),
+            Err(error) => self.open_failed = Some(error),
         }
     }
 
@@ -497,7 +500,11 @@ impl ViewerApp {
         match ended {
             Ok(Done::Picked(Some(source)) | Done::Read(Ok(source))) => self.open(source),
             Ok(Done::Picked(None)) => {}
-            Ok(Done::Read(Err(error))) | Err(error) => {
+            Ok(Done::Read(Err(error))) => {
+                self.activity = None;
+                self.open_failed = Some(error);
+            }
+            Err(error) => {
                 self.activity = None;
                 self.workspace.toast(error, Tone::Error);
             }

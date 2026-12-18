@@ -1,0 +1,878 @@
+//! The Blackbox logs of Betaflight and INAV (`.bbl`, `.bfl`, `.txt`): what a flight controller
+//! records each time it is armed, hundreds of times a second, to tune it. Only those of an
+//! aircraft with a GPS open: without one, nothing tells where it flew.
+//!
+//! - A file holds one log for each arming: those that follow on the same clock are one flight,
+//!   the motors off between them. Of several flights, the one the GPS saw longest is read.
+//! - Betaflight doesn't log its attitude: it is worked out from the gyro and the accelerometer,
+//!   its heading set on the course of the GPS (see [`attitude`]). INAV logs it.
+//! - The sticks are from the commands, the throttle from its range of 1000 to 2000.
+
+mod attitude;
+mod codes;
+mod decode;
+
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Utc};
+use dronerefly_model::{
+    Aircraft, Angle, Axis, BatteryChannel, BatteryId, Channel, Event, EventKind, EventOrigin,
+    FlightData, FlightLog, Link, LogMeta, Series, Severity, Source, StateValue, States, Stick,
+    Timeline,
+};
+
+use crate::sampling::{self, Track, STEP};
+use crate::table::{headings, insert};
+use crate::{Confidence, ImportContext, ImportError, Importer, Needs, IMPORTER};
+use codes::Firmware;
+use decode::{Frame, Header, Session};
+
+/// Frames beyond which the times of a log can't be right: 55 hours
+const MAX_FRAMES: usize = 2_000_000;
+/// Seconds between two values of the main frames kept: they come hundreds of times a second
+const KEPT_EVERY: f64 = 0.05;
+/// Satellites from which the GPS's position counts
+const FEWEST_SATELLITES: i64 = 4;
+
+/// Meters a second no aircraft of these flight controllers flies at: a fix that leaps faster
+/// than that, from the fixes on both sides of it, comes from a damaged frame
+const NEVER_FLOWN: f64 = 200.0;
+
+/// Meters, the earth's mean radius
+const EARTH_RADIUS: f64 = 6_371_000.0;
+
+/// Why a log without a GPS doesn't open
+const NO_GPS: &str =
+    "it has no GPS: only the Blackbox logs of aircraft with a GPS open, as nothing else tells where they flew";
+
+pub struct BlackboxImporter;
+
+impl Importer for BlackboxImporter {
+    fn format(&self) -> &'static str {
+        "Blackbox log"
+    }
+
+    fn sniff(&self, _name: &str, head: &[u8]) -> Confidence {
+        match decode::is_blackbox(head) {
+            true => Confidence::Sure,
+            false => Confidence::No,
+        }
+    }
+
+    fn needs(&self, _bytes: &[u8]) -> Result<Needs, ImportError> {
+        Ok(Needs::Nothing)
+    }
+
+    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<FlightLog, ImportError> {
+        let sessions = decode::sessions(bytes);
+        if sessions.is_empty() {
+            return Err(parse("not a Blackbox log"));
+        }
+        let mut pieces = Vec::new();
+        let mut failed = None;
+        for session in &sessions {
+            match Piece::read(session) {
+                Ok(piece) => pieces.push(piece),
+                Err(error) => failed = failed.or(Some(error)),
+            }
+        }
+        if pieces.is_empty() {
+            return Err(parse(failed.unwrap_or_else(|| "it has no frames".into())));
+        }
+        if !pieces.iter().any(|piece| piece.has_gps) {
+            return Err(parse(NO_GPS));
+        }
+        let flight = Flight::of(pieces).ok_or_else(|| {
+            parse("its GPS never found where it was: nothing tells where it flew")
+        })?;
+        if flight.frames > MAX_FRAMES {
+            return Err(parse("the times of the log are out of range"));
+        }
+        FlightLog::try_new(FlightData {
+            meta: flight.meta(self.format()),
+            series: flight.series(),
+            states: flight.states(),
+            events: flight.events(),
+            traffic: Vec::new(),
+            timeline: Timeline::new(flight.date(), sampling::times(flight.frames)),
+        })
+        .map_err(parse)
+    }
+}
+
+fn parse(error: impl ToString) -> ImportError {
+    ImportError::Parse(error.to_string())
+}
+
+/// A position of the GPS, at a time in seconds of the flight controller's clock
+struct Fix {
+    t: f64,
+    satellites: f64,
+    latitude: f64,
+    longitude: f64,
+    /// Meters above the sea
+    altitude: f64,
+    /// Meters a second north, east, down
+    velocity: [f64; 3],
+    speed: f64,
+    course: f64,
+    /// Whether the position is known
+    found: bool,
+}
+
+/// One log of the file: one arming, its values in seconds of the flight controller's clock
+struct Piece {
+    firmware: Firmware,
+    revision: Option<String>,
+    craft: Option<String>,
+    /// When the log started, if the flight controller knew the time
+    started: Option<DateTime<Utc>>,
+    start: f64,
+    end: f64,
+    has_gps: bool,
+    fixes: Vec<Fix>,
+    home: Vec<(f64, f64, f64)>,
+    /// Roll, pitch, heading in degrees; the heading turns from an arbitrary 0 unless logged
+    attitude: Vec<(f64, [f64; 3])>,
+    heading_logged: bool,
+    voltage: Track,
+    current: Track,
+    signal: Track,
+    sticks: [Track; 4],
+    /// Meters above where it started, of the barometer
+    baro: Track,
+    modes: Vec<(f64, u64, i64)>,
+    events: Vec<(f64, decode::Event)>,
+}
+
+impl Piece {
+    fn read(session: &Session) -> Result<Self, String> {
+        let header = &session.header;
+        let firmware = Firmware::of_revision(header.get("Firmware revision").unwrap_or_default());
+        let main = &header.main;
+        let field = |name: &str| main.index(name);
+        let time = field("time").ok_or("its frames have no time")?;
+        let gyro = ["gyroADC[0]", "gyroADC[1]", "gyroADC[2]"].map(field);
+        let acc = ["accSmooth[0]", "accSmooth[1]", "accSmooth[2]"].map(field);
+        let logged = ["attitude[0]", "attitude[1]", "attitude[2]"].map(field);
+        // The sticks as the receiver had them, INAV's, else as the flight controller took them,
+        // after its expo and its own commands
+        let raw = field("rcData[0]").is_some();
+        let rc = match raw {
+            true => ["rcData[0]", "rcData[1]", "rcData[2]", "rcData[3]"],
+            false => [
+                "rcCommand[0]",
+                "rcCommand[1]",
+                "rcCommand[2]",
+                "rcCommand[3]",
+            ],
+        }
+        .map(field);
+        let (voltage, current) = (
+            field("vbatLatest").or(field("vbat")),
+            field("amperageLatest").or(field("amperage")),
+        );
+        let (rssi, baro) = (field("rssi"), field("baroAlt").or(field("BaroAlt")));
+        let gyro_scale = header
+            .get("gyro_scale")
+            .or(header.get("gyro.scale"))
+            .and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok())
+            .map_or(1.0, |bits| f64::from(f32::from_bits(bits)))
+            .to_radians();
+        let one_g = header
+            .get("acc_1G")
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|g| *g > 0.0);
+
+        let gps = &header.gps;
+        let at = |name: &str| gps.index(name);
+        let gps_time = at("time");
+        let (sats, lat, lon, alt) = (
+            at("GPS_numSat"),
+            at("GPS_coord[0]"),
+            at("GPS_coord[1]"),
+            at("GPS_altitude"),
+        );
+        let (speed, course, fix_type) =
+            (at("GPS_speed"), at("GPS_ground_course"), at("GPS_fixType"));
+        let velned = ["GPS_velned[0]", "GPS_velned[1]", "GPS_velned[2]"].map(at);
+        let home = ["GPS_home[0]", "GPS_home[1]"].map(|name| header.home.index(name));
+        let slow = &header.slow;
+        let (modes, phase) = (slow.index("flightModeFlags"), slow.index("failsafePhase"));
+        let altitude_unit = firmware.altitude_unit();
+
+        let mut piece = Piece {
+            firmware,
+            revision: header.get("Firmware revision").map(str::to_owned),
+            craft: header
+                .get("Craft name")
+                .map(|name| name.trim_matches([':', ' ']).to_owned())
+                .filter(|name| !name.is_empty()),
+            started: start_date(header),
+            start: f64::NAN,
+            end: f64::NAN,
+            has_gps: lat.is_some() && lon.is_some(),
+            fixes: Vec::new(),
+            home: Vec::new(),
+            attitude: Vec::new(),
+            heading_logged: logged.iter().all(Option::is_some),
+            voltage: Vec::new(),
+            current: Vec::new(),
+            signal: Vec::new(),
+            sticks: Default::default(),
+            baro: Vec::new(),
+            modes: Vec::new(),
+            events: Vec::new(),
+        };
+        let mut estimate = attitude::Attitude::new();
+        let (mut last, mut kept) = (f64::NAN, f64::NEG_INFINITY);
+        let mut baro_start = None;
+        session.read(|frame| match frame {
+            Frame::Main(values) => {
+                let t = values[time] as f64 / 1e6;
+                // A frame back in time, as one past a damaged pause, isn't of this flight
+                if t < piece.end {
+                    return;
+                }
+                let value = |index: Option<usize>| index.map(|i| values[i] as f64);
+                // Betaflight's axes are forward, left, up: turned forward, right, down
+                if let (
+                    [Some(g0), Some(g1), Some(g2)],
+                    [Some(a0), Some(a1), Some(a2)],
+                    Some(one_g),
+                ) = (gyro.map(value), acc.map(value), one_g)
+                {
+                    let dt = t - last;
+                    if dt > 0.0 && dt < 0.1 || last.is_nan() {
+                        let gyro = [g0, -g1, -g2].map(|g| g * gyro_scale);
+                        let acc = [a0, -a1, -a2].map(|a| a / one_g);
+                        estimate.update(if last.is_nan() { 0.0 } else { dt }, gyro, acc);
+                    }
+                }
+                if piece.start.is_nan() {
+                    piece.start = t;
+                }
+                piece.end = t;
+                last = t;
+                if t < kept + KEPT_EVERY {
+                    return;
+                }
+                kept = t;
+                let attitude = match logged.map(value) {
+                    // In tenths of degrees, the pitch down positive
+                    [Some(roll), Some(pitch), Some(heading)] => {
+                        Some([roll / 10.0, -pitch / 10.0, heading / 10.0])
+                    }
+                    _ => estimate.euler(),
+                };
+                if let Some(attitude) = attitude {
+                    piece.attitude.push((t, attitude));
+                }
+                // In hundredths of volts and of amperes
+                if let Some(v) = value(voltage).filter(|v| *v > 0.0) {
+                    piece.voltage.push((t, v / 100.0));
+                }
+                if let Some(a) = value(current) {
+                    piece.current.push((t, a / 100.0));
+                }
+                // Of 1023
+                if let Some(rssi) = value(rssi) {
+                    piece.signal.push((t, rssi / 1023.0 * 100.0));
+                }
+                // Received: pulses from 1000 to 2000 microseconds, none below 800. Taken: roll,
+                // pitch, yaw from -500 to 500, the yaw left positive; the throttle from 1000
+                for (i, track) in piece.sticks.iter_mut().enumerate() {
+                    let Some(command) = value(rc[i]) else {
+                        continue;
+                    };
+                    let stick = match (raw, i) {
+                        (true, _) if command < 800.0 => continue,
+                        (true, 3) | (false, 3) => (command - 1000.0) / 500.0 - 1.0,
+                        (true, _) => (command - 1500.0) / 500.0,
+                        (false, 2) => -command / 500.0,
+                        (false, _) => command / 500.0,
+                    };
+                    track.push((t, stick.clamp(-1.0, 1.0)));
+                }
+                // In centimeters
+                if let Some(cm) = value(baro) {
+                    let start = *baro_start.get_or_insert(cm);
+                    piece.baro.push((t, (cm - start) / 100.0));
+                }
+            }
+            Frame::Gps(values) => {
+                let value = |index: Option<usize>| index.map(|i| values[i] as f64);
+                let t = value(gps_time).map_or(last, |micros| micros / 1e6);
+                // A fix back in time, or long past the last main frame, is of a damaged frame
+                let before = piece.fixes.last().map_or(f64::NEG_INFINITY, |fix| fix.t);
+                if t < before || t > piece.end + 1.0 {
+                    return;
+                }
+                let (Some(latitude), Some(longitude)) = (value(lat), value(lon)) else {
+                    return;
+                };
+                let satellites = value(sats).unwrap_or(f64::NAN);
+                let found = latitude != 0.0
+                    && longitude != 0.0
+                    && value(fix_type).map_or(satellites >= FEWEST_SATELLITES as f64, |f| f >= 2.0);
+                let speed = value(speed).map_or(f64::NAN, |cm| cm / 100.0);
+                let course = value(course).map_or(f64::NAN, |tenths| tenths / 10.0);
+                let velocity = match velned.map(value) {
+                    [Some(north), Some(east), Some(down)] => {
+                        [north, east, down].map(|cm| cm / 100.0)
+                    }
+                    _ => [
+                        speed * course.to_radians().cos(),
+                        speed * course.to_radians().sin(),
+                        f64::NAN,
+                    ],
+                };
+                piece.fixes.push(Fix {
+                    t,
+                    satellites,
+                    latitude: latitude / 1e7,
+                    longitude: longitude / 1e7,
+                    altitude: value(alt).map_or(f64::NAN, |a| a * altitude_unit),
+                    velocity,
+                    speed,
+                    course,
+                    found,
+                });
+            }
+            Frame::Home(values) => {
+                if let [Some(lat), Some(lon)] = home.map(|i| i.map(|i| values[i] as f64)) {
+                    if lat != 0.0 || lon != 0.0 {
+                        piece.home.push((last, lat / 1e7, lon / 1e7));
+                    }
+                }
+            }
+            Frame::Slow(values) => {
+                if let Some(flags) = modes {
+                    let phase = phase.map_or(0, |i| values[i]);
+                    piece.modes.push((last, values[flags] as u64, phase));
+                }
+            }
+            Frame::Event(event) => piece.events.push((last, event)),
+        })?;
+        if piece.start.is_nan() {
+            return Err("it has no frames".into());
+        }
+        // The frames before the first main frame are at its time
+        let start = piece.start;
+        let timed = |t: &mut f64| {
+            if t.is_nan() {
+                *t = start;
+            }
+        };
+        piece.modes.iter_mut().for_each(|mode| timed(&mut mode.0));
+        piece.home.iter_mut().for_each(|home| timed(&mut home.0));
+        piece
+            .events
+            .iter_mut()
+            .for_each(|event| timed(&mut event.0));
+        piece.fixes.iter_mut().for_each(|fix| timed(&mut fix.t));
+        lost_leaps(&mut piece.fixes);
+        // The heading is turned from an arbitrary 0 onto the course of the GPS
+        if !piece.heading_logged {
+            let courses: Vec<_> = piece
+                .fixes
+                .iter()
+                .filter(|fix| fix.found)
+                .map(|fix| (fix.t, fix.speed, fix.course))
+                .collect();
+            let mut headings: Vec<(f64, f64)> =
+                piece.attitude.iter().map(|(t, a)| (*t, a[2])).collect();
+            let aligned = attitude::align(&mut headings, &courses);
+            for ((_, attitude), (_, heading)) in piece.attitude.iter_mut().zip(headings) {
+                attitude[2] = if aligned { heading } else { f64::NAN };
+            }
+        }
+        Ok(piece)
+    }
+
+    fn found(&self) -> usize {
+        self.fixes.iter().filter(|fix| fix.found).count()
+    }
+}
+
+/// Unfinds the fixes far from those on both sides of them, which agree: those of damaged frames
+/// that still read as frames
+fn lost_leaps(fixes: &mut [Fix]) {
+    let leaps = |a: &Fix, b: &Fix| {
+        let north = (b.latitude - a.latitude).to_radians() * EARTH_RADIUS;
+        let east =
+            (b.longitude - a.longitude).to_radians() * EARTH_RADIUS * a.latitude.to_radians().cos();
+        north.hypot(east) > NEVER_FLOWN * (b.t - a.t).abs().max(1.0)
+    };
+    let found: Vec<usize> = (0..fixes.len()).filter(|&i| fixes[i].found).collect();
+    let mut lost = Vec::new();
+    for (i, window) in found.windows(3).enumerate() {
+        let [before, fix, after] = [&fixes[window[0]], &fixes[window[1]], &fixes[window[2]]];
+        if leaps(before, fix) && leaps(fix, after) && !leaps(before, after) {
+            lost.push(found[i + 1]);
+        }
+    }
+    // The first or the last, with one side only: far from the two next to it, which agree
+    if let [first, second, third, ..] = found[..] {
+        let [.., third_last, second_last, last] = found[..] else {
+            unreachable!()
+        };
+        for [end, next, then] in [[first, second, third], [last, second_last, third_last]] {
+            if leaps(&fixes[end], &fixes[next]) && !leaps(&fixes[next], &fixes[then]) {
+                lost.push(end);
+            }
+        }
+    }
+    for i in lost {
+        fixes[i].found = false;
+    }
+}
+
+/// When a log started, if the flight controller knew the time: the GPS sets it, else it starts
+/// at year 0
+fn start_date(header: &Header) -> Option<DateTime<Utc>> {
+    let date = DateTime::parse_from_rfc3339(header.get("Log start datetime")?).ok()?;
+    let date = date.with_timezone(&Utc);
+    (date.timestamp() > 946_684_800).then_some(date)
+}
+
+/// The logs of one flight, one after the other on the flight controller's clock
+struct Flight {
+    pieces: Vec<Piece>,
+    /// Seconds of the clock of the first frame
+    start: f64,
+    frames: usize,
+}
+
+impl Flight {
+    /// The logs that follow on the same clock, of those the GPS saw longest; none if it never
+    /// found where it was
+    fn of(pieces: Vec<Piece>) -> Option<Self> {
+        let mut flights: Vec<Vec<Piece>> = Vec::new();
+        for piece in pieces {
+            match flights.last_mut() {
+                Some(flight) if flight.last().is_some_and(|last| piece.start >= last.end) => {
+                    flight.push(piece);
+                }
+                _ => flights.push(vec![piece]),
+            }
+        }
+        let found = |flight: &Vec<Piece>| flight.iter().map(Piece::found).sum::<usize>();
+        let pieces = flights
+            .into_iter()
+            .max_by_key(found)
+            .filter(|f| found(f) > 0)?;
+        let start = pieces[0].start;
+        let end = pieces.last()?.end;
+        Some(Flight {
+            frames: ((end - start) / STEP).floor() as usize + 1,
+            start,
+            pieces,
+        })
+    }
+
+    /// A track of values of the logs, in seconds since the first frame
+    fn track(&self, values: impl Fn(&Piece) -> Track) -> Track {
+        let start = self.start;
+        let mut track: Track = self
+            .pieces
+            .iter()
+            .flat_map(|piece| values(piece).into_iter().map(move |(t, v)| (t - start, v)))
+            .filter(|(_, v)| v.is_finite())
+            .collect();
+        track.sort_by(|a, b| a.0.total_cmp(&b.0));
+        track
+    }
+
+    fn fixes(&self, value: impl Fn(&Fix) -> f64) -> Track {
+        self.track(|piece| {
+            let found = piece.fixes.iter().filter(|fix| fix.found);
+            found.map(|fix| (fix.t, value(fix))).collect()
+        })
+    }
+
+    fn sampled(&self, track: &Track) -> Vec<f64> {
+        sampling::sampled(self.frames, track)
+    }
+
+    fn date(&self) -> Option<DateTime<Utc>> {
+        let piece = self.pieces.iter().find(|piece| piece.started.is_some())?;
+        let since = piece.start - self.start;
+        Some(piece.started? - chrono::TimeDelta::milliseconds((since * 1000.0).round() as i64))
+    }
+
+    fn meta(&self, format: &str) -> LogMeta {
+        let first = &self.pieces[0];
+        LogMeta {
+            source: Source {
+                format: format.to_owned(),
+                format_version: None,
+                importer: IMPORTER.to_owned(),
+                sha256: None,
+            },
+            aircraft: Aircraft {
+                name: first.craft.clone(),
+                manufacturer: None,
+                model: first.firmware.name().map(str::to_owned),
+                serial: None,
+                firmware: first.revision.clone(),
+            },
+            ..LogMeta::default()
+        }
+    }
+
+    fn series(&self) -> BTreeMap<Channel, Series> {
+        let mut series = BTreeMap::new();
+        let mut add = |channel, values: Vec<f64>| insert(&mut series, channel, Some(values));
+        let frames = self.frames;
+
+        add(Channel::Latitude, self.sampled(&self.fixes(|f| f.latitude)));
+        add(
+            Channel::Longitude,
+            sampling::angles(frames, &self.fixes(|f| f.longitude)),
+        );
+        let altitude = self.sampled(&self.fixes(|f| f.altitude));
+        // Above where it armed: of the barometer, else of the GPS from where it first found
+        // itself
+        let baro = self.track(|piece| piece.baro.clone());
+        let height = match baro.is_empty() {
+            false => self.sampled(&baro),
+            true => {
+                let ground = altitude.iter().copied().find(|a| a.is_finite());
+                altitude
+                    .iter()
+                    .map(|a| a - ground.unwrap_or(f64::NAN))
+                    .collect()
+            }
+        };
+        add(Channel::HeightAboveTakeoff, height);
+        add(Channel::AltitudeMsl, altitude);
+        let home = |i: usize| {
+            self.track(|piece| {
+                let home = piece.home.iter();
+                home.map(|h| (h.0, if i == 0 { h.1 } else { h.2 }))
+                    .collect()
+            })
+        };
+        add(Channel::HomeLatitude, sampling::held_from(frames, &home(0)));
+        add(
+            Channel::HomeLongitude,
+            sampling::held_from(frames, &home(1)),
+        );
+        add(
+            Channel::Velocity(Axis::North),
+            self.sampled(&self.fixes(|f| f.velocity[0])),
+        );
+        add(
+            Channel::Velocity(Axis::East),
+            self.sampled(&self.fixes(|f| f.velocity[1])),
+        );
+        let down = self.sampled(&self.fixes(|f| f.velocity[2]));
+        add(
+            Channel::VerticalSpeed,
+            down.into_iter().map(|v| -v).collect(),
+        );
+        let satellites = self.track(|piece| {
+            piece
+                .fixes
+                .iter()
+                .map(|fix| (fix.t, fix.satellites))
+                .collect()
+        });
+        add(
+            Channel::Satellites,
+            sampling::held_from(frames, &satellites),
+        );
+
+        // The shortest turn between the estimates, smooth through a flip; the yaw missing until
+        // it is aligned
+        let mut attitudes: Vec<(f64, [f64; 3])> = self
+            .pieces
+            .iter()
+            .flat_map(|piece| piece.attitude.iter())
+            .map(|(t, attitude)| (t - self.start, *attitude))
+            .filter(|(_, [roll, pitch, _])| roll.is_finite() && pitch.is_finite())
+            .collect();
+        attitudes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let [roll, pitch, yaw] = sampling::attitudes(frames, &attitudes);
+        add(Channel::Attitude(Angle::Roll), roll);
+        add(Channel::Attitude(Angle::Pitch), pitch);
+        add(
+            Channel::Attitude(Angle::Yaw),
+            headings(Some(yaw)).unwrap_or_default(),
+        );
+
+        let battery = |channel| Channel::Battery(BatteryId::Total, channel);
+        add(
+            battery(BatteryChannel::Voltage),
+            self.sampled(&self.track(|piece| piece.voltage.clone())),
+        );
+        let current = self.track(|piece| piece.current.clone());
+        if current.iter().any(|(_, a)| *a != 0.0) {
+            add(battery(BatteryChannel::Current), self.sampled(&current));
+        }
+        let signal = self.track(|piece| piece.signal.clone());
+        if signal.iter().any(|(_, s)| *s != 0.0) {
+            add(Channel::Signal(Link::Uplink), self.sampled(&signal));
+        }
+        for (i, stick) in [Stick::Roll, Stick::Pitch, Stick::Yaw, Stick::Throttle]
+            .into_iter()
+            .enumerate()
+        {
+            let track = self.track(|piece| piece.sticks[i].clone());
+            add(Channel::Stick(stick), self.sampled(&track));
+        }
+        series
+    }
+
+    /// Whether each frame is within one of the logs, armed
+    fn armed(&self) -> Vec<bool> {
+        let mut armed = vec![false; self.frames];
+        for piece in &self.pieces {
+            let from = sampling::frame_at(piece.start - self.start);
+            let to = sampling::frame_at(piece.end - self.start + STEP).min(self.frames);
+            armed[from.min(to)..to].fill(true);
+        }
+        armed
+    }
+
+    fn states(&self) -> BTreeMap<Channel, States> {
+        let mut states = BTreeMap::new();
+        let armed = self.armed();
+        states.insert(
+            Channel::MotorsOn,
+            States::from_frames(armed.iter().map(|on| StateValue::bool(*on))),
+        );
+        let firmware = self.pieces[0].firmware;
+        let modes = self.track(|piece| {
+            piece
+                .modes
+                .iter()
+                .map(|(t, flags, _)| (*t, *flags as f64))
+                .collect()
+        });
+        if !modes.is_empty() {
+            let flags = sampling::held(self.frames, &modes);
+            let values = flags.into_iter().map(|flags| {
+                let (label, category) = codes::flight_mode(firmware, flags as u64);
+                StateValue::new(label, category).with_code(flags as i64)
+            });
+            states.insert(Channel::FlightMode, States::from_frames(values));
+        }
+        states
+    }
+
+    fn events(&self) -> Vec<Event> {
+        let last = (self.frames - 1) as f64 * STEP;
+        let mut events = Vec::new();
+        let mut push = |t: f64, kind, severity, message: String| {
+            events.push(Event {
+                t: (t - self.start).clamp(0.0, last),
+                kind,
+                severity,
+                message: Some(message),
+                value: None,
+                count: 1,
+                origin: EventOrigin::Recorded,
+            });
+        };
+        for piece in &self.pieces {
+            for (t, event) in &piece.events {
+                if let decode::Event::Disarm(reason) = event {
+                    let (severity, message) = codes::disarm(piece.firmware, *reason);
+                    push(*t, EventKind::Message, severity, message);
+                }
+            }
+            // Each phase of the failsafe as it starts
+            let mut was = 0;
+            for &(t, _, phase) in &piece.modes {
+                if phase != was {
+                    if let Some((what, takes_over)) = codes::failsafe(piece.firmware, phase) {
+                        let kind = match takes_over {
+                            true => EventKind::AutomaticAction,
+                            false => EventKind::Message,
+                        };
+                        push(t, kind, Severity::Warning, what.to_owned());
+                    }
+                    was = phase;
+                }
+            }
+        }
+        events.sort_by(|a, b| a.t.total_cmp(&b.t));
+        events
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode::tests::{end, frame, header, signed, unsigned};
+    use super::*;
+
+    const FIELDS: [&str; 11] = [
+        "rcCommand[0]",
+        "rcCommand[1]",
+        "rcCommand[2]",
+        "rcCommand[3]",
+        "vbatLatest",
+        "gyroADC[0]",
+        "gyroADC[1]",
+        "gyroADC[2]",
+        "accSmooth[0]",
+        "accSmooth[1]",
+        "accSmooth[2]",
+    ];
+
+    /// An aircraft armed for 30 s, level, that flies north at 10 m/s from Paris and climbs 10 m,
+    /// the pitch stick half forward, in angle mode from 20 s, then disarmed by its switch
+    fn log() -> Vec<u8> {
+        let mut log = header(&FIELDS, true);
+        let (home_lat, home_lon) = (488_566_000, 23_522_000);
+        log.extend(frame(b'H', &[home_lat, home_lon]));
+        // Armed: its modes, its state, its failsafe's phase
+        let slow = |modes: u32| [vec![b'S'], unsigned(modes), unsigned(0), unsigned(0)].concat();
+        log.extend(slow(1));
+        for i in 0..1500 {
+            let micros = 1_000_000 + i * 20_000;
+            log.extend(frame(
+                b'I',
+                &[micros, 0, 250, 100, 1500, 1680, 0, 0, 0, 0, 0, 2048],
+            ));
+            if i % 10 == 0 {
+                let seconds = f64::from(i) * 0.02;
+                // Its time after the main frame's, its coordinates from home
+                log.push(b'G');
+                log.extend([0, 12].into_iter().flat_map(unsigned));
+                log.extend(signed((seconds * 898.3) as i32));
+                log.extend(signed(0));
+                log.extend(
+                    [350 + (seconds * 10.0 / 3.0) as u32, 1000, 0]
+                        .into_iter()
+                        .flat_map(unsigned),
+                );
+            }
+            if i == 1000 {
+                log.extend(slow(1 | 1 << 1));
+            }
+        }
+        log.extend([b'E', 15, 4]);
+        log.extend(end());
+        log
+    }
+
+    fn import(bytes: &[u8]) -> Result<FlightLog, ImportError> {
+        BlackboxImporter.import(bytes, &ImportContext::default())
+    }
+
+    #[test]
+    fn a_flight_with_a_gps_opens() {
+        let log = import(&log()).unwrap();
+        let at = |channel, t| log.value_at(channel, t).unwrap();
+        assert_eq!(log.timeline.len(), 300);
+        assert_eq!(
+            log.timeline.date_time(0.0).unwrap().to_rfc3339(),
+            "2025-06-01T10:00:00+00:00"
+        );
+        assert_eq!(log.meta.aircraft.name.as_deref(), Some("Test"));
+        assert_eq!(log.meta.aircraft.model.as_deref(), Some("Betaflight"));
+        // North at 10 m/s, 10 m up
+        assert!((at(Channel::Latitude, 20.0) - 48.8566 - 20.0 * 898.3e-7).abs() < 1e-6);
+        assert!((at(Channel::HorizontalSpeed, 10.0) - 10.0).abs() < 1e-6);
+        assert!((at(Channel::HeightAboveTakeoff, 29.8) - 9.9).abs() < 0.2);
+        assert!((at(Channel::AltitudeMsl, 0.0) - 35.0).abs() < 1e-6);
+        assert!((at(Channel::HomeLatitude, 5.0) - 48.8566).abs() < 1e-9);
+        // Level, its heading the course
+        assert!(at(Channel::Attitude(Angle::Roll), 10.0).abs() < 1e-6);
+        let yaw = at(Channel::Attitude(Angle::Yaw), 10.0);
+        assert!(yaw.min(360.0 - yaw) < 1e-6, "{yaw}");
+        // The sticks: pitch forward, yaw left, throttle in the middle
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+        assert!(near(at(Channel::Stick(Stick::Pitch), 10.0), 0.5));
+        assert!(near(at(Channel::Stick(Stick::Yaw), 10.0), -0.2));
+        assert!(near(at(Channel::Stick(Stick::Throttle), 10.0), 0.0));
+        let voltage = Channel::Battery(BatteryId::Total, BatteryChannel::Voltage);
+        assert!(near(at(voltage, 10.0), 16.8));
+        let mode = |t| log.state_at(Channel::FlightMode, t).unwrap().label.clone();
+        assert_eq!((mode(10.0), mode(25.0)), ("Acro".into(), "Angle".into()));
+        assert_eq!(
+            log.state_at(Channel::MotorsOn, 10.0),
+            Some(&StateValue::bool(true))
+        );
+        let disarmed = log
+            .events
+            .iter()
+            .find(|e| e.message.as_deref() == Some("Disarmed: switch"));
+        assert!(disarmed.is_some_and(|e| (e.t - 29.9).abs() < 0.2));
+    }
+
+    #[test]
+    fn the_sticks_received_are_read_before_those_taken() {
+        let mut fields = FIELDS.to_vec();
+        fields.extend(["rcData[0]", "rcData[1]", "rcData[2]", "rcData[3]"]);
+        let mut bytes = header(&fields, true);
+        bytes.extend(frame(b'H', &[488_566_000, 23_522_000]));
+        for i in 0..100 {
+            // Taken: the expo and a return home pitching down; received: the pilot's sticks
+            let main = [i * 20_000, 0, -500, 100, 1500, 1680, 0, 0, 0, 0, 0, 2048];
+            bytes.extend(frame(
+                b'I',
+                &[&main[..], &[1750, 1500, 1250, 1000]].concat(),
+            ));
+            bytes.extend([b'G', 0, 12, 0, 0, 0, 0, 0]);
+        }
+        bytes.extend(end());
+        let log = import(&bytes).unwrap();
+        let at = |stick| log.value_at(Channel::Stick(stick), 1.0).unwrap();
+        assert!((at(Stick::Roll) - 0.5).abs() < 1e-6);
+        assert!(at(Stick::Pitch).abs() < 1e-6);
+        assert!((at(Stick::Yaw) + 0.5).abs() < 1e-6);
+        assert!((at(Stick::Throttle) + 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_fix_that_leaps_away_and_back_is_lost() {
+        let fix = |t: f64, latitude: f64| Fix {
+            t,
+            satellites: 12.0,
+            latitude,
+            longitude: 2.35,
+            altitude: 35.0,
+            velocity: [0.0; 3],
+            speed: 0.0,
+            course: 0.0,
+            found: true,
+        };
+        // 10 m a second north, a fix at 35° then back, the last one far again
+        let mut fixes: Vec<_> = (0..10)
+            .map(|i| fix(f64::from(i), 48.0 + f64::from(i) * 9e-5))
+            .collect();
+        fixes[4].latitude = 35.0;
+        fixes[9].latitude = 10.0;
+        lost_leaps(&mut fixes);
+        let found: Vec<_> = fixes.iter().map(|f| f.found).collect();
+        assert_eq!(
+            found,
+            [true, true, true, true, false, true, true, true, true, false]
+        );
+    }
+
+    #[test]
+    fn a_log_without_a_gps_is_refused_for_it() {
+        let mut log = header(&FIELDS, false);
+        log.extend(frame(
+            b'I',
+            &[1_000_000, 0, 0, 0, 1000, 1680, 0, 0, 0, 0, 0, 2048],
+        ));
+        log.extend(end());
+        let error = import(&log).unwrap_err().to_string();
+        assert!(error.contains("no GPS"), "{error}");
+        assert!(import(b"H Product:Blackbox flight data recorder by Nicholas Sherlock\n").is_err());
+        assert_eq!(
+            BlackboxImporter.sniff("LOG00001.BFL", &log),
+            Confidence::Sure
+        );
+        assert_eq!(
+            BlackboxImporter.sniff("flight.txt", b"Date,Time"),
+            Confidence::No
+        );
+    }
+}

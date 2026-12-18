@@ -12,6 +12,7 @@ mod library;
 mod logo;
 #[cfg(target_os = "macos")]
 mod menu;
+mod open_failed;
 mod settings;
 mod shell;
 mod templates;

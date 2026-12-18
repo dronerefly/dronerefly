@@ -10,6 +10,8 @@ use dronerefly_model::FlightLog;
 pub mod airdata;
 #[cfg(feature = "ardupilot")]
 pub mod ardupilot;
+#[cfg(feature = "blackbox")]
+pub mod blackbox;
 #[cfg(feature = "dji")]
 pub mod dji;
 #[cfg(feature = "dronedeploy")]
@@ -24,7 +26,7 @@ pub mod keychains;
 pub mod litchi;
 #[cfg(feature = "parrot")]
 pub mod parrot;
-#[cfg(feature = "ardupilot")]
+#[cfg(any(feature = "ardupilot", feature = "blackbox"))]
 mod sampling;
 #[cfg(feature = "airdata")]
 mod table;
@@ -121,6 +123,8 @@ pub fn importers() -> Vec<&'static dyn Importer> {
         &gutma::GutmaImporter,
         #[cfg(feature = "ardupilot")]
         &ardupilot::ArduPilotImporter,
+        #[cfg(feature = "blackbox")]
+        &blackbox::BlackboxImporter,
         #[cfg(feature = "flight-file")]
         &flight_file::FlightFileImporter,
     ]
