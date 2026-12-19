@@ -105,6 +105,7 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - A log that doesn't open says why in a dialog, until it is closed, instead of a message that goes away
 - Flips and loops turn smoothly: between two records the aircraft takes the shortest turn, instead of spinning back through level when its roll passes upside down or its pitch over the top; the roll's chart breaks at the half turn instead of drawing a line across
 - Before a flight is open: the logs the app opens listed by maker or app with their extensions, in two columns or one in a narrow window, and no timeline
+- Opening a log: before a flight is open, the mark with its rotors turning, the file's name and the step it is at, with a button to cancel; once one is open, it stays as it is until the next is ready, with a pill in the place of its title (the file, the step, a button to cancel) and a line sliding along the top of the panels; nothing shows for a log that opens at once
 - Distance to takeoff: shown in the place of the distance to home in the flights whose log doesn't tell the home point, such as Parrot's: in the details, on the map, in its chart and in the events
 - Speeds: found from the positions and the height in the flights whose log doesn't tell them, and the distance flown with them
 - Altitude: found from the elevation of the ground at the takeoff in the flights whose log doesn't tell it, such as those of Litchi and DroneDeploy

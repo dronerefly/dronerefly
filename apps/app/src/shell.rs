@@ -48,6 +48,13 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
                     ui.set_min_size(ui.available_size());
                     if app.workspace.viewer.session.flight().is_some() {
                         app.workspace.panels(ui);
+                        // The next flight being opened, over the open one's panels
+                        if let Some(loading) = &app.loading {
+                            let opacity = crate::loading::opacity(ui.ctx(), loading);
+                            if opacity > 0.0 {
+                                crate::loading::top_line(ui.ctx(), ui.min_rect(), opacity);
+                            }
+                        }
                     } else {
                         empty_state(app, ui);
                     }
@@ -138,8 +145,21 @@ fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             // The settings are in the app's menu
             ui.add_space(BAR_EDGE);
-            if let Some(flight) = &flight {
-                crate::workspace::flight_title(ui, flight);
+            // The next flight being opened, in the place of the open one's title
+            let loading = app
+                .loading
+                .clone()
+                .filter(|_| flight.is_some())
+                .map(|loading| (crate::loading::opacity(ui.ctx(), &loading), loading))
+                .filter(|(opacity, _)| *opacity > 0.0);
+            match (&loading, &flight) {
+                (Some((opacity, loading)), _) => {
+                    if crate::loading::pill(ui, loading, *opacity) {
+                        app.cancel_loading();
+                    }
+                }
+                (None, Some(flight)) => crate::workspace::flight_title(ui, flight),
+                (None, None) => {}
             }
             if let Some(activity) = &app.activity {
                 ui.add_space(BAR_GAP);
@@ -289,6 +309,16 @@ const OPENS_ROW: f32 = 24.0;
 
 /// Before a flight is open: the logo, the logs the app opens, and the button to choose one
 fn empty_state(app: &mut ViewerApp, ui: &mut Ui) {
+    // A log being opened: in the place of what the app opens
+    if let Some(loading) = app.loading.clone() {
+        let opacity = crate::loading::opacity(ui.ctx(), &loading);
+        if opacity > 0.0 {
+            if crate::loading::first_load(ui, &loading, opacity) {
+                app.cancel_loading();
+            }
+            return;
+        }
+    }
     let rect = ui.available_rect_before_wrap();
     let painter = ui.painter().clone();
     // Two columns where they fit, else one
@@ -364,7 +394,7 @@ fn empty_state(app: &mut ViewerApp, ui: &mut Ui) {
             .max_rect(button)
             .layout(Layout::top_down(Align::Center)),
     );
-    child.add_enabled_ui(!app.is_busy(), |ui| {
+    child.add_enabled_ui(app.loading.is_none(), |ui| {
         if widgets::button(ui, Kind::Primary, Some(Icon::Open), "Choose a file").clicked() {
             app.pick();
         }

@@ -24,6 +24,30 @@ const TILE_RADIUS: f32 = 28.0;
 const ROTOR_STROKE: f32 = 5.0;
 const ROTOR_GAP_DEGREES: f32 = 50.0;
 
+/// Turns of the rotors a second, while the mark shows a load
+const TURNS: f64 = 1.5;
+
+/// Paints the mark in `rect` with its rotors turning, at `time` in seconds: a blade across each,
+/// the rotors on a diagonal turning the same way, as on a quadcopter
+pub fn paint_turning(painter: &Painter, rect: Rect, ink: Color32, time: f64) {
+    paint(painter, rect, ink);
+    let scale = rect.width() / 100.0;
+    let half = (ROTOR_RADIUS - 4.5) * scale;
+    let angle = (time * TAU_F64 * TURNS).rem_euclid(TAU_F64) as f32;
+    for (i, &(x, y)) in ROTORS.iter().enumerate() {
+        let center = rect.min + egui::vec2(x, y) * scale;
+        // The first and the last on one diagonal, the two others on the other
+        let way = if i == 0 || i == 3 { 1.0 } else { -1.0 };
+        let blade = egui::Vec2::angled(angle * way) * half;
+        painter.line_segment(
+            [center - blade, center + blade],
+            Stroke::new(ROTOR_STROKE * 0.7 * scale, ink),
+        );
+    }
+}
+
+const TAU_F64: f64 = std::f64::consts::TAU;
+
 /// Paints the mark in the square `rect`, the aircraft in `ink`
 pub fn paint(painter: &Painter, rect: Rect, ink: Color32) {
     let scale = rect.width() / 100.0;

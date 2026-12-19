@@ -9,6 +9,7 @@ mod key;
 mod key_needed;
 mod layouts;
 mod library;
+mod loading;
 mod logo;
 #[cfg(target_os = "macos")]
 mod menu;

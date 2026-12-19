@@ -21,10 +21,10 @@ use crate::{files, flights, shell};
 pub enum Done {
     /// The file picker closed, with a file or not
     Picked(Option<Source>),
-    /// A dropped file, or one given at launch, was read
-    Read(Result<Source, String>),
-    /// A log was imported, or not
-    Opened(Source, Result<flights::Opened, String>),
+    /// A dropped file, or one given at launch, was read, for the load of this id
+    Read(u64, Result<Source, String>),
+    /// A log was imported, or not, for the load of this id
+    Opened(u64, Source, Result<flights::Opened, String>),
     KeyLoaded(Result<Option<Key>, String>),
     /// What DJI said of a key typed, before it is kept
     KeyChecked(String, key::Check),
@@ -37,6 +37,14 @@ pub enum Done {
     Exported(Result<Option<String>, String>),
     /// A tile came with a Mapbox token, or why not
     TokenChecked(String, Result<(), String>),
+}
+
+/// A log being opened: its file, once known, and the step it is at
+#[derive(Clone, Debug)]
+pub struct Loading {
+    pub id: u64,
+    pub name: Option<String>,
+    pub step: &'static str,
 }
 
 /// Where the viewer's state is saved
@@ -57,8 +65,12 @@ pub struct ViewerApp {
     pub workspace: Workspace,
     /// The top bar as the window's title bar
     pub title_bar: crate::window::TitleBar,
-    /// What runs now, shown in the top bar
+    /// What runs now, shown in the top bar: an export
     pub activity: Option<String>,
+    /// The log being opened, shown over the empty state or in the top bar
+    pub loading: Option<Loading>,
+    /// The id of the last load: a load cancelled or replaced is let finish, and its end ignored
+    loads: u64,
     pub key: KeyState,
     pub settings: Settings,
     /// The about window is open
@@ -249,6 +261,8 @@ impl ViewerApp {
         let mut app = ViewerApp {
             workspace: Workspace::new(&cc.egui_ctx, Session::new(), state, map),
             activity: None,
+            loading: None,
+            loads: 0,
             key: KeyState::Loading,
             settings,
             about: false,
@@ -338,7 +352,7 @@ impl ViewerApp {
     fn no_key(&mut self, key: KeyState) {
         self.key = key;
         if self.waiting.is_some() {
-            self.activity = None;
+            self.loading = None;
             self.key_needed = Some(None);
         }
     }
@@ -351,7 +365,7 @@ impl ViewerApp {
         self.key_needed = None;
         if let Some(source) = self.waiting.take() {
             self.open(source);
-            self.activity = Some("Fetching the keys of the log".into());
+            self.at_step("Fetching the keys of the log");
         }
     }
 
@@ -365,9 +379,10 @@ impl ViewerApp {
 
         if let Some(path) = var_os("VIEWER_OPEN") {
             let path = std::path::PathBuf::from(path);
-            self.activity = Some(format!("Reading {}", path.display()));
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+            let id = self.start_loading(name, "Reading the file");
             let read = files::read(path);
-            self.jobs.spawn(async move { Done::Read(read.await) });
+            self.jobs.spawn(async move { Done::Read(id, read.await) });
         }
         self.open_at = var_os("VIEWER_AT").and_then(|t| t.to_str()?.parse().ok());
         if let Some(page) = var_os("VIEWER_SETTINGS") {
@@ -456,18 +471,49 @@ impl ViewerApp {
         self.jobs.is_busy() || self.workspace.viewer.is_busy()
     }
 
+    /// Starts a load, in place of the one going on if any: its id
+    fn start_loading(&mut self, name: Option<String>, step: &'static str) -> u64 {
+        self.loads += 1;
+        self.loading = Some(Loading {
+            id: self.loads,
+            name,
+            step,
+        });
+        self.loads
+    }
+
+    /// The load going on is at `step`
+    fn at_step(&mut self, step: &'static str) {
+        if let Some(loading) = &mut self.loading {
+            loading.step = step;
+        }
+    }
+
+    /// Whether `id` is the load going on, not one cancelled or replaced since
+    fn is_loading(&self, id: u64) -> bool {
+        self.loading
+            .as_ref()
+            .is_some_and(|loading| loading.id == id)
+    }
+
+    /// Gives up the log being opened: the flight open before stays, the load ends unseen
+    pub fn cancel_loading(&mut self) {
+        self.loading = None;
+        self.waiting = None;
+    }
+
     fn open(&mut self, source: Source) {
-        self.activity = Some(format!("Opening {}", source.name));
+        let id = self.start_loading(Some(source.name.clone()), "Reading the flight");
         self.opening_without_key = !matches!(self.key, KeyState::Set(_));
         let keychains = Arc::clone(&self.keychains);
         self.jobs.spawn(async move {
             let opened = flights::open(&source, &*keychains).await;
-            Done::Opened(source, opened)
+            Done::Opened(id, source, opened)
         });
     }
 
     fn opened(&mut self, source: Source, opened: Result<flights::Opened, String>) {
-        self.activity = None;
+        self.loading = None;
         match opened {
             Ok(flights::Opened::Flight(flight)) => {
                 self.workspace.viewer.session.set_flight(flight);
@@ -481,8 +527,8 @@ impl ViewerApp {
                 // The key is still being read, the system may be asking the user for it: the
                 // log opens, or asks for a key, once that ends
                 KeyState::Loading => {
+                    self.start_loading(Some(source.name.clone()), "Reading the App Key");
                     self.waiting = Some(source);
-                    self.activity = Some("Reading the App Key".into());
                 }
                 // The key came while the log was opening without it
                 KeyState::Set(_) if self.opening_without_key => self.open(source),
@@ -498,17 +544,21 @@ impl ViewerApp {
 
     fn ended(&mut self, ended: Ended<Done>) {
         match ended {
-            Ok(Done::Picked(Some(source)) | Done::Read(Ok(source))) => self.open(source),
+            Ok(Done::Picked(Some(source))) => self.open(source),
             Ok(Done::Picked(None)) => {}
-            Ok(Done::Read(Err(error))) => {
-                self.activity = None;
+            // The end of a load cancelled or replaced since: let go
+            Ok(Done::Read(id, _) | Done::Opened(id, ..)) if !self.is_loading(id) => {}
+            Ok(Done::Read(_, Ok(source))) => self.open(source),
+            Ok(Done::Read(_, Err(error))) => {
+                self.loading = None;
                 self.open_failed = Some(error);
             }
             Err(error) => {
+                self.loading = None;
                 self.activity = None;
                 self.workspace.toast(error, Tone::Error);
             }
-            Ok(Done::Opened(source, opened)) => self.opened(source, opened),
+            Ok(Done::Opened(_, source, opened)) => self.opened(source, opened),
             Ok(Done::KeyLoaded(loaded)) => match loaded {
                 Ok(Some(key)) => self.use_key(key),
                 Ok(None) => self.no_key(KeyState::Missing),
@@ -593,9 +643,13 @@ impl ViewerApp {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         let mut dropped = dropped.into_iter();
         if let Some(file) = dropped.next() {
+            let name = file
+                .path()
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned());
+            let id = self.start_loading(name, "Reading the file");
             let read = files::dropped(file);
-            self.activity = Some("Reading the file".into());
-            self.jobs.spawn(async move { Done::Read(read.await) });
+            self.jobs.spawn(async move { Done::Read(id, read.await) });
         }
         if dropped.next().is_some() {
             self.workspace.toast(
