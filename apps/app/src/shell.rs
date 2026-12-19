@@ -13,7 +13,7 @@ use egui::{
 };
 
 use crate::app::ViewerApp;
-use crate::settings::{KeyState, Page};
+use crate::settings::Page;
 
 pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
     let chrome = Frame::new().fill(theme::chrome());
@@ -21,12 +21,23 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
         .frame(chrome.inner_margin(Margin::symmetric(theme::PANEL_GAP, 0)))
         .show_separator_line(false)
         .show(ui, |ui| top_bar(app, ui));
-    egui::Panel::bottom("timeline")
-        .frame(chrome.inner_margin(Margin::symmetric(theme::PANEL_GAP, 8)))
-        .show_separator_line(false)
-        .show(ui, |ui| app.workspace.viewer.timeline(ui));
+    // The timeline once a flight is open: before, it would play nothing
+    let open = app.workspace.viewer.session.flight().is_some();
+    if open {
+        egui::Panel::bottom("timeline")
+            .frame(chrome.inner_margin(Margin::symmetric(theme::PANEL_GAP, 8)))
+            .show_separator_line(false)
+            .show(ui, |ui| app.workspace.viewer.timeline(ui));
+    }
+    let gap = theme::PANEL_GAP;
+    let bottom = if open { 0 } else { gap };
     egui::CentralPanel::no_frame()
-        .frame(chrome.inner_margin(Margin::symmetric(theme::PANEL_GAP, 0)))
+        .frame(chrome.inner_margin(Margin {
+            left: gap,
+            right: gap,
+            top: 0,
+            bottom,
+        }))
         .show(ui, |ui| {
             Frame::new()
                 .fill(theme::bg())
@@ -119,13 +130,6 @@ fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
         if !cfg!(target_os = "macos") {
             app_menu(app, ui, flight.as_deref());
             // The layouts: the main navigation, a little apart
-            ui.add_space(BAR_GAP);
-        }
-        if matches!(app.key, KeyState::Missing) {
-            if no_key(ui).clicked() {
-                app.settings.page = Page::Key;
-                app.open_settings();
-            }
             ui.add_space(BAR_GAP);
         }
         let max_width = ui.available_width() - RIGHT_ROOM;
@@ -254,41 +258,6 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&FlightLog>) {
     }
 }
 
-/// A warning that no App Key is set, so that encrypted logs can't be opened: its click goes to
-/// the page that sets it. Not while the key is read, nor once it is set.
-fn no_key(ui: &mut Ui) -> egui::Response {
-    const PAD: f32 = 8.0;
-    const ICON: f32 = 15.0;
-    let text = "No App Key";
-    let galley =
-        ui.painter()
-            .layout_no_wrap(text.to_owned(), theme::medium(12.0), theme::warning());
-    let size = Vec2::new(
-        PAD + ICON + 5.0 + galley.size().x + PAD,
-        widgets::COMPACT_HEIGHT,
-    );
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
-    let painter = ui.painter();
-    let radius = CornerRadius::same(theme::CONTROL_RADIUS);
-    let wash = if response.hovered() { 0.22 } else { 0.12 };
-    painter.rect_filled(rect, radius, theme::warning().gamma_multiply(wash));
-    let icon = Rect::from_center_size(
-        egui::pos2(rect.left() + PAD + ICON / 2.0, rect.center().y),
-        Vec2::splat(ICON),
-    );
-    dronerefly_viewer::ui::icons::paint(painter, icon, Icon::Warning, theme::warning());
-    let top = rect.center().y - galley.size().y / 2.0;
-    painter.galley(
-        egui::pos2(icon.right() + 5.0, top),
-        galley,
-        theme::warning(),
-    );
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Set the DJI App Key to open encrypted logs")
-}
-
 /// What the app's menu was asked
 enum MenuAction {
     About,
@@ -297,32 +266,98 @@ enum MenuAction {
     Settings,
 }
 
+/// The logs the app opens, as pilots know them: the maker or the app, and the extensions of its
+/// files
+const OPENS: [(&str, &str); 10] = [
+    ("DJI", ".txt"),
+    ("Litchi", ".csv"),
+    ("Airdata", ".csv"),
+    ("DroneDeploy", ".log"),
+    ("Parrot", ".pud .json"),
+    ("ArduPilot", ".bin .log"),
+    ("Betaflight", ".bbl .bfl"),
+    ("INAV", ".bbl .txt"),
+    ("GUTMA", ".gutma .json"),
+    ("DroneRefly", ".refly"),
+];
+
+/// The width of a column of the logs the app opens, and the room between two
+const OPENS_COLUMN: f32 = 220.0;
+const OPENS_GAP: f32 = 40.0;
+/// The height of a row of them
+const OPENS_ROW: f32 = 24.0;
+
+/// Before a flight is open: the logo, the logs the app opens, and the button to choose one
 fn empty_state(app: &mut ViewerApp, ui: &mut Ui) {
     let rect = ui.available_rect_before_wrap();
-    let painter = ui.painter();
-    let center = rect.center();
+    let painter = ui.painter().clone();
+    // Two columns where they fit, else one
+    let columns = if rect.width() >= 2.0 * OPENS_COLUMN + OPENS_GAP + 64.0 {
+        2
+    } else {
+        1
+    };
+    let rows = OPENS.len().div_ceil(columns);
+    let grid = Vec2::new(
+        columns as f32 * OPENS_COLUMN + (columns - 1) as f32 * OPENS_GAP,
+        rows as f32 * OPENS_ROW,
+    );
+    let (logo, title, subtitle, button) = (64.0, 26.0, 20.0, theme::CONTROL_HEIGHT);
+    let height = logo + 18.0 + title + 4.0 + subtitle + 28.0 + grid.y + 28.0 + button;
+    let center_x = rect.center().x;
+    let mut y = rect.center().y - height / 2.0;
+
     crate::logo::paint(
-        painter,
-        Rect::from_center_size(center - Vec2::new(0.0, 84.0), Vec2::splat(72.0)),
+        &painter,
+        Rect::from_min_size(egui::pos2(center_x - logo / 2.0, y), Vec2::splat(logo)),
         theme::ink(),
     );
+    y += logo + 18.0;
     painter.text(
-        center - Vec2::new(0.0, 20.0),
+        egui::pos2(center_x, y + title / 2.0),
         Align2::CENTER_CENTER,
         "Open a flight log",
         theme::semibold(20.0),
         theme::ink(),
     );
+    y += title + 4.0;
     painter.text(
-        center + Vec2::new(0.0, 8.0),
+        egui::pos2(center_x, y + subtitle / 2.0),
         Align2::CENTER_CENTER,
-        "Drop or choose a flight: a DJI record (.txt), a CSV from Litchi or Airdata, a DroneDeploy log (.log), a flight from Parrot (.pud, .json, .gutma), an ArduPilot log (.bin, .log), a Blackbox log of Betaflight or INAV with a GPS (.bbl, .bfl), or a flight file (.refly).",
+        "Drop a file anywhere, or choose one",
         theme::body(14.0),
         theme::ink_3(),
     );
+    y += subtitle + 28.0;
+
+    let left = center_x - grid.x / 2.0;
+    for (i, (maker, extensions)) in OPENS.into_iter().enumerate() {
+        let (column, row) = (i / rows, i % rows);
+        let x = left + column as f32 * (OPENS_COLUMN + OPENS_GAP);
+        let row = Rect::from_min_size(
+            egui::pos2(x, y + row as f32 * OPENS_ROW),
+            Vec2::new(OPENS_COLUMN, OPENS_ROW),
+        );
+        painter.text(
+            row.left_center(),
+            Align2::LEFT_CENTER,
+            maker,
+            theme::body(13.5),
+            theme::ink_2(),
+        );
+        painter.text(
+            row.right_center(),
+            Align2::RIGHT_CENTER,
+            extensions,
+            theme::mono(12.5),
+            theme::ink_3(),
+        );
+    }
+    y += grid.y + 28.0;
+
     let button = Rect::from_center_size(
-        center + Vec2::new(0.0, 52.0),
-        Vec2::new(160.0, theme::CONTROL_HEIGHT),
+        egui::pos2(center_x, y + button / 2.0),
+        Vec2::new(160.0, button),
     );
     let mut child = ui.new_child(
         egui::UiBuilder::new()
