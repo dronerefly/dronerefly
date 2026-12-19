@@ -1,18 +1,17 @@
 //! Reads a flight file, whoever wrote it: nothing it says is taken for granted.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use dronerefly_model::{
-    Channel, ChannelKind, Event, EventKind, EventOrigin, FlightData, FlightLog, LogMeta, Quantity,
-    Series, Severity, StateValue, States, Summary, Timeline, Traffic, TrafficId, TrafficReport,
+    Channel, ChannelKind, Field, FlightData, FlightLog, LogMeta, Records, Series, StateValue,
+    States, Stream, Summary,
 };
 use parquet::basic::Type as Physical;
 use parquet::column::reader::get_typed_column_reader;
-use parquet::data_type::{
-    ByteArray, ByteArrayType, DataType, DoubleType, FloatType, Int32Type, Int64Type,
-};
+use parquet::data_type::{ByteArrayType, DataType, DoubleType, FloatType, Int32Type, Int64Type};
 use parquet::errors::ParquetError;
 use parquet::file::reader::{FileReader, SerializedFileReader};
 use serde::de::DeserializeOwned;
@@ -20,21 +19,24 @@ use serde::de::DeserializeOwned;
 use crate::footer::{self, ColumnInfo, Columns};
 use crate::{FileError, VERSION};
 
-/// Frames at most: two days at 10 a second
-const MAX_FRAMES: i64 = 2_000_000;
-/// Values at most, all columns together: a flight of an hour has 2.5 million
-const MAX_VALUES: i64 = 200_000_000;
+/// Rows at most, the records of all streams: an hour of a stream at 2 kHz and some
+const MAX_ROWS: i64 = 10_000_000;
+/// Values at most, all columns together, the missing ones included
+const MAX_VALUES: i64 = 1_000_000_000;
 /// Bytes at most once decompressed, as the file tells them
 const MAX_SIZE: i64 = 1 << 30;
 /// Seconds at most: past it, a date can't be made of a time
 const MAX_TIME: f64 = 1e9;
+/// Streams at most
+const MAX_STREAMS: usize = 10_000;
 
 /// What a flight file says of its flight, without reading its rows
 #[derive(Debug, Clone, PartialEq)]
 pub struct Header {
     /// Version of the format
     pub version: (u16, u16),
-    pub frames: usize,
+    /// The records of all its streams
+    pub rows: usize,
     pub start: Option<DateTime<Utc>>,
     pub meta: LogMeta,
     /// As its writer worked it out: ours may differ, see [`read`]
@@ -46,7 +48,7 @@ pub fn read_header(bytes: &[u8]) -> Result<Header, FileError> {
     let file = File::open(bytes)?;
     Ok(Header {
         version: file.version,
-        frames: file.frames,
+        rows: file.rows,
         start: file.start()?,
         meta: file.json(footer::META)?.unwrap_or_default(),
         summary: file.json(footer::SUMMARY)?.unwrap_or_default(),
@@ -63,47 +65,78 @@ pub fn read(bytes: &[u8]) -> Result<FlightLog, FileError> {
 fn flight(bytes: &[u8]) -> Result<FlightLog, FileError> {
     let file = File::open(bytes)?;
     let columns: Columns = file.json(footer::COLUMNS)?.unwrap_or_default();
+    let rows = file.rows()?;
 
-    let t = file
-        .column::<DoubleType>(footer::T)?
-        .values
-        .into_iter()
-        .map(|t| t.filter(|t| t.abs() <= MAX_TIME))
-        .collect::<Option<Vec<f64>>>()
-        .ok_or_else(|| invalid("a frame has no time"))?;
-    let mut data = FlightData {
-        meta: file.json(footer::META)?.unwrap_or_default(),
-        timeline: Timeline::new(file.start()?, t),
-        events: file.events()?,
-        traffic: file.traffic()?,
-        ..FlightData::default()
-    };
+    // The sampled channels by stream, in the order of the streams
+    let mut sampled: BTreeMap<usize, BTreeMap<Channel, Series>> = BTreeMap::new();
+    let mut streams = Vec::new();
     let channels = columns.iter().filter(|(_, info)| !info.computed);
     for (id, info) in channels {
+        if [footer::STREAM, footer::T, footer::TIME].contains(&id.as_str()) {
+            continue;
+        }
         match info.kind.as_str() {
             footer::SAMPLED => {
+                let Some(stream) = rows.stream(&info.stream) else {
+                    continue;
+                };
                 if let Some(channel) = channel(id, info, ChannelKind::Sampled) {
-                    data.series.insert(channel, file.series(id)?);
+                    let series = file.series(id, &rows, stream)?;
+                    sampled.entry(stream).or_default().insert(channel, series);
                 }
             }
             footer::STATE => {
+                let Some(stream) = rows.stream(id) else {
+                    continue;
+                };
                 if let Some(channel) = channel(id, info, ChannelKind::State) {
-                    data.states.insert(channel, file.states(id, &info.values)?);
+                    let states = file.states(id, &rows, stream, &info.values)?;
+                    streams.push((stream, Stream::state(channel, states)));
+                }
+            }
+            footer::RECORDS => {
+                let Some(stream) = rows.stream(id) else {
+                    continue;
+                };
+                if let Some(channel) = channel(id, info, ChannelKind::Records) {
+                    if let Some(records) = file.records(id, &rows, stream)? {
+                        streams.push((stream, Stream::records(channel, records)));
+                    }
                 }
             }
             _ => {}
         }
     }
+    let thinned: footer::Streams = file.json(footer::STREAMS)?.unwrap_or_default();
+    for (stream, series) in sampled {
+        let name = rows.names[stream].clone();
+        let original_rate = thinned.get(&name).and_then(|info| info.original_rate);
+        let original_rate = original_rate.filter(|rate| rate.is_finite() && *rate > 0.0);
+        let sampled = Stream::sampled(name, rows.times(stream), series);
+        streams.push((
+            stream,
+            Stream {
+                original_rate,
+                ..sampled
+            },
+        ));
+    }
+    streams.sort_by_key(|(stream, _)| *stream);
+    let data = FlightData {
+        meta: file.json(footer::META)?.unwrap_or_default(),
+        start: file.start()?,
+        streams: streams.into_iter().map(|(_, stream)| stream).collect(),
+    };
     FlightLog::try_new(data).map_err(|error| invalid(error.to_string()))
 }
 
 /// The channel of a column, with the label and the unit of the file when this version doesn't know
-/// it. None for a column whose name or texts can't be a channel's: it is left out.
+/// it. None for a column whose name or texts can't be a channel's, or of another kind: it is left
+/// out.
 fn channel(id: &str, info: &ColumnInfo, kind: ChannelKind) -> Option<Channel> {
-    if [footer::T, footer::TIME, footer::EVENTS, footer::TRAFFIC].contains(&id) {
-        return None;
-    }
-    Channel::from_id(id).or_else(|| Channel::custom(id, &info.label, &info.unit, kind).ok())
+    let channel =
+        Channel::from_id(id).or_else(|| Channel::custom(id, &info.label, &info.unit, kind).ok())?;
+    (channel.info().kind == kind).then_some(channel)
 }
 
 fn invalid(message: impl Into<String>) -> FileError {
@@ -114,17 +147,37 @@ fn unreadable(error: ParquetError) -> FileError {
     invalid(error.to_string())
 }
 
+/// The rows of the file: the stream of each, and its time
+struct Rows {
+    /// The names of the streams, in the order of their first row
+    names: Vec<String>,
+    /// The stream of each row
+    of: Vec<u32>,
+    t: Vec<f64>,
+}
+
+impl Rows {
+    fn stream(&self, name: &str) -> Option<usize> {
+        self.names.iter().position(|n| n == name)
+    }
+
+    /// The rows of a stream, in order
+    fn of(&self, stream: usize) -> impl Iterator<Item = usize> + '_ {
+        let stream = stream as u32;
+        (0..self.of.len()).filter(move |&row| self.of[row] == stream)
+    }
+
+    fn times(&self, stream: usize) -> Vec<f64> {
+        self.of(stream).map(|row| self.t[row]).collect()
+    }
+}
+
 struct File {
     reader: SerializedFileReader<Bytes>,
     version: (u16, u16),
-    frames: usize,
+    rows: usize,
     /// The place of each column in the file, by its path
     places: BTreeMap<String, usize>,
-}
-
-/// The values of a column, none where they are missing
-struct Column<T> {
-    values: Vec<Option<T>>,
 }
 
 impl File {
@@ -142,10 +195,10 @@ impl File {
             .map(|(i, column)| (column.path().string(), i))
             .collect();
 
-        let (mut frames, mut values, mut size) = (0_i64, 0_i64, 0_i64);
-        for rows in metadata.row_groups() {
+        let (mut rows, mut values, mut size) = (0_i64, 0_i64, 0_i64);
+        for group in metadata.row_groups() {
             // The reader of the columns takes their places for granted, and panics on a wrong one
-            for column in rows.columns() {
+            for column in group.columns() {
                 let start = column
                     .dictionary_page_offset()
                     .unwrap_or_else(|| column.data_page_offset());
@@ -155,23 +208,23 @@ impl File {
                     return Err(invalid("a column is out of the file"));
                 }
             }
-            let counts = rows
+            let counts = group
                 .columns()
                 .iter()
                 .map(|c| (c.num_values(), c.uncompressed_size()));
-            for (count, bytes) in counts.chain([(rows.num_rows(), 0)]) {
+            for (count, bytes) in counts.chain([(group.num_rows(), 0)]) {
                 if count < 0 || bytes < 0 {
                     return Err(invalid("a negative size"));
                 }
                 values = values.saturating_add(count);
                 size = size.saturating_add(bytes);
             }
-            frames = frames.saturating_add(rows.num_rows());
+            rows = rows.saturating_add(group.num_rows());
         }
 
         let mut file = File {
             version: (0, 0),
-            frames: frames as usize,
+            rows: rows as usize,
             places,
             reader,
         };
@@ -186,7 +239,7 @@ impl File {
                 supported: VERSION,
             });
         }
-        if frames > MAX_FRAMES || values > MAX_VALUES || size > MAX_SIZE {
+        if rows > MAX_ROWS || values > MAX_VALUES || size > MAX_SIZE {
             return Err(FileError::TooLarge);
         }
         file.version = version;
@@ -217,262 +270,290 @@ impl File {
             .transpose()
     }
 
-    /// The levels and the values of a column, over all the groups of rows
-    fn levels<T: DataType>(&self, place: usize) -> Result<(Vec<i16>, Vec<T::T>), FileError> {
+    fn place(&self, name: &str) -> Result<usize, FileError> {
+        let missing = || invalid(format!("the column `{name}` is missing"));
+        self.places.get(name).copied().ok_or_else(missing)
+    }
+
+    fn physical(&self, place: usize) -> Physical {
+        let schema = self.reader.metadata().file_metadata().schema_descr();
+        schema.column(place).physical_type()
+    }
+
+    /// Reads a column in parts: `read` gets the levels of a part of the rows, and its values
+    fn chunks<T: DataType>(
+        &self,
+        place: usize,
+        mut read: impl FnMut(&[i16], &[T::T]) -> Result<(), FileError>,
+    ) -> Result<(), FileError> {
+        const CHUNK: usize = 1 << 16;
         let metadata = self.reader.metadata();
         let column = metadata.file_metadata().schema_descr().column(place);
         if column.physical_type() != T::get_physical_type() {
             return Err(invalid(format!("`{}` is of another type", column.path())));
         }
+        // A column of a row each, in a struct at most
+        if column.max_rep_level() > 0 || column.max_def_level() > 2 {
+            return Err(invalid(format!(
+                "`{}` has several values a row",
+                column.path()
+            )));
+        }
         let (mut definitions, mut values) = (Vec::new(), Vec::new());
-        let mut repetitions = Vec::new();
+        let levels = column.max_def_level() > 0;
+        let mut total = 0;
         for group in 0..metadata.num_row_groups() {
             let rows = self.reader.get_row_group(group).map_err(unreadable)?;
             let mut left = metadata.row_group(group).num_rows() as usize;
             let reader = rows.get_column_reader(place).map_err(unreadable)?;
             let mut reader = get_typed_column_reader::<T>(reader);
             while left > 0 {
+                definitions.clear();
+                values.clear();
                 let (records, ..) = reader
                     .read_records(
-                        left,
-                        (column.max_def_level() > 0).then_some(&mut definitions),
-                        (column.max_rep_level() > 0).then_some(&mut repetitions),
+                        left.min(CHUNK),
+                        levels.then_some(&mut definitions),
+                        None,
                         &mut values,
                     )
                     .map_err(unreadable)?;
                 if records == 0 {
                     return Err(invalid(format!("`{}` is cut short", column.path())));
                 }
+                if !levels {
+                    definitions.resize(records, 0);
+                }
+                read(&definitions, &values)?;
                 left = left.saturating_sub(records);
+                total += records;
             }
         }
-        Ok((definitions, values))
+        if total != self.rows {
+            return Err(invalid(format!("`{}` is cut short", column.path())));
+        }
+        Ok(())
     }
 
-    /// The column of a channel, with a value or none per frame
-    fn column<T: DataType>(&self, name: &str) -> Result<Column<T::T>, FileError> {
-        let missing = || invalid(format!("the column `{name}` is missing"));
-        let place = *self.places.get(name).ok_or_else(missing)?;
+    /// The values of a column at each row, none where it has none, given to `each` in turn
+    fn each<T: DataType>(
+        &self,
+        place: usize,
+        mut each: impl FnMut(usize, u16, Option<&T::T>) -> Result<(), FileError>,
+    ) -> Result<(), FileError> {
         let schema = self.reader.metadata().file_metadata().schema_descr();
-        let column = schema.column(place);
-        if column.max_rep_level() > 0 || column.max_def_level() > 1 {
-            return Err(invalid(format!("`{name}` has several values a frame")));
-        }
-        let (definitions, values) = self.levels::<T>(place)?;
-        let values = if column.max_def_level() == 0 {
-            values.into_iter().map(Some).collect()
-        } else {
-            spread(definitions.into_iter().map(|level| level == 1), values)
+        let full = schema.column(place).max_def_level();
+        let mut row = 0;
+        self.chunks::<T>(place, |definitions, values| {
+            let mut values = values.iter();
+            for &level in definitions {
+                let level = u16::try_from(level).unwrap_or_default();
+                let value = if level == full as u16 {
+                    values.next()
+                } else {
+                    None
+                };
+                each(row, level, value)?;
+                row += 1;
+            }
+            Ok(())
+        })
+    }
+
+    /// The stream and the time of each row
+    fn rows(&self) -> Result<Rows, FileError> {
+        let mut rows = Rows {
+            names: Vec::new(),
+            of: Vec::with_capacity(self.rows),
+            t: Vec::with_capacity(self.rows),
         };
-        if values.len() != self.frames {
-            return Err(invalid(format!("`{name}` is cut short")));
-        }
-        Ok(Column { values })
+        let place = self.place(footer::STREAM)?;
+        self.each::<ByteArrayType>(place, |_, _, name| {
+            let name = name.ok_or_else(|| invalid("a row has no stream"))?;
+            let name = String::from_utf8_lossy(name.data());
+            let last = rows.of.last().map(|&s| &rows.names[s as usize]);
+            let stream = match last.filter(|last| **last == name) {
+                Some(_) => *rows.of.last().unwrap_or(&0),
+                None => match rows.stream(&name) {
+                    Some(stream) => stream as u32,
+                    None if rows.names.len() < MAX_STREAMS => {
+                        rows.names.push(name.into_owned());
+                        (rows.names.len() - 1) as u32
+                    }
+                    None => return Err(invalid("too many streams")),
+                },
+            };
+            rows.of.push(stream);
+            Ok(())
+        })?;
+        self.each::<DoubleType>(self.place(footer::T)?, |_, _, t| {
+            let t = t.copied().filter(|t| t.abs() <= MAX_TIME);
+            rows.t.push(t.ok_or_else(|| invalid("a row has no time"))?);
+            Ok(())
+        })?;
+        Ok(rows)
     }
 
-    fn series(&self, id: &str) -> Result<Series, FileError> {
-        let schema = self.reader.metadata().file_metadata().schema_descr();
-        let place = self.places.get(id);
-        if place.is_some_and(|place| schema.column(*place).physical_type() == Physical::DOUBLE) {
-            let values = self.column::<DoubleType>(id)?.values.into_iter();
-            Ok(Series::F64(values.map(|v| v.unwrap_or(f64::NAN)).collect()))
+    /// A sampled channel, at the records of its stream
+    fn series(&self, id: &str, rows: &Rows, stream: usize) -> Result<Series, FileError> {
+        let place = self.place(id)?;
+        let mine = |row: usize| rows.of[row] as usize == stream;
+        if self.physical(place) == Physical::DOUBLE {
+            let mut values = Vec::new();
+            self.each::<DoubleType>(place, |row, _, value| {
+                if mine(row) {
+                    values.push(value.copied().unwrap_or(f64::NAN));
+                }
+                Ok(())
+            })?;
+            Ok(Series::F64(values))
         } else {
-            let values = self.column::<FloatType>(id)?.values.into_iter();
-            Ok(Series::F32(values.map(|v| v.unwrap_or(f32::NAN)).collect()))
+            let mut values = Vec::new();
+            self.each::<FloatType>(place, |row, _, value| {
+                if mine(row) {
+                    values.push(value.copied().unwrap_or(f32::NAN));
+                }
+                Ok(())
+            })?;
+            Ok(Series::F32(values))
         }
     }
 
-    fn states(&self, id: &str, values: &[StateValue]) -> Result<States, FileError> {
+    /// A state, at the records of its stream: each tells its new value by its label
+    fn states(
+        &self,
+        id: &str,
+        rows: &Rows,
+        stream: usize,
+        values: &[StateValue],
+    ) -> Result<States, FileError> {
         let unknown = || invalid(format!("`{id}` has a value that isn't described"));
+        let places: BTreeMap<&[u8], u16> = values
+            .iter()
+            .enumerate()
+            .filter_map(|(i, value)| Some((value.label.as_bytes(), u16::try_from(i).ok()?)))
+            .collect();
         let mut states = States {
-            transitions: Vec::new(),
+            t: Vec::new(),
+            changes: Vec::new(),
             values: values.to_vec(),
         };
-        let mut add = |frame: usize, value: usize| {
-            let value = u16::try_from(value)
-                .ok()
-                .filter(|v| usize::from(*v) < values.len());
-            let value = value.ok_or_else(unknown)?;
-            if states
-                .transitions
-                .last()
-                .is_none_or(|(_, last)| *last != value)
-            {
-                states.transitions.push((frame as u32, value));
+        self.each::<ByteArrayType>(self.place(id)?, |row, _, label| {
+            if rows.of[row] as usize != stream {
+                return Ok(());
             }
-            Ok::<_, FileError>(())
-        };
-        // A missing value after the first change holds the one before
-        if footer::ambiguous(values) {
-            let indexes = self.column::<Int32Type>(&footer::value_column(id))?;
-            for (frame, index) in indexes.values.into_iter().enumerate() {
-                if let Some(index) = index {
-                    add(frame, usize::try_from(index).map_err(|_| unknown())?)?;
-                }
+            // A record without a value changes nothing
+            let Some(label) = label else {
+                return Ok(());
+            };
+            let value = *places.get(label.data()).ok_or_else(unknown)?;
+            if states.changes.last() != Some(&value) {
+                states.t.push(rows.t[row]);
+                states.changes.push(value);
             }
-        } else {
-            let places: BTreeMap<&[u8], usize> = values
-                .iter()
-                .enumerate()
-                .map(|(i, value)| (value.label.as_bytes(), i))
-                .collect();
-            let labels = self.column::<ByteArrayType>(id)?;
-            for (frame, label) in labels.values.into_iter().enumerate() {
-                if let Some(label) = label {
-                    add(frame, *places.get(label.data()).ok_or_else(unknown)?)?;
-                }
-            }
-        }
+            Ok(())
+        })?;
         Ok(states)
     }
 
-    /// A field of the records of a list, in order: none when the file doesn't have it
-    fn field<T: DataType>(
-        &self,
-        list: &str,
-        field: &str,
-    ) -> Result<Option<Vec<Option<T::T>>>, FileError> {
-        let path = format!("{list}.list.element.{field}");
-        let Some(&place) = self.places.get(&path) else {
-            return Ok(None);
-        };
+    /// The records of a records channel, a field per field of its struct; none when the file has
+    /// no field of it
+    fn records(&self, id: &str, rows: &Rows, stream: usize) -> Result<Option<Records>, FileError> {
+        let prefix = format!("{id}.");
+        let fields: Vec<(String, usize)> = self
+            .places
+            .iter()
+            .filter_map(|(path, &place)| {
+                let name = path.strip_prefix(&prefix)?;
+                (!name.contains('.')).then(|| (name.to_owned(), place))
+            })
+            .collect();
         let schema = self.reader.metadata().file_metadata().schema_descr();
-        let column = schema.column(place);
-        // As we write them: an optional list of required records, whose fields may be missing
-        let full = column.max_def_level();
-        if column.max_rep_level() != 1 || !(2..=3).contains(&full) {
-            return Err(invalid(format!("`{path}` isn't the field of a list")));
-        }
-        let (definitions, values) = self.levels::<T>(place)?;
-        let records = definitions.into_iter().filter(|level| *level >= 2);
-        Ok(Some(spread(records.map(|level| level == full), values)))
-    }
-
-    fn events(&self) -> Result<Vec<Event>, FileError> {
-        let list = footer::EVENTS;
-        let Some(times) = self.field::<DoubleType>(list, "t")? else {
-            return Ok(Vec::new());
+        let mine: Vec<usize> = rows.of(stream).collect();
+        let mut records = Records {
+            t: mine.iter().map(|&row| rows.t[row]).collect(),
+            fields: BTreeMap::new(),
+            // Until a field tells that a row has a record
+            none: vec![true; mine.len()],
         };
-        let n = times.len();
-        let mut kinds = self.texts(list, "kind", n)?;
-        let mut severities = self.texts(list, "severity", n)?;
-        let mut messages = self.texts(list, "message", n)?;
-        let mut values = Fields::new(self.field::<DoubleType>(list, "value")?, n, list)?;
-        let mut units = self.texts(list, "unit", n)?;
-        let mut counts = Fields::new(self.field::<Int64Type>(list, "count")?, n, list)?;
-        let mut origins = self.texts(list, "origin", n)?;
-        let events = times.into_iter().map(|t| {
-            let unit = units.text();
-            Event {
-                t: t.unwrap_or(f64::NAN),
-                kind: named(kinds.text()).unwrap_or(EventKind::Unknown),
-                severity: named(severities.text()).unwrap_or(Severity::Info),
-                message: messages.text(),
-                value: values.next().map(|value| {
-                    (
-                        Quantity::from_unit(unit.as_deref().unwrap_or_default()),
-                        value,
-                    )
-                }),
-                count: counts
-                    .next()
-                    .and_then(|n| u32::try_from(n).ok())
-                    .unwrap_or(1),
-                origin: named(origins.text()).unwrap_or(EventOrigin::Recorded),
+        let mut read = false;
+        for (name, place) in fields {
+            if schema.column(place).max_def_level() != 2 {
+                return Err(invalid(format!(
+                    "`{id}.{name}` isn't the field of a struct"
+                )));
             }
-        });
-        Ok(events.collect())
-    }
-
-    fn traffic(&self) -> Result<Vec<TrafficReport>, FileError> {
-        let list = footer::TRAFFIC;
-        let Some(times) = self.field::<DoubleType>(list, "t")? else {
-            return Ok(Vec::new());
-        };
-        let n = times.len();
-        let numbers = |field| Fields::new(self.field::<DoubleType>(list, field)?, n, list);
-        let mut ids = self.texts(list, "id", n)?;
-        let mut id_types = self.texts(list, "id_type", n)?;
-        let mut sources = self.texts(list, "source", n)?;
-        let mut latitudes = numbers("latitude")?;
-        let mut longitudes = numbers("longitude")?;
-        let mut heights = numbers("height_above_drone")?;
-        let mut altitudes = numbers("altitude_msl")?;
-        let mut headings = numbers("heading")?;
-        let mut speeds = numbers("horizontal_speed")?;
-        let mut distances = numbers("distance")?;
-        let mut severities = self.texts(list, "severity", n)?;
-        let mut reports: Vec<TrafficReport> = Vec::new();
-        for t in times {
-            let t = t.unwrap_or(f64::NAN);
-            if reports.last().is_none_or(|report| report.t != t) {
-                reports.push(TrafficReport {
-                    t,
-                    records: Vec::new(),
-                });
-            }
-            // Every field is read, for the next record to find its own
-            let id = ids.text();
-            let aircraft = Traffic {
-                id: id.clone().unwrap_or_default(),
-                id_type: named(id_types.text()).unwrap_or(TrafficId::Other),
-                source: named(sources.text()),
-                latitude: latitudes.next().unwrap_or(f64::NAN),
-                longitude: longitudes.next().unwrap_or(f64::NAN),
-                height_above_drone: heights.next(),
-                altitude_msl: altitudes.next(),
-                heading: headings.next(),
-                horizontal_speed: speeds.next(),
-                distance: distances.next(),
-                severity: named(severities.text()),
+            // The rank of each row in the stream
+            let mut rank = 0;
+            let mut field = |level: u16, row: usize| -> Option<usize> {
+                if rows.of[row] as usize != stream {
+                    return None;
+                }
+                let at = rank;
+                rank += 1;
+                if level >= 1 {
+                    records.none[at] = false;
+                }
+                Some(at)
             };
-            // Without an identifier, the report had no aircraft
-            if let (Some(_), Some(report)) = (id, reports.last_mut()) {
-                report.records.push(aircraft);
-            }
+            let field = match self.physical(place) {
+                Physical::DOUBLE => {
+                    let mut values = vec![None; mine.len()];
+                    self.each::<DoubleType>(place, |row, level, value| {
+                        if let Some(at) = field(level, row) {
+                            values[at] = value.copied();
+                        }
+                        Ok(())
+                    })?;
+                    Field::Number(values)
+                }
+                Physical::FLOAT => {
+                    let mut values = vec![None; mine.len()];
+                    self.each::<FloatType>(place, |row, level, value| {
+                        if let Some(at) = field(level, row) {
+                            values[at] = value.map(|&v| f64::from(v));
+                        }
+                        Ok(())
+                    })?;
+                    Field::Number(values)
+                }
+                Physical::INT64 => {
+                    let mut values = vec![None; mine.len()];
+                    self.each::<Int64Type>(place, |row, level, value| {
+                        if let Some(at) = field(level, row) {
+                            values[at] = value.copied();
+                        }
+                        Ok(())
+                    })?;
+                    Field::Integer(values)
+                }
+                Physical::INT32 => {
+                    let mut values = vec![None; mine.len()];
+                    self.each::<Int32Type>(place, |row, level, value| {
+                        if let Some(at) = field(level, row) {
+                            values[at] = value.map(|&v| i64::from(v));
+                        }
+                        Ok(())
+                    })?;
+                    Field::Integer(values)
+                }
+                Physical::BYTE_ARRAY => {
+                    let mut values = vec![None; mine.len()];
+                    self.each::<ByteArrayType>(place, |row, level, value| {
+                        if let Some(at) = field(level, row) {
+                            values[at] =
+                                value.map(|text| Arc::from(String::from_utf8_lossy(text.data())));
+                        }
+                        Ok(())
+                    })?;
+                    Field::Text(values)
+                }
+                // A field of a kind this version doesn't know
+                _ => continue,
+            };
+            read = true;
+            records.fields.insert(name, field);
         }
-        Ok(reports)
+        Ok(read.then_some(records))
     }
-
-    fn texts(&self, list: &str, field: &str, n: usize) -> Result<Fields<ByteArray>, FileError> {
-        Fields::new(self.field::<ByteArrayType>(list, field)?, n, list)
-    }
-}
-
-/// A field of each record, in turn
-struct Fields<T>(Option<std::vec::IntoIter<Option<T>>>);
-
-impl<T> Fields<T> {
-    /// Checks that there is one for each of the `n` records of the list
-    fn new(values: Option<Vec<Option<T>>>, n: usize, list: &str) -> Result<Self, FileError> {
-        if values.as_ref().is_some_and(|values| values.len() != n) {
-            return Err(invalid(format!("a field of `{list}` is cut short")));
-        }
-        Ok(Fields(values.map(Vec::into_iter)))
-    }
-
-    /// That of the next record, none when it doesn't have it
-    fn next(&mut self) -> Option<T> {
-        self.0.as_mut()?.next().flatten()
-    }
-}
-
-impl Fields<ByteArray> {
-    fn text(&mut self) -> Option<String> {
-        self.next()
-            .map(|text| String::from_utf8_lossy(text.data()).into_owned())
-    }
-}
-
-/// The values at their places, none where they are missing
-fn spread<T>(present: impl Iterator<Item = bool>, values: Vec<T>) -> Vec<Option<T>> {
-    let mut values = values.into_iter();
-    present
-        .map(|present| present.then(|| values.next()).flatten())
-        .collect()
-}
-
-/// The value of an enum from its name in JSON, none when this version doesn't know it
-fn named<T: DeserializeOwned>(name: Option<String>) -> Option<T> {
-    serde_json::from_value(serde_json::Value::String(name?)).ok()
 }

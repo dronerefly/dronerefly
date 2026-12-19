@@ -2,14 +2,15 @@
 //! stopped and the battery warnings, which the states tell, the changes of flight
 //! mode and the steps of a return home, the home point recorded or moved, the limits changed in
 //! flight (by the pilot, or by the aircraft without GNSS), every ten percent of charge, the farthest point from home, the GNSS left unused and the
-//! signal lost.
+//! signal lost. Each found in the stream of its channel, at its own times.
 
-use std::collections::BTreeMap;
 use std::ops::Range;
 
+use crate::build::{interpolate, Streams};
+use crate::phases::Airborne;
 use crate::{
     BatteryChannel, BatteryId, Channel, Derived, Event, EventKind, EventOrigin, Flag, Quantity,
-    Series, Severity, StateCategory, States, Timeline,
+    Severity, StateCategory, StateValue, States,
 };
 
 /// Seconds a flight mode holds before its change is an event: shorter, it is a flicker
@@ -20,7 +21,7 @@ const SETTING_HOLDS: f64 = 2.0;
 /// Seconds the GNSS stays unused in the air before it is an event: the log has blips of half a
 /// second
 const GNSS_UNUSED_FOR: f64 = 2.0;
-/// Seconds without frames in the air before the signal counts as lost, then as a warning. The
+/// Seconds without records in the air before the signal counts as lost, then as a warning. The
 /// corpus has 109 gaps of a second or more in the air, most of them in old logs.
 const SIGNAL_LOST_FOR: f64 = 2.0;
 const SIGNAL_LOST_LONG: f64 = 5.0;
@@ -31,23 +32,25 @@ const SAME_MESSAGE: f64 = 5.0;
 
 /// What the events are found in
 pub(crate) struct Sources<'a> {
-    pub timeline: &'a Timeline,
-    pub series: &'a BTreeMap<Channel, Series>,
-    pub states: &'a BTreeMap<Channel, States>,
-    /// Airborne segments in frames, none when the log can't tell: then all of it counts
-    pub airborne: Option<&'a [Range<usize>]>,
+    pub streams: &'a Streams,
+    /// The stretches in the air, none when the log can't tell: then all of it counts
+    pub airborne: Option<&'a [Airborne]>,
     /// The events of the log, which some of these would repeat
     pub events: &'a [Event],
+    /// Seconds from time 0 to the last record
+    pub end: f64,
+    /// Whether the log was recorded by an app: then nothing recorded is the signal lost
+    pub app: bool,
 }
 
 impl Sources<'_> {
-    fn in_air(&self, frame: usize) -> bool {
+    fn in_air(&self, t: f64) -> bool {
         self.airborne
-            .is_none_or(|segments| segments.iter().any(|s| s.contains(&frame)))
+            .is_none_or(|segments| segments.iter().any(|s| s.contains(t)))
     }
 
-    fn t(&self, frame: usize) -> f64 {
-        self.timeline.t[frame]
+    fn states(&self, channel: Channel) -> Option<&States> {
+        self.streams.states(channel)
     }
 }
 
@@ -91,24 +94,23 @@ fn event(t: f64, kind: EventKind, severity: Severity, message: String) -> Event 
 /// What a state tells by turning on: a video starts and stops with the camera's recording, a
 /// battery warning rises with its flag. So that a log which only has the states has the events.
 fn turned_on(sources: &Sources, events: &mut Vec<Event>) {
-    let frames = sources.timeline.len();
     let runs = |channel: Channel| {
-        let states = sources.states.get(&channel);
+        let states = sources.states(channel);
         states
             .into_iter()
-            .flat_map(move |s| s.runs(frames))
+            .flat_map(|s| s.runs(sources.end))
             .enumerate()
     };
-    let mut push = |frame: usize, kind, severity| {
+    let mut push = |t: f64, kind, severity| {
         events.push(Event {
             message: None,
-            ..event(sources.t(frame), kind, severity, String::new())
+            ..event(t, kind, severity, String::new())
         });
     };
     for (index, (start, _, value)) in runs(Channel::CameraRecording) {
         match value.category {
             StateCategory::On => push(start, EventKind::VideoStart, Severity::Info),
-            // Off from the first frame is no video stopped
+            // Off from the first record is no video stopped
             StateCategory::Off if index > 0 => push(start, EventKind::VideoStop, Severity::Info),
             _ => {}
         }
@@ -130,23 +132,21 @@ fn turned_on(sources: &Sources, events: &mut Vec<Event>) {
     }
 }
 
-/// The runs of a state that hold long enough, in frames, with their value
+/// The runs of a state that hold long enough, with their value
 fn held<'a>(
     sources: &'a Sources,
     states: &'a States,
     seconds: f64,
-) -> impl Iterator<Item = (usize, usize, &'a crate::StateValue)> + 'a {
-    let frames = sources.timeline.len();
-    states.runs(frames).filter(move |(start, end, _)| {
-        let end_t = sources.timeline.t.get(*end).or(sources.timeline.t.last());
-        end_t.is_some_and(|end_t| end_t - sources.t(*start) >= seconds)
-    })
+) -> impl Iterator<Item = (f64, f64, &'a StateValue)> + 'a {
+    states
+        .runs(sources.end)
+        .filter(move |(start, end, _)| end - start >= seconds)
 }
 
 /// Each change of flight mode after the first, but to the takeoff and the landing, which have
 /// their own events
 fn flight_modes(sources: &Sources, events: &mut Vec<Event>) {
-    let Some(states) = sources.states.get(&Channel::FlightMode) else {
+    let Some(states) = sources.states(Channel::FlightMode) else {
         return;
     };
     let mut last: Option<&str> = None;
@@ -165,12 +165,7 @@ fn flight_modes(sources: &Sources, events: &mut Vec<Event>) {
                 _ => Severity::Info,
             };
             let message = format!("Flight mode: {}", value.label);
-            events.push(event(
-                sources.t(start),
-                EventKind::FlightMode,
-                severity,
-                message,
-            ));
+            events.push(event(start, EventKind::FlightMode, severity, message));
         }
         last = Some(&value.label);
     }
@@ -178,7 +173,7 @@ fn flight_modes(sources: &Sources, events: &mut Vec<Event>) {
 
 /// Each step of a return home: braking or going around an obstacle calls for care
 fn return_home(sources: &Sources, events: &mut Vec<Event>) {
-    let Some(states) = sources.states.get(&Channel::ReturnHomeStatus) else {
+    let Some(states) = sources.states(Channel::ReturnHomeStatus) else {
         return;
     };
     for (start, _, value) in held(sources, states, 0.0) {
@@ -190,20 +185,19 @@ fn return_home(sources: &Sources, events: &mut Vec<Event>) {
             _ => Severity::Info,
         };
         let message = format!("Return home: {}", value.label.to_lowercase());
-        events.push(event(
-            sources.t(start),
-            EventKind::ReturnHome,
-            severity,
-            message,
-        ));
+        events.push(event(start, EventKind::ReturnHome, severity, message));
     }
 }
 
 /// The home point once recorded, then each time it moves, unless the app says it at that time
 fn home_point(sources: &Sources, events: &mut Vec<Event>) {
+    let Some(s) = sources.streams.stream_of(Channel::HomeLatitude) else {
+        return;
+    };
+    let timeline = sources.streams.timeline(s);
     let (Some(lat), Some(lon)) = (
-        sources.series.get(&Channel::HomeLatitude),
-        sources.series.get(&Channel::HomeLongitude),
+        sources.streams.on(s, Channel::HomeLatitude),
+        sources.streams.on(s, Channel::HomeLongitude),
     ) else {
         return;
     };
@@ -216,12 +210,11 @@ fn home_point(sources: &Sources, events: &mut Vec<Event>) {
         })
     };
     let mut announced: Option<[f64; 2]> = None;
-    for frame in 0..sources.timeline.len() {
+    for (frame, &t) in timeline.t.iter().enumerate() {
         let home = [lat.get(frame), lon.get(frame)];
         if home.iter().any(|v| v.is_nan()) {
             continue;
         }
-        let t = sources.t(frame);
         match announced {
             None => {
                 if !said(t) {
@@ -254,9 +247,10 @@ fn home_point(sources: &Sources, events: &mut Vec<Event>) {
 /// Each change of a setting after its first value, once it holds: set by the pilot, or by the
 /// aircraft, as the height limit of 5 m some keep until they have a GNSS fix
 fn setting(sources: &Sources, channel: Channel, message: &str, events: &mut Vec<Event>) {
-    let Some(series) = sources.series.get(&channel) else {
+    let Some((timeline, series)) = sources.streams.sampled(channel) else {
         return;
     };
+    let t = |frame: usize| timeline.t[frame];
     let mut announced: Option<f64> = None;
     // A new value, from the frame it was first seen
     let mut candidate: Option<(f64, usize)> = None;
@@ -264,15 +258,14 @@ fn setting(sources: &Sources, channel: Channel, message: &str, events: &mut Vec<
         events.push(Event {
             value: Some((Quantity::Length, value)),
             ..event(
-                sources.t(frame),
+                t(frame),
                 EventKind::Setting,
                 Severity::Info,
                 message.to_owned(),
             )
         });
     };
-    let frames = sources.timeline.len();
-    for frame in 0..frames {
+    for frame in 0..timeline.len() {
         let value = series.get(frame);
         if value.is_nan() {
             continue;
@@ -287,7 +280,7 @@ fn setting(sources: &Sources, channel: Channel, message: &str, events: &mut Vec<
         }
         match candidate {
             Some((seen, since)) if (seen - value).abs() < 0.5 => {
-                if sources.t(frame) - sources.t(since) >= SETTING_HOLDS {
+                if t(frame) - t(since) >= SETTING_HOLDS {
                     push(value, since, events);
                     announced = Some(value);
                     candidate = None;
@@ -304,14 +297,14 @@ fn setting(sources: &Sources, channel: Channel, message: &str, events: &mut Vec<
 
 /// Each ten percent of charge the battery goes under, as the charge drops
 fn charge_steps(sources: &Sources, events: &mut Vec<Event>) {
-    let Some(charge) = sources.series.get(&Channel::Battery(
+    let Some((timeline, charge)) = sources.streams.sampled(Channel::Battery(
         BatteryId::Total,
         BatteryChannel::ChargeLevel,
     )) else {
         return;
     };
     let mut next: Option<f64> = None;
-    for frame in 0..sources.timeline.len() {
+    for frame in 0..timeline.len() {
         let value = charge.get(frame);
         if value.is_nan() {
             continue;
@@ -326,7 +319,7 @@ fn charge_steps(sources: &Sources, events: &mut Vec<Event>) {
             let reached = mark.min((value / 10.0).ceil() * 10.0);
             let message = format!("Battery at {reached:.0}%");
             events.push(event(
-                sources.t(frame),
+                timeline.t[frame],
                 EventKind::BatteryLevel,
                 Severity::Info,
                 message,
@@ -338,9 +331,9 @@ fn charge_steps(sources: &Sources, events: &mut Vec<Event>) {
 
 /// The farthest point from home, or else from the takeoff, with the charge left there
 fn farthest(sources: &Sources, events: &mut Vec<Event>) {
-    let series = |channel| sources.series.get(&channel);
+    let series = |channel| sources.streams.sampled(channel);
     let takeoff = Channel::Derived(Derived::DistanceToTakeoff);
-    let (distance, place) = match (series(Channel::DistanceToHome), series(takeoff)) {
+    let ((timeline, distance), place) = match (series(Channel::DistanceToHome), series(takeoff)) {
         (Some(distance), _) => (distance, "home"),
         (None, Some(distance)) => (distance, "takeoff"),
         (None, None) => return,
@@ -356,44 +349,37 @@ fn farthest(sources: &Sources, events: &mut Vec<Event>) {
     if most <= 0.0 {
         return;
     }
-    let charge = sources
-        .series
-        .get(&Channel::Battery(
-            BatteryId::Total,
-            BatteryChannel::ChargeLevel,
-        ))
-        .map(|charge| charge.get(frame))
-        .filter(|c| !c.is_nan());
+    let t = timeline.t[frame];
+    let charge = series(Channel::Battery(
+        BatteryId::Total,
+        BatteryChannel::ChargeLevel,
+    ))
+    .and_then(|(timeline, charge)| interpolate(timeline, charge, false, t, false))
+    .filter(|c| !c.is_nan());
     let message = match charge {
         Some(charge) => format!("Farthest from {place}: {{}}, battery at {charge:.0}%"),
         None => format!("Farthest from {place}: {{}}"),
     };
     events.push(Event {
         value: Some((Quantity::Length, most)),
-        ..event(
-            sources.t(frame),
-            EventKind::Farthest,
-            Severity::Info,
-            message,
-        )
+        ..event(t, EventKind::Farthest, Severity::Info, message)
     });
 }
 
 /// The aircraft flying without its GNSS position for a while: how long, and why if the log tells
 fn gnss_unused(sources: &Sources, events: &mut Vec<Event>) {
-    let Some(states) = sources.states.get(&Channel::GnssUnused) else {
+    let Some(states) = sources.states(Channel::GnssUnused) else {
         return;
     };
-    let last = sources.timeline.len() - 1;
     for (start, end, value) in held(sources, states, GNSS_UNUSED_FOR) {
         if value.category == StateCategory::On && sources.in_air(start) {
-            let time = duration(sources.t(end.min(last)) - sources.t(start));
+            let time = duration(end - start);
             let message = match value.label.as_str() {
                 "On" => format!("GPS lost for {time}"),
                 cause => format!("GPS not used for {time}: {}", cause.to_lowercase()),
             };
             events.push(event(
-                sources.t(start),
+                start,
                 EventKind::GnssUnused,
                 Severity::Warning,
                 message,
@@ -402,10 +388,14 @@ fn gnss_unused(sources: &Sources, events: &mut Vec<Event>) {
     }
 }
 
-/// The gaps of the log in the air: the app received nothing from the aircraft
+/// The stretches in the air where no sampled stream records anything, in a log an app recorded:
+/// it received nothing from the aircraft. In a log the aircraft recorded, the recording skipped
 fn signal_lost(sources: &Sources, events: &mut Vec<Event>) {
-    for gap in &sources.timeline.gaps {
-        let seconds = sources.t(gap.end) - sources.t(gap.start);
+    if !sources.app {
+        return;
+    }
+    for gap in silences(sources.streams) {
+        let seconds = gap.end - gap.start;
         if seconds < SIGNAL_LOST_FOR || !sources.in_air(gap.start) {
             continue;
         }
@@ -415,13 +405,48 @@ fn signal_lost(sources: &Sources, events: &mut Vec<Event>) {
             Severity::Caution
         };
         let message = format!("Signal lost for {}", duration(seconds));
-        events.push(event(
-            sources.t(gap.start),
-            EventKind::SignalLost,
-            severity,
-            message,
-        ));
+        events.push(event(gap.start, EventKind::SignalLost, severity, message));
     }
+}
+
+/// The stretches where no sampled stream records anything: their gaps, before their first record
+/// and after their last, the stretches all of them share
+fn silences(streams: &Streams) -> Vec<Range<f64>> {
+    let mut sampled = streams
+        .streams
+        .iter()
+        .filter_map(|stream| stream.timeline())
+        .filter(|timeline| !timeline.is_empty());
+    let silent = |timeline: &crate::Timeline| -> Vec<Range<f64>> {
+        let (first, last) = (timeline.t[0], timeline.t[timeline.len() - 1]);
+        let before = std::iter::once(f64::NEG_INFINITY..first);
+        let after = std::iter::once(last..f64::INFINITY);
+        before.chain(timeline.gap_spans()).chain(after).collect()
+    };
+    let Some(first) = sampled.next() else {
+        return Vec::new();
+    };
+    let mut common = silent(first);
+    for timeline in sampled {
+        let other = silent(timeline);
+        let mut both = Vec::new();
+        let (mut i, mut j) = (0, 0);
+        while i < common.len() && j < other.len() {
+            let start = common[i].start.max(other[j].start);
+            let end = common[i].end.min(other[j].end);
+            if start < end {
+                both.push(start..end);
+            }
+            if common[i].end < other[j].end {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
+        common = both;
+    }
+    common.retain(|gap| gap.start.is_finite() && gap.end.is_finite());
+    common
 }
 
 /// A time in seconds then minutes: `4 s`, `1 min 12 s`
@@ -436,10 +461,12 @@ fn duration(seconds: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{FlightData, FlightLog, StateValue};
+    use std::collections::BTreeMap;
 
-    /// A minute at 1 Hz, in the air from 5 s to 55 s
+    use super::*;
+    use crate::{FlightData, FlightLog, Frames, LogMeta, RecordedBy, Series};
+
+    /// A minute at 1 Hz, in the air from 5 s to 55 s, recorded by an app
     fn flight(
         series: Vec<(Channel, Vec<f32>)>,
         states: Vec<(Channel, Vec<StateValue>)>,
@@ -449,25 +476,33 @@ mod tests {
         let frames = t.len();
         let mut states: BTreeMap<Channel, States> = states
             .into_iter()
-            .map(|(channel, values)| (channel, States::from_frames(values)))
+            .map(|(channel, values)| (channel, States::from_frames(&t, values)))
             .collect();
         states.insert(
             Channel::OnGround,
-            States::from_frames((0..frames).map(|i| StateValue::bool(!(5..55).contains(&i)))),
+            States::from_frames(
+                &t,
+                (0..frames).map(|i| StateValue::bool(!(5..55).contains(&i))),
+            ),
         );
-        FlightLog::new(FlightData {
-            timeline: Timeline::new(None, t),
-            series: series
-                .into_iter()
-                .map(|(channel, values)| (channel, Series::F32(values)))
-                .collect(),
-            states,
-            ..FlightData::default()
-        })
+        let mut meta = LogMeta::default();
+        meta.source.recorded_by = Some(RecordedBy::App);
+        FlightLog::new(FlightData::from_frames(
+            meta,
+            Frames {
+                series: series
+                    .into_iter()
+                    .map(|(channel, values)| (channel, Series::F32(values)))
+                    .collect(),
+                states,
+                t,
+                ..Frames::default()
+            },
+        ))
     }
 
     fn generated(log: &FlightLog, kind: EventKind) -> Vec<(f64, String)> {
-        log.events
+        log.events()
             .iter()
             .filter(|e| e.kind == kind)
             .map(|e| (e.t, e.text(|_, v| format!("{v:.0} m")).unwrap_or_default()))
@@ -560,7 +595,7 @@ mod tests {
         }
         let log = flight(vec![], vec![], Some(t));
         let lost: Vec<(f64, Severity)> = log
-            .events
+            .events()
             .iter()
             .filter(|e| e.kind == EventKind::SignalLost)
             .map(|e| (e.t, e.severity))

@@ -3,19 +3,23 @@
 //!
 //! Its structure follows the telemetry store of [Sam](https://github.com/tudsat-rocket/sam), the
 //! ground station of TUDSaT (channels with typed access, sampled series and states), adapted to
-//! logs that are complete when loaded: one time axis for all the frame channels, states stored as
+//! logs that are complete when loaded: streams of records at their own times, states stored as
 //! their changes, and phases and a summary computed once.
 //!
-//! The README of the crate is its specification, for any language: every channel, the conventions,
-//! the rules of what is computed.
+//! It implements `REFLY_FORMAT.md`, at the root of the repository: the specification of a flight for
+//! any language, every channel, the conventions, the rules of what is computed, and its file.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 
 pub mod alerts;
 pub mod analysis;
+pub mod budget;
+mod build;
 pub mod cells;
 mod channel;
 mod data;
@@ -26,17 +30,22 @@ pub mod performance;
 mod phases;
 mod rates;
 pub mod rotation;
+mod stream;
 mod summary;
+pub mod table;
 mod timeline;
 mod traffic;
 mod traveled;
+pub mod tuning;
 pub mod typed;
 
+use build::Streams;
 pub use channel::*;
 pub use data::*;
 pub use error::FlightError;
 pub use meta::*;
 pub use phases::Phase;
+pub use stream::{Field, Records, Stream, StreamData};
 pub use summary::{Area, Summary};
 pub use timeline::Timeline;
 
@@ -56,23 +65,20 @@ pub use traffic::{Report, Traffic, TrafficId, TrafficReport, TrafficSource, TRAF
 struct Readme;
 
 /// One log file: one flight, which may have no takeoff or several
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct FlightLog {
     pub meta: LogMeta,
-    pub timeline: Timeline,
-    /// Sampled channels, one value per frame
-    pub series: BTreeMap<Channel, Series>,
-    /// Those of `series` the log doesn't have, worked out from the others
-    pub computed: BTreeSet<Channel>,
-    /// State channels, as their changes
-    pub states: BTreeMap<Channel, States>,
-    /// Sorted by time
-    pub events: Vec<Event>,
-    /// The records of [`Channel::Traffic`]: the aircraft around, as the drone received them,
-    /// sorted by time
-    pub traffic: Vec<TrafficReport>,
-    /// Over the whole log, in seconds
-    pub phases: Vec<(Range<f64>, Phase)>,
+    /// Date and time of the flight's time 0, its first record; none in the logs without any date
+    pub start: Option<DateTime<Utc>>,
+    streams: Streams,
+    /// The channels the log doesn't have, worked out from the others
+    computed: BTreeSet<Channel>,
+    /// Those of the stream `events`, sorted by time
+    events: Vec<Event>,
+    /// Those of the stream `traffic`, sorted by time
+    traffic: Vec<TrafficReport>,
+    /// Seconds from time 0 to the last record
+    end: f64,
     pub summary: Summary,
 }
 
@@ -80,19 +86,85 @@ pub struct FlightLog {
 #[derive(Debug, Clone, Default)]
 pub struct FlightData {
     pub meta: LogMeta,
-    pub timeline: Timeline,
+    /// Date and time of the time 0 of the streams
+    pub start: Option<DateTime<Utc>>,
+    pub streams: Vec<Stream>,
+}
+
+/// A log whose channels share the times of its frames, as the logs of apps: a sampled stream
+/// `frames`, a stream per state, and the streams of its events and traffic
+#[derive(Debug, Clone, Default)]
+pub struct Frames {
+    pub start: Option<DateTime<Utc>>,
+    /// Seconds of each frame
+    pub t: Vec<f64>,
+    /// One value per frame each
     pub series: BTreeMap<Channel, Series>,
     pub states: BTreeMap<Channel, States>,
     pub events: Vec<Event>,
     pub traffic: Vec<TrafficReport>,
 }
 
+impl FlightData {
+    /// The data of a log recorded as frames
+    pub fn from_frames(meta: LogMeta, frames: Frames) -> Self {
+        let mut data = FlightData {
+            meta,
+            start: frames.start,
+            streams: Vec::new(),
+        };
+        if !frames.t.is_empty() || !frames.series.is_empty() {
+            data.streams
+                .push(Stream::sampled("frames", frames.t, frames.series));
+        }
+        for (channel, states) in frames.states {
+            data.push_state(channel, states);
+        }
+        data.push_events(frames.events);
+        data.push_traffic(frames.traffic);
+        data
+    }
+
+    /// Adds a state, unless it has no value
+    pub fn push_state(&mut self, channel: Channel, states: States) {
+        if !states.is_empty() {
+            self.streams.push(Stream::state(channel, states));
+        }
+    }
+
+    /// Adds the events, sorted by time, unless there are none
+    pub fn push_events(&mut self, mut events: Vec<Event>) {
+        if !events.is_empty() {
+            events.sort_by(|a, b| a.t.total_cmp(&b.t));
+            let records = Records::from_events(&events);
+            self.streams.push(Stream::records(Channel::Events, records));
+        }
+    }
+
+    /// Adds the traffic reports, sorted by time, unless there are none
+    pub fn push_traffic(&mut self, mut reports: Vec<TrafficReport>) {
+        if !reports.is_empty() {
+            reports.sort_by(|a, b| a.t.total_cmp(&b.t));
+            let records = Records::from_reports(&reports);
+            self.streams
+                .push(Stream::records(Channel::Traffic, records));
+        }
+    }
+
+    /// The stream of a channel
+    pub fn stream(&self, channel: Channel) -> Option<&Stream> {
+        self.streams
+            .iter()
+            .find(|stream| stream.channels().contains(&channel))
+    }
+}
+
 /// A position of the flight
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct TrackPoint {
-    /// Index of the frame
+    /// Index of the record in the stream of the position
     pub frame: usize,
-    /// Seconds since the first frame
+    /// Seconds since the flight's time 0
     pub t: f64,
     pub latitude: f64,
     pub longitude: f64,
@@ -129,96 +201,128 @@ impl FlightLog {
         Self::try_new(data).unwrap_or_else(|error| panic!("{error}"))
     }
 
-    /// Builds a flight, as [`FlightLog::new`], or tells what is wrong with its data. The derived
-    /// events given are left out, found again as on the first time.
+    /// Builds a flight, as [`FlightLog::new`], or tells what is wrong with its data. What is
+    /// computed is left out of what is given, and found again as on the first time: the phase
+    /// and the derived events.
     pub fn try_new(data: FlightData) -> Result<Self, FlightError> {
         error::check(&data)?;
         let FlightData {
             meta,
-            timeline,
-            mut series,
-            states,
-            mut events,
-            mut traffic,
+            mut start,
+            mut streams,
         } = data;
-        traffic.sort_by(|a, b| a.t.total_cmp(&b.t));
-        events.retain(|event| event.origin == EventOrigin::Recorded);
-        let mut computed = derive(&timeline, &mut series);
-        if let Some(counts) = traffic::counts(&traffic, &timeline.t) {
-            series.insert(Channel::TrafficCount, Series::F32(counts));
-            computed.insert(Channel::TrafficCount);
+        for stream in &mut streams {
+            if let StreamData::State { states, .. } = &mut stream.data {
+                unique_labels(states);
+            }
         }
+        // Time 0 is the first record
+        let first = streams.iter().filter_map(|s| s.t().first().copied());
+        let first = first.fold(f64::INFINITY, f64::min);
+        if first.is_finite() && first != 0.0 {
+            shift(&mut streams, -first);
+            start = start.map(|start| start + seconds(first));
+        }
+        budget::thin(&mut streams, budget::BUDGET);
+        let mut streams = Streams::new(streams);
+        streams.remove(Channel::Phase);
+        let mut events = streams
+            .records(Channel::Events)
+            .map(Records::events)
+            .unwrap_or_default();
+        events.retain(|event| event.origin == EventOrigin::Recorded);
+        let traffic: Vec<TrafficReport> = streams
+            .records(Channel::Traffic)
+            .map(Records::reports)
+            .unwrap_or_default();
+
+        let mut computed = build::derive(&mut streams);
 
         // Those worked out from the positions and the height tremble on the ground too: they don't
         // tell whether the aircraft moves
+        let main = streams.main();
         let from_positions = computed.contains(&Channel::Velocity(Axis::North));
-        let told = |channel| {
-            let trembles = channel == Channel::VerticalSpeed || from_positions;
-            let speed = series.get(&channel);
-            speed.filter(|_| !(trembles && computed.contains(&channel)))
-        };
-        let airborne = phases::airborne_segments(
-            &timeline,
-            phases::Sources {
-                motors_on: states.get(&Channel::MotorsOn),
-                on_ground: states.get(&Channel::OnGround),
-                height: series.get(&Channel::HeightAboveTakeoff),
-                horizontal_speed: told(Channel::HorizontalSpeed),
-                vertical_speed: told(Channel::VerticalSpeed),
-            },
-        );
-        if let Some(distance) = distance_to_takeoff(timeline.len(), &series, airborne.as_deref()) {
+        let airborne = main.and_then(|s| {
+            let told = |channel| {
+                let trembles = channel == Channel::VerticalSpeed || from_positions;
+                let speed = streams.on(s, channel);
+                speed.filter(|_| !(trembles && computed.contains(&channel)))
+            };
+            let height = streams.on(s, Channel::HeightAboveTakeoff);
+            let (horizontal, vertical) =
+                (told(Channel::HorizontalSpeed), told(Channel::VerticalSpeed));
+            let timeline = streams.timeline(s);
+            let segments = phases::airborne_segments(
+                timeline,
+                phases::Sources {
+                    motors_on: streams.states(Channel::MotorsOn),
+                    on_ground: streams.states(Channel::OnGround),
+                    height: height.as_deref(),
+                    horizontal_speed: horizontal.as_deref(),
+                    vertical_speed: vertical.as_deref(),
+                },
+            )?;
+            Some((phases::spans(timeline, &segments), segments))
+        });
+        if let Some(main) = main {
+            let segments = airborne.as_ref().map(|(_, segments)| segments.as_slice());
+            let phases = phases::phases(
+                streams.timeline(main),
+                segments.unwrap_or_default(),
+                streams.states(Channel::FlightMode),
+            );
+            streams.push(Stream::state(Channel::Phase, phases));
+            computed.insert(Channel::Phase);
+        }
+        let airborne = airborne.map(|(spans, _)| spans);
+        if let Some(s) = distance_to_takeoff(&streams, airborne.as_deref()) {
+            let (stream, distance) = s;
             let channel = Channel::Derived(Derived::DistanceToTakeoff);
-            series.insert(channel, distance);
+            streams.insert(stream, channel, distance);
             computed.insert(channel);
         }
-        let phases = phases::phases(
-            &timeline,
-            airborne.as_deref().unwrap_or_default(),
-            states.get(&Channel::FlightMode),
-        );
+        let end = streams.end();
         let found = generated::events(&generated::Sources {
-            timeline: &timeline,
-            series: &series,
-            states: &states,
+            streams: &streams,
             airborne: airborne.as_deref(),
             events: &events,
+            end,
+            app: meta.source.recorded_by == Some(RecordedBy::App),
         });
         events.extend(found);
         for segment in airborne.iter().flatten() {
-            events.push(Event {
-                t: timeline.t[segment.start],
-                kind: EventKind::Takeoff,
-                severity: Severity::Info,
-                message: None,
-                value: None,
-                count: 1,
-                origin: EventOrigin::Derived,
-            });
-            // A log that ends in the air has no landing
-            if segment.end < timeline.len() {
+            let mut push = |t, kind| {
                 events.push(Event {
-                    t: timeline.t[segment.end],
-                    kind: EventKind::Landing,
+                    t,
+                    kind,
                     severity: Severity::Info,
                     message: None,
                     value: None,
                     count: 1,
                     origin: EventOrigin::Derived,
-                });
+                })
+            };
+            push(segment.span.start, EventKind::Takeoff);
+            // A log that ends in the air has no landing
+            if segment.landed {
+                push(segment.span.end, EventKind::Landing);
             }
         }
         events.sort_by(|a, b| a.t.total_cmp(&b.t));
+        streams.remove(Channel::Events);
+        if !events.is_empty() {
+            let records = Records::from_events(&events);
+            streams.push(Stream::records(Channel::Events, records));
+        }
 
         let mut log = FlightLog {
             meta,
-            timeline,
-            series,
+            start,
+            streams,
             computed,
-            states,
             events,
             traffic,
-            phases,
+            end,
             summary: Summary::default(),
         };
         log.summary = summary::summary(&log, airborne.as_deref());
@@ -228,35 +332,41 @@ impl FlightLog {
     /// What the log recorded, without what the model adds: the data to build the flight again,
     /// or to write it
     pub fn data(&self) -> FlightData {
-        let recorded = |(channel, _): &(&Channel, &Series)| !self.computed.contains(channel);
-        let series = self.series.iter().filter(recorded);
-        let events = self.events.iter();
-        FlightData {
-            meta: self.meta.clone(),
-            timeline: self.timeline.clone(),
-            series: series.map(|(c, s)| (*c, s.clone())).collect(),
-            states: self.states.clone(),
-            events: events
-                .filter(|event| event.origin == EventOrigin::Recorded)
-                .cloned()
-                .collect(),
-            traffic: self.traffic.clone(),
+        let mut streams = self.streams.clone();
+        for &channel in &self.computed {
+            streams.remove(channel);
         }
+        streams.remove(Channel::Events);
+        let mut data = FlightData {
+            meta: self.meta.clone(),
+            start: self.start,
+            streams: streams.streams,
+        };
+        let recorded = self
+            .events
+            .iter()
+            .filter(|e| e.origin == EventOrigin::Recorded);
+        data.push_events(recorded.cloned().collect());
+        data
     }
 
-    /// The channels the flight has
+    /// The streams of the flight, those of what is computed included
+    pub fn streams(&self) -> &[Stream] {
+        &self.streams.streams
+    }
+
+    /// The stream of a channel
+    pub fn stream(&self, channel: Channel) -> Option<&Stream> {
+        self.streams.stream(channel)
+    }
+
+    /// The channels the flight has, those computed included
     pub fn channels(&self) -> impl Iterator<Item = Channel> + '_ {
-        let traffic = (!self.traffic.is_empty()).then_some(Channel::Traffic);
-        let channels = self.series.keys().chain(self.states.keys());
-        channels.copied().chain(traffic)
+        self.streams.index.keys().copied()
     }
 
     pub fn has(&self, channel: Channel) -> bool {
-        match channel.info().kind {
-            ChannelKind::Sampled => self.series.contains_key(&channel),
-            ChannelKind::State => self.states.contains_key(&channel),
-            ChannelKind::Records => channel == Channel::Traffic && !self.traffic.is_empty(),
-        }
+        self.streams.has(channel)
     }
 
     /// Whether a channel was worked out from the others, as the log doesn't have it
@@ -264,8 +374,60 @@ impl FlightLog {
         self.computed.contains(&channel)
     }
 
+    /// The channels worked out from the others
+    pub fn computed(&self) -> &BTreeSet<Channel> {
+        &self.computed
+    }
+
+    /// The values of a sampled channel, one per record of its stream
     pub fn series(&self, channel: Channel) -> Option<&Series> {
-        self.series.get(&channel)
+        self.streams.series(channel)
+    }
+
+    /// The times and the values of a sampled channel
+    pub fn sampled(&self, channel: Channel) -> Option<(&Timeline, &Series)> {
+        self.streams.sampled(channel)
+    }
+
+    /// The times and the gaps of the stream of a sampled channel
+    pub fn timeline(&self, channel: Channel) -> Option<&Timeline> {
+        self.sampled(channel).map(|(timeline, _)| timeline)
+    }
+
+    /// The times of the sampled stream that frames the flight: that of the height, else the
+    /// position's, else the one with the most records
+    pub fn main_timeline(&self) -> Option<&Timeline> {
+        Some(self.streams.timeline(self.streams.main()?))
+    }
+
+    pub fn states(&self, channel: Channel) -> Option<&States> {
+        self.streams.states(channel)
+    }
+
+    /// The records of a records channel
+    pub fn records(&self, channel: Channel) -> Option<&Records> {
+        self.streams.records(channel)
+    }
+
+    /// What happened at instants, sorted by time: the events of the log and those found in it
+    pub fn events(&self) -> &[Event] {
+        &self.events
+    }
+
+    /// The records of [`Channel::Traffic`]: the aircraft around, as the drone received them,
+    /// sorted by time
+    pub fn traffic(&self) -> &[TrafficReport] {
+        &self.traffic
+    }
+
+    /// Seconds from time 0, the first record, to the last
+    pub fn end(&self) -> f64 {
+        self.end
+    }
+
+    /// Date and time of a time of the flight
+    pub fn date_time(&self, t: f64) -> Option<DateTime<Utc>> {
+        Some(self.start? + seconds(t))
     }
 
     /// The last report of the aircraft around at or before `t`, while it holds ([`TRAFFIC_HOLD`])
@@ -273,50 +435,21 @@ impl FlightLog {
         traffic::report_at(&self.traffic, t)
     }
 
-    pub fn states(&self, channel: Channel) -> Option<&States> {
-        self.states.get(&channel)
-    }
-
-    /// The value of a sampled channel at a time, interpolated between the frames around it,
-    /// except across a gap. None for a state channel or out of the log.
+    /// The value of a sampled channel at a time, interpolated between the records around it,
+    /// except across a gap. None for a state channel or out of its stream.
     pub fn value_at(&self, channel: Channel, t: f64) -> Option<f64> {
-        self.interpolated(channel, t, false)
+        let (timeline, series) = self.sampled(channel)?;
+        build::interpolate(timeline, series, channel.info().wraps, t, false)
     }
 
-    /// The value of a frame channel at a time, interpolated across the gaps of the log too: a
+    /// The value of a sampled channel at a time, interpolated across the gaps of its stream too: a
     /// guess there, for what is drawn where the log lost the aircraft
     pub fn value_guessed_at(&self, channel: Channel, t: f64) -> Option<f64> {
-        self.interpolated(channel, t, true)
+        let (timeline, series) = self.sampled(channel)?;
+        build::interpolate(timeline, series, channel.info().wraps, t, true)
     }
 
-    fn interpolated(&self, channel: Channel, t: f64, across_gaps: bool) -> Option<f64> {
-        let series = self.series.get(&channel)?;
-        let timeline = &self.timeline;
-        let i = timeline.frame_at(t)?;
-        let a = series.get(i);
-        if i + 1 >= timeline.len() || (timeline.is_gap(i) && !across_gaps) {
-            return (i + 1 < timeline.len() || t <= timeline.t[i]).then_some(a);
-        }
-        let b = series.get(i + 1);
-        let span = timeline.t[i + 1] - timeline.t[i];
-        if a.is_nan() || b.is_nan() || span <= 0.0 {
-            return Some(a);
-        }
-        let f = (t - timeline.t[i]) / span;
-        let value = if channel.info().wraps {
-            let delta = (b - a + 540.0).rem_euclid(360.0) - 180.0;
-            // In the range the log gives it: from 0 to 360, else within a half turn
-            match a < 0.0 || b < 0.0 {
-                true => (a + delta * f + 180.0).rem_euclid(360.0) - 180.0,
-                false => (a + delta * f).rem_euclid(360.0),
-            }
-        } else {
-            a + (b - a) * f
-        };
-        Some(value)
-    }
-
-    /// The roll, pitch and yaw of the aircraft at a time, in degrees: between the frames around
+    /// The roll, pitch and yaw of the aircraft at a time, in degrees: between the records around
     /// it, the shortest turn from one to the other, as through a flip, except across a gap.
     /// Each angle on its own where the log lacks one of them
     pub fn attitude_at(&self, t: f64) -> [Option<f64>; 3] {
@@ -330,8 +463,14 @@ impl FlightLog {
 
     fn attitude(&self, t: f64, across_gaps: bool) -> [Option<f64>; 3] {
         let channels = [Angle::Roll, Angle::Pitch, Angle::Yaw].map(Channel::Attitude);
-        let each = channels.map(|channel| self.interpolated(channel, t, across_gaps));
-        let timeline = &self.timeline;
+        let each = channels.map(|channel| match across_gaps {
+            false => self.value_at(channel, t),
+            true => self.value_guessed_at(channel, t),
+        });
+        // The three turn together, in one stream
+        let Some(timeline) = self.timeline(channels[0]) else {
+            return each;
+        };
         let Some(i) = timeline.frame_at(t) else {
             return each;
         };
@@ -339,7 +478,7 @@ impl FlightLog {
             return each;
         }
         let at = |frame: usize| -> Option<[f64; 3]> {
-            let angles = channels.map(|channel| self.series.get(&channel).map(|s| s.get(frame)));
+            let angles = channels.map(|channel| self.series(channel).map(|s| s.get(frame)));
             match angles {
                 [Some(roll), Some(pitch), Some(yaw)] => {
                     Some([roll, pitch, yaw]).filter(|a| a.iter().all(|v| v.is_finite()))
@@ -357,11 +496,31 @@ impl FlightLog {
         }
     }
 
+    /// The values of a sampled channel at the records of the stream of another: its own, or
+    /// interpolated at those times, except across a gap
+    pub fn series_on(&self, channel: Channel, beside: Channel) -> Option<Cow<'_, Series>> {
+        self.streams.on(self.streams.stream_of(beside)?, channel)
+    }
+
+    /// Adds a sampled channel worked out from the others out of the model, such as the ground
+    /// under the aircraft, at the records of the stream of `beside`. False, and nothing added,
+    /// when the flight has it, when `beside` isn't sampled or the values aren't one per record
+    pub fn add_computed(&mut self, beside: Channel, channel: Channel, values: Series) -> bool {
+        let Some(stream) = self.streams.stream_of(beside) else {
+            return false;
+        };
+        let fits = values.len() == self.streams.timeline(stream).len();
+        if self.has(channel) || !fits || channel.info().kind != ChannelKind::Sampled {
+            return false;
+        }
+        self.streams.insert(stream, channel, values);
+        self.computed.insert(channel);
+        true
+    }
+
     /// The value of a state channel at a time: the last change at or before it
     pub fn state_at(&self, channel: Channel, t: f64) -> Option<&StateValue> {
-        self.states
-            .get(&channel)?
-            .at_frame(self.timeline.frame_at(t)?)
+        self.states(channel)?.at(t)
     }
 
     /// The first event after a time
@@ -378,14 +537,11 @@ impl FlightLog {
 
     /// The changes of a state channel after its first value: the time of each and the new value
     pub fn state_changes(&self, channel: Channel) -> impl Iterator<Item = (f64, &StateValue)> + '_ {
-        let states = self.states.get(&channel);
-        states
-            .into_iter()
-            .flat_map(|states| states.transitions.iter().skip(1))
-            .filter_map(move |&(frame, value)| {
-                let t = *self.timeline.t.get(frame as usize)?;
-                Some((t, states?.values.get(value as usize)?))
-            })
+        let states = self.states(channel);
+        states.into_iter().flat_map(|states| {
+            let changes = states.t.iter().zip(&states.changes).skip(1);
+            changes.filter_map(|(&t, &value)| Some((t, states.values.get(usize::from(value))?)))
+        })
     }
 
     /// The first change of a state channel after a time
@@ -404,24 +560,32 @@ impl FlightLog {
             .last()
     }
 
-    /// The positions of the flight: the frames without position are left out
+    /// The positions of the flight: the records of the position's stream, those without position
+    /// left out
     pub fn track(&self) -> Vec<TrackPoint> {
+        let Some(s) = self.streams.stream_of(Channel::Latitude) else {
+            return Vec::new();
+        };
         let (Some(latitude), Some(longitude)) = (
-            self.series(Channel::Latitude),
-            self.series(Channel::Longitude),
+            self.streams.on(s, Channel::Latitude),
+            self.streams.on(s, Channel::Longitude),
         ) else {
             return Vec::new();
         };
-        let altitude = self.series(Channel::AltitudeMsl);
-        (0..self.timeline.len())
+        let altitude = self.streams.on(s, Channel::AltitudeMsl);
+        let t = &self.streams.timeline(s).t;
+        (0..t.len())
             .filter_map(|frame| {
                 let (lat, lon) = (latitude.get(frame), longitude.get(frame));
                 (!lat.is_nan() && !lon.is_nan()).then(|| TrackPoint {
                     frame,
-                    t: self.timeline.t[frame],
+                    t: t[frame],
                     latitude: lat,
                     longitude: lon,
-                    altitude: altitude.map(|a| a.get(frame)).filter(|a| !a.is_nan()),
+                    altitude: altitude
+                        .as_ref()
+                        .map(|a| a.get(frame))
+                        .filter(|a| !a.is_nan()),
                 })
             })
             .collect()
@@ -430,19 +594,15 @@ impl FlightLog {
     /// The videos the camera recorded, from its recording state: one recording from before the
     /// log from its start, one not stopped to its end
     pub fn recordings(&self) -> Vec<Recording> {
-        let t = &self.timeline.t;
         let Some(states) = self.states(Channel::CameraRecording) else {
             return Vec::new();
         };
-        states
-            .runs(t.len())
-            .filter(|(_, _, value)| value.category == StateCategory::On)
-            .filter_map(|(start, end, _)| {
-                Some(Recording {
-                    span: *t.get(start)?..*t.get(end).or(t.last())?,
-                    started: start > 0,
-                    stopped: end < t.len(),
-                })
+        let runs = states.runs(self.end).enumerate();
+        runs.filter(|(_, (_, _, value))| value.category == StateCategory::On)
+            .map(|(i, (start, end, _))| Recording {
+                span: start..end,
+                started: start > 0.0,
+                stopped: i + 1 < states.len(),
             })
             .collect()
     }
@@ -456,203 +616,80 @@ impl FlightLog {
 
     /// The phase at a time
     pub fn phase_at(&self, t: f64) -> Option<Phase> {
-        self.phases
-            .iter()
-            .find(|(range, _)| range.contains(&t))
-            .or(self.phases.last().filter(|(range, _)| range.end == t))
-            .map(|(_, phase)| *phase)
+        self.state_at(Channel::Phase, t).map(Phase::of)
+    }
+}
+
+fn seconds(t: f64) -> TimeDelta {
+    TimeDelta::microseconds((t * 1e6).round() as i64)
+}
+
+/// Moves the times of all the streams
+fn shift(streams: &mut [Stream], by: f64) {
+    for stream in streams {
+        let t = match &mut stream.data {
+            StreamData::Sampled { timeline, .. } => {
+                *timeline = Timeline::new(timeline.t.iter().map(|t| t + by).collect());
+                continue;
+            }
+            StreamData::State { states, .. } => &mut states.t,
+            StreamData::Records { records, .. } => &mut records.t,
+        };
+        t.iter_mut().for_each(|t| *t += by);
+    }
+}
+
+/// Labels told apart: two values of the same label take their code, or else their number
+fn unique_labels(states: &mut States) {
+    let labels: Vec<String> = states.values.iter().map(|v| v.label.clone()).collect();
+    for (i, value) in states.values.iter_mut().enumerate() {
+        if labels.iter().filter(|label| **label == labels[i]).count() > 1 {
+            let mark = value.code.unwrap_or((i + 1) as i64);
+            value.label = format!("{} ({mark})", labels[i]);
+        }
     }
 }
 
 /// How far the aircraft is from where it took off, for the logs without the distance to home nor
-/// what gives it
+/// what gives it: in the stream of the position
 fn distance_to_takeoff(
-    frames: usize,
-    series: &BTreeMap<Channel, Series>,
-    airborne: Option<&[Range<usize>]>,
-) -> Option<Series> {
+    streams: &Streams,
+    airborne: Option<&[phases::Airborne]>,
+) -> Option<(usize, Series)> {
     let channel = Channel::Derived(Derived::DistanceToTakeoff);
-    if series.contains_key(&Channel::DistanceToHome) || series.contains_key(&channel) {
+    if streams.has(Channel::DistanceToHome) || streams.has(channel) {
         return None;
     }
-    let takeoff = summary::takeoff_position(&summary::positions(frames, series), airborne)?;
-    let latitude = series.get(&Channel::Latitude)?;
-    let longitude = series.get(&Channel::Longitude)?;
+    let takeoff = summary::takeoff_position(&summary::positions(streams), airborne)?;
+    let s = streams.stream_of(Channel::Latitude)?;
+    let latitude = streams.on(s, Channel::Latitude)?;
+    let longitude = streams.on(s, Channel::Longitude)?;
     let distance = |i| summary::meters_apart(takeoff, [latitude.get(i), longitude.get(i)]) as f32;
-    Some(Series::F32((0..frames).map(distance).collect()))
-}
-
-/// Adds the channels the log doesn't have and the others tell, and returns which: a log that
-/// records one keeps its own
-fn derive(timeline: &Timeline, series: &mut BTreeMap<Channel, Series>) -> BTreeSet<Channel> {
-    /// Meters per second under which the aircraft doesn't move, and has no direction of travel
-    const STILL: f64 = 0.1;
-
-    let frames = timeline.len();
-    let mut computed = BTreeSet::new();
-    let mut add = |series: &mut BTreeMap<Channel, Series>, channel: Channel, values: Vec<f32>| {
-        let missing = !series.contains_key(&channel);
-        if missing && values.iter().any(|value| !value.is_nan()) {
-            series.insert(channel, Series::F32(values));
-            computed.insert(channel);
-        }
-    };
-    let get = |series: &BTreeMap<Channel, Series>, channel| series.get(&channel).cloned();
-    let per_frame = |value: &dyn Fn(usize) -> f64| (0..frames).map(|i| value(i) as f32).collect();
-    // The sum over time of a rate, by trapezoids: nothing across a gap nor beside a missing value
-    let integral = |rate: &Series, per: f64| {
-        let mut total = 0.0f64;
-        let sum = |i: usize| {
-            if i > 0 && !timeline.is_gap(i - 1) {
-                let (a, b) = (rate.get(i - 1), rate.get(i));
-                if !a.is_nan() && !b.is_nan() {
-                    total += (a + b) / 2.0 * (timeline.t[i] - timeline.t[i - 1]) / per;
-                }
-            }
-            total as f32
-        };
-        (0..frames).map(sum).collect::<Vec<f32>>()
-    };
-
-    let velocity = [Axis::North, Axis::East].map(Channel::Velocity);
-    if let (Some(lat), Some(lon), false) = (
-        get(series, Channel::Latitude),
-        get(series, Channel::Longitude),
-        velocity.iter().any(|channel| series.contains_key(channel)),
-    ) {
-        let rates = rates::rates(timeline, |i| [lat.get(i), lon.get(i)]);
-        let degree = summary::meters_apart([0.0, 0.0], [1.0, 0.0]);
-        let north = per_frame(&|i| rates[i][0] * degree);
-        let east = per_frame(&|i| rates[i][1] * degree * lat.get(i).to_radians().cos());
-        add(series, velocity[0], north);
-        add(series, velocity[1], east);
-    }
-    if let (Some(height), false) = (
-        get(series, Channel::HeightAboveTakeoff),
-        series.contains_key(&Channel::VerticalSpeed),
-    ) {
-        let rates = rates::rates(timeline, |i| [height.get(i)]);
-        add(series, Channel::VerticalSpeed, per_frame(&|i| rates[i][0]));
-    }
-    if let (Some(north), Some(east)) = (
-        get(series, Channel::Velocity(Axis::North)),
-        get(series, Channel::Velocity(Axis::East)),
-    ) {
-        let speed = per_frame(&|i| north.get(i).hypot(east.get(i)));
-        add(series, Channel::HorizontalSpeed, speed);
-        let direction = per_frame(&|i| {
-            let (north, east) = (north.get(i), east.get(i));
-            if north.hypot(east) < STILL {
-                f64::NAN
-            } else {
-                east.atan2(north).to_degrees().rem_euclid(360.0)
-            }
-        });
-        add(series, Channel::DirectionOfTravel, direction);
-    }
-    if let Some(speed) = get(series, Channel::HorizontalSpeed) {
-        let latitude = get(series, Channel::Latitude);
-        let longitude = get(series, Channel::Longitude);
-        let positions = latitude.as_ref().zip(longitude.as_ref());
-        let traveled = traveled::distance_traveled(timeline, &speed, positions);
-        add(series, Channel::DistanceTraveled, traveled);
-    }
-    if let (Some(h), Some(v)) = (
-        get(series, Channel::HorizontalSpeed),
-        get(series, Channel::VerticalSpeed),
-    ) {
-        let speed = per_frame(&|i| h.get(i).hypot(v.get(i)));
-        add(series, Channel::Derived(Derived::Speed3d), speed);
-    }
-
-    // Each battery: the whole one, and the packs that have cells
-    let batteries: BTreeSet<BatteryId> = series
-        .keys()
-        .filter_map(|channel| match channel {
-            Channel::Battery(id, _) => Some(*id),
-            _ => None,
-        })
-        .collect();
-    for id in batteries {
-        let cells: Vec<Series> = series
-            .iter()
-            .filter(|(channel, _)| {
-                matches!(channel, Channel::Battery(of, BatteryChannel::CellVoltage(_)) if *of == id)
-            })
-            .map(|(_, cell)| cell.clone())
-            .collect();
-        if cells.len() > 1 {
-            let imbalance = per_frame(&|i| {
-                let measured = cells.iter().map(|cell| cell.get(i)).filter(|v| !v.is_nan());
-                let (low, high, count) = measured.fold(
-                    (f64::INFINITY, f64::NEG_INFINITY, 0),
-                    |(low, high, count), v| (low.min(v), high.max(v), count + 1),
-                );
-                if count < 2 {
-                    f64::NAN
-                } else {
-                    high - low
-                }
-            });
-            let channel = Channel::Battery(id, BatteryChannel::CellImbalance);
-            add(series, channel, imbalance);
-        }
-    }
-
-    let battery = |channel| Channel::Battery(BatteryId::Total, channel);
-    if let (Some(voltage), Some(current)) = (
-        get(series, battery(BatteryChannel::Voltage)),
-        get(series, battery(BatteryChannel::Current)),
-    ) {
-        let power = per_frame(&|i| voltage.get(i) * current.get(i));
-        add(series, Channel::Derived(Derived::BatteryPower), power);
-    }
-    if let Some(power) = get(series, Channel::Derived(Derived::BatteryPower)) {
-        let energy = integral(&power, 3600.0);
-        add(series, Channel::Derived(Derived::EnergyUsed), energy);
-    }
-
-    let distance = |series: &BTreeMap<Channel, Series>, latitude, longitude| {
-        let aircraft = (
-            get(series, Channel::Latitude)?,
-            get(series, Channel::Longitude)?,
-        );
-        let other = (get(series, latitude)?, get(series, longitude)?);
-        // NaN where either position is missing
-        Some(per_frame(&|i| {
-            let aircraft = [aircraft.0.get(i), aircraft.1.get(i)];
-            summary::meters_apart(aircraft, [other.0.get(i), other.1.get(i)])
-        }))
-    };
-    if let Some(distance) = distance(series, Channel::HomeLatitude, Channel::HomeLongitude) {
-        add(series, Channel::DistanceToHome, distance);
-    }
-    if let Some(distance) = distance(series, Channel::PilotLatitude, Channel::PilotLongitude) {
-        add(series, Channel::Derived(Derived::DistanceToPilot), distance);
-    }
-
-    if let Some(heading) = get(series, Channel::Attitude(Angle::Yaw)) {
-        // Between the frames around each, the shortest way round; none across a gap
-        let rate = per_frame(&|i| {
-            let (before, after) = (i.saturating_sub(1), (i + 1).min(frames - 1));
-            let dt = timeline.t[after] - timeline.t[before];
-            let gap = (before..after).any(|j| timeline.is_gap(j));
-            let turned =
-                (heading.get(after) - heading.get(before) + 180.0).rem_euclid(360.0) - 180.0;
-            if gap || dt <= 0.0 {
-                f64::NAN
-            } else {
-                turned / dt
-            }
-        });
-        add(series, Channel::Derived(Derived::YawRate), rate);
-    }
-    computed
+    let frames = streams.timeline(s).len();
+    Some((s, Series::F32((0..frames).map(distance).collect())))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The sampled channels a flight was given, as their text: a missing value isn't equal to
+    /// itself
+    fn recorded(data: &FlightData) -> String {
+        let sampled = data.streams.iter().filter_map(|s| s.series());
+        format!("{:?}", sampled.collect::<Vec<_>>())
+    }
+
+    fn frames(t: Vec<f64>) -> Frames {
+        Frames {
+            t,
+            ..Frames::default()
+        }
+    }
+
+    fn build(frames: Frames) -> FlightLog {
+        FlightLog::new(FlightData::from_frames(LogMeta::default(), frames))
+    }
 
     /// A flight of 60 s at 10 Hz: on the ground 10 s, in the air 40 s, on the ground 10 s
     fn flight() -> FlightLog {
@@ -690,22 +727,28 @@ mod tests {
         let mut states = BTreeMap::new();
         states.insert(
             Channel::MotorsOn,
-            States::from_frames((0..frames).map(|i| StateValue::bool((50..550).contains(&i)))),
+            States::from_frames(
+                &t,
+                (0..frames).map(|i| StateValue::bool((50..550).contains(&i))),
+            ),
         );
         states.insert(
             Channel::OnGround,
-            States::from_frames((0..frames).map(|i| StateValue::bool(!airborne(i)))),
+            States::from_frames(&t, (0..frames).map(|i| StateValue::bool(!airborne(i)))),
         );
         states.insert(
             Channel::FlightMode,
-            States::from_frames((0..frames).map(|i| match i {
-                ..300 => StateValue::new("GPS", StateCategory::Positioning),
-                300..400 => StateValue::new("Waypoints", StateCategory::Automatic),
-                _ => StateValue::new("GPS", StateCategory::Positioning),
-            })),
+            States::from_frames(
+                &t,
+                (0..frames).map(|i| match i {
+                    ..300 => StateValue::new("GPS", StateCategory::Positioning),
+                    300..400 => StateValue::new("Waypoints", StateCategory::Automatic),
+                    _ => StateValue::new("GPS", StateCategory::Positioning),
+                }),
+            ),
         );
-        FlightLog::new(FlightData {
-            timeline: Timeline::new(None, t),
+        build(Frames {
+            t,
             series,
             states,
             events: vec![Event {
@@ -717,20 +760,148 @@ mod tests {
                 count: 1,
                 origin: EventOrigin::Recorded,
             }],
-            ..FlightData::default()
+            ..Frames::default()
         })
     }
 
     #[test]
     fn a_flight_built_again_from_its_own_data_is_the_same() {
         let log = flight();
-        assert!(log.events.iter().any(|e| e.kind == EventKind::Takeoff));
+        assert!(log.events().iter().any(|e| e.kind == EventKind::Takeoff));
         let again = FlightLog::try_new(log.data()).unwrap();
         // Their text: a missing value isn't equal to itself
-        assert_eq!(format!("{:?}", again.series), format!("{:?}", log.series));
+        assert_eq!(
+            format!("{:?}", again.streams()),
+            format!("{:?}", log.streams())
+        );
         assert_eq!(again.computed, log.computed);
         assert_eq!(again.events, log.events);
         assert_eq!(again.summary, log.summary);
+        // Not the phase, nor the derived events
+        let data = log.data();
+        assert!(data.stream(Channel::Phase).is_none());
+        let events = data.stream(Channel::Events).unwrap();
+        assert_eq!(events.len(), 1);
+    }
+
+    #[test]
+    fn the_phase_is_a_computed_state() {
+        let log = flight();
+        assert!(log.is_computed(Channel::Phase));
+        let changes: Vec<(f64, &str)> = log
+            .state_changes(Channel::Phase)
+            .map(|(t, value)| (t, value.label.as_str()))
+            .collect();
+        assert_eq!(changes, [(10.0, "Flight"), (50.0, "Ground")]);
+    }
+
+    #[test]
+    fn time_0_is_the_first_record_of_any_stream() {
+        let start = DateTime::parse_from_rfc3339("2026-12-19T10:00:00Z").unwrap();
+        let mut data = FlightData::from_frames(
+            LogMeta::default(),
+            Frames {
+                start: Some(start.into()),
+                t: vec![2.0, 3.0],
+                series: BTreeMap::from([(Channel::WindSpeed, Series::F32(vec![1.0, 2.0]))]),
+                ..Frames::default()
+            },
+        );
+        let mode =
+            States::from_frames(&[1.5], [StateValue::new("GPS", StateCategory::Positioning)]);
+        data.push_state(Channel::FlightMode, mode);
+        let log = FlightLog::new(data);
+        assert_eq!(log.timeline(Channel::WindSpeed).unwrap().t, [0.5, 1.5]);
+        assert_eq!(log.end(), 1.5);
+        assert_eq!(log.summary.duration, 1.5);
+        let start = log.start.unwrap().to_rfc3339();
+        assert_eq!(start, "2026-12-19T10:00:01.500+00:00");
+    }
+
+    #[test]
+    fn values_of_streams_at_their_own_rates_are_read_at_their_own_times() {
+        // Heights 10 times a second, the battery once
+        let mut data = FlightData::default();
+        let height = Series::F32((0..=20).map(|i| i as f32).collect());
+        let heights = (0..=20).map(|i| f64::from(i) / 10.0).collect();
+        data.streams.push(Stream::sampled(
+            "position",
+            heights,
+            BTreeMap::from([(Channel::HeightAboveTakeoff, height)]),
+        ));
+        let battery = |channel| Channel::Battery(BatteryId::Total, channel);
+        data.streams.push(Stream::sampled(
+            "battery",
+            vec![0.0, 1.0, 2.0],
+            BTreeMap::from([
+                (
+                    battery(BatteryChannel::Voltage),
+                    Series::F32(vec![16.0, 15.0, 14.0]),
+                ),
+                (
+                    battery(BatteryChannel::Current),
+                    Series::F32(vec![10.0, 10.0, 10.0]),
+                ),
+            ]),
+        ));
+        let log = FlightLog::new(data);
+        let height = log.value_at(Channel::HeightAboveTakeoff, 0.35).unwrap();
+        assert!((height - 3.5).abs() < 1e-9);
+        assert_eq!(
+            log.value_at(battery(BatteryChannel::Voltage), 0.5),
+            Some(15.5)
+        );
+        // Computed in the stream of its inputs
+        let power = Channel::Derived(Derived::BatteryPower);
+        assert_eq!(log.stream(power).unwrap().name, "battery");
+        assert_eq!(log.series(power).unwrap().len(), 3);
+        let speed = log.stream(Channel::VerticalSpeed).unwrap();
+        assert_eq!(speed.name, "position");
+    }
+
+    #[test]
+    fn labels_shared_by_values_are_told_apart() {
+        let t = [0.0, 1.0];
+        let sport = |code| StateValue::new("Sport", StateCategory::Sport).with_code(code);
+        let mut data = FlightData::default();
+        data.push_state(
+            Channel::FlightMode,
+            States::from_frames(&t, [sport(31), sport(5)]),
+        );
+        let log = FlightLog::new(data);
+        let labels: Vec<&str> = log
+            .states(Channel::FlightMode)
+            .unwrap()
+            .values
+            .iter()
+            .map(|v| v.label.as_str())
+            .collect();
+        assert_eq!(labels, ["Sport (31)", "Sport (5)"]);
+    }
+
+    #[test]
+    fn a_gap_is_a_signal_lost_only_in_the_log_of_an_app() {
+        // In the air all along, a gap of 10 s
+        let t: Vec<f64> = (0..20)
+            .map(f64::from)
+            .chain((30..50).map(f64::from))
+            .collect();
+        let lost = |recorded_by| {
+            let mut meta = LogMeta::default();
+            meta.source.recorded_by = recorded_by;
+            let on_ground = States::from_frames(&t, t.iter().map(|_| StateValue::bool(false)));
+            let frames = Frames {
+                t: t.clone(),
+                states: BTreeMap::from([(Channel::OnGround, on_ground)]),
+                ..Frames::default()
+            };
+            let log = FlightLog::new(FlightData::from_frames(meta, frames));
+            let events = log.events().iter();
+            events.filter(|e| e.kind == EventKind::SignalLost).count()
+        };
+        assert_eq!(lost(Some(RecordedBy::App)), 1);
+        assert_eq!(lost(Some(RecordedBy::Aircraft)), 0);
+        assert_eq!(lost(None), 0);
     }
 
     #[test]
@@ -756,10 +927,7 @@ mod tests {
     fn what_the_log_lacks_is_worked_out_and_what_it_has_is_kept() {
         let series = |values: [f32; 4]| Series::F32(values.to_vec());
         let cell = |cell| Channel::Battery(BatteryId::Pack(2), BatteryChannel::CellVoltage(cell));
-        let mut data = FlightData {
-            timeline: Timeline::new(None, vec![0.0, 1.0, 2.0, 3.0]),
-            ..FlightData::default()
-        };
+        let mut data = frames(vec![0.0, 1.0, 2.0, 3.0]);
         data.series.extend([
             (Channel::Velocity(Axis::North), series([0.0, 3.0, 0.0, 0.0])),
             (Channel::Velocity(Axis::East), series([0.0, 4.0, 2.0, 0.05])),
@@ -767,7 +935,7 @@ mod tests {
             (cell(2), series([3.95, f32::NAN, f32::NAN, f32::NAN])),
             (cell(3), series([3.88, 3.86, f32::NAN, f32::NAN])),
         ]);
-        let flight = FlightLog::new(data.clone());
+        let flight = build(data.clone());
         let values = |channel| flight.series(channel).unwrap().iter().collect::<Vec<f64>>();
 
         assert_eq!(values(Channel::HorizontalSpeed)[..3], [0.0, 5.0, 2.0]);
@@ -786,24 +954,21 @@ mod tests {
         assert!(imbalance[2].is_nan() && imbalance[3].is_nan());
         assert!(flight.is_computed(Channel::HorizontalSpeed));
         // Built again from what was recorded: the same
-        let recorded = flight.data().series;
-        assert_eq!(format!("{recorded:?}"), format!("{:?}", data.series));
+        assert_eq!(recorded(&flight.data()), format!("{:?}", [&data.series]));
 
         // A log with its own speed keeps it
         let own = series([9.0; 4]);
         data.series.insert(Channel::HorizontalSpeed, own.clone());
-        let flight = FlightLog::new(data);
+        let flight = build(data);
         assert_eq!(flight.series(Channel::HorizontalSpeed), Some(&own));
         assert!(!flight.is_computed(Channel::HorizontalSpeed));
     }
 
     #[test]
     fn a_video_and_a_battery_warning_are_found_in_the_states() {
-        let frames = |on: [bool; 5]| States::from_frames(on.map(StateValue::bool));
-        let mut data = FlightData {
-            timeline: Timeline::new(None, vec![0.0, 1.0, 2.0, 3.0, 4.0]),
-            ..FlightData::default()
-        };
+        let t = vec![0.0, 1.0, 2.0, 3.0, 4.0];
+        let frames = |on: [bool; 5]| States::from_frames(&t, on.map(StateValue::bool));
+        let mut data = super::tests::frames(t.clone());
         data.states.extend([
             // Recording from before the log, then a second video
             (
@@ -815,8 +980,8 @@ mod tests {
                 frames([false, false, true, true, true]),
             ),
         ]);
-        let flight = FlightLog::new(data);
-        let found: Vec<(f64, EventKind)> = flight.events.iter().map(|e| (e.t, e.kind)).collect();
+        let flight = build(data);
+        let found: Vec<(f64, EventKind)> = flight.events().iter().map(|e| (e.t, e.kind)).collect();
         assert_eq!(
             found,
             [
@@ -827,33 +992,30 @@ mod tests {
             ]
         );
         assert_eq!(flight.summary.videos, 2);
-        assert!(flight.data().events.is_empty());
+        assert!(flight.data().stream(Channel::Events).is_none());
     }
 
     #[test]
     fn the_aircraft_around_are_a_channel_of_records() {
-        let mut data = FlightData {
-            timeline: Timeline::new(None, vec![0.0, 1.0]),
-            ..FlightData::default()
-        };
-        let without = FlightLog::new(data.clone());
+        let mut data = frames(vec![0.0, 1.0]);
+        let without = build(data.clone());
         assert!(!without.has(Channel::Traffic));
-        assert_eq!(without.channels().count(), 0);
+        assert_eq!(without.channels().collect::<Vec<_>>(), [Channel::Phase]);
 
         data.traffic.push(TrafficReport {
             t: 0.5,
             records: Vec::new(),
         });
-        let with = FlightLog::new(data.clone());
+        let with = build(data.clone());
         assert!(with.has(Channel::Traffic));
-        let channels: Vec<Channel> = with.channels().collect();
-        assert_eq!(channels, [Channel::TrafficCount, Channel::Traffic]);
+        assert_eq!(with.stream(Channel::Traffic).unwrap().name, "traffic");
+        assert_eq!(with.traffic().len(), 1);
 
         // Its records aren't values
         data.series
             .insert(Channel::Traffic, Series::F32(vec![0.0; 2]));
-        let error = FlightLog::try_new(data).unwrap_err();
-        assert_eq!(error, FlightError::Kind("traffic".into()));
+        let error = FlightLog::try_new(FlightData::from_frames(LogMeta::default(), data));
+        assert_eq!(error.unwrap_err(), FlightError::Kind("traffic".into()));
     }
 
     #[test]
@@ -879,13 +1041,14 @@ mod tests {
                 serde_json::from_str::<serde_json::Value>(json).unwrap()
             );
         }
-        let readme = include_str!("../README.md");
-        let json: Vec<&str> = readme
+        let specification = include_str!("../../../REFLY_FORMAT.md");
+        let json: Vec<&str> = specification
             .split("```json\n")
             .skip(1)
             .filter_map(|rest| rest.split("```").next())
             .collect();
-        let [event, state, traffic, meta] = json[..] else {
+        // Then those of the footer of the file, which its crate reads
+        let [event, state, traffic, meta, ..] = json[..] else {
             panic!("{} examples in JSON", json.len());
         };
         check::<Event>(event);
@@ -931,17 +1094,21 @@ mod tests {
     #[test]
     fn the_photos_are_those_the_app_counted_when_the_log_misses_some() {
         let photos = |reported: Option<u32>| {
-            let mut data = FlightData {
-                timeline: Timeline::new(None, vec![0.0, 1.0]),
+            let mut data = Frames {
                 events: flight().events,
-                ..FlightData::default()
+                ..frames(vec![0.0, 1.0])
             };
             data.events.retain(|e| e.kind == EventKind::Photo);
-            data.meta.reported = Some(Reported {
-                photos: reported,
-                ..Reported::default()
-            });
-            FlightLog::new(data).summary.photos
+            let meta = LogMeta {
+                reported: Some(Reported {
+                    photos: reported,
+                    ..Reported::default()
+                }),
+                ..LogMeta::default()
+            };
+            FlightLog::new(FlightData::from_frames(meta, data))
+                .summary
+                .photos
         };
         assert_eq!(photos(None), 1);
         assert_eq!(photos(Some(0)), 1);
@@ -951,7 +1118,7 @@ mod tests {
     #[test]
     fn takeoff_and_landing_are_events() {
         let log = flight();
-        let kinds: Vec<EventKind> = log.events.iter().map(|e| e.kind).collect();
+        let kinds: Vec<EventKind> = log.events().iter().map(|e| e.kind).collect();
         // The flight goes into waypoints and back: changes of mode
         assert_eq!(
             kinds,
@@ -973,10 +1140,7 @@ mod tests {
         // Still for 10 s, then to the south east and up for 20 s, then still for 10 s
         let moved = |i: usize| i.saturating_sub(10).min(20) as f64;
         let degree = summary::meters_apart([0.0, 0.0], [1.0, 0.0]);
-        let mut data = FlightData {
-            timeline: Timeline::new(None, (0..41).map(f64::from).collect()),
-            ..FlightData::default()
-        };
+        let mut data = frames((0..41).map(f64::from).collect());
         let mut add = |channel, value: &dyn Fn(usize) -> f64| {
             let values = Series::F64((0..41).map(value).collect());
             data.series.insert(channel, values);
@@ -985,7 +1149,7 @@ mod tests {
         add(Channel::Longitude, &|i| moved(i) * 4.0 / degree);
         add(Channel::HeightAboveTakeoff, &|i| moved(i) * 2.0);
 
-        let flight = FlightLog::new(data);
+        let flight = build(data);
         let close = |channel, expected: f64| {
             let value = flight.value_at(channel, 20.0).unwrap();
             assert!((value - expected).abs() < 0.01, "{channel:?}: {value}");
@@ -1002,16 +1166,31 @@ mod tests {
         assert!((farthest - 95.0).abs() < 0.1, "{farthest}");
         let flown = flight.summary.distance_traveled.unwrap();
         assert!((flown - 100.0).abs() < 0.5, "{flown}");
-        let mut messages = flight.events.iter().filter_map(|e| e.message.as_deref());
+        let mut messages = flight.events().iter().filter_map(|e| e.message.as_deref());
         assert!(messages.any(|message| message == "Farthest from takeoff: {}"));
-        assert_eq!(flight.data().series.len(), 3);
+        assert_eq!(
+            flight
+                .data()
+                .stream(Channel::Latitude)
+                .unwrap()
+                .channels()
+                .len(),
+            3
+        );
     }
 
     #[test]
     fn the_distance_to_takeoff_is_left_out_with_the_one_to_home() {
         let mut data = flight().data();
-        let distance = Series::F32(vec![1.0; data.timeline.len()]);
-        data.series.insert(Channel::DistanceToHome, distance);
+        let frames = data
+            .streams
+            .iter_mut()
+            .find(|s| s.name == "frames")
+            .unwrap();
+        let distance = Series::F32(vec![1.0; frames.len()]);
+        if let StreamData::Sampled { series, .. } = &mut frames.data {
+            series.insert(Channel::DistanceToHome, distance);
+        }
 
         let flight = FlightLog::new(data);
 
@@ -1062,10 +1241,9 @@ mod tests {
             Channel::Attitude(Angle::Yaw),
             Series::F32(vec![350.0, 350.0, 30.0, 30.0]),
         );
-        let log = FlightLog::new(FlightData {
-            timeline: Timeline::new(None, vec![0.0, 0.1, 10.1, 10.2]),
+        let log = build(Frames {
             series,
-            ..FlightData::default()
+            ..frames(vec![0.0, 0.1, 10.1, 10.2])
         });
         assert_eq!(log.value_at(Channel::HeightAboveTakeoff, 5.1), Some(10.0));
         let guessed = log.value_guessed_at(Channel::HeightAboveTakeoff, 5.1);
@@ -1110,17 +1288,13 @@ mod tests {
     fn the_videos_run_from_their_start_to_their_stop_or_the_log_s_ends() {
         // Recording from before the log, one video in the middle, one never stopped
         let recording = |i: u32| i < 5 || (20..30).contains(&i) || i >= 90;
-        let log = FlightLog::new(FlightData {
-            timeline: Timeline {
-                start: None,
-                t: (0..=100).map(f64::from).collect(),
-                gaps: Vec::new(),
-            },
+        let t: Vec<f64> = (0..=100).map(f64::from).collect();
+        let log = build(Frames {
             states: BTreeMap::from([(
                 Channel::CameraRecording,
-                States::from_frames((0..=100).map(|i| StateValue::bool(recording(i)))),
+                States::from_frames(&t, (0..=100).map(|i| StateValue::bool(recording(i)))),
             )]),
-            ..FlightData::default()
+            ..frames(t.clone())
         });
         let recording = |span: Range<f64>, started, stopped| Recording {
             span,

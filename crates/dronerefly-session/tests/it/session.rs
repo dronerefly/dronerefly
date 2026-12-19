@@ -196,7 +196,7 @@ fn a_flight_file_opens_as_the_flight_it_was() {
     block_on(session.run(Call::new("flight_open", json!({})).with_file(file))).unwrap();
     let opened = session.flight().unwrap();
     assert_eq!(opened.summary, flight.summary);
-    assert_eq!(opened.events, flight.events);
+    assert_eq!(opened.events(), flight.events());
     assert_eq!(opened.meta, flight.meta);
 }
 
@@ -261,9 +261,10 @@ fn the_journal_tells_what_changed_once() {
 /// The channels of the ground under the open flight, as the viewer makes them: 12 m above the
 /// ground at every frame, on a ground 3 m under the takeoff's
 fn ground(session: &Session) -> Arc<dronerefly_model::FlightLog> {
-    use dronerefly_model::{Channel, Derived, FlightData, FlightLog, Series};
+    use dronerefly_model::{Channel, Derived, FlightData, FlightLog, Series, Stream};
     let flight = session.flight().unwrap();
-    let frames = flight.timeline.len();
+    let t = flight.timeline(Channel::Latitude).unwrap().t.clone();
+    let frames = t.len();
     let series = [
         (
             Channel::Derived(Derived::HeightAboveGround),
@@ -274,11 +275,10 @@ fn ground(session: &Session) -> Arc<dronerefly_model::FlightLog> {
             Series::F32(vec![-3.0; frames]),
         ),
     ];
-    Arc::new(FlightLog::new(FlightData {
-        timeline: flight.timeline.clone(),
-        series: series.into_iter().collect(),
-        ..FlightData::default()
-    }))
+    let mut data = FlightData::default();
+    data.streams
+        .push(Stream::sampled("ground", t, series.into_iter().collect()));
+    Arc::new(FlightLog::new(data))
 }
 
 #[test]
@@ -336,12 +336,13 @@ fn the_aircraft_around_are_records_not_values() {
         .unwrap();
     let seen = (0..duration as u32).find_map(|t| {
         let now = run(&mut session, "telemetry_at", json!({ "t": t }));
-        let aircraft = now["records"]["traffic"].as_array()?.first()?.clone();
-        Some((aircraft, now["values"]["traffic_count"].clone()))
+        let records = now["records"]["traffic"].as_array()?.clone();
+        Some((records.first()?.clone(), records.len()))
     });
+    // Counted from the records: no channel of their count
     let (aircraft, count) = seen.unwrap();
     assert_eq!(aircraft["id_type"], "icao");
-    assert!(count.as_f64().unwrap() >= 1.0);
+    assert!(count >= 1);
 
     let values = Call::new("channel_values", json!({ "channel": "traffic" }));
     let error = block_on(session.run(values)).unwrap_err();

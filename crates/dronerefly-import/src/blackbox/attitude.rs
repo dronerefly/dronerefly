@@ -81,6 +81,25 @@ impl Attitude {
     }
 }
 
+/// Roll, pitch and yaw as [`Attitude::euler`] gives them, of the quaternion Betaflight logs: its
+/// x, y and z in its frame of forward, left, up, as fractions of 32767, its w the rest of one
+pub(crate) fn of_quaternion(xyz: [f64; 3]) -> [f64; 3] {
+    let [mut x, mut y, mut z] = xyz.map(|v| v / 32767.0);
+    let m = x * x + y * y + z * z;
+    let w = if m < 1.0 {
+        (1.0 - m).sqrt()
+    } else {
+        let n = m.sqrt();
+        [x, y, z] = [x / n, y / n, z / n];
+        0.0
+    };
+    let roll = (2.0 * (w * x + y * z)).atan2(1.0 - 2.0 * (x * x + y * y));
+    let pitch = (2.0 * (w * y - z * x)).clamp(-1.0, 1.0).asin();
+    let yaw = (2.0 * (w * z + x * y)).atan2(1.0 - 2.0 * (y * y + z * z));
+    // About the left and the up axes, the nose down and counterclockwise are positive
+    [roll, -pitch, -yaw].map(f64::to_degrees)
+}
+
 fn from_euler(roll: f64, pitch: f64, yaw: f64) -> [f64; 4] {
     let (sr, cr) = (roll / 2.0).sin_cos();
     let (sp, cp) = (pitch / 2.0).sin_cos();
@@ -141,12 +160,21 @@ pub(crate) fn align(headings: &mut [(f64, f64)], courses: &[(f64, f64, f64)]) ->
     let Some(overall) = circular_middle(gaps.iter().map(|(_, gap)| *gap)) else {
         return false;
     };
+    // The gaps are in the order of their times: those near a heading are a slice of them, the
+    // same for the many headings between two fixes
+    let mut near: Option<(usize, usize, f64)> = None;
     for (t, heading) in headings.iter_mut() {
-        let near = gaps
-            .iter()
-            .filter(|(at, _)| (at - *t).abs() <= ALIGN_SPAN / 2.0)
-            .map(|(_, gap)| *gap);
-        let gap = circular_middle(near).unwrap_or(overall);
+        let from = gaps.partition_point(|(at, _)| *at < *t - ALIGN_SPAN / 2.0);
+        let to = gaps.partition_point(|(at, _)| *at <= *t + ALIGN_SPAN / 2.0);
+        let gap = match near {
+            Some((a, b, gap)) if (a, b) == (from, to) => gap,
+            _ => {
+                let gap = circular_middle(gaps[from..to].iter().map(|(_, gap)| *gap));
+                let gap = gap.unwrap_or(overall);
+                near = Some((from, to, gap));
+                gap
+            }
+        };
         *heading = (*heading + gap).rem_euclid(360.0);
     }
     true
@@ -175,6 +203,28 @@ fn circular_middle(angles: impl Iterator<Item = f64>) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_quaternion_of_betaflight_gives_the_roll_right_the_nose_up_and_clockwise() {
+        // Half turns about forward, left and up, in Betaflight's frame
+        let half = |degrees: f64| (degrees.to_radians() / 2.0).sin() * 32767.0;
+        let close = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.01);
+        // Turned about forward, the left side up: leaning right
+        assert!(close(
+            of_quaternion([half(30.0), 0.0, 0.0]),
+            [30.0, 0.0, 0.0]
+        ));
+        // About left, the nose down
+        assert!(close(
+            of_quaternion([0.0, half(20.0), 0.0]),
+            [0.0, -20.0, 0.0]
+        ));
+        // About up, counterclockwise
+        assert!(close(
+            of_quaternion([0.0, 0.0, half(90.0)]),
+            [0.0, 0.0, -90.0]
+        ));
+    }
 
     fn near(a: f64, b: f64) -> bool {
         (a - b).abs() < 0.5

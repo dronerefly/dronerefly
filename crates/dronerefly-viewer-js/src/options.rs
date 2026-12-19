@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
+use dronerefly_model::Angle;
 use dronerefly_session::Channels;
 use dronerefly_viewer::panels::charts::{
     Chart, ChartOptions as Drawn, LineSpec, LineStyle, Tone, ValueRange, Zone,
@@ -488,6 +489,14 @@ names!(Preset, Chart, chart, {
     "gps" => Gps = Chart::Gps,
     "rtk" => Rtk = Chart::Rtk,
     "obstacles" => Obstacles = Chart::Obstacles,
+    "trackingRoll" => TrackingRoll = Chart::Tracking(Angle::Roll),
+    "trackingPitch" => TrackingPitch = Chart::Tracking(Angle::Pitch),
+    "trackingYaw" => TrackingYaw = Chart::Tracking(Angle::Yaw),
+    "pidRoll" => PidRoll = Chart::Pid(Angle::Roll),
+    "pidPitch" => PidPitch = Chart::Pid(Angle::Pitch),
+    "pidYaw" => PidYaw = Chart::Pid(Angle::Yaw),
+    "motors" => Motors = Chart::Motors,
+    "motorSpeed" => MotorSpeed = Chart::MotorSpeed,
 });
 
 #[derive(Serialize, Deserialize)]
@@ -744,13 +753,16 @@ mod tests {
 
     #[test]
     fn a_flight_offers_what_it_has_values_for() {
-        use dronerefly_model::{Channel, FlightData, FlightLog, Series, Timeline};
+        use dronerefly_model::{Channel, FlightData, FlightLog, Frames, LogMeta, Series};
 
-        let flight = FlightLog::new(FlightData {
-            timeline: Timeline::new(None, vec![0.0, 1.0]),
-            series: [(Channel::HeightAboveTakeoff, Series::F32(vec![0.0, 10.0]))].into(),
-            ..FlightData::default()
-        });
+        let flight = FlightLog::new(FlightData::from_frames(
+            LogMeta::default(),
+            Frames {
+                t: vec![0.0, 1.0],
+                series: [(Channel::HeightAboveTakeoff, Series::F32(vec![0.0, 10.0]))].into(),
+                ..Frames::default()
+            },
+        ));
         let available = available(&Channels {
             flight: &flight,
             ground: None,

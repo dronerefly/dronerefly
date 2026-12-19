@@ -75,7 +75,7 @@ mod tests {
 
     fn pyramid(values: Vec<f32>) -> Pyramid {
         let t = (0..values.len()).map(|i| i as f64).collect();
-        Pyramid::new(&Timeline::new(None, t), &Series::F32(values))
+        Pyramid::new(&Timeline::new(t), &Series::F32(values))
     }
 
     #[test]

@@ -1055,7 +1055,7 @@ mod tests {
             };
             frame(&mut layouts, vec![button]);
         }
-        assert_eq!(layouts.tabs[0].icon.as_deref(), Some("camera"));
+        assert_eq!(layouts.tabs[0].icon.as_deref(), Some("gamepad-2"));
         assert!(layouts.choosing.is_none());
 
         // Saved, copied with the layout, and left by a reset
@@ -1064,7 +1064,7 @@ mod tests {
         layouts.duplicate(0);
         layouts.reset(0);
         assert_eq!(layouts.tabs[0].icon, None);
-        assert_eq!(layouts.tabs[1].icon.as_deref(), Some("camera"));
+        assert_eq!(layouts.tabs[1].icon.as_deref(), Some("gamepad-2"));
     }
 
     #[test]

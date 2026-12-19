@@ -191,12 +191,12 @@ fn hover(
     response
 }
 
-fn first(flight: &FlightLog) -> f64 {
-    flight.timeline.t.first().copied().unwrap_or(0.0)
+fn first(_flight: &FlightLog) -> f64 {
+    0.0
 }
 
 fn last(flight: &FlightLog) -> f64 {
-    flight.timeline.t.last().copied().unwrap_or(0.0)
+    flight.end()
 }
 
 /// The time at the playhead over the flight's duration, the first as wide as the second: the

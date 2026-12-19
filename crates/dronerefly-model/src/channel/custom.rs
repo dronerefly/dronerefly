@@ -51,8 +51,6 @@ pub enum CustomError {
     Known(String),
     #[error("the label or the unit of `{0}` is too long")]
     TooLong(String),
-    #[error("the fields of the records of `{0}` aren't known")]
-    Records(String),
     #[error("too many unknown channels")]
     TooMany,
 }
@@ -80,8 +78,8 @@ impl Channel {
         if Channel::from_id(id).is_some() {
             return Err(CustomError::Known(id.to_owned()));
         }
-        if kind == ChannelKind::Records {
-            return Err(CustomError::Records(id.to_owned()));
+        if super::ids::ABANDONED.contains(&id) {
+            return Err(CustomError::Known(id.to_owned()));
         }
         if label.len() > MAX_TEXT || unit.len() > MAX_TEXT {
             return Err(CustomError::TooLong(id.to_owned()));
@@ -127,9 +125,11 @@ mod tests {
     }
 
     #[test]
-    fn records_of_unknown_fields_are_refused() {
-        let error = Channel::custom("targets", "", "", ChannelKind::Records);
-        assert_eq!(error, Err(CustomError::Records("targets".into())));
+    fn records_of_their_own_and_abandoned_ids() {
+        let targets = Channel::custom("targets", "Targets", "", ChannelKind::Records).unwrap();
+        assert_eq!(targets.info().kind, ChannelKind::Records);
+        let abandoned = Channel::custom("traffic_count", "", "", ChannelKind::Sampled);
+        assert_eq!(abandoned, Err(CustomError::Known("traffic_count".into())));
     }
 
     #[test]

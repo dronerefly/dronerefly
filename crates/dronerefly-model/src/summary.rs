@@ -1,11 +1,10 @@
 //! The catalog row of a flight, computed from the model.
 
-use std::collections::BTreeMap;
-use std::ops::Range;
-
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::build::Streams;
+use crate::phases::Airborne;
 use crate::{BatteryChannel, BatteryId, Channel, EventKind, FlightLog, Phase, Series, Severity};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -13,7 +12,7 @@ use crate::{BatteryChannel, BatteryId, Channel, EventKind, FlightLog, Phase, Ser
 pub struct Summary {
     pub start: Option<DateTime<Utc>>,
     pub end: Option<DateTime<Utc>>,
-    /// Seconds from the first to the last frame
+    /// Seconds from the first to the last record
     pub duration: f64,
     /// Seconds in the air, none when the log can't tell
     pub air_time: Option<f64>,
@@ -68,40 +67,42 @@ pub struct Area {
     pub east: f64,
 }
 
-/// The frames with a position, and their latitude and longitude
-pub(crate) fn positions(
-    frames: usize,
-    series: &BTreeMap<Channel, Series>,
-) -> Vec<(usize, [f64; 2])> {
-    let latitude = series.get(&Channel::Latitude);
-    let Some((lat, lon)) = latitude.zip(series.get(&Channel::Longitude)) else {
+/// The times of the positions, and their latitude and longitude
+pub(crate) fn positions(streams: &Streams) -> Vec<(f64, [f64; 2])> {
+    let Some(s) = streams.stream_of(Channel::Latitude) else {
         return Vec::new();
     };
-    (0..frames)
-        .map(|i| (i, [lat.get(i), lon.get(i)]))
+    let (Some(lat), Some(lon)) = (
+        streams.on(s, Channel::Latitude),
+        streams.on(s, Channel::Longitude),
+    ) else {
+        return Vec::new();
+    };
+    let t = &streams.timeline(s).t;
+    (0..t.len())
+        .map(|i| (t[i], [lat.get(i), lon.get(i)]))
         .filter(|(_, [lat, lon])| !lat.is_nan() && !lon.is_nan())
         .collect()
 }
 
 /// The first position in the air, or else the first one
 pub(crate) fn takeoff_position(
-    positions: &[(usize, [f64; 2])],
-    airborne: Option<&[Range<usize>]>,
+    positions: &[(f64, [f64; 2])],
+    airborne: Option<&[Airborne]>,
 ) -> Option<[f64; 2]> {
     let first = airborne.and_then(|segments| segments.first());
     first
-        .and_then(|segment| positions.iter().find(|(i, _)| *i >= segment.start))
+        .and_then(|segment| positions.iter().find(|(t, _)| *t >= segment.span.start))
         .or(positions.first())
         .map(|(_, position)| *position)
 }
 
-pub(crate) fn summary(log: &FlightLog, airborne: Option<&[Range<usize>]>) -> Summary {
-    let timeline = &log.timeline;
-    let series = |channel| log.series.get(&channel);
+pub(crate) fn summary(log: &FlightLog, airborne: Option<&[Airborne]>) -> Summary {
+    let series = |channel| log.series(channel);
     let max = |channel| series(channel).and_then(|s| fold(s, f64::max));
     let min = |channel| series(channel).and_then(|s| fold(s, f64::min));
 
-    let positions = positions(timeline.len(), &log.series);
+    let positions = positions(&log.streams);
     let takeoff_position = takeoff_position(&positions, airborne);
     let area = positions
         .iter()
@@ -126,7 +127,7 @@ pub(crate) fn summary(log: &FlightLog, airborne: Option<&[Range<usize>]>) -> Sum
         series(Channel::HomeLatitude),
         series(Channel::HomeLongitude),
     ) {
-        (Some(lat), Some(lon)) => (0..timeline.len())
+        (Some(lat), Some(lon)) => (0..lat.len().min(lon.len()))
             .map(|i| [lat.get(i), lon.get(i)])
             .filter(|[lat, lon]| !lat.is_nan() && !lon.is_nan())
             .collect(),
@@ -145,10 +146,12 @@ pub(crate) fn summary(log: &FlightLog, airborne: Option<&[Range<usize>]>) -> Sum
     };
 
     let air_time = airborne.map(|_| {
-        log.phases
-            .iter()
-            .filter(|(_, phase)| *phase != Phase::Ground)
-            .map(|(range, _)| range.end - range.start)
+        let phases = log.states(Channel::Phase);
+        phases
+            .into_iter()
+            .flat_map(|phases| phases.runs(log.end()))
+            .filter(|(_, _, value)| Phase::of(value) != Phase::Ground)
+            .map(|(start, end, _)| end - start)
             // `sum` of no f64 is -0.0
             .fold(0.0, |total, time| total + time)
     });
@@ -163,20 +166,17 @@ pub(crate) fn summary(log: &FlightLog, airborne: Option<&[Range<usize>]>) -> Sum
         Some(first - values.last().unwrap_or(first))
     });
     let lowest_cell_voltage = log
-        .series
-        .iter()
-        .filter(|(channel, _)| {
-            matches!(channel, Channel::Battery(_, BatteryChannel::CellVoltage(_)))
-        })
-        .filter_map(|(_, series)| fold(series, f64::min))
+        .channels()
+        .filter(|channel| matches!(channel, Channel::Battery(_, BatteryChannel::CellVoltage(_))))
+        .filter_map(|channel| fold(log.series(channel)?, f64::min))
         .reduce(f64::min);
 
-    let count = |kind| log.events.iter().filter(|e| e.kind == kind).count() as u32;
+    let count = |kind| log.events().iter().filter(|e| e.kind == kind).count() as u32;
 
     Summary {
-        start: timeline.date_time(timeline.t.first().copied().unwrap_or(0.0)),
-        end: timeline.date_time(timeline.t.last().copied().unwrap_or(0.0)),
-        duration: timeline.duration(),
+        start: log.date_time(0.0),
+        end: log.date_time(log.end()),
+        duration: log.end(),
         air_time,
         takeoffs: airborne.map(|segments| segments.len() as u32),
         takeoff_position,
@@ -197,7 +197,7 @@ pub(crate) fn summary(log: &FlightLog, airborne: Option<&[Range<usize>]>) -> Sum
         charge_used,
         lowest_cell_voltage,
         photos: log
-            .events
+            .events()
             .iter()
             .filter(|e| e.kind == EventKind::Photo)
             .map(|e| e.count)
@@ -211,7 +211,7 @@ pub(crate) fn summary(log: &FlightLog, airborne: Option<&[Range<usize>]>) -> Sum
             ),
         videos: count(EventKind::VideoStart),
         warnings: log
-            .events
+            .events()
             .iter()
             .filter(|e| e.severity >= Severity::Warning)
             .count() as u32,

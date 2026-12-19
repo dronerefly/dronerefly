@@ -8,8 +8,10 @@ use dronerefly_model::{Axis, Channel, FlightLog};
 
 /// The GPX document of the positions of the flight
 pub fn gpx(flight: &FlightLog, name: &str) -> String {
-    let velocity = |axis| flight.series(Channel::Velocity(axis));
-    let (north, east) = (velocity(Axis::North), velocity(Axis::East));
+    let (north, east) = (
+        Channel::Velocity(Axis::North),
+        Channel::Velocity(Axis::East),
+    );
     let mut points = String::new();
     for point in flight.track() {
         let _ = write!(
@@ -19,17 +21,16 @@ pub fn gpx(flight: &FlightLog, name: &str) -> String {
             point.longitude,
             point.altitude.unwrap_or(0.0) as f32
         );
-        if let Some(time) = flight.timeline.date_time(point.t) {
+        if let Some(time) = flight.date_time(point.t) {
             let _ = write!(
                 points,
                 "<time>{}</time>",
                 time.to_rfc3339_opts(SecondsFormat::Millis, true)
             );
         }
-        // Speed over the ground, in the Garmin extension: GPX 1.1 has no speed
-        let speed = |series: Option<&dronerefly_model::Series>| {
-            series.map_or(0.0, |series| series.get(point.frame) as f32)
-        };
+        // Speed over the ground, in the Garmin extension: GPX 1.1 has no speed; at the time of the
+        // position, its stream may be another
+        let speed = |channel| flight.value_at(channel, point.t).unwrap_or(0.0) as f32;
         let _ = write!(
             points,
             "<extensions><gpxtpx:TrackPointExtension><gpxtpx:speed>{:.2}</gpxtpx:speed>\

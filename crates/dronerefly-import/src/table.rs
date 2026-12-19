@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use chrono::{NaiveDateTime, TimeDelta};
+use chrono::{DateTime, NaiveDateTime, TimeDelta, Utc};
 use dronerefly_model::{Channel, Quantity, Series, StateCategory, StateValue, Timeline};
 
 use crate::ImportError;
@@ -139,8 +139,8 @@ impl Table {
         Some(self.numbers(name)?.into_iter().map(|v| v == 1.0).collect())
     }
 
-    /// The times from 0, and the date they start
-    pub(crate) fn timeline(&self) -> Timeline {
+    /// The date the times start, and the times from 0
+    pub(crate) fn timeline(&self) -> (Option<DateTime<Utc>>, Timeline) {
         let mut ms = self.times();
         // Some flights start later than 0: their times count from when the aircraft was turned on
         let first = ms.first().copied().unwrap_or_default();
@@ -155,9 +155,9 @@ impl Table {
             })
             .collect();
         starts.sort_unstable();
-        Timeline::new(
+        (
             starts.get(starts.len() / 2).copied(),
-            ms.into_iter().map(|ms| ms / 1000.0).collect(),
+            Timeline::new(ms.into_iter().map(|ms| ms / 1000.0).collect()),
         )
     }
 

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use dronerefly_model::{Channel, ChannelKind, Event, EventFilter, EventKind, FlightLog};
+use dronerefly_model::{Channel, ChannelKind, Event, EventFilter, EventKind, FlightLog, Phase};
 use dronerefly_parquet::FileError;
 use serde_json::{json, Value};
 
@@ -390,9 +390,11 @@ fn flight_summary(session: &mut Session, _call: &Call) -> Result<Value, CommandE
         "summary": log.summary,
         "analysis": analysis,
         "meta": log.meta,
-        "phases": log.phases.iter().map(|(range, phase)| json!({
-            "phase": phase, "from": range.start, "to": range.end
-        })).collect::<Vec<_>>(),
+        "phases": log.states(Channel::Phase).into_iter().flat_map(|phases| phases.runs(log.end()))
+            .filter(|(from, to, _)| to > from)
+            .map(|(from, to, value)| json!({
+                "phase": Phase::of(value), "from": from, "to": to
+            })).collect::<Vec<_>>(),
     }))
 }
 
@@ -446,7 +448,13 @@ fn channel_values(session: &mut Session, call: &Call) -> Result<Value, CommandEr
             },
         ));
     };
-    let t = &log.flight.timeline.t;
+    let Some(timeline) = log.timeline(channel) else {
+        return Err(CommandError::new(
+            ErrorCode::NotFound,
+            format!("the flight has no channel `{id}`"),
+        ));
+    };
+    let t = &timeline.t;
     let from = number(&call.params, "from")?.unwrap_or(f64::NEG_INFINITY);
     let to = number(&call.params, "to")?.unwrap_or(f64::INFINITY);
     let max_points = integer(&call.params, "max_points")?
@@ -504,10 +512,11 @@ fn telemetry_at(session: &mut Session, call: &Call) -> Result<Value, CommandErro
         .map(|channel| (channel.id(), json!(all.value_at(channel, t))))
         .collect();
     let states: serde_json::Map<String, Value> = log
-        .states
-        .keys()
+        .channels()
+        // Given apart
+        .filter(|channel| *channel != Channel::Phase)
         .filter_map(|channel| {
-            let state = log.state_at(*channel, t)?;
+            let state = log.state_at(channel, t)?;
             Some((channel.id(), json!(state.label)))
         })
         .collect();
@@ -517,7 +526,7 @@ fn telemetry_at(session: &mut Session, call: &Call) -> Result<Value, CommandErro
     }
     Ok(json!({
         "t": t,
-        "date_time": log.timeline.date_time(t),
+        "date_time": log.date_time(t),
         "phase": log.phase_at(t),
         "values": values,
         "states": states,
@@ -548,7 +557,7 @@ fn event_list(session: &mut Session, call: &Call) -> Result<Value, CommandError>
     let limit = integer(&call.params, "limit")?.unwrap_or(DEFAULT_EVENTS) as usize;
 
     let matching: Vec<&Event> = log
-        .events
+        .events()
         .iter()
         .filter(|e| (from..=to).contains(&e.t) && kind.is_none_or(|k| e.kind == k))
         .collect();

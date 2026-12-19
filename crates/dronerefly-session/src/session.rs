@@ -92,7 +92,7 @@ impl Session {
         let fits = self
             .flight
             .as_ref()
-            .is_some_and(|flight| flight.timeline.len() == ground.timeline.len());
+            .is_some_and(|flight| fits_ground(flight, &ground));
         if fits {
             self.ground = Some(ground);
             self.changes.ground = true;
@@ -217,21 +217,17 @@ impl Session {
 
     /// The time of the flight's last record, 0 without a flight
     pub fn end(&self) -> f64 {
-        self.flight()
-            .and_then(|log| log.timeline.t.last().copied())
-            .unwrap_or(0.0)
+        self.flight().map(|log| log.end()).unwrap_or(0.0)
     }
 
-    /// The time of the flight's first record, 0 without a flight
+    /// The time of the flight's first record: 0, the flight's time 0
     pub fn start(&self) -> f64 {
-        self.flight()
-            .and_then(|log| log.timeline.t.first().copied())
-            .unwrap_or(0.0)
+        0.0
     }
 
     /// Opens a flight the host gives: imported from a log, or kept from before
     pub fn set_flight(&mut self, log: Arc<FlightLog>) {
-        self.set_playhead(log.timeline.t.first().copied().unwrap_or(0.0));
+        self.set_playhead(0.0);
         self.drop_ground();
         self.flight = Some(log);
         self.changes.flight = true;
@@ -302,3 +298,15 @@ impl<T: Send> MaybeSend for T {}
 pub trait MaybeSend {}
 #[cfg(target_arch = "wasm32")]
 impl<T> MaybeSend for T {}
+
+/// Whether the ground's channels are at the times of a stream of the flight
+fn fits_ground(flight: &FlightLog, ground: &FlightLog) -> bool {
+    let Some(times) = ground.main_timeline() else {
+        return false;
+    };
+    flight
+        .streams()
+        .iter()
+        .filter_map(|stream| stream.timeline())
+        .any(|own| own.t == times.t)
+}

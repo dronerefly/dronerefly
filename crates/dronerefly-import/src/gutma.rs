@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, HashSet};
 use chrono::TimeDelta;
 use dronerefly_model::{
     Aircraft, App, Axis, BatteryChannel, BatteryId, BatteryInfo, Channel, Device, Event, EventKind,
-    EventOrigin, FlightData, FlightLog, LogMeta, Series, Severity, Source, StateValue, States,
-    Timeline,
+    EventOrigin, FlightData, FlightLog, Frames, LogMeta, Series, Severity, Source, StateValue,
+    States, Timeline,
 };
 use serde_json::Value;
 
@@ -59,19 +59,20 @@ impl Importer for GutmaImporter {
         });
         let table = Table::from_names(names, items.iter().map(json_row).collect())?;
 
-        let mut timeline = table.timeline();
+        let (_, timeline) = table.timeline();
         let first = table.times()[0] / 1000.0;
         let date = logging["logging_start_dtg"].as_str().and_then(zoned_date);
-        timeline.start =
+        let start =
             date.map(|date| date.to_utc() + TimeDelta::milliseconds((first * 1000.0) as i64));
         // "event" in the first version of the format
         let marks = list("events").or_else(|| list("event"));
         let marks = Marks::read(marks.map_or(&[], Vec::as_slice), first, &timeline);
-        FlightLog::try_new(FlightData {
-            meta: LogMeta {
-                utc_offset: date.as_ref().and_then(utc_offset),
-                ..meta(message, self.format())
-            },
+        let meta = LogMeta {
+            utc_offset: date.as_ref().and_then(utc_offset),
+            ..meta(message, self.format())
+        };
+        let frames = Frames {
+            start,
             series: series(
                 &table,
                 logging["altitude_system"].as_str(),
@@ -81,9 +82,9 @@ impl Importer for GutmaImporter {
             states: marks.states(&timeline),
             events: marks.events,
             traffic: Vec::new(),
-            timeline,
-        })
-        .map_err(parse)
+            t: timeline.t,
+        };
+        FlightLog::try_new(FlightData::from_frames(meta, frames)).map_err(parse)
     }
 }
 
@@ -151,6 +152,7 @@ fn meta(message: &Value, format: &str) -> LogMeta {
             format_version: text(&message["file"]["version"]),
             importer: IMPORTER.to_owned(),
             sha256: None,
+            recorded_by: None,
         },
         aircraft: Aircraft {
             name: text(&aircraft["name"]),
@@ -390,14 +392,17 @@ impl Marks {
                 let told = self.flying.iter().rev().find(|(at, _)| at <= t);
                 on_ground(told.is_some_and(|(_, flying)| *flying))
             });
-            states.insert(Channel::OnGround, States::from_frames(values));
+            states.insert(Channel::OnGround, States::from_frames(&timeline.t, values));
         }
         if !self.videos.is_empty() {
             let values = timeline.t.iter().map(|t| {
                 let films = self.videos.iter().any(|(start, end)| start <= t && t < end);
                 StateValue::bool(films)
             });
-            states.insert(Channel::CameraRecording, States::from_frames(values));
+            states.insert(
+                Channel::CameraRecording,
+                States::from_frames(&timeline.t, values),
+            );
         }
         states
     }
@@ -492,13 +497,13 @@ mod tests {
         let flight = import(&log());
         let values = |channel| flight.series(channel).unwrap().iter().collect::<Vec<_>>();
 
-        assert_eq!(flight.timeline.t, [0.0, 1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(flight.main_timeline().unwrap().t, [0.0, 1.0, 2.0, 3.0, 4.0]);
         assert_eq!(values(Channel::Latitude)[2], 10.0002);
         assert_eq!(values(Channel::Velocity(Axis::North))[2], 11.0);
         assert_eq!(values(CURRENT)[1..], [8.0, 9.0, 9.0, 8.0]);
         assert!(values(CURRENT)[0].is_nan());
         assert!(values(CHARGE)[0].is_nan());
-        let start = flight.timeline.start.unwrap();
+        let start = flight.start.unwrap();
         assert_eq!(start.to_rfc3339(), "2020-06-01T08:15:00+00:00");
         assert_eq!(flight.meta.utc_offset, Some(7200));
     }
@@ -554,7 +559,7 @@ mod tests {
     fn the_events_tell_the_flight_and_the_media() {
         let flight = import(&log());
         let recorded: Vec<_> = flight
-            .events
+            .events()
             .iter()
             .filter(|event| event.origin == EventOrigin::Recorded)
             .map(|event| (event.t, event.kind, event.message.as_deref().unwrap()))
@@ -599,9 +604,9 @@ mod tests {
 
         let flight = import(&serde_json::from_str(file).unwrap());
 
-        assert_eq!(flight.timeline.t, [0.0, 0.5]);
+        assert_eq!(flight.main_timeline().unwrap().t, [0.0, 0.5]);
         assert_eq!(flight.value_at(Channel::HorizontalSpeed, 0.5), Some(2.0));
-        let start = flight.timeline.start.unwrap();
+        let start = flight.start.unwrap();
         assert_eq!(start.to_rfc3339(), "2017-05-16T13:19:25.750+00:00");
         let app = flight.meta.app.as_ref().unwrap();
         assert_eq!(app.name.as_deref(), Some("eMotion"));

@@ -56,19 +56,18 @@ pub fn lanes(flight: &FlightLog) -> Vec<Lane> {
     let flags = flight
         .channels()
         .filter(|channel| matches!(channel, Channel::Flag(_)));
-    let times = &flight.timeline.t;
     CHANNELS
         .into_iter()
         .chain(flags)
         .filter_map(|channel| {
             let states = flight.states(channel)?;
             let spans: Vec<Span> = states
-                .runs(times.len())
-                .filter_map(|(start, end, value)| {
+                .runs(flight.end())
+                .filter_map(|(from, to, value)| {
                     let color = theme::state_color(channel, value)?;
                     Some(Span {
-                        from: *times.get(start)?,
-                        to: *times.get(end).or(times.last())?,
+                        from,
+                        to,
                         label: value.label.clone(),
                         color,
                     })

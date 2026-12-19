@@ -1,14 +1,22 @@
 use std::collections::BTreeMap;
 
 use dronerefly_model::{
-    Channel, ChannelKind, Event, EventKind, EventOrigin, FlightData, FlightLog, Quantity, Series,
-    Severity, StateCategory, StateValue, States, Timeline, Traffic, TrafficId, TrafficReport,
+    Channel, ChannelKind, Event, EventKind, EventOrigin, FlightData, FlightLog, Frames, LogMeta,
+    Quantity, Series, Severity, StateCategory, StateValue, States, Traffic, TrafficId,
+    TrafficReport,
 };
 
 use crate::{read, read_header, write, FileError, VERSION};
 
 /// A flight with a bit of everything a file must keep
 fn data() -> FlightData {
+    let mut meta = LogMeta::default();
+    meta.aircraft.model = Some("Mini 4 Pro".into());
+    meta.source.format = "DJI flight record".into();
+    FlightData::from_frames(meta, frames())
+}
+
+fn frames() -> Frames {
     let event = |t, message: &str, value| Event {
         t,
         kind: EventKind::Message,
@@ -34,12 +42,10 @@ fn data() -> FlightData {
     let report = |t, records| TrafficReport { t, records };
     let radar = Channel::custom("x_radar", "Radar", "dB", ChannelKind::Sampled).unwrap();
     let mode = |code| StateValue::new("Automatic", StateCategory::Automatic).with_code(code);
-    let mut data = FlightData {
+    let t = vec![0.0, 0.1, 0.2, 0.30000000000000004, 5.0];
+    Frames {
         // Finer than a millisecond
-        timeline: Timeline::new(
-            Some("2024-09-01T12:55:49.479123Z".parse().unwrap()),
-            vec![0.0, 0.1, 0.2, 0.30000000000000004, 5.0],
-        ),
+        start: Some("2024-09-01T12:55:49.479123Z".parse().unwrap()),
         series: BTreeMap::from([
             (
                 Channel::Latitude,
@@ -56,7 +62,8 @@ fn data() -> FlightData {
             (
                 Channel::MotorsOn,
                 States {
-                    transitions: vec![(2, 1), (4, 0)],
+                    t: vec![t[2], t[4]],
+                    changes: vec![1, 0],
                     values: vec![StateValue::bool(false), StateValue::bool(true)],
                 },
             ),
@@ -64,7 +71,8 @@ fn data() -> FlightData {
             (
                 Channel::FlightMode,
                 States {
-                    transitions: vec![(0, 0), (1, 1), (3, 0)],
+                    t: vec![t[0], t[1], t[3]],
+                    changes: vec![0, 1, 0],
                     values: vec![mode(3), mode(7), mode(9)],
                 },
             ),
@@ -79,24 +87,18 @@ fn data() -> FlightData {
             report(0.1, vec![aircraft.clone(), aircraft]),
             report(0.25, Vec::new()),
         ],
-        ..FlightData::default()
-    };
-    data.meta.aircraft.model = Some("Mini 4 Pro".into());
-    data.meta.source.format = "DJI flight record".into();
-    data
+        t,
+    }
 }
 
 fn same(a: &FlightLog, b: &FlightLog) {
     assert_eq!(a.meta, b.meta);
-    assert_eq!(a.timeline.start, b.timeline.start);
-    assert_eq!(a.timeline.t, b.timeline.t);
-    assert_eq!(a.computed, b.computed);
+    assert_eq!(a.start, b.start);
+    assert_eq!(a.computed(), b.computed());
     // Debug writes the missing values too, which are equal to none
-    assert_eq!(format!("{:?}", a.series), format!("{:?}", b.series));
-    assert_eq!(a.states, b.states);
-    assert_eq!(a.events, b.events);
-    assert_eq!(a.traffic, b.traffic);
-    assert_eq!(a.phases, b.phases);
+    assert_eq!(format!("{:?}", a.streams()), format!("{:?}", b.streams()));
+    assert_eq!(a.events(), b.events());
+    assert_eq!(a.traffic(), b.traffic());
     assert_eq!(a.summary, b.summary);
 }
 
@@ -109,11 +111,13 @@ fn a_flight_is_read_back_as_it_was() {
 
 #[test]
 fn a_flight_without_a_date_events_nor_traffic_too() {
-    let mut data = data();
-    data.timeline.start = None;
-    data.events.clear();
-    data.traffic.clear();
-    let flight = FlightLog::new(data);
+    let frames = Frames {
+        start: None,
+        events: Vec::new(),
+        traffic: Vec::new(),
+        ..frames()
+    };
+    let flight = FlightLog::new(FlightData::from_frames(LogMeta::default(), frames));
     same(&flight, &read(&write(&flight).unwrap()).unwrap());
 }
 
@@ -122,16 +126,19 @@ fn the_header_tells_the_flight_without_its_rows() {
     let flight = FlightLog::new(data());
     let header = read_header(&write(&flight).unwrap()).unwrap();
     assert_eq!(header.version, VERSION);
-    assert_eq!(header.frames, 5);
-    assert_eq!(header.start, flight.timeline.start);
+    assert_eq!(
+        header.rows,
+        flight.streams().iter().map(|s| s.len()).sum::<usize>()
+    );
+    assert_eq!(header.start, flight.start);
     assert_eq!(header.meta, flight.meta);
     assert_eq!(header.summary, flight.summary);
 }
 
 #[test]
-fn a_flight_without_frames_is_refused() {
+fn a_flight_without_records_is_refused() {
     let flight = FlightLog::new(FlightData::default());
-    assert_eq!(write(&flight), Err(FileError::NoFrames));
+    assert_eq!(write(&flight), Err(FileError::NoRecords));
 }
 
 #[test]
@@ -173,4 +180,114 @@ fn a_damaged_file_is_an_error_at_worst() {
             let _ = read(&damaged);
         }
     }
+}
+
+#[test]
+fn streams_at_their_own_rates_are_read_back_at_them() {
+    let mut data = data();
+    let gps: Vec<f64> = (0..4).map(f64::from).collect();
+    let attitude: Vec<f64> = (0..16).map(|i| f64::from(i) * 0.2).collect();
+    data.streams.push(dronerefly_model::Stream::sampled(
+        "gps",
+        gps,
+        BTreeMap::from([(
+            Channel::Satellites,
+            Series::F32(vec![9.0, 10.0, 11.0, 12.0]),
+        )]),
+    ));
+    data.streams.push(dronerefly_model::Stream::sampled(
+        "attitude",
+        attitude.clone(),
+        BTreeMap::from([(
+            Channel::Attitude(dronerefly_model::Angle::Roll),
+            Series::F32(attitude.iter().map(|&t| t as f32).collect()),
+        )]),
+    ));
+    // Thinned to fit in memory: the rate of the log is kept
+    data.streams.last_mut().unwrap().original_rate = Some(500.0);
+    let flight = FlightLog::new(data);
+    let back = read(&write(&flight).unwrap()).unwrap();
+    same(&flight, &back);
+    let attitude = back
+        .streams()
+        .iter()
+        .find(|s| s.name == "attitude")
+        .unwrap();
+    assert_eq!(attitude.original_rate, Some(500.0));
+    let roll = Channel::Attitude(dronerefly_model::Angle::Roll);
+    assert_eq!(back.timeline(roll).unwrap().t.len(), 16);
+    assert_eq!(back.timeline(Channel::Satellites).unwrap().t.len(), 4);
+}
+
+#[test]
+fn other_tools_read_a_row_per_record_of_a_stream() {
+    use parquet::file::reader::{FileReader, SerializedFileReader};
+    use parquet::record::Field;
+
+    let flight = FlightLog::new(data());
+    let bytes = bytes::Bytes::from(write(&flight).unwrap());
+    let reader = SerializedFileReader::new(bytes).unwrap();
+    let rows: Vec<BTreeMap<String, Field>> = reader
+        .get_row_iter(None)
+        .unwrap()
+        .map(|row| {
+            row.unwrap()
+                .get_column_iter()
+                .map(|(n, f)| (n.clone(), f.clone()))
+                .collect()
+        })
+        .collect();
+    let of = |stream: &str| {
+        let name = Field::Str(stream.to_owned());
+        rows.iter().filter(move |row| row["stream"] == name)
+    };
+    // The frames, a row each, with their latitude, and nothing of the other streams
+    assert_eq!(of("frames").count(), 5);
+    assert!(of("frames").all(|row| row["flight_mode"] == Field::Null));
+    assert!(of("flight_mode").all(|row| row["latitude"] == Field::Null));
+    // A state once per change, by its label, made unique by its code
+    let modes: Vec<&Field> = of("flight_mode").map(|row| &row["flight_mode"]).collect();
+    let label = |text: &str| Field::Str(text.to_owned());
+    assert_eq!(
+        modes,
+        [
+            &label("Automatic (3)"),
+            &label("Automatic (7)"),
+            &label("Automatic (3)")
+        ]
+    );
+    // A record per row, as a struct; a report of no aircraft as a row without one
+    let traffic: Vec<&Field> = of("traffic").map(|row| &row["traffic"]).collect();
+    assert_eq!(traffic.len(), 3);
+    assert!(matches!(traffic[0], Field::Group(_)));
+    assert_eq!(traffic[2], &Field::Null);
+    // The events, the derived ones included, for other tools
+    assert!(of("events").count() >= 4);
+    // Times since time 0, the first record of any stream, an event here; dates to the microsecond
+    let start = flight.start.unwrap().timestamp_micros();
+    let first = of("events").next().unwrap();
+    assert_eq!(first["t"], Field::Double(0.0));
+    assert_eq!(first["time"], Field::TimestampMicros(start));
+    let frame = of("frames").next().unwrap();
+    assert_eq!(frame["t"], Field::Double(1.0));
+    assert_eq!(frame["time"], Field::TimestampMicros(start + 1_000_000));
+}
+
+#[test]
+fn the_footer_of_the_specification_reads_as_ours() {
+    let specification = include_str!("../../../REFLY_FORMAT.md");
+    let json: Vec<&str> = specification
+        .split("```json\n")
+        .skip(1)
+        .filter_map(|rest| rest.split("```").next())
+        .collect();
+    let [.., columns, streams] = json[..] else {
+        panic!("{} examples in JSON", json.len());
+    };
+    let columns: crate::footer::Columns = serde_json::from_str(columns).unwrap();
+    assert_eq!(columns["attitude_roll"].stream, "attitude");
+    assert_eq!(columns["flight_mode"].values.len(), 2);
+    assert_eq!(columns["traffic"].fields["latitude"].unit, "°");
+    let streams: crate::footer::Streams = serde_json::from_str(streams).unwrap();
+    assert_eq!(streams["main"].original_rate, Some(2000.0));
 }

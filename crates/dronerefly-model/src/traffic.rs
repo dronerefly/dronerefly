@@ -1,7 +1,7 @@
 //! The aircraft around the drone, as it received them, by ADS-B for example: a report every
-//! second or so, each with all the aircraft received then. Like a channel with several records at
-//! a time, beside the channels, which have one: each aircraft is followed by its identifier. Kept
-//! as reported: where an aircraft is between two reports is for whoever draws it to work out.
+//! second or so, each with all the aircraft received then. The records of the channel `traffic`,
+//! in a stream of their own: each aircraft is followed by its identifier. Kept as reported: where
+//! an aircraft is between two reports is for whoever draws it to work out.
 
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +10,7 @@ use crate::Severity;
 /// The records of a channel received at a time
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Report<R> {
-    /// Seconds since the first frame
+    /// Seconds since the flight's time 0
     pub t: f64,
     pub records: Vec<R>,
 }
@@ -91,18 +91,6 @@ pub(crate) fn report_at(reports: &[TrafficReport], t: f64) -> Option<&TrafficRep
     (t - report.t <= TRAFFIC_HOLD).then_some(report)
 }
 
-/// The count of aircraft at each time, from the last report while it holds; none without any
-pub(crate) fn counts(reports: &[TrafficReport], t: &[f64]) -> Option<Vec<f32>> {
-    if reports.is_empty() {
-        return None;
-    }
-    Some(
-        t.iter()
-            .map(|&t| report_at(reports, t).map_or(0.0, |r| r.records.len() as f32))
-            .collect(),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,10 +131,5 @@ mod tests {
         assert_eq!(report_at(&reports, 1.5).unwrap().t, 1.0);
         assert_eq!(report_at(&reports, 6.9).unwrap().t, 2.0);
         assert!(report_at(&reports, 7.1).is_none());
-        assert_eq!(
-            counts(&reports, &[0.0, 1.0, 2.5, 8.0]),
-            Some(vec![0.0, 2.0, 3.0, 0.0])
-        );
-        assert_eq!(counts(&[], &[0.0]), None);
     }
 }

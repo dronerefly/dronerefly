@@ -75,8 +75,10 @@ expression: digest(& import(stringify! (v11_mavic2enterprise)))
     "source": {
       "format": "DJI flight record",
       "format_version": "11",
-      "importer": "dronerefly-import 0.1.0"
+      "importer": "dronerefly-import 0.1.0",
+      "recorded_by": "app"
     },
+    "tuning": null,
     "utc_offset": null
   },
   "phases": [
@@ -94,6 +96,7 @@ expression: digest(& import(stringify! (v11_mavic2enterprise)))
     "HorizontalSpeed",
     "VerticalSpeed",
     "DirectionOfTravel",
+    "Rate(Yaw)",
     "Attitude(Pitch)",
     "Attitude(Roll)",
     "Attitude(Yaw)",
@@ -128,12 +131,10 @@ expression: digest(& import(stringify! (v11_mavic2enterprise)))
     "Stick(Yaw)",
     "Satellites",
     "GnssSignalLevel",
-    "TrafficCount",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
     "Derived(EnergyUsed)",
-    "Derived(DistanceToPilot)",
-    "Derived(YawRate)"
+    "Derived(DistanceToPilot)"
   ],
   "states": {
     "CameraRecording": [

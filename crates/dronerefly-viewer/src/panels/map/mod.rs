@@ -713,28 +713,35 @@ impl Track {
         let drawn_by = std::iter::successors(Some(color_by), |by| by.fallback())
             .find(|by| *by == ColorBy::Time || by.channel(&channels).is_some())
             .unwrap_or(color_by);
-        let series = drawn_by.channel(&channels).and_then(|c| channels.series(c));
+        let drawn = drawn_by
+            .channel(&channels)
+            .filter(|c| channels.series(*c).is_some());
         let offered = ColorBy::offered(&channels);
+        // At the records of the position
         let heights = flight
-            .series(Channel::HeightAboveTakeoff)
+            .series_on(Channel::HeightAboveTakeoff, Channel::Latitude)
             .filter(|s| s.has_values());
-        let value = |t: f64, frame: usize| match drawn_by {
+        let value = |t: f64| match drawn_by {
             ColorBy::Time => t as f32,
-            _ => series.map_or(f32::NAN, |s| s.get(frame) as f32),
+            _ => drawn
+                .and_then(|channel| channels.value_at(channel, t))
+                .map_or(f32::NAN, |v| v as f32),
         };
+        let positions = flight.timeline(Channel::Latitude);
         let mut previous: Option<usize> = None;
         let mut points: Vec<TrackPoint> = flight
             .track()
             .into_iter()
             .map(|p| {
-                let breaks = previous.is_none_or(|f| f + 1 != p.frame || flight.timeline.is_gap(f));
+                let gap = |f| positions.is_some_and(|timeline| timeline.is_gap(f));
+                let breaks = previous.is_none_or(|f| f + 1 != p.frame || gap(f));
                 previous = Some(p.frame);
                 TrackPoint {
                     t: p.t,
                     lat: p.latitude,
                     lon: p.longitude,
-                    height: heights.map_or(f32::NAN, |s| s.get(p.frame) as f32),
-                    value: value(p.t, p.frame),
+                    height: heights.as_ref().map_or(f32::NAN, |s| s.get(p.frame) as f32),
+                    value: value(p.t),
                     breaks,
                 }
             })
@@ -996,7 +1003,7 @@ fn draw_scene(
             Shown::None => dronerefly_map::LineShown::Hidden,
         },
         obstacles: view.obstacles.then_some(units),
-        traffic: (view.traffic && !flight.traffic.is_empty()).then_some(units),
+        traffic: (view.traffic && !flight.traffic().is_empty()).then_some(units),
         camera: view.camera,
         photos: view.photos,
     };
@@ -1033,18 +1040,21 @@ mod tests {
 
     #[test]
     fn a_track_is_colored_by_what_its_flight_and_its_ground_have() {
-        use dronerefly_model::{FlightData, Series, Timeline};
+        use dronerefly_model::{FlightData, Frames, LogMeta, Series};
 
         let frames = 4;
         let log = |series: Vec<(Channel, Vec<f32>)>| {
-            FlightLog::new(FlightData {
-                timeline: Timeline::new(None, (0..frames).map(f64::from).collect()),
-                series: series
-                    .into_iter()
-                    .map(|(channel, values)| (channel, Series::F32(values)))
-                    .collect(),
-                ..FlightData::default()
-            })
+            FlightLog::new(FlightData::from_frames(
+                LogMeta::default(),
+                Frames {
+                    t: (0..frames).map(f64::from).collect(),
+                    series: series
+                        .into_iter()
+                        .map(|(channel, values)| (channel, Series::F32(values)))
+                        .collect(),
+                    ..Frames::default()
+                },
+            ))
         };
         let flight = Arc::new(log(vec![
             (Channel::Latitude, vec![45.0, 45.001, 45.002, 45.003]),

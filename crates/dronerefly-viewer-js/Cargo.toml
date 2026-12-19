@@ -12,14 +12,12 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+dronerefly-model.workspace = true
 dronerefly-session.workspace = true
 dronerefly-viewer.workspace = true
 egui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-
-[dev-dependencies]
-dronerefly-model.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 dronerefly-parquet = { workspace = true, features = ["read"] }

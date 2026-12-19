@@ -22,6 +22,8 @@ pub struct LogMeta {
     pub utc_offset: Option<i32>,
     /// Totals the app computed, to compare with ours: never used in their place
     pub reported: Option<Reported>,
+    /// How the flight controller was set, for its tuning
+    pub tuning: Option<Tuning>,
 }
 
 impl LogMeta {
@@ -60,6 +62,23 @@ pub struct Source {
     /// was opened, and keeps it in a flight file
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
+    /// Where the log was recorded, when its format tells: a gap in the log of an app is a signal
+    /// lost, one in the log of an aircraft only the recording that skipped
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded_by: Option<RecordedBy>,
+}
+
+/// What recorded a log
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordedBy {
+    /// The app of the pilot's device, from what the aircraft sent it
+    App,
+    /// The aircraft, on board
+    Aircraft,
+    /// A value of a later version
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -149,6 +168,17 @@ pub struct Reported {
     pub photos: Option<u32>,
     /// Seconds
     pub video_time: Option<f64>,
+}
+
+/// How the flight controller was set, for its tuning
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tuning {
+    /// Percent of the full output the sum of the PID terms of the roll and the pitch is held
+    /// within, each way
+    pub pid_sum_limit: Option<f64>,
+    /// Likewise, of the yaw
+    pub pid_sum_limit_yaw: Option<f64>,
 }
 
 #[cfg(test)]

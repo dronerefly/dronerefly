@@ -78,6 +78,8 @@ rerun = { version = "=0.43.2", default-features = false, features = ["sdk"] }
 # Without Arrow, whose crates would triple its weight on the web
 parquet = { version = "60.2", default-features = false, features = ["flate2-zlib-rs"] }
 png = "0.18"
+# The spectra and the step response of the tuning
+rustfft = "6.4"
 keyring = "4.2"
 pollster = "0.4"
 serde = { version = "1.0.229", features = ["derive"] }

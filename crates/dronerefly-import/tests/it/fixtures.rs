@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use dronerefly_import::dji::{DjiImporter, Keychains};
 use dronerefly_import::{ImportContext, ImportError, Importer, Needs};
-use dronerefly_model::{EventKind, FlightLog, Severity};
+use dronerefly_model::{Channel, EventKind, FlightLog, Phase, Severity};
 use serde_json::{json, Value};
 
 pub fn fixtures() -> PathBuf {
@@ -25,22 +25,23 @@ pub fn import(name: &str) -> FlightLog {
 
 /// What a snapshot keeps of a flight
 fn digest(log: &FlightLog) -> Value {
-    let count = |kind: EventKind| log.events.iter().filter(|e| e.kind == kind).count();
+    let count = |kind: EventKind| log.events().iter().filter(|e| e.kind == kind).count();
     // The messages of the app, by their severity
     let messages = |severity: Severity| {
-        let messages = log.events.iter().filter(|e| e.kind == EventKind::Message);
+        let messages = log.events().iter().filter(|e| e.kind == EventKind::Message);
         messages.filter(|e| e.severity == severity).count()
     };
     json!({
         "summary": log.summary,
         "meta": log.meta,
-        "frames": log.timeline.len(),
-        "gaps": log.timeline.gaps.len(),
-        "series": log.series.keys().map(|c| format!("{c:?}")).collect::<Vec<_>>(),
-        "states": log.states.iter().map(|(c, s)| {
+        "frames": log.main_timeline().map_or(0, |t| t.len()),
+        "gaps": log.main_timeline().map_or(0, |t| t.gaps().len()),
+        "series": log.channels().filter(|c| log.series(*c).is_some()).map(|c| format!("{c:?}")).collect::<Vec<_>>(),
+        "states": log.channels().filter(|c| *c != Channel::Phase).filter_map(|c| Some((c, log.states(c)?))).map(|(c, s)| {
             (format!("{c:?}"), s.values.iter().map(|v| format!("{} ({:?})", v.label, v.category)).collect::<Vec<_>>())
         }).collect::<std::collections::BTreeMap<_, _>>(),
-        "phases": log.phases.iter().map(|(r, p)| format!("{p:?} {:.1}–{:.1}", r.start, r.end)).collect::<Vec<_>>(),
+        "phases": log.states(Channel::Phase).into_iter().flat_map(|s| s.runs(log.end())).filter(|(start, end, _)| end > start)
+            .map(|(start, end, value)| format!("{:?} {start:.1}–{end:.1}", Phase::of(value))).collect::<Vec<_>>(),
         "events": {
             "tips": messages(Severity::Info),
             "warnings": messages(Severity::Warning),
@@ -50,7 +51,7 @@ fn digest(log: &FlightLog) -> Value {
             "landings": count(EventKind::Landing),
         },
         // The events the model finds in the channels, as the reader sees them in meters
-        "found": log.events.iter().filter(|e| matches!(e.kind,
+        "found": log.events().iter().filter(|e| matches!(e.kind,
             EventKind::FlightMode | EventKind::ReturnHome | EventKind::HomePoint
             | EventKind::Setting | EventKind::BatteryLevel | EventKind::Farthest
             | EventKind::GnssUnused | EventKind::SignalLost | EventKind::AutomaticAction))
@@ -59,8 +60,8 @@ fn digest(log: &FlightLog) -> Value {
             .collect::<Vec<_>>(),
         // The ADS-B reports, and the aircraft by their addresses: each of 6 hexadecimal digits
         "traffic": {
-            "reports": log.traffic.len(),
-            "aircraft": log.traffic.iter().flat_map(|r| r.records.iter().map(|a| a.id.clone()))
+            "reports": log.traffic().len(),
+            "aircraft": log.traffic().iter().flat_map(|r| r.records.iter().map(|a| a.id.clone()))
                 .collect::<std::collections::BTreeSet<_>>(),
         },
     })
@@ -134,7 +135,10 @@ fn values_follow_the_model_conventions() {
         let v = log
             .series(dronerefly_model::Channel::VerticalSpeed)
             .unwrap();
-        let t = &log.timeline.t;
+        let t = &log
+            .timeline(dronerefly_model::Channel::HeightAboveTakeoff)
+            .unwrap()
+            .t;
         let agreement: f64 = (10..t.len())
             .filter(|&i| t[i] - t[i - 10] > 0.0)
             .map(|i| (h.get(i) - h.get(i - 10)) / (t[i] - t[i - 10]) * v.get(i))

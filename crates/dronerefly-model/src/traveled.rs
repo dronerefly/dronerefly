@@ -98,7 +98,7 @@ mod tests {
     /// Meters flown at the end of a flight of a frame per second, whose speed is always 1 m/s
     fn flown(north: impl Fn(usize) -> f64) -> f64 {
         let frames = 41;
-        let timeline = Timeline::new(None, (0..frames).map(|i| i as f64).collect());
+        let timeline = Timeline::new((0..frames).map(|i| i as f64).collect());
         let speed = Series::F32(vec![1.0; frames]);
         let meter = 1.0 / 6_371_000.0_f64.to_radians();
         let latitude = Series::F64((0..frames).map(|i| 45.0 + north(i) * meter).collect());

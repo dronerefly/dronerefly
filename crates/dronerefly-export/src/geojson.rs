@@ -27,7 +27,6 @@ pub fn geojson(flight: &FlightLog, mut properties: JsonObject) -> GeoJson {
         .iter()
         .map(|point| {
             flight
-                .timeline
                 .date_time(point.t)
                 .map(|time| time.to_rfc3339_opts(SecondsFormat::Millis, true).into())
         })

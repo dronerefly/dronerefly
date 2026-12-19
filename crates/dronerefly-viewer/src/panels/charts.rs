@@ -12,8 +12,8 @@ use std::sync::Arc;
 use dronerefly_flight_map::ground;
 use dronerefly_model::performance::{yaw_response, Turn};
 use dronerefly_model::{
-    alerts, Angle, BatteryChannel, BatteryId, Channel, Direction, FlightLog, Link, Quantity,
-    RtkChannel, Stick,
+    alerts, Angle, BatteryChannel, BatteryId, Channel, Direction, FlightLog, Link, MotorChannel,
+    Quantity, RtkChannel, Stick, Term,
 };
 use dronerefly_session::{Call, Channels, Session};
 use egui::{Id, Stroke, Ui};
@@ -67,6 +67,14 @@ pub enum Chart {
     Gps,
     Rtk,
     Obstacles,
+    /// The rate the flight controller asks for on an axis, and the gyro's
+    Tracking(Angle),
+    /// The terms of an axis's PID controller and their sum, its limit marked
+    Pid(Angle),
+    /// What each motor is asked for, full marked
+    Motors,
+    /// How fast each motor turns
+    MotorSpeed,
     /// The states as lanes, on the same time axis
     States,
     /// The lines a host gives, and nothing else
@@ -251,7 +259,7 @@ const STICKS: &[Series] = &[
 const YAW_RESPONSE: &[Series] = &[
     series(Channel::Stick(Stick::Yaw), Hue::Pink, "Stick"),
     series(
-        Channel::Derived(dronerefly_model::Derived::YawRate),
+        Channel::Rate(dronerefly_model::Angle::Yaw),
         Hue::Purple,
         "Rate",
     ),
@@ -301,6 +309,8 @@ const OBSTACLES: &[Series] = &[
     series(Channel::Obstacle(Direction::Down), Hue::Teal, "Down"),
 ];
 
+const MOTOR_NAMES: [&str; 8] = ["1", "2", "3", "4", "5", "6", "7", "8"];
+
 impl Chart {
     /// Every chart, those of both packs
     pub fn all() -> impl Iterator<Item = Chart> {
@@ -310,7 +320,7 @@ impl Chart {
     }
 
     /// The charts drawn as lines, every one but the states
-    const LINES: [Chart; 18] = [
+    const LINES: [Chart; 26] = [
         Chart::Height,
         Chart::Speed,
         Chart::Battery,
@@ -329,6 +339,14 @@ impl Chart {
         Chart::Gps,
         Chart::Rtk,
         Chart::Obstacles,
+        Chart::Tracking(Angle::Roll),
+        Chart::Tracking(Angle::Pitch),
+        Chart::Tracking(Angle::Yaw),
+        Chart::Pid(Angle::Roll),
+        Chart::Pid(Angle::Pitch),
+        Chart::Pid(Angle::Yaw),
+        Chart::Motors,
+        Chart::MotorSpeed,
     ];
 
     pub fn title(self) -> &'static str {
@@ -353,6 +371,14 @@ impl Chart {
             Chart::Gps => "GPS",
             Chart::Rtk => "RTK precision",
             Chart::Obstacles => "Obstacles",
+            Chart::Tracking(Angle::Roll) => "Roll tracking",
+            Chart::Tracking(Angle::Pitch) => "Pitch tracking",
+            Chart::Tracking(Angle::Yaw) => "Yaw tracking",
+            Chart::Pid(Angle::Roll) => "Roll PID",
+            Chart::Pid(Angle::Pitch) => "Pitch PID",
+            Chart::Pid(Angle::Yaw) => "Yaw PID",
+            Chart::Motors => "Motors",
+            Chart::MotorSpeed => "Motor speed",
             Chart::States => "Flight states",
             Chart::Lines => "Chart",
         }
@@ -389,6 +415,14 @@ impl Chart {
             Chart::Gps => "gps",
             Chart::Rtk => "rtk",
             Chart::Obstacles => "obstacles",
+            Chart::Tracking(Angle::Roll) => "tracking_roll",
+            Chart::Tracking(Angle::Pitch) => "tracking_pitch",
+            Chart::Tracking(Angle::Yaw) => "tracking_yaw",
+            Chart::Pid(Angle::Roll) => "pid_roll",
+            Chart::Pid(Angle::Pitch) => "pid_pitch",
+            Chart::Pid(Angle::Yaw) => "pid_yaw",
+            Chart::Motors => "motors",
+            Chart::MotorSpeed => "motor_speed",
             Chart::States => "states",
             Chart::Lines => "lines",
         }
@@ -427,6 +461,46 @@ impl Chart {
                 _ => {}
             }
         }
+        match self {
+            Chart::Tracking(axis) => {
+                // The setpoint over the gyro, which follows it
+                return vec![
+                    series(Channel::Rate(axis), Hue::Blue, "Gyro"),
+                    series(Channel::RateSetpoint(axis), Hue::Amber, "Setpoint"),
+                ];
+            }
+            Chart::Pid(axis) => {
+                let terms = [
+                    (Term::P, Hue::Green, "P"),
+                    (Term::I, Hue::Amber, "I"),
+                    (Term::D, Hue::Pink, "D"),
+                    (Term::F, Hue::Purple, "F"),
+                    (Term::S, Hue::Teal, "S"),
+                ];
+                return terms
+                    .into_iter()
+                    .map(|(term, hue, name)| Series {
+                        pen: Pen::Thin,
+                        ..series(Channel::Pid(term, axis), hue, name)
+                    })
+                    .chain([series(Channel::PidSum(axis), Hue::Blue, "Sum")])
+                    .collect();
+            }
+            Chart::Motors | Chart::MotorSpeed => {
+                let channel = match self {
+                    Chart::Motors => MotorChannel::Output,
+                    _ => MotorChannel::Rpm,
+                };
+                return (1..=8)
+                    .zip(MOTOR_NAMES)
+                    .map(|(motor, name)| {
+                        let hue = PALETTE[usize::from(motor - 1) % PALETTE.len()];
+                        series(Channel::Motor(motor, channel), hue, name)
+                    })
+                    .collect();
+            }
+            _ => {}
+        }
         let series: &[Series] = match self {
             Chart::Height => HEIGHT,
             Chart::Speed => SPEED,
@@ -446,7 +520,12 @@ impl Chart {
             Chart::Gps => GPS,
             Chart::Rtk => RTK,
             Chart::Obstacles => OBSTACLES,
-            Chart::States | Chart::Lines => &[],
+            Chart::States
+            | Chart::Lines
+            | Chart::Tracking(_)
+            | Chart::Pid(_)
+            | Chart::Motors
+            | Chart::MotorSpeed => &[],
         };
         series.to_vec()
     }
@@ -480,15 +559,15 @@ impl Chart {
 fn yaw_shown(flight: &FlightLog) -> f64 {
     let in_air = |t: f64| {
         flight
-            .phases
-            .iter()
-            .any(|(span, phase)| *phase != dronerefly_model::Phase::Ground && span.contains(&t))
+            .phase_at(t)
+            .is_some_and(|phase| phase != dronerefly_model::Phase::Ground)
     };
-    let Some(rate) = flight.series(Channel::Derived(dronerefly_model::Derived::YawRate)) else {
+    let yaw_rate = Channel::Rate(dronerefly_model::Angle::Yaw);
+    let Some((timeline, rate)) = flight.sampled(yaw_rate) else {
         return YAW_SHOWN;
     };
     let mut rates: Vec<f64> = (0..rate.len())
-        .filter(|&i| in_air(flight.timeline.t[i]))
+        .filter(|&i| in_air(timeline.t[i]))
         .map(|i| rate.get(i).abs())
         .filter(|v| v.is_finite())
         .collect();
@@ -800,9 +879,25 @@ pub struct ChartsView {
     /// What the charts see this frame, kept for the next one
     next_playhead: Option<f64>,
     next_width: Option<f64>,
+    /// The time the charts show, from the last frame one was drawn in
+    shown: Option<(f64, f64)>,
+    next_shown: Option<(f64, f64)>,
 }
 
 impl ChartsView {
+    /// The time the charts show, from `from` to `to` seconds: the last a chart showed, else the
+    /// span they follow the playhead with, around it
+    pub fn time_shown(&self, flight: &Arc<FlightLog>, playhead: f64) -> (f64, f64) {
+        let same = self.flight.as_ref().is_some_and(|f| Arc::ptr_eq(f, flight));
+        match self.shown.filter(|_| same) {
+            Some(shown) => shown,
+            None => {
+                let span = if same { self.span } else { FOLLOW_SPAN };
+                following(playhead, span.min(flight.end()), 0.0, flight.end())
+            }
+        }
+    }
+
     fn pyramid(&self, channel: Channel) -> Option<&Pyramid> {
         self.pyramids
             .iter()
@@ -815,8 +910,9 @@ impl ChartsView {
         if self.pyramid(channel).is_some() {
             return;
         }
-        if let Some(series) = channels.series(channel).filter(|s| s.has_values()) {
-            let pyramid = Pyramid::new(&channels.log(channel).timeline, series);
+        let log = channels.log(channel);
+        if let Some((timeline, series)) = log.sampled(channel).filter(|(_, s)| s.has_values()) {
+            let pyramid = Pyramid::new(timeline, series);
             self.pyramids.push((channel, pyramid));
         }
     }
@@ -844,8 +940,9 @@ impl ChartsView {
                 if self.pyramid(channel).is_some() {
                     continue;
                 }
-                if let Some(series) = ground.series(channel).filter(|s| s.has_values()) {
-                    let pyramid = Pyramid::new(&ground.timeline, series);
+                let sampled = ground.sampled(channel).filter(|(_, s)| s.has_values());
+                if let Some((timeline, series)) = sampled {
+                    let pyramid = Pyramid::new(timeline, series);
                     self.pyramids.push((channel, pyramid));
                 }
             }
@@ -869,8 +966,8 @@ impl ChartsView {
         self.pyramids = channels
             .into_iter()
             .filter_map(|channel| {
-                let series = flight.series(channel).filter(|s| s.has_values())?;
-                Some((channel, Pyramid::new(&flight.timeline, series)))
+                let (timeline, series) = flight.sampled(channel).filter(|(_, s)| s.has_values())?;
+                Some((channel, Pyramid::new(timeline, series)))
             })
             .collect();
         self.lanes = states::lanes(flight);
@@ -879,6 +976,7 @@ impl ChartsView {
             .unwrap_or_default();
         self.yaw_shown = yaw_shown(flight);
         self.scaled.clear();
+        self.shown = None;
         self.span = FOLLOW_SPAN;
         self.playhead = None;
         self.width = None;
@@ -903,6 +1001,9 @@ impl ChartsView {
         }
         if let Some(width) = self.next_width.take() {
             self.width = Some(width);
+        }
+        if let Some(shown) = self.next_shown.take() {
+            self.shown = Some(shown);
         }
         self.hover = self.next_hover.take();
         self.near_playhead = std::mem::take(&mut self.next_near_playhead);
@@ -956,8 +1057,8 @@ pub fn ui(
     }
 
     let area = ui.max_rect();
-    let start = flight.timeline.t.first().copied().unwrap_or(0.0);
-    let end = flight.timeline.t.last().copied().unwrap_or(start);
+    let start = 0.0;
+    let end = flight.end();
     let playhead = session.playhead();
     let scrubbing = view.scrubbing.is_some();
     // The values shown: under the pointer, on any chart, else at the playhead
@@ -1089,6 +1190,13 @@ pub fn ui(
             }))
             .custom_y_axes(vec![axis(AxisHints::new_y())
                 .formatter(|mark, _| minutes(mark.value))
+                .label_spacing(egui::Rangef::new(14.0, 20.0))
+                .min_thickness(36.0)])
+    } else if chart == Chart::Motors {
+        // From stopped to full, a little over it to see them reach it
+        plot.auto_bounds([false, false])
+            .default_y_bounds(0.0, 105.0)
+            .custom_y_axes(vec![axis(AxisHints::new_y())
                 .label_spacing(egui::Rangef::new(14.0, 20.0))
                 .min_thickness(36.0)])
     } else if chart == Chart::Battery {
@@ -1263,6 +1371,28 @@ pub fn ui(
                 );
             }
         }
+        // Past the limit of the sum of the terms, as the flight controller holds it; at full, a
+        // motor can't give more
+        let limit = match chart {
+            Chart::Pid(axis) => flight.meta.tuning.as_ref().and_then(|tuning| match axis {
+                Angle::Yaw => tuning.pid_sum_limit_yaw,
+                _ => tuning.pid_sum_limit,
+            }),
+            Chart::Motors => Some(100.0),
+            _ => None,
+        };
+        if let (Some(limit), true) = (limit, own_zones) {
+            let both = matches!(chart, Chart::Pid(_));
+            for at in [limit, -limit].into_iter().take(if both { 2 } else { 1 }) {
+                plot_ui.hline(
+                    egui_plot::HLine::new("limit", at)
+                        .id(("limit", at.to_bits()))
+                        .color(theme::error().gamma_multiply(0.6))
+                        .style(egui_plot::LineStyle::dashed_loose())
+                        .allow_hover(false),
+                );
+            }
+        }
         if chart == Chart::Obstacles && own_zones {
             // The near and close zones, faint, under the lines
             for (low, high, close) in OBSTACLES_ZONES {
@@ -1426,6 +1556,7 @@ pub fn ui(
         view.span = width.clamp(1.0, duration);
     }
     view.next_width = Some(width);
+    view.next_shown = Some((transform.bounds().min()[0], transform.bounds().max()[0]));
     let x_of = |t: f64| transform.position_from_point_x(t);
     let t_of = |x: f32| {
         transform

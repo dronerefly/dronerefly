@@ -14,19 +14,22 @@ pub enum Template {
     Battery,
     Sensors,
     Controls,
+    Tuning,
     Data,
 }
 
 impl Template {
     /// In the order of the default layouts: the whole flight first, then one question each.
     /// Where and how the aircraft flew, how its battery held, what it sensed and received, what
-    /// the pilot asked and how it answered, and every frame to look for anything else.
-    pub const ALL: [Template; 6] = [
+    /// the pilot asked and how it answered, how well the flight controller follows and how
+    /// noisy it is, and every frame to look for anything else.
+    pub const ALL: [Template; 7] = [
         Template::Flight,
         Template::Trajectory,
         Template::Battery,
         Template::Sensors,
         Template::Controls,
+        Template::Tuning,
         Template::Data,
     ];
 
@@ -37,6 +40,7 @@ impl Template {
             Template::Battery => "Battery",
             Template::Sensors => "Sensors",
             Template::Controls => "Controls",
+            Template::Tuning => "PID tuning",
             Template::Data => "Data",
         }
     }
@@ -48,6 +52,7 @@ impl Template {
             Template::Battery => "Charge, voltage, current, cells and health",
             Template::Sensors => "GPS, radio link and obstacles",
             Template::Controls => "Sticks, attitude, yaw response and gimbal",
+            Template::Tuning => "Setpoint and gyro, PID terms, motors, noise and step response",
             Template::Data => "Every frame in a table, with the map and the events",
         }
     }
@@ -59,6 +64,7 @@ impl Template {
             Template::Battery => Icon::Battery,
             Template::Sensors => Icon::Navigation,
             Template::Controls => Icon::Sticks,
+            Template::Tuning => Icon::Step,
             Template::Data => Icon::Table,
         }
     }
@@ -151,6 +157,44 @@ impl Template {
                 ],
                 &[1.0, 2.8],
             ),
+            // How well the flight controller follows and how noisy it is: the sticks, the step
+            // response and the spectrum down the left side; over time, the setpoint and the gyro
+            // of each axis beside its PID terms, the motors under them, their speed in a tab;
+            // the noise by throttle under the PID terms
+            Template::Tuning => {
+                use dronerefly_model::Angle::{Pitch, Roll, Yaw};
+                Node::row(
+                    vec![
+                        Node::column(
+                            vec![
+                                Node::Panel(Pane::Sticks),
+                                Node::Panel(Pane::StepResponse),
+                                Node::Panel(Pane::Spectrum),
+                            ],
+                            &[],
+                        ),
+                        Node::column(
+                            vec![
+                                chart(Tracking(Roll)),
+                                chart(Tracking(Pitch)),
+                                chart(Tracking(Yaw)),
+                                Node::Tabs(charts(&[Motors, MotorSpeed])),
+                            ],
+                            &[],
+                        ),
+                        Node::column(
+                            vec![
+                                chart(Pid(Roll)),
+                                chart(Pid(Pitch)),
+                                chart(Pid(Yaw)),
+                                Node::Panel(Pane::ThrottleNoise),
+                            ],
+                            &[],
+                        ),
+                    ],
+                    &[1.0, 1.6, 1.6],
+                )
+            }
             // The frames as rows across the whole width, for their columns; where the aircraft
             // is and what happened above them
             Template::Data => Node::column(
@@ -172,7 +216,7 @@ impl Template {
     pub fn map(self) -> map::MapOverlays {
         let all = map::MapOverlays::default();
         match self {
-            Template::Flight | Template::Battery | Template::Controls => all,
+            Template::Flight | Template::Battery | Template::Controls | Template::Tuning => all,
             Template::Trajectory => map::MapOverlays {
                 colors: map::ColorBy::Height,
                 sticks: false,

@@ -77,30 +77,35 @@ impl CellHealth {
 
 /// The cells of a battery, none without its cells nor its deviation
 pub fn cell_health(flight: &FlightLog, battery: BatteryId) -> Option<CellHealth> {
-    let timeline = &flight.timeline;
-    let mut cells: Vec<(u8, &crate::Series)> = flight
-        .series
-        .iter()
-        .filter_map(|(channel, series)| match channel {
-            Channel::Battery(id, BatteryChannel::CellVoltage(cell)) if *id == battery => {
-                Some((*cell, series))
+    let mut channels: Vec<(u8, Channel)> = flight
+        .channels()
+        .filter_map(|channel| match channel {
+            Channel::Battery(id, BatteryChannel::CellVoltage(cell)) if id == battery => {
+                Some((cell, channel))
             }
             _ => None,
         })
         .collect();
-    cells.sort_by_key(|(cell, _)| *cell);
-    let deviation = flight.series(Channel::Battery(battery, BatteryChannel::CellImbalance));
-    if cells.is_empty() && deviation.is_none() {
-        return None;
-    }
+    channels.sort_by_key(|(cell, _)| *cell);
+    let imbalance = Channel::Battery(battery, BatteryChannel::CellImbalance);
+    // At the records of the fastest of them
+    let all: Vec<Channel> = channels
+        .iter()
+        .map(|(_, c)| *c)
+        .chain([imbalance])
+        .collect();
+    let s = flight.streams.fastest(&all)?;
+    let timeline = flight.streams.timeline(s);
+    let cells: Vec<(u8, std::borrow::Cow<crate::Series>)> = channels
+        .iter()
+        .filter_map(|&(cell, channel)| Some((cell, flight.streams.on(s, channel)?)))
+        .collect();
+    let deviation = flight.streams.on(s, imbalance);
+    let deviation = deviation.as_deref();
 
     // In the air only: on the ground, without load, the cells say little
     let weighed = |t: f64| {
-        flight.summary.air_time.is_none()
-            || flight
-                .phases
-                .iter()
-                .any(|(range, phase)| *phase != Phase::Ground && range.contains(&t))
+        flight.summary.air_time.is_none() || flight.phase_at(t).is_some_and(|p| p != Phase::Ground)
     };
     let mut health = CellHealth {
         time: 0.0,
@@ -177,7 +182,7 @@ fn add(zones: &mut [f64; 2], zone: Option<Alert>, dt: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{FlightData, Series, Timeline};
+    use crate::{FlightData, Frames, LogMeta, Series};
 
     /// A battery of three cells over 100 s at 1 Hz, the third sagging from 40 s on
     fn flight(sag: f32) -> FlightLog {
@@ -187,16 +192,17 @@ mod tests {
         let third: Vec<f32> = (0..frames)
             .map(|i| if i >= 40 { 3.9 - sag } else { 3.9 })
             .collect();
-        FlightLog::new(FlightData {
-            timeline: Timeline::new(None, (0..frames).map(|i| i as f64).collect()),
+        let frames = Frames {
+            t: (0..frames).map(|i| i as f64).collect(),
             series: [
                 (cell(1), Series::F32(sound.clone())),
                 (cell(2), Series::F32(sound)),
                 (cell(3), Series::F32(third)),
             ]
             .into(),
-            ..FlightData::default()
-        })
+            ..Frames::default()
+        };
+        FlightLog::new(FlightData::from_frames(LogMeta::default(), frames))
     }
 
     #[test]

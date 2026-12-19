@@ -10,7 +10,7 @@ use dronerefly_map::geo::{mercator, TileId};
 use dronerefly_map::platform::{Failure, Jobs, Platform, PARALLEL};
 use dronerefly_map::terrain::Dem;
 use dronerefly_map::TileServer;
-use dronerefly_model::{Channel, Derived, FlightData, FlightLog, Series};
+use dronerefly_model::{Channel, Derived, FlightData, FlightLog, Series, Stream};
 
 /// The zoom of the elevation tiles asked for: a few meters a pixel in tiles of 512, sharper than
 /// the land is known in most places; where the server has none, the zooms under it
@@ -160,15 +160,17 @@ impl Ground {
         })
     }
 
-    /// The ground's channels of a flight, from the tiles that came; none without the takeoff's
-    /// ground
+    /// The ground's channels of a flight, from the tiles that came, at the records of its
+    /// position; none without the takeoff's ground
     fn channels(&self, flight: &FlightLog) -> Option<FlightLog> {
         let (lat, lon) = takeoff(flight)?;
         let base = self.height(lat, lon)?;
-        let frames = flight.timeline.len();
+        let timeline = flight.timeline(Channel::Latitude)?;
+        let frames = timeline.len();
         let mut ground = vec![f32::NAN; frames];
         let mut above = vec![f32::NAN; frames];
-        let height = flight.series(Channel::HeightAboveTakeoff);
+        let height = flight.series_on(Channel::HeightAboveTakeoff, Channel::Latitude);
+        let height = height.as_deref();
         for (i, (lat, lon)) in positions(flight) {
             let Some(here) = self.height(lat, lon) else {
                 continue;
@@ -186,11 +188,11 @@ impl Ground {
             let altitude = height.iter().map(|height| height as f32 + base);
             series.push((Channel::AltitudeMsl, Series::F32(altitude.collect())));
         }
-        Some(FlightLog::new(FlightData {
-            timeline: flight.timeline.clone(),
-            series: series.into_iter().collect(),
-            ..FlightData::default()
-        }))
+        let mut data = FlightData::default();
+        let t = timeline.t.clone();
+        data.streams
+            .push(Stream::sampled("ground", t, series.into_iter().collect()));
+        Some(FlightLog::new(data))
     }
 }
 
@@ -239,7 +241,7 @@ mod tests {
     use std::time::Duration;
 
     use dronerefly_map::platform::{Fetching, Work};
-    use dronerefly_model::Timeline;
+    use dronerefly_model::{Frames, LogMeta};
 
     use super::*;
 
@@ -275,11 +277,15 @@ mod tests {
             (Channel::Latitude, Series::F64(vec![48.8566, 48.8566])),
             (Channel::Longitude, Series::F64(vec![2.3522, 2.3522])),
         ];
-        let flight = Arc::new(FlightLog::new(FlightData {
-            timeline: Timeline::new(None, vec![0.0, 1.0]),
+        let frames = Frames {
+            t: vec![0.0, 1.0],
             series: series.into_iter().collect(),
-            ..FlightData::default()
-        }));
+            ..Frames::default()
+        };
+        let flight = Arc::new(FlightLog::new(FlightData::from_frames(
+            LogMeta::default(),
+            frames,
+        )));
         let mut frames = 0;
         // No channel comes of it: the takeoff has no ground
         assert!(ground.update(Some(&flight)).is_none());

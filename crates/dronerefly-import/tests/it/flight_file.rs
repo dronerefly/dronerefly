@@ -13,18 +13,14 @@ pub fn difference(flight: &FlightLog) -> Option<String> {
             Err(error) => return Some(error.to_string()),
         };
     // Debug tells the missing values from each other's, which are equal to none
-    let series = |flight: &FlightLog| format!("{:?}", flight.series);
+    let streams = |flight: &FlightLog| format!("{:?}", flight.streams());
     let same = [
         ("metadata", again.meta == flight.meta),
-        ("start", again.timeline.start == flight.timeline.start),
-        ("times", again.timeline.t == flight.timeline.t),
-        ("gaps", again.timeline.gaps == flight.timeline.gaps),
-        ("series", series(&again) == series(flight)),
-        ("computed channels", again.computed == flight.computed),
-        ("states", again.states == flight.states),
-        ("events", again.events == flight.events),
-        ("traffic", again.traffic == flight.traffic),
-        ("phases", again.phases == flight.phases),
+        ("start", again.start == flight.start),
+        ("streams", streams(&again) == streams(flight)),
+        ("computed channels", again.computed() == flight.computed()),
+        ("events", again.events() == flight.events()),
+        ("traffic", again.traffic() == flight.traffic()),
         ("summary", again.summary == flight.summary),
     ];
     let other: Vec<_> = same

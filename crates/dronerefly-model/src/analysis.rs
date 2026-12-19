@@ -114,10 +114,10 @@ impl FlightLog {
 pub fn battery(flight: &FlightLog, info: Option<&BatteryInfo>, first: bool) -> BatteryAnalysis {
     let id = info.map_or(BatteryId::Total, |b| b.id);
     let series = |channel: BatteryChannel| {
-        let own = flight.series.get(&Channel::Battery(id, channel));
+        let own = flight.series(Channel::Battery(id, channel));
         own.or_else(|| {
             let total = Channel::Battery(BatteryId::Total, channel);
-            first.then(|| flight.series.get(&total)).flatten()
+            first.then(|| flight.series(total)).flatten()
         })
     };
     let ends = |channel| series(channel).and_then(ends);
@@ -127,12 +127,11 @@ pub fn battery(flight: &FlightLog, info: Option<&BatteryInfo>, first: bool) -> B
     };
     let most = |channel| series(channel).and_then(|s| fold(s, f64::max));
     let lowest_cell = flight
-        .series
-        .iter()
-        .filter(|(channel, _)| {
+        .channels()
+        .filter(|channel| {
             matches!(channel, Channel::Battery(b, BatteryChannel::CellVoltage(_)) if *b == id)
         })
-        .filter_map(|(_, series)| fold(series, f64::min))
+        .filter_map(|channel| fold(flight.series(channel)?, f64::min))
         .reduce(f64::min)
         .or_else(|| first.then_some(flight.summary.lowest_cell_voltage).flatten());
     let cells = cell_health(flight, id).or_else(|| {
@@ -164,16 +163,12 @@ pub fn battery(flight: &FlightLog, info: Option<&BatteryInfo>, first: bool) -> B
 }
 
 fn flight_modes(flight: &FlightLog) -> Vec<ModeTime> {
-    let (Some(states), t) = (flight.states(Channel::FlightMode), &flight.timeline.t) else {
+    let Some(states) = flight.states(Channel::FlightMode) else {
         return Vec::new();
     };
-    let Some(&last) = t.last() else {
-        return Vec::new();
-    };
-    let time = |frame: usize| t.get(frame).copied().unwrap_or(last);
     let mut totals: Vec<ModeTime> = Vec::new();
-    for (start, end, value) in states.runs(t.len()) {
-        let spent = time(end) - time(start);
+    for (start, end, value) in states.runs(flight.end()) {
+        let spent = end - start;
         match totals.iter_mut().find(|total| total.mode == value.label) {
             Some(total) => total.time += spent,
             None => totals.push(ModeTime {
@@ -188,8 +183,7 @@ fn flight_modes(flight: &FlightLog) -> Vec<ModeTime> {
 
 /// The value a state channel ends the log with, none when it isn't known
 fn last_state(flight: &FlightLog, channel: Channel) -> Option<String> {
-    let last = flight.timeline.len().checked_sub(1)?;
-    let value = flight.states(channel)?.at_frame(last)?;
+    let value = flight.states(channel)?.at(flight.end())?;
     (value.label != "Unknown").then(|| value.label.clone())
 }
 
@@ -208,21 +202,22 @@ fn fold(series: &Series, f: fn(f64, f64) -> f64) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{FlightData, Timeline};
+    use crate::{FlightData, Frames, LogMeta};
 
     #[test]
     fn a_battery_without_packs_is_the_whole_battery() {
         let charge = Channel::Battery(BatteryId::Total, BatteryChannel::ChargeLevel);
         let capacity = Channel::Battery(BatteryId::Total, BatteryChannel::RemainingCapacity);
-        let flight = FlightLog::new(FlightData {
-            timeline: Timeline::new(None, vec![0.0, 1.0, 2.0]),
+        let frames = Frames {
+            t: vec![0.0, 1.0, 2.0],
             series: [
                 (charge, Series::F32(vec![f32::NAN, 90.0, 80.0])),
                 (capacity, Series::F32(vec![3000.0, 2900.0, 2700.0])),
             ]
             .into(),
-            ..FlightData::default()
-        });
+            ..Frames::default()
+        };
+        let flight = FlightLog::new(FlightData::from_frames(LogMeta::default(), frames));
         let analysis = flight.analysis();
         let [battery] = analysis.batteries.as_slice() else {
             panic!("one battery");

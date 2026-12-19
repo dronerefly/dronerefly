@@ -23,7 +23,7 @@ autopilots and the Blackbox logs of Betaflight and INAV, for aircraft with a GPS
 | `crates/dronerefly-map-wgpu`   | `dronerefly-map-wgpu`   | The map drawn with wgpu                                        |
 | `crates/dronerefly-map-text`   | `dronerefly-map-text`   | The names of the map, written with epaint                      |
 | `crates/dronerefly-flight-map` | `dronerefly-flight-map` | A flight on the map: its track, its models and the ground      |
-| `crates/dronerefly-model`      | `dronerefly-model`      | The flight model, and its [specification](crates/dronerefly-model/README.md) for any drone and language |
+| `crates/dronerefly-model`      | `dronerefly-model`      | The flight model, implementing the [specification](REFLY_FORMAT.md) of a flight and its file for any drone and language |
 
 ```sh
 cargo run -p dronerefly-app --release   # the app

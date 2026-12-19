@@ -86,7 +86,7 @@ async fn time_zones() -> Option<&'static TimeZones> {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use dronerefly_convert::NoKeychains;
-    use dronerefly_model::{Channel, Derived, FlightData, Series};
+    use dronerefly_model::{Channel, Derived, FlightData, Series, Stream};
     use pollster::block_on;
 
     use super::*;
@@ -140,12 +140,16 @@ mod tests {
     fn the_grounds_channels_are_in_the_csv() {
         let flight = spark();
         let above = Channel::Derived(Derived::HeightAboveGround);
-        let heights = Series::F32(vec![12.0; flight.timeline.len()]);
-        let ground = FlightLog::new(FlightData {
-            timeline: flight.timeline.clone(),
-            series: [(above, heights)].into_iter().collect(),
-            ..FlightData::default()
-        });
+        // On the flight's positions, as the ground is made
+        let t = flight.timeline(Channel::Latitude).unwrap().t.clone();
+        let heights = Series::F32(vec![12.0; t.len()]);
+        let mut data = FlightData::default();
+        data.streams.push(Stream::sampled(
+            "ground",
+            t,
+            [(above, heights)].into_iter().collect(),
+        ));
+        let ground = FlightLog::new(data);
         let columns = |asked: &Export, ground| -> Vec<String> {
             let csv = String::from_utf8(export(asked, &flight, ground).unwrap()).unwrap();
             let header = csv.lines().next().unwrap();

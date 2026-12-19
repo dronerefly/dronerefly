@@ -4,7 +4,7 @@
 //! ```
 //! # use dronerefly_model::{FlightLog, typed::HeightAboveTakeoff};
 //! # fn show(log: &FlightLog) {
-//! let height = log.sampled::<HeightAboveTakeoff>();
+//! let height = log.typed::<HeightAboveTakeoff>();
 //! # }
 //! ```
 
@@ -54,11 +54,11 @@ channels! { State:
 }
 
 impl FlightLog {
-    pub fn sampled<C: Sampled>(&self) -> Option<&Series> {
-        self.series.get(&C::CHANNEL)
+    pub fn typed<C: Sampled>(&self) -> Option<&Series> {
+        self.series(C::CHANNEL)
     }
 
     pub fn state<C: State>(&self) -> Option<&States> {
-        self.states.get(&C::CHANNEL)
+        self.states(C::CHANNEL)
     }
 }

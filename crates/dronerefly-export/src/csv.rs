@@ -1,33 +1,41 @@
-//! Every channel of the flight in CSV, one row per frame: the time, then the sampled channels in
-//! the units of the model (meters, meters per second, degrees, volts…), then the states as their
-//! labels. A value the frame doesn't have is an empty field. The channels of records are left out:
-//! several at a time don't fit in a row.
+//! The flight's channels in CSV, as the data table shows them: a row per step of time at a rate
+//! chosen, every channel's value then, or a row per record of one stream, its channels as recorded.
+//! The time first, then the sampled channels in the units of the model (meters, meters per second,
+//! degrees, volts…), then the states as their labels. A value the row doesn't have is an empty
+//! field. The channels of records are left out: several at a time don't fit in a row.
 
-use dronerefly_model::{Channel, ChannelKind, FlightLog, Quantity};
+use dronerefly_model::table::{Cell, Rows, Table};
+use dronerefly_model::{Channel, FlightLog, Quantity};
 
-/// The CSV of the flight's channels
+/// The CSV of the flight's channels, at the default rate
 pub fn csv(flight: &FlightLog) -> Result<Vec<u8>, csv::Error> {
-    csv_of(flight, None)
+    csv_of(flight, None, &Rows::default())
 }
 
-/// The CSV of some of the flight's channels, in their order, those it has; all of them with none
-pub fn csv_of(flight: &FlightLog, channels: Option<&[Channel]>) -> Result<Vec<u8>, csv::Error> {
+/// The CSV of some of the flight's channels, in their order, those the rows have; all of them
+/// with none
+pub fn csv_of(
+    flight: &FlightLog,
+    channels: Option<&[Channel]>,
+    rows: &Rows,
+) -> Result<Vec<u8>, csv::Error> {
+    let table = Table::new(flight, rows);
     let columns: Vec<Channel> = match channels {
         Some(channels) => channels
             .iter()
             .copied()
-            .filter(|&channel| flight.has(channel))
-            .filter(|channel| channel.info().kind != ChannelKind::Records)
+            .filter(|&channel| table.has(channel))
             .collect(),
-        None => flight
-            .series
-            .iter()
-            .filter(|(_, series)| series.has_values())
-            .map(|(channel, _)| *channel)
-            .chain(flight.states.keys().copied())
+        None => table
+            .channels()
+            .into_iter()
+            .filter(|&channel| {
+                flight.states(channel).is_some()
+                    || flight.series(channel).is_some_and(|s| s.has_values())
+            })
             .collect(),
     };
-    let dated = flight.timeline.start.is_some();
+    let dated = flight.start.is_some();
 
     let mut writer = csv::Writer::from_writer(Vec::new());
     let mut header = vec!["time_s".to_owned()];
@@ -44,32 +52,26 @@ pub fn csv_of(flight: &FlightLog, channels: Option<&[Channel]>) -> Result<Vec<u8
     writer.write_record(&header)?;
 
     let mut row = Vec::with_capacity(header.len());
-    for (frame, &t) in flight.timeline.t.iter().enumerate() {
+    for (index, &t) in table.times().iter().enumerate() {
         row.clear();
         row.push(format!("{t:.3}"));
         if dated {
             row.push(
                 flight
-                    .timeline
                     .date_time(t)
                     .map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
                     .unwrap_or_default(),
             );
         }
-        row.extend(columns.iter().map(|&channel| {
-            if let Some(states) = flight.states(channel) {
-                return states
-                    .at_frame(frame)
-                    .map(|value| value.label.clone())
-                    .unwrap_or_default();
-            }
-            let value = flight.series(channel).map_or(f64::NAN, |s| s.get(frame));
-            if value.is_finite() {
-                value.to_string()
-            } else {
-                String::new()
-            }
-        }));
+        row.extend(
+            columns
+                .iter()
+                .map(|&channel| match table.cell(channel, index) {
+                    Some(Cell::State(value)) => value.label.clone(),
+                    Some(Cell::Number(value)) if value.is_finite() => value.to_string(),
+                    _ => String::new(),
+                }),
+        );
         writer.write_record(&row)?;
     }
     writer
@@ -85,6 +87,8 @@ fn column(channel: Channel) -> String {
         Quantity::Length => "m",
         Quantity::Speed => "m_s",
         Quantity::AngularSpeed => "deg_s",
+        Quantity::RotationSpeed => "rpm",
+        Quantity::Acceleration => "m_s2",
         Quantity::Voltage => "v",
         Quantity::Current => "a",
         Quantity::Temperature => "c",
@@ -110,12 +114,13 @@ mod tests {
     use crate::tests::flight;
 
     #[test]
-    fn one_row_per_frame_with_units_in_the_header() {
+    fn one_row_per_record_of_a_stream_with_units_in_the_header() {
         let flight = flight(
             &[(0.0, 0.0, 0.0), (48.8566, 2.3522, 0.1)],
             Some("2024-09-08T12:54:46.050Z"),
         );
-        let csv = String::from_utf8(csv(&flight).unwrap()).unwrap();
+        let frames = Rows::Stream("frames".into());
+        let csv = String::from_utf8(csv_of(&flight, None, &frames).unwrap()).unwrap();
         let mut lines = csv.lines();
         let header: Vec<&str> = lines.next().unwrap().split(',').collect();
         assert_eq!(&header[..2], ["time_s", "date_time"]);

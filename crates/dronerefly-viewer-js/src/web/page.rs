@@ -850,9 +850,12 @@ fn emit(slot: &Slot, events: Vec<ViewerEvent>, out: &mut Vec<Out>) {
             ),
             ViewerEvent::ChannelsChanged => ("updated", JsValue::NULL),
             ViewerEvent::Notified { message, .. } => ("message", message.into()),
-            ViewerEvent::ExportRequested { channels } => (
+            ViewerEvent::ExportRequested { channels, rows } => (
                 "exportRequested",
-                serde_wasm_bindgen::to_value(&channels).unwrap_or(JsValue::NULL),
+                serde_wasm_bindgen::to_value(
+                    &serde_json::json!({ "channels": channels, "rows": rows }),
+                )
+                .unwrap_or(JsValue::NULL),
             ),
             _ => continue,
         };

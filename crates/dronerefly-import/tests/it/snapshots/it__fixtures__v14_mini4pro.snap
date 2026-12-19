@@ -73,8 +73,10 @@ expression: digest(& import(stringify! (v14_mini4pro)))
     "source": {
       "format": "DJI flight record",
       "format_version": "14",
-      "importer": "dronerefly-import 0.1.0"
+      "importer": "dronerefly-import 0.1.0",
+      "recorded_by": "app"
     },
+    "tuning": null,
     "utc_offset": null
   },
   "phases": [
@@ -92,6 +94,7 @@ expression: digest(& import(stringify! (v14_mini4pro)))
     "HorizontalSpeed",
     "VerticalSpeed",
     "DirectionOfTravel",
+    "Rate(Yaw)",
     "Attitude(Pitch)",
     "Attitude(Roll)",
     "Attitude(Yaw)",
@@ -134,8 +137,7 @@ expression: digest(& import(stringify! (v14_mini4pro)))
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
     "Derived(EnergyUsed)",
-    "Derived(DistanceToPilot)",
-    "Derived(YawRate)"
+    "Derived(DistanceToPilot)"
   ],
   "states": {
     "CameraRecording": [

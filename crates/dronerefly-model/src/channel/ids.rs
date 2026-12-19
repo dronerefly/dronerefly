@@ -2,28 +2,31 @@
 //! is ever changed nor given to another channel, whatever becomes of the label.
 
 use super::{
-    Angle, Axis, BatteryChannel, BatteryId, Channel, Derived, Direction, Flag, Link, RtkChannel,
-    Stick,
+    Angle, Axis, BatteryChannel, BatteryId, BodyAxis, Channel, Derived, Direction, Flag, Link,
+    MotorChannel, RtkChannel, Stick, Term,
 };
 
 /// The channels with an id of their own, and that id; the batteries and the custom channels make
 /// theirs
 macro_rules! ids {
-    ($($name:ident $(($of:path))? => $id:literal,)*) => {
-        const FIXED: &[Channel] = &[$(Channel::$name $(($of))?),*];
+    ($($name:ident $(($($of:path),+))? => $id:literal,)*) => {
+        const FIXED: &[Channel] = &[$(Channel::$name $(($($of),+))?),*];
 
         impl Channel {
             /// Stable id for files, commands and exports, in snake case: `height_above_takeoff`,
             /// `battery_1_cell_3_voltage`, `flag_compass_error`
             pub fn id(&self) -> String {
                 match self {
-                    $(Channel::$name $(($of))? => $id.to_owned(),)*
+                    $(Channel::$name $(($($of),+))? => $id.to_owned(),)*
                     Channel::Battery(BatteryId::Total, channel) => {
                         format!("battery_{}", battery_id(*channel))
                     }
                     Channel::Battery(BatteryId::Pack(pack), channel) => {
                         format!("battery_{pack}_{}", battery_id(*channel))
                     }
+                    Channel::Motor(motor, MotorChannel::Output) => format!("motor_{motor}_output"),
+                    Channel::Motor(motor, MotorChannel::Rpm) => format!("motor_{motor}_rpm"),
+                    Channel::Servo(servo) => format!("servo_{servo}_output"),
                     Channel::Custom(channel) => channel.id().to_owned(),
                 }
             }
@@ -77,8 +80,8 @@ ids! {
     Obstacle(Direction::Right) => "obstacle_right",
     Obstacle(Direction::Up) => "obstacle_up",
     Obstacle(Direction::Down) => "obstacle_down",
-    TrafficCount => "traffic_count",
     Traffic => "traffic",
+    Events => "events",
     FlightMode => "flight_mode",
     ReturnHomeStatus => "return_home_status",
     MotorsOn => "motors_on",
@@ -111,6 +114,7 @@ ids! {
     Flag(Flag::BarometerFailure) => "flag_barometer_failure",
     Flag(Flag::PropellerFellOff) => "flag_propeller_fell_off",
     Flag(Flag::GimbalStuck) => "flag_gimbal_stuck",
+    Phase => "phase",
     Derived(Derived::Speed3d) => "speed_3d",
     Derived(Derived::BatteryPower) => "battery_power",
     Derived(Derived::EnergyUsed) => "energy_used",
@@ -118,7 +122,36 @@ ids! {
     Derived(Derived::GroundHeight) => "ground_height_above_takeoff",
     Derived(Derived::DistanceToTakeoff) => "distance_to_takeoff",
     Derived(Derived::DistanceToPilot) => "distance_to_pilot",
-    Derived(Derived::YawRate) => "yaw_rate",
+    Rate(Angle::Yaw) => "yaw_rate",
+    Rate(Angle::Roll) => "roll_rate",
+    Rate(Angle::Pitch) => "pitch_rate",
+    RateSetpoint(Angle::Roll) => "roll_rate_setpoint",
+    RateSetpoint(Angle::Pitch) => "pitch_rate_setpoint",
+    RateSetpoint(Angle::Yaw) => "yaw_rate_setpoint",
+    RateUnfiltered(Angle::Roll) => "roll_rate_unfiltered",
+    RateUnfiltered(Angle::Pitch) => "pitch_rate_unfiltered",
+    RateUnfiltered(Angle::Yaw) => "yaw_rate_unfiltered",
+    Pid(Term::P, Angle::Roll) => "pid_p_roll",
+    Pid(Term::P, Angle::Pitch) => "pid_p_pitch",
+    Pid(Term::P, Angle::Yaw) => "pid_p_yaw",
+    Pid(Term::I, Angle::Roll) => "pid_i_roll",
+    Pid(Term::I, Angle::Pitch) => "pid_i_pitch",
+    Pid(Term::I, Angle::Yaw) => "pid_i_yaw",
+    Pid(Term::D, Angle::Roll) => "pid_d_roll",
+    Pid(Term::D, Angle::Pitch) => "pid_d_pitch",
+    Pid(Term::D, Angle::Yaw) => "pid_d_yaw",
+    Pid(Term::F, Angle::Roll) => "pid_f_roll",
+    Pid(Term::F, Angle::Pitch) => "pid_f_pitch",
+    Pid(Term::F, Angle::Yaw) => "pid_f_yaw",
+    Pid(Term::S, Angle::Roll) => "pid_s_roll",
+    Pid(Term::S, Angle::Pitch) => "pid_s_pitch",
+    Pid(Term::S, Angle::Yaw) => "pid_s_yaw",
+    PidSum(Angle::Roll) => "pid_sum_roll",
+    PidSum(Angle::Pitch) => "pid_sum_pitch",
+    PidSum(Angle::Yaw) => "pid_sum_yaw",
+    Acceleration(BodyAxis::Front) => "acceleration_front",
+    Acceleration(BodyAxis::Right) => "acceleration_right",
+    Acceleration(BodyAxis::Up) => "acceleration_up",
 }
 
 /// The channels of a battery but its cells, and their id after the battery's
@@ -154,13 +187,23 @@ battery_ids! {
 impl Channel {
     /// The channel of an id, none when this version doesn't know it: see [`Channel::custom`]
     pub fn from_id(id: &str) -> Option<Channel> {
+        if ABANDONED.contains(&id) {
+            return None;
+        }
         FIXED
             .iter()
             .copied()
             .find(|channel| channel.id() == id)
             .or_else(|| battery(id))
+            .or_else(|| numbered(id))
     }
 }
+
+/// The ids of channels abandoned: never given again, to this version's channels nor to others
+pub(crate) const ABANDONED: &[&str] = &[
+    // The records of `traffic` tell how many aircraft there are
+    "traffic_count",
+];
 
 fn battery(id: &str) -> Option<Channel> {
     let rest = id.strip_prefix("battery_")?;
@@ -181,6 +224,21 @@ fn battery(id: &str) -> Option<Channel> {
         .or_else(cell)?;
     // One way only to write a number: `battery_01_voltage` isn't an id
     Some(Channel::Battery(battery, channel)).filter(|channel| channel.id() == id)
+}
+
+/// A motor's or a servo's channel, from 1 to 255
+fn numbered(id: &str) -> Option<Channel> {
+    let (device, rest) = id.split_once('_')?;
+    let (number, channel) = rest.split_once('_')?;
+    let number: u8 = number.parse().ok().filter(|n| *n > 0)?;
+    let channel = match (device, channel) {
+        ("motor", "output") => Channel::Motor(number, MotorChannel::Output),
+        ("motor", "rpm") => Channel::Motor(number, MotorChannel::Rpm),
+        ("servo", "output") => Channel::Servo(number),
+        _ => return None,
+    };
+    // One way only to write a number: `motor_01_output` isn't an id
+    Some(channel).filter(|channel| channel.id() == id)
 }
 
 #[cfg(test)]
@@ -235,7 +293,7 @@ mod tests {
         Obstacle(Right) = obstacle_right
         Obstacle(Up) = obstacle_up
         Obstacle(Down) = obstacle_down
-        TrafficCount = traffic_count
+        abandoned = traffic_count
         Traffic = traffic
         FlightMode = flight_mode
         ReturnHomeStatus = return_home_status
@@ -276,7 +334,7 @@ mod tests {
         Derived(GroundHeight) = ground_height_above_takeoff
         Derived(DistanceToTakeoff) = distance_to_takeoff
         Derived(DistanceToPilot) = distance_to_pilot
-        Derived(YawRate) = yaw_rate
+        Rate(Yaw) = yaw_rate
         Battery(Total, ChargeLevel) = battery_charge_level
         Battery(Total, Voltage) = battery_voltage
         Battery(Total, Current) = battery_current
@@ -290,6 +348,37 @@ mod tests {
         Battery(Total, LandTime) = battery_time_to_land
         Battery(Total, LowThreshold) = battery_low_threshold
         Battery(Total, CriticalThreshold) = battery_critical_threshold
+        Events = events
+        Phase = phase
+        Rate(Roll) = roll_rate
+        Rate(Pitch) = pitch_rate
+        RateSetpoint(Roll) = roll_rate_setpoint
+        RateSetpoint(Pitch) = pitch_rate_setpoint
+        RateSetpoint(Yaw) = yaw_rate_setpoint
+        RateUnfiltered(Roll) = roll_rate_unfiltered
+        RateUnfiltered(Pitch) = pitch_rate_unfiltered
+        RateUnfiltered(Yaw) = yaw_rate_unfiltered
+        Pid(P, Roll) = pid_p_roll
+        Pid(P, Pitch) = pid_p_pitch
+        Pid(P, Yaw) = pid_p_yaw
+        Pid(I, Roll) = pid_i_roll
+        Pid(I, Pitch) = pid_i_pitch
+        Pid(I, Yaw) = pid_i_yaw
+        Pid(D, Roll) = pid_d_roll
+        Pid(D, Pitch) = pid_d_pitch
+        Pid(D, Yaw) = pid_d_yaw
+        Pid(F, Roll) = pid_f_roll
+        Pid(F, Pitch) = pid_f_pitch
+        Pid(F, Yaw) = pid_f_yaw
+        Pid(S, Roll) = pid_s_roll
+        Pid(S, Pitch) = pid_s_pitch
+        Pid(S, Yaw) = pid_s_yaw
+        Acceleration(Front) = acceleration_front
+        Acceleration(Right) = acceleration_right
+        Acceleration(Up) = acceleration_up
+        PidSum(Roll) = pid_sum_roll
+        PidSum(Pitch) = pid_sum_pitch
+        PidSum(Yaw) = pid_sum_yaw
     ";
 
     #[test]
@@ -304,23 +393,39 @@ mod tests {
             )
             .map(|channel| format!("{channel:?} = {}", channel.id()))
             .collect();
-        for frozen in FROZEN.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let lines = FROZEN.lines().map(str::trim).filter(|l| !l.is_empty());
+        let (abandoned, frozen): (Vec<&str>, Vec<&str>) =
+            lines.partition(|line| line.starts_with("abandoned = "));
+        for frozen in &frozen {
             assert!(
                 ids.iter().any(|id| id == frozen),
                 "`{frozen}` changed or went: the files that have it would no longer be read"
             );
         }
-        let frozen = FROZEN.lines().filter(|l| !l.trim().is_empty()).count();
-        assert_eq!(ids.len(), frozen, "a new channel: add its id to FROZEN");
+        assert_eq!(
+            ids.len(),
+            frozen.len(),
+            "a new channel: add its id to FROZEN"
+        );
+        // An abandoned id is never given again
+        for line in abandoned {
+            let id = line.trim_start_matches("abandoned = ");
+            assert!(ABANDONED.contains(&id), "{id}");
+            assert_eq!(Channel::from_id(id), None, "{id}");
+            assert!(!ids.iter().any(|known| known.ends_with(&format!(" = {id}"))));
+        }
     }
 
     #[test]
-    fn the_readme_has_every_channel() {
-        let readme = include_str!("../../README.md");
+    fn the_specification_has_every_channel() {
+        let specification = include_str!("../../../../REFLY_FORMAT.md");
         let ids = FIXED.iter().map(Channel::id);
         for id in ids.chain(BATTERY.iter().map(|&channel| battery_id(channel))) {
             let line = format!("\n| `{id}` |");
-            assert!(readme.contains(&line), "`{id}` isn't in the README");
+            assert!(
+                specification.contains(&line),
+                "`{id}` isn't in the specification"
+            );
         }
     }
 
@@ -338,8 +443,15 @@ mod tests {
                     ])
                     .map(move |channel| Channel::Battery(battery, channel))
             });
+        let devices = [1, 8, 255].into_iter().flat_map(|n| {
+            [
+                Channel::Motor(n, MotorChannel::Output),
+                Channel::Motor(n, MotorChannel::Rpm),
+                Channel::Servo(n),
+            ]
+        });
         let mut seen = std::collections::BTreeSet::new();
-        for channel in FIXED.iter().copied().chain(cells) {
+        for channel in FIXED.iter().copied().chain(cells).chain(devices) {
             let id = channel.id();
             assert_eq!(Channel::from_id(&id), Some(channel), "{id}");
             assert!(seen.insert(id.clone()), "{id} is given twice");
@@ -365,6 +477,12 @@ mod tests {
             "battery_1_cell_03_voltage",
             "battery_1",
             "battery__voltage",
+            "motor_0_output",
+            "motor_01_output",
+            "motor_256_rpm",
+            "motor_1_speed",
+            "servo_1",
+            "servo_1_rpm",
             "radar_height",
         ] {
             assert_eq!(Channel::from_id(id), None, "{id}");

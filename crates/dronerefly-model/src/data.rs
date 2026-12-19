@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Quantity;
 
-/// The values of a sampled channel, one per frame. Missing values are NaN.
+/// The values of a sampled channel, one per record of its stream. Missing values are NaN.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub enum Series {
     F32(Vec<f32>),
@@ -24,7 +24,7 @@ impl Series {
         self.len() == 0
     }
 
-    /// The value of a frame, NaN when missing or out of range
+    /// The value of a record, NaN when missing or out of range
     pub fn get(&self, i: usize) -> f64 {
         match self {
             Series::F32(values) => values.get(i).map_or(f64::NAN, |v| f64::from(*v)),
@@ -51,6 +51,14 @@ impl Series {
     }
 
     /// Whether at least one value isn't missing
+    /// One value in two, from the first
+    pub fn every_other(&self) -> Series {
+        match self {
+            Series::F32(values) => Series::F32(values.iter().copied().step_by(2).collect()),
+            Series::F64(values) => Series::F64(values.iter().copied().step_by(2).collect()),
+        }
+    }
+
     pub fn has_values(&self) -> bool {
         self.iter().any(|v| !v.is_nan())
     }
@@ -111,20 +119,22 @@ pub enum StateCategory {
     Other,
 }
 
-/// The changes of a state channel
+/// The changes of a state channel, at their times
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct States {
-    /// Frame where the value starts, and its index in `values`
-    pub transitions: Vec<(u32, u16)>,
+    /// Time each value starts, in seconds since the flight's time 0, in order
+    pub t: Vec<f64>,
+    /// The index in `values` of the value that starts at each time
+    pub changes: Vec<u16>,
     pub values: Vec<StateValue>,
 }
 
 impl States {
-    /// The transitions of one value per frame
-    pub fn from_frames(values: impl IntoIterator<Item = StateValue>) -> Self {
+    /// The changes of one value per frame, at the times of the frames
+    pub fn from_frames(t: &[f64], values: impl IntoIterator<Item = StateValue>) -> Self {
         let mut states = States::default();
         let mut last: Option<u16> = None;
-        for (frame, value) in values.into_iter().enumerate() {
+        for (&time, value) in t.iter().zip(values) {
             let index = match states.values.iter().position(|v| *v == value) {
                 Some(index) => index as u16,
                 None => {
@@ -133,39 +143,39 @@ impl States {
                 }
             };
             if last != Some(index) {
-                states.transitions.push((frame as u32, index));
+                states.t.push(time);
+                states.changes.push(index);
                 last = Some(index);
             }
         }
         states
     }
 
-    /// The value at a frame: the last change at or before it
-    pub fn at_frame(&self, frame: usize) -> Option<&StateValue> {
-        let i = self
-            .transitions
-            .partition_point(|(start, _)| *start as usize <= frame)
-            .checked_sub(1)?;
-        self.values.get(self.transitions[i].1 as usize)
+    /// The value at a time: the last change at or before it, none before the first
+    pub fn at(&self, t: f64) -> Option<&StateValue> {
+        let i = self.t.partition_point(|&start| start <= t).checked_sub(1)?;
+        self.values.get(usize::from(self.changes[i]))
     }
 
-    /// The runs of the same value: first frame, end frame (excluded), value
-    pub fn runs(&self, frames: usize) -> impl Iterator<Item = (usize, usize, &StateValue)> {
-        self.transitions
-            .iter()
-            .enumerate()
-            .map(move |(i, (start, value))| {
-                let end = self
-                    .transitions
-                    .get(i + 1)
-                    .map_or(frames, |(next, _)| *next as usize);
-                (*start as usize, end, &self.values[*value as usize])
-            })
+    /// The runs of the same value, the last one to `end`: start, end and value
+    pub fn runs(&self, end: f64) -> impl Iterator<Item = (f64, f64, &StateValue)> {
+        (0..self.t.len()).map(move |i| {
+            let until = self.t.get(i + 1).copied().unwrap_or(end.max(self.t[i]));
+            (self.t[i], until, &self.values[usize::from(self.changes[i])])
+        })
     }
 
     /// Whether the value is ever something else than the first one
-    pub fn changes(&self) -> bool {
-        self.transitions.len() > 1
+    pub fn varies(&self) -> bool {
+        self.t.len() > 1
+    }
+
+    pub fn len(&self) -> usize {
+        self.t.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.t.is_empty()
     }
 }
 
@@ -173,7 +183,7 @@ impl States {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(from = "EventFields", into = "EventFields")]
 pub struct Event {
-    /// Seconds since the first frame
+    /// Seconds since the flight's time 0
     pub t: f64,
     pub kind: EventKind,
     pub severity: Severity,
@@ -290,7 +300,7 @@ pub enum EventKind {
     Farthest,
     /// The aircraft flying without its GNSS position
     GnssUnused,
-    /// Frames missing in the air: the app lost the aircraft's signal
+    /// Nothing recorded in the air, in a log an app recorded: it lost the aircraft's signal
     SignalLost,
     /// What the aircraft did by itself: return home or land on a low battery, a lost signal, a
     /// failure; the message tells which
@@ -319,19 +329,28 @@ mod tests {
 
     #[test]
     fn states_keep_only_the_changes() {
-        let states = States::from_frames(["A", "A", "B", "B", "A"].map(mode));
+        let t = [0.0, 1.0, 2.0, 3.0, 4.0];
+        let states = States::from_frames(&t, ["A", "A", "B", "B", "A"].map(mode));
 
-        assert_eq!(states.transitions, [(0, 0), (2, 1), (4, 0)]);
+        assert_eq!(
+            (states.t.as_slice(), states.changes.as_slice()),
+            (&[0.0, 2.0, 4.0][..], &[0, 1, 0][..])
+        );
         assert_eq!(states.values.len(), 2);
-        assert_eq!(states.at_frame(3).unwrap().label, "B");
-        assert_eq!(states.at_frame(9).unwrap().label, "A");
+        assert_eq!(states.at(-1.0), None);
+        assert_eq!(states.at(3.5).unwrap().label, "B");
+        assert_eq!(states.at(9.0).unwrap().label, "A");
         let runs: Vec<_> = states
-            .runs(5)
+            .runs(5.0)
             .map(|(a, b, v)| (a, b, v.label.clone()))
             .collect();
         assert_eq!(
             runs,
-            [(0, 2, "A".into()), (2, 4, "B".into()), (4, 5, "A".into())]
+            [
+                (0.0, 2.0, "A".into()),
+                (2.0, 4.0, "B".into()),
+                (4.0, 5.0, "A".into())
+            ]
         );
     }
 

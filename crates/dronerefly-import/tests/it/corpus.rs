@@ -102,10 +102,13 @@ fn corpus() {
         // Built again from its own data, as from a file: nothing more, nothing less
         let again = FlightLog::try_new(log.data()).unwrap();
         check(
-            again.series.keys().eq(log.series.keys()) && again.computed == log.computed,
+            again.channels().eq(log.channels()) && again.computed() == log.computed(),
             "other channels when built again",
         );
-        check(again.events == log.events, "other events when built again");
+        check(
+            again.events() == log.events(),
+            "other events when built again",
+        );
         check(
             again.summary == log.summary,
             "other summary when built again",
@@ -139,7 +142,7 @@ fn corpus() {
             "cells": cells,
             "yaw": yaw_response(&log),
             "efficiency": efficiency(&log),
-            "events": log.events.iter().fold(std::collections::BTreeMap::new(), |mut counts, e| {
+            "events": log.events().iter().fold(std::collections::BTreeMap::new(), |mut counts, e| {
                 *counts.entry(format!("{:?}", e.kind)).or_insert(0) += 1;
                 counts
             }),

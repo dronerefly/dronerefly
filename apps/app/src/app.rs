@@ -869,9 +869,10 @@ impl eframe::App for ViewerApp {
             if std::env::var_os("VIEWER_EVENTS").is_some() {
                 eprintln!("{event:?}");
             }
-            if let Event::ExportRequested { channels } = event {
+            if let Event::ExportRequested { channels, rows } = event {
                 self.make(Export {
                     channels: Some(channels),
+                    rows,
                     ..Export::new(Format::Csv)
                 });
             }

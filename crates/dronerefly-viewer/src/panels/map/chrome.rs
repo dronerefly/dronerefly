@@ -655,7 +655,7 @@ impl Present {
         let battery = |channel| has(Channel::Battery(BatteryId::Total, channel));
         Present {
             values: Vec::new(),
-            photos: flight.events.iter().any(|e| e.kind == EventKind::Photo),
+            photos: flight.events().iter().any(|e| e.kind == EventKind::Photo),
             // Those drawn around the aircraft
             obstacles: [
                 Direction::Front,
@@ -665,7 +665,7 @@ impl Present {
             ]
             .into_iter()
             .any(|direction| has(Channel::Obstacle(direction))),
-            traffic: !flight.traffic.is_empty(),
+            traffic: !flight.traffic().is_empty(),
             // As its bar, which needs more than the charge
             battery: battery(BatteryChannel::ChargeLevel)
                 && [
@@ -1836,37 +1836,40 @@ mod tests {
 
     #[test]
     fn the_layers_know_what_the_flight_has() {
-        use dronerefly_model::{Event, EventOrigin, FlightData, Series, Severity, Timeline};
+        use dronerefly_model::{Event, EventOrigin, FlightData, Frames, LogMeta, Series, Severity};
 
         let none = Present::in_flight(&FlightLog::new(FlightData::default()));
         assert!(!none.photos && !none.obstacles && !none.traffic);
         assert!(!none.battery && !none.attitude && !none.gimbal && !none.sticks);
 
         let values = |value| Series::F32(vec![value; 2]);
-        let present = Present::in_flight(&FlightLog::new(FlightData {
-            timeline: Timeline::new(None, vec![0.0, 1.0]),
-            series: [
-                (Channel::Obstacle(Direction::Left), values(5.0)),
-                // Sent, and never known
-                (Channel::Gimbal(Angle::Pitch), values(f32::NAN)),
-                // The charge alone makes no bar
-                (
-                    Channel::Battery(BatteryId::Total, BatteryChannel::ChargeLevel),
-                    values(80.0),
-                ),
-            ]
-            .into(),
-            events: vec![Event {
-                t: 0.5,
-                kind: EventKind::Photo,
-                severity: Severity::Info,
-                message: None,
-                value: None,
-                count: 1,
-                origin: EventOrigin::Recorded,
-            }],
-            ..FlightData::default()
-        }));
+        let present = Present::in_flight(&FlightLog::new(FlightData::from_frames(
+            LogMeta::default(),
+            Frames {
+                t: vec![0.0, 1.0],
+                series: [
+                    (Channel::Obstacle(Direction::Left), values(5.0)),
+                    // Sent, and never known
+                    (Channel::Gimbal(Angle::Pitch), values(f32::NAN)),
+                    // The charge alone makes no bar
+                    (
+                        Channel::Battery(BatteryId::Total, BatteryChannel::ChargeLevel),
+                        values(80.0),
+                    ),
+                ]
+                .into(),
+                events: vec![Event {
+                    t: 0.5,
+                    kind: EventKind::Photo,
+                    severity: Severity::Info,
+                    message: None,
+                    value: None,
+                    count: 1,
+                    origin: EventOrigin::Recorded,
+                }],
+                ..Frames::default()
+            },
+        )));
         assert!(present.photos && present.obstacles);
         assert!(!present.gimbal && !present.battery);
     }
@@ -1907,20 +1910,23 @@ mod tests {
 
     #[test]
     fn the_legend_names_what_the_track_shows_and_a_click_on_it_opens_the_list() {
-        use dronerefly_model::{Channel, FlightData, FlightLog, Series, Timeline};
+        use dronerefly_model::{Channel, FlightData, FlightLog, Frames, LogMeta, Series};
         use std::sync::Arc;
 
         let series = |values: [f32; 4]| Series::F32(values.to_vec());
-        let flight = Arc::new(FlightLog::new(FlightData {
-            timeline: Timeline::new(None, vec![0.0, 1.0, 2.0, 3.0]),
-            series: [
-                (Channel::Latitude, series([45.0, 45.001, 45.002, 45.003])),
-                (Channel::Longitude, series([6.0; 4])),
-                (Channel::HorizontalSpeed, series([0.0, 4.0, 8.0, 2.0])),
-            ]
-            .into(),
-            ..FlightData::default()
-        }));
+        let flight = Arc::new(FlightLog::new(FlightData::from_frames(
+            LogMeta::default(),
+            Frames {
+                t: vec![0.0, 1.0, 2.0, 3.0],
+                series: [
+                    (Channel::Latitude, series([45.0, 45.001, 45.002, 45.003])),
+                    (Channel::Longitude, series([6.0; 4])),
+                    (Channel::HorizontalSpeed, series([0.0, 4.0, 8.0, 2.0])),
+                ]
+                .into(),
+                ..Frames::default()
+            },
+        )));
         let ctx = egui::Context::default();
         let mut view = MapView::new(&ctx, &MapSources::none());
         // Asked for the radio link, which this flight has nothing of: by the speed
@@ -1986,23 +1992,26 @@ mod tests {
 
     #[test]
     fn the_compass_and_the_legend_leave_the_line_of_the_telemetry_together() {
-        use dronerefly_model::{Angle, Channel, FlightData, FlightLog, Series, Timeline};
+        use dronerefly_model::{Angle, Channel, FlightData, FlightLog, Frames, LogMeta, Series};
         use std::sync::Arc;
 
         let series = |values: [f32; 4]| Series::F32(values.to_vec());
-        let flight = Arc::new(FlightLog::new(FlightData {
-            timeline: Timeline::new(None, vec![0.0, 1.0, 2.0, 3.0]),
-            series: [
-                (Channel::Latitude, series([45.0, 45.001, 45.002, 45.003])),
-                (Channel::Longitude, series([6.0; 4])),
-                (Channel::HorizontalSpeed, series([0.0, 4.0, 8.0, 2.0])),
-                (Channel::Attitude(Angle::Pitch), series([0.0; 4])),
-                (Channel::Attitude(Angle::Roll), series([0.0; 4])),
-                (Channel::Attitude(Angle::Yaw), series([0.0; 4])),
-            ]
-            .into(),
-            ..FlightData::default()
-        }));
+        let flight = Arc::new(FlightLog::new(FlightData::from_frames(
+            LogMeta::default(),
+            Frames {
+                t: vec![0.0, 1.0, 2.0, 3.0],
+                series: [
+                    (Channel::Latitude, series([45.0, 45.001, 45.002, 45.003])),
+                    (Channel::Longitude, series([6.0; 4])),
+                    (Channel::HorizontalSpeed, series([0.0, 4.0, 8.0, 2.0])),
+                    (Channel::Attitude(Angle::Pitch), series([0.0; 4])),
+                    (Channel::Attitude(Angle::Roll), series([0.0; 4])),
+                    (Channel::Attitude(Angle::Yaw), series([0.0; 4])),
+                ]
+                .into(),
+                ..Frames::default()
+            },
+        )));
         let ctx = egui::Context::default();
         let mut view = MapView::new(&ctx, &MapSources::none());
         view.track = Some(super::super::Track::new(&flight, None, ColorBy::Speed));
@@ -2063,24 +2072,29 @@ mod tests {
 
     #[test]
     fn a_low_map_keeps_the_telemetry_alone_and_a_narrow_one_the_legend_with_it() {
-        use dronerefly_model::{Angle, Channel, FlightData, FlightLog, Series, Stick, Timeline};
+        use dronerefly_model::{
+            Angle, Channel, FlightData, FlightLog, Frames, LogMeta, Series, Stick,
+        };
         use std::sync::Arc;
 
         let series = |values: [f32; 4]| Series::F32(values.to_vec());
-        let flight = Arc::new(FlightLog::new(FlightData {
-            timeline: Timeline::new(None, vec![0.0, 1.0, 2.0, 3.0]),
-            series: [
-                (Channel::Latitude, series([45.0, 45.001, 45.002, 45.003])),
-                (Channel::Longitude, series([6.0; 4])),
-                (Channel::HorizontalSpeed, series([0.0, 4.0, 8.0, 2.0])),
-                (Channel::Attitude(Angle::Pitch), series([0.0; 4])),
-                (Channel::Attitude(Angle::Roll), series([0.0; 4])),
-                (Channel::Attitude(Angle::Yaw), series([0.0; 4])),
-                (Channel::Stick(Stick::Yaw), series([0.0, 0.5, -0.5, 0.0])),
-            ]
-            .into(),
-            ..FlightData::default()
-        }));
+        let flight = Arc::new(FlightLog::new(FlightData::from_frames(
+            LogMeta::default(),
+            Frames {
+                t: vec![0.0, 1.0, 2.0, 3.0],
+                series: [
+                    (Channel::Latitude, series([45.0, 45.001, 45.002, 45.003])),
+                    (Channel::Longitude, series([6.0; 4])),
+                    (Channel::HorizontalSpeed, series([0.0, 4.0, 8.0, 2.0])),
+                    (Channel::Attitude(Angle::Pitch), series([0.0; 4])),
+                    (Channel::Attitude(Angle::Roll), series([0.0; 4])),
+                    (Channel::Attitude(Angle::Yaw), series([0.0; 4])),
+                    (Channel::Stick(Stick::Yaw), series([0.0, 0.5, -0.5, 0.0])),
+                ]
+                .into(),
+                ..Frames::default()
+            },
+        )));
         let ctx = egui::Context::default();
         let mut view = MapView::new(&ctx, &MapSources::none());
         view.track = Some(super::super::Track::new(&flight, None, ColorBy::Speed));

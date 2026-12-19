@@ -20,7 +20,7 @@ pub use rrd::RrdExporter;
 pub(crate) mod tests {
     use std::collections::BTreeMap;
 
-    use dronerefly_model::{Axis, Channel, FlightData, FlightLog, Series, Timeline};
+    use dronerefly_model::{Axis, Channel, FlightData, FlightLog, Frames, LogMeta, Series};
 
     /// A flight of positions (latitude, longitude, time), 0, 0 for no position, at 152.25 m above
     /// sea level and 5 m/s
@@ -47,13 +47,14 @@ pub(crate) mod tests {
             (Channel::Velocity(Axis::North), constant(3.0)),
             (Channel::Velocity(Axis::East), constant(-4.0)),
         ]);
-        FlightLog::new(FlightData {
-            timeline: Timeline::new(
-                start.map(|start| start.parse().unwrap()),
-                points.iter().map(|p| p.2).collect(),
-            ),
-            series,
-            ..FlightData::default()
-        })
+        FlightLog::new(FlightData::from_frames(
+            LogMeta::default(),
+            Frames {
+                start: start.map(|start| start.parse().unwrap()),
+                t: points.iter().map(|p| p.2).collect(),
+                series,
+                ..Frames::default()
+            },
+        ))
     }
 }

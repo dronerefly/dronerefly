@@ -33,6 +33,9 @@ pub enum Channel {
     VerticalSpeed,
     /// Degrees clockwise from north, NaN when the aircraft doesn't move
     DirectionOfTravel,
+    /// Degrees per second the aircraft turns about its own axes, as the gyro measures it
+    /// filtered: roll right, pitch nose up, yaw clockwise positive
+    Rate(Angle),
 
     // Attitude
     /// Degrees, yaw clockwise from north in 0–360
@@ -84,10 +87,27 @@ pub enum Channel {
     // Obstacles
     /// Meters to the nearest obstacle, NaN out of range
     Obstacle(Direction),
-    /// Aircraft around the drone it receives, from the last report while it holds
-    TrafficCount,
     /// The aircraft around themselves, each with its position: see [`crate::Traffic`]
     Traffic,
+    /// What happened at instants: see [`crate::Event`]
+    Events,
+
+    // Tuning
+    /// Degrees per second the flight controller asks for, in the axes of [`Channel::Rate`]
+    RateSetpoint(Angle),
+    /// Degrees per second of the gyro before its filters, in the axes of [`Channel::Rate`]
+    RateUnfiltered(Angle),
+    /// Percent of the full output, a term of the PID controller of an axis
+    Pid(Term, Angle),
+    /// Percent of the full output, the terms of an axis added up, before the controller holds
+    /// their sum within its limit
+    PidSum(Angle),
+    /// A motor, numbered from 1
+    Motor(u8, MotorChannel),
+    /// From -1 to 1, what a servo is asked for, numbered from 1
+    Servo(u8),
+    /// Meters per second squared as the accelerometer measures them: 9.81 up at rest
+    Acceleration(BodyAxis),
 
     // States
     FlightMode,
@@ -111,6 +131,8 @@ pub enum Channel {
     /// What the aircraft does when it loses the remote, as set
     SignalLostAction,
     Flag(Flag),
+    /// On the ground, in flight or returning home: always computed, see [`crate::Phase`]
+    Phase,
 
     /// Computed from other channels when the model is built
     Derived(Derived),
@@ -195,6 +217,37 @@ pub enum Link {
     Overall,
 }
 
+/// A term of a PID controller
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub enum Term {
+    /// Proportional to the error
+    P,
+    /// Of the error over time
+    I,
+    /// Of the change of the measure
+    D,
+    /// Feedforward: of the change of the setpoint
+    F,
+    /// Of the setpoint itself, on flying wings
+    S,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub enum MotorChannel {
+    /// Percent, from 0 to 100: what the motor is asked for
+    Output,
+    /// Revolutions per minute
+    Rpm,
+}
+
+/// The aircraft's own axes
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub enum BodyAxis {
+    Front,
+    Right,
+    Up,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub enum RtkChannel {
     /// Meters, standard deviation
@@ -256,8 +309,6 @@ pub enum Derived {
     DistanceToTakeoff,
     /// Meters, horizontal, from the pilot's device
     DistanceToPilot,
-    /// Degrees per second the heading turns, clockwise positive
-    YawRate,
 }
 
 /// A name of the code in words: `CompassError` is "Compass error"
@@ -288,6 +339,10 @@ pub enum Quantity {
     Angle,
     /// Degrees per second
     AngularSpeed,
+    /// Revolutions per minute
+    RotationSpeed,
+    /// Meters per second squared
+    Acceleration,
     /// Volts
     Voltage,
     /// Amperes
@@ -323,6 +378,8 @@ impl Quantity {
             Quantity::Length => "m",
             Quantity::Speed => "m/s",
             Quantity::AngularSpeed => "°/s",
+            Quantity::RotationSpeed => "rpm",
+            Quantity::Acceleration => "m/s²",
             Quantity::Voltage => "V",
             Quantity::Current => "A",
             Quantity::Temperature => "°C",
@@ -341,11 +398,13 @@ impl Quantity {
 
     /// What an event's value measures, from its unit in a file
     pub fn from_unit(unit: &str) -> Quantity {
-        const MEASURES: [Quantity; 12] = [
+        const MEASURES: [Quantity; 14] = [
             Quantity::Length,
             Quantity::Speed,
             Quantity::Angle,
             Quantity::AngularSpeed,
+            Quantity::RotationSpeed,
+            Quantity::Acceleration,
             Quantity::Voltage,
             Quantity::Current,
             Quantity::Temperature,
@@ -370,12 +429,12 @@ impl Quantity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChannelKind {
-    /// One value per frame, interpolated between frames
+    /// One value per record of its stream, interpolated between records
     Sampled,
     /// A value that holds until the next change
     State,
-    /// Any number of records at a time, each with several fields, at times of their own: kept as
-    /// the type of the channel, [`crate::FlightLog::traffic`]
+    /// Any number of records at a time, each with several fields, at times of their own: see
+    /// [`crate::Records`]
     Records,
 }
 
@@ -426,14 +485,19 @@ impl Channel {
             },
             Stick(_) => (Quantity::Ratio, 2),
             Signal(_) => (Quantity::Percent, 0),
-            Satellites | GnssSignalLevel | TrafficCount => (Quantity::Count, 0),
+            Satellites | GnssSignalLevel => (Quantity::Count, 0),
             Rtk(RtkChannel::Satellites) => (Quantity::Count, 0),
             Rtk(_) => (Quantity::Length, 3),
             Obstacle(_) => (Quantity::Length, 1),
             Derived(self::Derived::Speed3d) => (Quantity::Speed, 1),
             Derived(self::Derived::BatteryPower) => (Quantity::Power, 0),
             Derived(self::Derived::EnergyUsed) => (Quantity::Energy, 2),
-            Derived(self::Derived::YawRate) => (Quantity::AngularSpeed, 0),
+            Rate(_) | RateSetpoint(_) | RateUnfiltered(_) => (Quantity::AngularSpeed, 1),
+            Pid(..) | PidSum(_) => (Quantity::Percent, 1),
+            Motor(_, MotorChannel::Output) => (Quantity::Percent, 1),
+            Motor(_, MotorChannel::Rpm) => (Quantity::RotationSpeed, 0),
+            Servo(_) => (Quantity::Ratio, 2),
+            Acceleration(_) => (Quantity::Acceleration, 2),
             Derived(
                 self::Derived::HeightAboveGround
                 | self::Derived::GroundHeight
@@ -442,10 +506,10 @@ impl Channel {
             ) => (Quantity::Length, 1),
             FlightMode | ReturnHomeStatus | MotorsOn | OnGround | GimbalMode | CameraRecording
             | RemoteModeSwitch | PositionSource | RtkSolution | GnssUnused | MotorStartFailure
-            | MotorFailure | CameraStorageState | SignalLostAction | Flag(_) => {
+            | MotorFailure | CameraStorageState | SignalLostAction | Flag(_) | Phase => {
                 (Quantity::State, 0)
             }
-            Traffic => (Quantity::Records, 0),
+            Traffic | Events => (Quantity::Records, 0),
             Custom(channel) => match channel.kind() {
                 ChannelKind::Sampled => (Quantity::Other, 2),
                 ChannelKind::State => (Quantity::State, 0),
@@ -534,8 +598,8 @@ impl Channel {
             Rtk(RtkChannel::AltitudeDeviation) => "RTK altitude deviation".into(),
             Rtk(RtkChannel::Satellites) => "RTK satellites".into(),
             WindSpeed => "Wind speed".into(),
-            TrafficCount => "Nearby aircraft".into(),
             Traffic => "Traffic".into(),
+            Events => "Events".into(),
             Obstacle(direction) => format!("Obstacle {}", format!("{direction:?}").to_lowercase()),
             FlightMode => "Flight mode".into(),
             ReturnHomeStatus => "Return home status".into(),
@@ -553,6 +617,7 @@ impl Channel {
             CameraStorageState => "Camera storage".into(),
             SignalLostAction => "Signal lost action".into(),
             Flag(flag) => words(&format!("{flag:?}")),
+            Phase => "Phase".into(),
             Derived(self::Derived::Speed3d) => "3D speed".into(),
             Derived(self::Derived::BatteryPower) => "Battery power".into(),
             Derived(self::Derived::EnergyUsed) => "Energy used".into(),
@@ -560,7 +625,24 @@ impl Channel {
             Derived(self::Derived::GroundHeight) => "Ground height above takeoff".into(),
             Derived(self::Derived::DistanceToTakeoff) => "Distance to takeoff".into(),
             Derived(self::Derived::DistanceToPilot) => "Distance to pilot".into(),
-            Derived(self::Derived::YawRate) => "Yaw rate".into(),
+            Rate(angle) => format!("{angle:?} rate"),
+            RateSetpoint(angle) => format!("{angle:?} rate setpoint"),
+            RateUnfiltered(angle) => format!("{angle:?} rate unfiltered"),
+            Pid(term, angle) => {
+                let term = match term {
+                    Term::P => "P term",
+                    Term::I => "I term",
+                    Term::D => "D term",
+                    Term::F => "feedforward",
+                    Term::S => "S term",
+                };
+                format!("{angle:?} {term}")
+            }
+            PidSum(angle) => format!("{angle:?} PID sum"),
+            Motor(motor, MotorChannel::Output) => format!("Motor {motor} output"),
+            Motor(motor, MotorChannel::Rpm) => format!("Motor {motor} speed"),
+            Servo(servo) => format!("Servo {servo}"),
+            Acceleration(axis) => format!("Acceleration {}", format!("{axis:?}").to_lowercase()),
             Custom(channel) => channel.label().into(),
         }
     }
@@ -643,8 +725,8 @@ impl Channel {
             Rtk(_) => "How precise the RTK position is: its standard deviation.",
             WindSpeed => "The wind's speed, as the aircraft estimates it.",
             WindDirection => "Where the wind comes from, clockwise from north.",
-            TrafficCount => "How many aircraft the drone receives around it, by ADS-B for example.",
             Traffic => "The aircraft the drone receives around it, each with its position, its height and its heading.",
+            Events => "What happened at an instant: a photo, a message of the app, a takeoff…",
             Obstacle(_) => {
                 "How far the nearest obstacle is on this side; empty out of the sensors' range."
             }
@@ -692,6 +774,7 @@ impl Channel {
             Flag(self::Flag::BarometerFailure) => "The barometer failed in the air.",
             Flag(self::Flag::PropellerFellOff) => "A propeller came off.",
             Flag(self::Flag::GimbalStuck) => "The gimbal is stuck.",
+            Phase => "On the ground, in flight or returning home, as worked out from the log.",
             Derived(self::Derived::Speed3d) => {
                 "The speed horizontally and vertically together, computed from the log."
             }
@@ -716,8 +799,28 @@ impl Channel {
             Derived(self::Derived::DistanceToPilot) => {
                 "How far the aircraft is from the pilot's device, horizontally."
             }
-            Derived(self::Derived::YawRate) => {
-                "How fast the nose turns, right positive, computed from the heading."
+            Rate(self::Angle::Roll) => "How fast the aircraft rolls, right positive, from its gyro.",
+            Rate(self::Angle::Pitch) => "How fast the nose rises, negative when it drops, from the gyro.",
+            Rate(self::Angle::Yaw) => {
+                "How fast the nose turns, right positive: from the gyro, else computed from the \
+                 heading."
+            }
+            RateSetpoint(_) => "The rate the flight controller asks for: the gyro follows it.",
+            RateUnfiltered(_) => "The rate the gyro measures before its filters: with its noise.",
+            Pid(Term::P, _) => "The part of the correction proportional to the error.",
+            Pid(Term::I, _) => "The part of the correction that adds up the error over time.",
+            Pid(Term::D, _) => "The part of the correction that damps the change of the rate.",
+            Pid(Term::F, _) => "The part of the correction that follows the sticks as they move.",
+            Pid(Term::S, _) => "The part of the correction proportional to the setpoint, on flying wings.",
+            PidSum(_) => {
+                "The terms added up: the correction the motors are asked for, before the flight \
+                 controller holds it within its limit."
+            }
+            Motor(_, MotorChannel::Output) => "What the flight controller asks of the motor.",
+            Motor(_, MotorChannel::Rpm) => "How fast the motor turns, as its controller reports.",
+            Servo(_) => "What the flight controller asks of the servo, from one end to the other.",
+            Acceleration(_) => {
+                "What the accelerometer measures along this axis of the aircraft: 9.81 up at rest."
             }
             Custom(_) => "A channel this version doesn't know, named by the file.",
         }

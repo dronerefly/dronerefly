@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 use chrono::TimeDelta;
 use dronerefly_model::{
     Aircraft, Angle, App, Axis, BatteryChannel, BatteryId, Channel, ChannelKind, Event, EventKind,
-    EventOrigin, Flag, FlightData, FlightLog, LogMeta, Series, Severity, Source, StateCategory,
-    StateValue, States, Timeline,
+    EventOrigin, Flag, FlightData, FlightLog, Frames, LogMeta, RecordedBy, Series, Severity,
+    Source, StateCategory, StateValue, States, Timeline,
 };
 use serde_json::Value;
 
@@ -66,22 +66,22 @@ impl Importer for ParrotImporter {
         });
         let table = Table::from_names(names, rows)?;
 
-        let mut timeline = table.timeline();
+        let (_, timeline) = table.timeline();
         let date = about["date"].as_str().and_then(zoned_date);
         let first = table.times()[0];
-        timeline.start = date.map(|date| date.to_utc() + TimeDelta::milliseconds(first as i64));
-        FlightLog::try_new(FlightData {
-            meta: LogMeta {
-                utc_offset: date.as_ref().and_then(utc_offset),
-                ..meta(&about, self.format())
-            },
+        let meta = LogMeta {
+            utc_offset: date.as_ref().and_then(utc_offset),
+            ..meta(&about, self.format())
+        };
+        let frames = Frames {
+            start: date.map(|date| date.to_utc() + TimeDelta::milliseconds(first as i64)),
             series: series(&table),
-            states: states(&table),
+            states: states(&table, &timeline.t),
             events: events(&table, &timeline),
             traffic: Vec::new(),
-            timeline,
-        })
-        .map_err(parse)
+            t: timeline.t,
+        };
+        FlightLog::try_new(FlightData::from_frames(meta, frames)).map_err(parse)
     }
 }
 
@@ -166,6 +166,7 @@ fn meta(about: &Value, format: &str) -> LogMeta {
             format_version: text("version"),
             importer: IMPORTER.to_owned(),
             sha256: None,
+            recorded_by: Some(RecordedBy::App),
         },
         aircraft: Aircraft {
             name: None,
@@ -274,12 +275,12 @@ fn heights(table: &Table) -> Option<Vec<f64>> {
     Some(heights)
 }
 
-fn states(table: &Table) -> BTreeMap<Channel, States> {
+fn states(table: &Table, t: &[f64]) -> BTreeMap<Channel, States> {
     let mut states = BTreeMap::new();
     if let Some(codes) = table.numbers("flying_state") {
         let mut add = |channel, value: fn(i64) -> StateValue| {
             let values = codes.iter().map(|code| value(*code as i64));
-            states.insert(channel, States::from_frames(values));
+            states.insert(channel, States::from_frames(t, values));
         };
         add(Channel::FlightMode, flight_mode);
         // On the ground, waiting for the pilot to throw it, or its motors starting
@@ -295,7 +296,7 @@ fn states(table: &Table) -> BTreeMap<Channel, States> {
         // On without a cause: the file doesn't tell why
         let values =
             available.map(|available| StateValue::bool(matches!(available, "false" | "0")));
-        states.insert(Channel::GnssUnused, States::from_frames(values));
+        states.insert(Channel::GnssUnused, States::from_frames(t, values));
     }
     if let Some(codes) = table.numbers("alert_state") {
         let flags: [(_, &[f64]); 2] = [
@@ -304,7 +305,7 @@ fn states(table: &Table) -> BTreeMap<Channel, States> {
         ];
         for (flag, alerts) in flags {
             let values = codes.iter().map(|c| StateValue::bool(alerts.contains(c)));
-            states.insert(Channel::Flag(flag), States::from_frames(values));
+            states.insert(Channel::Flag(flag), States::from_frames(t, values));
         }
     }
     states
@@ -480,14 +481,17 @@ mod tests {
         let flight = import(&json(&rows()));
         let at = |channel, t| flight.value_at(channel, t).unwrap();
 
-        assert_eq!(flight.timeline.t, [0.0, 0.5, 1.0, 1.5, 2.0, 2.5]);
+        assert_eq!(
+            flight.main_timeline().unwrap().t,
+            [0.0, 0.5, 1.0, 1.5, 2.0, 2.5]
+        );
         assert_eq!(at(Channel::HeightAboveTakeoff, 1.5), 3.0);
         assert_eq!(at(Channel::Velocity(Axis::North), 1.5), -2.0);
         assert_eq!(at(Channel::Velocity(Axis::East), 1.5), 1.5);
         assert_eq!(at(Channel::HorizontalSpeed, 1.5), 2.5);
         assert_eq!(at(Channel::VerticalSpeed, 1.5), 2.0);
         assert!((at(Channel::Attitude(Angle::Yaw), 1.5) - 274.056).abs() < 0.01);
-        let start = flight.timeline.start.unwrap();
+        let start = flight.start.unwrap();
         assert_eq!(start.to_rfc3339(), "2020-06-01T08:15:01+00:00");
         assert_eq!(flight.meta.utc_offset, Some(7200));
     }
@@ -521,7 +525,10 @@ mod tests {
 
         let (binary, text) = (import(&file), import(&json(&rows())));
 
-        assert_eq!(binary.timeline.t, text.timeline.t);
+        assert_eq!(
+            binary.main_timeline().unwrap().t,
+            text.main_timeline().unwrap().t
+        );
         for channel in [
             Channel::Latitude,
             Channel::HeightAboveTakeoff,
@@ -530,8 +537,11 @@ mod tests {
             let values = |flight: &FlightLog| format!("{:?}", flight.series(channel));
             assert_eq!(values(&binary), values(&text));
         }
-        assert_eq!(binary.events, text.events);
-        assert_eq!(binary.states, text.states);
+        assert_eq!(binary.events(), text.events());
+        assert_eq!(
+            format!("{:?}", binary.streams()),
+            format!("{:?}", text.streams())
+        );
     }
 
     #[test]
@@ -563,7 +573,7 @@ mod tests {
         assert_eq!(state(Channel::GnssUnused, 1.0), "Off");
         assert_eq!(state(Channel::GnssUnused, 1.5), "On");
         let messages: Vec<_> = flight
-            .events
+            .events()
             .iter()
             .filter(|event| event.kind == EventKind::Message)
             .map(|event| (event.t, event.message.as_deref().unwrap()))

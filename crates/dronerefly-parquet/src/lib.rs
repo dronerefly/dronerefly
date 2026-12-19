@@ -1,9 +1,11 @@
 //! The flight file, `.refly`: one flight of the model, in a plain Parquet file that any tool opens.
 //!
-//! A row per frame: its time, a column per channel named by the channel's id, the states as their
-//! labels, and the events and the air traffic as lists on the row of the frame they follow. What is
-//! said once (the metadata, what each column is, the summary) is JSON in the footer, under the keys
-//! `dronerefly.*`.
+//! A row per record of a stream, the rows of a stream together: the column `stream` names it, `t`
+//! is its time, and a column per channel, named by the channel's id, has its value on the rows of
+//! its stream and none elsewhere. A state is written once per change, its new value's label; the
+//! records of the events and the air traffic are structs, a field per field. What is said once (the
+//! metadata, what each column is, the summary) is JSON in the footer, under the keys
+//! `dronerefly.*`. `REFLY_FORMAT.md`, at the root of the repository, specifies it.
 //!
 //! What the model computes is written for other tools, marked `computed` or `derived`, and left out
 //! when the file is read: the model works it out again.
@@ -44,8 +46,8 @@ pub enum FileError {
     },
     #[error("this flight file is too large")]
     TooLarge,
-    #[error("a flight without frames can't be written")]
-    NoFrames,
+    #[error("a flight without records can't be written")]
+    NoRecords,
     #[error("invalid flight file: {0}")]
     Invalid(String),
     #[error("the flight file can't be written: {0}")]

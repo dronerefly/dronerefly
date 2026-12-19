@@ -1,5 +1,6 @@
 //! An export as the user asks for it: a format, and what to put in the file.
 
+use dronerefly_model::table::Rows;
 use dronerefly_model::{Channel, FlightLog};
 
 use crate::Format;
@@ -12,6 +13,8 @@ pub struct Export {
     pub name: Option<String>,
     /// In CSV, only these channels, in this order, those the flight has: all of them with none
     pub channels: Option<Vec<Channel>>,
+    /// In CSV, the rows: every channel at a rate, or one stream as recorded
+    pub rows: Rows,
     /// Whether the serial numbers are in the file, in a flight file and in GeoJSON
     pub serials: bool,
 }
@@ -23,6 +26,7 @@ impl Export {
             format,
             name: None,
             channels: None,
+            rows: Rows::default(),
             serials: true,
         }
     }
@@ -30,9 +34,8 @@ impl Export {
     /// The content of the file of a flight
     pub fn content(&self, flight: &FlightLog) -> Result<Vec<u8>, String> {
         match (self.format, &self.channels) {
-            (Format::Csv, Some(channels)) => {
-                crate::csv_of(flight, Some(channels)).map_err(|error| error.to_string())
-            }
+            (Format::Csv, channels) => crate::csv_of(flight, channels.as_deref(), &self.rows)
+                .map_err(|error| error.to_string()),
             (Format::Refly, _) if !self.serials => {
                 crate::refly(&crate::without_serials(flight)).map_err(|error| error.to_string())
             }

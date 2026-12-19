@@ -220,7 +220,7 @@ impl Flown {
         }
         let shots: Arc<[Shot]> = self
             .log
-            .events
+            .events()
             .iter()
             .filter(|event| event.kind == EventKind::Photo)
             .filter_map(|event| {

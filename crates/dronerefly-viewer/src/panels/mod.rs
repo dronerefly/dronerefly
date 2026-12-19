@@ -19,6 +19,7 @@ mod pyramid;
 pub(crate) mod scene;
 mod states;
 pub(crate) mod sticks;
+pub(crate) mod tuning;
 mod view;
 pub use view::{View, ViewId};
 
@@ -38,6 +39,12 @@ pub enum Pane {
     BatteryDetails,
     /// The frames of the log as a table
     Frames,
+    /// The gyro's noise by frequency, before and after its filters
+    Spectrum,
+    /// The gyro's noise by frequency at each throttle
+    ThrottleNoise,
+    /// How the gyro answers a step of its setpoint, on each axis
+    StepResponse,
     /// Saved by a newer version, or no longer there: for the host to drop
     Unknown,
 }
@@ -54,6 +61,9 @@ impl Pane {
             Pane::Details => "Details",
             Pane::BatteryDetails => "Battery details",
             Pane::Frames => "Frames",
+            Pane::Spectrum => "Gyro spectrum",
+            Pane::ThrottleNoise => "Noise by throttle",
+            Pane::StepResponse => "Step response",
             Pane::Unknown => "Unknown",
         }
     }
@@ -70,6 +80,7 @@ impl Pane {
             Pane::Details => Icon::Info,
             Pane::BatteryDetails => Icon::Battery,
             Pane::Frames => Icon::Table,
+            Pane::Spectrum | Pane::ThrottleNoise | Pane::StepResponse => Icon::Chart,
             Pane::Unknown => Icon::Warning,
         }
     }
@@ -86,6 +97,9 @@ impl Pane {
             Pane::Details => "details".into(),
             Pane::BatteryDetails => "battery_details".into(),
             Pane::Frames => "frames".into(),
+            Pane::Spectrum => "spectrum".into(),
+            Pane::ThrottleNoise => "throttle_noise".into(),
+            Pane::StepResponse => "step_response".into(),
             Pane::Unknown => "unknown".into(),
         }
     }
@@ -96,6 +110,9 @@ impl Pane {
             (Pane::Chart(chart), Some(flight)) => chart.has_data(flight),
             (Pane::Sticks, Some(flight)) => sticks::has_sticks(flight),
             (Pane::Proximity, Some(flight)) => proximity::has_obstacles(flight),
+            (pane @ (Pane::Spectrum | Pane::ThrottleNoise | Pane::StepResponse), Some(flight)) => {
+                tuning::has_data(pane, flight)
+            }
             _ => true,
         }
     }
@@ -112,6 +129,9 @@ impl From<String> for Pane {
             Pane::Details,
             Pane::BatteryDetails,
             Pane::Frames,
+            Pane::Spectrum,
+            Pane::ThrottleNoise,
+            Pane::StepResponse,
         ];
         others
             .into_iter()

@@ -26,12 +26,12 @@ pub mod keychains;
 pub mod litchi;
 #[cfg(feature = "parrot")]
 pub mod parrot;
-#[cfg(any(feature = "ardupilot", feature = "blackbox"))]
-mod sampling;
 #[cfg(feature = "airdata")]
 mod table;
 #[cfg(feature = "time-zones")]
 pub mod time_zone;
+#[cfg(any(feature = "ardupilot", feature = "blackbox"))]
+mod tracks;
 
 #[cfg(feature = "dji-api")]
 pub use keychains::DjiApi;

@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 
 use dronerefly_model::{
     Angle, Axis, BatteryChannel, BatteryId, Channel, Derived, Event, EventKind, EventOrigin,
-    FlightData, FlightLog, LogMeta, Series, Severity, Source, StateCategory, StateValue, States,
-    Stick, Timeline,
+    FlightData, FlightLog, Frames, LogMeta, RecordedBy, Series, Severity, Source, StateCategory,
+    StateValue, States, Stick, Timeline,
 };
 
 use crate::table::{insert, rises, without_zeros, Table};
@@ -49,28 +49,32 @@ impl Importer for AirdataImporter {
 
     fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<FlightLog, ImportError> {
         let table = Table::read(bytes)?;
-        let timeline = table.timeline();
-        let (videos, recording) = videos(&table);
+        let (start, timeline) = table.timeline();
+        let t = &timeline.t;
+        let (videos, recording) = videos(&table, t);
         let mut states = BTreeMap::new();
         states.extend(recording.map(|states| (Channel::CameraRecording, states)));
-        states.extend(flight_modes(&table).map(|states| (Channel::FlightMode, states)));
-        FlightLog::try_new(FlightData {
-            meta: LogMeta {
-                source: Source {
-                    format: self.format().to_owned(),
-                    format_version: None,
-                    importer: IMPORTER.to_owned(),
-                    sha256: None,
-                },
-                ..LogMeta::default()
+        states.extend(flight_modes(&table, t).map(|states| (Channel::FlightMode, states)));
+        let meta = LogMeta {
+            source: Source {
+                format: self.format().to_owned(),
+                format_version: None,
+                importer: IMPORTER.to_owned(),
+                sha256: None,
+                recorded_by: Some(RecordedBy::App),
             },
+            ..LogMeta::default()
+        };
+        let frames = Frames {
+            start,
             series: series(&table),
             states,
             events: events(&table, &timeline, &videos),
             traffic: Vec::new(),
-            timeline,
-        })
-        .map_err(|error| ImportError::Parse(error.to_string()))
+            t: timeline.t,
+        };
+        FlightLog::try_new(FlightData::from_frames(meta, frames))
+            .map_err(|error| ImportError::Parse(error.to_string()))
     }
 }
 
@@ -217,10 +221,10 @@ fn series(table: &Table) -> BTreeMap<Channel, Series> {
 
 /// The rows where a video starts, or the state of the camera: on some flights, the column marks
 /// only the row of the start; on the others it stays on, and tells when the video stops too.
-fn videos(table: &Table) -> (Vec<usize>, Option<States>) {
+fn videos(table: &Table, t: &[f64]) -> (Vec<usize>, Option<States>) {
     let marks = table.marks("isvideo").unwrap_or_default();
     if marks.windows(2).any(|pair| pair == [true, true]) {
-        let states = States::from_frames(marks.into_iter().map(StateValue::bool));
+        let states = States::from_frames(t, marks.into_iter().map(StateValue::bool));
         return (Vec::new(), Some(states));
     }
     (rises(&marks).collect(), None)
@@ -257,7 +261,7 @@ fn events(table: &Table, timeline: &Timeline, videos: &[usize]) -> Vec<Event> {
 
 /// The flight modes; with the number the log has, for one this version has no name for: those
 /// shown under one name are one value
-fn flight_modes(table: &Table) -> Option<States> {
+fn flight_modes(table: &Table, t: &[f64]) -> Option<States> {
     let names = table.texts("flycstate")?;
     if table.texts("flycstate")?.all(str::is_empty) {
         return None;
@@ -272,7 +276,7 @@ fn flight_modes(table: &Table) -> Option<States> {
             _ => mode,
         }
     });
-    Some(States::from_frames(modes))
+    Some(States::from_frames(t, modes))
 }
 
 /// A flight mode from its name in the file, such as `Assisted_Takeoff`: under the name pilots
@@ -386,7 +390,7 @@ mod tests {
     fn the_marks_and_the_messages_are_events_and_the_modes_have_their_category() {
         let flight = import(&format!("{HEADER}\n{ROWS}"));
         let events = flight
-            .events
+            .events()
             .iter()
             .filter(|e| e.origin == EventOrigin::Recorded);
         let events: Vec<_> = events
@@ -443,7 +447,7 @@ mod tests {
              5200,2024-06-01 10:00:00,45,6,3,1024,0,32,Detour\n\
              5100,2024-06-01 10:00:00,45,6,2,1024,0,32,Some_Mode\n",
         );
-        assert_eq!(flight.timeline.t, [0.0, 0.1, 0.2]);
+        assert_eq!(flight.main_timeline().unwrap().t, [0.0, 0.1, 0.2]);
         let speed: Vec<f64> = flight
             .series(Channel::HorizontalSpeed)
             .unwrap()

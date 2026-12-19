@@ -17,10 +17,17 @@ const TOLERANCE: f64 = 0.03;
 const KEPT: [&str; 30] = [
     "drone", "send", "plane-takeoff", "plane-landing", "route", "map",
     "map-pin", "compass", "crosshair", "mountain", "satellite", "signal",
-    "gauge", "activity", "chart-line", "table", "timer", "fan",
-    "battery-full", "zap", "thermometer", "wind", "radar", "gamepad-2",
-    "camera", "video", "triangle-exclamation-point", "wrench", "clipboard-check", "star",
+    "gauge", "activity", "chart-line", "step-response", "table", "timer",
+    "fan", "battery-full", "zap", "thermometer", "wind", "radar",
+    "gamepad-2", "camera", "video", "triangle-exclamation-point", "wrench", "clipboard-check",
 ];
+
+/// Our own icons among them, in the same lines, where Lucide has none: the step response is the
+/// app's icon of the PID tuning (`Icon::Step` of the viewer)
+const OWN: [(&str, &str); 1] = [(
+    "step-response",
+    "3 19 7 19 7 11 10 11;7 19 10 19 10.7 17.4 11.4 13.6 12.1 9.9 12.8 7.5 13.4 7.2 14.1 8.4 14.8 10.3 15.5 12 16.2 12.9 16.9 12.8 17.6 12 18.2 11 18.9 10.3 19.6 10 20.3 10.2 21 10.7",
+)];
 
 /// Writes the icons kept, one per line: its name and its lines, each the x and y of its
 /// points, separated by a tab. A closed line ends where it starts.
@@ -36,6 +43,10 @@ pub fn icons(folder: Option<&str>) -> Result<(), String> {
     let nodes = json("icon-nodes.json")?;
     let mut out = String::new();
     for name in KEPT {
+        if let Some((_, lines)) = OWN.iter().find(|(own, _)| *own == name) {
+            out += &format!("{name}\t{lines}\n");
+            continue;
+        }
         let shapes = nodes[name].as_array().ok_or(format!("no icon {name}"))?;
         let mut lines = Vec::new();
         for shape in shapes {

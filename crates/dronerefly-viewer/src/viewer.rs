@@ -18,6 +18,7 @@ use crate::panels::map::{
     self, Lighting, MapCamera, MapChoices, MapOverlays, MapSources, Maps, Projection, TileServer,
 };
 use crate::panels::scene::platform::ViewerPlatform;
+use crate::panels::tuning;
 use crate::panels::{
     attitude, details, events, proximity, sticks, Pane, View, ViewId, PANEL_MARGIN,
 };
@@ -102,6 +103,8 @@ pub enum Event {
     /// [`ViewerOptions::export`]
     ExportRequested {
         channels: Vec<Channel>,
+        /// The table's rows: every channel at a rate, or one stream as recorded
+        rows: dronerefly_model::table::Rows,
     },
     /// The playhead moved, at most once per frame: seconds since the flight's first frame
     PlayheadChanged {
@@ -135,6 +138,8 @@ pub struct Viewer {
     settings: Settings,
     palettes: theme::Palettes,
     charts: ChartsView,
+    /// What the panels of the tuning worked out, by view
+    tuning: tuning::TuningView,
     /// What the tables of the frames keep, by view
     frames: HashMap<ViewId, FramesView>,
     /// The ground under the open flight, from the elevation tiles
@@ -170,6 +175,7 @@ impl Viewer {
             settings,
             palettes,
             charts: ChartsView::default(),
+            tuning: tuning::TuningView::default(),
             frames: HashMap::new(),
             ground: Ground::new(ViewerPlatform::of(ctx), elevation),
             calls: Vec::new(),
@@ -507,6 +513,13 @@ impl Viewer {
                         self.changed.push(id);
                     }
                 }
+                (
+                    pane @ (Pane::Spectrum | Pane::ThrottleNoise | Pane::StepResponse),
+                    Some(flight),
+                ) => {
+                    let shown = self.charts.time_shown(flight, self.session.playhead());
+                    tuning::ui(ui, &mut self.tuning, id, *pane, flight, shown);
+                }
                 (Pane::Attitude, Some(flight)) => attitude::ui(ui, flight, self.session.playhead()),
                 (Pane::Sticks, Some(flight)) => sticks::ui(ui, flight, self.session.playhead()),
                 (Pane::Proximity, Some(flight)) => {
@@ -549,7 +562,8 @@ impl Viewer {
                         &mut self.calls,
                     );
                     if let Some(channels) = export {
-                        self.events.push(Event::ExportRequested { channels });
+                        let rows = options.rows.clone();
+                        self.events.push(Event::ExportRequested { channels, rows });
                         // For the host to read it
                         self.ctx.request_repaint();
                     }

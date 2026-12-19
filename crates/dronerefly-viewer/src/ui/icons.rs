@@ -56,6 +56,9 @@ pub enum Icon {
     Table,
     /// A tick, for what is done or set
     Check,
+    /// A step and the answer that overshoots it and settles, for the tuning of the flight
+    /// controller
+    Step,
 }
 
 /// Paints `icon` in the square `rect`. A translucent color is first made opaque over the panel
@@ -144,6 +147,31 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(12.5, 12.0), (21.0, 12.0)]),
             line(&[(17.0, 12.0), (17.0, 15.5)]),
             line(&[(20.0, 12.0), (20.0, 15.0)]),
+        ],
+        Icon::Step => vec![
+            // The setpoint, a step up
+            line(&[(3.0, 19.0), (7.0, 19.0), (7.0, 11.0), (10.0, 11.0)]),
+            // The gyro, late, over it then settling
+            line(&[
+                (7.0, 19.0),
+                (10.0, 19.0),
+                (10.7, 17.4),
+                (11.4, 13.6),
+                (12.1, 9.9),
+                (12.8, 7.5),
+                (13.4, 7.2),
+                (14.1, 8.4),
+                (14.8, 10.3),
+                (15.5, 12.0),
+                (16.2, 12.9),
+                (16.9, 12.8),
+                (17.6, 12.0),
+                (18.2, 11.0),
+                (18.9, 10.3),
+                (19.6, 10.0),
+                (20.3, 10.2),
+                (21.0, 10.7),
+            ]),
         ],
         Icon::Settings => vec![
             line(&[(3.0, 6.0), (21.0, 6.0)]),

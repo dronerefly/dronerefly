@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use dji_log_parser::record::osd::FlightMode;
 use dronerefly_model::{
     Aircraft, Angle, App, Axis, BatteryChannel, BatteryId, BatteryInfo, Channel, Device, Direction,
-    Event, EventKind, EventOrigin, Flag, FlightData, FlightLog, Link, LogMeta, Series, Severity,
-    Source, StateCategory, StateValue, States, Stick, Timeline,
+    Event, EventKind, EventOrigin, Flag, FlightData, FlightLog, Frames, Link, LogMeta, RecordedBy,
+    Series, Severity, Source, StateCategory, StateValue, States, Stick, Timeline,
 };
 
 use crate::table::{
@@ -58,16 +58,17 @@ impl Importer for LitchiImporter {
         if let Some(&(time, _)) = time {
             table.rows.dedup_by(|b, a| b.get(time) == a.get(time));
         }
-        let timeline = table.timeline();
-        FlightLog::try_new(FlightData {
-            meta: meta(&table, self.format()),
+        let (start, timeline) = table.timeline();
+        let frames = Frames {
+            start,
             series: series(&table),
-            states: states(&table),
+            states: states(&table, &timeline.t),
             events: events(&table, &timeline),
             traffic: Vec::new(),
-            timeline,
-        })
-        .map_err(|error| ImportError::Parse(error.to_string()))
+            t: timeline.t,
+        };
+        FlightLog::try_new(FlightData::from_frames(meta(&table, self.format()), frames))
+            .map_err(|error| ImportError::Parse(error.to_string()))
     }
 }
 
@@ -108,6 +109,7 @@ fn meta(table: &Table, format: &str) -> LogMeta {
             format_version: None,
             importer: IMPORTER.to_owned(),
             sha256: None,
+            recorded_by: Some(RecordedBy::App),
         },
         aircraft: Aircraft {
             name: text("planename"),
@@ -291,7 +293,7 @@ fn series(table: &Table) -> BTreeMap<Channel, Series> {
     series
 }
 
-fn states(table: &Table) -> BTreeMap<Channel, States> {
+fn states(table: &Table, t: &[f64]) -> BTreeMap<Channel, States> {
     let mut states = BTreeMap::new();
     for (channel, name) in [
         (Channel::MotorsOn, "ismotorson"),
@@ -300,12 +302,12 @@ fn states(table: &Table) -> BTreeMap<Channel, States> {
     ] {
         if let Some(marks) = table.marks(name) {
             let values = marks.into_iter().map(StateValue::bool);
-            states.insert(channel, States::from_frames(values));
+            states.insert(channel, States::from_frames(t, values));
         }
     }
     if let Some(flying) = table.marks("isflying") {
         let values = flying.into_iter().map(on_ground);
-        states.insert(Channel::OnGround, States::from_frames(values));
+        states.insert(Channel::OnGround, States::from_frames(t, values));
     }
     let rows = table.rows.len();
     let codes = table.numbers("flystate");
@@ -315,7 +317,7 @@ fn states(table: &Table) -> BTreeMap<Channel, States> {
         let names = names.unwrap_or_else(|| vec![""; rows]);
         let modes = codes.into_iter().zip(names);
         let modes = modes.map(|(code, name)| flight_mode(code, name));
-        states.insert(Channel::FlightMode, States::from_frames(modes));
+        states.insert(Channel::FlightMode, States::from_frames(t, modes));
     }
     states
 }
@@ -399,7 +401,7 @@ mod tests {
     fn the_raw_columns_are_in_the_units_and_the_signs_of_the_model() {
         let flight = import();
         // Without the row written twice, nor the last one, cut
-        assert_eq!(flight.timeline.t, [0.0, 0.1, 0.2]);
+        assert_eq!(flight.main_timeline().unwrap().t, [0.0, 0.1, 0.2]);
         let close = |channel: Channel, expected: [f64; 3]| {
             let values: Vec<f64> = flight.series(channel).unwrap().iter().collect();
             for (value, expected) in values.iter().zip(expected) {
@@ -474,7 +476,7 @@ mod tests {
         assert!(on(Channel::Flag(Flag::ObstacleBraking), 0.1));
         assert_eq!(flight.recordings().len(), 1);
         let events = flight
-            .events
+            .events()
             .iter()
             .filter(|e| e.origin == EventOrigin::Recorded);
         let events: Vec<_> = events
@@ -503,7 +505,7 @@ mod tests {
             .import(text.as_bytes(), &ImportContext::default())
             .unwrap();
         // Without the row that has no time
-        assert_eq!(flight.timeline.t, [0.0, 1.0]);
+        assert_eq!(flight.main_timeline().unwrap().t, [0.0, 1.0]);
         let battery = |channel| Channel::Battery(BatteryId::Total, channel);
         for (channel, expected) in [
             (Channel::HeightAboveTakeoff, 3.048),

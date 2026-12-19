@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use dronerefly_model::table::Rows;
 use dronerefly_model::FlightLog;
 use dronerefly_session::Session;
 use dronerefly_viewer::panels::frames::FramesOptions;
@@ -52,6 +53,8 @@ pub struct State {
     pub frame_columns: Option<Vec<String>>,
     /// The widths last given to the columns of a table of the frames, by channel id
     pub frame_widths: BTreeMap<String, f32>,
+    /// The rows last chosen for a table: every channel at a rate, or one stream as recorded
+    pub frame_rows: Rows,
 }
 
 impl Default for State {
@@ -71,6 +74,7 @@ impl Default for State {
             hidden_lines: Vec::new(),
             frame_columns: None,
             frame_widths: Default::default(),
+            frame_rows: Rows::default(),
         }
     }
 }
@@ -95,6 +99,7 @@ impl State {
             frames: FramesOptions {
                 columns: self.frame_columns.clone(),
                 widths: self.frame_widths.clone(),
+                rows: self.frame_rows.clone(),
             },
         }
     }
@@ -124,6 +129,7 @@ impl State {
             hidden_lines: hidden_lines.into_iter().collect(),
             frame_columns: frames.columns,
             frame_widths: frames.widths,
+            frame_rows: frames.rows,
         }
     }
 }
@@ -467,7 +473,7 @@ mod tests {
         // Flight, open first, then Data in 2D beside the frames
         let flight = workspace.layouts.active_mut();
         flight.change_maps(|map| (map.three_d, map.sticks) = (true, false));
-        workspace.layouts.open(5);
+        workspace.layouts.open(6);
         let data = workspace.map_overlays();
         assert!(!data.three_d && !data.telemetry && data.status);
         set_views(&mut workspace);

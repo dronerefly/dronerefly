@@ -65,17 +65,15 @@ fn ardupilot() {
         let modes: Vec<_> = log
             .states(Channel::FlightMode)
             .map(|states| {
-                let changes = states.transitions.iter();
+                let changes = states.t.iter().zip(&states.changes);
                 let label = |value: u16| states.values[value as usize].label.clone();
                 changes
-                    .map(|(frame, value)| {
-                        format!("{:.1} {}", log.timeline.t[*frame as usize], label(*value))
-                    })
+                    .map(|(t, value)| format!("{t:.1} {}", label(*value)))
                     .collect()
             })
             .unwrap_or_default();
         let messages: Vec<_> = log
-            .events
+            .events()
             .iter()
             .map(|e| {
                 format!(
@@ -87,7 +85,7 @@ fn ardupilot() {
                 )
             })
             .collect();
-        let kinds = log.events.iter().fold(BTreeMap::new(), |mut counts, e| {
+        let kinds = log.events().iter().fold(BTreeMap::new(), |mut counts, e| {
             *counts.entry(format!("{:?}", e.kind)).or_insert(0) += 1;
             counts
         });
@@ -95,7 +93,7 @@ fn ardupilot() {
             "name": name,
             "megabytes": bytes.len() as f64 / 1e6,
             "seconds_to_import": seconds,
-            "frames": log.timeline.len(),
+            "frames": log.main_timeline().map_or(0, |t| t.len()),
             "model": log.meta.aircraft.model,
             "firmware": log.meta.aircraft.firmware,
             "summary": s,

@@ -2,7 +2,7 @@
 //! ground, the ground's height and the altitude a log doesn't have, come from elevation data out of the log, a moment after the
 //! flight, when the host has them. A height above the ground the log recorded stays the flight's.
 
-use dronerefly_model::{Channel, FlightLog, Series};
+use dronerefly_model::{Channel, FlightLog, Series, Timeline};
 
 /// The flight's channels and its ground's, on the same timeline
 #[derive(Clone, Copy)]
@@ -44,20 +44,33 @@ impl<'a> Channels<'a> {
         self.log(channel).series(channel)
     }
 
+    /// The times and the gaps of the stream of a sampled channel
+    pub fn timeline(&self, channel: Channel) -> Option<&'a Timeline> {
+        self.log(channel).timeline(channel)
+    }
+
     pub fn value_at(&self, channel: Channel, t: f64) -> Option<f64> {
         self.log(channel).value_at(channel, t)
     }
 
     /// The flight with its ground's channels among its own, for what reads one log: a copy, when
-    /// the ground is there
+    /// the ground is there, the ground's in the flight's stream at the same times
     pub fn merged(&self) -> FlightLog {
         let mut log = self.flight.clone();
-        if let Some(ground) = self.ground {
-            for (&channel, series) in &ground.series {
-                if !self.flight.has(channel) {
-                    log.series.insert(channel, series.clone());
-                    log.computed.insert(channel);
-                }
+        let Some(ground) = self.ground else {
+            return log;
+        };
+        for channel in ground.channels() {
+            let Some((times, series)) = ground.sampled(channel) else {
+                continue;
+            };
+            let beside = self.flight.channels().find(|&beside| {
+                self.flight
+                    .timeline(beside)
+                    .is_some_and(|own| own.t == times.t)
+            });
+            if let Some(beside) = beside {
+                log.add_computed(beside, channel, series.clone());
             }
         }
         log
@@ -67,23 +80,20 @@ impl<'a> Channels<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dronerefly_model::{Derived, FlightData, Timeline};
+    use dronerefly_model::{Derived, FlightData, Frames, LogMeta};
 
     const ABOVE_GROUND: Channel = Channel::Derived(Derived::HeightAboveGround);
     const GROUND_HEIGHT: Channel = Channel::Derived(Derived::GroundHeight);
 
     fn log(channels: &[(Channel, f32)]) -> FlightLog {
-        let mut data = FlightData {
-            timeline: Timeline {
-                t: vec![0.0, 1.0],
-                ..Timeline::default()
-            },
-            ..FlightData::default()
+        let mut frames = Frames {
+            t: vec![0.0, 1.0],
+            ..Frames::default()
         };
         for &(channel, value) in channels {
-            data.series.insert(channel, Series::F32(vec![value; 2]));
+            frames.series.insert(channel, Series::F32(vec![value; 2]));
         }
-        FlightLog::try_new(data).unwrap()
+        FlightLog::try_new(FlightData::from_frames(LogMeta::default(), frames)).unwrap()
     }
 
     #[test]

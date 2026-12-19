@@ -64,8 +64,10 @@ expression: digest(& import(stringify! (v9_inspire1)))
     "source": {
       "format": "DJI flight record",
       "format_version": "9",
-      "importer": "dronerefly-import 0.1.0"
+      "importer": "dronerefly-import 0.1.0",
+      "recorded_by": "app"
     },
+    "tuning": null,
     "utc_offset": null
   },
   "phases": [
@@ -76,6 +78,7 @@ expression: digest(& import(stringify! (v9_inspire1)))
     "AltitudeMsl",
     "HeightAboveGroundMeasured",
     "VerticalSpeed",
+    "Rate(Yaw)",
     "Attitude(Pitch)",
     "Attitude(Roll)",
     "Attitude(Yaw)",
@@ -105,8 +108,7 @@ expression: digest(& import(stringify! (v9_inspire1)))
     "Stick(Throttle)",
     "Stick(Yaw)",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)",
-    "Derived(YawRate)"
+    "Derived(EnergyUsed)"
   ],
   "states": {
     "CameraRecording": [

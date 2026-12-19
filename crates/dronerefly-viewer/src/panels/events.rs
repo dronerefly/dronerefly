@@ -13,24 +13,24 @@ const ROW_HEIGHT: f32 = 22.0;
 
 #[profiling::function]
 pub fn ui(ui: &mut Ui, flight: &FlightLog, playhead: f64, units: Units, calls: &mut Vec<Call>) {
-    if flight.events.is_empty() {
+    if flight.events().is_empty() {
         let pane = super::Pane::Events;
         widgets::placeholder(ui, pane.icon(), pane.title(), "No events in this flight");
         return;
     }
-    let start = flight.timeline.t.first().copied().unwrap_or(0.0);
+    let start = 0.0;
     // The last event at or before the playhead
     let current = flight
-        .events
+        .events()
         .partition_point(|e| e.t <= playhead)
         .checked_sub(1);
     ui.spacing_mut().item_spacing.y = 2.0;
     egui::ScrollArea::vertical()
         .auto_shrink(false)
         .content_margin(egui::Margin::same(super::PANEL_MARGIN))
-        .show_rows(ui, ROW_HEIGHT, flight.events.len(), |ui, rows| {
+        .show_rows(ui, ROW_HEIGHT, flight.events().len(), |ui, rows| {
             for index in rows {
-                let event = &flight.events[index];
+                let event = &flight.events()[index];
                 if row(ui, event, event.t - start, current == Some(index), units) {
                     calls.push(Call::new("playback_seek", json!({ "t": event.t })));
                 }

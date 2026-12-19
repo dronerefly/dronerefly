@@ -49,7 +49,7 @@ mod tests {
     use super::*;
 
     fn rates_of(t: Vec<f64>, values: &[f64]) -> Vec<f64> {
-        let rates = rates(&Timeline::new(None, t), |i| [values[i]]);
+        let rates = rates(&Timeline::new(t), |i| [values[i]]);
         rates.into_iter().map(|[rate]| rate).collect()
     }
 

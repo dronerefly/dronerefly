@@ -83,7 +83,7 @@ pub(super) fn planes(flight: &FlightLog, t: f64) -> Vec<Plane> {
         height: &|t| value(Channel::HeightAboveTakeoff, t).unwrap_or(0.0),
         altitude: &|t| value(Channel::AltitudeMsl, t),
     };
-    let mut planes = at(&flight.traffic, t, &drone);
+    let mut planes = at(flight.traffic(), t, &drone);
     let position = value(Channel::Latitude, t).zip(value(Channel::Longitude, t));
     for plane in &mut planes {
         plane.distance = plane.distance.or_else(|| {

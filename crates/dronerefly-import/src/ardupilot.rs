@@ -2,9 +2,9 @@
 //! (`.bin`) as they write them, or in text (`.log`) as ground stations convert them. Copter,
 //! Plane, Rover and Sub write them alike, each with its own flight modes.
 //!
-//! - Each type of record has its own rate, from once to hundreds of times a second: the values
-//!   are sampled ten times a second, between two records at most
-//!   [`MAX_GAP`](sampling::MAX_GAP) apart.
+//! - Each type of record has its own rate, from once to hundreds of times a second: each is a
+//!   stream of its own, kept at its times. The home point and the settings, written once in a
+//!   while, are read at the records of the position.
 //! - The times count microseconds since the autopilot started; the GPS tells the date, in its
 //!   own time, which leap seconds put ahead of UTC.
 //! - Several GPS, batteries or rangefinders are told apart by their instance: the first is the
@@ -13,24 +13,25 @@
 
 mod codes;
 mod dataflash;
+mod tuning;
 
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use dronerefly_model::{
     Aircraft, Angle, Axis, BatteryChannel, BatteryId, Channel, Event, EventKind, EventOrigin, Flag,
-    FlightData, FlightLog, LogMeta, Series, Severity, Source, StateCategory, StateValue, States,
-    Stick, Timeline,
+    FlightData, FlightLog, LogMeta, RecordedBy, Series, Severity, Source, StateCategory,
+    StateValue, States, Stick, Stream,
 };
 
-use crate::sampling::{self, Track, STEP};
 use crate::table::{headings, insert, on_ground};
+use crate::tracks::{self, Track};
 use crate::{Confidence, ImportContext, ImportError, Importer, Needs, IMPORTER};
 use codes::Vehicle;
 use dataflash::{Keep, Log, Messages};
 
-/// Frames beyond which the times of a log can't be right: 55 hours
-const MAX_FRAMES: usize = 2_000_000;
+/// Seconds beyond which the times of a log can't be right: 55 hours
+const MAX_SECONDS: f64 = 200_000.0;
 /// Seconds within which a message said again isn't an event of its own
 const SAME_MESSAGE: f64 = 30.0;
 
@@ -75,6 +76,16 @@ const KEEP: Keep = &[
         &["TimeUS", "Instance", "Inst", "Dist", "Stat", "Orient"],
     ),
     ("RCIN", &RC),
+    ("RATE", &["TimeUS", "RDes", "R", "PDes", "P", "YDes", "Y"]),
+    ("PIDR", &tuning::PID),
+    ("PIDP", &tuning::PID),
+    ("PIDY", &tuning::PID),
+    ("PIQR", &tuning::PID),
+    ("PIQP", &tuning::PID),
+    ("PIQY", &tuning::PID),
+    ("RCOU", &tuning::OUTPUTS),
+    ("ESC", &["TimeUS", "Instance", "RPM"]),
+    ("IMU", &["TimeUS", "I", "Instance", "AccX", "AccY", "AccZ"]),
 ];
 
 /// The fields that tell the instance of a record, the first of which is 0
@@ -105,16 +116,16 @@ impl Importer for ArduPilotImporter {
             false => return Err(parse("not an ArduPilot log")),
         };
         let flight = Flight::new(&log)?;
-        let timeline = Timeline::new(flight.date(), flight.frame_times());
-        FlightLog::try_new(FlightData {
+        let mut data = FlightData {
             meta: flight.meta(self.format()),
-            series: flight.series(),
-            states: flight.states(),
-            events: flight.events(),
-            traffic: Vec::new(),
-            timeline,
-        })
-        .map_err(parse)
+            start: flight.date(),
+            streams: flight.streams(),
+        };
+        for (channel, states) in flight.states() {
+            data.push_state(channel, states);
+        }
+        data.push_events(flight.events());
+        FlightLog::try_new(data).map_err(parse)
     }
 }
 
@@ -122,14 +133,53 @@ fn parse(error: impl ToString) -> ImportError {
     ImportError::Parse(error.to_string())
 }
 
-/// Which records of a type to keep
-type Filter<'f> = &'f dyn Fn(&Messages, usize) -> bool;
+/// The records of a type kept for a stream: their rows, and their times in seconds
+struct Records<'a> {
+    messages: &'a Messages,
+    rows: Vec<usize>,
+    t: Vec<f64>,
+}
+
+impl Records<'_> {
+    /// The values of a field, NaN where the log doesn't have it
+    fn field(&self, field: &str) -> Vec<f64> {
+        self.map(|messages, row| number(messages, field, row))
+    }
+
+    fn map(&self, value: impl Fn(&Messages, usize) -> f64) -> Vec<f64> {
+        self.rows
+            .iter()
+            .map(|&row| value(self.messages, row))
+            .collect()
+    }
+
+    /// What holds at the time of each record
+    fn held(&self, track: &[(f64, f64)]) -> Vec<f64> {
+        self.t.iter().map(|&t| tracks::held_at(track, t)).collect()
+    }
+}
+
+/// The channels of a stream, gathered
+#[derive(Default)]
+struct Channels(BTreeMap<Channel, Series>);
+
+impl Channels {
+    fn add(&mut self, channel: Channel, values: Vec<f64>) {
+        insert(&mut self.0, channel, Some(values));
+    }
+
+    /// The stream of the records, unless none of its channels has a value
+    fn stream(self, name: &str, records: &Records) -> Option<Stream> {
+        (!self.0.is_empty()).then(|| Stream::sampled(name, records.t.clone(), self.0))
+    }
+}
 
 struct Flight<'a> {
     log: &'a Log,
-    /// Microseconds of the first frame
+    /// Microseconds of the start of the flight
     start: f64,
-    frames: usize,
+    /// Seconds of its end
+    end: f64,
     vehicle: Option<Vehicle>,
     /// The last value of each parameter
     parameters: HashMap<String, f64>,
@@ -150,15 +200,15 @@ impl<'a> Flight<'a> {
         let (start, end) = span(&["ATT", "GPS", "POS", "BAT", "RCIN", "XKF1", "NKF1"])
             .or_else(|| span(&["MODE", "MSG", "EV", "ERR"]))
             .ok_or_else(|| parse("the log has no records of the aircraft"))?;
-        let frames = ((end - start) / 1e6 / STEP).floor() as usize + 1;
-        if frames > MAX_FRAMES {
+        let end = (end - start) / 1e6;
+        if end > MAX_SECONDS {
             return Err(parse("the times of the log are out of range"));
         }
 
         let mut flight = Flight {
             log,
             start,
-            frames,
+            end,
             vehicle: None,
             parameters: HashMap::new(),
         };
@@ -176,11 +226,7 @@ impl<'a> Flight<'a> {
         Ok(flight)
     }
 
-    fn frame_times(&self) -> Vec<f64> {
-        sampling::times(self.frames)
-    }
-
-    /// Seconds since the first frame of a time of the log
+    /// Seconds since the start of the flight of a time of the log
     fn seconds(&self, micros: f64) -> f64 {
         (micros - self.start) / 1e6
     }
@@ -205,6 +251,17 @@ impl<'a> Flight<'a> {
         rows
     }
 
+    /// The records of a type that `keep` keeps within the flight, none without any
+    fn records(&self, name: &str, keep: impl Fn(&Messages, usize) -> bool) -> Option<Records<'a>> {
+        let messages = self.get(name)?;
+        let rows = self.rows(name, keep);
+        let within = rows
+            .into_iter()
+            .filter(|(t, _)| (0.0..=self.end).contains(t));
+        let (t, rows): (Vec<f64>, Vec<usize>) = within.unzip();
+        (!t.is_empty()).then_some(Records { messages, rows, t })
+    }
+
     /// The values of a field over time, without those missing
     fn track(&self, name: &str, field: &str, keep: impl Fn(&Messages, usize) -> bool) -> Track {
         let Some(values) = self.get(name).and_then(|m| m.numbers(field)) else {
@@ -215,26 +272,12 @@ impl<'a> Flight<'a> {
         track.filter(|(_, value)| value.is_finite()).collect()
     }
 
-    /// The values at each frame, in a line between the records around
-    fn sampled(&self, track: &Track) -> Vec<f64> {
-        sampling::sampled(self.frames, track)
-    }
-
-    /// Angles at each frame, the short way round between the records around
-    fn angles(&self, track: &Track) -> Vec<f64> {
-        sampling::angles(self.frames, track)
-    }
-
-    /// The last value at or before each frame, the first one before it
-    fn held(&self, track: &Track) -> Vec<f64> {
-        sampling::held(self.frames, track)
-    }
-
-    /// The value at each frame of a parameter, as it was set from time to time
-    fn parameter(&self, name: &str) -> Option<Vec<f64>> {
-        let names = self.get("PARM")?.texts("Name")?;
-        let track = self.track("PARM", "Value", |_, row| names[row] == name);
-        (!track.is_empty()).then(|| self.held(&track))
+    /// The values of a parameter, as it was set from time to time
+    fn parameter(&self, name: &str) -> Track {
+        let Some(names) = self.get("PARM").and_then(|m| m.texts("Name")) else {
+            return Vec::new();
+        };
+        self.track("PARM", "Value", |_, row| names[row] == name)
     }
 
     fn messages(&self) -> Vec<(f64, &'a str)> {
@@ -247,7 +290,7 @@ impl<'a> Flight<'a> {
             .collect()
     }
 
-    /// The date of the first frame, from the GPS's time: weeks since 6 January 1980, then
+    /// The date of the start of the flight, from the GPS's time: weeks since 6 January 1980, then
     /// milliseconds in the week. Many records tell it: their middle holds against a wrong one
     fn date(&self) -> Option<DateTime<Utc>> {
         let gps = self.get("GPS")?;
@@ -290,6 +333,7 @@ impl<'a> Flight<'a> {
                 format_version: None,
                 importer: IMPORTER.to_owned(),
                 sha256: None,
+                recorded_by: Some(RecordedBy::Aircraft),
             },
             aircraft: Aircraft {
                 name: None,
@@ -302,147 +346,143 @@ impl<'a> Flight<'a> {
         }
     }
 
-    fn series(&self) -> BTreeMap<Channel, Series> {
-        let mut series = BTreeMap::new();
-        let mut add = |channel, values: Vec<f64>| insert(&mut series, channel, Some(values));
-
-        // The position the autopilot works out, else the GPS's
-        let gps = |m: &Messages, row| first(m, row) && number(m, "Status", row) >= 3.0;
+    /// A stream per type of record: each at the times the autopilot wrote it
+    fn streams(&self) -> Vec<Stream> {
+        let mut streams = Vec::new();
         let located =
             |m: &Messages, row| number(m, "Lat", row) != 0.0 || number(m, "Lng", row) != 0.0;
-        let fixed = |m: &Messages, row| gps(m, row) && located(m, row);
-        let (place, keep): (&str, Filter) = match self.track("POS", "Lat", located).is_empty() {
-            false => ("POS", &located),
-            true => ("GPS", &fixed),
-        };
-        add(
-            Channel::Latitude,
-            self.sampled(&self.track(place, "Lat", keep)),
-        );
-        add(
-            Channel::Longitude,
-            self.angles(&self.track(place, "Lng", keep)),
-        );
-        let altitude = self.track(place, "Alt", keep);
-        add(Channel::AltitudeMsl, self.sampled(&altitude));
-
+        let fixed = |m: &Messages, row| number(m, "Status", row) >= 3.0;
         let home = |m: &Messages, row| number(m, "Type", row) == 1.0 && located(m, row);
-        add(
-            Channel::HomeLatitude,
-            self.held_from(&self.track("ORGN", "Lat", home)),
-        );
-        add(
-            Channel::HomeLongitude,
-            self.held_from(&self.track("ORGN", "Lng", home)),
-        );
-        let height = self.track("POS", "RelHomeAlt", located);
-        let height = match height.is_empty() {
-            false => self.sampled(&height),
-            true => self.height_from(&self.sampled(&altitude), &self.track("ORGN", "Alt", home)),
-        };
-        add(Channel::HeightAboveTakeoff, height);
-
-        // The speeds the autopilot works out, else the GPS's
-        let core = |m: &Messages, row| first(m, row);
         let ekf = ["XKF1", "NKF1"]
             .into_iter()
-            .find(|name| !self.track(name, "VN", core).is_empty());
-        if let Some(ekf) = ekf {
-            add(
-                Channel::Velocity(Axis::North),
-                self.sampled(&self.track(ekf, "VN", core)),
-            );
-            add(
-                Channel::Velocity(Axis::East),
-                self.sampled(&self.track(ekf, "VE", core)),
-            );
-            let down = self.sampled(&self.track(ekf, "VD", core));
-            add(
-                Channel::VerticalSpeed,
-                down.into_iter().map(|v| -v).collect(),
-            );
-        } else {
-            let speed = self.sampled(&self.track("GPS", "Spd", gps));
-            let course = self.angles(&self.track("GPS", "GCrs", gps));
-            let along = |f: fn(f64) -> f64| {
-                let parts = speed.iter().zip(&course);
-                parts
-                    .map(|(speed, course)| speed * f(course.to_radians()))
-                    .collect()
-            };
-            add(Channel::Velocity(Axis::North), along(f64::cos));
-            add(Channel::Velocity(Axis::East), along(f64::sin));
-            let down = self.sampled(&self.track("GPS", "VZ", gps));
-            add(
-                Channel::VerticalSpeed,
-                down.into_iter().map(|v| -v).collect(),
-            );
-        }
-        add(
-            Channel::Satellites,
-            self.held_from(&self.track("GPS", "NSats", first)),
-        );
+            .find_map(|name| Some((name, self.records(name, first)?)));
 
-        // The shortest turn between the records, smooth through a flip or a loop
-        let [roll, pitch, yaw] =
-            ["Roll", "Pitch", "Yaw"].map(|field| self.track("ATT", field, all));
-        let (roll, pitch, yaw) = match roll.len() == pitch.len() && roll.len() == yaw.len() {
-            true => {
-                let attitudes: Vec<(f64, [f64; 3])> = roll
-                    .iter()
-                    .zip(&pitch)
-                    .zip(&yaw)
-                    .map(|((&(t, roll), &(_, pitch)), &(_, yaw))| (t, [roll, pitch, yaw]))
-                    .collect();
-                let [roll, pitch, yaw] = sampling::attitudes(self.frames, &attitudes);
-                (roll, pitch, yaw)
+        // The position the autopilot works out, else the GPS's: the home point and the settings
+        // that hold are read at its records
+        let position = self.records("POS", located);
+        let gps = self.records("GPS", first);
+        let mut on_position = Channels::default();
+        let mut on_gps = Channels::default();
+        if let Some(gps) = &gps {
+            on_gps.add(Channel::Satellites, gps.field("NSats"));
+            if ekf.is_none() {
+                let usable = |value: fn(&Messages, usize) -> f64| {
+                    gps.map(move |m, row| match fixed(m, row) {
+                        true => value(m, row),
+                        false => f64::NAN,
+                    })
+                };
+                let speed = usable(|m, row| number(m, "Spd", row));
+                let course = usable(|m, row| number(m, "GCrs", row).to_radians());
+                let along = |f: fn(f64) -> f64| {
+                    let parts = speed.iter().zip(&course);
+                    parts.map(|(speed, course)| speed * f(*course)).collect()
+                };
+                on_gps.add(Channel::Velocity(Axis::North), along(f64::cos));
+                on_gps.add(Channel::Velocity(Axis::East), along(f64::sin));
+                let up = usable(|m, row| -number(m, "VZ", row));
+                on_gps.add(Channel::VerticalSpeed, up);
             }
-            false => (self.sampled(&roll), self.sampled(&pitch), self.angles(&yaw)),
+        }
+        let (channels, records) = match (&position, &gps) {
+            (Some(position), _) => (&mut on_position, Some(position)),
+            (None, Some(gps)) => (&mut on_gps, Some(gps)),
+            (None, None) => (&mut on_position, None),
         };
-        add(Channel::Attitude(Angle::Roll), roll);
-        add(Channel::Attitude(Angle::Pitch), pitch);
-        add(
-            Channel::Attitude(Angle::Yaw),
-            headings(Some(yaw)).unwrap_or_default(),
-        );
-
-        // Measured down, while it reads well
-        let down = |m: &Messages, row| {
-            let facing = m.numbers("Orient").is_none() || number(m, "Orient", row) == 25.0;
-            let good = m.numbers("Stat").is_none() || number(m, "Stat", row) == 4.0;
-            facing && good && first(m, row)
-        };
-        add(
-            Channel::HeightAboveGroundMeasured,
-            self.sampled(&self.track("RFND", "Dist", down)),
-        );
-
-        if self.vehicle == Some(Vehicle::Copter) {
-            // In centimeters, 0 to return at the height it is at
-            if let Some(height) = self.parameter("RTL_ALT") {
+        if let Some(records) = records {
+            let is_gps = position.is_none();
+            let fix = |field: &'static str| {
+                records.map(
+                    move |m, row| match !is_gps || (fixed(m, row) && located(m, row)) {
+                        true => number(m, field, row),
+                        false => f64::NAN,
+                    },
+                )
+            };
+            let altitude = fix("Alt");
+            channels.add(Channel::Latitude, fix("Lat"));
+            channels.add(Channel::Longitude, fix("Lng"));
+            let height = match records.messages.numbers("RelHomeAlt") {
+                Some(_) => fix("RelHomeAlt"),
+                None => self.height_from(records, &altitude, &self.track("ORGN", "Alt", home)),
+            };
+            channels.add(Channel::HeightAboveTakeoff, height);
+            channels.add(Channel::AltitudeMsl, altitude);
+            let latitude = self.track("ORGN", "Lat", home);
+            let longitude = self.track("ORGN", "Lng", home);
+            channels.add(Channel::HomeLatitude, records.held(&latitude));
+            channels.add(Channel::HomeLongitude, records.held(&longitude));
+            if self.vehicle == Some(Vehicle::Copter) {
+                // In centimeters, 0 to return at the height it is at
+                let height = records.held(&self.parameter("RTL_ALT"));
                 let height = height
                     .into_iter()
                     .map(|cm| if cm > 0.0 { cm / 100.0 } else { f64::NAN });
-                add(Channel::ReturnHomeHeight, height.collect());
+                channels.add(Channel::ReturnHomeHeight, height.collect());
             }
         }
-
-        for (channel, values) in self.batteries().into_iter().chain(self.sticks()) {
-            add(channel, values);
+        if let Some(position) = &position {
+            streams.extend(on_position.stream("position", position));
         }
-        series
+        if let Some(gps) = &gps {
+            streams.extend(on_gps.stream("gps", gps));
+        }
+
+        // The speeds the autopilot works out
+        if let Some((_, ekf)) = &ekf {
+            let mut channels = Channels::default();
+            channels.add(Channel::Velocity(Axis::North), ekf.field("VN"));
+            channels.add(Channel::Velocity(Axis::East), ekf.field("VE"));
+            let up = ekf.field("VD").into_iter().map(|v| -v).collect();
+            channels.add(Channel::VerticalSpeed, up);
+            streams.extend(channels.stream("ekf", ekf));
+        }
+
+        // Between two records, the model turns the shortest way, smooth through a flip or a loop
+        if let Some(attitude) = self.records("ATT", all) {
+            let mut channels = Channels::default();
+            channels.add(Channel::Attitude(Angle::Roll), attitude.field("Roll"));
+            channels.add(Channel::Attitude(Angle::Pitch), attitude.field("Pitch"));
+            let yaw = headings(Some(attitude.field("Yaw"))).unwrap_or_default();
+            channels.add(Channel::Attitude(Angle::Yaw), yaw);
+            streams.extend(channels.stream("attitude", &attitude));
+        }
+
+        // Measured down, while it reads well
+        let facing = |m: &Messages, row| {
+            let down = m.numbers("Orient").is_none() || number(m, "Orient", row) == 25.0;
+            down && first(m, row)
+        };
+        if let Some(rangefinder) = self.records("RFND", facing) {
+            let good =
+                |m: &Messages, row| m.numbers("Stat").is_none() || number(m, "Stat", row) == 4.0;
+            let distance = rangefinder.map(|m, row| match good(m, row) {
+                true => number(m, "Dist", row),
+                false => f64::NAN,
+            });
+            let mut channels = Channels::default();
+            channels.add(Channel::HeightAboveGroundMeasured, distance);
+            streams.extend(channels.stream("rangefinder", &rangefinder));
+        }
+
+        streams.extend(self.batteries());
+        streams.extend(self.sticks());
+        streams.extend(self.tuning());
+        streams
     }
 
     /// The height above the home point, from the altitudes: without one, above where the motors
     /// were armed, else where the altitude was first known
-    fn height_from(&self, altitudes: &[f64], home: &Track) -> Vec<f64> {
+    fn height_from(&self, records: &Records, altitudes: &[f64], home: &Track) -> Vec<f64> {
         let home = match home.is_empty() {
-            false => self.held(home),
+            false => records.held(home),
             true => {
-                let armed = self.motors_on().and_then(|on| on.iter().position(|on| *on));
+                let mut armed = self.motors_on().into_iter().flatten();
+                let armed = armed.find(|(_, on)| *on > 0.0).map(|(t, _)| t);
+                let from = armed.map_or(0, |t| records.t.partition_point(|at| *at < t));
                 let known = |from: usize| altitudes.iter().skip(from).find(|a| !a.is_nan());
-                let at = armed.and_then(known).or_else(|| known(0));
-                vec![at.copied().unwrap_or(f64::NAN); self.frames]
+                let at = known(from).or_else(|| known(0));
+                vec![at.copied().unwrap_or(f64::NAN); records.t.len()]
             }
         };
         altitudes
@@ -452,87 +492,83 @@ impl<'a> Flight<'a> {
             .collect()
     }
 
-    /// The last value at or before each frame, missing before the first
-    fn held_from(&self, track: &Track) -> Vec<f64> {
-        sampling::held_from(self.frames, track)
-    }
-
-    fn batteries(&self) -> Vec<(Channel, Vec<f64>)> {
-        let mut channels = Vec::new();
+    /// A stream for the records of each battery, and one for their cells
+    fn batteries(&self) -> Vec<Stream> {
+        let mut streams = Vec::new();
         let Some(bat) = self.get("BAT") else {
-            return channels;
+            return streams;
         };
         let mut instances: Vec<i64> = (0..bat.len()).map(|row| instance(bat, row)).collect();
         instances.sort_unstable();
         instances.dedup();
         for which in instances {
-            let id = match which {
-                0 => BatteryId::Total,
-                _ => BatteryId::Pack(which as u8 + 1),
-            };
-            let mut add = |channel, values: Vec<f64>| {
-                channels.push((Channel::Battery(id, channel), values));
+            let (id, name) = match which {
+                0 => (BatteryId::Total, String::new()),
+                _ => (BatteryId::Pack(which as u8 + 1), format!("_{}", which + 1)),
             };
             let this = |m: &Messages, row| instance(m, row) == which;
-            let positive = |track: Track| track.into_iter().filter(|(_, v)| *v > 0.0).collect();
-            add(
-                BatteryChannel::Voltage,
-                self.sampled(&positive(self.track("BAT", "Volt", this))),
-            );
-            add(
-                BatteryChannel::Current,
-                self.sampled(&self.track("BAT", "Curr", this)),
-            );
-            let temperature = self.track("BAT", "Temp", this);
-            if temperature.iter().any(|(_, v)| *v != 0.0) {
-                add(BatteryChannel::Temperature, self.sampled(&temperature));
-            }
-
-            // In milliampere-hours, as set
-            let capacity = match which {
-                0 => "BATT_CAPACITY".to_owned(),
-                _ => format!("BATT{}_CAPACITY", which + 1),
-            };
-            let capacity = self.parameters.get(&capacity).copied().filter(|c| *c > 0.0);
-            let used = self.sampled(&self.track("BAT", "CurrTot", this));
-            let percent = self.track("BAT", "RemPct", this);
-            let percent: Track = percent.into_iter().filter(|(_, v)| *v <= 100.0).collect();
-            match (percent.iter().any(|(_, v)| *v > 0.0), capacity) {
-                (true, _) => add(BatteryChannel::ChargeLevel, self.sampled(&percent)),
-                (false, Some(capacity)) => {
-                    let level = used
-                        .iter()
-                        .map(|used| (100.0 * (1.0 - used / capacity)).clamp(0.0, 100.0));
-                    add(BatteryChannel::ChargeLevel, level.collect());
+            let battery = |channel| Channel::Battery(id, channel);
+            if let Some(records) = self.records("BAT", this) {
+                let mut channels = Channels::default();
+                let voltage = records.field("Volt").into_iter();
+                let voltage = voltage.map(|v| if v > 0.0 { v } else { f64::NAN });
+                channels.add(battery(BatteryChannel::Voltage), voltage.collect());
+                channels.add(battery(BatteryChannel::Current), records.field("Curr"));
+                let temperature = records.field("Temp");
+                if temperature.iter().any(|v| *v != 0.0 && !v.is_nan()) {
+                    channels.add(battery(BatteryChannel::Temperature), temperature);
                 }
-                _ => {}
-            }
-            if let Some(capacity) = capacity {
-                let left = used.iter().map(|used| (capacity - used).max(0.0));
-                add(BatteryChannel::RemainingCapacity, left.collect());
+
+                // In milliampere-hours, as set
+                let capacity = match which {
+                    0 => "BATT_CAPACITY".to_owned(),
+                    _ => format!("BATT{}_CAPACITY", which + 1),
+                };
+                let capacity = self.parameters.get(&capacity).copied().filter(|c| *c > 0.0);
+                let used = records.field("CurrTot");
+                let percent = records.field("RemPct").into_iter();
+                let percent: Vec<f64> = percent
+                    .map(|v| if v <= 100.0 { v } else { f64::NAN })
+                    .collect();
+                match (percent.iter().any(|v| *v > 0.0), capacity) {
+                    (true, _) => channels.add(battery(BatteryChannel::ChargeLevel), percent),
+                    (false, Some(capacity)) => {
+                        let level = used
+                            .iter()
+                            .map(|used| (100.0 * (1.0 - used / capacity)).clamp(0.0, 100.0));
+                        channels.add(battery(BatteryChannel::ChargeLevel), level.collect());
+                    }
+                    _ => {}
+                }
+                if let Some(capacity) = capacity {
+                    let left = used.iter().map(|used| (capacity - used).max(0.0));
+                    channels.add(battery(BatteryChannel::RemainingCapacity), left.collect());
+                }
+                streams.extend(channels.stream(&format!("battery{name}"), &records));
             }
 
             // In millivolts, 0 or 65535 for the cells there aren't
-            for cell in 1..=14u8 {
-                let field = format!("V{cell}");
-                let track = self.track("BCL", &field, this);
-                let track: Track = track
-                    .into_iter()
-                    .filter(|(_, mv)| *mv > 0.0 && *mv < 65535.0)
-                    .map(|(t, mv)| (t, mv / 1000.0))
-                    .collect();
-                if !track.is_empty() {
-                    add(BatteryChannel::CellVoltage(cell), self.sampled(&track));
+            if let Some(records) = self.records("BCL", this) {
+                let mut channels = Channels::default();
+                for cell in 1..=14u8 {
+                    let volts = records.field(&format!("V{cell}")).into_iter();
+                    let volts = volts.map(|mv| match mv > 0.0 && mv < 65535.0 {
+                        true => mv / 1000.0,
+                        false => f64::NAN,
+                    });
+                    channels.add(battery(BatteryChannel::CellVoltage(cell)), volts.collect());
                 }
+                streams.extend(channels.stream(&format!("cells{name}"), &records));
             }
         }
-        channels
+        streams
     }
 
     /// The sticks, from the pulses of the channels they are mapped to, between their minimum and
     /// maximum as calibrated
-    fn sticks(&self) -> Vec<(Channel, Vec<f64>)> {
-        let mut sticks = Vec::new();
+    fn sticks(&self) -> Option<Stream> {
+        let records = self.records("RCIN", all)?;
+        let mut channels = Channels::default();
         for (stick, map, default) in [
             (Stick::Roll, "RCMAP_ROLL", 1.0),
             (Stick::Pitch, "RCMAP_PITCH", 2.0),
@@ -558,13 +594,12 @@ impl<'a> Flight<'a> {
             if !calibrated {
                 continue;
             }
-            let pulses = self.track("RCIN", &format!("C{channel}"), all);
-            // No pulse without a receiver
-            let pulses: Track = pulses
-                .into_iter()
-                .filter(|(_, pwm)| *pwm >= 800.0)
-                .collect();
-            let values = self.sampled(&pulses).into_iter().map(|pwm| {
+            let pulses = records.field(&format!("C{channel}"));
+            let values = pulses.into_iter().map(|pwm| {
+                // No pulse without a receiver
+                if pwm.is_nan() || pwm < 800.0 {
+                    return f64::NAN;
+                }
                 let value = match stick {
                     Stick::Throttle => (pwm - min) / (max - min) * 2.0 - 1.0,
                     _ if pwm >= trim => (pwm - trim) / (max - trim),
@@ -576,16 +611,19 @@ impl<'a> Flight<'a> {
                 };
                 value.clamp(-1.0, 1.0)
             });
-            sticks.push((Channel::Stick(stick), values.collect()));
+            channels.add(Channel::Stick(stick), values.collect());
         }
-        sticks
+        channels.stream("sticks", &records)
     }
 
-    fn states(&self) -> BTreeMap<Channel, States> {
-        let mut states = BTreeMap::new();
-        let mut add = |channel, values: Vec<StateValue>| {
-            if !values.is_empty() {
-                states.insert(channel, States::from_frames(values));
+    /// The states, each at the times it changes
+    fn states(&self) -> Vec<(Channel, States)> {
+        let mut states = Vec::new();
+        let end = self.end;
+        let mut add = |channel, track: &Track, value: &dyn Fn(f64) -> StateValue| {
+            let changes = tracks::changes(track, end);
+            if !changes.is_empty() {
+                states.push((channel, tracks::state(&changes, value)));
             }
         };
 
@@ -593,59 +631,55 @@ impl<'a> Flight<'a> {
             Some(_) => "ModeNum",
             None => "Mode",
         };
-        let modes = self.track("MODE", mode, all);
-        if !modes.is_empty() {
-            let values = self.held(&modes).into_iter().map(|number| {
+        add(
+            Channel::FlightMode,
+            &self.track("MODE", mode, all),
+            &|number| {
                 let number = number as i64;
                 let known = self
                     .vehicle
                     .and_then(|vehicle| codes::flight_mode(vehicle, number));
                 let (label, category) = known.unwrap_or(("Unknown", StateCategory::Other));
                 StateValue::new(label, category).with_code(number)
-            });
-            add(Channel::FlightMode, values.collect());
-        }
+            },
+        );
 
-        if let Some(armed) = self.motors_on() {
-            add(
-                Channel::MotorsOn,
-                armed.into_iter().map(StateValue::bool).collect(),
-            );
+        let armed = self.motors_on();
+        let on = |v: f64| v > 0.0;
+        if let Some(armed) = &armed {
+            add(Channel::MotorsOn, armed, &|v| StateValue::bool(on(v)));
         }
         // A rover drives, even up a hill
         if self.vehicle == Some(Vehicle::Rover) {
-            add(Channel::OnGround, vec![on_ground(false); self.frames]);
-        } else if let Some(landed) = self.landed() {
-            add(
-                Channel::OnGround,
-                landed
-                    .into_iter()
-                    .map(|landed| on_ground(!landed))
-                    .collect(),
-            );
+            add(Channel::OnGround, &vec![(0.0, 0.0)], &|_| on_ground(true));
+        } else if let Some(landed) = self.landed(armed.as_deref()) {
+            add(Channel::OnGround, &landed, &|v| on_ground(!on(v)));
         }
 
         let status = self.track("GPS", "Status", first);
-        if !status.is_empty() {
-            let status = self.held(&status);
-            if status.iter().any(|s| *s < 3.0) {
-                let values = status.iter().map(|status| match *status as i64 {
+        if status.iter().any(|(_, s)| *s < 3.0) {
+            add(
+                Channel::GnssUnused,
+                &status,
+                &|status| match status as i64 {
                     0 => StateValue::new("No GPS", StateCategory::On),
                     1 => StateValue::new("No fix", StateCategory::On),
                     2 => StateValue::new("2D fix only", StateCategory::On),
                     _ => StateValue::new("None", StateCategory::Off),
-                });
-                add(Channel::GnssUnused, values.collect());
-            }
-            if status.iter().any(|s| *s >= 4.0) {
-                let values = status.iter().map(|status| match *status as i64 {
+                },
+            );
+        }
+        if status.iter().any(|(_, s)| *s >= 4.0) {
+            add(
+                Channel::RtkSolution,
+                &status,
+                &|status| match status as i64 {
                     4 => StateValue::new("DGPS", StateCategory::On),
                     5 => StateValue::new("RTK float", StateCategory::On),
                     6 => StateValue::new("RTK fixed", StateCategory::On),
                     _ => StateValue::new("None", StateCategory::Off),
-                });
-                add(Channel::RtkSolution, values.collect());
-            }
+                },
+            );
         }
 
         // From the messages that warn of them, until the end
@@ -658,39 +692,32 @@ impl<'a> Flight<'a> {
                 m.contains("battery") && m.contains(words)
             });
             if let Some((t, _)) = at {
-                let from = (t / STEP).ceil().max(0.0) as usize;
-                add(
-                    Channel::Flag(flag),
-                    (0..self.frames)
-                        .map(|i| StateValue::bool(i >= from))
-                        .collect(),
-                );
+                let track = vec![(0.0, 0.0), (t.max(0.0), 1.0)];
+                add(Channel::Flag(flag), &track, &|v| StateValue::bool(on(v)));
             }
         }
         states
     }
 
-    /// Whether the motors are armed at each frame. An autopilot that records only once armed
-    /// starts its log after the arming: the first change tells what it was before. One that
-    /// records disarmed too, and never armed, says nothing of it
-    fn motors_on(&self) -> Option<Vec<bool>> {
+    /// 1 from when the motors are armed, 0 from when they aren't. An autopilot that records only
+    /// once armed starts its log after the arming: the first change tells what it was before. One
+    /// that records disarmed too, and never armed, says nothing of it
+    fn motors_on(&self) -> Option<Track> {
         let armed = self.armed();
         let Some(&(first, was)) = armed.first() else {
             let records_disarmed = self
                 .parameters
                 .get("LOG_DISARMED")
                 .is_some_and(|v| *v > 0.0);
-            return records_disarmed.then(|| vec![false; self.frames]);
+            return records_disarmed.then(|| vec![(0.0, 0.0)]);
         };
-        let mut held = self.held(&armed);
-        let from = (first / STEP).ceil().max(0.0) as usize;
-        held.iter_mut().take(from).for_each(|v| *v = 1.0 - was);
-        Some(held.into_iter().map(|v| v > 0.0).collect())
+        let before = (first > 0.0).then_some((0.0, 1.0 - was));
+        Some(before.into_iter().chain(armed).collect())
     }
 
-    /// Whether the aircraft is on the ground at each frame, from the events of its landing
-    /// detector: on the ground while disarmed too
-    fn landed(&self) -> Option<Vec<bool>> {
+    /// 1 from when the aircraft is on the ground, 0 from when it isn't, from the events of its
+    /// landing detector: on the ground while disarmed too
+    fn landed(&self, armed: Option<&[(f64, f64)]>) -> Option<Track> {
         let events = self.track("EV", "Id", all);
         let landed: Track = events
             .into_iter()
@@ -701,16 +728,18 @@ impl<'a> Flight<'a> {
             })
             .collect();
         let &(first, was) = landed.first()?;
-        let mut held = self.held(&landed);
-        let from = (first / STEP).ceil().max(0.0) as usize;
-        held.iter_mut().take(from).for_each(|v| *v = 1.0 - was);
-        let armed = self.motors_on().unwrap_or_else(|| vec![true; self.frames]);
-        Some(
-            held.iter()
-                .zip(armed)
-                .map(|(landed, armed)| *landed > 0.0 || !armed)
-                .collect(),
-        )
+        let before = (first > 0.0).then_some((0.0, 1.0 - was));
+        let landed: Track = before.into_iter().chain(landed).collect();
+        let armed = armed.unwrap_or(&[]);
+        let mut times: Vec<f64> = landed.iter().chain(armed).map(|(t, _)| *t).collect();
+        times.sort_by(f64::total_cmp);
+        times.dedup();
+        let on = |track: &[(f64, f64)], t| tracks::held_at(track, t) > 0.0;
+        let ground = times.into_iter().map(|t| {
+            let disarmed = !armed.is_empty() && !on(armed, t);
+            (t, f64::from(u8::from(on(&landed, t) || disarmed)))
+        });
+        Some(ground.collect())
     }
 
     /// 1 when armed, 0 when not: from the records of the arming, else from the events
@@ -729,7 +758,7 @@ impl<'a> Flight<'a> {
     }
 
     fn events(&self) -> Vec<Event> {
-        let last = (self.frames - 1) as f64 * STEP;
+        let last = self.end;
         let mut events = Vec::new();
         let mut push = |t: f64, kind, severity, message: String| {
             events.push(Event {
@@ -868,6 +897,7 @@ fn leap_seconds(date: DateTime<Utc>) -> i64 {
 mod tests {
     use super::dataflash::tests::{format, record};
     use super::*;
+    use dronerefly_model::{BodyAxis, MotorChannel, Term};
 
     /// A copter that arms, takes off north at 2 m/s to 10 m, warns of its battery and lands
     fn log() -> Vec<u8> {
@@ -977,18 +1007,110 @@ mod tests {
     }
 
     #[test]
-    fn the_records_are_sampled_ten_times_a_second() {
+    fn the_records_of_tuning_are_streams_in_percent_and_numbered_motors() {
+        let mut log = log();
+        log.extend(format(
+            140,
+            "RATE",
+            "Qffffff",
+            "TimeUS,RDes,R,PDes,P,YDes,Y",
+        ));
+        log.extend(format(141, "PIDR", "Qffff", "TimeUS,P,I,D,FF"));
+        log.extend(format(142, "RCOU", "QHHH", "TimeUS,C1,C2,C3"));
+        log.extend(format(143, "ESC", "QBf", "TimeUS,Instance,RPM"));
+        log.extend(format(144, "IMU", "QBfff", "TimeUS,I,AccX,AccY,AccZ"));
+        let parameter = |name: &str, value: f64| {
+            let mut record = record(136, "QN", &[1e6], Some(name));
+            record.extend((value as f32).to_le_bytes());
+            record
+        };
+        // Output 1 to motor 2, output 2 to motor 1, output 3 to an aileron
+        for (name, value) in [
+            ("SERVO1_FUNCTION", 34.0),
+            ("SERVO2_FUNCTION", 33.0),
+            ("SERVO3_FUNCTION", 4.0),
+            ("SERVO3_MIN", 1000.0),
+            ("SERVO3_TRIM", 1500.0),
+            ("SERVO3_MAX", 2000.0),
+            ("MOT_PWM_MIN", 1000.0),
+            ("MOT_PWM_MAX", 2000.0),
+        ] {
+            log.extend(parameter(name, value));
+        }
+        for i in 0..300 {
+            let t = 2e6 + f64::from(i) * 1e4;
+            log.extend(record(
+                140,
+                "Qffffff",
+                &[t, 12.0, 10.0, -3.0, -2.0, 5.0, 4.0],
+                None,
+            ));
+            log.extend(record(141, "Qffff", &[t, 0.05, 0.1, -0.02, 0.01], None));
+            let aileron = if i % 2 == 0 { 1500.0 } else { 1750.0 };
+            log.extend(record(142, "QHHH", &[t, 1250.0, 1500.0, aileron], None));
+            if i % 10 == 0 {
+                log.extend(record(143, "QBf", &[t, 0.0, 9000.0], None));
+                log.extend(record(144, "QBfff", &[t, 0.0, 0.5, -0.2, -9.8], None));
+                log.extend(record(144, "QBfff", &[t, 1.0, 9.0, 9.0, 9.0], None));
+            }
+        }
+        let flight = import(&log);
+        let at = |channel: Channel| flight.value_at(channel, 3.0).unwrap();
+        let stream = |channel| flight.stream(channel).unwrap().name.as_str();
+        let near = |channel: Channel, value: f64| {
+            let at = at(channel);
+            assert!(
+                (at - value).abs() < 1e-4,
+                "{}: {at}, not {value}",
+                channel.id()
+            );
+        };
+        near(Channel::Rate(Angle::Roll), 10.0);
+        near(Channel::RateSetpoint(Angle::Pitch), -3.0);
+        // The gyro's, no longer worked out from the heading
+        near(Channel::Rate(Angle::Yaw), 4.0);
+        assert!(!flight.is_computed(Channel::Rate(Angle::Yaw)));
+        assert_eq!(stream(Channel::Rate(Angle::Roll)), "rates");
+        assert_eq!(
+            flight.timeline(Channel::Rate(Angle::Roll)).unwrap().len(),
+            300
+        );
+        // Fractions of the output, in percent
+        near(Channel::Pid(Term::P, Angle::Roll), 5.0);
+        near(Channel::Pid(Term::F, Angle::Roll), 1.0);
+        assert_eq!(stream(Channel::Pid(Term::P, Angle::Roll)), "pid_roll");
+        near(Channel::Motor(2, MotorChannel::Output), 25.0);
+        near(Channel::Motor(1, MotorChannel::Output), 50.0);
+        // The controller of output 1, which drives motor 2
+        near(Channel::Motor(2, MotorChannel::Rpm), 9000.0);
+        assert_eq!(stream(Channel::Motor(2, MotorChannel::Rpm)), "esc_1");
+        assert!(flight.has(Channel::Servo(3)));
+        // Of the first accelerometer, forward, right, up
+        near(Channel::Acceleration(BodyAxis::Front), 0.5);
+        near(Channel::Acceleration(BodyAxis::Right), -0.2);
+        near(Channel::Acceleration(BodyAxis::Up), 9.8);
+    }
+
+    #[test]
+    fn each_type_of_record_is_a_stream_at_its_times() {
         let flight = import(&log());
         let at = |channel, t| flight.value_at(channel, t).unwrap();
+        let stream = |channel| flight.stream(channel).unwrap().name.as_str();
 
-        assert_eq!(flight.timeline.len(), 101);
+        assert_eq!(flight.main_timeline().unwrap().len(), 101);
+        assert_eq!(stream(Channel::Latitude), "position");
+        assert_eq!(stream(Channel::Satellites), "gps");
+        assert_eq!(stream(Channel::Attitude(Angle::Roll)), "attitude");
+        assert_eq!(stream(Channel::Stick(Stick::Pitch)), "sticks");
+        let battery = Channel::Battery(BatteryId::Total, BatteryChannel::Voltage);
+        assert_eq!(stream(battery), "battery");
         assert!((at(Channel::Latitude, 5.0) - 48.0005).abs() < 1e-9);
         assert_eq!(at(Channel::HeightAboveTakeoff, 5.0), 10.0);
         assert_eq!(at(Channel::AltitudeMsl, 5.0), 110.0);
         assert_eq!(at(Channel::Attitude(Angle::Roll), 5.0), 1.5);
         assert_eq!(at(Channel::Attitude(Angle::Pitch), 5.0), -5.0);
         assert_eq!(at(Channel::Satellites, 5.0), 12.0);
-        let start = flight.timeline.start.unwrap();
+        let start = flight.start.unwrap();
         assert_eq!(start.to_rfc3339(), "2025-03-03T12:00:00+00:00");
     }
 
@@ -1053,7 +1175,7 @@ mod tests {
         assert_eq!(state(Channel::MotorsOn, 1.0), "On");
         assert_eq!(state(Channel::MotorsOn, 9.6), "Off");
         let messages: Vec<_> = flight
-            .events
+            .events()
             .iter()
             .filter(|event| event.origin == EventOrigin::Recorded)
             .map(|event| (event.t, event.severity, event.message.as_deref().unwrap()))

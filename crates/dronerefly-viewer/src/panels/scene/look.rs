@@ -30,7 +30,7 @@ pub(super) fn sky(pixels_per_point: f32) -> Sky {
 /// Where the sun was over the flight at `playhead` seconds into it: at its takeoff, or its
 /// home; none without its date or place
 pub(super) fn sun(flight: &FlightLog, playhead: f64) -> Option<Sun> {
-    let start = flight.timeline.start?;
+    let start = flight.start?;
     let summary = &flight.summary;
     let [lat, lon] = summary.takeoff_position.or(summary.home_position)?;
     let unix = start.timestamp_millis() as f64 / 1000.0 + playhead;

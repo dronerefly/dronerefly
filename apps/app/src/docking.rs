@@ -1,7 +1,7 @@
 //! The panels of a layout as tiles the user splits, moves and tabs, and the catalog they are added
 //! from. What is in a panel is the viewer's: see [`Viewer::show`].
 
-use dronerefly_model::FlightLog;
+use dronerefly_model::{Angle, FlightLog};
 use dronerefly_viewer::panels::{bar_color, charts, Pane, View, NO_DATA};
 use dronerefly_viewer::theme;
 use dronerefly_viewer::ui::icons::{self, Icon};
@@ -11,7 +11,7 @@ use egui::{Stroke, Ui, WidgetText};
 use egui_tiles::{Behavior, SimplificationOptions, TabState, TileId, Tiles, UiResponse};
 
 /// The panels the user can add, by group
-pub const CATALOG: [(&str, &[Pane]); 4] = [
+pub const CATALOG: [(&str, &[Pane]); 5] = [
     ("Map", &[Pane::Map]),
     (
         "Charts",
@@ -35,6 +35,22 @@ pub const CATALOG: [(&str, &[Pane]); 4] = [
             Pane::Chart(charts::Chart::Rtk),
             Pane::Chart(charts::Chart::Obstacles),
             Pane::Chart(charts::Chart::States),
+        ],
+    ),
+    (
+        "PID tuning",
+        &[
+            Pane::Chart(charts::Chart::Tracking(Angle::Roll)),
+            Pane::Chart(charts::Chart::Tracking(Angle::Pitch)),
+            Pane::Chart(charts::Chart::Tracking(Angle::Yaw)),
+            Pane::Chart(charts::Chart::Pid(Angle::Roll)),
+            Pane::Chart(charts::Chart::Pid(Angle::Pitch)),
+            Pane::Chart(charts::Chart::Pid(Angle::Yaw)),
+            Pane::Chart(charts::Chart::Motors),
+            Pane::Chart(charts::Chart::MotorSpeed),
+            Pane::Spectrum,
+            Pane::ThrottleNoise,
+            Pane::StepResponse,
         ],
     ),
     (

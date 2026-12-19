@@ -1,10 +1,12 @@
-//! Phases of a flight, from the states the aircraft reports, else from its height and its speeds.
+//! Phases of a flight, from the states the aircraft reports, else from its height and its speeds:
+//! worked out at the records of the stream that frames the flight, and kept as the computed state
+//! [`Channel::Phase`](crate::Channel::Phase).
 
 use std::ops::Range;
 
 use serde::Serialize;
 
-use crate::{Series, StateCategory, States, Timeline};
+use crate::{Series, StateCategory, StateValue, States, Timeline};
 
 /// Ground shorter than this between two airborne segments is a flicker of the flag, in seconds
 const FLICKER: f64 = 1.0;
@@ -24,7 +26,8 @@ const MOVING: f64 = 0.05;
 /// log it is not, as recent aircraft hover without moving at all
 const STANDING: f64 = 5.0;
 
-/// What tells whether the aircraft is in the air
+/// What tells whether the aircraft is in the air: the states at their times, the values at the
+/// records of the timeline
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Sources<'a> {
     pub motors_on: Option<&'a States>,
@@ -35,6 +38,7 @@ pub(crate) struct Sources<'a> {
     pub vertical_speed: Option<&'a Series>,
 }
 
+/// The values of [`Channel::Phase`](crate::Channel::Phase)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
@@ -46,21 +50,70 @@ pub enum Phase {
     ReturnHome,
 }
 
-/// Airborne segments, in frame indices (end excluded), cleaned of the blips of the raw flags.
-/// None when the log has no way to tell.
+impl Phase {
+    /// Its value as a state
+    pub fn value(self) -> StateValue {
+        match self {
+            Phase::Ground => StateValue::new("Ground", StateCategory::Off),
+            Phase::Flight => StateValue::new("Flight", StateCategory::On),
+            Phase::ReturnHome => StateValue::new("Return home", StateCategory::ReturnHome),
+        }
+    }
+
+    /// The phase of a value of the state, by its category
+    pub fn of(value: &StateValue) -> Phase {
+        match value.category {
+            StateCategory::On => Phase::Flight,
+            StateCategory::ReturnHome => Phase::ReturnHome,
+            _ => Phase::Ground,
+        }
+    }
+}
+
+/// A stretch in the air
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Airborne {
+    /// From the takeoff to the landing, or to the last record when the log ends in the air
+    pub span: Range<f64>,
+    pub landed: bool,
+}
+
+impl Airborne {
+    pub fn contains(&self, t: f64) -> bool {
+        self.span.start <= t && (t < self.span.end || (!self.landed && t <= self.span.end))
+    }
+}
+
+/// The stretches in the air, from segments of records of a timeline
+pub(crate) fn spans(timeline: &Timeline, segments: &[Range<usize>]) -> Vec<Airborne> {
+    let last = timeline.len().saturating_sub(1);
+    segments
+        .iter()
+        .map(|segment| Airborne {
+            span: timeline.t[segment.start]..timeline.t[segment.end.min(last)],
+            landed: segment.end < timeline.len(),
+        })
+        .collect()
+}
+
+/// Airborne segments, in records of the timeline (end excluded), cleaned of the blips of the raw
+/// flags. None when the log has no way to tell.
 pub(crate) fn airborne_segments(
     timeline: &Timeline,
     sources: Sources,
 ) -> Option<Vec<Range<usize>>> {
     let frames = timeline.len();
+    if frames == 0 {
+        return None;
+    }
     let mut airborne: Vec<bool> = match (sources.on_ground, sources.height) {
-        (Some(on_ground), _) => (0..frames).map(|i| !is_on(on_ground, i)).collect(),
+        (Some(on_ground), _) => timeline.t.iter().map(|&t| !is_on(on_ground, t)).collect(),
         (None, Some(height)) => off_the_ground(timeline, height, &sources),
         (None, None) => return None,
     };
     if let Some(motors_on) = sources.motors_on {
-        for (i, air) in airborne.iter_mut().enumerate() {
-            *air &= is_on(motors_on, i);
+        for (air, &t) in airborne.iter_mut().zip(&timeline.t) {
+            *air &= is_on(motors_on, t);
         }
     }
 
@@ -131,74 +184,63 @@ fn off_the_ground(timeline: &Timeline, height: &Series, sources: &Sources) -> Ve
     airborne
 }
 
-/// The phases over the whole log, in seconds
+/// The phases at the records of the timeline, as the changes of a state
 pub(crate) fn phases(
     timeline: &Timeline,
     airborne: &[Range<usize>],
     flight_mode: Option<&States>,
-) -> Vec<(Range<f64>, Phase)> {
-    let frames = timeline.len();
-    if frames == 0 {
-        return Vec::new();
-    }
-    let mut per_frame = vec![Phase::Ground; frames];
+) -> States {
+    let mut per_frame = vec![Phase::Ground; timeline.len()];
     for segment in airborne {
-        for (i, phase) in per_frame[segment.clone()].iter_mut().enumerate() {
-            let frame = segment.start + i;
+        for frame in segment.clone() {
             let returning = flight_mode
-                .and_then(|modes| modes.at_frame(frame))
+                .and_then(|modes| modes.at(timeline.t[frame]))
                 .is_some_and(|mode| mode.category == StateCategory::ReturnHome);
-            *phase = if returning {
+            per_frame[frame] = if returning {
                 Phase::ReturnHome
             } else {
                 Phase::Flight
             };
         }
     }
-
-    let mut phases: Vec<(Range<f64>, Phase)> = Vec::new();
-    let mut start = 0;
-    for i in 1..=frames {
-        if i == frames || per_frame[i] != per_frame[start] {
-            let end = timeline.t[i.min(frames - 1)];
-            // A landing on the last frame leaves a phase of no time
-            if end > timeline.t[start] || phases.is_empty() {
-                phases.push((timeline.t[start]..end, per_frame[start]));
-            }
-            start = i;
-        }
-    }
-    phases
+    States::from_frames(&timeline.t, per_frame.into_iter().map(Phase::value))
 }
 
-fn is_on(states: &States, frame: usize) -> bool {
+fn is_on(states: &States, t: f64) -> bool {
     states
-        .at_frame(frame)
+        .at(t)
         .is_some_and(|value| value.category == StateCategory::On)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::StateValue;
 
     fn timeline(frames: usize) -> Timeline {
-        Timeline::new(None, (0..frames).map(|i| i as f64 / 10.0).collect())
+        Timeline::new((0..frames).map(|i| i as f64 / 10.0).collect())
     }
 
     /// States of `frames` frames, on in the given ranges of seconds
     fn on_in(frames: usize, ranges: &[Range<f64>]) -> States {
-        States::from_frames((0..frames).map(|i| {
-            let t = i as f64 / 10.0;
-            StateValue::bool(ranges.iter().any(|r| r.contains(&t)))
-        }))
+        let timeline = timeline(frames);
+        States::from_frames(
+            &timeline.t,
+            timeline
+                .t
+                .iter()
+                .map(|t| StateValue::bool(ranges.iter().any(|r| r.contains(t)))),
+        )
     }
 
     fn not_in(frames: usize, ranges: &[Range<f64>]) -> States {
-        States::from_frames((0..frames).map(|i| {
-            let t = i as f64 / 10.0;
-            StateValue::bool(!ranges.iter().any(|r| r.contains(&t)))
-        }))
+        let timeline = timeline(frames);
+        States::from_frames(
+            &timeline.t,
+            timeline
+                .t
+                .iter()
+                .map(|t| StateValue::bool(!ranges.iter().any(|r| r.contains(t)))),
+        )
     }
 
     #[test]
@@ -282,10 +324,26 @@ mod tests {
         let timeline = timeline(100);
         let airborne: Vec<Range<usize>> = std::iter::once(20..80).collect();
         let phases = phases(&timeline, &airborne, None);
-        let kinds: Vec<Phase> = phases.iter().map(|(_, p)| *p).collect();
-        assert_eq!(kinds, [Phase::Ground, Phase::Flight, Phase::Ground]);
-        assert_eq!(phases[0].0.start, 0.0);
-        assert_eq!(phases[1].0, 2.0..8.0);
-        assert_eq!(phases[2].0.end, 9.9);
+        let runs: Vec<(f64, f64, Phase)> = phases
+            .runs(9.9)
+            .map(|(start, end, value)| (start, end, Phase::of(value)))
+            .collect();
+        assert_eq!(
+            runs,
+            [
+                (0.0, 2.0, Phase::Ground),
+                (2.0, 8.0, Phase::Flight),
+                (8.0, 9.9, Phase::Ground)
+            ]
+        );
+        let air = spans(&timeline, &airborne);
+        assert_eq!(
+            air,
+            [Airborne {
+                span: 2.0..8.0,
+                landed: true
+            }]
+        );
+        assert!(air[0].contains(2.0) && !air[0].contains(8.0));
     }
 }

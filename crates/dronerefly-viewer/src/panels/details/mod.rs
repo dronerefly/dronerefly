@@ -84,7 +84,7 @@ pub fn ui(ui: &mut Ui, channels: Channels, units: Units, hide_serials: bool, par
         "details",
         part,
         std::ptr::from_ref(flight) as usize,
-        flight.series.len(),
+        flight.streams().len(),
         channels.ground.is_some(),
         std::mem::discriminant(&units),
         ui.visuals().dark_mode,
@@ -513,14 +513,10 @@ fn battery_section(
     let id = battery.map_or(BatteryId::Total, |b| b.id);
     // A channel of the battery, or the total's for the first when the pack has none
     let series = |channel: BatteryChannel| {
-        let own = flight.series.get(&Channel::Battery(id, channel));
+        let own = flight.series(Channel::Battery(id, channel));
         own.or_else(|| {
             first
-                .then(|| {
-                    flight
-                        .series
-                        .get(&Channel::Battery(BatteryId::Total, channel))
-                })
+                .then(|| flight.series(Channel::Battery(BatteryId::Total, channel)))
                 .flatten()
         })
     };
@@ -713,8 +709,7 @@ fn duration(seconds: f64) -> String {
 
 /// The value a state channel ends the log with, none when it isn't known
 fn last_state(flight: &FlightLog, channel: Channel) -> Option<String> {
-    let last = flight.timeline.len().checked_sub(1)?;
-    let value = flight.states(channel)?.at_frame(last)?;
+    let value = flight.states(channel)?.at(flight.end())?;
     (value.label != "Unknown").then(|| value.label.clone())
 }
 
@@ -775,15 +770,18 @@ mod tests {
 
     #[test]
     fn a_cell_deviation_in_the_charts_zones_takes_their_color() {
-        use dronerefly_model::{FlightData, Series, Timeline};
+        use dronerefly_model::{FlightData, Frames, LogMeta, Series};
 
         let color = |most: f32| {
             let channel = Channel::Battery(BatteryId::Total, BatteryChannel::CellImbalance);
-            let flight = FlightLog::new(FlightData {
-                timeline: Timeline::new(None, vec![0.0, 1.0]),
-                series: [(channel, Series::F32(vec![0.02, most]))].into(),
-                ..FlightData::default()
-            });
+            let flight = FlightLog::new(FlightData::from_frames(
+                LogMeta::default(),
+                Frames {
+                    t: vec![0.0, 1.0],
+                    series: [(channel, Series::F32(vec![0.02, most]))].into(),
+                    ..Frames::default()
+                },
+            ));
             let section = battery_section(&flight, "Battery", None, true, Units::default(), false);
             let row = section.rows.iter().find(|row| row.0 == "Cell imbalance");
             row.expect("a cell imbalance row").2
@@ -795,29 +793,32 @@ mod tests {
 
     #[test]
     fn a_battery_among_the_others_is_its_charge_and_what_calls_for_attention() {
-        use dronerefly_model::{FlightData, Series, Timeline};
+        use dronerefly_model::{FlightData, Frames, LogMeta, Series};
 
         let rows = |most: f32| {
             let battery = |channel| Channel::Battery(BatteryId::Total, channel);
-            let flight = FlightLog::new(FlightData {
-                timeline: Timeline::new(None, vec![0.0, 1.0]),
-                series: [
-                    (
-                        battery(BatteryChannel::ChargeLevel),
-                        Series::F32(vec![90.0, 60.0]),
-                    ),
-                    (
-                        battery(BatteryChannel::Voltage),
-                        Series::F32(vec![15.2, 14.8]),
-                    ),
-                    (
-                        battery(BatteryChannel::CellImbalance),
-                        Series::F32(vec![0.02, most]),
-                    ),
-                ]
-                .into(),
-                ..FlightData::default()
-            });
+            let flight = FlightLog::new(FlightData::from_frames(
+                LogMeta::default(),
+                Frames {
+                    t: vec![0.0, 1.0],
+                    series: [
+                        (
+                            battery(BatteryChannel::ChargeLevel),
+                            Series::F32(vec![90.0, 60.0]),
+                        ),
+                        (
+                            battery(BatteryChannel::Voltage),
+                            Series::F32(vec![15.2, 14.8]),
+                        ),
+                        (
+                            battery(BatteryChannel::CellImbalance),
+                            Series::F32(vec![0.02, most]),
+                        ),
+                    ]
+                    .into(),
+                    ..Frames::default()
+                },
+            ));
             let whole = battery_section(&flight, "Battery", None, true, Units::default(), false);
             assert!(whole.rows.iter().any(|row| row.0 == "Voltage"));
             let short = short(whole);

@@ -22,8 +22,8 @@ use dji_log_parser::record::rtk_difference::RtkSolution;
 use dji_log_parser::DJILog;
 use dronerefly_model::{
     Aircraft, Angle, App, Axis, BatteryChannel, BatteryId, BatteryInfo, Channel, Device, Direction,
-    Event, EventKind, EventOrigin, Flag, FlightData, FlightLog, Link, LogMeta, Reported,
-    RtkChannel, Series, Severity, Source, StateCategory, StateValue, States, Stick, Timeline,
+    Event, EventKind, EventOrigin, Flag, FlightData, FlightLog, Frames, Link, LogMeta, RecordedBy,
+    Reported, RtkChannel, Series, Severity, Source, StateCategory, StateValue, States, Stick,
     Traffic, TrafficId, TrafficReport, TrafficSource,
 };
 
@@ -87,18 +87,22 @@ fn parse(bytes: &[u8]) -> Result<DJILog, ImportError> {
 
 /// The flight of a parsed log and its frames, for callers that already have them
 pub fn flight_log(log: &DJILog, frames: &[Frame]) -> Result<FlightLog, ImportError> {
-    FlightLog::try_new(FlightData {
-        meta: meta(log, frames),
-        timeline: timeline(frames, &log.details),
+    let meta = meta(log, frames);
+    let (start, t) = timeline(frames, &log.details);
+    let frames = Frames {
+        start,
         series: series(frames),
-        states: states(frames),
+        states: states(frames, &t),
         events: events(frames),
         traffic: traffic(frames),
-    })
-    .map_err(|error| ImportError::Parse(error.to_string()))
+        t,
+    };
+    FlightLog::try_new(FlightData::from_frames(meta, frames))
+        .map_err(|error| ImportError::Parse(error.to_string()))
 }
 
-fn timeline(frames: &[Frame], details: &Details) -> Timeline {
+/// The date of the first frame, and the times of the frames
+fn timeline(frames: &[Frame], details: &Details) -> (Option<DateTime<Utc>>, Vec<f64>) {
     // The date of the first frame with one, moved back by its time, so that the date never goes
     // back and keeps the period of the frames; without any, the start time of the details
     let start_time = (details.start_time.timestamp() != 0).then_some(details.start_time);
@@ -110,7 +114,7 @@ fn timeline(frames: &[Frame], details: &Details) -> Timeline {
                 - TimeDelta::milliseconds((frame.custom.time * 1000.0).round() as i64)
         })
         .or(start_time);
-    Timeline::new(
+    (
         start,
         frames.iter().map(|frame| frame.custom.time).collect(),
     )
@@ -520,15 +524,17 @@ fn meters_apart((lat1, lon1): (f64, f64), (lat2, lon2): (f64, f64)) -> f64 {
 /// A condition read from a frame
 type FrameFlag = fn(&Frame) -> bool;
 
-fn states(frames: &[Frame]) -> BTreeMap<Channel, States> {
+fn states(frames: &[Frame], t: &[f64]) -> BTreeMap<Channel, States> {
     let mut map = BTreeMap::new();
     let mut add = |channel: Channel, value: &dyn Fn(&Frame) -> Option<StateValue>| {
         if frames.iter().all(|f| value(f).is_none()) {
             return;
         }
         let unknown = StateValue::new("Unknown", StateCategory::Other);
-        let states =
-            States::from_frames(frames.iter().map(|f| value(f).unwrap_or(unknown.clone())));
+        let states = States::from_frames(
+            t,
+            frames.iter().map(|f| value(f).unwrap_or(unknown.clone())),
+        );
         map.insert(channel, states);
     };
     let other = |label: &str| StateValue::new(label, StateCategory::Other);
@@ -1327,6 +1333,7 @@ fn meta(log: &DJILog, frames: &[Frame]) -> LogMeta {
             format_version: Some(log.version.to_string()),
             importer: crate::IMPORTER.to_owned(),
             sha256: None,
+            recorded_by: Some(RecordedBy::App),
         },
         aircraft: Aircraft {
             name: text(&details.aircraft_name),
@@ -1369,6 +1376,7 @@ fn meta(log: &DJILog, frames: &[Frame]) -> LogMeta {
             photos: u32::try_from(details.capture_num).ok(),
             video_time: positive(details.video_time as f64),
         }),
+        tuning: None,
     }
 }
 
@@ -1416,11 +1424,11 @@ mod tests {
     }
 
     fn date_times(frames: &[Frame], details: &Details) -> Vec<Option<String>> {
-        let timeline = timeline(frames, details);
-        timeline
-            .t
-            .iter()
-            .map(|t| timeline.date_time(*t).map(|d| d.to_rfc3339()))
+        let (start, t) = timeline(frames, details);
+        let date_time =
+            |t: f64| start.map(|start| start + TimeDelta::microseconds((t * 1e6) as i64));
+        t.iter()
+            .map(|t| date_time(*t).map(|d| d.to_rfc3339()))
             .collect()
     }
 

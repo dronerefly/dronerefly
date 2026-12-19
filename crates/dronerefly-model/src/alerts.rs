@@ -80,13 +80,13 @@ pub const OBSTACLE: Zones = Zones::below(10.0, 4.0);
 /// The charge, in percent, when the log doesn't give the warnings the pilot set
 pub const CHARGE: Zones = Zones::below(30.0, 15.0);
 
-/// The alert of a channel's value at a frame of the flight, none for a channel without
+/// The alert of a channel's value at a time of the flight, none for a channel without
 /// thresholds. The charge is weighed against the warnings the pilot set, and against what the
-/// aircraft needs, at that frame, to return home (a caution: it returns) and to land where it is
+/// aircraft needs, at that time, to return home (a caution: it returns) and to land where it is
 /// (a danger: it can only land).
-pub fn alert(flight: &FlightLog, channel: Channel, frame: usize, value: f64) -> Option<Alert> {
+pub fn alert(flight: &FlightLog, channel: Channel, t: f64, value: f64) -> Option<Alert> {
     match channel {
-        Channel::Battery(_, BatteryChannel::ChargeLevel) => charge(flight, frame, value),
+        Channel::Battery(_, BatteryChannel::ChargeLevel) => charge(flight, t, value),
         Channel::Battery(_, BatteryChannel::CellVoltage(_)) => CELL_VOLTAGE.of(value),
         Channel::Battery(_, BatteryChannel::CellImbalance) => CELL_IMBALANCE.of(value),
         Channel::Satellites => SATELLITES.of(value),
@@ -97,12 +97,11 @@ pub fn alert(flight: &FlightLog, channel: Channel, frame: usize, value: f64) -> 
     }
 }
 
-/// The zones of the charge at a frame: the warnings the pilot set, or the defaults
-pub fn charge_zones(flight: &FlightLog, frame: usize) -> Zones {
+/// The zones of the charge at a time: the warnings the pilot set, or the defaults
+pub fn charge_zones(flight: &FlightLog, t: f64) -> Zones {
     let set = |channel| {
         flight
-            .series(Channel::Battery(BatteryId::Total, channel))
-            .map(|series| series.get(frame))
+            .value_at(Channel::Battery(BatteryId::Total, channel), t)
             .filter(|warning| *warning > 0.0)
     };
     Zones {
@@ -113,16 +112,15 @@ pub fn charge_zones(flight: &FlightLog, frame: usize) -> Zones {
     }
 }
 
-fn charge(flight: &FlightLog, frame: usize, value: f64) -> Option<Alert> {
+fn charge(flight: &FlightLog, t: f64, value: f64) -> Option<Alert> {
     let reached = |channel, alert| {
         flight
-            .series(Channel::Battery(BatteryId::Total, channel))
-            .map(|series| series.get(frame))
+            .value_at(Channel::Battery(BatteryId::Total, channel), t)
             .filter(|needed| *needed > 0.0 && value <= *needed)
             .map(|_| alert)
     };
     [
-        charge_zones(flight, frame).of(value),
+        charge_zones(flight, t).of(value),
         reached(BatteryChannel::ReturnCharge, Alert::Caution),
         reached(BatteryChannel::LandCharge, Alert::Danger),
     ]
@@ -134,7 +132,7 @@ fn charge(flight: &FlightLog, frame: usize, value: f64) -> Option<Alert> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{FlightData, Series, Timeline};
+    use crate::{FlightData, Frames, LogMeta, Series};
 
     #[test]
     fn a_value_falls_in_the_zone_of_its_threshold() {
@@ -151,31 +149,32 @@ mod tests {
     fn the_charge_is_weighed_against_the_warnings_set_and_the_way_home() {
         let total = |channel| Channel::Battery(BatteryId::Total, channel);
         let flight = |series: Vec<(BatteryChannel, f32)>| {
-            FlightLog::new(FlightData {
-                timeline: Timeline::new(None, vec![0.0]),
+            let frames = Frames {
+                t: vec![0.0],
                 series: series
                     .into_iter()
                     .map(|(channel, value)| (total(channel), Series::F32(vec![value])))
                     .collect(),
-                ..FlightData::default()
-            })
+                ..Frames::default()
+            };
+            FlightLog::new(FlightData::from_frames(LogMeta::default(), frames))
         };
         let charge = total(BatteryChannel::ChargeLevel);
 
         // Without warnings in the log, the defaults
         let bare = flight(vec![]);
-        assert_eq!(alert(&bare, charge, 0, 40.0), None);
-        assert_eq!(alert(&bare, charge, 0, 25.0), Some(Alert::Caution));
-        assert_eq!(alert(&bare, charge, 0, 12.0), Some(Alert::Danger));
+        assert_eq!(alert(&bare, charge, 0.0, 40.0), None);
+        assert_eq!(alert(&bare, charge, 0.0, 25.0), Some(Alert::Caution));
+        assert_eq!(alert(&bare, charge, 0.0, 12.0), Some(Alert::Danger));
 
         // The pilot's warnings, from the value they are set at
         let set = flight(vec![
             (BatteryChannel::LowThreshold, 20.0),
             (BatteryChannel::CriticalThreshold, 10.0),
         ]);
-        assert_eq!(alert(&set, charge, 0, 25.0), None);
-        assert_eq!(alert(&set, charge, 0, 20.0), Some(Alert::Caution));
-        assert_eq!(alert(&set, charge, 0, 10.0), Some(Alert::Danger));
+        assert_eq!(alert(&set, charge, 0.0, 25.0), None);
+        assert_eq!(alert(&set, charge, 0.0, 20.0), Some(Alert::Caution));
+        assert_eq!(alert(&set, charge, 0.0, 10.0), Some(Alert::Danger));
 
         // At what it needs to return home, then at what it needs to land
         let far = flight(vec![
@@ -184,8 +183,8 @@ mod tests {
             (BatteryChannel::ReturnCharge, 40.0),
             (BatteryChannel::LandCharge, 30.0),
         ]);
-        assert_eq!(alert(&far, charge, 0, 41.0), None);
-        assert_eq!(alert(&far, charge, 0, 40.0), Some(Alert::Caution));
-        assert_eq!(alert(&far, charge, 0, 30.0), Some(Alert::Danger));
+        assert_eq!(alert(&far, charge, 0.0, 41.0), None);
+        assert_eq!(alert(&far, charge, 0.0, 40.0), Some(Alert::Caution));
+        assert_eq!(alert(&far, charge, 0.0, 30.0), Some(Alert::Danger));
     }
 }

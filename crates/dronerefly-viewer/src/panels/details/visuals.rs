@@ -72,19 +72,16 @@ pub(super) struct Modes {
 }
 
 pub(super) fn modes(flight: &FlightLog) -> Option<Modes> {
-    let states = flight.states.get(&Channel::FlightMode)?;
-    let t = &flight.timeline.t;
-    let (first, last) = (*t.first()?, *t.last()?);
+    let states = flight.states(Channel::FlightMode)?;
+    let (first, last) = (0.0, flight.end());
     let span = last - first;
     if span <= 0.0 {
         return None;
     }
-    let time = |frame: usize| t.get(frame).copied().unwrap_or(last);
     let mut runs = Vec::new();
     let mut totals: Vec<(String, f64, Color32)> = Vec::new();
-    for (start, end, value) in states.runs(t.len()) {
+    for (from, to, value) in states.runs(last) {
         let color = theme::state_color(Channel::FlightMode, value).unwrap_or(theme::line());
-        let (from, to) = (time(start), time(end));
         runs.push(((from - first) / span, (to - first) / span, color));
         match totals.iter_mut().find(|(label, ..)| *label == value.label) {
             Some(total) => total.1 += to - from,

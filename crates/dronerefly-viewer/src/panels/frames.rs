@@ -1,5 +1,7 @@
-//! The frames of the log as a table: a row per frame, its time first, then a column per channel
-//! the user chose. The header stays at the top while the rows scroll under it, and scrolls
+//! The log as a table: a row per step of time at a rate chosen, 1, 10 or 50 a second, every
+//! channel's value then, those worked out between the records of their stream in grey; or a row per
+//! record of one stream, its channels as recorded. Its time first, then a column per channel the
+//! user chose. The header stays at the top while the rows scroll under it, and scrolls
 //! sideways with them. The row at the playhead is lit, and kept in view when the playhead moves
 //! from elsewhere: all along while it plays, the rows free to scroll while it is paused; a click on
 //! a row moves the playhead to its frame. A drag of a column's edge
@@ -10,6 +12,7 @@
 
 use std::collections::BTreeMap;
 
+use dronerefly_model::table::{Cell, Rows, Table};
 use dronerefly_model::{
     alerts, Angle, BatteryChannel, BatteryId, Channel, Derived, FlightLog, Link, Quantity,
 };
@@ -81,6 +84,8 @@ pub struct FramesOptions {
     pub columns: Option<Vec<String>>,
     /// The widths given to columns, by channel id, the time's as `time`
     pub widths: BTreeMap<String, f32>,
+    /// The rows: every channel at a rate, or one stream as recorded
+    pub rows: Rows,
 }
 
 /// What a table keeps between frames
@@ -140,11 +145,20 @@ pub fn ui(
     calls: &mut Vec<Call>,
 ) -> Option<Vec<Channel>> {
     let flight = session.flight()?;
-    let count = flight.timeline.len();
-    let start = flight.timeline.t.first().copied().unwrap_or(0.0);
+    let table = Table::new(flight, &options.rows);
+    let count = table.len();
+    let start = 0.0;
     let playhead = session.playhead();
-    let current = flight.timeline.frame_at(playhead);
-    let channels = options.columns(flight);
+    let current = table.row_at(playhead);
+    // Those chosen that the rows have; all of a stream's when it has none of them
+    let mut channels: Vec<Channel> = options
+        .columns(flight)
+        .into_iter()
+        .filter(|&channel| table.has(channel))
+        .collect();
+    if channels.is_empty() && matches!(table.rows(), Rows::Stream(_)) {
+        channels = table.channels();
+    }
 
     let margin = egui::Margin {
         left: PAD as i8,
@@ -155,7 +169,7 @@ pub fn ui(
     let export = egui::Frame::new()
         .inner_margin(margin)
         .show(ui, |ui| {
-            toolbar(ui, options, flight, &channels, count, can_export)
+            toolbar(ui, options, flight, &table, &channels, can_export)
         })
         .inner;
     let export = export.then(|| channels.clone());
@@ -178,7 +192,7 @@ pub fn ui(
                 let values = [Some(0), Some(count / 2), count.checked_sub(1), current]
                     .into_iter()
                     .flatten()
-                    .filter_map(|frame| value(flight, channel, frame, units))
+                    .filter_map(|frame| value(&table, channel, frame, units))
                     .map(|text| measure(text, &font))
                     .fold(0.0, f32::max);
                 (measure(header.clone(), &header_font).max(values) + 2.0 * CELL_PAD).max(MIN_COLUMN)
@@ -404,19 +418,18 @@ pub fn ui(
                     egui::StrokeKind::Inside,
                 );
             }
-            let t = flight.timeline.t[index];
+            let t = table.times()[index];
             let y = rect.center().y;
             let mut x = rect.left();
             // The events of this frame: from its time to the next frame's
-            let next = flight
-                .timeline
-                .t
+            let next = table
+                .times()
                 .get(index + 1)
                 .copied()
                 .unwrap_or(f64::INFINITY);
-            let from = flight.events.partition_point(|e| e.t < t);
-            let to = flight.events.partition_point(|e| e.t < next);
-            let events = &flight.events[from..to.max(from)];
+            let from = flight.events().partition_point(|e| e.t < t);
+            let to = flight.events().partition_point(|e| e.t < next);
+            let events = &flight.events()[from..to.max(from)];
             let mut marked = None;
             if let Some(worst) = events.iter().max_by_key(|e| e.severity) {
                 let center = egui::pos2(x + EVENTS_MARGIN / 2.0 + 2.0, y);
@@ -432,17 +445,15 @@ pub fn ui(
                 theme::ink_3(),
             );
             x += time_width - EVENTS_MARGIN;
-            let lowest = lowest_cells(flight, &columns, index);
+            let lowest = lowest_cells(&table, &columns, index);
             for column in &columns {
                 let cell = Rect::from_min_size(
                     egui::pos2(x, rect.top()),
                     Vec2::new(column.width, ROW_HEIGHT),
                 );
-                let raw = flight
-                    .series(column.channel)
-                    .map_or(f64::NAN, |series| series.get(index));
+                let raw = raw(&table, column.channel, index);
                 // A value that calls for attention on a wash of its color, written in it
-                let alert = alerts::alert(flight, column.channel, index, raw);
+                let alert = alerts::alert(flight, column.channel, t, raw);
                 if let Some(alert) = alert {
                     painter.rect_filled(
                         cell.shrink2(Vec2::new(1.0, 2.0)),
@@ -450,7 +461,13 @@ pub fn ui(
                         theme::alert(alert).gamma_multiply(0.16),
                     );
                 }
-                let (text, color) = match value(flight, column.channel, index, units) {
+                // Worked out between the records of its stream: grey, its alert's color faded
+                let computed = table.computed(column.channel, index);
+                let (text, color) = match value(&table, column.channel, index, units) {
+                    Some(text) if computed => (
+                        text,
+                        alert.map_or(theme::ink_3(), |a| theme::alert(a).gamma_multiply(0.6)),
+                    ),
                     Some(text) => (text, alert.map_or(theme::ink(), theme::alert)),
                     None => ("—".to_owned(), theme::ink_4()),
                 };
@@ -534,14 +551,14 @@ fn continue_header(x: &mut f32, column: &Column, edges: &mut Vec<(String, f32, f
     edges.push((column.id.clone(), *x, column.width));
 }
 
-/// The choice of the columns first, the count of frames, and the export of the columns: true
-/// when asked for
+/// The choice of the columns and of the rows first, the count of rows, and the export of the
+/// columns: true when asked for
 fn toolbar(
     ui: &mut Ui,
     options: &mut FramesOptions,
     flight: &FlightLog,
+    table: &Table,
     shown: &[Channel],
-    count: usize,
     can_export: bool,
 ) -> bool {
     let mut export = false;
@@ -553,16 +570,22 @@ fn toolbar(
             ui.set_min_size(Vec2::new(width, TOOLBAR_HEIGHT));
             // The actions together on the left, alike; what the log holds on the right
             let response = widgets::button(ui, Kind::Secondary, Some(Icon::Table), "Columns");
-            columns_menu(&response, options, flight, shown);
+            columns_menu(&response, options, table, flight, shown);
+            ui.add_space(6.0);
+            rows_choice(ui, options, flight, table);
             if can_export {
                 ui.add_space(6.0);
                 export = widgets::button(ui, Kind::Secondary, Some(Icon::Export), "CSV")
                     .on_hover_text("Export these columns, in the log's own units")
                     .clicked();
             }
-            let text = match rate(flight) {
-                Some(rate) => format!("{} frames · {rate} Hz", thousands(count)),
-                None => format!("{} frames", thousands(count)),
+            let count = thousands(table.len());
+            let text = match table.rows() {
+                Rows::Rate(_) => format!("{count} rows"),
+                Rows::Stream(_) => match rate(table.times()) {
+                    Some(rate) => format!("{count} records · {rate} Hz"),
+                    None => format!("{count} records"),
+                },
             };
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
@@ -577,11 +600,35 @@ fn toolbar(
     export
 }
 
+/// The rows of the table: every channel at one of the rates, or one of the flight's streams as
+/// recorded
+fn rows_choice(ui: &mut Ui, options: &mut FramesOptions, flight: &FlightLog, table: &Table) {
+    let streams = Table::streams(flight);
+    // Up to the fastest stream's rate
+    let rates = Table::rates(flight);
+    let mut labels: Vec<String> = rates.iter().map(|hz| format!("All at {hz} Hz")).collect();
+    labels.extend(streams.iter().map(|name| format!("{name} as recorded")));
+    let selected = match table.rows() {
+        Rows::Rate(hz) => rates.iter().position(|r| r == hz).unwrap_or_default(),
+        Rows::Stream(name) => {
+            rates.len() + streams.iter().position(|s| s == name).unwrap_or_default()
+        }
+    };
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    if let Some(picked) = widgets::dropdown(ui, "frames_rows", &labels, selected) {
+        options.rows = match rates.get(picked) {
+            Some(&hz) => Rows::Rate(hz),
+            None => Rows::Stream(streams[picked - rates.len()].to_owned()),
+        };
+    }
+}
+
 /// The channels of the flight by group, each checked when shown: a click adds it at the end or
 /// takes it away
 fn columns_menu(
     response: &egui::Response,
     options: &mut FramesOptions,
+    table: &Table,
     flight: &FlightLog,
     shown: &[Channel],
 ) {
@@ -595,7 +642,7 @@ fn columns_menu(
             ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
             let mut channels: Vec<Channel> = flight
                 .channels()
-                .filter(|&c| has_values(flight, c))
+                .filter(|&c| has_values(flight, c) && table.has(c))
                 .collect();
             channels.sort();
             let mut toggled = None;
@@ -696,14 +743,17 @@ fn group(channel: Channel) -> &'static str {
         Latitude | Longitude | HeightAboveTakeoff | AltitudeMsl | HeightAboveGroundMeasured => {
             "Position"
         }
-        Velocity(_) | HorizontalSpeed | VerticalSpeed | DirectionOfTravel => "Motion",
+        Velocity(_) | HorizontalSpeed | VerticalSpeed | DirectionOfTravel | Rate(_) => "Motion",
         Attitude(_) | Gimbal(_) => "Attitude",
         HomeLatitude | HomeLongitude | DistanceToHome | DistanceTraveled | ReturnHomeHeight
         | HeightLimit => "Home",
         Battery(..) => "Battery",
         Stick(_) | Signal(_) | PilotLatitude | PilotLongitude => "Remote",
         Satellites | GnssSignalLevel | Rtk(_) => "Navigation",
-        WindSpeed | WindDirection | Obstacle(_) | TrafficCount | Traffic => "Surroundings",
+        WindSpeed | WindDirection | Obstacle(_) | Traffic => "Surroundings",
+        RateSetpoint(_) | RateUnfiltered(_) | Pid(..) | Motor(..) | Servo(_) | Acceleration(_) => {
+            "Tuning"
+        }
         FlightMode | ReturnHomeStatus | MotorsOn | OnGround | GimbalMode | CameraRecording
         | RemoteModeSwitch | PositionSource | RtkSolution | GnssUnused | MotorStartFailure
         | MotorFailure | CameraStorageState | SignalLostAction => "States",
@@ -732,13 +782,11 @@ fn header(channel: Channel, units: Units) -> String {
 /// A column's name, short for the table to stay narrow: the pointer over it tells it whole
 /// The cells shown that are the lowest of their battery at a frame: none for a battery whose
 /// cells shown are fewer than two, or all alike
-fn lowest_cells(flight: &FlightLog, columns: &[Column], frame: usize) -> Vec<Channel> {
+fn lowest_cells(table: &Table, columns: &[Column], frame: usize) -> Vec<Channel> {
     let mut batteries: BTreeMap<BatteryId, Vec<(Channel, f64)>> = BTreeMap::new();
     for column in columns {
         if let Channel::Battery(id, BatteryChannel::CellVoltage(_)) = column.channel {
-            let value = flight
-                .series(column.channel)
-                .map_or(f64::NAN, |series| series.get(frame));
+            let value = raw(table, column.channel, frame);
             if value.is_finite() {
                 batteries
                     .entry(id)
@@ -798,12 +846,20 @@ fn short_name(channel: Channel) -> String {
     }
 }
 
-/// A channel's value at a frame, in the user's units; none where it has none
-fn value(flight: &FlightLog, channel: Channel, frame: usize, units: Units) -> Option<String> {
-    if let Some(states) = flight.states(channel) {
-        return states.at_frame(frame).map(|state| state.label.clone());
+/// A sampled channel's value at a row, missing where it has none
+fn raw(table: &Table, channel: Channel, row: usize) -> f64 {
+    match table.cell(channel, row) {
+        Some(Cell::Number(value)) => value,
+        _ => f64::NAN,
     }
-    let value = flight.series(channel)?.get(frame);
+}
+
+/// A channel's value at a row, in the user's units; none where it has none
+fn value(table: &Table, channel: Channel, frame: usize, units: Units) -> Option<String> {
+    let value = match table.cell(channel, frame)? {
+        Cell::State(state) => return Some(state.label.clone()),
+        Cell::Number(value) => value,
+    };
     if !value.is_finite() {
         return None;
     }
@@ -830,12 +886,11 @@ fn time(seconds: f64) -> String {
     format!("{}.{tenth}", crate::timeline::clock(whole as f64))
 }
 
-/// The usual frames per second, rounded
-fn rate(flight: &FlightLog) -> Option<u32> {
-    let t = &flight.timeline.t;
+/// The usual records per second, rounded
+fn rate(t: &[f64]) -> Option<u32> {
     let mut intervals: Vec<f64> = t.windows(2).map(|w| w[1] - w[0]).collect();
     intervals.sort_by(f64::total_cmp);
-    let usual = *intervals.get(intervals.len() / 2)?;
+    let usual: f64 = *intervals.get(intervals.len() / 2)?;
     (usual > 0.0).then(|| (1.0 / usual).round() as u32)
 }
 
@@ -874,24 +929,27 @@ mod tests {
 
     #[test]
     fn the_default_columns_have_each_cell_then_the_deviation_and_only_what_the_flight_has() {
-        use dronerefly_model::{FlightData, Series, Timeline};
+        use dronerefly_model::{FlightData, Frames, LogMeta, Series};
 
         let battery = |channel| Channel::Battery(BatteryId::Total, channel);
-        let flight = FlightLog::new(FlightData {
-            timeline: Timeline::new(None, vec![0.0, 1.0]),
-            series: [
-                Channel::HeightAboveTakeoff,
-                battery(BatteryChannel::Voltage),
-                battery(BatteryChannel::CellVoltage(1)),
-                battery(BatteryChannel::CellVoltage(2)),
-                battery(BatteryChannel::CellImbalance),
-                Channel::Signal(Link::Uplink),
-            ]
-            .into_iter()
-            .map(|channel| (channel, Series::F32(vec![1.0, 2.0])))
-            .collect(),
-            ..FlightData::default()
-        });
+        let flight = FlightLog::new(FlightData::from_frames(
+            LogMeta::default(),
+            Frames {
+                t: vec![0.0, 1.0],
+                series: [
+                    Channel::HeightAboveTakeoff,
+                    battery(BatteryChannel::Voltage),
+                    battery(BatteryChannel::CellVoltage(1)),
+                    battery(BatteryChannel::CellVoltage(2)),
+                    battery(BatteryChannel::CellImbalance),
+                    Channel::Signal(Link::Uplink),
+                ]
+                .into_iter()
+                .map(|channel| (channel, Series::F32(vec![1.0, 2.0])))
+                .collect(),
+                ..Frames::default()
+            },
+        ));
         assert_eq!(
             default_columns(&flight),
             [
@@ -907,7 +965,7 @@ mod tests {
 
     #[test]
     fn the_lowest_cell_of_each_battery_is_found_unless_they_are_alike() {
-        use dronerefly_model::{FlightData, Series, Timeline};
+        use dronerefly_model::{FlightData, Frames, LogMeta, Series};
 
         let cell = |id, n| Channel::Battery(id, BatteryChannel::CellVoltage(n));
         let (one, two) = (BatteryId::Pack(1), BatteryId::Pack(2));
@@ -917,14 +975,17 @@ mod tests {
             (cell(one, 3), [3.74, 3.70]),
             (cell(two, 1), [3.80, 3.80]),
         ];
-        let flight = FlightLog::new(FlightData {
-            timeline: Timeline::new(None, vec![0.0, 1.0]),
-            series: values
-                .iter()
-                .map(|(channel, v)| (*channel, Series::F32(v.to_vec())))
-                .collect(),
-            ..FlightData::default()
-        });
+        let flight = FlightLog::new(FlightData::from_frames(
+            LogMeta::default(),
+            Frames {
+                t: vec![0.0, 1.0],
+                series: values
+                    .iter()
+                    .map(|(channel, v)| (*channel, Series::F32(v.to_vec())))
+                    .collect(),
+                ..Frames::default()
+            },
+        ));
         let columns: Vec<Column> = values
             .iter()
             .map(|(channel, _)| Column {
@@ -934,10 +995,12 @@ mod tests {
                 width: 80.0,
             })
             .collect();
+        // A row a second: the records
+        let table = Table::new(&flight, &Rows::Rate(1));
         // The second pack has one cell shown: none to compare with
-        assert_eq!(lowest_cells(&flight, &columns, 0), [cell(one, 2)]);
+        assert_eq!(lowest_cells(&table, &columns, 0), [cell(one, 2)]);
         // Alike: none lags
-        assert_eq!(lowest_cells(&flight, &columns, 1), []);
+        assert_eq!(lowest_cells(&table, &columns, 1), []);
     }
 
     #[test]
@@ -975,7 +1038,7 @@ mod tests {
 #[cfg(test)]
 mod scrolling {
     use super::*;
-    use dronerefly_model::{FlightData, Series, Timeline};
+    use dronerefly_model::{FlightData, Frames, LogMeta, Series};
     use std::sync::Arc;
 
     /// A frame of the panel, the pointer over the rows and the wheel turned by `wheel`: where
@@ -1019,15 +1082,18 @@ mod scrolling {
     #[test]
     fn the_rows_scroll_freely_when_paused_and_follow_the_playhead_when_playing() {
         let n = 2000;
-        let flight = FlightLog::new(FlightData {
-            timeline: Timeline::new(None, (0..n).map(|i| f64::from(i) * 0.1).collect()),
-            series: [(
-                Channel::HeightAboveTakeoff,
-                Series::F32((0..n).map(|i| i as f32).collect()),
-            )]
-            .into(),
-            ..FlightData::default()
-        });
+        let flight = FlightLog::new(FlightData::from_frames(
+            LogMeta::default(),
+            Frames {
+                t: (0..n).map(|i| f64::from(i) * 0.1).collect(),
+                series: [(
+                    Channel::HeightAboveTakeoff,
+                    Series::F32((0..n).map(|i| i as f32).collect()),
+                )]
+                .into(),
+                ..Frames::default()
+            },
+        ));
         let mut session = Session::new();
         session.set_flight(Arc::new(flight));
         let call = |name, args| dronerefly_session::Call::new(name, args);
@@ -1064,6 +1130,10 @@ mod scrolling {
 
     fn flight_row(session: &Session) -> usize {
         let flight = session.flight().unwrap();
-        flight.timeline.frame_at(session.playhead()).unwrap()
+        flight
+            .main_timeline()
+            .unwrap()
+            .frame_at(session.playhead())
+            .unwrap()
     }
 }

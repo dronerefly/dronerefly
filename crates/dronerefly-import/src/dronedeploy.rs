@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, HashMap};
 use dji_log_parser::record::osd::FlightMode;
 use dronerefly_model::{
     Aircraft, Angle, App, Axis, BatteryChannel, BatteryId, BatteryInfo, Channel, Device, Event,
-    EventKind, EventOrigin, FlightData, FlightLog, Link, LogMeta, Series, Severity, Source,
-    StateCategory, StateValue, States, Stick, Timeline,
+    EventKind, EventOrigin, FlightData, FlightLog, Frames, Link, LogMeta, RecordedBy, Series,
+    Severity, Source, StateCategory, StateValue, States, Stick, Timeline,
 };
 
 use crate::table::{headings, insert, negated, on_ground, volts, without_zeros, Table};
@@ -66,16 +66,17 @@ impl Importer for DroneDeployImporter {
 
         let mut table = read(rows)?;
         mend(&mut table);
-        let timeline = table.timeline();
-        FlightLog::try_new(FlightData {
-            meta: meta(about, self.format()),
+        let (start, timeline) = table.timeline();
+        let frames = Frames {
+            start,
             series: series(&table),
-            states: states(&table, recent_modes(about)),
+            states: states(&table, &timeline.t, recent_modes(about)),
             events: events(&table, &timeline),
             traffic: Vec::new(),
-            timeline,
-        })
-        .map_err(|error| ImportError::Parse(error.to_string()))
+            t: timeline.t,
+        };
+        FlightLog::try_new(FlightData::from_frames(meta(about, self.format()), frames))
+            .map_err(|error| ImportError::Parse(error.to_string()))
     }
 }
 
@@ -257,6 +258,7 @@ fn meta(about: &str, format: &str) -> LogMeta {
             format_version: None,
             importer: IMPORTER.to_owned(),
             sha256: None,
+            recorded_by: Some(RecordedBy::App),
         },
         aircraft: Aircraft {
             name: text("Aircraft Name"),
@@ -450,7 +452,7 @@ fn series(table: &Table) -> BTreeMap<Channel, Series> {
     series
 }
 
-fn states(table: &Table, recent: bool) -> BTreeMap<Channel, States> {
+fn states(table: &Table, t: &[f64], recent: bool) -> BTreeMap<Channel, States> {
     let mut states = BTreeMap::new();
     for (channel, name) in [
         (Channel::MotorsOn, "aircraft motors on"),
@@ -458,12 +460,12 @@ fn states(table: &Table, recent: bool) -> BTreeMap<Channel, States> {
     ] {
         if let Some(marks) = table.marks(name) {
             let values = marks.into_iter().map(StateValue::bool);
-            states.insert(channel, States::from_frames(values));
+            states.insert(channel, States::from_frames(t, values));
         }
     }
     if let Some(flying) = table.marks("aircraft flying") {
         let values = flying.into_iter().map(on_ground);
-        states.insert(Channel::OnGround, States::from_frames(values));
+        states.insert(Channel::OnGround, States::from_frames(t, values));
     }
     let codes = table.numbers("aircraft flight mode value");
     if let (Some(codes), Some(names)) = (codes, table.texts("aircraft flight mode")) {
@@ -472,7 +474,7 @@ fn states(table: &Table, recent: bool) -> BTreeMap<Channel, States> {
             true => dji::flight_mode(recent_mode(code)),
             false => litchi::flight_mode(code, name),
         });
-        states.insert(Channel::FlightMode, States::from_frames(modes));
+        states.insert(Channel::FlightMode, States::from_frames(t, modes));
     }
     if let Some(names) = table.texts("gimbal mode") {
         let modes = names.map(|name| {
@@ -484,7 +486,7 @@ fn states(table: &Table, recent: bool) -> BTreeMap<Channel, States> {
             };
             StateValue::new(label, StateCategory::Other)
         });
-        states.insert(Channel::GimbalMode, States::from_frames(modes));
+        states.insert(Channel::GimbalMode, States::from_frames(t, modes));
     }
     states
 }
@@ -708,7 +710,7 @@ mod tests {
         let flight = import(&ios());
         let none = f64::NAN;
         let battery = |channel| Channel::Battery(BatteryId::Total, channel);
-        assert_eq!(flight.timeline.t, [0.0, 1.0]);
+        assert_eq!(flight.main_timeline().unwrap().t, [0.0, 1.0]);
         for (channel, expected) in [
             (Channel::Latitude, [none, 45.0]),
             (Channel::HeightAboveTakeoff, [0.0, 30.48]),
@@ -756,7 +758,7 @@ mod tests {
         assert_eq!(labels(Channel::GimbalMode), ["Follow", "Free"]);
         assert_eq!(labels(Channel::OnGround), ["On ground", "In air"]);
         let messages = flight
-            .events
+            .events()
             .iter()
             .filter(|e| e.kind == EventKind::Message);
         let messages: Vec<_> = messages.map(|e| (e.t, e.message.as_deref())).collect();
@@ -781,7 +783,7 @@ mod tests {
             06/01/2024 10:00:02\t2,5\t31\t20\t90000.0\t-45\t30\tYawFollowMode\t10\t6\t8\t2\t\n";
         let text = format!("{ABOUT}{header}\n{rows}");
         let flight = import(&text);
-        assert_eq!(flight.timeline.t, [0.0, 1.0]);
+        assert_eq!(flight.main_timeline().unwrap().t, [0.0, 1.0]);
         let temperature = Channel::Battery(BatteryId::Total, BatteryChannel::Temperature);
         for (channel, expected) in [
             (temperature, [30.0, 31.0]),
@@ -871,7 +873,7 @@ mod tests {
             ("Aircraft Barometric Altitude (ft)", &["10", "20", "30"]),
         ]);
         let flight = import(&text.replace("3\t30\n", "3\n"));
-        assert_eq!(flight.timeline.t, [0.0, 1.0]);
+        assert_eq!(flight.main_timeline().unwrap().t, [0.0, 1.0]);
     }
 
     #[test]
@@ -891,7 +893,10 @@ mod tests {
             text += &format!("06/01/2024 10:00:01\t{t}\t{taking}\t{room:.2}\n");
         }
         let flight = import(&text);
-        let photos = flight.events.iter().filter(|e| e.kind == EventKind::Photo);
+        let photos = flight
+            .events()
+            .iter()
+            .filter(|e| e.kind == EventKind::Photo);
         let photos: Vec<f64> = photos.map(|e| (e.t * 10.0).round() / 10.0).collect();
         assert_eq!(photos, [1.0, 3.3, 5.3, 7.3]);
     }

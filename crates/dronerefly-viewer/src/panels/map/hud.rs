@@ -611,11 +611,7 @@ impl Charge {
         // Red once it can only land, or past the critical warning; amber once it must return
         // home, or past the low warning
         let charge = Channel::Battery(BatteryId::Total, BatteryChannel::ChargeLevel);
-        let color = flight
-            .timeline
-            .frame_at(t)
-            .and_then(|frame| alerts::alert(flight, charge, frame, level))
-            .map_or(theme::ink_2(), theme::alert);
+        let color = alerts::alert(flight, charge, t, level).map_or(theme::ink_2(), theme::alert);
         Some(Charge {
             level,
             land,
@@ -1274,22 +1270,37 @@ fn holds(ctx: &egui::Context, flight: &FlightLog) -> Option<Holds> {
     if let Some(holds) = ctx.data(|d| d.get_temp::<Holds>(id)) {
         return Some(holds);
     }
-    let frames = flight.timeline.len();
+    // At the records of the gimbal's pitch, the other angles taken there
+    let pitch = Channel::Gimbal(Angle::Pitch);
+    let times = &flight.timeline(pitch)?.t;
+    let frames = times.len();
+    let angles = [
+        Channel::Gimbal(Angle::Pitch),
+        Channel::Gimbal(Angle::Yaw),
+        Channel::Attitude(Angle::Yaw),
+        Channel::Attitude(Angle::Pitch),
+        Channel::Attitude(Angle::Roll),
+    ];
+    let on: Vec<(Channel, std::borrow::Cow<dronerefly_model::Series>)> = angles
+        .into_iter()
+        .filter_map(|channel| Some((channel, flight.series_on(channel, pitch)?)))
+        .collect();
     let at = |i: usize| {
         gimbal_angles(|channel| {
-            flight
-                .series(channel)
-                .map(|series| series.get(i))
+            on.iter()
+                .find(|(c, _)| *c == channel)
+                .map(|(_, series)| series.get(i))
                 .filter(|v| v.is_finite())
         })
     };
     let angles: Vec<_> = (0..frames).map(at).collect();
+    let index = |t: f64| times.partition_point(|at| *at < t);
     let runs: Vec<(usize, usize)> = flight.states(Channel::FlightMode).map_or_else(
         || vec![(0, frames)],
         |modes| {
             modes
-                .runs(frames)
-                .map(|(start, end, _)| (start, end))
+                .runs(flight.end())
+                .map(|(start, end, _)| (index(start), index(end)))
                 .collect()
         },
     );
@@ -1316,7 +1327,6 @@ fn holds(ctx: &egui::Context, flight: &FlightLog) -> Option<Holds> {
                 .unwrap_or(f64::NAN)
         })
         .collect();
-    let times = &flight.timeline.t;
     let tilt: Vec<f32> = (0..frames)
         .map(|i| {
             if !raw[i].is_finite() {
@@ -1361,10 +1371,13 @@ pub(super) fn gimbal(ui: &Ui, flight: &FlightLog, t: f64, x: f32, span: RangeInc
         return;
     };
     // The tilt the wheel set, between the frames around `t`
-    let Some(i) = flight.timeline.frame_at(t) else {
+    let Some(timeline) = flight.timeline(Channel::Gimbal(Angle::Pitch)) else {
         return;
     };
-    let times = &flight.timeline.t;
+    let Some(i) = timeline.frame_at(t) else {
+        return;
+    };
+    let times = &timeline.t;
     let (a, b) = (holds.tilt[i], holds.tilt.get(i + 1).copied());
     let pitch = f64::from(match b {
         Some(b) if b.is_finite() && times[i + 1] > times[i] => {
