@@ -282,6 +282,21 @@ pub fn context_menu(response: &Response, width: f32, add_contents: impl FnOnce(&
         });
 }
 
+/// A menu a click on `response` opens under it, which stays open while its rows are clicked,
+/// for options turned on and off
+pub fn click_menu(response: &Response, width: f32, add_contents: impl FnOnce(&mut Ui)) {
+    egui::Popup::menu(response)
+        .gap(2.0)
+        .align(egui::RectAlign::BOTTOM_END)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .frame(popup_frame())
+        .show(|ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
+            add_contents(ui);
+        });
+}
+
 /// A line between two groups of rows of a menu
 pub fn menu_separator(ui: &mut Ui) {
     let width = ui.available_width();
@@ -718,6 +733,52 @@ fn faded(color: Color32, enabled: bool) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::number;
+
+    #[test]
+    fn a_click_menu_opens_on_a_click_and_stays_open_through_its_rows() {
+        use egui::{Pos2, Rect, Vec2};
+        let ctx = egui::Context::default();
+        let (mut button, mut row) = (Rect::NOTHING, Rect::NOTHING);
+        let mut rows = 0;
+        let frame = |click: Option<Pos2>, button: &mut Rect, row: &mut Rect, rows: &mut usize| {
+            let mut input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))),
+                ..Default::default()
+            };
+            if let Some(at) = click {
+                input.events.push(egui::Event::PointerMoved(at));
+                for pressed in [true, false] {
+                    input.events.push(egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    });
+                }
+            }
+            let mut output = ctx.run_ui(input, |ui| {
+                ui.add_space(20.0);
+                let response = super::compact_icon_button(ui, super::Icon::Settings, "Options");
+                *button = response.rect;
+                super::click_menu(&response, 200.0, |ui| {
+                    let clicked = super::menu_row(ui, None, "Row", None, false);
+                    *row = clicked.rect;
+                    *rows += usize::from(clicked.clicked());
+                });
+            });
+            output.textures_delta.clear();
+        };
+        frame(None, &mut button, &mut row, &mut rows);
+        frame(Some(button.center()), &mut button, &mut row, &mut rows);
+        row = Rect::NOTHING;
+        frame(None, &mut button, &mut row, &mut rows);
+        assert!(row.is_positive(), "the menu opened");
+        frame(Some(row.center()), &mut button, &mut row, &mut rows);
+        assert_eq!(rows, 1);
+        row = Rect::NOTHING;
+        frame(None, &mut button, &mut row, &mut rows);
+        assert!(row.is_positive(), "the menu is still open");
+    }
 
     #[test]
     fn numbers_have_no_negative_zero() {

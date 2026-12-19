@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+use super::analyser::AnalyserOptions;
 use super::charts::ChartOptions;
 use super::frames::FramesOptions;
 use super::map::MapOverlays;
@@ -33,6 +34,7 @@ pub struct View {
     pub map: Option<MapOverlays>,
     pub chart: Option<ChartOptions>,
     pub frames: Option<FramesOptions>,
+    pub analyser: Option<AnalyserOptions>,
 }
 
 impl View {
@@ -43,6 +45,7 @@ impl View {
             map: None,
             chart: None,
             frames: None,
+            analyser: None,
         }
     }
 
@@ -77,6 +80,11 @@ impl View {
 /// A view as saved: its panel's id alone, or with the options it has
 #[derive(Serialize, Deserialize)]
 #[serde(untagged)]
+// Larger only on 64 bits, where an expectation would go unfulfilled on the web
+#[allow(
+    clippy::large_enum_variant,
+    reason = "only while a layout is read or saved, a few views at a time"
+)]
 enum Saved {
     Panel(Pane),
     View {
@@ -87,6 +95,8 @@ enum Saved {
         chart: Option<ChartOptions>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         frames: Option<FramesOptions>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        analyser: Option<AnalyserOptions>,
     },
 }
 
@@ -99,10 +109,12 @@ impl From<Saved> for View {
                 map,
                 chart,
                 frames,
+                analyser,
             } => View {
                 map,
                 chart,
                 frames,
+                analyser,
                 ..View::new(panel)
             },
         }
@@ -117,8 +129,9 @@ impl From<View> for Saved {
             map,
             chart,
             frames,
+            analyser,
         } = view;
-        if map.is_none() && chart.is_none() && frames.is_none() {
+        if map.is_none() && chart.is_none() && frames.is_none() && analyser.is_none() {
             return Saved::Panel(panel);
         }
         Saved::View {
@@ -126,6 +139,7 @@ impl From<View> for Saved {
             map,
             chart,
             frames,
+            analyser,
         }
     }
 }

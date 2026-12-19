@@ -5,10 +5,13 @@ use egui::{Color32, CornerRadius, CursorIcon, Rect, Sense, Stroke, Ui, Vec2};
 use egui_tiles::{Tile, TileId, Tree};
 use serde::{Deserialize, Serialize};
 
+use dronerefly_model::{FlightLog, Profile};
 use dronerefly_viewer::panels::map::MapOverlays;
+#[cfg(any(test, target_os = "macos"))]
+use dronerefly_viewer::panels::Pane;
 use dronerefly_viewer::panels::View;
 #[cfg(any(test, target_os = "macos"))]
-use dronerefly_viewer::panels::{Pane, ViewId};
+use dronerefly_viewer::panels::ViewId;
 use dronerefly_viewer::ui::icons::{self, Icon};
 use dronerefly_viewer::ui::widgets;
 use dronerefly_viewer::{shortcut_tip, theme};
@@ -22,7 +25,7 @@ pub const NEW_LAYOUT: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::T);
 
 /// The version of what is saved: another one starts again from the default layouts
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// A tab of the top bar and its panels
 #[derive(Clone, Serialize, Deserialize)]
@@ -41,6 +44,29 @@ pub struct Layout {
     /// What a map added to it shows: as the last one changed in it
     #[serde(default)]
     pub map: MapOverlays,
+    /// A template of a profile, or the user's
+    #[serde(default)]
+    pub owner: Owner,
+    /// A template the user hid, brought back from the `+`
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+/// Whose a layout is
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Owner {
+    /// One of the templates of a profile: its panels are the app's, the state of its view the
+    /// user's
+    Template(Profile),
+    /// The user's, for the flights of a profile, or for every flight
+    User(Option<Profile>),
+}
+
+impl Default for Owner {
+    fn default() -> Self {
+        Owner::User(None)
+    }
 }
 
 impl Layout {
@@ -79,6 +105,11 @@ impl Layout {
             .for_each(change);
     }
 
+    /// One of a profile's templates: its panels stay as they are
+    pub fn is_template(&self) -> bool {
+        matches!(self.owner, Owner::Template(_))
+    }
+
     /// Paints its icon: the one chosen, else its template's
     fn paint_icon(&self, painter: &egui::Painter, rect: Rect, color: Color32) {
         match self.icon.as_deref().and_then(library::by_name) {
@@ -103,14 +134,65 @@ pub struct Layouts {
     /// The layout whose icon is being chosen, by its id
     #[serde(skip)]
     choosing: Option<u64>,
+    /// The profile of the open flight: its templates and the user's layouts show
+    #[serde(default = "camera_drone")]
+    profile: Profile,
+    /// The layout last open in each profile, by its id
+    #[serde(default)]
+    opened: Vec<(Profile, u64)>,
+    /// The layouts of the other profiles and the templates hidden, by their ids
+    #[serde(skip)]
+    hidden: Vec<u64>,
+    /// The templates of the profile the user hid, offered by the `+`
+    #[serde(skip)]
+    hidden_templates: Vec<Template>,
+    /// A hidden template the `+` brings back, from the bar
+    #[serde(skip)]
+    unhiding: Option<Template>,
+    /// The tab to open once a flight is open, by its name: for captures
+    #[serde(skip)]
+    pub opening: Option<String>,
+    /// The flight and the profile the templates were last made for
+    #[serde(skip)]
+    fitted: Option<(usize, Profile)>,
+}
+
+fn camera_drone() -> Profile {
+    Profile::CameraDrone
 }
 
 impl Default for Layouts {
-    /// Every template, the first one open
+    /// The templates of every profile, the first one of a camera drone's open
     fn default() -> Self {
-        let mut layouts = Layouts::of(&Template::ALL.map(Some));
+        let mut layouts = Layouts::none();
+        for profile in Profile::ALL {
+            for &template in Template::of(profile) {
+                let id = layouts.take_id();
+                layouts
+                    .tabs
+                    .push(Layout::of_template(id, profile, template));
+            }
+        }
+        layouts.set_profile(Profile::CameraDrone);
         layouts.active = 0;
         layouts
+    }
+}
+
+impl Layout {
+    /// A profile's template, as the app makes it
+    fn of_template(id: u64, profile: Profile, template: Template) -> Layout {
+        Layout {
+            id,
+            name: template.title().to_owned(),
+            template: Some(template),
+            icon: None,
+            tree: template.tree(Layouts::tree_id(id)),
+            maximized: None,
+            map: template.map(),
+            owner: Owner::Template(profile),
+            hidden: false,
+        }
     }
 }
 
@@ -123,16 +205,164 @@ impl Layouts {
             next_id: 0,
             renaming: None,
             choosing: None,
+            profile: Profile::CameraDrone,
+            opened: Vec::new(),
+            hidden: Vec::new(),
+            hidden_templates: Vec::new(),
+            unhiding: None,
+            opening: None,
+            fitted: None,
         }
     }
 
     /// Layouts from templates, `None` for an empty one; the last one open
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn of(templates: &[Option<Template>]) -> Self {
         let mut layouts = Layouts::none();
         for &template in templates {
             layouts.add(template);
         }
         layouts
+    }
+
+    /// Shows the layouts of `profile`: its templates the user didn't hide and the user's layouts
+    /// for it or for every flight; the one last open in it opens, else the first. A hidden
+    /// template comes back where nothing else would show.
+    pub fn set_profile(&mut self, profile: Profile) {
+        if profile != self.profile {
+            if let Some(open) = self.tabs.get(self.active).map(|l| l.id) {
+                self.opened.retain(|(p, _)| *p != self.profile);
+                self.opened.push((self.profile, open));
+            }
+            self.profile = profile;
+        }
+        let shows = |layout: &Layout| match layout.owner {
+            Owner::Template(of) => of == profile && !layout.hidden,
+            Owner::User(None) => true,
+            Owner::User(Some(of)) => of == profile,
+        };
+        if !self.tabs.iter().any(shows) {
+            for layout in &mut self.tabs {
+                if layout.owner == Owner::Template(profile) {
+                    layout.hidden = false;
+                }
+            }
+        }
+        self.hidden = (self.tabs.iter())
+            .filter(|layout| !shows(layout))
+            .map(|layout| layout.id)
+            .collect();
+        if self.hidden.len() == self.tabs.len() {
+            self.hidden.clear();
+        }
+        self.hidden_templates = (self.tabs.iter())
+            .filter(|l| l.owner == Owner::Template(profile) && l.hidden)
+            .filter_map(|l| l.template)
+            .collect();
+        let open = self.tabs.get(self.active).map(|l| l.id);
+        if open.is_none_or(|id| self.hidden.contains(&id)) {
+            let last = (self.opened.iter())
+                .find(|(p, _)| *p == profile)
+                .map(|(_, id)| *id)
+                .filter(|id| !self.hidden.contains(id));
+            self.active = last
+                .and_then(|id| self.tabs.iter().position(|l| l.id == id))
+                .unwrap_or_else(|| self.shown()[0]);
+        }
+    }
+
+    /// The profile shown
+    pub fn profile(&self) -> Profile {
+        self.profile
+    }
+
+    /// Makes the templates of the profile for `flight`, once for each flight: the panels it has
+    /// nothing for leave (see [`Template::panels_for`]), the views that stay keep their options,
+    /// and a template already so keeps the shares the user gave it
+    pub fn fit_to(&mut self, flight: Option<&std::sync::Arc<FlightLog>>) {
+        let key = (
+            flight.map_or(0, |f| std::sync::Arc::as_ptr(f) as usize),
+            self.profile,
+        );
+        if self.fitted == Some(key) {
+            return;
+        }
+        self.fitted = Some(key);
+        let owner = Owner::Template(self.profile);
+        for layout in self.tabs.iter_mut().filter(|l| l.owner == owner) {
+            let Some(template) = layout.template else {
+                continue;
+            };
+            let node = template.panels_for(flight.map(|f| &**f));
+            if docking::structure(&layout.tree) == node.structure() {
+                continue;
+            }
+            let was: Vec<View> = layout.views().cloned().collect();
+            let mut tree = node.tree(Layouts::tree_id(layout.id));
+            for (_, tile) in tree.tiles.iter_mut() {
+                if let Tile::Pane(view) = tile {
+                    if let Some(old) = was.iter().find(|old| old.pane == view.pane) {
+                        *view = old.clone();
+                    }
+                }
+            }
+            layout.tree = tree;
+            layout.maximized = None;
+        }
+    }
+
+    /// The indices of the layouts shown, in order
+    pub fn shown(&self) -> Vec<usize> {
+        (0..self.tabs.len())
+            .filter(|&index| !self.hidden.contains(&self.tabs[index].id))
+            .collect()
+    }
+
+    /// Runs `f` on the layouts shown alone, then puts the hidden ones back where they were:
+    /// after the layout before them
+    pub fn with_shown<R>(&mut self, f: impl FnOnce(&mut Layouts) -> R) -> R {
+        if self.hidden.is_empty() {
+            return f(self);
+        }
+        let active = self.tabs[self.active].id;
+        let mut put_aside = Vec::new();
+        let mut before = None;
+        let mut kept = Vec::new();
+        for (index, layout) in std::mem::take(&mut self.tabs).into_iter().enumerate() {
+            let id = layout.id;
+            if self.hidden.contains(&id) {
+                put_aside.push((before, index, layout));
+            } else {
+                kept.push(layout);
+            }
+            before = Some(id);
+        }
+        self.tabs = kept;
+        self.active = self.tabs.iter().position(|l| l.id == active).unwrap_or(0);
+        let result = f(self);
+        let active = self.tabs.get(self.active).map(|l| l.id);
+        for (before, index, layout) in put_aside {
+            let at = match before {
+                Some(before) => self.tabs.iter().position(|l| l.id == before).map(|i| i + 1),
+                None => Some(0),
+            };
+            let at = at.unwrap_or(index).min(self.tabs.len());
+            self.tabs.insert(at, layout);
+        }
+        self.active = (self.tabs.iter())
+            .position(|l| Some(l.id) == active)
+            .unwrap_or(0);
+        if let Some(template) = self.unhiding.take() {
+            let owner = Owner::Template(self.profile);
+            let found =
+                (self.tabs.iter()).position(|l| l.owner == owner && l.template == Some(template));
+            if let Some(index) = found {
+                self.tabs[index].hidden = false;
+                self.set_profile(self.profile);
+                self.open(index);
+            }
+        }
+        result
     }
 
     /// What was saved, unless it is of another version or holds nothing
@@ -148,18 +378,19 @@ impl Layouts {
         &mut self.tabs[self.active]
     }
 
-    #[cfg(any(test, target_os = "macos"))]
     pub fn active(&self) -> &Layout {
         &self.tabs[self.active]
     }
 
     /// The names of the layouts other than the open one, with their index
     pub fn others(&self) -> Vec<(usize, String)> {
-        self.tabs
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| *index != self.active)
-            .map(|(index, layout)| (index, layout.name.clone()))
+        // A template's panels stay as they are: none comes from it, none goes in it
+        if self.active().is_template() {
+            return Vec::new();
+        }
+        (self.shown().into_iter())
+            .filter(|&index| index != self.active && !self.tabs[index].is_template())
+            .map(|index| (index, self.tabs[index].name.clone()))
             .collect()
     }
 
@@ -184,13 +415,15 @@ impl Layouts {
             tree: template.map_or_else(|| Tree::empty(tree_id), |t| t.tree(tree_id)),
             maximized: None,
             map: template.map(Template::map).unwrap_or_default(),
+            owner: Owner::User(None),
+            hidden: false,
         };
         self.tabs.push(layout);
         self.active = self.tabs.len() - 1;
     }
 
     /// A copy right after it, opened
-    fn duplicate(&mut self, index: usize) {
+    pub fn duplicate(&mut self, index: usize) {
         let id = self.take_id();
         let source = &self.tabs[index];
         let tree = match source.tree.root {
@@ -205,6 +438,12 @@ impl Layouts {
             tree,
             maximized: source.maximized,
             map: source.map,
+            // A copy of a template is for the flights of its profile
+            owner: match source.owner {
+                Owner::Template(profile) => Owner::User(Some(profile)),
+                owner => owner,
+            },
+            hidden: false,
         };
         // Copies, not the same views
         layout.views_mut().for_each(View::renew);
@@ -213,7 +452,9 @@ impl Layouts {
     }
 
     /// Back to its template, but for its name
-    fn reset(&mut self, index: usize) {
+    pub fn reset(&mut self, index: usize) {
+        // A template is made for the flight again
+        self.fitted = None;
         let layout = &mut self.tabs[index];
         if let Some(template) = layout.template {
             layout.tree = template.tree(Layouts::tree_id(layout.id));
@@ -300,6 +541,46 @@ impl Layouts {
     }
 }
 
+/// A change tried on a template, kept for a copy of it: its panels then
+pub struct Customize {
+    /// The template, by its id
+    template: u64,
+    tree: Tree<View>,
+}
+
+impl Customize {
+    pub fn new(template: &Layout, tree: Tree<View>) -> Self {
+        Customize {
+            template: template.id,
+            tree,
+        }
+    }
+}
+
+impl Layouts {
+    /// A copy of the template with the change tried on it, opened
+    pub fn customize(&mut self, change: Customize) {
+        let Some(index) = self.tabs.iter().position(|l| l.id == change.template) else {
+            return;
+        };
+        self.duplicate(index);
+        let copy = &mut self.tabs[self.active];
+        let mut tiles = change.tree.tiles;
+        // Views of its own, all shown
+        for (_, tile) in tiles.iter_mut() {
+            if let Tile::Pane(view) = tile {
+                view.renew();
+            }
+        }
+        copy.tree = match change.tree.root {
+            Some(root) => Tree::new(Layouts::tree_id(copy.id), root, tiles),
+            None => Tree::empty(Layouts::tree_id(copy.id)),
+        };
+        docking::restore(&mut copy.tree);
+        copy.maximized = None;
+    }
+}
+
 /// A layout removed, kept to undo
 pub struct Removed {
     index: usize,
@@ -323,6 +604,11 @@ enum Action {
     Remove(usize),
     Reorder(usize, usize),
     Add(Option<Template>),
+    /// A template hidden, or one brought back
+    Hide(usize),
+    Unhide(Template),
+    /// For one profile's flights, or every flight
+    Scope(usize, Option<Profile>),
 }
 
 /// The height of the bar the tabs are in: a browser's
@@ -633,11 +919,17 @@ pub fn bar(ui: &mut Ui, layouts: &mut Layouts, max_width: f32) -> Option<Removed
                 ),
                 Vec2::splat(TAB_CLOSE),
             );
+            // A template is hidden, the user's layouts deleted
+            let what = if layout.is_template() {
+                "Hide"
+            } else {
+                "Delete"
+            };
             let button = ui
                 .interact(close, response.id.with("close"), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Delete");
-            button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Delete"));
+                .on_hover_text(what);
+            button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, what));
             let color = if button.hovered() {
                 ui.painter().rect_filled(
                     close,
@@ -650,10 +942,14 @@ pub fn bar(ui: &mut Ui, layouts: &mut Layouts, max_width: f32) -> Option<Removed
             };
             icons::paint(ui.painter(), close.shrink(1.0), Icon::Close, color);
             if button.clicked() {
-                action = Some(Action::Remove(index));
+                action = Some(if layout.is_template() {
+                    Action::Hide(index)
+                } else {
+                    Action::Remove(index)
+                });
             }
         }
-        if response.double_clicked() {
+        if response.double_clicked() && !layout.is_template() {
             action = Some(Action::Rename(index));
         } else if response.clicked() {
             action = Some(Action::Open(index));
@@ -669,29 +965,62 @@ pub fn bar(ui: &mut Ui, layouts: &mut Layouts, max_width: f32) -> Option<Removed
                 layouts.choosing = None;
             }
         }
-        widgets::context_menu(&response, 180.0, |ui| {
+        let profile = layouts.profile;
+        widgets::context_menu(&response, 200.0, |ui| {
             let row = |ui: &mut Ui, label: &str| widgets::menu_row(ui, None, label, None, false);
-            if row(ui, "Rename").clicked() {
-                action = Some(Action::Rename(index));
-            }
-            if row(ui, "Change icon…").clicked() {
-                action = Some(Action::ChooseIcon(index));
-            }
-            if row(ui, "Duplicate").clicked() {
-                action = Some(Action::Duplicate(index));
-            }
-            if let Some(template) = layout.template {
-                if row(ui, &format!("Reset to {}", template.title())).clicked() {
+            if layout.is_template() {
+                // Its panels are the app's: a copy of it is the user's to change
+                if row(ui, "Duplicate to customize").clicked() {
+                    action = Some(Action::Duplicate(index));
+                }
+                if row(ui, "Reset the view").clicked() {
                     action = Some(Action::Reset(index));
                 }
-            }
-            widgets::menu_separator(ui);
-            if ui
-                .add_enabled_ui(count > 1, |ui| row(ui, "Delete"))
-                .inner
-                .clicked()
-            {
-                action = Some(Action::Remove(index));
+                widgets::menu_separator(ui);
+                if ui
+                    .add_enabled_ui(count > 1, |ui| row(ui, "Hide"))
+                    .inner
+                    .clicked()
+                {
+                    action = Some(Action::Hide(index));
+                }
+            } else {
+                if row(ui, "Rename").clicked() {
+                    action = Some(Action::Rename(index));
+                }
+                if row(ui, "Change icon…").clicked() {
+                    action = Some(Action::ChooseIcon(index));
+                }
+                if row(ui, "Duplicate").clicked() {
+                    action = Some(Action::Duplicate(index));
+                }
+                if let Some(template) = layout.template {
+                    if row(ui, &format!("Reset to {}", template.title())).clicked() {
+                        action = Some(Action::Reset(index));
+                    }
+                }
+                widgets::menu_separator(ui);
+                match layout.owner {
+                    Owner::User(None) => {
+                        let only = format!("Only for {} flights", profile.title());
+                        if row(ui, &only).clicked() {
+                            action = Some(Action::Scope(index, Some(profile)));
+                        }
+                    }
+                    _ => {
+                        if row(ui, "Show for every log").clicked() {
+                            action = Some(Action::Scope(index, None));
+                        }
+                    }
+                }
+                widgets::menu_separator(ui);
+                if ui
+                    .add_enabled_ui(count > 1, |ui| row(ui, "Delete"))
+                    .inner
+                    .clicked()
+                {
+                    action = Some(Action::Remove(index));
+                }
             }
             if action.is_some() {
                 ui.close();
@@ -740,19 +1069,22 @@ pub fn bar(ui: &mut Ui, layouts: &mut Layouts, max_width: f32) -> Option<Removed
             {
                 action = Some(Action::Add(None));
             }
-            ui.add_space(4.0);
-            widgets::menu_heading(ui, "Templates");
-            for template in Template::ALL {
-                if widgets::menu_row(
-                    ui,
-                    Some(template.icon()),
-                    template.title(),
-                    Some(template.detail()),
-                    false,
-                )
-                .clicked()
-                {
-                    action = Some(Action::Add(Some(template)));
+            // The templates of the profile the user hid
+            if !layouts.hidden_templates.is_empty() {
+                ui.add_space(4.0);
+                widgets::menu_heading(ui, "Hidden");
+                for &template in &layouts.hidden_templates {
+                    if widgets::menu_row(
+                        ui,
+                        Some(template.icon()),
+                        template.title(),
+                        Some(template.detail()),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        action = Some(Action::Unhide(template));
+                    }
                 }
             }
             if action.is_some() {
@@ -778,6 +1110,15 @@ pub fn bar(ui: &mut Ui, layouts: &mut Layouts, max_width: f32) -> Option<Removed
         Some(Action::Remove(index)) => removed = layouts.remove(index),
         Some(Action::Reorder(from, to)) => layouts.reorder(from, to),
         Some(Action::Add(template)) => layouts.add(template),
+        Some(Action::Hide(index)) => {
+            layouts.tabs[index].hidden = true;
+            // Out of the bar from the next frame; another opens now
+            if layouts.active == index {
+                layouts.active = if index > 0 { index - 1 } else { 1 };
+            }
+        }
+        Some(Action::Unhide(template)) => layouts.unhiding = Some(template),
+        Some(Action::Scope(index, profile)) => layouts.tabs[index].owner = Owner::User(profile),
         None => {}
     }
     removed
@@ -1184,5 +1525,173 @@ mod tests {
         assert_eq!(colors(Template::Flight), ColorBy::Speed);
         assert_eq!(colors(Template::Trajectory), ColorBy::Height);
         assert_eq!(colors(Template::Sensors), ColorBy::Signal);
+    }
+
+    /// The names of the tabs shown
+    fn shown(layouts: &Layouts) -> Vec<String> {
+        (layouts.shown().into_iter())
+            .map(|index| layouts.tabs[index].name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn each_profile_shows_its_templates_and_opens_the_last_one_open_in_it() {
+        let mut layouts = Layouts::default();
+        assert_eq!(
+            shown(&layouts),
+            [
+                "Flight",
+                "Trajectory",
+                "Battery",
+                "Sensors",
+                "Controls",
+                "Data"
+            ]
+        );
+        layouts.set_profile(Profile::Fpv);
+        assert_eq!(
+            shown(&layouts),
+            [
+                "Flight",
+                "Filters",
+                "PID tuning",
+                "Motors and power",
+                "Data"
+            ]
+        );
+        let tuning = layouts.shown()[2];
+        layouts.open(tuning);
+        layouts.set_profile(Profile::Autopilot);
+        assert_eq!(
+            shown(&layouts),
+            ["Flight", "Battery", "Sensors", "PID tuning", "Data"]
+        );
+        assert_eq!(layouts.active, layouts.shown()[0]);
+        // Back to FPV: its PID tuning, not the autopilot's
+        layouts.set_profile(Profile::Fpv);
+        assert_eq!(layouts.active, tuning);
+        assert_eq!(layouts.tabs[tuning].owner, Owner::Template(Profile::Fpv));
+    }
+
+    #[test]
+    fn a_template_hidden_comes_back_from_the_add_menu() {
+        let mut layouts = Layouts::default();
+        layouts.set_profile(Profile::Fpv);
+        let tuning = layouts.shown()[2];
+        layouts.tabs[tuning].hidden = true;
+        layouts.set_profile(Profile::Fpv);
+        assert_eq!(
+            shown(&layouts),
+            ["Flight", "Filters", "Motors and power", "Data"]
+        );
+        assert_eq!(layouts.hidden_templates, [Template::Tuning]);
+        // Hidden in FPV only
+        layouts.set_profile(Profile::Autopilot);
+        assert!(shown(&layouts).contains(&"PID tuning".to_owned()));
+        layouts.set_profile(Profile::Fpv);
+        layouts.with_shown(|shown| shown.unhiding = Some(Template::Tuning));
+        assert_eq!(
+            shown(&layouts),
+            [
+                "Flight",
+                "Filters",
+                "PID tuning",
+                "Motors and power",
+                "Data"
+            ]
+        );
+        assert_eq!(layouts.active, tuning);
+    }
+
+    #[test]
+    fn a_copy_of_a_template_is_for_its_profile_and_an_empty_layout_for_every_one() {
+        let mut layouts = Layouts::default();
+        layouts.set_profile(Profile::Fpv);
+        let tuning = layouts.shown()[2];
+        layouts.with_shown(|shown| shown.duplicate(2));
+        assert_eq!(layouts.tabs[tuning + 1].name, "PID tuning 2");
+        assert_eq!(
+            layouts.tabs[tuning + 1].owner,
+            Owner::User(Some(Profile::Fpv))
+        );
+        layouts.add(None);
+        layouts.set_profile(Profile::CameraDrone);
+        let names = shown(&layouts);
+        assert!(names.contains(&"Layout".to_owned()));
+        assert!(!names.contains(&"PID tuning 2".to_owned()));
+        // For every log, from its tab's menu
+        layouts.tabs[tuning + 1].owner = Owner::User(None);
+        layouts.set_profile(Profile::CameraDrone);
+        assert!(shown(&layouts).contains(&"PID tuning 2".to_owned()));
+    }
+
+    #[test]
+    fn a_change_tried_on_a_template_is_made_in_a_copy() {
+        let mut layouts = Layouts::default();
+        let flight = &layouts.tabs[0];
+        let mut changed = flight.tree.clone();
+        let events = docking::find(&changed, Pane::Events).unwrap();
+        changed.remove_recursively(events);
+        let change = Customize::new(flight, changed);
+        layouts.customize(change);
+        let copy = &layouts.tabs[layouts.active];
+        assert_eq!(copy.owner, Owner::User(Some(Profile::CameraDrone)));
+        assert!(!docking::panes(&copy.tree).contains(&Pane::Events));
+        assert!(docking::panes(&layouts.tabs[0].tree).contains(&Pane::Events));
+        // Views of its own
+        let ids = |layout: &Layout| layout.views().map(|v| v.id()).collect::<Vec<_>>();
+        assert!(ids(copy)
+            .iter()
+            .all(|id| !ids(&layouts.tabs[0]).contains(id)));
+    }
+
+    #[test]
+    fn a_template_keeps_its_structure_once_drawn() {
+        let options = egui_tiles::SimplificationOptions {
+            all_panes_must_have_tabs: true,
+            ..Default::default()
+        };
+        for template in Template::ALL {
+            let mut tree = template.tree(egui::Id::unique("template"));
+            let before = docking::structure(&tree);
+            tree.simplify(&options);
+            assert_eq!(docking::structure(&tree), before, "{}", template.title());
+        }
+    }
+
+    #[test]
+    fn the_templates_are_made_for_the_flight_and_their_views_keep_their_options() {
+        use dronerefly_model::{Channel, FlightData, Frames, LogMeta, Series};
+        let series = [Channel::Latitude, Channel::Longitude, Channel::Satellites]
+            .map(|channel| (channel, Series::F64(vec![1.0, 2.0])));
+        let frames = Frames {
+            t: vec![0.0, 1.0],
+            series: series.into_iter().collect(),
+            ..Frames::default()
+        };
+        let flight = std::sync::Arc::new(FlightLog::new(FlightData::from_frames(
+            LogMeta::default(),
+            frames,
+        )));
+        let mut layouts = Layouts::default();
+        let sensors = (layouts.tabs.iter())
+            .position(|l| l.template == Some(Template::Sensors))
+            .unwrap();
+        let map = |layouts: &Layouts| {
+            let tree = &layouts.tabs[sensors].tree;
+            let tile = docking::find(tree, Pane::Map).unwrap();
+            match tree.tiles.get(tile) {
+                Some(Tile::Pane(view)) => view.id(),
+                _ => unreachable!(),
+            }
+        };
+        let before = map(&layouts);
+        layouts.fit_to(Some(&flight));
+        let panes = docking::panes(&layouts.tabs[sensors].tree);
+        assert_eq!(panes.len(), 2, "{panes:?}");
+        assert_eq!(map(&layouts), before);
+        // Without a flight, all the panels again
+        layouts.fit_to(None);
+        assert!(docking::panes(&layouts.tabs[sensors].tree).len() > 2);
     }
 }

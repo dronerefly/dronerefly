@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use dronerefly_model::table::Rows;
 use dronerefly_model::FlightLog;
+use dronerefly_model::Profile;
 use dronerefly_session::Session;
 use dronerefly_viewer::panels::frames::FramesOptions;
 #[cfg(any(test, target_os = "macos"))]
@@ -20,8 +21,8 @@ use egui::{Rect, Stroke, Ui};
 use serde::{Deserialize, Serialize};
 
 use crate::docking::{self, Docking, Edit};
-use crate::layouts::{self, Layouts, Removed, NEW_LAYOUT};
-use crate::toasts::{self, Toast};
+use crate::layouts::{self, Customize, Layouts, NEW_LAYOUT};
+use crate::toasts::{self, Act, Toast};
 
 /// What a user changes and finds again next time, as saved
 #[derive(Clone, Serialize, Deserialize)]
@@ -163,6 +164,21 @@ impl Workspace {
     /// Between frames, before drawing: the shortcuts, the viewer's work, the toasts. Gives what
     /// happened in the viewer, but its messages, which are toasts.
     pub fn logic(&mut self, ctx: &egui::Context) -> Vec<Event> {
+        // The layouts of the open flight's profile; the last one's without a flight
+        let profile = (self.viewer.session.flight())
+            .map_or(self.layouts.profile(), |flight| Profile::of(&flight.meta));
+        self.layouts.set_profile(profile);
+        self.layouts.fit_to(self.viewer.session.flight());
+        if self.viewer.session.flight().is_some() {
+            if let Some(name) = self.layouts.opening.take() {
+                let layouts = &self.layouts;
+                let found = (layouts.shown().into_iter())
+                    .find(|&i| layouts.tabs[i].name.eq_ignore_ascii_case(&name));
+                if let Some(index) = found {
+                    self.layouts.open(index);
+                }
+            }
+        }
         self.shortcuts(ctx);
         self.viewer.logic(ctx);
         let mut events = self.viewer.events();
@@ -198,7 +214,9 @@ impl Workspace {
         for (index, key) in DIGITS.into_iter().enumerate() {
             let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, key);
             if ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
-                self.layouts.open(index);
+                if let Some(&index) = self.layouts.shown().get(index) {
+                    self.layouts.open(index);
+                }
             }
         }
         self.viewer.shortcuts(ctx);
@@ -216,13 +234,13 @@ impl Workspace {
         self.push_toast(message, tone, None);
     }
 
-    fn push_toast(&mut self, message: String, tone: Tone, undo: Option<Removed>) {
+    fn push_toast(&mut self, message: String, tone: Tone, act: Option<Act>) {
         self.toasts.push(Toast {
             message,
             tone,
             // Set on the next frame, which knows the time
             until: f64::NAN,
-            undo,
+            act,
         });
     }
 
@@ -238,10 +256,11 @@ impl Workspace {
         if self.viewer.session.flight().is_none() {
             return;
         }
-        if let Some(removed) = layouts::bar(ui, &mut self.layouts, max_width) {
+        let removed = (self.layouts).with_shown(|layouts| layouts::bar(ui, layouts, max_width));
+        if let Some(removed) = removed {
             // Offers to put it back
             let message = format!("The layout {} was deleted.", removed.name());
-            self.push_toast(message, Tone::Neutral, Some(removed));
+            self.push_toast(message, Tone::Neutral, Some(Act::Undo(removed)));
         }
     }
 
@@ -268,6 +287,10 @@ impl Workspace {
             }
             return;
         }
+        // A template's panels stay as they are: what would change them is undone, and offered
+        // in a copy
+        let before =
+            (layout.is_template()).then(|| (docking::structure(&layout.tree), layout.tree.clone()));
         let mut edits = Vec::new();
         let mut docking = Docking {
             viewer: &mut self.viewer,
@@ -306,16 +329,32 @@ impl Workspace {
                 }
             }
         }
+        if let Some((structure, tree)) = before {
+            let layout = self.layouts.active_mut();
+            if docking::structure(&layout.tree) != structure {
+                let changed = std::mem::replace(&mut layout.tree, tree);
+                let message = format!(
+                    "{} is a template: its panels stay as they are. A copy of it is yours to change.",
+                    layout.name
+                );
+                let change = Customize::new(layout, changed);
+                self.push_toast(
+                    message,
+                    Tone::Neutral,
+                    Some(Act::Customize(Box::new(change))),
+                );
+            }
+        }
     }
 
     /// The toasts, over everything
     pub fn toasts(&mut self, ui: &Ui) {
         match toasts::ui(&self.toasts, ui) {
-            Some(toasts::Action::Undo(index)) => {
-                if let Some(removed) = self.toasts.remove(index).undo {
-                    self.layouts.restore(removed);
-                }
-            }
+            Some(toasts::Action::Act(index)) => match self.toasts.remove(index).act {
+                Some(Act::Undo(removed)) => self.layouts.restore(removed),
+                Some(Act::Customize(change)) => self.layouts.customize(*change),
+                None => {}
+            },
             Some(toasts::Action::Close(index)) => {
                 self.toasts.remove(index);
             }
@@ -473,7 +512,10 @@ mod tests {
         // Flight, open first, then Data in 2D beside the frames
         let flight = workspace.layouts.active_mut();
         flight.change_maps(|map| (map.three_d, map.sticks) = (true, false));
-        workspace.layouts.open(6);
+        let data = (workspace.layouts.tabs.iter())
+            .position(|l| l.template == Some(crate::templates::Template::Data))
+            .unwrap();
+        workspace.layouts.open(data);
         let data = workspace.map_overlays();
         assert!(!data.three_d && !data.telemetry && data.status);
         set_views(&mut workspace);

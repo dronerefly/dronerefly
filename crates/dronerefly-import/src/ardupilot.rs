@@ -19,9 +19,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use dronerefly_model::{
-    Aircraft, Angle, Axis, BatteryChannel, BatteryId, Channel, Event, EventKind, EventOrigin, Flag,
-    FlightData, FlightLog, LogMeta, RecordedBy, Series, Severity, Source, StateCategory,
-    StateValue, States, Stick, Stream,
+    Aircraft, Angle, Axis, BatteryChannel, BatteryId, BodyAxis, Channel, EkfTest, Event, EventKind,
+    EventOrigin, Flag, FlightData, FlightLog, LogMeta, RecordedBy, Series, Severity, Source,
+    StateCategory, StateValue, States, Stick, Stream,
 };
 
 use crate::table::{headings, insert, on_ground};
@@ -86,10 +86,17 @@ const KEEP: Keep = &[
     ("RCOU", &tuning::OUTPUTS),
     ("ESC", &["TimeUS", "Instance", "RPM"]),
     ("IMU", &["TimeUS", "I", "Instance", "AccX", "AccY", "AccZ"]),
+    (
+        "VIBE",
+        &["TimeUS", "IMU", "VibeX", "VibeY", "VibeZ", "Clip", "Clip0"],
+    ),
+    ("XKF4", &["TimeUS", "C", "SV", "SP", "SH", "SM"]),
+    ("NKF4", &["TimeUS", "SV", "SP", "SH", "SM"]),
+    ("MAG", &["TimeUS", "I", "MagX", "MagY", "MagZ"]),
 ];
 
 /// The fields that tell the instance of a record, the first of which is 0
-const INSTANCE: [&str; 4] = ["I", "Inst", "Instance", "C"];
+const INSTANCE: [&str; 5] = ["I", "Inst", "Instance", "C", "IMU"];
 
 pub struct ArduPilotImporter;
 
@@ -446,6 +453,46 @@ impl<'a> Flight<'a> {
             let yaw = headings(Some(attitude.field("Yaw"))).unwrap_or_default();
             channels.add(Channel::Attitude(Angle::Yaw), yaw);
             streams.extend(channels.stream("attitude", &attitude));
+        }
+
+        // How the sensors fare: the vibrations of the first accelerometer, how far the estimator
+        // finds each sensor from what it expects, the strength of the first compass's field
+        if let Some(vibe) = self.records("VIBE", first) {
+            let mut channels = Channels::default();
+            channels.add(Channel::Vibration(BodyAxis::Front), vibe.field("VibeX"));
+            channels.add(Channel::Vibration(BodyAxis::Right), vibe.field("VibeY"));
+            channels.add(Channel::Vibration(BodyAxis::Up), vibe.field("VibeZ"));
+            let clip = ["Clip", "Clip0"]
+                .into_iter()
+                .find(|field| vibe.messages.numbers(field).is_some());
+            if let Some(clip) = clip {
+                channels.add(Channel::Clipping, vibe.field(clip));
+            }
+            streams.extend(channels.stream("vibration", &vibe));
+        }
+        let ekf_tests = ["XKF4", "NKF4"]
+            .into_iter()
+            .find_map(|name| self.records(name, first));
+        if let Some(tests) = ekf_tests {
+            let mut channels = Channels::default();
+            for (test, field) in [
+                (EkfTest::Velocity, "SV"),
+                (EkfTest::Position, "SP"),
+                (EkfTest::Height, "SH"),
+                (EkfTest::Compass, "SM"),
+            ] {
+                channels.add(Channel::EkfTestRatio(test), tests.field(field));
+            }
+            streams.extend(channels.stream("ekf_tests", &tests));
+        }
+        if let Some(mag) = self.records("MAG", first) {
+            let strength = mag.map(|m, row| {
+                let [x, y, z] = ["MagX", "MagY", "MagZ"].map(|field| number(m, field, row));
+                (x * x + y * y + z * z).sqrt()
+            });
+            let mut channels = Channels::default();
+            channels.add(Channel::MagneticField, strength);
+            streams.extend(channels.stream("compass", &mag));
         }
 
         // Measured down, while it reads well

@@ -34,6 +34,9 @@ pub const CATALOG: [(&str, &[Pane]); 5] = [
             Pane::Chart(charts::Chart::Gps),
             Pane::Chart(charts::Chart::Rtk),
             Pane::Chart(charts::Chart::Obstacles),
+            Pane::Chart(charts::Chart::Vibration),
+            Pane::Chart(charts::Chart::EkfTests),
+            Pane::Chart(charts::Chart::Compass),
             Pane::Chart(charts::Chart::States),
         ],
     ),
@@ -46,9 +49,13 @@ pub const CATALOG: [(&str, &[Pane]); 5] = [
             Pane::Chart(charts::Chart::Pid(Angle::Roll)),
             Pane::Chart(charts::Chart::Pid(Angle::Pitch)),
             Pane::Chart(charts::Chart::Pid(Angle::Yaw)),
+            Pane::Chart(charts::Chart::Filtering(Angle::Roll)),
+            Pane::Chart(charts::Chart::Filtering(Angle::Pitch)),
+            Pane::Chart(charts::Chart::Filtering(Angle::Yaw)),
+            Pane::Chart(charts::Chart::DTerm),
             Pane::Chart(charts::Chart::Motors),
             Pane::Chart(charts::Chart::MotorSpeed),
-            Pane::Spectrum,
+            Pane::Analyser,
             Pane::ThrottleNoise,
             Pane::StepResponse,
         ],
@@ -81,6 +88,40 @@ pub fn panes(tree: &egui_tiles::Tree<View>) -> Vec<Pane> {
             _ => None,
         })
         .collect()
+}
+
+/// What panels a tree has and how they are put together, but for their shares, the tab open in
+/// each group and what shows: a group of one tab is its panel
+pub fn structure(tree: &egui_tiles::Tree<View>) -> String {
+    fn of(tiles: &Tiles<View>, tile: TileId) -> String {
+        let children = |ids: &[TileId]| {
+            let parts: Vec<String> = ids.iter().map(|&id| of(tiles, id)).collect();
+            parts.join(",")
+        };
+        match tiles.get(tile) {
+            Some(egui_tiles::Tile::Pane(view)) => view.pane.id(),
+            Some(egui_tiles::Tile::Container(container)) => match container {
+                egui_tiles::Container::Tabs(tabs) if tabs.children.len() == 1 => {
+                    of(tiles, tabs.children[0])
+                }
+                egui_tiles::Container::Tabs(tabs) => format!("tabs({})", children(&tabs.children)),
+                egui_tiles::Container::Linear(linear) => {
+                    let dir = match linear.dir {
+                        egui_tiles::LinearDir::Horizontal => "row",
+                        egui_tiles::LinearDir::Vertical => "column",
+                    };
+                    format!("{dir}({})", children(&linear.children))
+                }
+                egui_tiles::Container::Grid(grid) => {
+                    let ids: Vec<TileId> = grid.children().copied().collect();
+                    format!("grid({})", children(&ids))
+                }
+            },
+            None => String::new(),
+        }
+    }
+    tree.root
+        .map_or(String::new(), |root| of(&tree.tiles, root))
 }
 
 /// The tile of a panel: of one of them when the tree has several

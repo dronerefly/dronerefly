@@ -26,6 +26,9 @@ struct Attitude {
     pub pitch: f64,
     pub roll: f64,
     pub yaw: f64,
+    /// Whether the log tells the heading: without a compass nor a GPS, nothing does, and `yaw`
+    /// is 0, the nose up, with no ring under it
+    pub heading: bool,
     /// Pitch and heading of the gimbal, when the log has them
     pub gimbal: Option<(f64, f64)>,
     /// Where the home lies from the aircraft, a bearing, when the log has both positions
@@ -60,8 +63,11 @@ type Point = [f32; 3];
 /// The panel: the drawing as large as the panel lets it, the values under it
 #[profiling::function]
 pub fn ui(ui: &mut Ui, flight: &FlightLog, t: f64) {
-    let angles = [Angle::Pitch, Angle::Roll, Angle::Yaw];
-    if !angles.iter().all(|a| flight.has(Channel::Attitude(*a))) {
+    let angles = [Angle::Pitch, Angle::Roll];
+    if !angles[..2]
+        .iter()
+        .all(|a| flight.has(Channel::Attitude(*a)))
+    {
         let pane = super::Pane::Attitude;
         let detail = "This log has no attitude";
         widgets::placeholder(ui, pane.icon(), pane.title(), detail);
@@ -105,7 +111,8 @@ fn attitude_at(flight: &FlightLog, t: f64) -> Option<Attitude> {
     Some(Attitude {
         pitch: pitch?,
         roll: roll?,
-        yaw: yaw?,
+        yaw: yaw.unwrap_or(0.0),
+        heading: yaw.is_some(),
         gimbal,
         home,
         recording: flight.recording_at(t).is_some(),
@@ -262,6 +269,9 @@ pub fn overlay(ui: &Ui, rect: Rect, flight: &FlightLog, t: f64, obstacles: bool)
                 ("Pitch", degrees(attitude.pitch)),
                 ("Roll", degrees(attitude.roll)),
             ];
+            if !attitude.heading {
+                values.remove(0);
+            }
             if let Some(home) = attitude.home {
                 values.push(("Home", degrees(home.rem_euclid(360.0))));
             }
@@ -333,7 +343,9 @@ fn drawing(ui: &mut Ui, attitude: Option<Attitude>, width: f32) {
 fn paint(painter: &Painter, rect: Rect, attitude: &Attitude) {
     let view = View::new(rect);
     let font = (rect.width() * 0.05).clamp(8.5, 11.0);
-    ring(painter, &view, attitude.yaw, attitude.home, font);
+    if attitude.heading {
+        ring(painter, &view, attitude.yaw, attitude.home, font);
+    }
     aircraft(painter, &view, attitude);
 }
 
@@ -688,6 +700,9 @@ fn rows(ui: &Ui, attitude: &Attitude, width: f32) -> Vec<String> {
         format!("Roll {}", signed(attitude.roll)),
         format!("Heading {:03.0}°", attitude.yaw.round().rem_euclid(360.0)),
     ];
+    if !attitude.heading {
+        items.pop();
+    }
     if let Some((pitch, _)) = attitude.gimbal {
         items.push(format!("Gimbal {}", signed(pitch)));
     }

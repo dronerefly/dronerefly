@@ -38,9 +38,7 @@ fn blackbox() {
             Ok(log) => log,
             Err(error) => {
                 let error = error.to_string();
-                if !error.contains("no GPS") && !error.contains("never found") {
-                    failures.push(format!("{name}: {error}"));
-                }
+                failures.push(format!("{name}: {error}"));
                 flights.push(json!({ "name": name, "refused": error }));
                 continue;
             }
@@ -53,8 +51,12 @@ fn blackbox() {
             }
         };
         check(s.duration > 0.0, "no duration");
-        check(log.has(Channel::Latitude), "no position");
-        check(log.has(Channel::Attitude(Angle::Roll)), "no attitude");
+        // Worked out from the accelerometer, which a helicopter's controller may not log: its
+        // gyro then
+        check(
+            log.has(Channel::Attitude(Angle::Roll)) || log.has(Channel::Rate(Angle::Roll)),
+            "no attitude nor gyro",
+        );
         check(log.has(Channel::MotorsOn), "no arming");
         check(log.meta.aircraft.firmware.is_some(), "no firmware");
         let again = FlightLog::try_new(log.data()).unwrap();

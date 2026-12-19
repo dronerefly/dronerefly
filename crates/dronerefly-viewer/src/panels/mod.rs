@@ -1,7 +1,7 @@
 //! The panels, what a view shows of the flight. A panel reads the session and asks for commands;
 //! it never changes the session itself nor talks to another panel.
 
-use dronerefly_model::FlightLog;
+use dronerefly_model::{Angle, Channel, FlightLog};
 
 use crate::theme;
 use crate::ui::icons::Icon;
@@ -13,6 +13,7 @@ pub(crate) mod events;
 pub mod frames;
 pub use events::kind_label as event_label;
 pub use events::text as event_text;
+pub mod analyser;
 pub mod map;
 pub(crate) mod proximity;
 mod pyramid;
@@ -39,8 +40,8 @@ pub enum Pane {
     BatteryDetails,
     /// The frames of the log as a table
     Frames,
-    /// The gyro's noise by frequency, before and after its filters
-    Spectrum,
+    /// The frequencies of any channel, as Blackbox Explorer's analyser shows them
+    Analyser,
     /// The gyro's noise by frequency at each throttle
     ThrottleNoise,
     /// How the gyro answers a step of its setpoint, on each axis
@@ -61,8 +62,8 @@ impl Pane {
             Pane::Details => "Details",
             Pane::BatteryDetails => "Battery details",
             Pane::Frames => "Frames",
-            Pane::Spectrum => "Gyro spectrum",
-            Pane::ThrottleNoise => "Noise by throttle",
+            Pane::Analyser => "Spectrum analyzer",
+            Pane::ThrottleNoise => "Noise map",
             Pane::StepResponse => "Step response",
             Pane::Unknown => "Unknown",
         }
@@ -80,7 +81,7 @@ impl Pane {
             Pane::Details => Icon::Info,
             Pane::BatteryDetails => Icon::Battery,
             Pane::Frames => Icon::Table,
-            Pane::Spectrum | Pane::ThrottleNoise | Pane::StepResponse => Icon::Chart,
+            Pane::Analyser | Pane::ThrottleNoise | Pane::StepResponse => Icon::Chart,
             Pane::Unknown => Icon::Warning,
         }
     }
@@ -97,7 +98,7 @@ impl Pane {
             Pane::Details => "details".into(),
             Pane::BatteryDetails => "battery_details".into(),
             Pane::Frames => "frames".into(),
-            Pane::Spectrum => "spectrum".into(),
+            Pane::Analyser => "analyser".into(),
             Pane::ThrottleNoise => "throttle_noise".into(),
             Pane::StepResponse => "step_response".into(),
             Pane::Unknown => "unknown".into(),
@@ -110,12 +111,23 @@ impl Pane {
             (Pane::Chart(chart), Some(flight)) => chart.has_data(flight),
             (Pane::Sticks, Some(flight)) => sticks::has_sticks(flight),
             (Pane::Proximity, Some(flight)) => proximity::has_obstacles(flight),
-            (pane @ (Pane::Spectrum | Pane::ThrottleNoise | Pane::StepResponse), Some(flight)) => {
+            (Pane::Map, Some(flight)) => has_positions(flight),
+            (Pane::Attitude, Some(flight)) => [Angle::Roll, Angle::Pitch]
+                .into_iter()
+                .any(|angle| flight.has(Channel::Attitude(angle))),
+            (pane @ (Pane::ThrottleNoise | Pane::StepResponse), Some(flight)) => {
                 tuning::has_data(pane, flight)
             }
             _ => true,
         }
     }
+}
+
+/// Whether the flight has a position somewhere: a map without one shows nothing of it
+fn has_positions(flight: &FlightLog) -> bool {
+    flight
+        .series(Channel::Latitude)
+        .is_some_and(|latitudes| latitudes.iter().any(|v| v.is_finite() && v != 0.0))
 }
 
 impl From<String> for Pane {
@@ -129,7 +141,7 @@ impl From<String> for Pane {
             Pane::Details,
             Pane::BatteryDetails,
             Pane::Frames,
-            Pane::Spectrum,
+            Pane::Analyser,
             Pane::ThrottleNoise,
             Pane::StepResponse,
         ];

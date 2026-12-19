@@ -2,8 +2,8 @@
 //! is ever changed nor given to another channel, whatever becomes of the label.
 
 use super::{
-    Angle, Axis, BatteryChannel, BatteryId, BodyAxis, Channel, Derived, Direction, Flag, Link,
-    MotorChannel, RtkChannel, Stick, Term,
+    Angle, Axis, BatteryChannel, BatteryId, BodyAxis, Channel, Derived, Direction, EkfTest, Flag,
+    Link, MotorChannel, RtkChannel, Stick, Term,
 };
 
 /// The channels with an id of their own, and that id; the batteries and the custom channels make
@@ -152,6 +152,15 @@ ids! {
     Acceleration(BodyAxis::Front) => "acceleration_front",
     Acceleration(BodyAxis::Right) => "acceleration_right",
     Acceleration(BodyAxis::Up) => "acceleration_up",
+    Vibration(BodyAxis::Front) => "vibration_front",
+    Vibration(BodyAxis::Right) => "vibration_right",
+    Vibration(BodyAxis::Up) => "vibration_up",
+    Clipping => "accelerometer_clipping",
+    EkfTestRatio(EkfTest::Velocity) => "ekf_velocity_test_ratio",
+    EkfTestRatio(EkfTest::Position) => "ekf_position_test_ratio",
+    EkfTestRatio(EkfTest::Height) => "ekf_height_test_ratio",
+    EkfTestRatio(EkfTest::Compass) => "ekf_compass_test_ratio",
+    MagneticField => "magnetic_field",
 }
 
 /// The channels of a battery but its cells, and their id after the battery's
@@ -376,6 +385,15 @@ mod tests {
         Acceleration(Front) = acceleration_front
         Acceleration(Right) = acceleration_right
         Acceleration(Up) = acceleration_up
+        Vibration(Front) = vibration_front
+        Vibration(Right) = vibration_right
+        Vibration(Up) = vibration_up
+        Clipping = accelerometer_clipping
+        EkfTestRatio(Velocity) = ekf_velocity_test_ratio
+        EkfTestRatio(Position) = ekf_position_test_ratio
+        EkfTestRatio(Height) = ekf_height_test_ratio
+        EkfTestRatio(Compass) = ekf_compass_test_ratio
+        MagneticField = magnetic_field
         PidSum(Roll) = pid_sum_roll
         PidSum(Pitch) = pid_sum_pitch
         PidSum(Yaw) = pid_sum_yaw

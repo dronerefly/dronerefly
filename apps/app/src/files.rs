@@ -25,6 +25,22 @@ pub fn pick() -> impl Future<Output = Option<Source>> {
     }
 }
 
+/// Asks for files of curves, for the spectrum analyser: `(name, text)` each, none when the dialog
+/// was closed
+pub fn pick_curves() -> impl Future<Output = Vec<(String, String)>> {
+    let dialog = rfd::AsyncFileDialog::new()
+        .set_title("Import curves")
+        .add_filter("Curve", &["csv"]);
+    async move {
+        let mut curves = Vec::new();
+        for file in dialog.pick_files().await.unwrap_or_default() {
+            let text = String::from_utf8_lossy(&file.read().await).into_owned();
+            curves.push((file.file_name(), text));
+        }
+        curves
+    }
+}
+
 /// Asks where to save a file named `name`, then writes it: on the web, the browser downloads it.
 /// The name it was saved as, `None` when the dialog was closed.
 pub fn save(

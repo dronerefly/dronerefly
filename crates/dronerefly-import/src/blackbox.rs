@@ -1,9 +1,10 @@
 //! The Blackbox logs of Betaflight and INAV (`.bbl`, `.bfl`, `.txt`): what a flight controller
-//! records each time it is armed, hundreds of times a second, to tune it. Only those of an
-//! aircraft with a GPS open: without one, nothing tells where it flew.
+//! records each time it is armed, hundreds of times a second, to tune it. Those of an aircraft
+//! without a GPS open too: they have no positions, the rest is the same.
 //!
 //! - A file holds one log for each arming: those that follow on the same clock are one flight,
-//!   the motors off between them. Of several flights, the one the GPS saw longest is read.
+//!   the motors off between them. Of several flights, the one the GPS saw longest is read;
+//!   without a GPS, the longest.
 //! - The main frames are kept each, at the rate the flight controller logged them; the GPS's
 //!   frames at their own.
 //! - INAV logs its attitude, and recent Betaflight its quaternion. Elsewhere it is worked out
@@ -45,10 +46,6 @@ const NEVER_FLOWN: f64 = 200.0;
 /// Meters, the earth's mean radius
 const EARTH_RADIUS: f64 = 6_371_000.0;
 
-/// Why a log without a GPS doesn't open
-const NO_GPS: &str =
-    "it has no GPS: only the Blackbox logs of aircraft with a GPS open, as nothing else tells where they flew";
-
 pub struct BlackboxImporter;
 
 impl Importer for BlackboxImporter {
@@ -83,12 +80,7 @@ impl Importer for BlackboxImporter {
         if pieces.is_empty() {
             return Err(parse(failed.unwrap_or_else(|| "it has no frames".into())));
         }
-        if !pieces.iter().any(|piece| piece.has_gps) {
-            return Err(parse(NO_GPS));
-        }
-        let flight = Flight::of(pieces).ok_or_else(|| {
-            parse("its GPS never found where it was: nothing tells where it flew")
-        })?;
+        let flight = Flight::of(pieces).ok_or_else(|| parse("it has no frames"))?;
         if flight.end > MAX_SECONDS {
             return Err(parse("the times of the log are out of range"));
         }
@@ -150,7 +142,7 @@ struct Piece {
     started: Option<DateTime<Utc>>,
     start: f64,
     end: f64,
-    has_gps: bool,
+
     fixes: Vec<Fix>,
     home: Vec<(f64, f64, f64)>,
     /// The main frames, each recorded
@@ -232,7 +224,6 @@ impl Piece {
             started: start_date(header),
             start: f64::NAN,
             end: f64::NAN,
-            has_gps: lat.is_some() && lon.is_some(),
             fixes: Vec::new(),
             home: Vec::new(),
             main: Main {
@@ -485,8 +476,8 @@ struct Flight {
 }
 
 impl Flight {
-    /// The logs that follow on the same clock, of those the GPS saw longest; none if it never
-    /// found where it was
+    /// The logs that follow on the same clock, of those the GPS saw longest; of the longest if
+    /// it never found where it was
     fn of(pieces: Vec<Piece>) -> Option<Self> {
         let mut flights: Vec<Vec<Piece>> = Vec::new();
         for piece in pieces {
@@ -498,10 +489,11 @@ impl Flight {
             }
         }
         let found = |flight: &Vec<Piece>| flight.iter().map(Piece::found).sum::<usize>();
-        let pieces = flights
-            .into_iter()
-            .max_by_key(found)
-            .filter(|f| found(f) > 0)?;
+        let length = |flight: &Vec<Piece>| {
+            let seconds = flight.last().map_or(0.0, |l| l.end) - flight[0].start;
+            (seconds * 1000.0) as u64
+        };
+        let pieces = flights.into_iter().max_by_key(|f| (found(f), length(f)))?;
         let start = pieces[0].start;
         let end = pieces.last()?.end;
         Some(Flight {
@@ -642,6 +634,10 @@ impl Flight {
         }
 
         let fixes: Vec<&Fix> = self.pieces.iter().flat_map(|piece| &piece.fixes).collect();
+        if !fixes.iter().any(|fix| fix.found) {
+            // Nothing of a GPS that never found where it was: it would only draw nowhere
+            return streams;
+        }
         let t: Vec<f64> = fixes.iter().map(|fix| fix.t - start).collect();
         let found = |value: fn(&Fix) -> f64| -> Vec<f64> {
             let value = |fix: &&Fix| if fix.found { value(fix) } else { f64::NAN };
@@ -858,6 +854,24 @@ mod tests {
             "motor_poles:14",
             "pidsum_limit:500",
             "pidsum_limit_yaw:400",
+            "gyro_lpf1_dyn_hz:250,500",
+            "gyro_lpf1_static_hz:250",
+            "gyro_lpf2_static_hz:500",
+            "gyro_notch_hz:0,0",
+            "dterm_lpf1_dyn_hz:0,150",
+            "dterm_lpf1_static_hz:75",
+            "dterm_lpf2_static_hz:0",
+            "dyn_lpf_curve_expo:5",
+            "dyn_notch_count:1",
+            "dyn_notch_min_hz:150",
+            "dyn_notch_max_hz:600",
+            "rpm_filter_harmonics:3",
+            "rpm_filter_min_hz:100",
+            "gyro_lpf1_type:0",
+            "gyro_lpf2_type:1",
+            "dterm_notch_hz:200",
+            "dterm_notch_cutoff:160",
+            "yaw_lowpass_hz:100",
         ] {
             log.extend(format!("H {line}\n").into_bytes());
         }
@@ -922,6 +936,34 @@ mod tests {
             (tuning.pid_sum_limit, tuning.pid_sum_limit_yaw),
             (Some(50.0), Some(40.0))
         );
+        // The filters, those off left out: the gyro's first lowpass follows the throttle, the D
+        // term's stays put
+        use dronerefly_model::{FilterInput::*, FilterKind::*};
+        let filters: Vec<_> = (tuning.filters.iter())
+            .map(|f| (f.input, f.kind, f.hz, f.max_hz, f.harmonics))
+            .collect();
+        assert_eq!(
+            filters,
+            [
+                (Gyro, Lowpass, 250.0, Some(500.0), None),
+                (Gyro, Lowpass, 500.0, None, None),
+                (DTerm, Lowpass, 75.0, None, None),
+                (DTerm, Notch, 200.0, None, None),
+                (Yaw, Lowpass, 100.0, None, None),
+                (Gyro, DynamicNotch, 150.0, Some(600.0), None),
+                (Gyro, MotorNotch, 100.0, None, Some(3)),
+            ]
+        );
+        use dronerefly_model::FilterShape;
+        let shapes: Vec<_> = tuning.filters.iter().map(|f| f.shape).collect();
+        assert_eq!(
+            shapes[..2],
+            [Some(FilterShape::Pt1), Some(FilterShape::Biquad)]
+        );
+        assert_eq!(tuning.filters[3].cutoff_hz, Some(160.0));
+        // Half throttle, with the curve's expo: past the middle of its range
+        let cutoff = tuning.filters[0].cutoff_at(0.5);
+        assert!((cutoff - 406.25).abs() < 1e-9, "{cutoff}");
         // Over DShot's range, of 48 to 2047
         near(
             Channel::Motor(1, MotorChannel::Output),
@@ -1032,15 +1074,35 @@ mod tests {
     }
 
     #[test]
-    fn a_log_without_a_gps_is_refused_for_it() {
+    fn a_log_without_a_gps_opens_without_positions() {
         let mut log = header(&FIELDS, false);
-        log.extend(frame(
-            b'I',
-            &[1_000_000, 0, 0, 0, 1000, 1680, 0, 0, 0, 0, 0, 2048],
-        ));
+        for i in 0..3 {
+            log.extend(frame(
+                b'I',
+                &[
+                    1_000_000 + i * 20_000,
+                    0,
+                    0,
+                    0,
+                    1000,
+                    1680,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    2048,
+                ],
+            ));
+        }
         log.extend(end());
-        let error = import(&log).unwrap_err().to_string();
-        assert!(error.contains("no GPS"), "{error}");
+        let flight = import(&log).unwrap();
+        assert!(!flight.has(Channel::Latitude));
+        assert!(flight.has(Channel::Attitude(Angle::Roll)));
+        assert_eq!(
+            dronerefly_model::Profile::of(&flight.meta),
+            dronerefly_model::Profile::Fpv
+        );
         assert!(import(b"H Product:Blackbox flight data recorder by Nicholas Sherlock\n").is_err());
         assert_eq!(
             BlackboxImporter.sniff("LOG00001.BFL", &log),

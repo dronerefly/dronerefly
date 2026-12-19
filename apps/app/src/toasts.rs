@@ -5,20 +5,37 @@ use dronerefly_viewer::ui::icons::Icon;
 use dronerefly_viewer::ui::widgets::{self, Kind, Tone};
 use egui::{Align2, CornerRadius, Frame, Margin, Order, Sense, Stroke, Ui, Vec2};
 
-use crate::layouts::Removed;
+use crate::layouts::{Customize, Removed};
 
 pub struct Toast {
     pub message: String,
     pub tone: Tone,
     /// `egui` time when it goes away
     pub until: f64,
-    /// What its Undo button puts back
-    pub undo: Option<Removed>,
+    /// What its button does
+    pub act: Option<Act>,
+}
+
+/// What the button of a toast does
+pub enum Act {
+    /// Puts back a layout deleted
+    Undo(Removed),
+    /// Makes a copy of a template with the change the user tried on it
+    Customize(Box<Customize>),
+}
+
+impl Act {
+    fn label(&self) -> &'static str {
+        match self {
+            Act::Undo(_) => "Undo",
+            Act::Customize(_) => "Duplicate to customize",
+        }
+    }
 }
 
 /// What the user did to a toast, by its index
 pub enum Action {
-    Undo(usize),
+    Act(usize),
     Close(usize),
 }
 
@@ -76,10 +93,10 @@ pub fn ui(toasts: &[Toast], ui: &Ui) -> Option<Action> {
                                 )
                                 .wrap(),
                             );
-                            if toast.undo.is_some()
-                                && widgets::button(ui, Kind::Quiet, None, "Undo").clicked()
-                            {
-                                undone = Some(index);
+                            if let Some(act) = &toast.act {
+                                if widgets::button(ui, Kind::Quiet, None, act.label()).clicked() {
+                                    undone = Some(index);
+                                }
                             }
                             if widgets::icon_button(ui, Icon::Close, "Dismiss").clicked() {
                                 closed = Some(index);
@@ -89,5 +106,5 @@ pub fn ui(toasts: &[Toast], ui: &Ui) -> Option<Action> {
                 ui.add_space(8.0);
             }
         });
-    undone.map(Action::Undo).or(closed.map(Action::Close))
+    undone.map(Action::Act).or(closed.map(Action::Close))
 }

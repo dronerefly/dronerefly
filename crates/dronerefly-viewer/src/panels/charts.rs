@@ -12,8 +12,8 @@ use std::sync::Arc;
 use dronerefly_flight_map::ground;
 use dronerefly_model::performance::{yaw_response, Turn};
 use dronerefly_model::{
-    alerts, Angle, BatteryChannel, BatteryId, Channel, Direction, FlightLog, Link, MotorChannel,
-    Quantity, RtkChannel, Stick, Term,
+    alerts, Angle, BatteryChannel, BatteryId, BodyAxis, Channel, Direction, EkfTest, FlightLog,
+    Link, MotorChannel, Quantity, RtkChannel, Stick, Term,
 };
 use dronerefly_session::{Call, Channels, Session};
 use egui::{Id, Stroke, Ui};
@@ -71,6 +71,17 @@ pub enum Chart {
     Tracking(Angle),
     /// The terms of an axis's PID controller and their sum, its limit marked
     Pid(Angle),
+    /// The gyro of an axis before its filters and after: the noise they take away
+    Filtering(Angle),
+    /// The D term of each axis, which the gyro's noise goes through to the motors
+    DTerm,
+    /// The vibrations along the three axes, the clipping above them: fine under 30, past 60 the
+    /// position suffers
+    Vibration,
+    /// How far each sensor is from what the estimator expects, 1 where it is rejected
+    EkfTests,
+    /// The strength of the compass's magnetic field
+    Compass,
     /// What each motor is asked for, full marked
     Motors,
     /// How fast each motor turns
@@ -90,6 +101,9 @@ struct Series {
     name: &'static str,
     drawn: bool,
     pen: Pen,
+    /// The throttle stick in percent from its lowest, beside what the motors are asked for: not
+    /// from its middle as the sticks' chart shows it
+    throttle: bool,
 }
 
 /// How a line is drawn: a total beside its packs thinner, the ground filled down to the bottom
@@ -107,6 +121,7 @@ const fn series(channel: Channel, hue: Hue, name: &'static str) -> Series {
         name,
         drawn: true,
         pen: Pen::Solid,
+        throttle: false,
     }
 }
 
@@ -300,6 +315,42 @@ const OBSTACLES_ZONES: [(f64, f64, bool); 2] = [
     (alerts::OBSTACLE.danger, alerts::OBSTACLE.caution, false),
 ];
 
+const VIBRATION: &[Series] = &[
+    series(Channel::Vibration(BodyAxis::Front), Hue::Blue, "X"),
+    series(Channel::Vibration(BodyAxis::Right), Hue::Green, "Y"),
+    series(Channel::Vibration(BodyAxis::Up), Hue::Amber, "Z"),
+    // A count since the start, on another scale: above the chart only
+    Series {
+        drawn: false,
+        ..series(Channel::Clipping, Hue::Pink, "Clipping")
+    },
+];
+/// Meters per second squared of vibration, the bad and the very bad: ArduPilot's own advice
+const VIBRATION_ZONES: (f64, f64) = (30.0, 60.0);
+
+const EKF_TESTS: &[Series] = &[
+    series(
+        Channel::EkfTestRatio(EkfTest::Velocity),
+        Hue::Blue,
+        "Velocity",
+    ),
+    series(
+        Channel::EkfTestRatio(EkfTest::Position),
+        Hue::Green,
+        "Position",
+    ),
+    series(Channel::EkfTestRatio(EkfTest::Height), Hue::Amber, "Height"),
+    series(
+        Channel::EkfTestRatio(EkfTest::Compass),
+        Hue::Purple,
+        "Compass",
+    ),
+];
+/// Test ratios near the limit, and past it, where the sensor is rejected
+const EKF_ZONES: (f64, f64) = (0.5, 1.0);
+
+const COMPASS: &[Series] = &[series(Channel::MagneticField, Hue::Purple, "Field")];
+
 const OBSTACLES: &[Series] = &[
     series(Channel::Obstacle(Direction::Front), Hue::Blue, "Front"),
     series(Channel::Obstacle(Direction::Back), Hue::Green, "Back"),
@@ -320,7 +371,7 @@ impl Chart {
     }
 
     /// The charts drawn as lines, every one but the states
-    const LINES: [Chart; 26] = [
+    const LINES: [Chart; 33] = [
         Chart::Height,
         Chart::Speed,
         Chart::Battery,
@@ -345,6 +396,13 @@ impl Chart {
         Chart::Pid(Angle::Roll),
         Chart::Pid(Angle::Pitch),
         Chart::Pid(Angle::Yaw),
+        Chart::Filtering(Angle::Roll),
+        Chart::Filtering(Angle::Pitch),
+        Chart::Filtering(Angle::Yaw),
+        Chart::DTerm,
+        Chart::Vibration,
+        Chart::EkfTests,
+        Chart::Compass,
         Chart::Motors,
         Chart::MotorSpeed,
     ];
@@ -377,6 +435,13 @@ impl Chart {
             Chart::Pid(Angle::Roll) => "Roll PID",
             Chart::Pid(Angle::Pitch) => "Pitch PID",
             Chart::Pid(Angle::Yaw) => "Yaw PID",
+            Chart::Filtering(Angle::Roll) => "Roll filtering",
+            Chart::Filtering(Angle::Pitch) => "Pitch filtering",
+            Chart::Filtering(Angle::Yaw) => "Yaw filtering",
+            Chart::DTerm => "D term",
+            Chart::Vibration => "Vibration",
+            Chart::EkfTests => "EKF innovations",
+            Chart::Compass => "Compass",
             Chart::Motors => "Motors",
             Chart::MotorSpeed => "Motor speed",
             Chart::States => "Flight states",
@@ -421,6 +486,13 @@ impl Chart {
             Chart::Pid(Angle::Roll) => "pid_roll",
             Chart::Pid(Angle::Pitch) => "pid_pitch",
             Chart::Pid(Angle::Yaw) => "pid_yaw",
+            Chart::Filtering(Angle::Roll) => "filtering_roll",
+            Chart::Filtering(Angle::Pitch) => "filtering_pitch",
+            Chart::Filtering(Angle::Yaw) => "filtering_yaw",
+            Chart::DTerm => "d_term",
+            Chart::Vibration => "vibration",
+            Chart::EkfTests => "ekf_tests",
+            Chart::Compass => "compass",
             Chart::Motors => "motors",
             Chart::MotorSpeed => "motor_speed",
             Chart::States => "states",
@@ -486,18 +558,45 @@ impl Chart {
                     .chain([series(Channel::PidSum(axis), Hue::Blue, "Sum")])
                     .collect();
             }
+            Chart::Filtering(axis) => {
+                // The filtered gyro over what it was before, the noise left grey around it
+                return vec![
+                    Series {
+                        pen: Pen::Thin,
+                        ..series(Channel::RateUnfiltered(axis), Hue::Gray, "Unfiltered")
+                    },
+                    series(Channel::Rate(axis), Hue::Blue, "Filtered"),
+                ];
+            }
+            Chart::DTerm => {
+                return [
+                    (Angle::Roll, Hue::Teal, "Roll"),
+                    (Angle::Pitch, Hue::Orange, "Pitch"),
+                    (Angle::Yaw, Hue::Purple, "Yaw"),
+                ]
+                .into_iter()
+                .map(|(axis, hue, name)| series(Channel::Pid(Term::D, axis), hue, name))
+                .collect();
+            }
             Chart::Motors | Chart::MotorSpeed => {
                 let channel = match self {
                     Chart::Motors => MotorChannel::Output,
                     _ => MotorChannel::Rpm,
                 };
-                return (1..=8)
-                    .zip(MOTOR_NAMES)
-                    .map(|(motor, name)| {
-                        let hue = PALETTE[usize::from(motor - 1) % PALETTE.len()];
-                        series(Channel::Motor(motor, channel), hue, name)
-                    })
-                    .collect();
+                let motors = (1..=8).zip(MOTOR_NAMES).map(|(motor, name)| {
+                    let hue = PALETTE[usize::from(motor - 1) % PALETTE.len()];
+                    series(Channel::Motor(motor, channel), hue, name)
+                });
+                // What the pilot asked for under what the motors were: thin and gray behind them
+                let throttle = Series {
+                    pen: Pen::Thin,
+                    throttle: true,
+                    ..series(Channel::Stick(Stick::Throttle), Hue::Gray, "Throttle")
+                };
+                return match self {
+                    Chart::Motors => std::iter::once(throttle).chain(motors).collect(),
+                    _ => motors.collect(),
+                };
             }
             _ => {}
         }
@@ -520,10 +619,15 @@ impl Chart {
             Chart::Gps => GPS,
             Chart::Rtk => RTK,
             Chart::Obstacles => OBSTACLES,
+            Chart::Vibration => VIBRATION,
+            Chart::EkfTests => EKF_TESTS,
+            Chart::Compass => COMPASS,
             Chart::States
             | Chart::Lines
             | Chart::Tracking(_)
             | Chart::Pid(_)
+            | Chart::Filtering(_)
+            | Chart::DTerm
             | Chart::Motors
             | Chart::MotorSpeed => &[],
         };
@@ -536,9 +640,11 @@ impl Chart {
             Chart::States => !states::lanes(flight).is_empty(),
             // Of the host's lines, which the chart knows only when drawn
             Chart::Lines => true,
+            // The throttle alone makes no chart of the motors
             _ => self
                 .series(two_packs(flight))
                 .iter()
+                .filter(|s| !s.throttle)
                 .any(|s| flight.series(s.channel).is_some_and(|s| s.has_values())),
         }
     }
@@ -699,6 +805,16 @@ struct Trace {
     pen: Pen,
     /// On the scale on the right: the second unit of a host's lines
     right: bool,
+    /// See [`Series::throttle`]
+    throttle: bool,
+}
+
+/// A value of a line as the chart shows it: in the user's units, the throttle from its lowest
+fn line_value(line: &Trace, units: Units, value: f64) -> f64 {
+    match line.throttle {
+        true => (value + 1.0) * 50.0,
+        false => shown(line.channel, units, value),
+    }
 }
 
 /// The lines of a chart: the host's, else its own
@@ -720,6 +836,7 @@ fn traces(
                 drawn: s.drawn,
                 pen: s.pen,
                 right: false,
+                throttle: s.throttle,
             })
             .collect();
     };
@@ -751,6 +868,7 @@ fn traces(
                     LineStyle::Area => Pen::Area,
                 },
                 right: scale == 1,
+                throttle: false,
             })
         })
         .collect()
@@ -788,11 +906,10 @@ fn extent<'a>(
 ) -> Option<(f64, f64)> {
     let (low, high) = lines
         .flat_map(|line| {
-            let channel = line.channel;
-            view.pyramid(channel)
+            view.pyramid(line.channel)
                 .into_iter()
                 .flat_map(move |pyramid| pyramid.visible(from, to, max).iter())
-                .map(move |point| shown(channel, units, point[1]))
+                .map(move |point| line_value(line, units, point[1]))
         })
         .filter(|v| v.is_finite())
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
@@ -1317,7 +1434,7 @@ pub fn ui(
         let bounds = plot_ui.plot_bounds();
         let rescale = rescale.get();
         let drawn_at = |line: &Trace, value: f64| {
-            let value = shown(line.channel, units, value);
+            let value = line_value(line, units, value);
             match (line.right, rescale) {
                 (true, Some(scale)) => scale.to_left(value),
                 _ => value,
@@ -1411,6 +1528,37 @@ pub fn ui(
                         PlotPoints::new(vec![[from, low], [to, low], [to, high], [from, high]]),
                     )
                     .id(("zone", low.to_bits()))
+                    .fill_color(color.gamma_multiply(0.1))
+                    .stroke(egui::Stroke::NONE)
+                    .allow_hover(false),
+                );
+            }
+        }
+        let upper = match chart {
+            Chart::Vibration => Some((VIBRATION_ZONES, Quantity::Acceleration)),
+            Chart::EkfTests => Some((EKF_ZONES, Quantity::Ratio)),
+            _ => None,
+        };
+        if let (Some(((caution, danger), quantity)), true) = (upper, own_zones) {
+            // Amber, then red half as far again: a fixed top, as the zones set the chart's
+            // scale when it fits itself
+            let (caution, danger) = (
+                units.convert(quantity, caution),
+                units.convert(quantity, danger),
+            );
+            let ceiling = danger * 1.5;
+            for (low, high, bad) in [(caution, danger, false), (danger, ceiling, true)] {
+                let color = if bad {
+                    theme::error()
+                } else {
+                    theme::warning()
+                };
+                plot_ui.polygon(
+                    Polygon::new(
+                        "zone",
+                        PlotPoints::new(vec![[from, low], [to, low], [to, high], [from, high]]),
+                    )
+                    .id(("upper zone", low.to_bits()))
                     .fill_color(color.gamma_multiply(0.1))
                     .stroke(egui::Stroke::NONE)
                     .allow_hover(false),
@@ -1720,7 +1868,14 @@ fn values(
                         if duration {
                             minutes(v)
                         } else {
-                            widgets::number(shown(channel, units, v), chart.precision(channel))
+                            {
+                                // The throttle as precise as the motors it is beside
+                                let decimals = match line.throttle {
+                                    true => 1,
+                                    false => chart.precision(channel),
+                                };
+                                widgets::number(line_value(line, units, v), decimals)
+                            }
                         }
                     },
                 );
@@ -1817,7 +1972,7 @@ fn signed_clock(seconds: f64) -> String {
 }
 
 /// Tick labels small and quiet, in the mono font of the values
-fn axis(hints: AxisHints<'_>) -> AxisHints<'_> {
+pub(crate) fn axis(hints: AxisHints<'_>) -> AxisHints<'_> {
     hints
         .tick_label_font(theme::mono(10.0))
         .tick_label_color(theme::ink_3())

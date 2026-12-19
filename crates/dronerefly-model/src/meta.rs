@@ -179,6 +179,111 @@ pub struct Tuning {
     pub pid_sum_limit: Option<f64>,
     /// Likewise, of the yaw
     pub pid_sum_limit_yaw: Option<f64>,
+    /// The filters of the gyro and of the D term, in the order the signal goes through them
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub filters: Vec<Filter>,
+}
+
+/// A filter of the flight controller, as its settings set it
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Filter {
+    /// What it filters
+    pub input: FilterInput,
+    pub kind: FilterKind,
+    /// Hertz: the cutoff of a lowpass, the centre of a notch; with the throttle at none for a
+    /// lowpass that follows it, the lowest a dynamic notch or one on the motors goes to
+    pub hz: f64,
+    /// Hertz: the cutoff at full throttle of a lowpass that follows it, the highest a dynamic
+    /// notch goes to
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_hz: Option<f64>,
+    /// How far from straight the cutoff of a lowpass follows the throttle, from 0 straight to 10
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expo: Option<f64>,
+    /// The harmonics of the motors' frequency a notch on the motors filters, the first one
+    /// itself
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harmonics: Option<u32>,
+    /// Hertz: the low edge of a notch's band, which goes as far over its centre
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cutoff_hz: Option<f64>,
+    /// How a lowpass is made, where the settings tell
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<FilterShape>,
+}
+
+/// How a lowpass is made: its order and kind
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterShape {
+    /// First order
+    Pt1,
+    /// Second order, two first orders in a row
+    Pt2,
+    /// Third order
+    Pt3,
+    /// Second order, sharper
+    Biquad,
+}
+
+impl FilterShape {
+    /// As the flight controllers' settings number them
+    pub fn of_setting(value: f64) -> Option<FilterShape> {
+        match value as i64 {
+            0 => Some(FilterShape::Pt1),
+            1 => Some(FilterShape::Biquad),
+            2 => Some(FilterShape::Pt2),
+            3 => Some(FilterShape::Pt3),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            FilterShape::Pt1 => "PT1",
+            FilterShape::Pt2 => "PT2",
+            FilterShape::Pt3 => "PT3",
+            FilterShape::Biquad => "biquad",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterInput {
+    Gyro,
+    DTerm,
+    /// The yaw's PID terms alone
+    Yaw,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterKind {
+    /// Passes what is under its cutoff
+    Lowpass,
+    /// Takes out a band around its centre
+    Notch,
+    /// Notches that move to the loudest peaks between its lowest and its highest
+    DynamicNotch,
+    /// Notches on the frequency of each motor and its harmonics
+    MotorNotch,
+}
+
+impl Filter {
+    /// Its cutoff at `throttle`, from 0 to 1: the same at every throttle but for a lowpass that
+    /// follows it
+    pub fn cutoff_at(&self, throttle: f64) -> f64 {
+        match (self.kind, self.max_hz) {
+            (FilterKind::Lowpass, Some(max)) => {
+                let throttle = throttle.clamp(0.0, 1.0);
+                let expo = self.expo.unwrap_or(0.0) / 10.0;
+                let curve = throttle * (1.0 - throttle) * expo + throttle;
+                self.hz + (max - self.hz) * curve
+            }
+            _ => self.hz,
+        }
+    }
 }
 
 #[cfg(test)]

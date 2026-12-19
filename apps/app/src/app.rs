@@ -35,6 +35,8 @@ pub enum Done {
     Made(Format, String, Result<Vec<u8>, String>),
     /// An export was saved, under this name, or its dialog closed
     Exported(Result<Option<String>, String>),
+    /// Files of curves were picked for the spectrum analyser, none if its dialog closed
+    Curves(Vec<(String, String)>),
     /// A tile came with a Mapbox token, or why not
     TokenChecked(String, Result<(), String>),
 }
@@ -206,6 +208,12 @@ fn launch_state(mut state: State) -> State {
             })
             .collect();
         state.layouts = Some(crate::layouts::Layouts::of(&templates));
+    }
+    // The default layouts, the tab of this name open in the flight's profile
+    if let Some(tab) = var_os("VIEWER_TAB").and_then(|t| t.into_string().ok()) {
+        let mut layouts = crate::layouts::Layouts::default();
+        layouts.opening = Some(tab);
+        state.layouts = Some(layouts);
     }
     // What the track's colors show, in every layout: speed, height, agl, distance, battery,
     // signal, satellites or time
@@ -623,6 +631,11 @@ impl ViewerApp {
                     .toast(format!("Exported to {name}."), Tone::Neutral);
             }
             Ok(Done::Exported(Ok(None))) => {}
+            Ok(Done::Curves(files)) => {
+                for error in self.workspace.viewer.import_curves(files) {
+                    self.workspace.toast(error, Tone::Error);
+                }
+            }
             Ok(Done::Exported(Err(error))) => self.workspace.toast(error, Tone::Error),
             Ok(Done::TokenChecked(token, checked)) => {
                 self.settings.checking = false;
@@ -688,8 +701,13 @@ impl ViewerApp {
         crate::menu::MenuState {
             flight,
             exporting: flight,
-            layouts: layouts.tabs.iter().map(|tab| tab.name.clone()).collect(),
-            active: layouts.active,
+            // Those shown for the flight
+            layouts: (layouts.shown().into_iter())
+                .map(|index| layouts.tabs[index].name.clone())
+                .collect(),
+            active: (layouts.shown().iter())
+                .position(|&index| index == layouts.active)
+                .unwrap_or(0),
             three_d: map.three_d,
             camera: settings.map.camera,
             overlays: crate::menu::OVERLAYS.map(|(_, shown)| *shown(&mut map)),
@@ -718,7 +736,13 @@ impl ViewerApp {
             Command::Export(format) => return self.export(format),
             Command::Quit => return ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Command::Units(units) => return self.workspace.viewer.set_units(units),
-            Command::Layout(index) => return self.workspace.layouts.open(index),
+            Command::Layout(index) => {
+                let layouts = &mut self.workspace.layouts;
+                if let Some(&index) = layouts.shown().get(index) {
+                    layouts.open(index);
+                }
+                return;
+            }
             Command::ThreeD => {
                 let three_d = !self.workspace.map_overlays().three_d;
                 let layout = self.workspace.layouts.active_mut();
@@ -869,12 +893,21 @@ impl eframe::App for ViewerApp {
             if std::env::var_os("VIEWER_EVENTS").is_some() {
                 eprintln!("{event:?}");
             }
-            if let Event::ExportRequested { channels, rows } = event {
-                self.make(Export {
+            match event {
+                Event::ExportRequested { channels, rows } => self.make(Export {
                     channels: Some(channels),
                     rows,
                     ..Export::new(Format::Csv)
-                });
+                }),
+                Event::CurveExportRequested { name, csv } => {
+                    let save = files::save(name, "Curve", "csv", csv.into_bytes());
+                    self.jobs.spawn(async move { Done::Exported(save.await) });
+                }
+                Event::CurveImportRequested => {
+                    let pick = files::pick_curves();
+                    self.jobs.spawn(async move { Done::Curves(pick.await) });
+                }
+                _ => {}
             }
         }
         #[cfg(not(target_arch = "wasm32"))]

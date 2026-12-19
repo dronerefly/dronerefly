@@ -12,6 +12,7 @@ use egui::Ui;
 use serde_json::{json, Value};
 
 use crate::jobs::Jobs;
+use crate::panels::analyser::{self, AnalyserView};
 use crate::panels::charts::{self, ChartsView};
 use crate::panels::frames::{self, FramesOptions, FramesView};
 use crate::panels::map::{
@@ -122,6 +123,15 @@ pub enum Event {
     /// Channels came after the flight opened: those of the ground under it, the height above the
     /// ground and the ground's height. `channel_list` has them from now on.
     ChannelsChanged,
+    /// The user asked for a spectrum analyser's curve as a file, which the host saves: only with
+    /// [`ViewerOptions::export`]
+    CurveExportRequested {
+        name: String,
+        csv: String,
+    },
+    /// The user asked to put curves from files over a spectrum analyser: the host asks for the
+    /// files and gives them to [`Viewer::import_curves`]. Only with [`ViewerOptions::export`]
+    CurveImportRequested,
 }
 
 /// The end of a command's work, with the command's id
@@ -140,6 +150,10 @@ pub struct Viewer {
     charts: ChartsView,
     /// What the panels of the tuning worked out, by view
     tuning: tuning::TuningView,
+    analyser: AnalyserView,
+    /// The analyser the files of [`Event::CurveImportRequested`] are for, and whether it shows
+    /// the density
+    importing: Option<(ViewId, bool)>,
     /// What the tables of the frames keep, by view
     frames: HashMap<ViewId, FramesView>,
     /// The ground under the open flight, from the elevation tiles
@@ -176,6 +190,8 @@ impl Viewer {
             palettes,
             charts: ChartsView::default(),
             tuning: tuning::TuningView::default(),
+            analyser: AnalyserView::default(),
+            importing: None,
             frames: HashMap::new(),
             ground: Ground::new(ViewerPlatform::of(ctx), elevation),
             calls: Vec::new(),
@@ -397,6 +413,25 @@ impl Viewer {
         self.jobs.is_busy() || self.maps.is_loading() || self.ground.is_loading()
     }
 
+    /// What the analyses work over: the selection, the whole flight without one
+    fn analysed(&self) -> (f64, f64) {
+        self.session
+            .selection()
+            .map_or((self.session.start(), self.session.end()), |range| {
+                (range.start, range.end)
+            })
+    }
+
+    /// Curves from files for the analyser that asked for them: `(name, text)`. What went wrong,
+    /// by file.
+    pub fn import_curves(&mut self, files: Vec<(String, String)>) -> Vec<String> {
+        let Some((view, density)) = self.importing.take() else {
+            return Vec::new();
+        };
+        self.ctx.request_repaint();
+        self.analyser.import(view, density, files)
+    }
+
     /// The keys of the playback, for a host that wants them: Space, and the arrows to move the
     /// playhead by a few seconds, with Shift to the events, with Alt to the changes of flight
     /// mode. Not while the user types.
@@ -415,6 +450,23 @@ impl Viewer {
         }
         if typing || self.session.flight().is_none() {
             return;
+        }
+        // I and O: the selection's start and end at the playhead, again to take it off; what the
+        // analyses work over
+        for (key, start) in [(egui::Key::I, true), (egui::Key::O, false)] {
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key)) {
+                let (first, last) = (self.session.start(), self.session.end());
+                let at = self.session.playhead();
+                let range = mark(self.session.selection(), (first, last), at, start);
+                let call = match range {
+                    Some(range) => Call::new(
+                        "selection_set",
+                        json!({ "from": range.start, "to": range.end }),
+                    ),
+                    None => Call::new("selection_clear", json!({})),
+                };
+                self.run(call);
+            }
         }
         for (key, direction, sign) in [
             (egui::Key::ArrowLeft, "previous", -1.0),
@@ -485,6 +537,14 @@ impl Viewer {
                 top: 4,
                 bottom: 4,
             },
+            // The tuning's plots and maps as close to their edges as the charts, their controls
+            // as far from the top as from the right
+            Pane::Analyser | Pane::ThrottleNoise | Pane::StepResponse => egui::Margin {
+                left: 6,
+                right: 6,
+                top: 6,
+                bottom: 4,
+            },
             // A list scrolls to its panel's edges, its margin inside what scrolls
             Pane::Events | Pane::Details | Pane::BatteryDetails | Pane::Frames => {
                 egui::Margin::ZERO
@@ -513,12 +573,42 @@ impl Viewer {
                         self.changed.push(id);
                     }
                 }
-                (
-                    pane @ (Pane::Spectrum | Pane::ThrottleNoise | Pane::StepResponse),
-                    Some(flight),
-                ) => {
-                    let shown = self.charts.time_shown(flight, self.session.playhead());
-                    tuning::ui(ui, &mut self.tuning, id, *pane, flight, shown);
+                (Pane::Analyser, Some(flight)) => {
+                    let options = view.analyser.get_or_insert_default();
+                    let before = options.clone();
+                    let mut requests = Vec::new();
+                    let range = self.analysed();
+                    let analyser = &mut self.analyser;
+                    analyser::ui(ui, analyser, id, options, flight, range, &mut requests);
+                    let density = options.kind == analyser::Kind::Density;
+                    if *options != before {
+                        self.changed.push(id);
+                    }
+                    for (view, request) in requests.into_iter().filter(|_| self.export) {
+                        self.events.push(match request {
+                            analyser::Request::Export { name, csv } => {
+                                Event::CurveExportRequested { name, csv }
+                            }
+                            analyser::Request::Import => {
+                                self.importing = Some((view, density));
+                                Event::CurveImportRequested
+                            }
+                        });
+                        self.ctx.request_repaint();
+                    }
+                }
+                (pane @ (Pane::ThrottleNoise | Pane::StepResponse), Some(flight)) => {
+                    let playhead = self.session.playhead();
+                    // The noise map over what is analysed, the step response over what is shown
+                    let span = match pane {
+                        Pane::ThrottleNoise => self.analysed(),
+                        _ => self.charts.time_shown(flight, playhead),
+                    };
+                    let seek = tuning::ui(ui, &mut self.tuning, id, *pane, flight, span, playhead);
+                    if let Some(t) = seek {
+                        self.calls
+                            .push(Call::new("playback_seek", json!({ "t": t })));
+                    }
                 }
                 (Pane::Attitude, Some(flight)) => attitude::ui(ui, flight, self.session.playhead()),
                 (Pane::Sticks, Some(flight)) => sticks::ui(ui, flight, self.session.playhead()),
@@ -601,9 +691,53 @@ impl Viewer {
     }
 }
 
+/// The selection once its start (or its end) is marked at `at`: the other end kept, the flight's
+/// own where there was none, or the start past it; marked again where it is, it goes back to
+/// the flight's, and the selection is gone once both are
+fn mark(
+    selection: Option<Range<f64>>,
+    (first, last): (f64, f64),
+    at: f64,
+    start: bool,
+) -> Option<Range<f64>> {
+    let (from, to) = selection.map_or((first, last), |range| (range.start, range.end));
+    let same = |a: f64, b: f64| (a - b).abs() < 1e-6;
+    let (from, to) = match start {
+        true if same(from, at) => (first, to),
+        true if at >= to => (at, last),
+        true => (at, to),
+        false if same(to, at) => (from, last),
+        false if at <= from => (first, at),
+        false => (from, at),
+    };
+    (!(same(from, first) && same(to, last)) && to > from).then_some(from..to)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn in_and_out_mark_the_selection_and_take_it_off_again() {
+        let flight = (0.0, 100.0);
+        let selection = mark(None, flight, 20.0, true);
+        assert_eq!(selection, Some(20.0..100.0));
+        let selection = mark(selection, flight, 60.0, false);
+        assert_eq!(selection, Some(20.0..60.0));
+        // An end before the start starts again from the flight's
+        assert_eq!(
+            mark(selection.clone(), flight, 10.0, false),
+            Some(0.0..10.0)
+        );
+        // A start past the end runs to the flight's
+        assert_eq!(
+            mark(selection.clone(), flight, 80.0, true),
+            Some(80.0..100.0)
+        );
+        // Marked again where it is: back to the flight's, and then nothing
+        let selection = mark(selection, flight, 20.0, true);
+        assert_eq!(selection, Some(0.0..60.0));
+        assert_eq!(mark(selection, flight, 60.0, false), None);
+    }
 
     fn viewer() -> Viewer {
         let ctx = egui::Context::default();

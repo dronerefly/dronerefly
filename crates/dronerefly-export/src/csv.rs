@@ -92,6 +92,7 @@ fn column(channel: Channel) -> String {
         Quantity::Voltage => "v",
         Quantity::Current => "a",
         Quantity::Temperature => "c",
+        Quantity::MagneticField => "mg",
         Quantity::Charge => "mah",
         Quantity::Power => "w",
         Quantity::Energy => "wh",

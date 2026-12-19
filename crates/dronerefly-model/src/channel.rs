@@ -109,6 +109,20 @@ pub enum Channel {
     /// Meters per second squared as the accelerometer measures them: 9.81 up at rest
     Acceleration(BodyAxis),
 
+    // Sensors
+    /// Meters per second squared, how much the accelerometer shakes along an axis of the
+    /// aircraft: its vibration
+    Vibration(BodyAxis),
+    /// How many times the accelerometer measured past its range since the start: each one a
+    /// shake it couldn't tell
+    Clipping,
+    /// How far a sensor is from what the autopilot's estimator expects, 1 at the limit past
+    /// which it is rejected
+    EkfTestRatio(EkfTest),
+    /// Milligauss, the strength of the magnetic field the compass measures: the earth's alone
+    /// stays even
+    MagneticField,
+
     // States
     FlightMode,
     ReturnHomeStatus,
@@ -139,6 +153,15 @@ pub enum Channel {
 
     /// A channel this version doesn't know, as the file it comes from describes it
     Custom(&'static CustomChannel),
+}
+
+/// A sensor the autopilot's estimator checks against what it expects
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub enum EkfTest {
+    Velocity,
+    Position,
+    Height,
+    Compass,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -349,6 +372,8 @@ pub enum Quantity {
     Current,
     /// Degrees Celsius
     Temperature,
+    /// Milligauss
+    MagneticField,
     /// Milliampere-hours
     Charge,
     /// Watts
@@ -383,6 +408,7 @@ impl Quantity {
             Quantity::Voltage => "V",
             Quantity::Current => "A",
             Quantity::Temperature => "°C",
+            Quantity::MagneticField => "mG",
             Quantity::Charge => "mAh",
             Quantity::Power => "W",
             Quantity::Energy => "Wh",
@@ -398,7 +424,7 @@ impl Quantity {
 
     /// What an event's value measures, from its unit in a file
     pub fn from_unit(unit: &str) -> Quantity {
-        const MEASURES: [Quantity; 14] = [
+        const MEASURES: [Quantity; 15] = [
             Quantity::Length,
             Quantity::Speed,
             Quantity::Angle,
@@ -408,6 +434,7 @@ impl Quantity {
             Quantity::Voltage,
             Quantity::Current,
             Quantity::Temperature,
+            Quantity::MagneticField,
             Quantity::Charge,
             Quantity::Power,
             Quantity::Energy,
@@ -498,6 +525,10 @@ impl Channel {
             Motor(_, MotorChannel::Rpm) => (Quantity::RotationSpeed, 0),
             Servo(_) => (Quantity::Ratio, 2),
             Acceleration(_) => (Quantity::Acceleration, 2),
+            Vibration(_) => (Quantity::Acceleration, 1),
+            Clipping => (Quantity::Count, 0),
+            EkfTestRatio(_) => (Quantity::Ratio, 0),
+            MagneticField => (Quantity::MagneticField, 0),
             Derived(
                 self::Derived::HeightAboveGround
                 | self::Derived::GroundHeight
@@ -643,6 +674,10 @@ impl Channel {
             Motor(motor, MotorChannel::Rpm) => format!("Motor {motor} speed"),
             Servo(servo) => format!("Servo {servo}"),
             Acceleration(axis) => format!("Acceleration {}", format!("{axis:?}").to_lowercase()),
+            Vibration(axis) => format!("Vibration {}", format!("{axis:?}").to_lowercase()),
+            Clipping => "Accelerometer clipping".into(),
+            EkfTestRatio(test) => format!("EKF {} test ratio", format!("{test:?}").to_lowercase()),
+            MagneticField => "Magnetic field".into(),
             Custom(channel) => channel.label().into(),
         }
     }
@@ -821,6 +856,18 @@ impl Channel {
             Servo(_) => "What the flight controller asks of the servo, from one end to the other.",
             Acceleration(_) => {
                 "What the accelerometer measures along this axis of the aircraft: 9.81 up at rest."
+            }
+            Vibration(_) => {
+                "How much the accelerometer shakes along this axis: under 30 is fine, over 60 \
+                 troubles the position."
+            }
+            Clipping => "How many times the accelerometer measured past its range since the start.",
+            EkfTestRatio(_) => {
+                "How far the sensor is from what the estimator expects: past 1 it is rejected."
+            }
+            MagneticField => {
+                "The strength of the field the compass measures: a change with the throttle is \
+                 the motors' current."
             }
             Custom(_) => "A channel this version doesn't know, named by the file.",
         }

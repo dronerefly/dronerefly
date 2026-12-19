@@ -9,7 +9,10 @@
 //! - The motors are over the range of their protocol: DShot's 48 to 2047, else the throttle's of
 //!   the header.
 
-use dronerefly_model::{Angle, BodyAxis, Channel, MotorChannel, Term, Tuning};
+use dronerefly_model::{
+    Angle, BodyAxis, Channel, Filter, FilterInput, FilterKind, FilterShape, MotorChannel, Term,
+    Tuning,
+};
 
 use super::codes::Firmware;
 use super::decode::Header;
@@ -188,8 +191,151 @@ pub(super) fn limits(header: &Header, firmware: Firmware) -> Option<Tuning> {
     let tuning = Tuning {
         pid_sum_limit: limit(["pidsum_limit", "pidSumLimit"]),
         pid_sum_limit_yaw: limit(["pidsum_limit_yaw", "pidSumLimitYaw"]),
+        filters: filters(header),
     };
     (tuning != Tuning::default()).then_some(tuning)
+}
+
+/// The filters of the gyro and of the D term the header sets, by the names of Betaflight 4.3 and
+/// later, of Betaflight before, and of INAV: those off, at 0, left out
+fn filters(header: &Header) -> Vec<Filter> {
+    let numbers = |names: &[&str]| -> Vec<f64> {
+        let value = names.iter().find_map(|name| header.get(name));
+        let parts = value.map_or(Vec::new(), |v| {
+            v.split(',')
+                .filter_map(|p| p.trim().parse::<f64>().ok())
+                .collect()
+        });
+        parts
+    };
+    let number = |names: &[&str]| numbers(names).first().copied().filter(|v| *v > 0.0);
+    let filter = |input, kind, hz| Filter {
+        input,
+        kind,
+        hz,
+        max_hz: None,
+        expo: None,
+        harmonics: None,
+        cutoff_hz: None,
+        shape: None,
+    };
+    // How a lowpass is made: 0 is a first order, so not left out
+    let shape = |names: &[String]| {
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        numbers(&names)
+            .first()
+            .copied()
+            .and_then(FilterShape::of_setting)
+    };
+    let expo = number(&["dyn_lpf_curve_expo"]);
+    let mut filters = Vec::new();
+    for (input, prefix, old, old_types) in [
+        (
+            FilterInput::Gyro,
+            "gyro",
+            "gyro_lowpass",
+            ["gyro_soft_type", "gyro_soft2_type"],
+        ),
+        (
+            FilterInput::DTerm,
+            "dterm",
+            "dterm_lowpass",
+            ["dterm_filter_type", "dterm_filter2_type"],
+        ),
+    ] {
+        let first_shape = shape(&[
+            format!("{prefix}_lpf1_type"),
+            old_types[0].to_owned(),
+            format!("{prefix}_lpf_type"),
+        ]);
+        let second_shape = shape(&[format!("{prefix}_lpf2_type"), old_types[1].to_owned()]);
+        let mark = |filters: &mut Vec<Filter>, shape| {
+            if let Some(last) = filters.last_mut() {
+                last.shape = shape;
+            }
+        };
+        // The first lowpass follows the throttle where its lowest is set, else stays put
+        let dynamic = numbers(&[&format!("{prefix}_lpf1_dyn_hz"), &format!("{old}_dyn_hz")]);
+        match dynamic[..] {
+            [low, high, ..] if low > 0.0 && high > low => filters.push(Filter {
+                max_hz: Some(high),
+                expo,
+                ..filter(input, FilterKind::Lowpass, low)
+            }),
+            _ => {
+                let names = [
+                    format!("{prefix}_lpf1_static_hz"),
+                    format!("{old}_hz"),
+                    format!("{prefix}_lpf_hz"),
+                ];
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                if let Some(hz) = number(&names) {
+                    filters.push(filter(input, FilterKind::Lowpass, hz));
+                }
+            }
+        }
+        if filters.last().is_some_and(|f| f.input == input) {
+            mark(&mut filters, first_shape);
+        }
+        let second = [
+            format!("{prefix}_lpf2_static_hz"),
+            format!("{old}2_hz"),
+            format!("{prefix}_lpf2_hz"),
+        ];
+        let second: Vec<&str> = second.iter().map(String::as_str).collect();
+        if let Some(hz) = number(&second) {
+            filters.push(filter(input, FilterKind::Lowpass, hz));
+            mark(&mut filters, second_shape);
+        }
+        // Each notch's centre, and the low edge of its band beside it
+        let cutoffs = numbers(&[&format!("{prefix}_notch_cutoff")]);
+        for (k, hz) in numbers(&[&format!("{prefix}_notch_hz")])
+            .into_iter()
+            .enumerate()
+        {
+            if hz > 0.0 {
+                let cutoff = cutoffs.get(k).copied().filter(|c| *c > 0.0 && *c < hz);
+                filters.push(Filter {
+                    cutoff_hz: cutoff,
+                    ..filter(input, FilterKind::Notch, hz)
+                });
+            }
+        }
+    }
+    // The yaw's own lowpass, on its PID terms
+    if let Some(hz) = number(&["yaw_lowpass_hz", "yaw_lpf_hz"]) {
+        filters.push(filter(FilterInput::Yaw, FilterKind::Lowpass, hz));
+    }
+    // The dynamic notches, on the gyro: INAV's header doesn't tell whether its own is on, and
+    // a filter not sure to be there isn't drawn
+    if numbers(&["dyn_notch_count"]).first() != Some(&0.0) {
+        let low = number(&["dyn_notch_min_hz"]);
+        if let Some(low) = low {
+            filters.push(Filter {
+                max_hz: number(&["dyn_notch_max_hz"]),
+                ..filter(FilterInput::Gyro, FilterKind::DynamicNotch, low)
+            });
+        }
+    }
+    // On the motors' frequencies, where the ESCs tell them: Betaflight's from 4.3, then before,
+    // then INAV's
+    let harmonics = number(&["rpm_filter_harmonics", "gyro_rpm_notch_harmonics"]).or_else(|| {
+        (number(&["rpm_gyro_filter_enabled"]).is_some())
+            .then(|| number(&["rpm_gyro_harmonics"]))
+            .flatten()
+    });
+    if let Some(harmonics) = harmonics {
+        let low = number(&["rpm_filter_min_hz", "gyro_rpm_notch_min", "rpm_gyro_min_hz"]);
+        filters.push(Filter {
+            harmonics: Some(harmonics as u32),
+            ..filter(
+                FilterInput::Gyro,
+                FilterKind::MotorNotch,
+                low.unwrap_or(0.0),
+            )
+        });
+    }
+    filters
 }
 
 /// The commands of a motor stopped and at full, as the header gives them: DShot's whole range,

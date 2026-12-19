@@ -495,6 +495,13 @@ names!(Preset, Chart, chart, {
     "pidRoll" => PidRoll = Chart::Pid(Angle::Roll),
     "pidPitch" => PidPitch = Chart::Pid(Angle::Pitch),
     "pidYaw" => PidYaw = Chart::Pid(Angle::Yaw),
+    "filteringRoll" => FilteringRoll = Chart::Filtering(Angle::Roll),
+    "filteringPitch" => FilteringPitch = Chart::Filtering(Angle::Pitch),
+    "filteringYaw" => FilteringYaw = Chart::Filtering(Angle::Yaw),
+    "dTerm" => DTerm = Chart::DTerm,
+    "vibration" => Vibration = Chart::Vibration,
+    "ekfTests" => EkfTests = Chart::EkfTests,
+    "compass" => Compass = Chart::Compass,
     "motors" => Motors = Chart::Motors,
     "motorSpeed" => MotorSpeed = Chart::MotorSpeed,
 });
@@ -759,7 +766,12 @@ mod tests {
             LogMeta::default(),
             Frames {
                 t: vec![0.0, 1.0],
-                series: [(Channel::HeightAboveTakeoff, Series::F32(vec![0.0, 10.0]))].into(),
+                series: [
+                    (Channel::HeightAboveTakeoff, Series::F32(vec![0.0, 10.0])),
+                    (Channel::Latitude, Series::F64(vec![48.0, 48.001])),
+                    (Channel::Longitude, Series::F64(vec![2.0, 2.0])),
+                ]
+                .into(),
                 ..Frames::default()
             },
         ));
@@ -772,6 +784,24 @@ mod tests {
             list.iter().any(|value| value == name)
         };
         assert!(has("views", "map") && has("views", "chart"));
+        // Without positions, no map
+        let height = FlightLog::new(FlightData::from_frames(
+            LogMeta::default(),
+            Frames {
+                t: vec![0.0, 1.0],
+                series: [(Channel::HeightAboveTakeoff, Series::F32(vec![0.0, 10.0]))].into(),
+                ..Frames::default()
+            },
+        ));
+        let without = super::available(&Channels {
+            flight: &height,
+            ground: None,
+        });
+        assert!(!without["views"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "map"));
         assert!(!has("views", "proximity") && !has("views", "sticks"));
         assert!(has("charts", "height") && !has("charts", "rtk"));
         assert!(has("colorBy", "height") && has("colorBy", "time"));

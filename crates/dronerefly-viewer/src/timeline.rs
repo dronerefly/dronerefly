@@ -88,7 +88,8 @@ pub fn ui(session: &Session, ui: &mut Ui) -> Vec<Call> {
                     ));
                 }
                 ui.add_space(8.0);
-                if let Some(t) = scrubber(ui, flight.as_deref(), session.playhead()) {
+                let shown = (flight.as_deref(), session.selection());
+                if let Some(t) = scrubber(ui, shown, session.playhead()) {
                     calls.push(Call::new("playback_seek", json!({ "t": t })));
                 }
             });
@@ -98,7 +99,11 @@ pub fn ui(session: &Session, ui: &mut Ui) -> Vec<Call> {
 }
 
 /// The time bar and the playhead. Returns the time clicked or dragged to.
-fn scrubber(ui: &mut Ui, flight: Option<&FlightLog>, playhead: f64) -> Option<f64> {
+fn scrubber(
+    ui: &mut Ui,
+    (flight, selection): (Option<&FlightLog>, Option<std::ops::Range<f64>>),
+    playhead: f64,
+) -> Option<f64> {
     let size = Vec2::new(ui.available_width(), theme::CONTROL_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     response
@@ -124,6 +129,21 @@ fn scrubber(ui: &mut Ui, flight: Option<&FlightLog>, playhead: f64) -> Option<f6
         radius,
         theme::accent(),
     );
+    // The selection, In to Out: a band over the bar, its ends marked
+    if let Some(range) = selection {
+        let (left, right) = (x(range.start), x(range.end));
+        let band = Rect::from_x_y_ranges(left..=right, bar.y_range().expand(4.0));
+        painter.rect_filled(band, 2.0, theme::accent().gamma_multiply(0.25));
+        for edge in [left, right] {
+            painter.line_segment(
+                [
+                    egui::pos2(edge, band.top()),
+                    egui::pos2(edge, band.bottom()),
+                ],
+                Stroke::new(2.0, theme::accent()),
+            );
+        }
+    }
     painter.circle(
         egui::pos2(px, bar.center().y),
         KNOB_RADIUS,
@@ -220,7 +240,6 @@ pub fn clock(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{clock, elapsed};
-
     #[test]
     fn the_clock_keeps_its_width_as_the_minutes_gain_a_digit() {
         assert_eq!(elapsed(599.0, 951.0), " 9:59 / 15:51");

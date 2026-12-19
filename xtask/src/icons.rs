@@ -15,18 +15,18 @@ const TOLERANCE: f64 = 0.03;
 /// layout shows, or what it is for
 #[rustfmt::skip]
 const KEPT: [&str; 30] = [
-    "drone", "send", "plane-takeoff", "plane-landing", "route", "map",
-    "map-pin", "compass", "crosshair", "mountain", "satellite", "signal",
-    "gauge", "activity", "chart-line", "step-response", "table", "timer",
+    "drone", "send", "plane-takeoff", "route", "map", "map-pin",
+    "compass", "crosshair", "mountain", "satellite", "signal", "gauge",
+    "activity", "chart-line", "sliders-vertical", "filter-noise", "table", "timer",
     "fan", "battery-full", "zap", "thermometer", "wind", "radar",
     "gamepad-2", "camera", "video", "triangle-exclamation-point", "wrench", "clipboard-check",
 ];
 
-/// Our own icons among them, in the same lines, where Lucide has none: the step response is the
-/// app's icon of the PID tuning (`Icon::Step` of the viewer)
+/// Our own icons among them, in the same lines, where Lucide has none: the gyro's noise going into
+/// a funnel is the app's icon of the filters (`Icon::Filter` of the viewer)
 const OWN: [(&str, &str); 1] = [(
-    "step-response",
-    "3 19 7 19 7 11 10 11;7 19 10 19 10.7 17.4 11.4 13.6 12.1 9.9 12.8 7.5 13.4 7.2 14.1 8.4 14.8 10.3 15.5 12 16.2 12.9 16.9 12.8 17.6 12 18.2 11 18.9 10.3 19.6 10 20.3 10.2 21 10.7",
+    "filter-noise",
+    "4 6 6 3 8 6 10 3 12 6 14 3 16 6 18 3 20 6;4 10 20 10 14 16 14 21 10 19 10 16 4 10",
 )];
 
 /// Writes the icons kept, one per line: its name and its lines, each the x and y of its
