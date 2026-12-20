@@ -2,8 +2,11 @@
 //! without one. Worked out once for what it is shown, as Blackbox Explorer does, and kept while
 //! the playhead moves.
 //!
-//! - Seven analyses: the amplitude or the power spectral density by frequency, each also by
-//!   throttle and by the motors' speed, and the gyro's error by setpoint.
+//! - Nine analyses: the amplitude or the power spectral density by frequency, each also by
+//!   throttle, by the motors' speed and over time, and the gyro's error by setpoint.
+//! - The maps of the gyro or the D term before their filters and after, side by side on one
+//!   scale: the gyro before them as the log has it, the D term worked out from the gyro's change.
+//!   Over time, the playhead across them, clicked or dragged as on the charts.
 //! - The filters the log's settings set over them: all, those of the gyro, the D term or the
 //!   yaw, none, or those of the channel shown.
 //! - Other channels over the amplitude or the density to compare, and curves from files: as many
@@ -14,8 +17,9 @@ use std::sync::Arc;
 
 use dronerefly_model::analyser::{
     Curve, ErrorBySetpoint, Measure, Records, Versus, VersusMap, DENSITY_SEGMENT,
-    DENSITY_SEGMENT_MIN, VERSUS_ROWS,
+    DENSITY_SEGMENT_MIN,
 };
+use dronerefly_model::tuning::d_term_before;
 use dronerefly_model::{
     Angle, Channel, ChannelKind, Filter, FilterInput, FilterKind, FlightLog, Term,
 };
@@ -38,19 +42,23 @@ pub enum Kind {
     Frequency,
     FrequencyByThrottle,
     FrequencyByRpm,
+    FrequencyByTime,
     Density,
     DensityByThrottle,
     DensityByRpm,
+    DensityByTime,
     ErrorBySetpoint,
 }
 
-const KINDS: [(Kind, &str); 7] = [
+const KINDS: [(Kind, &str); 9] = [
     (Kind::Frequency, "Frequency"),
     (Kind::FrequencyByThrottle, "Freq. vs throttle"),
     (Kind::FrequencyByRpm, "Freq. vs RPM"),
+    (Kind::FrequencyByTime, "Freq. vs time"),
     (Kind::Density, "Power spectral density"),
     (Kind::DensityByThrottle, "PSD vs throttle"),
     (Kind::DensityByRpm, "PSD vs RPM"),
+    (Kind::DensityByTime, "PSD vs time"),
     (Kind::ErrorBySetpoint, "Error vs setpoint"),
 ];
 
@@ -59,8 +67,10 @@ impl Kind {
         match self {
             Kind::FrequencyByThrottle => Some((Versus::Throttle, Measure::Amplitude)),
             Kind::FrequencyByRpm => Some((Versus::Rpm, Measure::Amplitude)),
+            Kind::FrequencyByTime => Some((Versus::Time, Measure::Amplitude)),
             Kind::DensityByThrottle => Some((Versus::Throttle, Measure::Density)),
             Kind::DensityByRpm => Some((Versus::Rpm, Measure::Density)),
+            Kind::DensityByTime => Some((Versus::Time, Measure::Density)),
             _ => None,
         }
     }
@@ -141,6 +151,8 @@ pub struct AnalyserOptions {
     pub gain: f64,
     /// Other channels over the curves, by their ids
     pub compared: Vec<String>,
+    /// The maps of the gyro or the D term before their filters and after, side by side
+    pub before_after: bool,
 }
 
 impl Default for AnalyserOptions {
@@ -156,6 +168,26 @@ impl Default for AnalyserOptions {
             limit_db: -40.0,
             gain: 1.0,
             compared: Vec::new(),
+            before_after: false,
+        }
+    }
+}
+
+impl AnalyserOptions {
+    /// What it shows, as its tab reads: the kind of analysis, and before and after the filters
+    /// where it maps a channel that has them (the gyro or the D term)
+    pub fn title(&self) -> String {
+        let kind = (KINDS.iter())
+            .find(|(k, _)| *k == self.kind)
+            .map_or("Spectrum analyzer", |(_, name)| *name);
+        let channel = (self.channels.get(&self.kind)).and_then(|id| Channel::from_id(id));
+        let paired = matches!(
+            channel,
+            None | Some(Channel::Rate(_) | Channel::RateUnfiltered(_) | Channel::Pid(Term::D, _))
+        );
+        match self.before_after && paired && self.kind.map().is_some() {
+            true => format!("{kind} · before/after"),
+            false => kind.to_owned(),
         }
     }
 }
@@ -176,13 +208,17 @@ pub enum Request {
     Import,
 }
 
-type Key = (usize, Kind, String, Vec<String>, u32, bool, u64, u64);
+type Key = (usize, Kind, String, Vec<String>, u32, bool, bool, u64, u64);
+
+/// A map and its name over it: none alone, before or after the filters side by side
+type Named = (Option<&'static str>, Arc<VersusMap>);
 
 #[derive(Clone)]
 enum Worked {
     /// The channel's curve then those compared, each with its channel
     Curves(Vec<(Channel, Curve)>),
-    Map(Arc<VersusMap>),
+    /// One map, or two side by side, and whether both were asked for
+    Map(Vec<Named>, bool),
     Error(Arc<ErrorBySetpoint>, Angle),
     Nothing(&'static str),
 }
@@ -310,6 +346,36 @@ fn axis_of(channel: Channel) -> Option<Angle> {
     }
 }
 
+/// What a map is of: a channel the log has, or the D term of an axis before its filters,
+/// worked out from the gyro's change
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Source {
+    Logged(Channel),
+    DTermBefore(Angle),
+}
+
+/// The channel before its filters, and after: the gyro where the log has both, the D term where
+/// it has the gyro to work out the one before from
+fn before_after(
+    flight: &FlightLog,
+    channel: Channel,
+    available: &[Channel],
+) -> Option<(Source, Channel)> {
+    match channel {
+        Channel::Rate(axis) | Channel::RateUnfiltered(axis) => {
+            let (before, after) = (Channel::RateUnfiltered(axis), Channel::Rate(axis));
+            let both = available.contains(&before) && available.contains(&after);
+            both.then_some((Source::Logged(before), after))
+        }
+        Channel::Pid(Term::D, axis) => {
+            let gyro = available.contains(&Channel::Rate(axis))
+                && !flight.is_computed(Channel::Rate(axis));
+            gyro.then_some((Source::DTermBefore(axis), channel))
+        }
+        _ => None,
+    }
+}
+
 /// The filters to draw over a channel
 fn filters(flight: &FlightLog, overlay: Overlay, channel: Channel) -> Vec<Filter> {
     let all = flight.meta.tuning.iter().flat_map(|tuning| &tuning.filters);
@@ -357,6 +423,8 @@ fn filter_name(filter: &Filter) -> String {
     }
 }
 
+/// The time to go to, when the playhead is clicked or dragged on a map over time
+#[expect(clippy::too_many_arguments, reason = "the panel and what it shows")]
 pub(crate) fn ui(
     ui: &mut Ui,
     view: &mut AnalyserView,
@@ -364,8 +432,9 @@ pub(crate) fn ui(
     options: &mut AnalyserOptions,
     flight: &Arc<FlightLog>,
     range: (f64, f64),
+    playhead: f64,
     requests: &mut Vec<(ViewId, Request)>,
-) {
+) -> Option<f64> {
     let available = channels(flight);
     let choices = choices(flight, options.kind, &available);
     let channel = (options.channels.get(&options.kind))
@@ -375,8 +444,18 @@ pub(crate) fn ui(
         .or_else(|| choices.first().copied());
     // As tight as the charts': the menus, the figures, the plot
     ui.spacing_mut().item_spacing.y = 2.0;
+    let paired = channel.and_then(|channel| before_after(flight, channel, &available));
     controls(
-        ui, view, id, options, flight, channel, &choices, &available, requests,
+        ui,
+        view,
+        id,
+        options,
+        flight,
+        channel,
+        &choices,
+        &available,
+        paired.is_some(),
+        requests,
     );
     let Some(channel) = channel else {
         let why = match options.kind {
@@ -384,7 +463,7 @@ pub(crate) fn ui(
             _ => "This flight has no channel to analyse",
         };
         widgets::placeholder(ui, crate::ui::icons::Icon::Chart, "Spectrum analyzer", why);
-        return;
+        return None;
     };
 
     let compared: Vec<Channel> = match options.kind.has_curves() {
@@ -402,13 +481,15 @@ pub(crate) fn ui(
         compared.iter().map(Channel::id).collect(),
         options.segment,
         options.hann,
+        options.before_after && paired.is_some(),
         range.0.to_bits(),
         range.1.to_bits(),
     );
     let worked = match view.worked.get(&id) {
         Some((known, worked)) if *known == key => worked.clone(),
         _ => {
-            let worked = work(flight, options, channel, &compared, range);
+            let pair = paired.filter(|_| options.before_after);
+            let worked = work(flight, options, channel, &compared, pair, range);
             view.worked.insert(id, (key, worked.clone()));
             worked
         }
@@ -420,12 +501,20 @@ pub(crate) fn ui(
         .collect();
     match worked {
         Worked::Curves(curves) => draw_curves(ui, options, &curves, &imported, &filters),
-        Worked::Map(map) => draw_map(ui, id, options, channel, &map, &filters),
+        Worked::Map(maps, both) => {
+            let shown = Shown {
+                range,
+                playhead,
+                both,
+            };
+            return draw_map(ui, id, options, channel, &maps, &filters, shown);
+        }
         Worked::Error(error, axis) => draw_error(ui, &error, axis),
         Worked::Nothing(why) => {
             widgets::placeholder(ui, crate::ui::icons::Icon::Chart, "Spectrum analyzer", why);
         }
     }
+    None
 }
 
 fn work(
@@ -433,18 +522,46 @@ fn work(
     options: &AnalyserOptions,
     channel: Channel,
     compared: &[Channel],
+    pair: Option<(Source, Channel)>,
     (from, to): (f64, f64),
 ) -> Worked {
     if let Some((versus, measure)) = options.kind.map() {
-        let map = VersusMap::of(flight, channel, (from, to), versus, measure, options.hann);
-        return match (map, versus) {
-            (Some(map), _) => Worked::Map(Arc::new(map)),
-            (None, Versus::Throttle) => {
+        let map = |source: Source| -> Option<Arc<VersusMap>> {
+            let map = match source {
+                Source::Logged(channel) => {
+                    VersusMap::of(flight, channel, (from, to), versus, measure, options.hann)
+                }
+                Source::DTermBefore(axis) => {
+                    let gyro = Channel::Rate(axis);
+                    let values = d_term_before(flight, axis)?;
+                    let records = Records::of_values(flight, gyro, values, from, to)?;
+                    VersusMap::of_records(flight, gyro, &records, versus, measure, options.hann)
+                }
+            };
+            map.map(Arc::new)
+        };
+        let maps: Vec<Named> = match pair {
+            Some((before, after)) => [
+                ("Before its filters", map(before)),
+                ("After its filters", map(Source::Logged(after))),
+            ]
+            .into_iter()
+            .filter_map(|(name, map)| Some((Some(name), map?)))
+            .collect(),
+            None => map(Source::Logged(channel))
+                .map(|map| (None, map))
+                .into_iter()
+                .collect(),
+        };
+        return match (maps.is_empty(), versus) {
+            (false, _) => Worked::Map(maps, pair.is_some()),
+            (true, Versus::Throttle) => {
                 Worked::Nothing("This channel has no throttle beside it, or too few records")
             }
-            (None, Versus::Rpm) => Worked::Nothing(
+            (true, Versus::Rpm) => Worked::Nothing(
                 "This log has no motor speed beside this channel: its ESCs don't report it",
             ),
+            (true, Versus::Time) => Worked::Nothing("Too few records of this channel"),
         };
     }
     if options.kind == Kind::ErrorBySetpoint {
@@ -482,6 +599,7 @@ fn controls(
     channel: Option<Channel>,
     choices: &[Channel],
     available: &[Channel],
+    paired: bool,
     requests: &mut Vec<(ViewId, Request)>,
 ) {
     // A row as high as its menus, no more
@@ -511,7 +629,12 @@ fn controls(
         }
         // The rest, set once, in the menu at the right
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            settings(ui, view, id, options, flight, channel, available, requests);
+            let menu = Menu {
+                channel,
+                available,
+                paired,
+            };
+            settings(ui, view, id, options, flight, menu, requests);
         });
     });
 }
@@ -533,21 +656,37 @@ fn value_row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
     });
 }
 
-/// The menu of what is set once: the filters shown, Hann's window, the settings of the
-/// analysis, the curves compared, and the files
-#[expect(clippy::too_many_arguments, reason = "the parts of the controls")]
+/// What the menu of the settings offers
+struct Menu<'a> {
+    channel: Option<Channel>,
+    available: &'a [Channel],
+    /// Whether the channel has a counterpart before its filters
+    paired: bool,
+}
+
+/// The menu of what is set once: the maps before the filters and after, the filters shown,
+/// Hann's window, the settings of the analysis, the curves compared, and the files
 fn settings(
     ui: &mut Ui,
     view: &mut AnalyserView,
     id: ViewId,
     options: &mut AnalyserOptions,
     flight: &FlightLog,
-    channel: Option<Channel>,
-    available: &[Channel],
+    Menu {
+        channel,
+        available,
+        paired,
+    }: Menu<'_>,
     requests: &mut Vec<(ViewId, Request)>,
 ) {
     let menu = widgets::compact_icon_button(ui, crate::ui::icons::Icon::Settings, "Options");
     widgets::click_menu(&menu, 240.0, |ui| {
+        if options.kind.map().is_some() && paired {
+            let on = options.before_after;
+            if widgets::menu_row(ui, None, "Before and after the filters", None, on).clicked() {
+                options.before_after = !on;
+            }
+        }
         if options.kind != Kind::ErrorBySetpoint {
             widgets::submenu_row(ui, None, "Filters shown", |ui| {
                 for (overlay, name) in OVERLAYS {
@@ -575,7 +714,7 @@ fn settings(
                 );
                 options.segment = power;
             }),
-            Kind::DensityByThrottle | Kind::DensityByRpm => {
+            Kind::DensityByThrottle | Kind::DensityByRpm | Kind::DensityByTime => {
                 let (mut min, mut max, mut limit) =
                     (options.min_db, options.max_db, options.limit_db);
                 value_row(ui, "Black at, dB", |ui| {
@@ -932,48 +1071,120 @@ pub(super) fn blur(rows: &[Vec<f64>], background: f64) -> Vec<Vec<f64>> {
         .collect()
 }
 
-/// A map by throttle or the motors' frequency: frequency across, the rows up, blurred and
-/// smoothed between the cells, the filters and the motors' harmonics over it
+/// What a map shows beside its values: the time analysed, the playhead, and whether the maps
+/// before the filters and after were asked for
+struct Shown {
+    range: (f64, f64),
+    playhead: f64,
+    both: bool,
+}
+
+/// How close to the playhead, in points, the pointer grabs it
+const PLAYHEAD_GRAB: f32 = 6.0;
+/// Points between two maps side by side
+const MAPS_GAP: f32 = 8.0;
+
+/// A level of the rows, as their scale reads it: percent, hertz, or minutes and seconds
+fn level_text(versus: Versus, level: f64) -> String {
+    match versus {
+        Versus::Throttle => format!("{level:.0}%"),
+        Versus::Rpm => format!("{level:.0} Hz"),
+        Versus::Time => {
+            let seconds = level.max(0.0).round() as i64;
+            format!("{}:{:02}", seconds / 60, seconds % 60)
+        }
+    }
+}
+
+/// Points through the rows of a map that have a value, a line for each run of them
+fn row_runs(values: &[f64], point: impl Fn(usize, f64) -> Pos2) -> Vec<Vec<Pos2>> {
+    let mut runs: Vec<Vec<Pos2>> = vec![Vec::new()];
+    for (row, value) in values.iter().enumerate() {
+        match value.is_finite() {
+            true => runs.last_mut().expect("a run").push(point(row, *value)),
+            false if runs.last().is_some_and(|run| !run.is_empty()) => runs.push(Vec::new()),
+            false => {}
+        }
+    }
+    runs.retain(|run| run.len() > 1);
+    runs
+}
+
+/// The maps by throttle, the motors' frequency or the time: frequency across, the rows up,
+/// blurred and smoothed between the cells, the filters and the motors' harmonics over them.
+/// Before the filters and after, side by side on one scale. Over time, the playhead across
+/// them: the time to go to when it is clicked or dragged.
 fn draw_map(
     ui: &mut Ui,
     id: ViewId,
     options: &mut AnalyserOptions,
     channel: Channel,
-    map: &VersusMap,
+    maps: &[Named],
     filters: &[Filter],
-) {
-    let density = map.measure == Measure::Density;
+    shown: Shown,
+) -> Option<f64> {
+    let first = &maps[0].1;
+    let (versus, density) = (first.versus, first.measure == Measure::Density);
     let unit = channel.info().unit;
-    let top = top(map.rate);
-    let pieces: usize = map.pieces.iter().sum();
+    // The frequencies up to the highest of the maps: the gyro before its filters may be logged
+    // faster than after
+    let top = maps
+        .iter()
+        .map(|(_, map)| top(map.rate))
+        .fold(0.0, f64::max);
+    let (low, high) = (maps.iter()).fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), (_, m)| {
+        (l.min(m.low), h.max(m.high))
+    });
+    let pieces: usize = first.pieces.iter().sum();
     let mut detail = format!(
         "{:.0} records a second, {pieces} pieces of 0.3 s, blurred by a cell each way\nDrag \
          the frequencies under the map to zoom, the map to move; a double click shows them all",
-        map.rate
+        first.rate
     );
-    if map.versus == Versus::Rpm {
-        detail
-            .push_str("\nEach motor's frequency: a piece in the row of each, its harmonics dotted");
+    match versus {
+        Versus::Rpm => detail
+            .push_str("\nEach motor's frequency: a piece in the row of each, its harmonics dotted"),
+        Versus::Time => detail.push_str("\nThe playhead clicked or dragged, as on the charts"),
+        Versus::Throttle => {}
+    }
+    if maps.len() > 1 {
+        detail.push_str("\nBefore the filters and after on one scale, as bright where as loud");
+    }
+    if maps.len() > 1 && matches!(channel, Channel::Pid(Term::D, _)) {
+        detail.push_str("\nThe D term before its filters worked out from the gyro's change");
+    }
+    if shown.both && maps.len() == 1 {
+        let which = match maps[0].0 {
+            Some(name) if name.starts_with("After") => "the log has none before its filters",
+            _ => "none after its filters in this time",
+        };
+        detail.push_str(&format!("\nOne map: {which}"));
+    }
+    if versus != Versus::Rpm && maps.iter().any(|(_, map)| has_motors(map)) {
+        detail.push_str("\nThe motors' frequency and its harmonics dotted");
     }
     let measure = match density {
         true => format!("dB ({unit})²/Hz"),
         false => unit.to_owned(),
     };
-    let rows = match map.versus {
+    let rows_text = match versus {
         Versus::Throttle => "by throttle %",
         Versus::Rpm => "by motor Hz",
+        Versus::Time => "over time",
+    };
+    let name = match maps.len() > 1 {
+        true => format!("{} before and after its filters", channel.label()),
+        false => channel.label(),
     };
     // The legend, and the gain at the right of its line
     let row = ui.cursor().top();
     let right = ui.max_rect().right();
     ui.scope(|ui| {
         ui.set_max_width((ui.available_width() - GAIN_WIDTH - 12.0).max(40.0));
+        // No line on a map: no dot
         readout(
             ui,
-            &[
-                // No line on a map: no dot
-                Part::named(channel.label(), format!("{measure} {rows}")),
-            ],
+            &[Part::named(name, format!("{measure} {rows_text}"))],
             &detail,
         );
     });
@@ -995,15 +1206,11 @@ fn draw_map(
     );
     let painter = ui.painter_at(rect);
     let font = theme::mono(10.0);
-    // The rows' scale down the left side, as wide as its labels; the map to the right edge,
+    // The rows' scale down the left side, as wide as its labels; the maps to the right edge,
     // under the gain
-    let row_unit = match map.versus {
-        Versus::Throttle => "%",
-        Versus::Rpm => " Hz",
-    };
     let row_labels: Vec<(f64, String)> = (0..=4)
-        .map(|k| map.low + (map.high - map.low) * f64::from(k) / 4.0)
-        .map(|level| (level, format!("{level:.0}{row_unit}")))
+        .map(|k| low + (high - low) * f64::from(k) / 4.0)
+        .map(|level| (level, level_text(versus, level)))
         .collect();
     let gutter = (row_labels.iter())
         .map(|(_, text)| {
@@ -1011,29 +1218,62 @@ fn draw_map(
             galley.size().x
         })
         .fold(0.0, f32::max);
-    let area = Rect::from_min_max(
+    let whole = Rect::from_min_max(
         Pos2::new(rect.left() + gutter + 4.0, rect.top() + 2.0),
         Pos2::new(rect.right() - 4.0, rect.bottom() - 16.0),
     );
-    let (low_hz, high_hz) = frequencies_shown(ui, &response, area, top);
-    painter.rect_filled(area, 0.0, Color32::BLACK);
-    let bins = map
-        .frequencies
-        .iter()
-        .take_while(|f| **f <= top)
-        .count()
-        .max(2);
+    let count = maps.len() as f32;
+    let width = (whole.width() - MAPS_GAP * (count - 1.0)) / count;
+    let areas: Vec<Rect> = (0..maps.len())
+        .map(|k| {
+            let left = whole.left() + k as f32 * (width + MAPS_GAP);
+            Rect::from_min_max(
+                Pos2::new(left, whole.top()),
+                Pos2::new(left + width, whole.bottom()),
+            )
+        })
+        .collect();
+    let y_of = |level: f64| whole.bottom() - whole.height() * ((level - low) / (high - low)) as f32;
+    let level_of = |y: f32| low + f64::from((whole.bottom() - y) / whole.height()) * (high - low);
+    // Over time, the playhead grabbed within a few points of it and dragged; the map does not
+    // move then
+    let over_time = versus == Versus::Time;
+    let playhead_y = y_of(shown.playhead);
+    let playhead_in = over_time && (low..=high).contains(&shown.playhead);
+    let grabbed = over_time
+        && response.dragged_by(egui::PointerButton::Primary)
+        && ui
+            .input(|i| i.pointer.press_origin())
+            .is_some_and(|p| (p.y - playhead_y).abs() <= PLAYHEAD_GRAB && whole.contains(p));
+    let (low_hz, high_hz) = frequencies_shown(ui, &response, &areas, top, grabbed);
+    let x_in = |area: &Rect, f: f64| {
+        area.left() + area.width() * ((f - low_hz) / (high_hz - low_hz)) as f32
+    };
     let background = if density { options.min_db } else { 0.0 };
-    let rows: Vec<Vec<f64>> = map.rows.iter().map(|row| row[..bins].to_vec()).collect();
-    let rows = blur(&rows, background);
-    // The brightest of the frequencies shown, white
+    // Each map's cells up to its own top, blurred
+    let cells: Vec<(usize, Vec<Vec<f64>>)> = maps
+        .iter()
+        .map(|(_, map)| {
+            let bins = (map.frequencies.iter())
+                .take_while(|f| **f <= top)
+                .count()
+                .max(2);
+            let rows: Vec<Vec<f64>> = map.rows.iter().map(|row| row[..bins].to_vec()).collect();
+            (bins, blur(&rows, background))
+        })
+        .collect();
+    // The brightest of the frequencies shown in either map, white: one scale for both
     let reference = match density {
         true => 1.0,
         false => {
-            let shown = |c: &usize| (low_hz..=high_hz).contains(&map.frequencies[*c]);
-            let most = (rows.iter())
-                .flat_map(|row| (0..row.len()).filter(shown).map(|c| row[c]))
-                .fold(0.0f64, f64::max);
+            let mut most = 0.0f64;
+            for ((_, map), (_, rows)) in maps.iter().zip(&cells) {
+                for row in rows {
+                    let shown = (row.iter().zip(&map.frequencies))
+                        .filter(|(_, f)| (low_hz..=high_hz).contains(*f));
+                    most = shown.fold(most, |m, (v, _)| m.max(*v));
+                }
+            }
             most.max(1e-12)
         }
     };
@@ -1054,35 +1294,135 @@ fn draw_map(
         }
     };
     let shade = |v: f64| heat(shade_level(v));
-    // A vertex at each cell's middle, colors blended between them
-    let x_of = |f: f64| area.left() + area.width() * ((f - low_hz) / (high_hz - low_hz)) as f32;
-    let row_height = area.height() / VERSUS_ROWS as f32;
-    let y_of_row = |r: f32| area.bottom() - (r + 0.5) * row_height;
-    let mut mesh = egui::Mesh::default();
-    for (r, row) in rows.iter().enumerate() {
-        for (c, value) in row.iter().enumerate() {
-            let x = x_of(map.frequencies[c]);
-            mesh.colored_vertex(Pos2::new(x, y_of_row(r as f32)), shade(*value));
+    for (((label, map), (bins, rows)), area) in maps.iter().zip(&cells).zip(&areas) {
+        let area = *area;
+        painter.rect_filled(area, 0.0, Color32::BLACK);
+        let clipped = painter.with_clip_rect(area);
+        let x_of = |f: f64| x_in(&area, f);
+        // Each of its rows between its own ends: the two maps may not span the same
+        let row_height = (map.high - map.low) / map.rows.len() as f64;
+        let y_of_row = |r: usize| y_of(map.low + (r as f64 + 0.5) * row_height);
+        // A vertex at each cell's middle, colors blended between them
+        let mut mesh = egui::Mesh::default();
+        for (r, row) in rows.iter().enumerate() {
+            for (c, value) in row.iter().enumerate() {
+                let x = x_of(map.frequencies[c]);
+                mesh.colored_vertex(Pos2::new(x, y_of_row(r)), shade(*value));
+            }
         }
-    }
-    let width = bins as u32;
-    for r in 0..VERSUS_ROWS as u32 - 1 {
-        for c in 0..width - 1 {
-            let i = r * width + c;
-            mesh.add_triangle(i, i + 1, i + width);
-            mesh.add_triangle(i + 1, i + width + 1, i + width);
+        let width = *bins as u32;
+        for r in 0..rows.len() as u32 - 1 {
+            for c in 0..width - 1 {
+                let i = r * width + c;
+                mesh.add_triangle(i, i + 1, i + width);
+                mesh.add_triangle(i + 1, i + width + 1, i + width);
+            }
         }
+        clipped.add(mesh);
+        // The motors' frequency and its harmonics: across the map by their speed, where the
+        // noise of each is; through the rows the motors were measured in on the others
+        for harmonic in 1..=3 {
+            let h = f64::from(harmonic);
+            let lines = match versus {
+                Versus::Rpm => vec![[map.low, map.high]
+                    .map(|hz| Pos2::new(x_of(hz * h), y_of(hz)))
+                    .to_vec()],
+                _ => row_runs(&map.motors, |r, hz| Pos2::new(x_of(hz * h), y_of_row(r))),
+            };
+            for points in lines {
+                clipped.extend(egui::Shape::dotted_line(&points, MOTOR_LINE, 3.0, 0.9));
+            }
+        }
+        // The filters: a lowpass that follows the throttle bends with it by throttle and over
+        // time
+        for (row, filter) in filters.iter().enumerate() {
+            match filter.kind {
+                FilterKind::Lowpass => {
+                    let lines = match (versus, filter.max_hz) {
+                        (Versus::Throttle, Some(_)) => vec![(0..=20)
+                            .map(|k| f64::from(k) / 20.0)
+                            .map(|t| Pos2::new(x_of(filter.cutoff_at(t)), y_of(t * 100.0)))
+                            .collect()],
+                        (Versus::Time, Some(_)) => row_runs(&map.throttle, |r, throttle| {
+                            Pos2::new(x_of(filter.cutoff_at(throttle)), y_of_row(r))
+                        }),
+                        _ => vec![vec![
+                            Pos2::new(x_of(filter.hz), area.top()),
+                            Pos2::new(x_of(filter.hz), area.bottom()),
+                        ]],
+                    };
+                    for points in lines {
+                        clipped.add(egui::Shape::line(points, Stroke::new(1.2, CUTOFF)));
+                    }
+                }
+                FilterKind::Notch | FilterKind::DynamicNotch => {
+                    let (low, high) = match (filter.kind, filter.cutoff_hz, filter.max_hz) {
+                        (FilterKind::Notch, Some(cutoff), _) => (cutoff, 2.0 * filter.hz - cutoff),
+                        (FilterKind::DynamicNotch, _, Some(max)) => (filter.hz, max),
+                        _ => (filter.hz, filter.hz),
+                    };
+                    for hz in [low, high] {
+                        clipped.extend(egui::Shape::dashed_line(
+                            &[
+                                Pos2::new(x_of(hz), area.top()),
+                                Pos2::new(x_of(hz), area.bottom()),
+                            ],
+                            Stroke::new(1.0, CUTOFF),
+                            4.0,
+                            2.5,
+                        ));
+                    }
+                }
+                FilterKind::MotorNotch => {}
+            }
+            let x = x_of(filter.hz);
+            if x > area.left() && x < area.right() - 20.0 {
+                let top = area.top() + 4.0 + (row + usize::from(label.is_some())) as f32 * 12.0;
+                clipped.text(
+                    Pos2::new(x + 3.0, top),
+                    egui::Align2::LEFT_TOP,
+                    filter_name(filter),
+                    theme::body(9.0),
+                    CUTOFF,
+                );
+            }
+        }
+        if playhead_in {
+            let stroke = match grabbed {
+                true => Stroke::new(2.0, Color32::WHITE),
+                false => Stroke::new(1.0, Color32::WHITE),
+            };
+            clipped.line_segment(
+                [
+                    Pos2::new(area.left(), playhead_y),
+                    Pos2::new(area.right(), playhead_y),
+                ],
+                stroke,
+            );
+        }
+        if let Some(label) = label {
+            painter.text(
+                area.left_top() + Vec2::new(6.0, 4.0),
+                egui::Align2::LEFT_TOP,
+                *label,
+                theme::body(10.0),
+                Color32::WHITE,
+            );
+        }
+        painter.rect_stroke(
+            area,
+            0.0,
+            Stroke::new(1.0, theme::line()),
+            egui::StrokeKind::Inside,
+        );
+        frequency_marks(&painter, area, low_hz, high_hz, &font);
     }
-    painter.with_clip_rect(area).add(mesh);
-    // The rows' scale down the left side, the frequencies under
-    let y_of = |level: f64| {
-        area.bottom() - area.height() * ((level - map.low) / (map.high - map.low)) as f32
-    };
+    // The rows' scale down the left side
     for (level, text) in row_labels {
         painter.text(
             Pos2::new(
-                area.left() - 4.0,
-                y_of(level).clamp(area.top() + 6.0, area.bottom() - 6.0),
+                whole.left() - 4.0,
+                y_of(level).clamp(whole.top() + 6.0, whole.bottom() - 6.0),
             ),
             egui::Align2::RIGHT_CENTER,
             text,
@@ -1090,80 +1430,17 @@ fn draw_map(
             theme::ink_3(),
         );
     }
-    frequency_marks(&painter, area, low_hz, high_hz, &font);
-    // The motors' frequency and its harmonics on the map by their speed: where the noise of
-    // each is
-    if map.versus == Versus::Rpm {
-        for harmonic in 1..=3 {
-            let h = f64::from(harmonic);
-            let points = [map.low, map.high]
-                .map(|hz| Pos2::new(x_of(hz * h), y_of(hz)))
-                .to_vec();
-            painter
-                .with_clip_rect(area)
-                .extend(egui::Shape::dotted_line(&points, MOTOR_LINE, 3.0, 0.9));
-        }
+    let pointer = response.hover_pos();
+    let near = pointer.is_some_and(|p| playhead_in && (p.y - playhead_y).abs() <= PLAYHEAD_GRAB);
+    if near || grabbed {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
     }
-    // The filters: a lowpass that follows the throttle bends with it on the map by throttle
-    let clipped = painter.with_clip_rect(area);
-    for (row, filter) in filters.iter().enumerate() {
-        let name = filter_name(filter);
-        match filter.kind {
-            FilterKind::Lowpass => {
-                let points: Vec<Pos2> = match (map.versus, filter.max_hz) {
-                    (Versus::Throttle, Some(_)) => (0..=20)
-                        .map(|k| f64::from(k) / 20.0)
-                        .map(|t| Pos2::new(x_of(filter.cutoff_at(t)), y_of(t * 100.0)))
-                        .collect(),
-                    _ => vec![
-                        Pos2::new(x_of(filter.hz), area.top()),
-                        Pos2::new(x_of(filter.hz), area.bottom()),
-                    ],
-                };
-                clipped.add(egui::Shape::line(points, Stroke::new(1.2, CUTOFF)));
-            }
-            FilterKind::Notch | FilterKind::DynamicNotch => {
-                let (low, high) = match (filter.kind, filter.cutoff_hz, filter.max_hz) {
-                    (FilterKind::Notch, Some(cutoff), _) => (cutoff, 2.0 * filter.hz - cutoff),
-                    (FilterKind::DynamicNotch, _, Some(max)) => (filter.hz, max),
-                    _ => (filter.hz, filter.hz),
-                };
-                for hz in [low, high] {
-                    clipped.extend(egui::Shape::dashed_line(
-                        &[
-                            Pos2::new(x_of(hz), area.top()),
-                            Pos2::new(x_of(hz), area.bottom()),
-                        ],
-                        Stroke::new(1.0, CUTOFF),
-                        4.0,
-                        2.5,
-                    ));
-                }
-            }
-            FilterKind::MotorNotch => {}
-        }
-        let x = x_of(filter.hz);
-        if x > area.left() && x < area.right() - 20.0 {
-            clipped.text(
-                Pos2::new(x + 3.0, area.top() + 4.0 + row as f32 * 12.0),
-                egui::Align2::LEFT_TOP,
-                name,
-                theme::body(9.0),
-                CUTOFF,
-            );
-        }
-    }
-    painter.rect_stroke(
-        area,
-        0.0,
-        Stroke::new(1.0, theme::line()),
-        egui::StrokeKind::Inside,
-    );
     // What is under the pointer: the frequency, the row, the cell
-    if let Some(pointer) = response.hover_pos().filter(|p| area.contains(*p)) {
+    let under = pointer.and_then(|p| Some((p, areas.iter().position(|a| a.contains(p))?)));
+    if let Some((pointer, k)) = under.filter(|_| !grabbed) {
+        let (area, map, (bins, rows)) = (areas[k], &maps[k].1, &cells[k]);
         let f = low_hz + f64::from((pointer.x - area.left()) / area.width()) * (high_hz - low_hz);
-        let level =
-            map.low + f64::from((area.bottom() - pointer.y) / area.height()) * (map.high - map.low);
+        let level = level_of(pointer.y);
         let column = map.frequencies.partition_point(|x| *x < f).min(bins - 1);
         let value = rows[map.row_of(level)][column];
         let cell = match density {
@@ -1185,7 +1462,7 @@ fn draw_map(
             ],
             cross,
         );
-        let label = format!("{f:.0} Hz · {level:.0}{row_unit} · {cell}");
+        let label = format!("{f:.0} Hz · {} · {cell}", level_text(versus, level));
         let right = pointer.x > area.center().x;
         painter.text(
             pointer + Vec2::new(if right { -8.0 } else { 8.0 }, -8.0),
@@ -1199,6 +1476,22 @@ fn draw_map(
             Color32::WHITE,
         );
     }
+    // Over time, a click or a drag of the playhead goes to the time under the pointer
+    if !over_time || !(response.clicked() || grabbed) {
+        return None;
+    }
+    let at = response.interact_pointer_pos()?;
+    let (from, to) = shown.range;
+    Some(
+        level_of(at.y.clamp(whole.top(), whole.bottom()))
+            .clamp(low, high)
+            .clamp(from, to),
+    )
+}
+
+/// Whether a map has the motors' speed in a row
+fn has_motors(map: &VersusMap) -> bool {
+    map.motors.iter().any(|hz| hz.is_finite())
 }
 
 /// How wide the gain of a map is, at the right of its legend
@@ -1347,20 +1640,37 @@ fn frequency_marks(painter: &egui::Painter, area: Rect, low: f64, high: f64, fon
     }
 }
 
-/// The frequencies a map shows, of the whole band up to `top`: zoomed by a drag of their axis
-/// under it, to the right in, about where it was grabbed, or by a pinch over the map; moved by a
-/// drag of the map or a sideways scroll; the whole band again on a double click. Kept for the
-/// panel while the app runs.
-fn frequencies_shown(ui: &Ui, response: &egui::Response, area: Rect, top: f64) -> (f64, f64) {
+/// The frequencies the maps show, of the whole band up to `top`, the same in each of `areas`
+/// side by side: zoomed by a drag of their axis under them, to the right in, about where it was
+/// grabbed, or by a pinch over a map; moved by a drag of a map or a sideways scroll, unless
+/// `hold` (the playhead is dragged); the whole band again on a double click. Kept for the panel
+/// while the app runs.
+fn frequencies_shown(
+    ui: &Ui,
+    response: &egui::Response,
+    areas: &[Rect],
+    top: f64,
+    hold: bool,
+) -> (f64, f64) {
     let id = response.id.with("frequencies shown");
     let (mut low, mut high) = (ui.ctx().data(|d| d.get_temp::<(f64, f64)>(id)))
         .filter(|(low, high)| *low >= 0.0 && high > low && *high <= top)
         .unwrap_or((0.0, top));
-    let per_point = (high - low) / f64::from(area.width());
-    let at = |x: f32| low + f64::from(x - area.left()) * per_point;
+    let first = areas[0];
+    let per_point = (high - low) / f64::from(first.width());
+    // The frequency at `x`, in the map it is over or the nearest
+    let at = |x: f32| {
+        let area = (areas.iter())
+            .min_by(|a, b| {
+                let off = |r: &&Rect| (x - x.clamp(r.left(), r.right())).abs();
+                off(a).total_cmp(&off(b))
+            })
+            .unwrap_or(&first);
+        low + f64::from(x.clamp(area.left(), area.right()) - area.left()) * per_point
+    };
     let axis = Rect::from_min_max(
-        Pos2::new(area.left(), area.bottom()),
-        Pos2::new(area.right(), response.rect.bottom()),
+        Pos2::new(first.left(), first.bottom()),
+        Pos2::new(areas[areas.len() - 1].right(), response.rect.bottom()),
     );
     let (press, dragging, delta, pinch, scroll, pointer) = ui.input(|i| {
         let dragging = i.pointer.primary_down() && i.pointer.is_decidedly_dragging();
@@ -1380,7 +1690,7 @@ fn frequencies_shown(ui: &Ui, response: &egui::Response, area: Rect, top: f64) -
             center = at(from.x);
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         }
-        None if response.dragged_by(egui::PointerButton::Primary) => {
+        None if !hold && response.dragged_by(egui::PointerButton::Primary) => {
             shift -= f64::from(delta) * per_point;
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
@@ -1392,7 +1702,7 @@ fn frequencies_shown(ui: &Ui, response: &egui::Response, area: Rect, top: f64) -
         }
         if pinch != 1.0 {
             factor *= f64::from(pinch);
-            center = at(pointer.x.clamp(area.left(), area.right()));
+            center = at(pointer.x);
         }
         shift -= f64::from(scroll) * per_point;
     }
@@ -1527,7 +1837,7 @@ mod tests {
                 let (rect, response) =
                     ui.allocate_exact_size(Vec2::new(500.0, 300.0), egui::Sense::click_and_drag());
                 let area = Rect::from_min_max(rect.min, rect.max - Vec2::new(0.0, 16.0));
-                shown.set(frequencies_shown(ui, &response, area, 1000.0));
+                shown.set(frequencies_shown(ui, &response, &[area], 1000.0, false));
             });
             output.textures_delta.clear();
         };
@@ -1561,6 +1871,21 @@ mod tests {
             frame(vec![button(map, false)]);
         }
         assert_eq!(shown.get(), (0.0, 1000.0));
+    }
+
+    #[test]
+    fn the_title_says_what_the_analyser_shows() {
+        let mut options = AnalyserOptions::default();
+        assert_eq!(options.title(), "Frequency");
+        options.kind = Kind::FrequencyByThrottle;
+        options.before_after = true;
+        assert_eq!(options.title(), "Freq. vs throttle · before/after");
+        // A channel with nothing before its filters, or curves: the kind alone
+        let throttle = Channel::Stick(dronerefly_model::Stick::Throttle).id();
+        options.channels.insert(Kind::FrequencyByThrottle, throttle);
+        assert_eq!(options.title(), "Freq. vs throttle");
+        options.kind = Kind::Density;
+        assert_eq!(options.title(), "Power spectral density");
     }
 
     #[test]

@@ -59,7 +59,6 @@ pub const CATALOG: [(&str, &[Pane]); 5] = [
             Pane::Chart(charts::Chart::HeightTracking),
             Pane::Chart(charts::Chart::ClimbTracking),
             Pane::Analyser,
-            Pane::ThrottleNoise,
             Pane::StepResponse,
         ],
     ),
@@ -91,6 +90,27 @@ pub fn panes(tree: &egui_tiles::Tree<View>) -> Vec<Pane> {
             _ => None,
         })
         .collect()
+}
+
+/// The panels of a tree, from its root, each group's in the order of its children
+pub fn panes_in_order(tree: &egui_tiles::Tree<View>) -> Vec<TileId> {
+    fn walk(tiles: &Tiles<View>, tile: TileId, into: &mut Vec<TileId>) {
+        match tiles.get(tile) {
+            Some(egui_tiles::Tile::Pane(_)) => into.push(tile),
+            Some(egui_tiles::Tile::Container(container)) => {
+                let children: Vec<TileId> = container.children().copied().collect();
+                for child in children {
+                    walk(tiles, child, into);
+                }
+            }
+            None => {}
+        }
+    }
+    let mut panes = Vec::new();
+    if let Some(root) = tree.root {
+        walk(&tree.tiles, root, &mut panes);
+    }
+    panes
 }
 
 /// What panels a tree has and how they are put together, but for their shares, the tab open in
@@ -281,7 +301,7 @@ impl Behavior<View> for Docking<'_> {
     }
 
     fn tab_title_for_pane(&mut self, view: &View) -> WidgetText {
-        view.pane.title().into()
+        view.title().into()
     }
 
     fn retain_pane(&mut self, view: &View) -> bool {
@@ -301,8 +321,8 @@ impl Behavior<View> for Docking<'_> {
         state: &TabState,
     ) -> egui::Response {
         let title = match tiles.get(tile_id) {
-            Some(egui_tiles::Tile::Pane(view)) => view.pane.title(),
-            _ => "",
+            Some(egui_tiles::Tile::Pane(view)) => view.title(),
+            _ => String::new(),
         };
         let font = theme::body(13.0);
         let galley =
@@ -312,7 +332,7 @@ impl Behavior<View> for Docking<'_> {
         let (_, rect) = ui.allocate_space(egui::vec2(width, ui.available_height()));
         let response = ui.interact(rect, id, egui::Sense::click_and_drag());
         response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::Role::Tab, ui.is_enabled(), state.active, title)
+            egui::WidgetInfo::selected(egui::Role::Tab, ui.is_enabled(), state.active, &title)
         });
         let hovered = ui.rect_contains_pointer(rect);
         if ui.is_rect_visible(rect) && !state.is_being_dragged {

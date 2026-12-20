@@ -297,12 +297,19 @@ impl Layouts {
             if docking::structure(&layout.tree) == node.structure() {
                 continue;
             }
-            let was: Vec<View> = layout.views().cloned().collect();
+            // Each panel keeps what the one of its kind showed, in the order of the tree: of two
+            // of a kind, the first the first's and the second the second's
+            let mut was: Vec<View> = (docking::panes_in_order(&layout.tree).into_iter())
+                .filter_map(|id| match layout.tree.tiles.get(id) {
+                    Some(Tile::Pane(view)) => Some(view.clone()),
+                    _ => None,
+                })
+                .collect();
             let mut tree = node.tree(Layouts::tree_id(layout.id));
-            for (_, tile) in tree.tiles.iter_mut() {
-                if let Tile::Pane(view) = tile {
-                    if let Some(old) = was.iter().find(|old| old.pane == view.pane) {
-                        *view = old.clone();
+            for id in docking::panes_in_order(&tree) {
+                if let Some(Tile::Pane(view)) = tree.tiles.get_mut(id) {
+                    if let Some(k) = was.iter().position(|old| old.pane == view.pane) {
+                        *view = was.remove(k);
                     }
                 }
             }
@@ -1772,5 +1779,40 @@ mod tests {
         // Without a flight, all the panels again
         layouts.fit_to(None);
         assert!(docking::panes(&layouts.tabs[sensors].tree).len() > 2);
+    }
+
+    #[test]
+    fn two_panels_of_a_kind_keep_their_own_options_when_the_template_is_made_for_the_flight() {
+        use dronerefly_model::{Angle, Channel, FlightData, Frames, LogMeta, Series};
+        use dronerefly_viewer::panels::analyser::Kind;
+        // The gyro after its filters alone: the filtering charts leave the Filters layout
+        let frames = Frames {
+            t: vec![0.0, 1.0],
+            series: [(Channel::Rate(Angle::Roll), Series::F64(vec![1.0, 2.0]))].into(),
+            ..Frames::default()
+        };
+        let flight = std::sync::Arc::new(FlightLog::new(FlightData::from_frames(
+            LogMeta::default(),
+            frames,
+        )));
+        let mut layouts = Layouts::default();
+        layouts.set_profile(Profile::Fpv);
+        let filters = (layouts.tabs.iter())
+            .position(|l| l.template == Some(Template::Filters))
+            .unwrap();
+        let kinds = |layouts: &Layouts| -> Vec<Kind> {
+            let tree = &layouts.tabs[filters].tree;
+            (docking::panes_in_order(tree).into_iter())
+                .filter_map(|id| match tree.tiles.get(id) {
+                    Some(Tile::Pane(view)) => Some(view.analyser.as_ref()?.kind),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(kinds(&layouts), [Kind::FrequencyByThrottle, Kind::Density]);
+        let panes = docking::panes(&layouts.tabs[filters].tree).len();
+        layouts.fit_to(Some(&flight));
+        assert!(docking::panes(&layouts.tabs[filters].tree).len() < panes);
+        assert_eq!(kinds(&layouts), [Kind::FrequencyByThrottle, Kind::Density]);
     }
 }

@@ -4,9 +4,11 @@
 //!   segments as long as the longest stretch allows, up to 2¹⁷ records, overlapping by half.
 //! - **Power spectral density** is Welch's, in decibels of (unit)² per hertz: segments of 2ⁿ
 //!   records, overlapping by three quarters, the power of both sides in one.
-//! - **Versus the throttle or the motors' speed**: pieces of 300 ms, a sixth of one apart, each
-//!   under the throttle it had on average, or each motor's frequency, in [`VERSUS_ROWS`] rows.
-//!   The amplitudes are averaged, the powers averaged before they are made decibels.
+//! - **Versus the throttle, the motors' speed or the time**: pieces of 300 ms, a sixth of one
+//!   apart, each under the throttle it had on average, each motor's frequency, or the time of
+//!   its middle, in [`VERSUS_ROWS`] rows (over time, fewer when the span has fewer pieces). The
+//!   amplitudes are averaged, the powers averaged before they are made decibels. The map can be
+//!   of values worked out rather than logged, as the D term before its filters.
 //! - **Error versus setpoint**: how far the gyro is from the rate asked for, on average, at each
 //!   degree a second asked for.
 //!
@@ -19,9 +21,9 @@ use rustfft::num_complex::Complex;
 use rustfft::FftPlanner;
 
 use crate::tuning::{frequencies, hann, transform};
-use crate::{Angle, Channel, FlightLog, MotorChannel, Stick};
+use crate::{Angle, Channel, FlightLog, MotorChannel, Stick, Timeline};
 
-/// Rows of the maps versus the throttle or the motors' speed
+/// Rows of the maps versus the throttle, the motors' speed or the time
 pub const VERSUS_ROWS: usize = 100;
 /// Seconds of a piece of the maps
 const PIECE: f64 = 0.3;
@@ -52,10 +54,28 @@ impl Records {
     /// The records of a sampled channel from `from` to `to`: none without two in a row
     pub fn of(flight: &FlightLog, channel: Channel, from: f64, to: f64) -> Option<Records> {
         let (timeline, series) = flight.sampled(channel)?;
+        let values = (0..timeline.len()).map(|i| series.get(i)).collect();
+        Records::within(timeline, values, from, to)
+    }
+
+    /// Values worked out one per record of the stream of `beside`, from `from` to `to`: none
+    /// without two in a row, or as many values as records
+    pub fn of_values(
+        flight: &FlightLog,
+        beside: Channel,
+        values: Vec<f64>,
+        from: f64,
+        to: f64,
+    ) -> Option<Records> {
+        let (timeline, _) = flight.sampled(beside)?;
+        (values.len() == timeline.len()).then_some(())?;
+        Records::within(timeline, values, from, to)
+    }
+
+    fn within(timeline: &Timeline, values: Vec<f64>, from: f64, to: f64) -> Option<Records> {
         let t = &timeline.t;
         let start = t.partition_point(|&at| at < from);
         let end = t.partition_point(|&at| at <= to);
-        let values: Vec<f64> = (0..t.len()).map(|i| series.get(i)).collect();
         let mut stretches = Vec::new();
         let mut open: Option<usize> = None;
         for (i, value) in values.iter().enumerate().take(end).skip(start) {
@@ -254,6 +274,8 @@ pub enum Versus {
     Throttle,
     /// Each motor's frequency, in hertz
     Rpm,
+    /// The time of the middle of each piece, in seconds of the flight
+    Time,
 }
 
 /// What the cells of a map are
@@ -265,18 +287,25 @@ pub enum Measure {
     Density,
 }
 
-/// A channel's spectrum in each row of the throttle or the motors' frequency
+/// A channel's spectrum in each row of the throttle, the motors' frequency or the time
 #[derive(Debug, Clone, PartialEq)]
 pub struct VersusMap {
     pub versus: Versus,
     pub measure: Measure,
     /// Hertz, from 0 to half the rate
     pub frequencies: Vec<f64>,
-    /// [`VERSUS_ROWS`] rows from `low` up, a value by frequency each: NaN in a row no piece is in
+    /// Rows from `low` up, a value by frequency each: NaN in a row no piece is in.
+    /// [`VERSUS_ROWS`] of them, fewer over a short time.
     pub rows: Vec<Vec<f64>>,
     /// The pieces in each row: with the motors' speed, one for each motor in it
     pub pieces: Vec<usize>,
-    /// The bottom of the first row and the top of the last: percent, or hertz
+    /// The throttle in each row on average, from 0 to 1: NaN without it, or in a row no piece
+    /// is in
+    pub throttle: Vec<f64>,
+    /// Hertz the motors turn at in each row, on average over them: NaN without their speed, or
+    /// in a row no piece is in
+    pub motors: Vec<f64>,
+    /// The bottom of the first row and the top of the last: percent, hertz, or seconds
     pub low: f64,
     pub high: f64,
     /// Records a second
@@ -295,47 +324,71 @@ impl VersusMap {
         hann_window: bool,
     ) -> Option<VersusMap> {
         let records = Records::of(flight, channel, from, to)?;
-        // One series per row's value, a value per record of the channel's stream
-        let series: Vec<Vec<f64>> = match versus {
-            Versus::Throttle => {
-                let stick = flight.series_on(Channel::Stick(Stick::Throttle), channel)?;
-                let percent = (0..records.values.len()).map(|i| (stick.get(i) + 1.0) * 50.0);
-                vec![percent.collect()]
-            }
-            Versus::Rpm => (1..=8)
-                .filter_map(|motor| {
-                    flight.series_on(Channel::Motor(motor, MotorChannel::Rpm), channel)
-                })
-                .map(|rpm| {
-                    (0..records.values.len())
-                        .map(|i| rpm.get(i) / 60.0)
-                        .collect()
-                })
-                .collect(),
-        };
-        if series.is_empty() {
+        VersusMap::of_records(flight, channel, &records, versus, measure, hann_window)
+    }
+
+    /// Of records one per record of the stream of `beside`, as [`Records::of_values`] gives
+    /// them
+    pub fn of_records(
+        flight: &FlightLog,
+        beside: Channel,
+        records: &Records,
+        versus: Versus,
+        measure: Measure,
+        hann_window: bool,
+    ) -> Option<VersusMap> {
+        let (timeline, _) = flight.sampled(beside)?;
+        let n = records.values.len();
+        if timeline.len() != n {
             return None;
         }
+        let throttle: Option<Vec<f64>> = flight
+            .series_on(Channel::Stick(Stick::Throttle), beside)
+            .map(|stick| (0..n).map(|i| (stick.get(i) + 1.0) / 2.0).collect());
+        let speeds: Vec<Vec<f64>> = (1..=8)
+            .filter_map(|motor| flight.series_on(Channel::Motor(motor, MotorChannel::Rpm), beside))
+            .map(|rpm| (0..n).map(|i| rpm.get(i) / 60.0).collect())
+            .collect();
+        // The motors on average at each record, those that turn
+        let motors: Option<Vec<f64>> = (!speeds.is_empty()).then(|| {
+            (0..n)
+                .map(|i| {
+                    let (sum, k) = (speeds.iter().map(|m| m[i]))
+                        .filter(|v| v.is_finite() && *v > 0.0)
+                        .fold((0.0, 0usize), |(s, k), v| (s + v, k + 1));
+                    if k > 0 {
+                        sum / k as f64
+                    } else {
+                        f64::NAN
+                    }
+                })
+                .collect()
+        });
         let length = ((records.rate * PIECE).round() as usize).max(SHORTEST);
         let hop = (length / PIECE_STEPS).max(1);
         let size = length.next_power_of_two();
         let pieces: Vec<Range<usize>> = records.segments(length, hop).collect();
-        // Each piece's value of each series, on average over it
+        let mean = |values: &[f64], piece: &Range<usize>| {
+            let (sum, n) = values[piece.clone()]
+                .iter()
+                .filter(|v| v.is_finite())
+                .fold((0.0, 0usize), |(s, n), v| (s + v, n + 1));
+            if n > 0 {
+                sum / n as f64
+            } else {
+                f64::NAN
+            }
+        };
+        // Each piece's rows' values: its throttle, each motor's frequency, or the time of its
+        // middle
         let levels: Vec<Vec<f64>> = (pieces.iter())
-            .map(|piece| {
-                (series.iter())
-                    .map(|values| {
-                        let (sum, n) = values[piece.clone()]
-                            .iter()
-                            .filter(|v| v.is_finite())
-                            .fold((0.0, 0usize), |(s, n), v| (s + v, n + 1));
-                        if n > 0 {
-                            sum / n as f64
-                        } else {
-                            f64::NAN
-                        }
-                    })
-                    .collect()
+            .map(|piece| match versus {
+                Versus::Throttle => {
+                    let throttle = throttle.as_deref().map_or(f64::NAN, |t| mean(t, piece));
+                    vec![throttle * 100.0]
+                }
+                Versus::Rpm => speeds.iter().map(|rpm| mean(rpm, piece)).collect(),
+                Versus::Time => vec![timeline.t[piece.start + piece.len() / 2]],
             })
             .collect();
         let seen = levels.iter().flatten().filter(|v| v.is_finite());
@@ -348,23 +401,39 @@ impl VersusMap {
         let (low, high) = match versus {
             Versus::Throttle => (least.min(0.0), most.max(100.0)),
             Versus::Rpm => (0.0, most * (1.0 + RPM_MARGIN)),
+            // From the first piece's middle to the last's, half a hop over each: a piece's
+            // middle is never within half of one of the span's ends
+            Versus::Time => {
+                let half = hop as f64 / records.rate / 2.0;
+                (least - half, most + half)
+            }
         };
         if high <= low {
             return None;
         }
+        // Over a short time, a row for each piece at most, that none is left empty between two
+        let count = match versus {
+            Versus::Time => pieces.len().clamp(2, VERSUS_ROWS),
+            _ => VERSUS_ROWS,
+        };
         let window = window(length, hann_window);
         let gain: f64 = window.iter().sum();
         let weight: f64 = window.iter().map(|w| w * w).sum();
         let fft = FftPlanner::new().plan_fft_forward(size);
         let mut buffer = vec![Complex::default(); size];
         let bins = size / 2 + 1;
-        let mut sums = vec![vec![0.0; bins]; VERSUS_ROWS];
-        let mut counts = vec![0usize; VERSUS_ROWS];
+        let mut sums = vec![vec![0.0; bins]; count];
+        let mut counts = vec![0usize; count];
+        // The throttle and the motors of each row, summed with how many
+        let mut throttles = vec![(0.0, 0usize); count];
+        let mut hertz = vec![(0.0, 0usize); count];
         for (piece, levels) in pieces.iter().zip(&levels) {
             transform(&*fft, &records.values[piece.clone()], &window, &mut buffer);
+            let piece_throttle = throttle.as_deref().map_or(f64::NAN, |t| mean(t, piece));
+            let piece_motors = motors.as_deref().map_or(f64::NAN, |m| mean(m, piece));
             for level in levels.iter().filter(|v| v.is_finite()) {
-                let row = ((level - low) / (high - low) * VERSUS_ROWS as f64) as usize;
-                let row = row.min(VERSUS_ROWS - 1);
+                let row = ((level - low) / (high - low) * count as f64).max(0.0) as usize;
+                let row = row.min(count - 1);
                 for (bin, sum) in sums[row].iter_mut().enumerate() {
                     let power = buffer[bin].norm_sqr();
                     *sum += match measure {
@@ -373,6 +442,14 @@ impl VersusMap {
                     };
                 }
                 counts[row] += 1;
+                if piece_throttle.is_finite() {
+                    throttles[row].0 += piece_throttle;
+                    throttles[row].1 += 1;
+                }
+                if piece_motors.is_finite() {
+                    hertz[row].0 += piece_motors;
+                    hertz[row].1 += 1;
+                }
             }
         }
         if counts.iter().all(|n| *n == 0) {
@@ -399,22 +476,30 @@ impl VersusMap {
                     .collect()
             })
             .collect();
+        let average = |sums: Vec<(f64, usize)>| -> Vec<f64> {
+            (sums.into_iter())
+                .map(|(sum, n)| if n > 0 { sum / n as f64 } else { f64::NAN })
+                .collect()
+        };
         Some(VersusMap {
             versus,
             measure,
             frequencies: frequencies(bins, size, records.rate),
             rows,
             pieces: counts,
+            throttle: average(throttles),
+            motors: average(hertz),
             low,
             high,
             rate: records.rate,
         })
     }
 
-    /// The row a value of the throttle or a motor's frequency is in
+    /// The row a value of the throttle, a motor's frequency or the time is in
     pub fn row_of(&self, level: f64) -> usize {
-        let row = (level - self.low) / (self.high - self.low) * VERSUS_ROWS as f64;
-        (row.max(0.0) as usize).min(VERSUS_ROWS - 1)
+        let count = self.rows.len();
+        let row = (level - self.low) / (self.high - self.low) * count as f64;
+        (row.max(0.0) as usize).min(count.saturating_sub(1))
     }
 }
 
@@ -601,6 +686,73 @@ mod tests {
                 .unwrap();
             assert!((map.frequencies[loudest] - hz).abs() < 8.0, "{hz}");
         }
+    }
+
+    #[test]
+    fn the_map_over_time_follows_the_noise_as_it_climbs_and_keeps_the_throttle_and_motors() {
+        let flight = flight();
+        let channel = Channel::Rate(Angle::Roll);
+        let map = VersusMap::of(
+            &flight,
+            channel,
+            (2.0, 18.0),
+            Versus::Time,
+            Measure::Amplitude,
+            true,
+        )
+        .unwrap();
+        assert_eq!(map.rows.len(), VERSUS_ROWS);
+        assert!((map.low - 2.15).abs() < 0.05 && (map.high - 17.85).abs() < 0.05);
+        // At 5 s the motors are at 150 Hz, at 15 s at 250 Hz: the noise with them
+        for (at, hz) in [(5.0, 150.0), (15.0, 250.0)] {
+            let r = map.row_of(at);
+            let row = &map.rows[r];
+            let loudest = (0..row.len())
+                .max_by(|a, b| row[*a].total_cmp(&row[*b]))
+                .unwrap();
+            assert!((map.frequencies[loudest] - hz).abs() < 8.0, "{at}");
+            assert!((map.motors[r] - hz).abs() < 2.0, "{}", map.motors[r]);
+            assert!(
+                (map.throttle[r] - at / 20.0).abs() < 0.02,
+                "{}",
+                map.throttle[r]
+            );
+        }
+        // Over half a second, a row for each piece
+        let short = VersusMap::of(
+            &flight,
+            channel,
+            (5.0, 5.5),
+            Versus::Time,
+            Measure::Amplitude,
+            true,
+        )
+        .unwrap();
+        assert!(short.rows.len() < VERSUS_ROWS);
+        assert!(short.pieces.iter().all(|n| *n > 0), "{:?}", short.pieces);
+    }
+
+    #[test]
+    fn values_worked_out_beside_a_channel_are_mapped_as_its_own() {
+        let flight = flight();
+        let channel = Channel::Rate(Angle::Roll);
+        let (timeline, series) = flight.sampled(channel).unwrap();
+        // Twice the gyro: twice its amplitude
+        let doubled: Vec<f64> = (0..timeline.len()).map(|i| 2.0 * series.get(i)).collect();
+        let records = Records::of_values(&flight, channel, doubled, 0.0, 20.0).unwrap();
+        let map = VersusMap::of_records(
+            &flight,
+            channel,
+            &records,
+            Versus::Throttle,
+            Measure::Amplitude,
+            true,
+        )
+        .unwrap();
+        let row = &map.rows[map.row_of(50.0)];
+        let loudest = row.iter().copied().fold(0.0f64, f64::max);
+        assert!((loudest - 20.0).abs() < 4.0, "{loudest}");
+        assert!(Records::of_values(&flight, channel, vec![0.0; 3], 0.0, 20.0).is_none());
     }
 
     #[test]

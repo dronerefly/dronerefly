@@ -539,7 +539,7 @@ impl Viewer {
             },
             // The tuning's plots and maps as close to their edges as the charts, their controls
             // as far from the top as from the right
-            Pane::Analyser | Pane::ThrottleNoise | Pane::StepResponse => egui::Margin {
+            Pane::Analyser | Pane::StepResponse => egui::Margin {
                 left: 6,
                 right: 6,
                 top: 6,
@@ -578,8 +578,22 @@ impl Viewer {
                     let before = options.clone();
                     let mut requests = Vec::new();
                     let range = self.analysed();
+                    let playhead = self.session.playhead();
                     let analyser = &mut self.analyser;
-                    analyser::ui(ui, analyser, id, options, flight, range, &mut requests);
+                    let seek = analyser::ui(
+                        ui,
+                        analyser,
+                        id,
+                        options,
+                        flight,
+                        range,
+                        playhead,
+                        &mut requests,
+                    );
+                    if let Some(t) = seek {
+                        self.calls
+                            .push(Call::new("playback_seek", json!({ "t": t })));
+                    }
                     let density = options.kind == analyser::Kind::Density;
                     if *options != before {
                         self.changed.push(id);
@@ -597,18 +611,10 @@ impl Viewer {
                         self.ctx.request_repaint();
                     }
                 }
-                (pane @ (Pane::ThrottleNoise | Pane::StepResponse), Some(flight)) => {
-                    let playhead = self.session.playhead();
-                    // The noise map over what is analysed, the step response over what is shown
-                    let span = match pane {
-                        Pane::ThrottleNoise => self.analysed(),
-                        _ => self.charts.time_shown(flight, playhead),
-                    };
-                    let seek = tuning::ui(ui, &mut self.tuning, id, *pane, flight, span, playhead);
-                    if let Some(t) = seek {
-                        self.calls
-                            .push(Call::new("playback_seek", json!({ "t": t })));
-                    }
+                (Pane::StepResponse, Some(flight)) => {
+                    // Over the time the charts show
+                    let span = self.charts.time_shown(flight, self.session.playhead());
+                    tuning::ui(ui, &mut self.tuning, id, flight, span);
                 }
                 (Pane::Attitude, Some(flight)) => attitude::ui(ui, flight, self.session.playhead()),
                 (Pane::Sticks, Some(flight)) => sticks::ui(ui, flight, self.session.playhead()),

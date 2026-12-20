@@ -100,7 +100,7 @@ impl Template {
                 "Step response, setpoint and gyro, PID terms, the motors and the error by setpoint"
             }
             Template::Filters => {
-                "Noise by throttle before and after the filters, the motors, the gyro and the D term"
+                "Gyro by throttle before and after the filters, its PSD, the motors and the D term"
             }
             Template::Motors => "Motors, their speed, the voltage, the current and the throttle",
             Template::Data => "Every frame in a table, with the map and the events",
@@ -222,7 +222,7 @@ impl Template {
                         Node::column(
                             vec![
                                 Node::Panel(Pane::StepResponse),
-                                Node::Analyser(analyser::Kind::ErrorBySetpoint),
+                                Node::analyser(analyser::Kind::ErrorBySetpoint, false),
                             ],
                             &[],
                         ),
@@ -261,8 +261,9 @@ impl Template {
                     &[1.0, 3.2],
                 )
             }
-            // How noisy it is and how much the filters take away: the noise by throttle before
-            // and after them, large, and the spectrum down the left side; the motors and the
+            // How noisy it is and how much the filters take away: the gyro by throttle before
+            // and after them side by side, large, and its power spectral density before and
+            // after them with the filters over it down the left side; the motors and the
             // throttle first, as their lines tell how much noise is left, then the gyro of each
             // axis before and after its filters, and the D term, which takes the rest to them
             Template::Filters => {
@@ -271,8 +272,17 @@ impl Template {
                     vec![
                         Node::column(
                             vec![
-                                Node::Panel(Pane::ThrottleNoise),
-                                Node::Panel(Pane::Analyser),
+                                Node::analyser(analyser::Kind::FrequencyByThrottle, true),
+                                Node::Analyser(Box::new(AnalyserOptions {
+                                    kind: analyser::Kind::Density,
+                                    // The gyro before its filters over the one after, where
+                                    // the log has it
+                                    compared: vec![
+                                        dronerefly_model::Channel::RateUnfiltered(Roll).id()
+                                    ],
+                                    overlay: analyser::Overlay::Auto,
+                                    ..AnalyserOptions::default()
+                                })),
                             ],
                             &[1.5, 1.0],
                         ),
@@ -392,8 +402,8 @@ impl Template {
 #[derive(Clone)]
 pub enum Node {
     Panel(Pane),
-    /// A spectrum analyser showing this from the start
-    Analyser(analyser::Kind),
+    /// A spectrum analyser set so from the start
+    Analyser(Box<AnalyserOptions>),
     /// Side by side, each taking its share of the width: equal shares without
     Row(Vec<Node>, Vec<f32>),
     /// One above the other, each taking its share of the height
@@ -403,6 +413,21 @@ pub enum Node {
 }
 
 impl Node {
+    /// A spectrum analyser of this kind, the maps before the filters and after when
+    /// `before_after`, with the filters of their channel alone over them
+    fn analyser(kind: analyser::Kind, before_after: bool) -> Node {
+        let overlay = match before_after {
+            true => analyser::Overlay::Auto,
+            false => analyser::Overlay::default(),
+        };
+        Node::Analyser(Box::new(AnalyserOptions {
+            kind,
+            before_after,
+            overlay,
+            ..AnalyserOptions::default()
+        }))
+    }
+
     /// What it has and how they are put together, as [`docking::structure`] tells a tree
     ///
     /// [`docking::structure`]: crate::docking::structure
@@ -428,9 +453,9 @@ impl Node {
             Node::Panel(pane) if pane.has_data(Some(flight)) => Some(Node::Panel(pane)),
             Node::Panel(Pane::Map) if attitude => Some(Node::Panel(Pane::Attitude)),
             Node::Panel(_) => None,
-            Node::Analyser(kind) => Pane::Analyser
+            Node::Analyser(options) => Pane::Analyser
                 .has_data(Some(flight))
-                .then_some(Node::Analyser(kind)),
+                .then_some(Node::Analyser(options)),
             Node::Tabs(nodes) => {
                 let mut kept: Vec<Node> = (nodes.into_iter())
                     .filter_map(|node| node.kept(flight, attitude))
@@ -519,13 +544,9 @@ impl Node {
         }
         let (tile, children, shares) = match self {
             Node::Panel(pane) => return tiles.insert_pane(View::new(*pane)),
-            Node::Analyser(kind) => {
-                let options = AnalyserOptions {
-                    kind: *kind,
-                    ..AnalyserOptions::default()
-                };
+            Node::Analyser(options) => {
                 let mut view = View::new(Pane::Analyser);
-                view.analyser = Some(options);
+                view.analyser = Some((**options).clone());
                 return tiles.insert_pane(view);
             }
             Node::Tabs(tabs) => {

@@ -38,6 +38,14 @@ pub struct View {
 }
 
 impl View {
+    /// What its tab reads: what a spectrum analyser shows, else its panel's title
+    pub fn title(&self) -> String {
+        match (&self.pane, &self.analyser) {
+            (Pane::Analyser, Some(options)) => options.title(),
+            (pane, _) => pane.title().to_owned(),
+        }
+    }
+
     pub fn new(pane: Pane) -> Self {
         View {
             id: ViewId::next(),

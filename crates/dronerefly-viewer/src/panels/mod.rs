@@ -42,8 +42,6 @@ pub enum Pane {
     Frames,
     /// The frequencies of any channel, as Blackbox Explorer's analyser shows them
     Analyser,
-    /// The gyro's noise by frequency at each throttle
-    ThrottleNoise,
     /// How the gyro answers a step of its setpoint, on each axis
     StepResponse,
     /// Saved by a newer version, or no longer there: for the host to drop
@@ -63,7 +61,6 @@ impl Pane {
             Pane::BatteryDetails => "Battery details",
             Pane::Frames => "Frames",
             Pane::Analyser => "Spectrum analyzer",
-            Pane::ThrottleNoise => "Noise map",
             Pane::StepResponse => "Step response",
             Pane::Unknown => "Unknown",
         }
@@ -81,7 +78,7 @@ impl Pane {
             Pane::Details => Icon::Info,
             Pane::BatteryDetails => Icon::Battery,
             Pane::Frames => Icon::Table,
-            Pane::Analyser | Pane::ThrottleNoise | Pane::StepResponse => Icon::Chart,
+            Pane::Analyser | Pane::StepResponse => Icon::Chart,
             Pane::Unknown => Icon::Warning,
         }
     }
@@ -99,7 +96,6 @@ impl Pane {
             Pane::BatteryDetails => "battery_details".into(),
             Pane::Frames => "frames".into(),
             Pane::Analyser => "analyser".into(),
-            Pane::ThrottleNoise => "throttle_noise".into(),
             Pane::StepResponse => "step_response".into(),
             Pane::Unknown => "unknown".into(),
         }
@@ -115,9 +111,7 @@ impl Pane {
             (Pane::Attitude, Some(flight)) => [Angle::Roll, Angle::Pitch]
                 .into_iter()
                 .any(|angle| flight.has(Channel::Attitude(angle))),
-            (pane @ (Pane::ThrottleNoise | Pane::StepResponse), Some(flight)) => {
-                tuning::has_data(pane, flight)
-            }
+            (Pane::StepResponse, Some(flight)) => tuning::has_data(flight),
             _ => true,
         }
     }
@@ -142,7 +136,6 @@ impl From<String> for Pane {
             Pane::BatteryDetails,
             Pane::Frames,
             Pane::Analyser,
-            Pane::ThrottleNoise,
             Pane::StepResponse,
         ];
         others
