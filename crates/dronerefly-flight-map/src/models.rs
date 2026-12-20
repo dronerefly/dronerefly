@@ -3,6 +3,33 @@
 
 use dronerefly_map::math::{self, Vec3};
 use dronerefly_map::mesh::{add_box, ring_indices, Mesh, SolidVertex};
+use dronerefly_model::{Channel, FlightLog, MotorChannel, Profile};
+
+/// The shape of an aircraft, as its log tells it
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Airframe {
+    /// Four rotors in X: a camera drone, an FPV quad, and any aircraft whose log says nothing
+    /// of its shape
+    #[default]
+    Quad,
+    /// A flying wing in delta with a pusher propeller: the FPV wings, which INAV flies
+    Wing,
+}
+
+impl Airframe {
+    /// Of a flight: a flight controller's log with a single motor is a wing's
+    pub fn of(flight: &FlightLog) -> Airframe {
+        let output = |motor| Channel::Motor(motor, MotorChannel::Output);
+        if Profile::of(&flight.meta) == Profile::Fpv
+            && flight.has(output(1))
+            && !flight.has(output(2))
+        {
+            Airframe::Wing
+        } else {
+            Airframe::Quad
+        }
+    }
+}
 
 /// The colors of the aircraft, as the attitude panel draws it
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,11 +53,23 @@ pub const LENS: Vec3 = [0.0, 0.3, 0.08];
 /// How far the camera's picture is from its lens, in units of the models: the aircraft is two
 pub const CAMERA_DEPTH: f32 = 1.4;
 
-/// The aircraft as the attitude panel draws it, nose to the north (+y), about two units wide,
-/// in volumes as Rerun shows its model: an X frame of tubes with its front arms in their color,
-/// motors, propellers as translucent discs in a ring, and a body over the roots of the arms with
-/// the camera's gimbal under its nose
-pub fn aircraft_mesh(colors: AircraftColors) -> Mesh<SolidVertex> {
+/// The wing's pusher propeller, behind the middle of its trailing edge, upright, facing ahead
+pub const PUSHER: Vec3 = [0.0, -0.44, 0.03];
+pub const PUSHER_RADIUS: f32 = 0.26;
+
+/// The aircraft of a frame as the attitude panel draws it, nose to the north (+y), about two
+/// units wide
+pub fn aircraft_mesh(airframe: Airframe, colors: AircraftColors) -> Mesh<SolidVertex> {
+    match airframe {
+        Airframe::Quad => quad_mesh(colors),
+        Airframe::Wing => wing_mesh(colors),
+    }
+}
+
+/// The quad in volumes as Rerun shows its model: an X frame of tubes with its front arms in
+/// their color, motors, propellers as translucent discs in a ring, and a body over the roots of
+/// the arms with the camera's gimbal under its nose
+fn quad_mesh(colors: AircraftColors) -> Mesh<SolidVertex> {
     let mut mesh = Mesh::default();
     for (index, [x, y]) in MOTORS.into_iter().enumerate() {
         let color = if index < 2 { colors.front } else { colors.rear };
@@ -79,6 +118,115 @@ pub fn aircraft_mesh(colors: AircraftColors) -> Mesh<SolidVertex> {
         add_flat_disc(&mut mesh, [x, y, 0.07], PROPELLER, [r, g, b, 40]);
     }
     mesh
+}
+
+/// The flying wing, in the quad's style: a delta two units wide, thin, its leading edge in the
+/// color of the quad's front arms, a winglet up at each tip, a pod along its middle, and the
+/// pusher propeller behind it, upright, as a translucent disc in a ring around its motor
+fn wing_mesh(colors: AircraftColors) -> Mesh<SolidVertex> {
+    let mut mesh = Mesh::default();
+    // The right half's outline, from the nose: x right, y ahead
+    let (nose, tip_front, tip_back, root_back) =
+        ([0.0, 0.5], [1.0, -0.12], [1.0, -0.42], [0.0, -0.28]);
+    // Where the leading edge's strip ends, behind it
+    let strip = 0.12;
+    let (top, bottom) = (0.025, -0.025);
+    for side in [1.0, -1.0] {
+        let at = |[x, y]: [f32; 2], z: f32| [x * side, y, z];
+        let behind = |[x, y]: [f32; 2]| [x, y - strip];
+        // The top and the bottom: the strip of the leading edge, then the rest
+        let parts = [
+            (
+                [nose, tip_front, behind(tip_front), behind(nose)],
+                colors.front,
+            ),
+            (
+                [behind(nose), behind(tip_front), tip_back, root_back],
+                colors.body,
+            ),
+        ];
+        for (corners, color) in parts {
+            add_face(
+                &mut mesh,
+                corners.map(|c| at(c, top)),
+                [0.0, 0.0, 1.0],
+                color,
+            );
+            add_face(
+                &mut mesh,
+                corners.map(|c| at(c, bottom)),
+                [0.0, 0.0, -1.0],
+                colors.edge,
+            );
+        }
+        // The edges, out of the wing; the root is inside it
+        for (a, b, color) in [
+            (nose, tip_front, colors.front),
+            (tip_front, tip_back, colors.edge),
+            (tip_back, root_back, colors.edge),
+        ] {
+            let along = [b[0] - a[0], b[1] - a[1]];
+            let normal = math::normalize([along[1] * side, -along[0], 0.0]);
+            let corners = [at(a, bottom), at(b, bottom), at(b, top), at(a, top)];
+            add_face(&mut mesh, corners, normal, color);
+        }
+        // The winglet, upright on the tip, swept back; seen from both sides
+        let fin = [
+            at([1.0, -0.2], top),
+            at([1.0, -0.42], top),
+            at([1.0, -0.48], 0.2),
+            at([1.0, -0.36], 0.2),
+        ];
+        add_face(&mut mesh, fin, [side, 0.0, 0.0], colors.rear);
+        let [a, b, c, d] = fin;
+        add_face(&mut mesh, [d, c, b, a], [-side, 0.0, 0.0], colors.rear);
+    }
+    // The pod, with the camera ahead, and the motor at its back
+    add_box(&mut mesh, [0.0, 0.08, 0.05], [0.08, 0.3, 0.04], colors.body);
+    let [x, y, z] = PUSHER;
+    add_tube(
+        &mut mesh,
+        [x, -0.24, z],
+        [x, y + 0.03, z],
+        0.05,
+        colors.edge,
+    );
+    // The propeller, last as the quad's, so that what it covers is drawn first
+    let [r, g, b, _] = colors.rear;
+    let mut propeller = Mesh::default();
+    add_ring(&mut propeller, [0.0; 3], PUSHER_RADIUS, 0.018, colors.rear);
+    add_flat_disc(&mut propeller, [0.0; 3], PUSHER_RADIUS, [r, g, b, 40]);
+    append_upright(&mut mesh, &propeller, PUSHER);
+    mesh
+}
+
+/// A flat face of four corners going around it, `normal` out of it
+fn add_face(mesh: &mut Mesh<SolidVertex>, corners: [Vec3; 4], normal: Vec3, color: [u8; 4]) {
+    let first = mesh.vertices.len() as u32;
+    for position in corners {
+        mesh.vertices.push(SolidVertex {
+            position,
+            normal,
+            color,
+        });
+    }
+    mesh.indices
+        .extend(ring_indices(1).iter().map(|i| i + first));
+}
+
+/// A part made lying flat (in x and y) stood up to face ahead (in x and z), its middle at
+/// `center`
+fn append_upright(mesh: &mut Mesh<SolidVertex>, part: &Mesh<SolidVertex>, center: Vec3) {
+    let first = mesh.vertices.len() as u32;
+    let up = |[x, y, z]: Vec3| [x, -z, y];
+    for v in &part.vertices {
+        mesh.vertices.push(SolidVertex {
+            position: math::add(up(v.position), center),
+            normal: up(v.normal),
+            color: v.color,
+        });
+    }
+    mesh.indices.extend(part.indices.iter().map(|i| i + first));
 }
 
 /// The camera as a pinhole, as the attitude panel draws it: a pyramid from the lens at the
@@ -422,12 +570,15 @@ mod tests {
     #[test]
     fn the_sides_of_the_body_face_out() {
         let edge = [200, 201, 202, 255];
-        let mesh = aircraft_mesh(AircraftColors {
-            front: [255, 0, 0, 255],
-            rear: [128; 4],
-            body: [40; 4],
-            edge,
-        });
+        let mesh = aircraft_mesh(
+            Airframe::Quad,
+            AircraftColors {
+                front: [255, 0, 0, 255],
+                rear: [128; 4],
+                body: [40; 4],
+                edge,
+            },
+        );
         // The top corners of the sides: the gimbal under the nose doesn't reach so high
         let sides: Vec<_> = mesh
             .vertices
@@ -440,13 +591,15 @@ mod tests {
 
     #[test]
     fn the_models_are_closed_meshes() {
+        let colors = AircraftColors {
+            front: [255, 0, 0, 255],
+            rear: [128; 4],
+            body: [40; 4],
+            edge: [200; 4],
+        };
         for mesh in [
-            aircraft_mesh(AircraftColors {
-                front: [255, 0, 0, 255],
-                rear: [128; 4],
-                body: [40; 4],
-                edge: [200; 4],
-            }),
+            aircraft_mesh(Airframe::Quad, colors),
+            aircraft_mesh(Airframe::Wing, colors),
             camera_mesh([0, 0, 255, 255], 1.0),
             home_mesh([255; 4]),
             arc_mesh(),

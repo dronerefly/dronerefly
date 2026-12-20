@@ -28,7 +28,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use dronerefly_flight_map::{Flown, Look, Photos, Pose, Shot};
+use dronerefly_flight_map::{Airframe, Flown, Look, Photos, Pose, Shot};
 use dronerefly_map::camera::TOP;
 use dronerefly_map::geo::Local;
 use dronerefly_map::globe;
@@ -142,7 +142,7 @@ impl SceneView {
             fit: false,
             outside: 1.0,
             sunk_shots: None,
-            models: Look::new(look::colors()),
+            models: Look::new(look::colors(), Airframe::Quad),
             curtained: 1.0,
             lighting: Lighting::default(),
             light: Light::default(),
@@ -635,8 +635,9 @@ fn draw(
         });
     // The flight's models, in the frame of its track: the photos as pinholes first, under the
     // home point and the aircraft. From the pilot's eyes, at their sizes.
-    if view.models.colors() != look::colors() {
-        view.models = Look::new(look::colors());
+    let airframe = flight.map_or(Airframe::Quad, |flight| Airframe::of(&flight.log));
+    if view.models.colors() != look::colors() || view.models.airframe() != airframe {
+        view.models = Look::new(look::colors(), airframe);
     }
     let model_pixels = look::MODEL_POINTS * pixels_per_point;
     let real = (view.mode == MapCamera::Pilot).then_some(AIRCRAFT_WIDTH);

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use dronerefly_map::math::{Mat4, Vec3};
 use dronerefly_map::{Mesh, Model, ModelLook, ModelSize, Part, SolidVertex, Stem};
 
-use crate::models::{self, AircraftColors, CAMERA_DEPTH};
+use crate::models::{self, AircraftColors, Airframe, CAMERA_DEPTH};
 use crate::photos::{Photos, Shot};
 use crate::pose::Pose;
 
@@ -43,6 +43,7 @@ pub struct Colors {
 #[derive(Debug)]
 pub struct Look {
     colors: Colors,
+    airframe: Airframe,
     aircraft: Arc<Mesh<SolidVertex>>,
     camera: Arc<Mesh<SolidVertex>>,
     recording: Arc<Mesh<SolidVertex>>,
@@ -57,11 +58,12 @@ pub struct Look {
 /// size and how much they show
 type PhotosKey = (Arc<[Shot]>, Range<usize>, Option<usize>, ModelSize, f32);
 impl Look {
-    pub fn new(colors: Colors) -> Look {
+    pub fn new(colors: Colors, airframe: Airframe) -> Look {
         let camera = |color| Arc::new(models::camera_mesh(color, CAMERA_DEPTH));
         Look {
             colors,
-            aircraft: Arc::new(models::aircraft_mesh(colors.aircraft)),
+            airframe,
+            aircraft: Arc::new(models::aircraft_mesh(airframe, colors.aircraft)),
             camera: camera(colors.camera),
             recording: camera(colors.recording),
             photo: camera(colors.photo),
@@ -73,6 +75,10 @@ impl Look {
 
     pub fn colors(&self) -> Colors {
         self.colors
+    }
+
+    pub fn airframe(&self) -> Airframe {
+        self.airframe
     }
 
     /// The aircraft as it is at a time, over everything: with its camera turned by the gimbal,
@@ -213,19 +219,22 @@ mod tests {
     use super::*;
 
     fn look() -> Look {
-        Look::new(Colors {
-            aircraft: AircraftColors {
-                front: [255, 0, 0, 255],
-                rear: [128; 4],
-                body: [40; 4],
-                edge: [200; 4],
+        Look::new(
+            Colors {
+                aircraft: AircraftColors {
+                    front: [255, 0, 0, 255],
+                    rear: [128; 4],
+                    body: [40; 4],
+                    edge: [200; 4],
+                },
+                camera: [255; 4],
+                recording: [255, 0, 0, 255],
+                photo: [0, 0, 255, 255],
+                home: [255, 200, 0, 255],
+                stem: [240; 4],
             },
-            camera: [255; 4],
-            recording: [255, 0, 0, 255],
-            photo: [0, 0, 255, 255],
-            home: [255, 200, 0, 255],
-            stem: [240; 4],
-        })
+            Airframe::Quad,
+        )
     }
 
     fn pose() -> Pose {

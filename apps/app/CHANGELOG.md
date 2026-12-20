@@ -137,3 +137,4 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - Filters: the yaw's lowpass, the shape of each lowpass (PT1, PT2, PT3, biquad) and the band of a notch read from Blackbox logs, named over the spectra
 - Motors chart: the throttle stick behind the motors, thin and gray, in percent from its lowest
 - Attitude of an FPV quad: over each propeller, what its motor is asked for as an arc filled clockwise from the front, in the motor's color in the charts, as Betaflight shows it, the arm and the motor seen through the rest; the attitude in Motors and power, above the voltage
+- Attitude of an FPV wing: a log with a single motor draws a delta wing with its pusher propeller, in the panel and on the 3D map, the motor's arc on the propeller filled clockwise from the top
