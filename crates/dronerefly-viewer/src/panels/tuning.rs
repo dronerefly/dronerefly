@@ -10,7 +10,7 @@ use dronerefly_model::tuning::{
 };
 use dronerefly_model::{Angle, Channel, Filter, FilterInput, FilterKind, FlightLog};
 use egui::{Color32, Pos2, Rect, Stroke, Ui, Vec2};
-use egui_plot::{AxisHints, HLine, HoverPosition, Line, Plot, PlotPoints};
+use egui_plot::{AxisHints, HLine, Line, Plot, PlotPoint, PlotPoints};
 
 use super::{Pane, ViewId};
 use crate::theme::{self, Hue};
@@ -299,17 +299,17 @@ fn work(flight: &FlightLog, from: f64, to: f64) -> Worked {
 
 /// The line of values over a panel, in the mono font and the colors of what it shows, as the
 /// charts': how it was worked out in its tooltip
-pub(super) fn readout(ui: &mut Ui, parts: &[(String, Color32)], detail: &str) {
+pub(super) fn readout(ui: &mut Ui, parts: &[Part], detail: &str) {
     let response = ui
-        .horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            for (text, color) in parts {
-                ui.label(
-                    egui::RichText::new(text)
-                        .font(theme::mono(11.0))
-                        .color(*color),
-                );
-            }
+        .scope(|ui| {
+            // Its lines as high as their text, not as a control: read before the row is laid
+            ui.spacing_mut().interact_size.y = 14.0;
+            ui.spacing_mut().item_spacing = Vec2::new(10.0, 2.0);
+            ui.horizontal_wrapped(|ui| {
+                for part in parts {
+                    widgets::keyed(ui, part.dot, false, &part.name, &part.value);
+                }
+            })
         })
         .response;
     if !detail.is_empty() {
@@ -319,6 +319,32 @@ pub(super) fn readout(ui: &mut Ui, parts: &[(String, Color32)], detail: &str) {
             egui::Sense::hover(),
         )
         .on_hover_text(detail);
+    }
+}
+
+/// One item of a [`readout`]: a name and its value, keyed by a dot to the line they are of
+pub(super) struct Part {
+    pub dot: Option<Color32>,
+    pub name: String,
+    pub value: String,
+}
+
+impl Part {
+    pub fn of(dot: Color32, name: impl Into<String>, value: impl Into<String>) -> Self {
+        Part {
+            dot: Some(dot),
+            name: name.into(),
+            value: value.into(),
+        }
+    }
+
+    /// Text of no line, as a unit
+    pub fn plain(text: impl Into<String>) -> Self {
+        Part {
+            dot: None,
+            name: text.into(),
+            value: String::new(),
+        }
     }
 }
 
@@ -562,7 +588,7 @@ fn cutoffs(painter: &egui::Painter, area: Rect, filters: &[Filter], top: f64) {
                             &[Pos2::new(x, area.top()), Pos2::new(x, area.bottom())],
                             Stroke::new(1.0, CUTOFF),
                             4.0,
-                            3.0,
+                            2.5,
                         ));
                     }
                 }
@@ -623,7 +649,7 @@ fn cutoffs_over_time(
                             &[Pos2::new(area.left(), y), Pos2::new(area.right(), y)],
                             Stroke::new(1.0, CUTOFF),
                             4.0,
-                            3.0,
+                            2.5,
                         ));
                     }
                 }
@@ -693,6 +719,10 @@ fn over_time(
             [Pos2::new(x, area.top()), Pos2::new(x, area.bottom())],
             Stroke::new(1.0, Color32::WHITE),
         );
+        painter.add(widgets::playhead_head(
+            Pos2::new(x, area.top()),
+            Color32::WHITE,
+        ));
     }
     painter.rect_stroke(
         area,
@@ -868,7 +898,7 @@ fn step_response(ui: &mut Ui, steps: &[Option<StepResponse>], rate: Option<f64>)
     }
     // Each axis in its color with its delay and overshoot, the windows on hover
     let mut windows = Vec::new();
-    let parts: Vec<(String, Color32)> = (steps.iter().zip(AXIS_HUES).zip(AXIS_NAMES))
+    let parts: Vec<Part> = (steps.iter().zip(AXIS_HUES).zip(AXIS_NAMES))
         .filter_map(|((step, hue), name)| {
             let step = step.as_ref()?;
             let delay = step
@@ -876,7 +906,8 @@ fn step_response(ui: &mut Ui, steps: &[Option<StepResponse>], rate: Option<f64>)
                 .map_or("—".into(), |d| format!("{:.0} ms", d * 1000.0));
             let overshoot = (step.peak().1 - 1.0) * 100.0;
             windows.push(format!("{name}: {} windows", step.windows));
-            Some((format!("{name} {delay} {overshoot:+.0}%"), theme::hue(hue)))
+            let value = format!("{delay} · {overshoot:+.0}%");
+            Some(Part::of(theme::hue(hue), name, value))
         })
         .collect();
     let detail = format!(
@@ -885,7 +916,7 @@ fn step_response(ui: &mut Ui, steps: &[Option<StepResponse>], rate: Option<f64>)
     );
     readout(ui, &parts, &detail);
     let height = ui.available_height().max(40.0);
-    Plot::new(("step response", ui.scope_id()))
+    let shown = Plot::new(("step response", ui.scope_id()))
         .height(height)
         .allow_zoom(false)
         .allow_drag(false)
@@ -901,23 +932,19 @@ fn step_response(ui: &mut Ui, steps: &[Option<StepResponse>], rate: Option<f64>)
         .custom_y_axes(vec![super::charts::axis(AxisHints::new_y())
             .label_spacing(egui::Rangef::new(14.0, 20.0))
             .min_thickness(32.0)])
-        .label_formatter(|hover| match hover {
-            HoverPosition::NearDataPoint {
-                plot_name,
-                position,
-                ..
-            } => Some(format!(
-                "{plot_name}\n{:.0} ms, {:.2}",
-                position.x * 1000.0,
-                position.y
-            )),
-            HoverPosition::Elsewhere { .. } => None,
-        })
+        // The values under the pointer in the tooltip of the charts, not the plot's own
+        .label_formatter(|_| None)
+        .show_x(false)
+        .show_y(false)
         .show(ui, |plot| {
+            // Over the plot only: outside it, the pointer's time is past what is shown
+            let at = (plot.response().hovered())
+                .then(|| plot.pointer_coordinate().map(|p| p.x))
+                .flatten();
             plot.hline(
                 HLine::new("", 1.0)
                     .color(theme::ink_4())
-                    .style(egui_plot::LineStyle::dashed_loose())
+                    .style(super::charts::DASHED)
                     .allow_hover(false),
             );
             for ((step, hue), name) in steps.iter().zip(AXIS_HUES).zip(AXIS_NAMES) {
@@ -931,16 +958,75 @@ fn step_response(ui: &mut Ui, steps: &[Option<StepResponse>], rate: Option<f64>)
                     plot.line(
                         Line::new(name, PlotPoints::new(points))
                             .color(theme::hue(hue))
-                            .width(1.5),
+                            .width(1.5)
+                            .allow_hover(false),
                     );
                 }
             }
+            at
         });
+    // Each axis's answer at the time under the pointer
+    if let Some(x) = shown.inner.filter(|_| shown.response.hovered()) {
+        // The pointer's line painted over the plot, not one of its items: those widen its bounds
+        // to take them in, and the line would push them on as the pointer goes right
+        let frame = *shown.transform.frame();
+        let line_x = shown.transform.position_from_point_x(x);
+        if !frame.x_range().contains(line_x) {
+            return;
+        }
+        let painter = ui.painter().with_clip_rect(frame);
+        painter.vline(
+            line_x,
+            frame.y_range(),
+            egui::Stroke::new(1.0, theme::ink_4()),
+        );
+        let rows: Vec<(Color32, String, String)> = (steps.iter().zip(AXIS_HUES).zip(AXIS_NAMES))
+            .filter_map(|((step, hue), name)| {
+                let value = answer_at(step.as_ref()?, x)?;
+                // A dot where the line crosses the curve, as on the charts
+                let at = shown
+                    .transform
+                    .position_from_point(&PlotPoint::new(x, value));
+                painter.circle_filled(at, 3.5, theme::hue(hue));
+                Some((theme::hue(hue), name.to_owned(), format!("{value:.2}")))
+            })
+            .collect();
+        let header = format!("{:.0} ms", x * 1000.0);
+        widgets::values_tooltip(&shown.response, &header, &rows);
+    }
+}
+
+/// The answer `x` seconds after the step, between the two points around it
+fn answer_at(step: &StepResponse, x: f64) -> Option<f64> {
+    let after = step.t.partition_point(|t| *t < x);
+    let (t, answer) = (&step.t, &step.answer);
+    match after {
+        0 => answer.first().copied(),
+        _ if after >= t.len() => answer.last().copied(),
+        _ => {
+            let (t0, t1) = (t[after - 1], t[after]);
+            let k = ((x - t0) / (t1 - t0).max(f64::EPSILON)).clamp(0.0, 1.0);
+            Some(answer[after - 1] + (answer[after] - answer[after - 1]) * k)
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::fitted_top;
+    use super::{answer_at, fitted_top, StepResponse};
+
+    #[test]
+    fn the_answer_under_the_pointer_is_read_between_its_two_points() {
+        let step = StepResponse {
+            t: vec![0.0, 0.01, 0.02],
+            answer: vec![0.0, 1.0, 0.5],
+            windows: 1,
+        };
+        assert_eq!(answer_at(&step, 0.005), Some(0.5));
+        assert_eq!(answer_at(&step, 0.015), Some(0.75));
+        assert_eq!(answer_at(&step, -1.0), Some(0.0));
+        assert_eq!(answer_at(&step, 1.0), Some(0.5));
+    }
 
     #[test]
     fn the_maps_go_a_quarter_over_the_loudest_frequency_on_a_round_number() {

@@ -112,6 +112,9 @@ enum Pen {
     Solid,
     Thin,
     Area,
+    /// What the other lines are read against, as the noise before the filters: thin and faded,
+    /// its values over the chart in full
+    Faint,
 }
 
 const fn series(channel: Channel, hue: Hue, name: &'static str) -> Series {
@@ -562,7 +565,7 @@ impl Chart {
                 // The filtered gyro over what it was before, the noise left grey around it
                 return vec![
                     Series {
-                        pen: Pen::Thin,
+                        pen: Pen::Faint,
                         ..series(Channel::RateUnfiltered(axis), Hue::Gray, "Unfiltered")
                     },
                     series(Channel::Rate(axis), Hue::Blue, "Filtered"),
@@ -1199,16 +1202,7 @@ pub fn ui(
             Chart::Cells(pack) if two_packs => Some(pack),
             _ => None,
         };
-        let (chosen, toggled) = values(
-            ui,
-            chart,
-            &series,
-            &hidden,
-            channels,
-            units,
-            hover.unwrap_or(playhead),
-            pack,
-        );
+        let (chosen, toggled) = legend(ui, &series, &hidden, channels, pack);
         if let Some(pack) = chosen {
             *pane = Chart::Cells(pack);
         }
@@ -1505,7 +1499,7 @@ pub fn ui(
                     egui_plot::HLine::new("limit", at)
                         .id(("limit", at.to_bits()))
                         .color(theme::error().gamma_multiply(0.6))
-                        .style(egui_plot::LineStyle::dashed_loose())
+                        .style(DASHED)
                         .allow_hover(false),
                 );
             }
@@ -1636,7 +1630,10 @@ pub fn ui(
             if line.right && rescale.is_none() {
                 continue;
             }
-            let color = line.color;
+            let color = match line.pen {
+                Pen::Faint => line.color.gamma_multiply(0.55),
+                _ => line.color,
+            };
             let wraps = channel.info().wraps;
             for (part, mut points) in runs(pyramid.visible(from, to, max), wraps).enumerate() {
                 for point in &mut points {
@@ -1644,7 +1641,7 @@ pub fn ui(
                 }
                 let width = match line.pen {
                     Pen::Solid => 1.5,
-                    Pen::Thin | Pen::Area => 1.0,
+                    Pen::Thin | Pen::Area | Pen::Faint => 1.0,
                 };
                 let mut drawn = Line::new(channel.label(), PlotPoints::new(points))
                     .id(("line", channel.id(), part))
@@ -1720,6 +1717,11 @@ pub fn ui(
     let near_playhead = pointer.is_some_and(|p| (p.x - x_of(playhead)).abs() <= GRAB_DISTANCE);
     if let Some(p) = pointer {
         view.next_hover = Some(t_of(p.x));
+        // The values at that time beside the pointer, over the curves only
+        if chart != Chart::States && frame.contains(p) && !scrubbing {
+            let response = &response.response;
+            values_tooltip(response, chart, &series, channels, units, t_of(p.x), start);
+        }
     }
     view.next_near_playhead |= near_playhead;
 
@@ -1757,6 +1759,8 @@ pub fn ui(
             .filter(|_| !scrubbing)
             .and_then(|x| line(x, Stroke::new(1.0, theme::ink_4()))),
         line(x_of(playhead), Stroke::new(width, theme::ink())),
+        (frame.x_range().contains(x_of(playhead)))
+            .then(|| widgets::playhead_head(egui::pos2(x_of(playhead), frame.top()), theme::ink())),
     ]
     .into_iter()
     .flatten()
@@ -1810,15 +1814,11 @@ fn following(playhead: f64, span: f64, start: f64, end: f64) -> (f64, f64) {
 /// returned once made. With several lines drawn, a click on one's name hides or shows it: the
 /// channel clicked, returned. A hidden line keeps its value, struck through; the last line drawn
 /// can't be hidden.
-#[expect(clippy::too_many_arguments, reason = "the parts of one row")]
-fn values(
+fn legend(
     ui: &mut Ui,
-    chart: Chart,
     series: &[Trace],
     hidden: &[bool],
     channels: Channels,
-    units: Units,
-    t: f64,
     pack: Option<u8>,
 ) -> (Option<u8>, Option<Channel>) {
     let mut chosen = None;
@@ -1851,65 +1851,23 @@ fn values(
             // Apart from the values, which belong to the pack chosen
             ui.add_space(8.0);
         }
-        let several = series.len() > 1;
         for (line, &hidden) in series.iter().zip(hidden) {
             let channel = line.channel;
             if !has_values(channel) {
                 continue;
             }
             let toggles = line.drawn && drawn > 1;
-            let duration = channel.info().quantity == Quantity::Duration;
-            let value = channels
-                .value_at(channel, t)
-                .filter(|v| v.is_finite())
-                .map_or_else(
-                    || "—".to_owned(),
-                    |v| {
-                        if duration {
-                            minutes(v)
-                        } else {
-                            {
-                                // The throttle as precise as the motors it is beside
-                                let decimals = match line.throttle {
-                                    true => 1,
-                                    false => chart.precision(channel),
-                                };
-                                widgets::number(line_value(line, units, v), decimals)
-                            }
-                        }
-                    },
-                );
-            // Degrees of an angle stick to the number; other units, °C included, after a space;
-            // durations in minutes and seconds, without one
-            let unit = match units.channel_unit(channel) {
-                _ if duration => String::new(),
-                "°" => "°".to_owned(),
-                "" => String::new(),
-                unit => format!(" {unit}"),
-            };
-            let text = if several {
-                format!("{} {value}{unit}", line.name)
-            } else {
-                format!("{value}{unit}")
-            };
-            let mut label = egui::RichText::new(text)
-                .font(theme::mono(11.0))
-                .color(line.color);
-            if hidden {
-                label = label.strikethrough();
-            }
+            let keyed = widgets::keyed(ui, Some(line.color), hidden, &line.name, "");
             // A hidden line can always come back; the last one shown stays
             if hidden || (toggles && visible > 1) {
                 let verb = if hidden { "Show" } else { "Hide" };
                 let response = ui
-                    .add(egui::Label::new(label).sense(egui::Sense::click()))
+                    .interact(keyed.rect, keyed.id.with("toggle"), egui::Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .on_hover_text(format!("{verb} {}", line.name));
                 if response.clicked() {
                     toggled = Some(channel);
                 }
-            } else {
-                ui.label(label);
             }
         }
     });
@@ -1926,6 +1884,58 @@ fn pack_choice(ui: &mut Ui, shown: u8) -> Option<u8> {
         .unwrap_or(0);
     widgets::segmented_sized(ui, &names, selected, 11.0, PACK_CHOICE_HEIGHT)
         .map(|index| PACKS[index].0)
+}
+
+/// A line's value at `t` as its legend's tooltip shows it, with its unit
+fn value_text(chart: Chart, line: &Trace, channels: Channels, units: Units, t: f64) -> String {
+    let channel = line.channel;
+    let duration = channel.info().quantity == Quantity::Duration;
+    let Some(v) = channels.value_at(channel, t).filter(|v| v.is_finite()) else {
+        return "—".to_owned();
+    };
+    if duration {
+        return minutes(v);
+    }
+    // The throttle as precise as the motors it is beside
+    let decimals = match line.throttle {
+        true => 1,
+        false => chart.precision(channel),
+    };
+    // Degrees of an angle stick to the number; other units, °C included, after a space
+    let unit = match units.channel_unit(channel) {
+        "°" => "°".to_owned(),
+        "" => String::new(),
+        unit => format!(" {unit}"),
+    };
+    format!(
+        "{}{unit}",
+        widgets::number(line_value(line, units, v), decimals)
+    )
+}
+
+/// The values of the lines drawn at the time under the pointer, by their color and name, as
+/// dashboards show them: the legend over the chart has only the names
+fn values_tooltip(
+    response: &egui::Response,
+    chart: Chart,
+    series: &[Trace],
+    channels: Channels,
+    units: Units,
+    t: f64,
+    start: f64,
+) {
+    let has_values = |channel| channels.series(channel).is_some_and(|s| s.has_values());
+    let rows: Vec<(&Trace, String)> = (series.iter())
+        .filter(|line| line.drawn && has_values(line.channel))
+        .map(|line| (line, value_text(chart, line, channels, units, t)))
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    let rows: Vec<_> = (rows.into_iter())
+        .map(|(line, value)| (line.color, line.name.clone(), value))
+        .collect();
+    widgets::values_tooltip(response, &signed_clock(t - start), &rows);
 }
 
 /// The value under the pointer, with its times, on the lanes of the states
@@ -1970,6 +1980,10 @@ fn signed_clock(seconds: f64) -> String {
         clock(seconds)
     }
 }
+
+/// The one dash of every dashed line over a plot, limits, references and ranges alike, as
+/// `egui::Shape::dashed_line(.., 4.0, 2.5)` draws them on the maps: 4 points on, a little less off
+pub(crate) const DASHED: egui_plot::LineStyle = egui_plot::LineStyle::Dashed { length: 4.0 };
 
 /// Tick labels small and quiet, in the mono font of the values
 pub(crate) fn axis(hints: AxisHints<'_>) -> AxisHints<'_> {

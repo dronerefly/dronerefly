@@ -24,7 +24,8 @@ use egui_plot::{AxisHints, Bar, BarChart, HoverPosition, Line, Plot, PlotPoints,
 use serde::{Deserialize, Serialize};
 
 use super::charts::axis;
-use super::tuning::{heat, readout, CUTOFF, MOTOR_LINE};
+use super::charts::DASHED;
+use super::tuning::{heat, readout, Part, CUTOFF, MOTOR_LINE};
 use super::ViewId;
 use crate::theme::{self, Hue};
 use crate::ui::widgets;
@@ -108,8 +109,11 @@ const CURVE_HUES: [Hue; CURVES] = [
 /// The amplitude's highest peak is looked for from there, under it the sticks move the gyro
 const FREQUENCY_PEAK_FROM: f64 = 100.0;
 const DENSITY_PEAK_FROM: f64 = 50.0;
-/// The loudest peak's mark
-const RED: Color32 = Color32::from_rgb(0xff, 0x6a, 0x6a);
+/// The filters over the curves, on the panel's ground: the green of the maps' cutoffs, dark
+/// enough on a light one
+fn filter_ink() -> Color32 {
+    theme::hue(Hue::Green)
+}
 /// The amplitude's scale is set from there: under it the sticks go far above the noise
 const SCALE_FROM: f64 = 5.0;
 /// The error by setpoint shows at least this much, and its parts
@@ -657,20 +661,24 @@ fn draw_curves(
         false => unit.to_owned(),
     };
     // Each curve in its color, the unit, the loudest peak; how it was worked out on hover
-    let mut parts: Vec<(String, Color32)> = (curves.iter().enumerate())
-        .map(|(k, (channel, _))| (channel.label(), theme::hue(CURVE_HUES[k])))
+    let mut parts: Vec<Part> = (curves.iter().enumerate())
+        .map(|(k, (channel, _))| Part::of(theme::hue(CURVE_HUES[k]), channel.label(), ""))
         .chain(imported.iter().enumerate().map(|(k, curve)| {
             let hue = CURVE_HUES[(curves.len() + k) % CURVES];
-            (format!("{} (file)", curve.name), theme::hue(hue))
+            Part::of(theme::hue(hue), format!("{} (file)", curve.name), "")
         }))
         .collect();
-    parts.push((y_unit.clone(), theme::ink_3()));
+    parts.push(Part::plain(y_unit.clone()));
     if let Some((f, v)) = peak {
         let value = match density {
             true => format!("{v:.1} dB"),
             false => format!("{} {unit}", widgets::number(v, 2)),
         };
-        parts.push((format!("loudest {f:.0} Hz {value}"), RED));
+        parts.push(Part::of(
+            theme::error(),
+            "loudest",
+            format!("{f:.0} Hz {value}"),
+        ));
     }
     let mut detail = format!(
         "{:.0} records a second, {} segment{} of {} records{}",
@@ -775,7 +783,7 @@ fn draw_curves(
                     Line::new(curve.name.clone(), PlotPoints::new(points))
                         .color(theme::hue(hue))
                         .width(1.0)
-                        .style(egui_plot::LineStyle::dashed_dense()),
+                        .style(DASHED),
                 );
             }
             // The filters' labels down from the top, each by its line
@@ -789,7 +797,7 @@ fn draw_curves(
                         egui_plot::PlotPoint::new(filter.hz, high - step * row as f64),
                         egui::RichText::new(format!(" {} ", filter_name(filter)))
                             .font(theme::body(10.0))
-                            .color(CUTOFF),
+                            .color(filter_ink()),
                     )
                     .anchor(match filter.hz > top / 2.0 {
                         true => egui::Align2::RIGHT_TOP,
@@ -798,7 +806,11 @@ fn draw_curves(
                 );
             }
             if let Some((f, _)) = peak {
-                plot.vline(VLine::new("", f).color(RED.gamma_multiply(0.55)).width(3.0));
+                plot.vline(
+                    VLine::new("", f)
+                        .color(theme::error().gamma_multiply(0.55))
+                        .width(3.0),
+                );
             }
         });
 }
@@ -808,35 +820,38 @@ fn draw_curves(
 fn filter_lines(plot: &mut egui_plot::PlotUi<'_>, filter: &Filter, top: f64) {
     // Named by their labels, out of the legend
     let name = String::new();
-    let stroke = |line: VLine| line.color(CUTOFF).width(1.2);
+    let stroke = |line: VLine| line.color(filter_ink()).width(1.2);
     match filter.kind {
         FilterKind::Lowpass => {
             plot.vline(stroke(VLine::new(name.clone(), filter.hz)));
             if let Some(max) = filter.max_hz.filter(|m| *m <= top) {
-                plot.vline(
-                    stroke(VLine::new(name, max)).style(egui_plot::LineStyle::dashed_loose()),
-                );
+                plot.vline(stroke(VLine::new(name, max)).style(DASHED));
             }
         }
         FilterKind::Notch => {
             if let Some(cutoff) = filter.cutoff_hz {
                 let band = cutoff..=2.0 * filter.hz - cutoff;
                 plot.span(
-                    Span::new(name.clone(), band)
-                        .fill(CUTOFF.gamma_multiply(0.12))
-                        .border_color(CUTOFF.gamma_multiply(0.5)),
+                    Span::new(name.clone(), band.clone())
+                        .fill(filter_ink().gamma_multiply(0.12))
+                        .border_width(0.0),
                 );
+                for edge in [*band.start(), *band.end()] {
+                    plot.vline(stroke(VLine::new(name.clone(), edge)).style(DASHED));
+                }
             }
             plot.vline(stroke(VLine::new(name, filter.hz)));
         }
         FilterKind::DynamicNotch => {
             let high = filter.max_hz.unwrap_or(top).min(top);
             plot.span(
-                Span::new(name, filter.hz..=high)
-                    .fill(CUTOFF.gamma_multiply(0.06))
-                    .border_color(CUTOFF.gamma_multiply(0.5))
-                    .border_style(egui_plot::LineStyle::dashed_loose()),
+                Span::new(name.clone(), filter.hz..=high)
+                    .fill(filter_ink().gamma_multiply(0.06))
+                    .border_width(0.0),
             );
+            for edge in [filter.hz, high] {
+                plot.vline(stroke(VLine::new(name.clone(), edge)).style(DASHED));
+            }
         }
         FilterKind::MotorNotch => {}
     }
@@ -910,8 +925,8 @@ fn draw_map(
     readout(
         ui,
         &[
-            (channel.label(), theme::hue(CURVE_HUES[0])),
-            (format!("{measure} {rows}"), theme::ink_3()),
+            Part::of(theme::hue(CURVE_HUES[0]), channel.label(), ""),
+            Part::plain(format!("{measure} {rows}")),
         ],
         &detail,
     );
@@ -1024,7 +1039,7 @@ fn draw_map(
                 .to_vec();
             painter
                 .with_clip_rect(area)
-                .extend(egui::Shape::dotted_line(&points, MOTOR_LINE, 4.0, 0.9));
+                .extend(egui::Shape::dotted_line(&points, MOTOR_LINE, 3.0, 0.9));
         }
     }
     // The filters: a lowpass that follows the throttle bends with it on the map by throttle
@@ -1059,7 +1074,7 @@ fn draw_map(
                         ],
                         Stroke::new(1.0, CUTOFF),
                         4.0,
-                        3.0,
+                        2.5,
                     ));
                 }
             }
@@ -1130,17 +1145,18 @@ fn draw_error(ui: &mut Ui, error: &ErrorBySetpoint, axis: Angle) {
     // Every rate asked for, by hundreds
     let shown = ((error.error.len() as f64 / 100.0).ceil() * 100.0).max(ERROR_SHOWN);
     let groups = error.groups(shown, ERROR_GROUPS);
-    let axis_name = match axis {
-        Angle::Roll => "roll",
-        Angle::Pitch => "pitch",
-        Angle::Yaw => "yaw",
+    // In the axis's color, as on the charts and the step response
+    let (axis_name, hue) = match axis {
+        Angle::Roll => ("roll", Hue::Teal),
+        Angle::Pitch => ("pitch", Hue::Orange),
+        Angle::Yaw => ("yaw", Hue::Purple),
     };
     let records: usize = error.records.iter().sum();
     readout(
         ui,
         &[
-            (format!("Error on the {axis_name}"), theme::hue(Hue::Purple)),
-            ("°/s off by °/s asked for".to_owned(), theme::ink_3()),
+            Part::of(theme::hue(hue), format!("Error on the {axis_name}"), ""),
+            Part::plain("°/s off by °/s asked for"),
         ],
         &format!(
             "The gyro's error on average at each rate asked for either way, from {records} records\nThe bars: the average of each tenth"
@@ -1178,6 +1194,16 @@ fn draw_error(ui: &mut Ui, error: &ErrorBySetpoint, axis: Angle) {
             ))
         })
         .show(ui, |plot| {
+            let points: Vec<[f64; 2]> = (error.error.iter().enumerate())
+                .filter(|(at, v)| v.is_finite() && (*at as f64) <= shown)
+                .map(|(at, v)| [at as f64, *v])
+                .collect();
+            plot.line(
+                // Each rate's own average under the tenths', which are read first
+                Line::new("Error", PlotPoints::new(points))
+                    .color(theme::hue(hue).gamma_multiply(0.4))
+                    .width(1.0),
+            );
             let width = shown / ERROR_GROUPS as f64;
             let bars: Vec<Bar> = (groups.iter().enumerate())
                 .filter(|(_, v)| v.is_finite())
@@ -1189,7 +1215,7 @@ fn draw_error(ui: &mut Ui, error: &ErrorBySetpoint, axis: Angle) {
                 .collect();
             plot.bar_chart(
                 BarChart::new("Average", bars)
-                    .color(theme::hue(Hue::Green).gamma_multiply(0.5))
+                    .color(theme::hue(hue).gamma_multiply(0.5))
                     .element_formatter(Box::new(|bar, _| format!("{:.1} °/s", bar.value))),
             );
             for (g, v) in groups.iter().enumerate().filter(|(_, v)| v.is_finite()) {
@@ -1197,20 +1223,13 @@ fn draw_error(ui: &mut Ui, error: &ErrorBySetpoint, axis: Angle) {
                     egui_plot::Text::new(
                         "",
                         egui_plot::PlotPoint::new((g as f64 + 0.5) * width, *v),
-                        egui::RichText::new(format!("{v:.1}")).font(theme::body(10.0)),
+                        egui::RichText::new(format!("{v:.1}"))
+                            .font(theme::mono(10.0))
+                            .color(theme::ink()),
                     )
                     .anchor(egui::Align2::CENTER_BOTTOM),
                 );
             }
-            let points: Vec<[f64; 2]> = (error.error.iter().enumerate())
-                .filter(|(at, v)| v.is_finite() && (*at as f64) <= shown)
-                .map(|(at, v)| [at as f64, *v])
-                .collect();
-            plot.line(
-                Line::new("Error", PlotPoints::new(points))
-                    .color(theme::hue(Hue::Purple))
-                    .width(2.0),
-            );
         });
 }
 

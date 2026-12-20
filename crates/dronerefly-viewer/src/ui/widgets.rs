@@ -689,6 +689,116 @@ pub fn caps(text: &str, font: FontId, color: Color32) -> LayoutJob {
     job
 }
 
+/// A name over a chart keyed to its line by a swatch of the line's color, as dashboards' legends
+/// do, with a value after it if any: the text stays in the ink, so the colors can be as light as
+/// the lines want. No swatch for text of no line, a unit say. A hidden line's swatch and text
+/// are faded.
+pub fn keyed(ui: &mut Ui, dot: Option<Color32>, hidden: bool, name: &str, value: &str) -> Response {
+    let font = theme::mono(11.0);
+    // A line's name as on every legend, its figures after it quieter, as a dashboard's
+    let name_ink = match dot {
+        None => theme::ink_3(),
+        Some(_) => theme::ink_2(),
+    };
+    let mut job = LayoutJob::default();
+    let format = |color: Color32| TextFormat {
+        font_id: font.clone(),
+        color: if hidden { theme::ink_4() } else { color },
+        ..Default::default()
+    };
+    if !name.is_empty() {
+        job.append(name, 0.0, format(name_ink));
+    }
+    if !value.is_empty() {
+        let gap = if name.is_empty() { 0.0 } else { 5.0 };
+        job.append(value, gap, format(theme::ink_3()));
+    }
+    // One piece, measured first, so a wrapping row moves it whole to the next line
+    let galley = ui.painter().layout_job(job);
+    let lead = if dot.is_some() { SWATCH.x + 6.0 } else { 0.0 };
+    let size = Vec2::new(lead + galley.size().x, galley.size().y);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    if let Some(color) = dot {
+        let bar = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + SWATCH.x / 2.0, rect.center().y),
+            SWATCH,
+        );
+        // A hidden line's swatch faded, as its name
+        let color = if hidden {
+            color.gamma_multiply(0.35)
+        } else {
+            color
+        };
+        ui.painter().rect_filled(bar, SWATCH.y / 2.0, color);
+    }
+    let at = egui::pos2(rect.left() + lead, rect.top());
+    ui.painter().galley(at, galley, theme::ink());
+    response
+}
+
+/// The size of [`keyed`]'s swatch: a short thick line, as the lines it stands for
+const SWATCH: Vec2 = Vec2::new(14.0, 4.0);
+
+/// The values of several lines at one place under the pointer, as dashboards show them: `header`
+/// over each line's swatch, name and value, the values on the right. As wide as its text, not as
+/// wide as a tooltip may be.
+pub fn values_tooltip(response: &Response, header: &str, rows: &[(Color32, String, String)]) {
+    if rows.is_empty() {
+        return;
+    }
+    // At once and while the pointer moves, not after it rests as egui's tooltips do
+    egui::Tooltip::for_widget(response).at_pointer().show(|ui| {
+        // Rows as high as their text, close together
+        ui.spacing_mut().interact_size.y = 14.0;
+        ui.spacing_mut().item_spacing.y = 1.0;
+        let font = theme::mono(11.0);
+        ui.label(
+            egui::RichText::new(header)
+                .font(font.clone())
+                .color(theme::ink_2()),
+        );
+        ui.add_space(2.0);
+        let laid: Vec<_> = (rows.iter())
+            .map(|(color, name, value)| {
+                let painter = ui.painter();
+                let name = painter.layout_no_wrap(name.clone(), font.clone(), theme::ink_2());
+                let value = painter.layout_no_wrap(value.clone(), font.clone(), theme::ink());
+                (*color, name, value)
+            })
+            .collect();
+        let names = (laid.iter()).fold(0.0f32, |w, (_, name, _)| w.max(name.size().x));
+        let values = (laid.iter()).fold(0.0f32, |w, (_, _, value)| w.max(value.size().x));
+        let width = SWATCH.x + 6.0 + names + 16.0 + values;
+        for (color, name, value) in laid {
+            let height = name.size().y.max(SWATCH.y) + 3.0;
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+            let painter = ui.painter();
+            let y = rect.center().y;
+            let bar =
+                egui::Rect::from_center_size(egui::pos2(rect.left() + SWATCH.x / 2.0, y), SWATCH);
+            painter.rect_filled(bar, SWATCH.y / 2.0, color);
+            let name_at = egui::pos2(rect.left() + SWATCH.x + 6.0, y - name.size().y / 2.0);
+            painter.galley(name_at, name, theme::ink_2());
+            let value_at = egui::pos2(rect.right() - value.size().x, y - value.size().y / 2.0);
+            painter.galley(value_at, value, theme::ink());
+        }
+    });
+}
+
+/// The head of a playhead: a triangle pointing down from `top`, where its line starts
+pub fn playhead_head(top: egui::Pos2, color: Color32) -> egui::Shape {
+    let (half, height) = (5.0, 7.0);
+    egui::Shape::convex_polygon(
+        vec![
+            egui::pos2(top.x - half, top.y),
+            egui::pos2(top.x + half, top.y),
+            egui::pos2(top.x, top.y + height),
+        ],
+        color,
+        Stroke::NONE,
+    )
+}
+
 /// A centered message with an icon, for empty panels
 pub fn placeholder(ui: &mut Ui, icon: Icon, title: &str, detail: &str) {
     let rect = ui.available_rect_before_wrap();

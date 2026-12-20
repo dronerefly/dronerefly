@@ -492,24 +492,30 @@ impl Hue {
     ];
 }
 
+/// A series' color, a line's. Its name and values stay in the ink, keyed to it by a swatch
+/// (`widgets::keyed`)
 pub fn hue(hue: Hue) -> Color32 {
+    // Grafana's palette, proven on dashboards: its main colors on the dark, its semi-dark ones,
+    // as bright and a little deeper, on the light; its dark orange there, and its yellow and a
+    // cyan for the teal, which it has none of, deepened to 3:1 on the light ground as the lines
+    // all are
     let [r, g, b] = match (hue, palette().dark) {
-        (Hue::Blue, true) => [0x59, 0xc3, 0xe8],
-        (Hue::Blue, false) => [0x15, 0x86, 0xb8],
-        (Hue::Green, true) => [0x5f, 0xd3, 0x8d],
-        (Hue::Green, false) => [0x1e, 0x95, 0x55],
-        (Hue::Pink, true) => [0xf0, 0x7f, 0xa8],
-        (Hue::Pink, false) => [0xd0, 0x3f, 0x76],
-        (Hue::Amber, true) => [0xf0, 0xb9, 0x4a],
-        (Hue::Amber, false) => [0xb3, 0x78, 0x05],
-        (Hue::Purple, true) => [0xb6, 0x8c, 0xf5],
-        (Hue::Purple, false) => [0x85, 0x55, 0xd8],
-        (Hue::Orange, true) => [0xf5, 0x93, 0x5a],
-        (Hue::Orange, false) => [0xc4, 0x58, 0x1a],
-        (Hue::Teal, true) => [0x3f, 0xd0, 0xc2],
-        (Hue::Teal, false) => [0x0f, 0x8f, 0x84],
-        (Hue::Gray, true) => [0x8f, 0xa3, 0xb8],
-        (Hue::Gray, false) => [0x5a, 0x6e, 0x84],
+        (Hue::Blue, true) => [0x57, 0x94, 0xf2],
+        (Hue::Blue, false) => [0x32, 0x74, 0xd9],
+        (Hue::Green, true) => [0x73, 0xbf, 0x69],
+        (Hue::Green, false) => [0x37, 0x87, 0x2d],
+        (Hue::Pink, true) => [0xf2, 0x49, 0x5c],
+        (Hue::Pink, false) => [0xe0, 0x2f, 0x44],
+        (Hue::Amber, true) => [0xf2, 0xcc, 0x0c],
+        (Hue::Amber, false) => [0xb1, 0x89, 0x00],
+        (Hue::Purple, true) => [0xb8, 0x77, 0xd9],
+        (Hue::Purple, false) => [0xa3, 0x52, 0xcc],
+        (Hue::Orange, true) => [0xff, 0x98, 0x30],
+        (Hue::Orange, false) => [0xe5, 0x54, 0x00],
+        (Hue::Teal, true) => [0x6e, 0xd0, 0xe0],
+        (Hue::Teal, false) => [0x1e, 0x9d, 0xb3],
+        (Hue::Gray, true) => [0x8e, 0x8e, 0x8e],
+        (Hue::Gray, false) => [0x75, 0x75, 0x75],
     };
     Color32::from_rgb(r, g, b)
 }
