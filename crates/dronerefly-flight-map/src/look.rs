@@ -8,7 +8,9 @@ use std::sync::Arc;
 use dronerefly_map::math::{Mat4, Vec3};
 use dronerefly_map::{Mesh, Model, ModelLook, ModelSize, Part, SolidVertex, Stem};
 
-use crate::models::{self, AircraftColors, Airframe, CAMERA_DEPTH};
+use dronerefly_model::Airframe;
+
+use crate::models::{self, AircraftColors, Side, CAMERA_DEPTH};
 use crate::photos::{Photos, Shot};
 use crate::pose::Pose;
 
@@ -45,6 +47,8 @@ pub struct Look {
     colors: Colors,
     airframe: Airframe,
     aircraft: Arc<Mesh<SolidVertex>>,
+    /// A wing's elevons, left and right
+    elevons: [Arc<Mesh<SolidVertex>>; 2],
     camera: Arc<Mesh<SolidVertex>>,
     recording: Arc<Mesh<SolidVertex>>,
     photo: Arc<Mesh<SolidVertex>>,
@@ -64,6 +68,8 @@ impl Look {
             colors,
             airframe,
             aircraft: Arc::new(models::aircraft_mesh(airframe, colors.aircraft)),
+            elevons: [Side::Left, Side::Right]
+                .map(|side| Arc::new(models::elevon_mesh(colors.aircraft, side))),
             camera: camera(colors.camera),
             recording: camera(colors.recording),
             photo: camera(colors.photo),
@@ -92,6 +98,21 @@ impl Look {
             placed: body,
             tint: None,
         }];
+        // A wing's elevons, level where the log doesn't tell how they turn
+        if self.airframe == Airframe::Wing {
+            let turns = pose.elevons.unwrap_or_default();
+            for ((side, mesh), turn) in [Side::Left, Side::Right]
+                .iter()
+                .zip(&self.elevons)
+                .zip(turns)
+            {
+                parts.push(Part {
+                    mesh: mesh.clone(),
+                    placed: body.mul(&models::elevon_placed(*side, turn)),
+                    tint: None,
+                });
+            }
+        }
         if let Some((pitch, heading, _)) = pose.gimbal {
             // In red while it records
             let mesh = if pose.recording && self.colors.recording[3] > 0 {
@@ -248,6 +269,7 @@ mod tests {
             ghost: false,
             obstacles: [None; 4],
             recording: false,
+            elevons: None,
         }
     }
 

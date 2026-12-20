@@ -14,6 +14,6 @@ mod pose;
 pub use flown::{tiles_under, Flown};
 pub use ground::Ground;
 pub use look::{Colors, Look};
-pub use models::{AircraftColors, Airframe};
+pub use models::AircraftColors;
 pub use photos::{Photos, Shot};
 pub use pose::{home_at, obstacles_at, pose_at, Obstacle, Pose};

@@ -16,6 +16,7 @@ use std::ops::Range;
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 
+mod airframe;
 pub mod alerts;
 pub mod analyser;
 pub mod analysis;
@@ -41,6 +42,7 @@ mod traveled;
 pub mod tuning;
 pub mod typed;
 
+pub use airframe::{Airframe, Elevon, Elevons};
 use build::Streams;
 pub use channel::*;
 pub use data::*;
@@ -83,6 +85,8 @@ pub struct FlightLog {
     /// Seconds from time 0 to the last record
     end: f64,
     pub summary: Summary,
+    /// The servos of a wing's elevons, found from how they move
+    elevons: Option<Elevons>,
 }
 
 /// What an importer gives to build a flight
@@ -327,8 +331,10 @@ impl FlightLog {
             traffic,
             end,
             summary: Summary::default(),
+            elevons: None,
         };
         log.summary = summary::summary(&log, airborne.as_deref());
+        log.elevons = airframe::elevons(&log);
         Ok(log)
     }
 

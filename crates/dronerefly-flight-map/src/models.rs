@@ -1,35 +1,10 @@
 //! The models of a flight: the aircraft and its camera, the arcs of the obstacles around it
 //! and the home point, made of a few plain volumes.
 
+use dronerefly_map::math::Mat4;
 use dronerefly_map::math::{self, Vec3};
 use dronerefly_map::mesh::{add_box, ring_indices, Mesh, SolidVertex};
-use dronerefly_model::{Channel, FlightLog, MotorChannel, Profile};
-
-/// The shape of an aircraft, as its log tells it
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Airframe {
-    /// Four rotors in X: a camera drone, an FPV quad, and any aircraft whose log says nothing
-    /// of its shape
-    #[default]
-    Quad,
-    /// A flying wing in delta with a pusher propeller: the FPV wings, which INAV flies
-    Wing,
-}
-
-impl Airframe {
-    /// Of a flight: a flight controller's log with a single motor is a wing's
-    pub fn of(flight: &FlightLog) -> Airframe {
-        let output = |motor| Channel::Motor(motor, MotorChannel::Output);
-        if Profile::of(&flight.meta) == Profile::Fpv
-            && flight.has(output(1))
-            && !flight.has(output(2))
-        {
-            Airframe::Wing
-        } else {
-            Airframe::Quad
-        }
-    }
-}
+use dronerefly_model::Airframe;
 
 /// The colors of the aircraft, as the attitude panel draws it
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +29,7 @@ pub const LENS: Vec3 = [0.0, 0.3, 0.08];
 pub const CAMERA_DEPTH: f32 = 1.4;
 
 /// The wing's pusher propeller, behind the middle of its trailing edge, upright, facing ahead
-pub const PUSHER: Vec3 = [0.0, -0.44, 0.03];
+pub const PUSHER: Vec3 = [0.0, -0.44, 0.065];
 pub const PUSHER_RADIUS: f32 = 0.26;
 
 /// The aircraft of a frame as the attitude panel draws it, nose to the north (+y), about two
@@ -120,75 +95,121 @@ fn quad_mesh(colors: AircraftColors) -> Mesh<SolidVertex> {
     mesh
 }
 
+/// The right half of the wing, from the nose around its outline, x right, y ahead: the
+/// leading edge to the tip, the tip, and the trailing edge back to the middle, the elevon cut
+/// out of it
+const NOSE: [f32; 2] = [0.0, 0.5];
+const TIP_FRONT: [f32; 2] = [1.0, -0.12];
+const TIP_BACK: [f32; 2] = [1.0, -0.42];
+const ROOT_BACK: [f32; 2] = [0.0, -0.28];
+/// The right elevon: its hinge from the inner end to the outer, then its trailing edge from the
+/// outer end to the inner, on the wing's trailing edge, clear of the propeller
+const ELEVON: [[f32; 2]; 4] = [
+    [0.3, -0.202],
+    [0.96, -0.2944],
+    [0.96, -0.4144],
+    [0.3, -0.322],
+];
+/// How far an elevon turns either way at the end of its servo, in radians
+const ELEVON_THROW: f32 = 0.5;
+/// The wing's thickness, and its elevons' a little less, so that their faces never meet
+const WING_HALF: f32 = 0.025;
+const ELEVON_HALF: f32 = 0.02;
+/// Half the thickness of a winglet, on the inside of the tip
+const WINGLET_HALF: f32 = 0.007;
+
 /// The flying wing, in the quad's style: a delta two units wide, thin, its leading edge in the
 /// color of the quad's front arms, a winglet up at each tip, a pod along its middle, and the
-/// pusher propeller behind it, upright, as a translucent disc in a ring around its motor
+/// pusher propeller behind it, upright, as a translucent disc in a ring around its motor. Its
+/// elevons are apart: [`elevon_mesh`], turned by [`elevon_placed`].
 fn wing_mesh(colors: AircraftColors) -> Mesh<SolidVertex> {
     let mut mesh = Mesh::default();
-    // The right half's outline, from the nose: x right, y ahead
-    let (nose, tip_front, tip_back, root_back) =
-        ([0.0, 0.5], [1.0, -0.12], [1.0, -0.42], [0.0, -0.28]);
-    // Where the leading edge's strip ends, behind it
     let strip = 0.12;
-    let (top, bottom) = (0.025, -0.025);
+    let behind = |[x, y]: [f32; 2]| [x, y - strip];
+    let [hinge_in, hinge_out, edge_out, edge_in] = ELEVON;
     for side in [1.0, -1.0] {
-        let at = |[x, y]: [f32; 2], z: f32| [x * side, y, z];
-        let behind = |[x, y]: [f32; 2]| [x, y - strip];
-        // The top and the bottom: the strip of the leading edge, then the rest
-        let parts = [
+        // The top and the bottom: the strip of the leading edge, then the rest around the
+        // elevon, in convex pieces
+        let pieces = [
             (
-                [nose, tip_front, behind(tip_front), behind(nose)],
+                [NOSE, TIP_FRONT, behind(TIP_FRONT), behind(NOSE)],
                 colors.front,
             ),
             (
-                [behind(nose), behind(tip_front), tip_back, root_back],
+                [behind(NOSE), behind(TIP_FRONT), hinge_out, hinge_in],
                 colors.body,
             ),
+            (
+                [behind(TIP_FRONT), TIP_BACK, edge_out, hinge_out],
+                colors.body,
+            ),
+            ([behind(NOSE), hinge_in, edge_in, ROOT_BACK], colors.body),
         ];
-        for (corners, color) in parts {
-            add_face(
-                &mut mesh,
-                corners.map(|c| at(c, top)),
-                [0.0, 0.0, 1.0],
-                color,
-            );
-            add_face(
-                &mut mesh,
-                corners.map(|c| at(c, bottom)),
-                [0.0, 0.0, -1.0],
-                colors.edge,
-            );
+        for (corners, color) in pieces {
+            add_plate(&mut mesh, corners, side, WING_HALF, color, colors.edge);
         }
-        // The edges, out of the wing; the root is inside it
-        for (a, b, color) in [
-            (nose, tip_front, colors.front),
-            (tip_front, tip_back, colors.edge),
-            (tip_back, root_back, colors.edge),
-        ] {
-            let along = [b[0] - a[0], b[1] - a[1]];
-            let normal = math::normalize([along[1] * side, -along[0], 0.0]);
-            let corners = [at(a, bottom), at(b, bottom), at(b, top), at(a, top)];
-            add_face(&mut mesh, corners, normal, color);
-        }
-        // The winglet, upright on the tip, swept back; seen from both sides
-        let fin = [
-            at([1.0, -0.2], top),
-            at([1.0, -0.42], top),
-            at([1.0, -0.48], 0.2),
-            at([1.0, -0.36], 0.2),
+        // Its edges around, out of it; the middle is inside the wing
+        let outline = [
+            NOSE, TIP_FRONT, TIP_BACK, edge_out, hinge_out, hinge_in, edge_in, ROOT_BACK,
         ];
-        add_face(&mut mesh, fin, [side, 0.0, 0.0], colors.rear);
-        let [a, b, c, d] = fin;
-        add_face(&mut mesh, [d, c, b, a], [-side, 0.0, 0.0], colors.rear);
+        for (i, pair) in outline.windows(2).enumerate() {
+            let color = if i == 0 { colors.front } else { colors.edge };
+            add_edge(&mut mesh, pair[0], pair[1], side, WING_HALF, color);
+        }
+        // The winglet, upright on the tip, swept back, a little thick: its outline from the
+        // front of its foot, as y ahead and z up, its sides, then its edges but the foot
+        let fin: [[f32; 2]; 4] = [
+            [-0.2, WING_HALF],
+            [-0.42, WING_HALF],
+            [-0.48, 0.2],
+            [-0.36, 0.2],
+        ];
+        let (inner, outer) = (1.0 - 2.0 * WINGLET_HALF, 1.0);
+        let at = |x: f32, [y, z]: [f32; 2]| [x * side, y, z];
+        add_face(
+            &mut mesh,
+            fin.map(|p| at(outer, p)),
+            [side, 0.0, 0.0],
+            colors.rear,
+        );
+        add_face(
+            &mut mesh,
+            fin.map(|p| at(inner, p)),
+            [-side, 0.0, 0.0],
+            colors.rear,
+        );
+        let middle = fin
+            .iter()
+            .fold([0.0; 2], |m, p| [m[0] + p[0] / 4.0, m[1] + p[1] / 4.0]);
+        for i in 1..4 {
+            let (a, b) = (fin[i], fin[(i + 1) % 4]);
+            let mut normal = [0.0, b[1] - a[1], a[0] - b[0]];
+            let out = [0.0, a[0] - middle[0], a[1] - middle[1]];
+            if math::dot(normal, out) < 0.0 {
+                normal = math::scale(normal, -1.0);
+            }
+            let corners = [at(inner, a), at(inner, b), at(outer, b), at(outer, a)];
+            add_face(&mut mesh, corners, math::normalize(normal), colors.edge);
+        }
     }
-    // The pod, with the camera ahead, and the motor at its back
-    add_box(&mut mesh, [0.0, 0.08, 0.05], [0.08, 0.3, 0.04], colors.body);
+    // The pod on the wing, with the camera ahead: just over its top, not through it, or the
+    // painter of the attitude panel, which sorts triangles with no depth, would draw its sides
+    // where the wing hides them
+    let (foot, roof) = (WING_HALF + 0.002, 0.1);
+    let middle = [0.0, 0.08, (foot + roof) / 2.0];
+    add_box(
+        &mut mesh,
+        middle,
+        [0.08, 0.3, (roof - foot) / 2.0],
+        colors.body,
+    );
     let [x, y, z] = PUSHER;
+    // The motor out of the pod's back, over the wing as the pod
     add_tube(
         &mut mesh,
-        [x, -0.24, z],
+        [x, -0.2, z],
         [x, y + 0.03, z],
-        0.05,
+        0.035,
         colors.edge,
     );
     // The propeller, last as the quad's, so that what it covers is drawn first
@@ -198,6 +219,110 @@ fn wing_mesh(colors: AircraftColors) -> Mesh<SolidVertex> {
     add_flat_disc(&mut propeller, [0.0; 3], PUSHER_RADIUS, [r, g, b, 40]);
     append_upright(&mut mesh, &propeller, PUSHER);
     mesh
+}
+
+/// The side of a wing's elevon
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+impl Side {
+    fn sign(self) -> f32 {
+        match self {
+            Side::Left => -1.0,
+            Side::Right => 1.0,
+        }
+    }
+}
+
+/// A wing's elevon on its side, in the wing's frame, level: a thin plate in the color of the
+/// edges, darker than the wing so that it shows apart
+pub fn elevon_mesh(colors: AircraftColors, side: Side) -> Mesh<SolidVertex> {
+    let mut mesh = Mesh::default();
+    let sign = side.sign();
+    add_plate(
+        &mut mesh,
+        ELEVON,
+        sign,
+        ELEVON_HALF,
+        colors.edge,
+        colors.edge,
+    );
+    for i in 0..4 {
+        let (a, b) = (ELEVON[i], ELEVON[(i + 1) % 4]);
+        add_edge(&mut mesh, a, b, sign, ELEVON_HALF, colors.edge);
+    }
+    mesh
+}
+
+/// Where an elevon goes on the wing, turned about its hinge from -1, all down, to 1, all up
+pub fn elevon_placed(side: Side, turn: f32) -> Mat4 {
+    let sign = side.sign();
+    let at = |[x, y]: [f32; 2]| [x * sign, y, 0.0];
+    let (from, to) = (at(ELEVON[0]), at(ELEVON[1]));
+    let axis = math::normalize(math::sub(to, from));
+    // About a hinge going out toward the tip, a turn that raises the back is clockwise on the
+    // right, counterclockwise on the left
+    let angle = -turn.clamp(-1.0, 1.0) * ELEVON_THROW * sign;
+    Mat4::translation(from)
+        .mul(&rotation(axis, angle))
+        .mul(&Mat4::translation(math::scale(from, -1.0)))
+}
+
+/// Turned by `angle` radians about a unit `axis` through the origin, counterclockwise looking
+/// from its end
+fn rotation(axis: Vec3, angle: f32) -> Mat4 {
+    let (s, c) = angle.sin_cos();
+    let column = |j: usize| {
+        let mut e = [0.0; 3];
+        e[j] = 1.0;
+        let turned = math::add(
+            math::add(math::scale(e, c), math::scale(math::cross(axis, e), s)),
+            math::scale(axis, (1.0 - c) * axis[j]),
+        );
+        [turned[0], turned[1], turned[2], 0.0]
+    };
+    Mat4([column(0), column(1), column(2), [0.0, 0.0, 0.0, 1.0]])
+}
+
+/// The top and the bottom of a flat piece of four corners of the right half, mirrored to the
+/// left when `side` is negative, `half` thick either way
+fn add_plate(
+    mesh: &mut Mesh<SolidVertex>,
+    corners: [[f32; 2]; 4],
+    side: f32,
+    half: f32,
+    top: [u8; 4],
+    bottom: [u8; 4],
+) {
+    let at = |[x, y]: [f32; 2], z: f32| [x * side, y, z];
+    add_face(mesh, corners.map(|c| at(c, half)), [0.0, 0.0, 1.0], top);
+    add_face(
+        mesh,
+        corners.map(|c| at(c, -half)),
+        [0.0, 0.0, -1.0],
+        bottom,
+    );
+}
+
+/// The edge of a flat piece from `a` to `b`, going clockwise around it on the right half seen
+/// from above, mirrored as [`add_plate`]: facing out of it
+fn add_edge(
+    mesh: &mut Mesh<SolidVertex>,
+    a: [f32; 2],
+    b: [f32; 2],
+    side: f32,
+    half: f32,
+    color: [u8; 4],
+) {
+    let at = |[x, y]: [f32; 2], z: f32| [x * side, y, z];
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    // Clockwise, the piece is on the right: out is on the left
+    let normal = math::normalize([-dy * side, dx, 0.0]);
+    let corners = [at(a, -half), at(b, -half), at(b, half), at(a, half)];
+    add_face(mesh, corners, normal, color);
 }
 
 /// A flat face of four corners going around it, `normal` out of it
@@ -567,6 +692,46 @@ fn add_ball(mesh: &mut Mesh<SolidVertex>, center: Vec3, radius: f32, color: [u8;
 mod tests {
     use super::*;
 
+    fn moved(placed: Mat4, [x, y]: [f32; 2], sign: f32) -> Vec3 {
+        let [x, y, z, _] = placed.transform([x * sign, y, 0.0]);
+        [x, y, z]
+    }
+
+    #[test]
+    fn an_elevon_up_raises_its_trailing_edge_and_keeps_its_hinge() {
+        for (side, sign) in [(Side::Left, -1.0), (Side::Right, 1.0)] {
+            let up = elevon_placed(side, 1.0);
+            let hinge = moved(up, ELEVON[1], sign);
+            assert!(
+                math::length(math::sub(hinge, [ELEVON[1][0] * sign, ELEVON[1][1], 0.0])) < 1e-5
+            );
+            assert!(moved(up, ELEVON[2], sign)[2] > 0.05);
+            assert!(moved(elevon_placed(side, -1.0), ELEVON[2], sign)[2] < -0.05);
+        }
+    }
+
+    #[test]
+    fn the_edges_of_the_wing_face_out() {
+        let mesh = wing_mesh(AircraftColors {
+            front: [255, 0, 0, 255],
+            rear: [128; 4],
+            body: [40; 4],
+            edge: [200; 4],
+        });
+        // The edges, upright, out of the wing's middle, but the winglets and the elevon's cut
+        let outer: Vec<_> = mesh
+            .vertices
+            .iter()
+            .filter(|v| v.color != [128; 4] && v.normal[2] == 0.0)
+            .filter(|v| v.position[2].abs() == WING_HALF)
+            .filter(|v| v.position[0].abs() > 0.97 || v.position[1] > 0.0)
+            .collect();
+        assert!(!outer.is_empty());
+        assert!(outer
+            .iter()
+            .all(|v| math::dot(v.normal, [v.position[0], v.position[1], 0.0]) > 0.0));
+    }
+
     #[test]
     fn the_sides_of_the_body_face_out() {
         let edge = [200, 201, 202, 255];
@@ -600,6 +765,8 @@ mod tests {
         for mesh in [
             aircraft_mesh(Airframe::Quad, colors),
             aircraft_mesh(Airframe::Wing, colors),
+            elevon_mesh(colors, Side::Left),
+            elevon_mesh(colors, Side::Right),
             camera_mesh([0, 0, 255, 255], 1.0),
             home_mesh([255; 4]),
             arc_mesh(),

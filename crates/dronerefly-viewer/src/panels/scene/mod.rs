@@ -28,7 +28,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use dronerefly_flight_map::{Airframe, Flown, Look, Photos, Pose, Shot};
+use dronerefly_flight_map::{Flown, Look, Photos, Pose, Shot};
 use dronerefly_map::camera::TOP;
 use dronerefly_map::geo::Local;
 use dronerefly_map::globe;
@@ -40,7 +40,7 @@ use dronerefly_map::{
     Servers, View, Viewpoint, Viewport,
 };
 use dronerefly_map_wgpu::Renderer;
-use dronerefly_model::FlightLog;
+use dronerefly_model::{Airframe, FlightLog};
 use egui::{CursorIcon, Pos2, Rect, Sense, Ui};
 
 use super::map::{Basemap, Lighting, MapCamera, Projection, TileServer};
@@ -635,7 +635,7 @@ fn draw(
         });
     // The flight's models, in the frame of its track: the photos as pinholes first, under the
     // home point and the aircraft. From the pilot's eyes, at their sizes.
-    let airframe = flight.map_or(Airframe::Quad, |flight| Airframe::of(&flight.log));
+    let airframe = flight.map_or(Airframe::Quad, |flight| flight.log.airframe());
     if view.models.colors() != look::colors() || view.models.airframe() != airframe {
         view.models = Look::new(look::colors(), airframe);
     }

@@ -36,6 +36,8 @@ pub struct Pose {
     pub obstacles: [Option<[u8; 4]>; 4],
     /// Whether its camera records: its pinhole in the color of a recording
     pub recording: bool,
+    /// How far a wing's elevons are turned, left then right, from -1 down to 1 up
+    pub elevons: Option<[f32; 2]>,
 }
 
 /// Meters ahead of the aircraft its own camera looks at, and its tilt down where the log has no
@@ -182,6 +184,9 @@ pub fn pose_at(
         ghost,
         obstacles: [None; 4],
         recording: false,
+        elevons: flight
+            .elevons_at(t)
+            .map(|turns| turns.map(|turn| turn as f32)),
     })
 }
 
@@ -235,6 +240,7 @@ mod tests {
             ghost: false,
             obstacles: [None; 4],
             recording: false,
+            elevons: None,
         }
     }
 

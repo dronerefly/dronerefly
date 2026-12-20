@@ -11,10 +11,10 @@ use egui::{
 };
 
 use dronerefly_flight_map::models::{self, aircraft_mesh, camera_mesh};
-use dronerefly_flight_map::{AircraftColors, Airframe};
+use dronerefly_flight_map::AircraftColors;
 use dronerefly_map::math::{self, Mat4};
 use dronerefly_map::{Mesh, SolidVertex};
-use dronerefly_model::{Angle, Channel, Direction, FlightLog, MotorChannel, Profile};
+use dronerefly_model::{Airframe, Angle, Channel, Direction, FlightLog, MotorChannel, Profile};
 
 use crate::theme;
 use crate::ui::hint::{self, Hint, Outline, Side};
@@ -40,6 +40,8 @@ struct Attitude {
     /// What each motor of the frame is asked for, in percent, by its number from 1; none when
     /// the log doesn't tell where they are
     pub motors: Vec<f64>,
+    /// How far a wing's elevons are turned, left then right, from -1 down to 1 up
+    pub elevons: Option<[f64; 2]>,
 }
 
 /// How far above the aircraft the camera looks from, in radians: high enough that a nose down
@@ -121,8 +123,9 @@ fn attitude_at(flight: &FlightLog, t: f64) -> Option<Attitude> {
         gimbal,
         home,
         recording: flight.recording_at(t).is_some(),
-        airframe: Airframe::of(flight),
+        airframe: flight.airframe(),
         motors: motors_at(flight, t).unwrap_or_default(),
+        elevons: flight.elevons_at(t),
     })
 }
 
@@ -141,7 +144,7 @@ const QUAD_X: [[f32; 2]; 4] = [
 /// for a wing, has them elsewhere
 fn motors_at(flight: &FlightLog, t: f64) -> Option<Vec<f64>> {
     let output = |motor| Channel::Motor(motor, MotorChannel::Output);
-    let count = match Airframe::of(flight) {
+    let count = match flight.airframe() {
         Airframe::Wing => 1,
         Airframe::Quad => 4,
     };
@@ -499,6 +502,18 @@ fn aircraft(painter: &Painter, view: &View, attitude: &Attitude) {
         &tilt,
         true,
     );
+    // A wing's elevons, level where the log doesn't tell how they turn
+    if attitude.airframe == Airframe::Wing {
+        let turns = attitude.elevons.unwrap_or_default();
+        for (side, turn) in [models::Side::Left, models::Side::Right]
+            .into_iter()
+            .zip(turns)
+        {
+            let placed = tilt.mul(&models::elevon_placed(side, turn as f32));
+            let mesh = models::elevon_mesh(aircraft_colors(), side);
+            add_triangles(&mut triangles, view, &mesh, &placed, true);
+        }
+    }
     if let Some((pitch, heading)) = attitude.gimbal {
         // On the aircraft, but turned by the gimbal alone, from the nose
         let [x, y, z, _] = tilt.transform(models::LENS);
