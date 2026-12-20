@@ -151,3 +151,10 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - ArduPilot: the gyro before its filters from the batch sampler (ISBH, ISBD), in bursts at its rate of a thousand or more a second, for the spectrum, the noise map and the filtering charts; the spectrum starts on it when it is logged far more often than the gyro after the filters
 - Charts: the lines break at the gaps of the log at every zoom, not only where values are missing
 - ArduPilot and INAV: the wind the autopilot estimates (XKF2 or NKF2, INAV's slow frames held at each GPS fix), in the speed chart, the map and the frames; none where the estimate stays at 0, as on a multirotor that doesn't work it out, rather than a calm; the bytes past the last main frame of a log cut short no longer read as INAV's wind
+- ArduPilot: the radio links in percent, the uplink from the remote's receiver (RSSI) else the telemetry radio on board, the downlink from the one on the ground (RAD); a link that stays at 0 isn't measured
+- ArduPilot: the gimbal's roll, pitch and heading from the north (MNT), none when it never moves on the aircraft, as the record is there without a gimbal
+- ArduPilot: the height limit of the fence where it is on with its ceiling, the low and critical battery thresholds from their capacities left, and on copters the signal lost action, as set
+- Panels: a tracking or filtering chart counts as having data only with its setpoint or its gyro before the filters, and the noise map only with a gyro the log has, not the heading's turn worked out from a camera drone's records
+- Radio link: the signal of the logs that don't tell the uplink from the downlink
+- Layouts: Trajectory and Controls for ArduPilot logs, Controls for Betaflight and INAV logs; a template a profile gains comes into the layouts already saved, after the one before it
+- A channel holds its last value a little past its last record, up to three of its usual intervals: at the end of a flight that another stream ends, the attitude no longer goes missing

@@ -13,14 +13,18 @@ pub struct Timeline {
     /// Records around a missing stretch, worked out from `t`: `gap.start` is the last record
     /// before the gap, `gap.end` the first after it
     gaps: Vec<Range<usize>>,
+    /// Seconds between two records, usually: the median interval, 0 with fewer than two
+    #[serde(skip)]
+    usual: f64,
 }
 
 impl Timeline {
     /// A timeline from the times of the records, which must not go back: checked when the flight
     /// is built
     pub fn new(t: Vec<f64>) -> Self {
-        let gaps = gaps(&t);
-        Timeline { t, gaps }
+        let usual = usual(&t);
+        let gaps = gaps(&t, usual);
+        Timeline { t, gaps, usual }
     }
 
     pub fn len(&self) -> usize {
@@ -44,6 +48,14 @@ impl Timeline {
         self.t.partition_point(|&time| time <= t).checked_sub(1)
     }
 
+    /// Whether `t` is within the records, or so little past the last that no record is missing
+    /// yet: its value holds there, as at the end of a flight that another stream ends
+    pub fn reaches(&self, t: f64) -> bool {
+        self.t
+            .last()
+            .is_some_and(|&last| t <= last + self.usual * GAP_FACTOR)
+    }
+
     /// Whether records `i` and `i + 1` are on both sides of a gap
     pub fn is_gap(&self, i: usize) -> bool {
         self.gaps.binary_search_by_key(&i, |gap| gap.start).is_ok()
@@ -62,14 +74,18 @@ impl Timeline {
     }
 }
 
-/// Intervals between records longer than a few usual intervals
-fn gaps(t: &[f64]) -> Vec<Range<usize>> {
+/// The median interval between records, 0 without two
+fn usual(t: &[f64]) -> f64 {
     let mut intervals: Vec<f64> = t.windows(2).map(|w| w[1] - w[0]).collect();
     if intervals.is_empty() {
-        return Vec::new();
+        return 0.0;
     }
     intervals.sort_by(f64::total_cmp);
-    let usual = intervals[intervals.len() / 2];
+    intervals[intervals.len() / 2]
+}
+
+/// Intervals between records longer than a few usual intervals
+fn gaps(t: &[f64], usual: f64) -> Vec<Range<usize>> {
     if usual.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
         return Vec::new();
     }
@@ -90,6 +106,14 @@ mod tests {
         assert_eq!(timeline.gaps(), vec![3..4]);
         assert!(timeline.is_gap(3) && !timeline.is_gap(2));
         assert_eq!(timeline.gap_spans().collect::<Vec<_>>(), [0.3..1.5]);
+    }
+
+    #[test]
+    fn a_timeline_reaches_a_little_past_its_last_record() {
+        let timeline = Timeline::new(vec![0.0, 0.1, 0.2]);
+        assert!(timeline.reaches(0.2) && timeline.reaches(0.45));
+        assert!(!timeline.reaches(0.6));
+        assert!(!Timeline::new(vec![1.0]).reaches(1.1));
     }
 
     #[test]

@@ -365,13 +365,48 @@ impl Layouts {
         result
     }
 
-    /// What was saved, unless it is of another version or holds nothing
+    /// What was saved, unless it is of another version or holds nothing; with the templates
+    /// a profile has gained since, each after the one before it. A template is hidden, never
+    /// removed: one that isn't there is new. Layouts made without the templates stay so.
     pub fn loaded(self) -> Option<Self> {
         if self.version != VERSION || self.tabs.is_empty() {
             return None;
         }
         let active = self.active.min(self.tabs.len() - 1);
-        Some(Layouts { active, ..self })
+        let mut layouts = Layouts { active, ..self };
+        let open = layouts.tabs[active].id;
+        for profile in Profile::ALL {
+            if !(layouts.tabs.iter()).any(|l| l.owner == Owner::Template(profile)) {
+                continue;
+            }
+            let mut after: Option<usize> = None;
+            for &template in Template::of(profile) {
+                let owner = Owner::Template(profile);
+                let found = (layouts.tabs.iter())
+                    .position(|l| l.owner == owner && l.template == Some(template));
+                after = Some(match found {
+                    Some(index) => index,
+                    None => {
+                        let id = layouts.take_id();
+                        let at = after.map_or_else(
+                            || {
+                                let last = layouts.tabs.iter().rposition(|l| l.owner == owner);
+                                last.map_or(layouts.tabs.len(), |i| i + 1)
+                            },
+                            |i| i + 1,
+                        );
+                        layouts
+                            .tabs
+                            .insert(at, Layout::of_template(id, profile, template));
+                        at
+                    }
+                });
+            }
+        }
+        layouts.active = (layouts.tabs.iter())
+            .position(|l| l.id == open)
+            .unwrap_or(0);
+        Some(layouts)
     }
 
     pub fn active_mut(&mut self) -> &mut Layout {
@@ -1553,21 +1588,24 @@ mod tests {
             shown(&layouts),
             [
                 "Flight",
+                "Controls",
                 "Filters",
                 "PID tuning",
                 "Motors and power",
                 "Data"
             ]
         );
-        let tuning = layouts.shown()[2];
+        let tuning = layouts.shown()[3];
         layouts.open(tuning);
         layouts.set_profile(Profile::Autopilot);
         assert_eq!(
             shown(&layouts),
             [
                 "Flight",
+                "Trajectory",
                 "Battery",
                 "Sensors",
+                "Controls",
                 "PID tuning",
                 "Motors and power",
                 "Data"
@@ -1581,15 +1619,48 @@ mod tests {
     }
 
     #[test]
+    fn a_template_a_profile_gains_comes_after_the_one_before_it_in_what_was_saved() {
+        let mut saved = Layouts::default();
+        let controls = (saved.tabs.iter())
+            .position(|l| {
+                l.owner == Owner::Template(Profile::Autopilot)
+                    && l.template == Some(Template::Controls)
+            })
+            .unwrap();
+        saved.tabs.remove(controls);
+        saved.active = saved.tabs.len() - 1;
+        let open = saved.tabs[saved.active].id;
+        let mut layouts = saved.loaded().unwrap();
+        assert_eq!(layouts.tabs[layouts.active].id, open);
+        layouts.set_profile(Profile::Autopilot);
+        assert_eq!(
+            shown(&layouts),
+            [
+                "Flight",
+                "Trajectory",
+                "Battery",
+                "Sensors",
+                "Controls",
+                "PID tuning",
+                "Motors and power",
+                "Data"
+            ]
+        );
+        // Each once
+        let ids: std::collections::BTreeSet<u64> = layouts.tabs.iter().map(|l| l.id).collect();
+        assert_eq!(ids.len(), layouts.tabs.len());
+    }
+
+    #[test]
     fn a_template_hidden_comes_back_from_the_add_menu() {
         let mut layouts = Layouts::default();
         layouts.set_profile(Profile::Fpv);
-        let tuning = layouts.shown()[2];
+        let tuning = layouts.shown()[3];
         layouts.tabs[tuning].hidden = true;
         layouts.set_profile(Profile::Fpv);
         assert_eq!(
             shown(&layouts),
-            ["Flight", "Filters", "Motors and power", "Data"]
+            ["Flight", "Controls", "Filters", "Motors and power", "Data"]
         );
         assert_eq!(layouts.hidden_templates, [Template::Tuning]);
         // Hidden in FPV only
@@ -1601,6 +1672,7 @@ mod tests {
             shown(&layouts),
             [
                 "Flight",
+                "Controls",
                 "Filters",
                 "PID tuning",
                 "Motors and power",
@@ -1614,8 +1686,8 @@ mod tests {
     fn a_copy_of_a_template_is_for_its_profile_and_an_empty_layout_for_every_one() {
         let mut layouts = Layouts::default();
         layouts.set_profile(Profile::Fpv);
-        let tuning = layouts.shown()[2];
-        layouts.with_shown(|shown| shown.duplicate(2));
+        let tuning = layouts.shown()[3];
+        layouts.with_shown(|shown| shown.duplicate(3));
         assert_eq!(layouts.tabs[tuning + 1].name, "PID tuning 2");
         assert_eq!(
             layouts.tabs[tuning + 1].owner,

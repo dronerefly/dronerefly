@@ -204,7 +204,10 @@ pub(crate) fn has_data(pane: Pane, flight: &FlightLog) -> bool {
         Pane::StepResponse => AXES
             .iter()
             .any(|&a| flight.has(Channel::RateSetpoint(a)) && flight.has(Channel::Rate(a))),
-        _ => AXES.iter().any(|&a| flight.has(Channel::Rate(a))),
+        // A gyro the log has, not the turn of the heading worked out from its records
+        _ => AXES
+            .iter()
+            .any(|&a| flight.has(Channel::Rate(a)) && !flight.is_computed(Channel::Rate(a))),
     }
 }
 

@@ -20,8 +20,8 @@ use std::collections::{BTreeMap, HashMap};
 use chrono::{DateTime, TimeDelta, Utc};
 use dronerefly_model::{
     Aircraft, Airframe, Angle, Axis, BatteryChannel, BatteryId, BodyAxis, Channel, EkfTest, Event,
-    EventKind, EventOrigin, Flag, FlightData, FlightLog, LogMeta, RecordedBy, Series, Severity,
-    Source, StateCategory, StateValue, States, Stick, Stream,
+    EventKind, EventOrigin, Flag, FlightData, FlightLog, Link, LogMeta, RecordedBy, Series,
+    Severity, Source, StateCategory, StateValue, States, Stick, Stream,
 };
 
 use crate::table::{headings, insert, on_ground};
@@ -59,6 +59,12 @@ const KEEP: Keep = &[
     ("NKF1", &["TimeUS", "VN", "VE", "VD"]),
     ("XKF2", &["TimeUS", "C", "VWN", "VWE"]),
     ("NKF2", &["TimeUS", "C", "VWN", "VWE"]),
+    ("RSSI", &["TimeUS", "RXRSSI"]),
+    ("RAD", &["TimeUS", "RSSI", "RemRSSI"]),
+    (
+        "MNT",
+        &["TimeUS", "I", "Instance", "Roll", "Pitch", "YawB", "YawE"],
+    ),
     (
         "BAT",
         &[
@@ -389,6 +395,73 @@ impl<'a> Flight<'a> {
         }
     }
 
+    /// The strength of the links, in percent: the receiver's of the remote (`RSSI`, from 0 to 1,
+    /// below 0 unknown), else what the telemetry radio on board receives, for the uplink; what
+    /// the one on the ground receives, for the downlink (`RAD`, from 0 to 255). A link that
+    /// stays at 0 isn't measured.
+    fn links(&self) -> Vec<Stream> {
+        let measured = |values: &[f64]| values.iter().any(|v| v.is_finite() && *v > 0.0);
+        let mut streams = Vec::new();
+        let remote = self.records("RSSI", all).map(|rssi| {
+            let percent = rssi.field("RXRSSI").into_iter();
+            let percent = percent.map(|v| if v >= 0.0 { v * 100.0 } else { f64::NAN });
+            (rssi, percent.collect::<Vec<f64>>())
+        });
+        let remote = remote.filter(|(_, percent)| measured(percent));
+        if let Some((rssi, percent)) = &remote {
+            let mut channels = Channels::default();
+            channels.add(Channel::Signal(Link::Uplink), percent.clone());
+            streams.extend(channels.stream("rssi", rssi));
+        }
+        if let Some(radio) = self.records("RAD", all) {
+            let percent = |field| -> Vec<f64> {
+                radio
+                    .field(field)
+                    .into_iter()
+                    .map(|v| v / 255.0 * 100.0)
+                    .collect()
+            };
+            let mut channels = Channels::default();
+            let (up, down) = (percent("RSSI"), percent("RemRSSI"));
+            if remote.is_none() && measured(&up) {
+                channels.add(Channel::Signal(Link::Uplink), up);
+            }
+            if measured(&down) {
+                channels.add(Channel::Signal(Link::Downlink), down);
+            }
+            streams.extend(channels.stream("radio", &radio));
+        }
+        streams
+    }
+
+    /// The first gimbal's attitude, its heading from the north (`YawE`; the oldest logs' is
+    /// from the nose, left out). A gimbal that never moves on the aircraft (`Roll`, `Pitch`,
+    /// `YawB`) is none: the records are there without one, their heading the aircraft's.
+    fn gimbal(&self) -> Option<Stream> {
+        let mount = self.records("MNT", first)?;
+        let mut channels = Channels::default();
+        let moves = |values: &[f64]| {
+            let mut known = values.iter().filter(|v| v.is_finite());
+            known.next().is_some_and(|first| known.any(|v| v != first))
+        };
+        let (roll, pitch) = (mount.field("Roll"), mount.field("Pitch"));
+        let yaw: Vec<f64> = mount
+            .field("YawE")
+            .into_iter()
+            .map(|v| v.rem_euclid(360.0))
+            .collect();
+        if ![&roll, &pitch, &mount.field("YawB")]
+            .into_iter()
+            .any(|v| moves(v))
+        {
+            return None;
+        }
+        channels.add(Channel::Gimbal(Angle::Roll), roll);
+        channels.add(Channel::Gimbal(Angle::Pitch), pitch);
+        channels.add(Channel::Gimbal(Angle::Yaw), yaw);
+        channels.stream("gimbal", &mount)
+    }
+
     /// A stream per type of record: each at the times the autopilot wrote it
     fn streams(&self) -> Vec<Stream> {
         let mut streams = Vec::new();
@@ -463,6 +536,25 @@ impl<'a> Flight<'a> {
                     .map(|cm| if cm > 0.0 { cm / 100.0 } else { f64::NAN });
                 channels.add(Channel::ReturnHomeHeight, height.collect());
             }
+            // The highest the fence allows above home, where it is on with its ceiling (the
+            // first bit of its types)
+            let held = |name| records.held(&self.parameter(name));
+            let (on, types, ceiling) = (
+                held("FENCE_ENABLE"),
+                held("FENCE_TYPE"),
+                held("FENCE_ALT_MAX"),
+            );
+            let limit: Vec<f64> = (0..ceiling.len())
+                .map(
+                    |i| match on[i] > 0.0 && types[i] as i64 & 1 != 0 && ceiling[i] > 0.0 {
+                        true => ceiling[i],
+                        false => f64::NAN,
+                    },
+                )
+                .collect();
+            if limit.iter().any(|v| v.is_finite()) {
+                channels.add(Channel::HeightLimit, limit);
+            }
         }
         if let Some(position) = &position {
             streams.extend(on_position.stream("position", position));
@@ -499,6 +591,9 @@ impl<'a> Flight<'a> {
             channels.add(Channel::WindDirection, from);
             streams.extend(channels.stream("wind", &wind));
         }
+
+        streams.extend(self.links());
+        streams.extend(self.gimbal());
 
         // Between two records, the model turns the shortest way, smooth through a flip or a loop
         if let Some(attitude) = self.records("ATT", all) {
@@ -645,6 +740,27 @@ impl<'a> Flight<'a> {
                 if let Some(capacity) = capacity {
                     let left = used.iter().map(|used| (capacity - used).max(0.0));
                     channels.add(battery(BatteryChannel::RemainingCapacity), left.collect());
+                    // The capacity left under which the battery is low, then critical, as set
+                    // in milliampere-hours: 0 for none
+                    for (threshold, setting) in [
+                        (BatteryChannel::LowThreshold, "LOW_MAH"),
+                        (BatteryChannel::CriticalThreshold, "CRT_MAH"),
+                    ] {
+                        let name = match which {
+                            0 => format!("BATT_{setting}"),
+                            _ => format!("BATT{}_{setting}", which + 1),
+                        };
+                        let percent = records.held(&self.parameter(&name)).into_iter();
+                        let percent: Vec<f64> = percent
+                            .map(|mah| match mah > 0.0 {
+                                true => (100.0 * mah / capacity).min(100.0),
+                                false => f64::NAN,
+                            })
+                            .collect();
+                        if percent.iter().any(|v| v.is_finite()) {
+                            channels.add(battery(threshold), percent);
+                        }
+                    }
                 }
                 streams.extend(channels.stream(&format!("battery{name}"), &records));
             }
@@ -756,6 +872,29 @@ impl<'a> Flight<'a> {
             add(Channel::OnGround, &vec![(0.0, 0.0)], &|_| on_ground(true));
         } else if let Some(landed) = self.landed(armed.as_deref()) {
             add(Channel::OnGround, &landed, &|v| on_ground(!on(v)));
+        }
+
+        // What a copter does when the remote is lost, as set
+        if self.vehicle == Some(Vehicle::Copter) {
+            add(
+                Channel::SignalLostAction,
+                &self.parameter("FS_THR_ENABLE"),
+                &|code| {
+                    let code = code as i64;
+                    let label = match code {
+                        0 => return StateValue::new("Off", StateCategory::Off).with_code(code),
+                        1 => "Return home",
+                        2 => "Continue the mission, else return home",
+                        3 => "Land",
+                        4 => "Smart return, else return home",
+                        5 => "Smart return, else land",
+                        6 => "Landing sequence, else return home",
+                        7 => "Brake, else land",
+                        _ => "Unknown",
+                    };
+                    StateValue::new(label, StateCategory::Other).with_code(code)
+                },
+            );
         }
 
         let status = self.track("GPS", "Status", first);
@@ -1201,6 +1340,83 @@ mod tests {
         assert!((at(Channel::ThrottleOutput) - 42.0).abs() < 1e-3);
         assert!((at(Channel::HoverThrottle) - 35.0).abs() < 1e-3);
         assert!((at(Channel::ThrottleLimit) - 90.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_links_the_gimbal_and_the_settings_are_in_the_channels_of_the_other_logs() {
+        let mut log = log();
+        let parameter = |name: &str, value: f64| {
+            let mut record = record(136, "QN", &[1e6], Some(name));
+            record.extend((value as f32).to_le_bytes());
+            record
+        };
+        for (name, value) in [
+            ("FENCE_ENABLE", 1.0),
+            ("FENCE_TYPE", 3.0),
+            ("FENCE_ALT_MAX", 120.0),
+            ("FS_THR_ENABLE", 3.0),
+            ("BATT_LOW_MAH", 1000.0),
+            ("BATT_CRT_MAH", 0.0),
+        ] {
+            log.extend(parameter(name, value));
+        }
+        log.extend(format(140, "RSSI", "Qf", "TimeUS,RXRSSI"));
+        log.extend(format(141, "RAD", "QBB", "TimeUS,RSSI,RemRSSI"));
+        log.extend(format(
+            142,
+            "MNT",
+            "QBffff",
+            "TimeUS,I,Roll,Pitch,YawB,YawE",
+        ));
+        for i in 0..10 {
+            let t = 2e6 + f64::from(i) * 1e5;
+            log.extend(record(140, "Qf", &[t, 0.8], None));
+            log.extend(record(141, "QBB", &[t, 200.0, 102.0], None));
+            let pitch = -f64::from(i) * 10.0;
+            log.extend(record(
+                142,
+                "QBffff",
+                &[t, 0.0, 0.0, pitch, 0.0, -90.0],
+                None,
+            ));
+        }
+        let flight = import(&log);
+        let at = |channel: Channel| flight.value_at(channel, 1.5).unwrap();
+        // The remote's receiver, not the telemetry radio, for the uplink
+        assert!((at(Channel::Signal(Link::Uplink)) - 80.0).abs() < 1e-3);
+        assert!((at(Channel::Signal(Link::Downlink)) - 40.0).abs() < 1e-3);
+        assert!((at(Channel::Gimbal(Angle::Pitch)) + 50.0).abs() < 1e-3);
+        assert!((at(Channel::Gimbal(Angle::Yaw)) - 270.0).abs() < 1e-3);
+        assert_eq!(at(Channel::HeightLimit), 120.0);
+        let low = Channel::Battery(BatteryId::Total, BatteryChannel::LowThreshold);
+        assert_eq!(at(low), 20.0);
+        let critical = Channel::Battery(BatteryId::Total, BatteryChannel::CriticalThreshold);
+        assert!(!flight.has(critical));
+        let lost = flight.states(Channel::SignalLostAction).unwrap();
+        assert_eq!(lost.values[0].label, "Land");
+    }
+
+    #[test]
+    fn a_gimbal_that_never_moves_on_the_aircraft_is_none() {
+        let mut log = log();
+        log.extend(format(
+            142,
+            "MNT",
+            "QBffff",
+            "TimeUS,I,Roll,Pitch,YawB,YawE",
+        ));
+        for i in 0..10 {
+            let t = 2e6 + f64::from(i) * 1e5;
+            // Its heading the aircraft's
+            let heading = f64::from(i) * 30.0;
+            log.extend(record(
+                142,
+                "QBffff",
+                &[t, 0.0, 0.0, 0.0, 0.0, heading],
+                None,
+            ));
+        }
+        assert!(!import(&log).has(Channel::Gimbal(Angle::Yaw)));
     }
 
     #[test]

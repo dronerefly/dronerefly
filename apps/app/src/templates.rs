@@ -55,6 +55,7 @@ impl Template {
             // The filters before the PIDs, as Betaflight tunes them
             Profile::Fpv => &[
                 Template::Flight,
+                Template::Controls,
                 Template::Filters,
                 Template::Tuning,
                 Template::Motors,
@@ -62,8 +63,10 @@ impl Template {
             ],
             Profile::Autopilot => &[
                 Template::Flight,
+                Template::Trajectory,
                 Template::Battery,
                 Template::Sensors,
+                Template::Controls,
                 Template::Tuning,
                 Template::Motors,
                 Template::Data,

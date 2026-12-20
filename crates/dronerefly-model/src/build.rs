@@ -174,7 +174,7 @@ pub(crate) fn interpolate(
     let i = timeline.frame_at(t)?;
     let a = series.get(i);
     if i + 1 >= timeline.len() || (timeline.is_gap(i) && !across_gaps) {
-        return (i + 1 < timeline.len() || t <= timeline.t[i]).then_some(a);
+        return (i + 1 < timeline.len() || timeline.reaches(t)).then_some(a);
     }
     let b = series.get(i + 1);
     let span = timeline.t[i + 1] - timeline.t[i];

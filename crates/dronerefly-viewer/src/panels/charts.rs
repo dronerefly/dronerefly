@@ -294,6 +294,8 @@ const YAW_SHOWN: f64 = 100.0;
 const SIGNAL: &[Series] = &[
     series(Channel::Signal(Link::Uplink), Hue::Blue, "Up"),
     series(Channel::Signal(Link::Downlink), Hue::Teal, "Down"),
+    // The one value of the logs that don't tell the two apart
+    series(Channel::Signal(Link::Overall), Hue::Purple, "Signal"),
 ];
 const GPS: &[Series] = &[
     series(Channel::Satellites, Hue::Blue, "Satellites"),
@@ -689,6 +691,12 @@ impl Chart {
             Chart::States => !states::lanes(flight).is_empty(),
             // Of the host's lines, which the chart knows only when drawn
             Chart::Lines => true,
+            // What a chart of tracking or filtering is about: without its setpoint or its gyro
+            // before the filters, the line left is only what other charts show
+            Chart::Tracking(axis) => flight.has(Channel::RateSetpoint(axis)),
+            Chart::Filtering(axis) => flight.has(Channel::RateUnfiltered(axis)),
+            Chart::HeightTracking => flight.has(Channel::HeightSetpoint),
+            Chart::ClimbTracking => flight.has(Channel::VerticalSpeedSetpoint),
             // The throttle alone makes no chart of the motors
             _ => self
                 .series(two_packs(flight))
