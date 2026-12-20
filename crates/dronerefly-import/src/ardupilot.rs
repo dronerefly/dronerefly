@@ -19,9 +19,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use dronerefly_model::{
-    Aircraft, Angle, Axis, BatteryChannel, BatteryId, BodyAxis, Channel, EkfTest, Event, EventKind,
-    EventOrigin, Flag, FlightData, FlightLog, LogMeta, RecordedBy, Series, Severity, Source,
-    StateCategory, StateValue, States, Stick, Stream,
+    Aircraft, Airframe, Angle, Axis, BatteryChannel, BatteryId, BodyAxis, Channel, EkfTest, Event,
+    EventKind, EventOrigin, Flag, FlightData, FlightLog, LogMeta, RecordedBy, Series, Severity,
+    Source, StateCategory, StateValue, States, Stick, Stream,
 };
 
 use crate::table::{headings, insert, on_ground};
@@ -318,6 +318,22 @@ impl<'a> Flight<'a> {
         starts.get(starts.len() / 2).copied()
     }
 
+    /// The shape of a multicopter in X, from its frame's class and type: those of another
+    /// shape, or of another vehicle, aren't drawn as theirs
+    fn airframe(&self) -> Option<Airframe> {
+        if self.vehicle != Some(Vehicle::Copter) || self.parameters.get("FRAME_TYPE") != Some(&1.0)
+        {
+            return None;
+        }
+        match self.parameters.get("FRAME_CLASS").copied()? as u8 {
+            1 => Some(Airframe::Quad),
+            2 => Some(Airframe::Hexa),
+            3 => Some(Airframe::Octo),
+            4 => Some(Airframe::OctoQuad),
+            _ => None,
+        }
+    }
+
     fn meta(&self, format: &str) -> LogMeta {
         let messages = self.messages();
         let firmware = messages
@@ -348,6 +364,7 @@ impl<'a> Flight<'a> {
                 model,
                 serial: None,
                 firmware: firmware.map(|(_, m)| (*m).to_owned()),
+                airframe: self.airframe(),
             },
             ..LogMeta::default()
         }
@@ -977,6 +994,8 @@ mod tests {
         };
         log.extend(parameter("BATT_CAPACITY", 5000.0));
         log.extend(parameter("RCMAP_PITCH", 2.0));
+        log.extend(parameter("FRAME_CLASS", 1.0));
+        log.extend(parameter("FRAME_TYPE", 1.0));
         log.extend(record(133, "QMBB", &[s, 5.0, 5.0, 1.0], None));
         for tenth in 0..=100 {
             let t = s + tenth as f64 * 0.1 * s;
@@ -1243,6 +1262,7 @@ mod tests {
         );
         let meta = &flight.meta;
         assert_eq!(meta.aircraft.model.as_deref(), Some("Copter QUAD/X"));
+        assert_eq!(meta.aircraft.airframe, Some(Airframe::Quad));
         assert_eq!(
             meta.aircraft.firmware.as_deref(),
             Some("ArduCopter V4.6.3 (3fc7011a)")

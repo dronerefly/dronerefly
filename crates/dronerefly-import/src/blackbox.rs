@@ -544,6 +544,7 @@ impl Flight {
                 model: first.firmware.name().map(str::to_owned),
                 serial: None,
                 firmware: first.revision.clone(),
+                airframe: None,
             },
             tuning: first.limits.clone(),
             ..LogMeta::default()

@@ -3,8 +3,8 @@
 
 use egui::text::LayoutJob;
 use egui::{
-    Align2, Color32, CornerRadius, CursorIcon, FontId, Response, Role, Sense, Stroke, StrokeKind,
-    TextFormat, Ui, Vec2, WidgetInfo,
+    Align2, Color32, CornerRadius, CursorIcon, FontId, Margin, Pos2, Rect, Response, Role, Sense,
+    Shape, Stroke, StrokeKind, TextFormat, Ui, Vec2, WidgetInfo,
 };
 
 use super::icons::{self, Icon};
@@ -207,57 +207,175 @@ pub fn dropdown_list(
     let list_width = (PAD + widest + 10.0 + CHECK + PAD).max(width);
     let rect = response.rect;
     let mut chosen = None;
-    egui::Popup::menu(response)
-        .id(popup_id)
-        .gap(2.0)
-        .width(list_width)
-        // Opens toward the middle of the window, so that a list wider than its button stays in
-        .align(if rect.center().x > ui.ctx().content_rect().center().x {
-            egui::RectAlign::BOTTOM_END
-        } else {
-            egui::RectAlign::BOTTOM_START
-        })
-        .frame(popup_frame())
-        .show(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(0.0, 3.0);
-            let row_width = ui.available_width().max(list_width - 6.0);
-            for (index, label) in options.iter().enumerate() {
-                let is_selected = index == selected;
-                let (row, response) =
-                    ui.allocate_exact_size(Vec2::new(row_width, HEIGHT), Sense::click());
-                response.widget_info(|| {
-                    WidgetInfo::selected(Role::ListBoxOption, true, is_selected, *label)
-                });
-                let painter = ui.painter();
-                let radius = CornerRadius::same(theme::CONTROL_RADIUS);
-                if response.hovered() {
-                    painter.rect_filled(row, radius, theme::wash_hover());
-                }
-                if is_selected {
-                    // A check on the right marks the current choice
-                    check(
-                        painter,
-                        egui::pos2(row.right() - PAD - CHECK / 2.0, row.center().y),
-                        theme::ink_2(),
-                    );
-                }
-                let ink = if is_selected || response.hovered() {
-                    theme::ink()
-                } else {
-                    theme::ink_2()
-                };
-                let galley = layout(ui, label);
-                ui.painter().galley(
-                    egui::pos2(row.left() + PAD, row.center().y - galley.size().y / 2.0),
-                    galley,
-                    ink,
-                );
-                if response.on_hover_cursor(CursorIcon::PointingHand).clicked() && !is_selected {
-                    chosen = Some(index);
-                }
+    // The current choice in sight when the list opens, scrolled or not
+    let opened = popup_id.with("opened");
+    let is_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    let was_open = (ui.ctx()).data_mut(|d| {
+        let was = d.get_temp::<bool>(opened).unwrap_or(false);
+        d.insert_temp(opened, is_open);
+        was
+    });
+    let just_opened = is_open && !was_open;
+    // Opens toward the middle of the window, so that a list wider than its button stays in
+    let end = rect.center().x > ui.ctx().content_rect().center().x;
+    let popup = egui::Popup::menu(response).id(popup_id).width(list_width);
+    fitted_menu(popup, response, end, |ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(0.0, 3.0);
+        let row_width = ui.available_width().max(list_width - 6.0);
+        for (index, label) in options.iter().enumerate() {
+            let is_selected = index == selected;
+            let (row, response) =
+                ui.allocate_exact_size(Vec2::new(row_width, HEIGHT), Sense::click());
+            response.widget_info(|| {
+                WidgetInfo::selected(Role::ListBoxOption, true, is_selected, *label)
+            });
+            let painter = ui.painter();
+            let radius = CornerRadius::same(theme::CONTROL_RADIUS);
+            if response.hovered() {
+                painter.rect_filled(row, radius, theme::wash_hover());
             }
-        });
+            if is_selected {
+                // A check on the right marks the current choice
+                check(
+                    painter,
+                    egui::pos2(row.right() - PAD - CHECK / 2.0, row.center().y),
+                    theme::ink_2(),
+                );
+            }
+            let ink = if is_selected || response.hovered() {
+                theme::ink()
+            } else {
+                theme::ink_2()
+            };
+            let galley = layout(ui, label);
+            ui.painter().galley(
+                egui::pos2(row.left() + PAD, row.center().y - galley.size().y / 2.0),
+                galley,
+                ink,
+            );
+            if is_selected && just_opened {
+                response.scroll_to_me(Some(egui::Align::Center));
+            }
+            if response.on_hover_cursor(CursorIcon::PointingHand).clicked() && !is_selected {
+                chosen = Some(index);
+            }
+        }
+    });
     chosen
+}
+
+/// How far from the window's edges a menu stays
+const MENU_MARGIN: f32 = 8.0;
+/// Between a menu and what opens it
+const MENU_GAP: f32 = 2.0;
+
+/// The room of the window a menu can open in: inside its edges, and under the host's bars,
+/// the window's buttons with them, where the host has set them
+pub fn menu_window(ctx: &egui::Context) -> Rect {
+    let mut window = ctx.content_rect().shrink(MENU_MARGIN);
+    let below = ctx.data(|d| d.get_temp::<f32>(egui::Id::unique(super::MENUS_BELOW)));
+    if let Some(top) = below {
+        window.min.y = window.min.y.max(top + MENU_MARGIN).min(window.max.y);
+    }
+    window
+}
+
+/// A menu opened by `response`, in the app's frame, at its start or at its `end`: under it
+/// where it all holds there, else over it where it does, else on the side with more room;
+/// scrolled when taller than that room, never past the window's edges nor over the host's bars
+pub fn fitted_menu<R>(
+    popup: egui::Popup<'_>,
+    response: &Response,
+    end: bool,
+    content: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    let ctx = &response.ctx;
+    let frame = popup_frame();
+    let margins = frame.total_margin().sum().y;
+    let anchor = response.rect;
+    let window = menu_window(ctx);
+    let tall_id = response.id.with("menu tall");
+    // As tall as it was last time: the first time, egui sizes it unseen
+    let tall = ctx.data(|d| d.get_temp::<f32>(tall_id)).unwrap_or(0.0);
+    let below = window.bottom() - anchor.bottom() - MENU_GAP - margins;
+    let above = anchor.top() - MENU_GAP - window.top() - margins;
+    let (start, finish) = match end {
+        false => (egui::RectAlign::BOTTOM_START, egui::RectAlign::TOP_START),
+        true => (egui::RectAlign::BOTTOM_END, egui::RectAlign::TOP_END),
+    };
+    // Where it holds, under its button or over it; else from the top of the window down to
+    // its bottom, over its button
+    let (popup, room, align, gap) = if tall <= below {
+        (popup, below, start, MENU_GAP)
+    } else if tall <= above {
+        (popup, above, finish, MENU_GAP)
+    } else {
+        let x = if end { anchor.right() } else { anchor.left() };
+        let top = Rect::from_min_max(Pos2::new(x, window.top()), Pos2::new(x, window.top()));
+        (popup.anchor(top), window.height() - margins, start, 0.0)
+    };
+    let shown = popup
+        .gap(gap)
+        .align(align)
+        .align_alternatives(&[])
+        .frame(frame)
+        .show(|ui| {
+            let bar = if tall > room { 7 } else { 0 };
+            scrolled(ui, room, bar, content)
+        })?;
+    let (inner, height) = shown.inner;
+    ctx.data_mut(|d| d.insert_temp(tall_id, height));
+    Some(inner)
+}
+
+/// `content`, scrolled when taller than `height`, faded at the edges it goes on past, `bar`
+/// points kept on its right for the scroll bar; and how tall it is
+pub fn scrolled<R>(
+    ui: &mut Ui,
+    height: f32,
+    bar: i8,
+    content: impl FnOnce(&mut Ui) -> R,
+) -> (R, f32) {
+    const FADE: f32 = 20.0;
+    let height = height.max(FADE * 3.0);
+    // As tall as there is room when it scrolls, whatever egui gives its popups
+    let output = egui::ScrollArea::vertical()
+        .max_height(height)
+        .min_scrolled_height(height)
+        .content_margin(Margin {
+            right: bar,
+            ..Margin::ZERO
+        })
+        .show(ui, content);
+    let rect = output.inner_rect;
+    let offset = output.state.clamped_offset().y;
+    let fill = theme::panel();
+    let band =
+        |top: f32| Rect::from_min_size(Pos2::new(rect.left(), top), Vec2::new(rect.width(), FADE));
+    if offset > 0.5 {
+        fade(ui.painter(), band(rect.top()), fill, Color32::TRANSPARENT);
+    }
+    if offset + rect.height() < output.content_size.y - 0.5 {
+        fade(
+            ui.painter(),
+            band(rect.bottom() - FADE),
+            Color32::TRANSPARENT,
+            fill,
+        );
+    }
+    (output.inner, output.content_size.y)
+}
+
+/// A band from `top`'s color to `bottom`'s
+fn fade(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) {
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(rect.left_top(), top);
+    mesh.colored_vertex(rect.right_top(), top);
+    mesh.colored_vertex(rect.left_bottom(), bottom);
+    mesh.colored_vertex(rect.right_bottom(), bottom);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(1, 3, 2);
+    painter.add(Shape::mesh(mesh));
 }
 
 /// The frame of the lists that open over the content: dropdowns and menus
@@ -285,16 +403,13 @@ pub fn context_menu(response: &Response, width: f32, add_contents: impl FnOnce(&
 /// A menu a click on `response` opens under it, which stays open while its rows are clicked,
 /// for options turned on and off
 pub fn click_menu(response: &Response, width: f32, add_contents: impl FnOnce(&mut Ui)) {
-    egui::Popup::menu(response)
-        .gap(2.0)
-        .align(egui::RectAlign::BOTTOM_END)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .frame(popup_frame())
-        .show(|ui| {
-            ui.set_width(width);
-            ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
-            add_contents(ui);
-        });
+    let popup =
+        egui::Popup::menu(response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    fitted_menu(popup, response, true, |ui| {
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
+        add_contents(ui);
+    });
 }
 
 /// A line between two groups of rows of a menu
@@ -695,10 +810,11 @@ pub fn caps(text: &str, font: FontId, color: Color32) -> LayoutJob {
 /// are faded.
 pub fn keyed(ui: &mut Ui, dot: Option<Color32>, hidden: bool, name: &str, value: &str) -> Response {
     let font = theme::mono(11.0);
-    // A line's name as on every legend, its figures after it quieter, as a dashboard's
-    let name_ink = match dot {
-        None => theme::ink_3(),
-        Some(_) => theme::ink_2(),
+    // A line's name as on every legend, its figures after it quieter, as a dashboard's; a
+    // text alone, of no line, quiet too
+    let name_ink = match dot.is_some() || !value.is_empty() {
+        false => theme::ink_3(),
+        true => theme::ink_2(),
     };
     let mut job = LayoutJob::default();
     let format = |color: Color32| TextFormat {
@@ -799,7 +915,8 @@ pub fn playhead_head(top: egui::Pos2, color: Color32) -> egui::Shape {
     )
 }
 
-/// A centered message with an icon, for empty panels
+/// A centered message with an icon, for empty panels: the detail wrapped to the panel's width,
+/// each line centered under the title
 pub fn placeholder(ui: &mut Ui, icon: Icon, title: &str, detail: &str) {
     let rect = ui.available_rect_before_wrap();
     let painter = ui.painter();
@@ -813,13 +930,15 @@ pub fn placeholder(ui: &mut Ui, icon: Icon, title: &str, detail: &str) {
         theme::body(14.0),
         theme::ink_2(),
     );
-    painter.text(
-        center + Vec2::new(0.0, 22.0),
-        Align2::CENTER_CENTER,
-        detail,
+    let mut job = egui::text::LayoutJob::simple(
+        detail.to_owned(),
         theme::body(12.0),
         theme::ink_3(),
+        (rect.width() - 32.0).max(40.0),
     );
+    job.halign = egui::Align::Center;
+    let galley = painter.layout_job(job);
+    painter.galley(center + Vec2::new(0.0, 14.0), galley, theme::ink_3());
     ui.allocate_rect(rect, Sense::hover());
 }
 
@@ -888,6 +1007,60 @@ mod tests {
         row = Rect::NOTHING;
         frame(None, &mut button, &mut row, &mut rows);
         assert!(row.is_positive(), "the menu is still open");
+    }
+
+    #[test]
+    fn a_list_taller_than_the_window_scrolls_inside_it_under_the_bars() {
+        use egui::{Pos2, Rect, Vec2};
+        let ctx = egui::Context::default();
+        let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 400.0));
+        let names: Vec<String> = (0..40).map(|i| format!("Channel {i}")).collect();
+        let options: Vec<&str> = names.iter().map(String::as_str).collect();
+        let (button, popup) = (
+            std::cell::Cell::new(Rect::NOTHING),
+            std::cell::Cell::new(egui::Id::NULL),
+        );
+        let frame = |click: Option<Pos2>| {
+            let mut input = egui::RawInput {
+                screen_rect: Some(window),
+                ..Default::default()
+            };
+            if let Some(at) = click {
+                input.events.push(egui::Event::PointerMoved(at));
+                for pressed in [true, false] {
+                    input.events.push(egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    });
+                }
+            }
+            let mut output = ctx.run_ui(input, |ui| {
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(egui::Id::unique(crate::ui::MENUS_BELOW), 40.0_f32)
+                });
+                ui.add_space(150.0);
+                super::dropdown(ui, "channels", &options, 30);
+                button.set(ui.min_rect());
+                popup.set(ui.make_persistent_id("channels"));
+            });
+            output.textures_delta.clear();
+        };
+        frame(None);
+        let at = Pos2::new(button.get().left() + 10.0, button.get().bottom() - 10.0);
+        frame(Some(at));
+        for _ in 0..3 {
+            frame(None);
+        }
+        let shown = ctx
+            .memory(|m| m.area_rect(popup.get()))
+            .expect("the list opened");
+        assert!(shown.top() >= 40.0, "under the bars: {shown:?}");
+        assert!(
+            shown.bottom() <= window.bottom(),
+            "in the window: {shown:?}"
+        );
     }
 
     #[test]

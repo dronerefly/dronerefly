@@ -266,6 +266,7 @@ fn meta(about: &str, format: &str) -> LogMeta {
             model: text("Aircraft Model").map(|name| model(&name)),
             serial: text("Flight Controller Serial Number"),
             firmware: text("Aircraft Firmware"),
+            airframe: None,
         },
         remote: device("Remote Control"),
         cameras: device("Camera").into_iter().collect(),

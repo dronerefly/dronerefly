@@ -25,7 +25,7 @@ pub const NEW_LAYOUT: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::T);
 
 /// The version of what is saved: another one starts again from the default layouts
-const VERSION: u32 = 3;
+const VERSION: u32 = 1;
 
 /// A tab of the top bar and its panels
 #[derive(Clone, Serialize, Deserialize)]
@@ -1564,7 +1564,14 @@ mod tests {
         layouts.set_profile(Profile::Autopilot);
         assert_eq!(
             shown(&layouts),
-            ["Flight", "Battery", "Sensors", "PID tuning", "Data"]
+            [
+                "Flight",
+                "Battery",
+                "Sensors",
+                "PID tuning",
+                "Motors and power",
+                "Data"
+            ]
         );
         assert_eq!(layouts.active, layouts.shown()[0]);
         // Back to FPV: its PID tuning, not the autopilot's

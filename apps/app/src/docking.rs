@@ -454,21 +454,17 @@ impl Behavior<View> for Docking<'_> {
         let open = egui::Popup::is_id_open(ui.ctx(), add_id);
         let response = bar_button(ui, Icon::Add, "Add a panel here", open);
         ui.add_space(BAR_BUTTONS_PAD);
-        egui::Popup::menu(&response)
-            .id(add_id)
-            .gap(2.0)
-            .align(egui::RectAlign::BOTTOM_END)
-            .frame(widgets::popup_frame())
-            .show(|ui| {
-                let flight = self.viewer.session.flight().map(|f| &**f);
-                if let Some(pane) = catalog_menu(ui, &self.present, flight) {
-                    self.edits.push(if self.present.contains(&pane) {
-                        Edit::Show(pane)
-                    } else {
-                        Edit::Add { to: tile_id, pane }
-                    });
-                }
-            });
+        let popup = egui::Popup::menu(&response).id(add_id);
+        widgets::fitted_menu(popup, &response, true, |ui| {
+            let flight = self.viewer.session.flight().map(|f| &**f);
+            if let Some(pane) = catalog_menu(ui, &self.present, flight) {
+                self.edits.push(if self.present.contains(&pane) {
+                    Edit::Show(pane)
+                } else {
+                    Edit::Add { to: tile_id, pane }
+                });
+            }
+        });
     }
 
     fn simplification_options(&self) -> SimplificationOptions {
@@ -508,30 +504,24 @@ impl Behavior<View> for Docking<'_> {
 pub fn catalog_menu(ui: &mut Ui, present: &[Pane], flight: Option<&FlightLog>) -> Option<Pane> {
     let mut chosen = None;
     ui.set_width(220.0);
-    // Taller than a small window: it scrolls
-    let max_height = (ui.ctx().content_rect().height() - 120.0).max(200.0);
-    egui::ScrollArea::vertical()
-        .max_height(max_height)
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing = egui::Vec2::new(0.0, 2.0);
-            for (index, (group, panes)) in CATALOG.iter().enumerate() {
-                if index > 0 {
-                    ui.add_space(4.0);
-                }
-                widgets::menu_heading(ui, group);
-                for &pane in *panes {
-                    let checked = present.contains(&pane);
-                    let enabled = pane.has_data(flight);
-                    let row = ui.add_enabled_ui(enabled, |ui| {
-                        widgets::menu_row(ui, Some(pane.icon()), pane.title(), None, checked)
-                    });
-                    let row = row.inner.on_disabled_hover_text(NO_DATA);
-                    if row.clicked() {
-                        chosen = Some(pane);
-                    }
-                }
+    ui.spacing_mut().item_spacing = egui::Vec2::new(0.0, 2.0);
+    for (index, (group, panes)) in CATALOG.iter().enumerate() {
+        if index > 0 {
+            ui.add_space(4.0);
+        }
+        widgets::menu_heading(ui, group);
+        for &pane in *panes {
+            let checked = present.contains(&pane);
+            let enabled = pane.has_data(flight);
+            let row = ui.add_enabled_ui(enabled, |ui| {
+                widgets::menu_row(ui, Some(pane.icon()), pane.title(), None, checked)
+            });
+            let row = row.inner.on_disabled_hover_text(NO_DATA);
+            if row.clicked() {
+                chosen = Some(pane);
             }
-        });
+        }
+    }
     if chosen.is_some() {
         ui.close();
     }

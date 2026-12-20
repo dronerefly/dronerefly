@@ -1,18 +1,45 @@
 //! The shape of the aircraft, as its log tells it, and the controls that move on it: a flight
 //! controller's log names none of them, its channels and how they move tell them.
 
+use serde::{Deserialize, Serialize};
+
 use crate::{Angle, Channel, FlightLog, MotorChannel, Profile};
 
 /// The shape of an aircraft
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Airframe {
     /// Four rotors in X: a camera drone, an FPV quad, and any aircraft whose log says nothing
     /// of its shape
     #[default]
     Quad,
+    /// Six rotors in X: one on each side, two ahead and two behind
+    Hexa,
+    /// Eight rotors in X, each on its own arm
+    Octo,
+    /// Eight rotors on the four arms of an X, two on each, one over the other: an X8
+    OctoQuad,
     /// A flying wing in delta with a pusher propeller: the FPV wings, which INAV flies
     Wing,
 }
+
+/// Where a rotor of a multirotor is
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rotor {
+    /// Degrees clockwise from the nose to its arm
+    pub bearing: f64,
+    /// Whether it is the lower of two on the same arm
+    pub lower: bool,
+}
+
+/// Where the motors of each multirotor are, by their numbers from 1, as their flight
+/// controller numbers them: Betaflight's and INAV's quad, from the rear right; ArduPilot's, as
+/// its motor matrix lays out its frames in X, the uppers of an X8 first
+const BETAFLIGHT_QUAD: [f64; 4] = [135.0, 45.0, -135.0, -45.0];
+const ARDUPILOT_QUAD: [f64; 4] = [45.0, -135.0, -45.0, 135.0];
+const ARDUPILOT_HEXA: [f64; 6] = [90.0, -90.0, -30.0, 150.0, 30.0, -150.0];
+const ARDUPILOT_OCTO: [f64; 8] = [22.5, -157.5, 67.5, 157.5, -22.5, -112.5, -67.5, 112.5];
+const ARDUPILOT_OCTO_QUAD: [f64; 8] = [45.0, -45.0, -135.0, 135.0, -45.0, 45.0, 135.0, -135.0];
 
 /// A servo that moves a control surface, and which way
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,13 +65,48 @@ const FOLLOWS: f64 = 0.3;
 const SAMPLES: usize = 4000;
 
 impl FlightLog {
-    /// The shape of the aircraft: a flight controller's log with a single motor is a wing's
+    /// The shape of the aircraft, as its log tells it; else a flight controller's log with a
+    /// single motor is a wing's, and any other a quad's
     pub fn airframe(&self) -> Airframe {
+        if let Some(airframe) = self.meta.aircraft.airframe {
+            return airframe;
+        }
         let output = |motor| Channel::Motor(motor, MotorChannel::Output);
         if Profile::of(&self.meta) == Profile::Fpv && self.has(output(1)) && !self.has(output(2)) {
             Airframe::Wing
         } else {
             Airframe::Quad
+        }
+    }
+
+    /// Where each motor of a multirotor is, by its number from 1, when its flight controller's
+    /// numbering is known: Betaflight's and INAV's for a quad, ArduPilot's for the frames its
+    /// log names. None for any other, and for a wing, whose one motor pushes from behind.
+    pub fn rotors(&self) -> Option<Vec<Rotor>> {
+        let flat = |bearings: &[f64]| {
+            let rotor = |&bearing| Rotor {
+                bearing,
+                lower: false,
+            };
+            Some(bearings.iter().map(rotor).collect())
+        };
+        let named = self.meta.aircraft.airframe.is_some();
+        match (Profile::of(&self.meta), self.airframe()) {
+            (Profile::Fpv, Airframe::Quad) => flat(&BETAFLIGHT_QUAD),
+            (Profile::Autopilot, Airframe::Quad) if named => flat(&ARDUPILOT_QUAD),
+            (Profile::Autopilot, Airframe::Hexa) => flat(&ARDUPILOT_HEXA),
+            (Profile::Autopilot, Airframe::Octo) => flat(&ARDUPILOT_OCTO),
+            (Profile::Autopilot, Airframe::OctoQuad) => Some(
+                ARDUPILOT_OCTO_QUAD
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &bearing)| Rotor {
+                        bearing,
+                        lower: i >= 4,
+                    })
+                    .collect(),
+            ),
+            _ => None,
         }
     }
 
@@ -205,6 +267,30 @@ mod tests {
         // Both up as the controller pitches up, at 1.5 s
         let [left, right] = flight.elevons_at(1.5).unwrap();
         assert!(left > 0.0 && right > 0.0);
+    }
+
+    #[test]
+    fn the_motors_are_where_their_controller_numbers_them() {
+        // Betaflight's quad from the rear right
+        let quad = wing(4).rotors().unwrap();
+        assert_eq!(
+            quad.iter().map(|r| r.bearing).collect::<Vec<_>>(),
+            BETAFLIGHT_QUAD
+        );
+        // ArduPilot's X8 from the log's frame: its uppers first, each with its lower on the
+        // same arm
+        let mut flight = wing(4);
+        flight.meta.source.format = "ArduPilot log".into();
+        assert_eq!(flight.rotors(), None);
+        flight.meta.aircraft.airframe = Some(Airframe::OctoQuad);
+        let x8 = flight.rotors().unwrap();
+        assert_eq!(x8.len(), 8);
+        assert!(x8[..4].iter().all(|r| !r.lower) && x8[4..].iter().all(|r| r.lower));
+        let mut upper: Vec<f64> = x8[..4].iter().map(|r| r.bearing).collect();
+        let mut lower: Vec<f64> = x8[4..].iter().map(|r| r.bearing).collect();
+        upper.sort_by(f64::total_cmp);
+        lower.sort_by(f64::total_cmp);
+        assert_eq!(upper, lower);
     }
 
     #[test]

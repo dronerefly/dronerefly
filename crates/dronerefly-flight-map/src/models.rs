@@ -18,10 +18,75 @@ pub struct AircraftColors {
     pub edge: [u8; 4],
 }
 
-/// The arms of the frame, from the center to each motor, the front ones first: as in the
-/// attitude panel, in its units
-pub const MOTORS: [[f32; 2]; 4] = [[0.62, 0.62], [-0.62, 0.62], [-0.62, -0.62], [0.62, -0.62]];
-pub const PROPELLER: f32 = 0.34;
+/// The frame of a multirotor, in the units of the attitude panel: the bearing of each arm in
+/// degrees clockwise from the nose, how long they are from the middle, how wide its propellers
+/// are, and whether each arm has two, one over the other
+struct Layout {
+    arms: &'static [f32],
+    arm: f32,
+    propeller: f32,
+    coaxial: bool,
+}
+
+/// How high the propellers are over the arms, and the lower ones of a coaxial frame under them
+const PROPELLER_HEIGHT: f32 = 0.07;
+const LOWER_PROPELLER_HEIGHT: f32 = -0.08;
+
+/// The frame of an airframe: the quad's arms as long as the body is wide, more arms longer and
+/// their propellers narrower, so that they never meet. None for a wing.
+fn layout(airframe: Airframe) -> Option<Layout> {
+    let x4 = &[45.0, -45.0, -135.0, 135.0];
+    match airframe {
+        Airframe::Quad => Some(Layout {
+            arms: x4,
+            arm: 0.877,
+            propeller: 0.34,
+            coaxial: false,
+        }),
+        Airframe::Hexa => Some(Layout {
+            arms: &[30.0, -30.0, -90.0, -150.0, 150.0, 90.0],
+            arm: 0.92,
+            propeller: 0.38,
+            coaxial: false,
+        }),
+        Airframe::Octo => Some(Layout {
+            arms: &[22.5, -22.5, -67.5, -112.5, -157.5, 157.5, 112.5, 67.5],
+            arm: 1.0,
+            propeller: 0.34,
+            coaxial: false,
+        }),
+        Airframe::OctoQuad => Some(Layout {
+            arms: x4,
+            arm: 0.877,
+            propeller: 0.34,
+            coaxial: true,
+        }),
+        Airframe::Wing => None,
+    }
+}
+
+/// Where a rotor of a multirotor turns, on the arm at `bearing` degrees clockwise from the nose,
+/// the lower of a coaxial pair if `lower`: the middle of its propeller and how wide it is. None
+/// for a wing, or a bearing without an arm.
+pub fn rotor_place(airframe: Airframe, bearing: f64, lower: bool) -> Option<(Vec3, f32)> {
+    let layout = layout(airframe)?;
+    let bearing = bearing as f32;
+    let arm = layout.arms.iter().find(|&&arm| {
+        (arm - bearing)
+            .rem_euclid(360.0)
+            .min((bearing - arm).rem_euclid(360.0))
+            < 1.0
+    })?;
+    let (sin, cos) = arm.to_radians().sin_cos();
+    let height = match lower && layout.coaxial {
+        true => LOWER_PROPELLER_HEIGHT,
+        false => PROPELLER_HEIGHT,
+    };
+    Some((
+        [sin * layout.arm, cos * layout.arm, height],
+        layout.propeller,
+    ))
+}
 /// The body, front first, and where the camera's lens is on it
 const BODY: [[f32; 2]; 4] = [[0.2, 0.32], [-0.2, 0.32], [-0.22, -0.3], [0.22, -0.3]];
 pub const LENS: Vec3 = [0.0, 0.3, 0.08];
@@ -35,24 +100,44 @@ pub const PUSHER_RADIUS: f32 = 0.26;
 /// The aircraft of a frame as the attitude panel draws it, nose to the north (+y), about two
 /// units wide
 pub fn aircraft_mesh(airframe: Airframe, colors: AircraftColors) -> Mesh<SolidVertex> {
-    match airframe {
-        Airframe::Quad => quad_mesh(colors),
-        Airframe::Wing => wing_mesh(colors),
+    match layout(airframe) {
+        Some(layout) => multirotor_mesh(&layout, colors),
+        None => wing_mesh(colors),
     }
 }
 
-/// The quad in volumes as Rerun shows its model: an X frame of tubes with its front arms in
-/// their color, motors, propellers as translucent discs in a ring, and a body over the roots of
-/// the arms with the camera's gimbal under its nose
-fn quad_mesh(colors: AircraftColors) -> Mesh<SolidVertex> {
+/// A multirotor in volumes as Rerun shows its model: a frame of tubes with its front arms in
+/// their color, motors, propellers as translucent discs in a ring, a pair on each arm of a
+/// coaxial frame, and a body over the roots of the arms with the camera's gimbal under its nose
+fn multirotor_mesh(layout: &Layout, colors: AircraftColors) -> Mesh<SolidVertex> {
     let mut mesh = Mesh::default();
-    for (index, [x, y]) in MOTORS.into_iter().enumerate() {
-        let color = if index < 2 { colors.front } else { colors.rear };
+    let end = |bearing: f32, length: f32| {
+        let (sin, cos) = bearing.to_radians().sin_cos();
+        [sin * length, cos * length]
+    };
+    let ahead = |bearing: f32| bearing.abs() < 90.0;
+    let heights: &[f32] = match layout.coaxial {
+        true => &[PROPELLER_HEIGHT, LOWER_PROPELLER_HEIGHT],
+        false => &[PROPELLER_HEIGHT],
+    };
+    for &bearing in layout.arms {
+        let color = if ahead(bearing) {
+            colors.front
+        } else {
+            colors.rear
+        };
+        let [x, y] = end(bearing, layout.arm);
+        let [rx, ry] = end(bearing, 0.26);
         // From just inside the body, so that no arm goes through it: a painter that sorts
         // triangles, with no depth, can draw it right
-        add_tube(&mut mesh, [x * 0.3, y * 0.3, 0.0], [x, y, 0.0], 0.04, color);
+        add_tube(&mut mesh, [rx, ry, 0.0], [x, y, 0.0], 0.04, color);
         add_disc(&mut mesh, [x, y, 0.01], 0.07, 0.05, color);
-        add_ring(&mut mesh, [x, y, 0.07], PROPELLER, 0.022, color);
+        if layout.coaxial {
+            add_disc(&mut mesh, [x, y, -0.03], 0.07, 0.04, color);
+        }
+        for &z in heights {
+            add_ring(&mut mesh, [x, y, z], layout.propeller, 0.022, color);
+        }
     }
     // The body: its top and bottom, and its sides in the color of the outline
     let (top, bottom) = (0.1, -0.06);
@@ -88,9 +173,16 @@ fn quad_mesh(colors: AircraftColors) -> Mesh<SolidVertex> {
     // The gimbal, a ball under the nose
     add_ball(&mut mesh, [0.0, 0.3, -0.03], 0.075, colors.edge);
     // Last, so that what they cover is drawn first: the propellers, translucent
-    for (index, [x, y]) in MOTORS.into_iter().enumerate() {
-        let [r, g, b, _] = if index < 2 { colors.front } else { colors.rear };
-        add_flat_disc(&mut mesh, [x, y, 0.07], PROPELLER, [r, g, b, 40]);
+    for &bearing in layout.arms {
+        let [r, g, b, _] = if ahead(bearing) {
+            colors.front
+        } else {
+            colors.rear
+        };
+        let [x, y] = end(bearing, layout.arm);
+        for &z in heights {
+            add_flat_disc(&mut mesh, [x, y, z], layout.propeller, [r, g, b, 40]);
+        }
     }
     mesh
 }
@@ -698,6 +790,39 @@ mod tests {
     }
 
     #[test]
+    fn the_propellers_of_neighbouring_arms_never_meet() {
+        for airframe in [
+            Airframe::Quad,
+            Airframe::Hexa,
+            Airframe::Octo,
+            Airframe::OctoQuad,
+        ] {
+            let layout = layout(airframe).unwrap();
+            let places: Vec<_> = layout
+                .arms
+                .iter()
+                .map(|&b| rotor_place(airframe, f64::from(b), false).unwrap())
+                .collect();
+            for (i, (a, radius)) in places.iter().enumerate() {
+                for (b, _) in &places[i + 1..] {
+                    let apart = math::length(math::sub(*a, *b));
+                    assert!(apart > 2.0 * radius + 0.05, "{airframe:?}: {apart}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_rotor_is_at_the_end_of_its_arm() {
+        let (front_right, _) = rotor_place(Airframe::Quad, 45.0, false).unwrap();
+        assert!(math::length(math::sub(front_right, [0.62, 0.62, PROPELLER_HEIGHT])) < 0.01);
+        let (lower, _) = rotor_place(Airframe::OctoQuad, -135.0, true).unwrap();
+        assert!(lower[0] < 0.0 && lower[1] < 0.0 && lower[2] == LOWER_PROPELLER_HEIGHT);
+        assert!(rotor_place(Airframe::Hexa, 45.0, false).is_none());
+        assert!(rotor_place(Airframe::Wing, 0.0, false).is_none());
+    }
+
+    #[test]
     fn an_elevon_up_raises_its_trailing_edge_and_keeps_its_hinge() {
         for (side, sign) in [(Side::Left, -1.0), (Side::Right, 1.0)] {
             let up = elevon_placed(side, 1.0);
@@ -765,6 +890,9 @@ mod tests {
         for mesh in [
             aircraft_mesh(Airframe::Quad, colors),
             aircraft_mesh(Airframe::Wing, colors),
+            aircraft_mesh(Airframe::Hexa, colors),
+            aircraft_mesh(Airframe::Octo, colors),
+            aircraft_mesh(Airframe::OctoQuad, colors),
             elevon_mesh(colors, Side::Left),
             elevon_mesh(colors, Side::Right),
             camera_mesh([0, 0, 255, 255], 1.0),

@@ -14,7 +14,7 @@ use dronerefly_flight_map::models::{self, aircraft_mesh, camera_mesh};
 use dronerefly_flight_map::AircraftColors;
 use dronerefly_map::math::{self, Mat4};
 use dronerefly_map::{Mesh, SolidVertex};
-use dronerefly_model::{Airframe, Angle, Channel, Direction, FlightLog, MotorChannel, Profile};
+use dronerefly_model::{Airframe, Angle, Channel, Direction, FlightLog, MotorChannel, Rotor};
 
 use crate::theme;
 use crate::ui::hint::{self, Hint, Outline, Side};
@@ -40,6 +40,8 @@ struct Attitude {
     /// What each motor of the frame is asked for, in percent, by its number from 1; none when
     /// the log doesn't tell where they are
     pub motors: Vec<f64>,
+    /// Where each of those motors is on a multirotor; none on a wing, whose one motor pushes
+    pub rotors: Vec<Rotor>,
     /// How far a wing's elevons are turned, left then right, from -1 down to 1 up
     pub elevons: Option<[f64; 2]>,
 }
@@ -125,30 +127,21 @@ fn attitude_at(flight: &FlightLog, t: f64) -> Option<Attitude> {
         recording: flight.recording_at(t).is_some(),
         airframe: flight.airframe(),
         motors: motors_at(flight, t).unwrap_or_default(),
+        rotors: flight.rotors().unwrap_or_default(),
         elevons: flight.elevons_at(t),
     })
 }
 
-/// Where each motor of a quad in X is, by its number from 1, as Betaflight and INAV number
-/// them: the rear right, the front right, the rear left, the front left. In the units of the
-/// aircraft's model, whose arms end there.
-const QUAD_X: [[f32; 2]; 4] = [
-    models::MOTORS[3],
-    models::MOTORS[0],
-    models::MOTORS[2],
-    models::MOTORS[1],
-];
-
-/// What the motors of a quad or a wing are asked for at a time, from a flight controller's log
-/// only: another numbers its motors its own way, and a frame of other than four motors, or one
-/// for a wing, has them elsewhere
+/// What the motors are asked for at a time, by their numbers from 1: those of a multirotor
+/// whose controller's numbering is known, and a wing's. None for any other, or with more motors
+/// than its frame has.
 fn motors_at(flight: &FlightLog, t: f64) -> Option<Vec<f64>> {
     let output = |motor| Channel::Motor(motor, MotorChannel::Output);
     let count = match flight.airframe() {
         Airframe::Wing => 1,
-        Airframe::Quad => 4,
+        _ => u8::try_from(flight.rotors()?.len()).ok()?,
     };
-    if Profile::of(&flight.meta) != Profile::Fpv || flight.has(output(count + 1)) {
+    if flight.has(output(count + 1)) {
         return None;
     }
     (1..=count)
@@ -189,8 +182,8 @@ const OBSTACLE_CLOSE: f64 = 4.0;
 /// The drawing small over the map, a disc in `rect`, kept to what reads at that size:
 /// a flat compass, seen from above and turned so that the heading points up, its cardinal points
 /// and ticks inside its rim and the home on it; the aircraft in the middle, seen from behind as
-/// in the panel, without the gimbal's camera, which the map shows. Nothing when the log has no
-/// attitude.
+/// in the panel, without its motors' arcs nor the gimbal's camera, which the map shows.
+/// Nothing when the log has no attitude.
 pub fn overlay(ui: &Ui, rect: Rect, flight: &FlightLog, t: f64, obstacles: bool) {
     let Some(attitude) = attitude_at(flight, t) else {
         return;
@@ -259,7 +252,8 @@ pub fn overlay(ui: &Ui, rect: Rect, flight: &FlightLog, t: f64, obstacles: bool)
         &Attitude {
             gimbal: None,
             motors: Vec::new(),
-            ..attitude
+            rotors: Vec::new(),
+            ..attitude.clone()
         },
     );
     // The nearest obstacle on each side, an arc on the rim: amber within 10 m, red within 4 m,
@@ -542,7 +536,8 @@ fn aircraft(painter: &Painter, view: &View, attitude: &Attitude) {
     // cut its slices would not meet exactly, and the smoothing would draw the seams
     for (motor, &output) in (1..).zip(&attitude.motors) {
         let mut own = Vec::new();
-        let mesh = motor_mesh(attitude.airframe, motor, output);
+        let rotor = attitude.rotors.get(usize::from(motor) - 1).copied();
+        let mesh = motor_mesh(attitude.airframe, motor, output, rotor);
         add_triangles(&mut own, view, &mesh, &tilt, false);
         let nearest = own.iter().map(|t| t.0).fold(f32::INFINITY, f32::min);
         triangles.extend(
@@ -559,33 +554,52 @@ fn aircraft(painter: &Painter, view: &View, attitude: &Attitude) {
 
 /// What a motor, numbered from 1, is asked for, as Betaflight shows it: over its propeller, an
 /// arc filled as far as its output in percent, in the motor's color in the charts; the rest left
-/// empty, the arm and the motor seen through it. A quad's from the front, clockwise seen from
-/// above, just over the propeller; the wing's from the top, clockwise seen from behind, just
-/// behind it. Flat, unlit, inside the propeller's ring. Nothing at rest.
-fn motor_mesh(airframe: Airframe, motor: u8, output: f64) -> Mesh<SolidVertex> {
+/// empty, the arm and the motor seen through it. A multirotor's from the front, clockwise seen
+/// from above, just over the propeller; the wing's from the top, clockwise seen from behind,
+/// just behind it. Flat, unlit, inside the propeller's ring. The two motors of an arm of an X8
+/// share the upper propeller's disc, seen from above: the upper one its middle, the lower one a
+/// band around it. Nothing at rest, nor for a motor whose place isn't known.
+fn motor_mesh(
+    airframe: Airframe,
+    motor: u8,
+    output: f64,
+    rotor: Option<Rotor>,
+) -> Mesh<SolidVertex> {
     const STEPS: f32 = 48.0;
     let mut mesh = Mesh::default();
     let share = (output / 100.0) as f32;
     if share <= 0.0 {
         return mesh;
     }
-    // Its middle, and a point at an angle round it from where it starts
-    let (center, radius): ([f32; 3], f32) = match airframe {
-        Airframe::Quad => {
-            let [x, y] = QUAD_X[usize::from(motor - 1)];
-            ([x, y, 0.08], models::PROPELLER - 0.03)
-        }
-        Airframe::Wing => {
+    // Its middle, the radii between which it fills, and a point at an angle round it from where
+    // it starts, that far from the middle
+    let (center, inner, outer, upright) = match (airframe, rotor) {
+        (Airframe::Wing, _) => {
             let [x, y, z] = models::PUSHER;
-            ([x, y - 0.02, z], models::PUSHER_RADIUS - 0.025)
+            ([x, y - 0.02, z], 0.0, models::PUSHER_RADIUS - 0.025, true)
         }
+        (_, Some(rotor)) => {
+            let Some((center, radius)) = models::rotor_place(airframe, rotor.bearing, false) else {
+                return mesh;
+            };
+            let [x, y, z] = center;
+            let radius = radius - 0.03;
+            let coaxial = airframe == Airframe::OctoQuad;
+            let (inner, outer) = match (coaxial, rotor.lower) {
+                (false, _) => (0.0, radius),
+                (true, false) => (0.0, radius * 0.5),
+                (true, true) => (radius * 0.6, radius),
+            };
+            ([x, y, z + 0.01], inner, outer, false)
+        }
+        (_, None) => return mesh,
     };
-    let around = |angle: f32| {
+    let around = |angle: f32, length: f32| {
         let (sin, cos) = angle.sin_cos();
         let [x, y, z] = center;
-        match airframe {
-            Airframe::Quad => [x + sin * radius, y + cos * radius, z],
-            Airframe::Wing => [x + sin * radius, y, z + cos * radius],
+        match upright {
+            false => [x + sin * length, y + cos * length, z],
+            true => [x + sin * length, y, z + cos * length],
         }
     };
     let color = rgba(theme::hue(super::charts::motor_hue(motor)));
@@ -596,13 +610,26 @@ fn motor_mesh(airframe: Airframe, motor: u8, output: f64) -> Mesh<SolidVertex> {
     };
     let to = std::f32::consts::TAU * share;
     let steps = (STEPS * share).ceil().max(1.0) as u32;
-    mesh.vertices.push(vertex(center));
-    for i in 0..=steps {
-        mesh.vertices
-            .push(vertex(around(to * i as f32 / steps as f32)));
-    }
-    for i in 0..steps {
-        mesh.indices.extend([0, 1 + i, 2 + i]);
+    // A fan from the middle, or a band of quads between the two radii
+    if inner <= 0.0 {
+        mesh.vertices.push(vertex(center));
+        for i in 0..=steps {
+            mesh.vertices
+                .push(vertex(around(to * i as f32 / steps as f32, outer)));
+        }
+        for i in 0..steps {
+            mesh.indices.extend([0, 1 + i, 2 + i]);
+        }
+    } else {
+        for i in 0..=steps {
+            let angle = to * i as f32 / steps as f32;
+            mesh.vertices.push(vertex(around(angle, inner)));
+            mesh.vertices.push(vertex(around(angle, outer)));
+        }
+        for i in 0..steps {
+            let k = 2 * i;
+            mesh.indices.extend([k, k + 1, k + 3, k, k + 3, k + 2]);
+        }
     }
     mesh
 }

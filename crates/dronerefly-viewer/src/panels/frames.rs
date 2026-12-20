@@ -39,7 +39,6 @@ const CELL_PAD: f32 = 10.0;
 const MIN_COLUMN: f32 = 64.0;
 const TIME_COLUMN: f32 = 78.0;
 const COLUMNS_MENU_WIDTH: f32 = 260.0;
-const COLUMNS_MENU_HEIGHT: f32 = 380.0;
 /// How wide the grip on a column's edge is, in the header
 const GRIP: f32 = 8.0;
 /// The id of the time's column among the widths
@@ -632,59 +631,52 @@ fn columns_menu(
     flight: &FlightLog,
     shown: &[Channel],
 ) {
-    egui::Popup::menu(response)
-        .gap(2.0)
+    let popup = egui::Popup::menu(response)
         .width(COLUMNS_MENU_WIDTH)
-        .align(egui::RectAlign::BOTTOM_START)
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .frame(widgets::popup_frame())
-        .show(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
-            let mut channels: Vec<Channel> = flight
-                .channels()
-                .filter(|&c| has_values(flight, c) && table.has(c))
-                .collect();
-            channels.sort();
-            let mut toggled = None;
-            egui::ScrollArea::vertical()
-                .max_height(COLUMNS_MENU_HEIGHT)
-                .show(ui, |ui| {
-                    let mut last = None;
-                    for channel in channels {
-                        let group = group(channel);
-                        if last != Some(group) {
-                            // A line between the groups, then the group's name
-                            if last.is_some() {
-                                ui.add_space(4.0);
-                                widgets::menu_separator(ui);
-                            }
-                            widgets::menu_heading(ui, group);
-                            last = Some(group);
-                        }
-                        let checked = shown.contains(&channel);
-                        if check_row(ui, &channel.label(), checked).clicked() {
-                            toggled = Some(channel);
-                        }
-                    }
-                });
-            widgets::menu_separator(ui);
-            let defaults = options.columns.is_some();
-            ui.add_enabled_ui(defaults, |ui| {
-                if widgets::menu_row(ui, None, "Default columns", None, false).clicked() {
-                    options.columns = None;
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    widgets::fitted_menu(popup, response, false, |ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
+        let mut channels: Vec<Channel> = flight
+            .channels()
+            .filter(|&c| has_values(flight, c) && table.has(c))
+            .collect();
+        channels.sort();
+        let mut toggled = None;
+        let mut last = None;
+        for channel in channels {
+            let group = group(channel);
+            if last != Some(group) {
+                // A line between the groups, then the group's name
+                if last.is_some() {
+                    ui.add_space(4.0);
+                    widgets::menu_separator(ui);
                 }
-            });
-            if let Some(channel) = toggled {
-                let mut columns = shown.to_vec();
-                match columns.iter().position(|&c| c == channel) {
-                    Some(index) => {
-                        columns.remove(index);
-                    }
-                    None => columns.push(channel),
-                }
-                options.set_columns(&columns);
+                widgets::menu_heading(ui, group);
+                last = Some(group);
+            }
+            let checked = shown.contains(&channel);
+            if check_row(ui, &channel.label(), checked).clicked() {
+                toggled = Some(channel);
+            }
+        }
+        widgets::menu_separator(ui);
+        let defaults = options.columns.is_some();
+        ui.add_enabled_ui(defaults, |ui| {
+            if widgets::menu_row(ui, None, "Default columns", None, false).clicked() {
+                options.columns = None;
             }
         });
+        if let Some(channel) = toggled {
+            let mut columns = shown.to_vec();
+            match columns.iter().position(|&c| c == channel) {
+                Some(index) => {
+                    columns.remove(index);
+                }
+                None => columns.push(channel),
+            }
+            options.set_columns(&columns);
+        }
+    });
 }
 
 /// A row of the menu of the columns: a box, checked when the column shows, and its name

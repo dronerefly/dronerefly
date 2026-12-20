@@ -65,6 +65,7 @@ impl Template {
                 Template::Battery,
                 Template::Sensors,
                 Template::Tuning,
+                Template::Motors,
                 Template::Data,
             ],
             Profile::Other => &[Template::Flight, Template::Trajectory, Template::Data],

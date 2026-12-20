@@ -338,6 +338,15 @@ impl Part {
         }
     }
 
+    /// A name and its value, of no line: what a map shows
+    pub fn named(name: impl Into<String>, value: impl Into<String>) -> Self {
+        Part {
+            dot: None,
+            name: name.into(),
+            value: value.into(),
+        }
+    }
+
     /// Text of no line, as a unit
     pub fn plain(text: impl Into<String>) -> Self {
         Part {

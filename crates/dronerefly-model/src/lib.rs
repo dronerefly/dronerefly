@@ -42,7 +42,7 @@ mod traveled;
 pub mod tuning;
 pub mod typed;
 
-pub use airframe::{Airframe, Elevon, Elevons};
+pub use airframe::{Airframe, Elevon, Elevons, Rotor};
 use build::Streams;
 pub use channel::*;
 pub use data::*;

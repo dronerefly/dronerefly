@@ -122,6 +122,7 @@ fn meta(table: &Table, format: &str) -> LogMeta {
             },
             serial: text("flycontrollerserialnumber"),
             firmware: None,
+            airframe: None,
         },
         remote: Device {
             serial: text("remoteserialnumber"),

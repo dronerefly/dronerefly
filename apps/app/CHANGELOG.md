@@ -139,3 +139,10 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - Attitude of an FPV quad: over each propeller, what its motor is asked for as an arc filled clockwise from the front, in the motor's color in the charts, as Betaflight shows it, the arm and the motor seen through the rest; the attitude in Motors and power, above the voltage
 - Attitude of an FPV wing: a log with a single motor draws a delta wing with its pusher propeller, in the panel and on the 3D map, the motor's arc on the propeller filled clockwise from the top
 - Elevons of an FPV wing: the servos that move them found from how they follow the controller's roll and pitch, which is left, which is right and which way each goes up, and the elevons turned about their hinges in the attitude and on the 3D map
+- Hexa, octo and X8 of ArduPilot: their shape from the log's frame, drawn in the attitude and on the 3D map, each motor's arc on its propeller as ArduPilot numbers them, an X8's upper motor in the middle of its arm's disc and the lower one in a band around it; an ArduPilot quad in X gets its motors' arcs too
+- Motors and power for ArduPilot too, between PID tuning and Data
+- An empty panel's message wraps to the panel's width, each line centered
+- Spectrum analyzer: the kind of analysis first, then the channel, among those that kind can analyse (the axes with a gyro and a setpoint for Error vs setpoint), each kind keeping its own
+- Dropdowns and menus stay in the window, under the top bar and its window buttons: under their button, else over it, else down the whole height of the window, scrolled when taller, the current choice in sight
+- Spectrum analyzer: the frequencies zoom by a drag of their axis, the map moves by a drag of it, a double click shows them all; the map's colors scale on the frequencies shown
+- Spectrum analyzer: the map's frequency marks follow the zoom as the charts' do, fading in and out; its gain in a slider over the scale of its colors at the right of its legend, in place of the menu's (of the density, where white is), double clicked back

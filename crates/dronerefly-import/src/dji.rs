@@ -1341,6 +1341,7 @@ fn meta(log: &DJILog, frames: &[Frame]) -> LogMeta {
             model: model(&details.product_type),
             serial: serial(|f| &f.serial.aircraft).or_else(|| serial_number(&details.aircraft_sn)),
             firmware: firmware(|f| &f.firmware.aircraft),
+            airframe: None,
         },
         remote: Device {
             model: None,

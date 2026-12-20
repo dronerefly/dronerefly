@@ -160,6 +160,7 @@ fn meta(message: &Value, format: &str) -> LogMeta {
             model,
             serial: text(&aircraft["serial_number"]),
             firmware: text(&aircraft["firmware_version"]),
+            airframe: None,
         },
         cameras: payload
             .iter()

@@ -1,7 +1,7 @@
 use chrono::{DateTime, FixedOffset, Offset, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::BatteryId;
+use crate::{Airframe, BatteryId};
 
 /// What a log says once rather than over time
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -93,6 +93,9 @@ pub struct Aircraft {
     pub model: Option<String>,
     pub serial: Option<String>,
     pub firmware: Option<String>,
+    /// Its shape, when its log names it
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub airframe: Option<Airframe>,
 }
 
 /// A remote controller, a camera or a gimbal

@@ -125,8 +125,8 @@ const ERROR_GROUPS: usize = 10;
 #[serde(default)]
 pub struct AnalyserOptions {
     pub kind: Kind,
-    /// The channel analysed, by its id
-    pub channel: String,
+    /// The channel analysed by each kind, by its id: each keeps its own
+    pub channels: HashMap<Kind, String>,
     pub overlay: Overlay,
     /// The power spectral density's segments, as a power of two
     pub segment: u32,
@@ -147,7 +147,7 @@ impl Default for AnalyserOptions {
     fn default() -> Self {
         AnalyserOptions {
             kind: Kind::default(),
-            channel: Channel::Rate(Angle::Roll).id(),
+            channels: HashMap::new(),
             overlay: Overlay::default(),
             segment: DENSITY_SEGMENT,
             hann: true,
@@ -256,6 +256,31 @@ fn channels(flight: &FlightLog) -> Vec<Channel> {
     channels
 }
 
+/// The channels that a kind of analysis can be of, among those the flight has: the gyro of
+/// each axis with a setpoint for the error against it, which is of the axis only, else any
+fn choices(flight: &FlightLog, kind: Kind, available: &[Channel]) -> Vec<Channel> {
+    match kind {
+        Kind::ErrorBySetpoint => [Angle::Roll, Angle::Pitch, Angle::Yaw]
+            .into_iter()
+            .filter(|&axis| available.contains(&Channel::Rate(axis)))
+            .filter(|&axis| flight.has(Channel::RateSetpoint(axis)))
+            .map(Channel::Rate)
+            .collect(),
+        _ => available.to_vec(),
+    }
+}
+
+/// How a choice of the menu of channels reads: the axis alone for the error against the
+/// setpoint
+fn choice_label(kind: Kind, channel: Channel) -> String {
+    match (kind, axis_of(channel)) {
+        (Kind::ErrorBySetpoint, Some(Angle::Roll)) => "Roll".into(),
+        (Kind::ErrorBySetpoint, Some(Angle::Pitch)) => "Pitch".into(),
+        (Kind::ErrorBySetpoint, Some(Angle::Yaw)) => "Yaw".into(),
+        _ => channel.label(),
+    }
+}
+
 /// The axis of a channel of one: its error is that of the axis
 fn axis_of(channel: Channel) -> Option<Angle> {
     match channel {
@@ -325,27 +350,30 @@ pub(crate) fn ui(
     requests: &mut Vec<(ViewId, Request)>,
 ) {
     let available = channels(flight);
-    let channel = Channel::from_id(&options.channel)
-        .filter(|c| available.contains(c))
+    let choices = choices(flight, options.kind, &available);
+    let channel = (options.channels.get(&options.kind))
+        .and_then(|id| Channel::from_id(id))
+        .filter(|c| choices.contains(c))
         .or_else(|| {
-            available
+            choices
                 .iter()
                 .copied()
                 .find(|c| *c == Channel::Rate(Angle::Roll))
         })
-        .or_else(|| available.first().copied());
-    let Some(channel) = channel else {
-        widgets::placeholder(
-            ui,
-            crate::ui::icons::Icon::Chart,
-            "Spectrum analyzer",
-            "This flight has no channel to analyse",
-        );
-        return;
-    };
+        .or_else(|| choices.first().copied());
     // As tight as the charts': the menus, the figures, the plot
     ui.spacing_mut().item_spacing.y = 2.0;
-    controls(ui, view, id, options, flight, channel, &available, requests);
+    controls(
+        ui, view, id, options, flight, channel, &choices, &available, requests,
+    );
+    let Some(channel) = channel else {
+        let why = match options.kind {
+            Kind::ErrorBySetpoint => "This log has no gyro and setpoint on any axis",
+            _ => "This flight has no channel to analyse",
+        };
+        widgets::placeholder(ui, crate::ui::icons::Icon::Chart, "Spectrum analyzer", why);
+        return;
+    };
 
     let compared: Vec<Channel> = match options.kind.has_curves() {
         true => (options.compared.iter())
@@ -380,7 +408,7 @@ pub(crate) fn ui(
         .collect();
     match worked {
         Worked::Curves(curves) => draw_curves(ui, options, &curves, &imported, &filters),
-        Worked::Map(map) => draw_map(ui, options, channel, &map, &filters),
+        Worked::Map(map) => draw_map(ui, id, options, channel, &map, &filters),
         Worked::Error(error, axis) => draw_error(ui, &error, axis),
         Worked::Nothing(why) => {
             widgets::placeholder(ui, crate::ui::icons::Icon::Chart, "Spectrum analyzer", why);
@@ -439,7 +467,8 @@ fn controls(
     id: ViewId,
     options: &mut AnalyserOptions,
     flight: &FlightLog,
-    channel: Channel,
+    channel: Option<Channel>,
+    choices: &[Channel],
     available: &[Channel],
     requests: &mut Vec<(ViewId, Request)>,
 ) {
@@ -448,13 +477,8 @@ fn controls(
     let row = egui::Layout::left_to_right(egui::Align::Center);
     ui.allocate_ui_with_layout(size, row, |ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        // What is analysed and how, changed often: in sight
-        let labels: Vec<String> = available.iter().map(Channel::label).collect();
-        let names: Vec<&str> = labels.iter().map(String::as_str).collect();
-        let at = available.iter().position(|c| *c == channel).unwrap_or(0);
-        if let Some(i) = widgets::dropdown(ui, "analyser channel", &names, at) {
-            options.channel = available[i].id();
-        }
+        // How it is analysed and of what, changed often: in sight. Of what among what that
+        // kind can be of, kept for each kind.
         let kinds: Vec<&str> = KINDS.iter().map(|(_, name)| *name).collect();
         let at = KINDS
             .iter()
@@ -462,6 +486,16 @@ fn controls(
             .unwrap_or(0);
         if let Some(i) = widgets::dropdown(ui, "analyser kind", &kinds, at) {
             options.kind = KINDS[i].0;
+        }
+        if let Some(channel) = channel {
+            let labels: Vec<String> = (choices.iter())
+                .map(|c| choice_label(options.kind, *c))
+                .collect();
+            let names: Vec<&str> = labels.iter().map(String::as_str).collect();
+            let at = choices.iter().position(|c| *c == channel).unwrap_or(0);
+            if let Some(i) = widgets::dropdown(ui, "analyser channel", &names, at) {
+                options.channels.insert(options.kind, choices[i].id());
+            }
         }
         // The rest, set once, in the menu at the right
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -496,7 +530,7 @@ fn settings(
     id: ViewId,
     options: &mut AnalyserOptions,
     flight: &FlightLog,
-    channel: Channel,
+    channel: Option<Channel>,
     available: &[Channel],
     requests: &mut Vec<(ViewId, Request)>,
 ) {
@@ -552,14 +586,6 @@ fn settings(
                 (options.min_db, options.max_db) = (min, max);
                 options.limit_db = limit.clamp(min, max);
             }
-            Kind::FrequencyByThrottle | Kind::FrequencyByRpm => value_row(ui, "Gain", |ui| {
-                ui.add(
-                    egui::DragValue::new(&mut options.gain)
-                        .range(0.1..=10.0)
-                        .speed(0.02)
-                        .fixed_decimals(1),
-                );
-            }),
             _ => {}
         }
         if !options.kind.has_curves() {
@@ -570,7 +596,7 @@ fn settings(
             egui::ScrollArea::vertical()
                 .max_height(360.0)
                 .show(ui, |ui| {
-                    for other in available.iter().filter(|c| **c != channel) {
+                    for other in available.iter().filter(|c| Some(**c) != channel) {
                         let id = other.id();
                         let on = options.compared.contains(&id);
                         let full = options.compared.len() >= CURVES - 1;
@@ -731,6 +757,7 @@ fn draw_curves(
         .default_x_bounds(0.0, top)
         .default_y_bounds(floor, ceiling)
         .allow_scroll(false)
+        .allow_axis_zoom_drag([true, false])
         .show_background(false)
         .grid_color(theme::line())
         .grid_spacing(egui::Rangef::new(14.0, 120.0))
@@ -897,7 +924,8 @@ pub(super) fn blur(rows: &[Vec<f64>], background: f64) -> Vec<Vec<f64>> {
 /// smoothed between the cells, the filters and the motors' harmonics over it
 fn draw_map(
     ui: &mut Ui,
-    options: &AnalyserOptions,
+    id: ViewId,
+    options: &mut AnalyserOptions,
     channel: Channel,
     map: &VersusMap,
     filters: &[Filter],
@@ -907,7 +935,8 @@ fn draw_map(
     let top = top(map.rate);
     let pieces: usize = map.pieces.iter().sum();
     let mut detail = format!(
-        "{:.0} records a second, {pieces} pieces of 0.3 s, blurred by a cell each way",
+        "{:.0} records a second, {pieces} pieces of 0.3 s, blurred by a cell each way\nDrag \
+         the frequencies under the map to zoom, the map to move; a double click shows them all",
         map.rate
     );
     if map.versus == Versus::Rpm {
@@ -922,25 +951,59 @@ fn draw_map(
         Versus::Throttle => "by throttle %",
         Versus::Rpm => "by motor Hz",
     };
-    readout(
+    // The legend, and the gain at the right of its line
+    let row = ui.cursor().top();
+    let right = ui.max_rect().right();
+    ui.scope(|ui| {
+        ui.set_max_width((ui.available_width() - GAIN_WIDTH - 12.0).max(40.0));
+        readout(
+            ui,
+            &[
+                // No line on a map: no dot
+                Part::named(channel.label(), format!("{measure} {rows}")),
+            ],
+            &detail,
+        );
+    });
+    let slider = Rect::from_min_size(
+        Pos2::new(right - GAIN_WIDTH - 4.0, row),
+        Vec2::new(GAIN_WIDTH, 14.0),
+    );
+    gain_slider(
         ui,
-        &[
-            Part::of(theme::hue(CURVE_HUES[0]), channel.label(), ""),
-            Part::plain(format!("{measure} {rows}")),
-        ],
-        &detail,
+        slider,
+        ui.scope_id().with(("analyser gain", id)),
+        density,
+        options,
     );
     let height = ui.available_height().max(60.0);
     let (rect, response) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), height),
-        egui::Sense::hover(),
+        egui::Sense::click_and_drag(),
     );
     let painter = ui.painter_at(rect);
     let font = theme::mono(10.0);
+    // The rows' scale down the left side, as wide as its labels; the map to the right edge,
+    // under the gain
+    let row_unit = match map.versus {
+        Versus::Throttle => "%",
+        Versus::Rpm => " Hz",
+    };
+    let row_labels: Vec<(f64, String)> = (0..=4)
+        .map(|k| map.low + (map.high - map.low) * f64::from(k) / 4.0)
+        .map(|level| (level, format!("{level:.0}{row_unit}")))
+        .collect();
+    let gutter = (row_labels.iter())
+        .map(|(_, text)| {
+            let galley = painter.layout_no_wrap(text.clone(), font.clone(), Color32::PLACEHOLDER);
+            galley.size().x
+        })
+        .fold(0.0, f32::max);
     let area = Rect::from_min_max(
-        Pos2::new(rect.left() + 46.0, rect.top() + 2.0),
+        Pos2::new(rect.left() + gutter + 4.0, rect.top() + 2.0),
         Pos2::new(rect.right() - 4.0, rect.bottom() - 16.0),
     );
+    let (low_hz, high_hz) = frequencies_shown(ui, &response, area, top);
     painter.rect_filled(area, 0.0, Color32::BLACK);
     let bins = map
         .frequencies
@@ -951,35 +1014,42 @@ fn draw_map(
     let background = if density { options.min_db } else { 0.0 };
     let rows: Vec<Vec<f64>> = map.rows.iter().map(|row| row[..bins].to_vec()).collect();
     let rows = blur(&rows, background);
+    // The brightest of the frequencies shown, white
     let reference = match density {
         true => 1.0,
         false => {
-            let most = rows.iter().flatten().fold(0.0f64, |m, v| m.max(*v));
+            let shown = |c: &usize| (low_hz..=high_hz).contains(&map.frequencies[*c]);
+            let most = (rows.iter())
+                .flat_map(|row| (0..row.len()).filter(shown).map(|c| row[c]))
+                .fold(0.0f64, f64::max);
             most.max(1e-12)
         }
     };
-    let shade = |v: f64| -> Color32 {
-        let level = match density {
+    // How far up the scale a value is, from black at 0 to white at 1
+    let (min_db, max_db, limit_db, gain) = (
+        options.min_db,
+        options.max_db,
+        options.limit_db,
+        options.gain,
+    );
+    let shade_level = move |v: f64| -> f64 {
+        match density {
             true => {
-                let v = if v < options.limit_db {
-                    options.min_db
-                } else {
-                    v
-                };
-                (v - options.min_db) / (options.max_db - options.min_db)
+                let v = if v < limit_db { min_db } else { v };
+                (v - min_db) / (max_db - min_db)
             }
-            false => v / reference * options.gain,
-        };
-        heat(level)
+            false => v / reference * gain,
+        }
     };
+    let shade = |v: f64| heat(shade_level(v));
     // A vertex at each cell's middle, colors blended between them
-    let x_of = |f: f64| area.left() + area.width() * (f / top) as f32;
+    let x_of = |f: f64| area.left() + area.width() * ((f - low_hz) / (high_hz - low_hz)) as f32;
     let row_height = area.height() / VERSUS_ROWS as f32;
     let y_of_row = |r: f32| area.bottom() - (r + 0.5) * row_height;
     let mut mesh = egui::Mesh::default();
     for (r, row) in rows.iter().enumerate() {
         for (c, value) in row.iter().enumerate() {
-            let x = x_of(map.frequencies[c]).min(area.right());
+            let x = x_of(map.frequencies[c]);
             mesh.colored_vertex(Pos2::new(x, y_of_row(r as f32)), shade(*value));
         }
     }
@@ -993,42 +1063,22 @@ fn draw_map(
     }
     painter.with_clip_rect(area).add(mesh);
     // The rows' scale down the left side, the frequencies under
-    let row_unit = match map.versus {
-        Versus::Throttle => "%",
-        Versus::Rpm => " Hz",
-    };
     let y_of = |level: f64| {
         area.bottom() - area.height() * ((level - map.low) / (map.high - map.low)) as f32
     };
-    for k in 0..=4 {
-        let level = map.low + (map.high - map.low) * f64::from(k) / 4.0;
+    for (level, text) in row_labels {
         painter.text(
             Pos2::new(
                 area.left() - 4.0,
                 y_of(level).clamp(area.top() + 6.0, area.bottom() - 6.0),
             ),
             egui::Align2::RIGHT_CENTER,
-            format!("{level:.0}{row_unit}"),
+            text,
             font.clone(),
             theme::ink_3(),
         );
     }
-    let marks = (area.width() / 80.0).clamp(2.0, 8.0) as usize;
-    for k in 0..=marks {
-        let f = top * k as f64 / marks as f64;
-        let align = match k {
-            0 => egui::Align2::LEFT_TOP,
-            _ if k == marks => egui::Align2::RIGHT_TOP,
-            _ => egui::Align2::CENTER_TOP,
-        };
-        painter.text(
-            Pos2::new(x_of(f), area.bottom() + 2.0),
-            align,
-            format!("{f:.0} Hz"),
-            font.clone(),
-            theme::ink_3(),
-        );
-    }
+    frequency_marks(&painter, area, low_hz, high_hz, &font);
     // The motors' frequency and its harmonics on the map by their speed: where the noise of
     // each is
     if map.versus == Versus::Rpm {
@@ -1081,7 +1131,7 @@ fn draw_map(
             FilterKind::MotorNotch => {}
         }
         let x = x_of(filter.hz);
-        if x < area.right() - 20.0 {
+        if x > area.left() && x < area.right() - 20.0 {
             clipped.text(
                 Pos2::new(x + 3.0, area.top() + 4.0 + row as f32 * 12.0),
                 egui::Align2::LEFT_TOP,
@@ -1099,7 +1149,7 @@ fn draw_map(
     );
     // What is under the pointer: the frequency, the row, the cell
     if let Some(pointer) = response.hover_pos().filter(|p| area.contains(*p)) {
-        let f = f64::from((pointer.x - area.left()) / area.width()) * top;
+        let f = low_hz + f64::from((pointer.x - area.left()) / area.width()) * (high_hz - low_hz);
         let level =
             map.low + f64::from((area.bottom() - pointer.y) / area.height()) * (map.high - map.low);
         let column = map.frequencies.partition_point(|x| *x < f).min(bins - 1);
@@ -1137,6 +1187,218 @@ fn draw_map(
             Color32::WHITE,
         );
     }
+}
+
+/// How wide the gain of a map is, at the right of its legend
+const GAIN_WIDTH: f32 = 96.0;
+/// How far the density's white goes, in dB, from the darkest to the brightest
+const WHITE_DB: (f64, f64) = (60.0, -50.0);
+
+/// The gain of a map's colors in a slider over their scale, black on the left to white on
+/// the right: further right, brighter. Of the amplitude, its gain, from a tenth to ten times;
+/// of the density, where white is, black as far under it as it was. Set by a click or a drag on
+/// it, back to its default on a double click.
+fn gain_slider(ui: &Ui, rect: Rect, id: egui::Id, density: bool, options: &mut AnalyserOptions) {
+    const HANDLE: Vec2 = Vec2::new(5.0, 14.0);
+    let defaults = AnalyserOptions::default();
+    let (from, to) = (0.1f64.ln(), 10f64.ln());
+    let at = match density {
+        true => (options.max_db - WHITE_DB.0) / (WHITE_DB.1 - WHITE_DB.0),
+        false => (options.gain.ln() - from) / (to - from),
+    }
+    .clamp(0.0, 1.0);
+    let response = ui
+        .interact(rect, id, egui::Sense::click_and_drag())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let tip = match density {
+        true => format!(
+            "White at {:.0} dB, black at {:.0} dB",
+            options.max_db, options.min_db
+        ),
+        false => format!("Gain ×{}", widgets::number(options.gain, 1)),
+    };
+    let response = response.on_hover_text(tip);
+    let track = rect.shrink2(Vec2::new(HANDLE.x / 2.0, 0.0));
+    if response.double_clicked() {
+        (
+            options.gain,
+            options.min_db,
+            options.max_db,
+            options.limit_db,
+        ) = (
+            defaults.gain,
+            defaults.min_db,
+            defaults.max_db,
+            defaults.limit_db,
+        );
+    } else if let Some(pointer) = response
+        .interact_pointer_pos()
+        .filter(|_| response.dragged() || response.clicked())
+    {
+        let t = f64::from((pointer.x - track.left()) / track.width()).clamp(0.0, 1.0);
+        match density {
+            true => {
+                let span = options.max_db - options.min_db;
+                options.max_db = WHITE_DB.0 + (WHITE_DB.1 - WHITE_DB.0) * t;
+                options.min_db = options.max_db - span;
+                options.limit_db = options.limit_db.clamp(options.min_db, options.max_db);
+            }
+            false => options.gain = (from + (to - from) * t).exp(),
+        }
+    }
+    let painter = ui.painter();
+    // The scale, black to white, in a rounded band
+    let band = Rect::from_center_size(track.center(), Vec2::new(track.width(), 6.0));
+    const STEPS: u32 = 24;
+    let mut mesh = egui::Mesh::default();
+    for i in 0..=STEPS {
+        let t = f64::from(i) / f64::from(STEPS);
+        let x = band.left() + band.width() * t as f32;
+        mesh.colored_vertex(Pos2::new(x, band.top()), heat(t));
+        mesh.colored_vertex(Pos2::new(x, band.bottom()), heat(t));
+        if i > 0 {
+            let k = 2 * i;
+            mesh.add_triangle(k - 2, k - 1, k);
+            mesh.add_triangle(k - 1, k + 1, k);
+        }
+    }
+    painter.add(mesh);
+    let edge = match response.hovered() || response.dragged() {
+        true => theme::ink_3(),
+        false => theme::line(),
+    };
+    painter.rect_stroke(band, 2.0, Stroke::new(1.0, edge), egui::StrokeKind::Outside);
+    // The handle where the gain is
+    let x = track.left() + track.width() * at as f32;
+    let handle = Rect::from_center_size(Pos2::new(x, track.center().y), HANDLE);
+    painter.rect_filled(handle, 2.5, Color32::WHITE);
+    painter.rect_stroke(
+        handle,
+        2.5,
+        Stroke::new(1.0, Color32::from_black_alpha(160)),
+        egui::StrokeKind::Outside,
+    );
+}
+
+/// The marks of a map's frequencies under it, as the charts': at the multiples of each power
+/// of ten, the finer ones fading in as they get room while it zooms, their labels after them;
+/// their unit once, under the rows' scale at their left
+fn frequency_marks(painter: &egui::Painter, area: Rect, low: f64, high: f64, font: &egui::FontId) {
+    // Points apart for a mark to show, faded in from the first to the second; for its label
+    const MARK: (f64, f64) = (8.0, 40.0);
+    const LABEL: (f64, f64) = (30.0, 44.0);
+    painter.text(
+        Pos2::new(area.left() - 4.0, area.bottom() + 3.0),
+        egui::Align2::RIGHT_TOP,
+        "Hz",
+        font.clone(),
+        theme::ink_3(),
+    );
+    let per_hz = f64::from(area.width()) / (high - low);
+    let x_of = |f: f64| area.left() + ((f - low) * per_hz) as f32;
+    let fade =
+        |spacing: f64, (from, to): (f64, f64)| ((spacing - from) / (to - from)).clamp(0.0, 1.0);
+    let finest = 10f64.powf((MARK.0 / per_hz).log10().ceil());
+    let first = (low / finest).ceil() as i64;
+    let last = (high / finest).floor() as i64;
+    for k in first..=last {
+        let f = k as f64 * finest;
+        // The largest step it is a multiple of, of the three shown
+        let step = [100.0, 10.0, 1.0]
+            .into_iter()
+            .map(|m| finest * m)
+            .find(|step| k % ((step / finest).round() as i64) == 0)
+            .unwrap_or(finest);
+        let spacing = step * per_hz;
+        let (mark, label) = (fade(spacing, MARK), fade(spacing, LABEL));
+        let x = x_of(f);
+        if mark > 0.0 {
+            let color = theme::ink_3().gamma_multiply(mark as f32);
+            painter.line_segment(
+                [
+                    Pos2::new(x, area.bottom()),
+                    Pos2::new(x, area.bottom() + 3.0),
+                ],
+                Stroke::new(1.0, color),
+            );
+        }
+        if label > 0.0 {
+            let decimals = (-step.log10()).ceil().max(0.0) as usize;
+            let text = format!("{f:.decimals$}");
+            let galley = painter.layout_no_wrap(text, font.clone(), Color32::PLACEHOLDER);
+            // Kept inside the map's width at its ends
+            let half = galley.size().x / 2.0;
+            let left = (x - half).clamp(area.left(), area.right() - 2.0 * half);
+            let color = theme::ink_3().gamma_multiply(label as f32);
+            painter.galley(Pos2::new(left, area.bottom() + 3.0), galley, color);
+        }
+    }
+}
+
+/// The frequencies a map shows, of the whole band up to `top`: zoomed by a drag of their axis
+/// under it, to the right in, about where it was grabbed, or by a pinch over the map; moved by a
+/// drag of the map or a sideways scroll; the whole band again on a double click. Kept for the
+/// panel while the app runs.
+fn frequencies_shown(ui: &Ui, response: &egui::Response, area: Rect, top: f64) -> (f64, f64) {
+    let id = response.id.with("frequencies shown");
+    let (mut low, mut high) = (ui.ctx().data(|d| d.get_temp::<(f64, f64)>(id)))
+        .filter(|(low, high)| *low >= 0.0 && high > low && *high <= top)
+        .unwrap_or((0.0, top));
+    let per_point = (high - low) / f64::from(area.width());
+    let at = |x: f32| low + f64::from(x - area.left()) * per_point;
+    let axis = Rect::from_min_max(
+        Pos2::new(area.left(), area.bottom()),
+        Pos2::new(area.right(), response.rect.bottom()),
+    );
+    let (press, dragging, delta, pinch, scroll, pointer) = ui.input(|i| {
+        let dragging = i.pointer.primary_down() && i.pointer.is_decidedly_dragging();
+        (
+            i.pointer.press_origin(),
+            dragging,
+            i.pointer.delta().x,
+            i.zoom_delta_2d().x,
+            i.smooth_scroll_delta.x,
+            i.pointer.hover_pos(),
+        )
+    });
+    let (mut factor, mut center, mut shift) = (1.0, low, 0.0);
+    match press.filter(|p| dragging && axis.contains(*p)) {
+        Some(from) => {
+            factor = f64::from(1.0 + (0.02 * delta).clamp(-0.5, 0.5));
+            center = at(from.x);
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        None if response.dragged_by(egui::PointerButton::Primary) => {
+            shift -= f64::from(delta) * per_point;
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+        None => {}
+    }
+    if let Some(pointer) = pointer.filter(|p| response.rect.contains(*p)) {
+        if axis.contains(pointer) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        if pinch != 1.0 {
+            factor *= f64::from(pinch);
+            center = at(pointer.x.clamp(area.left(), area.right()));
+        }
+        shift -= f64::from(scroll) * per_point;
+    }
+    if factor > 0.0 && factor != 1.0 {
+        low = center + (low - center) / factor;
+        high = center + (high - center) / factor;
+    }
+    low += shift;
+    high += shift;
+    // At least a hundredth of the band, at most all of it, inside it
+    let span = (high - low).clamp(top / 100.0, top);
+    let low = low.clamp(0.0, top - span);
+    let shown = match response.double_clicked() {
+        true => (0.0, top),
+        false => (low, low + span),
+    };
+    ui.ctx().data_mut(|d| d.insert_temp(id, shown));
+    shown
 }
 
 /// The error by setpoint: a line through each degree a second asked for, and the average of
@@ -1236,6 +1498,58 @@ fn draw_error(ui: &mut Ui, error: &ErrorBySetpoint, axis: Angle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drag_of_the_frequencies_zooms_about_where_it_grabbed_and_a_double_click_shows_all() {
+        use egui::{Event, PointerButton, RawInput};
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0));
+        let shown = std::cell::Cell::new((0.0, 0.0));
+        let frame = |events: Vec<Event>| {
+            let input = RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let (rect, response) =
+                    ui.allocate_exact_size(Vec2::new(500.0, 300.0), egui::Sense::click_and_drag());
+                let area = Rect::from_min_max(rect.min, rect.max - Vec2::new(0.0, 16.0));
+                shown.set(frequencies_shown(ui, &response, area, 1000.0));
+            });
+            output.textures_delta.clear();
+        };
+        let button = |at: Pos2, pressed: bool| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(Vec::new());
+        assert_eq!(shown.get(), (0.0, 1000.0));
+        // Grabbed at 200 Hz on the axis, dragged to the right
+        let grab = Pos2::new(100.0, 292.0);
+        frame(vec![Event::PointerMoved(grab), button(grab, true)]);
+        for step in 1..=10 {
+            let at = grab + Vec2::new(10.0 * step as f32, 0.0);
+            frame(vec![Event::PointerMoved(at)]);
+        }
+        let (low, high) = shown.get();
+        assert!(high - low < 900.0, "zoomed in: {low} {high}");
+        assert!(
+            low < 200.0 && high > 200.0,
+            "about where it was grabbed: {low} {high}"
+        );
+        let end = grab + Vec2::new(100.0, 0.0);
+        frame(vec![button(end, false)]);
+        // A double click on the map
+        let map = Pos2::new(250.0, 100.0);
+        for _ in 0..2 {
+            frame(vec![Event::PointerMoved(map), button(map, true)]);
+            frame(vec![button(map, false)]);
+        }
+        assert_eq!(shown.get(), (0.0, 1000.0));
+    }
 
     #[test]
     fn a_curve_goes_out_and_comes_back_in_the_same() {

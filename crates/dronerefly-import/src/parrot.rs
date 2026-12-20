@@ -174,6 +174,7 @@ fn meta(about: &Value, format: &str) -> LogMeta {
             model,
             serial: text("serial_number"),
             firmware: text("software_version"),
+            airframe: None,
         },
         app: Some(App {
             name: app,

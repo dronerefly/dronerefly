@@ -813,7 +813,7 @@ fn controls(ui: &mut Ui, view: &mut MapView, map: Rect, under: &[Rect], present:
                         .frame(frame)
                         .show(|ui| {
                             let room = window.bottom() - top - margins;
-                            scrolled(ui, room, |ui| layers(ui, view, &shown, present))
+                            widgets::scrolled(ui, room, 7, |ui| layers(ui, view, &shown, present))
                         })
                 });
                 if let Some(panel) = &shown_panel {
@@ -843,52 +843,6 @@ fn controls(ui: &mut Ui, view: &mut MapView, map: Rect, under: &[Rect], present:
             }
         }
     }
-}
-
-/// `content`, scrolled when taller than `height`, faded at the edges it goes on past; and how
-/// tall it is
-fn scrolled<R>(ui: &mut Ui, height: f32, content: impl FnOnce(&mut Ui) -> R) -> (R, f32) {
-    const FADE: f32 = 20.0;
-    let height = height.max(FADE * 3.0);
-    // As tall as there is room when it scrolls, whatever egui gives its popups; its bar right of
-    // the rows, not over their switches
-    let output = egui::ScrollArea::vertical()
-        .max_height(height)
-        .min_scrolled_height(height)
-        .content_margin(Margin {
-            right: 7,
-            ..Margin::ZERO
-        })
-        .show(ui, content);
-    let rect = output.inner_rect;
-    let offset = output.state.clamped_offset().y;
-    let fill = theme::panel();
-    let band =
-        |top: f32| Rect::from_min_size(Pos2::new(rect.left(), top), vec2(rect.width(), FADE));
-    if offset > 0.5 {
-        fade(ui.painter(), band(rect.top()), fill, Color32::TRANSPARENT);
-    }
-    if offset + rect.height() < output.content_size.y - 0.5 {
-        fade(
-            ui.painter(),
-            band(rect.bottom() - FADE),
-            Color32::TRANSPARENT,
-            fill,
-        );
-    }
-    (output.inner, output.content_size.y)
-}
-
-/// A band from `top`'s color to `bottom`'s
-fn fade(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) {
-    let mut mesh = egui::Mesh::default();
-    mesh.colored_vertex(rect.left_top(), top);
-    mesh.colored_vertex(rect.right_top(), top);
-    mesh.colored_vertex(rect.left_bottom(), bottom);
-    mesh.colored_vertex(rect.right_bottom(), bottom);
-    mesh.add_triangle(0, 1, 2);
-    mesh.add_triangle(1, 3, 2);
-    painter.add(Shape::mesh(mesh));
 }
 
 /// A control whose menu is open in the window's theme, as the menu it opened: the two read as
