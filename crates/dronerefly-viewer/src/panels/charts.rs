@@ -587,8 +587,7 @@ impl Chart {
                     _ => MotorChannel::Rpm,
                 };
                 let motors = (1..=8).zip(MOTOR_NAMES).map(|(motor, name)| {
-                    let hue = PALETTE[usize::from(motor - 1) % PALETTE.len()];
-                    series(Channel::Motor(motor, channel), hue, name)
+                    series(Channel::Motor(motor, channel), motor_hue(motor), name)
                 });
                 // What the pilot asked for under what the motors were: thin and gray behind them
                 let throttle = Series {
@@ -787,6 +786,11 @@ pub enum Tone {
 }
 
 /// The colors of the host's lines that have none, in turn
+/// The color of a motor, numbered from 1, in its charts and on the attitude's aircraft
+pub(super) fn motor_hue(motor: u8) -> Hue {
+    PALETTE[usize::from(motor.max(1) - 1) % PALETTE.len()]
+}
+
 const PALETTE: [Hue; 8] = [
     Hue::Blue,
     Hue::Green,

@@ -279,14 +279,23 @@ impl Template {
                 )
             }
             // What the motors were asked and what the battery gave: the motors, their speed in
-            // a tab, over the sticks; the voltage, the current and the cells down the right side
+            // a tab, over the sticks; the aircraft with what each motor is asked at the
+            // playhead, then the voltage, the current and the cells down the right side
             Template::Motors => Node::row(
                 vec![
                     Node::column(
                         vec![Node::Tabs(charts(&[Motors, MotorSpeed])), chart(Sticks)],
                         &[1.6, 1.0],
                     ),
-                    Node::column(charts(&[Voltage, Current, Cells(1)]), &[]),
+                    Node::column(
+                        vec![
+                            Node::Panel(Pane::Attitude),
+                            chart(Voltage),
+                            chart(Current),
+                            chart(Cells(1)),
+                        ],
+                        &[1.6, 1.0, 1.0, 1.0],
+                    ),
                 ],
                 &[1.6, 1.0],
             ),

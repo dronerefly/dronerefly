@@ -18,8 +18,8 @@ pub struct AircraftColors {
 
 /// The arms of the frame, from the center to each motor, the front ones first: as in the
 /// attitude panel, in its units
-const MOTORS: [[f32; 2]; 4] = [[0.62, 0.62], [-0.62, 0.62], [-0.62, -0.62], [0.62, -0.62]];
-const PROPELLER: f32 = 0.34;
+pub const MOTORS: [[f32; 2]; 4] = [[0.62, 0.62], [-0.62, 0.62], [-0.62, -0.62], [0.62, -0.62]];
+pub const PROPELLER: f32 = 0.34;
 /// The body, front first, and where the camera's lens is on it
 const BODY: [[f32; 2]; 4] = [[0.2, 0.32], [-0.2, 0.32], [-0.22, -0.3], [0.22, -0.3]];
 pub const LENS: Vec3 = [0.0, 0.3, 0.08];

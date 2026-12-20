@@ -14,7 +14,7 @@ use dronerefly_flight_map::models::{self, aircraft_mesh, camera_mesh};
 use dronerefly_flight_map::AircraftColors;
 use dronerefly_map::math::{self, Mat4};
 use dronerefly_map::{Mesh, SolidVertex};
-use dronerefly_model::{Angle, Channel, Direction, FlightLog};
+use dronerefly_model::{Angle, Channel, Direction, FlightLog, MotorChannel, Profile};
 
 use crate::theme;
 use crate::ui::hint::{self, Hint, Outline, Side};
@@ -35,6 +35,8 @@ struct Attitude {
     pub home: Option<f64>,
     /// Whether the camera records
     pub recording: bool,
+    /// What each motor of a quad is asked for, in percent, by its number from 1
+    pub motors: Option<[f64; 4]>,
 }
 
 /// How far above the aircraft the camera looks from, in radians: high enough that a nose down
@@ -116,7 +118,36 @@ fn attitude_at(flight: &FlightLog, t: f64) -> Option<Attitude> {
         gimbal,
         home,
         recording: flight.recording_at(t).is_some(),
+        motors: motors_at(flight, t),
     })
+}
+
+/// Where each motor of a quad in X is, by its number from 1, as Betaflight and INAV number
+/// them: the rear right, the front right, the rear left, the front left. In the units of the
+/// aircraft's model, whose arms end there.
+const QUAD_X: [[f32; 2]; 4] = [
+    models::MOTORS[3],
+    models::MOTORS[0],
+    models::MOTORS[2],
+    models::MOTORS[1],
+];
+
+/// What the motors of a quad are asked for at a time, from a flight controller's log only:
+/// another numbers its motors its own way, and a frame of other than four motors has them
+/// elsewhere
+fn motors_at(flight: &FlightLog, t: f64) -> Option<[f64; 4]> {
+    let output = |motor| Channel::Motor(motor, MotorChannel::Output);
+    if Profile::of(&flight.meta) != Profile::Fpv || flight.has(output(5)) {
+        return None;
+    }
+    let mut motors = [0.0; 4];
+    for (motor, value) in (1..=4).zip(&mut motors) {
+        *value = flight
+            .value_at(output(motor), t)
+            .filter(|v| v.is_finite())?
+            .clamp(0.0, 100.0);
+    }
+    Some(motors)
 }
 
 /// The meters east and north from a position to another, in degrees, near enough to be flat
@@ -218,6 +249,7 @@ pub fn overlay(ui: &Ui, rect: Rect, flight: &FlightLog, t: f64, obstacles: bool)
         &view,
         &Attitude {
             gimbal: None,
+            motors: None,
             ..attitude
         },
     );
@@ -459,6 +491,7 @@ fn aircraft(painter: &Painter, view: &View, attitude: &Attitude) {
         view,
         &aircraft_mesh(aircraft_colors()),
         &tilt,
+        true,
     );
     if let Some((pitch, heading)) = attitude.gimbal {
         // On the aircraft, but turned by the gimbal alone, from the nose
@@ -481,6 +514,18 @@ fn aircraft(painter: &Painter, view: &View, attitude: &Attitude) {
             view,
             &camera_mesh(rgba(color), DEPTH),
             &camera,
+            true,
+        );
+    }
+    // Each motor's arc as one, just in front of what is nearest of its propeller: whole, as
+    // cut its slices would not meet exactly, and the smoothing would draw the seams
+    for (motor, output) in (1..).zip(attitude.motors.into_iter().flatten()) {
+        let mut own = Vec::new();
+        add_triangles(&mut own, view, &motor_mesh(motor, output), &tilt, false);
+        let nearest = own.iter().map(|t| t.0).fold(f32::INFINITY, f32::min);
+        triangles.extend(
+            own.into_iter()
+                .map(|(_, corners)| (nearest - 0.01, corners)),
         );
     }
     triangles.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -488,6 +533,43 @@ fn aircraft(painter: &Painter, view: &View, attitude: &Attitude) {
         &triangles,
         1.0 / painter.pixels_per_point(),
     )));
+}
+
+/// How far the arc of a motor reaches, inside its propeller's ring
+const MOTOR_ARC: f32 = models::PROPELLER - 0.03;
+
+/// What a motor, numbered from 1, is asked for, as Betaflight shows it: over its propeller, an
+/// arc filled from the front, clockwise, as far as its output in percent, in the motor's color in
+/// the charts; the rest left empty, the arm and the motor seen through it. Flat, unlit, just over
+/// the propeller. Nothing at rest.
+fn motor_mesh(motor: u8, output: f64) -> Mesh<SolidVertex> {
+    const STEPS: f32 = 48.0;
+    let mut mesh = Mesh::default();
+    let share = (output / 100.0) as f32;
+    if share <= 0.0 {
+        return mesh;
+    }
+    let [x, y] = QUAD_X[usize::from(motor - 1)];
+    let color = rgba(theme::hue(super::charts::motor_hue(motor)));
+    let vertex = |position| SolidVertex {
+        position,
+        normal: [0.0; 3],
+        color,
+    };
+    let z = 0.08;
+    let to = std::f32::consts::TAU * share;
+    let steps = (STEPS * share).ceil().max(1.0) as u32;
+    mesh.vertices.push(vertex([x, y, z]));
+    for i in 0..=steps {
+        // From the front (+y), clockwise seen from above (toward +x)
+        let (sin, cos) = (to * i as f32 / steps as f32).sin_cos();
+        mesh.vertices
+            .push(vertex([x + sin * MOTOR_ARC, y + cos * MOTOR_ARC, z]));
+    }
+    for i in 0..steps {
+        mesh.indices.extend([0, 1 + i, 2 + i]);
+    }
+    mesh
 }
 
 /// A point on the screen, in hundredths of a point
@@ -611,12 +693,13 @@ const PIECE_POINTS: f32 = 10.0;
 /// shade, the rest as they face the light, which comes from behind the viewer, on the left, high.
 /// Those of its volumes that face away are left out: they are hidden, and would be drawn over
 /// what hides them when sorted by depth. The others are cut in pieces of [`PIECE`], or of
-/// [`PIECE_POINTS`] on the screen where that is longer.
+/// [`PIECE_POINTS`] on the screen where that is longer, if `cut`.
 fn add_triangles(
     triangles: &mut Vec<Triangle>,
     view: &View,
     mesh: &Mesh<SolidVertex>,
     model: &Mat4,
+    cut: bool,
 ) {
     let light = math::normalize([-0.45, -0.55, 0.7]);
     let eye = view.eye();
@@ -660,7 +743,11 @@ fn add_triangles(
             .iter()
             .map(|&(p, q)| math::length(math::sub(q, p)))
             .fold(0.0, f32::max);
-        let n = ((longest / piece).ceil() as usize).clamp(1, 16);
+        let n = if cut {
+            ((longest / piece).ceil() as usize).clamp(1, 16)
+        } else {
+            1
+        };
         // The point of the triangle `i` and `j` n-ths of the way to its second and third corners
         let at = |i: usize, j: usize| {
             let (u, v) = (i as f32 / n as f32, j as f32 / n as f32);
