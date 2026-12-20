@@ -153,6 +153,8 @@ struct Piece {
     limits: Option<dronerefly_model::Tuning>,
     heading_logged: bool,
     modes: Vec<(f64, u64, i64)>,
+    /// The wind INAV estimates, towards the north and the east in centimeters a second
+    wind: Vec<(f64, [f64; 2])>,
     events: Vec<(f64, decode::Event)>,
 }
 
@@ -212,6 +214,7 @@ impl Piece {
         let home = ["GPS_home[0]", "GPS_home[1]"].map(|name| header.home.index(name));
         let slow = &header.slow;
         let (modes, phase) = (slow.index("flightModeFlags"), slow.index("failsafePhase"));
+        let wind = ["wind[0]", "wind[1]"].map(|name| slow.index(name));
         let altitude_unit = firmware.altitude_unit();
 
         let mut piece = Piece {
@@ -234,6 +237,7 @@ impl Piece {
             limits: tuning::limits(header, firmware),
             heading_logged: logged.iter().all(Option::is_some),
             modes: Vec::new(),
+            wind: Vec::new(),
             events: Vec::new(),
         };
         let mut estimate = attitude::Attitude::new();
@@ -366,6 +370,10 @@ impl Piece {
                     let phase = phase.map_or(0, |i| values[i]);
                     piece.modes.push((last, values[flags] as u64, phase));
                 }
+                if let [Some(north), Some(east)] = wind {
+                    let wind = [values[north] as f64, values[east] as f64];
+                    piece.wind.push((last, wind));
+                }
             }
             Frame::Event(event) => piece.events.push((f64::NAN, event)),
         })?;
@@ -388,6 +396,12 @@ impl Piece {
             .home
             .iter_mut()
             .for_each(|home| timed(&mut home.0, start));
+        piece
+            .wind
+            .iter_mut()
+            .for_each(|wind| timed(&mut wind.0, start));
+        // Past the last main frame, the bytes of a log cut short can read as slow frames
+        piece.wind.retain(|wind| wind.0 < end);
         piece
             .events
             .iter_mut()
@@ -685,6 +699,20 @@ impl Flight {
         );
         let satellites = fixes.iter().map(|fix| fix.satellites).collect();
         insert(&mut gps, Channel::Satellites, Some(satellites));
+        // INAV's estimate of the wind, held at each fix: its slow frames come now and then. It
+        // stays at 0 where INAV doesn't work it out, as on a multirotor: none then, rather than
+        // a calm
+        let worked_out = |piece: &Piece| piece.wind.iter().any(|(_, w)| w != &[0.0, 0.0]);
+        if self.pieces.iter().any(worked_out) {
+            let along = |i: usize| -> Vec<f64> {
+                let track = self
+                    .track(|piece| piece.wind.iter().map(|(t, w)| (*t, w[i] / 100.0)).collect());
+                t.iter().map(|&t| tracks::held_at(&track, t)).collect()
+            };
+            let (speed, from) = crate::table::winds(&along(0), &along(1));
+            insert(&mut gps, Channel::WindSpeed, Some(speed));
+            insert(&mut gps, Channel::WindDirection, Some(from));
+        }
         if !gps.is_empty() {
             streams.push(Stream::sampled("gps", t, gps));
         }
@@ -1072,6 +1100,69 @@ mod tests {
             found,
             [true, true, true, true, false, true, true, true, true, false]
         );
+    }
+
+    #[test]
+    fn the_wind_inav_estimates_is_where_it_comes_from_held_at_each_fix() {
+        let wind = |logged: bool| {
+            // Its slow frames with the wind
+            let header = String::from_utf8(header(&FIELDS, true)).unwrap();
+            let header = header
+                .replace(
+                    "flightModeFlags,stateFlags,failsafePhase",
+                    "flightModeFlags,wind[0],wind[1],wind[2]",
+                )
+                .replace("S signed:0,0,0", "S signed:0,1,1,1")
+                .replace("S predictor:0,0,0", "S predictor:0,0,0,0")
+                .replace("S encoding:1,1,1", "S encoding:1,0,0,0");
+            let mut log = header.into_bytes();
+            log.extend(frame(b'H', &[488_566_000, 23_522_000]));
+            for i in 0..500 {
+                let main = [
+                    1_000_000 + i * 20_000,
+                    0,
+                    0,
+                    0,
+                    1000,
+                    1680,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    2048,
+                ];
+                log.extend(frame(b'I', &main));
+                if i % 10 == 0 {
+                    log.push(b'G');
+                    log.extend([0, 12].into_iter().flat_map(unsigned));
+                    log.extend(signed(i * 10));
+                    log.extend(signed(0));
+                    log.extend([350, 1000, 0].into_iter().flat_map(unsigned));
+                }
+                // Now and then: blowing to the south-west at 3 and 4 m/s, from the north-east
+                if i % 170 == 0 {
+                    let (north, east) = if logged { (-300, -400) } else { (0, 0) };
+                    let slow = [
+                        vec![b'S'],
+                        unsigned(0),
+                        signed(north),
+                        signed(east),
+                        signed(0),
+                    ];
+                    log.extend(slow.concat());
+                }
+            }
+            log.extend(end());
+            let flight = import(&log).unwrap();
+            let at = |channel| flight.value_at(channel, 5.0);
+            (at(Channel::WindSpeed), at(Channel::WindDirection))
+        };
+        let (speed, from) = wind(true);
+        assert!((speed.unwrap() - 5.0).abs() < 1e-6);
+        assert!((from.unwrap() - 53.13).abs() < 0.01);
+        // Never worked out, on a multirotor: none, rather than a calm
+        assert_eq!(wind(false), (None, None));
     }
 
     #[test]

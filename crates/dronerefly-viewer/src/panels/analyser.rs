@@ -256,6 +256,23 @@ fn channels(flight: &FlightLog) -> Vec<Channel> {
     channels
 }
 
+/// The roll gyro first shown: after its filters, unless the log has it before them far more
+/// often, as an autopilot's batches of the gyro beside its slow log of it
+fn roll_gyro(flight: &FlightLog, choices: &[Channel]) -> Option<Channel> {
+    let rate = |channel: Channel| {
+        let (timeline, _) = flight.sampled(channel)?;
+        let duration = timeline.duration();
+        (duration > 0.0).then(|| timeline.len() as f64 / duration)
+    };
+    let filtered = Some(Channel::Rate(Angle::Roll)).filter(|c| choices.contains(c));
+    let unfiltered = Some(Channel::RateUnfiltered(Angle::Roll)).filter(|c| choices.contains(c));
+    match (filtered, unfiltered) {
+        (Some(f), Some(u)) if rate(u).unwrap_or(0.0) > 2.0 * rate(f).unwrap_or(0.0) => Some(u),
+        (Some(f), _) => Some(f),
+        (None, u) => u,
+    }
+}
+
 /// The channels that a kind of analysis can be of, among those the flight has: the gyro of
 /// each axis with a setpoint for the error against it, which is of the axis only, else any
 fn choices(flight: &FlightLog, kind: Kind, available: &[Channel]) -> Vec<Channel> {
@@ -354,12 +371,7 @@ pub(crate) fn ui(
     let channel = (options.channels.get(&options.kind))
         .and_then(|id| Channel::from_id(id))
         .filter(|c| choices.contains(c))
-        .or_else(|| {
-            choices
-                .iter()
-                .copied()
-                .find(|c| *c == Channel::Rate(Angle::Roll))
-        })
+        .or_else(|| roll_gyro(flight, &choices))
         .or_else(|| choices.first().copied());
     // As tight as the charts': the menus, the figures, the plot
     ui.spacing_mut().item_spacing.y = 2.0;

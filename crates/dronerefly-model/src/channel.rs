@@ -108,6 +108,18 @@ pub enum Channel {
     Servo(u8),
     /// Meters per second squared as the accelerometer measures them: 9.81 up at rest
     Acceleration(BodyAxis),
+    /// Meters above takeoff the autopilot holds the aircraft at: [`Channel::HeightAboveTakeoff`]
+    /// follows it
+    HeightSetpoint,
+    /// Meters per second up the autopilot asks for: [`Channel::VerticalSpeed`] follows it
+    VerticalSpeedSetpoint,
+    /// Percent of the full throttle the autopilot gives the motors, all of them together
+    ThrottleOutput,
+    /// Percent of the full throttle that holds the aircraft in the air, as the autopilot learns it
+    HoverThrottle,
+    /// Percent of the full throttle the autopilot allows, under 100 when it holds the battery's
+    /// current or voltage
+    ThrottleLimit,
 
     // Sensors
     /// Meters per second squared, how much the accelerometer shakes along an axis of the
@@ -529,6 +541,9 @@ impl Channel {
             Clipping => (Quantity::Count, 0),
             EkfTestRatio(_) => (Quantity::Ratio, 0),
             MagneticField => (Quantity::MagneticField, 0),
+            HeightSetpoint => (Quantity::Length, 1),
+            VerticalSpeedSetpoint => (Quantity::Speed, 1),
+            ThrottleOutput | HoverThrottle | ThrottleLimit => (Quantity::Percent, 0),
             Derived(
                 self::Derived::HeightAboveGround
                 | self::Derived::GroundHeight
@@ -678,6 +693,11 @@ impl Channel {
             Clipping => "Accelerometer clipping".into(),
             EkfTestRatio(test) => format!("EKF {} test ratio", format!("{test:?}").to_lowercase()),
             MagneticField => "Magnetic field".into(),
+            HeightSetpoint => "Height setpoint".into(),
+            VerticalSpeedSetpoint => "Vertical speed setpoint".into(),
+            ThrottleOutput => "Throttle output".into(),
+            HoverThrottle => "Hover throttle".into(),
+            ThrottleLimit => "Throttle limit".into(),
             Custom(channel) => channel.label().into(),
         }
     }
@@ -868,6 +888,15 @@ impl Channel {
             MagneticField => {
                 "The strength of the field the compass measures: a change with the throttle is \
                  the motors' current."
+            }
+            HeightSetpoint => "The height the autopilot holds the aircraft at: the height follows it.",
+            VerticalSpeedSetpoint => {
+                "The speed up the autopilot asks for: the vertical speed follows it."
+            }
+            ThrottleOutput => "The throttle the autopilot gives the motors, all together.",
+            HoverThrottle => "The throttle that holds the aircraft in the air, as learnt in flight.",
+            ThrottleLimit => {
+                "The most throttle the autopilot allows: under 100 it spares the battery."
             }
             Custom(_) => "A channel this version doesn't know, named by the file.",
         }

@@ -275,3 +275,20 @@ pub(crate) fn utc_offset(date: &chrono::DateTime<chrono::FixedOffset>) -> Option
 pub(crate) fn rises(marks: &[bool]) -> impl Iterator<Item = usize> + '_ {
     (0..marks.len()).filter(|&i| marks[i] && (i == 0 || !marks[i - 1]))
 }
+
+/// The speed of the wind and where it comes from, clockwise from north, from where it blows to
+/// towards the north and the east in meters a second: the estimator's, which leaves it at 0 when
+/// it doesn't work it out. No direction for a wind too weak to have one.
+pub(crate) fn winds(north: &[f64], east: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    /// Meters a second under which the wind has no direction
+    const CALM: f64 = 0.1;
+    north
+        .iter()
+        .zip(east)
+        .map(|(&north, &east)| {
+            let speed = north.hypot(east);
+            let from = (-east).atan2(-north).to_degrees().rem_euclid(360.0);
+            (speed, if speed >= CALM { from } else { f64::NAN })
+        })
+        .unzip()
+}

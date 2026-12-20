@@ -5,11 +5,24 @@
 //!
 //! - The autopilot's axes are forward, right, down, as the specification's: roll right, nose up
 //!   and clockwise are positive already.
+//! - The gyro is the first IMU's, in radians a second, where it is logged more often than
+//!   `RATE`, which is often logged ten times a second only: what the rates asked for are
+//!   compared with, in the step response and the spectrum. `RATE`'s otherwise.
 //! - The PID terms are fractions of the full output: in percent, times 100. Those of a plane's
 //!   fixed-wing controllers are in another scale, and not read.
 //! - Which output drives which motor is set by `SERVOn_FUNCTION`; a tricopter's motor 7 is the
 //!   servo that turns its tail.
 //! - A servo that never moves over the flight drives nothing.
+//! - The height and the climb the autopilot asks for and the throttle it gives (`CTUN`): the
+//!   heights in meters above home, the climbs in centimeters a second, the throttles from 0 to
+//!   1. The throttle it allows (`MOTB`), from 0 to 1.
+//! - The batch sampler (`ISBH`, `ISBD`) logs the first gyro before its filters in bursts, a
+//!   thousand records or more a second: the gyro unfiltered, for the spectrum. A header gives
+//!   each burst's sensor, its first record's time, its rate and the divisor of its integers; its
+//!   data follow, 32 records each. Bursts logged after the filters (`INS_LOG_BAT_OPT` 2) are
+//!   left out.
+
+use std::collections::BTreeMap;
 
 use dronerefly_model::{Angle, BodyAxis, Channel, MotorChannel, Stream, Term};
 
@@ -35,10 +48,21 @@ const THROTTLES: [f64; 3] = [70.0, 73.0, 74.0];
 impl Flight<'_> {
     pub(super) fn tuning(&self) -> Vec<Stream> {
         let mut streams = Vec::new();
-        if let Some(rates) = self.records("RATE", all) {
+        let imu = self.records("IMU", first);
+        let rates = self.records("RATE", all);
+        let count = |records: &Option<super::Records>| {
+            records.as_ref().map_or(0, |r| r.field("TimeUS").len())
+        };
+        let gyro = imu
+            .as_ref()
+            .is_some_and(|imu| imu.field("GyrX").iter().any(|v| !v.is_nan()))
+            && count(&imu) > count(&rates);
+        if let Some(rates) = rates {
             let mut channels = Channels::default();
             for (angle, axis) in [(Angle::Roll, "R"), (Angle::Pitch, "P"), (Angle::Yaw, "Y")] {
-                channels.add(Channel::Rate(angle), rates.field(axis));
+                if !gyro {
+                    channels.add(Channel::Rate(angle), rates.field(axis));
+                }
                 let setpoint = rates.field(&format!("{axis}Des"));
                 channels.add(Channel::RateSetpoint(angle), setpoint);
             }
@@ -144,9 +168,40 @@ impl Flight<'_> {
             streams.extend(channels.stream(&format!("esc_{output}"), &records));
         }
 
-        // Of the first accelerometer, forward, right, down
-        if let Some(imu) = self.records("IMU", first) {
+        if let Some(control) = self.records("CTUN", all) {
             let mut channels = Channels::default();
+            channels.add(Channel::HeightSetpoint, control.field("DAlt"));
+            let per_second = |field| control.field(field).into_iter().map(|v| v / 100.0);
+            channels.add(Channel::VerticalSpeedSetpoint, per_second("DCRt").collect());
+            let percent = |field| control.field(field).into_iter().map(|v| v * 100.0);
+            channels.add(Channel::ThrottleOutput, percent("ThO").collect());
+            channels.add(Channel::HoverThrottle, percent("ThH").collect());
+            streams.extend(channels.stream("control", &control));
+        }
+        if let Some(motors) = self.records("MOTB", all) {
+            let mut channels = Channels::default();
+            let percent = motors.field("ThLimit").into_iter().map(|v| v * 100.0);
+            channels.add(Channel::ThrottleLimit, percent.collect());
+            streams.extend(channels.stream("motors", &motors));
+        }
+
+        if let Some(stream) = self.batches() {
+            streams.push(stream);
+        }
+
+        // Of the first accelerometer, forward, right, down; and its gyro, in degrees a second
+        if let Some(imu) = imu {
+            let mut channels = Channels::default();
+            if gyro {
+                for (angle, axis) in [
+                    (Angle::Roll, "GyrX"),
+                    (Angle::Pitch, "GyrY"),
+                    (Angle::Yaw, "GyrZ"),
+                ] {
+                    let degrees = imu.field(axis).into_iter().map(f64::to_degrees);
+                    channels.add(Channel::Rate(angle), degrees.collect());
+                }
+            }
             channels.add(Channel::Acceleration(BodyAxis::Front), imu.field("AccX"));
             channels.add(Channel::Acceleration(BodyAxis::Right), imu.field("AccY"));
             let up = imu.field("AccZ").into_iter().map(|a| -a).collect();
@@ -162,6 +217,89 @@ impl Flight<'_> {
             _ => "FRAME_CLASS",
         };
         self.parameter_value(class) == Some(TRICOPTER)
+    }
+
+    /// The bursts of the first gyro before its filters, in degrees a second
+    fn batches(&self) -> Option<Stream> {
+        const GYRO: f64 = 1.0;
+        const PER_RECORD: usize = 32;
+        let filtered = self.parameter_value("INS_LOG_BAT_OPT").unwrap_or(0.0) as i64 & 2 != 0;
+        let (headers, data) = (self.get("ISBH")?, self.get("ISBD")?);
+        if filtered {
+            return None;
+        }
+        let header = |field: &str, row: usize| super::number(headers, field, row);
+        let datum = |field: &str, row: usize| super::number(data, field, row);
+        let header_times = headers.times()?;
+        let data_times = data.times()?;
+        // The rows of each burst's data: of the last header of its number before them, both
+        // gone through in the order of their times
+        let by_time = |times: &[f64]| {
+            let mut order: Vec<usize> = (0..times.len()).collect();
+            order.sort_by(|a, b| times[*a].total_cmp(&times[*b]));
+            order
+        };
+        let (heads, rows) = (by_time(&header_times), by_time(&data_times));
+        let mut bursts: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        let mut last: BTreeMap<i64, usize> = BTreeMap::new();
+        let mut next = heads.iter().peekable();
+        for row in rows {
+            while let Some(&&head) = next
+                .peek()
+                .filter(|&&&h| header_times[h] <= data_times[row])
+            {
+                last.insert(header("N", head) as i64, head);
+                next.next();
+            }
+            if let Some(&owner) = last.get(&(datum("N", row) as i64)) {
+                bursts.entry(owner).or_default().push(row);
+            }
+        }
+        // The columns of the integers, looked up once: of each axis, 32 a record
+        let columns: Vec<[&[f64]; 3]> = (0..PER_RECORD)
+            .map(|i| {
+                ["x", "y", "z"].map(|axis| data.numbers(&format!("{axis}[{i}]")).unwrap_or(&[]))
+            })
+            .collect();
+        let mut records: Vec<(f64, [f64; 3])> = Vec::new();
+        for (head, mut rows) in bursts {
+            let first = header("instance", head) == 0.0;
+            let (mul, rate) = (header("mul", head), header("smp_rate", head));
+            let usable = mul > 0.0 && rate > 0.0;
+            if header("type", head) != GYRO || !first || !usable {
+                continue;
+            }
+            rows.sort_by(|a, b| datum("seqno", *a).total_cmp(&datum("seqno", *b)));
+            let start = header("SampleUS", head);
+            let count = header("smp_cnt", head) as usize;
+            for (k, (row, i)) in rows
+                .iter()
+                .flat_map(|&row| (0..PER_RECORD).map(move |i| (row, i)))
+                .take(count)
+                .enumerate()
+            {
+                let at = self.seconds(start + k as f64 / rate * 1e6);
+                let value =
+                    |column: &[f64]| column.get(row).map_or(f64::NAN, |v| (v / mul).to_degrees());
+                records.push((at, columns[i].map(value)));
+            }
+        }
+        records.retain(|(t, _)| (0.0..=self.end).contains(t));
+        records.sort_by(|a, b| a.0.total_cmp(&b.0));
+        records.dedup_by(|a, b| a.0 <= b.0);
+        if records.is_empty() {
+            return None;
+        }
+        let t = records.iter().map(|(t, _)| *t).collect();
+        let mut channels = BTreeMap::new();
+        for (axis, angle) in [Angle::Roll, Angle::Pitch, Angle::Yaw]
+            .into_iter()
+            .enumerate()
+        {
+            let values = records.iter().map(|(_, v)| v[axis]).collect();
+            crate::table::insert(&mut channels, Channel::RateUnfiltered(angle), Some(values));
+        }
+        Some(Stream::sampled("gyro_batches", t, channels))
     }
 
     fn parameter_value(&self, name: &str) -> Option<f64> {

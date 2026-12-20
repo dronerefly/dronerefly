@@ -242,7 +242,15 @@ impl Template {
                                     ],
                                     &[],
                                 ),
-                                Node::Tabs(charts(&[Motors, MotorSpeed])),
+                                // The autopilot's hold of the height and its throttle beside
+                                // the motors, in tabs
+                                Node::Tabs(charts(&[
+                                    Motors,
+                                    MotorSpeed,
+                                    Throttle,
+                                    HeightTracking,
+                                    ClimbTracking,
+                                ])),
                             ],
                             &[3.0, 1.0],
                         ),
@@ -285,7 +293,10 @@ impl Template {
             Template::Motors => Node::row(
                 vec![
                     Node::column(
-                        vec![Node::Tabs(charts(&[Motors, MotorSpeed])), chart(Sticks)],
+                        vec![
+                            Node::Tabs(charts(&[Motors, MotorSpeed, Throttle])),
+                            chart(Sticks),
+                        ],
                         &[1.6, 1.0],
                     ),
                     Node::column(

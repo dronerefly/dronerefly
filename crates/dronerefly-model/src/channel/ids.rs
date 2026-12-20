@@ -161,6 +161,11 @@ ids! {
     EkfTestRatio(EkfTest::Height) => "ekf_height_test_ratio",
     EkfTestRatio(EkfTest::Compass) => "ekf_compass_test_ratio",
     MagneticField => "magnetic_field",
+    HeightSetpoint => "height_setpoint",
+    VerticalSpeedSetpoint => "vertical_speed_setpoint",
+    ThrottleOutput => "throttle_output",
+    HoverThrottle => "hover_throttle",
+    ThrottleLimit => "throttle_limit",
 }
 
 /// The channels of a battery but its cells, and their id after the battery's
@@ -397,6 +402,11 @@ mod tests {
         PidSum(Roll) = pid_sum_roll
         PidSum(Pitch) = pid_sum_pitch
         PidSum(Yaw) = pid_sum_yaw
+        HeightSetpoint = height_setpoint
+        VerticalSpeedSetpoint = vertical_speed_setpoint
+        ThrottleOutput = throttle_output
+        HoverThrottle = hover_throttle
+        ThrottleLimit = throttle_limit
     ";
 
     #[test]

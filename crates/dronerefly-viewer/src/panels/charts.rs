@@ -86,6 +86,13 @@ pub enum Chart {
     Motors,
     /// How fast each motor turns
     MotorSpeed,
+    /// The height the autopilot holds and the aircraft's
+    HeightTracking,
+    /// The climb the autopilot asks for and the aircraft's
+    ClimbTracking,
+    /// The throttle the autopilot gives, the one that hovers, the most it allows, and the
+    /// pilot's stick
+    Throttle,
     /// The states as lanes, on the same time axis
     States,
     /// The lines a host gives, and nothing else
@@ -318,6 +325,34 @@ const OBSTACLES_ZONES: [(f64, f64, bool); 2] = [
     (alerts::OBSTACLE.danger, alerts::OBSTACLE.caution, false),
 ];
 
+// The setpoint over what follows it, as the rates'
+const HEIGHT_TRACKING: &[Series] = &[
+    series(Channel::HeightAboveTakeoff, Hue::Blue, "Height"),
+    series(Channel::HeightSetpoint, Hue::Amber, "Setpoint"),
+];
+const CLIMB_TRACKING: &[Series] = &[
+    series(Channel::VerticalSpeed, Hue::Blue, "Climb"),
+    series(Channel::VerticalSpeedSetpoint, Hue::Amber, "Setpoint"),
+];
+// What the autopilot gives against what hovers and what it allows; the pilot's stick thin and
+// gray behind, as on the motors' chart
+const THROTTLE: &[Series] = &[
+    Series {
+        pen: Pen::Thin,
+        throttle: true,
+        ..series(Channel::Stick(Stick::Throttle), Hue::Gray, "Stick")
+    },
+    series(Channel::ThrottleOutput, Hue::Blue, "Output"),
+    Series {
+        pen: Pen::Thin,
+        ..series(Channel::HoverThrottle, Hue::Green, "Hover")
+    },
+    Series {
+        pen: Pen::Thin,
+        ..series(Channel::ThrottleLimit, Hue::Pink, "Limit")
+    },
+];
+
 const VIBRATION: &[Series] = &[
     series(Channel::Vibration(BodyAxis::Front), Hue::Blue, "X"),
     series(Channel::Vibration(BodyAxis::Right), Hue::Green, "Y"),
@@ -374,7 +409,7 @@ impl Chart {
     }
 
     /// The charts drawn as lines, every one but the states
-    const LINES: [Chart; 33] = [
+    const LINES: [Chart; 36] = [
         Chart::Height,
         Chart::Speed,
         Chart::Battery,
@@ -408,6 +443,9 @@ impl Chart {
         Chart::Compass,
         Chart::Motors,
         Chart::MotorSpeed,
+        Chart::HeightTracking,
+        Chart::ClimbTracking,
+        Chart::Throttle,
     ];
 
     pub fn title(self) -> &'static str {
@@ -447,6 +485,9 @@ impl Chart {
             Chart::Compass => "Compass",
             Chart::Motors => "Motors",
             Chart::MotorSpeed => "Motor speed",
+            Chart::HeightTracking => "Height tracking",
+            Chart::ClimbTracking => "Climb tracking",
+            Chart::Throttle => "Throttle",
             Chart::States => "Flight states",
             Chart::Lines => "Chart",
         }
@@ -498,6 +539,9 @@ impl Chart {
             Chart::Compass => "compass",
             Chart::Motors => "motors",
             Chart::MotorSpeed => "motor_speed",
+            Chart::HeightTracking => "height_tracking",
+            Chart::ClimbTracking => "climb_tracking",
+            Chart::Throttle => "throttle",
             Chart::States => "states",
             Chart::Lines => "lines",
         }
@@ -624,6 +668,9 @@ impl Chart {
             Chart::Vibration => VIBRATION,
             Chart::EkfTests => EKF_TESTS,
             Chart::Compass => COMPASS,
+            Chart::HeightTracking => HEIGHT_TRACKING,
+            Chart::ClimbTracking => CLIMB_TRACKING,
+            Chart::Throttle => THROTTLE,
             Chart::States
             | Chart::Lines
             | Chart::Tracking(_)

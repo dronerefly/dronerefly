@@ -57,6 +57,8 @@ const KEEP: Keep = &[
     ("ATT", &["TimeUS", "TimeMS", "Roll", "Pitch", "Yaw"]),
     ("XKF1", &["TimeUS", "C", "VN", "VE", "VD"]),
     ("NKF1", &["TimeUS", "VN", "VE", "VD"]),
+    ("XKF2", &["TimeUS", "C", "VWN", "VWE"]),
+    ("NKF2", &["TimeUS", "C", "VWN", "VWE"]),
     (
         "BAT",
         &[
@@ -85,7 +87,12 @@ const KEEP: Keep = &[
     ("PIQY", &tuning::PID),
     ("RCOU", &tuning::OUTPUTS),
     ("ESC", &["TimeUS", "Instance", "RPM"]),
-    ("IMU", &["TimeUS", "I", "Instance", "AccX", "AccY", "AccZ"]),
+    (
+        "IMU",
+        &[
+            "TimeUS", "I", "Instance", "GyrX", "GyrY", "GyrZ", "AccX", "AccY", "AccZ",
+        ],
+    ),
     (
         "VIBE",
         &["TimeUS", "IMU", "VibeX", "VibeY", "VibeZ", "Clip", "Clip0"],
@@ -93,6 +100,18 @@ const KEEP: Keep = &[
     ("XKF4", &["TimeUS", "C", "SV", "SP", "SH", "SM"]),
     ("NKF4", &["TimeUS", "SV", "SP", "SH", "SM"]),
     ("MAG", &["TimeUS", "I", "MagX", "MagY", "MagZ"]),
+    (
+        "CTUN",
+        &["TimeUS", "ThO", "ThH", "DAlt", "Alt", "DCRt", "CRt"],
+    ),
+    ("MOTB", &["TimeUS", "ThLimit"]),
+    (
+        "ISBH",
+        &[
+            "TimeUS", "N", "type", "instance", "mul", "smp_cnt", "SampleUS", "smp_rate",
+        ],
+    ),
+    ("ISBD", &["TimeUS", "N", "seqno", "x", "y", "z"]),
 ];
 
 /// The fields that tell the instance of a record, the first of which is 0
@@ -460,6 +479,25 @@ impl<'a> Flight<'a> {
             let up = ekf.field("VD").into_iter().map(|v| -v).collect();
             channels.add(Channel::VerticalSpeed, up);
             streams.extend(channels.stream("ekf", ekf));
+        }
+        // The wind, which the estimator leaves at 0 on an aircraft that doesn't work it out, as
+        // a multirotor without the fusion of its drag: none then, rather than a calm
+        if let Some(wind) = ["XKF2", "NKF2"]
+            .into_iter()
+            .find_map(|name| self.records(name, first))
+            .filter(|wind| {
+                let worked_out = |v: &f64| v.is_finite() && *v != 0.0;
+                wind.field("VWN")
+                    .iter()
+                    .chain(&wind.field("VWE"))
+                    .any(worked_out)
+            })
+        {
+            let mut channels = Channels::default();
+            let (speed, from) = crate::table::winds(&wind.field("VWN"), &wind.field("VWE"));
+            channels.add(Channel::WindSpeed, speed);
+            channels.add(Channel::WindDirection, from);
+            streams.extend(channels.stream("wind", &wind));
         }
 
         // Between two records, the model turns the shortest way, smooth through a flip or a loop
@@ -1070,6 +1108,166 @@ mod tests {
         ArduPilotImporter
             .import(bytes, &ImportContext::default())
             .unwrap()
+    }
+
+    #[test]
+    fn the_gyro_is_the_imus_where_it_is_logged_more_often_than_the_rates() {
+        let mut log = log();
+        log.extend(format(
+            140,
+            "RATE",
+            "Qffffff",
+            "TimeUS,RDes,R,PDes,P,YDes,Y",
+        ));
+        log.extend(format(
+            144,
+            "IMU",
+            "QBffffff",
+            "TimeUS,I,GyrX,GyrY,GyrZ,AccX,AccY,AccZ",
+        ));
+        for i in 0..400 {
+            let t = 2e6 + f64::from(i) * 2.5e3;
+            // The second IMU, ignored
+            let gyro = [
+                0.5_f64.to_radians(),
+                (-1.0_f64).to_radians(),
+                2.0_f64.to_radians(),
+            ];
+            log.extend(record(
+                144,
+                "QBffffff",
+                &[t, 0.0, gyro[0], gyro[1], gyro[2], 0.0, 0.0, -9.8],
+                None,
+            ));
+            log.extend(record(
+                144,
+                "QBffffff",
+                &[t, 1.0, 9.0, 9.0, 9.0, 0.0, 0.0, -9.8],
+                None,
+            ));
+            if i % 40 == 0 {
+                log.extend(record(
+                    140,
+                    "Qffffff",
+                    &[t, 12.0, 10.0, -3.0, -2.0, 5.0, 4.0],
+                    None,
+                ));
+            }
+        }
+        let flight = import(&log);
+        let at = |channel: Channel| flight.value_at(channel, 1.5).unwrap();
+        assert!((at(Channel::Rate(Angle::Roll)) - 0.5).abs() < 1e-3);
+        assert!((at(Channel::Rate(Angle::Pitch)) + 1.0).abs() < 1e-3);
+        assert!((at(Channel::Rate(Angle::Yaw)) - 2.0).abs() < 1e-3);
+        assert_eq!(
+            flight.stream(Channel::Rate(Angle::Roll)).unwrap().name,
+            "imu"
+        );
+        assert_eq!(
+            flight.timeline(Channel::Rate(Angle::Roll)).unwrap().len(),
+            400
+        );
+        // What was asked for, still the rates'
+        assert!((at(Channel::RateSetpoint(Angle::Roll)) - 12.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_autopilots_height_and_throttle_are_in_meters_and_percent() {
+        let mut log = log();
+        log.extend(format(
+            140,
+            "CTUN",
+            "Qffffffefffhh",
+            "TimeUS,ThI,ABst,ThO,ThH,DAlt,Alt,BAlt,DSAlt,SAlt,TAlt,DCRt,CRt",
+        ));
+        log.extend(format(
+            141,
+            "MOTB",
+            "Qfffff",
+            "TimeUS,LiftMax,BatVolt,ThLimit,ThrAvMx,ThrOut",
+        ));
+        for i in 0..10 {
+            let t = 2e6 + f64::from(i) * 1e5;
+            let control = [
+                t, 0.4, 0.0, 0.42, 0.35, 12.5, 12.0, 12.1, 0.0, 0.0, 0.0, -150.0, -140.0,
+            ];
+            log.extend(record(140, "Qffffffefffhh", &control, None));
+            log.extend(record(141, "Qfffff", &[t, 1.0, 15.8, 0.9, 1.0, 0.42], None));
+        }
+        let flight = import(&log);
+        let at = |channel: Channel| flight.value_at(channel, 1.5).unwrap();
+        assert!((at(Channel::HeightSetpoint) - 12.5).abs() < 1e-3);
+        assert!((at(Channel::VerticalSpeedSetpoint) + 1.5).abs() < 1e-3);
+        assert!((at(Channel::ThrottleOutput) - 42.0).abs() < 1e-3);
+        assert!((at(Channel::HoverThrottle) - 35.0).abs() < 1e-3);
+        assert!((at(Channel::ThrottleLimit) - 90.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_wind_is_the_estimators_where_it_works_it_out() {
+        let wind = |towards: [f64; 2]| {
+            let mut log = log();
+            log.extend(format(140, "XKF2", "QBff", "TimeUS,C,VWN,VWE"));
+            for i in 0..10 {
+                let t = 2e6 + f64::from(i) * 1e5;
+                log.extend(record(140, "QBff", &[t, 0.0, towards[0], towards[1]], None));
+                // The second core, left out
+                log.extend(record(140, "QBff", &[t, 1.0, 9.0, 9.0], None));
+            }
+            let flight = import(&log);
+            let at = |channel| flight.value_at(channel, 1.5);
+            (at(Channel::WindSpeed), at(Channel::WindDirection))
+        };
+        // Blowing to the east: from the west
+        let (speed, from) = wind([0.0, 4.0]);
+        assert!((speed.unwrap() - 4.0).abs() < 1e-6);
+        assert!((from.unwrap() - 270.0).abs() < 1e-6);
+        // Left at 0 by an estimator that doesn't work it out: none, rather than a calm
+        assert_eq!(wind([0.0, 0.0]), (None, None));
+    }
+
+    #[test]
+    fn the_batches_of_the_first_gyro_are_its_records_before_the_filters() {
+        let mut log = log();
+        log.extend(format(
+            140,
+            "ISBH",
+            "QHBBHHQf",
+            "TimeUS,N,type,instance,mul,smp_cnt,SampleUS,smp_rate",
+        ));
+        log.extend(format(141, "ISBD", "QHHaaa", "TimeUS,N,seqno,x,y,z"));
+        // A burst of the gyro, then one of the accelerometer, which is left out
+        for (n, kind) in [(0.0, 1.0), (1.0, 0.0)] {
+            let start = 2e6 + n * 1e6;
+            let head = [start, n, kind, 0.0, 1000.0, 64.0, start, 1000.0];
+            log.extend(record(140, "QHBBHHQf", &head, None));
+            // Out of order: by their number
+            for seqno in [1u16, 0] {
+                let mut data = record(141, "QHH", &[start + 1e3, n, f64::from(seqno)], None);
+                for axis in [1i16, -2, 3] {
+                    for i in 0..32i16 {
+                        let value = axis * (i16::try_from(seqno).unwrap() * 32 + i);
+                        data.extend(value.to_le_bytes());
+                    }
+                }
+                log.extend(data);
+            }
+        }
+        let flight = import(&log);
+        let timeline = flight
+            .timeline(Channel::RateUnfiltered(Angle::Roll))
+            .unwrap();
+        assert_eq!(timeline.len(), 64);
+        assert!((timeline.t[1] - timeline.t[0] - 1e-3).abs() < 1e-9);
+        let (_, roll) = flight
+            .sampled(Channel::RateUnfiltered(Angle::Roll))
+            .unwrap();
+        let (_, pitch) = flight
+            .sampled(Channel::RateUnfiltered(Angle::Pitch))
+            .unwrap();
+        let degrees = |k: f64| (k / 1000.0).to_degrees();
+        assert!((roll.get(40) - degrees(40.0)).abs() < 1e-3);
+        assert!((pitch.get(40) - degrees(-80.0)).abs() < 1e-3);
     }
 
     #[test]

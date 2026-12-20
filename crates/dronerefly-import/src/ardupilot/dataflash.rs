@@ -6,6 +6,8 @@
 //!   for the next record past bytes it can't read, in a file cut or damaged.
 //! - The letters `c`, `C`, `e` and `E` are integers in hundredths, `L` a coordinate in ten
 //!   millionths of a degree: their values are read in the unit, as the text logs write them.
+//! - The letter `a` is an array of 32 integers of 16 bits: in a binary log, a field of its own
+//!   for each, `x[0]` to `x[31]`. The text logs' are not read.
 
 use std::collections::HashMap;
 
@@ -63,8 +65,12 @@ impl Messages {
     }
 
     fn push(&mut self, field: &str, value: Value) {
-        let column = self.columns.entry(field.to_owned());
-        match (column.or_insert_with(|| value.column()), value) {
+        // Its column found without a new name, but for the first record
+        if !self.columns.contains_key(field) {
+            self.columns.insert(field.to_owned(), value.column());
+        }
+        let column = self.columns.get_mut(field).expect("inserted");
+        match (column, value) {
             (Column::Numbers(numbers), Value::Number(number)) => numbers.push(number),
             (Column::Texts(texts), Value::Text(text)) => texts.push(text),
             (Column::Numbers(numbers), Value::Text(text)) => {
@@ -198,6 +204,8 @@ pub(crate) fn is_text(head: &[u8]) -> bool {
 pub(crate) fn read_binary(bytes: &[u8], keep: Keep) -> Log {
     let mut formats: HashMap<u8, (Format, Option<Kept>)> = HashMap::new();
     let mut messages: HashMap<String, Messages> = HashMap::new();
+    // The names of the integers of the arrays, `x[0]` to `x[31]`, made once each
+    let mut arrays: HashMap<String, Vec<String>> = HashMap::new();
     let mut at = 0;
     while at + 3 <= bytes.len() {
         if bytes[at..at + 2] != HEAD {
@@ -235,6 +243,18 @@ pub(crate) fn read_binary(bytes: &[u8], keep: Keep) -> Log {
         if let Some(kept) = kept {
             let messages = messages.entry(format.name.clone()).or_default();
             for &(offset, kind, field) in kept {
+                if kind == b'a' {
+                    let name = &format.fields[field];
+                    let names = arrays
+                        .entry(name.clone())
+                        .or_insert_with(|| (0..32).map(|i| format!("{name}[{i}]")).collect());
+                    let (pairs, _) = record[offset..offset + 64].as_chunks::<2>();
+                    for (pair, name) in pairs.iter().zip(names.iter()) {
+                        let value = f64::from(i16::from_le_bytes(*pair));
+                        messages.push(name, Value::Number(value));
+                    }
+                    continue;
+                }
                 let value = decode(kind, &record[offset..]);
                 messages.push(&format.fields[field], value);
             }
