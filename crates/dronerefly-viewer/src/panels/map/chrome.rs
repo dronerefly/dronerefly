@@ -578,7 +578,15 @@ fn bottom_zone(
     }
     if let Some(rect) = sticks_rect {
         if draw {
-            sticks::overlay(ui, rect, flight, t, tier.stick, tier.stick_gap);
+            sticks::overlay(
+                ui,
+                rect,
+                flight,
+                t,
+                view.stick_mode,
+                tier.stick,
+                tier.stick_gap,
+            );
         }
         drawn.push(rect);
     }

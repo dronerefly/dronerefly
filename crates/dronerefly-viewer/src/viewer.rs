@@ -19,6 +19,7 @@ use crate::panels::map::{
     self, Lighting, MapCamera, MapChoices, MapOverlays, MapSources, Maps, Projection, TileServer,
 };
 use crate::panels::scene::platform::ViewerPlatform;
+use crate::panels::sticks::StickMode;
 use crate::panels::tuning;
 use crate::panels::{
     attitude, details, events, proximity, sticks, Pane, View, ViewId, PANEL_MARGIN,
@@ -57,6 +58,8 @@ pub struct Settings {
     pub hints: bool,
     /// The serial numbers shown only by their ends, and left out of the exports
     pub hide_serials: bool,
+    /// Which axes each stick of the remote moves, over the map and in the sticks' panel
+    pub stick_mode: StickMode,
     /// What was last chosen of a map, but what its view keeps
     pub map: MapChoices,
     /// The lines last hidden in each chart, as `chart/channel`
@@ -72,6 +75,7 @@ impl Default for Settings {
             units: Units::default(),
             hints: true,
             hide_serials: false,
+            stick_mode: StickMode::default(),
             map: MapChoices::default(),
             hidden_lines: BTreeSet::new(),
             frames: FramesOptions::default(),
@@ -243,6 +247,12 @@ impl Viewer {
     /// Whether the serial numbers are shown only by their ends
     pub fn set_hide_serials(&mut self, hide: bool) {
         self.settings.hide_serials = hide;
+        self.ctx.request_repaint();
+    }
+
+    /// Which axes each stick of the remote moves
+    pub fn set_stick_mode(&mut self, mode: StickMode) {
+        self.settings.stick_mode = mode;
         self.ctx.request_repaint();
     }
 
@@ -512,6 +522,7 @@ impl Viewer {
                 &self.session,
                 self.session.ground().map(|g| &**g),
                 self.settings.units,
+                self.settings.stick_mode,
                 &mut self.calls,
             );
             if let Some(overlays) = self.maps.changed(id) {
@@ -617,7 +628,12 @@ impl Viewer {
                     tuning::ui(ui, &mut self.tuning, id, flight, span);
                 }
                 (Pane::Attitude, Some(flight)) => attitude::ui(ui, flight, self.session.playhead()),
-                (Pane::Sticks, Some(flight)) => sticks::ui(ui, flight, self.session.playhead()),
+                (Pane::Sticks, Some(flight)) => sticks::ui(
+                    ui,
+                    flight,
+                    self.session.playhead(),
+                    self.settings.stick_mode,
+                ),
                 (Pane::Proximity, Some(flight)) => {
                     proximity::ui(ui, flight, self.session.playhead(), self.settings.units)
                 }

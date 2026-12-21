@@ -16,7 +16,7 @@ use dronerefly_viewer::panels::map::{
 use dronerefly_viewer::panels::View;
 use dronerefly_viewer::ui::widgets::Tone;
 use dronerefly_viewer::units::Units;
-use dronerefly_viewer::{theme, Event, Settings, Viewer, ViewerOptions};
+use dronerefly_viewer::{theme, Event, Settings, StickMode, Viewer, ViewerOptions};
 use egui::{Rect, Stroke, Ui};
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +48,8 @@ pub struct State {
     pub hints: bool,
     /// The serial numbers shown only by their ends, and left out of the exports
     pub hide_serials: bool,
+    /// Which axes each stick of the remote moves
+    pub stick_mode: StickMode,
     /// The lines the user last hid in each chart, as `chart/channel`: where one added starts from
     pub hidden_lines: Vec<String>,
     /// The columns last chosen for a table of the frames, by channel id: the default ones when none
@@ -72,6 +74,7 @@ impl Default for State {
             map_telemetry: MapValue::defaults(),
             hints: true,
             hide_serials: false,
+            stick_mode: StickMode::default(),
             hidden_lines: Vec::new(),
             frame_columns: None,
             frame_widths: Default::default(),
@@ -87,6 +90,7 @@ impl State {
             units: self.units,
             hints: self.hints,
             hide_serials: self.hide_serials,
+            stick_mode: self.stick_mode,
             map: MapChoices {
                 camera: self.map_camera,
                 buildings: self.map_buildings,
@@ -111,6 +115,7 @@ impl State {
             units,
             hints,
             hide_serials,
+            stick_mode,
             map,
             hidden_lines,
             frames,
@@ -127,6 +132,7 @@ impl State {
             map_telemetry: map.telemetry,
             hints,
             hide_serials,
+            stick_mode,
             hidden_lines: hidden_lines.into_iter().collect(),
             frame_columns: frames.columns,
             frame_widths: frames.widths,
@@ -489,6 +495,7 @@ mod tests {
             map_lighting: Lighting::Dusk,
             hints: false,
             hide_serials: true,
+            stick_mode: StickMode::Mode1,
             hidden_lines: vec!["cells/battery_cell_1_voltage".to_owned()],
             frame_columns: Some(vec!["satellites".to_owned()]),
             ..State::default()

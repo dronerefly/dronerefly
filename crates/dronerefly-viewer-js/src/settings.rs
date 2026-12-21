@@ -7,6 +7,7 @@
 use dronerefly_viewer::panels::map::{MapSources, Schema, TileServer};
 use dronerefly_viewer::theme::{Choice, Palette, Palettes, DARK, LIGHT};
 use dronerefly_viewer::units::Units;
+use dronerefly_viewer::StickMode;
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -19,6 +20,7 @@ pub struct Checked {
     pub units: Units,
     pub tiles: MapSources,
     pub hide_serials: bool,
+    pub stick_mode: StickMode,
     pub shortcuts: bool,
 }
 
@@ -30,6 +32,7 @@ struct Settings {
     units: Units,
     tiles: Tiles,
     hide_serials: bool,
+    stick_mode: StickMode,
     shortcuts: bool,
 }
 
@@ -185,6 +188,7 @@ pub fn defaults() -> Value {
             vector: tiles.vector.as_ref().map(Server::of),
         },
         hide_serials: false,
+        stick_mode: StickMode::Mode2,
         shortcuts: false,
     };
     serde_json::to_value(settings).unwrap_or_default()
@@ -256,6 +260,7 @@ pub fn check(settings: &Value) -> Result<Checked, String> {
             vector: vector.map(Server::server),
         },
         hide_serials: settings.hide_serials,
+        stick_mode: settings.stick_mode,
         shortcuts: settings.shortcuts,
     })
 }
@@ -280,6 +285,10 @@ mod tests {
         assert_eq!(checked.tiles.vector, tiles.vector);
         assert_eq!(checked.palettes, Palettes::default());
         assert!(!checked.shortcuts && !checked.hide_serials);
+        assert_eq!(checked.stick_mode, StickMode::Mode2);
+        let mode = given(json!({ "stickMode": "mode1" })).unwrap();
+        assert_eq!(mode.stick_mode, StickMode::Mode1);
+        assert!(given(json!({ "stickMode": "1" })).is_err());
     }
 
     #[test]

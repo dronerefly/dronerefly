@@ -11,6 +11,7 @@ use dronerefly_viewer::theme;
 use dronerefly_viewer::ui::icons::{self, Icon};
 use dronerefly_viewer::ui::widgets::{self, Kind};
 use dronerefly_viewer::units::Units;
+use dronerefly_viewer::StickMode;
 
 /// Where the key stands
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,6 +161,8 @@ pub struct Values<'a> {
     pub hints: &'a mut bool,
     /// The serial numbers shown only by their ends, and left out of the exports
     pub hide_serials: &'a mut bool,
+    /// Which axes each stick of the remote moves
+    pub stick_mode: &'a mut StickMode,
     pub busy: bool,
 }
 
@@ -198,9 +201,13 @@ pub fn ui(settings: &mut Settings, values: Values<'_>, ctx: &egui::Context) -> O
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             let chosen = match settings.page {
-                                Page::General => {
-                                    general(ui, values.units, values.theme, values.hide_serials)
-                                }
+                                Page::General => general(
+                                    ui,
+                                    values.units,
+                                    values.theme,
+                                    values.stick_mode,
+                                    values.hide_serials,
+                                ),
                                 Page::Map => map(ui, settings, values.projection, values.hints),
                                 Page::Key => key_page(ui, settings, values.key, values.busy),
                             };
@@ -322,6 +329,7 @@ fn general(
     ui: &mut Ui,
     units: &mut Units,
     choice: &mut theme::Choice,
+    stick_mode: &mut StickMode,
     hide_serials: &mut bool,
 ) -> Option<Action> {
     let mut action = None;
@@ -346,6 +354,22 @@ fn general(
                 let selected = Units::ALL.iter().position(|u| u == units).unwrap_or(0);
                 if let Some(index) = widgets::dropdown(ui, "settings units", &labels, selected) {
                     *units = Units::ALL[index];
+                }
+            },
+        );
+        gap(ui);
+        row(
+            ui,
+            "Stick mode",
+            "Which axes each stick of the remote moves, in the sticks shown. Mode 2: throttle and yaw on the left.",
+            |ui| {
+                let labels = StickMode::ALL.map(StickMode::label);
+                let selected = StickMode::ALL
+                    .iter()
+                    .position(|m| m == stick_mode)
+                    .unwrap_or(1);
+                if let Some(index) = widgets::dropdown(ui, "settings sticks", &labels, selected) {
+                    *stick_mode = StickMode::ALL[index];
                 }
             },
         );
@@ -665,6 +689,7 @@ mod tests {
                     projection: &mut Projection::default(),
                     hints: &mut true,
                     hide_serials: &mut false,
+                    stick_mode: &mut StickMode::default(),
                     busy: false,
                 };
                 super::ui(&mut settings, values, ui.ctx());

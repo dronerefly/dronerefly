@@ -460,6 +460,8 @@ pub struct MapView {
     pub legend: bool,
     /// The sticks of the remote controller over the map
     pub sticks: bool,
+    /// Which axes each stick moves, as the viewer's settings say
+    stick_mode: crate::panels::sticks::StickMode,
     /// The flight at the playhead over the map: the status bar, the values and the attitude
     pub status: bool,
     pub telemetry: bool,
@@ -504,6 +506,7 @@ impl MapView {
             controls: MapControls::default(),
             legend: true,
             sticks: true,
+            stick_mode: Default::default(),
             status: true,
             telemetry: true,
             attitude: true,
@@ -921,11 +924,13 @@ pub fn ui(
     session: &Session,
     ground: Option<&FlightLog>,
     units: Units,
+    stick_mode: crate::panels::sticks::StickMode,
     calls: &mut Vec<Call>,
 ) {
     let Some(flight) = session.flight() else {
         return;
     };
+    view.stick_mode = stick_mode;
     // Made again when the ground's channels come: more to color it by
     let stale = !view.track.as_ref().is_some_and(|track| {
         Arc::ptr_eq(&track.flight, flight)

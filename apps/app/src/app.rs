@@ -157,6 +157,14 @@ fn launch_state(mut state: State) -> State {
     if var_os("VIEWER_HIDE_SERIALS").is_some() {
         state.hide_serials = true;
     }
+    // The axes of each stick: mode1 to mode4
+    if let Some(mode) = var_os("VIEWER_STICK_MODE").and_then(|m| m.into_string().ok()) {
+        use dronerefly_viewer::StickMode;
+        state.stick_mode = StickMode::ALL
+            .into_iter()
+            .find(|m| format!("{m:?}").eq_ignore_ascii_case(&mode))
+            .unwrap_or_default();
+    }
     // The world far out flat, in Mercator, or on the globe
     if let Some(projection) = var_os("VIEWER_PROJECTION") {
         state.map_projection = if projection == "mercator" {

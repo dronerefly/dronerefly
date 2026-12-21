@@ -64,6 +64,7 @@ pub async fn create_viewer(given: JsValue) -> Result<Viewer, JsValue> {
                 theme: checked.theme,
                 units: checked.units,
                 hide_serials: checked.hide_serials,
+                stick_mode: checked.stick_mode,
                 ..Default::default()
             },
             map: dronerefly_viewer::panels::map::MapSources {
@@ -199,6 +200,7 @@ impl Viewer {
             viewer.set_theme(checked.theme);
             viewer.set_units(checked.units);
             viewer.set_hide_serials(checked.hide_serials);
+            viewer.set_stick_mode(checked.stick_mode);
             if checked.palettes != before.palettes {
                 viewer.set_palettes(&ctx, checked.palettes);
             }

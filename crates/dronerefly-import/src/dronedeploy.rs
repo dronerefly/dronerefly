@@ -283,6 +283,99 @@ fn meta(about: &str, format: &str) -> LogMeta {
     }
 }
 
+/// The four sticks, from the two physical ones the log records: which axis does what depends on
+/// the mode of the remote, which the log doesn't tell. The stick the climb follows is the
+/// throttle, the one the turns follow the yaw; mode 2 when the flight doesn't show it, as in a
+/// mission flown without touching the sticks.
+fn sticks(table: &Table) -> [(Stick, Option<Vec<f64>>); 4] {
+    let commands = |name: &str| {
+        let values = table.numbers(name)?;
+        Some(
+            values
+                .iter()
+                .map(|v| (v / STICK).clamp(-1.0, 1.0))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let [left_h, left_v, right_h, right_v] = [
+        "rc left horizontal",
+        "rc left vertical",
+        "rc right horizontal",
+        "rc right vertical",
+    ]
+    .map(commands);
+    let climb = negated(table.measures(DOWN));
+    let turn = table.numbers("aircraft heading").map(|heading| {
+        let mut rates = vec![f64::NAN];
+        rates.extend(heading.windows(2).map(|w| {
+            // Thousandths of a degree on some phones: the wrap is then that much larger
+            let turn = if w[0].abs() > 360.0 || w[1].abs() > 360.0 {
+                360_000.0
+            } else {
+                360.0
+            };
+            (w[1] - w[0] + turn / 2.0).rem_euclid(turn) - turn / 2.0
+        }));
+        rates
+    });
+    let left_throttle = left_follows(left_v.as_deref(), right_v.as_deref(), climb.as_deref());
+    let left_yaw = left_follows(left_h.as_deref(), right_h.as_deref(), turn.as_deref());
+    let (throttle, pitch) = match left_throttle {
+        true => (left_v, right_v),
+        false => (right_v, left_v),
+    };
+    let (yaw, roll) = match left_yaw {
+        true => (left_h, right_h),
+        false => (right_h, left_h),
+    };
+    [
+        (Stick::Roll, roll),
+        (Stick::Pitch, pitch),
+        (Stick::Throttle, throttle),
+        (Stick::Yaw, yaw),
+    ]
+}
+
+/// Whether the left stick's axis is the one `motion` follows, rather than the right one's: as in
+/// mode 2 unless the right one clearly follows it better
+fn left_follows(left: Option<&[f64]>, right: Option<&[f64]>, motion: Option<&[f64]>) -> bool {
+    let (Some(right), Some(motion)) = (right, motion) else {
+        return true;
+    };
+    let right = correlation(right, motion);
+    let left = left.map_or(f64::NAN, |left| correlation(left, motion));
+    // Too little stick to tell: the axis barely moved, or moved with nothing
+    let clear = |r: f64| r.is_finite() && r > 0.3;
+    !(clear(right) && (left.is_nan() || right > left + 0.1))
+}
+
+/// The correlation of two columns over the rows both have, NaN when one doesn't vary
+fn correlation(a: &[f64], b: &[f64]) -> f64 {
+    let pairs: Vec<_> = a
+        .iter()
+        .zip(b)
+        .filter(|(a, b)| a.is_finite() && b.is_finite())
+        .map(|(a, b)| (*a, *b))
+        .collect();
+    let n = pairs.len() as f64;
+    if pairs.len() < 2 {
+        return f64::NAN;
+    }
+    let (mean_a, mean_b) = pairs
+        .iter()
+        .fold((0.0, 0.0), |(x, y), (a, b)| (x + a / n, y + b / n));
+    let (mut cov, mut var_a, mut var_b) = (0.0, 0.0, 0.0);
+    for (a, b) in &pairs {
+        cov += (a - mean_a) * (b - mean_b);
+        var_a += (a - mean_a).powi(2);
+        var_b += (b - mean_b).powi(2);
+    }
+    if var_a < 1e-12 || var_b < 1e-12 {
+        return f64::NAN;
+    }
+    cov / (var_a * var_b).sqrt()
+}
+
 /// The commercial name of a model, from "Mavic Pro" or from "DJI_MAVIC_3_ENTERPRISE_SERIES"
 fn model(name: &str) -> String {
     let name = name.strip_prefix("DJI").unwrap_or(name);
@@ -358,14 +451,8 @@ fn series(table: &Table) -> BTreeMap<Channel, Series> {
         headings(measures("gimbal yaw")),
     );
 
-    for (stick, name) in [
-        (Stick::Roll, "rc right horizontal"),
-        (Stick::Pitch, "rc right vertical"),
-        (Stick::Throttle, "rc left vertical"),
-        (Stick::Yaw, "rc left horizontal"),
-    ] {
-        let commands = |v: Vec<f64>| v.iter().map(|v| (v / STICK).clamp(-1.0, 1.0)).collect();
-        add(Channel::Stick(stick), table.numbers(name).map(commands));
+    for (stick, commands) in sticks(table) {
+        add(Channel::Stick(stick), commands);
     }
     // The best of the two antennas, in percent; in decibels, below 0, in some versions
     let antennas = ["rc signal 1", "rc signal 2"].map(|name| table.numbers(name));
@@ -770,6 +857,91 @@ mod tests {
                 (1.0, Some("Return Home"))
             ]
         );
+    }
+
+    /// A flight of six rows where `climb` and `turn` are the stick axes the aircraft follows,
+    /// by the names of their columns, and the two others move with nothing
+    fn flown(climb: &str, turn: &str) -> FlightLog {
+        let dates = ["01", "02", "03", "04", "05", "06"].map(|s| format!("06/01/2024 10:00:{s}"));
+        let dates: Vec<&str> = dates.iter().map(String::as_str).collect();
+        let followed = ["0", "330", "660", "330", "-330", "-660"];
+        let other = ["0", "660", "-660", "0", "0", "660"];
+        let names = [
+            "RC Left Horizontal",
+            "RC Left Vertical",
+            "RC Right Horizontal",
+            "RC Right Vertical",
+        ];
+        let mut columns: Vec<(&str, &[&str])> = vec![
+            ("Date/Time (UTC)", &dates),
+            ("Elapsed Time (sec)", &["1", "2", "3", "4", "5", "6"]),
+            // Up 0.5, 1, 0.5, -0.5, -1 m/s: down is positive
+            (
+                "Aircraft Vel - Z (m/s)",
+                &["0", "-0.5", "-1", "-0.5", "0.5", "1"],
+            ),
+            // Turning right 15, 30, 15, then left 15, 30 degrees a row
+            (
+                "Aircraft Heading (Degrees)",
+                &["170", "-175", "-145", "-130", "-145", "-175"],
+            ),
+        ];
+        for name in names {
+            let values: &[&str] = if name == climb || name == turn {
+                &followed
+            } else {
+                &other
+            };
+            columns.push((name, values));
+        }
+        import(&log(&columns))
+    }
+
+    #[test]
+    fn the_sticks_are_told_from_what_the_aircraft_does() {
+        let stick = |flight: &FlightLog, stick| {
+            let values: Vec<f64> = flight
+                .series(Channel::Stick(stick))
+                .unwrap()
+                .iter()
+                .collect();
+            values
+        };
+        let followed = [0.0, 0.5, 1.0, 0.5, -0.5, -1.0];
+        let other = [0.0, 1.0, -1.0, 0.0, 0.0, 1.0];
+        // Mode 2, mode 1, mode 3, mode 4
+        for (climb, turn) in [
+            ("RC Left Vertical", "RC Left Horizontal"),
+            ("RC Right Vertical", "RC Left Horizontal"),
+            ("RC Right Vertical", "RC Right Horizontal"),
+            ("RC Left Vertical", "RC Right Horizontal"),
+        ] {
+            let flight = flown(climb, turn);
+            for (axis, expected) in [
+                (Stick::Throttle, followed),
+                (Stick::Yaw, followed),
+                (Stick::Pitch, other),
+                (Stick::Roll, other),
+            ] {
+                assert_eq!(stick(&flight, axis), expected, "{climb}, {turn}: {axis:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn sticks_left_alone_are_read_as_in_mode_2() {
+        assert!(left_follows(
+            Some(&[0.0; 4]),
+            Some(&[0.0; 4]),
+            Some(&[0.0, 1.0, 2.0, 1.0])
+        ));
+        let motion = [0.0, 1.0, 2.0, 1.0];
+        assert!(!left_follows(
+            Some(&[0.0; 4]),
+            Some(&[0.0, 0.5, 1.0, 0.5]),
+            Some(&motion)
+        ));
+        assert!(left_follows(None, None, Some(&motion)));
     }
 
     #[test]

@@ -42,6 +42,10 @@ export interface Settings {
   tiles: { imagery?: TileServer | null; vector?: TileServer | null };
   /** Serial numbers shown only by their ends. False by default. */
   hideSerials: boolean;
+  /** Which axes each stick of the remote moves, in the sticks shown. "mode2" by default: yaw and
+   * throttle on the left, roll and pitch on the right; "mode1": yaw and pitch on the left, roll
+   * and throttle on the right; "mode3": mode 2 with the sticks swapped; "mode4": mode 1 swapped. */
+  stickMode: "mode1" | "mode2" | "mode3" | "mode4";
   /** Space and the arrows, while a view has the focus. False by default. */
   shortcuts: boolean;
 }

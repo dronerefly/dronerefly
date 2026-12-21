@@ -65,6 +65,7 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
     let (mut units, mut choice) = (before.units, before.theme);
     let mut projection = before.map.projection;
     let (mut hints, mut hide_serials) = (before.hints, before.hide_serials);
+    let mut stick_mode = before.stick_mode;
     let values = crate::settings::Values {
         key: &app.key,
         units: &mut units,
@@ -72,6 +73,7 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
         projection: &mut projection,
         hints: &mut hints,
         hide_serials: &mut hide_serials,
+        stick_mode: &mut stick_mode,
         busy,
     };
     let action = crate::settings::ui(&mut app.settings, values, ui.ctx());
@@ -90,6 +92,9 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
     }
     if hide_serials != before.hide_serials {
         viewer.set_hide_serials(hide_serials);
+    }
+    if stick_mode != before.stick_mode {
+        viewer.set_stick_mode(stick_mode);
     }
     if let Some(action) = action {
         app.settings_action(action);
