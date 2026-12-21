@@ -126,10 +126,9 @@ fn the_header_tells_the_flight_without_its_rows() {
     let flight = FlightLog::new(data());
     let header = read_header(&write(&flight).unwrap()).unwrap();
     assert_eq!(header.version, VERSION);
-    assert_eq!(
-        header.rows,
-        flight.streams().iter().map(|s| s.len()).sum::<usize>()
-    );
+    // The records of what the log recorded
+    let streams = flight.data().streams;
+    assert_eq!(header.rows, streams.iter().map(|s| s.len()).sum::<usize>());
     assert_eq!(header.start, flight.start);
     assert_eq!(header.meta, flight.meta);
     assert_eq!(header.summary, flight.summary);
@@ -261,16 +260,50 @@ fn other_tools_read_a_row_per_record_of_a_stream() {
     assert_eq!(traffic.len(), 3);
     assert!(matches!(traffic[0], Field::Group(_)));
     assert_eq!(traffic[2], &Field::Null);
-    // The events, the derived ones included, for other tools
-    assert!(of("events").count() >= 4);
-    // Times since time 0, the first record of any stream, an event here; dates to the microsecond
-    let start = flight.start.unwrap().timestamp_micros();
+    // The events the log recorded, not those the model finds
+    assert_eq!(of("events").count(), 4);
+    // Microseconds since time 0, the first record of any stream, an event here
     let first = of("events").next().unwrap();
-    assert_eq!(first["t"], Field::Double(0.0));
-    assert_eq!(first["time"], Field::TimestampMicros(start));
+    assert_eq!(first["t"], Field::Long(0));
     let frame = of("frames").next().unwrap();
-    assert_eq!(frame["t"], Field::Double(1.0));
-    assert_eq!(frame["time"], Field::TimestampMicros(start + 1_000_000));
+    assert_eq!(frame["t"], Field::Long(1_000_000));
+    assert!(!rows[0].contains_key("time"));
+}
+
+#[test]
+fn what_is_computed_is_left_out() {
+    use parquet::file::reader::{FileReader, SerializedFileReader};
+
+    let flight = FlightLog::new(data());
+    assert!(flight.is_computed(Channel::Phase));
+    let bytes = bytes::Bytes::from(write(&flight).unwrap());
+    let reader = SerializedFileReader::new(bytes).unwrap();
+    let schema = reader.metadata().file_metadata().schema_descr();
+    let names: Vec<String> = schema.columns().iter().map(|c| c.path().string()).collect();
+    for channel in flight.computed() {
+        assert!(
+            !names.iter().any(|n| *n == channel.id()),
+            "{}",
+            channel.id()
+        );
+    }
+    // The labels and units of the specification's channels are in it, not in the file
+    let columns: crate::footer::Columns = serde_json::from_str(
+        reader
+            .metadata()
+            .file_metadata()
+            .key_value_metadata()
+            .unwrap()
+            .iter()
+            .find(|e| e.key == crate::footer::COLUMNS)
+            .and_then(|e| e.value.as_deref())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(columns["latitude"].label, "");
+    assert_eq!(columns["x_radar"].label, "Radar");
+    assert_eq!(columns["x_radar"].unit, "dB");
+    assert!(columns["traffic"].fields.is_empty());
 }
 
 #[test]
@@ -287,7 +320,8 @@ fn the_footer_of_the_specification_reads_as_ours() {
     let columns: crate::footer::Columns = serde_json::from_str(columns).unwrap();
     assert_eq!(columns["attitude_roll"].stream, "attitude");
     assert_eq!(columns["flight_mode"].values.len(), 2);
-    assert_eq!(columns["traffic"].fields["latitude"].unit, "°");
+    assert_eq!(columns["x_acme_radar_height"].unit, "m");
+    assert_eq!(columns["x_acme_obstacles"].fields["distance"].unit, "m");
     let streams: crate::footer::Streams = serde_json::from_str(streams).unwrap();
     assert_eq!(streams["main"].original_rate, Some(2000.0));
 }

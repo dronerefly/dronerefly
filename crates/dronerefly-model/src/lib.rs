@@ -226,10 +226,11 @@ impl FlightLog {
         // Time 0 is the first record
         let first = streams.iter().filter_map(|s| s.t().first().copied());
         let first = first.fold(f64::INFINITY, f64::min);
-        if first.is_finite() && first != 0.0 {
-            shift(&mut streams, -first);
+        let first = if first.is_finite() { first } else { 0.0 };
+        if first != 0.0 {
             start = start.map(|start| start + seconds(first));
         }
+        shift(&mut streams, -first);
         budget::thin(&mut streams, budget::BUDGET);
         let mut streams = Streams::new(streams);
         streams.remove(Channel::Phase);
@@ -634,17 +635,20 @@ fn seconds(t: f64) -> TimeDelta {
 }
 
 /// Moves the times of all the streams
+/// Shifts the times, and keeps them to the microsecond, as the flight file does: a flight read
+/// from its file is the one written
 fn shift(streams: &mut [Stream], by: f64) {
+    let time = |t: f64| ((t + by) * 1e6).round() / 1e6;
     for stream in streams {
         let t = match &mut stream.data {
             StreamData::Sampled { timeline, .. } => {
-                *timeline = Timeline::new(timeline.t.iter().map(|t| t + by).collect());
+                *timeline = Timeline::new(timeline.t.iter().map(|&t| time(t)).collect());
                 continue;
             }
             StreamData::State { states, .. } => &mut states.t,
             StreamData::Records { records, .. } => &mut records.t,
         };
-        t.iter_mut().for_each(|t| *t += by);
+        t.iter_mut().for_each(|t| *t = time(*t));
     }
 }
 

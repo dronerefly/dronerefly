@@ -5,9 +5,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use dronerefly_model::{Channel, Field, FlightLog, Records, Series, Stream, StreamData};
-use parquet::basic::{
-    Compression, Encoding, GzipLevel, LogicalType, Repetition, TimeUnit, Type as Physical,
-};
+use parquet::basic::{Compression, Encoding, GzipLevel, LogicalType, Repetition, Type as Physical};
 use parquet::data_type::{ByteArray, ByteArrayType, DoubleType, FloatType, Int64Type};
 use parquet::errors::ParquetError;
 use parquet::file::metadata::KeyValue;
@@ -37,12 +35,14 @@ impl From<serde_json::Error> for FileError {
     }
 }
 
-/// The flight file of a flight: a row per record of a stream, a stream after another
+/// The flight file of a flight: a row per record of a stream, a stream after another, of what the
+/// log recorded only
 pub fn write(flight: &FlightLog) -> Result<Vec<u8>, FileError> {
+    let data = flight.data();
     // The streams with records, and the rows of each
     let mut streams: Vec<(&Stream, Range<usize>)> = Vec::new();
     let mut rows = 0;
-    for stream in flight.streams().iter().filter(|s| !s.is_empty()) {
+    for stream in data.streams.iter().filter(|s| !s.is_empty()) {
         streams.push((stream, rows..rows + stream.len()));
         rows += stream.len();
     }
@@ -57,21 +57,13 @@ pub fn write(flight: &FlightLog) -> Result<Vec<u8>, FileError> {
         required(footer::STREAM, Physical::BYTE_ARRAY, true)?,
         Source::Stream,
     );
-    file.split(footer::T);
-    file.add(required(footer::T, Physical::DOUBLE, false)?, Source::T);
-    if flight.start.is_some() {
-        file.encode(footer::TIME, Encoding::DELTA_BINARY_PACKED);
-        let time = Type::primitive_type_builder(footer::TIME, Physical::INT64)
-            .with_repetition(Repetition::REQUIRED)
-            .with_logical_type(Some(LogicalType::timestamp(true, TimeUnit::MICROS)))
-            .build()?;
-        file.add(Arc::new(time), Source::Time);
-    }
+    file.encode(footer::T, Encoding::DELTA_BINARY_PACKED);
+    file.add(required(footer::T, Physical::INT64, false)?, Source::T);
     for (index, (stream, _)) in layout.streams.iter().enumerate() {
         match &stream.data {
             StreamData::Sampled { series, .. } => {
                 for (&channel, series) in series {
-                    let mut info = info(flight, channel, footer::SAMPLED);
+                    let mut info = info(channel, footer::SAMPLED);
                     info.stream.clone_from(&stream.name);
                     columns.insert(channel.id(), info);
                     let distinct: HashSet<u64> = series.iter().map(f64::to_bits).collect();
@@ -87,18 +79,24 @@ pub fn write(flight: &FlightLog) -> Result<Vec<u8>, FileError> {
                 }
             }
             StreamData::State { channel, states } => {
-                let mut info = info(flight, *channel, footer::STATE);
+                let mut info = info(*channel, footer::STATE);
                 info.values.clone_from(&states.values);
                 columns.insert(channel.id(), info);
                 let field = optional(&channel.id(), Physical::BYTE_ARRAY, true)?;
                 file.add(field, Source::State { index });
             }
             StreamData::Records { channel, records } => {
-                let mut info = info(flight, *channel, footer::RECORDS);
+                let mut info = info(*channel, footer::RECORDS);
                 let mut fields = Vec::new();
                 for (name, field) in &records.fields {
-                    let described = footer::known_field(*channel, name);
-                    info.fields.insert(name.clone(), described);
+                    // The fields of the specification's channels are in it
+                    if matches!(channel, Channel::Custom(_)) {
+                        let described = footer::FieldInfo {
+                            label: name.clone(),
+                            unit: String::new(),
+                        };
+                        info.fields.insert(name.clone(), described);
+                    }
                     let (physical, text) = match field {
                         Field::Number(_) => (Physical::DOUBLE, false),
                         Field::Integer(_) => (Physical::INT64, false),
@@ -150,16 +148,27 @@ pub fn write(flight: &FlightLog) -> Result<Vec<u8>, FileError> {
         let start = start.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
         entries.push((footer::START, start));
     }
-    file.write(flight, &layout, entries)
+    file.write(&layout, entries)
 }
 
-fn info(flight: &FlightLog, channel: Channel, kind: &str) -> ColumnInfo {
+/// What a column is: the label and the unit only for a channel that isn't in the specification,
+/// as a reader knows the others
+fn info(channel: Channel, kind: &str) -> ColumnInfo {
+    let custom = matches!(channel, Channel::Custom(_));
     ColumnInfo {
         kind: kind.to_owned(),
         stream: String::new(),
-        label: channel.label(),
-        unit: channel.info().unit.to_owned(),
-        computed: flight.is_computed(channel),
+        label: if custom {
+            channel.label()
+        } else {
+            String::new()
+        },
+        unit: if custom {
+            channel.info().unit.to_owned()
+        } else {
+            String::new()
+        },
+        computed: false,
         values: Vec::new(),
         fields: Default::default(),
     }
@@ -175,7 +184,6 @@ struct Layout<'a> {
 enum Source {
     Stream,
     T,
-    Time,
     Sampled { index: usize, channel: Channel },
     State { index: usize },
     Field { index: usize, name: String },
@@ -272,17 +280,13 @@ impl File {
             .set_column_encoding(path, encoding);
     }
 
+    /// Splits the bytes of a column of numbers
     fn split(&mut self, name: &str) {
         self.encode(name, Encoding::BYTE_STREAM_SPLIT);
     }
 
     /// Writes the columns one after the other, each made when its turn comes
-    fn write(
-        self,
-        flight: &FlightLog,
-        layout: &Layout,
-        footer: Vec<(&str, String)>,
-    ) -> Result<Vec<u8>, FileError> {
+    fn write(self, layout: &Layout, footer: Vec<(&str, String)>) -> Result<Vec<u8>, FileError> {
         let schema = Type::group_type_builder("flight")
             .with_fields(self.fields)
             .build()?;
@@ -299,7 +303,7 @@ impl File {
             let writer = rows
                 .next_column()?
                 .ok_or_else(|| FileError::Write("a column is missing in the schema".into()))?;
-            column(flight, layout, source).write(writer)?;
+            column(layout, source).write(writer)?;
         }
         rows.close()?;
         Ok(file.into_inner()?)
@@ -307,7 +311,7 @@ impl File {
 }
 
 /// A column, made of its streams
-fn column(flight: &FlightLog, layout: &Layout, source: &Source) -> Column {
+fn column(layout: &Layout, source: &Source) -> Column {
     let all = || layout.streams.iter();
     match source {
         Source::Stream => {
@@ -319,19 +323,11 @@ fn column(flight: &FlightLog, layout: &Layout, source: &Source) -> Column {
                 definitions: None,
             }
         }
-        Source::T => Column {
-            values: Values::F64(all().flat_map(|(s, _)| s.t().iter().copied()).collect()),
-            definitions: None,
-        },
-        Source::Time => {
-            let start = flight.start.unwrap_or_default();
-            let micros = start.timestamp_micros();
-            // The microsecond of time 0, then each time from it with what is finer
-            let finer = f64::from(start.timestamp_subsec_nanos() % 1000) / 1e9;
+        // In microseconds, which the model keeps them to
+        Source::T => {
             let times = all().flat_map(|(s, _)| s.t().iter());
-            let times = times.map(|t| micros.saturating_add(((t + finer) * 1e6).round() as i64));
             Column {
-                values: Values::I64(times.collect()),
+                values: Values::I64(times.map(|t| (t * 1e6).round() as i64).collect()),
                 definitions: None,
             }
         }

@@ -72,7 +72,7 @@ fn flight(bytes: &[u8]) -> Result<FlightLog, FileError> {
     let mut streams = Vec::new();
     let channels = columns.iter().filter(|(_, info)| !info.computed);
     for (id, info) in channels {
-        if [footer::STREAM, footer::T, footer::TIME].contains(&id.as_str()) {
+        if [footer::STREAM, footer::T].contains(&id.as_str()) {
             continue;
         }
         match info.kind.as_str() {
@@ -386,8 +386,9 @@ impl File {
             rows.of.push(stream);
             Ok(())
         })?;
-        self.each::<DoubleType>(self.place(footer::T)?, |_, _, t| {
-            let t = t.copied().filter(|t| t.abs() <= MAX_TIME);
+        self.each::<Int64Type>(self.place(footer::T)?, |_, _, t| {
+            // In microseconds: the model keeps them so, which this gives back to the last bit
+            let t = t.map(|&t| t as f64 / 1e6).filter(|t| t.abs() <= MAX_TIME);
             rows.t.push(t.ok_or_else(|| invalid("a row has no time"))?);
             Ok(())
         })?;
