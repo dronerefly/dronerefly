@@ -19,7 +19,7 @@ mod codes;
 mod decode;
 mod tuning;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::{DateTime, Utc};
 use dronerefly_model::{
@@ -156,6 +156,8 @@ struct Piece {
     /// The wind INAV estimates, towards the north and the east in centimeters a second
     wind: Vec<(f64, [f64; 2])>,
     events: Vec<(f64, decode::Event)>,
+    /// The values its header gives the settings that can change in flight, by their number
+    settings: HashMap<u8, f64>,
 }
 
 impl Piece {
@@ -239,6 +241,13 @@ impl Piece {
             modes: Vec::new(),
             wind: Vec::new(),
             events: Vec::new(),
+            settings: (1..=u8::MAX >> 1)
+                .filter_map(|function| {
+                    let (line, at) = codes::adjustment_start(firmware, function)?;
+                    let value = header.get(line)?.split(',').nth(at)?.trim().parse().ok()?;
+                    Some((function, value))
+                })
+                .collect(),
         };
         let mut estimate = attitude::Attitude::new();
         let mut last = f64::NAN;
@@ -812,9 +821,9 @@ impl Flight {
                 origin: EventOrigin::Recorded,
             });
         };
-        // The last value of each setting changed in flight
-        let mut adjusted = std::collections::HashMap::new();
         for piece in &self.pieces {
+            // The last value of each setting changed in flight, first the header's
+            let mut adjusted = piece.settings.clone();
             for (t, event) in &piece.events {
                 match *event {
                     decode::Event::Disarm(reason) => {
@@ -1229,6 +1238,8 @@ mod tests {
     #[test]
     fn a_setting_changed_in_flight_is_an_event_with_its_value_before() {
         let mut log = header(&FIELDS, true);
+        // Where the roll's PID start from
+        log.extend(b"H rollPID:42,80,30\n");
         let adjusted =
             |function: u8, value: i32| [b"E\x0d".as_slice(), &[function], &signed(value)].concat();
         for i in 0..100 {
@@ -1256,7 +1267,7 @@ mod tests {
         assert_eq!(
             settings,
             [
-                (0.42, "Roll P: 45".to_owned()),
+                (0.42, "Roll P: 42 → 45".to_owned()),
                 (0.82, "Roll P: 45 → 48".to_owned()),
                 (1.22, "Horizon strength: 0.25".to_owned()),
             ]

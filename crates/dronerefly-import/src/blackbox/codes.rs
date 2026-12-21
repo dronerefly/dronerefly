@@ -219,6 +219,43 @@ pub(crate) fn adjustment(firmware: Firmware, function: u8) -> Option<&'static st
     names.get(usize::from(function)).copied().filter(|_| function > 0)
 }
 
+/// Where the header of a log has the value a setting changed in flight starts from: the name of
+/// its line, and the place of the value in it
+pub(crate) fn adjustment_start(firmware: Firmware, function: u8) -> Option<(&'static str, usize)> {
+    let axis = |base: u8| usize::from(function - base);
+    Some(match (firmware, function) {
+        (Firmware::Betaflight(..), 3) => ("thr_expo", 0),
+        (Firmware::Betaflight(..), 5) => ("rates", 2),
+        (Firmware::Betaflight(..), 9..=11) => ("yawPID", axis(9)),
+        (Firmware::Betaflight(..), 13) => ("rates", 1),
+        (Firmware::Betaflight(..), 14) => ("rates", 0),
+        (Firmware::Betaflight(..), 15..=17) => ("pitchPID", axis(15)),
+        (Firmware::Betaflight(..), 18..=20) => ("rollPID", axis(18)),
+        (Firmware::Betaflight(..), 21) => ("rc_rates", 2),
+        (Firmware::Betaflight(..), 23) => ("feedforward_transition", 0),
+        (Firmware::Betaflight(..), 25) => ("rc_rates", 0),
+        (Firmware::Betaflight(..), 26) => ("rc_rates", 1),
+        (Firmware::Betaflight(..), 27) => ("rc_expo", 0),
+        (Firmware::Betaflight(..), 28) => ("rc_expo", 1),
+        (Firmware::Betaflight(..), 30) => ("feedforward_weight", 1),
+        (Firmware::Betaflight(..), 31) => ("feedforward_weight", 0),
+        (Firmware::Betaflight(..), 32) => ("feedforward_weight", 2),
+        (Firmware::Inav(_), 2) => ("rc_expo", 0),
+        (Firmware::Inav(_), 3) => ("thr_expo", 0),
+        (Firmware::Inav(_), 5) => ("rates", 2),
+        (Firmware::Inav(_), 10..=12) => ("pitchPID", axis(10)),
+        (Firmware::Inav(_), 14..=16) => ("rollPID", axis(14)),
+        (Firmware::Inav(_), 18..=20) => ("yawPID", axis(18)),
+        (Firmware::Inav(_), 23) => ("rates", 1),
+        (Firmware::Inav(_), 24) => ("rates", 0),
+        (Firmware::Inav(_), 25) => ("rc_yaw_expo", 0),
+        (Firmware::Inav(_), 36..=38) => ("levelPID", axis(36)),
+        (Firmware::Inav(_), 54) => ("tpa_rate", 0),
+        (Firmware::Inav(_), 55) => ("tpa_breakpoint", 0),
+        _ => return None,
+    })
+}
+
 /// What the failsafe does in a phase, from the first that isn't its rest
 pub(crate) fn failsafe(firmware: Firmware, phase: i64) -> Option<(&'static str, bool)> {
     // The phase, and whether the flight controller takes the aircraft over
@@ -330,6 +367,10 @@ mod tests {
         );
         assert_eq!(adjustment(betaflight, 0), None);
         assert_eq!(adjustment(betaflight, 36), None);
+        // Where each starts from in the header
+        assert_eq!(adjustment_start(betaflight, 19), Some(("rollPID", 1)));
+        assert_eq!(adjustment_start(Firmware::Inav(3), 19), Some(("yawPID", 1)));
+        assert_eq!(adjustment_start(betaflight, 12), None);
         // INAV's boxes: launch over angle, the autotune over acro
         let inav = Firmware::Inav(3);
         assert_eq!(flight_mode(inav, 1 | 1 << 1 | 1 << 14).0, "Launch");
