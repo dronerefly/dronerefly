@@ -6,8 +6,8 @@ use dronerefly_model::{Severity, StateCategory};
 /// The flight controller's firmware, from the header's revision
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Firmware {
-    /// Major and minor version: 4.5, or 2025.12 since they are named after their year
-    Betaflight(u32, u32),
+    /// Major, minor and patch version: 4.5.1, or 2025.12.1 since they are named after their year
+    Betaflight(u32, u32, u32),
     Inav(u32),
     Other,
 }
@@ -22,8 +22,9 @@ impl Firmware {
             .split('.')
             .map(|n| n.parse::<u32>().ok());
         let (major, minor) = (version.next().flatten(), version.next().flatten());
+        let patch = version.next().flatten().unwrap_or(0);
         match (name, major) {
-            ("Betaflight", Some(major)) => Firmware::Betaflight(major, minor.unwrap_or(0)),
+            ("Betaflight", Some(major)) => Firmware::Betaflight(major, minor.unwrap_or(0), patch),
             ("INAV", Some(major)) => Firmware::Inav(major),
             _ => Firmware::Other,
         }
@@ -41,61 +42,145 @@ impl Firmware {
     /// for INAV
     pub(crate) fn altitude_unit(self) -> f64 {
         match self {
-            Firmware::Betaflight(major, _) if major >= 4 => 0.1,
+            Firmware::Betaflight(major, ..) if major >= 4 => 0.1,
             _ => 1.0,
         }
     }
 }
 
-/// The modes a firmware numbers, by the bit of their box, first the one that wins over the
-/// others. A log's slow frames and events carry the first 32 bits of the boxes switched on
-/// (`rcModeActivationMask`), as numbered in `src/main/fc/rc_modes.h`: a mode past bit 31 is never
-/// logged, as INAV's course hold, cruise and turtle or Betaflight's launch control
-fn modes(firmware: Firmware) -> &'static [(u32, &'static str, StateCategory)] {
+/// The boxes of a firmware's modes, by their bit, as numbered in its `src/main/fc/rc_modes.h`. A
+/// log's slow frames and events carry the first 32 bits of the boxes switched on
+/// (`rcModeActivationMask`): a box past bit 31 is never logged, as INAV's course hold, cruise and
+/// turtle or Betaflight's launch control. Betaflight numbers them anew from one version to
+/// another, at the versions Blackbox Explorer tells apart; INAV, from 3.0, alike up to bit 31
+#[rustfmt::skip]
+fn boxes(firmware: Firmware) -> &'static [&'static str] {
     match firmware {
-        // Betaflight 4.2 to 4.5, alike: the numbers of a later one may have moved
-        Firmware::Betaflight(4, _) => &[
-            (6, "Failsafe", StateCategory::Landing),
-            (7, "GPS Rescue", StateCategory::ReturnHome),
-            (27, "Turtle", StateCategory::Other),
-            (5, "Passthrough", StateCategory::Manual),
-            (1, "Angle", StateCategory::Attitude),
-            (2, "Horizon", StateCategory::Attitude),
-        ],
-        // INAV 3.0 to 8, alike up to bit 31
+        Firmware::Betaflight(major, minor, patch) => {
+            let version = (major, minor, patch);
+            match () {
+                // Without the anti-gravity
+                _ if version < (3, 1, 7) => &[
+                    "ARM", "ANGLE", "HORIZON", "BARO", "MAG", "HEADFREE", "HEADADJ", "CAMSTAB",
+                    "CAMTRIG", "GPSHOME", "GPSHOLD", "PASSTHRU", "BEEPER", "LEDMAX", "LEDLOW",
+                    "LLIGHTS", "CALIB", "GOV", "OSD", "TELEMETRY", "GTUNE", "SONAR", "SERVO1",
+                    "SERVO2", "SERVO3", "BLACKBOX", "FAILSAFE", "AIRMODE", "3DDISABLE",
+                    "FPVANGLEMIX", "BLACKBOXERASE", "CAMERA1",
+                ],
+                _ if version < (3, 3, 0) => &[
+                    "ARM", "ANGLE", "HORIZON", "BARO", "ANTIGRAVITY", "MAG", "HEADFREE", "HEADADJ",
+                    "CAMSTAB", "CAMTRIG", "GPSHOME", "GPSHOLD", "PASSTHRU", "BEEPER", "LEDMAX",
+                    "LEDLOW", "LLIGHTS", "CALIB", "GOV", "OSD", "TELEMETRY", "GTUNE", "SONAR",
+                    "SERVO1", "SERVO2", "SERVO3", "BLACKBOX", "FAILSAFE", "AIRMODE", "3DDISABLE",
+                    "FPVANGLEMIX", "BLACKBOXERASE",
+                ],
+                // Before the GPS rescue
+                _ if version < (3, 4, 0) => &[
+                    "ARM", "ANGLE", "HORIZON", "MAG", "BARO", "GPSHOME", "GPSHOLD", "HEADFREE",
+                    "PASSTHRU", "RANGEFINDER", "FAILSAFE", "ANTIGRAVITY", "HEADADJ", "CAMSTAB",
+                    "CAMTRIG", "BEEPER", "LEDMAX", "LEDLOW", "LLIGHTS", "CALIB", "GOV", "OSD",
+                    "TELEMETRY", "GTUNE", "SERVO1", "SERVO2", "SERVO3", "BLACKBOX", "AIRMODE",
+                    "3D", "FPVANGLEMIX", "BLACKBOXERASE",
+                ],
+                _ if version < (3, 5, 0) => &[
+                    "ARM", "ANGLE", "HORIZON", "MAG", "BARO", "GPSHOME", "GPSHOLD", "HEADFREE",
+                    "PASSTHRU", "RANGEFINDER", "FAILSAFE", "GPSRESCUE", "ANTIGRAVITY", "HEADADJ",
+                    "CAMSTAB", "CAMTRIG", "BEEPER", "LEDMAX", "LEDLOW", "LLIGHTS", "CALIB", "GOV",
+                    "OSD", "TELEMETRY", "GTUNE", "SERVO1", "SERVO2", "SERVO3", "BLACKBOX",
+                    "AIRMODE", "3D", "FPVANGLEMIX",
+                ],
+                _ if version < (4, 0, 0) => &[
+                    "ARM", "ANGLE", "HORIZON", "MAG", "BARO", "GPSHOME", "GPSHOLD", "HEADFREE",
+                    "PASSTHRU", "FAILSAFE", "GPSRESCUE", "ANTIGRAVITY", "HEADADJ", "CAMSTAB",
+                    "BEEPER", "LEDLOW", "CALIB", "OSD", "TELEMETRY", "SERVO1", "SERVO2", "SERVO3",
+                    "BLACKBOX", "AIRMODE", "3D", "FPVANGLEMIX", "BLACKBOXERASE", "CAMERA1",
+                    "CAMERA2", "CAMERA3", "FLIPOVERAFTERCRASH", "PREARM",
+                ],
+                _ if version < (2025, 12, 0) => &[
+                    "ARM", "ANGLE", "HORIZON", "MAG", "HEADFREE", "PASSTHRU", "FAILSAFE",
+                    "GPSRESCUE", "ANTIGRAVITY", "HEADADJ", "CAMSTAB", "BEEPER", "LEDLOW", "CALIB",
+                    "OSD", "TELEMETRY", "SERVO1", "SERVO2", "SERVO3", "BLACKBOX", "AIRMODE", "3D",
+                    "FPVANGLEMIX", "BLACKBOXERASE", "CAMERA1", "CAMERA2", "CAMERA3",
+                    "FLIPOVERAFTERCRASH", "PREARM", "BEEPGPSCOUNT", "VTXPITMODE", "PARALYZE",
+                ],
+                // With the altitude and position hold
+                _ if version < (2026, 6, 0) => &[
+                    "ARM", "ANGLE", "HORIZON", "MAG", "ALTHOLD", "HEADFREE", "CHIRP", "PASSTHRU",
+                    "FAILSAFE", "POSHOLD", "GPSRESCUE", "ANTIGRAVITY", "HEADADJ", "CAMSTAB",
+                    "BEEPER", "LEDLOW", "CALIB", "OSD", "TELEMETRY", "SERVO1", "SERVO2", "SERVO3",
+                    "BLACKBOX", "AIRMODE", "3D", "FPVANGLEMIX", "BLACKBOXERASE", "CAMERA1",
+                    "CAMERA2", "CAMERA3", "CRASHFLIP", "PREARM",
+                ],
+                // With the autopilot
+                _ => &[
+                    "ARM", "ANGLE", "HORIZON", "MAG", "ALTHOLD", "HEADFREE", "CHIRP", "PASSTHRU",
+                    "FAILSAFE", "POSHOLD", "GPSRESCUE", "AUTOPILOT", "ANTIGRAVITY", "HEADADJ",
+                    "CAMSTAB", "BEEPER", "LEDLOW", "CALIB", "OSD", "TELEMETRY", "SERVO1", "SERVO2",
+                    "SERVO3", "BLACKBOX", "AIRMODE", "3D", "FPVANGLEMIX", "BLACKBOXERASE",
+                    "CAMERA1", "CAMERA2", "CAMERA3", "CRASHFLIP",
+                ],
+            }
+        }
         Firmware::Inav(_) => &[
-            (18, "Failsafe", StateCategory::Landing),
-            (8, "Return home", StateCategory::ReturnHome),
-            (19, "Waypoints", StateCategory::Automatic),
-            (14, "Launch", StateCategory::Automatic),
-            (9, "Position hold", StateCategory::Positioning),
-            (3, "Altitude hold", StateCategory::Attitude),
-            (10, "Manual", StateCategory::Manual),
-            (28, "Autotune", StateCategory::Other),
-            (1, "Angle", StateCategory::Attitude),
-            (2, "Horizon", StateCategory::Attitude),
+            "ARM", "ANGLE", "HORIZON", "NAVALTHOLD", "HEADINGHOLD", "HEADFREE", "HEADADJ",
+            "CAMSTAB", "NAVRTH", "NAVPOSHOLD", "MANUAL", "BEEPERON", "LEDLOW", "LIGHTS",
+            "NAVLAUNCH", "OSD", "TELEMETRY", "BLACKBOX", "FAILSAFE", "NAVWP", "AIRMODE",
+            "HOMERESET", "GCSNAV", "KILLSWITCH", "SURFACE", "FLAPERON", "TURNASSIST", "AUTOTRIM",
+            "AUTOTUNE", "CAMERA1", "CAMERA2", "CAMERA3",
         ],
-        // Angle and horizon, numbered alike by both
-        _ => &[
-            (1, "Angle", StateCategory::Attitude),
-            (2, "Horizon", StateCategory::Attitude),
-        ],
+        // Angle and horizon, numbered alike by all
+        Firmware::Other => &["ARM", "ANGLE", "HORIZON"],
     }
+}
+
+/// The boxes that are flight modes, first the one that wins over the others, with their name
+/// and kind; the others are switches (the beeper, the lights, the OSD, the cameras, the arming…)
+const MODES: [(&str, &str, StateCategory); 21] = [
+    ("FAILSAFE", "Failsafe", StateCategory::Landing),
+    ("GPSRESCUE", "GPS Rescue", StateCategory::ReturnHome),
+    ("NAVRTH", "Return home", StateCategory::ReturnHome),
+    ("GPSHOME", "Return home", StateCategory::ReturnHome),
+    ("AUTOPILOT", "Autopilot", StateCategory::Automatic),
+    ("NAVWP", "Waypoints", StateCategory::Automatic),
+    ("NAVLAUNCH", "Launch", StateCategory::Automatic),
+    ("FLIPOVERAFTERCRASH", "Turtle", StateCategory::Other),
+    ("CRASHFLIP", "Turtle", StateCategory::Other),
+    ("NAVPOSHOLD", "Position hold", StateCategory::Positioning),
+    ("POSHOLD", "Position hold", StateCategory::Positioning),
+    ("GPSHOLD", "Position hold", StateCategory::Positioning),
+    ("NAVALTHOLD", "Altitude hold", StateCategory::Attitude),
+    ("ALTHOLD", "Altitude hold", StateCategory::Attitude),
+    ("BARO", "Altitude hold", StateCategory::Attitude),
+    ("MANUAL", "Manual", StateCategory::Manual),
+    ("PASSTHRU", "Passthrough", StateCategory::Manual),
+    ("AUTOTUNE", "Autotune", StateCategory::Other),
+    ("GTUNE", "G-Tune", StateCategory::Other),
+    ("ANGLE", "Angle", StateCategory::Attitude),
+    ("HORIZON", "Horizon", StateCategory::Attitude),
+];
+
+/// The flight modes a firmware numbers, by their bit, first the one that wins
+fn modes(firmware: Firmware) -> impl Iterator<Item = (u32, &'static str, StateCategory)> {
+    let boxes = boxes(firmware);
+    MODES.iter().filter_map(move |(name, label, category)| {
+        let bit = boxes.iter().position(|b| b == name)?;
+        Some((bit as u32, *label, *category))
+    })
 }
 
 /// The bits of the boxes on that are flight modes: without the switches that aren't (the beeper,
 /// the lights, the OSD, the cameras, the arming…), which change no flight mode
 pub(crate) fn mode_bits(firmware: Firmware, flags: u64) -> u64 {
-    let mask = (modes(firmware).iter()).fold(0, |mask, (bit, _, _)| mask | 1 << bit);
+    let mask = modes(firmware).fold(0, |mask, (bit, _, _)| mask | 1 << bit);
     flags & mask
 }
 
 /// The flight mode of the boxes on: the first known of the firmware, else acro
 pub(crate) fn flight_mode(firmware: Firmware, flags: u64) -> (&'static str, StateCategory) {
-    (modes(firmware).iter())
+    modes(firmware)
         .find(|(bit, _, _)| flags >> bit & 1 == 1)
         .map_or(("Acro", StateCategory::Manual), |(_, label, category)| {
-            (label, *category)
+            (label, category)
         })
 }
 
@@ -150,24 +235,56 @@ mod tests {
     #[test]
     fn the_firmware_and_its_modes_are_known() {
         let betaflight = Firmware::of_revision("Betaflight 4.2.9 (e097f4ab7) STM32F7X2");
-        assert_eq!(betaflight, Firmware::Betaflight(4, 2));
+        assert_eq!(betaflight, Firmware::Betaflight(4, 2, 9));
         assert_eq!(
             Firmware::of_revision("INAV 3.0.1 (753c4479) MATEKF405SE"),
             Firmware::Inav(3)
         );
         assert_eq!(
             Firmware::of_revision("Betaflight 2025.12.1 (abc) STM32H743"),
-            Firmware::Betaflight(2025, 12)
+            Firmware::Betaflight(2025, 12, 1)
         );
         // Armed alone: acro
         assert_eq!(flight_mode(betaflight, 1).0, "Acro");
         assert_eq!(flight_mode(betaflight, 1 | 1 << 1).0, "Angle");
         assert_eq!(flight_mode(betaflight, 1 | 1 << 1 | 1 << 7).0, "GPS Rescue");
-        // A later Betaflight: only the modes numbered alike
-        assert_eq!(
-            flight_mode(Firmware::Betaflight(2025, 12), 1 << 7).0,
-            "Acro"
-        );
+        // Betaflight 2025.12 numbers them anew: 7 is no longer the rescue
+        let year = Firmware::Betaflight(2025, 12, 1);
+        assert_eq!(flight_mode(year, 1 << 7).0, "Passthrough");
+        assert_eq!(flight_mode(year, 1 | 1 << 1 | 1 << 10).0, "GPS Rescue");
+        assert_eq!(flight_mode(year, 1 | 1 << 9).0, "Position hold");
+        // Its beeper, 14, changes no mode
+        assert_eq!(mode_bits(year, 1 | 1 << 14), 0);
+        // 2026.6 inserts the autopilot at 11, and moves the turtle to 31
+        let autopilot = Firmware::Betaflight(2026, 6, 0);
+        assert_eq!(flight_mode(autopilot, 1 | 1 << 11).0, "Autopilot");
+        assert_eq!(flight_mode(autopilot, 1 << 31).0, "Turtle");
+        assert_eq!(flight_mode(year, 1 << 31).0, "Acro");
+        // Betaflight 3: the failsafe at 26 until 3.1.6, 27 until 3.3, 10, then 9 from 3.5
+        let failsafe_bit = |version: (u32, u32, u32)| {
+            let firmware = Firmware::Betaflight(version.0, version.1, version.2);
+            (0..32).find(|bit| flight_mode(firmware, 1 << bit).0 == "Failsafe")
+        };
+        assert_eq!(failsafe_bit((3, 1, 6)), Some(26));
+        assert_eq!(failsafe_bit((3, 2, 0)), Some(27));
+        assert_eq!(failsafe_bit((3, 4, 1)), Some(10));
+        assert_eq!(failsafe_bit((3, 5, 7)), Some(9));
+        assert_eq!(failsafe_bit((4, 5, 1)), Some(6));
+        // Every numbering has its 32 bits
+        for version in [
+            (3, 1, 0),
+            (3, 2, 0),
+            (3, 3, 0),
+            (3, 4, 0),
+            (3, 5, 0),
+            (4, 0, 0),
+            (2025, 12, 0),
+            (2026, 6, 0),
+        ] {
+            let firmware = Firmware::Betaflight(version.0, version.1, version.2);
+            assert_eq!(boxes(firmware).len(), 32, "{version:?}");
+        }
+        assert_eq!(boxes(Firmware::Inav(3)).len(), 32);
         // INAV's boxes: launch over angle, the autotune over acro
         let inav = Firmware::Inav(3);
         assert_eq!(flight_mode(inav, 1 | 1 << 1 | 1 << 14).0, "Launch");

@@ -153,6 +153,21 @@ pub struct AnalyserOptions {
     pub compared: Vec<String>,
     /// The maps of the gyro or the D term before their filters and after, side by side
     pub before_after: bool,
+    /// Whether the last flight drawn had the channel before its filters and after: neither kept
+    /// nor compared
+    #[serde(skip)]
+    pub paired: Drawn,
+}
+
+/// What the panel found drawing its flight, for its title: equal to any other, as it is no
+/// choice
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Drawn(Option<bool>);
+
+impl PartialEq for Drawn {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 impl Default for AnalyserOptions {
@@ -169,22 +184,24 @@ impl Default for AnalyserOptions {
             gain: 1.0,
             compared: Vec::new(),
             before_after: false,
+            paired: Drawn::default(),
         }
     }
 }
 
 impl AnalyserOptions {
     /// What it shows, as its tab reads: the kind of analysis, and before and after the filters
-    /// where it maps a channel that has them (the gyro or the D term)
+    /// where it maps a channel that has them (the gyro or the D term): as the flight drawn has
+    /// them, else as the channel may
     pub fn title(&self) -> String {
         let kind = (KINDS.iter())
             .find(|(k, _)| *k == self.kind)
             .map_or("Spectrum analyzer", |(_, name)| *name);
         let channel = (self.channels.get(&self.kind)).and_then(|id| Channel::from_id(id));
-        let paired = matches!(
+        let paired = self.paired.0.unwrap_or(matches!(
             channel,
             None | Some(Channel::Rate(_) | Channel::RateUnfiltered(_) | Channel::Pid(Term::D, _))
-        );
+        ));
         match self.before_after && paired && self.kind.map().is_some() {
             true => format!("{kind} · before/after"),
             false => kind.to_owned(),
@@ -445,6 +462,7 @@ pub(crate) fn ui(
     // As tight as the charts': the menus, the figures, the plot
     ui.spacing_mut().item_spacing.y = 2.0;
     let paired = channel.and_then(|channel| before_after(flight, channel, &available));
+    options.paired = Drawn(Some(paired.is_some()));
     controls(
         ui,
         view,
@@ -1886,6 +1904,21 @@ mod tests {
         assert_eq!(options.title(), "Freq. vs throttle");
         options.kind = Kind::Density;
         assert_eq!(options.title(), "Power spectral density");
+        // The gyro of a flight without the one before its filters: one map, its kind alone
+        options.kind = Kind::FrequencyByThrottle;
+        options.channels.clear();
+        options.paired = Drawn(Some(false));
+        assert_eq!(options.title(), "Freq. vs throttle");
+        options.paired = Drawn(Some(true));
+        assert_eq!(options.title(), "Freq. vs throttle · before/after");
+        // Not a choice: the options of a layout stay equal
+        assert_eq!(
+            options,
+            AnalyserOptions {
+                paired: Drawn(None),
+                ..options.clone()
+            }
+        );
     }
 
     #[test]

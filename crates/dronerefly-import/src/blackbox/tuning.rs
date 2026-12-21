@@ -71,7 +71,7 @@ pub(super) fn fields(header: &Header, firmware: Firmware) -> Vec<Kept> {
         .or(header.get("gyro.scale"))
         .and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok())
         .map_or(1.0, |bits| f64::from(f32::from_bits(bits)));
-    let gyro_scaled = matches!(firmware, Firmware::Betaflight(major, minor) if (major, minor) >= (3, 4))
+    let gyro_scaled = matches!(firmware, Firmware::Betaflight(major, minor, _) if (major, minor) >= (3, 4))
         && header.get("debug_mode").map(str::trim) == Some(GYRO_SCALED);
     let setpoint = match firmware {
         Firmware::Inav(_) => "axisRate",
