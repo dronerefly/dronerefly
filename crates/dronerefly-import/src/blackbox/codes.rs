@@ -184,6 +184,41 @@ pub(crate) fn flight_mode(firmware: Firmware, flags: u64) -> (&'static str, Stat
         })
 }
 
+/// The name of a setting changed in flight, by its number in the firmware's
+/// `src/main/fc/rc_adjustments.h`: Betaflight's alike from 4.2 to 2025.12, which adds the LED
+/// dimmer; INAV's alike from 3.0 to 8, which add the last four
+#[rustfmt::skip]
+pub(crate) fn adjustment(firmware: Firmware, function: u8) -> Option<&'static str> {
+    let names: &[&str] = match firmware {
+        Firmware::Betaflight(..) => &[
+            "None", "RC rate", "RC expo", "Throttle expo", "Pitch & roll rate", "Yaw rate",
+            "Pitch & roll P", "Pitch & roll I", "Pitch & roll D", "Yaw P", "Yaw I", "Yaw D",
+            "Rate profile", "Pitch rate", "Roll rate", "Pitch P", "Pitch I", "Pitch D", "Roll P",
+            "Roll I", "Roll D", "Yaw RC rate", "Pitch & roll feedforward",
+            "Feedforward transition", "Horizon strength", "Roll RC rate", "Pitch RC rate",
+            "Roll RC expo", "Pitch RC expo", "PID audio", "Pitch feedforward", "Roll feedforward",
+            "Yaw feedforward", "OSD profile", "LED profile", "LED dimmer",
+        ],
+        Firmware::Inav(_) => &[
+            "None", "RC rate", "RC expo", "Throttle expo", "Pitch & roll rate", "Yaw rate",
+            "Pitch & roll P", "Pitch & roll I", "Pitch & roll D", "Pitch & roll feedforward",
+            "Pitch P", "Pitch I", "Pitch D", "Pitch feedforward", "Roll P", "Roll I", "Roll D",
+            "Roll feedforward", "Yaw P", "Yaw I", "Yaw D", "Yaw feedforward", "Rate profile",
+            "Pitch rate", "Roll rate", "Yaw RC expo", "Manual RC expo", "Manual yaw RC expo",
+            "Manual pitch & roll rate", "Manual roll rate", "Manual pitch rate",
+            "Manual yaw rate", "Cruise throttle", "Pitch to throttle", "Roll board alignment",
+            "Pitch board alignment", "Level P", "Level I", "Level D", "Position XY P",
+            "Position XY I", "Position XY D", "Position Z P", "Position Z I", "Position Z D",
+            "Heading P", "Velocity XY P", "Velocity XY I", "Velocity XY D", "Velocity Z P",
+            "Velocity Z I", "Velocity Z D", "Min throttle down pitch", "VTX power level", "TPA",
+            "TPA breakpoint", "Control smoothness", "TPA time constant", "Level trim",
+            "Mission index", "Altitude control response",
+        ],
+        Firmware::Other => &[],
+    };
+    names.get(usize::from(function)).copied().filter(|_| function > 0)
+}
+
 /// What the failsafe does in a phase, from the first that isn't its rest
 pub(crate) fn failsafe(firmware: Firmware, phase: i64) -> Option<(&'static str, bool)> {
     // The phase, and whether the flight controller takes the aircraft over
@@ -285,6 +320,16 @@ mod tests {
             assert_eq!(boxes(firmware).len(), 32, "{version:?}");
         }
         assert_eq!(boxes(Firmware::Inav(3)).len(), 32);
+        // The settings changed in flight, numbered by each
+        assert_eq!(adjustment(betaflight, 18), Some("Roll P"));
+        assert_eq!(adjustment(betaflight, 35), Some("LED dimmer"));
+        assert_eq!(adjustment(Firmware::Inav(3), 18), Some("Yaw P"));
+        assert_eq!(
+            adjustment(Firmware::Inav(8), 60),
+            Some("Altitude control response")
+        );
+        assert_eq!(adjustment(betaflight, 0), None);
+        assert_eq!(adjustment(betaflight, 36), None);
         // INAV's boxes: launch over angle, the autotune over acro
         let inav = Firmware::Inav(3);
         assert_eq!(flight_mode(inav, 1 | 1 << 1 | 1 << 14).0, "Launch");

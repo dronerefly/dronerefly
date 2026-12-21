@@ -812,11 +812,28 @@ impl Flight {
                 origin: EventOrigin::Recorded,
             });
         };
+        // The last value of each setting changed in flight
+        let mut adjusted = std::collections::HashMap::new();
         for piece in &self.pieces {
             for (t, event) in &piece.events {
-                if let decode::Event::Disarm(reason) = event {
-                    let (severity, message) = codes::disarm(piece.firmware, *reason);
-                    push(*t, EventKind::Message, severity, message);
+                match *event {
+                    decode::Event::Disarm(reason) => {
+                        let (severity, message) = codes::disarm(piece.firmware, reason);
+                        push(*t, EventKind::Message, severity, message);
+                    }
+                    decode::Event::Adjustment(function, value) => {
+                        let name = codes::adjustment(piece.firmware, function)
+                            .map_or_else(|| format!("Setting {function}"), str::to_owned);
+                        let shown = |value: f64| format!("{}", (value * 100.0).round() / 100.0);
+                        let message = match adjusted.insert(function, value) {
+                            Some(before) if before != value => {
+                                format!("{name}: {} → {}", shown(before), shown(value))
+                            }
+                            _ => format!("{name}: {}", shown(value)),
+                        };
+                        push(*t, EventKind::Setting, Severity::Info, message);
+                    }
+                    _ => {}
                 }
             }
             // Each phase of the failsafe as it starts
@@ -1207,6 +1224,43 @@ mod tests {
         assert!((from.unwrap() - 53.13).abs() < 0.01);
         // Never worked out, on a multirotor: none, rather than a calm
         assert_eq!(wind(false), (None, None));
+    }
+
+    #[test]
+    fn a_setting_changed_in_flight_is_an_event_with_its_value_before() {
+        let mut log = header(&FIELDS, true);
+        let adjusted =
+            |function: u8, value: i32| [b"E\x0d".as_slice(), &[function], &signed(value)].concat();
+        for i in 0..100 {
+            let micros = 1_000_000 + i * 20_000;
+            log.extend(frame(
+                b'I',
+                &[micros, 0, 0, 0, 1500, 1680, 0, 0, 0, 0, 0, 2048],
+            ));
+            // Roll P raised twice from the radio, then a float value
+            match i {
+                20 => log.extend(adjusted(18, 45)),
+                40 => log.extend(adjusted(18, 48)),
+                60 => {
+                    log.extend([b"E\x0d".as_slice(), &[0x80 | 24], &0.25f32.to_le_bytes()].concat())
+                }
+                _ => {}
+            }
+        }
+        log.extend(end());
+        let log = import(&log).unwrap();
+        let settings: Vec<_> = (log.events().iter())
+            .filter(|e| e.kind == EventKind::Setting)
+            .map(|e| ((e.t * 100.0).round() / 100.0, e.message.clone().unwrap()))
+            .collect();
+        assert_eq!(
+            settings,
+            [
+                (0.42, "Roll P: 45".to_owned()),
+                (0.82, "Roll P: 45 → 48".to_owned()),
+                (1.22, "Horizon strength: 0.25".to_owned()),
+            ]
+        );
     }
 
     #[test]

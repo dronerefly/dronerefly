@@ -70,6 +70,9 @@ pub(crate) enum Event {
     Disarm(u32),
     /// Its modes changed: those on, those before
     FlightMode(u32, u32),
+    /// A setting changed in flight from the sticks or a switch: the number of the setting, as the
+    /// firmware numbers it, and its new value
+    Adjustment(u8, f64),
     /// It logs again, past a pause: the frames before are no longer predictions
     Resume,
     /// The end of the log
@@ -418,11 +421,11 @@ fn read_event(reader: &mut Reader) -> Result<Event, Bad> {
         }
         13 => {
             let function = reader.byte()?;
-            match function & 0x80 {
-                0 => drop(reader.signed()?),
-                _ => drop(reader.le(4)?),
-            }
-            Event::Other(kind)
+            let value = match function & 0x80 {
+                0 => f64::from(reader.signed()?),
+                _ => f64::from(f32::from_bits(reader.le(4)?)),
+            };
+            Event::Adjustment(function & 0x7f, value)
         }
         14 => {
             reader.unsigned()?;
