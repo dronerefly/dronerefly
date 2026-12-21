@@ -66,7 +66,7 @@ fn row(ui: &mut Ui, event: &Event, since_start: f64, current: bool, units: Units
     let text_rect = rect
         .with_min_x(rect.left() + 62.0)
         .shrink2(Vec2::new(0.0, 2.0));
-    // One line, cut with an ellipsis: the whole text is in the tooltip
+    // One line, cut with an ellipsis
     let mut job =
         egui::text::LayoutJob::simple_singleline(text.to_owned(), theme::body(13.0), theme::ink());
     job.wrap = egui::text::TextWrapping::truncate_at_width(text_rect.width());
@@ -76,10 +76,7 @@ fn row(ui: &mut Ui, event: &Event, since_start: f64, current: bool, units: Units
         galley,
         theme::ink(),
     );
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(text)
-        .clicked()
+    response.clicked()
 }
 
 /// The color of an event's dot

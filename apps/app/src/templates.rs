@@ -339,14 +339,17 @@ impl Template {
         }
     }
 
-    /// What its map shows: everything over the whole flight, its track colored by speed; by
+    /// What its map shows: everything over the whole flight in 3D, its track colored by speed; by
     /// height and without the sticks to follow the path; by the radio link with what the
     /// aircraft senses only; the least in 2D beside the frames
     pub fn map(self) -> map::MapOverlays {
         let all = map::MapOverlays::default();
         match self {
-            Template::Flight
-            | Template::Battery
+            Template::Flight => map::MapOverlays {
+                three_d: true,
+                ..all
+            },
+            Template::Battery
             | Template::Controls
             | Template::Tuning
             | Template::Filters
