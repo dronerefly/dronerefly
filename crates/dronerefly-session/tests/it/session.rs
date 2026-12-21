@@ -69,7 +69,8 @@ fn an_opened_flight_has_a_summary_and_channels_with_unique_ids() {
         channels.iter().find(|c| c["id"] == id).unwrap()["computed"].clone()
     };
     assert_eq!(computed("height_above_takeoff"), false);
-    assert_eq!(computed("horizontal_speed"), false);
+    assert_eq!(computed("vertical_speed"), false);
+    assert_eq!(computed("horizontal_speed"), true);
     assert_eq!(computed("speed_3d"), true);
 }
 

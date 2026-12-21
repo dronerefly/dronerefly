@@ -177,7 +177,7 @@ expression: digest(& import(stringify! (v8_mavicpro)))
       "west": -106.21818856010798
     },
     "charge_used": 40.0,
-    "distance_traveled": 1609.39013671875,
+    "distance_traveled": 1609.389404296875,
     "duration": 498.0,
     "end": "2018-06-19T23:08:56.817Z",
     "height_limit": [

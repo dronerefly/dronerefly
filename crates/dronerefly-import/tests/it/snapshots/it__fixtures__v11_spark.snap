@@ -183,7 +183,7 @@ expression: digest(& import(stringify! (v11_spark)))
       "west": -65.7987739748182
     },
     "charge_used": 31.0,
-    "distance_traveled": 456.68182373046875,
+    "distance_traveled": 456.6814270019531,
     "duration": 304.1,
     "end": "2019-02-11T22:14:53.260Z",
     "height_limit": [

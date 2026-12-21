@@ -1,7 +1,10 @@
 //! DJI flight records (`.txt`), read by `dji-log-parser`.
 //!
 //! The frames of the parser become channels with generic names, in SI units and the model's
-//! conventions: vertical speed positive up, yaw in 0–360, missing values as NaN.
+//! conventions: vertical speed positive up, yaw in 0–360, missing values as NaN. What the parser
+//! works out and the model finds the same, the horizontal speed, the distances to home and flown
+//! and the imbalance of the cells, is left to the model: a channel the log doesn't have is computed,
+//! and not written in a flight file.
 
 use std::collections::BTreeMap;
 
@@ -213,7 +216,6 @@ fn series(frames: &[Frame]) -> BTreeMap<Channel, Series> {
     // Motion: the parser's speeds are north, east, down
     f32s(Channel::Velocity(Axis::North), &|f| f.osd.x_speed);
     f32s(Channel::Velocity(Axis::East), &|f| f.osd.y_speed);
-    f32s(Channel::HorizontalSpeed, &|f| f.osd.h_speed);
     f32s(Channel::VerticalSpeed, &|f| -f.osd.z_speed);
     f32s(Channel::DirectionOfTravel, &|f| {
         f.osd.direction_of_travel.map_or(f32::NAN, yaw)
@@ -228,10 +230,6 @@ fn series(frames: &[Frame]) -> BTreeMap<Channel, Series> {
     f32s(Channel::Gimbal(Angle::Yaw), &|f| yaw(f.gimbal.yaw));
 
     // Home
-    f32s(Channel::DistanceToHome, &|f| {
-        nan_if(!has_position(f), f.home.distance)
-    });
-    f32s(Channel::DistanceTraveled, &|f| f.osd.mileage);
     // Settings the log gives as 0 before its first home record
     f32s(Channel::ReturnHomeHeight, &|f| {
         let height = f32::from(f.home.go_home_height);
@@ -293,15 +291,6 @@ fn series(frames: &[Frame]) -> BTreeMap<Channel, Series> {
     f32s(
         total(BatteryChannel::CriticalThreshold),
         &battery(|f| given(f.battery.serious_low_warning.map(f32::from))),
-    );
-    f32s(
-        total(BatteryChannel::CellImbalance),
-        &battery(|f| {
-            nan_if(
-                f.battery.is_cell_voltage_estimated,
-                f.battery.cell_voltage_deviation,
-            )
-        }),
     );
     let cells = frames
         .iter()

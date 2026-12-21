@@ -212,7 +212,7 @@ expression: digest(& import(stringify! (v8)))
     "max_distance_to_pilot": 289.04754638671875,
     "max_distance_to_takeoff": null,
     "max_height": 43.400001525878906,
-    "max_horizontal_speed": 17.712425231933594,
+    "max_horizontal_speed": 17.71242332458496,
     "photos": 0,
     "return_home_height": [
       300.0,
