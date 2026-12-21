@@ -178,6 +178,9 @@ export interface MapOptions {
   /** The scene's light: "auto" by default, as the sun was where and when the flight was at the playhead,
    * from night through dawn to day and dusk; by day for a flight without its date or place. Or an hour. */
   lighting?: "auto" | "dawn" | "day" | "dusk" | "night";
+  /** The 3D camera's tilt, in degrees down from the horizon: low to see the horizon, 90 straight down.
+   * Null by default, as fitted to the flight; the user still tilts it with a drag. */
+  tilt?: number | null;
   /** "full" by default. "flown" up to the playhead, "trail" just behind it. */
   track?: "full" | "flown" | "trail" | "none";
   /** What the track's gradient shows: "speed" by default. One the flight lacks falls back, and the option

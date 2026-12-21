@@ -329,6 +329,18 @@ impl View {
         self.rig.heading()
     }
 
+    /// The tilt its host gives the camera in 3D, in radians down from the horizon; none for
+    /// the fitted one
+    pub fn tilt(&self) -> Option<f32> {
+        self.rig.tilt()
+    }
+
+    /// The camera at once at this tilt where it is in 3D, and the next ones in 3D; none leaves
+    /// it where it is and fits the next ones
+    pub fn set_tilt(&mut self, tilt: Option<f32>) {
+        self.rig.set_tilt(tilt);
+    }
+
     /// The camera turning north up, as tilted as it is
     pub fn face_north(&mut self) {
         self.rig.face_north();

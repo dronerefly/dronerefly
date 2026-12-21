@@ -277,6 +277,7 @@ fn read_map(overlays: &MapOverlays, choices: &MapChoices, wheel: Wheel) -> Value
         style: choices.basemap,
         projection: Flatness::of(choices.projection),
         lighting: choices.lighting,
+        tilt: choices.tilt.map(f32::to_degrees),
         track: Track::of(choices.track),
         color_by: overlays.colors,
         scene: MapScene {
@@ -324,6 +325,8 @@ struct MapOptions {
     style: Basemap,
     projection: Flatness,
     lighting: Lighting,
+    /// The camera's tilt in 3D, in degrees down from the horizon; null for the fitted one
+    tilt: Option<f32>,
     track: Track,
     color_by: ColorBy,
     scene: MapScene,
@@ -373,6 +376,7 @@ impl MapOptions {
             basemap: self.style,
             projection: self.projection.projection(),
             lighting: self.lighting,
+            tilt: self.tilt.map(f32::to_radians),
             telemetry: self.telemetry.iter().map(|value| value.value()).collect(),
             track: self.track.shown(),
             controls: MapControls {
@@ -718,6 +722,7 @@ mod tests {
             "camera": "fpv",
             "projection": "flat",
             "lighting": "dusk",
+            "tilt": 12,
             "hud": { "legend": false },
             "scene": false,
             "telemetry": ["wind", "height"],
@@ -736,6 +741,7 @@ mod tests {
         assert_eq!(read["camera"], "fpv");
         assert_eq!(read["projection"], "flat");
         assert_eq!(read["lighting"], "dusk");
+        assert!((read["tilt"].as_f64().unwrap() - 12.0).abs() < 1e-4);
         assert_eq!(read["style"], "satellite");
         assert_eq!(read["hud"]["legend"], false);
         assert_eq!(read["hud"]["status"], true);

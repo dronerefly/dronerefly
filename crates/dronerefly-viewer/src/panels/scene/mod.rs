@@ -242,6 +242,15 @@ impl SceneView {
         self.map.is_flat()
     }
 
+    /// The camera's tilt in 3D, in radians down from the horizon; none for the fitted one
+    pub(super) fn tilt(&self) -> Option<f32> {
+        self.map.tilt()
+    }
+
+    pub(super) fn set_tilt(&mut self, tilt: Option<f32>) {
+        self.map.set_tilt(tilt);
+    }
+
     /// Straight down and north up as a 2D map, or tilted, at once. The FPV and pilot cameras
     /// are someone's eyes: 2D leaves them for the free one.
     pub(super) fn set_flat(&mut self, flat: bool) {

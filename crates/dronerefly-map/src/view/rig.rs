@@ -288,6 +288,8 @@ pub struct Rig {
     fly: Option<Fly>,
     /// Whether a new camera looks straight down, as a 2D map, or is tilted
     flat: bool,
+    /// The tilt its host gives the camera in 3D, in place of the fitted one and of `TILT`
+    tilt: Option<f32>,
     /// The tilt shown in the last frame: the camera's, or more where the land would have it
     /// under it. The camera keeps the user's, so that it comes back once away from the land.
     shown_pitch: Option<f32>,
@@ -332,6 +334,7 @@ impl Rig {
             glide: None,
             fly: None,
             flat: false,
+            tilt: None,
             shown_pitch: None,
             shown: None,
             switch: None,
@@ -423,7 +426,7 @@ impl Rig {
             if flat {
                 (camera.pitch, camera.yaw) = (TOP, 0.0);
             } else if camera.pitch >= TOP - FLAT {
-                camera.pitch = TILT;
+                camera.pitch = self.tilt.unwrap_or(TILT);
             }
         }
     }
@@ -438,7 +441,10 @@ impl Rig {
         self.fly = None;
         self.glide = Some(Glide {
             started: None,
-            pitch: (camera.pitch, if flat { TOP } else { TILT }),
+            pitch: (
+                camera.pitch,
+                if flat { TOP } else { self.tilt.unwrap_or(TILT) },
+            ),
             yaw: flat.then_some((camera.yaw, 0.0)),
         });
     }
@@ -493,21 +499,48 @@ impl Rig {
         self.flat = self.is_flat();
     }
 
-    /// A camera in the dimension the view is in: straight down in 2D
+    /// A camera in the dimension the view is in: straight down in 2D, at the host's tilt in 3D
     fn dressed(&self, mut camera: OrbitCamera) -> OrbitCamera {
-        if self.flat {
-            camera.pitch = TOP;
-        }
+        camera.pitch = self.pitch_of(camera.pitch);
         camera
     }
 
-    /// Jumps to another camera at once, straight down where the view is in 2D
+    /// The tilt of a new camera fitted at `fitted`: straight down in 2D, at the host's in 3D
+    fn pitch_of(&self, fitted: f32) -> f32 {
+        match (self.flat, self.tilt) {
+            (true, _) => TOP,
+            (false, Some(tilt)) => tilt,
+            (false, None) => fitted,
+        }
+    }
+
+    /// The tilt its host gives the camera in 3D, in radians down from the horizon; none for
+    /// the fitted one
+    pub fn tilt(&self) -> Option<f32> {
+        self.tilt
+    }
+
+    /// The camera at once at this tilt where it is in 3D, and the next ones in 3D; none leaves
+    /// it where it is and fits the next ones. Between the lowest and short of straight down.
+    pub fn set_tilt(&mut self, tilt: Option<f32>) {
+        let tilt = tilt.map(|tilt| tilt.clamp(LOWEST, TOP - 2.0 * FLAT));
+        self.tilt = tilt;
+        if let (Some(tilt), Some(camera), None) = (tilt, &mut self.camera, &self.glide) {
+            if !self.flat {
+                camera.pitch = tilt;
+            }
+        }
+    }
+
+    /// Jumps to another camera at once, straight down where the view is in 2D, at the host's
+    /// tilt in 3D
     pub fn jump_to(&mut self, camera: OrbitCamera) {
         self.coast = None;
         self.camera = Some(self.dressed(camera));
     }
 
-    /// Flies to another camera from where it is, straight down where the view is in 2D
+    /// Flies to another camera from where it is, straight down where the view is in 2D, at the
+    /// host's tilt in 3D
     pub fn fly_to(&mut self, camera: OrbitCamera) {
         let Some(from) = self.camera else {
             return self.jump_to(camera);
@@ -580,17 +613,15 @@ impl Rig {
         self.local
     }
 
-    /// The first camera, from `whole`, straight down where the view is in 2D; and the camera
+    /// The first camera, from `whole`, straight down where the view is in 2D, at the host's tilt
+    /// in 3D; and the camera
     /// never farther than the whole globe, the view grown smaller or not
     pub fn start(&mut self, whole: impl FnOnce() -> OrbitCamera) {
-        let flat = self.flat;
-        let camera = self.camera.get_or_insert_with(|| {
-            let mut camera = whole();
-            if flat {
-                camera.pitch = TOP;
-            }
-            camera
-        });
+        if self.camera.is_none() {
+            let camera = self.dressed(whole());
+            self.camera = Some(camera);
+        }
+        let camera = self.camera.as_mut().expect("started");
         camera.distance = camera.distance.min(self.farthest);
     }
 
@@ -1542,6 +1573,42 @@ mod tests {
         view.glide_flat(true);
         view.hold();
         assert!(!view.is_gliding() && view.flat);
+    }
+
+    #[test]
+    fn the_host_s_tilt_is_the_camera_s_in_3d() {
+        // The first camera at it, in place of the fitted one
+        let mut view = Rig::new();
+        view.set_tilt(Some(0.2));
+        let (_, camera) = frame(&mut view, 0.0, Viewpoint::Free, Gestures::default());
+        assert!((camera.pitch - 0.2).abs() < 1e-5, "{}", camera.pitch);
+        assert_eq!(view.tilt(), Some(0.2));
+        // At once where it is, and the fits after it at it too
+        view.set_tilt(Some(0.4));
+        assert_eq!(view.camera.unwrap().pitch, 0.4);
+        view.jump_to(OrbitCamera::fit([0.0; 3], 500.0));
+        assert_eq!(view.camera.unwrap().pitch, 0.4);
+        // Never past the lowest, nor as far as straight down
+        view.set_tilt(Some(-1.0));
+        assert_eq!(view.camera.unwrap().pitch, LOWEST);
+        view.set_tilt(Some(TOP));
+        assert!(view.camera.unwrap().pitch < TOP - FLAT);
+        // In 2D, straight down still; back in 3D, at it
+        view.set_tilt(Some(0.3));
+        view.set_flat(true);
+        view.set_tilt(Some(0.25));
+        assert_eq!(view.camera.unwrap().pitch, TOP);
+        view.set_flat(false);
+        assert_eq!(view.camera.unwrap().pitch, 0.25);
+        view.set_flat(true);
+        view.glide_flat(false);
+        assert_eq!(view.glide.unwrap().pitch.1, 0.25);
+        // None: where it is stays, the fits fit again
+        view.hold();
+        view.set_tilt(None);
+        let fitted = OrbitCamera::fit([0.0; 3], 500.0);
+        view.jump_to(fitted);
+        assert_eq!(view.camera.unwrap().pitch, fitted.pitch);
     }
 
     #[test]

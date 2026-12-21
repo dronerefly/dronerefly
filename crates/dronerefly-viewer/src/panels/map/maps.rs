@@ -14,6 +14,8 @@ pub struct MapChoices {
     pub basemap: Basemap,
     pub projection: Projection,
     pub lighting: Lighting,
+    /// The camera's tilt in 3D, in radians down from the horizon; none for the fitted one
+    pub tilt: Option<f32>,
     pub telemetry: Vec<MapValue>,
     /// How much of the track is drawn
     pub track: TrackShown,
@@ -36,6 +38,7 @@ impl Default for MapChoices {
             basemap: Basemap::default(),
             projection: Projection::default(),
             lighting: Lighting::default(),
+            tilt: None,
             telemetry: MapValue::defaults(),
             track: TrackShown::default(),
             controls: MapControls::default(),

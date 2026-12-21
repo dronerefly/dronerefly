@@ -532,6 +532,7 @@ impl MapView {
             basemap: self.basemap(),
             projection: self.projection(),
             lighting: self.lighting(),
+            tilt: self.tilt(),
             telemetry: self.telemetry_values.clone(),
             track: self.shown,
             controls: self.controls,
@@ -544,6 +545,7 @@ impl MapView {
         self.set_basemap(choices.basemap);
         self.set_projection(choices.projection);
         self.set_lighting(choices.lighting);
+        self.set_tilt(choices.tilt);
         self.telemetry_values = choices.telemetry.clone();
         self.shown = choices.track;
         self.controls = choices.controls;
@@ -643,6 +645,16 @@ impl MapView {
 
     pub fn set_lighting(&mut self, lighting: Lighting) {
         self.scene.set_lighting(lighting);
+    }
+
+    /// The camera's tilt in 3D, in radians down from the horizon; none for the fitted one
+    pub fn tilt(&self) -> Option<f32> {
+        self.scene.tilt()
+    }
+
+    /// The camera at once at this tilt in 3D, and the next ones; the user still tilts it
+    pub fn set_tilt(&mut self, tilt: Option<f32>) {
+        self.scene.set_tilt(tilt);
     }
 
     /// Whether the map is in 3D: its camera tilted, by the user or from the controls; in 2D
