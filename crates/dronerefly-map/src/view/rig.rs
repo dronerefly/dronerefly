@@ -290,6 +290,12 @@ pub struct Rig {
     flat: bool,
     /// The tilt its host gives the camera in 3D, in place of the fitted one and of `TILT`
     tilt: Option<f32>,
+    /// How far its host has the camera that follows stay from what it follows, in meters, in
+    /// place of `FOLLOW_DISTANCE` or nearer
+    follow: Option<f32>,
+    /// What its host covers of the view, in points from its top, right, bottom and left edges:
+    /// the target shows in the middle of the rest
+    padding: [f32; 4],
     /// The tilt shown in the last frame: the camera's, or more where the land would have it
     /// under it. The camera keeps the user's, so that it comes back once away from the land.
     shown_pitch: Option<f32>,
@@ -335,6 +341,8 @@ impl Rig {
             fly: None,
             flat: false,
             tilt: None,
+            follow: None,
+            padding: [0.0; 4],
             shown_pitch: None,
             shown: None,
             switch: None,
@@ -520,6 +528,45 @@ impl Rig {
         self.tilt
     }
 
+    /// How far its host has the camera that follows stay from what it follows, in meters; none
+    /// for the default
+    pub fn follow_distance(&self) -> Option<f32> {
+        self.follow
+    }
+
+    /// The camera that follows at this distance from what it follows, at once if it follows
+    /// now; none leaves it where it is and the next ones at the default. Never nearer than
+    /// `NEAREST`; the user still zooms it.
+    pub fn set_follow_distance(&mut self, distance: Option<f32>) {
+        let distance = distance.map(|distance| distance.max(NEAREST));
+        self.follow = distance;
+        if let (Some(distance), Some(camera), Grip::Held) =
+            (distance, &mut self.camera, self.applied.0)
+        {
+            camera.distance = distance;
+        }
+    }
+
+    /// What its host covers of the view, in points from its top, right, bottom and left edges
+    pub fn padding(&self) -> [f32; 4] {
+        self.padding
+    }
+
+    /// The target in the middle of what its host leaves of the view, from the next frame on:
+    /// the lens shifted, the camera looking the same way. Never more than the view, nor less
+    /// than nothing.
+    pub fn set_padding(&mut self, padding: [f32; 4]) {
+        self.padding = padding.map(|edge| edge.max(0.0));
+    }
+
+    /// The shift of the lens for the padding, on the view at its size: never so far that the
+    /// target leaves the view
+    fn shift(&self) -> [f32; 2] {
+        let [top, right, bottom, left] = self.padding;
+        let [width, height] = self.size.map(|side| side.max(1.0));
+        [(left - right) / width, (bottom - top) / height].map(|shift| shift.clamp(-0.9, 0.9))
+    }
+
     /// The camera at once at this tilt where it is in 3D, and the next ones in 3D; none leaves
     /// it where it is and fits the next ones. Between the lowest and short of straight down.
     pub fn set_tilt(&mut self, tilt: Option<f32>) {
@@ -698,7 +745,11 @@ impl Rig {
     /// would move the eye in and out on the way.
     fn take(&mut self, viewpoint: &Viewpoint, land: &impl Fn([f64; 2]) -> Option<f32>) {
         if self.applied != viewpoint.key() {
-            self.fly = None;
+            // Free again, a flight its host started stays: the view of the whole track it is
+            // given as it leaves another camera
+            if !matches!(viewpoint, Viewpoint::Free) {
+                self.fly = None;
+            }
             match viewpoint {
                 Viewpoint::Free => self.free(land),
                 Viewpoint::Eyes { .. } => self.ease(),
@@ -708,7 +759,9 @@ impl Rig {
                     // what it follows, from over it where eyes looked up at it
                     if let Some(camera) = &mut self.camera {
                         camera.pitch = camera.pitch.max(LOWEST);
-                        camera.distance = camera.distance.min(FOLLOW_DISTANCE);
+                        camera.distance = self
+                            .follow
+                            .unwrap_or_else(|| camera.distance.min(FOLLOW_DISTANCE));
                     }
                     self.heading = at.map(|followed| followed.heading);
                 }
@@ -890,7 +943,9 @@ impl Rig {
                 .min(TOP);
             let horizon = shown.tan() / (FOV_Y / 2.0).tan() * height / 2.0;
             self.coast = self.pans.release(now, horizon);
-            if self.coast.is_none() {
+            // Held on what it follows, the target stays there: on the land behind it, the
+            // camera would go back as far
+            if self.coast.is_none() && free {
                 target_on_land(&mut camera, &land_under);
             }
             // Let go near the top: the top, a 2D map
@@ -1028,6 +1083,7 @@ impl Rig {
     /// `land` as for [`Rig::advance`].
     pub fn end(&mut self, land: &impl Fn([f64; 2]) -> Option<f32>) -> Option<OrbitCamera> {
         let mut shown = self.camera?;
+        shown.shift = self.shift();
         let local = self.local;
         // Where the land isn't there yet, nothing stands in the way
         let land_at = |point: [f32; 3]| {
@@ -1576,6 +1632,34 @@ mod tests {
     }
 
     #[test]
+    fn the_target_shows_in_the_middle_of_what_the_padding_leaves() {
+        let mut view = tilted();
+        let (_, centered) = frame(&mut view, 0.0, Viewpoint::Free, Gestures::default());
+        let at = |camera: &OrbitCamera| {
+            let target = camera.target.map(|v| v as f32);
+            camera.project(target, [1600.0, 1000.0]).unwrap()
+        };
+        let middle = at(&centered);
+        assert!((middle[0] - 800.0).abs() < 0.5 && (middle[1] - 500.0).abs() < 0.5);
+        // 400 points on the left and 300 at the bottom covered: in the middle of the rest
+        view.set_padding([0.0, 0.0, 300.0, 400.0]);
+        let (_, padded) = frame(&mut view, 1.0, Viewpoint::Free, Gestures::default());
+        let shown = at(&padded);
+        assert!((shown[0] - 1000.0).abs() < 0.5, "{shown:?}");
+        assert!((shown[1] - 350.0).abs() < 0.5, "{shown:?}");
+        // Looking the same way: only the lens moved
+        assert_eq!((padded.yaw, padded.pitch), (centered.yaw, centered.pitch));
+        // A point under the pointer comes back from it
+        let ray = padded.ray(shown, [1600.0, 1000.0]);
+        let toward = math::normalize(math::between(padded.eye(), padded.target));
+        assert!(math::dot(ray, toward) > 0.99999, "{ray:?} {toward:?}");
+        // Never so far the target leaves the view
+        view.set_padding([0.0, 0.0, 0.0, 5000.0]);
+        let (_, far) = frame(&mut view, 2.0, Viewpoint::Free, Gestures::default());
+        assert!(at(&far)[0] < 1600.0);
+    }
+
+    #[test]
     fn the_host_s_tilt_is_the_camera_s_in_3d() {
         // The first camera at it, in place of the fitted one
         let mut view = Rig::new();
@@ -1609,6 +1693,59 @@ mod tests {
         let fitted = OrbitCamera::fit([0.0; 3], 500.0);
         view.jump_to(fitted);
         assert_eq!(view.camera.unwrap().pitch, fitted.pitch);
+    }
+
+    #[test]
+    fn a_turn_let_go_around_what_it_follows_keeps_its_distance() {
+        // Held over the land, nearer than the land behind it: let go, it stays as near
+        let mut view = tilted();
+        frame(&mut view, 0.0, HELD, Gestures::default());
+        let mut camera = view.camera.unwrap();
+        camera.target[2] = 140.0;
+        camera.distance = 30.0;
+        view.camera = Some(camera);
+        frame(&mut view, 0.1, HELD, drag(Drag::Turn, [20.0, 10.0]));
+        let released = Gestures {
+            released: true,
+            ..Gestures::default()
+        };
+        frame(&mut view, 0.2, HELD, released);
+        let after = view.camera.unwrap();
+        assert_eq!(after.distance, 30.0);
+        assert_eq!(after.target[2], 140.0);
+    }
+
+    #[test]
+    fn a_flight_started_as_the_camera_leaves_another_for_the_free_one_goes_on() {
+        let mut view = tilted();
+        frame(&mut view, 0.0, HELD, Gestures::default());
+        let whole = OrbitCamera::fit([0.0, 0.0, 100.0], 3000.0);
+        view.fly_to(whole);
+        frame(&mut view, 0.1, Viewpoint::Free, Gestures::default());
+        assert!(view.is_flying());
+        // Leaving the free one for another: it stops there
+        frame(&mut view, 0.2, HELD, Gestures::default());
+        assert!(!view.is_flying());
+    }
+
+    #[test]
+    fn the_host_s_distance_is_the_following_camera_s() {
+        // Taken as the camera starts to follow, in place of the default
+        let mut view = tilted();
+        view.set_follow_distance(Some(40.0));
+        frame(&mut view, 0.0, HELD, Gestures::default());
+        assert_eq!(view.camera.unwrap().distance, 40.0);
+        assert_eq!(view.follow_distance(), Some(40.0));
+        // At once while it follows, never nearer than the nearest
+        view.set_follow_distance(Some(80.0));
+        assert_eq!(view.camera.unwrap().distance, 80.0);
+        view.set_follow_distance(Some(1.0));
+        assert_eq!(view.camera.unwrap().distance, NEAREST);
+        // Not where the camera is free
+        let mut free = tilted();
+        let before = free.camera.unwrap().distance;
+        free.set_follow_distance(Some(40.0));
+        assert_eq!(free.camera.unwrap().distance, before);
     }
 
     #[test]

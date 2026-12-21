@@ -9,6 +9,8 @@ use crate::ui::icons::Icon;
 pub(crate) mod attitude;
 pub mod charts;
 pub(crate) mod details;
+#[cfg(test)]
+mod drawings;
 pub(crate) mod events;
 pub mod frames;
 pub use events::kind_label as event_label;

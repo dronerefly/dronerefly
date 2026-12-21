@@ -278,6 +278,8 @@ fn read_map(overlays: &MapOverlays, choices: &MapChoices, wheel: Wheel) -> Value
         projection: Flatness::of(choices.projection),
         lighting: choices.lighting,
         tilt: choices.tilt.map(f32::to_degrees),
+        distance: choices.distance,
+        padding: Padding::Edges(Edges::of(choices.padding)),
         track: Track::of(choices.track),
         color_by: overlays.colors,
         scene: MapScene {
@@ -327,6 +329,10 @@ struct MapOptions {
     lighting: Lighting,
     /// The camera's tilt in 3D, in degrees down from the horizon; null for the fitted one
     tilt: Option<f32>,
+    /// How far the follow camera stays from the aircraft, in meters; null for the default
+    distance: Option<f32>,
+    /// What the page covers of the map, in CSS pixels: the aircraft shows in the rest
+    padding: Padding,
     track: Track,
     color_by: ColorBy,
     scene: MapScene,
@@ -377,6 +383,8 @@ impl MapOptions {
             projection: self.projection.projection(),
             lighting: self.lighting,
             tilt: self.tilt.map(f32::to_radians),
+            distance: self.distance,
+            padding: self.padding.edges(),
             telemetry: self.telemetry.iter().map(|value| value.value()).collect(),
             track: self.track.shown(),
             controls: MapControls {
@@ -389,6 +397,44 @@ impl MapOptions {
             },
         };
         (overlays, choices)
+    }
+}
+
+/// The same on every edge, or each its own
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Padding {
+    All(f32),
+    Edges(Edges),
+}
+
+/// An edge left out covers nothing
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct Edges {
+    top: f32,
+    right: f32,
+    bottom: f32,
+    left: f32,
+}
+
+impl Edges {
+    fn of([top, right, bottom, left]: [f32; 4]) -> Edges {
+        Edges {
+            top,
+            right,
+            bottom,
+            left,
+        }
+    }
+}
+
+impl Padding {
+    fn edges(&self) -> [f32; 4] {
+        match self {
+            Padding::All(all) => [*all; 4],
+            Padding::Edges(edges) => [edges.top, edges.right, edges.bottom, edges.left],
+        }
     }
 }
 
@@ -716,6 +762,17 @@ mod tests {
     }
 
     #[test]
+    fn a_map_s_padding_is_one_for_every_edge_or_its_edges() {
+        let (read, _) = round_trip(Kind::Map, json!({ "padding": 24 })).unwrap();
+        assert_eq!(
+            read["padding"],
+            json!({ "top": 24.0, "right": 24.0, "bottom": 24.0, "left": 24.0 })
+        );
+        assert!(round_trip(Kind::Map, json!({ "padding": { "middle": 3 } })).is_err());
+        assert!(round_trip(Kind::Map, json!({ "padding": "wide" })).is_err());
+    }
+
+    #[test]
     fn a_map_reads_back_what_it_was_given() {
         let given = json!({
             "threeD": true,
@@ -723,6 +780,8 @@ mod tests {
             "projection": "flat",
             "lighting": "dusk",
             "tilt": 12,
+            "distance": 60,
+            "padding": { "left": 400, "bottom": 120 },
             "hud": { "legend": false },
             "scene": false,
             "telemetry": ["wind", "height"],
@@ -742,6 +801,11 @@ mod tests {
         assert_eq!(read["projection"], "flat");
         assert_eq!(read["lighting"], "dusk");
         assert!((read["tilt"].as_f64().unwrap() - 12.0).abs() < 1e-4);
+        assert_eq!(read["distance"], 60.0);
+        assert_eq!(
+            read["padding"],
+            json!({ "top": 0.0, "right": 0.0, "bottom": 120.0, "left": 400.0 })
+        );
         assert_eq!(read["style"], "satellite");
         assert_eq!(read["hud"]["legend"], false);
         assert_eq!(read["hud"]["status"], true);

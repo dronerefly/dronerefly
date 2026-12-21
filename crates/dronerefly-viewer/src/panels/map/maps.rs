@@ -16,6 +16,11 @@ pub struct MapChoices {
     pub lighting: Lighting,
     /// The camera's tilt in 3D, in radians down from the horizon; none for the fitted one
     pub tilt: Option<f32>,
+    /// How far the camera that follows stays from the aircraft, in meters; none for the default
+    pub distance: Option<f32>,
+    /// What the host covers of the map, in points from its top, right, bottom and left edges:
+    /// the aircraft followed shows in the middle of the rest
+    pub padding: [f32; 4],
     pub telemetry: Vec<MapValue>,
     /// How much of the track is drawn
     pub track: TrackShown,
@@ -39,6 +44,8 @@ impl Default for MapChoices {
             projection: Projection::default(),
             lighting: Lighting::default(),
             tilt: None,
+            distance: None,
+            padding: [0.0; 4],
             telemetry: MapValue::defaults(),
             track: TrackShown::default(),
             controls: MapControls::default(),

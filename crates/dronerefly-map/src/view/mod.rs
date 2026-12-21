@@ -329,6 +329,28 @@ impl View {
         self.rig.heading()
     }
 
+    /// What its host covers of the view, in points from its top, right, bottom and left edges
+    pub fn padding(&self) -> [f32; 4] {
+        self.rig.padding()
+    }
+
+    /// The target in the middle of what its host leaves of the view, from the next frame on
+    pub fn set_padding(&mut self, padding: [f32; 4]) {
+        self.rig.set_padding(padding);
+    }
+
+    /// How far the camera that follows stays from what it follows, in meters; none for the
+    /// default
+    pub fn follow_distance(&self) -> Option<f32> {
+        self.rig.follow_distance()
+    }
+
+    /// The camera that follows at this distance, at once if it follows now; the user still
+    /// zooms it
+    pub fn set_follow_distance(&mut self, distance: Option<f32>) {
+        self.rig.set_follow_distance(distance);
+    }
+
     /// The tilt its host gives the camera in 3D, in radians down from the horizon; none for
     /// the fitted one
     pub fn tilt(&self) -> Option<f32> {
@@ -598,6 +620,7 @@ mod tests {
             pitch: 0.52,
             distance: 1000.0,
             roll: 0.0,
+            shift: [0.0; 2],
         };
         let [start, end] = fog(&camera);
         assert!(end > 75_000.0, "{end}");

@@ -669,10 +669,18 @@ impl Page {
 const HINT_SHOWN: f64 = 1500.0;
 const HINT_FADE: f64 = 300.0;
 
-/// How to zoom, over the middle of the view: as pages that embed a map tell it
+/// How much the view darkens under the hint of the zoom, from 0 to 1
+const HINT_DIM: f32 = 0.45;
+
+/// How to zoom, over the middle of the view darkened a little: as pages that embed a map tell it
 fn zoom_hint(ui: &egui::Ui, rect: Rect, text: &str, opacity: f32) {
     let layer = egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("zoom_hint"));
     let painter = ui.painter().clone().with_layer_id(layer);
+    painter.rect_filled(
+        rect,
+        0.0,
+        egui::Color32::from_black_alpha((255.0 * HINT_DIM * opacity) as u8),
+    );
     let color = theme::ink().gamma_multiply(opacity);
     let galley = painter.layout_no_wrap(text.to_owned(), theme::body(14.0), color);
     let plate = Rect::from_center_size(rect.center(), galley.size() + egui::vec2(28.0, 16.0));

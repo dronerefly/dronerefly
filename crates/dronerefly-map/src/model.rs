@@ -108,6 +108,9 @@ pub enum ModelLook {
     /// Faint, at an opacity from 0 to 1, and pale, its parts not showing through each other:
     /// what is only guessed
     Ghost(f32),
+    /// In its colors, at an opacity from 0 to 1, its parts not showing through each other: on
+    /// its way into sight or out of it
+    Faded(f32),
     /// Unlit, at an opacity from 0 to 1, hiding nothing: one among many
     Clear(f32),
 }

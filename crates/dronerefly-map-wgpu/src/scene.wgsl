@@ -430,8 +430,8 @@ fn fs_curtain(in: SolidOut) -> @location(0) vec4<f32> {
     return vec4<f32>(fogged(in.color.rgb, in.world) * alpha, alpha);
 }
 
-// A model as a ghost, what is only guessed: lit as a model, paler, and faint by the light's
-// last value
+// A model as a ghost, what is only guessed, or on its way out of sight: lit as a model, paler
+// by the color's last value, and faint by the light's
 @fragment
 fn fs_ghost(in: SolidOut) -> @location(0) vec4<f32> {
     var rgb = in.color.rgb;
@@ -439,7 +439,7 @@ fn fs_ghost(in: SolidOut) -> @location(0) vec4<f32> {
         let lambert = max(dot(normalize(in.normal), u.light.xyz), 0.0);
         rgb = rgb * lit(lambert, 0.5, 0.6, MODEL_GLOW);
     }
-    rgb = mix(rgb, vec3<f32>(dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722))), 0.6);
+    rgb = mix(rgb, vec3<f32>(dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722))), u.color.a);
     let alpha = in.color.a * u.light.w;
     return vec4<f32>(rgb * alpha, alpha);
 }

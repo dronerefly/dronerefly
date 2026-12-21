@@ -760,7 +760,7 @@ fn controls(ui: &mut Ui, view: &mut MapView, map: Rect, under: &[Rect], present:
                                 let chosen = view.scene.mode == mode;
                                 let row = widgets::menu_row(ui, None, mode.label(), None, chosen);
                                 if row.clicked() {
-                                    view.scene.mode = mode;
+                                    view.scene.choose_camera(mode);
                                 }
                             }
                         });
@@ -942,7 +942,7 @@ fn layers(ui: &mut Ui, view: &mut MapView, stacked: &[Control], present: &Presen
             .position(|&c| c == view.scene.mode)
             .unwrap_or(0);
         if let Some(index) = choose(ui, "Camera", &labels, selected) {
-            view.scene.mode = MapCamera::ALL[index];
+            view.scene.choose_camera(MapCamera::ALL[index]);
         }
     }
     if view.scene.has_map() {

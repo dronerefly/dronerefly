@@ -169,7 +169,8 @@ export interface ViewOptions {
 export interface MapOptions {
   /** False by default */
   threeD?: boolean;
-  /** "free" by default. "follow" stays on the aircraft, "fpv" sees from it, "pilot" from the takeoff. */
+  /** "free" by default. "follow" stays on the aircraft, "fpv" sees from it, "pilot" from the takeoff. Back
+   * to "free" from another, the view of the whole track again. */
   camera?: "free" | "follow" | "fpv" | "pilot";
   /** "satellite" by default */
   style?: "satellite" | "map";
@@ -181,6 +182,12 @@ export interface MapOptions {
   /** The 3D camera's tilt, in degrees down from the horizon: low to see the horizon, 90 straight down.
    * Null by default, as fitted to the flight; the user still tilts it with a drag. */
   tilt?: number | null;
+  /** The follow camera's zoom: how far it stays from the aircraft, in meters, 5 at the nearest. Null by
+   * default, 200 or nearer; the user still zooms it. */
+  distance?: number | null;
+  /** What the page covers of the map, in CSS pixels: one number for every edge or each its own, none by
+   * default. The camera's target, the aircraft it follows, shows in the middle of the rest. */
+  padding?: number | { top?: number; right?: number; bottom?: number; left?: number };
   /** "full" by default. "flown" up to the playhead, "trail" just behind it. */
   track?: "full" | "flown" | "trail" | "none";
   /** What the track's gradient shows: "speed" by default. One the flight lacks falls back, and the option

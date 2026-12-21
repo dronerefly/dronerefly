@@ -255,6 +255,10 @@ fn handle_pointer(canvas: &mut Canvas, name: &str, event: &web_sys::PointerEvent
     let modifiers = modifiers(event, mac);
     hold(canvas, modifiers);
     let touch = event.pointer_type() == "touch";
+    // The hint of the zoom gone at once as the map is touched: it was heard
+    if name == "pointerdown" {
+        canvas.zoom_hint = None;
+    }
     let events = &mut canvas.input.events;
     if touch {
         let phase = match name {

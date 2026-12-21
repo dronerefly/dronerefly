@@ -22,7 +22,7 @@ use crate::ui::widgets;
 
 /// What is drawn, in degrees: pitch up and roll right positive, headings clockwise from north
 #[derive(Debug, Clone, Default)]
-struct Attitude {
+pub(super) struct Attitude {
     pub pitch: f64,
     pub roll: f64,
     pub yaw: f64,
@@ -60,7 +60,7 @@ const VALUES_GAP: f32 = 8.0;
 /// The height of the drawing for its width
 const HEIGHT: f32 = 0.76;
 /// How far the picture of the camera is drawn from its lens
-const DEPTH: f32 = 0.85;
+pub(super) const DEPTH: f32 = 0.85;
 /// The ring lies under the aircraft
 const GROUND: f32 = -0.45;
 /// The colors of the front arms, as the lights of a drone's front: the 3D map's aircraft has them
@@ -105,7 +105,7 @@ pub fn ui(ui: &mut Ui, flight: &FlightLog, t: f64) {
 }
 
 /// The attitude of the aircraft and the gimbal at a time
-fn attitude_at(flight: &FlightLog, t: f64) -> Option<Attitude> {
+pub(super) fn attitude_at(flight: &FlightLog, t: f64) -> Option<Attitude> {
     let at = |channel| flight.value_at(channel, t).filter(|v| v.is_finite());
     let gimbal = at(Channel::Gimbal(Angle::Pitch)).zip(at(Channel::Gimbal(Angle::Yaw)));
     let position = |lat, lon| at(lat).zip(at(lon));
@@ -385,13 +385,13 @@ fn paint(painter: &Painter, rect: Rect, attitude: &Attitude) {
 }
 
 /// The projection of the drawing into its rectangle
-struct View {
+pub(super) struct View {
     center: Pos2,
-    scale: f32,
+    pub(super) scale: f32,
 }
 
 impl View {
-    fn new(rect: Rect) -> Self {
+    pub(super) fn new(rect: Rect) -> Self {
         View {
             center: rect.center() - vec2(0.0, rect.width() * 0.03),
             scale: rect.width() * 0.27,
@@ -399,7 +399,7 @@ impl View {
     }
 
     /// A point on the screen, and its depth (larger is farther)
-    fn project(&self, [x, y, z]: Point) -> (Pos2, f32) {
+    pub(super) fn project(&self, [x, y, z]: Point) -> (Pos2, f32) {
         let (sin, cos) = ELEVATION.sin_cos();
         let up = y * sin + z * cos;
         let depth = y * cos - z * sin;
@@ -410,7 +410,7 @@ impl View {
     }
 
     /// Where the drawing is seen from, as its perspective puts it
-    fn eye(&self) -> Point {
+    pub(super) fn eye(&self) -> Point {
         let (sin, cos) = ELEVATION.sin_cos();
         [0.0, -6.0 * cos, 6.0 * sin]
     }
@@ -723,7 +723,7 @@ fn feathered(triangles: &[Triangle], pixel: f32) -> egui::Mesh {
 }
 
 /// The rotation of the aircraft, in degrees: roll about its length, then pitch about its width
-fn tilt(pitch: f64, roll: f64) -> Mat4 {
+pub(super) fn tilt(pitch: f64, roll: f64) -> Mat4 {
     Mat4::rotation_x(pitch.to_radians() as f32).mul(&Mat4::rotation_y(roll.to_radians() as f32))
 }
 

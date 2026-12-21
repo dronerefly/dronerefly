@@ -11,11 +11,26 @@ export async function createViewer(options = {}) {
   const { assets, ...settings } = options;
   const folder = assets ? new URL(assets.endsWith("/") ? assets : `${assets}/`, location.href) : new URL("./wasm/", import.meta.url);
   if (!ready) {
-    const module = new URL("dronerefly_viewer_js_bg.wasm", folder);
-    ready = init({ module_or_path: module }).then(() => decodeInWorkers(module));
+    ready = compile(new URL("dronerefly_viewer_js_bg.wasm", folder)).then(async (module) => {
+      await init({ module_or_path: module });
+      decodeInWorkers(module);
+    });
   }
   await ready;
   return new Viewer(await wasm.createViewer(settings));
+}
+
+/**
+ * The wasm fetched and compiled once, for the page and its workers alike: they are sent the module,
+ * which they only instantiate. Compiled as it comes, but where the server doesn't say it is wasm.
+ */
+async function compile(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url}: ${response.status}`);
+  if (response.headers.get("content-type")?.startsWith("application/wasm")) {
+    return WebAssembly.compileStreaming(response);
+  }
+  return WebAssembly.compile(await response.arrayBuffer());
 }
 
 /**
@@ -52,7 +67,7 @@ function decodeInWorkers(module) {
       asked.resolve(data.failed ? undefined : data.tile);
     };
     worker.onerror = stop;
-    worker.postMessage({ wasm: module.href });
+    worker.postMessage({ wasm: module });
     workers.push(entry);
   }
   if (workers.length === 0) return;

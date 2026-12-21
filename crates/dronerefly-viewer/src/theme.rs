@@ -495,25 +495,24 @@ impl Hue {
 /// A series' color, a line's. Its name and values stay in the ink, keyed to it by a swatch
 /// (`widgets::keyed`)
 pub fn hue(hue: Hue) -> Color32 {
-    // Grafana's palette, proven on dashboards: its main colors on the dark, its semi-dark ones,
-    // as bright and a little deeper, on the light; its dark orange there, and its yellow and a
-    // cyan for the teal, which it has none of, deepened to 3:1 on the light ground as the lines
-    // all are
+    // Grafana's palettes, proven on dashboards: on the dark its dark theme's main colors, its
+    // semi-dark yellow as its series take it; on the light its light theme's, the same shades of
+    // each name; and a cyan for the teal, which it has none of, as far from the dark's
     let [r, g, b] = match (hue, palette().dark) {
         (Hue::Blue, true) => [0x57, 0x94, 0xf2],
         (Hue::Blue, false) => [0x32, 0x74, 0xd9],
         (Hue::Green, true) => [0x73, 0xbf, 0x69],
-        (Hue::Green, false) => [0x37, 0x87, 0x2d],
+        (Hue::Green, false) => [0x56, 0xa6, 0x4b],
         (Hue::Pink, true) => [0xf2, 0x49, 0x5c],
         (Hue::Pink, false) => [0xe0, 0x2f, 0x44],
         (Hue::Amber, true) => [0xf2, 0xcc, 0x0c],
-        (Hue::Amber, false) => [0xb1, 0x89, 0x00],
+        (Hue::Amber, false) => [0xe0, 0xb4, 0x00],
         (Hue::Purple, true) => [0xb8, 0x77, 0xd9],
         (Hue::Purple, false) => [0xa3, 0x52, 0xcc],
         (Hue::Orange, true) => [0xff, 0x98, 0x30],
-        (Hue::Orange, false) => [0xe5, 0x54, 0x00],
+        (Hue::Orange, false) => [0xff, 0x78, 0x0a],
         (Hue::Teal, true) => [0x6e, 0xd0, 0xe0],
-        (Hue::Teal, false) => [0x1e, 0x9d, 0xb3],
+        (Hue::Teal, false) => [0x44, 0xb4, 0xc8],
         (Hue::Gray, true) => [0x8e, 0x8e, 0x8e],
         (Hue::Gray, false) => [0x75, 0x75, 0x75],
     };
@@ -720,10 +719,12 @@ mod tests {
 
     #[test]
     fn hues_are_readable_on_the_panels() {
-        for p in [DARK, LIGHT] {
+        // 3:1 on the dark; on the light, Grafana's yellow and orange are lighter, as on its
+        // dashboards
+        for (p, least) in [(DARK, 3.0), (LIGHT, 1.8)] {
             IN_USE.with(|in_use| in_use.set(p));
             for h in Hue::ALL {
-                assert!(contrast(hue(h), p.bg) >= 3.0, "{h:?} {}", p.dark);
+                assert!(contrast(hue(h), p.bg) >= least, "{h:?} {}", p.dark);
             }
         }
         IN_USE.with(|in_use| in_use.set(DARK));

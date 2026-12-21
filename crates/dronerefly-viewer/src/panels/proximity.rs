@@ -84,7 +84,11 @@ pub fn ui(ui: &mut Ui, flight: &FlightLog, t: f64, units: Units) {
         (area.width() - 24.0).min((area.height() - row - 24.0 - gap) / 2.0)
     }
     .clamp(80.0, 360.0);
-    let first = Pos2::new(area.center().x, area.top() + 8.0 + side / 2.0);
+    // Centered in the panel's height: the two views and their flags between them side by side,
+    // else the two views and the row of flags under them
+    let content = if wide { side } else { 2.0 * side + gap + row };
+    let top = area.top() + ((area.height() - content) / 2.0).max(8.0);
+    let first = Pos2::new(area.center().x, top + side / 2.0);
     let (above, beside) = if wide {
         let shift = vec2((side + gap) / 2.0, 0.0);
         (first - shift, first + shift)

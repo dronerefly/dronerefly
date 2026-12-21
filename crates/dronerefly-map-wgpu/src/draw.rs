@@ -31,6 +31,9 @@ const AIR_FROM: (f32, f32) = (8_000.0, 24_000.0);
 /// slopes too
 const NEAR_OF_HEIGHT: f32 = 0.5;
 
+/// How pale a ghost is, from 0 in its colors to 1 gray
+const GHOST_PALE: f32 = 0.6;
+
 /// The nearest plane of a frame's view, in meters from the eye: the camera's, by how far it
 /// looks, or nearer for an eye close to the land. A pilot's eyes look at an aircraft hundreds
 /// of meters away from under two meters above the ground: the camera's plane would cut the
@@ -364,10 +367,17 @@ impl Renderer {
                     Mat4::translation(camera.from_eye(position)).mul(&Mat4::scaling([k, k, k]));
                 let (opacity, clear) = match model.look {
                     ModelLook::Solid => (1.0, false),
-                    ModelLook::Ghost(opacity) => (opacity, false),
+                    ModelLook::Ghost(opacity) | ModelLook::Faded(opacity) => (opacity, false),
                     ModelLook::Clear(opacity) => (opacity, true),
                 };
-                let ghost = matches!(model.look, ModelLook::Ghost(_));
+                // Drawn as a ghost: its depth first, then its color where it is the nearest;
+                // pale only if it is one
+                let ghost = matches!(model.look, ModelLook::Ghost(_) | ModelLook::Faded(_));
+                let pale = if matches!(model.look, ModelLook::Ghost(_)) {
+                    GHOST_PALE
+                } else {
+                    0.0
+                };
                 let first = parts.len();
                 for part in &model.parts {
                     let Some(mesh) = view.mesh(&part.mesh) else {
@@ -413,11 +423,13 @@ impl Renderer {
                             }
                             uniforms(placed, color, 0.0)
                         }
-                        // A ghost takes its opacity from the light's last value
+                        // A ghost takes its opacity from the light's last value, how pale it
+                        // is from the color's
                         None => {
                             let mut u = uniforms(placed, none, 0.0);
                             if ghost {
                                 u.light[3] = opacity;
+                                u.color[3] = pale;
                             }
                             u
                         }
@@ -455,11 +467,17 @@ impl Renderer {
             }
         }
 
-        // The sky: the camera's right and up, to the edges of the view, and its forward, turned
-        // with its roll
+        // The sky: the camera's right and up, to the edges of the view, and the way through its
+        // middle, turned with its roll
         if style.sky.is_some() {
             let [forward, right, up] = camera.basis();
             let half = (dronerefly_map::camera::FOV_Y / 2.0).tan();
+            // Through the middle of the view: forward, but where the lens is shifted
+            let middle = [0, 1, 2].map(|k| {
+                forward[k]
+                    - right[k] * half * aspect * camera.shift[0]
+                    - up[k] * half * camera.shift[1]
+            });
             let basis = Mat4([
                 [
                     right[0] * half * aspect,
@@ -468,7 +486,7 @@ impl Renderer {
                     0.0,
                 ],
                 [up[0] * half, up[1] * half, up[2] * half, 0.0],
-                [forward[0], forward[1], forward[2], 0.0],
+                [middle[0], middle[1], middle[2], 0.0],
                 [0.0, 0.0, 0.0, 1.0],
             ]);
             // The sky itself in full, wherever it shows
@@ -843,6 +861,7 @@ mod tests {
             pitch,
             distance,
             roll: 0.0,
+            shift: [0.0; 2],
         };
         let (aspect, fog) = (16.0 / 9.0, Some([60_000.0, 90_000.0]));
         // A flight seen whole, from above or tilted: no air to walk through

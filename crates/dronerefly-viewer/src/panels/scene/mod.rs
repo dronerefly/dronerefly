@@ -36,8 +36,8 @@ use dronerefly_map::store::Store;
 use dronerefly_map::vector::style::Palette;
 use dronerefly_map::view::{ease_in_out, FLAT, SWITCH};
 use dronerefly_map::{
-    Drawn, Frame, Gestures, Light, LineLayer, LineShown, Model, ModelLayer, OrbitCamera, PathPoint,
-    Servers, View, Viewpoint, Viewport,
+    Drawn, Frame, Gestures, Light, LineLayer, LineShown, Model, ModelLayer, ModelLook, OrbitCamera,
+    PathPoint, Servers, View, Viewpoint, Viewport,
 };
 use dronerefly_map_wgpu::Renderer;
 use dronerefly_model::{Airframe, FlightLog};
@@ -251,6 +251,24 @@ impl SceneView {
         self.map.set_tilt(tilt);
     }
 
+    /// How far the camera that follows stays from the aircraft, in meters; none for the default
+    pub(super) fn follow_distance(&self) -> Option<f32> {
+        self.map.follow_distance()
+    }
+
+    pub(super) fn set_follow_distance(&mut self, distance: Option<f32>) {
+        self.map.set_follow_distance(distance);
+    }
+
+    /// What the host covers of the map, in points from its top, right, bottom and left edges
+    pub(super) fn padding(&self) -> [f32; 4] {
+        self.map.padding()
+    }
+
+    pub(super) fn set_padding(&mut self, padding: [f32; 4]) {
+        self.map.set_padding(padding);
+    }
+
     /// Straight down and north up as a 2D map, or tilted, at once. The FPV and pilot cameras
     /// are someone's eyes: 2D leaves them for the free one.
     pub(super) fn set_flat(&mut self, flat: bool) {
@@ -314,6 +332,16 @@ impl SceneView {
             .is_some_and(|flight| flight.takeoff().is_none())
             || self.map.is_busy()
             || self.fit
+    }
+
+    /// The camera the user chose: back to the free one from another, the view of the whole
+    /// track to start from again
+    pub(super) fn choose_camera(&mut self, mode: MapCamera) {
+        if mode == MapCamera::Free && self.mode != MapCamera::Free {
+            self.reset_camera();
+        } else {
+            self.mode = mode;
+        }
     }
 
     /// Back to the view of the whole track, in 2D or tilted as it was, the camera free again:
@@ -455,8 +483,14 @@ fn draw(
         let (store, elevation) = view.map.land();
         flight.keep_land(store, elevation, input.path_key, input.path)
     });
+    // The free camera only: the others are on the aircraft, at their own distance, and back to
+    // the free one the view fits the track then
     if placed && view.map.camera().is_some() && !view.moved {
-        view.fit = true;
+        if view.mode == MapCamera::Free {
+            view.fit = true;
+        } else {
+            view.opening = false;
+        }
     }
     let track = flight.as_mut().map(|flight| {
         profiling::scope!("track");
@@ -659,12 +693,23 @@ fn draw(
                 .filter(|_| pinholes)
                 .map(|photos| view.models.photos(photos, model_size, outside));
             let home = home.map(|at| view.models.home(at, model_pixels));
-            // Not in its own camera's view; its camera's pinhole with the camera
+            // Not in its own camera's view, fading as the view goes there; its camera's
+            // pinhole with the camera
             let aircraft = pose.filter(|_| !inside).map(|mut pose| {
                 if !input.camera {
                     pose.gimbal = None;
                 }
-                view.models.aircraft(&sunk(pose), model_size)
+                let mut model = view.models.aircraft(&sunk(pose), model_size);
+                if outside < 1.0 {
+                    model.look = match model.look {
+                        ModelLook::Ghost(opacity) => ModelLook::Ghost(opacity * outside),
+                        _ => ModelLook::Faded(outside),
+                    };
+                    if let Some(stem) = &mut model.stem {
+                        stem.color[3] = (f32::from(stem.color[3]) * outside) as u8;
+                    }
+                }
+                model
             });
             let flight: Arc<[Model]> = home.into_iter().chain(aircraft).collect();
             photos
@@ -910,6 +955,20 @@ mod tests {
         view.mode = MapCamera::Follow;
         view.reset_camera();
         assert!(view.is_flat() && view.fit && view.mode == MapCamera::Free);
+    }
+
+    #[test]
+    fn back_to_the_free_camera_is_back_to_the_whole_track() {
+        let mut view = view();
+        view.map.set_camera(OrbitCamera::top([0.0; 3], 100.0));
+        view.choose_camera(MapCamera::Follow);
+        assert!(view.mode == MapCamera::Follow && !view.fit);
+        view.choose_camera(MapCamera::Free);
+        assert!(view.mode == MapCamera::Free && view.fit);
+        // Already free: where it is stays
+        view.fit = false;
+        view.choose_camera(MapCamera::Free);
+        assert!(!view.fit);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 // A worker of the page that decodes the images of the map's tiles, with a wasm of its own: started
-// by index.js, which sends it the address of the wasm first, then the tiles.
+// by index.js, which sends it the wasm's module first, compiled once for all, then the tiles.
 
 import init, { decodeTile } from "./wasm/dronerefly_viewer_js.js";
 

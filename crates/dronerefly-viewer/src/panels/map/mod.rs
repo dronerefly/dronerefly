@@ -533,6 +533,8 @@ impl MapView {
             projection: self.projection(),
             lighting: self.lighting(),
             tilt: self.tilt(),
+            distance: self.follow_distance(),
+            padding: self.padding(),
             telemetry: self.telemetry_values.clone(),
             track: self.shown,
             controls: self.controls,
@@ -546,6 +548,8 @@ impl MapView {
         self.set_projection(choices.projection);
         self.set_lighting(choices.lighting);
         self.set_tilt(choices.tilt);
+        self.set_follow_distance(choices.distance);
+        self.set_padding(choices.padding);
         self.telemetry_values = choices.telemetry.clone();
         self.shown = choices.track;
         self.controls = choices.controls;
@@ -597,8 +601,9 @@ impl MapView {
         self.scene.mode
     }
 
+    /// Another camera; back to the free one, the view of the whole track again
     pub fn set_camera(&mut self, camera: MapCamera) {
-        self.scene.mode = camera;
+        self.scene.choose_camera(camera);
     }
 
     /// Whether the 3D map shows the buildings
@@ -655,6 +660,26 @@ impl MapView {
     /// The camera at once at this tilt in 3D, and the next ones; the user still tilts it
     pub fn set_tilt(&mut self, tilt: Option<f32>) {
         self.scene.set_tilt(tilt);
+    }
+
+    /// How far the camera that follows stays from the aircraft, in meters; none for the default
+    pub fn follow_distance(&self) -> Option<f32> {
+        self.scene.follow_distance()
+    }
+
+    /// The camera that follows at this distance from the aircraft; the user still zooms it
+    pub fn set_follow_distance(&mut self, distance: Option<f32>) {
+        self.scene.set_follow_distance(distance);
+    }
+
+    /// What the host covers of the map, in points from its top, right, bottom and left edges
+    pub fn padding(&self) -> [f32; 4] {
+        self.scene.padding()
+    }
+
+    /// The camera's target, the aircraft it follows, in the middle of what the host leaves
+    pub fn set_padding(&mut self, padding: [f32; 4]) {
+        self.scene.set_padding(padding);
     }
 
     /// Whether the map is in 3D: its camera tilted, by the user or from the controls; in 2D

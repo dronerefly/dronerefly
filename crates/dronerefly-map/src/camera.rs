@@ -28,6 +28,10 @@ pub struct OrbitCamera {
     /// Radians the view turns around the way it looks, clockwise: a camera fixed on an
     /// aircraft that rolls to its right. 0, level, but for someone's eyes
     pub roll: f32,
+    /// Where the target shows on the view, from its middle, right and up, in halves of the view
+    /// (-1 to 1): a lens shifted, the way it looks unchanged. 0 but where the host keeps a part
+    /// of the view covered, the target then in the middle of the rest.
+    pub shift: [f32; 2],
 }
 
 impl OrbitCamera {
@@ -40,6 +44,7 @@ impl OrbitCamera {
             pitch: 0.6,
             distance,
             roll: 0.0,
+            shift: [0.0; 2],
         }
     }
 
@@ -51,6 +56,7 @@ impl OrbitCamera {
             pitch: TOP,
             distance,
             roll: 0.0,
+            shift: [0.0; 2],
         }
     }
 
@@ -127,6 +133,7 @@ impl OrbitCamera {
             pitch: lerp(self.pitch, other.pitch),
             distance: (lerp(self.distance.max(1e-3).ln(), other.distance.max(1e-3).ln())).exp(),
             roll: lerp(self.roll, other.roll),
+            shift: [0, 1].map(|k| lerp(self.shift[k], other.shift[k])),
         }
     }
 
@@ -164,6 +171,7 @@ impl OrbitCamera {
             pitch,
             distance,
             roll: 0.0,
+            shift: [0.0; 2],
         };
         let back = camera.back();
         camera.target = [0, 1, 2].map(|k| eye[k] - f64::from(back[k]));
@@ -194,7 +202,11 @@ impl OrbitCamera {
         let [forward, _, up] = self.basis();
         let view = Mat4::look_at([0.0; 3], forward, up);
         let far = self.distance * 20.0 + 50_000.0;
-        Mat4::perspective(FOV_Y, aspect.max(0.01), near, far).mul(&view)
+        let mut projection = Mat4::perspective(FOV_Y, aspect.max(0.01), near, far);
+        // The lens shifted: each point moves by the shift on the view, at any depth
+        projection.0[2][0] = -self.shift[0];
+        projection.0[2][1] = -self.shift[1];
+        projection.mul(&view)
     }
 
     /// Turns around the target and tilts, by points dragged on a view `height` points high
@@ -275,8 +287,9 @@ impl OrbitCamera {
     pub fn ray(&self, at: [f32; 2], size: [f32; 2]) -> Vec3 {
         let [forward, right, up] = self.basis();
         let half = (FOV_Y / 2.0).tan();
-        let x = (2.0 * at[0] / size[0].max(1.0) - 1.0) * half * size[0] / size[1].max(1.0);
-        let y = (1.0 - 2.0 * at[1] / size[1].max(1.0)) * half;
+        let x = (2.0 * at[0] / size[0].max(1.0) - 1.0 - self.shift[0]) * half * size[0]
+            / size[1].max(1.0);
+        let y = (1.0 - 2.0 * at[1] / size[1].max(1.0) - self.shift[1]) * half;
         math::normalize(math::add(
             forward,
             math::add(math::scale(right, x), math::scale(up, y)),
@@ -706,6 +719,7 @@ mod tests {
             pitch: 0.6,
             distance: 10.0,
             roll: 0.0,
+            shift: [0.0; 2],
         };
         let half = top.between(&tilted, 0.5);
         assert_eq!(half.target, [50.0, 0.0, 10.0]);
