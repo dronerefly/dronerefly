@@ -274,7 +274,6 @@ const GIMBAL: &[Series] = &[
     series(Channel::Gimbal(Angle::Yaw), Hue::Purple, "Yaw"),
 ];
 const STICKS: &[Series] = &[
-    series(Channel::Stick(Stick::Throttle), Hue::Amber, "Throttle"),
     series(Channel::Stick(Stick::Yaw), Hue::Pink, "Yaw"),
     series(Channel::Stick(Stick::Pitch), Hue::Green, "Pitch"),
     series(Channel::Stick(Stick::Roll), Hue::Blue, "Roll"),
@@ -337,7 +336,7 @@ const CLIMB_TRACKING: &[Series] = &[
     series(Channel::VerticalSpeedSetpoint, Hue::Amber, "Setpoint"),
 ];
 // What the autopilot gives against what hovers and what it allows; the pilot's stick thin and
-// gray behind, as on the motors' chart
+// gray behind
 const THROTTLE: &[Series] = &[
     Series {
         pen: Pen::Thin,
@@ -632,19 +631,12 @@ impl Chart {
                     Chart::Motors => MotorChannel::Output,
                     _ => MotorChannel::Rpm,
                 };
-                let motors = (1..=8).zip(MOTOR_NAMES).map(|(motor, name)| {
-                    series(Channel::Motor(motor, channel), motor_hue(motor), name)
-                });
-                // What the pilot asked for under what the motors were: thin and gray behind them
-                let throttle = Series {
-                    pen: Pen::Thin,
-                    throttle: true,
-                    ..series(Channel::Stick(Stick::Throttle), Hue::Gray, "Throttle")
-                };
-                return match self {
-                    Chart::Motors => std::iter::once(throttle).chain(motors).collect(),
-                    _ => motors.collect(),
-                };
+                return (1..=8)
+                    .zip(MOTOR_NAMES)
+                    .map(|(motor, name)| {
+                        series(Channel::Motor(motor, channel), motor_hue(motor), name)
+                    })
+                    .collect();
             }
             _ => {}
         }
@@ -697,7 +689,7 @@ impl Chart {
             Chart::Filtering(axis) => flight.has(Channel::RateUnfiltered(axis)),
             Chart::HeightTracking => flight.has(Channel::HeightSetpoint),
             Chart::ClimbTracking => flight.has(Channel::VerticalSpeedSetpoint),
-            // The throttle alone makes no chart of the motors
+            // The stick alone makes no chart of the throttle
             _ => self
                 .series(two_packs(flight))
                 .iter()
@@ -1955,7 +1947,7 @@ fn value_text(chart: Chart, line: &Trace, channels: Channels, units: Units, t: f
     if duration {
         return minutes(v);
     }
-    // The throttle as precise as the motors it is beside
+    // The throttle stick as precise as the output it is beside
     let decimals = match line.throttle {
         true => 1,
         false => chart.precision(channel),
