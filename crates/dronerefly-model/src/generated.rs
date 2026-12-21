@@ -144,13 +144,16 @@ fn held<'a>(
 }
 
 /// Each change of flight mode after the first, but to the takeoff and the landing, which have
-/// their own events
+/// their own events; a return home however short, which no flicker is
 fn flight_modes(sources: &Sources, events: &mut Vec<Event>) {
     let Some(states) = sources.states(Channel::FlightMode) else {
         return;
     };
     let mut last: Option<&str> = None;
-    for (start, _, value) in held(sources, states, MODE_HOLDS) {
+    let runs = (states.runs(sources.end)).filter(|(start, end, value)| {
+        end - start >= MODE_HOLDS || value.category == StateCategory::ReturnHome
+    });
+    for (start, _, value) in runs {
         let skipped = matches!(
             value.category,
             StateCategory::Takeoff | StateCategory::Landing
@@ -514,6 +517,7 @@ mod tests {
         let mode = |i: usize| match i {
             20 => StateValue::new("Sport", StateCategory::Sport),
             30..40 => StateValue::new("Atti", StateCategory::Attitude),
+            45 => StateValue::new("RTH", StateCategory::ReturnHome),
             50.. => StateValue::new("Landing", StateCategory::Landing),
             _ => StateValue::new("P-GPS", StateCategory::Positioning),
         };
@@ -526,7 +530,10 @@ mod tests {
             generated(&log, EventKind::FlightMode),
             [
                 (30.0, "Flight mode: Atti".to_owned()),
-                (40.0, "Flight mode: P-GPS".to_owned())
+                (40.0, "Flight mode: P-GPS".to_owned()),
+                // A return home however short
+                (45.0, "Flight mode: RTH".to_owned()),
+                (46.0, "Flight mode: P-GPS".to_owned())
             ]
         );
     }

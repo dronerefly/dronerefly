@@ -4,7 +4,7 @@
 //!
 //! - A file holds one log for each arming: those that follow on the same clock are one flight,
 //!   the motors off between them. Of several flights, the one the GPS saw longest is read;
-//!   without a GPS, the longest.
+//!   without a GPS, the one that logged longest, the pauses between its logs left out.
 //! - The main frames are kept each, at the rate the flight controller logged them; the GPS's
 //!   frames at their own.
 //! - INAV logs its attitude, and recent Betaflight its quaternion. Elsewhere it is worked out
@@ -169,7 +169,7 @@ impl Piece {
         let acc = ["accSmooth[0]", "accSmooth[1]", "accSmooth[2]"].map(field);
         let logged = ["attitude[0]", "attitude[1]", "attitude[2]"].map(field);
         let quaternion = ["imuQuaternion[0]", "imuQuaternion[1]", "imuQuaternion[2]"].map(field);
-        let kept = tuning::fields(header, firmware);
+        let kept_fields = tuning::fields(header, firmware);
         // The sticks as the receiver had them, INAV's, else as the flight controller took them,
         // after its expo and its own commands
         let raw = field("rcData[0]").is_some();
@@ -230,10 +230,10 @@ impl Piece {
             fixes: Vec::new(),
             home: Vec::new(),
             main: Main {
-                tuning: vec![Vec::new(); kept.len()],
+                tuning: vec![Vec::new(); kept_fields.len()],
                 ..Main::default()
             },
-            tuning: kept.iter().map(|kept| kept.channel).collect(),
+            tuning: kept_fields.iter().map(|kept| kept.channel).collect(),
             limits: tuning::limits(header, firmware),
             heading_logged: logged.iter().all(Option::is_some),
             modes: Vec::new(),
@@ -246,7 +246,13 @@ impl Piece {
         // The events since the last main frame, which take the time of the next one: written
         // during a loop, whose frame comes at its end
         let mut waiting = 0;
+        // What was read up to the last main frame taken, or to the end of the log: past it, a
+        // log cut short leaves bytes of an older one, which read as slow, GPS and home frames
+        // and events without a time to tell them
+        let mut kept = Kept::default();
+        let mut ended = false;
         session.read(|frame| match frame {
+            _ if ended => {}
             Frame::Main(values) => {
                 let t = values[time] as f64 / 1e6;
                 // A frame back in time, as one past a damaged pause, isn't of this flight
@@ -315,9 +321,10 @@ impl Piece {
                     (cm - start) / 100.0
                 });
                 main.baro.push(height.unwrap_or(missing));
-                for (kept, tuning) in kept.iter().zip(&mut main.tuning) {
+                for (kept, tuning) in kept_fields.iter().zip(&mut main.tuning) {
                     tuning.push(kept.value(values[kept.field] as f64));
                 }
+                kept = Kept::of(&piece);
             }
             Frame::Gps(values) => {
                 let value = |index: Option<usize>| index.map(|i| values[i] as f64);
@@ -375,8 +382,15 @@ impl Piece {
                     piece.wind.push((last, wind));
                 }
             }
-            Frame::Event(event) => piece.events.push((f64::NAN, event)),
+            Frame::Event(event) => {
+                ended = event == decode::Event::End;
+                piece.events.push((f64::NAN, event));
+                if ended {
+                    kept = Kept::of(&piece);
+                }
+            }
         })?;
+        kept.cut(&mut piece);
         if piece.start.is_nan() {
             return Err("it has no frames".into());
         }
@@ -400,8 +414,6 @@ impl Piece {
             .wind
             .iter_mut()
             .for_each(|wind| timed(&mut wind.0, start));
-        // Past the last main frame, the bytes of a log cut short can read as slow frames
-        piece.wind.retain(|wind| wind.0 < end);
         piece
             .events
             .iter_mut()
@@ -489,6 +501,37 @@ struct Flight {
     end: f64,
 }
 
+/// How many of each list of a log's frames were read by a time
+#[derive(Default)]
+struct Kept {
+    fixes: usize,
+    home: usize,
+    modes: usize,
+    wind: usize,
+    events: usize,
+}
+
+impl Kept {
+    fn of(piece: &Piece) -> Self {
+        Kept {
+            fixes: piece.fixes.len(),
+            home: piece.home.len(),
+            modes: piece.modes.len(),
+            wind: piece.wind.len(),
+            events: piece.events.len(),
+        }
+    }
+
+    /// Leaves what was read after
+    fn cut(&self, piece: &mut Piece) {
+        piece.fixes.truncate(self.fixes);
+        piece.home.truncate(self.home);
+        piece.modes.truncate(self.modes);
+        piece.wind.truncate(self.wind);
+        piece.events.truncate(self.events);
+    }
+}
+
 impl Flight {
     /// The logs that follow on the same clock, of those the GPS saw longest; of the longest if
     /// it never found where it was
@@ -503,8 +546,10 @@ impl Flight {
             }
         }
         let found = |flight: &Vec<Piece>| flight.iter().map(Piece::found).sum::<usize>();
+        // The time it logged, not the pauses between: two short logs far apart on the same
+        // clock are not a long flight
         let length = |flight: &Vec<Piece>| {
-            let seconds = flight.last().map_or(0.0, |l| l.end) - flight[0].start;
+            let seconds: f64 = flight.iter().map(|piece| piece.end - piece.start).sum();
             (seconds * 1000.0) as u64
         };
         let pieces = flights.into_iter().max_by_key(|f| (found(f), length(f)))?;
@@ -736,11 +781,10 @@ impl Flight {
             tracks::state(&changes, |on| StateValue::bool(on > 0.0)),
         ));
         let firmware = self.pieces[0].firmware;
+        // The flight modes alone: a switch of the beeper or of the OSD changes none
         let modes = self.track(|piece| {
-            piece
-                .modes
-                .iter()
-                .map(|(t, flags, _)| (*t, *flags as f64))
+            (piece.modes.iter())
+                .map(|(t, flags, _)| (*t, codes::mode_bits(firmware, *flags) as f64))
                 .collect()
         });
         let changes = tracks::changes(&modes, self.end);
@@ -1166,6 +1210,68 @@ mod tests {
     }
 
     #[test]
+    fn past_the_last_main_frame_of_a_log_cut_short_nothing_is_read() {
+        let slow = |modes: u32, phase: u32| {
+            [vec![b'S'], unsigned(modes), unsigned(0), unsigned(phase)].concat()
+        };
+        let log = |ended: bool| {
+            let mut log = header(&FIELDS, true);
+            log.extend(slow(1, 0));
+            for i in 0..100 {
+                let micros = 1_000_000 + i * 20_000;
+                log.extend(frame(
+                    b'I',
+                    &[micros, 0, 0, 0, 1500, 1680, 0, 0, 0, 0, 0, 2048],
+                ));
+            }
+            // Angle mode, the failsafe and a disarming: the end of the log, or the bytes of an
+            // older one past it
+            log.extend(slow(1 | 1 << 1, 4));
+            log.extend([b"E\x0f".as_slice(), &unsigned(4)].concat());
+            if ended {
+                log.extend(end());
+            }
+            log
+        };
+        let messages = |log: &FlightLog| -> Vec<String> {
+            (log.events().iter())
+                .filter_map(|e| e.message.clone())
+                .collect()
+        };
+        let cut = import(&log(false)).unwrap();
+        assert!(messages(&cut).is_empty(), "{:?}", messages(&cut));
+        assert_eq!(cut.states(Channel::FlightMode).unwrap().values.len(), 1);
+        let ended = import(&log(true)).unwrap();
+        assert!(messages(&ended).contains(&"Disarmed: switch".to_owned()));
+    }
+
+    #[test]
+    fn of_flights_without_a_gps_the_one_that_logged_longest_is_read_not_the_one_spread_widest() {
+        // A frame a second: further apart, the decoder takes them as damaged
+        let session = |seconds: std::ops::RangeInclusive<i32>| {
+            let mut log = header(&FIELDS, false);
+            for t in seconds {
+                log.extend(frame(
+                    b'I',
+                    &[t * 1_000_000, 0, 0, 0, 1000, 1680, 0, 0, 0, 0, 0, 2048],
+                ));
+            }
+            log.extend(end());
+            log
+        };
+        // Two logs of 2 s and 1 s on the same clock, 90 s apart, then 45 s after a restart
+        let mut file = session(10..=12);
+        file.extend(session(100..=101));
+        file.extend(session(5..=50));
+        let flight = import(&file).unwrap();
+        assert!(
+            (flight.summary.duration - 45.0).abs() < 1.0,
+            "{}",
+            flight.summary.duration
+        );
+    }
+
+    #[test]
     fn a_log_without_a_gps_opens_without_positions() {
         let mut log = header(&FIELDS, false);
         for i in 0..3 {
@@ -1206,3 +1312,4 @@ mod tests {
         );
     }
 }
+

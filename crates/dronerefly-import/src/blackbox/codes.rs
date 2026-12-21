@@ -47,40 +47,56 @@ impl Firmware {
     }
 }
 
-/// The flight mode of the bits of the modes on, each the number of a mode: the angle and horizon
-/// modes are the same for both firmwares, the others as each numbers them
-pub(crate) fn flight_mode(firmware: Firmware, flags: u64) -> (&'static str, StateCategory) {
-    let on = |bit: u32| flags >> bit & 1 == 1;
-    let known = match firmware {
-        // Their numbers until 4.5: those after may have moved
-        Firmware::Betaflight(4, _) => [
-            (27, "Turtle", StateCategory::Other),
-            (7, "GPS Rescue", StateCategory::ReturnHome),
+/// The modes a firmware numbers, by the bit of their box, first the one that wins over the
+/// others. A log's slow frames and events carry the first 32 bits of the boxes switched on
+/// (`rcModeActivationMask`), as numbered in `src/main/fc/rc_modes.h`: a mode past bit 31 is never
+/// logged, as INAV's course hold, cruise and turtle or Betaflight's launch control
+fn modes(firmware: Firmware) -> &'static [(u32, &'static str, StateCategory)] {
+    match firmware {
+        // Betaflight 4.2 to 4.5, alike: the numbers of a later one may have moved
+        Firmware::Betaflight(4, _) => &[
             (6, "Failsafe", StateCategory::Landing),
-        ]
-        .into_iter()
-        .find(|(bit, _, _)| on(*bit)),
-        Firmware::Inav(_) => [
+            (7, "GPS Rescue", StateCategory::ReturnHome),
+            (27, "Turtle", StateCategory::Other),
+            (5, "Passthrough", StateCategory::Manual),
+            (1, "Angle", StateCategory::Attitude),
+            (2, "Horizon", StateCategory::Attitude),
+        ],
+        // INAV 3.0 to 8, alike up to bit 31
+        Firmware::Inav(_) => &[
             (18, "Failsafe", StateCategory::Landing),
             (8, "Return home", StateCategory::ReturnHome),
             (19, "Waypoints", StateCategory::Automatic),
+            (14, "Launch", StateCategory::Automatic),
             (9, "Position hold", StateCategory::Positioning),
-            (35, "Course hold", StateCategory::Positioning),
             (3, "Altitude hold", StateCategory::Attitude),
             (10, "Manual", StateCategory::Manual),
-        ]
-        .into_iter()
-        .find(|(bit, _, _)| on(*bit)),
-        _ => None,
-    };
-    if let Some((_, label, category)) = known {
-        return (label, category);
+            (28, "Autotune", StateCategory::Other),
+            (1, "Angle", StateCategory::Attitude),
+            (2, "Horizon", StateCategory::Attitude),
+        ],
+        // Angle and horizon, numbered alike by both
+        _ => &[
+            (1, "Angle", StateCategory::Attitude),
+            (2, "Horizon", StateCategory::Attitude),
+        ],
     }
-    match () {
-        _ if on(1) => ("Angle", StateCategory::Attitude),
-        _ if on(2) => ("Horizon", StateCategory::Attitude),
-        _ => ("Acro", StateCategory::Manual),
-    }
+}
+
+/// The bits of the boxes on that are flight modes: without the switches that aren't (the beeper,
+/// the lights, the OSD, the cameras, the arming…), which change no flight mode
+pub(crate) fn mode_bits(firmware: Firmware, flags: u64) -> u64 {
+    let mask = (modes(firmware).iter()).fold(0, |mask, (bit, _, _)| mask | 1 << bit);
+    flags & mask
+}
+
+/// The flight mode of the boxes on: the first known of the firmware, else acro
+pub(crate) fn flight_mode(firmware: Firmware, flags: u64) -> (&'static str, StateCategory) {
+    (modes(firmware).iter())
+        .find(|(bit, _, _)| flags >> bit & 1 == 1)
+        .map_or(("Acro", StateCategory::Manual), |(_, label, category)| {
+            (label, *category)
+        })
 }
 
 /// What the failsafe does in a phase, from the first that isn't its rest
@@ -152,6 +168,17 @@ mod tests {
             flight_mode(Firmware::Betaflight(2025, 12), 1 << 7).0,
             "Acro"
         );
+        // INAV's boxes: launch over angle, the autotune over acro
+        let inav = Firmware::Inav(3);
+        assert_eq!(flight_mode(inav, 1 | 1 << 1 | 1 << 14).0, "Launch");
+        assert_eq!(flight_mode(inav, 1 | 1 << 28).0, "Autotune");
+        assert_eq!(flight_mode(inav, 1 | 1 << 8 | 1 << 11).0, "Return home");
+        // Past bit 31: never logged
+        assert_eq!(flight_mode(inav, 1 << 35).0, "Acro");
+        assert_eq!(flight_mode(betaflight, 1 << 5).0, "Passthrough");
+        // The beeper, the arming and an OSD switch left out, the angle kept
+        assert_eq!(mode_bits(inav, 1 | 1 << 1 | 1 << 11 | 1 << 15), 1 << 1);
+        assert_eq!(mode_bits(betaflight, 1 | 1 << 11), 0);
         assert_eq!(disarm(betaflight, 4).1, "Disarmed: switch");
         assert_eq!(
             failsafe(betaflight, 6),
