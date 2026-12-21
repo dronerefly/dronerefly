@@ -1,0 +1,54 @@
+---
+// The mark of logo.svg at the repo's root, in the ink's color
+interface Props {
+  size?: number;
+}
+const { size = 22 } = Astro.props;
+---
+
+<svg width={size} height={size} viewBox="0 0 100 100" aria-hidden="true" data-logo>
+  <g fill="none" stroke="currentColor" stroke-width="6">
+    <path d="M24.87 38.95A13 13 0 1 1 38.95 24.87"></path>
+    <path d="M61.05 24.87A13 13 0 1 1 75.13 38.95"></path>
+    <path d="M38.95 75.13A13 13 0 1 1 24.87 61.05"></path>
+    <path d="M75.13 61.05A13 13 0 1 1 61.05 75.13"></path>
+  </g>
+  <path
+    d="M28.88 28.88Q50 43.66 71.12 28.88Q56.34 50 71.12 71.12Q50 56.34 28.88 71.12Q43.66 50 28.88 28.88Z M43 41.5L59.5 50L43 58.5Z"
+    fill-rule="evenodd"
+    fill="currentColor"></path>
+</svg>
+
+<style>
+  /* Tilted toward the pointer, as the aircraft of the attitude panel, by the script below: this
+     eases it back flat when the pointer goes out */
+  svg {
+    transition: transform 0.25s ease-out;
+  }
+</style>
+
+<script>
+  // While the pointer is on the link that holds the mark, the mark leans toward where it is in the link: the side
+  // the pointer is on goes down, as an aircraft banks. Back flat when the pointer leaves.
+  const LEAN = 35;
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  for (const mark of document.querySelectorAll<SVGElement>("[data-logo]")) {
+    const link = mark.closest(".group");
+    if (!link) continue;
+    // On the pointer at once while it is in, eased back flat when it goes out
+    link.addEventListener("pointermove", (event) => {
+      const e = event as PointerEvent;
+      if (still.matches || e.pointerType !== "mouse") return;
+      // Where the pointer is in the hover zone, from -1 at one edge to 1 at the other: flat in its middle
+      const zone = link.getBoundingClientRect();
+      const x = ((e.clientX - zone.left) / zone.width) * 2 - 1;
+      const y = ((e.clientY - zone.top) / zone.height) * 2 - 1;
+      mark.style.transition = "none";
+      mark.style.transform = `perspective(50px) rotateX(${(-y * LEAN).toFixed(1)}deg) rotateY(${(x * LEAN).toFixed(1)}deg)`;
+    });
+    link.addEventListener("pointerleave", () => {
+      mark.style.transition = "";
+      mark.style.transform = "";
+    });
+  }
+</script>

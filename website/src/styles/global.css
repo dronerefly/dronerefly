@@ -1,0 +1,217 @@
+@import "tailwindcss";
+
+/* The app's fonts, copied from crates/dronerefly-viewer/assets/fonts by scripts/prepare.mjs */
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/Inter-Variable.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/fonts/GeistMono-Variable.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+/* The app's tokens (crates/dronerefly-viewer/src/theme.rs): its dark palette, and its light one below.
+   The page is written in white on black: in the light theme "white" is the ink and "black" the paper. */
+@theme {
+  --color-white: #fff;
+  --color-black: #000;
+  --font-sans: "Inter", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
+
+  --color-chrome: #0b0c0e;
+  --color-bg: #131417;
+  --color-panel: #101216;
+  --color-controls: #1f2125;
+  --color-sunken: #08090b;
+  --color-ink: #f2f1ee;
+  --color-accent: #2f8cff;
+
+  --color-warning: #f0b43c;
+  --color-error: #f25f5c;
+  --color-success: #4cc78a;
+
+  /* Chart hues */
+  --color-blue: #5794f2;
+  --color-green: #73bf69;
+  --color-pink: #f2495c;
+  --color-amber: #f2cc0c;
+  --color-purple: #b877d9;
+  --color-orange: #ff9830;
+  --color-teal: #6ed0e0;
+  --color-gray: #8e8e8e;
+
+  /* Flight states */
+  --color-state-normal: #3987e5;
+  --color-state-automatic: #d95926;
+  --color-state-assisted: #199e70;
+  --color-state-neutral: #898781;
+}
+
+/* The light palette, where the page or a part of it is light; a part kept dark says so again */
+[data-theme="light"] {
+  --color-white: #16181d;
+  --color-black: #fff;
+  --color-chrome: #eceef1;
+  --color-bg: #fbfbfc;
+  --color-panel: #fff;
+  --color-controls: #e8eaee;
+  --color-sunken: #dfe2e7;
+  --color-ink: #16181d;
+  --color-warning: #b87a0b;
+  --color-error: #d63a37;
+  --color-success: #1f9d60;
+  --color-blue: #3274d9;
+  --color-green: #56a64b;
+  --color-pink: #e02f44;
+  --color-amber: #e0b400;
+  --color-purple: #a352cc;
+  --color-orange: #ff780a;
+  --color-teal: #44b4c8;
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  --color-white: #fff;
+  --color-black: #000;
+  --color-chrome: #0b0c0e;
+  --color-bg: #131417;
+  --color-panel: #101216;
+  --color-controls: #1f2125;
+  --color-sunken: #08090b;
+  --color-ink: #f2f1ee;
+  --color-warning: #f0b43c;
+  --color-error: #f25f5c;
+  --color-success: #4cc78a;
+  --color-blue: #5794f2;
+  --color-green: #73bf69;
+  --color-pink: #f2495c;
+  --color-amber: #f2cc0c;
+  --color-purple: #b877d9;
+  --color-orange: #ff9830;
+  --color-teal: #6ed0e0;
+  color-scheme: dark;
+}
+/* Shown in one theme only */
+[data-theme="light"] .dark-only,
+[data-theme="dark"] .light-only {
+  display: none;
+}
+
+@layer base {
+  html {
+    background: var(--color-chrome);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    scroll-behavior: smooth;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+}
+
+@layer components {
+  /* Small labels: mono, upper case, spaced, as the app's HUD labels */
+  .caps {
+    font-family: var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.15em;
+    font-size: 11px;
+  }
+  .panel {
+    border: 1px solid color-mix(in oklab, var(--color-white) 14%, transparent);
+    border-radius: 6px;
+    background: var(--color-panel);
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 0 14px;
+    border: 1px solid color-mix(in oklab, var(--color-white) 22%, transparent);
+    border-radius: 3px;
+    background: color-mix(in oklab, var(--color-white) 5%, transparent);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .chip:hover {
+    background: color-mix(in oklab, var(--color-white) 10%, transparent);
+  }
+  .title {
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    line-height: 1.05;
+  }
+  /* A live view: the viewer's canvas over its fallback drawing, which shows until the view draws */
+  .live {
+    position: relative;
+    overflow: hidden;
+  }
+  .live > canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    transition: opacity 0.6s;
+  }
+  /* In a panel, a chart keeps off its edges; a map fills it */
+  .live.panel:not([data-view="map"]) > canvas {
+    inset: 12px;
+    width: calc(100% - 24px);
+    height: calc(100% - 24px);
+  }
+  .live.ready > canvas {
+    opacity: 1;
+  }
+  .live.ready > .fallback {
+    opacity: 0;
+  }
+  /* Over the canvas, but never in the way of the pointer */
+  .fallback {
+    pointer-events: none;
+    transition: opacity 0.6s;
+  }
+  /* On touch screens the views don't take the finger: the page scrolls */
+  @media (pointer: coarse) {
+    .live > canvas {
+      pointer-events: none;
+    }
+  }
+  @keyframes draw {
+    from {
+      stroke-dashoffset: 1;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+  .draw {
+    stroke-dasharray: 1;
+    animation: draw 3.5s ease-out both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .draw {
+      animation: none;
+    }
+    .live > canvas,
+    .fallback {
+      transition: none;
+    }
+  }
+}
+
+/* Until a camera switch's sliding ground is placed, and without scripts, the chosen camera has its own */
+[data-cameras]:not([data-ready]) [aria-pressed="true"] {
+  background: var(--color-white);
+}
+[data-theme="light"] [data-cameras]:not([data-ready]) [aria-pressed="true"] {
+  background: var(--color-controls);
+}

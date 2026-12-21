@@ -1,0 +1,121 @@
+---
+import flights from "../data/flights.json";
+
+const f = flights.df082;
+const stateColor: Record<string, string> = {
+  GPSAtti: "var(--color-state-normal)",
+  GPSSport: "var(--color-warning)",
+  AssistedTakeoff: "var(--color-state-automatic)",
+  ConfirmLanding: "var(--color-state-automatic)",
+};
+// From the log, in seconds since its first frame: its messages, and the flight's peaks
+const events = [
+  [0, "var(--color-state-neutral)", "Motors started"],
+  [1, "var(--color-state-automatic)", "Assisted takeoff"],
+  [5, "var(--color-warning)", "Switched to S (Sport) mode"],
+  [6, "var(--color-warning)", "Gimbal pitch axis endpoint reached"],
+  [85, "var(--color-state-normal)", "Farthest from home, 479 m"],
+  [119, "var(--color-state-normal)", "Highest, 42.3 m above takeoff"],
+  [163, "var(--color-error)", "Top speed, 20.6 m/s"],
+  [179, "var(--color-state-automatic)", "Landing confirmation"],
+] as const;
+const TOP_SPEED = 163;
+const clock = (t: number) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+const at = (TOP_SPEED / f.duration) * 600;
+const chart = { legend: true, wheel: "modifier" };
+// The metrics, a tab each: the flight's own first, then what the log holds of the rest of the aircraft
+const tabs = [
+  ["flight", "Flight"],
+  ["battery", "Battery"],
+  ["controls", "Controls"],
+  ["aircraft", "Aircraft"],
+] as const;
+const pages = [
+  { id: "battery", charts: [["cells", "Cell voltages"], ["flightTime", "Flight time left"]] },
+  { id: "controls", charts: [["sticks", "Sticks"], ["yawResponse", "Yaw response"]] },
+  { id: "aircraft", charts: [["attitude", "Attitude"], ["gimbal", "Gimbal"]] },
+] as const;
+---
+
+<section id="forensics" class="mx-auto max-w-6xl scroll-mt-20 px-5 pt-32 md:px-8 md:pt-40">
+  <h2 class="title text-4xl md:text-5xl">See exactly what happened.</h2>
+  <p class="mt-5 max-w-[680px] text-[17px] leading-relaxed text-white/70">
+    When something fails, the answer is in the details. Each battery cell, every obstacle sensor, RTK precision and every flight state, on one timeline with the messages the aircraft raised.
+  </p>
+  <div class="mt-12 flex flex-wrap gap-6">
+    <div class="panel min-w-0 flex-[1_1_320px] p-5">
+      <p class="caps text-[10px] text-white/60">Events</p>
+      <ol class="mt-3.5">
+        {
+          events.map(([t, color, text]) => (
+            <li class="border-t border-white/7 py-0.5">
+              <button type="button" data-seek={t} data-flight="df082" class="-mx-3 flex w-[calc(100%+1.5rem)] cursor-pointer gap-3.5 rounded-[3px] px-3 py-2 text-left text-[13px] leading-snug hover:bg-white/5">
+                <span class="w-10 flex-none font-mono text-white/60 tabular-nums">{clock(t)}</span>
+                <span class="mt-1.5 size-2 flex-none rounded-full" style={`background:${color}`} />
+                <span>{text}</span>
+              </button>
+            </li>
+          ))
+        }
+      </ol>
+    </div>
+    <div class="min-w-0 flex-[2_1_560px]">
+      <div class="flex gap-0.5 overflow-x-auto" role="tablist" aria-label="Metrics">
+        {
+          tabs.map(([id, label], i) => (
+            <button
+              type="button"
+              role="tab"
+              id={`forensics-tab-${id}`}
+              aria-controls={`forensics-${id}`}
+              aria-selected={i === 0 ? "true" : "false"}
+              data-tab={id}
+              class="h-9 flex-none cursor-pointer rounded-[3px] px-3.5 text-[13px] font-medium text-white/65 hover:text-white aria-selected:bg-white/8 aria-selected:text-white">
+              {label}
+            </button>
+          ))
+        }
+      </div>
+      <div class="mt-3">
+      <div class="flex flex-col gap-3" role="tabpanel" id="forensics-flight" aria-labelledby="forensics-tab-flight" data-tab-panel="flight">
+        <div class="live panel h-28" data-view="states" data-flight="df082" data-options={JSON.stringify({ wheel: "modifier" })}>
+          <canvas aria-label="Flight states over time"></canvas>
+          <div class="fallback p-4">
+            <p class="caps text-[10px] text-white/60">Flight mode</p>
+            <div class="relative mt-3 flex h-5">
+              {f.modes.map((m) => <div style={`width:${m.share}%;background:${stateColor[m.mode] ?? "var(--color-state-neutral)"}`} />)}
+              <div class="absolute -inset-y-1.5 w-0.5 bg-white" style={`left:${(TOP_SPEED / f.duration) * 100}%`} />
+            </div>
+          </div>
+        </div>
+        <div class="live panel h-52" data-view="chart" data-flight="df082" data-options={JSON.stringify({ preset: "speed", ...chart })}>
+          <canvas aria-label="Speed over time"></canvas>
+          <svg viewBox="0 0 600 160" preserveAspectRatio="none" class="fallback absolute inset-4 h-[calc(100%-2rem)] w-[calc(100%-2rem)]" aria-hidden="true">
+            <path d={f.speed} fill="none" stroke="#73bf69" stroke-width="2" vector-effect="non-scaling-stroke" />
+            <line x1={at} x2={at} y1="0" y2="160" stroke="currentColor" class="text-white" vector-effect="non-scaling-stroke" />
+          </svg>
+        </div>
+        <div class="live panel h-52" data-view="chart" data-flight="df082" data-options={JSON.stringify({ preset: "height", ...chart })}>
+          <canvas aria-label="Height over time"></canvas>
+          <svg viewBox="0 0 600 160" preserveAspectRatio="none" class="fallback absolute inset-4 h-[calc(100%-2rem)] w-[calc(100%-2rem)]" aria-hidden="true">
+            <path d={f.height} fill="none" stroke="#5794f2" stroke-width="2" vector-effect="non-scaling-stroke" />
+            <line x1={at} x2={at} y1="0" y2="160" stroke="currentColor" class="text-white" vector-effect="non-scaling-stroke" />
+          </svg>
+        </div>
+      </div>
+        {
+          pages.map(({ id, charts }) => (
+            <div class="flex flex-col gap-3" role="tabpanel" id={`forensics-${id}`} aria-labelledby={`forensics-tab-${id}`} data-tab-panel={id} hidden>
+              {charts.map(([preset, name]) => (
+                <div class="live panel h-[16.875rem]" data-view="chart" data-flight="df082" data-options={JSON.stringify({ preset, ...chart })}>
+                  <canvas aria-label={`${name} over time`} />
+                  <p class="fallback caps absolute top-4 left-4 text-[10px] text-white/60">{name}</p>
+                </div>
+              ))}
+            </div>
+          ))
+        }
+      </div>
+    </div>
+  </div>
+</section>

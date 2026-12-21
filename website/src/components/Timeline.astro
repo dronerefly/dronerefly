@@ -1,0 +1,17 @@
+---
+import flights from "../data/flights.json";
+
+const d = flights.df082.duration;
+const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, "0")}`;
+---
+
+<!-- Plays and scrubs the tour's flight for every view on the page -->
+<div class="sticky bottom-0 z-30 border-t border-white/12 bg-panel/95 backdrop-blur" data-timeline hidden>
+  <div class="mx-auto flex h-14 max-w-6xl items-center gap-4 px-5 md:px-8">
+    <button type="button" data-play aria-label="Play" class="flex size-10 flex-none cursor-pointer items-center justify-center rounded-full bg-white text-chrome">
+      <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path data-play-icon d="M3 1l9 6-9 6z" fill="currentColor"></path></svg>
+    </button>
+    <span class="font-mono text-[13px] tabular-nums"><span data-clock>0:00</span> <span class="text-white/55" data-total>/ {clock(d)}</span></span>
+    <input type="range" data-scrub min="0" max={d} step="0.1" value="0" aria-label="Time in the flight" class="h-1 min-w-0 flex-1 cursor-pointer accent-white" />
+  </div>
+</div>

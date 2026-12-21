@@ -1,0 +1,47 @@
+---
+import suite from "../data/suite.json";
+import Plot from "./Plot.astro";
+import attitude from "../drawings/attitude.svg?raw";
+import sticks from "../drawings/sticks.svg?raw";
+
+// Drawn once from real flights: DF082 at its top speed, and a Betaflight log for the analyses
+// of a tune
+const [height, speed, battery, current, cells] = suite.charts;
+
+
+// The instruments as the app's panels draw them, written as SVG by the viewer's drawings test:
+// DF082 at its top speed
+const instruments = [
+  { name: "Attitude", place: "lg:col-start-1 lg:row-start-1", svg: attitude },
+  { name: "Sticks", place: "lg:col-start-2 lg:row-start-1", svg: sticks },
+];
+---
+
+<section class="mx-auto max-w-6xl px-5 pt-32 md:px-8 md:pt-40">
+  <div class="flex flex-wrap items-end gap-x-16 gap-y-5">
+    <h2 class="title flex-[1_1_420px] text-4xl md:text-5xl">The most complete visualization suite.</h2>
+    <p class="flex-[1_1_420px] text-[17px] leading-relaxed text-white/70">
+      Hundreds of metrics available for analysis: every chart of the flight, its instruments, down to the gyro's spectrum, its filters and its step response to tune a quad.
+    </p>
+  </div>
+  <div class="mt-12 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:grid-rows-[repeat(3,11rem)]">
+    {
+      instruments.map(({ name, place, svg }) => (
+        <div class:list={["panel flex min-h-44 flex-col p-3.5", place]}>
+          <p class="caps mb-1.5 text-[10px] text-white/55">{name}</p>
+          <div class="min-h-0 flex-1 [&>svg]:size-full" role="img" aria-label={name} set:html={svg} />
+        </div>
+      ))
+    }
+    <div class="min-h-80 sm:col-span-2 lg:col-start-1 lg:row-span-2 lg:row-start-2">
+      <Plot title="Gyro spectrum, roll" lines={suite.spectrum.lines} y={suite.spectrum.y} x={suite.spectrum.x} filters={suite.spectrum.filters} peak={suite.spectrum.peak} />
+    </div>
+    <Plot {...height} title="Height" />
+    <Plot {...speed} title="Speed" />
+    <Plot {...battery} title="Battery" />
+    <Plot {...current} title="Current" />
+    <Plot {...cells} title="Cell voltages" />
+    <Plot title="Step response" lines={suite.steps.lines} y={suite.steps.y} x={suite.steps.x} reference={1 - 1 / 1.5} />
+  </div>
+  <p class="caps mt-4 text-[10px] text-white/55">From real flights: a DJI Mavic 2 Enterprise, and a Betaflight quad for the tuning</p>
+</section>

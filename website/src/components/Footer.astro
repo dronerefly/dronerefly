@@ -1,0 +1,55 @@
+---
+import Logo from "./Logo.astro";
+
+const columns: [string, [string, string][]][] = [
+  [
+    "Refly",
+    [
+      ["https://app.dronerefly.com", "Try in browser"],
+      ["#logs", "Formats"],
+      ["#replay", "Replay"],
+      ["#forensics", "Forensics"],
+    ],
+  ],
+  [
+    "Project",
+    [
+      ["https://github.com/dronerefly/dronerefly", "GitHub"],
+      ["https://github.com/dronerefly/dronerefly/issues", "Report an issue"],
+    ],
+  ],
+];
+const external = (href: string) => href.startsWith("http");
+---
+
+<footer class="border-t border-white/12 bg-chrome">
+  <div class="mx-auto grid max-w-6xl gap-12 px-5 py-16 md:grid-cols-[1fr_auto_auto] md:gap-24 md:px-8">
+    <div>
+      <a href="#top" class="group inline-flex items-center gap-2.5 text-base font-semibold tracking-tight">
+        <Logo size={24} />
+        DroneRefly
+      </a>
+      <p class="mt-4 max-w-xs text-sm leading-relaxed text-white/60">Drone flight log viewer and 3D replay. Open source, on your machine.</p>
+    </div>
+    {
+      columns.map(([title, links]) => (
+        <nav aria-label={title}>
+          <p class="caps text-[10px] text-white/55">{title}</p>
+          <ul class="mt-4 space-y-2.5 text-sm">
+            {links.map(([href, label]) => (
+              <li>
+                <a href={href} class="text-white/75 hover:text-white" {...(external(href) && { target: "_blank", rel: "noopener" })}>
+                  {label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      ))
+    }
+  </div>
+  <div class="mx-auto flex max-w-6xl flex-wrap justify-between gap-x-8 gap-y-2 border-t border-white/8 px-5 py-6 text-xs text-white/50 md:px-8">
+    <p>© 2026 DroneRefly</p>
+    <p>Imagery: Esri, Maxar, Earthstar Geographics, and the GIS User Community. Demo flight: VTO Inc. Drone Forensics Program.</p>
+  </div>
+</footer>

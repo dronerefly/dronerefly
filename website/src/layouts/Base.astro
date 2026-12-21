@@ -1,0 +1,48 @@
+---
+import "../styles/global.css";
+
+interface Props {
+  title: string;
+  description: string;
+}
+const { title, description } = Astro.props;
+---
+
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site)} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="/fonts/Inter-Variable.ttf" as="font" type="font/ttf" crossorigin />
+    <meta name="theme-color" content="#0b0c0e" />
+    <!-- The theme before the first paint: the one chosen on the site, else the system's -->
+    <script is:inline>
+      (() => {
+        const query = matchMedia("(prefers-color-scheme: light)");
+        const apply = () => {
+          const chosen = localStorage.getItem("theme");
+          const theme = chosen === "light" || chosen === "dark" ? chosen : query.matches ? "light" : "dark";
+          document.documentElement.dataset.theme = theme;
+          document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "light" ? "#eceef1" : "#0b0c0e");
+          dispatchEvent(new CustomEvent("themechange", { detail: theme }));
+        };
+        window.setTheme = (theme) => {
+          localStorage.setItem("theme", theme);
+          apply();
+        };
+        query.addEventListener("change", apply);
+        apply();
+      })();
+    </script>
+  </head>
+  <body class="min-h-screen bg-chrome text-ink">
+    <slot />
+  </body>
+</html>

@@ -1,0 +1,255 @@
+// The tour: each `.live[data-view]` of the page becomes a view of @dronerefly/viewer, one viewer per
+// flight, all of a flight's views on its clock. Until a view draws, and where the viewer can't draw
+// (no WebGPU nor WebGL 2, or the package not built), its fallback drawing stays.
+
+type Lib = {
+  createViewer(options?: Record<string, unknown>): Promise<Viewer>;
+};
+type Viewer = {
+  open(bytes: ArrayBuffer): Promise<Flight>;
+  createView(kind: string, canvas: HTMLCanvasElement, options?: unknown): View;
+  play(): void;
+  pause(): void;
+  seek(t: number): void;
+  set(settings: Record<string, unknown>): void;
+  readonly time: number;
+  readonly playing: boolean;
+  on(event: string, listener: (value: any) => void): () => void;
+};
+type View = { set(options: Record<string, unknown>): void };
+type Flight = { at(t: number): Record<string, number | string | null> };
+type Loaded = { viewer: Viewer; flight: Flight };
+
+const VIEWER = "/viewer/index.js";
+const theme = () => (document.documentElement.dataset.theme === "light" ? "light" : "dark");
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const loaded = new Map<string, Promise<Loaded>>();
+const durations: Record<string, number> = {};
+let lib: Promise<Lib> | null = null;
+
+function library(): Promise<Lib> {
+  // A whole URL: Vite's dev server leaves it alone, where it would refuse a file of public/ imported by path
+  lib ??= import(/* @vite-ignore */ new URL(VIEWER, location.origin).href) as Promise<Lib>;
+  return lib;
+}
+
+/** The page's surface under the views, in each theme: the views fill their canvas with it */
+function colors() {
+  const of = (theme: string) => {
+    const probe = document.createElement("div");
+    probe.dataset.theme = theme;
+    probe.hidden = true;
+    document.body.append(probe);
+    let panel = getComputedStyle(probe).getPropertyValue("--color-panel").trim();
+    probe.remove();
+    // The viewer takes #rrggbb: #fff is #ffffff
+    if (/^#[0-9a-f]{3}$/i.test(panel)) panel = "#" + [...panel.slice(1)].map((c) => c + c).join("");
+    return /^#[0-9a-f]{6}$/i.test(panel) ? { background: panel } : undefined;
+  };
+  return { dark: of("dark"), light: of("light") };
+}
+
+function load(id: string): Promise<Loaded> {
+  let flight = loaded.get(id);
+  if (!flight) {
+    flight = (async () => {
+      const { createViewer } = await library();
+      const viewer = await createViewer({ theme: theme(), hideSerials: true, colors: colors() });
+      const bytes = await (await fetch(`/flights/${id}.refly`)).arrayBuffer();
+      return { viewer, flight: await viewer.open(bytes) };
+    })();
+    loaded.set(id, flight);
+  }
+  return flight;
+}
+
+const views = new Map<HTMLElement, View>();
+
+async function mount(live: HTMLElement) {
+  const id = live.dataset.flight!;
+  const canvas = live.querySelector("canvas")!;
+  const options = JSON.parse(live.dataset.options ?? "{}");
+  const hero = live.hasAttribute("data-hero");
+  if (hero) options.padding = heroPadding(live);
+  const { viewer } = await load(id);
+  // A flight of its own shows the moment it is there for
+  if (live.dataset.at) viewer.seek(Number(live.dataset.at));
+  const view = viewer.createView(live.dataset.view!, canvas, options);
+  views.set(live, view);
+  // The hero's aircraft beside its copy, as the copy moves with the width of the page
+  if (hero) new ResizeObserver(() => view.set({ padding: heroPadding(live) })).observe(live);
+  // Shown once it has drawn: its first frames come with the next ones of the page
+  requestAnimationFrame(() => requestAnimationFrame(() => live.classList.add("ready")));
+}
+
+/** What the hero's copy covers of its map: most of its column on a wide page, its lower part on a narrow one */
+function heroPadding(live: HTMLElement) {
+  const copy = live.closest("section")?.querySelector("[data-hero-copy]");
+  if (!copy) return 0;
+  const map = live.getBoundingClientRect();
+  const text = copy.getBoundingClientRect();
+  const beside = text.width < map.width * 0.6;
+  // Beside it, only part of its column: in the middle of the rest, the aircraft would go too far right
+  return beside ? { left: Math.max(0, (text.right - map.left) * 0.35) } : { bottom: Math.max(0, map.bottom - text.top) };
+}
+
+function fail(error: unknown) {
+  console.warn("The tour shows its drawings:", error);
+  document.querySelectorAll("[data-loading]").forEach((el) => el.remove());
+}
+
+// Views are made when they come near the screen
+const near = new IntersectionObserver(
+  (entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      near.unobserve(entry.target);
+      mount(entry.target as HTMLElement).catch(fail);
+    }
+  },
+  { rootMargin: "600px 0px" },
+);
+document.querySelectorAll<HTMLElement>(".live[data-view]").forEach((live) => near.observe(live));
+
+// The hero: plays at once, in a loop, and writes its own values
+const hero = document.querySelector<HTMLElement>("[data-hero]");
+if (hero) {
+  load(hero.dataset.flight!)
+    .then(({ viewer, flight }) => {
+      document.querySelectorAll("[data-loading]").forEach((el) => el.remove());
+      const hud = {
+        height: document.querySelector('[data-hud="height"]'),
+        speed: document.querySelector('[data-hud="speed"]'),
+        mode: document.querySelector('[data-hud="mode"]'),
+      };
+      const write = (el: Element | null, text: string) => {
+        if (el && el.textContent !== text) el.textContent = text;
+      };
+      viewer.on("time", (t: number) => {
+        const v = flight.at(t);
+        const height = v.height_above_takeoff;
+        const speed = v.horizontal_speed;
+        write(hud.height, typeof height === "number" ? `${height.toFixed(1)} m` : "— m");
+        write(hud.speed, typeof speed === "number" ? `${speed.toFixed(1)} m/s` : "— m/s");
+        write(hud.mode, String(v.flight_mode ?? "—"));
+      });
+      viewer.on("playing", (playing: boolean) => {
+        const end = durations[hero.dataset.flight!] ?? Infinity;
+        if (!playing && viewer.time >= end - 0.5 && !reduceMotion) {
+          viewer.seek(0);
+          viewer.play();
+        }
+      });
+      if (!reduceMotion) viewer.play();
+    })
+    .catch(fail);
+}
+
+// The camera buttons drive the map of their section
+document.querySelectorAll<HTMLButtonElement>("[data-camera]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const section = button.closest("section")!;
+    const live = section.querySelector<HTMLElement>('.live[data-view="map"]');
+    const view = live && views.get(live);
+    view?.set({ camera: button.dataset.camera });
+    section.querySelectorAll("[data-camera]").forEach((other) => other.setAttribute("aria-pressed", String(other === button)));
+  });
+});
+
+// Tabs: each shows its panel, whose views are made as it first shows
+document.querySelectorAll<HTMLElement>('[role="tablist"]').forEach((list) => {
+  const tabs = [...list.querySelectorAll<HTMLButtonElement>("[data-tab]")];
+  const select = (tab: HTMLButtonElement) => {
+    for (const other of tabs) {
+      const on = other === tab;
+      other.setAttribute("aria-selected", String(on));
+      other.tabIndex = on ? 0 : -1;
+      const panel = document.getElementById(other.getAttribute("aria-controls")!);
+      if (panel) panel.hidden = !on;
+    }
+  };
+  tabs.forEach((tab, i) => {
+    tab.tabIndex = i === 0 ? 0 : -1;
+    tab.addEventListener("click", () => select(tab));
+    // Left and right arrows go from tab to tab
+    tab.addEventListener("keydown", (event) => {
+      const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+      if (!step) return;
+      const next = tabs[(i + step + tabs.length) % tabs.length];
+      select(next);
+      next.focus();
+    });
+  });
+});
+
+// Jumps to a moment of a flight
+document.querySelectorAll<HTMLButtonElement>("[data-seek]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const id = button.dataset.flight!;
+    load(id)
+      .then(({ viewer }) => {
+        viewer.pause();
+        viewer.seek(Number(button.dataset.seek));
+        follow(id);
+      })
+      .catch(fail);
+  });
+});
+
+// The sticky timeline drives the flight
+const timeline = document.querySelector<HTMLElement>("[data-timeline]");
+const clock = timeline?.querySelector("[data-clock]");
+const scrub = timeline?.querySelector<HTMLInputElement>("[data-scrub]");
+const play = timeline?.querySelector<HTMLButtonElement>("[data-play]");
+const icon = timeline?.querySelector("[data-play-icon]");
+let active = "";
+let unbind: (() => void)[] = [];
+
+function follow(id: string) {
+  if (!timeline || id === active) return;
+  active = id;
+  load(id)
+    .then(({ viewer }) => {
+      if (active !== id) return;
+      unbind.forEach((stop) => stop());
+      timeline.hidden = false;
+      scrub!.max = String(durations[id] ?? 0);
+      const total = timeline.querySelector("[data-total]");
+      if (total) total.textContent = `/ ${format(durations[id] ?? 0)}`;
+      const show = (playing: boolean) => {
+        icon!.setAttribute("d", playing ? "M3 2h3v10H3zM8 2h3v10H8z" : "M3 1l9 6-9 6z");
+        play!.setAttribute("aria-label", playing ? "Pause" : "Play");
+      };
+      show(viewer.playing);
+      unbind = [
+        viewer.on("time", (t: number) => {
+          scrub!.value = String(t);
+          const text = format(t);
+          if (clock!.textContent !== text) clock!.textContent = text;
+        }),
+        viewer.on("playing", show),
+      ];
+      play!.onclick = () => (viewer.playing ? viewer.pause() : viewer.play());
+      scrub!.oninput = () => viewer.seek(scrub!.valueAsNumber);
+    })
+    .catch(fail);
+}
+
+function format(t: number) {
+  return `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+}
+
+for (const [id, d] of Object.entries(JSON.parse(document.getElementById("page")?.dataset.durations ?? "{}"))) durations[id] = Number(d);
+
+follow("df082");
+
+// The theme: the toggle sets it for the site, the viewers follow
+const toggle = document.querySelector<HTMLButtonElement>("[data-theme-toggle]");
+const label = () => toggle?.setAttribute("aria-label", theme() === "light" ? "Dark theme" : "Light theme");
+label();
+toggle?.addEventListener("click", () => (window as any).setTheme(theme() === "light" ? "dark" : "light"));
+addEventListener("themechange", () => {
+  label();
+  for (const flight of loaded.values()) flight.then(({ viewer }) => viewer.set({ theme: theme() })).catch(() => {});
+});
