@@ -41,8 +41,17 @@ pub fn pick_curves() -> impl Future<Output = Vec<(String, String)>> {
     }
 }
 
-/// Asks where to save a file named `name`, then writes it: on the web, the browser downloads it.
-/// The name it was saved as, `None` when the dialog was closed.
+/// Asks for the file of a workspace: what it holds, `None` when the dialog was closed
+pub fn pick_workspace() -> impl Future<Output = Option<Vec<u8>>> {
+    let dialog = rfd::AsyncFileDialog::new()
+        .set_title("Import a workspace")
+        .add_filter("Workspace", &["json"]);
+    async move { Some(dialog.pick_file().await?.read().await) }
+}
+
+/// Asks where to save a file named `name`, then writes it. The name it was saved as, `None` when
+/// the dialog was closed.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn save(
     name: String,
     kind: &'static str,
@@ -50,7 +59,7 @@ pub fn save(
     bytes: Vec<u8>,
 ) -> impl Future<Output = Result<Option<String>, String>> {
     let dialog = rfd::AsyncFileDialog::new()
-        .set_title("Export the flight")
+        .set_title("Export")
         .set_file_name(&name)
         .add_filter(kind, &[extension]);
     async move {
@@ -62,6 +71,44 @@ pub fn save(
             .map_err(|error| format!("could not write {}: {error}", file.file_name()))?;
         Ok(Some(file.file_name()))
     }
+}
+
+/// Gives a file named `name` to the browser, which downloads it, or asks where to when the user
+/// set it so. The name it was given.
+#[cfg(target_arch = "wasm32")]
+pub async fn save(
+    name: String,
+    _kind: &'static str,
+    _extension: &'static str,
+    bytes: Vec<u8>,
+) -> Result<Option<String>, String> {
+    give(&name, &bytes).map_err(|_| format!("The browser could not download {name}."))?;
+    Ok(Some(name))
+}
+
+/// Clicks a link to `bytes`, made for the time of the download
+#[cfg(target_arch = "wasm32")]
+fn give(name: &str, bytes: &[u8]) -> Result<(), wasm_bindgen::JsValue> {
+    use wasm_bindgen::{closure::Closure, JsCast, JsValue};
+
+    /// How long the browser has to start reading the file, in milliseconds
+    const KEPT: i32 = 60_000;
+    let window = web_sys::window().ok_or(JsValue::NULL)?;
+    let document = window.document().ok_or(JsValue::NULL)?;
+    let options = web_sys::BlobPropertyBag::new();
+    options.set_type("application/octet-stream");
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob)?;
+    let link: web_sys::HtmlAnchorElement = document.create_element("a")?.unchecked_into();
+    link.set_href(&url);
+    link.set_download(name);
+    link.click();
+    let forget = Closure::once_into_js(move || {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    });
+    window.set_timeout_with_callback_and_timeout_and_arguments_0(forget.unchecked_ref(), KEPT)?;
+    Ok(())
 }
 
 /// Reads a file dropped on the window

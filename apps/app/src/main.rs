@@ -2,13 +2,13 @@
 
 mod about;
 mod app;
+mod content;
+mod default_tabs;
 mod docking;
 mod files;
 mod flights;
 mod key;
 mod key_needed;
-mod layouts;
-mod library;
 mod loading;
 mod logo;
 #[cfg(target_os = "macos")]
@@ -18,12 +18,15 @@ mod open_failed;
 mod open_url;
 mod settings;
 mod shell;
-mod templates;
+mod tab_icons;
+mod tabs;
 #[cfg(target_arch = "wasm32")]
 mod tiles;
 mod toasts;
 mod window;
-mod workspace;
+mod workspace_file;
+mod workspace_menu;
+mod workspaces;
 
 /// The app's name: the window's title without a flight, and the brand of the web page
 const TITLE: &str = "Refly";

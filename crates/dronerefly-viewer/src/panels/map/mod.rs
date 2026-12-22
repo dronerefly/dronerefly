@@ -106,7 +106,7 @@ impl ColorBy {
     }
 
     /// What colors the track of a flight that has nothing of this: the satellites for the radio
-    /// link, both of what the aircraft receives, else the speed. A layout's colors are its
+    /// link, both of what the aircraft receives, else the speed. A view's colors are its
     /// subject's, which not every log has.
     fn fallback(self) -> Option<ColorBy> {
         match self {
@@ -412,7 +412,7 @@ impl Default for MapControls {
 #[serde(default)]
 pub struct MapOverlays {
     pub three_d: bool,
-    /// What the track's colors show: the subject of the layout
+    /// What the track's colors show: the subject of the view
     pub colors: ColorBy,
     /// What the colors show and between which values, over the map
     pub legend: bool,

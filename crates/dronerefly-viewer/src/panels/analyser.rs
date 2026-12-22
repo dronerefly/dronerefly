@@ -130,7 +130,7 @@ const SCALE_FROM: f64 = 5.0;
 const ERROR_SHOWN: f64 = 100.0;
 const ERROR_GROUPS: usize = 10;
 
-/// The choices of an analyser, kept with its layout
+/// The choices of an analyser, kept with its view
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AnalyserOptions {
@@ -1911,7 +1911,7 @@ mod tests {
         assert_eq!(options.title(), "Freq. vs throttle");
         options.paired = Drawn(Some(true));
         assert_eq!(options.title(), "Freq. vs throttle · before/after");
-        // Not a choice: the options of a layout stay equal
+        // Not a choice: the options of a view stay equal
         assert_eq!(
             options,
             AnalyserOptions {

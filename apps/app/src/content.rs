@@ -1,11 +1,10 @@
-//! The flight's content in the app: the viewer, the layouts its views are in, and the toasts over
-//! them.
+//! The flight's content in the app: the viewer, the workspaces its views are in, and the toasts
+//! over them.
 
 use std::collections::BTreeMap;
 
 use dronerefly_model::table::Rows;
 use dronerefly_model::FlightLog;
-use dronerefly_model::Profile;
 use dronerefly_session::Session;
 use dronerefly_viewer::panels::frames::FramesOptions;
 #[cfg(any(test, target_os = "macos"))]
@@ -13,16 +12,24 @@ use dronerefly_viewer::panels::map::MapOverlays;
 use dronerefly_viewer::panels::map::{
     Basemap, Lighting, MapCamera, MapChoices, MapSources, MapValue, Projection,
 };
-use dronerefly_viewer::panels::View;
-use dronerefly_viewer::ui::widgets::Tone;
+use dronerefly_viewer::panels::{Pane, View};
+use dronerefly_viewer::ui::icons::Icon;
+use dronerefly_viewer::ui::widgets::{self, Tone};
 use dronerefly_viewer::units::Units;
 use dronerefly_viewer::{theme, Event, Settings, StickMode, Viewer, ViewerOptions};
 use egui::{Rect, Stroke, Ui};
 use serde::{Deserialize, Serialize};
 
 use crate::docking::{self, Docking, Edit};
-use crate::layouts::{self, Customize, Layouts, NEW_LAYOUT};
-use crate::toasts::{self, Act, Toast};
+use crate::tabs::{self, NEW_TAB};
+use crate::toasts::{self, Toast};
+use crate::workspace_file::WorkspaceFile;
+use crate::workspace_menu::{self, Named, Naming};
+use crate::workspaces::Workspaces;
+
+/// Undoes the last change to the workspaces
+const UNDO: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Z);
 
 /// What a user changes and finds again next time, as saved
 #[derive(Clone, Serialize, Deserialize)]
@@ -30,8 +37,8 @@ use crate::toasts::{self, Act, Toast};
 pub struct State {
     pub theme: theme::Choice,
     pub units: Units,
-    /// The layouts as they were left: the default ones when none, or saved by another version
-    pub layouts: Option<Layouts>,
+    /// The workspaces as they were left: the app's when none, or saved by another version
+    pub workspaces: Option<Workspaces>,
     /// How the 3D map's camera moves with the aircraft
     pub map_camera: MapCamera,
     /// The buildings on the 3D map
@@ -65,7 +72,7 @@ impl Default for State {
         State {
             theme: theme::Choice::default(),
             units: Units::default(),
-            layouts: None,
+            workspaces: None,
             map_camera: MapCamera::default(),
             map_buildings: true,
             map_basemap: Basemap::default(),
@@ -109,7 +116,7 @@ impl State {
         }
     }
 
-    fn of(settings: &Settings, layouts: &Layouts) -> Self {
+    fn of(settings: &Settings, workspaces: &Workspaces) -> Self {
         let Settings {
             theme,
             units,
@@ -123,7 +130,7 @@ impl State {
         State {
             theme,
             units,
-            layouts: Some(layouts.clone()),
+            workspaces: Some(workspaces.to_save()),
             map_camera: map.camera,
             map_buildings: map.buildings,
             map_basemap: map.basemap,
@@ -141,13 +148,19 @@ impl State {
     }
 }
 
-pub struct Workspace {
+pub struct Content {
     pub viewer: Viewer,
-    pub layouts: Layouts,
+    pub workspaces: Workspaces,
+    /// The dialog that names a workspace, while it is open
+    naming: Option<Naming>,
+    /// An edge between panels is being dragged: one change to undo, however long
+    resizing: bool,
+    /// The panels the flight at this address has data for, or not, as they were asked
+    data: (usize, Vec<(Pane, bool)>),
     toasts: Vec<Toast>,
 }
 
-impl Workspace {
+impl Content {
     pub fn new(ctx: &egui::Context, session: Session, state: State, map: MapSources) -> Self {
         let options = ViewerOptions {
             settings: state.settings(),
@@ -155,36 +168,27 @@ impl Workspace {
             export: true,
             ..ViewerOptions::default()
         };
-        Workspace {
+        Content {
             viewer: Viewer::new(ctx, session, options),
-            layouts: state.layouts.and_then(Layouts::loaded).unwrap_or_default(),
+            workspaces: (state.workspaces)
+                .and_then(Workspaces::loaded)
+                .unwrap_or_default(),
+            naming: None,
+            resizing: false,
+            data: (0, Vec::new()),
             toasts: Vec::new(),
         }
     }
 
     /// What to keep for next time
     pub fn state(&self) -> State {
-        State::of(self.viewer.settings(), &self.layouts)
+        State::of(self.viewer.settings(), &self.workspaces)
     }
 
     /// Between frames, before drawing: the shortcuts, the viewer's work, the toasts. Gives what
     /// happened in the viewer, but its messages, which are toasts.
     pub fn logic(&mut self, ctx: &egui::Context) -> Vec<Event> {
-        // The layouts of the open flight's profile; the last one's without a flight
-        let profile = (self.viewer.session.flight())
-            .map_or(self.layouts.profile(), |flight| Profile::of(&flight.meta));
-        self.layouts.set_profile(profile);
-        self.layouts.fit_to(self.viewer.session.flight());
-        if self.viewer.session.flight().is_some() {
-            if let Some(name) = self.layouts.opening.take() {
-                let layouts = &self.layouts;
-                let found = (layouts.shown().into_iter())
-                    .find(|&i| layouts.tabs[i].name.eq_ignore_ascii_case(&name));
-                if let Some(index) = found {
-                    self.layouts.open(index);
-                }
-            }
-        }
+        self.workspaces.set_flight(self.viewer.session.flight());
         self.shortcuts(ctx);
         self.viewer.logic(ctx);
         let mut events = self.viewer.events();
@@ -200,12 +204,16 @@ impl Workspace {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.viewer.session.flight().is_some()
-            && ctx.input_mut(|i| i.consume_shortcut(&NEW_LAYOUT))
-        {
-            self.layouts.add(None);
+        if self.viewer.session.flight().is_some() && self.naming.is_none() {
+            if ctx.input_mut(|i| i.consume_shortcut(&NEW_TAB)) {
+                self.workspaces.add_tab(None);
+            }
+            // A field being typed in undoes its own
+            if !ctx.text_edit_focused() && ctx.input_mut(|i| i.consume_shortcut(&UNDO)) {
+                self.workspaces.undo();
+            }
         }
-        // ⌘1 to ⌘9 open a layout
+        // ⌘1 to ⌘9 open a tab
         const DIGITS: [egui::Key; 9] = [
             egui::Key::Num1,
             egui::Key::Num2,
@@ -220,19 +228,17 @@ impl Workspace {
         for (index, key) in DIGITS.into_iter().enumerate() {
             let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, key);
             if ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
-                if let Some(&index) = self.layouts.shown().get(index) {
-                    self.layouts.open(index);
-                }
+                self.workspaces.open_tab(index);
             }
         }
         self.viewer.shortcuts(ctx);
     }
 
-    /// What the map of the open layout shows, for the menu bar: the first one when it has several
+    /// What the map of the open tab shows, for the menu bar: the first one when it has several
     #[cfg(any(test, target_os = "macos"))]
     pub fn map_overlays(&self) -> MapOverlays {
-        let layout = self.layouts.active();
-        layout.maps().first().map_or(layout.map, |(_, map)| *map)
+        let tab = self.workspaces.tab();
+        tab.maps().first().map_or(tab.map, |(_, map)| *map)
     }
 
     /// A message for the user
@@ -240,127 +246,184 @@ impl Workspace {
         self.push_toast(message, tone, None);
     }
 
-    fn push_toast(&mut self, message: String, tone: Tone, act: Option<Act>) {
+    fn push_toast(&mut self, message: String, tone: Tone, undo: Option<u64>) {
         self.toasts.push(Toast {
             message,
             tone,
             // Set on the next frame, which knows the time
             until: f64::NAN,
-            act,
+            undo,
         });
     }
 
-    /// Back to the layouts of the first launch
-    pub fn reset_layouts(&mut self) {
-        self.layouts = Layouts::default();
-        self.toast("The default layouts are back.".into(), Tone::Neutral);
+    /// The app's workspaces as at the first launch
+    pub fn reset_workspaces(&mut self) {
+        self.workspaces.reset_ready();
+        self.toast("The default workspaces are back.".into(), Tone::Neutral);
     }
 
-    /// The tabs of the layouts, in `max_width` at most: the main navigation. Nothing without a
-    /// flight.
-    pub fn layout_bar(&mut self, ui: &mut Ui, max_width: f32) {
-        if self.viewer.session.flight().is_none() {
+    /// Does what the menu of the workspaces asks for, but with files, which are the app's
+    pub fn workspace_action(&mut self, action: workspace_menu::Action) {
+        use workspace_menu::Action;
+        let name = self.workspaces.current().name().to_owned();
+        match action {
+            Action::Open(id) => self.workspaces.open(id),
+            Action::Reset => {
+                let step = self.workspaces.reset();
+                self.push_toast(format!("{name} was reset."), Tone::Neutral, Some(step));
+            }
+            Action::New => self.naming = Some(Naming::new(true, self.workspaces.new_name())),
+            Action::Rename => self.naming = Some(Naming::new(false, name)),
+            Action::Delete => {
+                if let Some(step) = self.workspaces.delete() {
+                    self.push_toast(format!("{name} was deleted."), Tone::Neutral, Some(step));
+                }
+            }
+            Action::Export | Action::Import => {}
+        }
+    }
+
+    /// Adds the workspace of a file, and says so
+    pub fn import_workspace(&mut self, bytes: &[u8]) {
+        match WorkspaceFile::read(bytes) {
+            Ok(file) => {
+                let name = self.workspaces.import(file);
+                self.toast(format!("{name} was imported."), Tone::Neutral);
+            }
+            Err(error) => self.toast(error, Tone::Error),
+        }
+    }
+
+    /// The dialog that names a workspace, while it is open
+    pub fn name_workspace(&mut self, ctx: &egui::Context) {
+        let Some(naming) = &mut self.naming else {
             return;
+        };
+        let new = naming.new;
+        match naming.ui(ctx) {
+            None => return,
+            Some(Named::As(name)) if new => self.workspaces.add(name),
+            Some(Named::As(name)) => self.workspaces.rename(name),
+            Some(Named::Cancelled) => {}
         }
-        let removed = (self.layouts).with_shown(|layouts| layouts::bar(ui, layouts, max_width));
-        if let Some(removed) = removed {
-            // Offers to put it back
-            let message = format!("The layout {} was deleted.", removed.name());
-            self.push_toast(message, Tone::Neutral, Some(Act::Undo(removed)));
+        self.naming = None;
+    }
+
+    /// The tabs of the open workspace: the main navigation
+    pub fn tab_bar(&mut self, ui: &mut Ui) {
+        let max_width = ui.available_width();
+        if let Some(closed) = tabs::bar(ui, &mut self.workspaces, max_width) {
+            let message = format!("The tab {} was closed.", closed.name);
+            self.push_toast(message, Tone::Neutral, Some(closed.step));
         }
     }
 
-    /// The panels of the open layout, or the catalog when it has none
+    /// The panels of the open tab, or the catalog when it has none
     pub fn panels(&mut self, ui: &mut Ui) {
-        // The menus raised to hold in the window stop under the top bar
+        // The menus raised to hold in the window stop under the bars
         self.viewer.set_menus_below(ui.ctx(), ui.max_rect().top());
-        let others = self.layouts.others();
-        let layout = self.layouts.active_mut();
-        let map = layout.map;
-        self.viewer.set_views(layout.views_mut(), map);
-        // The group shown alone was closed or moved: everything shows again
-        if let Some(tile) = layout.maximized {
-            if layout.tree.tiles.get(tile).is_none() {
-                layout.maximized = None;
-                docking::restore(&mut layout.tree);
-            }
+        let flight = self.viewer.session.flight().cloned();
+        let address = flight
+            .as_ref()
+            .map_or(0, |f| std::sync::Arc::as_ptr(f) as usize);
+        if self.data.0 != address {
+            self.data = (address, Vec::new());
         }
-        let present = docking::panes(&layout.tree);
+        let workspace = self.workspaces.current_mut();
+        let active = workspace.active;
+        let others = (workspace.tabs.iter().enumerate())
+            .filter(|(index, _)| *index != active)
+            .map(|(index, tab)| (index, tab.name.clone()))
+            .collect();
+        let tab = workspace.tab_mut();
+        let map = tab.map;
+        self.viewer.set_views(tab.views_mut(), map);
+        // The group shown alone was closed or moved: everything shows again
+        if (tab.maximized).is_some_and(|group| tab.tree.tiles.get(group).is_none()) {
+            tab.maximized = None;
+        }
+        let present = docking::panes(&tab.tree);
         if present.is_empty() {
-            let flight = self.viewer.session.flight().map(|f| &**f);
-            if let Some(pane) = docking::catalog_grid(ui, flight) {
-                docking::add_pane(&mut layout.tree, None, View::new(pane));
+            if let Some(pane) = docking::catalog_grid(ui, flight.as_deref()) {
+                let before = tab.tree.clone();
+                docking::add_pane(&mut tab.tree, None, View::new(pane));
+                self.workspaces.remember_panels(before, None);
             }
             return;
         }
-        // A template's panels stay as they are: what would change them is undone, and offered
-        // in a copy
-        let before =
-            (layout.is_template()).then(|| (docking::structure(&layout.tree), layout.tree.clone()));
+        docking::simplify(&mut tab.tree);
+        let known = &mut self.data.1;
+        let shows = docking::show(&mut tab.tree, tab.maximized, |pane| {
+            if let Some((_, has)) = known.iter().find(|(p, _)| *p == pane) {
+                return *has;
+            }
+            let has = pane.has_data(flight.as_deref());
+            known.push((pane, has));
+            has
+        });
+        if !shows {
+            let detail = "This flight has no data for the panels of this tab.";
+            widgets::placeholder(ui, Icon::Panels, "Nothing to show", detail);
+            return;
+        }
+        let arranged = |tree: &_| docking::arrangement(tree, &|view: &View| view.pane.id());
+        let before = (arranged(&tab.tree), tab.tree.clone(), tab.maximized);
         let mut edits = Vec::new();
         let mut docking = Docking {
             viewer: &mut self.viewer,
             present,
             others,
             edits: &mut edits,
-            maximized: layout.maximized,
+            maximized: tab.maximized,
+            single: false,
         };
         let area = ui.max_rect();
-        layout.tree.ui(&mut docking, ui);
+        tab.tree.ui(&mut docking, ui);
         // The frame's edge is around its line (1 point): the tiles touch it, with no margin
         round_corners(ui, area.expand(1.0));
-        // A map added to this layout shows what the last one changed in it does
+        // A map added to this tab shows what the last one changed in it does
         let changed = self.viewer.end_views();
-        let changed = layout
+        let changed = tab
             .views()
             .find(|view| changed.contains(&view.id()) && view.map.is_some());
         if let Some(map) = changed.and_then(|view| view.map) {
-            layout.map = map;
+            tab.map = map;
         }
+        let mut moved = None;
         for edit in edits {
-            let layout = self.layouts.active_mut();
             match edit {
                 Edit::Add { to, pane } => {
-                    docking::add_pane(&mut layout.tree, Some(to), View::new(pane));
+                    docking::add_pane(&mut tab.tree, Some(to), View::new(pane));
                 }
-                Edit::Show(pane) => docking::show_pane(&mut layout.tree, pane),
-                Edit::Move { tile, to } => self.layouts.move_pane(tile, to),
-                Edit::Maximize(tile) => {
-                    docking::maximize(&mut layout.tree, tile);
-                    layout.maximized = Some(tile);
-                }
-                Edit::Restore => {
-                    docking::restore(&mut layout.tree);
-                    layout.maximized = None;
-                }
+                Edit::Show(pane) => docking::show_pane(&mut tab.tree, pane),
+                Edit::Move { tile, to } => moved = Some((tile, to)),
+                Edit::Maximize(group) => tab.maximized = Some(group),
+                Edit::Restore => tab.maximized = None,
             }
         }
-        if let Some((structure, tree)) = before {
-            let layout = self.layouts.active_mut();
-            if docking::structure(&layout.tree) != structure {
-                let changed = std::mem::replace(&mut layout.tree, tree);
-                let message = format!(
-                    "{} is a template: its panels stay as they are. A copy of it is yours to change.",
-                    layout.name
-                );
-                let change = Customize::new(layout, changed);
-                self.push_toast(
-                    message,
-                    Tone::Neutral,
-                    Some(Act::Customize(Box::new(change))),
-                );
+        docking::simplify(&mut tab.tree);
+        let (arrangement, tree, maximized) = before;
+        if arranged(&tab.tree) == arrangement {
+            // The drag of an edge ends with the button
+            if !ui.input(|i| i.pointer.any_down()) {
+                self.resizing = false;
             }
+        } else if !std::mem::replace(&mut self.resizing, ui.input(|i| i.pointer.any_down())) {
+            self.workspaces.remember_panels(tree, maximized);
+        }
+        if let Some((tile, to)) = moved {
+            self.workspaces.move_pane(tile, to);
         }
     }
 
     /// The toasts, over everything
     pub fn toasts(&mut self, ui: &Ui) {
         match toasts::ui(&self.toasts, ui) {
-            Some(toasts::Action::Act(index)) => match self.toasts.remove(index).act {
-                Some(Act::Undo(removed)) => self.layouts.restore(removed),
-                Some(Act::Customize(change)) => self.layouts.customize(*change),
-                None => {}
-            },
+            Some(toasts::Action::Undo(index)) => {
+                if let Some(step) = self.toasts.remove(index).undo {
+                    self.workspaces.undo_to(step);
+                }
+            }
             Some(toasts::Action::Close(index)) => {
                 self.toasts.remove(index);
             }
@@ -379,41 +442,44 @@ pub fn title(flight: &FlightLog) -> String {
         .unwrap_or_else(|| "Flight".to_owned())
 }
 
-/// The open flight's name, then its date, in what room is left: the date goes first, then the name
-pub fn flight_title(ui: &mut Ui, flight: &FlightLog) {
-    let width = |text: &str, font: egui::FontId| {
+/// The open flight's name, then its date, at the middle of `rect`: the date goes first where they
+/// don't fit, then the name
+pub fn flight_title(ui: &mut Ui, rect: Rect, flight: &FlightLog) {
+    const GAP: f32 = 10.0;
+    let size = |text: &str, font: egui::FontId| {
         ui.painter()
             .layout_no_wrap(text.to_owned(), font, theme::ink())
             .size()
-            .x
-            + ui.spacing().item_spacing.x
     };
-    let mut room = ui.available_width() - 16.0;
-    let name = Some(title(flight)).filter(|text| {
-        room -= width(text, theme::semibold(14.0));
-        room >= 0.0
-    });
+    let (name_font, date_font) = (theme::semibold(14.0), theme::body(13.0));
+    let name = title(flight);
+    let name_size = size(&name, name_font.clone());
+    if name_size.x > rect.width() {
+        return;
+    }
     let date = flight
         .summary
         .start
         .map(|start| {
             let start = flight.meta.local_time(start).format("%Y-%m-%d %H:%M");
-            format!("{start} {}", flight.meta.zone())
+            let date = format!("{start} {}", flight.meta.zone());
+            let size = size(&date, date_font.clone());
+            (date, size)
         })
-        .filter(|text| {
-            room -= width(text, theme::body(13.0));
-            room >= 0.0
-        });
-    let label = |ui: &mut Ui, text: String, font: egui::FontId, color| {
-        ui.add(
-            egui::Label::new(egui::RichText::new(text).font(font).color(color)).selectable(false),
-        );
+        .filter(|(_, size)| name_size.x + GAP + size.x <= rect.width());
+    let width = name_size.x + date.as_ref().map_or(0.0, |(_, size)| GAP + size.x);
+    let left = rect.center().x - width / 2.0;
+    let mut label = |x: f32, size: egui::Vec2, text: String, font: egui::FontId, color| {
+        let at = egui::pos2(x, rect.center().y - size.y / 2.0);
+        // A little wider than its text, which would wrap for a fraction of a point
+        let place = Rect::from_min_size(at, size + egui::vec2(1.0, 0.0));
+        let text = egui::RichText::new(text).font(font).color(color);
+        ui.put(place, egui::Label::new(text).selectable(false).extend());
     };
-    if let Some(date) = date {
-        label(ui, date, theme::body(13.0), theme::ink_3());
-    }
-    if let Some(name) = name {
-        label(ui, name, theme::semibold(14.0), theme::ink());
+    label(left, name_size, name, name_font, theme::ink());
+    if let Some((date, size)) = date {
+        let x = left + name_size.x + GAP;
+        label(x, size, date, date_font, theme::ink_3());
     }
 }
 
@@ -467,20 +533,18 @@ fn round_corners(ui: &Ui, frame: Rect) {
 
 #[cfg(test)]
 mod tests {
-    use dronerefly_viewer::panels::Pane;
-
     use super::*;
 
-    fn workspace(state: State) -> Workspace {
+    fn content(state: State) -> Content {
         let ctx = egui::Context::default();
-        Workspace::new(&ctx, Session::new(), state, MapSources::none())
+        Content::new(&ctx, Session::new(), state, MapSources::none())
     }
 
     /// As `panels` does before it draws
-    fn set_views(workspace: &mut Workspace) {
-        let layout = workspace.layouts.active_mut();
-        let map = layout.map;
-        workspace.viewer.set_views(layout.views_mut(), map);
+    fn set_views(content: &mut Content) {
+        let tab = content.workspaces.tab_mut();
+        let map = tab.map;
+        content.viewer.set_views(tab.views_mut(), map);
     }
 
     #[test]
@@ -502,48 +566,48 @@ mod tests {
         };
         let json = |state: &State| {
             let mut json = serde_json::to_value(state).unwrap();
-            json.as_object_mut().unwrap().remove("layouts");
+            json.as_object_mut().unwrap().remove("workspaces");
             json
         };
-        assert_eq!(json(&workspace(state.clone()).state()), json(&state));
+        assert_eq!(json(&content(state.clone()).state()), json(&state));
         // What is missing is the default
         let state: State = serde_json::from_str(r#"{"units": "imperial"}"#).unwrap();
         assert_eq!(state.units, Units::Imperial);
-        assert!(state.layouts.is_none() && state.hints);
+        assert!(state.workspaces.is_none() && state.hints);
     }
 
     #[test]
-    fn each_layout_keeps_what_its_map_shows() {
-        let mut workspace = workspace(State::default());
-        set_views(&mut workspace);
+    fn each_tab_keeps_what_its_map_shows() {
+        let mut content = content(State::default());
+        set_views(&mut content);
         // Flight, open first, then Data in 2D beside the frames
-        let flight = workspace.layouts.active_mut();
+        let flight = content.workspaces.tab_mut();
         flight.change_maps(|map| (map.three_d, map.sticks) = (true, false));
-        let data = (workspace.layouts.tabs.iter())
-            .position(|l| l.template == Some(crate::templates::Template::Data))
+        let data = (content.workspaces.current().tabs.iter())
+            .position(|tab| tab.default_tab() == Some(crate::default_tabs::DefaultTab::Data))
             .unwrap();
-        workspace.layouts.open(data);
-        let data = workspace.map_overlays();
+        content.workspaces.open_tab(data);
+        let data = content.map_overlays();
         assert!(!data.three_d && !data.telemetry && data.status);
-        set_views(&mut workspace);
-        workspace.layouts.open(0);
-        set_views(&mut workspace);
-        let flight = workspace.map_overlays();
+        set_views(&mut content);
+        content.workspaces.open_tab(0);
+        set_views(&mut content);
+        let flight = content.map_overlays();
         assert!(flight.three_d && !flight.sticks && flight.telemetry);
     }
 
     #[test]
-    fn a_map_added_shows_what_the_last_one_of_the_layout_did() {
-        let mut workspace = workspace(State::default());
-        set_views(&mut workspace);
-        let layout = workspace.layouts.active_mut();
-        layout.change_maps(|map| map.sticks = false);
-        let map = docking::find(&layout.tree, Pane::Map).unwrap();
-        layout.tree.remove_recursively(map);
-        assert!(!workspace.map_overlays().sticks);
-        let layout = workspace.layouts.active_mut();
-        docking::add_pane(&mut layout.tree, None, View::new(Pane::Map));
-        set_views(&mut workspace);
-        assert!(!workspace.map_overlays().sticks);
+    fn a_map_added_shows_what_the_last_one_of_the_tab_did() {
+        let mut content = content(State::default());
+        set_views(&mut content);
+        let tab = content.workspaces.tab_mut();
+        tab.change_maps(|map| map.sticks = false);
+        let map = docking::find(&tab.tree, Pane::Map).unwrap();
+        tab.tree.remove_recursively(map);
+        assert!(!content.map_overlays().sticks);
+        let tab = content.workspaces.tab_mut();
+        docking::add_pane(&mut tab.tree, None, View::new(Pane::Map));
+        set_views(&mut content);
+        assert!(!content.map_overlays().sticks);
     }
 }

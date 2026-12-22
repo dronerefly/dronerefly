@@ -95,7 +95,7 @@ impl View {
 // Larger only on 64 bits, where an expectation would go unfulfilled on the web
 #[allow(
     clippy::large_enum_variant,
-    reason = "only while a layout is read or saved, a few views at a time"
+    reason = "only while views are read or saved, a few views at a time"
 )]
 enum Saved {
     Panel(Pane),

@@ -1,5 +1,5 @@
 //! The app's menu in the system's menu bar, on macOS: the app's own menu (about, settings, hide,
-//! quit), File (open, export), View (the layouts, the map, the units), Playback and the system's
+//! quit), File (open, export), View (the tabs, the workspaces, the map, the units), Playback and the system's
 //! Window menu. Its items send what they ask for to the app, which reads it each frame and gives
 //! the menu back what it shows: which items are checked, which can be chosen.
 
@@ -29,8 +29,8 @@ pub const OVERLAYS: [(&str, Switch); 9] = [
     ("Legend", |map| &mut map.legend),
 ];
 
-/// The layouts that ⌘1 to ⌘9 open
-const LAYOUT_KEYS: [Code; 9] = [
+/// The tabs that ⌘1 to ⌘9 open
+const TAB_KEYS: [Code; 9] = [
     Code::Digit1,
     Code::Digit2,
     Code::Digit3,
@@ -53,8 +53,14 @@ pub enum Command {
     Open,
     Export(Format),
     Quit,
-    /// Opens the layout at this index
-    Layout(usize),
+    /// Opens the tab at this index
+    Tab(usize),
+    /// Opens the workspace at this index
+    Workspace(usize),
+    /// Asks for the name of a new workspace
+    NewWorkspace,
+    ExportWorkspace,
+    ImportWorkspace,
     /// To 3D, or back to 2D
     ThreeD,
     Camera(MapCamera),
@@ -82,7 +88,11 @@ impl Command {
             Command::Open => "open".into(),
             Command::Export(format) => format!("export:{}", format.title()),
             Command::Quit => "quit".into(),
-            Command::Layout(index) => format!("layout:{index}"),
+            Command::Tab(index) => format!("tab:{index}"),
+            Command::Workspace(index) => format!("workspace:{index}"),
+            Command::NewWorkspace => "new_workspace".into(),
+            Command::ExportWorkspace => "export_workspace".into(),
+            Command::ImportWorkspace => "import_workspace".into(),
             Command::ThreeD => "three_d".into(),
             Command::Camera(camera) => format!("camera:{}", camera.name()),
             Command::Overlay(index) => format!("overlay:{index}"),
@@ -106,7 +116,8 @@ impl Command {
                     .into_iter()
                     .find(|format| format.title() == value)
                     .map(Command::Export),
-                "layout" => index.map(Command::Layout),
+                "tab" => index.map(Command::Tab),
+                "workspace" => index.map(Command::Workspace),
                 "camera" => MapCamera::from_name(value).map(Command::Camera),
                 "overlay" => index.map(Command::Overlay),
                 "units" => Units::ALL
@@ -125,6 +136,9 @@ impl Command {
             Command::Settings,
             Command::Open,
             Command::Quit,
+            Command::NewWorkspace,
+            Command::ExportWorkspace,
+            Command::ImportWorkspace,
             Command::ThreeD,
             Command::PlayPause,
             Command::Start,
@@ -138,12 +152,16 @@ impl Command {
 /// What the menu shows: the app gives it each frame
 #[derive(Debug, Clone, PartialEq)]
 pub struct MenuState {
-    /// A flight is open: its layouts, its map and its playback can be chosen
+    /// A flight is open: its workspaces, its map and its playback can be chosen
     pub flight: bool,
     /// The flight can be exported
     pub exporting: bool,
-    pub layouts: Vec<String>,
-    pub active: usize,
+    pub workspaces: Vec<String>,
+    /// The index of the open workspace
+    pub workspace: usize,
+    pub tabs: Vec<String>,
+    /// The index of the open tab
+    pub tab: usize,
     pub three_d: bool,
     pub camera: MapCamera,
     /// As [`OVERLAYS`]
@@ -159,9 +177,12 @@ pub struct NativeMenu {
     /// Only while a flight is open
     export: Submenu,
     view: Submenu,
-    /// The layouts' items, first in View, and the line after them
-    layouts: Vec<CheckMenuItem>,
-    layouts_line: Option<PredefinedMenuItem>,
+    /// The tabs' items, first in View, and the line after them
+    tabs: Vec<CheckMenuItem>,
+    tabs_line: Option<PredefinedMenuItem>,
+    /// The workspaces' items come before those it is made with
+    workspace: Submenu,
+    workspaces: Vec<CheckMenuItem>,
     three_d: CheckMenuItem,
     camera: Submenu,
     cameras: Vec<CheckMenuItem>,
@@ -236,7 +257,19 @@ impl NativeMenu {
         )
         .ok()?;
 
-        // View: the layouts come first once there is a flight
+        // View: the tabs come first once there is a flight
+        let new = item(Command::NewWorkspace, "New Workspace…", None);
+        let workspace = Submenu::with_items(
+            "Workspace",
+            false,
+            &[
+                &separator(),
+                &new,
+                &item(Command::ExportWorkspace, "Export Workspace…", None),
+                &item(Command::ImportWorkspace, "Import Workspace…", None),
+            ],
+        )
+        .ok()?;
         let three_d = check(Command::ThreeD, "3D Map", Some(Code::KeyD));
         let cameras: Vec<CheckMenuItem> = MapCamera::ALL
             .into_iter()
@@ -257,6 +290,8 @@ impl NativeMenu {
             "View",
             true,
             &[
+                &workspace,
+                &separator(),
                 &three_d,
                 &camera,
                 &show,
@@ -323,8 +358,10 @@ impl NativeMenu {
             menu,
             export,
             view,
-            layouts: Vec::new(),
-            layouts_line: None,
+            tabs: Vec::new(),
+            tabs_line: None,
+            workspace,
+            workspaces: Vec::new(),
             three_d,
             camera,
             cameras,
@@ -354,15 +391,19 @@ impl NativeMenu {
         if self.shown.as_ref() == Some(&state) {
             return;
         }
-        let layouts_changed = self
-            .shown
-            .as_ref()
-            .is_none_or(|shown| shown.layouts != state.layouts || shown.flight != state.flight);
-        if layouts_changed {
-            self.set_layouts(&state);
+        let shown = self.shown.as_ref();
+        if shown.is_none_or(|shown| shown.tabs != state.tabs || shown.flight != state.flight) {
+            self.set_tabs(&state);
         }
-        for (index, item) in self.layouts.iter().enumerate() {
-            item.set_checked(index == state.active);
+        if (self.shown.as_ref()).is_none_or(|shown| shown.workspaces != state.workspaces) {
+            self.set_workspaces(&state);
+        }
+        for (index, item) in self.tabs.iter().enumerate() {
+            item.set_checked(index == state.tab);
+        }
+        self.workspace.set_enabled(state.flight);
+        for (index, item) in self.workspaces.iter().enumerate() {
+            item.set_checked(index == state.workspace);
         }
         self.export.set_enabled(state.exporting);
         self.three_d.set_enabled(state.flight);
@@ -387,27 +428,39 @@ impl NativeMenu {
         self.shown = Some(state);
     }
 
-    /// The layouts' items, first in View, ⌘1 to ⌘9 on the first nine: none without a flight
-    fn set_layouts(&mut self, state: &MenuState) {
-        for item in self.layouts.drain(..) {
+    /// The workspaces' items, first in their menu
+    fn set_workspaces(&mut self, state: &MenuState) {
+        for item in self.workspaces.drain(..) {
+            let _ = self.workspace.remove(&item);
+        }
+        for (index, name) in state.workspaces.iter().enumerate() {
+            let item = check(Command::Workspace(index), name, None);
+            let _ = self.workspace.insert(&item, index);
+            self.workspaces.push(item);
+        }
+    }
+
+    /// The tabs' items, first in View, ⌘1 to ⌘9 on the first nine: none without a flight
+    fn set_tabs(&mut self, state: &MenuState) {
+        for item in self.tabs.drain(..) {
             let _ = self.view.remove(&item);
         }
-        if let Some(line) = self.layouts_line.take() {
+        if let Some(line) = self.tabs_line.take() {
             let _ = self.view.remove(&line);
         }
-        if !state.flight || state.layouts.is_empty() {
+        if !state.flight || state.tabs.is_empty() {
             return;
         }
-        for (index, name) in state.layouts.iter().enumerate() {
-            let key = LAYOUT_KEYS.get(index).copied();
-            let item = check(Command::Layout(index), name, key);
+        for (index, name) in state.tabs.iter().enumerate() {
+            let key = TAB_KEYS.get(index).copied();
+            let item = check(Command::Tab(index), name, key);
             let _ = self.view.insert(&item, index);
-            self.layouts.push(item);
+            self.tabs.push(item);
         }
         let line = PredefinedMenuItem::separator();
-        let _ = self.view.insert(&line, self.layouts.len());
-        self.layouts_line = Some(line);
-        keep_digits(&self.menu, self.layouts.len());
+        let _ = self.view.insert(&line, self.tabs.len());
+        self.tabs_line = Some(line);
+        keep_digits(&self.menu, self.tabs.len());
     }
 }
 

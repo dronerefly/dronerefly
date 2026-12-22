@@ -1,13 +1,13 @@
-//! The icons the user can give a layout: line icons on the same grid as the app's own, made by
+//! The icons the user can give a tab: line icons on the same grid as the app's own, made by
 //! `cargo xtask icons`
 
 use std::sync::LazyLock;
 
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2};
 
-/// An icon of the library
+/// An icon to choose
 pub struct LibraryIcon {
-    /// What a layout keeps
+    /// What a tab keeps
     pub name: &'static str,
     /// Its lines on a 24-unit grid; a closed one ends where it starts
     lines: Vec<Vec<Pos2>>,
@@ -39,7 +39,7 @@ pub fn all() -> &'static [LibraryIcon] {
     &ICONS
 }
 
-/// The icon a layout names; none when the library no longer has it
+/// The icon a tab names; none when it is no longer there
 pub fn by_name(name: &str) -> Option<&'static LibraryIcon> {
     all().iter().find(|icon| icon.name == name)
 }

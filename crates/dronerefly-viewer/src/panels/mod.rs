@@ -155,7 +155,7 @@ impl From<Pane> for String {
 }
 
 /// The color of the panels' tab bar, lighter than a wash: the open tab, of the content's color,
-/// stands out just enough. The open layout tab has it too, to flow into the bar
+/// stands out just enough. The open tab has it too, to flow into the bar
 pub fn bar_color() -> egui::Color32 {
     theme::over(theme::wash().gamma_multiply(0.6), theme::bg())
 }

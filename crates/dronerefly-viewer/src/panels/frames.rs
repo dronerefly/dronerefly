@@ -369,7 +369,7 @@ pub fn ui(
     }
 
     // The rows follow the playhead when it moves from elsewhere, and at first: also when the
-    // panel is new where it is (moved, or its layout opened), its scrolling not kept yet
+    // panel is new where it is (moved, or its tab opened), its scrolling not kept yet
     // (under the id the area gives itself: it isn't the one this panel would make from its name)
     let fresh = view
         .rows_id

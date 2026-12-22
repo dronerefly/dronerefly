@@ -5,10 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::LogMeta;
 
-/// What a flight is about, from the format of its log: each has the layouts of its own
+/// What a flight is about, from the format of its log
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Profile {
+pub enum LogKind {
     /// The picture, the smart battery, the GPS and the obstacles: DJI, Litchi, Airdata,
     /// DroneDeploy, Parrot
     CameraDrone,
@@ -17,40 +17,31 @@ pub enum Profile {
     Fpv,
     /// The mission, the estimator and the vibrations: ArduPilot
     Autopilot,
-    /// Any other log with positions
+    /// Any other log
     Other,
 }
 
-impl Profile {
-    pub const ALL: [Profile; 4] = [
-        Profile::CameraDrone,
-        Profile::Fpv,
-        Profile::Autopilot,
-        Profile::Other,
+impl LogKind {
+    pub const ALL: [LogKind; 4] = [
+        LogKind::CameraDrone,
+        LogKind::Fpv,
+        LogKind::Autopilot,
+        LogKind::Other,
     ];
 
     /// Of a log, by the format its importer names: a flight file keeps its first log's
-    pub fn of(meta: &LogMeta) -> Profile {
-        Profile::of_format(&meta.source.format)
+    pub fn of(meta: &LogMeta) -> LogKind {
+        LogKind::of_format(&meta.source.format)
     }
 
     /// Of a format, as its importer names it
-    pub fn of_format(format: &str) -> Profile {
+    pub fn of_format(format: &str) -> LogKind {
         match format {
             "DJI flight record" | "Litchi CSV" | "Airdata CSV" | "DroneDeploy log"
-            | "Parrot flight" => Profile::CameraDrone,
-            "Blackbox log" => Profile::Fpv,
-            "ArduPilot log" => Profile::Autopilot,
-            _ => Profile::Other,
-        }
-    }
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Profile::CameraDrone => "Camera drone",
-            Profile::Fpv => "FPV",
-            Profile::Autopilot => "Autopilot",
-            Profile::Other => "Other",
+            | "Parrot flight" => LogKind::CameraDrone,
+            "Blackbox log" => LogKind::Fpv,
+            "ArduPilot log" => LogKind::Autopilot,
+            _ => LogKind::Other,
         }
     }
 }

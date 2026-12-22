@@ -6,7 +6,7 @@ DroneRefly is its official name: the one of the stores, the site, the installer 
 (`DroneRefly-1.0.0.dmg`). Refly is the name it shows: under its icon, in the title bar and inside
 the app.
 
-This is the standalone app: the window, the app's menu, the layouts and their docking, the files and the DJI key. What the panels show, the timeline and the theme are the library `crates/dronerefly-viewer`, which this app hosts.
+This is the standalone app: the window, the app's menu, the workspaces, their tabs and the docking of their panels, the files and the DJI key. What the panels show, the timeline and the theme are the library `crates/dronerefly-viewer`, which this app hosts.
 
 ## Run
 
@@ -94,6 +94,6 @@ VIEWER_OPEN=tests/fixtures/v11_mavic2.txt VIEWER_AT=10 \
 VIEWER_SCREENSHOT=viewer.png cargo run -p dronerefly-app
 ```
 
-The screenshot is taken once the log is open, the map drawn and the layout settled. It never reads the system keychain, which would ask to allow each new build: an encrypted log needs `DJI_API_KEY`.
+The screenshot is taken once the log is open, the map drawn and the panels settled. It never reads the system keychain, which would ask to allow each new build: an encrypted log needs `DJI_API_KEY`.
 
-`VIEWER_UNITS` shows the values in other units: `metric` (the default), `kmh` or `imperial`. `VIEWER_IMAGERY` drapes the imagery of another tile server on the map's land, by its URL with `{z}`, `{x}` and `{y}` in it, over the one chosen in the settings. `VIEWER_BASEMAP` draws the land as a `map` or as `satellite` imagery (the default). `VIEWER_THEME` draws the viewer `light`, `dark` or as the `system` (the default). `VIEWER_LAYOUTS` opens layouts made from templates, by name and separated by commas, `empty` for an empty one, the last one open: `flight,battery,empty`. `VIEWER_MAXIMIZE` shows the group of a panel alone in the open layout, by its id: `map`, `details`, `chart_height`… A screenshot run saves neither its choices nor its window size.
+`VIEWER_UNITS` shows the values in other units: `metric` (the default), `kmh` or `imperial`. `VIEWER_IMAGERY` drapes the imagery of another tile server on the map's land, by its URL with `{z}`, `{x}` and `{y}` in it, over the one chosen in the settings. `VIEWER_BASEMAP` draws the land as a `map` or as `satellite` imagery (the default). `VIEWER_THEME` draws the viewer `light`, `dark` or as the `system` (the default). `VIEWER_TAB` opens a tab of the workspace the flight opens, by its name: `battery`. `VIEWER_TABS` opens a workspace made of the app's tabs, by name and separated by commas, `empty` for an empty one, the last one open: `flight,battery,empty`. `VIEWER_MAXIMIZE` shows the group of a panel alone in its tab, by its id: `map`, `details`, `chart_height`… A screenshot run saves neither its choices nor its window size.

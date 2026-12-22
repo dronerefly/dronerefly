@@ -94,8 +94,7 @@ pub fn first_load(ui: &mut Ui, loading: &Loading, opacity: f32) -> bool {
     widgets::button(&mut child, Kind::Quiet, None, "Cancel").clicked()
 }
 
-/// The load in the top bar, in a right-to-left layout, within the room left there: three dots,
-/// the file and the step, cut short at the end where they don't fit, and a button to cancel it.
+/// The load in the top bar, within the room left there: three dots, the file and the step, cut short at the end where they don't fit, and a button to cancel it.
 /// True when it is cancelled.
 pub fn pill(ui: &mut Ui, loading: &Loading, opacity: f32) -> bool {
     const PAD: f32 = 8.0;

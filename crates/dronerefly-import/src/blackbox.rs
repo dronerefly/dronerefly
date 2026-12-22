@@ -1363,8 +1363,8 @@ mod tests {
         assert!(!flight.has(Channel::Latitude));
         assert!(flight.has(Channel::Attitude(Angle::Roll)));
         assert_eq!(
-            dronerefly_model::Profile::of(&flight.meta),
-            dronerefly_model::Profile::Fpv
+            dronerefly_model::LogKind::of(&flight.meta),
+            dronerefly_model::LogKind::Fpv
         );
         assert!(import(b"H Product:Blackbox flight data recorder by Nicholas Sherlock\n").is_err());
         assert_eq!(

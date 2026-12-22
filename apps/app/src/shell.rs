@@ -1,4 +1,5 @@
-//! The frame of the app around the viewer: the top bar with the app's menu, the inset content
+//! The frame of the app around the viewer: the top bar with the app's menu, the flight's title and
+//! the menu of the workspaces, the bar of the tabs under it, the inset content
 //! with the viewer's panels or the empty state, the viewer's timeline at the bottom, and what
 //! floats over them (the settings, the about window, the drop target).
 
@@ -17,19 +18,34 @@ use crate::settings::Page;
 
 pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
     let chrome = Frame::new().fill(theme::chrome());
-    egui::Panel::top("top_bar")
+    let top = egui::Panel::top("top_bar")
         .frame(chrome.inner_margin(Margin::symmetric(theme::PANEL_GAP, 0)))
         .show_separator_line(false)
         .show(ui, |ui| top_bar(app, ui));
     // The timeline once a flight is open: before, it would play nothing
-    let open = app.workspace.viewer.session.flight().is_some();
+    let open = app.content.viewer.session.flight().is_some();
     if open {
         egui::Panel::bottom("timeline")
             .frame(chrome.inner_margin(Margin::symmetric(theme::PANEL_GAP, 8)))
             .show_separator_line(false)
-            .show(ui, |ui| app.workspace.viewer.timeline(ui));
+            .show(ui, |ui| app.content.viewer.timeline(ui));
     }
     let gap = theme::PANEL_GAP;
+    if open {
+        // The tabs are the workspace's, apart from the window's bar over them
+        let bar = top.response.rect;
+        let line = Stroke::new(1.0, theme::line());
+        ui.painter().hline(bar.x_range(), bar.bottom() - 0.5, line);
+        egui::Panel::top("tabs")
+            .frame(chrome.inner_margin(Margin::symmetric(gap, 0)))
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.set_height(crate::tabs::BAR_HEIGHT);
+                    app.content.tab_bar(ui);
+                });
+            });
+    }
     let bottom = if open { 0 } else { gap };
     egui::CentralPanel::no_frame()
         .frame(chrome.inner_margin(Margin {
@@ -46,8 +62,8 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
                 .inner_margin(0)
                 .show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
-                    if app.workspace.viewer.session.flight().is_some() {
-                        app.workspace.panels(ui);
+                    if app.content.viewer.session.flight().is_some() {
+                        app.content.panels(ui);
                         // The next flight being opened, over the open one's panels
                         if let Some(loading) = &app.loading {
                             let opacity = crate::loading::opacity(ui.ctx(), loading);
@@ -61,7 +77,7 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
                 });
         });
     let busy = app.is_busy();
-    let before = app.workspace.viewer.settings().clone();
+    let before = app.content.viewer.settings().clone();
     let (mut units, mut choice) = (before.units, before.theme);
     let mut projection = before.map.projection;
     let (mut hints, mut hide_serials) = (before.hints, before.hide_serials);
@@ -77,7 +93,7 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
         busy,
     };
     let action = crate::settings::ui(&mut app.settings, values, ui.ctx());
-    let viewer = &mut app.workspace.viewer;
+    let viewer = &mut app.content.viewer;
     if units != before.units {
         viewer.set_units(units);
     }
@@ -120,15 +136,19 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
             app.open_failed = None;
         }
     }
+    app.content.name_workspace(ui.ctx());
     drop_target(ui);
-    app.workspace.toasts(ui);
+    app.content.toasts(ui);
 }
+
+/// The height of the top bar
+pub const BAR_HEIGHT: f32 = 40.0;
 
 /// Between the groups of the top bar
 const BAR_GAP: f32 = 12.0;
 
 fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
-    let flight = app.workspace.viewer.session.flight().cloned();
+    let flight = app.content.viewer.session.flight().cloned();
     // The whole bar, its margins included, is the window's title bar
     let bar = ui
         .max_rect()
@@ -136,39 +156,24 @@ fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
     let empty = crate::window::title_bar(ui, bar);
     app.title_bar.over_control = crate::window::over_control(ui, &empty);
     ui.horizontal(|ui| {
-        ui.set_height(crate::layouts::BAR_HEIGHT);
+        ui.set_height(BAR_HEIGHT);
         // After the system's window buttons, the app's menu: its mark and its name. On macOS
-        // the menu bar names the app and has its menu: the layouts come first
+        // the menu bar names the app and has its menu
         let buttons = app.title_bar.buttons;
         if buttons > 0.0 {
             ui.add_space(buttons - f32::from(theme::PANEL_GAP));
         }
         if !cfg!(target_os = "macos") {
             app_menu(app, ui, flight.as_deref());
-            // The layouts: the main navigation, a little apart
-            ui.add_space(BAR_GAP);
         }
-        let max_width = ui.available_width() - RIGHT_ROOM;
-        app.workspace.layout_bar(ui, max_width);
-        // What the content is about, and what to do with it, on the right
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            // The settings are in the app's menu
-            ui.add_space(BAR_EDGE);
-            // The next flight being opened, in the place of the open one's title
-            let loading = app
-                .loading
-                .clone()
-                .filter(|_| flight.is_some())
-                .map(|loading| (crate::loading::opacity(ui.ctx(), &loading), loading))
-                .filter(|(opacity, _)| *opacity > 0.0);
-            match (&loading, &flight) {
-                (Some((opacity, loading)), _) => {
-                    if crate::loading::pill(ui, loading, *opacity) {
-                        app.cancel_loading();
-                    }
+        let left = ui.cursor().left();
+        // How the flight is shown, on the right, and what runs now beside it
+        let right = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if flight.is_some() {
+                let action = crate::workspace_menu::button(ui, &app.content.workspaces);
+                if let Some(action) = action {
+                    app.workspace_action(action);
                 }
-                (None, Some(flight)) => crate::workspace::flight_title(ui, flight),
-                (None, None) => {}
             }
             if let Some(activity) = &app.activity {
                 ui.add_space(BAR_GAP);
@@ -182,16 +187,37 @@ fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
                 );
                 ui.ctx().request_repaint_after_secs(1.0 / 3.0);
             }
+            ui.cursor().right()
         });
+        // What the content is about, at the middle of the window, in what room is left there
+        let Some(flight) = &flight else {
+            return;
+        };
+        let center = bar.center();
+        let room = (center.x - left).min(right.inner - center.x) - BAR_GAP;
+        if room <= 0.0 {
+            return;
+        }
+        let middle = Rect::from_center_size(center, Vec2::new(2.0 * room, widgets::COMPACT_HEIGHT));
+        // The next flight being opened, in the place of the open one's title
+        let loading = app
+            .loading
+            .clone()
+            .map(|loading| (crate::loading::opacity(ui.ctx(), &loading), loading))
+            .filter(|(opacity, _)| *opacity > 0.0);
+        match loading {
+            Some((opacity, loading)) => {
+                let layout = Layout::top_down(Align::Center);
+                let builder = egui::UiBuilder::new().max_rect(middle).layout(layout);
+                let mut child = ui.new_child(builder);
+                if crate::loading::pill(&mut child, &loading, opacity) {
+                    app.cancel_loading();
+                }
+            }
+            None => crate::content::flight_title(ui, middle, flight),
+        }
     });
 }
-
-/// The room the right of the top bar keeps from the layouts' tabs: the flight's name and date
-/// take what is left
-const RIGHT_ROOM: f32 = 16.0;
-
-/// From the window's right edge to the flight's name
-const BAR_EDGE: f32 = 6.0;
 
 /// The app's mark and its name, and under them its menu: open a log, export the open one, the
 /// settings, about the app. Not on macOS, where the menu bar has them.

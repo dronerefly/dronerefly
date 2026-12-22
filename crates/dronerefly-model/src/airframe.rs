@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Angle, Channel, FlightLog, MotorChannel, Profile};
+use crate::{Angle, Channel, FlightLog, LogKind, MotorChannel};
 
 /// The shape of an aircraft
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -72,7 +72,7 @@ impl FlightLog {
             return airframe;
         }
         let output = |motor| Channel::Motor(motor, MotorChannel::Output);
-        if Profile::of(&self.meta) == Profile::Fpv && self.has(output(1)) && !self.has(output(2)) {
+        if LogKind::of(&self.meta) == LogKind::Fpv && self.has(output(1)) && !self.has(output(2)) {
             Airframe::Wing
         } else {
             Airframe::Quad
@@ -91,12 +91,12 @@ impl FlightLog {
             Some(bearings.iter().map(rotor).collect())
         };
         let named = self.meta.aircraft.airframe.is_some();
-        match (Profile::of(&self.meta), self.airframe()) {
-            (Profile::Fpv, Airframe::Quad) => flat(&BETAFLIGHT_QUAD),
-            (Profile::Autopilot, Airframe::Quad) if named => flat(&ARDUPILOT_QUAD),
-            (Profile::Autopilot, Airframe::Hexa) => flat(&ARDUPILOT_HEXA),
-            (Profile::Autopilot, Airframe::Octo) => flat(&ARDUPILOT_OCTO),
-            (Profile::Autopilot, Airframe::OctoQuad) => Some(
+        match (LogKind::of(&self.meta), self.airframe()) {
+            (LogKind::Fpv, Airframe::Quad) => flat(&BETAFLIGHT_QUAD),
+            (LogKind::Autopilot, Airframe::Quad) if named => flat(&ARDUPILOT_QUAD),
+            (LogKind::Autopilot, Airframe::Hexa) => flat(&ARDUPILOT_HEXA),
+            (LogKind::Autopilot, Airframe::Octo) => flat(&ARDUPILOT_OCTO),
+            (LogKind::Autopilot, Airframe::OctoQuad) => Some(
                 ARDUPILOT_OCTO_QUAD
                     .iter()
                     .enumerate()
@@ -121,9 +121,9 @@ impl FlightLog {
             };
             bearings.iter().map(rotor).collect()
         };
-        match (Profile::of(&self.meta), airframe) {
+        match (LogKind::of(&self.meta), airframe) {
             (_, Airframe::Wing) => Vec::new(),
-            (Profile::Fpv, Airframe::Quad) => flat(&BETAFLIGHT_QUAD),
+            (LogKind::Fpv, Airframe::Quad) => flat(&BETAFLIGHT_QUAD),
             (_, Airframe::Quad) => flat(&ARDUPILOT_QUAD),
             (_, Airframe::Hexa) => flat(&ARDUPILOT_HEXA),
             (_, Airframe::Octo) => flat(&ARDUPILOT_OCTO),

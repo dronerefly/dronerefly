@@ -635,7 +635,7 @@ fn gimbal(
     hud::gimbal(ui, flight, t, x, top..=top + height);
 }
 
-/// What the open flight has of what the layers show. A switch is the layout's, for any flight: the
+/// What the open flight has of what the layers show. A switch is the view's, for any flight: the
 /// flight never changes it nor hides it, it only tells that it has nothing to show for it.
 struct Present {
     values: Vec<MapValue>,
@@ -1023,7 +1023,7 @@ fn layers(ui: &mut Ui, view: &mut MapView, stacked: &[Control], present: &Presen
     let switch = |ui: &mut Ui, label: &str, on: bool| {
         line(ui, label, &font, |ui| widgets::switch(ui, on, label, 16.0))
     };
-    // That of what this flight may not have: faded then, as the layout set it, and left alone
+    // That of what this flight may not have: faded then, as the view set it, and left alone
     let switch_of = |ui: &mut Ui, label: &str, on: bool, present: bool| {
         if present {
             return switch(ui, label, on);
@@ -1325,7 +1325,7 @@ impl LegendText {
 /// right of the map: its name over the gradient, from the lowest value of the flight to its
 /// highest, with a mark at the value at the playhead. The values grow to the right: where the
 /// low ones are the ones to see, the gradient starts with its last color. It names what is
-/// drawn: the next the flight has when it has nothing of what its layout asks. A click on it
+/// drawn: the next the flight has when it has nothing of what its view asks. A click on it
 /// opens the list of what the flight has to color its track by.
 ///
 /// In the `form` and at the place `legend_where` gave: without the values at the ends of its

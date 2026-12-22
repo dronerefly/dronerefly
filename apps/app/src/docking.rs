@@ -1,4 +1,4 @@
-//! The panels of a layout as tiles the user splits, moves and tabs, and the catalog they are added
+//! The panels of a tab as tiles the user splits, moves and tabs, and the catalog they are added
 //! from. What is in a panel is the viewer's: see [`Viewer::show`].
 
 use dronerefly_model::{Angle, FlightLog};
@@ -92,40 +92,19 @@ pub fn panes(tree: &egui_tiles::Tree<View>) -> Vec<Pane> {
         .collect()
 }
 
-/// The panels of a tree, from its root, each group's in the order of its children
-pub fn panes_in_order(tree: &egui_tiles::Tree<View>) -> Vec<TileId> {
-    fn walk(tiles: &Tiles<View>, tile: TileId, into: &mut Vec<TileId>) {
-        match tiles.get(tile) {
-            Some(egui_tiles::Tile::Pane(_)) => into.push(tile),
-            Some(egui_tiles::Tile::Container(container)) => {
-                let children: Vec<TileId> = container.children().copied().collect();
-                for child in children {
-                    walk(tiles, child, into);
-                }
-            }
-            None => {}
-        }
-    }
-    let mut panes = Vec::new();
-    if let Some(root) = tree.root {
-        walk(&tree.tiles, root, &mut panes);
-    }
-    panes
-}
-
-/// What panels a tree has and how they are put together, but for their shares, the tab open in
-/// each group and what shows: a group of one tab is its panel
-pub fn structure(tree: &egui_tiles::Tree<View>) -> String {
-    fn of(tiles: &Tiles<View>, tile: TileId) -> String {
+/// What panels a tree has, each told by `panel`, how they are put together and the shares they
+/// have, but not the one open in each group: a group of one panel is its panel
+pub fn arrangement(tree: &egui_tiles::Tree<View>, panel: &dyn Fn(&View) -> String) -> String {
+    fn of(tiles: &Tiles<View>, tile: TileId, panel: &dyn Fn(&View) -> String) -> String {
         let children = |ids: &[TileId]| {
-            let parts: Vec<String> = ids.iter().map(|&id| of(tiles, id)).collect();
+            let parts: Vec<String> = ids.iter().map(|&id| of(tiles, id, panel)).collect();
             parts.join(",")
         };
         match tiles.get(tile) {
-            Some(egui_tiles::Tile::Pane(view)) => view.pane.id(),
+            Some(egui_tiles::Tile::Pane(view)) => panel(view),
             Some(egui_tiles::Tile::Container(container)) => match container {
                 egui_tiles::Container::Tabs(tabs) if tabs.children.len() == 1 => {
-                    of(tiles, tabs.children[0])
+                    of(tiles, tabs.children[0], panel)
                 }
                 egui_tiles::Container::Tabs(tabs) => format!("tabs({})", children(&tabs.children)),
                 egui_tiles::Container::Linear(linear) => {
@@ -133,7 +112,15 @@ pub fn structure(tree: &egui_tiles::Tree<View>) -> String {
                         egui_tiles::LinearDir::Horizontal => "row",
                         egui_tiles::LinearDir::Vertical => "column",
                     };
-                    format!("{dir}({})", children(&linear.children))
+                    let total: f32 = linear.children.iter().map(|&id| linear.shares[id]).sum();
+                    let shares: Vec<String> = (linear.children.iter())
+                        .map(|&id| format!("{:.3}", linear.shares[id] / total))
+                        .collect();
+                    format!(
+                        "{dir}[{}]({})",
+                        shares.join(","),
+                        children(&linear.children)
+                    )
                 }
                 egui_tiles::Container::Grid(grid) => {
                     let ids: Vec<TileId> = grid.children().copied().collect();
@@ -144,7 +131,68 @@ pub fn structure(tree: &egui_tiles::Tree<View>) -> String {
         }
     }
     tree.root
-        .map_or(String::new(), |root| of(&tree.tiles, root))
+        .map_or(String::new(), |root| of(&tree.tiles, root, panel))
+}
+
+/// How the tiles are kept tidy: each panel in a group, whose bar has its title and its buttons
+fn simplification() -> SimplificationOptions {
+    SimplificationOptions {
+        all_panes_must_have_tabs: true,
+        ..SimplificationOptions::default()
+    }
+}
+
+/// Tidies the tiles, as before they are drawn
+pub fn simplify(tree: &mut egui_tiles::Tree<View>) {
+    tree.simplify(&simplification());
+}
+
+/// Drops the panels this version doesn't know
+pub fn drop_unknown(tree: &mut egui_tiles::Tree<View>) {
+    let unknown: Vec<TileId> = (tree.tiles.iter())
+        .filter(|(_, tile)| matches!(tile, egui_tiles::Tile::Pane(v) if v.pane == Pane::Unknown))
+        .map(|(id, _)| *id)
+        .collect();
+    for id in unknown {
+        tree.remove_recursively(id);
+    }
+}
+
+/// Hides the panels the flight has nothing for, as `has_data` tells, and those out of the group
+/// `maximized`: the others share their room, and each keeps its place. False when none shows.
+pub fn show(
+    tree: &mut egui_tiles::Tree<View>,
+    maximized: Option<TileId>,
+    mut has_data: impl FnMut(Pane) -> bool,
+) -> bool {
+    let ids: Vec<TileId> = tree.tiles.tile_ids().collect();
+    for id in ids {
+        let shown = match tree.tiles.get(id) {
+            Some(egui_tiles::Tile::Pane(view)) => has_data(view.pane),
+            _ => true,
+        };
+        tree.tiles.set_visible(id, shown);
+    }
+    // A group with nothing to show for this flight is not shown alone
+    if let Some(group) = maximized.filter(|&group| tree.tiles.is_visible_in_layout(group)) {
+        let mut child = group;
+        while let Some(parent) = tree.tiles.parent_of(child) {
+            let siblings: Vec<TileId> = match tree.tiles.get(parent) {
+                Some(egui_tiles::Tile::Container(container)) => container
+                    .children()
+                    .copied()
+                    .filter(|&c| c != child)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            for sibling in siblings {
+                tree.tiles.set_visible(sibling, false);
+            }
+            child = parent;
+        }
+    }
+    tree.root
+        .is_some_and(|root| tree.tiles.is_visible_in_layout(root))
 }
 
 /// The tile of a panel: of one of them when the tree has several
@@ -219,65 +267,32 @@ fn bar_button(ui: &mut Ui, icon: Icon, tooltip: &str, open: bool) -> egui::Respo
         .on_hover_text(tooltip)
 }
 
-/// Shows the group `tile` alone: every other branch on the way to the root is hidden
-pub fn maximize(tree: &mut egui_tiles::Tree<View>, tile: TileId) {
-    restore(tree);
-    let mut child = tile;
-    while let Some(parent) = tree.tiles.parent_of(child) {
-        let siblings: Vec<TileId> = match tree.tiles.get(parent) {
-            Some(egui_tiles::Tile::Container(container)) => container
-                .children()
-                .copied()
-                .filter(|&c| c != child)
-                .collect(),
-            _ => Vec::new(),
-        };
-        for sibling in siblings {
-            tree.tiles.set_visible(sibling, false);
-        }
-        // A grid of fixed columns (saved before they followed what shows) would keep the
-        // empty ones
-        if let Some(egui_tiles::Tile::Container(egui_tiles::Container::Grid(grid))) =
-            tree.tiles.get_mut(parent)
-        {
-            grid.layout = egui_tiles::GridLayout::Auto;
-        }
-        child = parent;
-    }
-}
-
-/// Shows every tile again
-pub fn restore(tree: &mut egui_tiles::Tree<View>) {
-    let ids: Vec<TileId> = tree.tiles.tile_ids().collect();
-    for id in ids {
-        tree.tiles.set_visible(id, true);
-    }
-}
-
-/// What the user did to the tiles of a layout, applied once it is drawn
+/// What the user did to the tiles of a tab, applied once it is drawn
 pub enum Edit {
-    /// Shows a group of tabs alone
+    /// Shows a group of panels alone
     Maximize(TileId),
     /// Shows every group again
     Restore,
-    /// Adds a panel to a group of tabs
+    /// Adds a panel to a group
     Add { to: TileId, pane: Pane },
-    /// Shows a panel already in the layout
+    /// Shows a panel already in the tab
     Show(Pane),
-    /// Moves a panel to another layout, by its index
+    /// Moves a panel to another tab, by its index
     Move { tile: TileId, to: usize },
 }
 
-/// What draws the tiles of a layout
+/// What draws the tiles of a tab
 pub struct Docking<'a> {
     pub viewer: &'a mut Viewer,
-    /// The panels in this layout, checked in the catalog
+    /// The panels in this tab, checked in the catalog
     pub present: Vec<Pane>,
-    /// The names of the other layouts, with their index, for Move to
+    /// The names of the other tabs, with their index, for Move to
     pub others: Vec<(usize, String)>,
     pub edits: &'a mut Vec<Edit>,
-    /// The group of tabs shown alone, over the whole layout
+    /// The group shown alone
     pub maximized: Option<TileId>,
+    /// The group being drawn shows a single panel: its bar has a title, not a tab
+    pub single: bool,
 }
 
 /// The height of the tab bars of the panels
@@ -289,6 +304,8 @@ const CLOSE_MARGIN: f32 = 4.0;
 /// Room on each side of a tab's centered title: the close button fits in it on the right,
 /// shown on hover without moving the title
 const TAB_PAD: f32 = CLOSE_SIZE + CLOSE_MARGIN + 4.0;
+/// Before the title of a panel alone in its group
+const TITLE_PAD: f32 = 12.0;
 /// The buttons at the right of a tab bar, side by side
 const BAR_BUTTON: f32 = 22.0;
 /// Room between the buttons and the bar's right edge
@@ -328,7 +345,10 @@ impl Behavior<View> for Docking<'_> {
         let galley =
             ui.painter()
                 .layout_no_wrap(title.to_owned(), font, egui::Color32::PLACEHOLDER);
-        let width = galley.size().x + 2.0 * TAB_PAD;
+        // A panel alone in its group: a plain title, at the bar's start
+        let single = self.single;
+        let left = if single { TITLE_PAD } else { TAB_PAD };
+        let width = left + galley.size().x + TAB_PAD;
         let (_, rect) = ui.allocate_space(egui::vec2(width, ui.available_height()));
         let response = ui.interact(rect, id, egui::Sense::click_and_drag());
         response.widget_info(|| {
@@ -340,7 +360,9 @@ impl Behavior<View> for Docking<'_> {
             let line = Stroke::new(1.0, theme::line());
             // The lines are translucent: none is drawn over another. A tab draws the line on
             // its right only, the one on its left is the previous tab's.
-            if state.active {
+            if single {
+                // No tab to tell from another
+            } else if state.active {
                 // Cut out of the strip: the color of the content, over the line below
                 painter.rect_filled(rect, 0.0, theme::bg());
                 painter.vline(rect.right() - 0.5, rect.y_range(), line);
@@ -356,14 +378,15 @@ impl Behavior<View> for Docking<'_> {
                 }
                 painter.vline(rect.right() - 0.5, above, line);
             }
-            let ink = if state.active {
+            let ink = if state.active && !single {
                 theme::ink()
-            } else if hovered {
+            } else if hovered || single {
                 theme::ink_2()
             } else {
                 theme::ink_3()
             };
-            painter.galley(rect.center() - galley.size() / 2.0, galley, ink);
+            let at = egui::pos2(rect.left() + left, rect.center().y - galley.size().y / 2.0);
+            painter.galley(at, galley, ink);
         }
         // The close button shows while the pointer is over the tab
         let mut over_close = false;
@@ -443,13 +466,18 @@ impl Behavior<View> for Docking<'_> {
 
     fn top_bar_right_ui(
         &mut self,
-        _tiles: &Tiles<View>,
+        tiles: &Tiles<View>,
         ui: &mut Ui,
         tile_id: TileId,
-        _tabs: &egui_tiles::Tabs,
+        tabs: &egui_tiles::Tabs,
         _scroll_offset: &mut f32,
     ) {
-        // Called before the tabs: the line below the strip, that the open tab cuts through
+        // Called before the tabs: how many there are, and the line below the strip, that the open
+        // tab cuts through
+        let shown = (tabs.children.iter())
+            .filter(|&&child| tiles.is_visible_in_layout(child))
+            .count();
+        self.single = shown == 1;
         let bar = ui.max_rect();
         let painter = ui.painter();
         painter.hline(
@@ -463,7 +491,7 @@ impl Behavior<View> for Docking<'_> {
         ui.add_space(BAR_BUTTONS_PAD);
         let maximized = self.maximized == Some(tile_id);
         let (icon, tip) = if maximized {
-            (Icon::Restore, "Restore the layout")
+            (Icon::Restore, "Show every panel")
         } else {
             (Icon::Maximize, "Show this alone")
         };
@@ -491,10 +519,7 @@ impl Behavior<View> for Docking<'_> {
     }
 
     fn simplification_options(&self) -> SimplificationOptions {
-        SimplificationOptions {
-            all_panes_must_have_tabs: true,
-            ..SimplificationOptions::default()
-        }
+        simplification()
     }
 
     fn grid_auto_column_count(&self, visible: usize, _rect: egui::Rect, _gap: f32) -> usize {
@@ -551,7 +576,7 @@ pub fn catalog_menu(ui: &mut Ui, present: &[Pane], flight: Option<&FlightLog>) -
     chosen
 }
 
-/// The catalog as a grid of cards, for an empty layout. Returns the panel chosen.
+/// The catalog as a grid of cards, for an empty tab. Returns the panel chosen.
 pub fn catalog_grid(ui: &mut Ui, flight: Option<&FlightLog>) -> Option<Pane> {
     let mut chosen = None;
     let rect = ui.available_rect_before_wrap();
@@ -572,7 +597,7 @@ pub fn catalog_grid(ui: &mut Ui, flight: Option<&FlightLog>) -> Option<Pane> {
     painter.text(
         egui::pos2(rect.center().x, top + 10.0),
         egui::Align2::CENTER_CENTER,
-        "This layout is empty",
+        "This tab is empty",
         theme::semibold(16.0),
         theme::ink(),
     );
@@ -599,4 +624,67 @@ pub fn catalog_grid(ui: &mut Ui, flight: Option<&FlightLog>) -> Option<Pane> {
     }
     ui.allocate_rect(rect, egui::Sense::hover());
     chosen
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::default_tabs::DefaultTab;
+
+    fn tree(tab: DefaultTab) -> egui_tiles::Tree<View> {
+        let mut tree = tab.tree(egui::Id::unique("tab"));
+        simplify(&mut tree);
+        tree
+    }
+
+    /// The panels shown, or one click away in their group
+    fn shown(tree: &egui_tiles::Tree<View>) -> Vec<Pane> {
+        let hidden = |tile| {
+            std::iter::successors(Some(tile), |&t| tree.tiles.parent_of(t))
+                .any(|t| !tree.tiles.is_visible(t))
+        };
+        (tree.tiles.iter())
+            .filter_map(|(&id, tile)| match tile {
+                egui_tiles::Tile::Pane(view) if !hidden(id) => Some(view.pane),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_panels_without_data_hide_and_keep_their_place() {
+        let mut tree = tree(DefaultTab::Sensors);
+        let arranged = |tree: &egui_tiles::Tree<View>| arrangement(tree, &|v| v.pane.id());
+        let before = arranged(&tree);
+        assert!(show(&mut tree, None, |pane| pane == Pane::Map));
+        assert_eq!(shown(&tree), [Pane::Map]);
+        // Kept once tidied, as each frame does
+        simplify(&mut tree);
+        assert_eq!(arranged(&tree), before);
+        assert!(!show(&mut tree, None, |_| false));
+        assert!(show(&mut tree, None, |_| true));
+        assert_eq!(shown(&tree).len(), panes(&tree).len());
+    }
+
+    #[test]
+    fn a_group_shows_alone_then_among_the_others() {
+        let mut tree = tree(DefaultTab::Flight);
+        let map = find(&tree, Pane::Map).unwrap();
+        let group = tree.tiles.parent_of(map).unwrap();
+        show(&mut tree, Some(group), |_| true);
+        assert_eq!(shown(&tree), [Pane::Map]);
+        // Without data for it, the others show
+        show(&mut tree, Some(group), |pane| pane != Pane::Map);
+        assert!(shown(&tree).contains(&Pane::Details));
+        show(&mut tree, None, |_| true);
+        assert_eq!(shown(&tree).len(), 4);
+    }
+
+    #[test]
+    fn a_flight_without_positions_shows_the_attitude_in_place_of_the_map() {
+        let mut tree = tree(DefaultTab::FlightByAttitude);
+        show(&mut tree, None, |pane| pane != Pane::Map);
+        let shown = shown(&tree);
+        assert!(shown.contains(&Pane::Attitude) && !shown.contains(&Pane::Map));
+    }
 }

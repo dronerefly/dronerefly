@@ -1,5 +1,5 @@
 //! The settings window: a page per subject, chosen in a sidebar. General: the theme, the units,
-//! the serial numbers hidden and the layouts. Map: the world far out on the globe or flat, the
+//! the serial numbers hidden and the workspaces. Map: the world far out on the globe or flat, the
 //! hints over it and the Mapbox token, whose imagery, map and buildings it shows in place of the
 //! viewer's own. DJI API key: what opens the encrypted logs, on the desktop only.
 
@@ -139,8 +139,8 @@ pub async fn check(token: &str) -> Result<(), String> {
 pub enum Action {
     Save(String),
     Remove,
-    /// Back to the layouts of the first launch
-    ResetLayouts,
+    /// The app's workspaces as at the first launch
+    ResetWorkspaces,
     /// A Mapbox token typed: kept, and its imagery shown, once a tile came with it
     CheckToken(String),
     /// Back to the viewer's own imagery
@@ -390,14 +390,14 @@ fn general(
             },
         );
     });
-    group(ui, "Layouts", |ui| {
+    group(ui, "Workspaces", |ui| {
         row(
             ui,
-            "Default layouts",
-            "The layouts of the first launch, in place of yours.",
+            "Default workspaces",
+            "The app's workspaces as at the first launch. Those you created are kept.",
             |ui| {
                 if widgets::button(ui, Kind::Secondary, None, "Restore").clicked() {
-                    action = Some(Action::ResetLayouts);
+                    action = Some(Action::ResetWorkspaces);
                 }
             },
         );
