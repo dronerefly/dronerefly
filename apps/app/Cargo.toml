@@ -62,6 +62,8 @@ objc2-app-kit.workspace = true
 raw-window-handle.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# The tiles decoded in workers of the page
+js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 web-sys = { workspace = true, features = ["Document", "Element", "HtmlCanvasElement", "Storage", "Window"] }

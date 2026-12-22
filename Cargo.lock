@@ -1790,6 +1790,7 @@ dependencies = [
  "egui",
  "egui_tiles",
  "ehttp",
+ "js-sys",
  "keyring",
  "muda",
  "objc2-app-kit 0.3.2",
@@ -1982,11 +1983,13 @@ dependencies = [
  "egui-wgpu",
  "egui_plot",
  "ehttp",
+ "js-sys",
  "pollster 0.4.0",
  "profiling",
  "serde",
  "serde_json",
  "ureq",
+ "wasm-bindgen",
  "wasm-bindgen-futures",
 ]
 

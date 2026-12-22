@@ -62,6 +62,51 @@ pub fn set_tile_decoder(decoder: Decoder) {
     DECODER.set(Some(decoder));
 }
 
+/// In a worker of the page, with a wasm of its own: the tile in an image, packed for the page;
+/// none if it isn't one
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = decodeTile)]
+pub fn decode_tile(raster: u8, z: u8, x: u32, y: u32, bytes: &[u8]) -> Option<Vec<u8>> {
+    let raster = Raster::from_number(raster)?;
+    let tile = dronerefly_map::raster::decode(raster, TileId { z, x, y }, bytes)?;
+    Some(dronerefly_map::raster::pack(&tile))
+}
+
+/// The decoder of a function of the page that sends the tiles to its workers: `(raster, z, x, y,
+/// bytes)` to a promise of the packed tile, null for an image that isn't one, undefined where no
+/// worker decoded it, which is then decoded here
+#[cfg(target_arch = "wasm32")]
+pub fn decoder_of(decode: js_sys::Function) -> Decoder {
+    use js_sys::{Array, Promise, Uint8Array};
+    use wasm_bindgen::{JsCast, JsValue};
+    use wasm_bindgen_futures::JsFuture;
+
+    std::rc::Rc::new(move |raster: Raster, id: TileId, bytes: Vec<u8>| {
+        let arguments = Array::of5(
+            &raster.number().into(),
+            &id.z.into(),
+            &id.x.into(),
+            &id.y.into(),
+            &Uint8Array::from(bytes.as_slice()),
+        );
+        let promise = decode.apply(&JsValue::NULL, &arguments);
+        Box::pin(async move {
+            let answer = match promise {
+                Ok(promise) => JsFuture::from(Promise::from(promise)).await.ok(),
+                Err(_) => None,
+            };
+            match answer {
+                Some(answer) if answer.is_null() => None,
+                Some(answer) if answer.is_instance_of::<Uint8Array>() => {
+                    let packed = answer.unchecked_into::<Uint8Array>().to_vec();
+                    dronerefly_map::raster::unpack(raster, id, &packed)
+                }
+                _ => dronerefly_map::raster::decode(raster, id, &bytes),
+            }
+        })
+    })
+}
+
 /// What came of a request, by its status
 fn outcome(status: u16, reason: &str, body: Vec<u8>) -> Result<Vec<u8>, Failure> {
     match status {

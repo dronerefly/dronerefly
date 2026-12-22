@@ -15,7 +15,7 @@ pub mod units;
 mod viewer;
 
 #[cfg(target_arch = "wasm32")]
-pub use panels::scene::platform::{set_tile_decoder, Decoder};
+pub use panels::scene::platform::{decode_tile, decoder_of, set_tile_decoder, Decoder};
 pub use panels::sticks::StickMode;
 pub use shortcuts::{shortcut_keys, shortcut_tip};
 pub use timeline::{clock, SPEEDS};

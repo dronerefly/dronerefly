@@ -17,6 +17,8 @@ mod open_failed;
 mod settings;
 mod shell;
 mod templates;
+#[cfg(target_arch = "wasm32")]
+mod tiles;
 mod toasts;
 mod window;
 mod workspace;
@@ -93,6 +95,7 @@ fn main() {
             .and_then(|element| element.dyn_into::<web_sys::HtmlCanvasElement>().ok());
         let result = match canvas {
             Some(canvas) => {
+                tiles::start();
                 eframe::WebRunner::new()
                     .start(
                         canvas,
