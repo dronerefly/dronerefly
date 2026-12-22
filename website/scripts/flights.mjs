@@ -4,11 +4,11 @@
 //
 //   LOGS=<folder of the VTO logs, as DF082/…> npm run flights
 //
-// A DJI log: its series are read from the CLI's JSON of the log.
+// Read with the CLI: the flight file, the flight's totals (`info --json`) and a CSV of its track and
+// flight modes.
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -20,22 +20,34 @@ const FLIGHTS = {
   df082: "DF082/DJIFlightRecord_2018-11-20_16-27-41.txt",
 };
 
-const tmp = mkdtempSync(join(tmpdir(), "flights-"));
+/** The CLI, its standard output as text */
+function dronerefly(...args) {
+  return execFileSync("cargo", ["run", "--release", "--quiet", "-p", "dronerefly-cli", "--", ...args], {
+    cwd: `${site}..`,
+    stdio: ["ignore", "pipe", "inherit"],
+    encoding: "utf8",
+    maxBuffer: 1 << 28,
+  });
+}
 
+/** The flight file of a log, its totals, and its rows: position and flight mode, 10 a second */
 function convert(id, log) {
-  const json = join(tmp, `${id}.json`);
-  execFileSync(
-    "cargo",
-    ["run", "--release", "--quiet", "-p", "dronerefly-cli", "--", join(logs, log), "--refly", `${site}public/flights/${id}.refly`, "-o", json],
-    { cwd: `${site}..`, stdio: "inherit" },
-  );
-  return JSON.parse(readFileSync(json, "utf8")).frames.filter((f) => f.osd.flyTime != null);
+  const path = join(logs, log);
+  dronerefly("convert", path, "-o", `${site}public/flights/${id}.refly`);
+  const { summary } = JSON.parse(dronerefly("info", "--json", path));
+  const [, ...lines] = dronerefly("convert", path, "-t", "csv", "--channels", "latitude,longitude,flight_mode", "-o", "-").trim().split("\n");
+  const rows = lines.map((line) => {
+    const [, , latitude, longitude, mode] = line.split(",");
+    return { latitude: Number(latitude), longitude: Number(longitude), mode };
+  });
+  return { summary, rows };
 }
 
 /** The track seen from above in a box of 600 × 400 */
-function track(frames) {
-  const lat = frames.map((f) => f.osd.latitude);
-  const lon = frames.map((f) => f.osd.longitude);
+function track(rows) {
+  const frames = rows.filter((row) => row.latitude && row.longitude);
+  const lat = frames.map((f) => f.latitude);
+  const lon = frames.map((f) => f.longitude);
   const k = Math.cos((lat[0] * Math.PI) / 180);
   const x = lon.map((l) => (l - Math.min(...lon)) * k);
   const y = lat.map((l) => l - Math.min(...lat));
@@ -47,28 +59,28 @@ function track(frames) {
 }
 
 /** The share of the flight in each flight mode, in order */
-function modes(frames) {
+function modes(rows) {
+  const frames = rows.filter((row) => row.mode);
   const out = [];
   let start = 0;
   for (let i = 1; i <= frames.length; i++) {
-    if (i === frames.length || frames[i].osd.flycState !== frames[start].osd.flycState) {
-      out.push({ mode: frames[start].osd.flycState, share: ((i - start) / frames.length) * 100 });
+    if (i === frames.length || frames[i].mode !== frames[start].mode) {
+      out.push({ mode: frames[start].mode, share: ((i - start) / frames.length) * 100 });
       start = i;
     }
   }
   return out;
 }
 
-const a = convert("df082", FLIGHTS.df082);
-const n = (v) => v ?? 0;
+const { summary, rows } = convert("df082", FLIGHTS.df082);
 
 const data = {
   df082: {
-    duration: a.length / 10,
-    distance: n(a.at(-1).osd.mileage),
-    maxHeight: Math.max(...a.map((f) => f.osd.height)),
-    track: track(a),
-    modes: modes(a),
+    duration: summary.duration,
+    distance: summary.distanceTraveled,
+    maxHeight: summary.maxHeight,
+    track: track(rows),
+    modes: modes(rows),
   },
 };
 

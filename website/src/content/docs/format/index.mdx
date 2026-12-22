@@ -1,9 +1,12 @@
 ---
 title: "The Refly format"
-description: "A common format for drone flight logs: named channels with fixed units, stored in a Parquet file, .refly."
+description: "An open format for drone flight logs: named channels with fixed units, stored in a Parquet file, .refly."
 ---
 
 import OneModel from "../../../components/docs/OneModel.astro";
+
+The Refly format is open: its specification, and the code that reads and writes it, are under the MIT license. A `.refly` is a
+Parquet file, which any tool that reads Parquet opens without ours.
 
 ## The problem
 

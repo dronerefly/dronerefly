@@ -1,6 +1,6 @@
 ---
 import Logo from "./Logo.astro";
-import { SECTIONS } from "../docs/nav";
+import { MENU, SECTIONS } from "../docs/nav";
 
 interface Props {
   /** The width of the page it heads */
@@ -9,8 +9,8 @@ interface Props {
 const { wide = false } = Astro.props;
 const current = Astro.url.pathname;
 
-// Pages only, the same on every page: the home is the app's, read by scrolling. Developers opens, on hover
-// or focus, the menu of the docs' parts.
+// Pages only, the same on every page: the home is the app's, read by scrolling. Docs opens, on hover or
+// focus, the menu of the docs' parts: the tools, then what to build with.
 const inDocs = current.startsWith("/docs/");
 ---
 
@@ -22,26 +22,33 @@ const inDocs = current.startsWith("/docs/");
     <nav class="hidden h-full flex-1 items-center gap-6 text-sm text-white/70 md:flex">
       <div class="nav-menu group relative flex h-full items-center">
         <a href="/docs/" aria-haspopup="true" class:list={["flex items-center gap-1 hover:text-white group-focus-within:text-white", inDocs && "text-white"]}>
-          Developers<svg viewBox="0 0 16 16" class="size-3 transition-transform duration-150 group-hover:rotate-180 group-focus-within:rotate-180" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+          Docs<svg viewBox="0 0 16 16" class="size-3 transition-transform duration-150 group-hover:rotate-180 group-focus-within:rotate-180" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
         </a>
         <div class="nav-dropdown">
-          <ul class="panel w-80 p-1.5 shadow-2xl shadow-black/40">
+          <div class="panel w-80 p-1.5 shadow-2xl shadow-black/40">
             {
-              SECTIONS.map((section) => (
-                <li>
-                  <a href={section.href} class="group/item flex gap-3 rounded-[4px] px-3 py-2.5 hover:bg-white/6 focus-visible:bg-white/6 focus-visible:outline-none">
-                    <span class="shrink-0 text-white/55 group-hover/item:text-white">
-                      <svg viewBox="0 0 16 16" class="size-5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={section.icon} /></svg>
-                    </span>
-                    <span>
-                      <span class="block text-[13.5px] font-medium text-white">{section.label}</span>
-                      <span class="mt-0.5 block text-[12.5px] leading-snug text-white/55">{section.blurb}</span>
-                    </span>
-                  </a>
-                </li>
+              MENU.map((group) => (
+                <div class="not-first:mt-1.5 not-first:border-t not-first:border-white/10 not-first:pt-1.5">
+                  <p class="caps px-3 pt-2 pb-1 text-[10px] text-white/45">{group.label}</p>
+                  <ul>
+                    {SECTIONS.filter((section) => section.menu === group.id).map((section) => (
+                      <li>
+                        <a href={section.href} class="group/item flex gap-3 rounded-[4px] px-3 py-2.5 hover:bg-white/6 focus-visible:bg-white/6 focus-visible:outline-none">
+                          <span class="shrink-0 text-white/55 group-hover/item:text-white">
+                            <svg viewBox="0 0 16 16" class="size-5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={section.icon} /></svg>
+                          </span>
+                          <span>
+                            <span class="block text-[13.5px] font-medium text-white">{section.label}</span>
+                            <span class="mt-0.5 block text-[12.5px] leading-snug text-white/55">{section.blurb}</span>
+                          </span>
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               ))
             }
-          </ul>
+          </div>
         </div>
       </div>
       <a href="https://github.com/dronerefly/dronerefly" class="hover:text-white">GitHub</a>

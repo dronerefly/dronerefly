@@ -1,0 +1,69 @@
+---
+title: Commands
+description: The options of dronerefly convert and dronerefly info, and the JSON a flight is described in.
+---
+
+## convert
+
+```sh
+dronerefly convert [OPTIONS] <LOG>...
+```
+
+Writes a file of each format asked for each log: flight logs, or flight files (`.refly`).
+
+| Option | What it does |
+|---|---|
+| `-t, --to <FORMAT>` | The formats, separated by commas: `refly`, `gpx`, `kml`, `geojson`, `csv`. `refly` by default |
+| `-o, --output <PATH>` | The file to write, or `-` for the standard output. A folder when there are several logs or formats, or when it is one. Without it, each file goes beside its log |
+| `--name <NAME>` | The name of the track in GPX and KML. The aircraft's by default |
+| `--no-serials` | Leaves out the serial numbers of the aircraft, the remote, the cameras, the gimbals and the batteries, in `refly` and `geojson`: to share a flight |
+| `--channels <IDS>` | In CSV, only these [channels](/docs/format/channels/), in this order, by their ids |
+| `--rate <HZ>` | In CSV, the rows a second: `1`, `10` or `50`. `10` by default |
+| `--stream <NAME>` | In CSV, a row per record of one [stream](/docs/format/file/#streams), as recorded, in place of rows at a rate. A flight that hasn't it is reported with the names of its streams |
+
+Each file is named after its log, with the format's extension, and its path is printed on a line of the standard output. A
+file is never written over its log, nor over the file of another log of the same name.
+
+```sh
+# The position and the battery, a row a second
+dronerefly convert flight.txt -t csv --channels latitude,longitude,height_above_takeoff,battery_charge_level --rate 1
+
+# A flight to share, without the serial numbers
+dronerefly convert flight.txt --no-serials -o shared.refly
+```
+
+A value a row doesn't have is an empty field of the CSV, and the states are written as their labels.
+
+## info
+
+```sh
+dronerefly info [OPTIONS] <LOG>...
+```
+
+Tells the aircraft, the time, the place and the totals of each flight, those its log has.
+
+| Option | What it does |
+|---|---|
+| `--json` | A line of JSON a log, with its `file`, `meta` and `summary` |
+
+The `meta` and the `summary` are those [`@dronerefly/convert`](/docs/convert/) gives, in camel case:
+[`FlightMeta`](/docs/convert/reference/#flightmeta) and [`FlightSummary`](/docs/convert/reference/#flightsummary).
+
+```sh
+# The aircraft and the length of each flight of a folder
+dronerefly info --json logs/* | jq -r '[.meta.aircraft.model, .summary.duration] | @tsv'
+```
+
+## Options of both
+
+| Option | What it does |
+|---|---|
+| `--dji-api-key <KEY>` | The key of the DJI developer program, for the encrypted DJI logs. Read from `DJI_API_KEY` when not given |
+| `--keychains <DIR>` | A folder where the keys of the encrypted DJI logs are kept, to read them again offline |
+
+See [encrypted DJI logs](/docs/cli/dji/).
+
+## Exit code
+
+`0` when every log was read and every file written, `1` otherwise: the logs that fail are told on the standard error, the
+others are converted.

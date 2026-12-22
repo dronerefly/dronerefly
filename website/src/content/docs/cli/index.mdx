@@ -1,0 +1,120 @@
+---
+title: Getting started
+description: Convert flight logs to .refly, GPX, KML, GeoJSON or CSV, and read what a flight holds, from your terminal.
+---
+
+`dronerefly` converts flight logs from the command line, with the same converter as Refly and
+[`@dronerefly/convert`](/docs/convert/). It reads the logs of DJI, Litchi, Airdata, ArduPilot, Betaflight, INAV, Parrot,
+DroneDeploy and GUTMA, on your machine: nothing is uploaded.
+
+## Install
+
+Download the archive of your system from the [releases of the CLI](https://github.com/dronerefly/dronerefly/releases?q=dronerefly-cli)
+on GitHub:
+
+| System | Archive |
+|---|---|
+| macOS | `dronerefly-universal-apple-darwin.tar.gz` |
+| Windows | `dronerefly-x86_64-pc-windows-msvc.zip` |
+| Linux, Intel or AMD | `dronerefly-x86_64-unknown-linux-musl.tar.gz` |
+| Linux, ARM | `dronerefly-aarch64-unknown-linux-musl.tar.gz` |
+
+It holds one program, `dronerefly`, with nothing else to install. Put it in a folder of your `PATH`.
+
+On macOS and Linux:
+
+```sh
+tar xzf dronerefly-universal-apple-darwin.tar.gz
+sudo mv dronerefly /usr/local/bin/
+dronerefly --version
+```
+
+> [!NOTE]
+> macOS blocks a program downloaded with a browser the first time it runs. This lets it run:
+>
+> ```sh
+> xattr -d com.apple.quarantine /usr/local/bin/dronerefly
+> ```
+
+On Windows, unzip `dronerefly.exe` in a folder, as `C:\Program Files\dronerefly`, and add that folder to the `Path` of your
+environment variables. It runs in PowerShell or the Command Prompt.
+
+### From the sources
+
+With [Rust](https://rustup.rs) installed:
+
+```sh
+cargo install --git https://github.com/dronerefly/dronerefly dronerefly-cli
+```
+
+## Convert a log
+
+```sh
+dronerefly convert DJIFlightRecord_2024-09-01_14-55-49.txt
+```
+
+The flight file, `DJIFlightRecord_2024-09-01_14-55-49.refly`, is written beside the log, and its path printed. The format of
+the log is found from its name and its first bytes: see [log formats](/docs/convert/formats/).
+
+`--to` picks the formats, one file each:
+
+```sh
+dronerefly convert flight.bin --to gpx,csv
+```
+
+| Format | What it holds |
+|---|---|
+| `refly` | The flight whole, to open again in Refly or to query with DuckDB, pandas or Polars. The default |
+| `gpx` | The track, each point with its date and time and its speed, to geotag photos and videos |
+| `kml` | The track at its altitudes above sea level, for Google Earth |
+| `geojson` | The track and the flight's details, for maps and GIS |
+| `csv` | Every channel, 10 rows a second, in its [units](/docs/format/channels/#units) |
+
+A `.refly` converts again, to any other format.
+
+## Many logs at once
+
+```sh
+dronerefly convert ~/Drone/logs/*.txt -o ~/Drone/flights
+```
+
+With several logs or formats, `-o` is a folder, made when it doesn't exist. A log that can't be read is reported, and the
+others are converted: the exit code is 1 when one failed.
+
+## To the standard output
+
+`-o -` writes the file to the standard output, for one log and one format:
+
+```sh
+dronerefly convert flight.refly -t geojson -o - | jq '.properties'
+```
+
+## What a flight holds
+
+`info` tells the aircraft, the time, the place and the totals of a flight:
+
+```sh
+dronerefly info DJIFlightRecord_2019-02-11_18-09-49.txt
+```
+
+```
+DJIFlightRecord_2019-02-11_18-09-49.txt
+  Aircraft  DJI Spark, "Profesor", serial 0BMUF9M00102DG
+  Format    DJI flight record 11, by dronerefly-import 0.1.0
+  Start     2019-02-11 18:09:49 UTC−4
+  Duration  5:04, 4:59 in the air
+  Distance  457 m traveled, 185 m away at most
+  Height    30.7 m above takeoff at most
+  Speed     13.7 m/s at most, 3.1 m/s up, 2.1 m/s down
+  Battery   31 % used, lowest cell 3.55 V
+  Media     1 video
+  Warnings  1
+  Id        4608d1434eaab064f195a795379b1c9d6265bc644379a3b22ce853faf4a1d57e
+```
+
+The start is in the local time of the flight, found from its takeoff when the log doesn't tell it.
+
+## Next
+
+- [Commands](/docs/cli/commands/): every option of `convert` and `info`, and the JSON of a flight.
+- [Encrypted DJI logs](/docs/cli/dji/): the keys of the DJI logs of version 13 and later.

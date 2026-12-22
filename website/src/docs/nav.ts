@@ -14,8 +14,16 @@ export interface Section {
   /** Its icon there: the path of a 16 by 16 drawing, stroked */
   icon: string;
   href: string;
+  /** Where it is in the menu of the site's bar: see MENU */
+  menu: "tools" | "build";
   groups: Group[];
 }
+
+/** The groups of the menu of the site's bar, in their order */
+export const MENU = [
+  { id: "tools", label: "Tools" },
+  { id: "build", label: "Build with" },
+] as const;
 
 const FORMAT: [string, string][] = [
   ["", "Overview"],
@@ -31,13 +39,15 @@ export const SECTIONS: Section[] = [
     icon: "M8 4.5c-1.2-1-2.9-1.5-5.5-1.5v9c2.6 0 4.3.5 5.5 1.5M8 4.5c1.2-1 2.9-1.5 5.5-1.5v9c-2.6 0-4.3.5-5.5 1.5M8 4.5v9",
     blurb: "The packages Refly is built from, and how they fit together",
     href: "/docs/",
+    menu: "build",
     groups: [{ label: "Start here", links: [{ href: "/docs/", label: "Introduction" }] }],
   },
   {
     label: "Refly format",
     icon: "M4 1.5h5l3 3v10H4zM9 1.5v3h3M6 8h4M6 10.5h4",
-    blurb: "The .refly file: its channels, units and meanings",
+    blurb: "An open file format for the flights of every drone: its channels, units and meanings",
     href: "/docs/format/",
+    menu: "build",
     groups: [
       {
         label: "Refly format",
@@ -50,6 +60,7 @@ export const SECTIONS: Section[] = [
     icon: "M2.5 5h10M10 2.5 12.5 5 10 7.5M13.5 11h-10M6 8.5 3.5 11 6 13.5",
     blurb: "Flight logs to .refly, GPX, KML, GeoJSON or CSV",
     href: "/docs/convert/",
+    menu: "build",
     groups: [
       {
         label: "Converter",
@@ -65,10 +76,28 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
+    label: "CLI",
+    icon: "M2 3h12v10H2zM4.5 6l2 2-2 2M8 10h3.5",
+    blurb: "Logs converted and flights read from your terminal",
+    href: "/docs/cli/",
+    menu: "tools",
+    groups: [
+      {
+        label: "CLI",
+        links: [
+          { href: "/docs/cli/", label: "Getting started" },
+          { href: "/docs/cli/commands/", label: "Commands" },
+          { href: "/docs/cli/dji/", label: "Encrypted DJI logs" },
+        ],
+      },
+    ],
+  },
+  {
     label: "Viewer",
     icon: "M1.5 3.5l4-1.5 5 2 4-1.5v10l-4 1.5-5-2-4 1.5zM5.5 2v10M10.5 4v10",
     blurb: "The map, charts and instruments of a flight, in your page",
     href: "/docs/viewer/",
+    menu: "build",
     groups: [
       {
         label: "Viewer",

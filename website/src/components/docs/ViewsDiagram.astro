@@ -14,10 +14,10 @@ const height = suite.charts[0].lines[0].d;
 // The flight modes as the states view draws them, in the colors the home gives them: each one's share of
 // the flight, in percents
 const STATE_COLORS: Record<string, string> = {
-  GPSAtti: "var(--color-state-normal)",
-  GPSSport: "var(--color-warning)",
-  AssistedTakeoff: "var(--color-state-automatic)",
-  ConfirmLanding: "var(--color-state-automatic)",
+  "P-GPS": "var(--color-state-normal)",
+  Sport: "var(--color-warning)",
+  Takeoff: "var(--color-state-automatic)",
+  Landing: "var(--color-state-automatic)",
 };
 const modes = flight.modes.map(({ mode, share }: { mode: string; share: number }) => ({
   share,

@@ -1,0 +1,31 @@
+---
+title: Encrypted DJI logs
+description: The keys of DJI flight records of version 13 and later, fetched with your key of the DJI developer program.
+---
+
+DJI encrypts the flight records of version 13 and later. Their keys come from DJI's API, which takes a key of the
+[DJI developer program](https://developer.dji.com/). Without one, an encrypted log is reported and left out.
+
+```sh
+export DJI_API_KEY=…
+dronerefly convert DJIFlightRecord_2024-09-01_14-55-49.txt
+```
+
+`--dji-api-key` gives the key on the command line instead. Only the encrypted keys of the log are sent to DJI, never its
+telemetry: the log is decrypted on your machine.
+
+## Keep the keys
+
+`--keychains` names a folder where the keys of each log are kept once fetched, in a file named after the SHA-256 of the log.
+A log whose keys are there is read again without the DJI API, offline:
+
+```sh
+dronerefly convert --keychains ~/.dronerefly/keychains logs/*.txt -o flights
+```
+
+A `.refly` holds the flight decrypted: it opens again without keys.
+
+## Retries
+
+DJI refuses a request made for another of its apps than the one that recorded the log. The departments of the DJI apps are
+tried in turn, until one is accepted.

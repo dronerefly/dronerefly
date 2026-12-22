@@ -1,6 +1,8 @@
 import { defineConfig } from "astro/config";
 import mdx from "@astrojs/mdx";
 import tailwindcss from "@tailwindcss/vite";
+import { satteri } from "@astrojs/markdown-satteri";
+import { callouts } from "./src/docs/callouts.mjs";
 
 // The packages the docs' examples import as published on npm: served from public/ (scripts/prepare.mjs
 // copies them from the crates), so a preview runs the very source it shows.
@@ -23,6 +25,8 @@ export default defineConfig({
   site: "https://dronerefly.com",
   integrations: [mdx()],
   markdown: {
+    // GitHub's alerts become callouts, in .md and .mdx alike
+    processor: satteri({ mdastPlugins: [callouts] }),
     shikiConfig: {
       themes: { light: "github-light", dark: "github-dark" },
       defaultColor: false,
