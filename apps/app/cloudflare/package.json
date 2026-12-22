@@ -1,0 +1,10 @@
+{
+  "name": "dronerefly-app-cloudflare",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test",
+    "dev": "npx wrangler@4 dev",
+    "deploy": "npx wrangler@4 deploy"
+  }
+}

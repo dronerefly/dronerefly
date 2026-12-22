@@ -479,14 +479,23 @@ fn key_page(ui: &mut Ui, settings: &mut Settings, key: &KeyState, busy: bool) ->
     let mut action = None;
     group(ui, "Encrypted logs", |ui| {
         let text = |text: &str| egui::RichText::new(text).color(theme::ink_2());
-        ui.label(text(
-            "Flight logs from recent DJI apps are encrypted and need a DJI App Key to open.",
-        ));
+        let (need, own) = if key::SHARED {
+            (
+                "Flight logs from recent DJI apps are encrypted. To open one, Refly's server asks \
+                 DJI for its keys. The log itself stays in this browser.",
+                "You can use your own DJI App Key instead. To get one for free, create an app of \
+                 type Open API on DJI Developer, then copy its App Key.",
+            )
+        } else {
+            (
+                "Flight logs from recent DJI apps are encrypted and need a DJI App Key to open.",
+                "To get one for free, create an app of type Open API on DJI Developer, then copy \
+                 its App Key.",
+            )
+        };
+        ui.label(text(need));
         ui.add_space(8.0);
-        ui.label(text(
-            "To get one for free, create an app of type Open API on DJI Developer, then copy \
-             its App Key.",
-        ));
+        ui.label(text(own));
         ui.add_space(4.0);
         ui.hyperlink_to(
             egui::RichText::new("Open DJI Developer").color(theme::accent()),

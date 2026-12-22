@@ -45,8 +45,30 @@ The DJI API sends no CORS headers, so a browser can't read its answers. The web 
 `https://dev.dji.com/openapi/v1/flight-records/keychains`: `trunk serve` does it with the proxy
 of `Trunk.toml`. The DJI API also refuses requests whose `Origin` is another site, so that local
 relay gives the API's own origin. A deployment needs the same forwarding, without the browser's
-`Origin` (a reverse proxy, a small worker, or the server later). On the desktop, the viewer calls
-the DJI API directly.
+`Origin`: the worker below, or a reverse proxy. On the desktop, the viewer calls the DJI API
+directly.
+
+### Deploy on Cloudflare
+
+`cloudflare/` holds the deployment of app.dronerefly.com: the files of `dist/`, and a worker that
+runs only for `/dji-api/keychains`. It answers the app's own pages only, limits the requests per
+address, and keeps neither the key nor the request.
+
+Those who set no key in the settings use the worker's, its secret `DJI_API_KEY`, set once with
+`npx wrangler@4 secret put DJI_API_KEY`. Without this secret, the app asks each user for their own
+key. It serves the web app only: on the desktop, everyone uses their own key. To try it with `npm
+run dev`, put `DJI_API_KEY=…` in `cloudflare/.dev.vars`, which git ignores.
+
+```sh
+cd apps/app
+trunk build --release --cargo-profile web-release
+cd cloudflare
+npm test          # the worker alone
+npm run dev       # the build and the relay, on http://localhost:8787
+npm run deploy    # needs a Cloudflare account with the domain
+```
+
+For another domain, change `routes` in `wrangler.jsonc`.
 
 ## Checks without a person
 

@@ -3,3 +3,5 @@
 .DS_Store
 pkg
 /apps/app/dist
+.wrangler
+.dev.vars

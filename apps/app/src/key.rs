@@ -11,6 +11,8 @@
 use std::fmt;
 use std::time::Duration;
 
+use dronerefly_convert::DjiApi;
+
 /// Where the keys of a log are asked for. The DJI API sends no CORS headers, so browsers refuse
 /// its answers: the web build asks its own server, which forwards (`trunk serve` does it with the
 /// proxy of Trunk.toml).
@@ -18,6 +20,15 @@ use std::time::Duration;
 pub const ENDPOINT: &str = "https://dev.dji.com/openapi/v1/flight-records/keychains";
 #[cfg(target_arch = "wasm32")]
 pub const ENDPOINT: &str = "/dji-api/keychains";
+
+/// Whether the server at [`ENDPOINT`] may have a key of its own, for those who set none. The web
+/// build only: on the desktop, DJI is asked directly, with the user's key.
+pub const SHARED: bool = cfg!(target_arch = "wasm32");
+
+/// The keys of the logs, asked without a key: the server adds its own
+pub fn shared() -> DjiApi {
+    DjiApi::new("").with_endpoint(ENDPOINT)
+}
 
 /// What DJI said of a key
 #[derive(Debug, Clone, PartialEq, Eq)]

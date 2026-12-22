@@ -364,10 +364,14 @@ impl ViewerApp {
         self.save_now = true;
     }
 
-    /// No key was found: the log that waited for it asks for one
+    /// No key was found: the log that waited for it opens with the server's, or asks for one
     fn no_key(&mut self, key: KeyState) {
         self.key = key;
-        if self.waiting.is_some() {
+        if key::SHARED {
+            if let Some(source) = self.waiting.take() {
+                self.open_with_shared_key(source);
+            }
+        } else if self.waiting.is_some() {
             self.loading = None;
             self.key_needed = Some(None);
         }
@@ -519,9 +523,18 @@ impl ViewerApp {
     }
 
     fn open(&mut self, source: Source) {
+        self.open_with(source, Arc::clone(&self.keychains));
+    }
+
+    /// Opens an encrypted log with the server's key, for want of the user's
+    fn open_with_shared_key(&mut self, source: Source) {
+        self.open_with(source, Arc::new(key::shared()));
+        self.at_step("Asking DJI for the keys of the log");
+    }
+
+    fn open_with(&mut self, source: Source, keychains: Arc<dyn KeychainProvider>) {
         let id = self.start_loading(Some(source.name.clone()), "Reading the flight");
         self.opening_without_key = !matches!(self.key, KeyState::Set(_));
-        let keychains = Arc::clone(&self.keychains);
         self.jobs.spawn(async move {
             let opened = flights::open(&source, &*keychains).await;
             Done::Opened(id, source, opened)
@@ -548,7 +561,19 @@ impl ViewerApp {
                 }
                 // The key came while the log was opening without it
                 KeyState::Set(_) if self.opening_without_key => self.open(source),
+                // Not asked for yet: the server may have a key
+                KeyState::Missing | KeyState::Failed(_) if key::SHARED && why.is_none() => {
+                    self.open_with_shared_key(source);
+                }
                 _ => {
+                    // Without a key of the user's, what the server was refused is not theirs to
+                    // fix: only their own key is
+                    let why = why.map(|why| match self.key {
+                        KeyState::Set(_) => why,
+                        _ => "The keys of this encrypted log couldn't be fetched. Add your own \
+                              DJI App Key in the settings to open it."
+                            .to_owned(),
+                    });
                     // Kept: it opens again once a key is set, or a better one
                     self.waiting = Some(source);
                     self.key_needed = Some(why);
