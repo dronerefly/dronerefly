@@ -38,7 +38,8 @@ pub(super) struct Attitude {
     /// The shape of the aircraft
     pub airframe: Airframe,
     /// What each motor of the frame is asked for, in percent, by its number from 1; none when
-    /// the log doesn't tell where they are
+    /// the log doesn't tell where they are. NaN for one the log doesn't have, on a frame the
+    /// host chose
     pub motors: Vec<f64>,
     /// Where each of those motors is on a multirotor; none on a wing, whose one motor pushes
     pub rotors: Vec<Rotor>,
@@ -71,7 +72,8 @@ type Point = [f32; 3];
 
 /// The panel: the drawing as large as the panel lets it, the values under it
 #[profiling::function]
-pub fn ui(ui: &mut Ui, flight: &FlightLog, t: f64) {
+/// `airframe` draws the aircraft in that shape rather than the log's: see [`attitude_as`]
+pub fn ui(ui: &mut Ui, flight: &FlightLog, t: f64, airframe: Option<Airframe>) {
     let angles = [Angle::Pitch, Angle::Roll];
     if !angles[..2]
         .iter()
@@ -82,7 +84,7 @@ pub fn ui(ui: &mut Ui, flight: &FlightLog, t: f64) {
         widgets::placeholder(ui, pane.icon(), pane.title(), detail);
         return;
     }
-    let attitude = attitude_at(flight, t);
+    let attitude = attitude_as(flight, t, airframe);
     // The values across the panel's width, and the drawing in the height they leave
     let rows = attitude
         .as_ref()
@@ -106,6 +108,18 @@ pub fn ui(ui: &mut Ui, flight: &FlightLog, t: f64) {
 
 /// The attitude of the aircraft and the gimbal at a time
 pub(super) fn attitude_at(flight: &FlightLog, t: f64) -> Option<Attitude> {
+    attitude_as(flight, t, None)
+}
+
+/// The attitude at a time, the aircraft in the shape the host chose rather than the log's when it
+/// chose one. The log's motors then go to the frame's places by their numbers, in the numbering
+/// of its flight controller: those beyond the frame's are left out, and a place without its motor
+/// shows none. Its elevons move only when the log's own frame is a wing.
+pub(super) fn attitude_as(
+    flight: &FlightLog,
+    t: f64,
+    airframe: Option<Airframe>,
+) -> Option<Attitude> {
     let at = |channel| flight.value_at(channel, t).filter(|v| v.is_finite());
     let gimbal = at(Channel::Gimbal(Angle::Pitch)).zip(at(Channel::Gimbal(Angle::Yaw)));
     let position = |lat, lon| at(lat).zip(at(lon));
@@ -117,6 +131,23 @@ pub(super) fn attitude_at(flight: &FlightLog, t: f64) -> Option<Attitude> {
     let [roll, pitch, yaw] = flight
         .attitude_at(t)
         .map(|angle| angle.filter(|v| v.is_finite()));
+    // The log's frame, or the host's: the log's motors at its places
+    let (airframe, motors, rotors) = match airframe {
+        None => (
+            flight.airframe(),
+            motors_at(flight, t).unwrap_or_default(),
+            flight.rotors().unwrap_or_default(),
+        ),
+        Some(airframe) => {
+            let rotors = flight.rotors_as(airframe);
+            let count = if airframe == Airframe::Wing {
+                1
+            } else {
+                rotors.len()
+            };
+            (airframe, outputs_at(flight, t, count), rotors)
+        }
+    };
     Some(Attitude {
         pitch: pitch?,
         roll: roll?,
@@ -125,11 +156,26 @@ pub(super) fn attitude_at(flight: &FlightLog, t: f64) -> Option<Attitude> {
         gimbal,
         home,
         recording: flight.recording_at(t).is_some(),
-        airframe: flight.airframe(),
-        motors: motors_at(flight, t).unwrap_or_default(),
-        rotors: flight.rotors().unwrap_or_default(),
+        airframe,
+        motors,
+        rotors,
         elevons: flight.elevons_at(t),
     })
+}
+
+/// What the motors numbered 1 to `count` are asked for at a time, in percent: NaN for those the
+/// log doesn't have then
+fn outputs_at(flight: &FlightLog, t: f64, count: usize) -> Vec<f64> {
+    (1..=count)
+        .map(|motor| {
+            let output = u8::try_from(motor)
+                .ok()
+                .and_then(|motor| flight.value_at(Channel::Motor(motor, MotorChannel::Output), t));
+            output
+                .filter(|v| v.is_finite())
+                .map_or(f64::NAN, |v| v.clamp(0.0, 100.0))
+        })
+        .collect()
 }
 
 /// What the motors are asked for at a time, by their numbers from 1: those of a multirotor
@@ -535,6 +581,10 @@ fn aircraft(painter: &Painter, view: &View, attitude: &Attitude) {
     // Each motor's arc as one, just in front of what is nearest of its propeller: whole, as
     // cut its slices would not meet exactly, and the smoothing would draw the seams
     for (motor, &output) in (1..).zip(&attitude.motors) {
+        // A place of a frame the host chose, without its motor in the log
+        if !output.is_finite() {
+            continue;
+        }
         let mut own = Vec::new();
         let rotor = attitude.rotors.get(usize::from(motor) - 1).copied();
         let mesh = motor_mesh(attitude.airframe, motor, output, rotor);

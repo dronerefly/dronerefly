@@ -161,9 +161,19 @@ export interface ViewOptions {
   map: MapOptions;
   chart: ChartOptions;
   states: { wheel?: Wheel };
-  attitude: {};
+  attitude: AttitudeOptions;
   sticks: {};
   proximity: {};
+}
+
+export interface AttitudeOptions {
+  /**
+   * The shape the aircraft is drawn in, rather than the one its log tells: null for the log's. The
+   * log's motors go to the frame's places by their numbers, in its flight controller's numbering
+   * (Betaflight's for a quad, else ArduPilot's): those beyond the frame's are left out, a place
+   * without its motor shows none.
+   */
+  airframe?: "quad" | "hexa" | "octo" | "octoQuad" | "wing" | null;
 }
 
 export interface MapOptions {

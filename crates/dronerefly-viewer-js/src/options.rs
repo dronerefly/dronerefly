@@ -5,7 +5,7 @@
 
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
-use dronerefly_model::Angle;
+use dronerefly_model::{Airframe, Angle};
 use dronerefly_session::Channels;
 use dronerefly_viewer::panels::charts::{
     Chart, ChartOptions as Drawn, LineSpec, LineStyle, Tone, ValueRange, Zone,
@@ -184,6 +184,7 @@ pub enum Checked {
     Map(MapOverlays, MapChoices, Wheel),
     Chart(Chart, Drawn, Wheel),
     States(Wheel),
+    Attitude(Option<Airframe>),
     None,
 }
 
@@ -207,6 +208,11 @@ pub fn check(kind: Kind, options: &Value) -> Result<Checked, String> {
             let states: StatesOptions = serde_json::from_value(options.clone()).map_err(error)?;
             Checked::States(states.wheel)
         }
+        Kind::Attitude => {
+            let attitude: AttitudeOptions =
+                serde_json::from_value(options.clone()).map_err(error)?;
+            Checked::Attitude(attitude.airframe.map(Frame::airframe))
+        }
         _ => {
             let none: NoOptions = serde_json::from_value(options.clone()).map_err(error)?;
             let NoOptions {} = none;
@@ -220,7 +226,7 @@ impl Checked {
     pub fn wheel(&self) -> Wheel {
         match self {
             Checked::Map(.., wheel) | Checked::Chart(.., wheel) | Checked::States(wheel) => *wheel,
-            Checked::None => Wheel::Never,
+            Checked::Attitude(_) | Checked::None => Wheel::Never,
         }
     }
 
@@ -246,6 +252,7 @@ impl Checked {
                 return Some(choices);
             }
             Checked::Chart(_, drawn, _) => view.chart = Some(drawn),
+            Checked::Attitude(airframe) => view.airframe = airframe,
             Checked::States(_) | Checked::None => {}
         }
         None
@@ -265,6 +272,9 @@ pub fn read(kind: Kind, view: &View, choices: Option<&MapChoices>, wheel: Wheel)
             to_json(&ChartOptions::of(chart, drawn, wheel))
         }
         (Kind::States, _) => to_json(&StatesOptions { wheel }),
+        (Kind::Attitude, _) => to_json(&AttitudeOptions {
+            airframe: view.airframe.map(Frame::of),
+        }),
         (kind, _) => kind.defaults(),
     }
 }
@@ -357,6 +367,47 @@ struct Controls {
 #[serde(deny_unknown_fields)]
 struct StatesOptions {
     wheel: Wheel,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttitudeOptions {
+    /// The shape to draw the aircraft in, rather than the log's: none for the log's
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    airframe: Option<Frame>,
+}
+
+/// An airframe, as JavaScript names it
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Frame {
+    Quad,
+    Hexa,
+    Octo,
+    OctoQuad,
+    Wing,
+}
+
+impl Frame {
+    fn airframe(self) -> Airframe {
+        match self {
+            Frame::Quad => Airframe::Quad,
+            Frame::Hexa => Airframe::Hexa,
+            Frame::Octo => Airframe::Octo,
+            Frame::OctoQuad => Airframe::OctoQuad,
+            Frame::Wing => Airframe::Wing,
+        }
+    }
+
+    fn of(airframe: Airframe) -> Self {
+        match airframe {
+            Airframe::Quad => Frame::Quad,
+            Airframe::Hexa => Frame::Hexa,
+            Airframe::Octo => Frame::Octo,
+            Airframe::OctoQuad => Frame::OctoQuad,
+            Airframe::Wing => Frame::Wing,
+        }
+    }
 }
 
 impl MapOptions {
@@ -817,6 +868,19 @@ mod tests {
         );
         assert_eq!(read["telemetry"], json!(["wind", "height"]));
         assert!(!view.map.unwrap().legend);
+    }
+
+    #[test]
+    fn an_attitude_draws_the_airframe_it_is_given() {
+        let (read, view) = round_trip(Kind::Attitude, json!({ "airframe": "octoQuad" })).unwrap();
+        assert_eq!(view.airframe, Some(dronerefly_model::Airframe::OctoQuad));
+        assert_eq!(read, json!({ "airframe": "octoQuad" }));
+        // null is the log's again
+        let (read, view) = round_trip(Kind::Attitude, json!({ "airframe": null })).unwrap();
+        assert_eq!(view.airframe, None);
+        assert_eq!(read, json!({}));
+        assert!(round_trip(Kind::Attitude, json!({ "airframe": "tricopter" })).is_err());
+        assert!(round_trip(Kind::Attitude, json!({ "frame": "hexa" })).is_err());
     }
 
     #[test]

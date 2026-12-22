@@ -320,7 +320,7 @@ fn drawings() {
     write(
         "attitude",
         [240.0, 130.0],
-        &|ui| attitude::ui(ui, &a, at),
+        &|ui| attitude::ui(ui, &a, at, None),
         &|rect| Some(flat::aircraft(rect, &aircraft)),
     );
     write(

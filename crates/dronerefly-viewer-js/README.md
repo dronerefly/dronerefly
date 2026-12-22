@@ -14,7 +14,7 @@ scrubber.oninput = () => viewer.seek(scrubber.valueAsNumber);
 map.on("change", (options) => save(options));
 ```
 
-The API is that of `js/index.d.ts`: a viewer has the flight, the clock and the settings; a view its canvas and its options, plain JSON to create it again as it was; a flight is data, for a host that writes its details, its events and its timeline in its own HTML. The viewer reads only flight files (`.refly`): `@dronerefly/convert` makes them from logs. `VIEWER_API.d.ts`, at the root, is the whole API to come.
+The API is that of `js/index.d.ts`: a viewer has the flight, the clock and the settings; a view its canvas and its options, plain JSON to create it again as it was; a flight is data, for a host that writes its details, its events and its timeline in its own HTML. The viewer reads only flight files (`.refly`): `@dronerefly/convert` makes them from logs.
 
 A chart draws one of the presets, retouched or not, or the host's own lines, never both: `{ lines: ["height_above_takeoff", { channel: "battery_charge_level", style: "area" }] }` draws the height on the left scale and the charge on the right one.
 

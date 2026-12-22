@@ -627,7 +627,9 @@ impl Viewer {
                     let span = self.charts.time_shown(flight, self.session.playhead());
                     tuning::ui(ui, &mut self.tuning, id, flight, span);
                 }
-                (Pane::Attitude, Some(flight)) => attitude::ui(ui, flight, self.session.playhead()),
+                (Pane::Attitude, Some(flight)) => {
+                    attitude::ui(ui, flight, self.session.playhead(), view.airframe)
+                }
                 (Pane::Sticks, Some(flight)) => sticks::ui(
                     ui,
                     flight,

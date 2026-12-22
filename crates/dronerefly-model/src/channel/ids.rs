@@ -199,6 +199,15 @@ battery_ids! {
 }
 
 impl Channel {
+    /// The channels of the specification: those with an id of their own, then those of the whole
+    /// battery. A pack's, a cell's, a motor's and a servo's are numbered: see [`Channel::id`].
+    pub fn catalog() -> impl Iterator<Item = Channel> {
+        let battery = BATTERY
+            .iter()
+            .map(|&c| Channel::Battery(BatteryId::Total, c));
+        FIXED.iter().copied().chain(battery)
+    }
+
     /// The channel of an id, none when this version doesn't know it: see [`Channel::custom`]
     pub fn from_id(id: &str) -> Option<Channel> {
         if ABANDONED.contains(&id) {

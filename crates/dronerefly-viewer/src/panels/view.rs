@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use dronerefly_model::Airframe;
 use serde::{Deserialize, Serialize};
 
 use super::analyser::AnalyserOptions;
@@ -35,6 +36,8 @@ pub struct View {
     pub chart: Option<ChartOptions>,
     pub frames: Option<FramesOptions>,
     pub analyser: Option<AnalyserOptions>,
+    /// The shape an attitude draws the aircraft in, rather than its log's
+    pub airframe: Option<Airframe>,
 }
 
 impl View {
@@ -54,6 +57,7 @@ impl View {
             chart: None,
             frames: None,
             analyser: None,
+            airframe: None,
         }
     }
 
@@ -105,6 +109,8 @@ enum Saved {
         frames: Option<FramesOptions>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         analyser: Option<AnalyserOptions>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        airframe: Option<Airframe>,
     },
 }
 
@@ -118,11 +124,13 @@ impl From<Saved> for View {
                 chart,
                 frames,
                 analyser,
+                airframe,
             } => View {
                 map,
                 chart,
                 frames,
                 analyser,
+                airframe,
                 ..View::new(panel)
             },
         }
@@ -138,8 +146,10 @@ impl From<View> for Saved {
             chart,
             frames,
             analyser,
+            airframe,
         } = view;
-        if map.is_none() && chart.is_none() && frames.is_none() && analyser.is_none() {
+        let none = map.is_none() && chart.is_none() && frames.is_none() && analyser.is_none();
+        if none && airframe.is_none() {
             return Saved::Panel(panel);
         }
         Saved::View {
@@ -148,6 +158,7 @@ impl From<View> for Saved {
             chart,
             frames,
             analyser,
+            airframe,
         }
     }
 }

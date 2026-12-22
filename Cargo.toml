@@ -17,6 +17,7 @@ members = [
     "apps/cli",
     "apps/app",
     "xtask",
+    "website",
 ]
 # A plain `cargo build` or `cargo test` leaves out the viewer, the heaviest build; `--workspace`
 # and CI include it

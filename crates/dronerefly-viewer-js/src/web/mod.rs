@@ -1,5 +1,5 @@
 //! The classes wasm-bindgen gives JavaScript: what `js/index.js` writes the API of
-//! `VIEWER_API.d.ts` with. Options and settings go as JSON, merged and checked here.
+//! `js/index.d.ts` with. Options and settings go as JSON, merged and checked here.
 
 mod canvas;
 mod decode;

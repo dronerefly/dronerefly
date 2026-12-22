@@ -110,6 +110,34 @@ impl FlightLog {
         }
     }
 
+    /// Where each motor would be on another frame than the log's, by its number from 1: the
+    /// numbering of the flight controller when the log is one's, Betaflight's for a quad, else
+    /// ArduPilot's. None for a wing, whose one motor pushes from behind.
+    pub fn rotors_as(&self, airframe: Airframe) -> Vec<Rotor> {
+        let flat = |bearings: &[f64]| {
+            let rotor = |&bearing| Rotor {
+                bearing,
+                lower: false,
+            };
+            bearings.iter().map(rotor).collect()
+        };
+        match (Profile::of(&self.meta), airframe) {
+            (_, Airframe::Wing) => Vec::new(),
+            (Profile::Fpv, Airframe::Quad) => flat(&BETAFLIGHT_QUAD),
+            (_, Airframe::Quad) => flat(&ARDUPILOT_QUAD),
+            (_, Airframe::Hexa) => flat(&ARDUPILOT_HEXA),
+            (_, Airframe::Octo) => flat(&ARDUPILOT_OCTO),
+            (_, Airframe::OctoQuad) => ARDUPILOT_OCTO_QUAD
+                .iter()
+                .enumerate()
+                .map(|(i, &bearing)| Rotor {
+                    bearing,
+                    lower: i >= 4,
+                })
+                .collect(),
+        }
+    }
+
     /// The servos of a wing's elevons, when they follow its controller closely enough to tell
     /// which is which
     pub fn elevons(&self) -> Option<Elevons> {
@@ -221,6 +249,30 @@ mod tests {
             ..LogMeta::default()
         };
         FlightLog::new(FlightData::from_frames(meta, frames))
+    }
+
+    #[test]
+    fn another_frame_takes_the_controller_s_numbering() {
+        // A Blackbox log: Betaflight's quad, ArduPilot's for the frames Betaflight has none of
+        let fpv = flight(Vec::new());
+        let bearings =
+            |airframe| -> Vec<f64> { fpv.rotors_as(airframe).iter().map(|r| r.bearing).collect() };
+        assert_eq!(bearings(Airframe::Quad), BETAFLIGHT_QUAD);
+        assert_eq!(bearings(Airframe::Hexa), ARDUPILOT_HEXA);
+        assert!(fpv.rotors_as(Airframe::Wing).is_empty());
+        let x8 = fpv.rotors_as(Airframe::OctoQuad);
+        assert_eq!(x8.iter().filter(|r| r.lower).count(), 4);
+        // Any other log: ArduPilot's
+        let other = FlightLog::new(FlightData::from_frames(
+            LogMeta::default(),
+            Frames::default(),
+        ));
+        let quad: Vec<f64> = other
+            .rotors_as(Airframe::Quad)
+            .iter()
+            .map(|r| r.bearing)
+            .collect();
+        assert_eq!(quad, ARDUPILOT_QUAD);
     }
 
     /// A wing's controller asking for a roll and a pitch that wander apart, its elevons mixed
