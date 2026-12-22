@@ -11,15 +11,23 @@ import Download from "../components/Download.astro";
 import Timeline from "../components/Timeline.astro";
 import Footer from "../components/Footer.astro";
 import flights from "../data/flights.json";
+import { tour } from "../data/tour";
 
-const durations = { df082: flights.df082.duration };
+const ids = tour.map(({ id }) => id);
+const durations = Object.fromEntries(ids.map((id) => [id, flights[id].duration]));
+const starts = Object.fromEntries(tour.map(({ id, start }) => [id, start]));
 ---
 
 <Base
   title="DroneRefly, drone flight log viewer and 3D replay"
   description="Replay your drone logs in 3D and understand everything they hold, from DJI, ArduPilot, Betaflight, Parrot and more. Open source, nothing uploaded."
 >
-  <div data-durations={JSON.stringify(durations)} id="page">
+  <!-- The page's flight, before the first paint: the one its address asks for, else any -->
+  <script is:inline define:vars={{ ids }}>
+    const asked = new URLSearchParams(location.search).get("flight");
+    document.documentElement.dataset.flight = ids.includes(asked) ? asked : ids[Math.floor(Math.random() * ids.length)];
+  </script>
+  <div data-durations={JSON.stringify(durations)} data-starts={JSON.stringify(starts)} id="page">
     <Nav />
     <main>
       <Hero />
@@ -34,6 +42,16 @@ const durations = { df082: flights.df082.duration };
     <Footer />
   </div>
 </Base>
+
+<!-- What is said of the other flights -->
+<style is:global>
+  html:not([data-flight]) [data-for]:not([data-for="foothills"]),
+  html[data-flight="foothills"] [data-for]:not([data-for="foothills"]),
+  html[data-flight="rockies"] [data-for]:not([data-for="rockies"]),
+  html[data-flight="plains"] [data-for]:not([data-for="plains"]) {
+    display: none;
+  }
+</style>
 
 <script>
   import "../scripts/tour.ts";

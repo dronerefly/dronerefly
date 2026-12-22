@@ -9,7 +9,7 @@ viewer.createView("map", $("#map"), { threeD: true, colorBy: "height" });
 viewer.createView("chart", $("#height"), { preset: "height", legend: false });
 viewer.createView("chart", $("#battery"), { preset: "battery", legend: false });
 
-const file = await fetch("/flights/df082.refly");
+const file = await fetch("/flights/foothills.refly");
 const flight = await viewer.open(await file.arrayBuffer());
 const duration = flight.summary.duration;
 

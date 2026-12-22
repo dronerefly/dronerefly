@@ -3,7 +3,7 @@ import { createViewer } from "@dronerefly/viewer";
 const viewer = await createViewer();
 viewer.createView("chart", document.querySelector<HTMLCanvasElement>("#chart")!, { preset: "height" });
 
-const file = await fetch("/flights/df082.refly");
+const file = await fetch("/flights/foothills.refly");
 const flight = await viewer.open(await file.arrayBuffer());
 
 // The timeline is the page's: the viewer gives its clock

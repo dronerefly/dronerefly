@@ -154,6 +154,11 @@ impl Link {
         Self::to(&web_sys::Url::new(typed.trim()).ok()?)
     }
 
+    /// The file at `path` beside the app, as its examples
+    pub fn beside(path: &str) -> Option<Self> {
+        Self::to(&web_sys::Url::new_with_base(path, &page()?.href()).ok()?)
+    }
+
     fn to(url: &web_sys::Url) -> Option<Self> {
         if !matches!(url.protocol().as_str(), "http:" | "https:") {
             return None;

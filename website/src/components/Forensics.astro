@@ -1,15 +1,6 @@
 ---
-// From the log, in seconds since its first frame: its messages, and the flight's peaks
-const events = [
-  [0, "var(--color-state-neutral)", "Motors started"],
-  [1, "var(--color-state-automatic)", "Assisted takeoff"],
-  [5, "var(--color-warning)", "Switched to S (Sport) mode"],
-  [6, "var(--color-warning)", "Gimbal pitch axis endpoint reached"],
-  [85, "var(--color-state-normal)", "Farthest from home, 479 m"],
-  [119, "var(--color-state-normal)", "Highest, 42.3 m above takeoff"],
-  [163, "var(--color-error)", "Top speed, 20.6 m/s"],
-  [179, "var(--color-state-automatic)", "Landing confirmation"],
-] as const;
+import { tour } from "../data/tour";
+
 const clock = (t: number) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
 const chart = { legend: true, wheel: "modifier" };
 // The metrics, a tab each: the flight's own first, then what the log holds of the rest of the aircraft
@@ -19,10 +10,14 @@ const tabs = [
   ["controls", "Controls"],
   ["aircraft", "Aircraft"],
 ] as const;
+// Each tab's views: a chart's preset, none for the flight's states, its title and its height, the tabs as
+// tall as one another
+const half = "h-[16.1875rem]";
 const pages = [
-  { id: "battery", charts: [["cells", "Cell voltages"], ["flightTime", "Flight time left"]] },
-  { id: "controls", charts: [["sticks", "Sticks"], ["yawResponse", "Yaw response"]] },
-  { id: "aircraft", charts: [["attitude", "Attitude"], ["gimbal", "Gimbal"]] },
+  { id: "flight", views: [[null, "Flight states", "h-22"], ["speed", "Speed", "h-46"], ["height", "Height", "h-46"]] },
+  { id: "battery", views: [["cells", "Cell voltages", half], ["flightTime", "Flight time left", half]] },
+  { id: "controls", views: [["sticks", "Sticks", half], ["yawResponse", "Yaw response", half]] },
+  { id: "aircraft", views: [["attitude", "Attitude", half], ["gimbal", "Gimbal", half]] },
 ] as const;
 ---
 
@@ -34,19 +29,21 @@ const pages = [
   <div class="mt-12 flex flex-wrap gap-6">
     <div class="panel min-w-0 flex-[1_1_320px] p-5">
       <p class="caps text-[10px] text-white/60">Events</p>
-      <ol class="mt-3.5">
-        {
-          events.map(([t, color, text]) => (
-            <li class="border-t border-white/7 py-0.5">
-              <button type="button" data-seek={t} data-flight="df082" class="-mx-3 flex w-[calc(100%+1.5rem)] cursor-pointer gap-3.5 rounded-[3px] px-3 py-2 text-left text-[13px] leading-snug hover:bg-white/5">
-                <span class="w-10 flex-none font-mono text-white/60 tabular-nums">{clock(t)}</span>
-                <span class="mt-1.5 size-2 flex-none rounded-full" style={`background:${color}`} />
-                <span>{text}</span>
-              </button>
-            </li>
-          ))
-        }
-      </ol>
+      {
+        tour.map(({ id, events }) => (
+          <ol data-for={id} class="mt-3.5">
+            {events.map(([t, color, text]) => (
+              <li class="border-t border-white/7 py-0.5">
+                <button type="button" data-seek={t} class="-mx-3 flex w-[calc(100%+1.5rem)] cursor-pointer gap-3.5 rounded-[3px] px-3 py-2 text-left text-[13px] leading-snug hover:bg-white/5">
+                  <span class="w-10 flex-none font-mono text-white/60 tabular-nums">{clock(t)}</span>
+                  <span class="mt-1.5 size-2 flex-none rounded-full" style={`background:${color}`} />
+                  <span>{text}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        ))
+      }
     </div>
     <div class="min-w-0 flex-[2_1_560px]">
       <div class="flex gap-0.5 overflow-x-auto" role="tablist" aria-label="Metrics">
@@ -66,23 +63,18 @@ const pages = [
         }
       </div>
       <div class="mt-3">
-      <div class="flex flex-col gap-3" role="tabpanel" id="forensics-flight" aria-labelledby="forensics-tab-flight" data-tab-panel="flight">
-        <div class="live panel h-28" data-view="states" data-flight="df082" data-options={JSON.stringify({ wheel: "modifier" })}>
-          <canvas aria-label="Flight states over time"></canvas>
-        </div>
-        <div class="live panel h-52" data-view="chart" data-flight="df082" data-options={JSON.stringify({ preset: "speed", ...chart })}>
-          <canvas aria-label="Speed over time"></canvas>
-        </div>
-        <div class="live panel h-52" data-view="chart" data-flight="df082" data-options={JSON.stringify({ preset: "height", ...chart })}>
-          <canvas aria-label="Height over time"></canvas>
-        </div>
-      </div>
         {
-          pages.map(({ id, charts }) => (
-            <div class="flex flex-col gap-3" role="tabpanel" id={`forensics-${id}`} aria-labelledby={`forensics-tab-${id}`} data-tab-panel={id} hidden>
-              {charts.map(([preset, name]) => (
-                <div class="live panel h-[16.875rem]" data-view="chart" data-flight="df082" data-options={JSON.stringify({ preset, ...chart })}>
-                  <canvas aria-label={`${name} over time`} />
+          pages.map(({ id, views }, i) => (
+            <div class="flex flex-col gap-3" role="tabpanel" id={`forensics-${id}`} aria-labelledby={`forensics-tab-${id}`} data-tab-panel={id} hidden={i > 0}>
+              {views.map(([preset, name, height]) => (
+                <div class="panel p-3">
+                  <h3 class="caps mb-2 text-[10px] leading-4 text-white/60">{name}</h3>
+                  <div
+                    class:list={["live", height]}
+                    data-view={preset ? "chart" : "states"}
+                    data-options={JSON.stringify(preset ? { preset, ...chart } : { wheel: chart.wheel })}>
+                    <canvas aria-label={`${name} over time`} />
+                  </div>
                 </div>
               ))}
             </div>

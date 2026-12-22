@@ -128,6 +128,17 @@
     border-radius: 6px;
     background: var(--color-panel);
   }
+  /* A drawing of the visualization suite: a ground without an edge */
+  .suite-panel {
+    display: flex;
+    flex-direction: column;
+    padding: 20px;
+    border-radius: 6px;
+    background: color-mix(in oklab, var(--color-white) 4%, transparent);
+  }
+  [data-theme="light"] .suite-panel {
+    background: var(--color-panel);
+  }
   .chip {
     display: inline-flex;
     align-items: center;

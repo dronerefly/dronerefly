@@ -20,6 +20,9 @@ type View = { set(options: Record<string, unknown>): void };
 type Flight = { at(t: number): Record<string, number | string | null> };
 type Loaded = { viewer: Viewer; flight: Flight };
 
+/** The page's flight, drawn before its first paint: all the views show it, on one clock */
+const FLIGHT = document.documentElement.dataset.flight ?? "foothills";
+
 const VIEWER = "/viewer/index.js";
 const theme = () => (document.documentElement.dataset.theme === "light" ? "light" : "dark");
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -67,7 +70,7 @@ function load(id: string): Promise<Loaded> {
 const views = new Map<HTMLElement, View>();
 
 async function mount(live: HTMLElement) {
-  const id = live.dataset.flight!;
+  const id = live.dataset.flight ?? FLIGHT;
   const canvas = live.querySelector("canvas")!;
   const options = JSON.parse(live.dataset.options ?? "{}");
   const hero = live.hasAttribute("data-hero");
@@ -139,7 +142,8 @@ document.querySelectorAll<HTMLElement>(".live[data-view]").forEach((live) => {
 // The hero: plays at once, in a loop, and writes its own values
 const hero = document.querySelector<HTMLElement>("[data-hero]");
 if (hero) {
-  load(hero.dataset.flight!)
+  const start: number = JSON.parse(document.getElementById("page")?.dataset.starts ?? "{}")[hero.dataset.flight ?? FLIGHT] ?? 0;
+  load(hero.dataset.flight ?? FLIGHT)
     .then(({ viewer, flight }) => {
       const hud = {
         height: document.querySelector('[data-hud="height"]'),
@@ -158,12 +162,13 @@ if (hero) {
         write(hud.mode, String(v.flight_mode ?? "—"));
       });
       viewer.on("playing", (playing: boolean) => {
-        const end = durations[hero.dataset.flight!] ?? Infinity;
+        const end = durations[hero.dataset.flight ?? FLIGHT] ?? Infinity;
         if (!playing && viewer.time >= end - 0.5 && !reduceMotion) {
-          viewer.seek(0);
+          viewer.seek(start);
           viewer.play();
         }
       });
+      if (start) viewer.seek(start);
       if (!reduceMotion) viewer.play();
     })
     .catch((error) => fail(hero, error));
@@ -209,7 +214,7 @@ document.querySelectorAll<HTMLElement>('[role="tablist"]').forEach((list) => {
 // Jumps to a moment of a flight
 document.querySelectorAll<HTMLButtonElement>("[data-seek]").forEach((button) => {
   button.addEventListener("click", () => {
-    const id = button.dataset.flight!;
+    const id = button.dataset.flight ?? FLIGHT;
     load(id)
       .then(({ viewer }) => {
         viewer.pause();
@@ -260,12 +265,13 @@ function follow(id: string) {
 }
 
 function format(t: number) {
-  return `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+  const total = Math.round(t);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
 for (const [id, d] of Object.entries(JSON.parse(document.getElementById("page")?.dataset.durations ?? "{}"))) durations[id] = Number(d);
 
-follow("df082");
+follow(FLIGHT);
 
 // The theme: the toggle sets it for the site, the viewers follow
 addEventListener("themechange", () => {

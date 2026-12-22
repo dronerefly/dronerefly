@@ -1,24 +1,21 @@
-// Builds the demo flights of the tour from logs of VTO Inc.'s Drone Forensics Program (MIT, via NIST
-// CFReDS): public/flights/<id>.refly for the viewer, and src/data/flights.json, its figures and what
-// the docs draw of it (the track, the flight modes).
+// Writes src/data/flights.json from the app's example flights (apps/app/assets/examples): the figures
+// of each for the home, and what the site draws of the first: its track, its flight modes, and charts of it.
 //
-//   LOGS=<folder of the VTO logs, as DF082/…> npm run flights
+//   npm run flights
 //
-// Read with the CLI: the flight file, the flight's totals (`info --json`) and a CSV of its track and
-// flight modes.
+// Read with the CLI: the flight's totals (`info --json`) and a CSV of the channels drawn.
 
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const site = fileURLToPath(new URL("..", import.meta.url));
-const logs = process.env.LOGS;
-if (!logs) throw new Error("LOGS: the folder of the VTO logs");
 
-const FLIGHTS = {
-  df082: "DF082/DJIFlightRecord_2018-11-20_16-27-41.txt",
-};
+const FLIGHTS = ["foothills", "rockies", "plains"];
+/** The one the site draws */
+const DRAWN = "foothills";
+
+const file = (id) => `${site}../apps/app/assets/examples/${id}.refly`;
 
 /** The CLI, its standard output as text */
 function dronerefly(...args) {
@@ -30,17 +27,14 @@ function dronerefly(...args) {
   });
 }
 
-/** The flight file of a log, its totals, and its rows: position and flight mode, 10 a second */
-function convert(id, log) {
-  const path = join(logs, log);
-  dronerefly("convert", path, "-o", `${site}public/flights/${id}.refly`);
-  const { summary } = JSON.parse(dronerefly("info", "--json", path));
-  const [, ...lines] = dronerefly("convert", path, "-t", "csv", "--channels", "latitude,longitude,flight_mode", "-o", "-").trim().split("\n");
-  const rows = lines.map((line) => {
+/** The rows of a flight: position and flight mode, 10 a second */
+function rowsOf(id) {
+  const csv = dronerefly("convert", file(id), "-t", "csv", "--channels", "latitude,longitude,flight_mode", "-o", "-");
+  const [, ...lines] = csv.trim().split("\n");
+  return lines.map((line) => {
     const [, , latitude, longitude, mode] = line.split(",");
     return { latitude: Number(latitude), longitude: Number(longitude), mode };
   });
-  return { summary, rows };
 }
 
 /** The track seen from above in a box of 600 × 400 */
@@ -72,17 +66,38 @@ function modes(rows) {
   return out;
 }
 
-const { summary, rows } = convert("df082", FLIGHTS.df082);
+/** A chart of a channel over the flight, in a box of 1000 × 100, from 0 to `top`, a value over all of it:
+ * nothing is cut. The battery's first records, before its first values, are left out. */
+function chart(id, channel, top, unit) {
+  const csv = dronerefly("convert", file(id), "-t", "csv", "--rate", "1", "--channels", channel, "-o", "-");
+  const rows = csv.trim().split("\n").slice(1).map((line) => line.split(","));
+  const values = rows.filter((row) => row[2] !== "").map((row) => [Number(row[0]), Number(row[2])]);
+  const known = channel.startsWith("battery") ? values.slice(values.findIndex(([, v]) => v !== 0)) : values;
+  const end = values.at(-1)[0];
+  const most = Math.max(...known.map(([, v]) => v));
+  if (most > top) throw new Error(`${channel}: ${most} is over the chart's top, ${top}`);
+  const d = known.map(([t, v]) => `${((t / end) * 1000).toFixed(1)} ${(100 - (v / top) * 100).toFixed(1)}`);
+  return {
+    d: `M${d.join(" L")}`,
+    y: [{ at: 1, label: `0${unit}` }, { at: 0, label: `${top}${unit}` }],
+    x: [{ at: 0, label: "0:00" }, { at: 180 / end, label: "3:00" }],
+  };
+}
 
-const data = {
-  df082: {
-    duration: summary.duration,
-    distance: summary.distanceTraveled,
-    maxHeight: summary.maxHeight,
-    track: track(rows),
-    modes: modes(rows),
-  },
-};
+const data = {};
+for (const id of FLIGHTS) {
+  const { summary } = JSON.parse(dronerefly("info", "--json", file(id)));
+  data[id] = { duration: summary.duration, distance: summary.distanceTraveled, maxHeight: summary.maxHeight };
+  if (id === DRAWN) {
+    const rows = rowsOf(id);
+    const charts = {
+      height: chart(id, "height_above_takeoff", 50, " m"),
+      charge: chart(id, "battery_charge_level", 100, "%"),
+      current: chart(id, "battery_current", 16, " A"),
+    };
+    Object.assign(data[id], { track: track(rows), modes: modes(rows), charts });
+  }
+}
 
 writeFileSync(`${site}src/data/flights.json`, `${JSON.stringify(data, null, 1)}\n`);
-console.log("flights: public/flights/df082.refly, src/data/flights.json");
+console.log("flights: src/data/flights.json");

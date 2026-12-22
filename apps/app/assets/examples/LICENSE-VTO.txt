@@ -1,7 +1,11 @@
-df082.refly and the drawings of the site's visualization suite are made from a log of the Drone Forensics Program
-dataset of VTO Inc., published by NIST (https://cfreds-archive.nist.gov/drone-images.html):
+The flights of this folder are made from logs of the Drone Forensics Program dataset of VTO Inc.,
+published by NIST (https://cfreds-archive.nist.gov/drone-images.html):
 
-- DF082 (DJI Mavic 2 Enterprise), DJIFlightRecord_2018-11-20_16-27-41.txt
+- foothills.refly: DF082 (DJI Mavic 2 Enterprise), DJIFlightRecord_2018-11-20_16-27-41.txt
+- rockies.refly: DF005 (DJI Phantom 4 Pro), DJIFlightRecord_2018-06-19_13-39-43.txt
+- plains.refly: DF068 (DJI Mavic 2), DJIFlightRecord_2018-09-26_12-54-14.txt
+
+The drawings of the visualization suite of dronerefly.com are made from DF082 too.
 
 MIT License
 -----------

@@ -1,19 +1,24 @@
 ---
+import flights from "../data/flights.json";
 import suite from "../data/suite.json";
 import Plot from "./Plot.astro";
 import attitude from "../drawings/attitude.svg?raw";
 import sticks from "../drawings/sticks.svg?raw";
 
-// Drawn once from real flights: DF082 at its top speed, and a Betaflight log for the analyses
-// of a tune
-const [height, speed, battery, current, cells] = suite.charts;
-
+// Drawn once from real flights: the charge and the current of DF082, and a Betaflight log for the
+// analyses of a tune
+const { charge, current } = flights.foothills.charts;
+const { spectrum, steps } = suite;
+// Lines gray but the one to look at, in front of them
+const noise = spectrum.lines.map((line, i) => ({ ...line, area: i === 0 }));
+const [roll, pitch, yaw] = steps.lines;
+const responses = [{ ...yaw, label: "Pitch, yaw" }, { d: pitch.d }, roll];
 
 // The instruments as the app's panels draw them, written as SVG by the viewer's drawings test:
 // DF082 at its top speed
 const instruments = [
-  { name: "Attitude", place: "lg:col-start-1 lg:row-start-1", svg: attitude },
-  { name: "Sticks", place: "lg:col-start-2 lg:row-start-1", svg: sticks },
+  { name: "Attitude", svg: attitude },
+  { name: "Sticks", svg: sticks },
 ];
 ---
 
@@ -24,24 +29,24 @@ const instruments = [
       Hundreds of metrics available for analysis: every chart of the flight, its instruments, down to the gyro's spectrum, its filters and its step response to tune a quad.
     </p>
   </div>
-  <div class="mt-12 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 lg:grid-rows-[repeat(3,11rem)]">
+  <!-- The spectrum over two rows, the instruments beside it, then a row of charts -->
+  <div class="mt-14 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:grid-rows-[repeat(3,13.5rem)]">
+    <div class="min-h-96 sm:col-span-2 lg:row-span-2 lg:min-h-0">
+      <Plot title="Gyro spectrum, roll" lines={noise} y={spectrum.y} x={spectrum.x} band={spectrum.band} />
+    </div>
     {
-      instruments.map(({ name, place, svg }) => (
-        <div class:list={["panel flex min-h-44 flex-col p-3.5", place]}>
-          <p class="caps mb-1.5 text-[10px] text-white/55">{name}</p>
+      instruments.map(({ name, svg }) => (
+        <div class="suite-panel min-h-52">
+          <h3 class="caps mb-2 text-[10px] text-white/60">{name}</h3>
           <div class="min-h-0 flex-1 [&>svg]:size-full" role="img" aria-label={name} set:html={svg} />
         </div>
       ))
     }
-    <div class="min-h-80 sm:col-span-2 lg:col-start-1 lg:row-span-2 lg:row-start-2">
-      <Plot title="Gyro spectrum, roll" lines={suite.spectrum.lines} y={suite.spectrum.y} x={suite.spectrum.x} filters={suite.spectrum.filters} peak={suite.spectrum.peak} />
+    <Plot title="Step response" lines={responses} y={steps.y} x={steps.x} reference={1 - 1 / 1.5} />
+    <Plot title="Battery" lines={[{ label: "Charge", hue: "green", d: charge.d, area: true }]} y={charge.y} x={charge.x} />
+    <div class="sm:col-span-2 lg:col-span-1">
+      <Plot title="Current" lines={[{ label: "Current", hue: "orange", d: current.d, area: true }]} y={current.y} x={current.x} />
     </div>
-    <Plot {...height} title="Height" />
-    <Plot {...speed} title="Speed" />
-    <Plot {...battery} title="Battery" />
-    <Plot {...current} title="Current" />
-    <Plot {...cells} title="Cell voltages" />
-    <Plot title="Step response" lines={suite.steps.lines} y={suite.steps.y} x={suite.steps.x} reference={1 - 1 / 1.5} />
   </div>
   <p class="caps mt-4 text-[10px] text-white/55">From real flights: a DJI Mavic 2 Enterprise, and a Betaflight quad for the tuning</p>
 </section>

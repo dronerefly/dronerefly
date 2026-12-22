@@ -388,7 +388,7 @@ impl Default for Workspaces {
 
 impl Workspaces {
     /// One workspace with these tabs, `None` for an empty one, the last one open, for every log
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(test, not(target_arch = "wasm32")))]
     pub fn of(tabs: &[Option<DefaultTab>]) -> Self {
         let mut workspaces = Workspaces::default();
         let id = WorkspaceId::Own(workspaces.take_id());

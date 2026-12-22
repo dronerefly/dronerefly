@@ -1225,6 +1225,7 @@ dependencies = [
  "egui",
  "egui_tiles",
  "ehttp",
+ "image",
  "js-sys",
  "keyring",
  "muda",

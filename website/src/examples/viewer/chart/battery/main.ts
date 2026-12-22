@@ -6,7 +6,7 @@ viewer.createView("chart", document.querySelector<HTMLCanvasElement>("#chart")!,
   zones: [{ from: 0, to: 20, tone: "danger" }, { from: 20, to: 30, tone: "caution" }],
 });
 
-const file = await fetch("/flights/df082.refly");
+const file = await fetch("/flights/foothills.refly");
 const flight = await viewer.open(await file.arrayBuffer());
 
 // The timeline is the page's: the viewer gives its clock

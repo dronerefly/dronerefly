@@ -1,60 +1,55 @@
 ---
-// A chart of the suite as the app draws it: its legend, its scale on the left, the time or the
-// frequencies under it, its lines in a box of 1000 × 100, and a playhead where it has one
+// A chart of the suite, still: its title and what its lines are, a few marks of its scales, and its lines
+// in a box of 1000 × 100. One line has the chart's color, what it is compared to is gray.
 interface Props {
-  lines: { label: string; hue: string; d: string }[];
+  title: string;
+  /** Without a hue, a line is gray; `area`, filled down to the bottom. Named only beside another,
+   * and once for those alike. */
+  lines: { label?: string; hue?: string; d: string; area?: boolean }[];
   y: { at: number; label: string }[];
   x: { at: number; label: string }[];
-  at?: number;
-  title?: string;
   /** A dashed line across, at this share of the height from the top */
   reference?: number;
-  /** The filters over a spectrum, as the app draws them: a lowpass a line at its cutoff, dashed
-   * at its highest; a notch's band and a dynamic notch's range shaded, between dashed edges */
-  filters?: { kind: string; at: number; band: number[] | null; max: number | null; label: string }[];
-  /** The loudest peak, a red band */
-  peak?: number;
+  /** A shaded part of the width, named at its top */
+  band?: { from: number; to: number; label: string };
 }
-const { lines, y, x, at, title, reference, filters = [], peak } = Astro.props;
-const edge = (at: number, dashed: boolean) => ({ at, dashed });
-const filterLines = filters.flatMap((f) =>
-  f.kind === "dynamic_notch" ? f.band!.map((a) => edge(a, true)) : [...(f.band ?? []).map((a) => edge(a, true)), edge(f.at, false), ...(f.max != null ? [edge(f.max, true)] : [])],
-);
+const { title, lines, y, x, reference, band } = Astro.props;
+const color = (hue?: string) => (hue ? `var(--color-${hue})` : "color-mix(in oklab, var(--color-white) 38%, transparent)");
+/** The line closed along the bottom of the box, from its first point to its last */
+const closed = (d: string) => `${d} L${d.split("L").at(-1)!.trim().split(" ")[0]} 100 L${d.slice(1).split(" ")[0]} 100 Z`;
 ---
 
-<div class="panel flex h-full min-h-44 flex-col p-3.5">
-  {title && <p class="caps mb-1.5 text-[10px] text-white/55">{title}</p>}
-  <div class="flex min-h-4 flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-white/70">
+<div class="suite-panel h-full min-h-52">
+  <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+    <h3 class="caps text-[10px] text-white/60">{title}</h3>
     {
-      lines.map(({ label, hue }) => (
-        <span class="flex items-center gap-1.5">
-          <span class="h-[3px] w-3 rounded-full" style={`background:var(--color-${hue})`} />
-          {label}
-        </span>
-      ))
+      lines.length > 1 && (
+        <p class="flex gap-x-4 text-xs text-white/60">
+          {lines.map(({ label, hue }) => label && (
+            <span class="flex items-center gap-1.5">
+              <span class="h-0.5 w-3 rounded-full" style={`background:${color(hue)}`} />
+              {label}
+            </span>
+          ))}
+        </p>
+      )
     }
   </div>
-  <div class="relative mt-2 mr-1 mb-4 ml-9 flex-1">
+  <div class="relative mt-5 mb-5 ml-9 flex-1">
+    {
+      band && (
+        <span class="absolute inset-y-0 bg-white/4" style={`left:${band.from * 100}%;right:${(1 - band.to) * 100}%`}>
+          <span class="absolute top-6 right-3 text-xs text-white/60">{band.label}</span>
+        </span>
+      )
+    }
     <svg viewBox="0 0 1000 100" preserveAspectRatio="none" class="absolute inset-0 size-full overflow-visible" aria-hidden="true">
       {y.map(({ at }) => <line x1="0" x2="1000" y1={at * 100} y2={at * 100} stroke="currentColor" class="text-white/8" vector-effect="non-scaling-stroke" />)}
-      {x.map(({ at }) => <line x1={at * 1000} x2={at * 1000} y1="0" y2="100" stroke="currentColor" class="text-white/6" vector-effect="non-scaling-stroke" />)}
-      {reference !== undefined && <line x1="0" x2="1000" y1={reference * 100} y2={reference * 100} stroke="currentColor" stroke-dasharray="4 4" class="text-white/35" vector-effect="non-scaling-stroke" />}
-      <slot />
-      {filters.map((f) => f.band && <rect x={f.band[0] * 1000} width={(f.band[1] - f.band[0]) * 1000} height="100" fill="var(--color-green)" opacity={f.kind === "dynamic_notch" ? 0.06 : 0.12} />)}
-      {filterLines.map(({ at, dashed }) => <line x1={at * 1000} x2={at * 1000} y1="0" y2="100" stroke="var(--color-green)" stroke-width="1.2" stroke-dasharray={dashed ? "4 3" : undefined} vector-effect="non-scaling-stroke" />)}
-      {peak !== undefined && <line x1={peak * 1000} x2={peak * 1000} y1="0" y2="100" stroke="var(--color-error)" stroke-opacity=".55" stroke-width="3" vector-effect="non-scaling-stroke" />}
-      {lines.map(({ hue, d }) => <path d={d} fill="none" stroke={`var(--color-${hue})`} stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke" />)}
-      {at !== undefined && <line x1={at * 1000} x2={at * 1000} y1="0" y2="100" stroke="currentColor" class="text-white" vector-effect="non-scaling-stroke" />}
+      {reference !== undefined && <line x1="0" x2="1000" y1={reference * 100} y2={reference * 100} stroke="currentColor" stroke-dasharray="4 4" class="text-white/30" vector-effect="non-scaling-stroke" />}
+      {lines.map(({ hue, d, area }) => area && <path d={closed(d)} fill={color(hue)} opacity="0.14" />)}
+      {lines.map(({ hue, d }) => <path d={d} fill="none" stroke={color(hue)} stroke-width={hue ? 1.75 : 1.25} stroke-linejoin="round" vector-effect="non-scaling-stroke" />)}
     </svg>
-    {at !== undefined && <span class="absolute -top-1.5 size-0 -translate-x-1/2 border-x-[5px] border-t-[6px] border-x-transparent border-t-white" style={`left:${at * 100}%`} />}
-    {
-      filters.map((f, row) => (
-        <span class:list={["absolute px-1 text-[10px] whitespace-nowrap text-(--color-green)", f.at > 0.5 && "-translate-x-full"]} style={`left:${f.at * 100}%;top:${row * 7}%`}>
-          {f.label}
-        </span>
-      ))
-    }
-    {y.map(({ at, label }) => <span class="absolute right-full mr-1.5 -translate-y-1/2 font-mono text-[10px] whitespace-nowrap text-white/50" style={`top:${at * 100}%`}>{label}</span>)}
-    {x.map(({ at, label }) => <span class:list={["absolute top-full mt-1 font-mono text-[10px] whitespace-nowrap text-white/50", at > 0.95 ? "-translate-x-full" : "-translate-x-1/2"]} style={`left:${at * 100}%`}>{label}</span>)}
+    {y.map(({ at, label }) => <span class="absolute right-full mr-2 -translate-y-1/2 font-mono text-[10px] whitespace-nowrap text-white/50" style={`top:${at * 100}%`}>{label}</span>)}
+    {x.map(({ at, label }) => <span class:list={["absolute top-full mt-1.5 font-mono text-[10px] whitespace-nowrap text-white/50", at > 0.95 ? "-translate-x-full" : at > 0 && "-translate-x-1/2"]} style={`left:${at * 100}%`}>{label}</span>)}
   </div>
 </div>

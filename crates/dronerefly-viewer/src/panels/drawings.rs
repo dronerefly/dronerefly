@@ -300,6 +300,16 @@ fn both(dark: &str, light: &str) -> String {
     out
 }
 
+/// The attitude's drawing without the values under it, closer to the aircraft and its compass: at
+/// the size of the website's, the drawing says it all
+fn without_values(svg: &str) -> String {
+    let kept = elements(svg)
+        .into_iter()
+        .filter(|e| !(e.starts_with("<text") && (e.contains(">Pitch ") || e.contains(">Gimbal "))));
+    let body: String = kept.collect();
+    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="70 10 100 82">{body}</svg>"#)
+}
+
 #[test]
 #[ignore = "reads logs out of the repository"]
 #[expect(clippy::disallowed_methods, reason = "a test writes its drawings")]
@@ -311,8 +321,10 @@ fn drawings() {
     let write = |what: &str,
                  size: [f32; 2],
                  draw: &dyn Fn(&mut egui::Ui),
-                 flat: &dyn Fn(Rect) -> Option<String>| {
-        let [dark, light] = [Theme::Dark, Theme::Light].map(|theme| svg(theme, size, draw, flat));
+                 flat: &dyn Fn(Rect) -> Option<String>,
+                 crop: &dyn Fn(&str) -> String| {
+        let [dark, light] =
+            [Theme::Dark, Theme::Light].map(|theme| crop(&svg(theme, size, draw, flat)));
         let path = Path::new(&out).join(format!("{what}.svg"));
         fs::write(path, both(&dark, &light)).unwrap();
     };
@@ -322,12 +334,14 @@ fn drawings() {
         [240.0, 130.0],
         &|ui| attitude::ui(ui, &a, at, None),
         &|rect| Some(flat::aircraft(rect, &aircraft)),
+        &without_values,
     );
     write(
         "sticks",
         [240.0, 130.0],
         &|ui| sticks::ui(ui, &a, at, StickMode::Mode2),
         &|_| None,
+        &str::to_owned,
     );
 }
 

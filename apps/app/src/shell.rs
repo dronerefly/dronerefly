@@ -355,7 +355,8 @@ const OPENS_GAP: f32 = 40.0;
 /// The height of a row of them
 const OPENS_ROW: f32 = 24.0;
 
-/// Before a flight is open: the logo, the logs the app opens, and the button to choose one
+/// Before a flight is open: the logo, the logs the app opens, and the button to choose one, then on
+/// the web the example flights. Scrolled where the window is too short for them.
 fn empty_state(app: &mut ViewerApp, ui: &mut Ui) {
     // A log being opened: in the place of what the app opens
     if let Some(loading) = app.loading.clone() {
@@ -367,10 +368,21 @@ fn empty_state(app: &mut ViewerApp, ui: &mut Ui) {
             return;
         }
     }
-    let rect = ui.available_rect_before_wrap();
-    let painter = ui.painter().clone();
+    egui::ScrollArea::vertical()
+        .auto_shrink(false)
+        .show(ui, |ui| welcome(app, ui));
+}
+
+/// What [`empty_state`] shows, at the middle of the room there is, or as tall as it needs
+fn welcome(app: &mut ViewerApp, ui: &mut Ui) {
+    /// Over and under it all, where it is scrolled
+    const MARGIN: f32 = 24.0;
+    /// Between the button and the examples
+    #[cfg(target_arch = "wasm32")]
+    const EXAMPLES_GAP: f32 = 44.0;
+    let room = ui.available_size();
     // Two columns where they fit, else one
-    let columns = if rect.width() >= 2.0 * OPENS_COLUMN + OPENS_GAP + 64.0 {
+    let columns = if room.x >= 2.0 * OPENS_COLUMN + OPENS_GAP + 64.0 {
         2
     } else {
         1
@@ -382,6 +394,11 @@ fn empty_state(app: &mut ViewerApp, ui: &mut Ui) {
     );
     let (logo, title, subtitle, button) = (64.0, 26.0, 20.0, theme::CONTROL_HEIGHT);
     let height = logo + 18.0 + title + 4.0 + subtitle + 28.0 + grid.y + 28.0 + button;
+    #[cfg(target_arch = "wasm32")]
+    let height = height + EXAMPLES_GAP + crate::examples::height(room.x);
+    let size = Vec2::new(room.x, room.y.max(height + 2.0 * MARGIN));
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let painter = ui.painter().clone();
     let center_x = rect.center().x;
     let mut y = rect.center().y - height / 2.0;
 
@@ -447,6 +464,19 @@ fn empty_state(app: &mut ViewerApp, ui: &mut Ui) {
             app.pick();
         }
     });
+
+    #[cfg(target_arch = "wasm32")]
+    if app.loading.is_none() {
+        let top = button.bottom() + EXAMPLES_GAP;
+        let rect = rect.with_min_y(top);
+        let units = app.content.viewer.settings().units;
+        let link = app.examples.ui(ui, rect, units).and_then(|example| {
+            crate::files::Link::beside(&format!("examples/{}.refly", example.id))
+        });
+        if let Some(link) = link {
+            app.open_link(link);
+        }
+    }
 }
 
 /// While files are dragged over the window

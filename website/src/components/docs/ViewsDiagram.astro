@@ -6,10 +6,9 @@
 // the space beside it in a box of 100 × 100, leave from the parts wherever the window's size.
 import Logo from "../Logo.astro";
 import flights from "../../data/flights.json";
-import suite from "../../data/suite.json";
 
-const flight = flights.df082;
-const height = suite.charts[0].lines[0].d;
+const flight = flights.foothills;
+const height = flight.charts.height.d;
 
 // The flight modes as the states view draws them, in the colors the home gives them: each one's share of
 // the flight, in percents

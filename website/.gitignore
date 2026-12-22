@@ -1,7 +1,11 @@
 node_modules
 dist
 .astro
-# Copied by scripts/prepare.mjs from the crates
+# Copied by scripts/prepare.mjs from the crates and the app
 public/viewer
 public/fonts
 public/convert
+public/flights/LICENSE-VTO.txt
+public/flights/foothills.refly
+public/flights/rockies.refly
+public/flights/plains.refly

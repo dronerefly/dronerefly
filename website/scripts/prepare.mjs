@@ -1,7 +1,8 @@
 // Copies into public/ what the site takes from the crates, so that it shows the viewer and the fonts
-// of the same commit: the app's fonts, and the packages of the viewer and of the conversions.
+// of the same commit: the app's fonts, its example flights, and the packages of the viewer and of the
+// conversions.
 
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const site = fileURLToPath(new URL("..", import.meta.url));
@@ -10,6 +11,13 @@ const crates = `${site}../crates`;
 mkdirSync(`${site}public/fonts`, { recursive: true });
 for (const file of ["Inter-Variable.ttf", "GeistMono-Variable.ttf", "Inter-OFL.txt", "GeistMono-OFL.txt"]) {
   cpSync(`${crates}/dronerefly-viewer/assets/fonts/${file}`, `${site}public/fonts/${file}`);
+}
+
+// The home's flight is one of the app's examples, and the docs' the first
+const examples = `${site}../apps/app/assets/examples`;
+mkdirSync(`${site}public/flights`, { recursive: true });
+for (const file of readdirSync(examples)) {
+  if (file.endsWith(".refly") || file.startsWith("LICENSE")) cpSync(`${examples}/${file}`, `${site}public/flights/${file}`);
 }
 
 // The packages of the crates, when they were built (`node build.mjs` in each): the tour and the docs'

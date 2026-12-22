@@ -3,7 +3,7 @@ import { createViewer, type AttitudeOptions } from "@dronerefly/viewer";
 const viewer = await createViewer();
 const attitude = viewer.createView("attitude", document.querySelector<HTMLCanvasElement>("#attitude")!);
 
-const file = await fetch("/flights/df082.refly");
+const file = await fetch("/flights/foothills.refly");
 const flight = await viewer.open(await file.arrayBuffer());
 
 // The shape the log tells, or another: null is the log's

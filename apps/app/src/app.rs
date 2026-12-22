@@ -15,7 +15,7 @@ use serde_json::json;
 use crate::content::{Content, State};
 use crate::key::{self, Key};
 use crate::settings::{Action, KeyState, Settings};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(test, not(target_arch = "wasm32")))]
 use crate::workspaces::{Tab, Workspaces};
 use crate::{files, flights, shell};
 
@@ -103,6 +103,9 @@ pub struct ViewerApp {
     /// The dialog that asks for the web address of a log
     #[cfg(target_arch = "wasm32")]
     pub open_url: crate::open_url::OpenUrl,
+    /// The flights to try the app with, while none is open
+    #[cfg(target_arch = "wasm32")]
+    pub examples: crate::examples::Examples,
     /// Why the last log didn't open, in a dialog until read
     pub open_failed: Option<String>,
     jobs: Jobs<Done>,
@@ -149,7 +152,7 @@ fn launch_map(mut map: MapSources) -> MapSources {
 }
 
 /// The tabs of every workspace: the one a capture shows depends on its flight
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(test, not(target_arch = "wasm32")))]
 fn every_tab(workspaces: &mut Workspaces) -> impl Iterator<Item = &mut Tab> {
     (workspaces.list_mut().iter_mut()).flat_map(|workspace| &mut workspace.tabs)
 }
@@ -296,6 +299,8 @@ impl ViewerApp {
             key_needed: None,
             #[cfg(target_arch = "wasm32")]
             open_url: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            examples: crate::examples::Examples::new(&cc.egui_ctx),
             open_failed: None,
             jobs: Jobs::new(&cc.egui_ctx),
             open_at: None,

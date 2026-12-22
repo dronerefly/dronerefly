@@ -5,6 +5,8 @@ mod app;
 mod content;
 mod default_tabs;
 mod docking;
+#[cfg(any(target_arch = "wasm32", test))]
+mod examples;
 mod files;
 mod flights;
 mod key;

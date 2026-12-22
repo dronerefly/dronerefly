@@ -52,6 +52,16 @@ server. Its site must let other sites read it, with the header `Access-Control-A
 An address with a `?`, a `&`, a `#` or a `%` of its own is encoded first, with
 `encodeURIComponent`. A relative address is one on the app's own site.
 
+### Example flights
+
+On the web, the empty screen shows example flights to try the app with (`src/examples.rs`). Their
+files are in `assets/examples`, fetched when they are shown or opened: a flight file, made from a
+log by `dronerefly convert <log> -o <id>.refly`, and a picture of its map, 720 × 450, cropped from
+a `VIEWER_SCREENSHOT`. The logs are of VTO Inc.'s Drone Forensics Program (`LICENSE-VTO.txt`). The
+pictures show the imagery of the USGS National Map, in the public domain, given as
+`VIEWER_IMAGERY`, on the elevation of Mapterhorn with the buildings of OpenStreetMap
+(© OpenStreetMap contributors).
+
 ### Encrypted logs on the web
 
 The web app asks no DJI key. The DJI API refuses requests whose `Origin` is another site, so the

@@ -1,8 +1,8 @@
 ---
 import flights from "../data/flights.json";
+import { tour } from "../data/tour";
 
-const f = flights.df082;
-const minutes = `${Math.floor(f.duration / 60)}:${String(Math.round(f.duration % 60)).padStart(2, "0")}`;
+const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, "0")}`;
 const map = {
   threeD: true,
   camera: "follow",
@@ -22,7 +22,7 @@ const cameras = [
 ---
 
 <section id="top" data-theme="dark" class="relative text-ink h-[78svh] max-h-[820px] min-h-[560px] overflow-hidden border-b border-white/10 bg-panel">
-  <div class="live absolute inset-0" data-view="map" data-flight="df082" data-hero data-options={JSON.stringify(map)}>
+  <div class="live absolute inset-0" data-view="map" data-hero data-options={JSON.stringify(map)}>
     <canvas aria-label="The flight replayed in 3D"></canvas>
     <!-- On the left of the page's column, across from the camera switch -->
     <div class="pointer-events-none absolute inset-x-0 top-5 flex h-10 items-center" data-loading hidden>
@@ -66,9 +66,13 @@ const cameras = [
       </dl>
     </div>
     <!-- What the map shows: the flight's place and figures, along the hero's bottom edge -->
-    <div class="mx-auto flex max-w-6xl flex-wrap justify-between gap-x-4 gap-y-1 px-5 pb-5 md:px-8">
-      <p class="caps text-white/55">Boulder, Colorado, 10 min before sunset</p>
-      <p class="caps flex gap-4 text-white/55"><span>{(f.distance / 1000).toFixed(2)} km</span><span>{minutes}</span><span>{Math.round(f.maxHeight)} m high</span></p>
-    </div>
+    {
+      tour.map(({ id, place }) => (
+        <div data-for={id} class="mx-auto flex max-w-6xl flex-wrap justify-between gap-x-4 gap-y-1 px-5 pb-5 md:px-8">
+          <p class="caps text-white/55">{place}</p>
+          <p class="caps flex gap-4 text-white/55"><span>{(flights[id].distance / 1000).toFixed(2)} km</span><span>{clock(flights[id].duration)}</span><span>{Math.round(flights[id].maxHeight)} m high</span></p>
+        </div>
+      ))
+    }
   </div>
 </section>
