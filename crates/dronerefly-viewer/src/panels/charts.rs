@@ -274,6 +274,7 @@ const GIMBAL: &[Series] = &[
     series(Channel::Gimbal(Angle::Yaw), Hue::Purple, "Yaw"),
 ];
 const STICKS: &[Series] = &[
+    series(Channel::Stick(Stick::Throttle), Hue::Amber, "Throttle"),
     series(Channel::Stick(Stick::Yaw), Hue::Pink, "Yaw"),
     series(Channel::Stick(Stick::Pitch), Hue::Green, "Pitch"),
     series(Channel::Stick(Stick::Roll), Hue::Blue, "Roll"),
