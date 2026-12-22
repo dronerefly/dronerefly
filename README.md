@@ -10,7 +10,7 @@ autopilots and the Blackbox logs of Betaflight and INAV, for aircraft with a GPS
 | Path                           | Package                 | What it is                                                     |
 |--------------------------------|-------------------------|----------------------------------------------------------------|
 | `apps/app`                     | `dronerefly-app`        | DroneRefly, the app (shown as Refly): desktop and web          |
-| `apps/cli`                     | `dronerefly-cli`        | The `dronerefly` command: `.refly`, JSON, CSV, GPX, KML, GeoJSON, Rerun |
+| `apps/cli`                     | `dronerefly-cli`        | The `dronerefly` command: logs to `.refly`, GPX, KML, GeoJSON and CSV |
 | `crates/dronerefly-viewer`     | `dronerefly-viewer`     | The viewer of a flight on egui, its views on one clock, as widgets an app embeds |
 | `crates/dronerefly-convert-js` | `@dronerefly/convert`   | Logs to `.refly`, GPX, KML, GeoJSON and CSV, in JavaScript     |
 | `crates/dronerefly-viewer-js`  | `@dronerefly/viewer`    | The viewer in JavaScript: each view of a flight in a canvas of the page, on WebGPU or WebGL 2 |

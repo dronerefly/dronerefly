@@ -3,14 +3,12 @@
 use std::cell::RefCell;
 
 use dronerefly_convert::{
-    find_local_time, needs_local_time, Error, ErrorCode, Export, Format, TimeZones,
+    find_local_time, json, needs_local_time, Error, ErrorCode, Export, Format, TimeZones,
 };
 use dronerefly_model::FlightLog;
 use serde::Serialize;
 use serde_json::Value;
 use wasm_bindgen::prelude::*;
-
-use crate::convert;
 
 thread_local! {
     /// Read once, for every flight
@@ -83,11 +81,11 @@ impl Flight {
     }
 
     pub fn meta(&self) -> JsValue {
-        to_js(&convert::meta(&self.0.meta))
+        to_js(&json::meta(&self.0.meta))
     }
 
     pub fn summary(&self) -> JsValue {
-        to_js(&convert::summary(&self.0.summary))
+        to_js(&json::summary(&self.0.summary))
     }
 
     pub fn refly(&self) -> Result<Vec<u8>, JsValue> {
@@ -131,8 +129,8 @@ pub fn export_flight(
 pub fn read_header(refly: &[u8]) -> Result<JsValue, JsValue> {
     let header = dronerefly_parquet::read_header(refly).map_err(|error| js_error(error.into()))?;
     let fields = [
-        ("meta", convert::meta(&header.meta)),
-        ("summary", convert::summary(&header.summary)),
+        ("meta", json::meta(&header.meta)),
+        ("summary", json::summary(&header.summary)),
     ];
     let fields = fields.map(|(name, value)| (name.to_owned(), value));
     Ok(to_js(&Value::Object(fields.into_iter().collect())))

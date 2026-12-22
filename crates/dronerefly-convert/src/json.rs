@@ -1,4 +1,5 @@
-//! What JavaScript is told of a flight: the keys in camel case, as it writes them.
+//! What a flight's metadata and totals are in JSON: the keys in camel case, as JavaScript writes
+//! them. The package and the CLI give the same.
 
 use dronerefly_model::{LogMeta, Summary};
 use serde_json::{Map, Value};
@@ -51,12 +52,12 @@ fn camel_key(key: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use dronerefly_convert::Log;
+    use crate::Log;
 
     use super::*;
 
     #[test]
-    fn javascript_reads_keys_in_camel_case() {
+    fn the_keys_are_in_camel_case() {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures");
         let bytes = std::fs::read(format!("{folder}/v11_spark.txt")).unwrap();
         let flight = Log::new("spark.txt", bytes).unwrap().import(None).unwrap();

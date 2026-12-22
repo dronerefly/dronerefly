@@ -6,7 +6,5 @@
 //! panic on a damaged file is then an error of the call, where it would leave a promise of ours
 //! pending for ever.
 
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-mod convert;
 #[cfg(target_arch = "wasm32")]
 mod web;

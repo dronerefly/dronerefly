@@ -1,127 +1,62 @@
 # dronerefly
 
-A command line tool to read DJI flight logs (`DJIFlightRecord_*.txt`) and export them to JSON,
-CSV, GeoJSON, KML, GPX, images and [Rerun](https://rerun.io) recordings. It supports all log versions,
-including encrypted logs (version 13+).
+The command line of DroneRefly: flight logs of DJI, ArduPilot, Betaflight, Parrot and more to a flight file (`.refly`),
+GPX, KML, GeoJSON or CSV, and what a flight holds. The conversion is the one of the app and of `@dronerefly/convert`,
+on your machine: the logs are read where they are.
 
-It is built on the [dji-log-parser](https://github.com/dronerefly/dji-log-parser) library.
-
-First time? Follow the [step-by-step guide](https://github.com/dronerefly/dji-log-parser/blob/master/docs/getting-started.md): from the log on your phone
-to the flight in the Rerun viewer.
+The documentation is at [dronerefly.com/docs/cli](https://dronerefly.com/docs/cli/).
 
 ## Installation
 
-[Download](https://github.com/dronerefly/dronerefly/releases) the binary of the latest
-release, or build it from the sources:
+Download the archive of your system from the [releases of the CLI](https://github.com/dronerefly/dronerefly/releases?q=dronerefly-cli):
+`dronerefly-universal-apple-darwin.tar.gz` for macOS, `dronerefly-x86_64-pc-windows-msvc.zip` for Windows,
+`dronerefly-x86_64-unknown-linux-musl.tar.gz` or `dronerefly-aarch64-unknown-linux-musl.tar.gz` for Linux. It holds the
+`dronerefly` program alone: put it in a folder of your `PATH`. See [the docs](https://dronerefly.com/docs/cli/#install).
+
+Or build it from the sources, with [Rust](https://rustup.rs):
 
 ```bash
 cargo install --git https://github.com/dronerefly/dronerefly dronerefly-cli
 ```
 
-## Basic usage
+## Usage
 
 ```bash
-dronerefly DJIFlightRecord.txt > frames.json
+dronerefly convert DJIFlightRecord.txt                   # DJIFlightRecord.refly, beside the log
+dronerefly convert flight.bin --to gpx,csv               # flight.gpx and flight.csv
+dronerefly convert logs/*.txt -o flights/                # a folder of .refly
+dronerefly convert flight.refly -t geojson -o -          # to the standard output
+dronerefly info DJIFlightRecord.txt                      # the aircraft, the time, the place, the totals
+dronerefly info --json logs/*.txt                        # a line of JSON a log
 ```
 
-or with an output arg:
-
-```bash
-dronerefly --output frames.json DJIFlightRecord.txt
-```
-
-The output is the list of normalized frames, about 10 per second: position, attitude, speeds,
-batteries, RC, camera, gimbal, obstacle avoidance, RTK, serial numbers and firmware versions.
-`--raw` exports the raw records instead.
-
-## Encrypted logs
-
-Logs version 13 and later need an API key to fetch their keychains from the DJI API: see
-[how to obtain one](https://github.com/dronerefly/dji-log-parser/blob/master/docs/encryption.md).
-
-```bash
-dronerefly --api-key __DJI_API_KEY__ --output frames.json DJIFlightRecord.txt
-```
-
-The API key can also be set in the `DJI_API_KEY` environment variable:
-
-```bash
-export DJI_API_KEY=__DJI_API_KEY__
-dronerefly --output frames.json DJIFlightRecord.txt
-```
-
-Keychains can be saved once fetched, to read the log again offline:
-
-```bash
-dronerefly --save-keychains keychains.json --output frames.json DJIFlightRecord.txt
-dronerefly --keychains keychains.json --csv frames.csv DJIFlightRecord.txt
-```
-
-## Exports
-
-Several exports can be written in one run:
-
-| Option | Output |
+| Format | Files read |
 |---|---|
-| `-o, --output frames.json` | Frames in JSON. Without this option, they go to stdout when no other export is given |
-| `-r, --raw` | Raw records instead of frames in the JSON output |
-| `--refly flight.refly` | The whole flight in a flight file, in Parquet: DroneRefly opens it again without keychains, DuckDB and pandas read it |
-| `-c, --csv frames.csv` | Frames in CSV, one column per field |
-| `-g, --geojson track.json` | Flight track in GeoJSON, with the details of the flight and the date and time of each position (`coordTimes`) |
-| `-k, --kml track.kml` | Flight track in KML |
-| `--gpx track.gpx` | Flight track in GPX, with the date, time and speed of each point: to geotag photos and videos, or for mapping and video overlay tools |
-| `-i, --images image%d.jpeg` | Images embedded in the log |
-| `-t, --thumbnails thumbnail%d.jpeg` | Thumbnails embedded in the log |
-| `--rrd flight.rrd` | [Rerun](https://rerun.io) recording of the flight |
-| `--rerun` | Open the flight in a Rerun viewer |
+| DJI flight record | `.txt`, encrypted from version 13 |
+| Litchi, Airdata | `.csv` |
+| DroneDeploy | `.log` |
+| Parrot | `.pud`, `.json` |
+| GUTMA | `.gutma`, `.json` |
+| ArduPilot | `.bin`, `.log` |
+| Betaflight and INAV Blackbox, with a GPS | `.bbl`, `.bfl` |
+| Refly | `.refly` |
 
-Use `%d` in the images or thumbnails option to specify a sequence.
+## Encrypted DJI logs
 
-```bash
-dronerefly --keychains keychains.json --csv frames.csv --kml track.kml --images image%d.jpeg DJIFlightRecord.txt
-```
-
-## Rerun
-
-`--rrd` writes a recording of the flight, which opens in the
-[Rerun viewer](https://rerun.io/docs/getting-started/installing-viewer) 0.43 or later, native or
-[web](https://app.rerun.io). `--rerun` opens it directly, in a viewer started from the `rerun`
-executable of the PATH.
+The DJI logs of version 13 and later are encrypted, and their keys come from the DJI API, with a key of the
+[DJI developer program](https://developer.dji.com/). Only the keys of the log are sent to DJI, never its telemetry.
 
 ```bash
-dronerefly --keychains keychains.json --rrd flight.rrd DJIFlightRecord.txt
-rerun flight.rrd
+export DJI_API_KEY=…
+dronerefly convert --keychains ~/.dronerefly/keychains DJIFlightRecord.txt
 ```
 
-![A flight in the Rerun viewer](https://github.com/dronerefly/dji-log-parser/blob/master/docs/images/rerun-flight.jpg)
+`--keychains` keeps the keys fetched in a folder, to read the logs again offline.
 
-See the [demos](../../README.md#try-it-in-your-browser) to open recordings in your browser.
-
-The recording has two timelines, `flight_time` and `time`, and a tab per topic:
-
-| Tab | Content |
-|---|---|
-| Flight | The flight in 3D with the attitude of the aircraft, the direction of its camera and the obstacles detected around it, the map with its heading, the sticks, the states of the aircraft (flight mode, automatic actions, return to home, motors, video, RTK, wind), and plots of the height and its limits, speed, attitude and distance |
-| Battery | Charge level, cells, voltage, current, temperature, capacity and remaining time, with the thresholds; on drones with two batteries, the batteries side by side, and a `Battery 1` and `Battery 2` tab |
-| Photos | The photos of the log, with the 3D cameras that took them and their places on the map (logs with photos) |
-| Controls | Sticks and gimbal |
-| Navigation | GPS, signal, altitude, height, obstacles, and the RTK precision of enterprise drones |
-| Details | Details of the log, and the tips and warnings of the app |
-
-## Advanced options
-
-- `--api-custom-department`: manually set the department of the keychains request. Without it,
-  the departments of the DJI apps are tried when the one of the log is rejected
-- `--api-custom-version`: manually set the version of the keychains request
-
-For a complete list of options, run:
-
-```bash
-dronerefly --help
-```
+Run `dronerefly convert --help` for every option.
 
 ## License
 
-dronerefly is available under the MIT license. See the [LICENSE](../../LICENSE) file for more info.
+MIT, see the [LICENSE](../../LICENSE) file. Not affiliated with or endorsed by DJI.
 
 The map of the time zones it holds is © OpenStreetMap contributors, under the [ODbL](https://opendatacommons.org/licenses/odbl/).

@@ -9,17 +9,18 @@
 
 use std::fmt;
 
-use dronerefly_import::dji::Keychains;
-use dronerefly_import::{importer_for, sha256, ImportContext, ImportError, Importer, Needs};
+pub mod json;
+
+use dronerefly_import::{importer_for, ImportContext, ImportError, Importer, Needs};
 use dronerefly_model::FlightLog;
 use dronerefly_parquet::FileError;
 
 pub use dronerefly_export::{Export, Format};
-pub use dronerefly_import::dji::KeychainsRequest;
+pub use dronerefly_import::dji::{Keychains, KeychainsRequest};
 pub use dronerefly_import::time_zone::{find_local_time, needs_local_time, TimeZones};
 #[cfg(feature = "dji-api")]
 pub use dronerefly_import::DjiApi;
-pub use dronerefly_import::{KeychainError, KeychainProvider, NoKeychains, Source};
+pub use dronerefly_import::{sha256, KeychainError, KeychainProvider, NoKeychains, Source};
 
 /// Why a log couldn't be converted, as a stable code
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

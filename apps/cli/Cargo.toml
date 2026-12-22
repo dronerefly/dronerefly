@@ -1,7 +1,7 @@
 [package]
 name = "dronerefly-cli"
 version = "0.8.0"
-description = "CLI for parsing DJI txt logs"
+description = "Flight logs of DJI, ArduPilot, Betaflight, Parrot and more to .refly, GPX, KML, GeoJSON or CSV, from the command line"
 categories.workspace = true
 authors.workspace = true
 repository.workspace = true
@@ -15,16 +15,8 @@ name = "dronerefly"
 path = "src/main.rs"
 
 [dependencies]
-chrono = { workspace = true, features = ["serde"] }
-clap = { workspace = true, features = ["derive"] }
-csv.workspace = true
-dji-log-parser.workspace = true
-dronerefly-export.workspace = true
-dronerefly-import = { workspace = true, features = ["time-zones-bundled"] }
+clap = { workspace = true, features = ["derive", "env"] }
+dronerefly-convert = { workspace = true, features = ["dji-api", "time-zones-bundled"] }
 dronerefly-model.workspace = true
-geojson.workspace = true
-img-parts.workspace = true
-kamadak-exif.workspace = true
-rerun.workspace = true
-serde = { workspace = true, features = ["derive"] }
+pollster.workspace = true
 serde_json.workspace = true

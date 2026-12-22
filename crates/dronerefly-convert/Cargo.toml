@@ -19,6 +19,7 @@ dronerefly-export.workspace = true
 dronerefly-import = { workspace = true, features = ["time-zones"] }
 dronerefly-model.workspace = true
 dronerefly-parquet = { workspace = true, features = ["read"] }
+serde_json.workspace = true
 
 [dev-dependencies]
 dronerefly-parquet = { workspace = true, features = ["read", "write"] }

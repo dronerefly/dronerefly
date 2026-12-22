@@ -1,14 +1,27 @@
 # Changelog
 
-Changes of the `dronerefly` CLI. Each version reads the logs with the `dji-log-parser` of the same version: the changes of the records, frames and details it exports are in [its changelog](https://github.com/dronerefly/dji-log-parser/blob/master/dji-log-parser/CHANGELOG.md).
+Changes of the `dronerefly` CLI. Up to 0.8.0 it read DJI logs only, with the `dji-log-parser` of the same version: the changes of the records, frames and details it exported are in [its changelog](https://github.com/dronerefly/dji-log-parser/blob/master/dji-log-parser/CHANGELOG.md).
 
 ## [Unreleased]
 
+The CLI is rebuilt on `dronerefly-convert`, the conversion of the app and of `@dronerefly/convert`: it reads every log the app opens, and writes the same files.
+
+### Breaking changes
+
+- Two commands: `dronerefly convert <LOG>...` writes a flight file (`.refly`), GPX, KML, GeoJSON or CSV beside each log, `--to` choosing the formats and `-o` a file or a folder; `dronerefly info <LOG>...` tells the aircraft, the time, the place and the totals of each flight.
+- The JSON of the frames and of the raw records (`--raw`), the images and thumbnails of the log (`--images`, `--thumbnails`) and the Rerun recording (`--rrd`, `--rerun`) are gone.
+- The CSV has the channels of the model in their units, 10 rows a second, the states as their labels, in place of the columns of the DJI frames; the GeoJSON, KML and GPX are those of the app.
+- `--api-key` is `--dji-api-key`, still read from `DJI_API_KEY`. `--keychains <DIR>` is a folder of the keys of the encrypted logs, read when there and written once fetched, in place of `--keychains <FILE>` and `--save-keychains <FILE>`. `--api-custom-department` and `--api-custom-version` are gone: the departments of the DJI apps are tried in turn.
+
 ### Added
 
-- `--refly <FILE>`, the whole flight in a flight file, in Parquet: its channels, states, events and metadata, which the app opens again without keychains, with the local time of the flight, found from its takeoff.
-- The CSV has a `CAMERA.continuesSeries` column, true when the photo of the row is in the same burst or exposure bracket as the photo before it.
-- The CSV has the `APP.status` and `APP.statusLevel` columns for the logs of the recent apps: the status bar of the app, such as "In flight", and its level, from 1 to 3, the higher the more serious.
+- The logs of Litchi and Airdata (`.csv`), DroneDeploy (`.log`), Parrot (`.pud`, `.json`), GUTMA (`.gutma`, `.json`), ArduPilot (`.bin`, `.log`), the Blackbox logs of Betaflight and INAV with a GPS (`.bbl`, `.bfl`), and flight files (`.refly`), the format found from the file's name and its first bytes.
+- Several logs in one run, their files in a folder with `-o <DIR>`: a log that can't be read is reported, the others are converted, and the exit code tells.
+- `-o -` writes the file to the standard output.
+- In CSV, `--channels` picks the channels and their order, `--rate` the rows a second (1, 10 or 50), and `--stream` a row per record of one stream.
+- `--name` names the track in GPX and KML, and `--no-serials` leaves out the serial numbers, to share a flight.
+- `info --json`, a line of JSON a log with its `meta` and `summary`, the same as `@dronerefly/convert` gives.
+- The local time of the flights whose logs don't tell it, found from their takeoff.
 
 ## [0.8.0] - 2026-12-03
 

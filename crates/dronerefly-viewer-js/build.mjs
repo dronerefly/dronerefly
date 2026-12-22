@@ -20,5 +20,5 @@ for (const font of ["Inter", "GeistMono"]) {
 
 if (process.argv.includes("--example")) {
   const log = `${here}../../tests/fixtures/v11_mavic2enterprise.txt`;
-  run("cargo", ["run", "--quiet", "-p", "dronerefly-cli", "--", log, "--refly", `${here}examples/flight.refly`]);
+  run("cargo", ["run", "--quiet", "-p", "dronerefly-cli", "--", "convert", log, "-o", `${here}examples/flight.refly`]);
 }
