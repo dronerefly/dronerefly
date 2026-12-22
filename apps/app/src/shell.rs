@@ -111,6 +111,10 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
             None => {}
         }
     }
+    #[cfg(target_arch = "wasm32")]
+    if let Some(link) = app.open_url.ui(ui.ctx()) {
+        app.open_link(link);
+    }
     if let Some(why) = &app.open_failed {
         if crate::open_failed::ui(why, ui.ctx()) {
             app.open_failed = None;
@@ -247,6 +251,15 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&FlightLog>) {
             if widgets::menu_shortcut_row(ui, Some(Icon::Open), "Open…", &open_keys).clicked() {
                 action = Some(MenuAction::Open);
             }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let keys = dronerefly_viewer::shortcut_keys(ui.ctx(), &crate::app::OPEN_URL);
+                if widgets::menu_shortcut_row(ui, Some(Icon::Globe), "Open from URL…", &keys)
+                    .clicked()
+                {
+                    action = Some(MenuAction::OpenUrl);
+                }
+            }
             if flight.is_some() {
                 let chosen = widgets::submenu_row(ui, Some(Icon::Export), "Export", |ui| {
                     ui.set_width(280.0);
@@ -276,6 +289,8 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&FlightLog>) {
         });
     match action {
         Some(MenuAction::Open) => app.pick(),
+        #[cfg(target_arch = "wasm32")]
+        Some(MenuAction::OpenUrl) => app.open_url.show(),
         Some(MenuAction::Export(format)) => app.export(format),
         Some(MenuAction::Settings) => app.open_settings(),
         Some(MenuAction::About) => app.about = true,
@@ -287,6 +302,8 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&FlightLog>) {
 enum MenuAction {
     About,
     Open,
+    #[cfg(target_arch = "wasm32")]
+    OpenUrl,
     Export(Format),
     Settings,
 }

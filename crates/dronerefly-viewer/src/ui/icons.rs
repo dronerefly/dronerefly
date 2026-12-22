@@ -62,6 +62,8 @@ pub enum Icon {
     Filter,
     /// A propeller: the motors
     Fan,
+    /// A globe, for what comes from the web
+    Globe,
 }
 
 /// Paints `icon` in the square `rect`. A translucent color is first made opaque over the panel
@@ -319,6 +321,32 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(3.5, 9.5), (20.5, 9.5)]),
             line(&[(3.5, 14.5), (20.5, 14.5)]),
             line(&[(9.5, 4.5), (9.5, 19.5)]),
+        ],
+        Icon::Globe => vec![
+            ring(12.0, 12.0, 9.0),
+            closed(&[
+                (16.0, 12.0),
+                (15.8, 14.8),
+                (15.2, 17.3),
+                (14.4, 19.3),
+                (13.2, 20.6),
+                (12.0, 21.0),
+                (10.8, 20.6),
+                (9.6, 19.3),
+                (8.8, 17.3),
+                (8.2, 14.8),
+                (8.0, 12.0),
+                (8.2, 9.2),
+                (8.8, 6.7),
+                (9.6, 4.7),
+                (10.8, 3.4),
+                (12.0, 3.0),
+                (13.2, 3.4),
+                (14.4, 4.7),
+                (15.2, 6.7),
+                (15.8, 9.2),
+            ]),
+            line(&[(3.0, 12.0), (21.0, 12.0)]),
         ],
         Icon::Info => vec![
             ring(12.0, 12.0, 9.0),

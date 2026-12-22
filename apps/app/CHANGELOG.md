@@ -158,3 +158,4 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - Radio link: the signal of the logs that don't tell the uplink from the downlink
 - Layouts: Trajectory and Controls for ArduPilot logs, Controls for Betaflight and INAV logs; a template a profile gains comes into the layouts already saved, after the one before it
 - A channel holds its last value a little past its last record, up to three of its usual intervals: at the end of a flight that another stream ends, the attitude no longer goes missing
+- Web: a log opened by its address, with Open from URL… in the app's menu (⇧⌘L) or `?url=` in the page's address, which follows the log opened so that it can be shared; downloaded by the browser straight from its site, which must allow it (CORS)

@@ -38,6 +38,20 @@ trunk serve            # http://127.0.0.1:8080
 trunk build --release --cargo-profile web-release   # the build CI checks, in dist/
 ```
 
+### Open a log from its address
+
+On the web, "Open from URL…" in the app's menu opens a log by its address, and `?url=` in the
+page's own does at launch. The page's address follows the log opened, to share it:
+
+```
+https://app.dronerefly.com/?url=https://example.com/flights/log.txt
+```
+
+The browser downloads it from its site straight into the page: it doesn't go through the app's
+server. Its site must let other sites read it, with the header `Access-Control-Allow-Origin`.
+An address with a `?`, a `&`, a `#` or a `%` of its own is encoded first, with
+`encodeURIComponent`. A relative address is one on the app's own site.
+
 ### Encrypted logs on the web
 
 The web app asks no DJI key. The DJI API refuses requests whose `Origin` is another site, so the

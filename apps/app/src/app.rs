@@ -21,7 +21,7 @@ use crate::{files, flights, shell};
 pub enum Done {
     /// The file picker closed, with a file or not
     Picked(Option<Source>),
-    /// A dropped file, or one given at launch, was read, for the load of this id
+    /// A dropped file, or one given at launch or by the page's address, was read, for the load of this id
     Read(u64, Result<Source, String>),
     /// A log was imported, or not, for the load of this id
     Opened(u64, Source, Result<flights::Opened, String>),
@@ -47,6 +47,9 @@ pub struct Loading {
     pub id: u64,
     pub name: Option<String>,
     pub step: &'static str,
+    /// Its web address, for a log opened by it
+    #[cfg(target_arch = "wasm32")]
+    pub link: Option<String>,
 }
 
 /// Where the viewer's state is saved
@@ -58,6 +61,12 @@ const MAPBOX_KEY: &str = "mapbox_token";
 /// [`shortcut_tip`], in the system's way
 pub const OPEN: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
+/// Opens a log by its web address
+#[cfg(target_arch = "wasm32")]
+pub const OPEN_URL: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
+    egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+    egui::Key::L,
+);
 /// The usual shortcut of an app's settings
 pub const SETTINGS: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Comma);
@@ -87,6 +96,9 @@ pub struct ViewerApp {
     opening_without_key: bool,
     /// The dialog of the log that waits: why, or none when no key is set
     pub key_needed: Option<Option<String>>,
+    /// The dialog that asks for the web address of a log
+    #[cfg(target_arch = "wasm32")]
+    pub open_url: crate::open_url::OpenUrl,
     /// Why the last log didn't open, in a dialog until read
     pub open_failed: Option<String>,
     jobs: Jobs<Done>,
@@ -288,6 +300,8 @@ impl ViewerApp {
             opening_without_key: false,
             title_bar: crate::window::TitleBar::default(),
             key_needed: None,
+            #[cfg(target_arch = "wasm32")]
+            open_url: Default::default(),
             open_failed: None,
             jobs: Jobs::new(&cc.egui_ctx),
             open_at: None,
@@ -307,6 +321,8 @@ impl ViewerApp {
                 .spawn(async { Done::KeyLoaded(key::load_from_environment().await) });
             return app;
         }
+        #[cfg(target_arch = "wasm32")]
+        app.open_linked();
         if key::OWN {
             app.jobs.spawn(async { Done::KeyLoaded(key::load().await) });
         }
@@ -385,6 +401,27 @@ impl ViewerApp {
             self.open(source);
             self.at_step("Fetching the keys of the log");
         }
+    }
+
+    /// Opens the log of the page's `?url=`, if any
+    #[cfg(target_arch = "wasm32")]
+    fn open_linked(&mut self) {
+        match files::linked() {
+            Some(Ok(link)) => self.open_link(link),
+            Some(Err(error)) => self.open_failed = Some(error),
+            None => {}
+        }
+    }
+
+    /// Downloads a log by its web address, then opens it
+    #[cfg(target_arch = "wasm32")]
+    pub fn open_link(&mut self, link: files::Link) {
+        let id = self.start_loading(Some(link.name.clone()), "Downloading the file");
+        if let Some(loading) = &mut self.loading {
+            loading.link = Some(link.url.clone());
+        }
+        self.jobs
+            .spawn(async move { Done::Read(id, files::download(link).await) });
     }
 
     /// `VIEWER_OPEN` (a log), `VIEWER_AT` (seconds), `VIEWER_ZOOM` (the map nearer or farther
@@ -496,6 +533,8 @@ impl ViewerApp {
             id: self.loads,
             name,
             step,
+            #[cfg(target_arch = "wasm32")]
+            link: None,
         });
         self.loads
     }
@@ -531,9 +570,13 @@ impl ViewerApp {
     }
 
     fn opened(&mut self, source: Source, opened: Result<flights::Opened, String>) {
+        #[cfg(target_arch = "wasm32")]
+        let link = self.loading.take().and_then(|loading| loading.link);
         self.loading = None;
         match opened {
             Ok(flights::Opened::Flight(flight)) => {
+                #[cfg(target_arch = "wasm32")]
+                files::show_link(link.as_deref());
                 self.workspace.viewer.session.set_flight(flight);
                 self.flight_name = Some(source.name);
                 if let Some(t) = self.open_at.take() {
@@ -574,7 +617,15 @@ impl ViewerApp {
             Ok(Done::Picked(None)) => {}
             // The end of a load cancelled or replaced since: let go
             Ok(Done::Read(id, _) | Done::Opened(id, ..)) if !self.is_loading(id) => {}
-            Ok(Done::Read(_, Ok(source))) => self.open(source),
+            Ok(Done::Read(_, Ok(source))) => {
+                #[cfg(target_arch = "wasm32")]
+                let link = self.loading.take().and_then(|loading| loading.link);
+                self.open(source);
+                #[cfg(target_arch = "wasm32")]
+                if let Some(loading) = &mut self.loading {
+                    loading.link = link;
+                }
+            }
             Ok(Done::Read(_, Err(error))) => {
                 self.loading = None;
                 self.open_failed = Some(error);
@@ -703,6 +754,10 @@ impl ViewerApp {
         }
         if ctx.input_mut(|i| i.consume_shortcut(&OPEN)) {
             self.pick();
+        }
+        #[cfg(target_arch = "wasm32")]
+        if ctx.input_mut(|i| i.consume_shortcut(&OPEN_URL)) {
+            self.open_url.show();
         }
         if ctx.input_mut(|i| i.consume_shortcut(&SETTINGS)) {
             self.open_settings();

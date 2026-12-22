@@ -66,4 +66,4 @@ raw-window-handle.workspace = true
 js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
-web-sys = { workspace = true, features = ["Document", "Element", "HtmlCanvasElement", "Storage", "Window"] }
+web-sys = { workspace = true, features = ["Document", "Element", "History", "HtmlCanvasElement", "Location", "Storage", "Url", "UrlSearchParams", "Window"] }
