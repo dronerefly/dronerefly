@@ -16,6 +16,6 @@
   "ratelimits": [
     { "name": "RELAY_LIMIT", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } }
   ],
-  // The requests carry the users' API keys
+  // What the users open is theirs: nothing is kept
   "observability": { "enabled": false }
 }

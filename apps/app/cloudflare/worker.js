@@ -2,8 +2,7 @@
 // site and so can't be asked by a page. Every other path is a file of the web build, served
 // without running this.
 //
-// The key is the user's when they set one, else the secret DJI_API_KEY, which never leaves here but
-// for DJI. Never log a request.
+// The key is the secret DJI_API_KEY, which never leaves here but for DJI.
 
 const DJI = "https://dev.dji.com/openapi/v1/flight-records/keychains";
 const PATH = "/dji-api/keychains";
@@ -18,9 +17,7 @@ export default {
     // Browsers set it and pages can't: keeps other sites from using the relay
     if (request.headers.get("Sec-Fetch-Site") !== "same-origin") return refuse(403);
 
-    // Without either, the app asks the user for a key
-    const key = request.headers.get("Api-Key") || env.DJI_API_KEY;
-    if (!key) return refuse(401);
+    if (!env.DJI_API_KEY) return refuse(503);
     if (Number(request.headers.get("Content-Length")) > MAX_BYTES) return refuse(413);
 
     const address = request.headers.get("CF-Connecting-IP") ?? "unknown";
@@ -35,7 +32,7 @@ export default {
       // Only these headers: the browser's Origin is what DJI refuses
       answer = await fetch(DJI, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Api-Key": key },
+        headers: { "Content-Type": "application/json", "Api-Key": env.DJI_API_KEY },
         body,
         // The key goes to this address only
         redirect: "manual",

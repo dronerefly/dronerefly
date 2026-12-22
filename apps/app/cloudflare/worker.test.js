@@ -6,7 +6,7 @@ import worker from "./worker.js";
 const MAX_BYTES = 1024 * 1024;
 const URL = "https://app.dronerefly.com/dji-api/keychains";
 const HEADERS = {
-  "Api-Key": "secret",
+  "Api-Key": "",
   "Content-Type": "application/json",
   "Sec-Fetch-Site": "same-origin",
   "CF-Connecting-IP": "192.0.2.1",
@@ -30,7 +30,7 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-function ask({ url = URL, method = "POST", headers = {}, body = "{}", allowed = true, secret } = {}) {
+function ask({ url = URL, method = "POST", headers = {}, body = "{}", allowed = true, secret = "secret" } = {}) {
   const all = Object.entries({ ...HEADERS, ...headers }).filter(([, value]) => value != null);
   const request = new Request(url, { method, headers: all, body: method === "GET" ? null : body });
   const limiter = { limit: async () => ({ success: allowed }) };
@@ -50,16 +50,6 @@ test("passes on the request with the key, without the browser's headers", async 
   assert.equal(new TextDecoder().decode(sent[0].body), '{"version":14}');
 });
 
-test("uses its own key only for those who have none", async () => {
-  // The app sends an empty one
-  for (const none of [null, ""]) await ask({ headers: { "Api-Key": none }, secret: "shared" });
-  await ask({ secret: "shared" });
-  assert.deepEqual(
-    sent.map(({ headers }) => headers["Api-Key"]),
-    ["shared", "shared", "secret"],
-  );
-});
-
 test("gives back DJI's refusal of a key as it is", async () => {
   const refusal = '{"result":{"code":403,"msg":"invalid open_api app_key"}}';
   answer = () => new Response(refusal, { status: 403 });
@@ -74,7 +64,7 @@ test("asks DJI nothing for the requests it refuses", async () => {
     [405, { method: "GET" }],
     [403, { headers: { "Sec-Fetch-Site": "cross-site" } }],
     [403, { headers: { "Sec-Fetch-Site": null } }],
-    [401, { headers: { "Api-Key": null } }],
+    [503, { secret: "" }],
     [413, { body: "x".repeat(MAX_BYTES + 1) }],
     [413, { headers: { "Content-Length": String(MAX_BYTES + 1) } }],
     [429, { allowed: false }],

@@ -1,6 +1,5 @@
-//! Where the user's DJI API key is kept: the system keychain on the desktop, the browser's local
-//! storage on the web (their own key, in their own browser). On the desktop, `DJI_API_KEY` is
-//! read when the keychain has none, as the CLI does.
+//! Where the user's DJI API key is kept: the system keychain, else `DJI_API_KEY` is read, as the
+//! CLI does. On the desktop only: the web app asks no key, its server has one.
 //!
 //! A debug build keeps it in a file only the user can read instead: each build is a new binary,
 //! which macOS's keychain would ask the user to allow again on every run.
@@ -9,25 +8,29 @@
 //! is kept, nowhere else: never in a command, a log or a message.
 
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
-use dronerefly_convert::DjiApi;
+use dronerefly_convert::{DjiApi, KeychainProvider, NoKeychains};
 
-/// Where the keys of a log are asked for. The DJI API sends no CORS headers, so browsers refuse
-/// its answers: the web build asks its own server, which forwards (`trunk serve` does it with the
-/// proxy of Trunk.toml).
+/// Where the keys of a log are asked for. The DJI API refuses the pages of other sites: the web
+/// build asks its own server, which forwards with its key (`cloudflare/worker.js`).
 #[cfg(not(target_arch = "wasm32"))]
 pub const ENDPOINT: &str = "https://dev.dji.com/openapi/v1/flight-records/keychains";
 #[cfg(target_arch = "wasm32")]
 pub const ENDPOINT: &str = "/dji-api/keychains";
 
-/// Whether the server at [`ENDPOINT`] may have a key of its own, for those who set none. The web
-/// build only: on the desktop, DJI is asked directly, with the user's key.
-pub const SHARED: bool = cfg!(target_arch = "wasm32");
+/// Whether the user gives the key: on the desktop. On the web, the server at [`ENDPOINT`] has it.
+pub const OWN: bool = cfg!(not(target_arch = "wasm32"));
 
-/// The keys of the logs, asked without a key: the server adds its own
-pub fn shared() -> DjiApi {
-    DjiApi::new("").with_endpoint(ENDPOINT)
+/// What gives the keys of the logs before the user's key is read: nothing, or the server
+pub fn first_keychains() -> Arc<dyn KeychainProvider> {
+    if OWN {
+        Arc::new(NoKeychains)
+    } else {
+        // The server adds the key
+        Arc::new(DjiApi::new("").with_endpoint(ENDPOINT))
+    }
 }
 
 /// What DJI said of a key
@@ -41,17 +44,10 @@ pub enum Check {
 
 /// Where the key came from
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "desktop only"))]
 pub enum Stored {
-    #[cfg_attr(
-        all(target_arch = "wasm32", not(test)),
-        expect(dead_code, reason = "desktop only")
-    )]
     Keychain,
-    #[cfg_attr(not(target_arch = "wasm32"), expect(dead_code, reason = "web only"))]
-    Browser,
-    #[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "desktop only"))]
     Environment,
-    #[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "desktop only"))]
     DebugFile,
 }
 
@@ -59,7 +55,6 @@ impl fmt::Display for Stored {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Stored::Keychain => "the system keychain",
-            Stored::Browser => "this browser",
             Stored::Environment => "the DJI_API_KEY variable",
             Stored::DebugFile => "a file of the debug build",
         })
@@ -226,41 +221,21 @@ mod store {
     }
 }
 
+/// The web has no key of the user's: see [`OWN`]
 #[cfg(target_arch = "wasm32")]
 mod store {
     use super::{Key, Stored};
 
-    const ITEM: &str = "com.dronerefly.app.dji-api-key";
-
-    fn storage() -> Result<web_sys::Storage, String> {
-        web_sys::window()
-            .and_then(|window| window.local_storage().ok().flatten())
-            .ok_or_else(|| "this browser keeps no local storage".to_owned())
-    }
-
     pub fn load() -> Result<Option<Key>, String> {
-        let value = storage()?
-            .get_item(ITEM)
-            .map_err(|_| "could not read the local storage".to_owned())?;
-        Ok(value
-            .and_then(|value| super::clean(&value))
-            .map(|value| Key {
-                value,
-                stored: Stored::Browser,
-            }))
+        Ok(None)
     }
 
-    pub fn save(value: &str) -> Result<Stored, String> {
-        storage()?
-            .set_item(ITEM, value)
-            .map_err(|_| "could not write to the local storage".to_owned())?;
-        Ok(Stored::Browser)
+    pub fn save(_value: &str) -> Result<Stored, String> {
+        Err("the web app keeps no key".to_owned())
     }
 
     pub fn remove() -> Result<(), String> {
-        storage()?
-            .remove_item(ITEM)
-            .map_err(|_| "could not remove the key from the local storage".to_owned())
+        Ok(())
     }
 }
 
@@ -289,8 +264,7 @@ pub async fn check(value: &str) -> Check {
     }
 }
 
-/// A 403 refuses the key only with DJI's own answer: an empty one comes from a relay that DJI
-/// turned away, before it looked at the key
+/// A 403 refuses the key only with DJI's own answer: an empty one came before it looked at the key
 fn verdict(status: u16, body: &[u8]) -> Check {
     let code = serde_json::from_slice::<serde_json::Value>(body)
         .ok()
@@ -327,7 +301,7 @@ mod tests {
         assert_eq!(verdict(403, refused), Check::Refused);
         let accepted = br#"{"result":{"code":2,"msg":"invalid version"}}"#;
         assert_eq!(verdict(200, accepted), Check::Accepted);
-        // A relay turned away by DJI says nothing of the key
+        // Turned away before DJI looked at the key
         assert!(matches!(verdict(403, b""), Check::Unknown(_)));
         assert!(matches!(verdict(502, b"Bad Gateway"), Check::Unknown(_)));
     }

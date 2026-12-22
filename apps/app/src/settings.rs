@@ -1,7 +1,7 @@
 //! The settings window: a page per subject, chosen in a sidebar. General: the theme, the units,
 //! the serial numbers hidden and the layouts. Map: the world far out on the globe or flat, the
 //! hints over it and the Mapbox token, whose imagery, map and buildings it shows in place of the
-//! viewer's own. DJI API key: what opens the encrypted logs.
+//! viewer's own. DJI API key: what opens the encrypted logs, on the desktop only.
 
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
 
@@ -50,10 +50,14 @@ impl Page {
 }
 
 /// The pages under their headings, in the sidebar
-const SIDEBAR: [(&str, &[Page]); 2] = [
-    ("Preferences", &[Page::General, Page::Map]),
-    ("Logs", &[Page::Key]),
-];
+const SIDEBAR: &[(&str, &[Page])] = if key::OWN {
+    &[
+        ("Preferences", &[Page::General, Page::Map]),
+        ("Logs", &[Page::Key]),
+    ]
+} else {
+    &[("Preferences", &[Page::General, Page::Map])]
+};
 
 #[derive(Default)]
 pub struct Settings {
@@ -247,7 +251,7 @@ fn sidebar(ui: &mut Ui, rect: Rect, page: &mut Page) {
             .layout(Layout::top_down(Align::Min)),
     );
     ui.spacing_mut().item_spacing.y = 2.0;
-    for (heading, pages) in SIDEBAR {
+    for &(heading, pages) in SIDEBAR {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.add_space(8.0);
@@ -479,23 +483,14 @@ fn key_page(ui: &mut Ui, settings: &mut Settings, key: &KeyState, busy: bool) ->
     let mut action = None;
     group(ui, "Encrypted logs", |ui| {
         let text = |text: &str| egui::RichText::new(text).color(theme::ink_2());
-        let (need, own) = if key::SHARED {
-            (
-                "Flight logs from recent DJI apps are encrypted. To open one, Refly's server asks \
-                 DJI for its keys. The log itself stays in this browser.",
-                "You can use your own DJI App Key instead. To get one for free, create an app of \
-                 type Open API on DJI Developer, then copy its App Key.",
-            )
-        } else {
-            (
-                "Flight logs from recent DJI apps are encrypted and need a DJI App Key to open.",
-                "To get one for free, create an app of type Open API on DJI Developer, then copy \
-                 its App Key.",
-            )
-        };
-        ui.label(text(need));
+        ui.label(text(
+            "Flight logs from recent DJI apps are encrypted and need a DJI App Key to open.",
+        ));
         ui.add_space(8.0);
-        ui.label(text(own));
+        ui.label(text(
+            "To get one for free, create an app of type Open API on DJI Developer, then copy \
+             its App Key.",
+        ));
         ui.add_space(4.0);
         ui.hyperlink_to(
             egui::RichText::new("Open DJI Developer").color(theme::accent()),
@@ -505,7 +500,7 @@ fn key_page(ui: &mut Ui, settings: &mut Settings, key: &KeyState, busy: bool) ->
     group(ui, "App Key", |ui| {
         if let KeyState::Set(stored) = key {
             // Only a key the viewer kept is the viewer's to remove
-            let removable = matches!(stored, Stored::Keychain | Stored::Browser);
+            let removable = matches!(stored, Stored::Keychain);
             if set_line(ui, "App Key set", removable.then_some("Remove")) {
                 action = Some(Action::Remove);
             }

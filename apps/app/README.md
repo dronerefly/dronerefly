@@ -40,24 +40,25 @@ trunk build --release --cargo-profile web-release   # the build CI checks, in di
 
 ### Encrypted logs on the web
 
-The DJI API sends no CORS headers, so a browser can't read its answers. The web build asks
-`/dji-api/keychains` on its own server, which forwards to
-`https://dev.dji.com/openapi/v1/flight-records/keychains`: `trunk serve` does it with the proxy
-of `Trunk.toml`. The DJI API also refuses requests whose `Origin` is another site, so that local
-relay gives the API's own origin. A deployment needs the same forwarding, without the browser's
-`Origin`: the worker below, or a reverse proxy. On the desktop, the viewer calls the DJI API
-directly.
+The web app asks no DJI key. The DJI API refuses requests whose `Origin` is another site, so the
+web build asks `/dji-api/keychains` on its own server, which adds its key and forwards to
+`https://dev.dji.com/openapi/v1/flight-records/keychains`, without the browser's `Origin`. The log
+stays in the browser. On the desktop, the viewer calls the DJI API directly, with the user's key.
+
+With `trunk serve`, run that relay beside it. Its key is in `cloudflare/.dev.vars`, which git
+ignores, as `DJI_API_KEY=…`:
+
+```sh
+cd apps/app/cloudflare
+npm run relay
+```
 
 ### Deploy on Cloudflare
 
 `cloudflare/` holds the deployment of app.dronerefly.com: the files of `dist/`, and a worker that
 runs only for `/dji-api/keychains`. It answers the app's own pages only, limits the requests per
-address, and keeps neither the key nor the request.
-
-Those who set no key in the settings use the worker's, its secret `DJI_API_KEY`, set once with
-`npx wrangler@4 secret put DJI_API_KEY`. Without this secret, the app asks each user for their own
-key. It serves the web app only: on the desktop, everyone uses their own key. To try it with `npm
-run dev`, put `DJI_API_KEY=…` in `cloudflare/.dev.vars`, which git ignores.
+address, and keeps nothing of them. Its key is its secret `DJI_API_KEY`, set once with
+`npx wrangler@4 secret put DJI_API_KEY`: without it, the encrypted logs don't open.
 
 ```sh
 cd apps/app
