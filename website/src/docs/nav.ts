@@ -121,14 +121,34 @@ export const SECTIONS: Section[] = [
   },
 ];
 
+/** The guides, for the pilots who use the app: apart from the docs, with a sidebar of their own */
+export const GUIDES = {
+  label: "Guides",
+  groups: [
+    {
+      label: "Getting started",
+      links: [
+        { href: "/guides/get-your-log/", label: "Get your flight log" },
+        { href: "/guides/first-flight/", label: "Replay your first flight" },
+      ],
+    },
+    {
+      label: "Understand a flight",
+      links: [{ href: "/guides/crash-analysis/", label: "Crash analysis" }],
+    },
+  ] as Group[],
+};
+
 /** The tab a page is in */
-export function sectionOf(path: string) {
+export function sectionOf(path: string): { label: string; groups: Group[] } | undefined {
+  if (path.startsWith("/guides/")) return GUIDES;
   return SECTIONS.find((section) => section.groups.some((group) => group.links.some((link) => link.href === path)));
 }
 
-/** The pages before and after this one, across the tabs */
+/** The pages before and after this one, across the tabs, or among the guides */
 export function neighbors(path: string) {
-  const links = SECTIONS.flatMap((section) => section.groups.flatMap((group) => group.links));
+  const sections: { groups: Group[] }[] = path.startsWith("/guides/") ? [GUIDES] : SECTIONS;
+  const links = sections.flatMap((section) => section.groups.flatMap((group) => group.links));
   const at = links.findIndex((link) => link.href === path);
   return { previous: at > 0 ? links[at - 1] : null, next: at >= 0 ? (links[at + 1] ?? null) : null };
 }

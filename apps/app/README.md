@@ -62,6 +62,9 @@ pictures show the imagery of the USGS National Map, in the public domain, given 
 `VIEWER_IMAGERY`, on the elevation of Mapterhorn with the buildings of OpenStreetMap
 (© OpenStreetMap contributors).
 
+`tip-over.refly`, of the same program (DF003, without its serial numbers), isn't on the empty screen: the
+site's guide "Crash analysis" opens it with `?url=examples/tip-over.refly`.
+
 ### Encrypted logs on the web
 
 The web app asks no DJI key. The DJI API refuses requests whose `Origin` is another site, so the

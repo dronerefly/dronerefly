@@ -4,11 +4,12 @@ import type { Group } from "../../docs/nav";
 interface Props {
   groups: Group[];
   path: string;
+  label?: string;
 }
-const { groups, path } = Astro.props;
+const { groups, path, label = "Docs" } = Astro.props;
 ---
 
-<nav aria-label="Docs" class="docs-groups">
+<nav aria-label={label} class="docs-groups">
   {
     groups.map((group) => (
       <div>

@@ -1,0 +1,7 @@
+---
+// A link of a guide's text: one out of the site opens in a new tab, so that the guide stays there
+const { href = "", ...rest } = Astro.props;
+const out = /^https?:/.test(href) && { target: "_blank", rel: "noopener" };
+---
+
+<a href={href} {...rest} {...out}><slot /></a>

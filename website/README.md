@@ -24,3 +24,6 @@ npm run build    # the same, then the static site in dist/
 - **The tour** is `src/scripts/tour.ts`: each `.live[data-view]` element becomes a view of its flight,
   made when it comes near the screen; the sticky timeline drives the flight.
 - **The tokens** of `src/styles/global.css` are those of the app (`crates/dronerefly-viewer/src/theme.rs`).
+- **The guides** (`/guides`) are for pilots, step by step, in `src/content/guides`; their order is `GUIDES` in
+  `src/docs/nav.ts`. Their pictures, in `public/guides`, are taken from the web app of `apps/app/dist` by
+  `npm run guides`, with Chrome or another browser made on Chromium: take them again when the app changes.

@@ -10,8 +10,9 @@ interface Props {
   title: string;
   description: string;
   headings: MarkdownHeading[];
-  /** The file the page is written in, from the repository's root */
-  source: string;
+  /** The file the page is written in, from the repository's root: none for the guides, whose readers
+   * don't write code */
+  source?: string;
 }
 const { title, description, headings, source } = Astro.props;
 
@@ -20,18 +21,19 @@ const section = sectionOf(path);
 const groups = section?.groups ?? [];
 const { previous, next } = neighbors(path);
 const toc = headings.filter((heading) => heading.depth === 2 || heading.depth === 3);
-const edit = `https://github.com/dronerefly/dronerefly/edit/main/${source}`;
+const edit = source && `https://github.com/dronerefly/dronerefly/edit/main/${source}`;
+const guide = path.startsWith("/guides/");
 ---
 
-<Base title={`${title} | DroneRefly docs`} description={description}>
+<Base title={`${title} | DroneRefly ${guide ? "guides" : "docs"}`} description={description}>
   <Nav wide />
   <div class="mx-auto grid max-w-[90rem] px-5 md:px-8 lg:grid-cols-[14rem_minmax(0,1fr)] lg:gap-12 xl:grid-cols-[14rem_minmax(0,1fr)_12rem]">
     <aside class="docs-sidebar">
       <details class="lg:hidden">
         <summary class="caps flex h-12 cursor-pointer items-center text-white/70">Menu</summary>
-        <div class="pb-6"><Sidebar groups={groups} path={path} /></div>
+        <div class="pb-6"><Sidebar groups={groups} path={path} label={section?.label} /></div>
       </details>
-      <div class="hidden lg:block"><Sidebar groups={groups} path={path} /></div>
+      <div class="hidden lg:block"><Sidebar groups={groups} path={path} label={section?.label} /></div>
     </aside>
 
     <main class="min-w-0 pb-20 pt-8 lg:pt-12" data-pagefind-body>
@@ -42,10 +44,14 @@ const edit = `https://github.com/dronerefly/dronerefly/edit/main/${source}`;
         <slot />
       </div>
 
-      <div class="mt-16 flex flex-wrap gap-x-6 gap-y-2 border-t border-white/10 pt-6 text-[13px] text-white/55">
-        <a href={edit} target="_blank" rel="noopener" class="hover:text-white">Edit this page on GitHub</a>
-      </div>
-      <nav aria-label="Previous and next" class="mt-6 grid gap-3 sm:grid-cols-2">
+      {
+        edit && (
+          <div class="mt-16 flex flex-wrap gap-x-6 gap-y-2 border-t border-white/10 pt-6 text-[13px] text-white/55">
+            <a href={edit} target="_blank" rel="noopener" class="hover:text-white">Edit this page on GitHub</a>
+          </div>
+        )
+      }
+      <nav aria-label="Previous and next" class:list={["grid gap-3 sm:grid-cols-2", edit ? "mt-6" : "mt-16"]}>
         {
           previous && (
             <a href={previous.href} class="docs-pager">

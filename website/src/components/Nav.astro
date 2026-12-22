@@ -9,9 +9,11 @@ interface Props {
 const { wide = false } = Astro.props;
 const current = Astro.url.pathname;
 
-// Pages only, the same on every page: the home is the app's, read by scrolling. Docs opens, on hover or
+// Pages only, the same on every page: the home is the app's, read by scrolling. The guides come first, for
+// the pilots; the docs are for developers. Docs opens, on hover or
 // focus, the menu of the docs' parts: the tools, then what to build with.
 const inDocs = current.startsWith("/docs/");
+const inGuides = current.startsWith("/guides");
 ---
 
 <header class="sticky top-0 z-30 border-b border-white/10 bg-chrome/85 backdrop-blur">
@@ -20,6 +22,7 @@ const inDocs = current.startsWith("/docs/");
       <Logo size={28} />DroneRefly
     </a>
     <nav class="hidden h-full flex-1 items-center gap-6 text-sm text-white/70 md:flex">
+      <a href="/guides/" class:list={["hover:text-white", inGuides && "text-white"]}>Guides</a>
       <div class="nav-menu group relative flex h-full items-center">
         <a href="/docs/" aria-haspopup="true" class:list={["flex items-center gap-1 hover:text-white group-focus-within:text-white", inDocs && "text-white"]}>
           Docs<svg viewBox="0 0 16 16" class="size-3 transition-transform duration-150 group-hover:rotate-180 group-focus-within:rotate-180" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>

@@ -13,11 +13,14 @@ for (const file of ["Inter-Variable.ttf", "GeistMono-Variable.ttf", "Inter-OFL.t
   cpSync(`${crates}/dronerefly-viewer/assets/fonts/${file}`, `${site}public/fonts/${file}`);
 }
 
-// The home's flight is one of the app's examples, and the docs' the first
+// The home's flight is one of the app's examples, and the docs' the first. Those have a picture; the others
+// are the guides', which open them in the app.
 const examples = `${site}../apps/app/assets/examples`;
 mkdirSync(`${site}public/flights`, { recursive: true });
-for (const file of readdirSync(examples)) {
-  if (file.endsWith(".refly") || file.startsWith("LICENSE")) cpSync(`${examples}/${file}`, `${site}public/flights/${file}`);
+const files = readdirSync(examples);
+for (const file of files) {
+  const shown = file.endsWith(".refly") && files.includes(file.replace(".refly", ".jpg"));
+  if (shown || file.startsWith("LICENSE")) cpSync(`${examples}/${file}`, `${site}public/flights/${file}`);
 }
 
 // The packages of the crates, when they were built (`node build.mjs` in each): the tour and the docs'

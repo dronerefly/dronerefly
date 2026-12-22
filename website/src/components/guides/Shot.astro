@@ -1,0 +1,49 @@
+---
+// A picture of the app in a guide, from public/guides (scripts/guides.mjs): a click opens it whole. What it
+// frames glows, drawn over the frames of the picture itself.
+import marks from "./marks.json";
+
+interface Props {
+  name: string;
+  alt: string;
+}
+const { name, alt } = Astro.props;
+const src = `/guides/${name}.webp`;
+// In points of the app's window, 1280 by 720
+const frames = ((marks as Record<string, (number | string)[][]>)[name] ?? []).map((mark) => {
+  const [left, top, width, height] = mark as number[];
+  return `left:${(left / 1280) * 100}%;top:${(top / 720) * 100}%;width:${(width / 1280) * 100}%;height:${(height / 720) * 100}%`;
+});
+---
+
+<a href={src} target="_blank" rel="noopener" class="wide relative block max-w-4xl overflow-hidden rounded-md border border-white/12 hover:border-white/30">
+  <img src={src} alt={alt} width="2560" height="1440" loading="lazy" decoding="async" class="block h-auto w-full" />
+  {frames.map((style) => <span class="frame" style={style} aria-hidden="true" />)}
+</a>
+
+<style>
+  .frame {
+    position: absolute;
+    border: 2px solid #ffc94d;
+    border-radius: 7px;
+    box-shadow:
+      0 0 6px 1px #ffb020,
+      0 0 22px 5px #ffb020b3;
+    pointer-events: none;
+    animation: glow 1.8s ease-in-out infinite alternate;
+  }
+  @keyframes glow {
+    from {
+      opacity: 0.35;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  /* Lit without moving */
+  @media (prefers-reduced-motion: reduce) {
+    .frame {
+      animation: none;
+    }
+  }
+</style>

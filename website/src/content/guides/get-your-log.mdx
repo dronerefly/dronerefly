@@ -1,0 +1,130 @@
+---
+title: Get your flight log
+description: Your drone or its app records every flight in a file. Here is where to find that file and how to copy it to your computer.
+picture: open
+---
+
+Go straight to the part for your drone. You need a computer, and most often the USB cable of your phone or controller.
+
+| You fly with | The file to look for |
+|---|---|
+| [DJI, with an Android phone](#dji-with-an-android-phone) | `DJIFlightRecord_….txt` |
+| [DJI, with an iPhone or iPad](#dji-with-an-iphone-or-ipad) | `DJIFlightRecord_….txt` |
+| [DJI, with a controller that has a screen](#dji-with-a-controller-that-has-a-screen) | `DJIFlightRecord_….txt` |
+| [Betaflight or INAV](#betaflight-or-inav) | `.bbl`, `.bfl` or `.txt` |
+| [ArduPilot](#ardupilot) | `.bin` |
+| [Litchi](#litchi) | `.csv` |
+| [Airdata](#airdata) | `.txt` or `.csv` |
+
+## DJI, with an Android phone
+
+The app you fly with, such as DJI Fly, keeps the flights on your phone.
+
+1. Plug the phone into your computer with a USB cable, and unlock it.
+2. On the phone, tap the USB notification and choose **File transfer**.
+3. On the computer, open the phone. On Windows, it is in File Explorer. A Mac needs an app for it, such as the free [OpenMTP](https://openmtp.ganeshrvel.com/).
+4. Go to the folder of your app:
+   - DJI Fly: `Android/data/dji.go.v5/files/FlightRecord`
+   - DJI GO 4: `DJI/dji.go.v4/FlightRecord`
+5. Copy the files named `DJIFlightRecord_….txt` to your computer.
+
+Each file is one flight, and its name gives the date and time: `DJIFlightRecord_2026-05-14_[14-22-07].txt` was flown on May 14, 2026 at 14:22.
+
+> [!TIP]
+> The folder doesn't show in the phone's own Files app? Recent versions of Android hide it there. Use the computer.
+
+## DJI, with an iPhone or iPad
+
+### On the device itself
+
+1. Open Apple's **Files** app, then **Browse** and **On My iPhone** or **On My iPad**.
+2. Open **DJI Fly**, then **FlightRecords**.
+3. Select the files named `DJIFlightRecord_….txt`, tap the share button and send them to your computer, with AirDrop, by email or through iCloud Drive.
+
+DJI Fly isn't in the list? Use the cable.
+
+### With a cable
+
+1. Plug the iPhone or iPad into your computer with its cable, and tap **Trust** if it asks.
+2. On a Mac, open Finder, choose the device in the sidebar, then the **Files** tab. On Windows, open the **Apple Devices** app, choose the device, then **File Sharing**.
+3. Open **DJI Fly**, or the DJI app you fly with.
+4. Copy the **FlightRecords** folder to your computer. Your flights are the files named `DJIFlightRecord_….txt` in it.
+
+## DJI, with a controller that has a screen
+
+This is for the DJI RC, RC 2, RC Pro and the like, which fly without a phone. The flights are on the controller itself.
+
+1. Turn the controller on and plug it into your computer with a USB-C cable.
+2. If the controller asks what the USB is for, choose **File transfer**.
+3. On the computer, open the controller. On Windows, it is in File Explorer. A Mac needs an app for it, such as the free [OpenMTP](https://openmtp.ganeshrvel.com/).
+4. Open the internal storage, then the folder of your app:
+   - DJI Fly: `Android/data/dji.go.v5/files/FlightRecord`
+   - DJI Pilot 2: `DJI/com.dji.industry.pilot/FlightRecord`
+5. Copy the files named `DJIFlightRecord_….txt` to your computer.
+
+> [!TIP]
+> The controller doesn't show up? Try another cable first: many USB-C cables only charge.
+
+## DJI, every flight at once
+
+If you fly often, [Litchi Hub Bridge](https://flylitchi.com/hub-bridge) saves you from looking for the folder. This app, for Windows and Mac, copies the flights of your phone or DJI controller to a folder of your computer when you plug it in. It is made by Litchi, but works with the flights of DJI Fly.
+
+1. Install it and open its **Flight Log Sync** tab.
+2. Choose the folder where your flights go.
+3. Turn on **Auto sync on device connection**, then plug in your phone or controller.
+
+## Betaflight or INAV
+
+The flight controller records its flights when Blackbox is set up, on its memory chip or its SD card.
+
+If it has an **SD card** you can reach, put the card in your computer and copy the log files.
+
+Otherwise, with Betaflight:
+
+1. Plug the flight controller into your computer and connect to it in the Betaflight app.
+2. Open the **Blackbox** tab.
+3. Click **Activate Mass Storage Device Mode**. The flight controller shows up as a USB drive.
+4. Copy the log files from it to your computer.
+5. Eject the drive, then unplug the flight controller.
+
+With INAV, open the **Blackbox** tab and click **Save flash to file...**
+
+> [!NOTE]
+> The map needs a GPS on the aircraft. Without one, the flight still opens, with its attitude in place of the map.
+
+## ArduPilot
+
+If you can reach the autopilot's **SD card**, put it in your computer and copy the `.bin` files of the `APM/LOGS` folder.
+
+Otherwise, with Mission Planner:
+
+1. Connect to the aircraft by USB, disarmed.
+2. On the **Flight Data** screen, open the **DataFlash Logs** tab.
+3. Click **Download DataFlash Log Via Mavlink** and choose your flight.
+4. Find the `.bin` file in the `logs` folder of Mission Planner.
+
+## Litchi
+
+- **Android:** plug the phone into your computer as [for DJI](#dji-with-an-android-phone), and open `Android/data/com.aryuthere.visionplus/files/flightlogs`.
+- **iPhone or iPad:** plug it into your computer as [for DJI](#dji-with-an-iphone-or-ipad), open **Litchi**, then `flightlogs`.
+
+Copy the `.csv` files to your computer.
+
+## Airdata
+
+Open the flight on Airdata's site and look for the download links under the map. For a DJI flight, take the original log rather than the CSV: it holds more.
+
+To get all your flights at once:
+
+1. Open **My Account**, then **Download My Data** under **My Data**.
+2. Click **Request Export**. Airdata emails you a zip file.
+3. Unzip it: the logs you had sent to Airdata are inside.
+
+## It doesn't work
+
+- **Copy first, then open.** A file dragged from the phone or controller straight into Refly doesn't open. Copy it to your computer, then open the copy.
+- **Search by name.** For DJI, search the whole device for `DJIFlightRecord`.
+- **Leave the `.DAT` files.** DJI drones and apps write those too, but Refly doesn't open them. You want the `.txt`.
+- **The last flight ended in a crash?** Its file can be cut short, or missing when the app or the controller lost power before the end.
+
+You have your file? Now [replay your first flight](/guides/first-flight/).

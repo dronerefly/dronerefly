@@ -427,6 +427,10 @@
     font-size: 0.86em;
     color: var(--color-white);
   }
+  /* A long path breaks on a narrow screen; in a table, which scrolls, it stays whole */
+  .prose :is(p, li) > code {
+    overflow-wrap: anywhere;
+  }
   /* Tables in a card: rounded, the header on a tinted ground, the rows apart. A script wraps each table of
      the text in .table-scroll, which scrolls it sideways on a narrow screen. */
   .prose table,

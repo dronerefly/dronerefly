@@ -1,0 +1,43 @@
+---
+// The guides, a card each, in the order of their sidebar
+import { getCollection } from "astro:content";
+import Base from "../../layouts/Base.astro";
+import Nav from "../../components/Nav.astro";
+import Footer from "../../components/Footer.astro";
+import { GUIDES } from "../../docs/nav";
+
+const entries = await getCollection("guides");
+const guides = GUIDES.groups.flatMap((group) =>
+  group.links.map(({ href }) => {
+    const entry = entries.find((entry) => href === `/guides/${entry.id}/`);
+    if (!entry) throw new Error(`No guide at ${href}`);
+    return { href, ...entry.data };
+  }),
+);
+---
+
+<Base title="Guides | DroneRefly" description="Step by step: get the log of your flight, open it in Refly and replay it.">
+  <Nav />
+  <main class="mx-auto min-h-[70vh] max-w-6xl px-5 pt-16 pb-28 md:px-8 md:pt-24">
+    <h1 class="title text-4xl md:text-5xl">Guides</h1>
+    <p class="mt-5 max-w-[620px] text-[17px] leading-relaxed text-white/70">
+      From the log of your drone to the replay of your flight, one step at a time.
+    </p>
+    <ul class="mt-12 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+      {
+        guides.map(({ href, title, description, picture }) => (
+          <li>
+            <a href={href} class="flex h-full flex-col overflow-hidden rounded-md border border-white/12 hover:border-white/30">
+              <img src={`/guides/${picture}.webp`} alt="" width="2560" height="1440" class="block h-auto w-full border-b border-white/12" />
+              <span class="p-6">
+                <span class="block text-lg font-semibold">{title}</span>
+                <span class="mt-2 block text-[14.5px] leading-relaxed text-white/65">{description}</span>
+              </span>
+            </a>
+          </li>
+        ))
+      }
+    </ul>
+  </main>
+  <Footer />
+</Base>

@@ -1,5 +1,6 @@
 ---
 import Logo from "./Logo.astro";
+import { GUIDES } from "../docs/nav";
 
 const columns: [string, [string, string][]][] = [
   [
@@ -7,6 +8,10 @@ const columns: [string, [string, string][]][] = [
     [
       ["https://app.dronerefly.com", "Try in browser"],
     ],
+  ],
+  [
+    "Guides",
+    GUIDES.groups.flatMap((group) => group.links.map(({ href, label }): [string, string] => [href, label])),
   ],
   [
     "Docs",
@@ -30,7 +35,7 @@ const external = (href: string) => href.startsWith("http");
 ---
 
 <footer class="border-t border-white/12 bg-chrome">
-  <div class="mx-auto grid max-w-6xl gap-12 px-5 py-16 md:grid-cols-[1fr_auto_auto_auto] md:gap-24 md:px-8">
+  <div class="mx-auto grid max-w-6xl gap-12 px-5 py-16 md:grid-cols-[1fr_auto_auto_auto_auto] md:gap-14 md:px-8">
     <div>
       <a href="/" class="group inline-flex items-center gap-2.5 text-base font-semibold tracking-tight">
         <Logo size={24} />

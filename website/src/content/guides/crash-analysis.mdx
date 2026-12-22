@@ -1,0 +1,95 @@
+---
+title: Crash analysis
+description: A drone tips over as it lands, after a long flight without trouble. Follow the inquiry step by step, then do the same with a flight of yours.
+picture: tip-sticks
+---
+
+import Finding from "../../components/guides/Finding.astro";
+import Shot from "../../components/guides/Shot.astro";
+
+## The situation
+
+The flight went well. For almost ten minutes, the Phantom 3 flew 2 km over the hills, up to 449 m away, and came back above its takeoff point. The pilot brought it down gently. Then, at the very last moment, it tipped over and ended up on its side.
+
+The app showed no warning. The pilot wants to know why: was it the battery, the GPS, the drone, or something they did?
+
+The flight is a real one. [Open it in Refly](https://app.dronerefly.com/?url=examples/tip-over.refly), keep this page beside it, and let's find out.
+
+## 1. See how it ended
+
+Start from the end: click the far right of the playback bar.
+
+Look at the small drone at the bottom left of the map. It leans back by 65° and no longer moves: it is lying on the ground. In **Details**, **Warnings** says 0. The drone noticed nothing, so the answer has to be in the charts.
+
+<Shot name="tip-end" alt="The end of the flight, with the small drone at the bottom left of the map framed: it leans back" />
+
+## 2. Find when it started
+
+Open the **Controls** tab and look at **Pitch, roll, yaw**. The orange line, **Pitch**, tells how much the drone leans forward or back.
+
+It stays near zero for the whole descent, then climbs just after 9:43. **Everything happens there, in two seconds.** Click the chart at that moment.
+
+## 3. Rule out the battery and the GPS
+
+Before looking at the pilot, check the usual suspects.
+
+- **Battery** tab: 48% was left, and the four cells were close together. It isn't the battery.
+- **Sensors** tab: the drone had 11 satellites until the end. It isn't the GPS.
+
+<Shot name="tip-battery" alt="The Battery tab framed: 48% left at the end, and four cells close together" />
+
+## 4. Look at what the pilot did
+
+Go back to **Controls**. The **Sticks** panel shows the pilot's hands at that moment, and **Attitude**, under it, how the drone leaned.
+
+<Shot name="tip-sticks" alt="The Controls tab at 9:45, with the Sticks panel framed: both sticks are pulled down into the inner corners while the drone leans back" />
+
+Both sticks are pulled down into the inner corners. On a DJI drone, that is the gesture that starts and stops the motors.
+
+**Stick inputs** tells when. The throttle goes down slowly for the landing, then the three other lines jump to their ends, at 9:43.
+
+## 5. Check where the drone was
+
+Was it on the ground by then? Go back to the **Flight** tab and click **Flight states** just after 9:43, when both sticks reach the corners.
+
+<Shot name="tip-found" alt="The Flight tab as the sticks reach the corners, marked Found it!: the drone still comes down at 0.5 m/s, and Flight states says In air" />
+
+**It was still in the air.** The sticks are already in the corners, but the drone is coming down at 0.5 m/s, and **Flight states** says **In air**.
+
+The height says -0.9 m because it counts from the takeoff point, and the drone landed a little lower, at about -1.3 m. It had some 40 cm left to go.
+
+## What we found
+
+<Finding title="The pilot stopped the motors too early, before the drone was on the ground.">
+
+In the air, the gesture that stops the motors also tells the drone to lean back. It touched the ground leaning, and tipped over.
+
+| Time | What happened |
+|---|---|
+| 9:41 | The drone comes down gently, about 2 m from the ground |
+| 9:43 | Still in the air, both sticks go to the inner corners |
+| 9:44 | It touches the ground, already leaning back |
+| 9:45 | It is on its side |
+
+**Next time:** wait until the drone sits on the ground, then stop the motors. Holding the left stick straight down for a few seconds does it too, without asking the drone to lean.
+
+</Finding>
+
+Neither the battery nor the GPS had anything to do with it: the fix is a habit to change, not a part.
+
+## Your turn
+
+[Get the log](/guides/get-your-log/) of your own flight and follow the same path: the end, the moment it started, the battery and the GPS, then the sticks. After a crash, the log is on the phone or the controller: you don't need the drone.
+
+Here is what often stands out:
+
+| What you see | What it often means |
+|---|---|
+| The speed drops at once and the drone leans hard, far from the ground | It hit something |
+| A cell's voltage falls well below the others, or the charge drops at once | A battery problem |
+| The satellites drop and the flight mode changes to ATTI | The GPS was lost: the drone drifts with the wind |
+| The drone moves while the sticks are centered | Wind, a lost GPS, a compass problem or a damaged part |
+| The flight stops in the air | The link was lost, or the drone lost power. The last point on the map is where to start searching |
+
+> [!NOTE]
+> A log shows what the drone measured, not everything around it. Compare it with what you saw, and with your video if you have one.

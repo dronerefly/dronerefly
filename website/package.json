@@ -5,6 +5,7 @@
   "scripts": {
     "prepare-assets": "node scripts/prepare.mjs",
     "flights": "node scripts/flights.mjs",
+    "guides": "node scripts/guides.mjs",
     "catalog": "cargo run -q -p dronerefly-docs --bin channel-catalog > src/docs/channels.json",
     "synthetic": "cargo run -q -p dronerefly-docs --bin synthetic-flight -- quad > public/flights/synthetic-quad.refly",
     "dev": "node scripts/prepare.mjs && astro dev",
