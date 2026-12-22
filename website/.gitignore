@@ -4,3 +4,4 @@ dist
 # Copied by scripts/prepare.mjs from the crates
 public/viewer
 public/fonts
+public/convert

@@ -1,0 +1,25 @@
+# The data of the docs, from the model: the reference of the channels (src/docs/catalog.rs,
+# `npm run catalog`) and a synthetic flight for the examples (src/docs/synthetic.rs,
+# `npm run synthetic`).
+[package]
+name = "dronerefly-docs"
+version = "0.0.0"
+edition.workspace = true
+publish = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+
+[[bin]]
+name = "channel-catalog"
+path = "src/docs/catalog.rs"
+
+[[bin]]
+name = "synthetic-flight"
+path = "src/docs/synthetic.rs"
+
+[dependencies]
+dronerefly-model.workspace = true
+dronerefly-parquet = { workspace = true, features = ["write"] }
+serde_json.workspace = true

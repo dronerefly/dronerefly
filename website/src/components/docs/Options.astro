@@ -1,0 +1,35 @@
+---
+// A table of the members of a type of a package, read from its type definitions
+import { members, type Package } from "../../docs/dts";
+
+interface Props {
+  package: Package;
+  type: string;
+  /** Members left out, by name */
+  omit?: string[];
+  /** The first column's header: "Field" for what a function gives */
+  head?: string;
+}
+const { package: pkg, type, omit = [], head = "Option" } = Astro.props;
+const rows = members(pkg, type).filter((row) => !omit.some((name) => row.name === name || row.name.startsWith(`${name}.`)));
+---
+
+<div class="docs-table">
+  <table>
+    <thead>
+      <tr><th>{head}</th><th>Type</th><th>Default</th><th>Description</th></tr>
+    </thead>
+    <tbody>
+      {
+        rows.map((row) => (
+          <tr id={`option-${type}-${row.name}`.toLowerCase()}>
+            <td><code class:list={[row.name.includes(".") && "nested"]}>{row.name}</code></td>
+            <td><code class="type">{row.type}</code></td>
+            <td>{row.default ? <code>{row.default}</code> : <span class="text-white/35">—</span>}</td>
+            <td>{row.doc}</td>
+          </tr>
+        ))
+      }
+    </tbody>
+  </table>
+</div>

@@ -1,0 +1,45 @@
+---
+title: "The Refly format"
+description: "A common format for drone flight logs: named channels with fixed units, stored in a Parquet file, .refly."
+---
+
+import OneModel from "../../../components/docs/OneModel.astro";
+
+## The problem
+
+Each maker and each app writes its logs its own way: feet or meters, a vertical speed positive up or down, a current in amperes or
+milliamperes, a missing position at 0° or left out. The Refly format defines one name, unit and sign for each value. A log converted
+to it uses them, whatever the aircraft, its maker or the app that recorded it.
+
+A CSV export doesn't address this either. A CSV is heavy: every value is text, and one table at one rate repeats the slow values on
+every row of the fast ones, or leaves them empty. Its rows compress poorly, as each mixes every kind of value. A columnar format
+keeps the values of a channel together, where they compress well, and lets a tool read only the channels it needs.
+
+<OneModel />
+
+## What it is
+
+- **A model.** A flight is a set of [channels](/docs/format/channels/): `height_above_takeoff`, `battery_voltage`, `flight_mode`.
+  Each has one name, one unit and one meaning, the same for all sources.
+- **A file.** A flight is written to one [`.refly` file](/docs/format/file/), a plain Parquet file: DuckDB, pandas, Polars or
+  any Parquet reader opens it.
+- **What is recorded only.** The file holds what the log recorded. What can be worked out from it, the speeds a log lacks, the
+  distances, the phases of the flight, is [computed](/docs/format/computed/) each time the file is read.
+
+## What a flight holds
+
+| Kind | What it holds | Reference |
+|---|---|---|
+| Values over time | A number per record: a position, a speed, a voltage | [Channels](/docs/format/channels/) |
+| States | A value that holds until it changes: the flight mode, the motors on | [States](/docs/format/channels/#states) |
+| Records | Any number at a time, with fields of their own: the events, the aircraft around | [Records](/docs/format/channels/#records) |
+| Details | The aircraft, its batteries, the app, the source log | [The footer](/docs/format/file/#the-footer) |
+
+## Version
+
+The format is at version 1.0, a draft. The ids of the channels are frozen: one can be added, none is ever changed or given to
+another channel. The rest can still change before the release.
+
+The reference implementation is in Rust: [`dronerefly-model`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-model)
+for the model, [`dronerefly-parquet`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-parquet) for the file.
+[The converter](/docs/convert/) writes `.refly` files from DJI, Litchi, Airdata, ArduPilot, Betaflight, INAV, Parrot, DroneDeploy and GUTMA logs.

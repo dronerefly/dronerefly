@@ -6,9 +6,15 @@ const columns: [string, [string, string][]][] = [
     "Refly",
     [
       ["https://app.dronerefly.com", "Try in browser"],
-      ["#logs", "Formats"],
-      ["#replay", "Replay"],
-      ["#forensics", "Forensics"],
+    ],
+  ],
+  [
+    "Developers",
+    [
+      ["/docs/", "Introduction"],
+      ["/docs/format/", "Refly format"],
+      ["/docs/convert/", "Converter"],
+      ["/docs/viewer/", "Viewer"],
     ],
   ],
   [
@@ -23,9 +29,9 @@ const external = (href: string) => href.startsWith("http");
 ---
 
 <footer class="border-t border-white/12 bg-chrome">
-  <div class="mx-auto grid max-w-6xl gap-12 px-5 py-16 md:grid-cols-[1fr_auto_auto] md:gap-24 md:px-8">
+  <div class="mx-auto grid max-w-6xl gap-12 px-5 py-16 md:grid-cols-[1fr_auto_auto_auto] md:gap-24 md:px-8">
     <div>
-      <a href="#top" class="group inline-flex items-center gap-2.5 text-base font-semibold tracking-tight">
+      <a href="/" class="group inline-flex items-center gap-2.5 text-base font-semibold tracking-tight">
         <Logo size={24} />
         DroneRefly
       </a>

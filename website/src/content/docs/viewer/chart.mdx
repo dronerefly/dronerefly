@@ -1,0 +1,58 @@
+---
+title: Chart
+description: Channels of the flight over time, from a preset or from lines you choose, with the playhead.
+---
+
+import Example from "../../../components/docs/Example.astro";
+import Options from "../../../components/docs/Options.astro";
+
+A chart draws channels of the flight over time, with the playhead. It draws a preset, or the lines you give it: one or the other.
+
+## A preset
+
+<Example name="viewer/chart/preset" height={304} />
+
+| Preset | Lines |
+|---|---|
+| `height` | `height_above_takeoff`, `height_above_ground`, `height_above_ground_measured`, the ground under the aircraft |
+| `speed` | `horizontal_speed`, `vertical_speed`, `wind_speed` |
+| `distance` | `distance_to_home`, else `distance_to_takeoff` |
+| `battery` | `battery_charge_level`, the charge to return home and to land |
+| `flightTime` | `battery_remaining_flight_time`, `battery_time_to_return_home` |
+| `voltage` | `battery_voltage` |
+| `current` | `battery_current` |
+| `temperature` | `battery_temperature` |
+| `cells` | `battery_cell_<n>_voltage`, of the first pack on aircraft with two |
+| `cellImbalance` | `battery_cell_imbalance` |
+| `attitude` | `attitude_pitch`, `attitude_roll`, `attitude_yaw` |
+| `gimbal` | `gimbal_pitch`, `gimbal_roll`, `gimbal_yaw` |
+| `sticks` | `stick_yaw`, `stick_pitch`, `stick_roll` |
+| `yawResponse` | `stick_yaw` and `yaw_rate`, each turn's delay marked |
+| `signal` | `signal_uplink`, `signal_downlink`, `signal_strength` |
+| `gps` | `satellites`, `gnss_signal_level`, `rtk_satellites` |
+| `rtk` | The RTK deviations in latitude, longitude and altitude |
+| `obstacles` | `obstacle_front`, `obstacle_back`, `obstacle_left`, `obstacle_right`, `obstacle_up`, `obstacle_down` |
+
+A line the flight has no values for isn't drawn. The [channels](/docs/format/channels/) are those of the Refly format.
+
+## Your own lines
+
+`lines` takes channel ids, or a channel and how to draw it. The lines share a scale by unit: the first unit on the left, the second
+on the right. A third unit is only named above the chart.
+
+<Example name="viewer/chart/lines" height={304} />
+
+<Options package="viewer" type="ChartLine" />
+
+## Zones
+
+`zones` draws bands behind the lines, on the left scale, in place of the preset's. Their bounds are in SI units, whatever the units
+shown.
+
+<Example name="viewer/chart/battery" height={304} />
+
+## Options
+
+Given to `createView("chart", canvas, options)`, or changed later with `view.set(options)`. Besides `preset` or `lines`:
+
+<Options package="viewer" type="ChartLook" />

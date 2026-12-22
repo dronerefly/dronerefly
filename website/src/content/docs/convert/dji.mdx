@@ -1,0 +1,57 @@
+---
+title: Encrypted DJI logs
+description: The keys of DJI flight records of version 13 and later, fetched through your server.
+---
+
+DJI encrypts the flight records of version 13 and later. Their keys come from DJI's API, which takes an API key of the
+[DJI developer program](https://developer.dji.com/). That key must stay on your server: the page asks your server, which asks DJI.
+
+Without `keychains`, an encrypted log is rejected with the code `keychains_needed`.
+
+## In the page
+
+`keychains` is called with the request to send to DJI, and gives back the keys of DJI's answer:
+
+```ts
+import { convert } from "@dronerefly/convert";
+
+const { refly } = await convert(file.name, await file.arrayBuffer(), {
+  keychains: async (request) => {
+    const response = await fetch("/keychains", { method: "POST", body: JSON.stringify(request) });
+    if (!response.ok) throw new Error(`keychains: ${response.status}`);
+    return response.json();
+  },
+});
+```
+
+## On your server
+
+The server posts the request as it is to `https://dev.dji.com/openapi/v1/flight-records/keychains`, with its API key, and
+answers with the `data` of DJI's answer. With the `Request` and `Response` of the web platform:
+
+```ts
+export async function keychains(request: Request): Promise<Response> {
+  const answer = await fetch("https://dev.dji.com/openapi/v1/flight-records/keychains", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Api-Key": process.env.DJI_API_KEY! },
+    body: await request.text(),
+  });
+  const { data } = await answer.json();
+  return Response.json(data ?? null, { status: answer.ok ? 200 : 502 });
+}
+```
+
+The request holds the encrypted keys of the log, not its telemetry.
+
+## Retries
+
+DJI refuses a request made for another of its apps than the one that recorded the log. When `keychains` throws or gives nothing,
+it is called again with the next request to try. When none succeeds, the conversion is rejected with the code `keychains_failed`.
+
+| Type | What it is |
+|---|---|
+| `KeychainsRequest` | `{ version, department, keychainsArray }`: what DJI's API is asked, to send as it is |
+| `Keychains` | `{ featurePoint, aesKey, aesIv }[][]`: the `data` of DJI's answer |
+
+The log is decrypted in the page: only the request above leaves it.
+

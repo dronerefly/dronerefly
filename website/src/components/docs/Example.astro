@@ -1,0 +1,54 @@
+---
+// An example of src/examples/<name>/: its preview, which runs main.ts in a frame of its own, and its source,
+// main.ts and index.html.
+import { Code } from "astro:components";
+
+interface Props {
+  name: string;
+  /** Of the preview, in CSS pixels */
+  height?: number;
+  /** Across the whole column, past the width of the text */
+  wide?: boolean;
+}
+const { name, height = 440, wide = false } = Astro.props;
+
+const files = import.meta.glob<string>("/src/examples/**/*.{ts,html}", { query: "?raw", import: "default", eager: true });
+const file = (path: string) => files[`/src/examples/${name}/${path}`];
+if (!file("main.ts")) throw new Error(`Example ${name}: no main.ts in src/examples/${name}`);
+
+const sources = [
+  ["main.ts", "ts"],
+  ["index.html", "html"],
+].filter(([path]) => file(path));
+
+const themes = { light: "github-light", dark: "github-dark" } as const;
+const src = `/docs/examples/${name}/`;
+---
+
+<figure class:list={["example not-prose", wide && "wide"]} data-example>
+  <div class="example-bar">
+    <div class="example-tabs" role="tablist">
+      <button type="button" role="tab" aria-selected="true" data-tab="preview">Preview</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="source">Source</button>
+    </div>
+    <a href={src} target="_blank" rel="noopener" class="example-open">
+      Open<svg viewBox="0 0 16 16" class="size-[1em]" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" /></svg>
+    </a>
+  </div>
+  <div data-panel="preview">
+    <iframe src={src} title={`Example: ${name}`} loading="lazy" style={`height: ${height}px`}></iframe>
+  </div>
+  <div data-panel="source" hidden>
+    {
+      sources.map(([path, lang]) => (
+        <div class="example-file">
+          <div class="example-file-name">
+            <span>{path}</span>
+            <button type="button" data-copy>Copy</button>
+          </div>
+          <Code code={file(path)!.trimEnd()} lang={lang as "ts"} themes={themes} defaultColor={false} />
+        </div>
+      ))
+    }
+  </div>
+</figure>

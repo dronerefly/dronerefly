@@ -1,0 +1,205 @@
+---
+title: "Computed values"
+description: "What the model works out from the channels a log recorded: how, and from what."
+---
+
+A log rarely records everything: one has no vertical speed, another no distance to home. The model works them out from the
+channels the log has, each time it reads a flight.
+
+## The rules
+
+- **A recorded value always wins.** A channel is computed only when the log hasn't it.
+- **Computed values aren't in the file.** A `.refly` holds what the log recorded. The model works the rest out again when it
+  reads it, so a better computation reaches the flights already converted.
+- **A computed channel is in the stream of its inputs**, at their records: the fastest of them when they are in several.
+- **Nothing is computed across a gap** in the records, nor from a missing value: the result is missing too.
+
+## Dependencies
+
+```mermaid
+flowchart LR
+  pos["latitude<br/>longitude"] --> vel["velocity_north<br/>velocity_east"]
+  height["height_above_takeoff"] --> vs["vertical_speed"]
+  vel --> hs["horizontal_speed<br/>direction_of_travel"]
+  hs --> dt["distance_traveled"]
+  pos --> dt
+  hs --> s3["speed_3d"]
+  vs --> s3
+  home["home_latitude<br/>home_longitude"] --> dh["distance_to_home"]
+  pos --> dh
+  pilot["pilot_latitude<br/>pilot_longitude"] --> dp["distance_to_pilot"]
+  pos --> dp
+  pos --> dto["distance_to_takeoff"]
+  phase --> dto
+  states["on_ground<br/>motors_on<br/>flight_mode"] --> phase["phase"]
+  height --> phase
+  hs --> phase
+  vs --> phase
+  supply["battery_voltage<br/>battery_current"] --> power["battery_power"]
+  power --> energy["energy_used"]
+  cells["battery_cell_n_voltage"] --> imbalance["battery_cell_imbalance"]
+  terms["pid_p/i/d/f/s_axis"] --> sum["pid_sum_axis"]
+  yaw["attitude_yaw"] --> rate["yaw_rate"]
+  classDef computed font-weight:normal
+  vel:::computed
+  vs:::computed
+  hs:::computed
+  dt:::computed
+  s3:::computed
+  dh:::computed
+  dp:::computed
+  dto:::computed
+  phase:::computed
+  power:::computed
+  energy:::computed
+  imbalance:::computed
+  sum:::computed
+  rate:::computed
+```
+
+The channels framed in blue are computed, from the others.
+
+## Motion
+
+### Velocity north and east
+
+`velocity_north`, `velocity_east`, in m/s, when the log has neither. From `latitude` and `longitude`.
+
+The change of position per second around each record: between the first and the last records within 1 s before and after it
+that have a position, at least 0.5 s apart. Shorter, the trembling of the positions shows; longer, the highest speeds flatten,
+against the recorded speeds of 133 flights.
+
+```
+velocity_north = Δlatitude / Δt × 111,195
+velocity_east  = Δlongitude / Δt × 111,195 × cos(latitude)
+```
+
+111,195 m is a degree of latitude, on a sphere of 6,371 km.
+
+### Vertical speed
+
+`vertical_speed`, in m/s, when the log hasn't it. From `height_above_takeoff`, its change per second around each record, as
+above.
+
+### Horizontal speed and direction of travel
+
+`horizontal_speed` in m/s and `direction_of_travel` in °, when the log hasn't them. From `velocity_north` and `velocity_east`.
+
+```
+horizontal_speed    = √(north² + east²)
+direction_of_travel = atan2(east, north), from 0 to 360°
+```
+
+The direction is missing under 0.1 m/s: the aircraft doesn't move.
+
+### 3D speed
+
+`speed_3d`, in m/s. From `horizontal_speed` and `vertical_speed`: `√(horizontal² + vertical²)`.
+
+### Yaw rate
+
+`yaw_rate`, in °/s, when the log hasn't it. From `attitude_yaw`: the turn between the records before and after each, the
+shortest way round, divided by the time between them.
+
+## Distances
+
+### Distance traveled
+
+`distance_traveled`, in m since the first record. From `latitude`, `longitude` and `horizontal_speed`.
+
+The distances from each position to the next, added up. Where a position is missing, or jumps further than 100 m/s would take
+it, the horizontal speed stands in, integrated over the interval. Against the distance DJI records, this is within 2 % in 144
+flights out of 156; the speed alone falls 4 % short on average, as it misses what the wind carries.
+
+### Distances to home and to the pilot
+
+`distance_to_home` and `distance_to_pilot`, in m, horizontal. From the aircraft's position and the home point's,
+`home_latitude` and `home_longitude`, or the pilot's, `pilot_latitude` and `pilot_longitude`.
+
+```
+x = Δlongitude × cos(mean latitude)
+y = Δlatitude
+distance = √(x² + y²) × 6,371,000        (angles in radians)
+```
+
+### Distance to takeoff
+
+`distance_to_takeoff`, in m, horizontal, for the logs with no distance to home nor a home point. From the position and the
+takeoff's: the first position in the air, from the [phase](#phase), else the first position of the log. Same formula.
+
+## Battery
+
+### Battery power
+
+`battery_power`, in W. From `battery_voltage` and `battery_current`: `voltage × current`.
+
+### Energy used
+
+`energy_used`, in Wh since the first record. From `battery_power`, integrated by trapezoids:
+
+```
+energy_used += (power[i-1] + power[i]) / 2 × (t[i] - t[i-1]) / 3600
+```
+
+### Cell imbalance
+
+`battery_cell_imbalance`, in V, for a battery with two cells or more. From `battery_cell_<n>_voltage`: the highest cell minus
+the lowest, among those measured at the record. Each pack has its own too: `battery_1_cell_imbalance`.
+
+## Tuning
+
+### PID sum
+
+`pid_sum_roll`, `pid_sum_pitch`, `pid_sum_yaw`, in %, when the log has one of the terms. From `pid_p_<axis>`, `pid_i_<axis>`,
+`pid_d_<axis>`, `pid_f_<axis>` and `pid_s_<axis>`: those the record has, added up.
+
+## Phase
+
+`phase`, a state: `Ground`, `Flight` or `Return home`. Always computed, at the records of the main stream.
+
+**In the air**, from what the log has, first that it tells:
+
+1. `on_ground` off, and `motors_on` on where the log has it.
+2. Else the height and the speeds: `height_above_takeoff` more than 0.15 m from 0, or `horizontal_speed` or `vertical_speed` over
+   0.05 m/s. Standing still for 5 s or more at the start or the end of the log is the ground, at any height: the landing can be
+   higher than the takeoff. Speeds worked out from the positions or the height aren't used: they tremble on the ground too.
+
+**Then cleaned**, in this order:
+
+1. The ground for less than 1 s between two stretches in the air is a flicker: in the air.
+2. A stretch in the air shorter than 5 s is dropped.
+3. The ground for less than 10 s between two stretches in the air is a stop: in the air.
+
+**Return home** is in the air while `flight_mode` is a mode of the return home category.
+
+The takeoff and the landing [events](/docs/format/channels/#records) are at the ends of each stretch in the air.
+
+## The ground
+
+`ground_height_above_takeoff`, `height_above_ground`, and `altitude_msl` when the log hasn't it, in m. Not computed by the model:
+by [the viewer](/docs/viewer/), when it is given a source of elevation, from its tiles under the track.
+
+```
+ground_height_above_takeoff = ground under the aircraft - ground at the takeoff
+height_above_ground         = height_above_takeoff - ground_height_above_takeoff
+altitude_msl                = height_above_takeoff + ground at the takeoff
+```
+
+The takeoff is the home point, else the first position.
+
+## Events
+
+The model finds events in the channels too, each time it reads a flight, so that every log has them:
+
+| Event | When |
+|---|---|
+| `takeoff`, `landing` | At the ends of each stretch in the air of the [phase](#phase) |
+| `flight_mode` | The flight mode changes, and the new one holds 2 s |
+| `return_home` | Each step of a return home |
+| `home_point` | The home point is recorded, then each time it moves more than 10 m |
+| `setting` | The return home height or the height limit changes in flight, and holds 2 s |
+| `battery_level` | The charge goes under a ten percent mark |
+| `farthest` | The farthest point from home, else from the takeoff, with the charge left there |
+| `gnss_unused` | The aircraft flies without its GNSS position for more than 2 s |
+| `signal_lost` | Nothing recorded in the air for more than 2 s, in a log an app recorded: a warning past 5 s |
+| `video_start`, `video_stop`, `low_battery`, `critical_battery` | A state turns on: the camera's recording, a battery flag |

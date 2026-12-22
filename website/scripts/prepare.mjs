@@ -1,6 +1,5 @@
 // Copies into public/ what the site takes from the crates, so that it shows the viewer and the fonts
-// of the same commit: the app's fonts, and the viewer's package when it was built
-// (`node build.mjs` in crates/dronerefly-viewer-js). Without the package the page shows its fallbacks.
+// of the same commit: the app's fonts, and the packages of the viewer and of the conversions.
 
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -13,11 +12,15 @@ for (const file of ["Inter-Variable.ttf", "GeistMono-Variable.ttf", "Inter-OFL.t
   cpSync(`${crates}/dronerefly-viewer/assets/fonts/${file}`, `${site}public/fonts/${file}`);
 }
 
-const pkg = `${crates}/dronerefly-viewer-js/pkg`;
-rmSync(`${site}public/viewer`, { recursive: true, force: true });
-if (existsSync(`${pkg}/index.js`)) {
-  cpSync(pkg, `${site}public/viewer`, { recursive: true });
-  console.log("viewer: copied from crates/dronerefly-viewer-js/pkg");
-} else {
-  console.warn("viewer: not built, the page shows its fallbacks (node build.mjs in crates/dronerefly-viewer-js)");
+// The packages of the crates, when they were built (`node build.mjs` in each): the tour and the docs'
+// examples import them as published, `@dronerefly/viewer` from /viewer, `@dronerefly/convert` from /convert
+for (const [folder, crate] of [["viewer", "dronerefly-viewer-js"], ["convert", "dronerefly-convert-js"]]) {
+  const pkg = `${crates}/${crate}/pkg`;
+  rmSync(`${site}public/${folder}`, { recursive: true, force: true });
+  if (existsSync(`${pkg}/index.js`)) {
+    cpSync(pkg, `${site}public/${folder}`, { recursive: true });
+    console.log(`${folder}: copied from crates/${crate}/pkg`);
+  } else {
+    console.warn(`${folder}: not built, its views and examples show their fallbacks (node build.mjs in crates/${crate})`);
+  }
 }

@@ -1,0 +1,90 @@
+---
+import type { MarkdownHeading } from "astro";
+import Base from "./Base.astro";
+import Nav from "../components/Nav.astro";
+import Footer from "../components/Footer.astro";
+import Sidebar from "../components/docs/Sidebar.astro";
+import { sectionOf, neighbors } from "../docs/nav";
+
+interface Props {
+  title: string;
+  description: string;
+  headings: MarkdownHeading[];
+  /** The file the page is written in, from the repository's root */
+  source: string;
+}
+const { title, description, headings, source } = Astro.props;
+
+const path = Astro.url.pathname.endsWith("/") ? Astro.url.pathname : `${Astro.url.pathname}/`;
+const section = sectionOf(path);
+const groups = section?.groups ?? [];
+const { previous, next } = neighbors(path);
+const toc = headings.filter((heading) => heading.depth === 2 || heading.depth === 3);
+const edit = `https://github.com/dronerefly/dronerefly/edit/main/${source}`;
+---
+
+<Base title={`${title} | DroneRefly developers`} description={description}>
+  <Nav wide />
+  <div class="mx-auto grid max-w-[90rem] px-5 md:px-8 lg:grid-cols-[14rem_minmax(0,1fr)] lg:gap-12 xl:grid-cols-[14rem_minmax(0,1fr)_12rem]">
+    <aside class="docs-sidebar">
+      <details class="lg:hidden">
+        <summary class="caps flex h-12 cursor-pointer items-center text-white/70">Menu</summary>
+        <div class="pb-6"><Sidebar groups={groups} path={path} /></div>
+      </details>
+      <div class="hidden lg:block"><Sidebar groups={groups} path={path} /></div>
+    </aside>
+
+    <main class="min-w-0 pb-20 pt-8 lg:pt-12" data-pagefind-body>
+      {section && <p class="caps text-[10px] text-accent">{section.label}</p>}
+      <h1 class="title mt-3 text-4xl">{title}</h1>
+      <p class="mt-4 max-w-2xl text-lg leading-relaxed text-white/65">{description}</p>
+      <div class="prose mt-10">
+        <slot />
+      </div>
+
+      <div class="mt-16 flex flex-wrap gap-x-6 gap-y-2 border-t border-white/10 pt-6 text-[13px] text-white/55">
+        <a href={edit} target="_blank" rel="noopener" class="hover:text-white">Edit this page on GitHub</a>
+      </div>
+      <nav aria-label="Previous and next" class="mt-6 grid gap-3 sm:grid-cols-2">
+        {
+          previous && (
+            <a href={previous.href} class="docs-pager">
+              <span class="caps text-[10px] text-white/50">Previous</span>
+              <span>{previous.label}</span>
+            </a>
+          )
+        }
+        {
+          next && (
+            <a href={next.href} class="docs-pager sm:col-start-2 sm:text-right">
+              <span class="caps text-[10px] text-white/50">Next</span>
+              <span>{next.label}</span>
+            </a>
+          )
+        }
+      </nav>
+    </main>
+
+    <aside class="hidden xl:block">
+      {
+        toc.length > 0 && (
+          <nav aria-label="On this page" class="docs-toc">
+            <p class="caps text-[10px] text-white/50">On this page</p>
+            <ul class="mt-3 space-y-1.5 text-[13px]">
+              {toc.map((heading) => (
+                <li class:list={[heading.depth === 3 && "pl-3"]}>
+                  <a href={`#${heading.slug}`}>{heading.text}</a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )
+      }
+    </aside>
+  </div>
+  <Footer />
+</Base>
+
+<script>
+  import "../scripts/docs.ts";
+</script>

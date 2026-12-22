@@ -1,0 +1,141 @@
+---
+title: "Channels"
+description: "Every channel of the Refly format: its id, its unit and what it is."
+---
+
+import Channels from "../../../components/docs/Channels.astro";
+
+A channel is a value recorded over a flight. Its **id** names its column in the file and never changes. Every value is stored in
+the channel's unit, whatever the log recorded.
+
+## Units
+
+| Quantity | Unit |
+|---|---|
+| Position | degrees, WGS 84 |
+| Length, height, distance | m |
+| Speed | m/s |
+| Angle | ° |
+| Rotation | °/s, rpm for a motor |
+| Acceleration | m/s² |
+| Voltage, current, power, energy | V, A, W, Wh |
+| Charge | mAh |
+| Temperature | °C |
+| Magnetic field | mG |
+| Duration | s |
+| Share | % |
+
+## Conventions
+
+- **Missing values** are null: a position the log hasn't, a sensor out of its range. Never 0.
+- **Directions** are clockwise from north, from 0 to 360: the aircraft's heading, its direction of travel, where the wind comes
+  from.
+- **Signs**: up, right, nose up and forward are positive. A vertical speed is positive climbing, a roll positive leaning right.
+- **Heights** are above the takeoff point, unless the id says otherwise: `altitude_msl` is above sea level,
+  `height_above_ground` above the ground under the aircraft.
+- The channels marked <span class="text-accent">computed</span> can be worked out from others when a log lacks them: see
+  [computed values](/docs/format/computed/).
+
+## Position
+
+Where the aircraft is.
+
+<Channels group="Position" />
+
+## Motion
+
+How fast it moves and turns.
+
+<Channels group="Motion" />
+
+## Attitude and gimbal
+
+How the aircraft and its camera are turned.
+
+<Channels group="Attitude and gimbal" />
+
+## Home and limits
+
+The home point, and the limits the aircraft keeps to.
+
+<Channels group="Home and limits" />
+
+## Battery
+
+The whole battery, `battery_*`. An aircraft with several packs has each one's too, numbered from 1: `battery_1_voltage`, `battery_2_cell_3_voltage`.
+
+<Channels group="Battery" />
+
+## Remote and pilot
+
+The sticks, the radio link and where the pilot stands.
+
+<Channels group="Remote and pilot" />
+
+## Navigation
+
+The satellites, and the RTK correction.
+
+<Channels group="Navigation" />
+
+## Surroundings
+
+The wind and the obstacles around.
+
+<Channels group="Surroundings" />
+
+## Tuning and autopilot
+
+What the flight controller asks for and measures, in the logs of ArduPilot, PX4, Betaflight and INAV. Motors and servos are numbered from 1.
+
+<Channels group="Tuning and autopilot" />
+
+## States
+
+Values that hold until they change. The values are each maker's, each with a category the tools read: on, off, a kind of flight mode, return home.
+
+<Channels group="States" />
+
+## Flags
+
+Warnings of the aircraft, on or off.
+
+<Channels group="Flags" />
+
+## Records
+
+Any number at a time, each with fields of its own.
+
+<Channels group="Records" />
+
+The fields of an event:
+
+| Field | Type | What it is |
+|---|---|---|
+| `kind` | string | `message`, `photo`, `video_start`, `video_stop`, `takeoff`, `landing`, `low_battery`, `critical_battery`, `flight_mode`, `return_home`, `home_point`, `setting`, `battery_level`, `farthest`, `gnss_unused`, `signal_lost`, `automatic_action` |
+| `severity` | string | `info`, `caution`, `warning` or `critical` |
+| `message` | string | The app's text, or what happened. A value is written in place of `{}` |
+| `value` | double | A measure the message tells, in the unit of `unit` |
+| `unit` | string | One of the units of the channels |
+| `count` | int64 | How many it stands for: the photos of a burst. 1 for the others |
+
+The fields of an aircraft around, in `traffic`:
+
+| Field | Type | What it is |
+|---|---|---|
+| `id` | string | Its identifier |
+| `id_type` | string | `icao`, `flarm`, `serial` or `other` |
+| `source` | string | How it was received: `adsb`, `flarm` or `remote_id` |
+| `latitude`, `longitude` | double | Where it is, in degrees |
+| `height_above_drone` | double | m above the aircraft, negative under it |
+| `altitude_msl` | double | m above sea level |
+| `heading` | double | °, clockwise from north |
+| `horizontal_speed` | double | m/s |
+| `distance` | double | m from the aircraft, horizontally |
+| `severity` | string | The risk of a collision, as the drone judges it: `info` to `critical` |
+
+## Computed
+
+Channels worked out from others. Few logs record them.
+
+<Channels group="Computed" />

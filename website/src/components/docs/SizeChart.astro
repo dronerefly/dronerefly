@@ -1,0 +1,113 @@
+---
+// One flight in each format, measured: the largest DJI log of the tests (tests/fixtures/v8.txt),
+// 16 minutes, 8,984 frames, converted by the CLI to JSON, CSV and .refly, the CSV then gzipped. A bar per
+// format, on a linear scale from zero, the largest first; .refly in the accent, the others in the ink, each
+// valued at its end.
+const MB = 1e6;
+const sizes = [
+  { format: "JSON", bytes: 44_875_800 },
+  { format: "CSV", bytes: 11_451_541 },
+  { format: "Original log", bytes: 2_330_728 },
+  { format: "CSV, gzipped", bytes: 700_349 },
+  { format: ".refly", bytes: 261_298, ours: true },
+];
+const original = sizes.find((size) => size.format === "Original log")!.bytes;
+const largest = Math.max(...sizes.map((size) => size.bytes));
+const mb = (bytes: number) =>
+  bytes < MB ? `${Math.round(bytes / 1000)} KB` : `${(bytes / MB).toFixed(bytes < 10 * MB ? 1 : 0)} MB`;
+const ratio = (bytes: number) => {
+  const r = bytes / original;
+  return r >= 1 ? `${r.toFixed(r < 10 ? 1 : 0)}× the log` : `${r.toFixed(2)}× the log`;
+};
+---
+
+<figure class="sizes not-prose">
+  <div class="sizes-rows" aria-hidden="true">
+    {
+      sizes.map((size) => (
+        <div class:list={["sizes-row", size.ours && "ours"]} title={`${size.format}: ${mb(size.bytes)}, ${ratio(size.bytes)}`}>
+          <span class:list={["sizes-label", size.ours && "font-mono text-white"]}>{size.format}</span>
+          <span class="sizes-track">
+            <span class:list={["sizes-bar", size.ours && "ours"]} style={`width: max(3px, calc((100% - 9.5rem) * ${size.bytes / largest}))`} />
+            <span class="sizes-value">
+              <span class:list={[size.ours ? "text-accent" : "text-white"]}>{mb(size.bytes)}</span>
+              {size.bytes !== original && <span class="text-white/45">{ratio(size.bytes)}</span>}
+            </span>
+          </span>
+        </div>
+      ))
+    }
+  </div>
+  <table class="sr-only">
+    <caption>Size of one 16-minute flight in each format</caption>
+    <thead><tr><th>Format</th><th>Size</th><th>Of the original log</th></tr></thead>
+    <tbody>
+      {sizes.map((size) => <tr><td>{size.format}</td><td>{mb(size.bytes)}</td><td>{ratio(size.bytes)}</td></tr>)}
+    </tbody>
+  </table>
+  <figcaption>
+    One DJI log of 16 minutes, 8,984 frames: CSV and JSON one row per frame.
+  </figcaption>
+</figure>
+
+<style>
+  .sizes {
+    margin: 1.75rem 0;
+  }
+  .sizes-rows {
+    display: grid;
+    gap: 10px;
+  }
+  .sizes-row {
+    display: grid;
+    grid-template-columns: 7.5rem minmax(0, 1fr);
+    align-items: center;
+    gap: 14px;
+  }
+  /* The .refly row, framed in the accent */
+  .sizes-row.ours {
+    margin: 2px -12px 0;
+    padding: 8px 12px;
+    border: 1px solid color-mix(in oklab, var(--color-accent) 55%, transparent);
+    border-radius: 8px;
+    background: color-mix(in oklab, var(--color-accent) 7%, transparent);
+  }
+  .sizes-label {
+    font-size: 13.5px;
+    color: color-mix(in oklab, var(--color-white) 75%, transparent);
+    text-align: right;
+  }
+  /* The bar, then its value just after its end: the bars share what the values leave of the width */
+  .sizes-track {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .sizes-bar {
+    flex: none;
+    height: 16px;
+    border-radius: 0 4px 4px 0;
+    background: color-mix(in oklab, var(--color-white) 28%, transparent);
+  }
+  .sizes-bar.ours {
+    background: var(--color-accent);
+  }
+  .sizes-value {
+    display: flex;
+    gap: 8px;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+  }
+  figcaption {
+    margin-top: 14px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: color-mix(in oklab, var(--color-white) 55%, transparent);
+  }
+  figcaption code {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+  }
+</style>

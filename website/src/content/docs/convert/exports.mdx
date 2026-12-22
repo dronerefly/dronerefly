@@ -1,0 +1,41 @@
+---
+title: Exports
+description: A .refly written as GPX, KML, GeoJSON or CSV.
+---
+
+import Options from "../../../components/docs/Options.astro";
+
+`exportFlight` writes a `.refly` in another format:
+
+```ts
+import { convert, exportFlight } from "@dronerefly/convert";
+
+const { refly } = await convert(file.name, await file.arrayBuffer());
+const gpx = await exportFlight(refly, "gpx");
+```
+
+## Formats
+
+| Format | What it holds |
+|---|---|
+| `gpx` | The track in GPX 1.1: each point with its date and time, and its speed in the Garmin extension |
+| `kml` | The track in KML 2.2, at its altitudes above sea level, as one placemark |
+| `geojson` | The track as a GeoJSON feature: a line of the positions, their times in `coordTimes`, and the flight's details in `properties` |
+| `csv` | Every channel, 10 rows a second: the time, the sampled channels in their [units](/docs/format/channels/#units), then the states as their labels |
+| `refly` | The flight whole, to open again |
+
+A value a row doesn't have is an empty field of the CSV. Records, as the events, are left out of the CSV: several at a time
+don't fit in a row.
+
+## Options
+
+<Options package="convert" type="ExportOptions" />
+
+`serials: false` leaves out the serial numbers of the aircraft, the remote, the cameras, the gimbals and the batteries, to share
+a flight:
+
+```ts
+const shared = await exportFlight(refly, "refly", { serials: false });
+```
+
+A flight that can't be written in the format asked is rejected with the code `export_failed`.

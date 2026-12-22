@@ -1,0 +1,63 @@
+<div id="airframes" role="radiogroup" aria-label="Airframe">
+  <button role="radio" aria-checked="true" data-airframe="">The log's</button>
+  <button role="radio" aria-checked="false" data-airframe="hexa">Hexa</button>
+  <button role="radio" aria-checked="false" data-airframe="octo">Octo</button>
+  <button role="radio" aria-checked="false" data-airframe="octoQuad">X8</button>
+  <button role="radio" aria-checked="false" data-airframe="wing">Wing</button>
+</div>
+<canvas id="attitude"></canvas>
+<div class="timeline">
+  <button id="play" aria-label="Pause" data-playing="true">
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path class="pause" d="M5 3.5v9M11 3.5v9" />
+      <path class="play" d="M5 3.2v9.6L12.5 8z" />
+    </svg>
+  </button>
+  <input id="time" type="range" min="0" step="0.1" value="0" />
+  <span id="clock">0:00</span>
+</div>
+
+<style>
+  body { margin: 0; font: 12px ui-monospace, monospace; }
+  #attitude { width: 100%; height: calc(100vh - 44px - 44px); display: block; }
+  .timeline { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 12px; box-sizing: border-box; }
+  .timeline button {
+    display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
+    border: 0; border-radius: 50%; cursor: pointer;
+    background: light-dark(#16181d, #f2f1ee); color: light-dark(#fbfbfc, #131417);
+  }
+  .timeline svg { width: 14px; height: 14px; }
+  .timeline .pause { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+  .timeline .play { fill: currentColor; stroke: currentColor; stroke-width: 1; stroke-linejoin: round; }
+  .timeline [data-playing="true"] .play, .timeline [data-playing="false"] .pause { display: none; }
+  .timeline input {
+    flex: 1; height: 16px; margin: 0; appearance: none; background: none; cursor: pointer;
+    --track: light-dark(#16181d26, #f2f1ee26);
+  }
+  .timeline input::-webkit-slider-runnable-track {
+    height: 4px; border-radius: 2px;
+    background: linear-gradient(to right, #3d8bfd var(--played, 0%), var(--track) 0);
+  }
+  .timeline input::-moz-range-track {
+    height: 4px; border-radius: 2px;
+    background: linear-gradient(to right, #3d8bfd var(--played, 0%), var(--track) 0);
+  }
+  .timeline input::-webkit-slider-thumb {
+    appearance: none; width: 12px; height: 12px; margin-top: -4px; border: 0; border-radius: 50%;
+    background: light-dark(#16181d, #f2f1ee);
+  }
+  .timeline input::-moz-range-thumb {
+    width: 12px; height: 12px; border: 0; border-radius: 50%; background: light-dark(#16181d, #f2f1ee);
+  }
+  .timeline span { min-width: 3em; text-align: right; opacity: 0.6; font-variant-numeric: tabular-nums; }
+  #airframes {
+    display: flex; gap: 2px; width: fit-content; margin: 8px auto 0; padding: 2px; border-radius: 8px;
+    background: light-dark(#16181d0f, #f2f1ee0f);
+  }
+  #airframes button {
+    height: 28px; padding: 0 12px; border: 0; border-radius: 6px; cursor: pointer;
+    background: none; color: inherit; font: inherit; opacity: 0.6;
+  }
+  #airframes button:hover { opacity: 0.9; }
+  #airframes [aria-checked="true"] { background: light-dark(#fff, #f2f1ee1f); opacity: 1; box-shadow: 0 1px 2px #0000001f; }
+</style>

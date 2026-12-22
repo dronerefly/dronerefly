@@ -1,0 +1,39 @@
+---
+// An example on its own: its index.html, and its main.ts run as a module, with the packages as published.
+// In the docs it is the preview's frame, whose light or dark follows the page around it.
+
+export function getStaticPaths() {
+  const modules = import.meta.glob("/src/examples/**/main.ts");
+  return Object.keys(modules).map((path) => ({
+    params: { name: path.slice("/src/examples/".length, -"/main.ts".length) },
+  }));
+}
+
+const { name } = Astro.params;
+const pages = import.meta.glob<string>("/src/examples/**/index.html", { query: "?raw", import: "default", eager: true });
+const body = pages[`/src/examples/${name}/index.html`] ?? "";
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Example: {name}</title>
+    <style is:inline>
+      :root {
+        color-scheme: light dark;
+        background: light-dark(#fbfbfc, #131417);
+        color: light-dark(#16181d, #f2f1ee);
+      }
+    </style>
+  </head>
+  <body data-example={name}>
+    <Fragment set:html={body} />
+    <script>
+      const modules = import.meta.glob("/src/examples/**/main.ts");
+      modules[`/src/examples/${document.body.dataset.example}/main.ts`]?.();
+    </script>
+  </body>
+</html>

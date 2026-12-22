@@ -1,0 +1,62 @@
+---
+// The channels of a group of the reference, from src/docs/channels.json, which the model writes: `npm run catalog`.
+import catalog from "../../docs/channels.json";
+import { COMPUTED } from "../../docs/computed";
+
+interface Props {
+  group: string;
+}
+
+const { group } = Astro.props;
+const channels = catalog.find((entry) => entry.group === group)?.channels;
+if (!channels) throw new Error(`No group ${group} in the catalog of the channels`);
+
+/** The unit, else what the value is */
+function unit(channel: (typeof channels)[number]) {
+  if (channel.unit) return channel.unit;
+  if (channel.kind === "state") return "state";
+  if (channel.kind === "records") return "records";
+  if (channel.quantity === "Ratio") return channel.id.startsWith("ekf_") ? "ratio" : "−1 to 1";
+  if (channel.quantity === "Count") return "count";
+  return "";
+}
+---
+
+<table class="channels">
+  <thead>
+    <tr><th>Id</th><th>Unit</th><th>What it is</th></tr>
+  </thead>
+  <tbody>
+    {
+      channels.map((channel) => (
+        <tr id={channel.id.replace(/[<>]/g, "")}>
+          <td><code>{channel.id}</code></td>
+          <td class="whitespace-nowrap">{unit(channel)}</td>
+          <td>
+            <span class="text-white">{channel.label}.</span> {channel.description}
+            {COMPUTED[channel.id] && (
+              <a class="channels-computed" href={`/docs/format/computed/#${COMPUTED[channel.id]}`}>computed</a>
+            )}
+          </td>
+        </tr>
+      ))
+    }
+  </tbody>
+</table>
+
+<style>
+  .channels td:first-child {
+    white-space: nowrap;
+  }
+  .channels-computed {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 6px;
+    border: 1px solid color-mix(in oklab, var(--color-accent) 50%, transparent);
+    border-radius: 999px;
+    font-size: 11.5px;
+    line-height: 18px;
+    color: var(--color-accent);
+    text-decoration: none;
+  }
+</style>

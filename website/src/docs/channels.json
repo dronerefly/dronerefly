@@ -1,0 +1,1251 @@
+[
+  {
+    "channels": [
+      {
+        "description": "Where the aircraft is, from its GPS; empty without a position.",
+        "id": "latitude",
+        "kind": "sampled",
+        "label": "Latitude",
+        "quantity": "Coordinate",
+        "unit": "°"
+      },
+      {
+        "description": "Where the aircraft is, from its GPS; empty without a position.",
+        "id": "longitude",
+        "kind": "sampled",
+        "label": "Longitude",
+        "quantity": "Coordinate",
+        "unit": "°"
+      },
+      {
+        "description": "How high the aircraft is above the point it took off from.",
+        "id": "height_above_takeoff",
+        "kind": "sampled",
+        "label": "Height above takeoff",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "How high the aircraft is above sea level.",
+        "id": "altitude_msl",
+        "kind": "sampled",
+        "label": "Altitude",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "The height above the ground measured by the downward sensors; empty out of their range.",
+        "id": "height_above_ground_measured",
+        "kind": "sampled",
+        "label": "Measured height above ground",
+        "quantity": "Length",
+        "unit": "m"
+      }
+    ],
+    "group": "Position"
+  },
+  {
+    "channels": [
+      {
+        "description": "The speed toward the north, negative toward the south.",
+        "id": "velocity_north",
+        "kind": "sampled",
+        "label": "Velocity north",
+        "quantity": "Speed",
+        "unit": "m/s"
+      },
+      {
+        "description": "The speed toward the east, negative toward the west.",
+        "id": "velocity_east",
+        "kind": "sampled",
+        "label": "Velocity east",
+        "quantity": "Speed",
+        "unit": "m/s"
+      },
+      {
+        "description": "The speed over the ground.",
+        "id": "horizontal_speed",
+        "kind": "sampled",
+        "label": "Horizontal speed",
+        "quantity": "Speed",
+        "unit": "m/s"
+      },
+      {
+        "description": "The speed up, negative down.",
+        "id": "vertical_speed",
+        "kind": "sampled",
+        "label": "Vertical speed",
+        "quantity": "Speed",
+        "unit": "m/s"
+      },
+      {
+        "description": "Where the aircraft heads over the ground, clockwise from north; empty when it doesn't move.",
+        "id": "direction_of_travel",
+        "kind": "sampled",
+        "label": "Direction of travel",
+        "quantity": "Angle",
+        "unit": "°"
+      },
+      {
+        "description": "How fast the nose turns, right positive: from the gyro, else computed from the heading.",
+        "id": "yaw_rate",
+        "kind": "sampled",
+        "label": "Yaw rate",
+        "quantity": "AngularSpeed",
+        "unit": "°/s"
+      },
+      {
+        "description": "How fast the aircraft rolls, right positive, from its gyro.",
+        "id": "roll_rate",
+        "kind": "sampled",
+        "label": "Roll rate",
+        "quantity": "AngularSpeed",
+        "unit": "°/s"
+      },
+      {
+        "description": "How fast the nose rises, negative when it drops, from the gyro.",
+        "id": "pitch_rate",
+        "kind": "sampled",
+        "label": "Pitch rate",
+        "quantity": "AngularSpeed",
+        "unit": "°/s"
+      }
+    ],
+    "group": "Motion"
+  },
+  {
+    "channels": [
+      {
+        "description": "The aircraft's nose up, negative down.",
+        "id": "attitude_pitch",
+        "kind": "sampled",
+        "label": "Pitch",
+        "quantity": "Angle",
+        "unit": "°"
+      },
+      {
+        "description": "The aircraft leaning right, negative left.",
+        "id": "attitude_roll",
+        "kind": "sampled",
+        "label": "Roll",
+        "quantity": "Angle",
+        "unit": "°"
+      },
+      {
+        "description": "Where the aircraft's nose points, clockwise from north.",
+        "id": "attitude_yaw",
+        "kind": "sampled",
+        "label": "Yaw",
+        "quantity": "Angle",
+        "unit": "°"
+      },
+      {
+        "description": "The camera tilted up, negative down.",
+        "id": "gimbal_pitch",
+        "kind": "sampled",
+        "label": "Gimbal pitch",
+        "quantity": "Angle",
+        "unit": "°"
+      },
+      {
+        "description": "The camera leaning right, negative left.",
+        "id": "gimbal_roll",
+        "kind": "sampled",
+        "label": "Gimbal roll",
+        "quantity": "Angle",
+        "unit": "°"
+      },
+      {
+        "description": "Where the camera points, clockwise from north.",
+        "id": "gimbal_yaw",
+        "kind": "sampled",
+        "label": "Gimbal yaw",
+        "quantity": "Angle",
+        "unit": "°"
+      }
+    ],
+    "group": "Attitude and gimbal"
+  },
+  {
+    "channels": [
+      {
+        "description": "The home point the aircraft returns to; it can move during a flight.",
+        "id": "home_latitude",
+        "kind": "sampled",
+        "label": "Home latitude",
+        "quantity": "Coordinate",
+        "unit": "°"
+      },
+      {
+        "description": "The home point the aircraft returns to; it can move during a flight.",
+        "id": "home_longitude",
+        "kind": "sampled",
+        "label": "Home longitude",
+        "quantity": "Coordinate",
+        "unit": "°"
+      },
+      {
+        "description": "How far the aircraft is from the home point, horizontally.",
+        "id": "distance_to_home",
+        "kind": "sampled",
+        "label": "Distance to home",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "How far the aircraft flew since the start of the log.",
+        "id": "distance_traveled",
+        "kind": "sampled",
+        "label": "Distance traveled",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "The height above the home point the aircraft climbs to before it returns, as set.",
+        "id": "return_home_height",
+        "kind": "sampled",
+        "label": "Return home height",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "The height above takeoff the aircraft may not fly over, as set.",
+        "id": "height_limit",
+        "kind": "sampled",
+        "label": "Height limit",
+        "quantity": "Length",
+        "unit": "m"
+      }
+    ],
+    "group": "Home and limits"
+  },
+  {
+    "channels": [
+      {
+        "description": "The charge left, as the battery reports it.",
+        "id": "battery_charge_level",
+        "kind": "sampled",
+        "label": "Battery charge level",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The voltage of the whole battery.",
+        "id": "battery_voltage",
+        "kind": "sampled",
+        "label": "Battery voltage",
+        "quantity": "Voltage",
+        "unit": "V"
+      },
+      {
+        "description": "The current drawn, positive when discharging.",
+        "id": "battery_current",
+        "kind": "sampled",
+        "label": "Battery current",
+        "quantity": "Current",
+        "unit": "A"
+      },
+      {
+        "description": "The battery's temperature.",
+        "id": "battery_temperature",
+        "kind": "sampled",
+        "label": "Battery temperature",
+        "quantity": "Temperature",
+        "unit": "°C"
+      },
+      {
+        "description": "The charge left, in milliampere-hours.",
+        "id": "battery_remaining_capacity",
+        "kind": "sampled",
+        "label": "Battery remaining capacity",
+        "quantity": "Charge",
+        "unit": "mAh"
+      },
+      {
+        "description": "The voltage between the highest and the lowest cell: a high one means an unbalanced battery.",
+        "id": "battery_cell_imbalance",
+        "kind": "sampled",
+        "label": "Battery cell imbalance",
+        "quantity": "Voltage",
+        "unit": "V"
+      },
+      {
+        "description": "The flight time left, as the aircraft estimates it.",
+        "id": "battery_remaining_flight_time",
+        "kind": "sampled",
+        "label": "Battery remaining flight time",
+        "quantity": "Duration",
+        "unit": "s"
+      },
+      {
+        "description": "The time the aircraft needs to return home.",
+        "id": "battery_time_to_return_home",
+        "kind": "sampled",
+        "label": "Battery time to return home",
+        "quantity": "Duration",
+        "unit": "s"
+      },
+      {
+        "description": "The charge the aircraft needs to return home.",
+        "id": "battery_charge_to_return_home",
+        "kind": "sampled",
+        "label": "Battery charge to return home",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The charge the aircraft needs to land where it is.",
+        "id": "battery_charge_to_land",
+        "kind": "sampled",
+        "label": "Battery charge to land",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The time the aircraft needs to land where it is.",
+        "id": "battery_time_to_land",
+        "kind": "sampled",
+        "label": "Battery time to land",
+        "quantity": "Duration",
+        "unit": "s"
+      },
+      {
+        "description": "The charge under which the aircraft warns of a low battery, as set.",
+        "id": "battery_low_threshold",
+        "kind": "sampled",
+        "label": "Battery low threshold",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The charge of the critical battery warning, as set.",
+        "id": "battery_critical_threshold",
+        "kind": "sampled",
+        "label": "Battery critical threshold",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The voltage of one cell of the battery.",
+        "id": "battery_cell_<n>_voltage",
+        "kind": "sampled",
+        "label": "Battery cell <n> voltage",
+        "quantity": "Voltage",
+        "unit": "V"
+      }
+    ],
+    "group": "Battery"
+  },
+  {
+    "channels": [
+      {
+        "description": "Where the device of the app that flew the aircraft is, from its own GPS.",
+        "id": "pilot_latitude",
+        "kind": "sampled",
+        "label": "Pilot latitude",
+        "quantity": "Coordinate",
+        "unit": "°"
+      },
+      {
+        "description": "Where the device of the app that flew the aircraft is, from its own GPS.",
+        "id": "pilot_longitude",
+        "kind": "sampled",
+        "label": "Pilot longitude",
+        "quantity": "Coordinate",
+        "unit": "°"
+      },
+      {
+        "description": "The right stick, sideways: right positive.",
+        "id": "stick_roll",
+        "kind": "sampled",
+        "label": "Roll stick",
+        "quantity": "Ratio",
+        "unit": ""
+      },
+      {
+        "description": "The right stick, up and down: forward positive.",
+        "id": "stick_pitch",
+        "kind": "sampled",
+        "label": "Pitch stick",
+        "quantity": "Ratio",
+        "unit": ""
+      },
+      {
+        "description": "The left stick, up and down: up positive.",
+        "id": "stick_throttle",
+        "kind": "sampled",
+        "label": "Throttle stick",
+        "quantity": "Ratio",
+        "unit": ""
+      },
+      {
+        "description": "The left stick, sideways: right positive.",
+        "id": "stick_yaw",
+        "kind": "sampled",
+        "label": "Yaw stick",
+        "quantity": "Ratio",
+        "unit": ""
+      },
+      {
+        "description": "The strength of the signal from the remote to the aircraft.",
+        "id": "signal_uplink",
+        "kind": "sampled",
+        "label": "Uplink signal",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The strength of the signal from the aircraft to the remote.",
+        "id": "signal_downlink",
+        "kind": "sampled",
+        "label": "Downlink signal",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The strength of the signal between the remote and the aircraft, when the log gives one.",
+        "id": "signal_strength",
+        "kind": "sampled",
+        "label": "Signal",
+        "quantity": "Percent",
+        "unit": "%"
+      }
+    ],
+    "group": "Remote and pilot"
+  },
+  {
+    "channels": [
+      {
+        "description": "The satellites the aircraft's GPS uses.",
+        "id": "satellites",
+        "kind": "sampled",
+        "label": "Satellites",
+        "quantity": "Count",
+        "unit": ""
+      },
+      {
+        "description": "How good the GPS signal is, from 0 (none) to 5: the bars the apps show.",
+        "id": "gnss_signal_level",
+        "kind": "sampled",
+        "label": "GPS signal level",
+        "quantity": "Count",
+        "unit": ""
+      },
+      {
+        "description": "How precise the RTK position is: its standard deviation.",
+        "id": "rtk_latitude_deviation",
+        "kind": "sampled",
+        "label": "RTK latitude deviation",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "How precise the RTK position is: its standard deviation.",
+        "id": "rtk_longitude_deviation",
+        "kind": "sampled",
+        "label": "RTK longitude deviation",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "How precise the RTK position is: its standard deviation.",
+        "id": "rtk_altitude_deviation",
+        "kind": "sampled",
+        "label": "RTK altitude deviation",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "The satellites the RTK module uses.",
+        "id": "rtk_satellites",
+        "kind": "sampled",
+        "label": "RTK satellites",
+        "quantity": "Count",
+        "unit": ""
+      }
+    ],
+    "group": "Navigation"
+  },
+  {
+    "channels": [
+      {
+        "description": "The wind's speed, as the aircraft estimates it.",
+        "id": "wind_speed",
+        "kind": "sampled",
+        "label": "Wind speed",
+        "quantity": "Speed",
+        "unit": "m/s"
+      },
+      {
+        "description": "Where the wind comes from, clockwise from north.",
+        "id": "wind_direction",
+        "kind": "sampled",
+        "label": "Wind direction",
+        "quantity": "Angle",
+        "unit": "°"
+      },
+      {
+        "description": "How far the nearest obstacle is on this side; empty out of the sensors' range.",
+        "id": "obstacle_front",
+        "kind": "sampled",
+        "label": "Obstacle front",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "How far the nearest obstacle is on this side; empty out of the sensors' range.",
+        "id": "obstacle_back",
+        "kind": "sampled",
+        "label": "Obstacle back",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "How far the nearest obstacle is on this side; empty out of the sensors' range.",
+        "id": "obstacle_left",
+        "kind": "sampled",
+        "label": "Obstacle left",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "How far the nearest obstacle is on this side; empty out of the sensors' range.",
+        "id": "obstacle_right",
+        "kind": "sampled",
+        "label": "Obstacle right",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "How far the nearest obstacle is on this side; empty out of the sensors' range.",
+        "id": "obstacle_up",
+        "kind": "sampled",
+        "label": "Obstacle up",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "How far the nearest obstacle is on this side; empty out of the sensors' range.",
+        "id": "obstacle_down",
+        "kind": "sampled",
+        "label": "Obstacle down",
+        "quantity": "Length",
+        "unit": "m"
+      }
+    ],
+    "group": "Surroundings"
+  },
+  {
+    "channels": [
+      {
+        "description": "The rate the flight controller asks for: the gyro follows it.",
+        "id": "roll_rate_setpoint",
+        "kind": "sampled",
+        "label": "Roll rate setpoint",
+        "quantity": "AngularSpeed",
+        "unit": "°/s"
+      },
+      {
+        "description": "The rate the flight controller asks for: the gyro follows it.",
+        "id": "pitch_rate_setpoint",
+        "kind": "sampled",
+        "label": "Pitch rate setpoint",
+        "quantity": "AngularSpeed",
+        "unit": "°/s"
+      },
+      {
+        "description": "The rate the flight controller asks for: the gyro follows it.",
+        "id": "yaw_rate_setpoint",
+        "kind": "sampled",
+        "label": "Yaw rate setpoint",
+        "quantity": "AngularSpeed",
+        "unit": "°/s"
+      },
+      {
+        "description": "The rate the gyro measures before its filters: with its noise.",
+        "id": "roll_rate_unfiltered",
+        "kind": "sampled",
+        "label": "Roll rate unfiltered",
+        "quantity": "AngularSpeed",
+        "unit": "°/s"
+      },
+      {
+        "description": "The rate the gyro measures before its filters: with its noise.",
+        "id": "pitch_rate_unfiltered",
+        "kind": "sampled",
+        "label": "Pitch rate unfiltered",
+        "quantity": "AngularSpeed",
+        "unit": "°/s"
+      },
+      {
+        "description": "The rate the gyro measures before its filters: with its noise.",
+        "id": "yaw_rate_unfiltered",
+        "kind": "sampled",
+        "label": "Yaw rate unfiltered",
+        "quantity": "AngularSpeed",
+        "unit": "°/s"
+      },
+      {
+        "description": "The part of the correction proportional to the error.",
+        "id": "pid_p_roll",
+        "kind": "sampled",
+        "label": "Roll P term",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The part of the correction proportional to the error.",
+        "id": "pid_p_pitch",
+        "kind": "sampled",
+        "label": "Pitch P term",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The part of the correction proportional to the error.",
+        "id": "pid_p_yaw",
+        "kind": "sampled",
+        "label": "Yaw P term",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The part of the correction that adds up the error over time.",
+        "id": "pid_i_roll",
+        "kind": "sampled",
+        "label": "Roll I term",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The part of the correction that adds up the error over time.",
+        "id": "pid_i_pitch",
+        "kind": "sampled",
+        "label": "Pitch I term",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The part of the correction that adds up the error over time.",
+        "id": "pid_i_yaw",
+        "kind": "sampled",
+        "label": "Yaw I term",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The part of the correction that damps the change of the rate.",
+        "id": "pid_d_roll",
+        "kind": "sampled",
+        "label": "Roll D term",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The part of the correction that damps the change of the rate.",
+        "id": "pid_d_pitch",
+        "kind": "sampled",
+        "label": "Pitch D term",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The part of the correction that damps the change of the rate.",
+        "id": "pid_d_yaw",
+        "kind": "sampled",
+        "label": "Yaw D term",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The part of the correction that follows the sticks as they move.",
+        "id": "pid_f_roll",
+        "kind": "sampled",
+        "label": "Roll feedforward",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The part of the correction that follows the sticks as they move.",
+        "id": "pid_f_pitch",
+        "kind": "sampled",
+        "label": "Pitch feedforward",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The part of the correction that follows the sticks as they move.",
+        "id": "pid_f_yaw",
+        "kind": "sampled",
+        "label": "Yaw feedforward",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The part of the correction proportional to the setpoint, on flying wings.",
+        "id": "pid_s_roll",
+        "kind": "sampled",
+        "label": "Roll S term",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The part of the correction proportional to the setpoint, on flying wings.",
+        "id": "pid_s_pitch",
+        "kind": "sampled",
+        "label": "Pitch S term",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The part of the correction proportional to the setpoint, on flying wings.",
+        "id": "pid_s_yaw",
+        "kind": "sampled",
+        "label": "Yaw S term",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The terms added up: the correction the motors are asked for, before the flight controller holds it within its limit.",
+        "id": "pid_sum_roll",
+        "kind": "sampled",
+        "label": "Roll PID sum",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The terms added up: the correction the motors are asked for, before the flight controller holds it within its limit.",
+        "id": "pid_sum_pitch",
+        "kind": "sampled",
+        "label": "Pitch PID sum",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The terms added up: the correction the motors are asked for, before the flight controller holds it within its limit.",
+        "id": "pid_sum_yaw",
+        "kind": "sampled",
+        "label": "Yaw PID sum",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "What the accelerometer measures along this axis of the aircraft: 9.81 up at rest.",
+        "id": "acceleration_front",
+        "kind": "sampled",
+        "label": "Acceleration front",
+        "quantity": "Acceleration",
+        "unit": "m/s²"
+      },
+      {
+        "description": "What the accelerometer measures along this axis of the aircraft: 9.81 up at rest.",
+        "id": "acceleration_right",
+        "kind": "sampled",
+        "label": "Acceleration right",
+        "quantity": "Acceleration",
+        "unit": "m/s²"
+      },
+      {
+        "description": "What the accelerometer measures along this axis of the aircraft: 9.81 up at rest.",
+        "id": "acceleration_up",
+        "kind": "sampled",
+        "label": "Acceleration up",
+        "quantity": "Acceleration",
+        "unit": "m/s²"
+      },
+      {
+        "description": "How much the accelerometer shakes along this axis: under 30 is fine, over 60 troubles the position.",
+        "id": "vibration_front",
+        "kind": "sampled",
+        "label": "Vibration front",
+        "quantity": "Acceleration",
+        "unit": "m/s²"
+      },
+      {
+        "description": "How much the accelerometer shakes along this axis: under 30 is fine, over 60 troubles the position.",
+        "id": "vibration_right",
+        "kind": "sampled",
+        "label": "Vibration right",
+        "quantity": "Acceleration",
+        "unit": "m/s²"
+      },
+      {
+        "description": "How much the accelerometer shakes along this axis: under 30 is fine, over 60 troubles the position.",
+        "id": "vibration_up",
+        "kind": "sampled",
+        "label": "Vibration up",
+        "quantity": "Acceleration",
+        "unit": "m/s²"
+      },
+      {
+        "description": "How many times the accelerometer measured past its range since the start.",
+        "id": "accelerometer_clipping",
+        "kind": "sampled",
+        "label": "Accelerometer clipping",
+        "quantity": "Count",
+        "unit": ""
+      },
+      {
+        "description": "How far the sensor is from what the estimator expects: past 1 it is rejected.",
+        "id": "ekf_velocity_test_ratio",
+        "kind": "sampled",
+        "label": "EKF velocity test ratio",
+        "quantity": "Ratio",
+        "unit": ""
+      },
+      {
+        "description": "How far the sensor is from what the estimator expects: past 1 it is rejected.",
+        "id": "ekf_position_test_ratio",
+        "kind": "sampled",
+        "label": "EKF position test ratio",
+        "quantity": "Ratio",
+        "unit": ""
+      },
+      {
+        "description": "How far the sensor is from what the estimator expects: past 1 it is rejected.",
+        "id": "ekf_height_test_ratio",
+        "kind": "sampled",
+        "label": "EKF height test ratio",
+        "quantity": "Ratio",
+        "unit": ""
+      },
+      {
+        "description": "How far the sensor is from what the estimator expects: past 1 it is rejected.",
+        "id": "ekf_compass_test_ratio",
+        "kind": "sampled",
+        "label": "EKF compass test ratio",
+        "quantity": "Ratio",
+        "unit": ""
+      },
+      {
+        "description": "The strength of the field the compass measures: a change with the throttle is the motors' current.",
+        "id": "magnetic_field",
+        "kind": "sampled",
+        "label": "Magnetic field",
+        "quantity": "MagneticField",
+        "unit": "mG"
+      },
+      {
+        "description": "The height the autopilot holds the aircraft at: the height follows it.",
+        "id": "height_setpoint",
+        "kind": "sampled",
+        "label": "Height setpoint",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "The speed up the autopilot asks for: the vertical speed follows it.",
+        "id": "vertical_speed_setpoint",
+        "kind": "sampled",
+        "label": "Vertical speed setpoint",
+        "quantity": "Speed",
+        "unit": "m/s"
+      },
+      {
+        "description": "The throttle the autopilot gives the motors, all together.",
+        "id": "throttle_output",
+        "kind": "sampled",
+        "label": "Throttle output",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The throttle that holds the aircraft in the air, as learnt in flight.",
+        "id": "hover_throttle",
+        "kind": "sampled",
+        "label": "Hover throttle",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "The most throttle the autopilot allows: under 100 it spares the battery.",
+        "id": "throttle_limit",
+        "kind": "sampled",
+        "label": "Throttle limit",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "What the flight controller asks of the motor.",
+        "id": "motor_<n>_output",
+        "kind": "sampled",
+        "label": "Motor <n> output",
+        "quantity": "Percent",
+        "unit": "%"
+      },
+      {
+        "description": "How fast the motor turns, as its controller reports.",
+        "id": "motor_<n>_rpm",
+        "kind": "sampled",
+        "label": "Motor <n> speed",
+        "quantity": "RotationSpeed",
+        "unit": "rpm"
+      },
+      {
+        "description": "What the flight controller asks of the servo, from one end to the other.",
+        "id": "servo_<n>_output",
+        "kind": "sampled",
+        "label": "Servo <n>",
+        "quantity": "Ratio",
+        "unit": ""
+      }
+    ],
+    "group": "Tuning and autopilot"
+  },
+  {
+    "channels": [
+      {
+        "description": "How the aircraft flies: with GPS, sport, attitude, returning home…",
+        "id": "flight_mode",
+        "kind": "state",
+        "label": "Flight mode",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "Where the return home is at, while the aircraft returns.",
+        "id": "return_home_status",
+        "kind": "state",
+        "label": "Return home status",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "Whether the motors turn.",
+        "id": "motors_on",
+        "kind": "state",
+        "label": "Motors on",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "Whether the aircraft stands on the ground.",
+        "id": "on_ground",
+        "kind": "state",
+        "label": "On ground",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "How the camera follows the aircraft.",
+        "id": "gimbal_mode",
+        "kind": "state",
+        "label": "Gimbal mode",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "Whether the camera records a video.",
+        "id": "camera_recording",
+        "kind": "state",
+        "label": "Camera recording",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "The position of the flight mode switch on the remote.",
+        "id": "remote_mode_switch",
+        "kind": "state",
+        "label": "Mode switch",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "Where the position comes from: GPS, RTK, vision…",
+        "id": "position_source",
+        "kind": "state",
+        "label": "Position source",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "How the RTK position was solved: fixed, float, single…",
+        "id": "rtk_solution",
+        "kind": "state",
+        "label": "RTK solution",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "Why the aircraft doesn't fly on its GPS position: too few satellites, a compass or yaw error…",
+        "id": "gnss_unused",
+        "kind": "state",
+        "label": "GPS not used",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "Why the motors refused to start.",
+        "id": "motor_start_failure",
+        "kind": "state",
+        "label": "Motor start failure",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "Why the motors failed.",
+        "id": "motor_failure",
+        "kind": "state",
+        "label": "Motor failure",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "What is wrong with the camera's memory card: full, slow, missing…",
+        "id": "camera_storage_state",
+        "kind": "state",
+        "label": "Camera storage",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "What the aircraft does when it loses the remote's signal: return home, land or hover, as set.",
+        "id": "signal_lost_action",
+        "kind": "state",
+        "label": "Signal lost action",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "On the ground, in flight or returning home, as worked out from the log.",
+        "id": "phase",
+        "kind": "state",
+        "label": "Phase",
+        "quantity": "State",
+        "unit": ""
+      }
+    ],
+    "group": "States"
+  },
+  {
+    "channels": [
+      {
+        "description": "The compass is disturbed or fails.",
+        "id": "flag_compass_error",
+        "kind": "state",
+        "label": "Compass error",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "The aircraft vibrates too much.",
+        "id": "flag_vibrating",
+        "kind": "state",
+        "label": "Vibrating",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "The aircraft is past a limit set for it.",
+        "id": "flag_out_of_limit",
+        "kind": "state",
+        "label": "Out of limit",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "A motor is blocked.",
+        "id": "flag_motor_blocked",
+        "kind": "state",
+        "label": "Motor blocked",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "The motors can't give the thrust asked for.",
+        "id": "flag_insufficient_thrust",
+        "kind": "state",
+        "label": "Insufficient thrust",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "The charge is under the low warning.",
+        "id": "flag_low_battery",
+        "kind": "state",
+        "label": "Low battery",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "The charge is under the critical warning.",
+        "id": "flag_critical_battery",
+        "kind": "state",
+        "label": "Critical battery",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "The aircraft is going around an obstacle.",
+        "id": "flag_avoiding_obstacle",
+        "kind": "state",
+        "label": "Avoiding obstacle",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "The aircraft brakes before an obstacle.",
+        "id": "flag_obstacle_braking",
+        "kind": "state",
+        "label": "Obstacle braking",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "The aircraft is near its distance limit.",
+        "id": "flag_near_distance_limit",
+        "kind": "state",
+        "label": "Near distance limit",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "The aircraft is near its height limit.",
+        "id": "flag_near_height_limit",
+        "kind": "state",
+        "label": "Near height limit",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "The aircraft is at its distance limit.",
+        "id": "flag_at_distance_limit",
+        "kind": "state",
+        "label": "At distance limit",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "An obstacle above keeps the aircraft from climbing.",
+        "id": "flag_ascent_limited",
+        "kind": "state",
+        "label": "Ascent limited",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "The aircraft waits for the pilot to confirm the landing.",
+        "id": "flag_landing_confirmation",
+        "kind": "state",
+        "label": "Landing confirmation",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "The accelerometer measures past its range: a shock or strong vibrations.",
+        "id": "flag_accelerometer_over_range",
+        "kind": "state",
+        "label": "Accelerometer over range",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "The barometer failed in the air.",
+        "id": "flag_barometer_failure",
+        "kind": "state",
+        "label": "Barometer failure",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "A propeller came off.",
+        "id": "flag_propeller_fell_off",
+        "kind": "state",
+        "label": "Propeller fell off",
+        "quantity": "State",
+        "unit": ""
+      },
+      {
+        "description": "The gimbal is stuck.",
+        "id": "flag_gimbal_stuck",
+        "kind": "state",
+        "label": "Gimbal stuck",
+        "quantity": "State",
+        "unit": ""
+      }
+    ],
+    "group": "Flags"
+  },
+  {
+    "channels": [
+      {
+        "description": "The aircraft the drone receives around it, each with its position, its height and its heading.",
+        "id": "traffic",
+        "kind": "records",
+        "label": "Traffic",
+        "quantity": "Records",
+        "unit": ""
+      },
+      {
+        "description": "What happened at an instant: a photo, a message of the app, a takeoff…",
+        "id": "events",
+        "kind": "records",
+        "label": "Events",
+        "quantity": "Records",
+        "unit": ""
+      }
+    ],
+    "group": "Records"
+  },
+  {
+    "channels": [
+      {
+        "description": "The speed horizontally and vertically together, computed from the log.",
+        "id": "speed_3d",
+        "kind": "sampled",
+        "label": "3D speed",
+        "quantity": "Speed",
+        "unit": "m/s"
+      },
+      {
+        "description": "The power drawn from the battery, from its voltage and current.",
+        "id": "battery_power",
+        "kind": "sampled",
+        "label": "Battery power",
+        "quantity": "Power",
+        "unit": "W"
+      },
+      {
+        "description": "The energy drawn from the battery since the start of the log.",
+        "id": "energy_used",
+        "kind": "sampled",
+        "label": "Energy used",
+        "quantity": "Energy",
+        "unit": "Wh"
+      },
+      {
+        "description": "How high the aircraft is above the ground under it, from elevation data: an estimate, as good as that data.",
+        "id": "height_above_ground",
+        "kind": "sampled",
+        "label": "Height above ground",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "How high the ground under the aircraft is above the ground it took off from, from elevation data.",
+        "id": "ground_height_above_takeoff",
+        "kind": "sampled",
+        "label": "Ground height above takeoff",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "How far the aircraft is from where it took off, horizontally: the log doesn't tell its home point.",
+        "id": "distance_to_takeoff",
+        "kind": "sampled",
+        "label": "Distance to takeoff",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "How far the aircraft is from the pilot's device, horizontally.",
+        "id": "distance_to_pilot",
+        "kind": "sampled",
+        "label": "Distance to pilot",
+        "quantity": "Length",
+        "unit": "m"
+      }
+    ],
+    "group": "Computed"
+  }
+]

@@ -1,0 +1,105 @@
+export interface Link {
+  href: string;
+  label: string;
+}
+export interface Group {
+  label: string;
+  links: Link[];
+}
+/** A tab of the docs, with the sidebar of its pages */
+export interface Section {
+  label: string;
+  /** What it is, in the menu of the site's bar */
+  blurb: string;
+  /** Its icon there: the path of a 16 by 16 drawing, stroked */
+  icon: string;
+  href: string;
+  groups: Group[];
+}
+
+const FORMAT: [string, string][] = [
+  ["", "Overview"],
+  ["file", "The file"],
+  ["channels", "Channels"],
+  ["computed", "Computed values"],
+];
+
+/** The tabs and their pages, in reading order: the previous and next pages follow it too */
+export const SECTIONS: Section[] = [
+  {
+    label: "Introduction",
+    icon: "M8 4.5c-1.2-1-2.9-1.5-5.5-1.5v9c2.6 0 4.3.5 5.5 1.5M8 4.5c1.2-1 2.9-1.5 5.5-1.5v9c-2.6 0-4.3.5-5.5 1.5M8 4.5v9",
+    blurb: "The packages Refly is built from, and how they fit together",
+    href: "/docs/",
+    groups: [{ label: "Start here", links: [{ href: "/docs/", label: "Introduction" }] }],
+  },
+  {
+    label: "Refly format",
+    icon: "M4 1.5h5l3 3v10H4zM9 1.5v3h3M6 8h4M6 10.5h4",
+    blurb: "The .refly file: its channels, units and meanings",
+    href: "/docs/format/",
+    groups: [
+      {
+        label: "Refly format",
+        links: FORMAT.map(([page, label]) => ({ href: page ? `/docs/format/${page}/` : "/docs/format/", label })),
+      },
+    ],
+  },
+  {
+    label: "Converter",
+    icon: "M2.5 5h10M10 2.5 12.5 5 10 7.5M13.5 11h-10M6 8.5 3.5 11 6 13.5",
+    blurb: "Flight logs to .refly, GPX, KML, GeoJSON or CSV",
+    href: "/docs/convert/",
+    groups: [
+      {
+        label: "Converter",
+        links: [
+          { href: "/docs/convert/", label: "Getting started" },
+          { href: "/docs/convert/formats/", label: "Log formats" },
+          { href: "/docs/convert/exports/", label: "Exports" },
+          { href: "/docs/convert/dji/", label: "Encrypted DJI logs" },
+          { href: "/docs/convert/environments/", label: "Workers and Node" },
+        ],
+      },
+      { label: "API", links: [{ href: "/docs/convert/reference/", label: "Reference" }] },
+    ],
+  },
+  {
+    label: "Viewer",
+    icon: "M1.5 3.5l4-1.5 5 2 4-1.5v10l-4 1.5-5-2-4 1.5zM5.5 2v10M10.5 4v10",
+    blurb: "The map, charts and instruments of a flight, in your page",
+    href: "/docs/viewer/",
+    groups: [
+      {
+        label: "Viewer",
+        links: [
+          { href: "/docs/viewer/", label: "Getting started" },
+          { href: "/docs/viewer/player/", label: "A flight player" },
+        ],
+      },
+      {
+        label: "Views",
+        links: [
+          ["map", "Map"],
+          ["chart", "Chart"],
+          ["states", "States"],
+          ["attitude", "Attitude"],
+          ["sticks", "Sticks"],
+          ["proximity", "Proximity"],
+        ].map(([page, label]) => ({ href: `/docs/viewer/${page}/`, label })),
+      },
+    ],
+  },
+];
+
+/** The tab a page is in */
+export function sectionOf(path: string) {
+  return SECTIONS.find((section) => section.groups.some((group) => group.links.some((link) => link.href === path)));
+}
+
+/** The pages before and after this one, across the tabs */
+export function neighbors(path: string) {
+  const links = SECTIONS.flatMap((section) => section.groups.flatMap((group) => group.links));
+  const at = links.findIndex((link) => link.href === path);
+  return { previous: at > 0 ? links[at - 1] : null, next: at >= 0 ? (links[at + 1] ?? null) : null };
+}

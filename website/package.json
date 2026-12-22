@@ -5,14 +5,21 @@
   "scripts": {
     "prepare-assets": "node scripts/prepare.mjs",
     "flights": "node scripts/flights.mjs",
+    "catalog": "cargo run -q -p dronerefly-docs --bin channel-catalog > src/docs/channels.json",
+    "synthetic": "cargo run -q -p dronerefly-docs --bin synthetic-flight -- quad > public/flights/synthetic-quad.refly",
     "dev": "node scripts/prepare.mjs && astro dev",
     "build": "node scripts/prepare.mjs && astro build",
     "preview": "astro preview",
     "astro": "astro"
   },
   "dependencies": {
+    "@astrojs/mdx": "^8.2.1",
     "@tailwindcss/vite": "^4.3.5",
     "astro": "^7.5.2",
+    "mermaid": "^13.0.0",
     "tailwindcss": "^4.3.5"
+  },
+  "devDependencies": {
+    "typescript": "^6.0.3"
   }
 }

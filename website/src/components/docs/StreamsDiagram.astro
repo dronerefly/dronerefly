@@ -1,0 +1,115 @@
+---
+// One second of a flight, a row per stream and a tick per record: each stream at its own rate, as the file keeps them. A state is
+// written at its changes only. Illustrative rates, of the order the logs record.
+const WIDTH = 640;
+const LABEL = 150;
+const ROW = 38;
+const TICK = 14;
+const plot = WIDTH - LABEL - 8;
+const x = (t: number) => LABEL + t * plot;
+
+const streams = [
+  { name: "gyro", rate: 1000, hue: "purple", channels: "roll_rate, pid_p_roll, motor_1_output" },
+  { name: "attitude", rate: 50, hue: "teal", channels: "attitude_pitch, attitude_roll, attitude_yaw" },
+  { name: "gps", rate: 10, hue: "blue", channels: "latitude, longitude, height_above_takeoff" },
+  { name: "battery", rate: 2, hue: "green", channels: "battery_voltage, battery_current" },
+];
+// A state: its changes, at their times
+const state = { name: "flight_mode", hue: "amber", changes: [{ t: 0.62, label: "Return home" }], before: "Loiter" };
+
+const rows = streams.length + 1;
+const height = rows * ROW + 30;
+const axis = rows * ROW + 6;
+---
+
+<figure class="streams not-prose wide">
+  <svg viewBox={`0 0 ${WIDTH} ${height}`} role="img" aria-label="One second of a flight: the gyro recorded 1000 times, the attitude 50 times, the GPS 10 times, the battery twice, and the flight mode once, at its change">
+    {
+      streams.map((stream, row) => {
+        const y = row * ROW + ROW / 2;
+        const ticks = Array.from({ length: stream.rate }, (_, i) => i / stream.rate);
+        return (
+          <g>
+            <text x="0" y={y - 2} class="streams-name">{stream.name}</text>
+            <text x="0" y={y + 12} class="streams-rate">{stream.rate >= 1000 ? `${stream.rate / 1000} kHz` : `${stream.rate} Hz`}</text>
+            <line x1={LABEL} x2={LABEL + plot} y1={y} y2={y} class="streams-base" />
+            <path
+              d={ticks.map((t) => `M${x(t).toFixed(2)} ${y - TICK / 2}v${TICK}`).join("")}
+              class="streams-ticks"
+              style={`stroke: var(--color-${stream.hue}); stroke-width: ${stream.rate >= 1000 ? 0.35 : 1.5}`}
+            />
+            <title>{`${stream.name}: ${stream.channels}`}</title>
+          </g>
+        );
+      })
+    }
+    <g>
+      <text x="0" y={streams.length * ROW + ROW / 2 - 2} class="streams-name">{state.name}</text>
+      <text x="0" y={streams.length * ROW + ROW / 2 + 12} class="streams-rate">at its changes</text>
+      <line x1={LABEL} x2={LABEL + plot} y1={streams.length * ROW + ROW / 2} y2={streams.length * ROW + ROW / 2} class="streams-base" />
+      <text x={LABEL + 6} y={streams.length * ROW + ROW / 2 - 6} class="streams-value">{state.before}</text>
+      {
+        state.changes.map((change) => (
+          <g>
+            <path d={`M${x(change.t)} ${streams.length * ROW + ROW / 2 - TICK / 2}v${TICK}`} style={`stroke: var(--color-${state.hue}); stroke-width: 2`} />
+            <circle cx={x(change.t)} cy={streams.length * ROW + ROW / 2} r="3.5" style={`fill: var(--color-${state.hue})`} />
+            <text x={x(change.t) + 8} y={streams.length * ROW + ROW / 2 - 6} class="streams-value">{change.label}</text>
+          </g>
+        ))
+      }
+    </g>
+    <line x1={LABEL} x2={LABEL + plot} y1={axis} y2={axis} class="streams-axis" />
+    {
+      [0, 0.25, 0.5, 0.75, 1].map((t) => (
+        <g>
+          <path d={`M${x(t)} ${axis}v4`} class="streams-axis" />
+          <text x={x(t)} y={axis + 18} text-anchor="middle" class="streams-rate">{t === 0 ? "0" : `${t} s`}</text>
+        </g>
+      ))
+    }
+  </svg>
+  <figcaption>
+    One second of a flight, a tick per record, at typical rates. Each stream keeps its rate in the file, and a state is written at its changes only.
+  </figcaption>
+</figure>
+
+<style>
+  .streams {
+    margin: 1.75rem 0;
+  }
+  .streams svg {
+    width: 100%;
+    height: auto;
+    font-family: var(--font-mono);
+  }
+  .streams-name {
+    font-size: 13px;
+    fill: var(--color-white);
+  }
+  .streams-rate {
+    font-size: 11px;
+    fill: color-mix(in oklab, var(--color-white) 50%, transparent);
+  }
+  .streams-value {
+    font-size: 11px;
+    fill: color-mix(in oklab, var(--color-white) 70%, transparent);
+  }
+  .streams-base {
+    stroke: color-mix(in oklab, var(--color-white) 12%, transparent);
+    stroke-width: 1;
+  }
+  .streams-axis {
+    stroke: color-mix(in oklab, var(--color-white) 25%, transparent);
+    stroke-width: 1;
+    fill: none;
+  }
+  .streams-ticks {
+    fill: none;
+  }
+  figcaption {
+    margin-top: 10px;
+    font-size: 13px;
+    line-height: 1.6;
+    color: color-mix(in oklab, var(--color-white) 55%, transparent);
+  }
+</style>

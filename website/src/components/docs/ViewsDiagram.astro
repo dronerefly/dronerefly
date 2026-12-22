@@ -1,0 +1,315 @@
+---
+// Refly's window, each of its parts a view of @dronerefly/viewer in its own color, every view reading the
+// same .refly file, which the converter writes from any log: the three pieces in one picture.
+//
+// The window's parts are placed in percents of it, so the lines to the file, drawn over the window and
+// the space beside it in a box of 100 × 100, leave from the parts wherever the window's size.
+import Logo from "../Logo.astro";
+import flights from "../../data/flights.json";
+import suite from "../../data/suite.json";
+
+const flight = flights.df082;
+const height = suite.charts[0].lines[0].d;
+
+// The flight modes as the states view draws them, in the colors the home gives them: each one's share of
+// the flight, in percents
+const STATE_COLORS: Record<string, string> = {
+  GPSAtti: "var(--color-state-normal)",
+  GPSSport: "var(--color-warning)",
+  AssistedTakeoff: "var(--color-state-automatic)",
+  ConfirmLanding: "var(--color-state-automatic)",
+};
+const modes = flight.modes.map(({ mode, share }: { mode: string; share: number }) => ({
+  share,
+  color: STATE_COLORS[mode] ?? "var(--color-state-neutral)",
+}));
+
+// Each part: where it is in the window, in percents, and where its line leaves from. The map's line runs
+// through the gap between the chart and the attitude, at the map's middle.
+const WINDOW = 78; // percents of the box the window takes, the lines the rest
+const parts = [
+  { kind: "map", hue: "blue", left: 2, top: 12, width: 59, height: 60, y: 42, from: 61 },
+  { kind: "chart", hue: "green", left: 63, top: 12, width: 35, height: 29, y: 26.5, from: 98 },
+  { kind: "attitude", hue: "teal", left: 63, top: 43, width: 35, height: 29, y: 57.5, from: 98 },
+  { kind: "states", hue: "purple", left: 2, top: 75, width: 96, height: 20, y: 85, from: 98 },
+];
+const x = (inWindow: number) => (inWindow * WINDOW) / 100;
+const lines = parts.map(({ y, from, hue }) => {
+  const start = x(from);
+  const edge = x(100);
+  return { hue, start, y, d: `M${start} ${y} H${edge} C${edge + 12} ${y} ${100 - 12} 50 100 50` };
+});
+---
+
+<figure class="views not-prose wide" aria-label="Refly's window: its map, chart, attitude and states are views of @dronerefly/viewer, all reading one .refly file, which @dronerefly/convert writes from any log">
+  <div class="views-grid">
+    <div class="views-stage">
+      <div class="views-window" style={`--window: ${WINDOW}%`}>
+        <div class="views-bar">
+          <span class="views-dots"><i></i><i></i><i></i></span>
+          <span class="text-[11px] text-white/55">Refly</span>
+        </div>
+        {
+          parts.map((part) => (
+            <div
+              class="views-part"
+              data-kind={part.kind}
+              style={`left:${part.left}%;top:${part.top}%;width:${part.width}%;height:${part.height}%;--hue:var(--color-${part.hue})`}
+            >
+              <span class="views-label">{part.kind}</span>
+              {part.kind === "map" && (
+                <svg viewBox="0 0 600 400" preserveAspectRatio="xMidYMid meet" class="absolute inset-[14%_6%_6%] h-[80%] w-[88%]" aria-hidden="true">
+                  <path d={flight.track} fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" class="text-white/80" />
+                </svg>
+              )}
+              {part.kind === "chart" && (
+                <svg viewBox="0 0 1000 100" preserveAspectRatio="none" class="absolute inset-x-[6%] bottom-[14%] h-[52%] w-[88%] overflow-visible" aria-hidden="true">
+                  <path d={height} fill="none" stroke="var(--color-green)" stroke-width="1.6" vector-effect="non-scaling-stroke" />
+                </svg>
+              )}
+              {part.kind === "attitude" && (
+                <svg viewBox="0 0 100 60" class="absolute inset-x-0 bottom-[6%] h-[68%] w-full" aria-hidden="true">
+                  <defs>
+                    <clipPath id="views-horizon"><circle cx="50" cy="30" r="24" /></clipPath>
+                  </defs>
+                  <g clip-path="url(#views-horizon)">
+                    <rect x="0" y="0" width="100" height="60" fill="color-mix(in oklab, var(--color-teal) 10%, transparent)" />
+                    <path d="M10 39 L90 25 L90 60 L10 60 Z" fill="color-mix(in oklab, var(--color-teal) 28%, transparent)" />
+                    <path d="M10 39 L90 25" stroke="var(--color-teal)" stroke-width="1.4" />
+                  </g>
+                  <circle cx="50" cy="30" r="24" fill="none" stroke="currentColor" stroke-width="1" class="text-white/30" />
+                  <path d="M36 30h9l5 4 5-4h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="text-white" />
+                </svg>
+              )}
+              {part.kind === "states" && (
+                <div class="absolute inset-x-[2%] bottom-[22%] flex h-[30%] overflow-hidden rounded-[2px]">
+                  {modes.map((mode) => (
+                    <span class="h-full" style={`width:${mode.share}%;background:${mode.color}`} />
+                  ))}
+                </div>
+              )}
+            </div>
+          ))
+        }
+      </div>
+      <svg class="views-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        {lines.map((line) => <path d={line.d} style={`stroke:var(--color-${line.hue})`} />)}
+      </svg>
+      {
+        lines.map((line) => (
+          <span class="views-dot" style={`left:${line.start}%;top:${line.y}%;background:var(--color-${line.hue})`} />
+        ))
+      }
+    </div>
+    <div class="views-file-column">
+      <svg class="views-down" viewBox="0 0 12 28" aria-hidden="true"><path d="M6 0v24M1.5 19.5 6 24l4.5-4.5" /></svg>
+      <div class="views-file">
+        <svg class="views-file-outline" viewBox="0 0 112 136" aria-hidden="true">
+          <path d="M7 1h69l35 35v92a7 7 0 0 1-7 7H7a7 7 0 0 1-7-7V8a7 7 0 0 1 7-7ZM76 1v28a7 7 0 0 0 7 7h28" />
+        </svg>
+        <span class="flex"><Logo size={40} /></span>
+        <span class="mt-2 font-mono text-[16px] text-white">.refly</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="views-captions">
+    <div>
+      <p class="views-caption-title">Views</p>
+      <p>
+        Every part of Refly's window is a view of <code>@dronerefly/viewer</code>: the map, a chart, an instrument, the flight's states. Each draws in a canvas of the page, on one clock.
+      </p>
+    </div>
+    <div>
+      <p class="views-caption-title">One format</p>
+      <p>
+        The views read one file, <code>.refly</code>, where every channel has a fixed name and unit. <code>@dronerefly/convert</code> writes it from the supported log formats.
+      </p>
+    </div>
+  </div>
+</figure>
+
+<style>
+  .views {
+    margin: 2.5rem 0;
+  }
+  .views-grid {
+    display: grid;
+    gap: 12px;
+  }
+  .views-stage {
+    position: relative;
+    aspect-ratio: 16 / 10;
+  }
+  @media (min-width: 52rem) {
+    /* The window, 78% of the stage, keeps 16 / 10 */
+    .views-stage {
+      aspect-ratio: 16 / 7.8;
+    }
+  }
+  .views-window {
+    position: absolute;
+    inset: 0 auto 0 0;
+    overflow: hidden;
+    border: 1px solid color-mix(in oklab, var(--color-white) 16%, transparent);
+    border-radius: 8px;
+    background: var(--color-chrome);
+    box-shadow: 0 20px 50px -20px rgb(0 0 0 / 0.5);
+  }
+  .views-bar {
+    position: absolute;
+    inset: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 8.5%;
+    border-bottom: 1px solid color-mix(in oklab, var(--color-white) 10%, transparent);
+    background: var(--color-panel);
+  }
+  .views-dots {
+    position: absolute;
+    left: 10px;
+    display: flex;
+    gap: 5px;
+  }
+  .views-dots i {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: color-mix(in oklab, var(--color-white) 18%, transparent);
+  }
+  .views-part {
+    position: absolute;
+    border: 1.5px solid var(--hue);
+    border-radius: 5px;
+    background: color-mix(in oklab, var(--hue) 6%, var(--color-panel));
+  }
+  .views-part[data-kind="map"] {
+    background-image:
+      linear-gradient(color-mix(in oklab, var(--color-white) 5%, transparent) 1px, transparent 1px),
+      linear-gradient(90deg, color-mix(in oklab, var(--color-white) 5%, transparent) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+  .views-label {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: var(--hue);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--color-chrome);
+  }
+  .views-lines {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+  }
+  .views-lines path {
+    fill: none;
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+  }
+  .views-dot {
+    position: absolute;
+    width: 7px;
+    height: 7px;
+    margin: -3.5px 0 0 -3.5px;
+    border-radius: 50%;
+  }
+  .views-file-column {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+  }
+  .views-down {
+    width: 12px;
+    height: 28px;
+    fill: none;
+    stroke: color-mix(in oklab, var(--color-white) 50%, transparent);
+    stroke-width: 1.4;
+  }
+  @media (min-width: 52rem) {
+    /* The lines end at the file's edge */
+    .views-file-column {
+      align-items: flex-start;
+    }
+    .views-down {
+      display: none;
+    }
+  }
+  .views-file {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 112px;
+    height: 136px;
+    color: var(--color-white);
+  }
+  .views-file-outline {
+    position: absolute;
+    inset: 0;
+  }
+  .views-file-outline path {
+    fill: var(--color-panel);
+    stroke: color-mix(in oklab, var(--color-white) 70%, transparent);
+    stroke-width: 1.5;
+    transform: translate(0.75px, 0.25px) scale(0.985);
+  }
+  .views-file > :not(.views-file-outline) {
+    position: relative;
+  }
+  .views-captions {
+    display: grid;
+    gap: 16px;
+    margin-top: 20px;
+    font-size: 14px;
+    line-height: 1.6;
+    color: color-mix(in oklab, var(--color-white) 70%, transparent);
+  }
+  .views-caption-title {
+    margin-bottom: 4px;
+    font-weight: 600;
+    color: var(--color-white);
+  }
+  .views-captions code {
+    font-family: var(--font-mono);
+    font-size: 0.88em;
+    color: var(--color-white);
+  }
+
+  /* Narrow: the window alone, its parts named, and the file under it; no lines */
+  .views-lines,
+  .views-dot {
+    display: none;
+  }
+  .views-window {
+    width: 100%;
+  }
+  @media (min-width: 52rem) {
+    .views-grid {
+      grid-template-columns: minmax(0, 1fr) 9rem;
+      gap: 0;
+    }
+    .views-window {
+      width: var(--window);
+    }
+    .views-lines,
+    .views-dot {
+      display: block;
+    }
+    .views-captions {
+      grid-template-columns: 1fr 1fr;
+      gap: 40px;
+    }
+  }
+</style>

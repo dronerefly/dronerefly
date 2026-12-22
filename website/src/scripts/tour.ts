@@ -245,11 +245,6 @@ for (const [id, d] of Object.entries(JSON.parse(document.getElementById("page")?
 follow("df082");
 
 // The theme: the toggle sets it for the site, the viewers follow
-const toggle = document.querySelector<HTMLButtonElement>("[data-theme-toggle]");
-const label = () => toggle?.setAttribute("aria-label", theme() === "light" ? "Dark theme" : "Light theme");
-label();
-toggle?.addEventListener("click", () => (window as any).setTheme(theme() === "light" ? "dark" : "light"));
 addEventListener("themechange", () => {
-  label();
   for (const flight of loaded.values()) flight.then(({ viewer }) => viewer.set({ theme: theme() })).catch(() => {});
 });

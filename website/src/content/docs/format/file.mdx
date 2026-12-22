@@ -1,0 +1,94 @@
+---
+title: "The file"
+description: "A .refly file is a plain Parquet file: a row per record, a column per channel, and the details of the flight in its footer."
+---
+
+import StreamsDiagram from "../../../components/docs/StreamsDiagram.astro";
+
+A `.refly` file holds one flight. It is a plain [Parquet](https://parquet.apache.org/) file, stored by column and compressed:
+any Parquet reader opens it, and a tool can read only the columns it needs.
+
+## Streams
+
+A log records its values in **streams**, each at its own rate: the position 10 times a second, the battery once a second, the
+gyro of a Betaflight log thousands of times a second. The file keeps each stream at its own rate, nothing resampled. Only a stream
+too large to fit in memory is thinned, and the footer keeps its original rate.
+
+<StreamsDiagram />
+
+A DJI log records one stream, `frames`. An ArduPilot log records several, among them `gps`, `attitude` and `vibration`.
+
+## Rows and columns
+
+A `.refly` is one table. Each row is one record of one stream, and the streams follow one another: all the rows of `gps`, then all
+those of `battery`, and so on.
+
+| stream | t | latitude | height_above_takeoff | battery_voltage | flight_mode |
+|---|---|---|---|---|---|
+| `gps` | 0 | 48.8584 | 0.0 | *null* | *null* |
+| `gps` | 100000 | 48.8584 | 0.3 | *null* | *null* |
+| `gps` | 200000 | 48.8585 | 0.7 | *null* | *null* |
+| `battery` | 50000 | *null* | *null* | 15.84 | *null* |
+| `battery` | 1050000 | *null* | *null* | 15.83 | *null* |
+| `flight_mode` | 120000 | *null* | *null* | *null* | `P-GPS` |
+
+The columns:
+
+- **`stream`**, a string: the stream the row is a record of.
+- **`t`**, an int64: the time of the record, in microseconds since the first record of the flight.
+- **One column per channel**, named by the channel's id. It has a value on the rows of its stream, and null on the others:
+  `battery_voltage` only on the rows of `battery`. A value the record is missing is null too.
+
+To read a channel over time, take the rows of its stream, or the rows where its column isn't null.
+
+The values of a channel are stored by kind:
+
+- **Sampled channels**, a number per record: float or double.
+- **States**, a value that holds until the next change: written once per change, as its label, on the rows of a stream named
+  after the channel. The footer lists the values with their category.
+- **Records**, any number at a time with fields of their own: a struct column, a field per field, on the rows of a stream named
+  after the channel. The [events](/docs/format/channels/#records) and the aircraft around are records.
+
+Time 0 is the first record of the flight. The date and time of time 0 is in the footer, under `dronerefly.start`.
+
+## The footer
+
+What is said once about the flight is JSON in the Parquet footer, under the keys `dronerefly.*`.
+
+| Key | What it holds |
+|---|---|
+| `dronerefly.format` | The version of the format: `1.0`. A file of a higher major version isn't read |
+| `dronerefly.start` | The date and time of time 0, in RFC 3339. Left out of a flight without a date |
+| `dronerefly.meta` | The aircraft, its remote, cameras, gimbals and batteries with their serials; the app; the source log and its importer; the place; the totals the log reports |
+| `dronerefly.columns` | What each channel's column is: its kind, its stream, the values of a state. The label and the unit of a channel that isn't in the format |
+| `dronerefly.streams` | The label of a stream, and its original rate when it was thinned to fit in memory |
+| `dronerefly.summary` | Totals of the flight, for tools that list flights without reading the rows. Computed: a reader works it out again |
+
+## Size
+
+The columns of a channel compress well: its values follow each other, and the times are written as the differences from one
+record to the next. A 16-minute DJI log of 2.3 MB makes a `.refly` of 261 KB, against 11 MB in CSV.
+
+## Reading it
+
+With DuckDB, the height over a flight:
+
+```sql
+SELECT t / 1e6 AS seconds, height_above_takeoff
+FROM 'flight.refly'
+WHERE height_above_takeoff IS NOT NULL
+ORDER BY t;
+```
+
+With pyarrow, the footer:
+
+```python
+import json
+import pyarrow.parquet as pq
+
+meta = pq.read_metadata("flight.refly").metadata
+aircraft = json.loads(meta[b"dronerefly.meta"])["aircraft"]
+```
+
+The [computed values](/docs/format/computed/) aren't in the file. The model works them out when it reads it:
+[the viewer](/docs/viewer/) in a page, `dronerefly-parquet` in Rust.

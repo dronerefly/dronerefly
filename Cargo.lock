@@ -1853,6 +1853,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dronerefly-docs"
+version = "0.0.0"
+dependencies = [
+ "dronerefly-model",
+ "dronerefly-parquet",
+ "serde_json",
+]
+
+[[package]]
 name = "dronerefly-export"
 version = "0.1.0"
 dependencies = [

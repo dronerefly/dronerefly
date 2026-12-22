@@ -1,0 +1,65 @@
+---
+title: Introduction
+description: The packages Refly is built from, a viewer, a file format and a converter, and how they fit together.
+---
+
+import ViewsDiagram from "../../components/docs/ViewsDiagram.astro";
+import SizeChart from "../../components/docs/SizeChart.astro";
+
+[Refly](https://app.dronerefly.com) is a flight log viewer for drones. It is built from three packages, under the MIT license, that can be used separately or together.
+
+<ViewsDiagram />
+
+## Views
+
+The map, the charts, the instruments and the states of a flight are views of [the viewer](/docs/viewer/). Each draws in a canvas your page gives it, sized and placed by your CSS, and all of a viewer's views follow one clock. Refly arranges them in its window.
+
+## The format
+
+The views read only `.refly`: one file per flight, where every channel has [a fixed name, unit and sign](/docs/format/), whatever the drone or the app that recorded it. The views don't convert units or signs.
+
+It is a [Parquet](https://parquet.apache.org) file, which DuckDB, pandas or Polars read:
+
+```sql
+SELECT t / 1e6 AS seconds, height_above_takeoff
+FROM read_parquet('flight.refly')
+WHERE height_above_takeoff IS NOT NULL;
+```
+
+Each stream of the log is kept at its own rate, without resampling; only a stream too large to fit in memory is thinned. The file is stored by column and compressed with gzip, and the times are delta-encoded. A reader can read only the columns it needs.
+
+### Size, compared with CSV, JSON and the original log
+
+<SizeChart />
+
+## The converter
+
+[The converter](/docs/convert/) writes the `.refly` from the logs of DJI, Litchi, Airdata, ArduPilot, Betaflight, INAV, Parrot, DroneDeploy and GUTMA, in a browser, in Node or in Rust. The conversion runs locally.
+
+## The pieces
+
+| Package | What it is | TypeScript | Rust |
+|---|---|---|---|
+| [Viewer](/docs/viewer/) | The map in 2D and 3D, the charts, the instruments and the states of a flight, on one clock | `@dronerefly/viewer` | `dronerefly-viewer` |
+| [Refly&nbsp;format](/docs/format/) | The open model | | `dronerefly-model`, `dronerefly-parquet` |
+| [Converter](/docs/convert/) | Flight logs to `.refly`, GPX, KML, GeoJSON or CSV | `@dronerefly/convert` | `dronerefly-convert` |
+
+From a log to its views, in a page:
+
+```ts
+import { convert } from "@dronerefly/convert";
+import { createViewer } from "@dronerefly/viewer";
+
+const { refly } = await convert(file.name, await file.arrayBuffer());
+
+const viewer = await createViewer();
+viewer.createView("map", document.querySelector("#map"), { threeD: true });
+viewer.createView("chart", document.querySelector("#height"), { preset: "height" });
+await viewer.open(refly);
+```
+
+## Install
+
+```sh
+npm install @dronerefly/convert @dronerefly/viewer
+```

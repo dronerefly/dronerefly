@@ -1,0 +1,20 @@
+---
+title: Proximity
+description: The obstacles around the aircraft at the playhead, as its sensors saw them.
+---
+
+import Example from "../../../components/docs/Example.astro";
+
+The proximity view draws the obstacles around the aircraft at the playhead, from the `obstacle_*` channels, in two flat views:
+
+- **From above**, the nose up, an arc on each side at the distance of the nearest obstacle.
+- **From the side**, the nose to the right, an arc above and below.
+
+An arc is amber within 10 m and red within 4 m. Under them, the view tells whether the aircraft was braking or going around an
+obstacle, from `flag_obstacle_braking` and `flag_avoiding_obstacle`.
+
+<Example name="viewer/proximity/basic" height={344} />
+
+The flight of this example is synthetic, made up for the docs: a wall ahead the aircraft brakes in front of, then a step right along it with an obstacle on its left.
+
+The view has no options.
