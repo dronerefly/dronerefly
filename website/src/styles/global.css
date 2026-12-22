@@ -149,7 +149,7 @@
     letter-spacing: -0.03em;
     line-height: 1.05;
   }
-  /* A live view: the viewer's canvas over its fallback drawing, which shows until the view draws */
+  /* A live view: the viewer's canvas, faded in once the view draws */
   .live {
     position: relative;
     overflow: hidden;
@@ -171,13 +171,22 @@
   .live.ready > canvas {
     opacity: 1;
   }
-  .live.ready > .fallback {
+  /* Its loader, shown by the tour: gone once the view draws, or can't */
+  .live [data-loading] {
+    pointer-events: none;
+    transition: opacity 0.3s;
+  }
+  .live:is(.ready, .failed) [data-loading] {
     opacity: 0;
   }
-  /* Over the canvas, but never in the way of the pointer */
-  .fallback {
-    pointer-events: none;
-    transition: opacity 0.6s;
+  /* Its words breathe while it waits; the fade out is its box's */
+  @keyframes loading {
+    to {
+      opacity: 0.3;
+    }
+  }
+  .live [data-loading] > * {
+    animation: loading 0.9s ease-in-out infinite alternate;
   }
   /* On touch screens the views don't take the finger: the page scrolls */
   @media (pointer: coarse) {
@@ -185,25 +194,13 @@
       pointer-events: none;
     }
   }
-  @keyframes draw {
-    from {
-      stroke-dashoffset: 1;
-    }
-    to {
-      stroke-dashoffset: 0;
-    }
-  }
-  .draw {
-    stroke-dasharray: 1;
-    animation: draw 3.5s ease-out both;
-  }
   @media (prefers-reduced-motion: reduce) {
-    .draw {
-      animation: none;
-    }
     .live > canvas,
-    .fallback {
+    .live [data-loading] {
       transition: none;
+    }
+    .live [data-loading] > * {
+      animation: none;
     }
   }
 }

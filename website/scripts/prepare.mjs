@@ -21,6 +21,6 @@ for (const [folder, crate] of [["viewer", "dronerefly-viewer-js"], ["convert", "
     cpSync(pkg, `${site}public/${folder}`, { recursive: true });
     console.log(`${folder}: copied from crates/${crate}/pkg`);
   } else {
-    console.warn(`${folder}: not built, its views and examples show their fallbacks (node build.mjs in crates/${crate})`);
+    console.warn(`${folder}: not built, its views stay empty (node build.mjs in crates/${crate})`);
   }
 }

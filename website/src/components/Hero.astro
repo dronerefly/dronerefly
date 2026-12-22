@@ -24,13 +24,9 @@ const cameras = [
 <section id="top" data-theme="dark" class="relative text-ink h-[78svh] max-h-[820px] min-h-[560px] overflow-hidden border-b border-white/10 bg-panel">
   <div class="live absolute inset-0" data-view="map" data-flight="df082" data-hero data-options={JSON.stringify(map)}>
     <canvas aria-label="The flight replayed in 3D"></canvas>
-    <!-- The loader, and the hero where the viewer can't draw: the track drawn from a few kilobytes -->
-    <div class="fallback absolute inset-0">
-      <svg viewBox="0 0 600 400" preserveAspectRatio="xMidYMid meet" class="absolute inset-x-0 top-[6%] mx-auto h-[62%] w-full" aria-hidden="true">
-        <path d={f.track} fill="none" stroke="rgb(255 255 255 / .08)" stroke-width="1.5"></path>
-        <path d={f.track} pathLength="1" class="draw" fill="none" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"></path>
-      </svg>
-      <p class="caps absolute top-6 right-5 text-white/60 md:right-8" data-loading>Loading the viewer…</p>
+    <!-- On the left of the page's column, across from the camera switch -->
+    <div class="pointer-events-none absolute inset-x-0 top-5 flex h-10 items-center" data-loading hidden>
+      <p class="caps mx-auto w-full max-w-6xl px-5 text-white/70 md:px-8">Loading the viewer…</p>
     </div>
   </div>
 

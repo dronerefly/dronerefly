@@ -1,5 +1,4 @@
 ---
-import flights from "../data/flights.json";
 
 const map = { threeD: true, camera: "follow", hud: { telemetry: false, legend: false }, controls: { zoom: true, fit: true, compass: true, dimension: true, camera: false, layers: false }, wheel: "modifier", lighting: "auto" };
 // Each camera, its name, what it shows, and its icon on a grid of 24: moving anywhere around the flight,
@@ -40,9 +39,6 @@ const cameras = [
   <div class="panel mt-3 overflow-hidden">
   <div class="live aspect-[16/8]" data-view="map" data-flight="df082" data-replay data-options={JSON.stringify(map)}>
     <canvas aria-label="The flight on the map, with the chosen camera"></canvas>
-    <svg viewBox="0 0 600 400" class="fallback absolute inset-0 h-full w-full" aria-hidden="true">
-      <path d={flights.df082.track} fill="none" stroke="#ff9830" stroke-width="1.6" stroke-linejoin="round"></path>
-    </svg>
   </div>
   </div>
   <p class="caps mt-3 hidden text-[10px] text-white/55 pointer-fine:block">Drag to turn and tilt, Ctrl or ⌘ and scroll to zoom</p>

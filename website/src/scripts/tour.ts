@@ -1,6 +1,6 @@
 // The tour: each `.live[data-view]` of the page becomes a view of @dronerefly/viewer, one viewer per
-// flight, all of a flight's views on its clock. Until a view draws, and where the viewer can't draw
-// (no WebGPU nor WebGL 2, or the package not built), its fallback drawing stays.
+// flight, all of a flight's views on its clock. Where the viewer can't draw (no WebGPU nor WebGL 2, or
+// the package not built), the views stay empty.
 
 type Lib = {
   createViewer(options?: Record<string, unknown>): Promise<Viewer>;
@@ -94,9 +94,29 @@ function heroPadding(live: HTMLElement) {
   return beside ? { left: Math.max(0, (text.right - map.left) * 0.35) } : { bottom: Math.max(0, map.bottom - text.top) };
 }
 
-function fail(error: unknown) {
-  console.warn("The tour shows its drawings:", error);
-  document.querySelectorAll("[data-loading]").forEach((el) => el.remove());
+function warn(error: unknown) {
+  console.warn("The tour can't draw its views:", error);
+}
+
+function fail(live: HTMLElement, error: unknown) {
+  warn(error);
+  live.classList.add("failed");
+}
+
+/** Its loader, shown only with the script that takes it away: its own, or one in its middle */
+function showLoader(live: HTMLElement) {
+  let loader = live.querySelector<HTMLElement>("[data-loading]");
+  if (!loader) {
+    loader = document.createElement("div");
+    loader.dataset.loading = "";
+    loader.className = "absolute inset-0 flex items-center justify-center";
+    const text = document.createElement("p");
+    text.className = "caps text-[10px] text-white/60";
+    text.textContent = "Loading…";
+    loader.append(text);
+    live.append(loader);
+  }
+  loader.hidden = false;
 }
 
 // Views are made when they come near the screen
@@ -105,19 +125,22 @@ const near = new IntersectionObserver(
     for (const entry of entries) {
       if (!entry.isIntersecting) continue;
       near.unobserve(entry.target);
-      mount(entry.target as HTMLElement).catch(fail);
+      const live = entry.target as HTMLElement;
+      mount(live).catch((error) => fail(live, error));
     }
   },
   { rootMargin: "600px 0px" },
 );
-document.querySelectorAll<HTMLElement>(".live[data-view]").forEach((live) => near.observe(live));
+document.querySelectorAll<HTMLElement>(".live[data-view]").forEach((live) => {
+  showLoader(live);
+  near.observe(live);
+});
 
 // The hero: plays at once, in a loop, and writes its own values
 const hero = document.querySelector<HTMLElement>("[data-hero]");
 if (hero) {
   load(hero.dataset.flight!)
     .then(({ viewer, flight }) => {
-      document.querySelectorAll("[data-loading]").forEach((el) => el.remove());
       const hud = {
         height: document.querySelector('[data-hud="height"]'),
         speed: document.querySelector('[data-hud="speed"]'),
@@ -143,7 +166,7 @@ if (hero) {
       });
       if (!reduceMotion) viewer.play();
     })
-    .catch(fail);
+    .catch((error) => fail(hero, error));
 }
 
 // The camera buttons drive the map of their section
@@ -193,7 +216,7 @@ document.querySelectorAll<HTMLButtonElement>("[data-seek]").forEach((button) => 
         viewer.seek(Number(button.dataset.seek));
         follow(id);
       })
-      .catch(fail);
+      .catch(warn);
   });
 });
 
@@ -233,7 +256,7 @@ function follow(id: string) {
       play!.onclick = () => (viewer.playing ? viewer.pause() : viewer.play());
       scrub!.oninput = () => viewer.seek(scrub!.valueAsNumber);
     })
-    .catch(fail);
+    .catch(warn);
 }
 
 function format(t: number) {

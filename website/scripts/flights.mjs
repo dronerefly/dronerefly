@@ -1,6 +1,6 @@
 // Builds the demo flights of the tour from logs of VTO Inc.'s Drone Forensics Program (MIT, via NIST
-// CFReDS): public/flights/<id>.refly for the viewer, and src/data/flights.json, the drawings shown while
-// the viewer loads or where it can't draw (the track, a few series, the flight modes).
+// CFReDS): public/flights/<id>.refly for the viewer, and src/data/flights.json, its figures and what
+// the docs draw of it (the track, the flight modes).
 //
 //   LOGS=<folder of the VTO logs, as DF082/…> npm run flights
 //
@@ -30,20 +30,6 @@ function convert(id, log) {
     { cwd: `${site}..`, stdio: "inherit" },
   );
   return JSON.parse(readFileSync(json, "utf8")).frames.filter((f) => f.osd.flyTime != null);
-}
-
-/** A line of `values` over the frames in a box of `width` × `height`, about `points` long */
-function line(values, { width = 600, height = 120, pad = 4, min, max, points = 110 } = {}) {
-  const lo = min ?? Math.min(...values);
-  const hi = max ?? Math.max(...values);
-  const step = Math.max(1, Math.floor(values.length / points));
-  const out = [];
-  for (let i = 0; i < values.length; i += step) {
-    const x = pad + (i / (values.length - 1)) * (width - 2 * pad);
-    const y = height - pad - ((values[i] - lo) / (hi - lo || 1)) * (height - 2 * pad);
-    out.push(`${Math.round(x)} ${Math.round(y)}`);
-  }
-  return `M${out.join(" L")}`;
 }
 
 /** The track seen from above in a box of 600 × 400 */
@@ -82,25 +68,6 @@ const data = {
     distance: n(a.at(-1).osd.mileage),
     maxHeight: Math.max(...a.map((f) => f.osd.height)),
     track: track(a),
-    series: {
-      height: line(a.map((f) => f.osd.height)),
-      speed: line(a.map((f) => n(f.osd.hSpeed))),
-      battery: line(a.map((f) => n(f.battery.chargeLevel)), { min: 0, max: 100 }),
-      signal: line(a.map((f) => n(f.rc.downlinkSignal)), { min: 0, max: 100 }),
-      satellites: line(a.map((f) => n(f.osd.gpsNum)), { min: 0, max: 20 }),
-      pitchStick: line(a.map((f) => n(f.rc.elevatorNormalized)), { min: -1, max: 1 }),
-      rollStick: line(a.map((f) => n(f.rc.aileronNormalized)), { min: -1, max: 1 }),
-      gimbal: line(a.map((f) => n(f.gimbal.pitch))),
-      cellDeviation: line(a.map((f) => n(f.battery.cellVoltageDeviation)), { min: 0, max: 0.1 }),
-      distance: line(a.map((f) => n(f.osd.mileage))),
-      voltage: line(a.map((f) => n(f.battery.voltage))),
-      current: line(a.map((f) => n(f.battery.current))),
-      pitch: line(a.map((f) => n(f.osd.pitch))),
-      roll: line(a.map((f) => n(f.osd.roll))),
-    },
-    // Taller, for the forensic chapter
-    speed: line(a.map((f) => n(f.osd.hSpeed)), { height: 160 }),
-    height: line(a.map((f) => f.osd.height), { height: 160 }),
     modes: modes(a),
   },
 };

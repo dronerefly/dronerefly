@@ -1,13 +1,4 @@
 ---
-import flights from "../data/flights.json";
-
-const f = flights.df082;
-const stateColor: Record<string, string> = {
-  GPSAtti: "var(--color-state-normal)",
-  GPSSport: "var(--color-warning)",
-  AssistedTakeoff: "var(--color-state-automatic)",
-  ConfirmLanding: "var(--color-state-automatic)",
-};
 // From the log, in seconds since its first frame: its messages, and the flight's peaks
 const events = [
   [0, "var(--color-state-neutral)", "Motors started"],
@@ -19,9 +10,7 @@ const events = [
   [163, "var(--color-error)", "Top speed, 20.6 m/s"],
   [179, "var(--color-state-automatic)", "Landing confirmation"],
 ] as const;
-const TOP_SPEED = 163;
 const clock = (t: number) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
-const at = (TOP_SPEED / f.duration) * 600;
 const chart = { legend: true, wheel: "modifier" };
 // The metrics, a tab each: the flight's own first, then what the log holds of the rest of the aircraft
 const tabs = [
@@ -80,27 +69,12 @@ const pages = [
       <div class="flex flex-col gap-3" role="tabpanel" id="forensics-flight" aria-labelledby="forensics-tab-flight" data-tab-panel="flight">
         <div class="live panel h-28" data-view="states" data-flight="df082" data-options={JSON.stringify({ wheel: "modifier" })}>
           <canvas aria-label="Flight states over time"></canvas>
-          <div class="fallback p-4">
-            <p class="caps text-[10px] text-white/60">Flight mode</p>
-            <div class="relative mt-3 flex h-5">
-              {f.modes.map((m) => <div style={`width:${m.share}%;background:${stateColor[m.mode] ?? "var(--color-state-neutral)"}`} />)}
-              <div class="absolute -inset-y-1.5 w-0.5 bg-white" style={`left:${(TOP_SPEED / f.duration) * 100}%`} />
-            </div>
-          </div>
         </div>
         <div class="live panel h-52" data-view="chart" data-flight="df082" data-options={JSON.stringify({ preset: "speed", ...chart })}>
           <canvas aria-label="Speed over time"></canvas>
-          <svg viewBox="0 0 600 160" preserveAspectRatio="none" class="fallback absolute inset-4 h-[calc(100%-2rem)] w-[calc(100%-2rem)]" aria-hidden="true">
-            <path d={f.speed} fill="none" stroke="#73bf69" stroke-width="2" vector-effect="non-scaling-stroke" />
-            <line x1={at} x2={at} y1="0" y2="160" stroke="currentColor" class="text-white" vector-effect="non-scaling-stroke" />
-          </svg>
         </div>
         <div class="live panel h-52" data-view="chart" data-flight="df082" data-options={JSON.stringify({ preset: "height", ...chart })}>
           <canvas aria-label="Height over time"></canvas>
-          <svg viewBox="0 0 600 160" preserveAspectRatio="none" class="fallback absolute inset-4 h-[calc(100%-2rem)] w-[calc(100%-2rem)]" aria-hidden="true">
-            <path d={f.height} fill="none" stroke="#5794f2" stroke-width="2" vector-effect="non-scaling-stroke" />
-            <line x1={at} x2={at} y1="0" y2="160" stroke="currentColor" class="text-white" vector-effect="non-scaling-stroke" />
-          </svg>
         </div>
       </div>
         {
@@ -109,7 +83,6 @@ const pages = [
               {charts.map(([preset, name]) => (
                 <div class="live panel h-[16.875rem]" data-view="chart" data-flight="df082" data-options={JSON.stringify({ preset, ...chart })}>
                   <canvas aria-label={`${name} over time`} />
-                  <p class="fallback caps absolute top-4 left-4 text-[10px] text-white/60">{name}</p>
                 </div>
               ))}
             </div>
