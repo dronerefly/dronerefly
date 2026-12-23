@@ -857,10 +857,10 @@ fn events(frames: &[Frame]) -> Vec<Event> {
         // The parser resets tips, warnings and the photo flag at each frame
         // The parser joins the messages of a frame with `; `: each is an event
         for tip in messages(&frame.app.tip) {
-            push(t, EventKind::Message, Severity::Info, Some(tip));
+            push(t, EventKind::Message, Severity::Info, Some(&tip));
         }
         for warning in messages(&frame.app.warn) {
-            push(t, EventKind::Message, Severity::Warning, Some(warning));
+            push(t, EventKind::Message, Severity::Warning, Some(&warning));
         }
         if frame.camera.is_photo {
             match photos.last_mut() {
@@ -1089,10 +1089,31 @@ fn collision_risk(level: u8) -> Severity {
 
 /// The messages the parser joined in one text, but the changes of flight mode it adds itself
 /// under the names of its enum: the model finds them under the names the apps show
-fn messages(text: &str) -> impl Iterator<Item = &str> {
+fn messages(text: &str) -> impl Iterator<Item = String> + '_ {
     text.split("; ")
         .map(str::trim)
-        .filter(|m| !m.is_empty() && !m.starts_with("Flight mode changed to "))
+        .filter(|m| !m.starts_with("Flight mode changed to "))
+        .map(with_title)
+        .filter(|m| !m.is_empty())
+}
+
+/// A message as one text: the app records the title and the text of its dialogs as
+/// `title__text`. A title that only tells it is a tip or a warning is left out.
+fn with_title(message: &str) -> String {
+    const GENERIC: [&str; 3] = ["Tips", "Warning", "提示"];
+    let Some((title, text)) = message.split_once("__") else {
+        return message.to_owned();
+    };
+    let (title, text) = (title.trim(), text.trim());
+    if text.is_empty() {
+        title.to_owned()
+    } else if title.is_empty() || GENERIC.iter().any(|g| title.eq_ignore_ascii_case(g)) {
+        text.to_owned()
+    } else if title.ends_with(['.', '!', '?', ':', '。', '！', '？', '：']) {
+        format!("{title} {text}")
+    } else {
+        format!("{title}: {text}")
+    }
 }
 
 /// The model of the aircraft under its commercial name, none when the log has none. Flights are
@@ -1380,6 +1401,27 @@ mod tests {
         assert_eq!(name(1), Some("Third-party app"));
         assert_eq!(name(7), Some("DJI Pilot"));
         assert_eq!(name(200), None);
+    }
+
+    #[test]
+    fn the_titles_of_the_messages_are_joined_to_their_text() {
+        let read = |text: &str| messages(text).collect::<Vec<_>>();
+        assert_eq!(read("Tips__Taking Off"), ["Taking Off"]);
+        assert_eq!(read("提示__开始自动返航"), ["开始自动返航"]);
+        assert_eq!(
+            read("Warning__Return home now.; Precision Landing__Locating Landing Point"),
+            [
+                "Return home now.",
+                "Precision Landing: Locating Landing Point"
+            ]
+        );
+        assert_eq!(
+            read("Fly with caution.__Another aircraft is too close."),
+            ["Fly with caution. Another aircraft is too close."]
+        );
+        assert_eq!(read("Compass abnormal__"), ["Compass abnormal"]);
+        assert_eq!(read("No title"), ["No title"]);
+        assert!(read("; Flight mode changed to Sport").is_empty());
     }
 
     #[test]
