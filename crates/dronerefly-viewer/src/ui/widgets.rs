@@ -321,19 +321,20 @@ pub fn fitted_menu<R>(
         .frame(frame)
         .show(|ui| {
             let bar = if tall > room { 7 } else { 0 };
-            scrolled(ui, room, bar, content)
+            scrolled(ui, room, bar, theme::panel(), content)
         })?;
     let (inner, height) = shown.inner;
     ctx.data_mut(|d| d.insert_temp(tall_id, height));
     Some(inner)
 }
 
-/// `content`, scrolled when taller than `height`, faded at the edges it goes on past, `bar`
+/// `content`, scrolled when taller than `height`, faded into `fill` at the edges it goes on past, `bar`
 /// points kept on its right for the scroll bar; and how tall it is
 pub fn scrolled<R>(
     ui: &mut Ui,
     height: f32,
     bar: i8,
+    fill: Color32,
     content: impl FnOnce(&mut Ui) -> R,
 ) -> (R, f32) {
     const FADE: f32 = 20.0;
@@ -349,7 +350,6 @@ pub fn scrolled<R>(
         .show(ui, content);
     let rect = output.inner_rect;
     let offset = output.state.clamped_offset().y;
-    let fill = theme::panel();
     let band =
         |top: f32| Rect::from_min_size(Pos2::new(rect.left(), top), Vec2::new(rect.width(), FADE));
     if offset > 0.5 {
@@ -423,12 +423,16 @@ pub fn menu_separator(ui: &mut Ui) {
     );
 }
 
+/// The height of [`menu_heading`]
+pub const MENU_HEADING_HEIGHT: f32 = 22.0;
+
 /// A heading over a group of rows of a menu
 pub fn menu_heading(ui: &mut Ui, text: &str) {
     let job = caps(text, theme::mono(10.0), theme::ink_3());
     let galley = ui.painter().layout_job(job);
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::hover());
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(width, MENU_HEADING_HEIGHT), Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
     ui.painter().galley(
         egui::pos2(rect.left() + 8.0, rect.bottom() - galley.size().y - 4.0),
@@ -589,46 +593,6 @@ pub fn menu_row(
             );
         }
     }
-    if enabled {
-        response.on_hover_cursor(CursorIcon::PointingHand)
-    } else {
-        response
-    }
-}
-
-/// A card with a large icon above its label, at `rect`, faded when not `enabled`
-pub fn card(ui: &mut Ui, rect: egui::Rect, icon: Icon, label: &str, enabled: bool) -> Response {
-    let id = ui.scope_id().with(("card", label));
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let response = ui.interact(rect, id, sense);
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
-    let lit = response.hovered() && enabled;
-    let painter = ui.painter();
-    let radius = CornerRadius::same(theme::CONTROL_RADIUS + 2);
-    painter.rect_filled(rect, radius, theme::panel());
-    if lit {
-        painter.rect_filled(rect, radius, theme::wash_hover());
-    }
-    let stroke = if lit { theme::ink_4() } else { theme::line() };
-    painter.rect_stroke(rect, radius, Stroke::new(1.0, stroke), StrokeKind::Inside);
-    let ink = faded(if lit { theme::ink() } else { theme::ink_2() }, enabled);
-    icons::paint(
-        painter,
-        egui::Rect::from_center_size(rect.center() - Vec2::new(0.0, 12.0), Vec2::splat(26.0)),
-        icon,
-        ink,
-    );
-    painter.text(
-        rect.center() + Vec2::new(0.0, 22.0),
-        Align2::CENTER_CENTER,
-        label,
-        theme::body(13.0),
-        ink,
-    );
     if enabled {
         response.on_hover_cursor(CursorIcon::PointingHand)
     } else {

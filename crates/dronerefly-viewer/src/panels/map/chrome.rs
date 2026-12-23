@@ -821,7 +821,9 @@ fn controls(ui: &mut Ui, view: &mut MapView, map: Rect, under: &[Rect], present:
                         .frame(frame)
                         .show(|ui| {
                             let room = window.bottom() - top - margins;
-                            widgets::scrolled(ui, room, 7, |ui| layers(ui, view, &shown, present))
+                            widgets::scrolled(ui, room, 7, theme::panel(), |ui| {
+                                layers(ui, view, &shown, present)
+                            })
                         })
                 });
                 if let Some(panel) = &shown_panel {

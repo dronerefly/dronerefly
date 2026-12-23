@@ -344,7 +344,7 @@ impl Content {
         }
         let present = docking::panes(&tab.tree);
         if present.is_empty() {
-            if let Some(pane) = docking::catalog_grid(ui, flight.as_deref()) {
+            if let Some(pane) = docking::empty_tab(ui, flight.as_deref()) {
                 let before = tab.tree.clone();
                 docking::add_pane(&mut tab.tree, None, View::new(pane));
                 self.workspaces.remember_panels(before, None);

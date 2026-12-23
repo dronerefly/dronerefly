@@ -10,15 +10,34 @@ use dronerefly_viewer::Viewer;
 use egui::{Stroke, Ui, WidgetText};
 use egui_tiles::{Behavior, SimplificationOptions, TabState, TileId, Tiles, UiResponse};
 
-/// The panels the user can add, by group
-pub const CATALOG: [(&str, &[Pane]); 5] = [
-    ("Map", &[Pane::Map]),
+/// The panels the user can add, by subject
+pub const CATALOG: [(&str, &[Pane]); 6] = [
     (
-        "Charts",
+        "Views",
+        &[
+            Pane::Map,
+            Pane::Attitude,
+            Pane::Sticks,
+            Pane::Proximity,
+            Pane::Events,
+            Pane::Details,
+            Pane::Frames,
+        ],
+    ),
+    (
+        "Flight",
         &[
             Pane::Chart(charts::Chart::Height),
             Pane::Chart(charts::Chart::Speed),
             Pane::Chart(charts::Chart::DistanceToHome),
+            Pane::Chart(charts::Chart::Attitude),
+            Pane::Chart(charts::Chart::Gimbal),
+            Pane::Chart(charts::Chart::States),
+        ],
+    ),
+    (
+        "Battery",
+        &[
             Pane::Chart(charts::Chart::Battery),
             Pane::Chart(charts::Chart::FlightTime),
             Pane::Chart(charts::Chart::Voltage),
@@ -26,10 +45,19 @@ pub const CATALOG: [(&str, &[Pane]); 5] = [
             Pane::Chart(charts::Chart::Temperature),
             Pane::Chart(charts::Chart::Cells(1)),
             Pane::Chart(charts::Chart::CellImbalance),
-            Pane::Chart(charts::Chart::Attitude),
-            Pane::Chart(charts::Chart::Gimbal),
+            Pane::BatteryDetails,
+        ],
+    ),
+    (
+        "Controls",
+        &[
             Pane::Chart(charts::Chart::Sticks),
             Pane::Chart(charts::Chart::YawResponse),
+        ],
+    ),
+    (
+        "Sensors",
+        &[
             Pane::Chart(charts::Chart::Signal),
             Pane::Chart(charts::Chart::Gps),
             Pane::Chart(charts::Chart::Rtk),
@@ -37,7 +65,6 @@ pub const CATALOG: [(&str, &[Pane]); 5] = [
             Pane::Chart(charts::Chart::Vibration),
             Pane::Chart(charts::Chart::EkfTests),
             Pane::Chart(charts::Chart::Compass),
-            Pane::Chart(charts::Chart::States),
         ],
     ),
     (
@@ -60,19 +87,6 @@ pub const CATALOG: [(&str, &[Pane]); 5] = [
             Pane::Chart(charts::Chart::ClimbTracking),
             Pane::Analyser,
             Pane::StepResponse,
-        ],
-    ),
-    (
-        "Instruments",
-        &[Pane::Attitude, Pane::Sticks, Pane::Proximity],
-    ),
-    (
-        "Lists",
-        &[
-            Pane::Events,
-            Pane::Details,
-            Pane::BatteryDetails,
-            Pane::Frames,
         ],
     ),
 ];
@@ -576,54 +590,185 @@ pub fn catalog_menu(ui: &mut Ui, present: &[Pane], flight: Option<&FlightLog>) -
     chosen
 }
 
-/// The catalog as a grid of cards, for an empty tab. Returns the panel chosen.
-pub fn catalog_grid(ui: &mut Ui, flight: Option<&FlightLog>) -> Option<Pane> {
-    let mut chosen = None;
-    let rect = ui.available_rect_before_wrap();
-    let card = egui::Vec2::new(132.0, 92.0);
-    let gap = 10.0;
-    let all: Vec<Pane> = CATALOG
-        .iter()
-        .flat_map(|(_, panes)| panes.iter().copied())
-        .collect();
-    let columns = (((rect.width() - 48.0 + gap) / (card.x + gap)).floor() as usize)
-        .clamp(1, 5)
-        .min(all.len());
-    let rows = all.len().div_ceil(columns);
-    let width = columns as f32 * (card.x + gap) - gap;
-    let height = 56.0 + rows as f32 * (card.y + gap) - gap;
-    let top = (rect.center().y - height / 2.0).max(rect.top() + 24.0);
-    let painter = ui.painter();
-    painter.text(
-        egui::pos2(rect.center().x, top + 10.0),
-        egui::Align2::CENTER_CENTER,
-        "This tab is empty",
-        theme::semibold(16.0),
-        theme::ink(),
-    );
-    painter.text(
-        egui::pos2(rect.center().x, top + 32.0),
-        egui::Align2::CENTER_CENTER,
-        "Choose a panel to add.",
-        theme::body(13.0),
-        theme::ink_3(),
-    );
-    let left = rect.center().x - width / 2.0;
-    for (index, pane) in all.into_iter().enumerate() {
-        let (row, column) = (index / columns, index % columns);
-        let min = egui::pos2(
-            left + column as f32 * (card.x + gap),
-            top + 56.0 + row as f32 * (card.y + gap),
+/// The most columns of the catalog in an empty tab, and their width and gap
+const CATALOG_COLUMNS: usize = 4;
+const CATALOG_COLUMN: f32 = 200.0;
+const CATALOG_GAP: f32 = 24.0;
+const CATALOG_ROW_GAP: f32 = 2.0;
+
+/// The panels of a group of the catalog, under its name
+type Group = (&'static str, Vec<Pane>);
+
+/// The catalog in an empty tab: the panels the flight has data for in columns, by subject, the
+/// others folded under them. Returns the panel chosen.
+pub fn empty_tab(ui: &mut Ui, flight: Option<&FlightLog>) -> Option<Pane> {
+    const INSET: f32 = 6.0;
+    const MARGIN: f32 = 18.0;
+    const TITLE: f32 = 36.0;
+    const FOLD: f32 = 24.0;
+    // Within the frame's round corners, that the fades of the scroll would cover
+    let inside = ui.available_rect_before_wrap().shrink(INSET);
+    let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(inside));
+    let room = inside.size();
+    let columns = ((room.x - 2.0 * MARGIN + CATALOG_GAP) / (CATALOG_COLUMN + CATALOG_GAP)) as usize;
+    let columns = columns.clamp(1, CATALOG_COLUMNS);
+    let with = groups(|pane| pane.has_data(flight));
+    let without = groups(|pane| !pane.has_data(flight));
+    let (placed, height) = in_columns(&with, columns);
+    let width = columns as f32 * (CATALOG_COLUMN + CATALOG_GAP) - CATALOG_GAP;
+    let unfolded_id = ui.scope_id().with("without_data");
+    let mut unfolded = ui.data(|d| d.get_temp(unfolded_id)).unwrap_or(false);
+    // Centered as folded, so that nothing moves when it unfolds
+    let folded = TITLE + height + FOLD + widgets::COMPACT_HEIGHT;
+    let top = ((room.y - folded) / 2.0).max(MARGIN);
+
+    let content = |ui: &mut Ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        let area = ui.max_rect();
+        let left = area.center().x - width / 2.0;
+        let mut y = area.top() + top;
+        // On the headings' left edge
+        ui.painter().text(
+            egui::pos2(left + 8.0, y),
+            egui::Align2::LEFT_TOP,
+            "Add a panel",
+            theme::semibold(16.0),
+            theme::ink(),
         );
-        let cell = egui::Rect::from_min_size(min, card);
-        let enabled = pane.has_data(flight);
-        let card = widgets::card(ui, cell, pane.icon(), pane.title(), enabled);
-        if card.on_disabled_hover_text(NO_DATA).clicked() {
-            chosen = Some(pane);
+        y += TITLE;
+        let mut chosen = catalog_columns(ui, egui::pos2(left, y), &with, &placed, true);
+        y += height;
+        let count: usize = without.iter().map(|(_, panes)| panes.len()).sum();
+        if count > 0 {
+            y += FOLD;
+            let row = egui::Rect::from_min_size(
+                egui::pos2(left, y),
+                egui::vec2(width, widgets::COMPACT_HEIGHT),
+            );
+            if without_data_row(ui, row, count, unfolded).clicked() {
+                unfolded = !unfolded;
+                ui.data_mut(|d| d.insert_temp(unfolded_id, unfolded));
+            }
+            y = row.bottom();
+            if unfolded {
+                y += 8.0;
+                let (placed, height) = in_columns(&without, columns);
+                let at = egui::pos2(left, y);
+                chosen = chosen.or(catalog_columns(ui, at, &without, &placed, false));
+                y += height;
+            }
+        }
+        // What was placed by hand, for the scroll to know how tall it is
+        let all = egui::Rect::from_min_max(area.min, egui::pos2(area.right(), y + MARGIN));
+        ui.allocate_rect(all, egui::Sense::hover());
+        chosen
+    };
+    widgets::scrolled(ui, room.y, 0, theme::bg(), content).0
+}
+
+/// The groups of the catalog with the panels to `keep`, without those left empty
+fn groups(keep: impl Fn(Pane) -> bool) -> Vec<Group> {
+    (CATALOG.iter())
+        .map(|(name, panes)| (*name, panes.iter().copied().filter(|&p| keep(p)).collect()))
+        .filter(|(_, panes): &Group| !panes.is_empty())
+        .collect()
+}
+
+/// Each group's column and distance from the top, in the shortest column so far, and the height
+/// of the tallest
+fn in_columns(groups: &[Group], columns: usize) -> (Vec<(usize, f32)>, f32) {
+    const BETWEEN: f32 = 16.0;
+    let mut bottoms = vec![0.0_f32; columns];
+    let mut placed = Vec::new();
+    for (_, panes) in groups {
+        let shortest = (0..columns)
+            .min_by(|&a, &b| bottoms[a].total_cmp(&bottoms[b]))
+            .unwrap_or(0);
+        let bottom = &mut bottoms[shortest];
+        let top = if *bottom > 0.0 {
+            *bottom + BETWEEN
+        } else {
+            0.0
+        };
+        placed.push((shortest, top));
+        let rows = panes.len() as f32 * (widgets::COMPACT_HEIGHT + CATALOG_ROW_GAP);
+        *bottom = top + widgets::MENU_HEADING_HEIGHT + rows;
+    }
+    (placed, bottoms.into_iter().fold(0.0, f32::max))
+}
+
+/// The groups where [`in_columns`] placed them, from `origin`. Returns the panel chosen.
+fn catalog_columns(
+    ui: &mut Ui,
+    origin: egui::Pos2,
+    groups: &[Group],
+    placed: &[(usize, f32)],
+    enabled: bool,
+) -> Option<Pane> {
+    let mut chosen = None;
+    for ((name, panes), &(column, top)) in groups.iter().zip(placed) {
+        let x = column as f32 * (CATALOG_COLUMN + CATALOG_GAP);
+        let rect = egui::Rect::from_min_size(
+            origin + egui::vec2(x, top),
+            egui::vec2(CATALOG_COLUMN, f32::INFINITY),
+        );
+        let builder = egui::UiBuilder::new()
+            .id_salt((*name, enabled))
+            .max_rect(rect)
+            .layout(egui::Layout::top_down(egui::Align::Min));
+        let ui = &mut ui.new_child(builder);
+        widgets::menu_heading(ui, name);
+        ui.spacing_mut().item_spacing.y = CATALOG_ROW_GAP;
+        for &pane in panes {
+            let row = ui.add_enabled_ui(enabled, |ui| {
+                widgets::menu_row(ui, Some(pane.icon()), pane.title(), None, false)
+            });
+            let row = row.inner.on_disabled_hover_text(NO_DATA);
+            if row
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                chosen = Some(pane);
+            }
         }
     }
-    ui.allocate_rect(rect, egui::Sense::hover());
     chosen
+}
+
+/// The row that folds and unfolds the panels without data, a chevron before its text
+fn without_data_row(ui: &Ui, rect: egui::Rect, count: usize, unfolded: bool) -> egui::Response {
+    let text = if count == 1 {
+        "1 panel without data in this flight".to_owned()
+    } else {
+        format!("{count} panels without data in this flight")
+    };
+    let response = ui
+        .interact(rect, ui.scope_id().with("fold"), egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, unfolded, &text));
+    let ink = if response.hovered() {
+        theme::ink()
+    } else {
+        theme::ink_3()
+    };
+    let painter = ui.painter();
+    let center = egui::pos2(rect.left() + 15.0, rect.center().y);
+    if unfolded {
+        widgets::chevron(painter, center, ink);
+    } else {
+        let points = [(-2.0, -3.5), (2.0, 0.0), (-2.0, 3.5)];
+        let points = points.map(|(x, y)| center + egui::vec2(x, y));
+        painter.line(points.to_vec(), Stroke::new(1.5, ink));
+    }
+    painter.text(
+        egui::pos2(rect.left() + 30.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        text,
+        theme::body(13.0),
+        ink,
+    );
+    response
 }
 
 #[cfg(test)]
@@ -664,6 +809,20 @@ mod tests {
         assert!(!show(&mut tree, None, |_| false));
         assert!(show(&mut tree, None, |_| true));
         assert_eq!(shown(&tree).len(), panes(&tree).len());
+    }
+
+    #[test]
+    fn the_catalogs_groups_fill_the_shortest_column() {
+        let groups = groups(|_| true);
+        assert_eq!(groups.len(), CATALOG.len());
+        let (alone, tall) = in_columns(&groups, 1);
+        assert!(alone.windows(2).all(|pair| pair[0].1 < pair[1].1));
+        let (placed, height) = in_columns(&groups, 4);
+        let columns: Vec<usize> = placed.iter().map(|p| p.0).collect();
+        assert_eq!(columns[..4], [0, 1, 2, 3]);
+        // Under the controls, the shortest
+        assert_eq!(columns[4], 3);
+        assert!(height < tall);
     }
 
     #[test]
