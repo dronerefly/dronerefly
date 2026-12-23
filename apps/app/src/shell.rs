@@ -225,9 +225,15 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&FlightLog>) {
     const PAD: f32 = 6.0;
     const MARK: f32 = 22.0;
     const CHEVRON: f32 = 7.0;
-    let name =
-        ui.painter()
-            .layout_no_wrap(crate::TITLE.to_owned(), theme::semibold(13.0), theme::ink());
+    /// On the web, the whole name, as on the site it is opened from
+    const NAME: &str = if cfg!(target_arch = "wasm32") {
+        "DroneRefly"
+    } else {
+        crate::TITLE
+    };
+    let name = ui
+        .painter()
+        .layout_no_wrap(NAME.to_owned(), theme::semibold(13.0), theme::ink());
     let size = Vec2::new(
         PAD + MARK + 6.0 + name.size().x + 7.0 + CHEVRON + PAD,
         widgets::COMPACT_HEIGHT,
