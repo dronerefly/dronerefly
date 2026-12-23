@@ -11,13 +11,15 @@
 //!   package
 //! - `time-zones [<file>]`: the map of the time zones the app fetches on the web, written to a file,
 //!   or where trunk builds the app
+//! - `web [<argument of trunk serve>]…`: serves the web app, with the relay to the DJI API beside it
 
 mod icons;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
+use std::net::{Ipv4Addr, TcpStream};
 use std::path::Path;
-use std::process::{Command, ExitCode};
+use std::process::{Child, Command, ExitCode, Stdio};
 
 use serde_json::Value;
 
@@ -111,8 +113,9 @@ fn main() -> ExitCode {
         Some("stars") => stars(env::args().nth(2).as_deref()),
         Some("icons") => icons::icons(env::args().nth(2).as_deref()),
         Some("time-zones") => time_zones(env::args().nth(2)),
+        Some("web") => web(&env::args().skip(2).collect::<Vec<_>>()),
         _ => {
-            eprintln!("usage: cargo xtask <layers|wasm [--exclude <crate>]…|stars <catalogue>|icons <folder>|time-zones [<file>]>");
+            eprintln!("usage: cargo xtask <layers|wasm [--exclude <crate>]…|stars <catalogue>|icons <folder>|time-zones [<file>]|web [<argument of trunk serve>]…>");
             return ExitCode::FAILURE;
         }
     };
@@ -409,6 +412,55 @@ fn time_zones(file: Option<String>) -> Result<(), String> {
     };
     std::fs::write(&path, tzf_dist::load_lite_tzb())
         .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// Where the relay listens: the backend of the proxy in the app's `Trunk.toml`
+const RELAY_PORT: u16 = 8787;
+
+/// Serves the web app with trunk until it stops, and the relay with it, unless one already runs
+fn web(args: &[String]) -> Result<(), String> {
+    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/app");
+    let relay = if TcpStream::connect((Ipv4Addr::LOCALHOST, RELAY_PORT)).is_ok() {
+        println!("web: port {RELAY_PORT} is in use, taken for a relay that already runs");
+        None
+    } else {
+        let relay = Command::new("npm")
+            .args(["run", "relay", "--", "--port", &RELAY_PORT.to_string()])
+            .current_dir(app.join("cloudflare"))
+            // Without the terminal's input, wrangler leaves Ctrl+C to stop everything
+            .stdin(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("npm run relay: {error}"))?;
+        Some(relay)
+    };
+    let status = Command::new("trunk")
+        .arg("serve")
+        .args(args)
+        .current_dir(&app)
+        .status()
+        .map_err(|error| format!("trunk serve: {error}"));
+    if let Some(relay) = relay {
+        stop(relay);
+    }
+    if status?.success() {
+        Ok(())
+    } else {
+        Err("web: trunk failed".into())
+    }
+}
+
+/// Stops a program and those it started: asked to, where the system can, as killing npm would
+/// leave wrangler running
+fn stop(mut child: Child) {
+    let asked = cfg!(unix)
+        && Command::new("kill")
+            .arg(child.id().to_string())
+            .status()
+            .is_ok_and(|status| status.success());
+    if !asked {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
 }
 
 fn wasm(args: &[String]) -> Result<(), String> {

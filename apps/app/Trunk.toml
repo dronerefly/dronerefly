@@ -1,5 +1,5 @@
 # The DJI API refuses the pages of other sites: the web build asks /dji-api/keychains on its own
-# server. Here, the relay of cloudflare/, run beside with `npm run relay`.
+# server. Here, the relay of cloudflare/, run beside by `cargo xtask web`.
 [[proxy]]
 backend = "http://127.0.0.1:8787/dji-api/keychains"
 rewrite = "/dji-api/keychains"

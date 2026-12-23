@@ -34,7 +34,8 @@ In the browser, with [trunk](https://trunkrs.dev) and the `wasm32-unknown-unknow
 
 ```sh
 cd apps/app
-trunk serve            # http://127.0.0.1:8080
+cargo xtask web        # http://127.0.0.1:8080, with the relay for the encrypted logs
+trunk serve            # the same without the relay
 trunk build --release --cargo-profile web-release   # the build CI checks, in dist/
 ```
 
@@ -77,13 +78,9 @@ web build asks `/dji-api/keychains` on its own server, which adds its key and fo
 `https://dev.dji.com/openapi/v1/flight-records/keychains`, without the browser's `Origin`. The log
 stays in the browser. On the desktop, the viewer calls the DJI API directly, with the user's key.
 
-With `trunk serve`, run that relay beside it. Its key is in `cloudflare/.dev.vars`, which git
-ignores, as `DJI_API_KEY=…`:
-
-```sh
-cd apps/app/cloudflare
-npm run relay
-```
+`cargo xtask web` runs that relay beside `trunk serve`, and gives trunk its own arguments
+(`cargo xtask web --release`). It needs Node.js, and the key in `cloudflare/.dev.vars`, which git
+ignores, as `DJI_API_KEY=…`. To run the relay alone, `npm run relay` in `cloudflare/`.
 
 ### Deploy on Cloudflare
 
