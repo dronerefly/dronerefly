@@ -5,6 +5,7 @@
 
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
 
+use crate::dialog;
 use crate::key::{self, Stored};
 use dronerefly_viewer::panels::map::{MapSources, Projection, TileServer};
 use dronerefly_viewer::theme;
@@ -150,9 +151,6 @@ pub enum Action {
 const DEVELOPER: &str = "https://developer.dji.com/user";
 const SIZE: Vec2 = Vec2::new(760.0, 520.0);
 const SIDEBAR_WIDTH: f32 = 196.0;
-/// The room around a page's contents
-const PAGE_MARGIN: f32 = 24.0;
-const HEADER_HEIGHT: f32 = 56.0;
 
 /// What the window changes besides itself
 pub struct Values<'a> {
@@ -186,22 +184,24 @@ pub fn ui(settings: &mut Settings, values: Values<'_>, ctx: &egui::Context) -> O
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(SIZE, Sense::hover());
             // Its top moves it, as a title bar, where no control is
-            let top = rect.with_max_y(rect.top() + HEADER_HEIGHT);
-            settings.moved += ui.interact(top, id.with("top"), Sense::drag()).drag_delta();
+            let top = rect.with_max_y(rect.top() + dialog::HEADER_HEIGHT);
+            settings.moved += dialog::drag(ui, top, id);
             let (side, page) = rect.split_left_right_at_x(rect.left() + SIDEBAR_WIDTH);
             sidebar(ui, side, &mut settings.page);
             let mut page_ui = ui.new_child(UiBuilder::new().max_rect(page));
-            if header(&mut page_ui, settings.page.title()) {
+            let bar = page.with_max_y(top.bottom());
+            if dialog::header(&mut page_ui, bar, settings.page.title()) {
                 ui.close();
             }
-            let body = Rect::from_min_max(page.min + Vec2::new(0.0, HEADER_HEIGHT), page.max);
+            let body =
+                Rect::from_min_max(page.min + Vec2::new(0.0, dialog::HEADER_HEIGHT), page.max);
             let mut body_ui = ui.new_child(UiBuilder::new().max_rect(body));
             egui::ScrollArea::vertical()
                 .id_salt(("settings page", settings.page))
                 .auto_shrink(false)
                 .show(&mut body_ui, |ui| {
                     Frame::new()
-                        .inner_margin(Margin::same(PAGE_MARGIN as i8))
+                        .inner_margin(Margin::same(dialog::MARGIN as i8))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             let chosen = match settings.page {
@@ -300,33 +300,6 @@ fn sidebar_row(ui: &mut Ui, page: Page, selected: bool) -> egui::Response {
         ink,
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-/// The page's title and the button that closes the window, over a line. Returns whether it was
-/// clicked.
-fn header(ui: &mut Ui, title: &str) -> bool {
-    let rect = ui.max_rect();
-    let bar = Rect::from_min_size(rect.min, Vec2::new(rect.width(), HEADER_HEIGHT));
-    ui.painter()
-        .hline(bar.x_range(), bar.bottom(), Stroke::new(1.0, theme::line()));
-    let mut closed = false;
-    ui.scope_builder(
-        UiBuilder::new()
-            .max_rect(bar.shrink2(Vec2::new(PAGE_MARGIN - 4.0, 0.0)))
-            .layout(Layout::left_to_right(Align::Center)),
-        |ui| {
-            ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new(title)
-                    .font(theme::semibold(16.0))
-                    .color(theme::ink()),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                closed = widgets::compact_icon_button(ui, Icon::Close, "Close (Esc)").clicked();
-            });
-        },
-    );
-    closed
 }
 
 fn general(

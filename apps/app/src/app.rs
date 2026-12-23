@@ -88,8 +88,7 @@ pub struct ViewerApp {
     loads: u64,
     pub key: KeyState,
     pub settings: Settings,
-    /// The about window is open
-    pub about: bool,
+    pub about: crate::about::About,
     /// What draws the app, for the about window
     pub renderer: String,
     /// Where the keys of the encrypted logs come from
@@ -290,7 +289,7 @@ impl ViewerApp {
             loads: 0,
             key: KeyState::Loading,
             settings,
-            about: false,
+            about: Default::default(),
             renderer: crate::about::renderer(cc.wgpu_render_state.as_ref()),
             keychains: key::first_keychains(),
             waiting: None,
@@ -837,7 +836,7 @@ impl ViewerApp {
         let session = &self.content.viewer.session;
         let call = match command {
             Command::About => {
-                self.about = true;
+                self.about.open = true;
                 return;
             }
             Command::Settings => return self.open_settings(),

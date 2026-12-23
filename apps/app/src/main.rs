@@ -4,6 +4,7 @@ mod about;
 mod app;
 mod content;
 mod default_tabs;
+mod dialog;
 mod docking;
 #[cfg(any(target_arch = "wasm32", test))]
 mod examples;
@@ -32,6 +33,12 @@ mod workspaces;
 
 /// The app's name: the window's title without a flight, and the brand of the web page
 const TITLE: &str = "Refly";
+/// Its name inside it: on the web the whole one, as on the site it is opened from
+const NAME: &str = if cfg!(target_arch = "wasm32") {
+    "DroneRefly"
+} else {
+    TITLE
+};
 
 /// The app's icon, for the window and the Dock: on the web the page's icon is `icon.svg`
 #[cfg(not(target_arch = "wasm32"))]
