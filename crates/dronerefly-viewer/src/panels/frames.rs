@@ -586,13 +586,13 @@ fn toolbar(
                     None => format!("{count} records"),
                 },
             };
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(
-                    egui::RichText::new(text)
-                        .font(theme::mono(11.0))
-                        .color(theme::ink_3()),
-                );
-            });
+            let galley = (ui.painter()).layout_no_wrap(text, theme::mono(11.0), theme::ink_3());
+            // Left out of a panel too narrow for it, rather than over the actions
+            if galley.size().x + 6.0 <= ui.available_width() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(galley);
+                });
+            }
         },
     );
     ui.add_space(4.0);

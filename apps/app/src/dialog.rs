@@ -11,6 +11,13 @@ use dronerefly_viewer::ui::widgets;
 pub const MARGIN: f32 = 24.0;
 pub const HEADER_HEIGHT: f32 = 56.0;
 
+/// The width of the content of a [`widgets::dialog_frame`], `width` where the app's window has the
+/// room, less on a phone
+pub fn width(ctx: &egui::Context, width: f32) -> f32 {
+    let margins = widgets::dialog_frame().total_margin().sum().x;
+    width.min(ctx.content_rect().width() - margins - 2.0 * 12.0)
+}
+
 /// What a drag of `top`, the window's title bar, moves it by. Before the controls over it, which
 /// keep their clicks.
 pub fn drag(ui: &Ui, top: Rect, id: Id) -> Vec2 {

@@ -91,7 +91,8 @@ pub fn compact_icon_button(ui: &mut Ui, icon: Icon, tooltip: &str) -> Response {
     icon_button_sized(ui, icon, tooltip, COMPACT_HEIGHT)
 }
 
-fn icon_button_sized(ui: &mut Ui, icon: Icon, tooltip: &str, side: f32) -> Response {
+/// An icon button of `side` points, for a bar as high
+pub fn icon_button_sized(ui: &mut Ui, icon: Icon, tooltip: &str, side: f32) -> Response {
     let size = Vec2::splat(side);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let enabled = ui.is_enabled();

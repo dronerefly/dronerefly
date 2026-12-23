@@ -1,0 +1,336 @@
+//! The app in a window wide enough for panels side by side, on a computer: the top bar with the
+//! app's menu, the flight's title and the menu of the workspaces, the bar of the tabs under it, the
+//! panels of the open one, and the timeline at the bottom. [`crate::phone`] is its counterpart.
+
+use dronerefly_convert::Format;
+use dronerefly_model::FlightLog;
+use dronerefly_viewer::theme;
+use dronerefly_viewer::ui::icons::Icon;
+use dronerefly_viewer::ui::widgets;
+use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, Vec2};
+
+use crate::app::ViewerApp;
+use crate::content::title;
+use crate::{docking, tabs};
+
+/// What goes on in it, between frames
+#[derive(Default)]
+pub struct Desktop {
+    /// In the bar of the tabs
+    tabs: tabs::Bar,
+    /// An edge between panels is being dragged
+    resizing: bool,
+}
+
+/// The app in a window wide enough for panels side by side
+pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
+    let chrome = Frame::new().fill(theme::chrome());
+    let top = egui::Panel::top("top_bar")
+        .frame(chrome.inner_margin(Margin::symmetric(theme::PANEL_GAP, 0)))
+        .show_separator_line(false)
+        .show(ui, |ui| top_bar(app, ui));
+    // The timeline once a flight is open: before, it would play nothing
+    let open = app.content.viewer.session.flight().is_some();
+    if open {
+        egui::Panel::bottom("timeline")
+            .frame(chrome.inner_margin(Margin::symmetric(theme::PANEL_GAP, 8)))
+            .show_separator_line(false)
+            .show(ui, |ui| app.content.viewer.timeline(ui));
+    }
+    let gap = theme::PANEL_GAP;
+    if open {
+        // The tabs are the workspace's, apart from the window's bar over them
+        let bar = top.response.rect;
+        let line = Stroke::new(1.0, theme::line());
+        ui.painter().hline(bar.x_range(), bar.bottom() - 0.5, line);
+        egui::Panel::top("tabs")
+            .frame(chrome.inner_margin(Margin::symmetric(gap, 0)))
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.set_height(tabs::BAR_HEIGHT);
+                    tab_bar(app, ui);
+                });
+            });
+    }
+    let bottom = if open { 0 } else { gap };
+    egui::CentralPanel::no_frame()
+        .frame(chrome.inner_margin(Margin {
+            left: gap,
+            right: gap,
+            top: 0,
+            bottom,
+        }))
+        .show(ui, |ui| {
+            Frame::new()
+                .fill(theme::bg())
+                .stroke(Stroke::new(1.0, theme::line()))
+                .corner_radius(CornerRadius::same(theme::PANEL_RADIUS))
+                .inner_margin(0)
+                .show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    if app.content.viewer.session.flight().is_some() {
+                        docking::ui(ui, &mut app.content, &mut app.desktop.resizing);
+                        // The next flight being opened, over the open one's panels
+                        if let Some(loading) = &app.loading {
+                            let opacity = crate::loading::opacity(ui.ctx(), loading);
+                            if opacity > 0.0 {
+                                crate::loading::top_line(ui.ctx(), ui.min_rect(), opacity);
+                            }
+                        }
+                    } else {
+                        crate::home::ui(app, ui);
+                    }
+                });
+        });
+}
+
+/// The tabs of the open workspace: the main navigation
+fn tab_bar(app: &mut ViewerApp, ui: &mut Ui) {
+    let max_width = ui.available_width();
+    let content = &mut app.content;
+    let closed = tabs::bar(
+        ui,
+        &mut content.workspaces,
+        &mut app.desktop.tabs,
+        max_width,
+    );
+    if let Some(closed) = closed {
+        let message = format!("The tab {} was closed.", closed.name);
+        content.toast_undo(message, closed.step);
+    }
+}
+
+/// The height of the top bar
+pub const BAR_HEIGHT: f32 = 40.0;
+
+/// Between the groups of the top bar
+const BAR_GAP: f32 = 12.0;
+
+fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
+    let flight = app.content.viewer.session.flight().cloned();
+    // The whole bar, its margins included, is the window's title bar
+    let bar = ui
+        .max_rect()
+        .expand2(Vec2::new(f32::from(theme::PANEL_GAP), 0.0));
+    let empty = crate::window::title_bar(ui, bar);
+    app.title_bar.over_control = crate::window::over_control(ui, &empty);
+    ui.horizontal(|ui| {
+        ui.set_height(BAR_HEIGHT);
+        // After the system's window buttons, the app's menu: its mark and its name. On macOS
+        // the menu bar names the app and has its menu
+        let buttons = app.title_bar.buttons;
+        if buttons > 0.0 {
+            ui.add_space(buttons - f32::from(theme::PANEL_GAP));
+        }
+        if !cfg!(target_os = "macos") {
+            app_menu(app, ui, flight.as_deref());
+        }
+        let left = ui.cursor().left();
+        // How the flight is shown, on the right, and what runs now beside it
+        let right = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if flight.is_some() {
+                let action = crate::workspace_menu::button(ui, &app.content.workspaces);
+                if let Some(action) = action {
+                    app.workspace_action(action);
+                }
+            }
+            if let Some(activity) = &app.activity {
+                ui.add_space(BAR_GAP);
+                // A throttled indicator: egui's spinner would repaint every frame
+                let time = ui.input(|i| i.time);
+                let dots = ".".repeat((time * 3.0) as usize % 3 + 1);
+                ui.label(
+                    egui::RichText::new(format!("{activity}{dots:<3}"))
+                        .font(theme::mono(12.0))
+                        .color(theme::ink_3()),
+                );
+                ui.ctx().request_repaint_after_secs(1.0 / 3.0);
+            }
+            ui.cursor().right()
+        });
+        // What the content is about, at the middle of the window, in what room is left there
+        let Some(flight) = &flight else {
+            return;
+        };
+        let center = bar.center();
+        let room = (center.x - left).min(right.inner - center.x) - BAR_GAP;
+        if room <= 0.0 {
+            return;
+        }
+        let middle = Rect::from_center_size(center, Vec2::new(2.0 * room, widgets::COMPACT_HEIGHT));
+        // The next flight being opened, in the place of the open one's title
+        let loading = app
+            .loading
+            .clone()
+            .map(|loading| (crate::loading::opacity(ui.ctx(), &loading), loading))
+            .filter(|(opacity, _)| *opacity > 0.0);
+        match loading {
+            Some((opacity, loading)) => {
+                let layout = Layout::top_down(Align::Center);
+                let builder = egui::UiBuilder::new().max_rect(middle).layout(layout);
+                let mut child = ui.new_child(builder);
+                if crate::loading::pill(&mut child, &loading, opacity) {
+                    app.cancel_loading();
+                }
+            }
+            None => flight_title(ui, middle, flight),
+        }
+    });
+}
+
+/// The app's mark and its name, and under them its menu: open a log, export the open one, the
+/// settings, about the app. Not on macOS, where the menu bar has them.
+fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&FlightLog>) {
+    const PAD: f32 = 6.0;
+    const MARK: f32 = 22.0;
+    const CHEVRON: f32 = 7.0;
+    let name =
+        ui.painter()
+            .layout_no_wrap(crate::NAME.to_owned(), theme::semibold(13.0), theme::ink());
+    let size = Vec2::new(
+        PAD + MARK + 6.0 + name.size().x + 7.0 + CHEVRON + PAD,
+        widgets::COMPACT_HEIGHT,
+    );
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Menu"));
+    let popup = ui.make_persistent_id("app_menu");
+    let open = egui::Popup::is_id_open(ui.ctx(), popup);
+    let painter = ui.painter();
+    if response.hovered() || open {
+        painter.rect_filled(
+            rect,
+            CornerRadius::same(theme::CONTROL_RADIUS),
+            theme::wash_hover(),
+        );
+    }
+    let mark = Rect::from_center_size(
+        egui::pos2(rect.left() + PAD + MARK / 2.0, rect.center().y),
+        Vec2::splat(MARK),
+    );
+    crate::logo::paint(painter, mark, theme::ink());
+    let mut x = mark.right() + 6.0;
+    let top = rect.center().y - name.size().y / 2.0;
+    let width = name.size().x;
+    painter.galley(egui::pos2(x, top), name, theme::ink());
+    x += width + 7.0;
+    widgets::chevron(
+        painter,
+        egui::pos2(x + CHEVRON / 2.0, rect.center().y + 1.0),
+        theme::ink_3(),
+    );
+    let response = response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Menu");
+
+    let open_keys = dronerefly_viewer::shortcut_keys(ui.ctx(), &crate::app::OPEN);
+    let settings_keys = dronerefly_viewer::shortcut_keys(ui.ctx(), &crate::app::SETTINGS);
+    let mut action = None;
+    egui::Popup::menu(&response)
+        .id(popup)
+        .gap(2.0)
+        .width(200.0)
+        .align(egui::RectAlign::BOTTOM_START)
+        .frame(widgets::popup_frame())
+        .show(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
+            if widgets::menu_shortcut_row(ui, Some(Icon::Open), "Open…", &open_keys).clicked() {
+                action = Some(MenuAction::Open);
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let keys = dronerefly_viewer::shortcut_keys(ui.ctx(), &crate::app::OPEN_URL);
+                if widgets::menu_shortcut_row(ui, Some(Icon::Globe), "Open from URL…", &keys)
+                    .clicked()
+                {
+                    action = Some(MenuAction::OpenUrl);
+                }
+            }
+            if flight.is_some() {
+                let chosen = widgets::submenu_row(ui, Some(Icon::Export), "Export", |ui| {
+                    ui.set_width(280.0);
+                    Format::ALL.into_iter().find(|format| {
+                        widgets::menu_row(ui, None, format.title(), Some(format.detail()), false)
+                            .clicked()
+                    })
+                });
+                if let Some(format) = chosen.flatten() {
+                    action = Some(MenuAction::Export(format));
+                }
+            }
+            widgets::menu_separator(ui);
+            if widgets::menu_shortcut_row(ui, Some(Icon::Settings), "Settings…", &settings_keys)
+                .clicked()
+            {
+                action = Some(MenuAction::Settings);
+            }
+            widgets::menu_separator(ui);
+            let about = format!("About {}", crate::NAME);
+            if widgets::menu_row(ui, Some(Icon::Info), &about, None, false).clicked() {
+                action = Some(MenuAction::About);
+            }
+            if action.is_some() {
+                ui.close();
+            }
+        });
+    match action {
+        Some(MenuAction::Open) => app.pick(),
+        #[cfg(target_arch = "wasm32")]
+        Some(MenuAction::OpenUrl) => app.open_url.show(),
+        Some(MenuAction::Export(format)) => app.export(format),
+        Some(MenuAction::Settings) => app.open_settings(),
+        Some(MenuAction::About) => app.about.open = true,
+        None => {}
+    }
+}
+
+/// What the app's menu was asked
+enum MenuAction {
+    About,
+    Open,
+    #[cfg(target_arch = "wasm32")]
+    OpenUrl,
+    Export(Format),
+    Settings,
+}
+
+/// The open flight's name, then its date, at the middle of `rect`: the date goes first where they
+/// don't fit, then the name
+fn flight_title(ui: &mut Ui, rect: Rect, flight: &FlightLog) {
+    const GAP: f32 = 10.0;
+    let size = |text: &str, font: egui::FontId| {
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), font, theme::ink())
+            .size()
+    };
+    let (name_font, date_font) = (theme::semibold(14.0), theme::body(13.0));
+    let name = title(flight);
+    let name_size = size(&name, name_font.clone());
+    if name_size.x > rect.width() {
+        return;
+    }
+    let date = flight
+        .summary
+        .start
+        .map(|start| {
+            let start = flight.meta.local_time(start).format("%Y-%m-%d %H:%M");
+            let date = format!("{start} {}", flight.meta.zone());
+            let size = size(&date, date_font.clone());
+            (date, size)
+        })
+        .filter(|(_, size)| name_size.x + GAP + size.x <= rect.width());
+    let width = name_size.x + date.as_ref().map_or(0.0, |(_, size)| GAP + size.x);
+    let left = rect.center().x - width / 2.0;
+    let mut label = |x: f32, size: egui::Vec2, text: String, font: egui::FontId, color| {
+        let at = egui::pos2(x, rect.center().y - size.y / 2.0);
+        // A little wider than its text, which would wrap for a fraction of a point
+        let place = Rect::from_min_size(at, size + egui::vec2(1.0, 0.0));
+        let text = egui::RichText::new(text).font(font).color(color);
+        ui.put(place, egui::Label::new(text).selectable(false).extend());
+    };
+    label(left, name_size, name, name_font, theme::ink());
+    if let Some((date, size)) = date {
+        let x = left + name_size.x + GAP;
+        label(x, size, date, date_font, theme::ink_3());
+    }
+}

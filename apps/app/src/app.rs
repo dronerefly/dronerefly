@@ -78,6 +78,9 @@ pub const SETTINGS: egui::KeyboardShortcut =
 pub struct ViewerApp {
     /// The open flight's viewer and the workspaces its views are in
     pub content: Content,
+    /// What goes on in each of the two ways it is laid out
+    pub desktop: crate::desktop::Desktop,
+    pub phone: crate::phone::Phone,
     /// The top bar as the window's title bar
     pub title_bar: crate::window::TitleBar,
     /// What runs now, shown in the top bar: an export
@@ -251,8 +254,8 @@ fn launch_state(mut state: State) -> State {
         let pane = dronerefly_viewer::panels::Pane::from(pane);
         for tab in every_tab(state.workspaces.get_or_insert_default()) {
             // Each panel in its group, as once drawn
-            crate::docking::simplify(&mut tab.tree);
-            tab.maximized = crate::docking::find(&tab.tree, pane)
+            crate::panel_tree::simplify(&mut tab.tree);
+            tab.maximized = crate::panel_tree::find(&tab.tree, pane)
                 .and_then(|tile| tab.tree.tiles.parent_of(tile));
         }
     }
@@ -284,6 +287,8 @@ impl ViewerApp {
         dronerefly_viewer::install_map_renderer(cc.wgpu_render_state.as_ref());
         let mut app = ViewerApp {
             content: Content::new(&cc.egui_ctx, Session::new(), state, map),
+            desktop: crate::desktop::Desktop::default(),
+            phone: crate::phone::Phone::default(),
             activity: None,
             loading: None,
             loads: 0,
@@ -1043,7 +1048,7 @@ impl eframe::App for ViewerApp {
         }
         #[cfg(target_os = "macos")]
         {
-            let height = shell::BAR_HEIGHT;
+            let height = crate::desktop::BAR_HEIGHT;
             self.title_bar.place_buttons(_frame, ui.ctx(), height);
         }
         self.name_window(ui.ctx());

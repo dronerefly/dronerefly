@@ -23,6 +23,9 @@ pub const SPEEDS: [(f64, &str); 6] = [
     (10.0, "10×"),
 ];
 
+/// The height of the parts of the timeline under a finger
+const TOUCH_HEIGHT: f32 = 44.0;
+
 /// Draws the timeline, and gives the commands it asks for
 pub fn ui(session: &Session, ui: &mut Ui) -> Vec<Call> {
     let flight = session.flight().cloned();
@@ -30,66 +33,17 @@ pub fn ui(session: &Session, ui: &mut Ui) -> Vec<Call> {
     ui.add_enabled_ui(flight.is_some(), |ui| {
         ui.horizontal(|ui| {
             ui.set_height(theme::CONTROL_HEIGHT);
-            // Shift and an arrow, as the system writes them
-            let shift = if ui.ctx().os().is_mac() {
-                "⇧"
-            } else {
-                "Shift+"
-            };
-            // The three buttons side by side, without room between them
-            let spacing = ui.spacing().item_spacing.x;
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let tip = format!("Previous event ({shift}←)");
-            if widgets::icon_button(ui, Icon::Previous, &tip).clicked() {
-                calls.push(Call::new(
-                    "playback_step_event",
-                    json!({ "direction": "previous" }),
-                ));
-            }
-            let (icon, tip, id) = if session.is_playing() {
-                (Icon::Pause, "Pause (Space)", "playback_pause")
-            } else {
-                (Icon::Play, "Play (Space)", "playback_play")
-            };
-            if widgets::icon_button(ui, icon, tip).clicked() {
-                calls.push(Call::new(id, json!({})));
-            }
-            let tip = format!("Next event ({shift}→)");
-            if widgets::icon_button(ui, Icon::Next, &tip).clicked() {
-                calls.push(Call::new(
-                    "playback_step_event",
-                    json!({ "direction": "next" }),
-                ));
-            }
-            ui.spacing_mut().item_spacing.x = spacing;
+            buttons(session, ui, theme::CONTROL_HEIGHT, &mut calls);
             ui.add_space(4.0);
-
-            let (start, end) = flight
-                .as_deref()
-                .map_or((0.0, 0.0), |f| (first(f), last(f)));
-            let clock = elapsed(session.playhead() - start, end - start);
-            ui.label(
-                egui::RichText::new(clock)
-                    .font(theme::mono(13.0))
-                    .color(theme::ink_2()),
-            );
+            time(session, flight.as_deref(), ui);
             ui.add_space(8.0);
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let labels = SPEEDS.map(|(_, label)| label);
-                let selected = SPEEDS
-                    .iter()
-                    .position(|(speed, _)| (speed - session.speed()).abs() < 1e-9)
-                    .unwrap_or(2);
-                if let Some(index) = widgets::dropdown(ui, "speed", &labels, selected) {
-                    calls.push(Call::new(
-                        "playback_set_speed",
-                        json!({ "speed": SPEEDS[index].0 }),
-                    ));
-                }
+                speeds(session, ui, &mut calls);
                 ui.add_space(8.0);
                 let shown = (flight.as_deref(), session.selection());
-                if let Some(t) = scrubber(ui, shown, session.playhead()) {
+                let size = Vec2::new(ui.available_width(), theme::CONTROL_HEIGHT);
+                if let Some(t) = scrubber(ui, size, shown, session.playhead()) {
                     calls.push(Call::new("playback_seek", json!({ "t": t })));
                 }
             });
@@ -98,13 +52,108 @@ pub fn ui(session: &Session, ui: &mut Ui) -> Vec<Call> {
     calls
 }
 
-/// The time bar and the playhead. Returns the time clicked or dragged to.
+/// The timeline for a thumb on a narrow screen: the time bar from edge to edge, and under it the
+/// clock, the buttons at the middle and the speed
+pub fn touch(session: &Session, ui: &mut Ui) -> Vec<Call> {
+    let flight = session.flight().cloned();
+    let mut calls = Vec::new();
+    ui.add_enabled_ui(flight.is_some(), |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let shown = (flight.as_deref(), session.selection());
+        let size = Vec2::new(ui.available_width(), 32.0);
+        if let Some(t) = scrubber(ui, size, shown, session.playhead()) {
+            calls.push(Call::new("playback_seek", json!({ "t": t })));
+        }
+        let size = Vec2::new(ui.available_width(), TOUCH_HEIGHT);
+        let (row, _) = ui.allocate_exact_size(size, Sense::hover());
+        let part = |ui: &mut Ui, rect: Rect, layout: Layout| {
+            ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout))
+        };
+        let from_left = Layout::left_to_right(Align::Center);
+        let mut left = part(ui, row, from_left);
+        time(session, flight.as_deref(), &mut left);
+        // At the middle, or after the clock of a flight of hours
+        let width = 3.0 * TOUCH_HEIGHT;
+        let x = (row.center().x - width / 2.0).max(left.min_rect().right() + 4.0);
+        let middle = Rect::from_min_size(egui::pos2(x, row.top()), Vec2::new(width, TOUCH_HEIGHT));
+        buttons(
+            session,
+            &mut part(ui, middle, from_left),
+            TOUCH_HEIGHT,
+            &mut calls,
+        );
+        let mut right = part(ui, row, Layout::right_to_left(Align::Center));
+        speeds(session, &mut right, &mut calls);
+    });
+    calls
+}
+
+/// To the event before, play or pause, to the next one: side by side, without room between them
+fn buttons(session: &Session, ui: &mut Ui, side: f32, calls: &mut Vec<Call>) {
+    // Shift and an arrow, as the system writes them
+    let shift = if ui.ctx().os().is_mac() {
+        "⇧"
+    } else {
+        "Shift+"
+    };
+    let spacing = std::mem::take(&mut ui.spacing_mut().item_spacing.x);
+    let tip = format!("Previous event ({shift}←)");
+    if widgets::icon_button_sized(ui, Icon::Previous, &tip, side).clicked() {
+        calls.push(Call::new(
+            "playback_step_event",
+            json!({ "direction": "previous" }),
+        ));
+    }
+    let (icon, tip, id) = if session.is_playing() {
+        (Icon::Pause, "Pause (Space)", "playback_pause")
+    } else {
+        (Icon::Play, "Play (Space)", "playback_play")
+    };
+    if widgets::icon_button_sized(ui, icon, tip, side).clicked() {
+        calls.push(Call::new(id, json!({})));
+    }
+    let tip = format!("Next event ({shift}→)");
+    if widgets::icon_button_sized(ui, Icon::Next, &tip, side).clicked() {
+        calls.push(Call::new(
+            "playback_step_event",
+            json!({ "direction": "next" }),
+        ));
+    }
+    ui.spacing_mut().item_spacing.x = spacing;
+}
+
+/// The clock
+fn time(session: &Session, flight: Option<&FlightLog>, ui: &mut Ui) {
+    let (start, end) = flight.map_or((0.0, 0.0), |f| (first(f), last(f)));
+    ui.label(
+        egui::RichText::new(elapsed(session.playhead() - start, end - start))
+            .font(theme::mono(13.0))
+            .color(theme::ink_2()),
+    );
+}
+
+/// The choice of the playback speed
+fn speeds(session: &Session, ui: &mut Ui, calls: &mut Vec<Call>) {
+    let labels = SPEEDS.map(|(_, label)| label);
+    let selected = SPEEDS
+        .iter()
+        .position(|(speed, _)| (speed - session.speed()).abs() < 1e-9)
+        .unwrap_or(2);
+    if let Some(index) = widgets::dropdown(ui, "speed", &labels, selected) {
+        calls.push(Call::new(
+            "playback_set_speed",
+            json!({ "speed": SPEEDS[index].0 }),
+        ));
+    }
+}
+
+/// The time bar and the playhead, in `size`. Returns the time clicked or dragged to.
 fn scrubber(
     ui: &mut Ui,
+    size: Vec2,
     (flight, selection): (Option<&FlightLog>, Option<std::ops::Range<f64>>),
     playhead: f64,
 ) -> Option<f64> {
-    let size = Vec2::new(ui.available_width(), theme::CONTROL_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, ui.is_enabled(), "Playhead"));

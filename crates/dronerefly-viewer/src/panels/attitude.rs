@@ -411,7 +411,7 @@ fn drawing(ui: &mut Ui, attitude: Option<Attitude>, width: f32) {
         painter.text(
             rect.center(),
             Align2::CENTER_CENTER,
-            "No attitude in this log",
+            "No attitude at this time",
             theme::body(12.0),
             theme::ink_3(),
         );

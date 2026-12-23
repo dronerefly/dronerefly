@@ -20,7 +20,7 @@ pub fn ui(reason: Option<&str>, ctx: &egui::Context) -> Option<Answer> {
     let response = egui::Modal::new(egui::Id::unique("key_needed"))
         .frame(widgets::dialog_frame())
         .show(ctx, |ui| {
-            ui.set_width(400.0);
+            ui.set_width(crate::dialog::width(ctx, 400.0));
             ui.label(
                 RichText::new("App Key required")
                     .font(theme::semibold(15.0))

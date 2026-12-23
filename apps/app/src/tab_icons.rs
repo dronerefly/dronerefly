@@ -3,7 +3,11 @@
 
 use std::sync::LazyLock;
 
+use dronerefly_viewer::ui::icons::{self, Icon};
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2};
+
+use crate::default_tabs::DefaultTab;
+use crate::workspaces::Tab;
 
 /// An icon to choose
 pub struct LibraryIcon {
@@ -78,6 +82,19 @@ impl LibraryIcon {
             });
         }
     }
+}
+
+/// Paints a tab's icon: the one chosen, else the app's for it
+pub fn paint(tab: &Tab, painter: &Painter, rect: Rect, color: Color32) {
+    match tab.icon.as_deref().and_then(by_name) {
+        Some(icon) => icon.paint(painter, rect, color),
+        None => icons::paint(painter, rect, default_icon(tab), color),
+    }
+}
+
+/// The one of a tab whose icon isn't chosen
+pub fn default_icon(tab: &Tab) -> Icon {
+    tab.default_tab().map_or(Icon::Panels, DefaultTab::icon)
 }
 
 #[cfg(test)]

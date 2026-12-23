@@ -2,14 +2,17 @@
 
 mod about;
 mod app;
+mod catalog;
 mod content;
 mod default_tabs;
+mod desktop;
 mod dialog;
 mod docking;
 #[cfg(any(target_arch = "wasm32", test))]
 mod examples;
 mod files;
 mod flights;
+mod home;
 mod key;
 mod key_needed;
 mod loading;
@@ -19,6 +22,8 @@ mod menu;
 mod open_failed;
 #[cfg(target_arch = "wasm32")]
 mod open_url;
+mod panel_tree;
+mod phone;
 mod settings;
 mod shell;
 mod tab_icons;

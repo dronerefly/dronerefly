@@ -480,15 +480,16 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::docking;
+    use crate::catalog::CATALOG;
+    use crate::panel_tree;
 
     #[test]
     fn a_tab_keeps_its_arrangement_once_drawn() {
         for tab in DefaultTab::ALL {
             let mut tree = tab.tree(egui::Id::unique("tab"));
-            let arrangement = |tree: &Tree<View>| docking::arrangement(tree, &|v| v.pane.id());
+            let arrangement = |tree: &Tree<View>| panel_tree::arrangement(tree, &|v| v.pane.id());
             let before = arrangement(&tree);
-            docking::simplify(&mut tree);
+            panel_tree::simplify(&mut tree);
             assert_eq!(arrangement(&tree), before, "{}", tab.title());
         }
     }
@@ -496,9 +497,9 @@ mod tests {
     #[test]
     fn every_panel_of_the_catalog_is_in_a_tab() {
         let placed: Vec<Pane> = (DefaultTab::ALL.iter())
-            .flat_map(|tab| docking::panes(&tab.tree(egui::Id::unique("tab"))))
+            .flat_map(|tab| panel_tree::panes(&tab.tree(egui::Id::unique("tab"))))
             .collect();
-        for (_, group) in docking::CATALOG {
+        for (_, group) in CATALOG {
             for pane in group {
                 assert!(placed.contains(pane), "{} is in no tab", pane.title());
             }

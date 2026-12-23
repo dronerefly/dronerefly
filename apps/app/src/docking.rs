@@ -1,264 +1,177 @@
-//! The panels of a tab as tiles the user splits, moves and tabs, and the catalog they are added
-//! from. What is in a panel is the viewer's: see [`Viewer::show`].
+//! The panels of the open tab side by side, as tiles the user splits, moves, tabs and adds to, in
+//! a window wide enough. What is in a panel is the viewer's: see [`Viewer::show`]; the tree they
+//! are kept in is [`crate::panel_tree`]'s.
 
-use dronerefly_model::{Angle, FlightLog};
-use dronerefly_viewer::panels::{bar_color, charts, Pane, View, NO_DATA};
+use dronerefly_viewer::panels::{bar_color, Pane, View};
 use dronerefly_viewer::theme;
 use dronerefly_viewer::ui::icons::{self, Icon};
 use dronerefly_viewer::ui::widgets;
 use dronerefly_viewer::Viewer;
-use egui::{Stroke, Ui, WidgetText};
-use egui_tiles::{Behavior, LinearDir, SimplificationOptions, TabState, TileId, Tiles, UiResponse};
+use egui::{Rect, Stroke, Ui, WidgetText};
+use egui_tiles::{Behavior, SimplificationOptions, TabState, TileId, Tiles, UiResponse};
 
-/// The panels the user can add, by subject
-pub const CATALOG: [(&str, &[Pane]); 6] = [
-    (
-        "Views",
-        &[
-            Pane::Map,
-            Pane::Attitude,
-            Pane::Sticks,
-            Pane::Proximity,
-            Pane::Events,
-            Pane::Details,
-            Pane::Frames,
-        ],
-    ),
-    (
-        "Flight",
-        &[
-            Pane::Chart(charts::Chart::Height),
-            Pane::Chart(charts::Chart::Speed),
-            Pane::Chart(charts::Chart::DistanceToHome),
-            Pane::Chart(charts::Chart::Attitude),
-            Pane::Chart(charts::Chart::Gimbal),
-            Pane::Chart(charts::Chart::States),
-        ],
-    ),
-    (
-        "Battery",
-        &[
-            Pane::Chart(charts::Chart::Battery),
-            Pane::Chart(charts::Chart::FlightTime),
-            Pane::Chart(charts::Chart::Voltage),
-            Pane::Chart(charts::Chart::Current),
-            Pane::Chart(charts::Chart::Temperature),
-            Pane::Chart(charts::Chart::Cells(1)),
-            Pane::Chart(charts::Chart::CellImbalance),
-            Pane::BatteryDetails,
-        ],
-    ),
-    (
-        "Controls",
-        &[
-            Pane::Chart(charts::Chart::Sticks),
-            Pane::Chart(charts::Chart::YawResponse),
-        ],
-    ),
-    (
-        "Sensors",
-        &[
-            Pane::Chart(charts::Chart::Signal),
-            Pane::Chart(charts::Chart::Gps),
-            Pane::Chart(charts::Chart::Rtk),
-            Pane::Chart(charts::Chart::Obstacles),
-            Pane::Chart(charts::Chart::Vibration),
-            Pane::Chart(charts::Chart::EkfTests),
-            Pane::Chart(charts::Chart::Compass),
-        ],
-    ),
-    (
-        "PID tuning",
-        &[
-            Pane::Chart(charts::Chart::Tracking(Angle::Roll)),
-            Pane::Chart(charts::Chart::Tracking(Angle::Pitch)),
-            Pane::Chart(charts::Chart::Tracking(Angle::Yaw)),
-            Pane::Chart(charts::Chart::Pid(Angle::Roll)),
-            Pane::Chart(charts::Chart::Pid(Angle::Pitch)),
-            Pane::Chart(charts::Chart::Pid(Angle::Yaw)),
-            Pane::Chart(charts::Chart::Filtering(Angle::Roll)),
-            Pane::Chart(charts::Chart::Filtering(Angle::Pitch)),
-            Pane::Chart(charts::Chart::Filtering(Angle::Yaw)),
-            Pane::Chart(charts::Chart::DTerm),
-            Pane::Chart(charts::Chart::Motors),
-            Pane::Chart(charts::Chart::MotorSpeed),
-            Pane::Chart(charts::Chart::Throttle),
-            Pane::Chart(charts::Chart::HeightTracking),
-            Pane::Chart(charts::Chart::ClimbTracking),
-            Pane::Analyser,
-            Pane::StepResponse,
-        ],
-    ),
-];
+use crate::catalog;
+use crate::content::Content;
+use crate::panel_tree::{self, panes, Place};
+
+/// The panels of the open tab, or the catalog when it has none, and what the user does to them.
+/// `resizing` while an edge between them is dragged: one change to undo, however long.
+pub fn ui(ui: &mut Ui, content: &mut Content, resizing: &mut bool) {
+    // The menus raised to hold in the window stop under the bars
+    content
+        .viewer
+        .set_menus_below(ui.ctx(), ui.max_rect().top());
+    let flight = content.viewer.session.flight().cloned();
+    let mut with_data = panes(&content.workspaces.current().tab().tree);
+    with_data.retain(|pane| content.has_data(*pane));
+    let workspace = content.workspaces.current_mut();
+    let active = workspace.active;
+    let others = (workspace.tabs.iter().enumerate())
+        .filter(|(index, _)| *index != active)
+        .map(|(index, tab)| (index, tab.name.clone()))
+        .collect();
+    let tab = workspace.tab_mut();
+    let map = tab.map;
+    content.viewer.set_views(tab.views_mut(), map);
+    // The group shown alone was closed or moved: everything shows again
+    if (tab.maximized).is_some_and(|group| tab.tree.tiles.get(group).is_none()) {
+        tab.maximized = None;
+    }
+    let present = panes(&tab.tree);
+    if present.is_empty() {
+        if let Some(pane) = catalog::empty_tab(ui, flight.as_deref()) {
+            let before = tab.tree.clone();
+            panel_tree::add_pane(&mut tab.tree, None, View::new(pane));
+            content.workspaces.remember_panels(before, None);
+        }
+        return;
+    }
+    panel_tree::simplify(&mut tab.tree);
+    let shows = panel_tree::show(&mut tab.tree, tab.maximized, |pane| {
+        with_data.contains(&pane)
+    });
+    if !shows {
+        let detail = "This flight has no data for the panels of this tab.";
+        widgets::placeholder(ui, Icon::Panels, "Nothing to show", detail);
+        return;
+    }
+    let arranged = |tree: &_| panel_tree::arrangement(tree, &|view: &View| view.pane.id());
+    let before = (arranged(&tab.tree), tab.tree.clone(), tab.maximized);
+    let mut edits = Vec::new();
+    let mut docking = Docking {
+        viewer: &mut content.viewer,
+        present,
+        others,
+        edits: &mut edits,
+        maximized: tab.maximized,
+        mark: None,
+        group: None,
+    };
+    let area = ui.max_rect();
+    tab.tree.ui(&mut docking, ui);
+    docking.paint_mark(ui);
+    // The frame's edge is around its line (1 point): the tiles touch it, with no margin
+    round_corners(ui, area.expand(1.0));
+    // A map added to this tab shows what the last one changed in it does
+    let changed = content.viewer.end_views();
+    let changed = tab
+        .views()
+        .find(|view| changed.contains(&view.id()) && view.map.is_some());
+    if let Some(map) = changed.and_then(|view| view.map) {
+        tab.map = map;
+    }
+    let mut moved = None;
+    for edit in edits {
+        match edit {
+            Edit::Add { to, place, pane } => {
+                panel_tree::add_at(&mut tab.tree, to, place, View::new(pane));
+                // Beside a group shown alone, the panel shows with it
+                if place != panel_tree::Place::Tab {
+                    tab.maximized = None;
+                }
+            }
+            Edit::Show(pane) => {
+                panel_tree::show_pane(&mut tab.tree, pane);
+                let group = panel_tree::find(&tab.tree, pane)
+                    .and_then(|tile| tab.tree.tiles.parent_of(tile));
+                if group != tab.maximized {
+                    tab.maximized = None;
+                }
+            }
+            Edit::Move { tile, to } => moved = Some((tile, to)),
+            Edit::Maximize(group) => tab.maximized = Some(group),
+            Edit::Restore => tab.maximized = None,
+        }
+    }
+    panel_tree::simplify(&mut tab.tree);
+    let (arrangement, tree, maximized) = before;
+    if arranged(&tab.tree) == arrangement {
+        // The drag of an edge ends with the button
+        if !ui.input(|i| i.pointer.any_down()) {
+            *resizing = false;
+        }
+    } else if !std::mem::replace(resizing, ui.input(|i| i.pointer.any_down())) {
+        content.workspaces.remember_panels(tree, maximized);
+    }
+    if let Some((tile, to)) = moved {
+        content.workspaces.move_pane(tile, to);
+    }
+}
+
+/// The tiles are square: what they draw in the corners of the rounded frame is covered with the
+/// color around it, and the frame's line drawn again there
+fn round_corners(ui: &Ui, frame: Rect) {
+    const STEPS: usize = 16;
+    let r = f32::from(theme::PANEL_RADIUS);
+    let painter = ui.painter();
+    let corners = [
+        (frame.left_top(), egui::vec2(r, r), 180.0_f32),
+        (frame.right_top(), egui::vec2(-r, r), 270.0),
+        (frame.right_bottom(), egui::vec2(-r, -r), 0.0),
+        (frame.left_bottom(), egui::vec2(r, -r), 90.0),
+    ];
+    for (corner, offset, from) in corners {
+        let center = corner + offset;
+        let arc = |radius: f32| -> Vec<egui::Pos2> {
+            (0..=STEPS)
+                .map(|i| {
+                    let angle = (from + 90.0 * i as f32 / STEPS as f32).to_radians();
+                    center + radius * egui::vec2(angle.cos(), angle.sin())
+                })
+                .collect()
+        };
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(corner, theme::chrome());
+        for point in arc(r) {
+            mesh.colored_vertex(point, theme::chrome());
+        }
+        for i in 1..=STEPS as u32 {
+            mesh.add_triangle(0, i, i + 1);
+        }
+        painter.add(mesh);
+        // Opaque: drawn over the frame's own line where nothing covered it, a translucent one
+        // would show twice as strong
+        let line = theme::over(theme::line(), theme::bg());
+        // A little along the straight edges at both ends, so that no pixel is left between
+        // them and the arc
+        let mut points = arc(r - 0.5);
+        let tangent = |degrees: f32| {
+            let angle = degrees.to_radians();
+            egui::vec2(-angle.sin(), angle.cos())
+        };
+        let (first, last) = (points[0], points[STEPS]);
+        points.insert(0, first - 1.5 * tangent(from));
+        points.push(last + 1.5 * tangent(from + 90.0));
+        painter.line(points, Stroke::new(1.0, line));
+    }
+}
 
 /// The columns of a grid: two, or one when a single tile shows (the others hidden by full
 /// screen)
 const GRID_COLUMNS: usize = 2;
 
-/// The panels of a tree
-pub fn panes(tree: &egui_tiles::Tree<View>) -> Vec<Pane> {
-    tree.tiles
-        .tiles()
-        .filter_map(|tile| match tile {
-            egui_tiles::Tile::Pane(view) if view.pane != Pane::Unknown => Some(view.pane),
-            _ => None,
-        })
-        .collect()
-}
-
-/// What panels a tree has, each told by `panel`, how they are put together and the shares they
-/// have, but not the one open in each group: a group of one panel is its panel
-pub fn arrangement(tree: &egui_tiles::Tree<View>, panel: &dyn Fn(&View) -> String) -> String {
-    fn of(tiles: &Tiles<View>, tile: TileId, panel: &dyn Fn(&View) -> String) -> String {
-        let children = |ids: &[TileId]| {
-            let parts: Vec<String> = ids.iter().map(|&id| of(tiles, id, panel)).collect();
-            parts.join(",")
-        };
-        match tiles.get(tile) {
-            Some(egui_tiles::Tile::Pane(view)) => panel(view),
-            Some(egui_tiles::Tile::Container(container)) => match container {
-                egui_tiles::Container::Tabs(tabs) if tabs.children.len() == 1 => {
-                    of(tiles, tabs.children[0], panel)
-                }
-                egui_tiles::Container::Tabs(tabs) => format!("tabs({})", children(&tabs.children)),
-                egui_tiles::Container::Linear(linear) => {
-                    let dir = match linear.dir {
-                        egui_tiles::LinearDir::Horizontal => "row",
-                        egui_tiles::LinearDir::Vertical => "column",
-                    };
-                    let total: f32 = linear.children.iter().map(|&id| linear.shares[id]).sum();
-                    let shares: Vec<String> = (linear.children.iter())
-                        .map(|&id| format!("{:.3}", linear.shares[id] / total))
-                        .collect();
-                    format!(
-                        "{dir}[{}]({})",
-                        shares.join(","),
-                        children(&linear.children)
-                    )
-                }
-                egui_tiles::Container::Grid(grid) => {
-                    let ids: Vec<TileId> = grid.children().copied().collect();
-                    format!("grid({})", children(&ids))
-                }
-            },
-            None => String::new(),
-        }
-    }
-    tree.root
-        .map_or(String::new(), |root| of(&tree.tiles, root, panel))
-}
-
-/// How the tiles are kept tidy: each panel in a group, whose bar has its title and its buttons
-fn simplification() -> SimplificationOptions {
-    SimplificationOptions {
-        all_panes_must_have_tabs: true,
-        ..SimplificationOptions::default()
-    }
-}
-
-/// Tidies the tiles, as before they are drawn
-pub fn simplify(tree: &mut egui_tiles::Tree<View>) {
-    tree.simplify(&simplification());
-}
-
-/// Drops the panels this version doesn't know
-pub fn drop_unknown(tree: &mut egui_tiles::Tree<View>) {
-    let unknown: Vec<TileId> = (tree.tiles.iter())
-        .filter(|(_, tile)| matches!(tile, egui_tiles::Tile::Pane(v) if v.pane == Pane::Unknown))
-        .map(|(id, _)| *id)
-        .collect();
-    for id in unknown {
-        tree.remove_recursively(id);
-    }
-}
-
-/// Hides the panels the flight has nothing for, as `has_data` tells, and those out of the group
-/// `maximized`: the others share their room, and each keeps its place. False when none shows.
-pub fn show(
-    tree: &mut egui_tiles::Tree<View>,
-    maximized: Option<TileId>,
-    mut has_data: impl FnMut(Pane) -> bool,
-) -> bool {
-    let ids: Vec<TileId> = tree.tiles.tile_ids().collect();
-    for id in ids {
-        let shown = match tree.tiles.get(id) {
-            Some(egui_tiles::Tile::Pane(view)) => has_data(view.pane),
-            _ => true,
-        };
-        tree.tiles.set_visible(id, shown);
-    }
-    // A group with nothing to show for this flight is not shown alone
-    if let Some(group) = maximized.filter(|&group| tree.tiles.is_visible_in_layout(group)) {
-        let mut child = group;
-        while let Some(parent) = tree.tiles.parent_of(child) {
-            let siblings: Vec<TileId> = match tree.tiles.get(parent) {
-                Some(egui_tiles::Tile::Container(container)) => container
-                    .children()
-                    .copied()
-                    .filter(|&c| c != child)
-                    .collect(),
-                _ => Vec::new(),
-            };
-            for sibling in siblings {
-                tree.tiles.set_visible(sibling, false);
-            }
-            child = parent;
-        }
-    }
-    tree.root
-        .is_some_and(|root| tree.tiles.is_visible_in_layout(root))
-}
-
-/// The tile of a panel: of one of them when the tree has several
-pub fn find(tree: &egui_tiles::Tree<View>, pane: Pane) -> Option<TileId> {
-    tree.tiles.iter().find_map(|(id, tile)| {
-        matches!(tile, egui_tiles::Tile::Pane(view) if view.pane == pane).then_some(*id)
-    })
-}
-
-/// Where a panel is added, from the group whose `+` adds it
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Place {
-    #[default]
-    Right,
-    Below,
-    /// Over the group's panels, as one more tab
-    Tab,
-}
-
-impl Place {
-    const ALL: [Place; 3] = [Place::Right, Place::Below, Place::Tab];
-
-    fn title(self) -> &'static str {
-        match self {
-            Place::Right => "Right",
-            Place::Below => "Below",
-            Place::Tab => "Tab",
-        }
-    }
-}
-
-/// Adds `view` at `place` from the group `to`
-pub fn add_at(tree: &mut egui_tiles::Tree<View>, to: TileId, place: Place, view: View) {
-    let dir = match place {
-        Place::Right => LinearDir::Horizontal,
-        Place::Below => LinearDir::Vertical,
-        Place::Tab => return add_pane(tree, Some(to), view),
-    };
-    let Some(group) = tree.tiles.remove(to) else {
-        return add_pane(tree, None, view);
-    };
-    let group = tree.tiles.insert_new(group);
-    let pane = tree.tiles.insert_pane(view);
-    let added = tree.tiles.insert_tab_tile(vec![pane]);
-    // Under the group's id, for its parent to keep it at its place with its share
-    let split = egui_tiles::Linear::new(dir, vec![group, added]);
-    let split = egui_tiles::Container::Linear(split);
-    (tree.tiles).insert(to, egui_tiles::Tile::Container(split));
-}
-
 /// Where the panel being added goes, shown as where a dragged one does
-pub struct Mark {
+struct Mark {
     group: TileId,
     place: Place,
     /// The group's
@@ -280,43 +193,6 @@ impl Mark {
             (Place::Tab, None) => self.rect,
         }
     }
-}
-
-/// Adds `view` as a tab of the group `to`, else beside everything on the right
-pub fn add_pane(tree: &mut egui_tiles::Tree<View>, to: Option<TileId>, view: View) {
-    if panes(tree).is_empty() {
-        *tree = egui_tiles::Tree::new_tabs(tree.id(), vec![view]);
-        return;
-    }
-    let id = tree.tiles.insert_pane(view);
-    if let Some(egui_tiles::Tile::Container(egui_tiles::Container::Tabs(tabs))) =
-        to.and_then(|to| tree.tiles.get_mut(to))
-    {
-        tabs.add_child(id);
-        tabs.set_active(id);
-        return;
-    }
-    let tabs = tree.tiles.insert_tab_tile(vec![id]);
-    match tree.root {
-        Some(root)
-            if matches!(
-                tree.tiles.get(root),
-                Some(egui_tiles::Tile::Container(egui_tiles::Container::Linear(linear)))
-                    if linear.dir == egui_tiles::LinearDir::Horizontal
-            ) =>
-        {
-            if let Some(egui_tiles::Tile::Container(container)) = tree.tiles.get_mut(root) {
-                container.add_child(tabs);
-            }
-        }
-        Some(root) => tree.root = Some(tree.tiles.insert_horizontal_tile(vec![root, tabs])),
-        None => tree.root = Some(tabs),
-    }
-}
-
-/// Shows the tab of `pane`
-pub fn show_pane(tree: &mut egui_tiles::Tree<View>, pane: Pane) {
-    tree.make_active(|_, tile| matches!(tile, egui_tiles::Tile::Pane(view) if view.pane == pane));
 }
 
 /// A button of a tab bar: an icon with a rounded wash on hover, or while its menu is `open`
@@ -347,7 +223,7 @@ fn bar_button(ui: &mut Ui, icon: Icon, tooltip: &str, open: bool) -> egui::Respo
 }
 
 /// What the user did to the tiles of a tab, applied once it is drawn
-pub enum Edit {
+enum Edit {
     /// Shows a group of panels alone
     Maximize(TileId),
     /// Shows every group again
@@ -365,25 +241,25 @@ pub enum Edit {
 }
 
 /// What draws the tiles of a tab
-pub struct Docking<'a> {
-    pub viewer: &'a mut Viewer,
+struct Docking<'a> {
+    viewer: &'a mut Viewer,
     /// The panels in this tab, checked in the catalog
-    pub present: Vec<Pane>,
+    present: Vec<Pane>,
     /// The names of the other tabs, with their index, for Move to
-    pub others: Vec<(usize, String)>,
-    pub edits: &'a mut Vec<Edit>,
+    others: Vec<(usize, String)>,
+    edits: &'a mut Vec<Edit>,
     /// The group shown alone
-    pub maximized: Option<TileId>,
+    maximized: Option<TileId>,
     /// Where the panel being added goes, while a list of them is open
-    pub mark: Option<Mark>,
+    mark: Option<Mark>,
     /// The group being drawn, out of the tiles meanwhile
-    pub group: Option<TileId>,
+    group: Option<TileId>,
 }
 
 impl Docking<'_> {
     /// Shows where the panel being added goes as the tiles show where a dragged one does, sliding
     /// from place to place
-    pub fn paint_mark(&self, ui: &Ui) {
+    fn paint_mark(&self, ui: &Ui) {
         let id = egui::Id::unique("mark of the panel added");
         let Some(mark) = &self.mark else {
             ui.data_mut(|d| d.remove::<egui::Rect>(id));
@@ -622,11 +498,12 @@ impl Behavior<View> for Docking<'_> {
             .id(add_id)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
         // Toward the right where it fits, for the mark to show beside it
-        let end = response.rect.left() + MENU_WIDTH + 24.0 > ui.ctx().content_rect().right();
+        let end =
+            response.rect.left() + catalog::MENU_WIDTH + 24.0 > ui.ctx().content_rect().right();
         let list = widgets::fitted_menu(popup, &response, end, |ui| {
             let labels = Place::ALL.map(Place::title);
             let selected = Place::ALL.iter().position(|&p| p == place).unwrap_or(0);
-            ui.set_width(MENU_WIDTH);
+            ui.set_width(catalog::MENU_WIDTH);
             ui.vertical_centered(|ui| {
                 if let Some(index) = widgets::segmented(ui, &labels, selected) {
                     place = Place::ALL[index];
@@ -634,7 +511,7 @@ impl Behavior<View> for Docking<'_> {
             });
             ui.add_space(4.0);
             let flight = self.viewer.session.flight().map(|f| &**f);
-            if let Some(pane) = catalog_menu(ui, &self.present, flight) {
+            if let Some(pane) = catalog::menu(ui, &self.present, flight) {
                 self.edits.push(if self.present.contains(&pane) {
                     Edit::Show(pane)
                 } else {
@@ -657,7 +534,7 @@ impl Behavior<View> for Docking<'_> {
     }
 
     fn simplification_options(&self) -> SimplificationOptions {
-        simplification()
+        panel_tree::simplification()
     }
 
     fn grid_auto_column_count(&self, visible: usize, _rect: egui::Rect, _gap: f32) -> usize {
@@ -682,321 +559,5 @@ impl Behavior<View> for Docking<'_> {
 
     fn drag_preview_color(&self, _visuals: &egui::Visuals) -> egui::Color32 {
         theme::accent().gamma_multiply(0.15)
-    }
-}
-
-/// The width of the catalog as a menu
-const MENU_WIDTH: f32 = 220.0;
-
-/// The catalog as a menu, the panels already there checked, those without data in the flight
-/// disabled. Returns the one chosen.
-pub fn catalog_menu(ui: &mut Ui, present: &[Pane], flight: Option<&FlightLog>) -> Option<Pane> {
-    let mut chosen = None;
-    ui.set_width(MENU_WIDTH);
-    ui.spacing_mut().item_spacing = egui::Vec2::new(0.0, 2.0);
-    for (index, (group, panes)) in CATALOG.iter().enumerate() {
-        if index > 0 {
-            ui.add_space(4.0);
-        }
-        widgets::menu_heading(ui, group);
-        for &pane in *panes {
-            let checked = present.contains(&pane);
-            let enabled = pane.has_data(flight);
-            let row = ui.add_enabled_ui(enabled, |ui| {
-                widgets::menu_row(ui, Some(pane.icon()), pane.title(), None, checked)
-            });
-            let row = row.inner.on_disabled_hover_text(NO_DATA);
-            if row.clicked() {
-                chosen = Some(pane);
-            }
-        }
-    }
-    if chosen.is_some() {
-        ui.close();
-    }
-    chosen
-}
-
-/// The most columns of the catalog in an empty tab, and their width and gap
-const CATALOG_COLUMNS: usize = 4;
-const CATALOG_COLUMN: f32 = 200.0;
-const CATALOG_GAP: f32 = 24.0;
-const CATALOG_ROW_GAP: f32 = 2.0;
-
-/// The panels of a group of the catalog, under its name
-type Group = (&'static str, Vec<Pane>);
-
-/// The catalog in an empty tab: the panels the flight has data for in columns, by subject, the
-/// others folded under them. Returns the panel chosen.
-pub fn empty_tab(ui: &mut Ui, flight: Option<&FlightLog>) -> Option<Pane> {
-    const INSET: f32 = 6.0;
-    const MARGIN: f32 = 18.0;
-    const TITLE: f32 = 36.0;
-    const FOLD: f32 = 24.0;
-    // Within the frame's round corners, that the fades of the scroll would cover
-    let inside = ui.available_rect_before_wrap().shrink(INSET);
-    let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(inside));
-    let room = inside.size();
-    let columns = ((room.x - 2.0 * MARGIN + CATALOG_GAP) / (CATALOG_COLUMN + CATALOG_GAP)) as usize;
-    let columns = columns.clamp(1, CATALOG_COLUMNS);
-    let with = groups(|pane| pane.has_data(flight));
-    let without = groups(|pane| !pane.has_data(flight));
-    let (placed, height) = in_columns(&with, columns);
-    let width = columns as f32 * (CATALOG_COLUMN + CATALOG_GAP) - CATALOG_GAP;
-    let unfolded_id = ui.scope_id().with("without_data");
-    let mut unfolded = ui.data(|d| d.get_temp(unfolded_id)).unwrap_or(false);
-    // Centered as folded, so that nothing moves when it unfolds
-    let folded = TITLE + height + FOLD + widgets::COMPACT_HEIGHT;
-    let top = ((room.y - folded) / 2.0).max(MARGIN);
-
-    let content = |ui: &mut Ui| {
-        ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        let area = ui.max_rect();
-        let left = area.center().x - width / 2.0;
-        let mut y = area.top() + top;
-        // On the headings' left edge
-        ui.painter().text(
-            egui::pos2(left + 8.0, y),
-            egui::Align2::LEFT_TOP,
-            "Add a panel",
-            theme::semibold(16.0),
-            theme::ink(),
-        );
-        y += TITLE;
-        let mut chosen = catalog_columns(ui, egui::pos2(left, y), &with, &placed, true);
-        y += height;
-        let count: usize = without.iter().map(|(_, panes)| panes.len()).sum();
-        if count > 0 {
-            y += FOLD;
-            let row = egui::Rect::from_min_size(
-                egui::pos2(left, y),
-                egui::vec2(width, widgets::COMPACT_HEIGHT),
-            );
-            if without_data_row(ui, row, count, unfolded).clicked() {
-                unfolded = !unfolded;
-                ui.data_mut(|d| d.insert_temp(unfolded_id, unfolded));
-            }
-            y = row.bottom();
-            if unfolded {
-                y += 8.0;
-                let (placed, height) = in_columns(&without, columns);
-                let at = egui::pos2(left, y);
-                chosen = chosen.or(catalog_columns(ui, at, &without, &placed, false));
-                y += height;
-            }
-        }
-        // What was placed by hand, for the scroll to know how tall it is
-        let all = egui::Rect::from_min_max(area.min, egui::pos2(area.right(), y + MARGIN));
-        ui.allocate_rect(all, egui::Sense::hover());
-        chosen
-    };
-    widgets::scrolled(ui, room.y, 0, theme::bg(), content).0
-}
-
-/// The groups of the catalog with the panels to `keep`, without those left empty
-fn groups(keep: impl Fn(Pane) -> bool) -> Vec<Group> {
-    (CATALOG.iter())
-        .map(|(name, panes)| (*name, panes.iter().copied().filter(|&p| keep(p)).collect()))
-        .filter(|(_, panes): &Group| !panes.is_empty())
-        .collect()
-}
-
-/// Each group's column and distance from the top, in the shortest column so far, and the height
-/// of the tallest
-fn in_columns(groups: &[Group], columns: usize) -> (Vec<(usize, f32)>, f32) {
-    const BETWEEN: f32 = 16.0;
-    let mut bottoms = vec![0.0_f32; columns];
-    let mut placed = Vec::new();
-    for (_, panes) in groups {
-        let shortest = (0..columns)
-            .min_by(|&a, &b| bottoms[a].total_cmp(&bottoms[b]))
-            .unwrap_or(0);
-        let bottom = &mut bottoms[shortest];
-        let top = if *bottom > 0.0 {
-            *bottom + BETWEEN
-        } else {
-            0.0
-        };
-        placed.push((shortest, top));
-        let rows = panes.len() as f32 * (widgets::COMPACT_HEIGHT + CATALOG_ROW_GAP);
-        *bottom = top + widgets::MENU_HEADING_HEIGHT + rows;
-    }
-    (placed, bottoms.into_iter().fold(0.0, f32::max))
-}
-
-/// The groups where [`in_columns`] placed them, from `origin`. Returns the panel chosen.
-fn catalog_columns(
-    ui: &mut Ui,
-    origin: egui::Pos2,
-    groups: &[Group],
-    placed: &[(usize, f32)],
-    enabled: bool,
-) -> Option<Pane> {
-    let mut chosen = None;
-    for ((name, panes), &(column, top)) in groups.iter().zip(placed) {
-        let x = column as f32 * (CATALOG_COLUMN + CATALOG_GAP);
-        let rect = egui::Rect::from_min_size(
-            origin + egui::vec2(x, top),
-            egui::vec2(CATALOG_COLUMN, f32::INFINITY),
-        );
-        let builder = egui::UiBuilder::new()
-            .id_salt((*name, enabled))
-            .max_rect(rect)
-            .layout(egui::Layout::top_down(egui::Align::Min));
-        let ui = &mut ui.new_child(builder);
-        widgets::menu_heading(ui, name);
-        ui.spacing_mut().item_spacing.y = CATALOG_ROW_GAP;
-        for &pane in panes {
-            let row = ui.add_enabled_ui(enabled, |ui| {
-                widgets::menu_row(ui, Some(pane.icon()), pane.title(), None, false)
-            });
-            let row = row.inner.on_disabled_hover_text(NO_DATA);
-            if row
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .clicked()
-            {
-                chosen = Some(pane);
-            }
-        }
-    }
-    chosen
-}
-
-/// The row that folds and unfolds the panels without data, a chevron before its text
-fn without_data_row(ui: &Ui, rect: egui::Rect, count: usize, unfolded: bool) -> egui::Response {
-    let text = if count == 1 {
-        "1 panel without data in this flight".to_owned()
-    } else {
-        format!("{count} panels without data in this flight")
-    };
-    let response = ui
-        .interact(rect, ui.scope_id().with("fold"), egui::Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, unfolded, &text));
-    let ink = if response.hovered() {
-        theme::ink()
-    } else {
-        theme::ink_3()
-    };
-    let painter = ui.painter();
-    let center = egui::pos2(rect.left() + 15.0, rect.center().y);
-    if unfolded {
-        widgets::chevron(painter, center, ink);
-    } else {
-        let points = [(-2.0, -3.5), (2.0, 0.0), (-2.0, 3.5)];
-        let points = points.map(|(x, y)| center + egui::vec2(x, y));
-        painter.line(points.to_vec(), Stroke::new(1.5, ink));
-    }
-    painter.text(
-        egui::pos2(rect.left() + 30.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        text,
-        theme::body(13.0),
-        ink,
-    );
-    response
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::default_tabs::DefaultTab;
-
-    fn tree(tab: DefaultTab) -> egui_tiles::Tree<View> {
-        let mut tree = tab.tree(egui::Id::unique("tab"));
-        simplify(&mut tree);
-        tree
-    }
-
-    /// The panels shown, or one click away in their group
-    fn shown(tree: &egui_tiles::Tree<View>) -> Vec<Pane> {
-        let hidden = |tile| {
-            std::iter::successors(Some(tile), |&t| tree.tiles.parent_of(t))
-                .any(|t| !tree.tiles.is_visible(t))
-        };
-        (tree.tiles.iter())
-            .filter_map(|(&id, tile)| match tile {
-                egui_tiles::Tile::Pane(view) if !hidden(id) => Some(view.pane),
-                _ => None,
-            })
-            .collect()
-    }
-
-    #[test]
-    fn the_panels_without_data_hide_and_keep_their_place() {
-        let mut tree = tree(DefaultTab::Sensors);
-        let arranged = |tree: &egui_tiles::Tree<View>| arrangement(tree, &|v| v.pane.id());
-        let before = arranged(&tree);
-        assert!(show(&mut tree, None, |pane| pane == Pane::Map));
-        assert_eq!(shown(&tree), [Pane::Map]);
-        // Kept once tidied, as each frame does
-        simplify(&mut tree);
-        assert_eq!(arranged(&tree), before);
-        assert!(!show(&mut tree, None, |_| false));
-        assert!(show(&mut tree, None, |_| true));
-        assert_eq!(shown(&tree).len(), panes(&tree).len());
-    }
-
-    #[test]
-    fn the_catalogs_groups_fill_the_shortest_column() {
-        let groups = groups(|_| true);
-        assert_eq!(groups.len(), CATALOG.len());
-        let (alone, tall) = in_columns(&groups, 1);
-        assert!(alone.windows(2).all(|pair| pair[0].1 < pair[1].1));
-        let (placed, height) = in_columns(&groups, 4);
-        let columns: Vec<usize> = placed.iter().map(|p| p.0).collect();
-        assert_eq!(columns[..4], [0, 1, 2, 3]);
-        // Under the controls, the shortest
-        assert_eq!(columns[4], 3);
-        assert!(height < tall);
-    }
-
-    #[test]
-    fn a_panel_is_added_at_its_place_and_the_others_keep_theirs() {
-        let height = Pane::Chart(charts::Chart::Height);
-        let arranged = |tree: &egui_tiles::Tree<View>| arrangement(tree, &|v| v.pane.id());
-        for (place, expected) in [
-            (Place::Right, "(row[0.500,0.500](map,chart_height),"),
-            // In the column the map is already in
-            (Place::Below, "(map,chart_height,"),
-            (Place::Tab, "(tabs(map,chart_height),"),
-        ] {
-            let mut tree = tree(DefaultTab::Flight);
-            let before = arranged(&tree);
-            let map = find(&tree, Pane::Map).unwrap();
-            let group = tree.tiles.parent_of(map).unwrap();
-            add_at(&mut tree, group, place, View::new(height));
-            simplify(&mut tree);
-            let after = arranged(&tree);
-            assert!(after.contains(expected), "{place:?}: {after}");
-            tree.remove_recursively(find(&tree, height).unwrap());
-            simplify(&mut tree);
-            if place != Place::Below {
-                assert_eq!(arranged(&tree), before);
-            }
-        }
-    }
-
-    #[test]
-    fn a_group_shows_alone_then_among_the_others() {
-        let mut tree = tree(DefaultTab::Flight);
-        let map = find(&tree, Pane::Map).unwrap();
-        let group = tree.tiles.parent_of(map).unwrap();
-        show(&mut tree, Some(group), |_| true);
-        assert_eq!(shown(&tree), [Pane::Map]);
-        // Without data for it, the others show
-        show(&mut tree, Some(group), |pane| pane != Pane::Map);
-        assert!(shown(&tree).contains(&Pane::Details));
-        show(&mut tree, None, |_| true);
-        assert_eq!(shown(&tree).len(), 4);
-    }
-
-    #[test]
-    fn a_flight_without_positions_shows_the_attitude_in_place_of_the_map() {
-        let mut tree = tree(DefaultTab::FlightByAttitude);
-        show(&mut tree, None, |pane| pane != Pane::Map);
-        let shown = shown(&tree);
-        assert!(shown.contains(&Pane::Attitude) && !shown.contains(&Pane::Map));
     }
 }

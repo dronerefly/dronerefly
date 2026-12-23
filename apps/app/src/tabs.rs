@@ -6,21 +6,33 @@ use dronerefly_viewer::ui::icons::{self, Icon};
 use dronerefly_viewer::ui::widgets;
 use dronerefly_viewer::{shortcut_tip, theme};
 
+use crate::content::NEW_TAB;
 use crate::default_tabs::DefaultTab;
 use crate::tab_icons;
-use crate::workspaces::{Tab, TabId, Workspace, Workspaces};
-
-/// Adds an empty tab
-pub const NEW_TAB: egui::KeyboardShortcut =
-    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::T);
+use crate::workspaces::{Tab, TabId, Workspace, WorkspaceId, Workspaces};
 
 /// What goes on in the bar
 #[derive(Clone, Default)]
 pub struct Bar {
+    /// The workspace and its tab open when it was last drawn
+    open: Option<(WorkspaceId, TabId)>,
     /// The tab being renamed, and its new name
-    pub renaming: Option<(usize, String)>,
+    renaming: Option<(TabId, String)>,
     /// The tab whose icon is being chosen
     choosing: Option<TabId>,
+}
+
+impl Bar {
+    /// Leaves what goes on with another workspace, and a name with another tab
+    fn follow(&mut self, workspace: &Workspace) {
+        let open = (workspace.id(), workspace.tab().id());
+        match self.open {
+            Some((id, _)) if id != open.0 => *self = Bar::default(),
+            Some((_, tab)) if tab != open.1 => self.renaming = None,
+            _ => {}
+        }
+        self.open = Some(open);
+    }
 }
 
 /// A tab the user closed, and the step to undo
@@ -134,21 +146,28 @@ fn faded(galley: &egui::Galley, width: f32, color: Color32) -> egui::Galley {
 /// The tabs of the open workspace, which float in the bar like a browser's, and the `+` that adds
 /// one, in `max_width` at most: tabs that don't fit get narrower, their names cut. Returns the tab
 /// the user closed, to undo.
-pub fn bar(ui: &mut Ui, workspaces: &mut Workspaces, max_width: f32) -> Option<Closed> {
-    let mut state = std::mem::take(&mut workspaces.bar);
-    let action = draw(ui, workspaces.current(), &mut state, max_width);
-    workspaces.bar = state;
+pub fn bar(
+    ui: &mut Ui,
+    workspaces: &mut Workspaces,
+    state: &mut Bar,
+    max_width: f32,
+) -> Option<Closed> {
+    state.follow(workspaces.current());
+    let action = draw(ui, workspaces.current(), state, max_width);
     let mut closed = None;
     match action {
-        Some(Action::Open(index)) => workspaces.open_tab(index),
+        Some(Action::Open(index)) => {
+            workspaces.open_tab(index);
+            state.renaming = None;
+        }
         Some(Action::Rename(index)) => {
-            let name = workspaces.current().tabs[index].name.clone();
-            workspaces.bar.renaming = Some((index, name));
+            let tab = &workspaces.current().tabs[index];
+            state.renaming = Some((tab.id(), tab.name.clone()));
         }
         Some(Action::Renamed(index, name)) => workspaces.rename_tab(index, name),
         // Shown from the next frame: the click that asked for it would close it
         Some(Action::ChooseIcon(index)) => {
-            workspaces.bar.choosing = Some(workspaces.current().tabs[index].id());
+            state.choosing = Some(workspaces.current().tabs[index].id());
             ui.ctx().request_repaint();
         }
         Some(Action::SetIcon(index, icon)) => {
@@ -197,7 +216,9 @@ fn draw(ui: &mut Ui, workspace: &Workspace, state: &mut Bar, max_width: f32) -> 
         .map(|(index, galley)| {
             let text = galley.size().x;
             match &state.renaming {
-                Some((renaming, _)) if *renaming == index => (chrome + text).max(160.0),
+                Some((renaming, _)) if *renaming == workspace.tabs[index].id() => {
+                    (chrome + text).max(160.0)
+                }
                 _ => chrome + text,
             }
         })
@@ -281,7 +302,7 @@ fn draw(ui: &mut Ui, workspace: &Workspace, state: &mut Bar, max_width: f32) -> 
         let (galley, cell) = (galleys[index].clone(), drawn[index]);
         let tab = &workspace.tabs[index];
         let is_active = index == workspace.active;
-        let renaming = matches!(&state.renaming, Some((i, _)) if *i == index);
+        let renaming = matches!(&state.renaming, Some((id, _)) if *id == tab.id());
         // The name up to the close button, or over its room in the tabs without one
         let text_left = cell.left() + TAB_PAD + TAB_ICON + TAB_ICON_GAP;
         let text_end = if is_active { end } else { TAB_PAD };
@@ -322,7 +343,7 @@ fn draw(ui: &mut Ui, workspace: &Workspace, state: &mut Bar, max_width: f32) -> 
         } else {
             theme::ink_3()
         };
-        paint_icon(
+        tab_icons::paint(
             tab,
             ui.painter(),
             Rect::from_center_size(
@@ -504,18 +525,6 @@ fn draw(ui: &mut Ui, workspace: &Workspace, state: &mut Bar, max_width: f32) -> 
     action
 }
 
-/// Paints a tab's icon: the one chosen, else the app's for it
-fn paint_icon(tab: &Tab, painter: &egui::Painter, rect: Rect, color: Color32) {
-    match tab.icon.as_deref().and_then(tab_icons::by_name) {
-        Some(icon) => icon.paint(painter, rect, color),
-        None => icons::paint(painter, rect, default_icon(tab), color),
-    }
-}
-
-fn default_icon(tab: &Tab) -> Icon {
-    tab.default_tab().map_or(Icon::Panels, DefaultTab::icon)
-}
-
 /// The icons to choose from, under a tab. Returns the one chosen,
 /// `Some(None)` for the default one; `open` turns false when the user leaves.
 fn icon_picker(
@@ -576,8 +585,14 @@ fn icon_picker(
             }
             if tab.icon.is_some() {
                 widgets::menu_separator(ui);
-                if widgets::menu_row(ui, Some(default_icon(tab)), "Default icon", None, false)
-                    .clicked()
+                if widgets::menu_row(
+                    ui,
+                    Some(tab_icons::default_icon(tab)),
+                    "Default icon",
+                    None,
+                    false,
+                )
+                .clicked()
                 {
                     chosen = Some(None);
                 }
@@ -628,6 +643,7 @@ mod tests {
         let mut workspaces =
             Workspaces::of(&[Some(DefaultTab::Flight), Some(DefaultTab::Battery), None]);
         let mut time = 0.0;
+        let mut state = Bar::default();
         let mut frame = |workspaces: &mut Workspaces, events: Vec<egui::Event>| {
             time += 0.05;
             let screen = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 100.0));
@@ -638,7 +654,7 @@ mod tests {
                 ..Default::default()
             };
             let mut output = ctx.run_ui(input, |ui| {
-                ui.horizontal(|ui| bar(ui, workspaces, 700.0));
+                ui.horizontal(|ui| bar(ui, workspaces, &mut state, 700.0));
             });
             output.textures_delta.clear();
         };
@@ -681,7 +697,7 @@ mod tests {
         let ctx = egui::Context::default();
         theme::apply(&ctx, &theme::Palettes::default(), theme::Choice::Dark);
         let mut workspaces = Workspaces::of(&[Some(DefaultTab::Battery), Some(DefaultTab::Flight)]);
-        let place = |workspaces: &mut Workspaces| {
+        let place = |workspaces: &mut Workspaces, state: &mut Bar| {
             let screen = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 100.0));
             let mut found = None;
             for _ in 0..3 {
@@ -690,7 +706,7 @@ mod tests {
                     ..Default::default()
                 };
                 let mut output = ctx.run_ui(input, |ui| {
-                    ui.horizontal(|ui| bar(ui, workspaces, 700.0));
+                    ui.horizontal(|ui| bar(ui, workspaces, state, 700.0));
                 });
                 output.textures_delta.clear();
                 found = output
@@ -705,9 +721,10 @@ mod tests {
             }
             found.unwrap()
         };
-        let read = place(&mut workspaces);
-        workspaces.bar.renaming = Some((1, "Flight".to_owned()));
-        let edited = place(&mut workspaces);
+        let mut state = Bar::default();
+        let read = place(&mut workspaces, &mut state);
+        state.renaming = Some((workspaces.current().tabs[1].id(), "Flight".to_owned()));
+        let edited = place(&mut workspaces, &mut state);
         assert!((read - edited).length() < 0.6, "{read} {edited}");
     }
 
@@ -717,7 +734,8 @@ mod tests {
         theme::apply(&ctx, &theme::Palettes::default(), theme::Choice::Dark);
         let mut workspaces = Workspaces::of(&[Some(DefaultTab::Battery), Some(DefaultTab::Flight)]);
         let mut time = 0.0;
-        let mut frame = |workspaces: &mut Workspaces, events: Vec<egui::Event>| {
+        let mut state = Bar::default();
+        let mut frame = |workspaces: &mut Workspaces, state: &mut Bar, events: Vec<egui::Event>| {
             time += 0.05;
             let screen = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 500.0));
             let input = egui::RawInput {
@@ -727,20 +745,24 @@ mod tests {
                 ..Default::default()
             };
             let mut output = ctx.run_ui(input, |ui| {
-                ui.horizontal(|ui| bar(ui, workspaces, 700.0));
+                ui.horizontal(|ui| bar(ui, workspaces, state, 700.0));
             });
             output.textures_delta.clear();
         };
         // The first icon of the last row, clicked
-        workspaces.bar.choosing = Some(workspaces.current().tabs[0].id());
+        state.choosing = Some(workspaces.current().tabs[0].id());
         for _ in 0..3 {
-            frame(&mut workspaces, vec![]);
+            frame(&mut workspaces, &mut state, vec![]);
         }
         let layer = ctx.memory(|m| m.areas().visible_layer_ids());
         let area = layer.iter().find(|l| l.order == egui::Order::Foreground);
         let rect = ctx.memory(|m| m.area_rect(area.unwrap().id)).unwrap();
         let at = rect.left_bottom() + Vec2::new(3.0 + 14.0, -3.0 - 14.0);
-        frame(&mut workspaces, vec![egui::Event::PointerMoved(at)]);
+        frame(
+            &mut workspaces,
+            &mut state,
+            vec![egui::Event::PointerMoved(at)],
+        );
         for pressed in [true, false] {
             let button = egui::Event::PointerButton {
                 pos: at,
@@ -748,18 +770,36 @@ mod tests {
                 pressed,
                 modifiers: egui::Modifiers::NONE,
             };
-            frame(&mut workspaces, vec![button]);
+            frame(&mut workspaces, &mut state, vec![button]);
         }
         assert_eq!(
             workspaces.current().tabs[0].icon.as_deref(),
             Some("gamepad-2")
         );
-        assert!(workspaces.bar.choosing.is_none());
+        assert!(state.choosing.is_none());
 
         // Copied with the tab, and left by a reset
         workspaces.duplicate_tab(0);
         workspaces.reset_tab(0);
         let icon = |tab: usize| workspaces.current().tabs[tab].icon.as_deref();
         assert_eq!((icon(0), icon(1)), (None, Some("gamepad-2")));
+    }
+
+    #[test]
+    fn a_name_being_typed_is_left_with_its_tab_and_an_icon_with_its_workspace() {
+        let mut workspaces = Workspaces::default();
+        let mut state = Bar::default();
+        state.follow(workspaces.current());
+        let id = workspaces.current().tab().id();
+        (state.renaming, state.choosing) = (Some((id, String::new())), Some(id));
+        state.follow(workspaces.current());
+        assert!(state.renaming.is_some());
+        workspaces.open_tab(1);
+        state.follow(workspaces.current());
+        assert!(state.renaming.is_none() && state.choosing.is_some());
+        // The copy has tabs of the same names
+        workspaces.add("Mine".to_owned());
+        state.follow(workspaces.current());
+        assert!(state.choosing.is_none());
     }
 }

@@ -1,7 +1,7 @@
 //! The workspaces: each a set of tabs, and each tab its own panels. The app has one for each kind
 //! of log, and opens it with the flight; the user adds their own, copies of the one open. All of
 //! them can be changed, are saved as they are left, and go back to how they started. View state of
-//! the shell, not commands of the session.
+//! the app, not commands of the session, and nothing of how they are drawn.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -14,7 +14,7 @@ use dronerefly_viewer::panels::map::MapOverlays;
 use dronerefly_viewer::panels::{Pane, View, ViewId};
 
 use crate::default_tabs::DefaultTab;
-use crate::docking;
+use crate::panel_tree;
 use crate::workspace_file::{Panels, TabFile, WorkspaceFile};
 
 /// The version of what is saved: another one starts again from the app's workspaces
@@ -151,7 +151,7 @@ impl Tab {
     /// lines hidden and the columns of the frames
     fn contents(&self) -> String {
         let json = |value: Result<String, _>| value.unwrap_or_default();
-        let panels = docking::arrangement(&self.tree, &|view| {
+        let panels = panel_tree::arrangement(&self.tree, &|view| {
             let options = match view.pane {
                 Pane::Map => json(serde_json::to_string(&view.map.unwrap_or(self.map))),
                 Pane::Analyser => json(serde_json::to_string(&view.analyser)),
@@ -363,9 +363,6 @@ pub struct Workspaces {
     /// The tab to open once a flight is open, by its name: for captures
     #[serde(skip)]
     pub opening: Option<String>,
-    /// What goes on in the bar of the tabs
-    #[serde(skip)]
-    pub bar: crate::tabs::Bar,
 }
 
 impl Default for Workspaces {
@@ -381,7 +378,6 @@ impl Default for Workspaces {
             steps: 0,
             flight: None,
             opening: None,
-            bar: crate::tabs::Bar::default(),
         }
     }
 }
@@ -434,7 +430,7 @@ impl Workspaces {
         for workspace in &mut self.list {
             workspace.active = workspace.active.min(workspace.tabs.len() - 1);
             for tab in workspace.tabs.iter_mut().chain(&mut workspace.first) {
-                docking::drop_unknown(&mut tab.tree);
+                panel_tree::drop_unknown(&mut tab.tree);
             }
             workspace.update();
         }
@@ -516,7 +512,6 @@ impl Workspaces {
             return;
         }
         self.open = id;
-        self.bar = crate::tabs::Bar::default();
         if let Some((_, kind)) = self.flight {
             self.choices.retain(|(of, _)| *of != kind);
             self.choices.push((kind, id));
@@ -581,7 +576,7 @@ impl Workspaces {
                 Some(panels) => panels.tree(tree_id),
                 None => Tree::empty(tree_id),
             };
-            docking::drop_unknown(&mut tree);
+            panel_tree::drop_unknown(&mut tree);
             tabs.push(Tab {
                 id: tab_id,
                 name: tab.name,
@@ -624,7 +619,6 @@ impl Workspaces {
         self.choices.retain(|(_, id)| *id != removed);
         let kind = self.flight.map_or(LogKind::CameraDrone, |(_, kind)| kind);
         self.open = WorkspaceId::App(kind);
-        self.bar = crate::tabs::Bar::default();
         Some(step)
     }
 
@@ -640,7 +634,6 @@ impl Workspaces {
         workspace.active = (workspace.tabs.iter())
             .position(|tab| tab.id == open)
             .unwrap_or(0);
-        self.bar = crate::tabs::Bar::default();
         step
     }
 
@@ -653,7 +646,6 @@ impl Workspaces {
         }
         // What came before goes with them
         self.history.clear();
-        self.bar = crate::tabs::Bar::default();
     }
 
     /// Keeps the open workspace as it is, before a change. The step to undo.
@@ -698,7 +690,6 @@ impl Workspaces {
         } = step;
         self.open = before.id;
         self.choices = choices;
-        self.bar = crate::tabs::Bar::default();
         match self.position(before.id) {
             Some(index) => {
                 // What shows in the panels still there isn't part of the change
@@ -730,7 +721,6 @@ impl Workspaces {
         let workspace = self.current_mut();
         if index < workspace.tabs.len() {
             workspace.active = index;
-            self.bar.renaming = None;
         }
     }
 
@@ -846,10 +836,10 @@ impl Workspaces {
         let target = &mut workspace.tabs[to];
         // A panel added beside a group shown alone would stay unseen
         target.maximized = None;
-        if docking::panes(&target.tree).contains(&view.pane) {
-            docking::show_pane(&mut target.tree, view.pane);
+        if panel_tree::panes(&target.tree).contains(&view.pane) {
+            panel_tree::show_pane(&mut target.tree, view.pane);
         } else {
-            docking::add_pane(&mut target.tree, None, view);
+            panel_tree::add_pane(&mut target.tree, None, view);
         }
     }
 }
@@ -885,7 +875,7 @@ mod tests {
 
     fn remove(workspaces: &mut Workspaces, pane: Pane) {
         let tree = &mut workspaces.tab_mut().tree;
-        let tile = docking::find(tree, pane).unwrap();
+        let tile = panel_tree::find(tree, pane).unwrap();
         tree.remove_recursively(tile);
     }
 
@@ -941,12 +931,12 @@ mod tests {
         remove(&mut workspaces, Pane::Events);
         workspaces.add("Mine".to_owned());
         assert!(workspaces.current().is_own() && !workspaces.current().changed());
-        assert!(!docking::panes(&workspaces.tab().tree).contains(&Pane::Events));
+        assert!(!panel_tree::panes(&workspaces.tab().tree).contains(&Pane::Events));
         remove(&mut workspaces, Pane::Details);
         assert!(workspaces.current().changed());
         workspaces.reset();
         // As it was made, not as the app's
-        let panes = docking::panes(&workspaces.tab().tree);
+        let panes = panel_tree::panes(&workspaces.tab().tree);
         assert!(panes.contains(&Pane::Details) && !panes.contains(&Pane::Events));
         assert!(!workspaces.current().changed());
         let ids = |workspace: &Workspace| -> Vec<ViewId> {
@@ -1003,12 +993,14 @@ mod tests {
         let mut workspaces = Workspaces::default();
         let file = WorkspaceFile::read(json.as_bytes()).unwrap();
         assert_eq!(workspaces.import(file), "Workspace");
-        assert_eq!(docking::panes(&workspaces.tab().tree), [Pane::Map]);
+        assert_eq!(panel_tree::panes(&workspaces.tab().tree), [Pane::Map]);
         assert_eq!(workspaces.tab().default_tab(), None);
-        docking::simplify(&mut workspaces.tab_mut().tree);
-        assert!(docking::show(&mut workspaces.tab_mut().tree, None, |_| {
-            true
-        }));
+        panel_tree::simplify(&mut workspaces.tab_mut().tree);
+        assert!(panel_tree::show(
+            &mut workspaces.tab_mut().tree,
+            None,
+            |_| { true }
+        ));
     }
 
     #[test]
@@ -1030,7 +1022,7 @@ mod tests {
         assert!(!workspaces.current().changed());
         workspaces.undo_to(step);
         assert_eq!(workspaces.current().tabs.len(), 5);
-        assert!(!docking::panes(&workspaces.tab().tree).contains(&Pane::Events));
+        assert!(!panel_tree::panes(&workspaces.tab().tree).contains(&Pane::Events));
         // Already undone: the change before it stays
         workspaces.undo_to(step);
         assert_eq!(workspaces.current().tabs.len(), 5);
@@ -1048,7 +1040,7 @@ mod tests {
         workspaces.remember_panels(before, None);
         workspaces.tab_mut().change_maps(|map| map.legend = false);
         assert!(workspaces.undo());
-        assert!(docking::panes(&workspaces.tab().tree).contains(&Pane::Events));
+        assert!(panel_tree::panes(&workspaces.tab().tree).contains(&Pane::Events));
         assert!(!workspaces.tab().maps()[0].1.legend);
         assert!(!workspaces.undo());
     }
@@ -1060,14 +1052,14 @@ mod tests {
         let mut old = workspaces.to_save();
         remove(&mut old, Pane::Events);
         let back = old.clone().loaded().unwrap();
-        assert!(docking::panes(&back.tab().tree).contains(&Pane::Events));
+        assert!(panel_tree::panes(&back.tab().tree).contains(&Pane::Events));
         old.tab_mut().changed = true;
         let back = old.loaded().unwrap();
-        assert!(!docking::panes(&back.tab().tree).contains(&Pane::Events));
+        assert!(!panel_tree::panes(&back.tab().tree).contains(&Pane::Events));
         // Told as it is saved
         remove(&mut workspaces, Pane::Events);
         let back = saved_and_loaded(&workspaces);
-        assert!(!docking::panes(&back.tab().tree).contains(&Pane::Events));
+        assert!(!panel_tree::panes(&back.tab().tree).contains(&Pane::Events));
     }
 
     #[test]
@@ -1154,11 +1146,11 @@ mod tests {
     fn a_panel_moves_to_another_tab() {
         let mut workspaces = Workspaces::of(&[Some(DefaultTab::Flight), None]);
         workspaces.open_tab(0);
-        let tile = docking::find(&workspaces.tab().tree, Pane::Map).unwrap();
+        let tile = panel_tree::find(&workspaces.tab().tree, Pane::Map).unwrap();
         workspaces.move_pane(tile, 1);
         let tabs = &workspaces.current().tabs;
-        assert!(!docking::panes(&tabs[0].tree).contains(&Pane::Map));
-        assert_eq!(docking::panes(&tabs[1].tree), [Pane::Map]);
+        assert!(!panel_tree::panes(&tabs[0].tree).contains(&Pane::Map));
+        assert_eq!(panel_tree::panes(&tabs[1].tree), [Pane::Map]);
     }
 
     #[test]
@@ -1190,7 +1182,7 @@ mod tests {
         let back: Workspaces = serde_json::from_str(&json).unwrap();
         let back = back.loaded().unwrap();
         assert!(back.tab().views().all(|view| view.pane != Pane::Unknown));
-        assert!(!docking::panes(&back.tab().tree).contains(&Pane::Events));
+        assert!(!panel_tree::panes(&back.tab().tree).contains(&Pane::Events));
     }
 
     #[test]

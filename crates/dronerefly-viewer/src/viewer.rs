@@ -713,6 +713,18 @@ impl Viewer {
             self.run(call);
         }
     }
+
+    /// Whether the panels offer their files from now on, as [`ViewerOptions::export`]
+    pub fn set_export(&mut self, export: bool) {
+        self.export = export;
+    }
+
+    /// The timeline for a thumb on a narrow screen, on two lines
+    pub fn touch_timeline(&mut self, ui: &mut Ui) {
+        for call in timeline::touch(&self.session, ui) {
+            self.run(call);
+        }
+    }
 }
 
 /// The selection once its start (or its end) is marked at `at`: the other end kept, the flight's
