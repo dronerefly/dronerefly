@@ -60,16 +60,23 @@ enum Action {
 pub const BAR_HEIGHT: f32 = 40.0;
 /// The height of a tab, which floats in the bar
 const TAB_HEIGHT: f32 = 28.0;
-/// Room on each side of a tab's icon and name
-const TAB_PAD: f32 = 12.0;
+/// Room before a tab's icon, and after its name, where the close button shows: less before, as the
+/// icon has some of its own around it
+const TAB_PAD: f32 = 14.0;
+const TAB_END: f32 = 18.0;
 /// The icon of a tab, and the space after it
 const TAB_ICON: f32 = 14.0;
 const TAB_ICON_GAP: f32 = 6.0;
+/// How far the name is over the middle of its line: its letters are lower in it, which shows beside
+/// the icon
+const TAB_NAME_RISE: f32 = 1.0;
 const TAB_RADIUS: CornerRadius = CornerRadius::same(8);
-/// The close button of the open tab, and the space on its right. Every tab keeps its room: none
-/// moves when another one opens.
-const TAB_CLOSE: f32 = 16.0;
-const TAB_CLOSE_PAD: f32 = 8.0;
+/// The close button of the tab under the pointer, and the space on its right
+const TAB_CLOSE: f32 = 14.0;
+const TAB_CLOSE_PAD: f32 = 3.0;
+/// The room of the name under which a tab that isn't open has no close button: a click to open it
+/// would close it
+const TAB_CLOSE_FROM: f32 = 24.0;
 /// Over how much of its end a name cut to fit fades out
 const TAB_FADE: f32 = 16.0;
 /// How long the tabs take to slide to their place, around a dragged one
@@ -113,19 +120,6 @@ struct Drag {
     /// Until when the tabs slide to their place; they are put there otherwise, as the window
     /// resizes
     slide_until: f64,
-}
-
-/// The widths of the tabs as `fit` gives them, with the `open` one wide enough for its close button
-fn fit_open(natural: &[f32], room: f32, min: f32, open: usize, open_min: f32) -> Vec<f32> {
-    let widths = fit(natural, room, min);
-    if widths.get(open).is_none_or(|width| *width >= open_min) {
-        return widths;
-    }
-    let mut others = natural.to_vec();
-    others.remove(open);
-    let mut widths = fit(&others, room - open_min, min);
-    widths.insert(open, open_min);
-    widths
 }
 
 /// A name in `color` that fades out before `width`
@@ -196,12 +190,7 @@ fn draw(ui: &mut Ui, workspace: &Workspace, state: &mut Bar, max_width: f32) -> 
     let count = workspace.tabs.len();
     // The last tab stays
     let closable = count > 1;
-    let end = if closable {
-        TAB_ICON_GAP + TAB_CLOSE + TAB_CLOSE_PAD
-    } else {
-        TAB_PAD
-    };
-    let chrome = TAB_PAD + TAB_ICON + TAB_ICON_GAP + end;
+    let chrome = TAB_PAD + TAB_ICON + TAB_ICON_GAP + TAB_END;
     let galleys: Vec<_> = workspace
         .tabs
         .iter()
@@ -227,13 +216,7 @@ fn draw(ui: &mut Ui, workspace: &Workspace, state: &mut Bar, max_width: f32) -> 
     // and the gaps
     let add_room = ADD_ROOM + ui.spacing().item_spacing.x;
     let room = max_width - add_room - GAP * natural.len().saturating_sub(1) as f32;
-    let widths = fit_open(
-        &natural,
-        room,
-        2.0 * TAB_PAD + TAB_ICON,
-        workspace.active,
-        TAB_PAD + TAB_ICON + end,
-    );
+    let widths = fit(&natural, room, TAB_PAD + TAB_ICON + TAB_END);
     let total = widths.iter().sum::<f32>() + GAP * widths.len().saturating_sub(1) as f32;
     let (row, _) = ui.allocate_exact_size(Vec2::new(total, TAB_HEIGHT), Sense::hover());
 
@@ -303,10 +286,9 @@ fn draw(ui: &mut Ui, workspace: &Workspace, state: &mut Bar, max_width: f32) -> 
         let tab = &workspace.tabs[index];
         let is_active = index == workspace.active;
         let renaming = matches!(&state.renaming, Some((id, _)) if *id == tab.id());
-        // The name up to the close button, or over its room in the tabs without one
         let text_left = cell.left() + TAB_PAD + TAB_ICON + TAB_ICON_GAP;
-        let text_end = if is_active { end } else { TAB_PAD };
-        let text_room = (cell.right() - text_end - text_left).max(0.0);
+        let middle = cell.center().y - TAB_NAME_RISE;
+        let text_room = (cell.right() - TAB_END - text_left).max(0.0);
         let cut = galley.size().x > text_room + 0.5;
         let response = if renaming {
             None
@@ -324,7 +306,7 @@ fn draw(ui: &mut Ui, workspace: &Workspace, state: &mut Bar, max_width: f32) -> 
         };
         let hovered = response
             .as_ref()
-            .is_some_and(|r| r.hovered() || r.dragged());
+            .is_some_and(|r| r.contains_pointer() || r.dragged());
         filled[index] = is_active || hovered;
         if dragged == Some(index) {
             // Nothing shows through it
@@ -359,8 +341,8 @@ fn draw(ui: &mut Ui, workspace: &Workspace, state: &mut Bar, max_width: f32) -> 
                 // alone: the tabs after it and the add button keep their places
                 let height = ui.fonts_mut(|fonts| fonts.row_height(&font));
                 let field = Rect::from_min_max(
-                    egui::pos2(text_left - 4.0, cell.center().y - height / 2.0),
-                    egui::pos2(cell.right() - TAB_PAD + 4.0, cell.center().y + height / 2.0),
+                    egui::pos2(text_left - 4.0, middle - height / 2.0),
+                    egui::pos2(cell.right() - TAB_END + 4.0, middle + height / 2.0),
                 );
                 ui.painter().rect_filled(
                     field.expand2(Vec2::new(0.0, 4.0)),
@@ -389,7 +371,7 @@ fn draw(ui: &mut Ui, workspace: &Workspace, state: &mut Bar, max_width: f32) -> 
             }
             continue;
         }
-        let at = egui::pos2(text_left, cell.center().y - galley.size().y / 2.0);
+        let at = egui::pos2(text_left, middle - galley.size().y / 2.0);
         if !cut {
             ui.painter().galley(at, galley, ink);
         } else if text_room > 0.0 {
@@ -403,7 +385,8 @@ fn draw(ui: &mut Ui, workspace: &Workspace, state: &mut Bar, max_width: f32) -> 
             continue;
         };
 
-        if is_active && closable {
+        let roomy = is_active || text_room >= TAB_CLOSE_FROM;
+        if closable && roomy && hovered && dragged.is_none() {
             let close = Rect::from_center_size(
                 egui::pos2(
                     cell.right() - TAB_CLOSE_PAD - TAB_CLOSE / 2.0,
@@ -630,10 +613,56 @@ mod tests {
     }
 
     #[test]
-    fn the_open_tab_keeps_its_close_button() {
-        let natural = [100.0, 100.0, 100.0];
-        assert_eq!(fit_open(&natural, 300.0, 34.0, 1, 51.0), natural);
-        assert_eq!(fit_open(&natural, 131.0, 34.0, 1, 51.0), [40.0, 51.0, 40.0]);
+    fn the_tab_under_the_pointer_has_a_close_button_open_or_not() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx, &theme::Palettes::default(), theme::Choice::Dark);
+        let mut workspaces =
+            Workspaces::of(&[Some(DefaultTab::Flight), Some(DefaultTab::Battery), None]);
+        workspaces.open_tab(0);
+        let mut state = Bar::default();
+        // The width of the first tab, the open one, then where the button of a tab is
+        let font = theme::medium(13.0);
+        let width = |name: &str| {
+            let mut size = 0.0;
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let galley =
+                    ui.painter()
+                        .layout_no_wrap(name.to_owned(), font.clone(), Color32::WHITE);
+                size = TAB_PAD + TAB_ICON + TAB_ICON_GAP + TAB_END + galley.size().x;
+            });
+            output.textures_delta.clear();
+            size
+        };
+        let button = TAB_CLOSE_PAD + TAB_CLOSE / 2.0;
+        let flight = width("Flight") - button;
+        let battery = width("Flight") + 3.0 + width("Battery") - button;
+        let mut click = |workspaces: &mut Workspaces, x: f32| {
+            let at = egui::pos2(x, 14.0);
+            let press = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let moved = vec![egui::Event::PointerMoved(at)];
+            for events in [moved, vec![], vec![press(true)], vec![press(false)]] {
+                let screen = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 100.0));
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    ui.horizontal(|ui| bar(ui, workspaces, &mut state, 700.0));
+                });
+                output.textures_delta.clear();
+            }
+        };
+        click(&mut workspaces, battery);
+        assert_eq!(names(&workspaces), ["Flight", "Tab"]);
+        assert_eq!(workspaces.current().active, 0);
+        click(&mut workspaces, flight);
+        assert_eq!(names(&workspaces), ["Tab"]);
     }
 
     #[test]

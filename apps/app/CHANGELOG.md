@@ -171,3 +171,4 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - Web: exports download at once, with no dialog in between
 - Details: the last position of the log, to search for a drone that did not come back, and a button to copy it, as the takeoff and home positions
 - A file the app can't open: the dialog names it over the list of the logs that open and their extensions, as on the empty screen, in place of a paragraph of them
+- Tabs: the close button shows on the tab under the pointer, open or not, and no longer on the open one all the time; without its room kept beside them, the names are centered
