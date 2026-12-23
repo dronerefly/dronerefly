@@ -13,6 +13,7 @@ Go straight to the part for your drone. You need a computer, and most often the 
 | [DJI, with an Android phone](#dji-with-an-android-phone) | `DJIFlightRecord_….txt` |
 | [DJI, with an iPhone or iPad](#dji-with-an-iphone-or-ipad) | `DJIFlightRecord_….txt` |
 | [DJI, with a controller that has a screen](#dji-with-a-controller-that-has-a-screen) | `DJIFlightRecord_….txt` |
+| [Autel](#autel) | `autel_…`, with or without `.bin` |
 | [Betaflight or INAV](#betaflight-or-inav) | `.bbl`, `.bfl` or `.txt` |
 | [ArduPilot](#ardupilot) | `.bin` |
 | [Litchi](#litchi) | `.csv` |
@@ -74,6 +75,23 @@ If you fly often, [Litchi Hub Bridge](https://flylitchi.com/hub-bridge) saves yo
 1. Install it and open its **Flight Log Sync** tab.
 2. Choose the folder where your flights go.
 3. Turn on **Auto sync on device connection**, then plug in your phone or controller.
+
+## Autel
+
+Autel's apps keep the flights on the phone, the tablet or the Smart Controller you fly with.
+
+1. Plug it into your computer with a USB cable, as [for DJI](#dji-with-an-android-phone).
+2. Open its storage, then the folder of your app:
+   - Autel Explorer: `explorer/flightLog`
+   - Autel Enterprise: `Android/data/com.autel.enterprise/files/FlightLog`, with a folder for each aircraft
+3. Copy the files whose name starts with `autel_` to your computer.
+
+Each file is one flight, and its name gives the date and time. Some end in `.bin`, others have no extension: Refly opens both.
+
+On a Smart Controller, you can also use a USB drive: plug it into the controller, select the flights in its **Files** app, and choose **Copy to**.
+
+> [!NOTE]
+> On an iPhone or iPad, the flights of Autel Explorer can't be copied with a cable.
 
 ## Betaflight or INAV
 
