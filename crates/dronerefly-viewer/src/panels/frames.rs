@@ -14,7 +14,8 @@ use std::collections::BTreeMap;
 
 use dronerefly_model::table::{Cell, Rows, Table};
 use dronerefly_model::{
-    alerts, Angle, BatteryChannel, BatteryId, Channel, Derived, FlightLog, Link, Quantity,
+    alerts, Angle, BatteryChannel, BatteryId, Channel, Derived, FlightLog, Link, LogKind,
+    MotorChannel, Quantity, Stick,
 };
 use dronerefly_session::{Call, Session};
 use egui::{Align2, CornerRadius, Rect, Sense, Stroke, Ui, Vec2};
@@ -45,8 +46,12 @@ const GRIP: f32 = 8.0;
 const TIME: &str = "time";
 
 /// The columns shown until the user chooses, those the flight has: how it flew, then its
-/// battery down to each cell and their deviation, then its link
+/// battery down to each cell and their deviation, then its link. An FPV quad's are those of its
+/// pilot and its flight controller
 fn default_columns(flight: &FlightLog) -> Vec<Channel> {
+    if LogKind::of(&flight.meta) == LogKind::Fpv {
+        return fpv_columns(flight);
+    }
     let battery = |channel| Channel::Battery(BatteryId::Total, channel);
     let cells = (1..=u8::MAX).map_while(|cell| {
         let channel = battery(BatteryChannel::CellVoltage(cell));
@@ -73,6 +78,32 @@ fn default_columns(flight: &FlightLog) -> Vec<Channel> {
     ])
     .filter(|&c| has_values(flight, c))
     .collect()
+}
+
+/// The [`default_columns`] of an FPV quad: what the pilot asks for, how the quad turns, what its
+/// motors give, then its battery and its flight where it has a GPS
+fn fpv_columns(flight: &FlightLog) -> Vec<Channel> {
+    const AXES: [Angle; 3] = [Angle::Roll, Angle::Pitch, Angle::Yaw];
+    let battery = |channel| Channel::Battery(BatteryId::Total, channel);
+    let motors = (1..=u8::MAX).map(|motor| Channel::Motor(motor, MotorChannel::Output));
+    let motors = motors.take_while(|&motor| flight.series(motor).is_some());
+    let sticks = [Stick::Throttle, Stick::Roll, Stick::Pitch, Stick::Yaw];
+    let mut columns = vec![Channel::FlightMode];
+    columns.extend(sticks.map(Channel::Stick));
+    columns.extend(AXES.map(Channel::Rate));
+    columns.extend(AXES.map(Channel::Attitude));
+    columns.extend(motors);
+    columns.extend([
+        battery(BatteryChannel::Voltage),
+        battery(BatteryChannel::Current),
+        Channel::HeightAboveTakeoff,
+        Channel::HorizontalSpeed,
+        Channel::DistanceToHome,
+        Channel::Satellites,
+        Channel::Signal(Link::Uplink),
+    ]);
+    columns.retain(|&channel| has_values(flight, channel));
+    columns
 }
 
 /// What the user chose of a table
@@ -582,7 +613,7 @@ fn toolbar(
             let text = match table.rows() {
                 Rows::Rate(_) => format!("{count} rows"),
                 Rows::Stream(_) => match rate(table.times()) {
-                    Some(rate) => format!("{count} records · {rate} Hz"),
+                    Some(rate) => format!("{count} records · {rate}"),
                     None => format!("{count} records"),
                 },
             };
@@ -599,14 +630,21 @@ fn toolbar(
     export
 }
 
-/// The rows of the table: every channel at one of the rates, or one of the flight's streams as
-/// recorded
+/// The rows of the table: every channel at one of the rates, or one of the flight's streams at the
+/// rate it was recorded
 fn rows_choice(ui: &mut Ui, options: &mut FramesOptions, flight: &FlightLog, table: &Table) {
     let streams = Table::streams(flight);
     // Up to the fastest stream's rate
     let rates = Table::rates(flight);
     let mut labels: Vec<String> = rates.iter().map(|hz| format!("All at {hz} Hz")).collect();
-    labels.extend(streams.iter().map(|name| format!("{name} as recorded")));
+    labels.extend(streams.iter().map(|name| {
+        let stream = flight.streams().iter().find(|s| s.name == *name);
+        match stream.and_then(|stream| rate(stream.t())) {
+            Some(rate) => format!("{} at {rate}", stream_label(name)),
+            // A record alone has no rate
+            None => stream_label(name),
+        }
+    }));
     let selected = match table.rows() {
         Rows::Rate(hz) => rates.iter().position(|r| r == hz).unwrap_or_default(),
         Rows::Stream(name) => {
@@ -614,7 +652,9 @@ fn rows_choice(ui: &mut Ui, options: &mut FramesOptions, flight: &FlightLog, tab
         }
     };
     let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
-    if let Some(picked) = widgets::dropdown(ui, "frames_rows", &labels, selected) {
+    if let Some(picked) =
+        widgets::dropdown_in_two(ui, "frames_rows", &labels, selected, Some(rates.len()))
+    {
         options.rows = match rates.get(picked) {
             Some(&hz) => Rows::Rate(hz),
             None => Rows::Stream(streams[picked - rates.len()].to_owned()),
@@ -878,12 +918,45 @@ fn time(seconds: f64) -> String {
     format!("{}.{tenth}", crate::timeline::clock(whole as f64))
 }
 
-/// The usual records per second, rounded
-fn rate(t: &[f64]) -> Option<u32> {
-    let mut intervals: Vec<f64> = t.windows(2).map(|w| w[1] - w[0]).collect();
-    intervals.sort_by(f64::total_cmp);
-    let usual: f64 = *intervals.get(intervals.len() / 2)?;
-    (usual > 0.0).then(|| (1.0 / usual).round() as u32)
+/// The name of a stream for people: "gps" is GPS, "ekf_tests" EKF tests, "battery2" Battery 2
+fn stream_label(name: &str) -> String {
+    // The frames of a Blackbox log its flight controller writes at each of its loops
+    if name == "main" {
+        return "Flight controller".to_owned();
+    }
+    let letters = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let number = &name[letters.len()..];
+    let mut words: Vec<String> = letters.split('_').map(str::to_owned).collect();
+    words.retain(|word| !word.is_empty());
+    for (i, word) in words.iter_mut().enumerate() {
+        if ["gps", "ekf", "rssi", "pid", "esc", "imu"].contains(&word.as_str()) {
+            word.make_ascii_uppercase();
+        } else if let Some(first) = word.get_mut(..1).filter(|_| i == 0) {
+            first.make_ascii_uppercase();
+        }
+    }
+    if !number.is_empty() {
+        words.push(number.to_owned());
+    }
+    words.join(" ")
+}
+
+/// The usual records a second of times, as "50 Hz": to the tenth under 10, a slow stream isn't at 0
+fn rate(t: &[f64]) -> Option<String> {
+    let intervals = t.windows(2).map(|w| w[1] - w[0]);
+    let mut intervals: Vec<f64> = intervals.filter(|interval| *interval > 0.0).collect();
+    if intervals.is_empty() {
+        return None;
+    }
+    let middle = intervals.len() / 2;
+    let (_, usual, _) = intervals.select_nth_unstable_by(middle, f64::total_cmp);
+    let hz = 1.0 / *usual;
+    let tenths = (hz * 10.0).round() / 10.0;
+    Some(match hz {
+        10.0.. => format!("{hz:.0} Hz"),
+        0.05.. => format!("{tenths} Hz"),
+        _ => "under 0.1 Hz".to_owned(),
+    })
 }
 
 /// A count with a thin space between thousands
@@ -902,6 +975,50 @@ fn thousands(count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stream_has_a_name_for_people() {
+        let names = [
+            "main",
+            "gps",
+            "ekf_tests",
+            "pid_roll",
+            "battery2",
+            "gyro_batches",
+        ];
+        let labels = names.map(stream_label);
+        let expected = [
+            "Flight controller",
+            "GPS",
+            "EKF tests",
+            "PID roll",
+            "Battery 2",
+            "Gyro batches",
+        ];
+        assert_eq!(labels, expected);
+    }
+
+    #[test]
+    fn the_rate_of_a_stream_is_that_of_most_of_its_records() {
+        let every = |step: f64| -> Vec<f64> { (0..20).map(|i| f64::from(i) * step).collect() };
+        let rates = [0.001, 0.0201, 0.1, 0.4, 0.999, 5.0, 60.0].map(|step| rate(&every(step)));
+        let expected = [
+            "1000 Hz",
+            "50 Hz",
+            "10 Hz",
+            "2.5 Hz",
+            "1 Hz",
+            "0.2 Hz",
+            "under 0.1 Hz",
+        ];
+        assert_eq!(rates, expected.map(|rate| Some(rate.to_owned())));
+        // A gap in the log, and two records at the same time
+        assert_eq!(
+            rate(&[0.0, 0.1, 0.1, 0.2, 30.0, 30.1]).as_deref(),
+            Some("10 Hz")
+        );
+        assert_eq!(rate(&[1.0]), None);
+    }
 
     #[test]
     fn a_direction_of_the_wind_reads_as_a_point_of_the_compass() {
@@ -953,6 +1070,35 @@ mod tests {
                 Channel::Signal(Link::Uplink),
             ]
         );
+    }
+
+    #[test]
+    fn an_fpv_quad_shows_its_sticks_its_gyro_and_its_motors() {
+        use dronerefly_model::{FlightData, Frames, LogMeta, Series};
+
+        let motor = |n| Channel::Motor(n, MotorChannel::Output);
+        // In the order of the columns, without a GPS
+        let expected = [
+            Channel::Stick(Stick::Throttle),
+            Channel::Stick(Stick::Roll),
+            Channel::Rate(Angle::Roll),
+            Channel::Attitude(Angle::Pitch),
+            motor(1),
+            motor(2),
+            Channel::Battery(BatteryId::Total, BatteryChannel::Voltage),
+        ];
+        let mut meta = LogMeta::default();
+        meta.source.format = "Blackbox log".to_owned();
+        let series = |channel: &Channel| (*channel, Series::F32(vec![1.0, 2.0]));
+        let flight = FlightLog::new(FlightData::from_frames(
+            meta,
+            Frames {
+                t: vec![0.0, 1.0],
+                series: expected.iter().map(series).collect(),
+                ..Frames::default()
+            },
+        ));
+        assert_eq!(default_columns(&flight), expected);
     }
 
     #[test]

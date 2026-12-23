@@ -1477,7 +1477,7 @@ fn legend(
     let labels: Vec<&str> = offered.iter().map(|by| by.label()).collect();
     let selected = offered.iter().position(|&by| by == drawn_by).unwrap_or(0);
     let picked = theme::window(ui, |ui| {
-        widgets::dropdown_list(ui, &response, popup, &labels, selected, rect.width())
+        widgets::dropdown_list(ui, &response, popup, &labels, selected, None, rect.width())
     });
     if let Some(index) = picked {
         view.color_by = offered[index];

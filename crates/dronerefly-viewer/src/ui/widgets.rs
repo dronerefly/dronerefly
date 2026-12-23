@@ -127,6 +127,18 @@ pub fn icon_button_sized(ui: &mut Ui, icon: Icon, tooltip: &str, side: f32) -> R
 /// One choice in a list that opens on a click, for choices too many to show side by side.
 /// Returns the newly chosen index.
 pub fn dropdown(ui: &mut Ui, id: &str, options: &[&str], selected: usize) -> Option<usize> {
+    dropdown_in_two(ui, id, options, selected, None)
+}
+
+/// A [`dropdown`] whose choices are of two kinds: a line in the list before the first of the second
+/// kind, at index `second`
+pub fn dropdown_in_two(
+    ui: &mut Ui,
+    id: &str,
+    options: &[&str],
+    selected: usize,
+    second: Option<usize>,
+) -> Option<usize> {
     const HEIGHT: f32 = COMPACT_HEIGHT;
     const PAD: f32 = 8.0;
     const CHEVRON: f32 = 7.0;
@@ -177,20 +189,21 @@ pub fn dropdown(ui: &mut Ui, id: &str, options: &[&str], selected: usize) -> Opt
         );
     }
 
-    let chosen = dropdown_list(ui, &response, popup_id, options, selected, width);
+    let chosen = dropdown_list(ui, &response, popup_id, options, selected, second, width);
     response.on_hover_cursor(CursorIcon::PointingHand);
     chosen
 }
 
 /// The list of a [`dropdown`], opened by a click on `response`, whatever it looks like: the
-/// choices in rows, a check by the current one, at least `width` wide. Returns the newly chosen
-/// index.
+/// choices in rows, a check by the current one, a line before the one at index `second`, at least
+/// `width` wide. Returns the newly chosen index.
 pub fn dropdown_list(
     ui: &Ui,
     response: &Response,
     popup_id: egui::Id,
     options: &[&str],
     selected: usize,
+    second: Option<usize>,
     width: f32,
 ) -> Option<usize> {
     const HEIGHT: f32 = COMPACT_HEIGHT;
@@ -224,6 +237,9 @@ pub fn dropdown_list(
         ui.spacing_mut().item_spacing = Vec2::new(0.0, 3.0);
         let row_width = ui.available_width().max(list_width - 6.0);
         for (index, label) in options.iter().enumerate() {
+            if index > 0 && second == Some(index) {
+                menu_separator(ui);
+            }
             let is_selected = index == selected;
             let (row, response) =
                 ui.allocate_exact_size(Vec2::new(row_width, HEIGHT), Sense::click());
