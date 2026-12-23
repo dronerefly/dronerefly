@@ -32,6 +32,17 @@ pub struct Media {
     pub data: Arc<[u8]>,
 }
 
+impl Media {
+    /// The extension of its file, that of a JPEG when its type isn't known
+    pub fn extension(&self) -> &'static str {
+        match self.mime.as_str() {
+            "image/png" => "png",
+            "image/webp" => "webp",
+            _ => "jpg",
+        }
+    }
+}
+
 fn no_data() -> Arc<[u8]> {
     Arc::from([])
 }

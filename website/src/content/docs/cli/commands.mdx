@@ -1,6 +1,6 @@
 ---
 title: Commands
-description: The options of dronerefly convert and dronerefly info, and the JSON a flight is described in.
+description: The options of dronerefly convert, info and images, and the JSON a flight is described in.
 ---
 
 ## convert
@@ -55,7 +55,36 @@ The `meta` and the `summary` are those [`@dronerefly/convert`](/docs/convert/) g
 dronerefly info --json logs/* | jq -r '[.meta.aircraft.model, .summary.duration] | @tsv'
 ```
 
-## Options of both
+## images
+
+```sh
+dronerefly images [OPTIONS] <LOG>...
+```
+
+Writes the images some DJI logs hold, a file each: what the pilot saw on the screen, kept by the app at up to four moments of
+a flight. They are smaller than the photos of the camera, which stay on its card.
+
+| Option | What it does |
+|---|---|
+| `-o, --output <DIR>` | The folder to write them to, made when it doesn't exist. Without it, they go beside their log |
+| `--no-exif` | Writes the images as the log holds them, without adding their date and their place |
+
+Each file is named after its log and the time of the image in the flight, `flight_00-06-01.jpg`, or
+`flight_unknown-time-1.jpg` when the log doesn't tell it, and its path is printed on a line of the standard output. A log
+without images is told on the standard error, and isn't a failure.
+
+What the log tells of a JPEG is added to its EXIF, for photo apps and maps to find it: the date, in the local time of the
+flight, the position and the altitude above sea level. An image whose time isn't known has no date.
+
+```sh
+# The images of every flight of a folder
+dronerefly images logs/*.txt -o images/
+```
+
+> [!NOTE]
+> The position tells where the flight took place: `--no-exif` leaves it out of images to share.
+
+## Options of all
 
 | Option | What it does |
 |---|---|
@@ -67,4 +96,4 @@ See [encrypted DJI logs](/docs/cli/dji/).
 ## Exit code
 
 `0` when every log was read and every file written, `1` otherwise: the logs that fail are told on the standard error, the
-others are converted.
+others go on.

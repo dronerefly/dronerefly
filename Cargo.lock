@@ -1248,6 +1248,7 @@ dependencies = [
 name = "dronerefly-cli"
 version = "0.8.0"
 dependencies = [
+ "chrono",
  "clap",
  "dronerefly-convert",
  "dronerefly-model",

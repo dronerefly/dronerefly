@@ -534,11 +534,7 @@ fn decode(data: &[u8], most: u32) -> Option<ColorImage> {
 
 /// The file of an image, named by its time, or by its place in the panel without one
 fn file(image: &Media, at: usize) -> Save {
-    let extension = match image.mime.as_str() {
-        "image/png" => "png",
-        "image/webp" => "webp",
-        _ => "jpg",
-    };
+    let extension = image.extension();
     let name = match is_timed(image) {
         // The colons of a time aren't allowed in the name of a file
         true => format!("snapshot-{}.{extension}", clock(image.t).replace(':', "-")),

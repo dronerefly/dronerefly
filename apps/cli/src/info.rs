@@ -137,6 +137,11 @@ fn lines(flight: &FlightLog) -> Vec<(&'static str, String)> {
         join([
             count(summary.photos, "photo", "photos"),
             count(summary.videos, "video", "videos"),
+            count(
+                flight.media().len() as u32,
+                "image in the log",
+                "images in the log",
+            ),
         ]),
     );
     line(

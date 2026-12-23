@@ -126,6 +126,41 @@ fn info_gives_the_same_json_as_the_package() {
 }
 
 #[test]
+fn the_images_of_a_log_are_written_with_their_date_and_place() {
+    let dir = folder("images", &["v8.txt", "v9_inspire1.txt", "v11_spark.txt"]);
+    let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    let out = run(&["images", &path("v8.txt")]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let names = ["00-06-01", "00-07-35", "00-11-13", "00-13-54"];
+    let files = names.map(|name| path(&format!("v8_{name}.jpg")));
+    assert_eq!(text(&out.stdout).lines().collect::<Vec<_>>(), files);
+    let has = |file: &str, text: &[u8]| {
+        let file = fs::read(file).unwrap();
+        assert!(file.starts_with(&[0xff, 0xd8]));
+        file.windows(text.len()).any(|bytes| bytes == text)
+    };
+    assert!(has(&files[0], b"2016:12:03 16:05:"));
+    assert!(has(&files[0], b"WGS-84"));
+
+    // As the log holds them, in a folder
+    let to = path("out");
+    let out = run(&["images", "--no-exif", "-o", &to, &path("v8.txt")]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(!has(&path("out/v8_00-06-01.jpg"), b"WGS-84"));
+
+    // One whose time isn't known has no date, and a log without any isn't a failure
+    let logs = [path("v9_inspire1.txt"), path("v11_spark.txt")];
+    let out = run(&["images", &logs[0], &logs[1]]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("v11_spark.txt: no images"));
+    assert_eq!(text(&out.stdout).lines().count(), 1);
+    assert!(!has(&path("v9_inspire1_unknown-time-1.jpg"), b"2018:"));
+
+    let info = run(&["info", &path("v8.txt")]);
+    assert!(text(&info.stdout).contains("4 images in the log"));
+}
+
+#[test]
 fn an_encrypted_log_is_read_with_the_keys_kept_for_it() {
     let dir = folder("keys", &["v14_mini4pro.txt"]);
     let log = dir.join("v14_mini4pro.txt");

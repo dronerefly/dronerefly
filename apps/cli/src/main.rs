@@ -1,5 +1,5 @@
 //! `dronerefly`: flight logs of any format to .refly, GPX, KML, GeoJSON or CSV, and what a flight
-//! holds, from the command line. The conversion is `dronerefly-convert`'s, the same as the app's
+//! holds, its images included, from the command line. The conversion is `dronerefly-convert`'s, the same as the app's
 //! and the package's.
 
 use std::path::PathBuf;
@@ -8,6 +8,8 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand};
 
 mod convert;
+mod exif;
+mod images;
 mod info;
 mod open;
 
@@ -30,6 +32,8 @@ enum Command {
     Convert(convert::ConvertArgs),
     /// Show what a flight holds: its aircraft, time, place and totals
     Info(info::InfoArgs),
+    /// Write the images some DJI logs hold, a file each, with their date and place
+    Images(images::ImagesArgs),
 }
 
 /// The logs to read, and the keys of the encrypted DJI ones
@@ -68,6 +72,7 @@ fn main() -> ExitCode {
     let ok = match Cli::parse().command {
         Command::Convert(args) => convert::run(&args),
         Command::Info(args) => info::run(&args),
+        Command::Images(args) => images::run(&args),
     };
     if ok {
         ExitCode::SUCCESS

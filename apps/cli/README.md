@@ -28,6 +28,7 @@ dronerefly convert logs/*.txt -o flights/                # a folder of .refly
 dronerefly convert flight.refly -t geojson -o -          # to the standard output
 dronerefly info DJIFlightRecord.txt                      # the aircraft, the time, the place, the totals
 dronerefly info --json logs/*.txt                        # a line of JSON a log
+dronerefly images DJIFlightRecord.txt -o images/         # the images the log holds, with their date and place
 ```
 
 | Format | Files read |

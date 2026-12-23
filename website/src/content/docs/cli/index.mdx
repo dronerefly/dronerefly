@@ -112,9 +112,20 @@ DJIFlightRecord_2019-02-11_18-09-49.txt
   Id        4608d1434eaab064f195a795379b1c9d6265bc644379a3b22ce853faf4a1d57e
 ```
 
+The images some DJI logs hold are counted with its media, as `4 images in the log`.
+
 The start is in the local time of the flight, found from its takeoff when the log doesn't tell it.
+
+## The images of a log
+
+Some DJI logs hold images of what the pilot saw on the screen. `images` writes them as files, with their date and position when
+the log tells them:
+
+```sh
+dronerefly images DJIFlightRecord_2016-12-03_15-59-52.txt -o images/
+```
 
 ## Next
 
-- [Commands](/docs/cli/commands/): every option of `convert` and `info`, and the JSON of a flight.
+- [Commands](/docs/cli/commands/): every option of `convert`, `info` and `images`, and the JSON of a flight.
 - [Encrypted DJI logs](/docs/cli/dji/): the keys of the DJI logs of version 13 and later.
