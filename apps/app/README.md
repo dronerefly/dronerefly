@@ -56,14 +56,19 @@ An address with a `?`, a `&`, a `#` or a `%` of its own is encoded first, with
 
 On the web, the empty screen shows example flights to try the app with (`src/examples.rs`). Their
 files are in `assets/examples`, fetched when they are shown or opened: a flight file, made from a
-log by `dronerefly convert <log> -o <id>.refly`, and a picture of its map, 720 × 450, cropped from
+log by `dronerefly convert <log> --no-serials -o <id>.refly`, and a picture of its map, 720 × 450, cropped from
 a `VIEWER_SCREENSHOT`. The logs are of VTO Inc.'s Drone Forensics Program (`LICENSE-VTO.txt`). The
 pictures show the imagery of the USGS National Map, in the public domain, given as
 `VIEWER_IMAGERY`, on the elevation of Mapterhorn with the buildings of OpenStreetMap
 (© OpenStreetMap contributors).
 
 `tip-over.refly`, of the same program (DF003, without its serial numbers), isn't on the empty screen: the
-site's guide "Crash analysis" opens it with `?url=examples/tip-over.refly`.
+site's guide "Crash analysis" opens it with `?url=examples/tip-over.refly`. Nor is `cut-short.refly`
+(DF048, the same way), for the guide "Find a lost drone". Nor is
+`good-battery.refly` (DF005, `DJIFlightRecord_2017-06-29_11-20-32`, the same way), for the guide "Is my battery still good?", which
+opens `rockies.refly` too. Nor is `came-home.refly`
+(DF062, `DJIFlightRecord_2018-06-19_14-57-20`, the same way), for the guide "Why did it come home on its own?". Nor is `no-brakes.refly`
+(DF001, `DJIFlightRecord_2018-06-19_13-16-58`, the same way), for the guide "Why didn't it stop?".
 
 ### Encrypted logs on the web
 

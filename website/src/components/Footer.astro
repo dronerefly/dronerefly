@@ -1,5 +1,6 @@
 ---
 import Logo from "./Logo.astro";
+import { DISCORD, GITHUB } from "../data/links";
 import { GUIDES } from "../docs/nav";
 
 const columns: [string, [string, string][]][] = [
@@ -14,7 +15,7 @@ const columns: [string, [string, string][]][] = [
     GUIDES.groups.flatMap((group) => group.links.map(({ href, label }): [string, string] => [href, label])),
   ],
   [
-    "Docs",
+    "Developers",
     [
       ["/docs/cli/", "CLI"],
       ["/docs/", "Introduction"],
@@ -24,10 +25,12 @@ const columns: [string, [string, string][]][] = [
     ],
   ],
   [
-    "Project",
+    "Community",
     [
-      ["https://github.com/dronerefly/dronerefly", "GitHub"],
-      ["https://github.com/dronerefly/dronerefly/issues", "Report an issue"],
+      ["/community/", "Take part"],
+      [DISCORD, "Discord"],
+      [GITHUB, "GitHub"],
+      [`${GITHUB}/issues`, "Report an issue"],
     ],
   ],
 ];
@@ -35,7 +38,7 @@ const external = (href: string) => href.startsWith("http");
 ---
 
 <footer class="border-t border-white/12 bg-chrome">
-  <div class="mx-auto grid max-w-6xl gap-12 px-5 py-16 md:grid-cols-[1fr_auto_auto_auto_auto] md:gap-14 md:px-8">
+  <div class="mx-auto grid max-w-page gap-12 px-5 py-16 md:grid-cols-[1fr_auto_auto_auto_auto] md:gap-14 md:px-8">
     <div>
       <a href="/" class="group inline-flex items-center gap-2.5 text-base font-semibold tracking-tight">
         <Logo size={24} />
@@ -60,7 +63,7 @@ const external = (href: string) => href.startsWith("http");
       ))
     }
   </div>
-  <div class="mx-auto flex max-w-6xl flex-wrap justify-between gap-x-8 gap-y-2 border-t border-white/8 px-5 py-6 text-xs text-white/50 md:px-8">
+  <div class="mx-auto flex max-w-page flex-wrap justify-between gap-x-8 gap-y-2 border-t border-white/8 px-5 py-6 text-xs text-white/50 md:px-8">
     <p>© 2026 DroneRefly</p>
     <p>Imagery: Esri, Maxar, Earthstar Geographics, and the GIS User Community. Demo flights: VTO Inc. Drone Forensics Program.</p>
   </div>

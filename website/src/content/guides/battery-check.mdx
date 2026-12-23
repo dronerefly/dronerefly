@@ -1,0 +1,89 @@
+---
+title: Is my battery still good?
+description: One drone, two batteries, and a doubt about one of them. Read in the log how a battery holds up, and know when to stop trusting it.
+picture: bat-cells
+---
+
+import Finding from "../../components/guides/Finding.astro";
+import OpenInRefly from "../../components/guides/OpenInRefly.astro";
+import Shot from "../../components/guides/Shot.astro";
+
+## The situation
+
+Picture this. You fly a Phantom 4 Pro with two batteries. One was new at its last flight. The other has done ten charge cycles, and you have a doubt: does it still hold as well?
+
+From the outside, they look the same. The charge on the screen starts near 100% with both. But the drone measures every cell of its battery during the flight, and writes it all in the log.
+
+Both flights are real ones, by the same drone. Start with the battery in doubt.
+
+<OpenInRefly title="The battery in doubt" text="It opens in your browser, with nothing to install." flight="rockies.refly" />
+
+## 1. Read the battery's details
+
+Open the **Battery** tab. On the right, **Battery details** sums up the whole flight. Three rows matter most:
+
+- **Cell imbalance**: 0.126 V. The widest gap between two cells during the flight. It is in amber: worth a look.
+- **Cell balance**: the gap was past 0.07 V for 13 seconds in all.
+- **Full capacity**: 5688 mAh. What the battery holds today when it is full.
+
+<Shot name="bat-details" alt="The Battery tab, with the cell imbalance, the cell balance and the full capacity framed in the details" />
+
+## 2. Look for a weak cell
+
+A battery is made of several cells that work together, four here. In a good one, they go down together. **The weakest one decides for all**: when it is empty, the flight is over, whatever the others have left.
+
+Look at **Cell voltages**, and click a few moments of the flight on the playback bar. The green line, cell 2, is almost always under the others.
+
+<Shot name="bat-cells" alt="The cell voltages framed and marked Cell 2 stays the lowest: the green line runs under the three others" />
+
+A gap that comes and goes is normal, when the drone climbs or brakes hard. A gap that stays, always with the same cell at the bottom, is a sign of wear.
+
+## 3. Compare with a good one
+
+Now the other battery, in the same drone.
+
+<OpenInRefly title="The good battery" text="It opens in another tab, to go from one to the other." flight="good-battery.refly" />
+
+Open its **Battery** tab too. The gap never goes past 0.040 V, **Cell balance** says **Balanced**, and it holds 6036 mAh.
+
+<Shot name="bat-good" alt="The Battery tab of the good battery, with its details and its cell imbalance framed: the gap stays close to zero" />
+
+Compare the two in **Cell imbalance**, at the bottom: its scale is the same in both flights. In **Cell voltages**, the scale fits the lines, so a small gap can look wide.
+
+## What we found
+
+<Finding title="The battery is starting to wear, but it can still fly.">
+
+| | Good battery | Battery in doubt |
+|---|---|---|
+| Charge cycles | 0 | 10 |
+| Full capacity | 6036 mAh | 5688 mAh, 6% less |
+| Usual gap between cells | 0.015 V | 0.05 V |
+| Widest gap | 0.040 V | 0.126 V |
+| Lowest cell | 3.68 V, at 30% left | 3.79 V, at 61% left |
+| Flight time on a full charge | 24 min | 23 min |
+
+It flies about a minute less than the other, and no cell came close to empty. **Keep flying it, and check it again every few flights.** For a long flight, or one far from home, take the other one.
+
+</Finding>
+
+One flight is a picture, not a verdict for life. What matters is how the numbers change from one flight to the next.
+
+## Your turn
+
+Open a recent flight of each of your batteries, and look at the **Battery** tab:
+
+| What you see | What to do |
+|---|---|
+| **Balanced**, and the cells go down together | Nothing: it is a good battery |
+| A gap past 0.07 V now and then | Watch it, and compare with its next flights |
+| A gap past 0.07 V for long, or a **Weak cell** row | Keep it for short flights close to you, and plan to replace it |
+| A gap past 0.15 V for several seconds, or a cell under 3.3 V while there is charge left | Stop flying with it |
+| The full capacity keeps going down | It is wearing out: plan shorter flights |
+
+Compare flights made in similar weather. Cold and wind make a good battery look tired.
+
+> [!WARNING]
+> A swollen, dented or leaking battery is dangerous, whatever its log says. Don't charge it and don't fly it: take it to a battery recycling point.
+
+<OpenInRefly title="Now, your own battery" text="Free, in your browser. Your log stays on your computer." />

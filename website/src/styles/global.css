@@ -17,6 +17,8 @@
 /* The app's tokens (crates/dronerefly-viewer/src/theme.rs): its dark palette, and its light one below.
    The page is written in white on black: in the light theme "white" is the ink and "black" the paper. */
 @theme {
+  /* The width of every page, the docs too: the bar stays in place from one to another */
+  --container-page: 80rem;
   --color-white: #fff;
   --color-black: #000;
   --font-sans: "Inter", system-ui, sans-serif;

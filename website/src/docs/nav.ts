@@ -134,7 +134,13 @@ export const GUIDES = {
     },
     {
       label: "Understand a flight",
-      links: [{ href: "/guides/crash-analysis/", label: "Crash analysis" }],
+      links: [
+        { href: "/guides/crash-analysis/", label: "Crash analysis" },
+        { href: "/guides/lost-drone/", label: "Find a lost drone" },
+        { href: "/guides/battery-check/", label: "Is my battery still good?" },
+        { href: "/guides/return-home/", label: "Why did it come home?" },
+        { href: "/guides/no-brakes/", label: "Why didn't it stop?" },
+      ],
     },
   ] as Group[],
 };

@@ -26,6 +26,8 @@ mod visuals;
 use visuals::{Charge, Visual};
 
 const ROW_HEIGHT: f32 = 24.0;
+/// The rows of a position, with a button to copy it: to search for it in a map app
+const COPIED: [&str; 4] = ["Takeoff", "Home", "Home at the end", "Last position"];
 const TILE_HEIGHT: f32 = 52.0;
 /// The tiles three side by side as the panel's width holds them, then two, then one
 const TILE_COLUMNS: usize = 3;
@@ -140,7 +142,10 @@ pub fn ui(ui: &mut Ui, channels: Channels, units: Units, hide_serials: bool, par
                 }
                 for (index, (name, value, color)) in section.rows.iter().enumerate() {
                     let last = index + 1 == section.rows.len();
-                    row(ui, name, value, color.unwrap_or(theme::ink()), !last);
+                    let rect = row(ui, name, value, color.unwrap_or(theme::ink()), !last);
+                    if COPIED.contains(name) {
+                        copy_button(ui, rect, name, value);
+                    }
                 }
             }
         });
@@ -275,8 +280,8 @@ fn heading(ui: &mut Ui, icon: Icon, title: &str) {
 
 /// A name on the left, its value on the right, a line below when `ruled`, between it and the
 /// next row of its section; the value under the name, on the right, when the two don't fit side
-/// by side
-fn row(ui: &mut Ui, name: &str, value: &str, color: Color32, ruled: bool) {
+/// by side. Where the value is.
+fn row(ui: &mut Ui, name: &str, value: &str, color: Color32, ruled: bool) -> Rect {
     const GAP: f32 = 12.0;
     let width = ui.available_width();
     let name = ui
@@ -338,6 +343,50 @@ fn row(ui: &mut Ui, name: &str, value: &str, color: Color32, ruled: bool) {
             Stroke::new(1.0, theme::line()),
         );
     }
+    Rect::from_min_size(
+        Pos2::new(rect.right() - value_size.x, value_y - line_height / 2.0),
+        value_size,
+    )
+}
+
+/// Copies a row's value, by a button left of it; a tick in its place for a moment once done
+fn copy_button(ui: &mut Ui, value_rect: Rect, name: &str, value: &str) {
+    const SIDE: f32 = 20.0;
+    const ICON: f32 = 13.0;
+    /// Seconds the tick stays
+    const DONE: f64 = 1.5;
+    let center = Pos2::new(value_rect.left() - 4.0 - SIDE / 2.0, value_rect.center().y);
+    let rect = Rect::from_center_size(center, Vec2::splat(SIDE));
+    let id = ui.scope_id().with(("copy", name));
+    let response = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let label = format!("Copy {}", name.to_lowercase());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    let now = ui.input(|i| i.time);
+    if response.clicked() {
+        ui.copy_text(value.to_owned());
+        ui.data_mut(|d| d.insert_temp(id, now));
+    }
+    let left = ui
+        .data(|d| d.get_temp::<f64>(id))
+        .map_or(0.0, |copied| copied + DONE - now);
+    let done = left > 0.0;
+    if done {
+        ui.request_repaint_after(std::time::Duration::from_secs_f64(left));
+    }
+    if response.hovered() || response.has_focus() {
+        let radius = CornerRadius::same(theme::CONTROL_RADIUS);
+        ui.painter().rect_filled(rect, radius, theme::wash_hover());
+    }
+    let (icon, color) = match (done, response.hovered()) {
+        (true, _) => (Icon::Check, theme::success()),
+        (false, true) => (Icon::Copy, theme::ink()),
+        (false, false) => (Icon::Copy, theme::ink_2()),
+    };
+    let icon_rect = Rect::from_center_size(center, Vec2::splat(ICON));
+    icons::paint(ui.painter(), icon_rect, icon, color);
+    response.on_hover_text(if done { "Copied" } else { &label });
 }
 
 fn sections(flight: &FlightLog, units: Units, hide_serials: bool) -> Vec<Section> {
@@ -411,6 +460,7 @@ fn sections(flight: &FlightLog, units: Units, hide_serials: bool) -> Vec<Section
         ("Takeoff", summary.takeoff_position.map(position)),
         ("Home", summary.home_position.map(position)),
         ("Home at the end", summary.last_home_position.map(position)),
+        ("Last position", last_position(flight).map(position)),
         (
             "Return home height",
             summary.return_home_height.map(|h| span(h, &length)),
@@ -713,6 +763,17 @@ fn last_state(flight: &FlightLog, channel: Channel) -> Option<String> {
     (value.label != "Unknown").then(|| value.label.clone())
 }
 
+/// The latitude and the longitude the log ends with: where to search for an aircraft that didn't
+/// come back
+fn last_position(flight: &FlightLog) -> Option<[f64; 2]> {
+    let latitude = flight.series(Channel::Latitude)?;
+    let longitude = flight.series_on(Channel::Longitude, Channel::Latitude)?;
+    (0..latitude.len())
+        .rev()
+        .map(|i| [latitude.get(i), longitude.get(i)])
+        .find(|position| position.iter().all(|v| !v.is_nan()))
+}
+
 /// The first and the last values that aren't missing
 fn ends(series: &Series) -> Option<[f64; 2]> {
     let mut values = series.iter().filter(|v| !v.is_nan());
@@ -766,6 +827,35 @@ mod tests {
             Some("08QUE5D00A1B7B")
         );
         assert_eq!(shown_serial(None, true), None);
+    }
+
+    #[test]
+    fn the_last_position_is_the_last_one_known() {
+        use dronerefly_model::{FlightData, Frames, LogMeta, Series};
+
+        let flight = |latitude, longitude| {
+            FlightLog::new(FlightData::from_frames(
+                LogMeta::default(),
+                Frames {
+                    t: vec![0.0, 1.0, 2.0],
+                    series: [
+                        (Channel::Latitude, Series::F64(latitude)),
+                        (Channel::Longitude, Series::F64(longitude)),
+                    ]
+                    .into(),
+                    ..Frames::default()
+                },
+            ))
+        };
+        let (none, lost) = (f64::NAN, vec![f64::NAN; 3]);
+        let found = flight(vec![45.0, 45.1, none], vec![5.0, 5.1, none]);
+        assert_eq!(last_position(&found), Some([45.1, 5.1]));
+        let row = sections(&found, Units::default(), false)
+            .into_iter()
+            .flat_map(|section| section.rows)
+            .find(|row| row.0 == "Last position");
+        assert_eq!(row.expect("a last position row").1, "45.10000, 5.10000");
+        assert_eq!(last_position(&flight(lost.clone(), lost)), None);
     }
 
     #[test]

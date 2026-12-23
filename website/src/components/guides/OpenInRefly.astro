@@ -1,0 +1,29 @@
+---
+// The way from a guide into the app: with its example flight open, or empty for a flight of the reader's
+import Logo from "../Logo.astro";
+
+interface Props {
+  title: string;
+  text: string;
+  /** The file of the example flight, in apps/app/assets/examples */
+  flight?: string;
+  label?: string;
+}
+const { title, text, flight, label = "Open in Refly" } = Astro.props;
+const href = `https://app.dronerefly.com/${flight ? `?url=examples/${flight}` : ""}`;
+---
+
+<aside class="flex flex-col gap-5 rounded-md border border-accent/50 bg-accent/10 p-5 sm:flex-row sm:items-center md:px-6">
+  <span class="hidden shrink-0 text-white sm:block"><Logo size={36} /></span>
+  <div class="grow">
+    <p class="text-[17px] leading-snug font-semibold text-white">{title}</p>
+    <p class="mt-1 text-sm leading-normal">{text}</p>
+  </div>
+  <a
+    href={href}
+    target="_blank"
+    rel="noopener"
+    class="inline-flex h-12 shrink-0 items-center justify-center gap-1.5 rounded-[3px] bg-white px-6 text-[15px] font-semibold text-chrome! no-underline! hover:opacity-90"
+    >{label}<svg viewBox="0 0 16 16" class="size-[1em]" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" /></svg></a
+  >
+</aside>

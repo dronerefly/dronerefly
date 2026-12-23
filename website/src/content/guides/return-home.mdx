@@ -1,0 +1,96 @@
+---
+title: Why did it come home on its own?
+description: You let go of the sticks, and the drone turned around by itself. The log tells who decided it, and why.
+picture: home-charge
+---
+
+import Finding from "../../components/guides/Finding.astro";
+import OpenInRefly from "../../components/guides/OpenInRefly.astro";
+import Shot from "../../components/guides/Shot.astro";
+
+## The situation
+
+Picture this. A Phantom 4 Pro V2 is out in the wind, almost 400 m from its pilot. The pilot lets go of the sticks for a second. The drone stops, turns around, climbs a little, and flies back by itself.
+
+Nobody asked it to. Did it lose the signal? Is something broken?
+
+The flight is a real one. Open it, and let's find out.
+
+<OpenInRefly title="Follow along with this flight" text="It opens in your browser, with nothing to install." flight="came-home.refly" />
+
+## 1. Find the moment it turned back
+
+Look at **Flight states**, in the **Flight** tab, and click the playback bar near the end. At 4:40, the flight mode changes from **P-GPS** to **Go home**. Click there.
+
+<Shot name="home-when" alt="The Flight tab as the drone turns back, with the Go home flight mode and the centered sticks framed" />
+
+Both sticks are centered: the pilot wasn't steering. The drone was at 26 m, 392 m from home.
+
+## 2. Read what the drone said
+
+Open the **Data** tab. In **Events**, click the arrows at the top right to see the whole messages.
+
+<Shot name="home-why" alt="The list of events, with the three messages about the battery at 4:38 and 4:40 framed" />
+
+The answer is there, just before **Go home**:
+
+- **4:38**: the remaining battery is only enough for RTH, the return to home.
+- **4:40**: just enough battery, so it returns home.
+
+So it isn't the signal, and nothing is broken. It is the battery.
+
+## 3. See how it decided
+
+19% of battery was left. Why go home at 19%, and not at 10% or 30%?
+
+Open the **Battery** tab, and click the arrows at the top right of **Charge**. Two of its lines matter here:
+
+- **Charge**, in yellow: what is left.
+- **Return**, in purple: what it needs to fly home from where it is.
+
+To see them up close, drag the numbers on the left down, then drag the chart up. A double click brings it back.
+
+<Shot name="home-charge" alt="The Charge chart alone, with the point where the charge meets what the return needs framed and marked The two lines meet" />
+
+Far from home, the purple line goes up. With time, the yellow line goes down. **When they meet, the drone has just enough to come back**, so it leaves. Here, they meet at 19%, and cross just after.
+
+## 4. Look for what led there
+
+Go back to the start of the flight: the drone took off with 37% of battery. In **Events**, the low battery warning comes at 2:12, and the drone still flies away until 2:49, to 722 m. Warnings of high wind keep coming too.
+
+A battery less than half full, a long way out and wind: the return was only a matter of time.
+
+## What we found
+
+<Finding title="The drone had just enough battery left to get home, so it went.">
+
+| Time | Charge left | What happened |
+|---|---|---|
+| 0:03 | 37% | It takes off |
+| 2:12 | 30% | Low battery warning |
+| 2:49 | 26% | Its farthest point, 722 m from home |
+| 4:40 | 19% | It needs 19% to come back: it goes home |
+| 6:07 | 14% | It is back, on the ground |
+
+It did the right thing: it landed less than 1 m from its home point, with 14% left.
+
+**Next time:** take off with a full battery, and turn back when the yellow line comes close to the purple one, before the drone does it for you.
+
+</Finding>
+
+## Your turn
+
+A drone goes home by itself for a few reasons. With a DJI log, **Events** names the one it had:
+
+| In Events | What it means |
+|---|---|
+| **Return home: just enough battery** | It had what it needed to come back, and no more |
+| **Return home: low battery** | The charge went under the warning level set in the app |
+| **Return home: signal lost** | It no longer heard the controller |
+| **Return home: low voltage** | The battery was weak: [check it](/guides/battery-check/) before you fly it again |
+| **Flight mode: Go home**, without a reason | Someone asked for it, on the controller or in the app |
+
+> [!TIP]
+> Before each flight, set a return height above the trees and the buildings around you. **Details** shows the one of your flight, under **Return home height**: here, 30 m.
+
+<OpenInRefly title="Now, your own flight" text="Free, in your browser. Your log stays on your computer." />

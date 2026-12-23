@@ -161,3 +161,4 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - Web: a log opened by its address, with Open from URL… in the app's menu (⇧⌘L) or `?url=` in the page's address, which follows the log opened so that it can be shared; downloaded by the browser straight from its site, which must allow it (CORS)
 - Web: example flights on the empty screen, in the foothills, the mountains and the plains of Colorado, a card each with a picture of its map, the place, the aircraft, the duration and the distance; a click opens one, and the page's address links to it
 - Web: exports download at once, with no dialog in between
+- Details: the last position of the log, to search for a drone that did not come back, and a button to copy it, as the takeoff and home positions

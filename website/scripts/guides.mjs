@@ -24,8 +24,24 @@ const MIDDLE = [640, 697];
 const TIP_OVER = "?url=examples/tip-over.refly";
 const TIPPING = [1195.8, 697];
 
+/** The one of the guide "Find a lost drone", whose log stops on the way home, and its last moment */
+const CUT_SHORT = "?url=examples/cut-short.refly";
+const END = [1208, 697];
+
+/** The other battery of the guide "Is my battery still good?", in the same drone as the first flight's */
+const GOOD_BATTERY = "?url=examples/good-battery.refly";
+
+/** The one of the guide "Why did it come home on its own?", as it turns back */
+const CAME_HOME = "?url=examples/came-home.refly";
+const TURNING_BACK = [972, 697];
+
+/** The one of the guide "Why didn't it stop?", its sticks let go and still at speed */
+const NO_BRAKES = "?url=examples/no-brakes.refly";
+const STILL_FAST = [336.1, 697];
+
 /** Each picture: the page it starts from, and the points clicked there one after the other, in points of the
- * window. What it frames is in marks.json, as [left, top, width, height] and a label over it if any: the page
+ * window; or dragged, from the first two numbers to the last two;
+ * or `{ zoom: [x, y], by }`, turned there with Ctrl held as a pinch does, `by` over 0 to come closer. What it frames is in marks.json, as [left, top, width, height] and a label over it if any: the page
  * draws them again over the picture, to make them glow. */
 const SHOTS = {
   open: {},
@@ -36,11 +52,26 @@ const SHOTS = {
   events: { page: FLIGHT, clicks: [[780, 607]] },
   battery: { page: FLIGHT, clicks: [MIDDLE, [290, 60]] },
   menu: { page: FLIGHT, clicks: [MIDDLE, [53, 20]] },
-  "tip-end": { page: TIP_OVER, clicks: [[1208, 697]] },
+  "tip-end": { page: TIP_OVER, clicks: [END] },
   "tip-sticks": { page: TIP_OVER, clicks: [TIPPING, [518, 60]] },
   // The Flight states' time line, finer than the time bar: the sticks in the corners, not yet on the ground
   "tip-found": { page: TIP_OVER, clicks: [TIPPING, [526, 603]] },
   "tip-battery": { page: TIP_OVER, clicks: [TIPPING, [290, 60]] },
+  "lost-end": { page: CUT_SHORT, clicks: [END] },
+  "lost-map": { page: CUT_SHORT, clicks: [END, [170, 60]] },
+  "lost-position": { page: CUT_SHORT, clicks: [END] },
+  "home-when": { page: CAME_HOME, clicks: [TURNING_BACK] },
+  // The Data tab, its events alone over it
+  "home-why": { page: CAME_HOME, clicks: [TURNING_BACK, [622, 60], [1254, 97]] },
+  // The charge alone, its scale stretched where the lines cross
+  "home-charge": { page: CAME_HOME, clicks: [TURNING_BACK, [290, 60], [642, 97], [38, 400, 38, 440], [900, 640, 900, 265], [38, 400, 38, 465]] },
+  "stop-when": { page: NO_BRAKES, clicks: [STILL_FAST] },
+  "stop-why": { page: NO_BRAKES, clicks: [STILL_FAST, [622, 60], [1254, 97]] },
+  // The speed alone, closer in time
+  "stop-speed": { page: NO_BRAKES, clicks: [STILL_FAST, [170, 60], [1254, 295], { zoom: [656, 400], by: 160 }] },
+  "bat-details": { page: FLIGHT, clicks: [[890, 697], [290, 60]] },
+  "bat-cells": { page: FLIGHT, clicks: [[890, 697], [290, 60]] },
+  "bat-good": { page: GOOD_BATTERY, clicks: [[890, 697], [290, 60]] },
 };
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -123,12 +154,26 @@ async function take(name, { page = "", clicks = [] }, address, port) {
   await send("Page.navigate", { url: address + page });
   await sleep(2500);
   await settled();
-  for (const [x, y] of clicks) {
+  for (const step of clicks) {
+    if ("zoom" in step) {
+      const [x, y] = step.zoom;
+      await mouse("mouseMoved", x, y, 0);
+      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: -step.by, modifiers: 2 });
+      await settled();
+      continue;
+    }
+    const [x, y, toX = x, toY = y] = step;
     await mouse("mouseMoved", x, y, 0);
     await sleep(100);
     await mouse("mousePressed", x, y, 1);
     await sleep(60);
-    await mouse("mouseReleased", x, y, 0);
+    if (toX !== x || toY !== y) {
+      for (let step = 1; step <= 20; step++) {
+        await mouse("mouseMoved", x + ((toX - x) * step) / 20, y + ((toY - y) * step) / 20, 1);
+        await sleep(20);
+      }
+    }
+    await mouse("mouseReleased", toX, toY, 0);
     await sleep(300);
     await settled();
   }

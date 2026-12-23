@@ -1,0 +1,96 @@
+---
+title: Find a lost drone
+description: The picture cut out and the drone isn't back. Read its last seconds in the log, and know where to start searching.
+picture: lost-map
+---
+
+import Finding from "../../components/guides/Finding.astro";
+import OpenInRefly from "../../components/guides/OpenInRefly.astro";
+import Shot from "../../components/guides/Shot.astro";
+
+## The situation
+
+Picture this. A Mavic Air is filming over a field, 172 m from its pilot. It has just started to come back when the screen freezes. No picture, no map, no drone in sight.
+
+Where do you start searching? The drone is missing, but its log isn't: the app wrote it on the phone, up to the last second it heard from the drone.
+
+The flight is a real one, and its log does stop in the air. Open it, and let's find where to look.
+
+<OpenInRefly title="Follow along with this flight" text="It opens in your browser, with nothing to install." flight="cut-short.refly" />
+
+Is your own drone missing right now? [Get its log](/guides/get-your-log/), and follow the same steps with it.
+
+## 1. Go to the last second
+
+Click the far right of the playback bar. The map shows the drone where it was last heard from.
+
+<Shot name="lost-end" alt="The last second of the flight, with the numbers over the map and the Go home flight mode framed" />
+
+The numbers at the bottom of the map say how it was doing:
+
+- **Height**: 30 m. It hadn't landed, and it wasn't falling.
+- **Dist**: 120 m from its home point.
+- **H speed**: 7.7 m/s. It was moving.
+
+## 2. Find out where it was going
+
+Look at **Flight states**. Since 0:47, the flight mode is **Go home**: the drone was flying back by itself. In **Events**, a message at 0:47 says so too.
+
+That changes everything. **A drone that goes home doesn't need the phone.** It carries on alone, and lands where it took off.
+
+## 3. Check that it could make it
+
+- **Battery**: 92%, at the top left of the map. More than enough.
+- **GPS**: 16 satellites. It knew where it was.
+- **Time**: 120 m at 7.7 m/s is about 16 seconds, plus the descent.
+
+Nothing in the log would have stopped it. Only something in its way could have, such as a tree or a power line higher than 30 m.
+
+## 4. See the area to search
+
+Open the **Trajectory** tab. The yellow point is the home point, and the drone was flying straight to it.
+
+<Shot name="lost-map" alt="The Trajectory tab, with the area between the drone and its home point framed and marked Search here" />
+
+## 5. Take the position with you
+
+Go back to the **Flight** tab. In **Details**, under **Position**, click the copy button next to **Last position**.
+
+<Shot name="lost-position" alt="The Flight tab, with the Last position row of the details framed" />
+
+Send it to your phone, in a message to yourself for example, then paste it in the search field of your map app. It takes you there. **Home**, just above, copies the same way.
+
+To see the whole track in Google Earth, choose **Export**, then **KML** in the **Refly** menu.
+
+## What we found
+
+<Finding title="The drone was on its way home. Start at the takeoff point, then walk toward its last position.">
+
+| Place | Where |
+|---|---|
+| Last position | 39.96021, -106.21663 |
+| Home point | 39.96129, -106.21651 |
+| Area to search | The 120 m between the two |
+
+**First**, look around the takeoff point: that is where it was going to land. **Then**, walk in a straight line to the last position, looking under anything higher than 30 m.
+
+</Finding>
+
+And this drone? It wasn't lost: another log shows it flying again two months later. Why this one stops in the air, it doesn't say.
+
+## Your turn
+
+Where to search depends on how your log ends:
+
+| The last seconds | Where to start |
+|---|---|
+| **Go home**, with enough battery | The home point, then the line to the last position |
+| The height drops fast | Right under the last position |
+| The battery is almost empty | Around the last position: the drone lands where it is |
+| It drifts, without GPS | From the last position, in the direction it was moving |
+| It hovers, then nothing | The home point first: many drones go home when they lose the link, if they are set to |
+
+> [!TIP]
+> Go soon. While the drone still has battery, its lights and its beeps help, and the drone maker's app may show its position or make it beep.
+
+<OpenInRefly title="Now, your own flight" text="Free, in your browser. Your log stays on your computer." />

@@ -24,6 +24,15 @@ npm run build    # the same, then the static site in dist/
 - **The tour** is `src/scripts/tour.ts`: each `.live[data-view]` element becomes a view of its flight,
   made when it comes near the screen; the sticky timeline drives the flight.
 - **The tokens** of `src/styles/global.css` are those of the app (`crates/dronerefly-viewer/src/theme.rs`).
+- **The community page** (`/community`) and the links to Discord and GitHub: their addresses are in
+  `src/data/links.ts`.
 - **The guides** (`/guides`) are for pilots, step by step, in `src/content/guides`; their order is `GUIDES` in
   `src/docs/nav.ts`. Their pictures, in `public/guides`, are taken from the web app of `apps/app/dist` by
   `npm run guides`, with Chrome or another browser made on Chromium: take them again when the app changes.
+
+  1. Build the app: `trunk build --release --cargo-profile web-release` in `apps/app`.
+  2. `npm run guides` takes them all, `npm run guides -- lost-end tip-found` those named.
+  3. Look at each one. When the app's look moved things, correct the points clicked, in `SHOTS` of
+     `scripts/guides.mjs`, and the frames, in `src/components/guides/marks.json`: both in points of a window of
+     1280 × 720. The page draws the same frames over the picture, to make them glow.
+  4. Read the guides again: they name the app's tabs, panels and buttons, and the values the pictures show.

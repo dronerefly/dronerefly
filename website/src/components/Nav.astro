@@ -1,23 +1,20 @@
 ---
 import Logo from "./Logo.astro";
+import { GITHUB } from "../data/links";
 import { MENU, SECTIONS } from "../docs/nav";
 
-interface Props {
-  /** The width of the page it heads */
-  wide?: boolean;
-}
-const { wide = false } = Astro.props;
 const current = Astro.url.pathname;
 
 // Pages only, the same on every page: the home is the app's, read by scrolling. The guides come first, for
-// the pilots; the docs are for developers. Docs opens, on hover or
+// the pilots; the docs are for developers. Developers opens, on hover or
 // focus, the menu of the docs' parts: the tools, then what to build with.
 const inDocs = current.startsWith("/docs/");
 const inGuides = current.startsWith("/guides");
+const inCommunity = current.startsWith("/community");
 ---
 
 <header class="sticky top-0 z-30 border-b border-white/10 bg-chrome/85 backdrop-blur">
-  <div class:list={["mx-auto flex h-15 items-center gap-8 px-5 md:px-8", wide ? "max-w-[90rem]" : "max-w-6xl"]}>
+  <div class="mx-auto flex h-15 max-w-page items-center gap-8 px-5 md:px-8">
     <a href="/" class="group flex items-center gap-2.5 text-base font-semibold tracking-tight">
       <Logo size={28} />DroneRefly
     </a>
@@ -25,7 +22,7 @@ const inGuides = current.startsWith("/guides");
       <a href="/guides/" class:list={["hover:text-white", inGuides && "text-white"]}>Guides</a>
       <div class="nav-menu group relative flex h-full items-center">
         <a href="/docs/" aria-haspopup="true" class:list={["flex items-center gap-1 hover:text-white group-focus-within:text-white", inDocs && "text-white"]}>
-          Docs<svg viewBox="0 0 16 16" class="size-3 transition-transform duration-150 group-hover:rotate-180 group-focus-within:rotate-180" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+          Developers<svg viewBox="0 0 16 16" class="size-3 transition-transform duration-150 group-hover:rotate-180 group-focus-within:rotate-180" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
         </a>
         <div class="nav-dropdown">
           <div class="panel w-80 p-1.5 shadow-2xl shadow-black/40">
@@ -54,7 +51,8 @@ const inGuides = current.startsWith("/guides");
           </div>
         </div>
       </div>
-      <a href="https://github.com/dronerefly/dronerefly" class="hover:text-white">GitHub</a>
+      <a href="/community/" class:list={["hover:text-white", inCommunity && "text-white"]}>Community</a>
+      <a href={GITHUB} class="hover:text-white">GitHub</a>
     </nav>
     <div class="ml-auto flex items-center gap-2 md:ml-0">
       <button type="button" data-theme-toggle class="flex size-10 cursor-pointer items-center justify-center rounded-[3px] text-white/70 hover:bg-white/8 hover:text-white" aria-label="Light theme">

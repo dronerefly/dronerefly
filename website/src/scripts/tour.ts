@@ -92,9 +92,11 @@ function heroPadding(live: HTMLElement) {
   if (!copy) return 0;
   const map = live.getBoundingClientRect();
   const text = copy.getBoundingClientRect();
-  const beside = text.width < map.width * 0.6;
+  // The title's own width: the copy's is what the values beside it leave, and those change as it flies
+  const title = (copy.querySelector("h1") ?? copy).getBoundingClientRect();
+  const beside = title.width < map.width * 0.6;
   // Beside it, only part of its column: in the middle of the rest, the aircraft would go too far right
-  return beside ? { left: Math.max(0, (text.right - map.left) * 0.35) } : { bottom: Math.max(0, map.bottom - text.top) };
+  return beside ? { left: Math.max(0, (title.right - map.left) * 0.45) } : { bottom: Math.max(0, map.bottom - text.top) };
 }
 
 function warn(error: unknown) {

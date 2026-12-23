@@ -1,0 +1,100 @@
+---
+title: Why didn't it stop?
+description: You let go of the sticks, and the drone kept going. Find out in the log what took its brakes away.
+picture: stop-speed
+---
+
+import Finding from "../../components/guides/Finding.astro";
+import OpenInRefly from "../../components/guides/OpenInRefly.astro";
+import Shot from "../../components/guides/Shot.astro";
+
+## The situation
+
+Picture this. A Phantom 3 flies forward at 13 m/s, 20 m up. The pilot lets go of the sticks: as always, the drone should brake and stay where it is.
+
+This time, it keeps going. Then, all of a sudden, it brakes as if nothing had happened.
+
+The pilot didn't touch anything. The flight is a real one. Open it, and let's find out.
+
+<OpenInRefly title="Follow along with this flight" text="It opens in your browser, with nothing to install." flight="no-brakes.refly" />
+
+## 1. Find the moment
+
+In the **Flight** tab, click the playback bar around 0:44. Three things don't go together:
+
+- **The sticks** are centered: the pilot asks for nothing.
+- **H speed** still says 11.7 m/s.
+- **Flight mode**, in **Flight states**, is **Atti** in place of **P-GPS**.
+
+<Shot name="stop-when" alt="The Flight tab at 0:44, with the centered sticks, the horizontal speed and the Atti flight mode framed" />
+
+**The flight mode is the clue.** In P-GPS, the drone knows where it is and holds its place. In Atti, it only stays level and keeps its height. Let go of the sticks, and it glides on, or goes with the wind.
+
+## 2. See what it changed
+
+Open the **Trajectory** tab, and click the arrows at the top right of **Speed**. To come closer, pinch on the chart, or scroll with Ctrl or ⌘ held.
+
+<Shot name="stop-speed" alt="The speed alone, with the part right after the sticks were let go framed and marked No braking: it goes down slowly, then drops at once" />
+
+The pilot lets go at 0:42. The green line barely goes down. At 0:44, P-GPS comes back, and the line drops: the drone brakes at last.
+
+In between, it went 21 m further with nobody steering.
+
+## 3. Find out why the mode changed
+
+Was the GPS lost? No: the top left of the map says 11 satellites, the whole time. So look at what the drone said. Open the **Data** tab, and click the arrows at the top right of **Events**.
+
+<Shot name="stop-why" alt="The list of events, with the compass error, the Atti flight mode and the GPS not used framed at 0:31" />
+
+At 0:31, three lines come together:
+
+- **Compass Error. Exit P-GPS Mode**: the drone no longer trusts its compass.
+- **Flight mode: Atti**: so it changes mode by itself.
+- **GPS not used for 13 s: yaw error**: the GPS worked, but the drone couldn't use it.
+
+A drone needs both. The GPS tells it where it is, the compass tells it which way it is turned. Without the second one, it doesn't know which way to lean to stay in place.
+
+## 4. Compare with a normal stop
+
+Later in the same flight, at 4:33, the pilot lets go of the sticks again, in P-GPS this time. Click there to see how it should go.
+
+| | At 0:42, in Atti | At 4:33, in P-GPS |
+|---|---|---|
+| Speed when the sticks are let go | 13.2 m/s | 15.3 m/s |
+| Speed 1.5 seconds later | 11.3 m/s | 9.9 m/s |
+| Distance to come to a stop | 38 m | 31 m |
+
+It was faster the second time, and stopped sooner.
+
+## What we found
+
+<Finding title="A compass error took the GPS away for 13 seconds, and the brakes with it.">
+
+| Time | What happened |
+|---|---|
+| 0:31 | Compass error: the drone leaves P-GPS for Atti |
+| 0:42 | The pilot lets go of the sticks, and the drone glides on |
+| 0:44 | P-GPS comes back, and the drone brakes |
+| 0:47 | It is almost still |
+
+**If it happens to you:** don't wait for it to stop. Push the stick gently the other way to brake, keep the drone in sight, and land when you can.
+
+</Finding>
+
+The log says that the compass was wrong, not what disturbed it. Metal is the usual suspect: a car, a manhole cover, reinforced concrete or a power line.
+
+## Your turn
+
+When a drone doesn't stay in place, **Flight states** and **Events** tell you where to look:
+
+| What you see | What it means |
+|---|---|
+| **Atti**, with a compass error | Take off away from metal, and calibrate the compass if the drone asks for it |
+| **Atti**, with few satellites | The GPS was hidden, by buildings, trees or a cliff. Wait for more satellites before you take off |
+| **Atti**, without a warning | On some drones, a switch on the controller chooses it. Check its position |
+| **P-GPS**, and warnings of high wind | The wind was stronger than the drone. Fly lower, or another day |
+
+> [!TIP]
+> Practice slowing down with the stick, in an open field: the day the brakes are gone, your hands will know what to do.
+
+<OpenInRefly title="Now, your own flight" text="Free, in your browser. Your log stays on your computer." />
