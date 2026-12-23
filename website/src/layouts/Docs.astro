@@ -30,7 +30,7 @@ const guide = path.startsWith("/guides/");
   <div class="mx-auto grid max-w-page px-5 md:px-8 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-10 xl:grid-cols-[13rem_minmax(0,1fr)_11rem]">
     <aside class="docs-sidebar">
       <details class="lg:hidden">
-        <summary class="caps flex h-12 cursor-pointer items-center text-white/70">Menu</summary>
+        <summary class="caps flex h-12 cursor-pointer items-center text-white/70">{guide ? "All guides" : "In this section"}</summary>
         <div class="pb-6"><Sidebar groups={groups} path={path} label={section?.label} /></div>
       </details>
       <div class="hidden lg:block"><Sidebar groups={groups} path={path} label={section?.label} /></div>

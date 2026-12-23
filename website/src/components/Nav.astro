@@ -13,10 +13,10 @@ const inGuides = current.startsWith("/guides");
 const inCommunity = current.startsWith("/community");
 ---
 
-<header class="sticky top-0 z-30 border-b border-white/10 bg-chrome/85 backdrop-blur">
+<header class="sticky top-0 z-30 has-aria-expanded:z-50 border-b border-white/10 bg-chrome/85 backdrop-blur">
   <div class="mx-auto flex h-15 max-w-page items-center gap-4 px-5 md:gap-8 md:px-8">
     <a href="/" class="group flex items-center gap-2.5 text-base font-semibold tracking-tight">
-      <Logo size={28} />DroneRefly
+      <Logo size={28} /><span class="max-[359px]:sr-only">DroneRefly</span>
     </a>
     <nav class="hidden h-full flex-1 items-center gap-6 text-sm text-white/70 md:flex">
       <a href="/guides/" class:list={["hover:text-white", inGuides && "text-white"]}>Guides</a>
@@ -55,7 +55,7 @@ const inCommunity = current.startsWith("/community");
       <a href={GITHUB} class="hover:text-white">GitHub</a>
     </nav>
     <div class="ml-auto flex items-center gap-2 md:ml-0">
-      <button type="button" data-theme-toggle class="flex size-10 cursor-pointer items-center justify-center rounded-[3px] text-white/70 hover:bg-white/8 hover:text-white" aria-label="Light theme">
+      <button type="button" data-theme-toggle class="hidden md:flex size-10 cursor-pointer items-center justify-center rounded-[3px] text-white/70 hover:bg-white/8 hover:text-white" aria-label="Light theme">
         <!-- The theme it goes to: the sun in the dark one, the moon in the light one -->
         <svg viewBox="0 0 16 16" class="dark-only size-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
           <circle cx="8" cy="8" r="3" />
@@ -66,15 +66,69 @@ const inCommunity = current.startsWith("/community");
         </svg>
       </button>
       <a href="https://app.dronerefly.com" class="inline-flex gap-1.5 h-10 items-center whitespace-nowrap rounded-[3px] bg-white px-3 sm:px-4 text-[13px] font-semibold text-chrome">Try in browser<svg viewBox="0 0 16 16" class="size-[1em] max-[359px]:hidden" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" /></svg></a>
+      <button type="button" data-menu-toggle aria-expanded="false" aria-controls="site-menu" aria-label="Menu" class="group/menu -mr-2 flex size-10 cursor-pointer items-center justify-center rounded-[3px] text-white/80 hover:bg-white/8 hover:text-white md:hidden">
+        <svg viewBox="0 0 16 16" class="size-5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
+          <path class="group-aria-expanded/menu:hidden" d="M2 4.5h12M2 8h12M2 11.5h12" />
+          <path class="hidden group-aria-expanded/menu:block" d="m3.5 3.5 9 9M12.5 3.5l-9 9" />
+        </svg>
+      </button>
     </div>
   </div>
+
+  <!-- On a phone, all of the bar's links, under it -->
+  <nav id="site-menu" aria-label="Menu" hidden class="absolute inset-x-0 top-full h-[calc(100dvh-3.75rem)] overflow-y-auto overscroll-contain bg-chrome px-5 pt-2 pb-10 md:hidden">
+    <ul class="divide-y divide-white/10 text-[17px] font-medium">
+      <li><a href="/guides/" class:list={["flex h-14 items-center", inGuides && "text-accent"]}>Guides</a></li>
+      <li>
+        <a href="/docs/" class:list={["flex h-14 items-center", inDocs && "text-accent"]}>Developers</a>
+        <ul class="pb-3 text-[15px] font-normal">
+          {
+            MENU.flatMap((group) => SECTIONS.filter((section) => section.menu === group.id)).map((section) => (
+              <li>
+                <a href={section.href} class="flex h-11 items-center gap-3 text-white/80">
+                  <svg viewBox="0 0 16 16" class="size-5 shrink-0 text-white/55" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={section.icon} /></svg>
+                  {section.label}
+                </a>
+              </li>
+            ))
+          }
+        </ul>
+      </li>
+      <li><a href="/community/" class:list={["flex h-14 items-center", inCommunity && "text-accent"]}>Community</a></li>
+      <li><a href={GITHUB} class="flex h-14 items-center">GitHub</a></li>
+      <li>
+        <button type="button" data-theme-toggle class="flex h-14 w-full cursor-pointer items-center">
+          <span class="dark-only">Light theme</span><span class="light-only">Dark theme</span>
+        </button>
+      </li>
+    </ul>
+  </nav>
 </header>
 
 <script>
-  const toggle = document.querySelector<HTMLButtonElement>("[data-theme-toggle]");
+  const toggles = document.querySelectorAll<HTMLButtonElement>("[data-theme-toggle]");
   const theme = () => (document.documentElement.dataset.theme === "light" ? "light" : "dark");
-  const label = () => toggle?.setAttribute("aria-label", theme() === "light" ? "Dark theme" : "Light theme");
+  const label = () => toggles.forEach((toggle) => toggle.setAttribute("aria-label", theme() === "light" ? "Dark theme" : "Light theme"));
   label();
-  toggle?.addEventListener("click", () => (window as any).setTheme(theme() === "light" ? "dark" : "light"));
+  toggles.forEach((toggle) => toggle.addEventListener("click", () => (window as any).setTheme(theme() === "light" ? "dark" : "light")));
   addEventListener("themechange", label);
+
+  // The menu of a phone: the page under it stays still while it is open
+  const opener = document.querySelector<HTMLButtonElement>("[data-menu-toggle]")!;
+  const menu = document.getElementById("site-menu")!;
+  const show = (open: boolean) => {
+    menu.hidden = !open;
+    opener.setAttribute("aria-expanded", String(open));
+    document.documentElement.style.overflow = open ? "hidden" : "";
+  };
+  opener.addEventListener("click", () => show(menu.hidden));
+  menu.addEventListener("click", (event) => (event.target as Element).closest("a") && show(false));
+  addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || menu.hidden) return;
+    show(false);
+    opener.focus();
+  });
+  matchMedia("(min-width: 48rem)").addEventListener("change", () => show(false));
+  // Back to a page the browser kept as it was
+  addEventListener("pageshow", () => show(false));
 </script>
