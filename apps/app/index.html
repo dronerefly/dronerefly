@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
     <title>Refly</title>
     <link data-trunk rel="copy-file" href="assets/brand/icon.svg">
     <!-- The example flights, fetched when shown or opened -->
@@ -12,6 +12,8 @@
     <link data-trunk rel="rust" data-bin="dronerefly-app" data-wasm-opt="z"
         data-wasm-opt-params="--enable-bulk-memory --enable-bulk-memory-opt --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-multivalue --enable-reference-types">
     <style>
+        /* No delay of the touches, nor an error logged for each move of a finger */
+        html { touch-action: manipulation; }
         html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0c0e; }
         canvas { display: block; width: 100%; height: 100%; }
         #loading {

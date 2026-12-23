@@ -116,6 +116,7 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - Altitude: found from the elevation of the ground at the takeoff in the flights whose log doesn't tell it, such as those of Litchi and DroneDeploy
 - Events: how long the aircraft flew without its GPS position, as for a lost signal
 - Settings and About: their windows are moved by their top
+- Web: the moves of a finger no longer log an error each
 - Events: the list follows the playhead, the event under way brought to its middle as it changes, and scrolls freely until the next one
 - App of the flight: DJI Pilot and the other DJI apps are named in the details, and the DJI logs of other apps, such as Dronelink, are told as those of a third-party app
 - Distance flown: found from the positions where they show that the speed is wrong, as on an aircraft carried by the wind, in the flights whose log doesn't tell it
