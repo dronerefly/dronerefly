@@ -74,29 +74,37 @@ async function mount(live: HTMLElement) {
   const canvas = live.querySelector("canvas")!;
   const options = JSON.parse(live.dataset.options ?? "{}");
   const hero = live.hasAttribute("data-hero");
-  if (hero) options.padding = heroPadding(live);
+  if (hero) Object.assign(options, heroOptions(live));
   const { viewer } = await load(id);
   // A flight of its own shows the moment it is there for
   if (live.dataset.at) viewer.seek(Number(live.dataset.at));
   const view = viewer.createView(live.dataset.view!, canvas, options);
   views.set(live, view);
   // The hero's aircraft beside its copy, as the copy moves with the width of the page
-  if (hero) new ResizeObserver(() => view.set({ padding: heroPadding(live) })).observe(live);
+  if (hero) new ResizeObserver(() => view.set(heroOptions(live))).observe(live);
   // Shown once it has drawn: its first frames come with the next ones of the page
   requestAnimationFrame(() => requestAnimationFrame(() => live.classList.add("ready")));
 }
 
-/** What the hero's copy covers of its map: most of its column on a wide page, its lower part on a narrow one */
-function heroPadding(live: HTMLElement) {
+/** The hero's map as its copy leaves room for it: beside its title on a wide page, above it on a narrow one.
+ * Every option each time, as those left out stay as they were. */
+function heroOptions(live: HTMLElement) {
   const copy = live.closest("section")?.querySelector("[data-hero-copy]");
-  if (!copy) return 0;
+  if (!copy) return {};
   const map = live.getBoundingClientRect();
-  const text = copy.getBoundingClientRect();
   // The title's own width: the copy's is what the values beside it leave, and those change as it flies
   const title = (copy.querySelector("h1") ?? copy).getBoundingClientRect();
-  const beside = title.width < map.width * 0.6;
-  // Beside it, only part of its column: in the middle of the rest, the aircraft would go too far right
-  return beside ? { left: Math.max(0, (title.right - map.left) * 0.45) } : { bottom: Math.max(0, map.bottom - text.top) };
+  if (title.width < map.width * 0.6) {
+    // In the middle of what the title leaves of the page's column, not of the map, wider than it
+    const column = copy.parentElement!;
+    const end = column.getBoundingClientRect().right - parseFloat(getComputedStyle(column).paddingRight);
+    const left = Math.max(0, title.right + end - map.left - map.right);
+    return { padding: { top: 0, right: 0, bottom: 0, left }, tilt: 8, distance: 45, scene: { traffic: true } };
+  }
+  // The aircraft low in what is above the title, for the sky; the other aircraft, mostly out of
+  // so narrow a view, would only pile up their arrows on its edges
+  const above = Math.max(0, title.top - map.top);
+  return { padding: { top: above * 0.3, right: 0, bottom: map.height - above, left: 0 }, tilt: 5, distance: 45, scene: { traffic: false } };
 }
 
 function warn(error: unknown) {
