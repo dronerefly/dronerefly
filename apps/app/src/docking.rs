@@ -8,7 +8,7 @@ use dronerefly_viewer::ui::icons::{self, Icon};
 use dronerefly_viewer::ui::widgets;
 use dronerefly_viewer::Viewer;
 use egui::{Stroke, Ui, WidgetText};
-use egui_tiles::{Behavior, SimplificationOptions, TabState, TileId, Tiles, UiResponse};
+use egui_tiles::{Behavior, LinearDir, SimplificationOptions, TabState, TileId, Tiles, UiResponse};
 
 /// The panels the user can add, by subject
 pub const CATALOG: [(&str, &[Pane]); 6] = [
@@ -210,11 +210,76 @@ pub fn show(
 }
 
 /// The tile of a panel: of one of them when the tree has several
-#[cfg(any(test, not(target_arch = "wasm32")))]
 pub fn find(tree: &egui_tiles::Tree<View>, pane: Pane) -> Option<TileId> {
     tree.tiles.iter().find_map(|(id, tile)| {
         matches!(tile, egui_tiles::Tile::Pane(view) if view.pane == pane).then_some(*id)
     })
+}
+
+/// Where a panel is added, from the group whose `+` adds it
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Place {
+    #[default]
+    Right,
+    Below,
+    /// Over the group's panels, as one more tab
+    Tab,
+}
+
+impl Place {
+    const ALL: [Place; 3] = [Place::Right, Place::Below, Place::Tab];
+
+    fn title(self) -> &'static str {
+        match self {
+            Place::Right => "Right",
+            Place::Below => "Below",
+            Place::Tab => "Tab",
+        }
+    }
+}
+
+/// Adds `view` at `place` from the group `to`
+pub fn add_at(tree: &mut egui_tiles::Tree<View>, to: TileId, place: Place, view: View) {
+    let dir = match place {
+        Place::Right => LinearDir::Horizontal,
+        Place::Below => LinearDir::Vertical,
+        Place::Tab => return add_pane(tree, Some(to), view),
+    };
+    let Some(group) = tree.tiles.remove(to) else {
+        return add_pane(tree, None, view);
+    };
+    let group = tree.tiles.insert_new(group);
+    let pane = tree.tiles.insert_pane(view);
+    let added = tree.tiles.insert_tab_tile(vec![pane]);
+    // Under the group's id, for its parent to keep it at its place with its share
+    let split = egui_tiles::Linear::new(dir, vec![group, added]);
+    let split = egui_tiles::Container::Linear(split);
+    (tree.tiles).insert(to, egui_tiles::Tile::Container(split));
+}
+
+/// Where the panel being added goes, shown as where a dragged one does
+pub struct Mark {
+    group: TileId,
+    place: Place,
+    /// The group's
+    rect: egui::Rect,
+    /// Its last tab's, once drawn
+    last_tab: Option<egui::Rect>,
+}
+
+impl Mark {
+    /// The place a panel dragged there would take: half of the group, or after its last tab, as
+    /// wide as it
+    fn target(&self, spacing: f32) -> egui::Rect {
+        match (self.place, self.last_tab) {
+            (Place::Right, _) => self.rect.split_left_right_at_fraction(0.5).1,
+            (Place::Below, _) => self.rect.split_top_bottom_at_fraction(0.5).1,
+            (Place::Tab, Some(tab)) => {
+                egui::Rect::from_min_size(tab.right_top() + egui::vec2(spacing, 0.0), tab.size())
+            }
+            (Place::Tab, None) => self.rect,
+        }
+    }
 }
 
 /// Adds `view` as a tab of the group `to`, else beside everything on the right
@@ -287,8 +352,12 @@ pub enum Edit {
     Maximize(TileId),
     /// Shows every group again
     Restore,
-    /// Adds a panel to a group
-    Add { to: TileId, pane: Pane },
+    /// Adds a panel at a place from a group
+    Add {
+        to: TileId,
+        place: Place,
+        pane: Pane,
+    },
     /// Shows a panel already in the tab
     Show(Pane),
     /// Moves a panel to another tab, by its index
@@ -305,21 +374,45 @@ pub struct Docking<'a> {
     pub edits: &'a mut Vec<Edit>,
     /// The group shown alone
     pub maximized: Option<TileId>,
-    /// The group being drawn shows a single panel: its bar has a title, not a tab
-    pub single: bool,
+    /// Where the panel being added goes, while a list of them is open
+    pub mark: Option<Mark>,
+    /// The group being drawn, out of the tiles meanwhile
+    pub group: Option<TileId>,
+}
+
+impl Docking<'_> {
+    /// Shows where the panel being added goes as the tiles show where a dragged one does, sliding
+    /// from place to place
+    pub fn paint_mark(&self, ui: &Ui) {
+        let id = egui::Id::unique("mark of the panel added");
+        let Some(mark) = &self.mark else {
+            ui.data_mut(|d| d.remove::<egui::Rect>(id));
+            return;
+        };
+        let target = mark.target(ui.spacing().item_spacing.x);
+        let dt = ui.input(|i| i.stable_dt).min(0.1);
+        let from = ui.data(|d| d.get_temp(id)).unwrap_or(target);
+        let t = egui::emath::exponential_smooth_factor(0.9, 0.05, dt);
+        let mut rect = from.lerp_towards(&target, t);
+        if rect.min.distance(target.min) + rect.max.distance(target.max) < 0.5 {
+            rect = target;
+        } else {
+            ui.ctx().request_repaint();
+        }
+        ui.data_mut(|d| d.insert_temp(id, rect));
+        self.paint_drag_preview(ui.visuals(), ui.painter(), Some(mark.rect), rect);
+    }
 }
 
 /// The height of the tab bars of the panels
 const TAB_BAR_HEIGHT: f32 = 32.0;
 /// The side of a tab's close button
 const CLOSE_SIZE: f32 = 14.0;
-/// Between the close button and the tab's right edge
+/// Between the close button and the title, or the tab's right edge
 const CLOSE_MARGIN: f32 = 4.0;
 /// Room on each side of a tab's centered title: the close button fits in it on the right,
 /// shown on hover without moving the title
-const TAB_PAD: f32 = CLOSE_SIZE + CLOSE_MARGIN + 4.0;
-/// Before the title of a panel alone in its group
-const TITLE_PAD: f32 = 12.0;
+const TAB_PAD: f32 = CLOSE_SIZE + 2.0 * CLOSE_MARGIN;
 /// The buttons at the right of a tab bar, side by side
 const BAR_BUTTON: f32 = 22.0;
 /// Room between the buttons and the bar's right edge
@@ -359,24 +452,24 @@ impl Behavior<View> for Docking<'_> {
         let galley =
             ui.painter()
                 .layout_no_wrap(title.to_owned(), font, egui::Color32::PLACEHOLDER);
-        // A panel alone in its group: a plain title, at the bar's start
-        let single = self.single;
-        let left = if single { TITLE_PAD } else { TAB_PAD };
-        let width = left + galley.size().x + TAB_PAD;
+        let width = TAB_PAD + galley.size().x + TAB_PAD;
         let (_, rect) = ui.allocate_space(egui::vec2(width, ui.available_height()));
         let response = ui.interact(rect, id, egui::Sense::click_and_drag());
         response.widget_info(|| {
             egui::WidgetInfo::selected(egui::Role::Tab, ui.is_enabled(), state.active, &title)
         });
+        if let Some(mark) = &mut self.mark {
+            if self.group == Some(mark.group) {
+                mark.last_tab = Some(rect);
+            }
+        }
         let hovered = ui.rect_contains_pointer(rect);
         if ui.is_rect_visible(rect) && !state.is_being_dragged {
             let painter = ui.painter();
             let line = Stroke::new(1.0, theme::line());
             // The lines are translucent: none is drawn over another. A tab draws the line on
             // its right only, the one on its left is the previous tab's.
-            if single {
-                // No tab to tell from another
-            } else if state.active {
+            if state.active {
                 // Cut out of the strip: the color of the content, over the line below
                 painter.rect_filled(rect, 0.0, theme::bg());
                 painter.vline(rect.right() - 0.5, rect.y_range(), line);
@@ -392,14 +485,17 @@ impl Behavior<View> for Docking<'_> {
                 }
                 painter.vline(rect.right() - 0.5, above, line);
             }
-            let ink = if state.active && !single {
+            let ink = if state.active {
                 theme::ink()
-            } else if hovered || single {
+            } else if hovered {
                 theme::ink_2()
             } else {
                 theme::ink_3()
             };
-            let at = egui::pos2(rect.left() + left, rect.center().y - galley.size().y / 2.0);
+            let at = egui::pos2(
+                rect.left() + TAB_PAD,
+                rect.center().y - galley.size().y / 2.0,
+            );
             painter.galley(at, galley, ink);
         }
         // The close button shows while the pointer is over the tab
@@ -407,8 +503,11 @@ impl Behavior<View> for Docking<'_> {
         if state.closable && hovered && !state.is_being_dragged {
             let close = egui::Rect::from_center_size(
                 egui::pos2(
-                    rect.right() - CLOSE_MARGIN - CLOSE_SIZE / 2.0,
-                    rect.center().y,
+                    // Midway from the title's last letter, half a point before its end, to the
+                    // line on the tab's right, a point wide
+                    rect.right() - (TAB_PAD + 0.5 + 1.0) / 2.0,
+                    // A little lower than the bar's middle, where the small letters are
+                    rect.center().y + 1.0,
                 ),
                 egui::Vec2::splat(CLOSE_SIZE),
             );
@@ -483,15 +582,11 @@ impl Behavior<View> for Docking<'_> {
         tiles: &Tiles<View>,
         ui: &mut Ui,
         tile_id: TileId,
-        tabs: &egui_tiles::Tabs,
+        _tabs: &egui_tiles::Tabs,
         _scroll_offset: &mut f32,
     ) {
-        // Called before the tabs: how many there are, and the line below the strip, that the open
-        // tab cuts through
-        let shown = (tabs.children.iter())
-            .filter(|&&child| tiles.is_visible_in_layout(child))
-            .count();
-        self.single = shown == 1;
+        // Called before the tabs: the line below the strip, that the open tab cuts through
+        self.group = Some(tile_id);
         let bar = ui.max_rect();
         let painter = ui.painter();
         painter.hline(
@@ -517,19 +612,48 @@ impl Behavior<View> for Docking<'_> {
             });
         }
         let open = egui::Popup::is_id_open(ui.ctx(), add_id);
-        let response = bar_button(ui, Icon::Add, "Add a panel here", open);
+        let response = bar_button(ui, Icon::Add, "Add a panel", open);
         ui.add_space(BAR_BUTTONS_PAD);
-        let popup = egui::Popup::menu(&response).id(add_id);
-        widgets::fitted_menu(popup, &response, true, |ui| {
+        // The place is chosen for one panel: the next list starts on the right again
+        let place_id = add_id.with("place");
+        let mut place: Place = ui.data(|d| d.get_temp(place_id)).unwrap_or_default();
+        // Open for a choice of place, closed by that of a panel
+        let popup = egui::Popup::menu(&response)
+            .id(add_id)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        // Toward the right where it fits, for the mark to show beside it
+        let end = response.rect.left() + MENU_WIDTH + 24.0 > ui.ctx().content_rect().right();
+        let list = widgets::fitted_menu(popup, &response, end, |ui| {
+            let labels = Place::ALL.map(Place::title);
+            let selected = Place::ALL.iter().position(|&p| p == place).unwrap_or(0);
+            ui.set_width(MENU_WIDTH);
+            ui.vertical_centered(|ui| {
+                if let Some(index) = widgets::segmented(ui, &labels, selected) {
+                    place = Place::ALL[index];
+                }
+            });
+            ui.add_space(4.0);
             let flight = self.viewer.session.flight().map(|f| &**f);
             if let Some(pane) = catalog_menu(ui, &self.present, flight) {
                 self.edits.push(if self.present.contains(&pane) {
                     Edit::Show(pane)
                 } else {
-                    Edit::Add { to: tile_id, pane }
+                    let to = tile_id;
+                    Edit::Add { to, place, pane }
                 });
             }
         });
+        if list.is_some() {
+            self.mark = tiles.rect(tile_id).map(|rect| Mark {
+                group: tile_id,
+                place,
+                rect,
+                last_tab: None,
+            });
+            ui.data_mut(|d| d.insert_temp(place_id, place));
+        } else {
+            ui.data_mut(|d| d.remove_temp::<Place>(place_id));
+        }
     }
 
     fn simplification_options(&self) -> SimplificationOptions {
@@ -561,11 +685,14 @@ impl Behavior<View> for Docking<'_> {
     }
 }
 
+/// The width of the catalog as a menu
+const MENU_WIDTH: f32 = 220.0;
+
 /// The catalog as a menu, the panels already there checked, those without data in the flight
 /// disabled. Returns the one chosen.
 pub fn catalog_menu(ui: &mut Ui, present: &[Pane], flight: Option<&FlightLog>) -> Option<Pane> {
     let mut chosen = None;
-    ui.set_width(220.0);
+    ui.set_width(MENU_WIDTH);
     ui.spacing_mut().item_spacing = egui::Vec2::new(0.0, 2.0);
     for (index, (group, panes)) in CATALOG.iter().enumerate() {
         if index > 0 {
@@ -823,6 +950,32 @@ mod tests {
         // Under the controls, the shortest
         assert_eq!(columns[4], 3);
         assert!(height < tall);
+    }
+
+    #[test]
+    fn a_panel_is_added_at_its_place_and_the_others_keep_theirs() {
+        let height = Pane::Chart(charts::Chart::Height);
+        let arranged = |tree: &egui_tiles::Tree<View>| arrangement(tree, &|v| v.pane.id());
+        for (place, expected) in [
+            (Place::Right, "(row[0.500,0.500](map,chart_height),"),
+            // In the column the map is already in
+            (Place::Below, "(map,chart_height,"),
+            (Place::Tab, "(tabs(map,chart_height),"),
+        ] {
+            let mut tree = tree(DefaultTab::Flight);
+            let before = arranged(&tree);
+            let map = find(&tree, Pane::Map).unwrap();
+            let group = tree.tiles.parent_of(map).unwrap();
+            add_at(&mut tree, group, place, View::new(height));
+            simplify(&mut tree);
+            let after = arranged(&tree);
+            assert!(after.contains(expected), "{place:?}: {after}");
+            tree.remove_recursively(find(&tree, height).unwrap());
+            simplify(&mut tree);
+            if place != Place::Below {
+                assert_eq!(arranged(&tree), before);
+            }
+        }
     }
 
     #[test]

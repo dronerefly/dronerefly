@@ -375,10 +375,12 @@ impl Content {
             others,
             edits: &mut edits,
             maximized: tab.maximized,
-            single: false,
+            mark: None,
+            group: None,
         };
         let area = ui.max_rect();
         tab.tree.ui(&mut docking, ui);
+        docking.paint_mark(ui);
         // The frame's edge is around its line (1 point): the tiles touch it, with no margin
         round_corners(ui, area.expand(1.0));
         // A map added to this tab shows what the last one changed in it does
@@ -392,10 +394,21 @@ impl Content {
         let mut moved = None;
         for edit in edits {
             match edit {
-                Edit::Add { to, pane } => {
-                    docking::add_pane(&mut tab.tree, Some(to), View::new(pane));
+                Edit::Add { to, place, pane } => {
+                    docking::add_at(&mut tab.tree, to, place, View::new(pane));
+                    // Beside a group shown alone, the panel shows with it
+                    if place != docking::Place::Tab {
+                        tab.maximized = None;
+                    }
                 }
-                Edit::Show(pane) => docking::show_pane(&mut tab.tree, pane),
+                Edit::Show(pane) => {
+                    docking::show_pane(&mut tab.tree, pane);
+                    let group = docking::find(&tab.tree, pane)
+                        .and_then(|tile| tab.tree.tiles.parent_of(tile));
+                    if group != tab.maximized {
+                        tab.maximized = None;
+                    }
+                }
                 Edit::Move { tile, to } => moved = Some((tile, to)),
                 Edit::Maximize(group) => tab.maximized = Some(group),
                 Edit::Restore => tab.maximized = None,

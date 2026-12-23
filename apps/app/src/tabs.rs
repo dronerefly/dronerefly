@@ -202,8 +202,10 @@ fn draw(ui: &mut Ui, workspace: &Workspace, state: &mut Bar, max_width: f32) -> 
             }
         })
         .collect();
-    // The room of the tabs: the bar's, but the add button and the gaps
-    let room = max_width - ADD_ROOM - GAP * natural.len().saturating_sub(1) as f32;
+    // The room of the tabs: the bar's, but the add button, the space egui leaves after the tabs
+    // and the gaps
+    let add_room = ADD_ROOM + ui.spacing().item_spacing.x;
+    let room = max_width - add_room - GAP * natural.len().saturating_sub(1) as f32;
     let widths = fit_open(
         &natural,
         room,
