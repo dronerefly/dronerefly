@@ -122,6 +122,7 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - Events: the list follows the playhead, the event under way brought to its middle as it changes, and scrolls freely until the next one
 - App of the flight: DJI Pilot and the other DJI apps are named in the details, and the DJI logs of other apps, such as Dronelink, are told as those of a third-party app
 - Distance flown: found from the positions where they show that the speed is wrong, as on an aircraft carried by the wind, in the flights whose log doesn't tell it
+- Images of the log: those some DJI logs hold, what the pilot saw on the screen, are kept in the `.refly` files, each at the time it was taken when its position tells it; the settings leave them out of the exports
 - Flight files: a flight exports whole to a `.refly` file, which opens again like a log without a DJI key, and which the tools that read Parquet read too; without its serial numbers when they are hidden
 - Layers of the map: what the open flight has nothing to show for, such as the photos or the air traffic, is faded with the reason on hover; its switch keeps what the map asks for the next flights
 - Panels: each keeps its own options, what a map shows, the lines hidden in a chart, the columns of the frames, which go with it to another tab; one added starts from the last choice

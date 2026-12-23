@@ -17,6 +17,7 @@ expression: digest(& import(stringify! (v14_mini4pro)))
   ],
   "frames": 1082,
   "gaps": 0,
+  "images": [],
   "meta": {
     "address": null,
     "aircraft": {

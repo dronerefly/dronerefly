@@ -343,6 +343,7 @@ impl ViewerApp {
         };
         let ground = viewer.session.ground().cloned();
         export.serials = !viewer.settings().hide_serials;
+        export.images = self.content.export_images;
         let format = export.format;
         let name = format.file_name(self.flight_name.as_deref().unwrap_or_default());
         self.activity = Some(format!("Exporting {}", format.title()));

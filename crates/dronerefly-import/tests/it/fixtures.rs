@@ -58,6 +58,9 @@ fn digest(log: &FlightLog) -> Value {
             .map(|e| format!("{:.1} {:?} {}", e.t, e.severity,
                 e.text(|_, v| format!("{v:.0} m")).unwrap_or_default()))
             .collect::<Vec<_>>(),
+        // The images: their time, when it is found, their size and their weight
+        "images": log.media().iter().map(|m| format!("{:.1} {:?} {}×{} {} bytes", m.t, m.time,
+            m.width.unwrap_or(0), m.height.unwrap_or(0), m.data.len())).collect::<Vec<_>>(),
         // The ADS-B reports, and the aircraft by their addresses: each of 6 hexadecimal digits
         "traffic": {
             "reports": log.traffic().len(),

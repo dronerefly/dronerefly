@@ -9,7 +9,7 @@ The CLI is rebuilt on `dronerefly-convert`, the conversion of the app and of `@d
 ### Breaking changes
 
 - Two commands: `dronerefly convert <LOG>...` writes a flight file (`.refly`), GPX, KML, GeoJSON or CSV beside each log, `--to` choosing the formats and `-o` a file or a folder; `dronerefly info <LOG>...` tells the aircraft, the time, the place and the totals of each flight.
-- The JSON of the frames and of the raw records (`--raw`), the images and thumbnails of the log (`--images`, `--thumbnails`) and the Rerun recording (`--rrd`, `--rerun`) are gone.
+- The JSON of the frames and of the raw records (`--raw`), the images and thumbnails of the log as files (`--images`, `--thumbnails`) and the Rerun recording (`--rrd`, `--rerun`) are gone.
 - The CSV has the channels of the model in their units, 10 rows a second, the states as their labels, in place of the columns of the DJI frames; the GeoJSON, KML and GPX are those of the app.
 - `--api-key` is `--dji-api-key`, still read from `DJI_API_KEY`. `--keychains <DIR>` is a folder of the keys of the encrypted logs, read when there and written once fetched, in place of `--keychains <FILE>` and `--save-keychains <FILE>`. `--api-custom-department` and `--api-custom-version` are gone: the departments of the DJI apps are tried in turn.
 
@@ -20,6 +20,7 @@ The CLI is rebuilt on `dronerefly-convert`, the conversion of the app and of `@d
 - `-o -` writes the file to the standard output.
 - In CSV, `--channels` picks the channels and their order, `--rate` the rows a second (1, 10 or 50), and `--stream` a row per record of one stream.
 - `--name` names the track in GPX and KML, and `--no-serials` leaves out the serial numbers, to share a flight.
+- The images some DJI logs hold are in the flight files, unless `--no-images` is given.
 - `info --json`, a line of JSON a log with its `meta` and `summary`, the same as `@dronerefly/convert` gives.
 - The local time of the flights whose logs don't tell it, found from their takeoff.
 

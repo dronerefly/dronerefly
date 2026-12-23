@@ -17,6 +17,7 @@ Writes a file of each format asked for each log: flight logs, or flight files (`
 | `-o, --output <PATH>` | The file to write, or `-` for the standard output. A folder when there are several logs or formats, or when it is one. Without it, each file goes beside its log |
 | `--name <NAME>` | The name of the track in GPX and KML. The aircraft's by default |
 | `--no-serials` | Leaves out the serial numbers of the aircraft, the remote, the cameras, the gimbals and the batteries, in `refly` and `geojson`: to share a flight |
+| `--no-images` | Leaves out the [images](/docs/format/channels/#records) some DJI logs hold, in `refly`: to share a flight, or for a smaller file |
 | `--channels <IDS>` | In CSV, only these [channels](/docs/format/channels/), in this order, by their ids |
 | `--rate <HZ>` | In CSV, the rows a second: `1`, `10` or `50`. `10` by default |
 | `--stream <NAME>` | In CSV, a row per record of one [stream](/docs/format/file/#streams), as recorded, in place of rows at a rate. A flight that hasn't it is reported with the names of its streams |
@@ -28,8 +29,8 @@ file is never written over its log, nor over the file of another log of the same
 # The position and the battery, a row a second
 dronerefly convert flight.txt -t csv --channels latitude,longitude,height_above_takeoff,battery_charge_level --rate 1
 
-# A flight to share, without the serial numbers
-dronerefly convert flight.txt --no-serials -o shared.refly
+# A flight to share, without the serial numbers nor the images
+dronerefly convert flight.txt --no-serials --no-images -o shared.refly
 ```
 
 A value a row doesn't have is an empty field of the CSV, and the states are written as their labels.

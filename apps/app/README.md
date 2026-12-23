@@ -57,7 +57,7 @@ An address with a `?`, a `&`, a `#` or a `%` of its own is encoded first, with
 
 On the web, the empty screen shows example flights to try the app with (`src/examples.rs`). Their
 files are in `assets/examples`, fetched when they are shown or opened: a flight file, made from a
-log by `dronerefly convert <log> --no-serials -o <id>.refly`, and a picture of its map, 720 × 450, cropped from
+log by `dronerefly convert <log> --no-serials --no-images -o <id>.refly`, and a picture of its map, 720 × 450, cropped from
 a `VIEWER_SCREENSHOT`. The logs are of VTO Inc.'s Drone Forensics Program (`LICENSE-VTO.txt`). The
 pictures show the imagery of the USGS National Map, in the public domain, given as
 `VIEWER_IMAGERY`, on the elevation of Mapterhorn with the buildings of OpenStreetMap

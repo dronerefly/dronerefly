@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use dronerefly_model::{
     Channel, ChannelKind, Event, EventKind, EventOrigin, FlightData, FlightLog, Frames, LogMeta,
-    Quantity, Series, Severity, StateCategory, StateValue, States, Traffic, TrafficId,
-    TrafficReport,
+    Media, MediaKind, MediaTime, Quantity, Series, Severity, StateCategory, StateValue, States,
+    Traffic, TrafficId, TrafficReport,
 };
 
 use crate::{read, read_header, write, FileError, VERSION};
@@ -13,7 +13,24 @@ fn data() -> FlightData {
     let mut meta = LogMeta::default();
     meta.aircraft.model = Some("Mini 4 Pro".into());
     meta.source.format = "DJI flight record".into();
-    FlightData::from_frames(meta, frames())
+    let mut data = FlightData::from_frames(meta, frames());
+    let image = |t, time, latitude, data: &[u8]| Media {
+        t,
+        time,
+        kind: MediaKind::Snapshot,
+        mime: "image/jpeg".into(),
+        width: Some(1280),
+        height: Some(720),
+        latitude,
+        longitude: latitude,
+        data: data.into(),
+    };
+    // Bytes that are no text
+    data.push_media(vec![
+        image(0.2, MediaTime::Taken, Some(45.5), &[0xFF, 0xD8, 0, 0xFF]),
+        image(5.0, MediaTime::Written, None, &[0xFF, 0xD8, 1]),
+    ]);
+    data
 }
 
 fn frames() -> Frames {
@@ -99,6 +116,7 @@ fn same(a: &FlightLog, b: &FlightLog) {
     assert_eq!(format!("{:?}", a.streams()), format!("{:?}", b.streams()));
     assert_eq!(a.events(), b.events());
     assert_eq!(a.traffic(), b.traffic());
+    assert_eq!(a.media(), b.media());
     assert_eq!(a.summary, b.summary);
 }
 

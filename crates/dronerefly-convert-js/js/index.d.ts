@@ -35,6 +35,8 @@ export interface ExportOptions {
   name?: string;
   /** Whether the serial numbers are in the file, in GeoJSON and .refly: true by default */
   serials?: boolean;
+  /** Whether the images the log holds are in the file, in .refly: true by default */
+  images?: boolean;
 }
 
 export interface Converted {

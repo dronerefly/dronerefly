@@ -17,6 +17,7 @@ expression: digest(& import(stringify! (v10_phantom4pro)))
   ],
   "frames": 172,
   "gaps": 7,
+  "images": [],
   "meta": {
     "address": null,
     "aircraft": {

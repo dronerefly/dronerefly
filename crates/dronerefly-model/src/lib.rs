@@ -28,6 +28,7 @@ mod data;
 mod error;
 mod generated;
 mod log_kind;
+mod media;
 mod meta;
 pub mod performance;
 mod phases;
@@ -48,6 +49,7 @@ pub use channel::*;
 pub use data::*;
 pub use error::FlightError;
 pub use log_kind::LogKind;
+pub use media::{Media, MediaKind, MediaTime};
 pub use meta::*;
 pub use phases::Phase;
 pub use stream::{Field, Records, Stream, StreamData};
@@ -82,6 +84,8 @@ pub struct FlightLog {
     events: Vec<Event>,
     /// Those of the stream `traffic`, sorted by time
     traffic: Vec<TrafficReport>,
+    /// Those of the stream `media`, sorted by time
+    media: Vec<Media>,
     /// Seconds from time 0 to the last record
     end: f64,
     pub summary: Summary,
@@ -155,6 +159,15 @@ impl FlightData {
             let records = Records::from_reports(&reports);
             self.streams
                 .push(Stream::records(Channel::Traffic, records));
+        }
+    }
+
+    /// Adds the images, sorted by time, unless there are none
+    pub fn push_media(&mut self, mut media: Vec<Media>) {
+        if !media.is_empty() {
+            media.sort_by(|a, b| a.t.total_cmp(&b.t));
+            let records = Records::from_media(&media);
+            self.streams.push(Stream::records(Channel::Media, records));
         }
     }
 
@@ -243,6 +256,10 @@ impl FlightLog {
             .records(Channel::Traffic)
             .map(Records::reports)
             .unwrap_or_default();
+        let media = streams
+            .records(Channel::Media)
+            .map(Records::media)
+            .unwrap_or_default();
 
         let mut computed = build::derive(&mut streams);
 
@@ -330,6 +347,7 @@ impl FlightLog {
             computed,
             events,
             traffic,
+            media,
             end,
             summary: Summary::default(),
             elevons: None,
@@ -428,6 +446,17 @@ impl FlightLog {
     /// sorted by time
     pub fn traffic(&self) -> &[TrafficReport] {
         &self.traffic
+    }
+
+    /// The records of [`Channel::Media`]: the images the log holds, sorted by time
+    pub fn media(&self) -> &[Media] {
+        &self.media
+    }
+
+    /// Takes the images out, as a log without any
+    pub fn leave_out_media(&mut self) {
+        self.media.clear();
+        self.streams.remove(Channel::Media);
     }
 
     /// Seconds from time 0, the first record, to the last

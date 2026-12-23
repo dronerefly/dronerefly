@@ -17,6 +17,9 @@ expression: digest(& import(stringify! (v4)))
   ],
   "frames": 857,
   "gaps": 0,
+  "images": [
+    "92.8 Written 960×540 12270 bytes"
+  ],
   "meta": {
     "address": null,
     "aircraft": {

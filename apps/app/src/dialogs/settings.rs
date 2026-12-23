@@ -163,6 +163,8 @@ pub struct Values<'a> {
     pub hints: &'a mut bool,
     /// The serial numbers shown only by their ends, and left out of the exports
     pub hide_serials: &'a mut bool,
+    /// The images of the log in the flight files exported
+    pub export_images: &'a mut bool,
     /// Which axes each stick of the remote moves
     pub stick_mode: &'a mut StickMode,
     pub busy: bool,
@@ -211,6 +213,7 @@ pub fn ui(settings: &mut Settings, values: Values<'_>, ctx: &egui::Context) -> O
                                     values.theme,
                                     values.stick_mode,
                                     values.hide_serials,
+                                    values.export_images,
                                 ),
                                 Page::Map => map(ui, settings, values.projection, values.hints),
                                 Page::Key => key_page(ui, settings, values.key, values.busy),
@@ -308,6 +311,7 @@ fn general(
     choice: &mut theme::Choice,
     stick_mode: &mut StickMode,
     hide_serials: &mut bool,
+    export_images: &mut bool,
 ) -> Option<Action> {
     let mut action = None;
     group(ui, "Appearance", |ui| {
@@ -359,6 +363,17 @@ fn general(
             |ui| {
                 if widgets::switch(ui, *hide_serials, "Hide serial numbers", 18.0) {
                     *hide_serials = !*hide_serials;
+                }
+            },
+        );
+        gap(ui);
+        row(
+            ui,
+            "Images in exports",
+            "Those some DJI logs hold, which may show people: in the .refly files you export. Off, the files are smaller too.",
+            |ui| {
+                if widgets::switch(ui, *export_images, "Images in exports", 18.0) {
+                    *export_images = !*export_images;
                 }
             },
         );
@@ -666,6 +681,7 @@ mod tests {
                     projection: &mut Projection::default(),
                     hints: &mut true,
                     hide_serials: &mut false,
+                    export_images: &mut true,
                     stick_mode: &mut StickMode::default(),
                     busy: false,
                 };

@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use dji_log_parser::frame::Frame;
+use dji_log_parser::frame::{records_to_frames, Frame};
 use dji_log_parser::layout::auxiliary::Department;
 use dji_log_parser::layout::details::{Details, Platform, ProductType};
 use dji_log_parser::record::adsb_flight_data::AltitudeType;
@@ -25,12 +25,15 @@ use dji_log_parser::record::rtk_difference::RtkSolution;
 use dji_log_parser::DJILog;
 use dronerefly_model::{
     Aircraft, Angle, App, Axis, BatteryChannel, BatteryId, BatteryInfo, Channel, Device, Direction,
-    Event, EventKind, EventOrigin, Flag, FlightData, FlightLog, Frames, Link, LogMeta, RecordedBy,
-    Reported, RtkChannel, Series, Severity, Source, StateCategory, StateValue, States, Stick,
-    Traffic, TrafficId, TrafficReport, TrafficSource,
+    Event, EventKind, EventOrigin, Flag, FlightData, FlightLog, Frames, Link, LogMeta, Media,
+    RecordedBy, Reported, RtkChannel, Series, Severity, Source, StateCategory, StateValue, States,
+    Stick, Traffic, TrafficId, TrafficReport, TrafficSource,
 };
 
 use crate::{Confidence, ImportContext, ImportError, Importer, Needs};
+
+mod snapshots;
+use snapshots::Snapshots;
 
 pub use dji_log_parser::keychain::KeychainsRequest;
 pub use dji_log_parser::Error as ParserError;
@@ -77,10 +80,14 @@ impl Importer for DjiImporter {
         if log.version >= 13 && ctx.keychains.is_none() {
             return Err(ImportError::NeedsKeychains);
         }
-        let frames = log
-            .frames(ctx.keychains.clone())
+        let records = log
+            .records_iter(ctx.keychains.clone())
             .map_err(|error| ImportError::Parse(error.to_string()))?;
-        flight_log(&log, &frames)
+        let mut snapshots = Snapshots::default();
+        let records = records.inspect(|record| snapshots.read(record));
+        let frames = records_to_frames(records, log.details.clone());
+        let media = snapshots.media(&frames, &log.details);
+        flight_log(&log, &frames, media)
     }
 }
 
@@ -88,8 +95,8 @@ fn parse(bytes: &[u8]) -> Result<DJILog, ImportError> {
     DJILog::from_bytes(bytes.to_vec()).map_err(|error| ImportError::Parse(error.to_string()))
 }
 
-/// The flight of a parsed log and its frames, for callers that already have them
-pub fn flight_log(log: &DJILog, frames: &[Frame]) -> Result<FlightLog, ImportError> {
+/// The flight of a parsed log, its frames and its images
+fn flight_log(log: &DJILog, frames: &[Frame], media: Vec<Media>) -> Result<FlightLog, ImportError> {
     let meta = meta(log, frames);
     let (start, t) = timeline(frames, &log.details);
     let frames = Frames {
@@ -100,8 +107,9 @@ pub fn flight_log(log: &DJILog, frames: &[Frame]) -> Result<FlightLog, ImportErr
         traffic: traffic(frames),
         t,
     };
-    FlightLog::try_new(FlightData::from_frames(meta, frames))
-        .map_err(|error| ImportError::Parse(error.to_string()))
+    let mut data = FlightData::from_frames(meta, frames);
+    data.push_media(media);
+    FlightLog::try_new(data).map_err(|error| ImportError::Parse(error.to_string()))
 }
 
 /// The date of the first frame, and the times of the frames

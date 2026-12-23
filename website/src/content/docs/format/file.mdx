@@ -47,7 +47,9 @@ The values of a channel are stored by kind:
 - **States**, a value that holds until the next change: written once per change, as its label, on the rows of a stream named
   after the channel. The footer lists the values with their category.
 - **Records**, any number at a time with fields of their own: a struct column, a field per field, on the rows of a stream named
-  after the channel. The [events](/docs/format/channels/#records) and the aircraft around are records.
+  after the channel. The [events](/docs/format/channels/#records), the aircraft around and the images
+  are records. The bytes of an image are in a field without the string type, stored without compression: a tool that doesn't ask
+  for that column doesn't read them.
 
 Time 0 is the first record of the flight. The date and time of time 0 is in the footer, under `dronerefly.start`.
 
@@ -67,7 +69,8 @@ What is said once about the flight is JSON in the Parquet footer, under the keys
 ## Size
 
 The columns of a channel compress well: its values follow each other, and the times are written as the differences from one
-record to the next. A 16-minute DJI log of 2.3 MB makes a `.refly` of 261 KB, against 11 MB in CSV.
+record to the next. A 16-minute DJI log of 2.3 MB makes a `.refly` of 261 KB, besides its 900 KB of
+images, against 11 MB in CSV.
 
 ## Reading it
 

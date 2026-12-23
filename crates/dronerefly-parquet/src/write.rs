@@ -101,7 +101,11 @@ pub fn write(flight: &FlightLog) -> Result<Vec<u8>, FileError> {
                         Field::Number(_) => (Physical::DOUBLE, false),
                         Field::Integer(_) => (Physical::INT64, false),
                         Field::Text(_) => (Physical::BYTE_ARRAY, true),
+                        Field::Bytes(_) => (Physical::BYTE_ARRAY, false),
                     };
+                    if matches!(field, Field::Bytes(_)) {
+                        file.store(&channel.id(), name);
+                    }
                     fields.push(optional(name, physical, text)?);
                     file.columns.push(Source::Field {
                         index,
@@ -194,7 +198,7 @@ enum Values {
     F64(Vec<f64>),
     F32(Vec<f32>),
     I64(Vec<i64>),
-    Text(Vec<ByteArray>),
+    Bytes(Vec<ByteArray>),
 }
 
 /// A column: its values, and which rows have one when it may be missing
@@ -217,7 +221,7 @@ impl Column {
             Values::F64(values) => batch!(DoubleType, values),
             Values::F32(values) => batch!(FloatType, values),
             Values::I64(values) => batch!(Int64Type, values),
-            Values::Text(values) => batch!(ByteArrayType, values),
+            Values::Bytes(values) => batch!(ByteArrayType, values),
         };
         writer.close()
     }
@@ -280,6 +284,15 @@ impl File {
             .set_column_encoding(path, encoding);
     }
 
+    /// Stores a field of files as they are: images are compressed already
+    fn store(&mut self, channel: &str, field: &str) {
+        let path = ColumnPath::new(vec![channel.to_owned(), field.to_owned()]);
+        let properties = std::mem::take(&mut self.properties);
+        self.properties = properties
+            .set_column_dictionary_enabled(path.clone(), false)
+            .set_column_compression(path, Compression::UNCOMPRESSED);
+    }
+
     /// Splits the bytes of a column of numbers
     fn split(&mut self, name: &str) {
         self.encode(name, Encoding::BYTE_STREAM_SPLIT);
@@ -319,7 +332,7 @@ fn column(layout: &Layout, source: &Source) -> Column {
                 std::iter::repeat_n(ByteArray::from(stream.name.as_str()), rows.len())
             });
             Column {
-                values: Values::Text(names.collect()),
+                values: Values::Bytes(names.collect()),
                 definitions: None,
             }
         }
@@ -364,7 +377,7 @@ fn column(layout: &Layout, source: &Source) -> Column {
                 .iter()
                 .map(|&i| labels[usize::from(i)].clone());
             Column {
-                values: Values::Text(values.collect()),
+                values: Values::Bytes(values.collect()),
                 definitions: Some(spread(layout, rows, states.changes.iter().map(|_| true))),
             }
         }
@@ -395,6 +408,7 @@ fn field(layout: &Layout, rows: &Range<usize>, records: &Records, field: &Field)
         Field::Number(values) => values[row].is_some(),
         Field::Integer(values) => values[row].is_some(),
         Field::Text(values) => values[row].is_some(),
+        Field::Bytes(values) => values[row].is_some(),
     };
     let mut definitions = vec![0; layout.rows];
     for (row, level) in definitions[rows.clone()].iter_mut().enumerate() {
@@ -406,9 +420,14 @@ fn field(layout: &Layout, rows: &Range<usize>, records: &Records, field: &Field)
     let values = match field {
         Field::Number(values) => Values::F64(rows().filter_map(|row| values[row]).collect()),
         Field::Integer(values) => Values::I64(rows().filter_map(|row| values[row]).collect()),
-        Field::Text(values) => Values::Text(
+        Field::Text(values) => Values::Bytes(
             rows()
                 .filter_map(|row| values[row].as_deref().map(ByteArray::from))
+                .collect(),
+        ),
+        Field::Bytes(values) => Values::Bytes(
+            rows()
+                .filter_map(|row| values[row].as_deref().map(|v| ByteArray::from(v.to_vec())))
                 .collect(),
         ),
     };

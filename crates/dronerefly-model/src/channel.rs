@@ -91,6 +91,8 @@ pub enum Channel {
     Traffic,
     /// What happened at instants: see [`crate::Event`]
     Events,
+    /// The images the log holds: see [`crate::Media`]
+    Media,
 
     // Tuning
     /// Degrees per second the flight controller asks for, in the axes of [`Channel::Rate`]
@@ -555,7 +557,7 @@ impl Channel {
             | MotorFailure | CameraStorageState | SignalLostAction | Flag(_) | Phase => {
                 (Quantity::State, 0)
             }
-            Traffic | Events => (Quantity::Records, 0),
+            Traffic | Events | Media => (Quantity::Records, 0),
             Custom(channel) => match channel.kind() {
                 ChannelKind::Sampled => (Quantity::Other, 2),
                 ChannelKind::State => (Quantity::State, 0),
@@ -646,6 +648,7 @@ impl Channel {
             WindSpeed => "Wind speed".into(),
             Traffic => "Traffic".into(),
             Events => "Events".into(),
+            Media => "Images".into(),
             Obstacle(direction) => format!("Obstacle {}", format!("{direction:?}").to_lowercase()),
             FlightMode => "Flight mode".into(),
             ReturnHomeStatus => "Return home status".into(),
@@ -782,6 +785,7 @@ impl Channel {
             WindDirection => "Where the wind comes from, clockwise from north.",
             Traffic => "The aircraft the drone receives around it, each with its position, its height and its heading.",
             Events => "What happened at an instant: a photo, a message of the app, a takeoff…",
+            Media => "The images the log holds: what the pilot saw on the screen, kept by the app.",
             Obstacle(_) => {
                 "How far the nearest obstacle is on this side; empty out of the sensors' range."
             }

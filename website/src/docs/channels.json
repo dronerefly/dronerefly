@@ -1183,6 +1183,14 @@
         "label": "Events",
         "quantity": "Records",
         "unit": ""
+      },
+      {
+        "description": "The images the log holds: what the pilot saw on the screen, kept by the app.",
+        "id": "media",
+        "kind": "records",
+        "label": "Images",
+        "quantity": "Records",
+        "unit": ""
       }
     ],
     "group": "Records"

@@ -82,6 +82,7 @@ ids! {
     Obstacle(Direction::Down) => "obstacle_down",
     Traffic => "traffic",
     Events => "events",
+    Media => "media",
     FlightMode => "flight_mode",
     ReturnHomeStatus => "return_home_status",
     MotorsOn => "motors_on",
@@ -372,6 +373,7 @@ mod tests {
         Battery(Total, LowThreshold) = battery_low_threshold
         Battery(Total, CriticalThreshold) = battery_critical_threshold
         Events = events
+        Media = media
         Phase = phase
         Rate(Roll) = roll_rate
         Rate(Pitch) = pitch_rate

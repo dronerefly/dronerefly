@@ -56,6 +56,8 @@ pub struct State {
     pub hints: bool,
     /// The serial numbers shown only by their ends, and left out of the exports
     pub hide_serials: bool,
+    /// The images of the log in the flight files exported
+    pub export_images: bool,
     /// Which axes each stick of the remote moves
     pub stick_mode: StickMode,
     /// The lines the user last hid in each chart, as `chart/channel`: where one added starts from
@@ -82,6 +84,7 @@ impl Default for State {
             map_telemetry: MapValue::defaults(),
             hints: true,
             hide_serials: false,
+            export_images: true,
             stick_mode: StickMode::default(),
             hidden_lines: Vec::new(),
             frame_columns: None,
@@ -117,7 +120,7 @@ impl State {
         }
     }
 
-    fn of(settings: &Settings, workspaces: &Workspaces) -> Self {
+    fn of(settings: &Settings, workspaces: &Workspaces, export_images: bool) -> Self {
         let Settings {
             theme,
             units,
@@ -140,6 +143,7 @@ impl State {
             map_telemetry: map.telemetry,
             hints,
             hide_serials,
+            export_images,
             stick_mode,
             hidden_lines: hidden_lines.into_iter().collect(),
             frame_columns: frames.columns,
@@ -177,6 +181,8 @@ impl Known {
 pub struct Content {
     pub viewer: Viewer,
     pub workspaces: Workspaces,
+    /// The images of the log in the flight files exported
+    pub export_images: bool,
     /// The dialog that names a workspace, while it is open
     naming: Option<Naming>,
     data: Known,
@@ -196,6 +202,7 @@ impl Content {
             workspaces: (state.workspaces)
                 .and_then(Workspaces::loaded)
                 .unwrap_or_default(),
+            export_images: state.export_images,
             naming: None,
             data: Known::default(),
             toasts: Vec::new(),
@@ -204,7 +211,7 @@ impl Content {
 
     /// What to keep for next time
     pub fn state(&self) -> State {
-        State::of(self.viewer.settings(), &self.workspaces)
+        State::of(self.viewer.settings(), &self.workspaces, self.export_images)
     }
 
     /// Between frames, before drawing: the shortcuts, the viewer's work, the toasts. Gives what
@@ -397,6 +404,7 @@ mod tests {
             map_lighting: Lighting::Dusk,
             hints: false,
             hide_serials: true,
+            export_images: false,
             stick_mode: StickMode::Mode1,
             hidden_lines: vec!["cells/battery_cell_1_voltage".to_owned()],
             frame_columns: Some(vec!["satellites".to_owned()]),

@@ -49,7 +49,8 @@ export function converter(load) {
   async function exportFlight(refly, format, options = {}) {
     const bytes = toBytes(refly);
     await start();
-    return run(() => wasm.exportFlight(bytes, format, options.name, options.serials ?? true));
+    const { name, serials = true, images = true } = options;
+    return run(() => wasm.exportFlight(bytes, format, name, serials, images));
   }
 
   async function readHeader(refly) {

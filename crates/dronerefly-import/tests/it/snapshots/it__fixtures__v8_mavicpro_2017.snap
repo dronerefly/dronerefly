@@ -27,6 +27,12 @@ expression: digest(& import(stringify! (v8_mavicpro_2017)))
   ],
   "frames": 4515,
   "gaps": 0,
+  "images": [
+    "4.8 Taken 1280×720 134319 bytes",
+    "317.4 Taken 1280×720 190258 bytes",
+    "320.5 Taken 1280×720 154538 bytes",
+    "333.6 Taken 1280×720 189975 bytes"
+  ],
   "meta": {
     "address": null,
     "aircraft": {

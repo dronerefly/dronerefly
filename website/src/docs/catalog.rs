@@ -36,7 +36,7 @@ fn group(channel: Channel) -> &'static str {
         Stick(_) | Signal(_) | PilotLatitude | PilotLongitude => "Remote and pilot",
         Satellites | GnssSignalLevel | Rtk(_) => "Navigation",
         WindSpeed | WindDirection | Obstacle(_) => "Surroundings",
-        Traffic | Events => "Records",
+        Traffic | Events | Media => "Records",
         FlightMode | ReturnHomeStatus | MotorsOn | OnGround | GimbalMode | CameraRecording
         | RemoteModeSwitch | PositionSource | RtkSolution | GnssUnused | MotorStartFailure
         | MotorFailure | CameraStorageState | SignalLostAction | Phase => "States",

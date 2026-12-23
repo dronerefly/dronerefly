@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::{Channel, ChannelKind, Event, Report, Series, States, Timeline};
+use crate::{Channel, ChannelKind, Event, Media, Report, Series, States, Timeline};
 
 /// Records of channels at their own times
 #[derive(Debug, Clone, PartialEq)]
@@ -142,6 +142,8 @@ pub enum Field {
     Number(Vec<Option<f64>>),
     Integer(Vec<Option<i64>>),
     Text(Vec<Option<Arc<str>>>),
+    /// Files, such as images
+    Bytes(Vec<Option<Arc<[u8]>>>),
 }
 
 impl Field {
@@ -150,6 +152,7 @@ impl Field {
             Field::Number(values) => values.len(),
             Field::Integer(values) => values.len(),
             Field::Text(values) => values.len(),
+            Field::Bytes(values) => values.len(),
         }
     }
 
@@ -157,11 +160,13 @@ impl Field {
         self.len() == 0
     }
 
+    /// The value of a row, for the fields read as text: none for bytes
     fn value(&self, row: usize) -> Value {
         match self {
             Field::Number(values) => values[row].map_or(Value::Null, Value::from),
             Field::Integer(values) => values[row].map_or(Value::Null, Value::from),
             Field::Text(values) => values[row].as_deref().map_or(Value::Null, Value::from),
+            Field::Bytes(_) => Value::Null,
         }
     }
 }
@@ -251,14 +256,46 @@ impl Records {
 
     /// The records of events, a row each: their time is the row's
     pub fn from_events(events: &[Event]) -> Self {
-        let rows = events.iter().map(|event| {
-            let mut fields = fields(event);
+        Records::timed(events, |event| event.t)
+    }
+
+    /// Records that hold their time, a row each: their time is the row's
+    fn timed<R: Serialize>(records: &[R], t: impl Fn(&R) -> f64) -> Self {
+        let rows = records.iter().map(|record| {
+            let mut fields = fields(record);
             if let Some(fields) = &mut fields {
                 fields.remove("t");
             }
-            (event.t, fields)
+            (t(record), fields)
         });
         Records::from_rows(rows.collect())
+    }
+
+    /// The records of images, a row each: their time is the row's
+    pub fn from_media(media: &[Media]) -> Self {
+        let mut records = Records::timed(media, |image| image.t);
+        let data = media.iter().map(|image| Some(image.data.clone()));
+        let data = Field::Bytes(data.collect());
+        records.fields.insert(DATA.to_owned(), data);
+        records
+    }
+
+    /// The images of the rows; those without their file, or whose fields don't read as an image,
+    /// are left out
+    pub fn media(&self) -> Vec<Media> {
+        let Some(Field::Bytes(data)) = self.fields.get(DATA) else {
+            return Vec::new();
+        };
+        self.rows()
+            .zip(data)
+            .filter_map(|((t, fields), data)| {
+                let mut fields: Map<String, Value> = fields?;
+                fields.insert("t".into(), Value::from(t));
+                let image: Media = serde_json::from_value(Value::Object(fields)).ok()?;
+                let data = data.clone().filter(|data| !data.is_empty())?;
+                Some(Media { data, ..image })
+            })
+            .collect()
     }
 
     /// The events of the rows; those whose fields don't read as an event are left out
@@ -272,6 +309,9 @@ impl Records {
             .collect()
     }
 }
+
+/// The field of the file of an image
+const DATA: &str = "data";
 
 /// The fields of a record, as it writes them
 fn fields(record: &impl Serialize) -> Option<Map<String, Value>> {
@@ -306,7 +346,9 @@ fn field(values: &[Option<&Value>]) -> Option<Field> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{EventKind, EventOrigin, Severity, Traffic, TrafficId, TrafficReport};
+    use crate::{
+        EventKind, EventOrigin, MediaKind, MediaTime, Severity, Traffic, TrafficId, TrafficReport,
+    };
 
     #[test]
     fn reports_are_rows_of_records_and_read_back_the_same() {
@@ -340,6 +382,42 @@ mod tests {
         assert!(matches!(records.fields["latitude"], Field::Number(_)));
         assert!(!records.fields.contains_key("distance"));
         assert_eq!(records.reports::<Traffic>(), reports);
+    }
+
+    #[test]
+    fn images_are_rows_with_their_file() {
+        let image = |t, latitude, data: &[u8]| Media {
+            t,
+            time: MediaTime::Taken,
+            kind: MediaKind::Snapshot,
+            mime: "image/jpeg".into(),
+            width: Some(1280),
+            height: Some(720),
+            latitude,
+            longitude: latitude,
+            data: Arc::from(data),
+        };
+        let media = vec![
+            image(1.0, Some(47.0), &[0xFF, 0xD8]),
+            image(2.0, None, &[1]),
+        ];
+        let mut records = Records::from_media(&media);
+        assert!(!records.fields.contains_key("t"));
+        assert_eq!(records.media(), media);
+        // Kinds and times of a later version, and a row whose file is missing
+        let text = |text: &str| Field::Text(vec![Some(text.into()); 2]);
+        records.fields.insert("kind".into(), text("panorama"));
+        records.fields.insert("time".into(), text("guessed"));
+        records.fields.insert(
+            "data".into(),
+            Field::Bytes(vec![None, Some(Arc::from([1]))]),
+        );
+        let read = records.media();
+        assert_eq!(read.len(), 1);
+        assert_eq!(
+            (read[0].kind, read[0].time),
+            (MediaKind::Other, MediaTime::Written)
+        );
     }
 
     #[test]

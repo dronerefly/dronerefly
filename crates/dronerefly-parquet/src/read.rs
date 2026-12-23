@@ -9,7 +9,7 @@ use dronerefly_model::{
     Channel, ChannelKind, Field, FlightData, FlightLog, LogMeta, Records, Series, StateValue,
     States, Stream, Summary,
 };
-use parquet::basic::Type as Physical;
+use parquet::basic::{ConvertedType, LogicalType, Type as Physical};
 use parquet::column::reader::get_typed_column_reader;
 use parquet::data_type::{ByteArrayType, DataType, DoubleType, FloatType, Int32Type, Int64Type};
 use parquet::errors::ParquetError;
@@ -280,6 +280,14 @@ impl File {
         schema.column(place).physical_type()
     }
 
+    /// Whether a column of bytes is of text, as the schema marks it
+    fn is_text(&self, place: usize) -> bool {
+        let schema = self.reader.metadata().file_metadata().schema_descr();
+        let column = schema.column(place);
+        column.logical_type_ref() == Some(&LogicalType::String)
+            || column.converted_type() == ConvertedType::UTF8
+    }
+
     /// Reads a column in parts: `read` gets the levels of a part of the rows, and its values
     fn chunks<T: DataType>(
         &self,
@@ -537,6 +545,16 @@ impl File {
                         Ok(())
                     })?;
                     Field::Integer(values)
+                }
+                Physical::BYTE_ARRAY if !self.is_text(place) => {
+                    let mut values = vec![None; mine.len()];
+                    self.each::<ByteArrayType>(place, |row, level, value| {
+                        if let Some(at) = field(level, row) {
+                            values[at] = value.map(|bytes| Arc::from(bytes.data()));
+                        }
+                        Ok(())
+                    })?;
+                    Field::Bytes(values)
                 }
                 Physical::BYTE_ARRAY => {
                     let mut values = vec![None; mine.len()];

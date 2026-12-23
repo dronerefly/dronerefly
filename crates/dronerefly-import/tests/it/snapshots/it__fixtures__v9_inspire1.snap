@@ -14,6 +14,9 @@ expression: digest(& import(stringify! (v9_inspire1)))
   "found": [],
   "frames": 258,
   "gaps": 12,
+  "images": [
+    "39.8 Written 640×360 9871 bytes"
+  ],
   "meta": {
     "address": null,
     "aircraft": {

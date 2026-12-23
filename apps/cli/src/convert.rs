@@ -36,6 +36,10 @@ pub(crate) struct ConvertArgs {
     #[arg(long)]
     no_serials: bool,
 
+    /// Leave out the images the log holds, to share a flight or for a smaller file (refly)
+    #[arg(long)]
+    no_images: bool,
+
     /// In CSV, only these channels, in this order: their ids, as `latitude,longitude,height_above_takeoff`
     #[arg(long, value_name = "IDS", value_delimiter = ',', value_parser = channel)]
     channels: Option<Vec<Channel>>,
@@ -126,6 +130,7 @@ pub(crate) fn run(args: &ConvertArgs) -> bool {
                 channels: args.channels.clone(),
                 rows: rows.clone(),
                 serials: !args.no_serials,
+                images: !args.no_images,
                 ..Export::new(format)
             };
             let result = export(&to, &flight)

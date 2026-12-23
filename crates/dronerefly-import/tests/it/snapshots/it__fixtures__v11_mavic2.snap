@@ -17,6 +17,7 @@ expression: digest(& import(stringify! (v11_mavic2)))
   ],
   "frames": 252,
   "gaps": 0,
+  "images": [],
   "meta": {
     "address": null,
     "aircraft": {

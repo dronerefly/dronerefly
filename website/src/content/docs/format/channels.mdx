@@ -134,6 +134,17 @@ The fields of an aircraft around, in `traffic`:
 | `distance` | double | m from the aircraft, horizontally |
 | `severity` | string | The risk of a collision, as the drone judges it: `info` to `critical` |
 
+The fields of an image, in `media`: what the pilot saw on the screen, as some DJI logs hold.
+
+| Field | Type | What it is |
+|---|---|---|
+| `time` | string | What the time of the row is: `taken`, when the image was taken; `written`, when the log wrote it, some time later |
+| `kind` | string | `snapshot`, the screen's view, or `photo`, a photo of the camera |
+| `mime` | string | The type of its content: `image/jpeg` |
+| `width`, `height` | int64 | Its size, in pixels |
+| `latitude`, `longitude` | double | Where it was taken, in degrees |
+| `data` | bytes | The image's file, as the log holds it |
+
 ## Computed
 
 Channels worked out from others. Few logs record them.

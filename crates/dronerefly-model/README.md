@@ -73,6 +73,7 @@ A program holds 4,096 custom channels at most, as they are never freed, with lab
 | The next or previous event | `next_event_after(t, filter)`, `previous_event_before(t, filter)` |
 | The videos | `recordings()`, `recording_at(t)` |
 | The phase, the aircraft around | `phase_at(t)`, `traffic_at(t)` |
+| The images the log holds | `media()` |
 
 Three modules go further than the specification: `alerts` (values that call for attention), `cells` (cells wearing out) and `performance` (answer
 to the yaw stick, range of a full charge).

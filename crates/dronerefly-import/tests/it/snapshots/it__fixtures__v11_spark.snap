@@ -25,6 +25,7 @@ expression: digest(& import(stringify! (v11_spark)))
   ],
   "frames": 3042,
   "gaps": 0,
+  "images": [],
   "meta": {
     "address": null,
     "aircraft": {

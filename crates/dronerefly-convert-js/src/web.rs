@@ -112,6 +112,7 @@ pub fn export_flight(
     format: &str,
     name: Option<String>,
     serials: bool,
+    images: bool,
 ) -> Result<Vec<u8>, JsValue> {
     let Some(format) = Format::from_id(format) else {
         let message = format!("no format `{format}`");
@@ -120,6 +121,7 @@ pub fn export_flight(
     let export = Export {
         name,
         serials,
+        images,
         ..Export::new(format)
     };
     dronerefly_convert::export_file(refly, &export).map_err(js_error)

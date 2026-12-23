@@ -35,7 +35,9 @@ don't fit in a row.
 a flight:
 
 ```ts
-const shared = await exportFlight(refly, "refly", { serials: false });
+const shared = await exportFlight(refly, "refly", { serials: false, images: false });
 ```
+
+`images: false` leaves out the images some DJI logs hold, which may show people, and makes the file smaller.
 
 A flight that can't be written in the format asked is rejected with the code `export_failed`.

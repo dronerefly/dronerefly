@@ -33,6 +33,7 @@ fn over(app: &mut ViewerApp, ui: &Ui) {
         projection: &mut projection,
         hints: &mut hints,
         hide_serials: &mut hide_serials,
+        export_images: &mut app.content.export_images,
         stick_mode: &mut stick_mode,
         busy,
     };

@@ -1,5 +1,7 @@
 //! An export as the user asks for it: a format, and what to put in the file.
 
+use std::borrow::Cow;
+
 use dronerefly_model::table::Rows;
 use dronerefly_model::{Channel, FlightLog};
 
@@ -17,6 +19,8 @@ pub struct Export {
     pub rows: Rows,
     /// Whether the serial numbers are in the file, in a flight file and in GeoJSON
     pub serials: bool,
+    /// Whether the images of the log are in a flight file
+    pub images: bool,
 }
 
 impl Export {
@@ -28,6 +32,7 @@ impl Export {
             channels: None,
             rows: Rows::default(),
             serials: true,
+            images: true,
         }
     }
 
@@ -36,8 +41,15 @@ impl Export {
         match (self.format, &self.channels) {
             (Format::Csv, channels) => crate::csv_of(flight, channels.as_deref(), &self.rows)
                 .map_err(|error| error.to_string()),
-            (Format::Refly, _) if !self.serials => {
-                crate::refly(&crate::without_serials(flight)).map_err(|error| error.to_string())
+            (Format::Refly, _) => {
+                let mut flight = Cow::Borrowed(flight);
+                if !self.serials {
+                    flight = Cow::Owned(crate::without_serials(&flight));
+                }
+                if !self.images {
+                    flight.to_mut().leave_out_media();
+                }
+                crate::refly(&flight).map_err(|error| error.to_string())
             }
             (Format::GeoJson, _) if !self.serials => {
                 let mut properties = crate::properties(flight);
@@ -55,6 +67,8 @@ impl Export {
 
 #[cfg(test)]
 mod tests {
+    use dronerefly_model::{Media, MediaKind, MediaTime};
+
     use super::*;
     use crate::tests::flight;
 
@@ -81,6 +95,31 @@ mod tests {
         }
         let file = Export::new(Format::Refly).content(&a_flight()).unwrap();
         assert!(file.starts_with(b"PAR1"));
+    }
+
+    #[test]
+    fn the_images_are_in_a_flight_file_unless_left_out() {
+        let mut data = a_flight().data();
+        data.push_media(vec![Media {
+            t: 0.5,
+            time: MediaTime::Taken,
+            kind: MediaKind::Snapshot,
+            mime: "image/jpeg".into(),
+            width: None,
+            height: None,
+            latitude: None,
+            longitude: None,
+            data: b"an image".as_slice().into(),
+        }]);
+        let flight = FlightLog::new(data);
+        let mut export = Export::new(Format::Refly);
+        let has = |export: &Export| {
+            let file = export.content(&flight).unwrap();
+            file.windows(8).any(|bytes| bytes == b"an image")
+        };
+        assert!(has(&export));
+        export.images = false;
+        assert!(!has(&export));
     }
 
     #[test]

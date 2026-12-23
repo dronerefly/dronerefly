@@ -17,6 +17,7 @@ expression: digest(& import(stringify! (v8_phantom3)))
   ],
   "frames": 747,
   "gaps": 0,
+  "images": [],
   "meta": {
     "address": "Humacao, PR",
     "aircraft": {
