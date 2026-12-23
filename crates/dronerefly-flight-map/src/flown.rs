@@ -10,7 +10,7 @@ use dronerefly_map::store::{Store, ALONG_ZOOM};
 use dronerefly_map::{Line, OrbitCamera, PathPoint, TileServer};
 use dronerefly_model::{Channel, EventKind, FlightLog};
 
-use crate::photos::Shot;
+use crate::photos::{Shot, Taken};
 use crate::pose::{self, Pose};
 
 /// Room around the track, in meters, and the smallest area
@@ -37,9 +37,12 @@ pub struct Flown {
     /// The track on the land, for the key of its path and the revision of the land it was
     /// placed on, with the box of the world it covers
     track: Option<Built>,
-    /// The photos taken, placed on the track they were placed for
-    shots: Option<(Arc<Line>, Arc<[Shot]>)>,
+    /// The photos taken and the snapshots, placed on the track they were placed for
+    shots: [Option<Placed>; 2],
 }
+
+/// Photos on the track they were placed for
+type Placed = (Arc<Line>, Arc<[Shot]>);
 
 /// A track placed on the land
 struct Built {
@@ -80,7 +83,7 @@ impl Flown {
             takeoff: None,
             along: (0, Vec::new()),
             track: None,
-            shots: None,
+            shots: [None, None],
         })
     }
 
@@ -210,10 +213,14 @@ impl Flown {
         pose::pose_at(track, height, &land, &self.log, t)
     }
 
-    /// The photos taken, where the aircraft was on its track and where its gimbal looked: made
+    /// The photos taken, or the snapshots, where the aircraft was on its track and where its gimbal looked: made
     /// again only with the track
-    pub fn shots(&mut self, store: &Store, track: &Arc<Line>) -> Arc<[Shot]> {
-        if let Some((of, shots)) = &self.shots {
+    pub fn shots(&mut self, store: &Store, track: &Arc<Line>, taken: Taken) -> Arc<[Shot]> {
+        let kind = match taken {
+            Taken::Photo => EventKind::Photo,
+            Taken::Snapshot => EventKind::Snapshot,
+        };
+        if let Some((of, shots)) = &self.shots[taken as usize] {
             if Arc::ptr_eq(of, track) {
                 return shots.clone();
             }
@@ -222,7 +229,7 @@ impl Flown {
             .log
             .events()
             .iter()
-            .filter(|event| event.kind == EventKind::Photo)
+            .filter(|event| event.kind == kind)
             .filter_map(|event| {
                 let pose = self.pose(store, track, event.t)?;
                 // Without a gimbal, ahead of the aircraft
@@ -238,7 +245,7 @@ impl Flown {
                 })
             })
             .collect();
-        self.shots = Some((track.clone(), shots.clone()));
+        self.shots[taken as usize] = Some((track.clone(), shots.clone()));
         shots
     }
 

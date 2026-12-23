@@ -1,16 +1,16 @@
 //! Events found in the channels of any log, as the apps would announce them: a video started or
 //! stopped and the battery warnings, which the states tell, the changes of flight
 //! mode and the steps of a return home, the home point recorded or moved, the limits changed in
-//! flight (by the pilot, or by the aircraft without GNSS), every ten percent of charge, the farthest point from home, the GNSS left unused and the
-//! signal lost. Each found in the stream of its channel, at its own times.
+//! flight (by the pilot, or by the aircraft without GNSS), every ten percent of charge, the farthest point from home, the GNSS left unused, the
+//! signal lost and the images of the log. Each found in the stream of its channel, at its own times.
 
 use std::ops::Range;
 
 use crate::build::{interpolate, Streams};
 use crate::phases::Airborne;
 use crate::{
-    BatteryChannel, BatteryId, Channel, Derived, Event, EventKind, EventOrigin, Flag, Quantity,
-    Severity, StateCategory, StateValue, States,
+    BatteryChannel, BatteryId, Channel, Derived, Event, EventKind, EventOrigin, Flag, Media,
+    MediaKind, MediaTime, Quantity, Severity, StateCategory, StateValue, States,
 };
 
 /// Seconds a flight mode holds before its change is an event: shorter, it is a flicker
@@ -37,6 +37,8 @@ pub(crate) struct Sources<'a> {
     pub airborne: Option<&'a [Airborne]>,
     /// The events of the log, which some of these would repeat
     pub events: &'a [Event],
+    /// The images of the log
+    pub media: &'a [Media],
     /// Seconds from time 0 to the last record
     pub end: f64,
     /// Whether the log was recorded by an app: then nothing recorded is the signal lost
@@ -76,6 +78,7 @@ pub(crate) fn events(sources: &Sources) -> Vec<Event> {
     gnss_unused(sources, &mut events);
     signal_lost(sources, &mut events);
     turned_on(sources, &mut events);
+    snapshots(sources, &mut events);
     events
 }
 
@@ -89,6 +92,18 @@ fn event(t: f64, kind: EventKind, severity: Severity, message: String) -> Event 
         count: 1,
         origin: EventOrigin::Derived,
     }
+}
+
+/// The images of the log, but those whose time isn't known: nothing happened when they were written
+fn snapshots(sources: &Sources, events: &mut Vec<Event>) {
+    let taken = sources
+        .media
+        .iter()
+        .filter(|image| image.kind == MediaKind::Snapshot && image.time == MediaTime::Taken);
+    events.extend(taken.map(|image| Event {
+        message: None,
+        ..event(image.t, EventKind::Snapshot, Severity::Info, String::new())
+    }));
 }
 
 /// What a state tells by turning on: a video starts and stops with the camera's recording, a

@@ -640,6 +640,7 @@ fn gimbal(
 struct Present {
     values: Vec<MapValue>,
     photos: bool,
+    snapshots: bool,
     obstacles: bool,
     traffic: bool,
     battery: bool,
@@ -660,10 +661,12 @@ impl Present {
     /// All but the values of the telemetry
     fn in_flight(flight: &FlightLog) -> Present {
         let has = |channel| flight.series(channel).is_some_and(|s| s.has_values());
+        let happened = |kind| flight.events().iter().any(|e| e.kind == kind);
         let battery = |channel| has(Channel::Battery(BatteryId::Total, channel));
         Present {
             values: Vec::new(),
-            photos: flight.events().iter().any(|e| e.kind == EventKind::Photo),
+            photos: happened(EventKind::Photo),
+            snapshots: happened(EventKind::Snapshot),
             // Those drawn around the aircraft
             obstacles: [
                 Direction::Front,
@@ -1049,6 +1052,9 @@ fn layers(ui: &mut Ui, view: &mut MapView, stacked: &[Control], present: &Presen
     if switch_of(ui, "Photos", view.photos, present.photos) {
         view.photos = !view.photos;
     }
+    if switch_of(ui, "Snapshots", view.snapshots, present.snapshots) {
+        view.snapshots = !view.snapshots;
+    }
     if switch_of(ui, "Obstacles", view.obstacles, present.obstacles) {
         view.obstacles = !view.obstacles;
     }
@@ -1057,13 +1063,8 @@ fn layers(ui: &mut Ui, view: &mut MapView, stacked: &[Control], present: &Presen
     }
     // Over the view, at its edges: the instruments of the flight at the playhead
     heading(ui, "HUD", false);
-    if switch(ui, "Status bar", view.status) {
-        view.status = !view.status;
-    }
-    if switch_of(ui, "Battery", view.battery, present.battery) {
-        view.battery = !view.battery;
-    }
-    // Its switch, and before it a button that opens the menu of its values
+    // First, as the one line with a button: its switch, and before it the button that opens the
+    // menu of its values
     let mut count = None;
     let flip = line(ui, "Telemetry", &font, |ui| {
         let flip = widgets::switch(ui, view.telemetry, "Telemetry", 16.0);
@@ -1109,6 +1110,12 @@ fn layers(ui: &mut Ui, view: &mut MapView, stacked: &[Control], present: &Presen
             }
             menu = Some(rect);
         }
+    }
+    if switch(ui, "Status bar", view.status) {
+        view.status = !view.status;
+    }
+    if switch_of(ui, "Battery", view.battery, present.battery) {
+        view.battery = !view.battery;
     }
     if switch_of(ui, "Attitude", view.attitude, present.attitude) {
         view.attitude = !view.attitude;
@@ -1803,7 +1810,7 @@ mod tests {
         use dronerefly_model::{Event, EventOrigin, FlightData, Frames, LogMeta, Series, Severity};
 
         let none = Present::in_flight(&FlightLog::new(FlightData::default()));
-        assert!(!none.photos && !none.obstacles && !none.traffic);
+        assert!(!none.snapshots && !none.photos && !none.obstacles && !none.traffic);
         assert!(!none.battery && !none.attitude && !none.gimbal && !none.sticks);
 
         let values = |value| Series::F32(vec![value; 2]);

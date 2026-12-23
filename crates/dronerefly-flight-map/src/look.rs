@@ -11,7 +11,7 @@ use dronerefly_map::{Mesh, Model, ModelLook, ModelSize, Part, SolidVertex, Stem}
 use dronerefly_model::Airframe;
 
 use crate::models::{self, AircraftColors, Side, CAMERA_DEPTH};
-use crate::photos::{Photos, Shot};
+use crate::photos::{Photos, Shot, Taken};
 use crate::pose::Pose;
 
 /// The opacity of the aircraft as a ghost
@@ -35,6 +35,8 @@ pub struct Colors {
     pub recording: [u8; 4],
     /// The pinholes of the photos taken: set apart from the camera's
     pub photo: [u8; 4],
+    /// The pinholes of the snapshots: set apart from both
+    pub snapshot: [u8; 4],
     pub home: [u8; 4],
     /// The line from the aircraft down to the ground
     pub stem: [u8; 4],
@@ -52,10 +54,11 @@ pub struct Look {
     camera: Arc<Mesh<SolidVertex>>,
     recording: Arc<Mesh<SolidVertex>>,
     photo: Arc<Mesh<SolidVertex>>,
+    snapshot: Arc<Mesh<SolidVertex>>,
     home: Arc<Mesh<SolidVertex>>,
     arc: Arc<Mesh<SolidVertex>>,
-    /// The photos as last made into models
-    photos: Option<(PhotosKey, Arc<[Model]>)>,
+    /// The photos and the snapshots as last made into models
+    photos: [Option<(PhotosKey, Arc<[Model]>)>; 2],
 }
 
 /// What the models of the photos are made from: the photos, those shown, the last one, their
@@ -73,9 +76,10 @@ impl Look {
             camera: camera(colors.camera),
             recording: camera(colors.recording),
             photo: camera(colors.photo),
+            snapshot: camera(colors.snapshot),
             home: Arc::new(models::home_mesh(colors.home)),
             arc: Arc::new(models::arc_mesh()),
-            photos: None,
+            photos: [None, None],
         }
     }
 
@@ -172,11 +176,13 @@ impl Look {
         }
     }
 
-    /// The photos shown as pinholes, each where it was taken and turned as the camera was, at
+    /// The photos shown, or the snapshots, as pinholes, each where it was taken and turned as the camera was, at
     /// the aircraft's size: the last one taken in full, the others faint, all of them `shown`
     /// from 0 to 1. Made again only when they change.
     pub fn photos(&mut self, photos: &Photos, size: ModelSize, shown: f32) -> Arc<[Model]> {
-        if let Some(((shots, range, last, sized, opacity), models)) = &self.photos {
+        if let Some(((shots, range, last, sized, opacity), models)) =
+            &self.photos[photos.taken as usize]
+        {
             if Arc::ptr_eq(shots, &photos.shots)
                 && *range == photos.shown
                 && *last == photos.last
@@ -186,6 +192,10 @@ impl Look {
                 return models.clone();
             }
         }
+        let mesh = match photos.taken {
+            Taken::Photo => &self.photo,
+            Taken::Snapshot => &self.snapshot,
+        };
         let shots = photos.shots.get(photos.shown.clone()).unwrap_or_default();
         let models: Arc<[Model]> = shots
             .iter()
@@ -200,7 +210,7 @@ impl Look {
                     over: true,
                     stem: None,
                     parts: vec![Part {
-                        mesh: self.photo.clone(),
+                        mesh: mesh.clone(),
                         placed: pinhole(&turned(shot.attitude), shot.pitch, shot.heading),
                         tint: None,
                     }],
@@ -214,7 +224,7 @@ impl Look {
             size,
             shown,
         );
-        self.photos = Some((key, models.clone()));
+        self.photos[photos.taken as usize] = Some((key, models.clone()));
         models
     }
 }
@@ -251,6 +261,7 @@ mod tests {
                 camera: [255; 4],
                 recording: [255, 0, 0, 255],
                 photo: [0, 0, 255, 255],
+                snapshot: [255, 0, 255, 255],
                 home: [255, 200, 0, 255],
                 stem: [240; 4],
             },
@@ -343,6 +354,7 @@ mod tests {
         let shots: Arc<[Shot]> = vec![shot(1.0), shot(2.0), shot(3.0)].into();
         let mut look = look();
         let photos = Photos {
+            taken: Taken::Photo,
             shots: shots.clone(),
             shown: 0..2,
             last: Some(1),
@@ -360,5 +372,15 @@ mod tests {
         };
         assert_eq!(look.photos(&more, SIZE, 0.5).len(), 3);
         assert_eq!(look.photos(&more, SIZE, 0.5)[2].look, ModelLook::Clear(0.5));
+        // The snapshots beside them, in their own color
+        let snapshots = Photos {
+            taken: Taken::Snapshot,
+            ..more.clone()
+        };
+        let [of_photos, of_snapshots] =
+            [&more, &snapshots].map(|photos| look.photos(photos, SIZE, 1.0));
+        let mesh = |models: &Arc<[Model]>| models[0].parts[0].mesh.clone();
+        assert!(!Arc::ptr_eq(&mesh(&of_photos), &mesh(&of_snapshots)));
+        assert!(Arc::ptr_eq(&of_photos, &look.photos(&more, SIZE, 1.0)));
     }
 }

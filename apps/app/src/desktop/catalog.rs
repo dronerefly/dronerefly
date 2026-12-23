@@ -16,6 +16,7 @@ pub const CATALOG: [(&str, &[Pane]); 6] = [
             Pane::Sticks,
             Pane::Proximity,
             Pane::Events,
+            Pane::Snapshots,
             Pane::Details,
             Pane::Frames,
         ],

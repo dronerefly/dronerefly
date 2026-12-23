@@ -28,7 +28,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use dronerefly_flight_map::{Flown, Look, Photos, Pose, Shot};
+use dronerefly_flight_map::{Flown, Look, Photos, Pose, Shot, Taken};
 use dronerefly_map::camera::TOP;
 use dronerefly_map::geo::Local;
 use dronerefly_map::globe;
@@ -107,8 +107,8 @@ pub struct SceneView {
     /// How much the curtain under the track shows, from 0 to 1: it fades out on the way to
     /// the pilot's place, where it would stand between the pilot and the aircraft
     curtained: f32,
-    /// The photos as last drawn sunk toward the land
-    sunk_shots: Option<Sunk>,
+    /// The photos and the snapshots as last drawn sunk toward the land
+    sunk_shots: [Option<Sunk>; 2],
     /// The flight's models, in the theme's colors they were made in
     models: Look,
     /// The light the user chose, and the light it gave in the last frame
@@ -141,7 +141,7 @@ impl SceneView {
             mode: MapCamera::default(),
             fit: false,
             outside: 1.0,
-            sunk_shots: None,
+            sunk_shots: [None, None],
             models: Look::new(look::colors(), Airframe::Quad),
             curtained: 1.0,
             lighting: Lighting::default(),
@@ -209,15 +209,16 @@ impl SceneView {
         self.map.show_buildings(shown);
     }
 
-    /// The photos sunk toward the land under them as the flight is, `risen` from 0 on it to 1
+    /// The photos, or the snapshots, sunk toward the land under them as the flight is, `risen` from 0 on it to 1
     /// at their heights: the same ones while they stand as high, so that the scene is drawn
     /// again only as they move
-    fn sunk_shots(&mut self, shots: Arc<[Shot]>, risen: f32) -> Arc<[Shot]> {
+    fn sunk_shots(&mut self, taken: Taken, shots: Arc<[Shot]>, risen: f32) -> Arc<[Shot]> {
+        let kept = &mut self.sunk_shots[taken as usize];
         if risen >= 1.0 {
-            self.sunk_shots = None;
+            *kept = None;
             return shots;
         }
-        if let Some((of, at, sunk)) = &self.sunk_shots {
+        if let Some((of, at, sunk)) = kept {
             if Arc::ptr_eq(of, &shots) && *at == risen {
                 return sunk.clone();
             }
@@ -233,7 +234,7 @@ impl SceneView {
                 ..*shot
             })
             .collect();
-        self.sunk_shots = Some((shots, risen, sunk.clone()));
+        *kept = Some((shots, risen, sunk.clone()));
         sunk
     }
 
@@ -399,12 +400,23 @@ pub struct Input<'a> {
     pub camera: bool,
     /// The photos taken, as pinholes, near enough only
     pub photos: bool,
+    /// The images the log holds, as pinholes of another color
+    pub snapshots: bool,
 }
 
-/// Draws the scene in `rect`: the map, and the flight over it when there is one; gives the time
-/// of the track's point the user clicked
+/// What the pointer is on over the track, by its time
+#[derive(Default)]
+pub struct Pointed {
+    /// The point of the track the user clicked, or the photo or the snapshot
+    pub clicked: Option<f64>,
+    /// The snapshot under the pointer
+    pub snapshot: Option<f64>,
+}
+
+/// Draws the scene in `rect`: the map, and the flight over it when there is one; gives what
+/// the pointer is on
 #[profiling::function]
-pub fn ui(ui: &mut Ui, view: &mut SceneView, rect: Rect, input: &Input) -> Option<f64> {
+pub fn ui(ui: &mut Ui, view: &mut SceneView, rect: Rect, input: &Input) -> Pointed {
     let same = match (&view.opened, input.flight) {
         (Some(a), Some(b)) => Arc::ptr_eq(a, b),
         (None, None) => true,
@@ -428,9 +440,9 @@ pub fn ui(ui: &mut Ui, view: &mut SceneView, rect: Rect, input: &Input) -> Optio
         response: &response,
         painter: &painter,
     };
-    let picked = draw(ui, view, flight.as_mut(), input, &gestures, &on);
+    let pointed = draw(ui, view, flight.as_mut(), input, &gestures, &on);
     view.flight = flight;
-    picked
+    pointed.unwrap_or_default()
 }
 
 /// Where the scene is drawn in the host's frame
@@ -440,7 +452,7 @@ struct On<'a> {
     painter: &'a egui::Painter,
 }
 
-/// Draws the map and the flight over it; gives the time of the track's point the user clicked.
+/// Draws the map and the flight over it; gives what the pointer is on.
 /// The camera moves from `gestures` alone: egui is asked nothing of what the user did but what
 /// was clicked, once all is drawn.
 fn draw(
@@ -450,7 +462,7 @@ fn draw(
     input: &Input,
     gestures: &Gestures,
     on: &On,
-) -> Option<f64> {
+) -> Option<Pointed> {
     let On {
         rect,
         response,
@@ -496,12 +508,19 @@ fn draw(
         profiling::scope!("track");
         flight.track(view.map.store(), input.path_key, input.path)
     });
-    let shots = flight
-        .as_mut()
-        .zip(track.as_ref())
-        .filter(|_| input.photos)
-        .map(|(flight, track)| flight.shots(view.map.store(), track))
-        .filter(|shots| !shots.is_empty());
+    let mut shots: Vec<(Taken, Arc<[Shot]>)> = Vec::new();
+    if let (Some(flight), Some(track)) = (&mut flight, &track) {
+        for taken in Taken::ALL {
+            let drawn = match taken {
+                Taken::Photo => input.photos,
+                Taken::Snapshot => input.snapshots,
+            };
+            if drawn {
+                shots.push((taken, flight.shots(view.map.store(), track, taken)));
+            }
+        }
+        shots.retain(|(_, shots)| !shots.is_empty());
+    }
     let flight = flight.map(|flight| &*flight);
     let farthest = view.map.farthest();
     // The land under a point of the view, from its tiles: none where it isn't there yet
@@ -649,7 +668,6 @@ fn draw(
         pose.position[2] = sink(pose.position[2], pose.floor, stands);
         pose
     };
-    let shots = shots.map(|shots| view.sunk_shots(shots, stands));
 
     // From the aircraft, the view as from its camera: no track
     let shown = if inside {
@@ -657,25 +675,26 @@ fn draw(
     } else {
         input.shown
     };
-    // The photos the track shows, the last one taken in full; none from the
-    // aircraft's own camera
-    let photos = shots.filter(|_| !inside).map(|shots| {
-        let range = captures::shown(&shots, shown);
-        Photos {
-            last: captures::last(&shots, &range, input.playhead),
-            shown: range,
-            shots,
-        }
-    });
-    // Near, or the photos far apart; never on the globe
-    let pinholes = on_globe <= 0.0
-        && photos.as_ref().is_some_and(|photos| {
-            captures::pinholes(
-                &photos.shots,
-                &photos.shown,
-                camera.meters_per_point(size.y),
-            )
-        });
+    // The photos the track shows and the snapshots, the last one of each in full; none from the
+    // aircraft's own camera. Near, or far apart; never on the globe.
+    let photos: Vec<Photos> = shots
+        .into_iter()
+        .filter(|_| !inside && on_globe <= 0.0)
+        .map(|(taken, shots)| {
+            let shots = view.sunk_shots(taken, shots, stands);
+            let range = captures::shown(&shots, shown);
+            Photos {
+                taken,
+                last: captures::last(&shots, &range, input.playhead),
+                shown: range,
+                shots,
+            }
+        })
+        .filter(|photos| {
+            let scale = camera.meters_per_point(size.y);
+            captures::pinholes(&photos.shots, &photos.shown, scale)
+        })
+        .collect();
     // The flight's models, in the frame of its track: the photos as pinholes first, under the
     // home point and the aircraft. From the pilot's eyes, at their sizes.
     let airframe = flight.map_or(Airframe::Quad, |flight| flight.log.airframe());
@@ -685,41 +704,42 @@ fn draw(
     let model_pixels = look::MODEL_POINTS * pixels_per_point;
     let real = (view.mode == MapCamera::Pilot).then_some(AIRCRAFT_WIDTH);
     let model_size = look::size(model_pixels, real);
-    let models: Vec<ModelLayer> = track
-        .iter()
-        .flat_map(|track| {
-            let photos = photos
-                .as_ref()
-                .filter(|_| pinholes)
-                .map(|photos| view.models.photos(photos, model_size, outside));
-            let home = home.map(|at| view.models.home(at, model_pixels));
-            // Not in its own camera's view, fading as the view goes there; its camera's
-            // pinhole with the camera
-            let aircraft = pose.filter(|_| !inside).map(|mut pose| {
-                if !input.camera {
-                    pose.gimbal = None;
-                }
-                let mut model = view.models.aircraft(&sunk(pose), model_size);
-                if outside < 1.0 {
-                    model.look = match model.look {
-                        ModelLook::Ghost(opacity) => ModelLook::Ghost(opacity * outside),
-                        _ => ModelLook::Faded(outside),
-                    };
-                    if let Some(stem) = &mut model.stem {
-                        stem.color[3] = (f32::from(stem.color[3]) * outside) as u8;
-                    }
-                }
-                model
-            });
-            let flight: Arc<[Model]> = home.into_iter().chain(aircraft).collect();
-            photos
-                .into_iter()
-                .chain((!flight.is_empty()).then_some(flight))
-                .map(|models| ModelLayer {
-                    origin: track.origin,
-                    models,
-                })
+    let pinholes: Vec<(Photos, ModelLayer)> = photos
+        .into_iter()
+        .filter_map(|photos| {
+            let origin = track.as_ref()?.origin;
+            let models = view.models.photos(&photos, model_size, outside);
+            Some((photos, ModelLayer { origin, models }))
         })
+        .collect();
+    let models = track.iter().filter_map(|track| {
+        let home = home.map(|at| view.models.home(at, model_pixels));
+        // Not in its own camera's view, fading as the view goes there; its camera's
+        // pinhole with the camera
+        let aircraft = pose.filter(|_| !inside).map(|mut pose| {
+            if !input.camera {
+                pose.gimbal = None;
+            }
+            let mut model = view.models.aircraft(&sunk(pose), model_size);
+            if outside < 1.0 {
+                model.look = match model.look {
+                    ModelLook::Ghost(opacity) => ModelLook::Ghost(opacity * outside),
+                    _ => ModelLook::Faded(outside),
+                };
+                if let Some(stem) = &mut model.stem {
+                    stem.color[3] = (f32::from(stem.color[3]) * outside) as u8;
+                }
+            }
+            model
+        });
+        let flight: Arc<[Model]> = home.into_iter().chain(aircraft).collect();
+        (!flight.is_empty()).then_some(ModelLayer {
+            origin: track.origin,
+            models: flight,
+        })
+    });
+    let models = (pinholes.iter().map(|(_, layer)| layer.clone()))
+        .chain(models)
         .collect();
     // The track, sunk onto the land seen from the top, without its curtain from the aircraft's
     // own camera
@@ -741,10 +761,8 @@ fn draw(
             },
         })
         .collect();
-    // What a click picks, as the frame draws it: the photos' pinholes, the first of the models
-    // when there are any, and the track
-    let pinholes = models.first().filter(|_| pinholes && photos.is_some());
-    let picking = (pinholes.cloned(), lines.first().cloned());
+    // What a click picks, as the frame draws it: the pinholes, and the track
+    let track_line = lines.first().cloned();
     frame.lines = lines;
     frame.models = models;
     painter.add(egui_wgpu::Callback::new_paint_callback(
@@ -766,9 +784,8 @@ fn draw(
     }
 
     // How many photos the series have, by their pinholes
-    let series = photos.as_ref().zip(picking.1.as_ref());
-    if let Some((photos, track)) = series.filter(|_| picking.0.is_some()) {
-        let place = local.place(&track.line.origin);
+    for (photos, layer) in &pinholes {
+        let place = local.place(&layer.origin);
         let placed = |position| place.apply(position);
         overlay::series(painter, rect, &projector, photos, placed);
     }
@@ -818,24 +835,28 @@ fn draw(
         .interact_pointer_pos()
         .filter(|_| response.clicked());
     let hover = response.hover_pos().filter(|_| !response.dragged());
-    let (pinholes, track) = picking;
-    let track = track?;
-    // A photo first, then the track around it
-    let picked = |at: Pos2| {
+    let track = track_line?;
+    // The snapshots first, drawn over the photos, then the track around them
+    let captured = |at: Pos2| {
         let at = (at - rect.min).into();
-        photos
-            .as_ref()
-            .zip(pinholes.as_ref())
-            .and_then(|(photos, pinholes)| captures::pick(&projector, photos, pinholes, at))
-            .or_else(|| overlay::pick(&projector, &track, at))
+        pinholes.iter().rev().find_map(|(photos, layer)| {
+            Some((photos.taken, captures::pick(&projector, photos, layer, at)?))
+        })
     };
-    if let Some(at) = pointer {
-        return picked(at);
-    }
+    let picked = |at: Pos2| {
+        let captured = captured(at).map(|(_, t)| t);
+        captured.or_else(|| overlay::pick(&projector, &track, (at - rect.min).into()))
+    };
     if hover.and_then(picked).is_some() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    None
+    Some(Pointed {
+        clicked: pointer.and_then(picked),
+        snapshot: hover
+            .and_then(captured)
+            .filter(|(taken, _)| *taken == Taken::Snapshot)
+            .map(|(_, t)| t),
+    })
 }
 
 /// Draws the scene's image in `prepare`, then copies it into egui's frame in `paint`
@@ -923,11 +944,20 @@ mod tests {
             attitude: [0.0; 3],
             photos: 1,
         }]);
-        assert!(Arc::ptr_eq(&view.sunk_shots(shots.clone(), 1.0), &shots));
-        let flat = view.sunk_shots(shots.clone(), 0.0);
+        assert!(Arc::ptr_eq(
+            &view.sunk_shots(Taken::Photo, shots.clone(), 1.0),
+            &shots
+        ));
+        let flat = view.sunk_shots(Taken::Photo, shots.clone(), 0.0);
         assert_eq!(flat[0].position, [1.0, 2.0, 500.0]);
-        assert!(Arc::ptr_eq(&view.sunk_shots(shots.clone(), 0.0), &flat));
-        assert_eq!(view.sunk_shots(shots, 0.5)[0].position[2], 550.0);
+        assert!(Arc::ptr_eq(
+            &view.sunk_shots(Taken::Photo, shots.clone(), 0.0),
+            &flat
+        ));
+        assert_eq!(
+            view.sunk_shots(Taken::Photo, shots, 0.5)[0].position[2],
+            550.0
+        );
     }
 
     #[test]

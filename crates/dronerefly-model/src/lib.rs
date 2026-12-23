@@ -311,6 +311,7 @@ impl FlightLog {
             streams: &streams,
             airborne: airborne.as_deref(),
             events: &events,
+            media: &media,
             end,
             app: meta.source.recorded_by == Some(RecordedBy::App),
         });
@@ -453,10 +454,16 @@ impl FlightLog {
         &self.media
     }
 
-    /// Takes the images out, as a log without any
+    /// Takes the images out, and their events, as a log without any
     pub fn leave_out_media(&mut self) {
         self.media.clear();
         self.streams.remove(Channel::Media);
+        self.events.retain(|e| e.kind != EventKind::Snapshot);
+        self.streams.remove(Channel::Events);
+        if !self.events.is_empty() {
+            let records = Records::from_events(&self.events);
+            self.streams.push(Stream::records(Channel::Events, records));
+        }
     }
 
     /// Seconds from time 0, the first record, to the last
@@ -1155,6 +1162,46 @@ mod tests {
         assert_eq!(photos(None), 1);
         assert_eq!(photos(Some(0)), 1);
         assert_eq!(photos(Some(488)), 488);
+    }
+
+    #[test]
+    fn an_image_is_an_event_when_its_time_is_known() {
+        let image = |t: f64, time: MediaTime| Media {
+            t,
+            time,
+            kind: MediaKind::Snapshot,
+            mime: "image/jpeg".into(),
+            width: None,
+            height: None,
+            latitude: None,
+            longitude: None,
+            data: [1].into(),
+        };
+        let mut data = FlightData::from_frames(
+            LogMeta::default(),
+            Frames {
+                t: vec![0.0, 100.0],
+                series: [(Channel::HorizontalSpeed, Series::F32(vec![0.0; 2]))].into(),
+                ..Frames::default()
+            },
+        );
+        data.push_media(vec![
+            image(10.0, MediaTime::Taken),
+            image(100.0, MediaTime::Written),
+        ]);
+        let snapshots = |log: &FlightLog| -> Vec<f64> {
+            let events = log.events().iter();
+            let snapshots = events.filter(|e| e.kind == EventKind::Snapshot);
+            snapshots.map(|e| e.t).collect()
+        };
+        let mut log = FlightLog::new(data);
+        assert_eq!(snapshots(&log), [10.0]);
+        // No photo of the camera, and found again rather than twice
+        assert_eq!(log.summary.photos, 0);
+        assert_eq!(snapshots(&FlightLog::new(log.data())), [10.0]);
+        log.leave_out_media();
+        assert!(snapshots(&log).is_empty());
+        assert!(log.data().stream(Channel::Media).is_none());
     }
 
     #[test]

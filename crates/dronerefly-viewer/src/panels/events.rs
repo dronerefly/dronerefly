@@ -139,6 +139,7 @@ pub fn kind_label(kind: EventKind) -> &'static str {
     match kind {
         EventKind::Message => "Message",
         EventKind::Photo => "Photo",
+        EventKind::Snapshot => "Snapshot",
         EventKind::VideoStart => "Video started",
         EventKind::VideoStop => "Video stopped",
         EventKind::Takeoff => "Takeoff",

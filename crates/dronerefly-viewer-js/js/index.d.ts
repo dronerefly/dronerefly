@@ -223,6 +223,8 @@ export type MapScene = {
   /** The camera at the playhead, and whether it records */
   camera?: boolean;
   photos?: boolean;
+  /** The images the log holds, where they were taken */
+  snapshots?: boolean;
   obstacles?: boolean;
   traffic?: boolean;
 };

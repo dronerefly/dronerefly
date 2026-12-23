@@ -123,6 +123,8 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - App of the flight: DJI Pilot and the other DJI apps are named in the details, and the DJI logs of other apps, such as Dronelink, are told as those of a third-party app
 - Distance flown: found from the positions where they show that the speed is wrong, as on an aircraft carried by the wind, in the flights whose log doesn't tell it
 - Images of the log: those some DJI logs hold, what the pilot saw on the screen, are kept in the `.refly` files, each at the time it was taken when its position tells it; the settings leave them out of the exports
+- Snapshots: a panel of the images of the log, under the details of the flight when it has some, the last one taken at the playhead lit; a click goes to when it was taken, a double click or its button shows it large, with the arrows to go from one to the next and a button to save it; those whose time is unknown come last
+- Snapshots on the map and among the events: a pink pinhole where each was taken, aimed as the camera was, with the image by the pointer on hover and a click to go there, hidden from the map's layers; those whose time is unknown are in neither
 - Flight files: a flight exports whole to a `.refly` file, which opens again like a log without a DJI key, and which the tools that read Parquet read too; without its serial numbers when they are hidden
 - Layers of the map: what the open flight has nothing to show for, such as the photos or the air traffic, is faded with the reason on hover; its switch keeps what the map asks for the next flights
 - Panels: each keeps its own options, what a map shows, the lines hidden in a chart, the columns of the frames, which go with it to another tab; one added starts from the last choice
@@ -168,3 +170,4 @@ All notable changes to DroneRefly are documented in this file. The app has its o
 - Web: example flights on the empty screen, in the foothills, the mountains and the plains of Colorado, a card each with a picture of its map, the place, the aircraft, the duration and the distance; a click opens one, and the page's address links to it
 - Web: exports download at once, with no dialog in between
 - Details: the last position of the log, to search for a drone that did not come back, and a button to copy it, as the takeoff and home positions
+- A file the app can't open: the dialog names it over the list of the logs that open and their extensions, as on the empty screen, in place of a paragraph of them

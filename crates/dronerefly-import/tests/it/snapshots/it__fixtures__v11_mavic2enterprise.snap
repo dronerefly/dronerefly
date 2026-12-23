@@ -6,6 +6,7 @@ expression: digest(& import(stringify! (v11_mavic2enterprise)))
   "events": {
     "landings": 1,
     "photos": 0,
+    "snapshots": 0,
     "takeoffs": 1,
     "tips": 0,
     "videos": 1,

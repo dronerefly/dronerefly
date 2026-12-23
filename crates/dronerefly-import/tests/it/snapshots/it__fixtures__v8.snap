@@ -6,6 +6,7 @@ expression: digest(& import(stringify! (v8)))
   "events": {
     "landings": 0,
     "photos": 0,
+    "snapshots": 4,
     "takeoffs": 1,
     "tips": 0,
     "videos": 4,

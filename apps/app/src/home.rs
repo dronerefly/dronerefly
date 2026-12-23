@@ -40,6 +40,36 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
         .show(ui, |ui| welcome(app, ui));
 }
 
+/// The height of the logs the app opens, in `columns`
+pub fn formats_height(columns: usize) -> f32 {
+    OPENS.len().div_ceil(columns) as f32 * OPENS_ROW
+}
+
+/// The logs the app opens over the width of `rect`, in `columns` with `gap` between two
+pub fn formats(painter: &egui::Painter, rect: Rect, columns: usize, gap: f32) {
+    let rows = OPENS.len().div_ceil(columns);
+    let width = (rect.width() + gap) / columns as f32 - gap;
+    for (i, (maker, extensions)) in OPENS.into_iter().enumerate() {
+        let (column, row) = (i / rows, i % rows);
+        let place = Vec2::new(column as f32 * (width + gap), row as f32 * OPENS_ROW);
+        let row = Rect::from_min_size(rect.min + place, Vec2::new(width, OPENS_ROW));
+        painter.text(
+            row.left_center(),
+            Align2::LEFT_CENTER,
+            maker,
+            theme::body(13.5),
+            theme::ink_2(),
+        );
+        painter.text(
+            row.right_center(),
+            Align2::RIGHT_CENTER,
+            extensions,
+            theme::mono(12.5),
+            theme::ink_3(),
+        );
+    }
+}
+
 /// The first log being opened, in the place of what the app opens; false when none is
 pub fn first_loading(app: &mut ViewerApp, ui: &mut Ui) -> bool {
     if let Some(loading) = app.loading.clone() {
@@ -83,10 +113,9 @@ fn welcome(app: &mut ViewerApp, ui: &mut Ui) {
     } else {
         1
     };
-    let rows = OPENS.len().div_ceil(columns);
     let grid = Vec2::new(
         columns as f32 * OPENS_COLUMN + (columns - 1) as f32 * OPENS_GAP,
-        rows as f32 * OPENS_ROW,
+        formats_height(columns),
     );
     let (logo, title, subtitle, button) = (64.0, 26.0, 20.0, theme::CONTROL_HEIGHT);
     let height = logo + 18.0 + title + 4.0 + subtitle + 28.0 + grid.y + 28.0 + button;
@@ -122,28 +151,8 @@ fn welcome(app: &mut ViewerApp, ui: &mut Ui) {
     y += subtitle + 28.0;
 
     let left = center_x - grid.x / 2.0;
-    for (i, (maker, extensions)) in OPENS.into_iter().enumerate() {
-        let (column, row) = (i / rows, i % rows);
-        let x = left + column as f32 * (OPENS_COLUMN + OPENS_GAP);
-        let row = Rect::from_min_size(
-            egui::pos2(x, y + row as f32 * OPENS_ROW),
-            Vec2::new(OPENS_COLUMN, OPENS_ROW),
-        );
-        painter.text(
-            row.left_center(),
-            Align2::LEFT_CENTER,
-            maker,
-            theme::body(13.5),
-            theme::ink_2(),
-        );
-        painter.text(
-            row.right_center(),
-            Align2::RIGHT_CENTER,
-            extensions,
-            theme::mono(12.5),
-            theme::ink_3(),
-        );
-    }
+    let place = Rect::from_min_size(egui::pos2(left, y), grid);
+    formats(&painter, place, columns, OPENS_GAP);
     y += grid.y + 28.0;
 
     let button = Rect::from_center_size(

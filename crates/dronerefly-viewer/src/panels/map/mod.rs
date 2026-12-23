@@ -426,6 +426,7 @@ pub struct MapOverlays {
     pub sticks: bool,
     pub camera: bool,
     pub photos: bool,
+    pub snapshots: bool,
 }
 
 impl Default for MapOverlays {
@@ -445,6 +446,7 @@ impl Default for MapOverlays {
             sticks: true,
             camera: true,
             photos: true,
+            snapshots: true,
         }
     }
 }
@@ -479,6 +481,8 @@ pub struct MapView {
     pub camera: bool,
     /// The photos taken: pinholes where they were taken, but from far
     pub photos: bool,
+    /// The images the log holds: pinholes of another color where they were taken
+    pub snapshots: bool,
     /// The values of the telemetry under the map, in their order
     pub telemetry_values: Vec<MapValue>,
     /// Whether the menu of the telemetry's values is open, under its line of the layers' panel
@@ -516,6 +520,7 @@ impl MapView {
             traffic: true,
             camera: true,
             photos: true,
+            snapshots: true,
             telemetry_values: MapValue::defaults(),
             telemetry_open: false,
             scene,
@@ -571,6 +576,7 @@ impl MapView {
             sticks: self.sticks,
             camera: self.camera,
             photos: self.photos,
+            snapshots: self.snapshots,
         }
     }
 
@@ -594,6 +600,7 @@ impl MapView {
         self.sticks = overlays.sticks;
         self.camera = overlays.camera;
         self.photos = overlays.photos;
+        self.snapshots = overlays.snapshots;
     }
 
     /// How the 3D map's camera moves with the aircraft
@@ -953,7 +960,7 @@ fn lerp(a: Color32, b: Color32, f: f32) -> Color32 {
     Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
 }
 
-/// The map pane, edge to edge
+/// The map pane, edge to edge; gives the time of the snapshot under the pointer
 #[profiling::function]
 pub fn ui(
     ui: &mut Ui,
@@ -963,10 +970,8 @@ pub fn ui(
     units: Units,
     stick_mode: crate::panels::sticks::StickMode,
     calls: &mut Vec<Call>,
-) {
-    let Some(flight) = session.flight() else {
-        return;
-    };
+) -> Option<f64> {
+    let flight = session.flight()?;
     view.stick_mode = stick_mode;
     // Made again when the ground's channels come: more to color it by
     let stale = !view.track.as_ref().is_some_and(|track| {
@@ -986,12 +991,13 @@ pub fn ui(
         egui::Theme::Dark
     };
     theme::drawn_in(ui, land, |ui| {
-        draw_scene(ui, view, session, units, rect, calls);
+        let snapshot = draw_scene(ui, view, session, units, rect, calls);
         chrome::chrome(ui, view, session, ground, units, rect);
-    });
+        snapshot
+    })
 }
 
-/// The scene in the map's rectangle
+/// The scene in the map's rectangle; gives the time of the snapshot under the pointer
 fn draw_scene(
     ui: &mut Ui,
     view: &mut MapView,
@@ -999,10 +1005,8 @@ fn draw_scene(
     units: Units,
     rect: Rect,
     calls: &mut Vec<Call>,
-) {
-    let (Some(flight), Some(track)) = (session.flight(), view.track.as_ref()) else {
-        return;
-    };
+) -> Option<f64> {
+    let (flight, track) = session.flight().zip(view.track.as_ref())?;
     let playhead = session.playhead();
     let path = || -> Vec<dronerefly_map::PathPoint> {
         track
@@ -1048,11 +1052,13 @@ fn draw_scene(
         traffic: (view.traffic && !flight.traffic().is_empty()).then_some(units),
         camera: view.camera,
         photos: view.photos,
+        snapshots: view.snapshots,
     };
-    let seek = scene::ui(ui, &mut view.scene, rect, &input);
-    if let Some(t) = seek {
+    let pointed = scene::ui(ui, &mut view.scene, rect, &input);
+    if let Some(t) = pointed.clicked {
         calls.push(Call::new("playback_seek", json!({ "t": t })));
     }
+    pointed.snapshot
 }
 
 #[cfg(test)]

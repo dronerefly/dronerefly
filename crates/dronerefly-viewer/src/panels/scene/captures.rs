@@ -116,6 +116,7 @@ mod tests {
 
     #[test]
     fn a_click_picks_the_photo_of_the_pinhole_it_is_on() {
+        use dronerefly_flight_map::Taken;
         use dronerefly_map::camera::OrbitCamera;
         use dronerefly_map::geo::Local;
         use dronerefly_map::globe::Globe;
@@ -127,6 +128,7 @@ mod tests {
             shot.position = [i as f32 * 100.0, 0.0, 0.0];
         }
         let photos = Photos {
+            taken: Taken::Photo,
             shots: shots.into(),
             shown: 1..4,
             last: Some(2),

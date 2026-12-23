@@ -282,7 +282,7 @@ mod tests {
         show(&mut tree, Some(group), |pane| pane != Pane::Map);
         assert!(shown(&tree).contains(&Pane::Details));
         show(&mut tree, None, |_| true);
-        assert_eq!(shown(&tree).len(), 4);
+        assert_eq!(shown(&tree).len(), 5);
     }
 
     #[test]

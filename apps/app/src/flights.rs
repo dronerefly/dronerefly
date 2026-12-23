@@ -17,8 +17,17 @@ pub enum Opened {
     Waiting(Option<String>),
 }
 
-/// Imports a log, off the UI thread, with its local time. The error is for people.
-pub async fn open(source: &Source, keychains: &dyn KeychainProvider) -> Result<Opened, String> {
+/// Why a log didn't open
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failed {
+    /// The file of this name is of none of the formats the app opens
+    UnknownFormat(String),
+    /// Anything else, in words for people
+    Other(String),
+}
+
+/// Imports a log, off the UI thread, with its local time
+pub async fn open(source: &Source, keychains: &dyn KeychainProvider) -> Result<Opened, Failed> {
     match dronerefly_convert::open(source, keychains).await {
         Ok(mut flight) => {
             if needs_local_time(&flight) {
@@ -31,7 +40,8 @@ pub async fn open(source: &Source, keychains: &dyn KeychainProvider) -> Result<O
         Err(error) => match error.code {
             ErrorCode::KeychainsNeeded => Ok(Opened::Waiting(None)),
             ErrorCode::KeychainsFailed => Ok(Opened::Waiting(Some(error.message))),
-            _ => Err(error.message),
+            ErrorCode::UnknownFormat => Err(Failed::UnknownFormat(source.name.clone())),
+            _ => Err(Failed::Other(error.message)),
         },
     }
 }
@@ -124,16 +134,13 @@ mod tests {
     }
 
     #[test]
-    fn a_file_of_no_known_format_is_told_with_those_known() {
+    fn a_file_of_no_known_format_is_told_by_its_name() {
         let notes = Source {
             name: "notes.md".to_owned(),
             bytes: b"# Notes".to_vec(),
         };
         let error = block_on(open(&notes, &NoKeychains)).err().unwrap();
-        assert!(
-            error.contains("notes.md") && error.contains(".refly"),
-            "{error}"
-        );
+        assert_eq!(error, Failed::UnknownFormat("notes.md".to_owned()));
     }
 
     #[test]

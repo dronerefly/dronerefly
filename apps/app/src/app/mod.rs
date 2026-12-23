@@ -17,6 +17,7 @@ use serde_json::json;
 
 use crate::content::{Content, State};
 use crate::dialogs::settings::{Action, KeyState, Settings};
+use crate::flights::Failed;
 use crate::platform::files;
 use crate::platform::key::{self, Key};
 use crate::workspaces::Action as WorkspaceAction;
@@ -32,7 +33,7 @@ pub enum Done {
     /// A dropped file, or one given at launch or by the page's address, was read, for the load of this id
     Read(u64, Result<Source, String>),
     /// A log was imported, or not, for the load of this id
-    Opened(u64, Source, Result<flights::Opened, String>),
+    Opened(u64, Source, Result<flights::Opened, Failed>),
     KeyLoaded(Result<Option<Key>, String>),
     /// What DJI said of a key typed, before it is kept
     KeyChecked(String, key::Check),
@@ -115,10 +116,12 @@ pub struct ViewerApp {
     #[cfg(target_arch = "wasm32")]
     pub examples: crate::examples::Examples,
     /// Why the last log didn't open, in a dialog until read
-    pub open_failed: Option<String>,
+    pub open_failed: Option<Failed>,
     jobs: Jobs<Done>,
     /// Where to put the playhead once the flight is open
     open_at: Option<f64>,
+    /// The image to show large once a flight is open, by its place in the snapshots
+    open_snapshot: Option<usize>,
     /// The file name of the open flight's log
     flight_name: Option<String>,
     /// The window's title, set when it changes
@@ -183,6 +186,7 @@ impl ViewerApp {
             open_failed: None,
             jobs: Jobs::new(&cc.egui_ctx),
             open_at: None,
+            open_snapshot: None,
             flight_name: None,
             window_title: String::new(),
             save_now: false,
@@ -286,7 +290,7 @@ impl ViewerApp {
     fn open_linked(&mut self) {
         match files::linked() {
             Some(Ok(link)) => self.open_link(link),
-            Some(Err(error)) => self.open_failed = Some(error),
+            Some(Err(error)) => self.open_failed = Some(Failed::Other(error)),
             None => {}
         }
     }
@@ -434,7 +438,7 @@ impl ViewerApp {
         });
     }
 
-    fn opened(&mut self, source: Source, opened: Result<flights::Opened, String>) {
+    fn opened(&mut self, source: Source, opened: Result<flights::Opened, Failed>) {
         #[cfg(target_arch = "wasm32")]
         let link = self.loading.take().and_then(|loading| loading.link);
         self.loading = None;
@@ -444,17 +448,20 @@ impl ViewerApp {
                 files::show_link(link.as_deref());
                 self.content.viewer.session.set_flight(flight);
                 self.flight_name = Some(source.name);
+                if let Some(place) = self.open_snapshot.take() {
+                    self.content.viewer.enlarge_snapshot(place);
+                }
                 if let Some(t) = self.open_at.take() {
                     self.dispatch(Call::new("playback_seek", json!({ "t": t })));
                 }
             }
             // Nothing the user can set: the server has the key
             Ok(flights::Opened::Waiting(_)) if !key::OWN => {
-                self.open_failed = Some(
+                self.open_failed = Some(Failed::Other(
                     "This log is encrypted, and its keys couldn't be fetched from DJI. Try again \
                      later."
                         .to_owned(),
-                );
+                ));
             }
             // A log waiting for its keys: a dialog says why, and leads to the key
             Ok(flights::Opened::Waiting(why)) => match self.key {
@@ -493,7 +500,7 @@ impl ViewerApp {
             }
             Ok(Done::Read(_, Err(error))) => {
                 self.loading = None;
-                self.open_failed = Some(error);
+                self.open_failed = Some(Failed::Other(error));
             }
             Err(error) => {
                 self.loading = None;
@@ -751,6 +758,14 @@ impl eframe::App for ViewerApp {
                 }),
                 Event::CurveExportRequested { name, csv } => {
                     let save = files::save(name, "Curve", "csv", csv.into_bytes());
+                    self.jobs.spawn(async move { Done::Exported(save.await) });
+                }
+                Event::ImageExportRequested {
+                    name,
+                    extension,
+                    bytes,
+                } => {
+                    let save = files::save(name, "Image", extension, bytes.to_vec());
                     self.jobs.spawn(async move { Done::Exported(save.await) });
                 }
                 Event::CurveImportRequested => {

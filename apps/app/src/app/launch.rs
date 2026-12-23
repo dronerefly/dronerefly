@@ -141,7 +141,8 @@ pub fn state(mut state: State) -> State {
 
 impl ViewerApp {
     /// `VIEWER_OPEN` (a log), `VIEWER_AT` (seconds), `VIEWER_ZOOM` (the map nearer or farther
-    /// by a factor), `VIEWER_PLAY` (seconds of playback before the shot), `VIEWER_SETTINGS`
+    /// by a factor), `VIEWER_SNAPSHOT` (an image of the flight
+    /// shown large, from 0), `VIEWER_PLAY` (seconds of playback before the shot), `VIEWER_SETTINGS`
     /// (the settings open on `general`, `map` or `key`) and `VIEWER_SCREENSHOT` (a PNG, then
     /// quit): visual checks without a person
     pub fn launch_options(&mut self) {
@@ -155,6 +156,7 @@ impl ViewerApp {
             self.jobs.spawn(async move { Done::Read(id, read.await) });
         }
         self.open_at = var_os("VIEWER_AT").and_then(|t| t.to_str()?.parse().ok());
+        self.open_snapshot = var_os("VIEWER_SNAPSHOT").and_then(|n| n.to_str()?.parse().ok());
         if let Some(page) = var_os("VIEWER_SETTINGS") {
             self.settings.page = match page.to_str() {
                 Some("map") => crate::dialogs::settings::Page::Map,

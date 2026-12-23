@@ -6,6 +6,7 @@ expression: digest(& import(stringify! (v11_spark)))
   "events": {
     "landings": 1,
     "photos": 0,
+    "snapshots": 0,
     "takeoffs": 1,
     "tips": 1,
     "videos": 1,

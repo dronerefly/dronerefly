@@ -20,6 +20,7 @@ pub mod map;
 pub(crate) mod proximity;
 mod pyramid;
 pub(crate) mod scene;
+pub(crate) mod snapshots;
 mod states;
 pub(crate) mod sticks;
 pub(crate) mod tuning;
@@ -37,6 +38,8 @@ pub enum Pane {
     /// The obstacles around the aircraft, from above
     Proximity,
     Events,
+    /// The images the log holds
+    Snapshots,
     Details,
     /// The batteries' sections of the details, beside their charts
     BatteryDetails,
@@ -59,6 +62,7 @@ impl Pane {
             Pane::Sticks => "Sticks",
             Pane::Proximity => "Proximity",
             Pane::Events => "Events",
+            Pane::Snapshots => "Snapshots",
             Pane::Details => "Details",
             Pane::BatteryDetails => "Battery details",
             Pane::Frames => "Frames",
@@ -77,6 +81,7 @@ impl Pane {
             Pane::Sticks => Icon::Sticks,
             Pane::Proximity => Icon::Proximity,
             Pane::Events => Icon::List,
+            Pane::Snapshots => Icon::Image,
             Pane::Details => Icon::Info,
             Pane::BatteryDetails => Icon::Battery,
             Pane::Frames => Icon::Table,
@@ -94,6 +99,7 @@ impl Pane {
             Pane::Sticks => "sticks".into(),
             Pane::Proximity => "proximity".into(),
             Pane::Events => "events".into(),
+            Pane::Snapshots => "snapshots".into(),
             Pane::Details => "details".into(),
             Pane::BatteryDetails => "battery_details".into(),
             Pane::Frames => "frames".into(),
@@ -110,6 +116,7 @@ impl Pane {
             (Pane::Sticks, Some(flight)) => sticks::has_sticks(flight),
             (Pane::Proximity, Some(flight)) => proximity::has_obstacles(flight),
             (Pane::Map, Some(flight)) => has_positions(flight),
+            (Pane::Snapshots, Some(flight)) => !flight.media().is_empty(),
             (Pane::Attitude, Some(flight)) => [Angle::Roll, Angle::Pitch]
                 .into_iter()
                 .any(|angle| flight.has(Channel::Attitude(angle))),
@@ -134,6 +141,7 @@ impl From<String> for Pane {
             Pane::Sticks,
             Pane::Proximity,
             Pane::Events,
+            Pane::Snapshots,
             Pane::Details,
             Pane::BatteryDetails,
             Pane::Frames,

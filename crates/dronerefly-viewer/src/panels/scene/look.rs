@@ -15,6 +15,9 @@ pub(super) const MODEL_POINTS: f32 = 24.0;
 /// is red while it records and the photos in the accent
 pub(super) const WHITE: [u8; 4] = [0xf4, 0xf5, 0xf7, 0xff];
 
+/// The snapshots: a color of neither the track, the photos nor the camera
+const SNAPSHOT: Color32 = Color32::from_rgb(0xf0, 0x5a, 0xd2);
+
 fn rgba(color: Color32) -> [u8; 4] {
     color.to_srgba_unmultiplied()
 }
@@ -85,6 +88,7 @@ pub(super) fn colors() -> Colors {
         camera: WHITE,
         recording: rgba(theme::error()),
         photo: rgba(theme::accent()),
+        snapshot: rgba(SNAPSHOT),
         // Dark in both themes, as the track's edge
         home: rgba(theme::warning()),
         stem: [0xf4, 0xf5, 0xf7, 0xb0],

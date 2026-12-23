@@ -19,6 +19,7 @@ use crate::panels::map::{
     self, Lighting, MapCamera, MapChoices, MapOverlays, MapSources, Maps, Projection, TileServer,
 };
 use crate::panels::scene::platform::ViewerPlatform;
+use crate::panels::snapshots::SnapshotsView;
 use crate::panels::sticks::StickMode;
 use crate::panels::tuning;
 use crate::panels::{
@@ -133,6 +134,13 @@ pub enum Event {
         name: String,
         csv: String,
     },
+    /// The user asked for an image of the flight as a file, which the host saves: only with
+    /// [`ViewerOptions::export`]
+    ImageExportRequested {
+        name: String,
+        extension: &'static str,
+        bytes: std::sync::Arc<[u8]>,
+    },
     /// The user asked to put curves from files over a spectrum analyser: the host asks for the
     /// files and gives them to [`Viewer::import_curves`]. Only with [`ViewerOptions::export`]
     CurveImportRequested,
@@ -160,6 +168,8 @@ pub struct Viewer {
     importing: Option<(ViewId, bool)>,
     /// What the tables of the frames keep, by view
     frames: HashMap<ViewId, FramesView>,
+    /// The images of the flight, decoded
+    snapshots: SnapshotsView,
     /// The ground under the open flight, from the elevation tiles
     ground: Ground,
     /// What the views ask for, run once they are drawn
@@ -197,6 +207,7 @@ impl Viewer {
             analyser: AnalyserView::default(),
             importing: None,
             frames: HashMap::new(),
+            snapshots: SnapshotsView::new(ctx),
             ground: Ground::new(ViewerPlatform::of(ctx), elevation),
             calls: Vec::new(),
             changed: Vec::new(),
@@ -461,6 +472,9 @@ impl Viewer {
         if typing || self.session.flight().is_none() {
             return;
         }
+        if let Some(flight) = self.session.flight() {
+            self.snapshots.shortcuts(ctx, flight);
+        }
         // I and O: the selection's start and end at the playhead, again to take it off; what the
         // analyses work over
         for (key, start) in [(egui::Key::I, true), (egui::Key::O, false)] {
@@ -516,7 +530,7 @@ impl Viewer {
         if let (Pane::Map, Some(_), Some(map)) =
             (view.pane, self.session.flight(), self.maps.get_mut(id))
         {
-            map::ui(
+            let snapshot = map::ui(
                 ui,
                 map,
                 &self.session,
@@ -530,6 +544,9 @@ impl Viewer {
                 self.changed.push(id);
             }
             self.settings.map = self.maps.choices().clone();
+            if let Some((flight, t)) = self.session.flight().zip(snapshot) {
+                self.snapshots.preview(ui, flight, t);
+            }
             return;
         }
         // A chart runs closer to its panel's edges: its axes have room of their own
@@ -557,9 +574,11 @@ impl Viewer {
                 bottom: 4,
             },
             // A list scrolls to its panel's edges, its margin inside what scrolls
-            Pane::Events | Pane::Details | Pane::BatteryDetails | Pane::Frames => {
-                egui::Margin::ZERO
-            }
+            Pane::Events
+            | Pane::Snapshots
+            | Pane::Details
+            | Pane::BatteryDetails
+            | Pane::Frames => egui::Margin::ZERO,
             _ => egui::Margin::same(PANEL_MARGIN),
         };
         egui::Frame::new().inner_margin(margin).show(ui, |ui| {
@@ -646,6 +665,10 @@ impl Viewer {
                     self.settings.units,
                     &mut self.calls,
                 ),
+                (Pane::Snapshots, Some(flight)) => {
+                    self.snapshots
+                        .ui(ui, flight, self.session.playhead(), &mut self.calls)
+                }
                 (pane @ (Pane::Details | Pane::BatteryDetails), Some(flight)) => {
                     let part = match pane {
                         Pane::Details => details::Part::All,
@@ -701,10 +724,29 @@ impl Viewer {
     /// user changed
     pub fn end_views(&mut self) -> Vec<ViewId> {
         self.charts.end_frame(&self.ctx);
+        if let Some(flight) = self.session.flight() {
+            let save = self.snapshots.enlarged(&self.ctx, flight, self.export);
+            if let Some(save) = save {
+                self.events.push(Event::ImageExportRequested {
+                    name: save.name,
+                    extension: save.extension,
+                    bytes: save.bytes,
+                });
+                self.ctx.request_repaint();
+            }
+        }
         for call in std::mem::take(&mut self.calls) {
             self.run(call);
         }
         std::mem::take(&mut self.changed)
+    }
+
+    /// Shows an image of the flight large, over the app: that of a place in the panel of the
+    /// snapshots, from 0
+    pub fn enlarge_snapshot(&mut self, place: usize) {
+        if let Some(flight) = self.session.flight() {
+            self.snapshots.enlarge(flight, place);
+        }
     }
 
     /// The timeline: the playback controls and the time bar

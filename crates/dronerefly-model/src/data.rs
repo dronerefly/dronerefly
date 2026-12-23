@@ -280,6 +280,8 @@ pub enum EventKind {
     /// A text of the app for the pilot: its severity tells a tip from a warning
     Message,
     Photo,
+    /// An image the log holds, taken then
+    Snapshot,
     VideoStart,
     VideoStop,
     Takeoff,

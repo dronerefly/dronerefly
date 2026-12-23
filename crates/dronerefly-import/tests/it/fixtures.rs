@@ -46,6 +46,7 @@ fn digest(log: &FlightLog) -> Value {
             "tips": messages(Severity::Info),
             "warnings": messages(Severity::Warning),
             "photos": count(EventKind::Photo),
+            "snapshots": count(EventKind::Snapshot),
             "videos": count(EventKind::VideoStart),
             "takeoffs": count(EventKind::Takeoff),
             "landings": count(EventKind::Landing),

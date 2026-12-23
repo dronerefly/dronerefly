@@ -300,6 +300,7 @@ pub(crate) fn run_of(id: &str) -> Option<&'static Run> {
 const EVENT_KINDS: &[(&str, EventKind)] = &[
     ("message", EventKind::Message),
     ("photo", EventKind::Photo),
+    ("snapshot", EventKind::Snapshot),
     ("video_start", EventKind::VideoStart),
     ("video_stop", EventKind::VideoStop),
     ("takeoff", EventKind::Takeoff),

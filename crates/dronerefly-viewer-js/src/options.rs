@@ -296,6 +296,7 @@ fn read_map(overlays: &MapOverlays, choices: &MapChoices, wheel: Wheel) -> Value
             buildings: choices.buildings,
             camera: overlays.camera,
             photos: overlays.photos,
+            snapshots: overlays.snapshots,
             obstacles: overlays.obstacles,
             traffic: overlays.traffic,
         },
@@ -426,6 +427,7 @@ impl MapOptions {
             sticks: self.hud.sticks,
             camera: self.scene.camera,
             photos: self.scene.photos,
+            snapshots: self.scene.snapshots,
         };
         let choices = MapChoices {
             camera: self.camera.camera(),
@@ -495,6 +497,7 @@ struct MapScene {
     buildings: bool,
     camera: bool,
     photos: bool,
+    snapshots: bool,
     obstacles: bool,
     traffic: bool,
 }
@@ -863,7 +866,7 @@ mod tests {
         assert_eq!(
             read["scene"],
             json!({
-                "buildings": false, "camera": false, "photos": false, "obstacles": false, "traffic": false
+                "buildings": false, "camera": false, "photos": false, "snapshots": false, "obstacles": false, "traffic": false
             })
         );
         assert_eq!(read["telemetry"], json!(["wind", "height"]));

@@ -1,10 +1,24 @@
-//! The photos taken during a flight, where the aircraft was and where its camera looked.
+//! The photos taken during a flight, and the images its log holds, where the aircraft was and where its camera looked.
 
 use std::sync::Arc;
 
 use dronerefly_map::math::Vec3;
 
-/// A photo the camera took: where it was and where it looked, in radians
+/// What an image taken in flight is
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taken {
+    /// A photo of the camera
+    Photo,
+    /// An image the log holds
+    Snapshot,
+}
+
+impl Taken {
+    /// Those of a flight are drawn in this order
+    pub const ALL: [Taken; 2] = [Taken::Photo, Taken::Snapshot];
+}
+
+/// A photo the camera took, or a snapshot: where it was and where it looked, in radians
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shot {
     pub t: f64,
@@ -21,9 +35,10 @@ pub struct Shot {
     pub photos: u32,
 }
 
-/// The photos of a flight that show at a time
+/// The photos of a flight that show at a time, or its snapshots
 #[derive(Debug, Clone)]
 pub struct Photos {
+    pub taken: Taken,
     pub shots: Arc<[Shot]>,
     /// Those drawn: their indices in `shots`
     pub shown: std::ops::Range<usize>,
@@ -55,6 +70,7 @@ mod tests {
             photos: 1,
         };
         Photos {
+            taken: Taken::Photo,
             shots: (0..count).map(shot).collect(),
             shown,
             last,

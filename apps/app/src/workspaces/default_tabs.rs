@@ -134,7 +134,8 @@ impl DefaultTab {
         let charts = |list: &[charts::Chart]| list.iter().map(|&c| chart(c)).collect();
         match self {
             // The whole flight: the map, large, above the states and the events side by side,
-            // both in view; the details down the right side. The values at the playhead are
+            // both in view; the details down the right side, over the images of the logs that
+            // have some. The values at the playhead are
             // over the map; the charts are in the tabs of their subjects.
             DefaultTab::Flight | DefaultTab::FlightByAttitude => Node::row(
                 vec![
@@ -151,7 +152,10 @@ impl DefaultTab {
                         ],
                         &[2.5, 1.0],
                     ),
-                    Node::Panel(Pane::Details),
+                    Node::column(
+                        vec![Node::Panel(Pane::Details), Node::Panel(Pane::Snapshots)],
+                        &[2.0, 1.0],
+                    ),
                 ],
                 &[3.0, 1.0],
             ),
@@ -378,6 +382,7 @@ impl DefaultTab {
                 sticks: false,
                 camera: false,
                 photos: false,
+                snapshots: false,
                 ..all
             },
             DefaultTab::Data => map::MapOverlays {

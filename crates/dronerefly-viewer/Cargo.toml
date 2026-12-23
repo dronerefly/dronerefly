@@ -22,6 +22,7 @@ dronerefly-flight-map.workspace = true
 dronerefly-map.workspace = true
 dronerefly-map-text.workspace = true
 dronerefly-map-wgpu.workspace = true
+image.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
