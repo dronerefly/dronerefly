@@ -1,23 +1,29 @@
 //! The app around the viewer: the DJI key, the files, its jobs and what happens
 //! between frames. Drawing is in `shell.rs`.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod launch;
+#[cfg(not(target_arch = "wasm32"))]
+mod screenshot;
+
 use std::sync::Arc;
 
 use dronerefly_convert::{DjiApi, Export, Format, KeychainProvider, NoKeychains, Source};
 use dronerefly_session::{Call, Session};
 use dronerefly_viewer::jobs::{Ended, Jobs};
-#[cfg(not(target_arch = "wasm32"))]
-use dronerefly_viewer::panels::map::{MapSources, TileServer};
 use dronerefly_viewer::ui::widgets::Tone;
 use dronerefly_viewer::Event;
 use serde_json::json;
 
 use crate::content::{Content, State};
-use crate::key::{self, Key};
-use crate::settings::{Action, KeyState, Settings};
-#[cfg(any(test, not(target_arch = "wasm32")))]
-use crate::workspaces::{Tab, Workspaces};
-use crate::{files, flights, shell};
+use crate::dialogs::settings::{Action, KeyState, Settings};
+use crate::platform::files;
+use crate::platform::key::{self, Key};
+use crate::workspaces::Action as WorkspaceAction;
+use crate::{flights, shell};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use screenshot::screenshot_window;
 
 /// What a job brings back
 pub enum Done {
@@ -82,7 +88,7 @@ pub struct ViewerApp {
     pub desktop: crate::desktop::Desktop,
     pub phone: crate::phone::Phone,
     /// The top bar as the window's title bar
-    pub title_bar: crate::window::TitleBar,
+    pub title_bar: crate::platform::window::TitleBar,
     /// What runs now, shown in the top bar: an export
     pub activity: Option<String>,
     /// The log being opened, shown over the empty state or in the top bar
@@ -91,7 +97,7 @@ pub struct ViewerApp {
     loads: u64,
     pub key: KeyState,
     pub settings: Settings,
-    pub about: crate::about::About,
+    pub about: crate::dialogs::about::About,
     /// What draws the app, for the about window
     pub renderer: String,
     /// Where the keys of the encrypted logs come from
@@ -104,7 +110,7 @@ pub struct ViewerApp {
     pub key_needed: Option<Option<String>>,
     /// The dialog that asks for the web address of a log
     #[cfg(target_arch = "wasm32")]
-    pub open_url: crate::open_url::OpenUrl,
+    pub open_url: crate::dialogs::open_url::OpenUrl,
     /// The flights to try the app with, while none is open
     #[cfg(target_arch = "wasm32")]
     pub examples: crate::examples::Examples,
@@ -121,10 +127,10 @@ pub struct ViewerApp {
     /// which a quit without the app's own (a kill, Ctrl-C) would never reach
     save_now: bool,
     #[cfg(not(target_arch = "wasm32"))]
-    screenshot: Option<Screenshot>,
+    screenshot: Option<screenshot::Screenshot>,
     /// The app's menu in the menu bar, which has the shortcuts
     #[cfg(target_os = "macos")]
-    menu: Option<crate::menu::NativeMenu>,
+    menu: Option<crate::platform::menu::NativeMenu>,
 }
 
 /// What the app kept under `key` between launches
@@ -136,143 +142,12 @@ fn stored<T: serde::de::DeserializeOwned>(
         .and_then(|storage| eframe::get_value(storage, key))
 }
 
-/// The map's tiles the environment asks for at launch: `VIEWER_MAP=none` for none, as a host
-/// that makes no outside request, and `VIEWER_IMAGERY` for an imagery server's URL
-#[cfg(not(target_arch = "wasm32"))]
-fn launch_map(mut map: MapSources) -> MapSources {
-    if std::env::var("VIEWER_MAP").as_deref() == Ok("none") {
-        return MapSources::none();
-    }
-    // A Mapbox token, as one set in the settings
-    if let Ok(token) = std::env::var("VIEWER_MAPBOX") {
-        map = crate::settings::mapbox_sources(&token);
-    }
-    if let Ok(url) = std::env::var("VIEWER_IMAGERY") {
-        map.imagery = Some(TileServer::new(url.clone(), crate::settings::host_of(&url)));
-    }
-    map
-}
-
-/// The tabs of every workspace: the one a capture shows depends on its flight
-#[cfg(any(test, not(target_arch = "wasm32")))]
-fn every_tab(workspaces: &mut Workspaces) -> impl Iterator<Item = &mut Tab> {
-    (workspaces.list_mut().iter_mut()).flat_map(|workspace| &mut workspace.tabs)
-}
-
-/// What the environment asks for at launch, to look at the viewer in a given state
-#[cfg(not(target_arch = "wasm32"))]
-fn launch_state(mut state: State) -> State {
-    use std::env::var_os;
-
-    if let Some(units) =
-        var_os("VIEWER_UNITS").and_then(|u| dronerefly_viewer::units::Units::from_name(u.to_str()?))
-    {
-        state.units = units;
-    }
-    // The serial numbers hidden, as by the setting
-    if var_os("VIEWER_HIDE_SERIALS").is_some() {
-        state.hide_serials = true;
-    }
-    // The axes of each stick: mode1 to mode4
-    if let Some(mode) = var_os("VIEWER_STICK_MODE").and_then(|m| m.into_string().ok()) {
-        use dronerefly_viewer::StickMode;
-        state.stick_mode = StickMode::ALL
-            .into_iter()
-            .find(|m| format!("{m:?}").eq_ignore_ascii_case(&mode))
-            .unwrap_or_default();
-    }
-    // The world far out flat, in Mercator, or on the globe
-    if let Some(projection) = var_os("VIEWER_PROJECTION") {
-        state.map_projection = if projection == "mercator" {
-            dronerefly_viewer::panels::map::Projection::Mercator
-        } else {
-            dronerefly_viewer::panels::map::Projection::Globe
-        };
-    }
-    // The land as a map, or as aerial imagery
-    if let Some(basemap) = var_os("VIEWER_BASEMAP") {
-        state.map_basemap = if basemap == "map" {
-            dronerefly_viewer::panels::map::Basemap::Map
-        } else {
-            dronerefly_viewer::panels::map::Basemap::Satellite
-        };
-    }
-    // The light of the scene: auto, dawn, day, dusk or night
-    if let Some(lighting) = var_os("VIEWER_LIGHTING").and_then(|l| l.into_string().ok()) {
-        use dronerefly_viewer::panels::map::Lighting;
-        state.map_lighting = Lighting::ALL
-            .into_iter()
-            .find(|l| format!("{l:?}").eq_ignore_ascii_case(&lighting))
-            .unwrap_or_default();
-    }
-    // The telemetry under the map, in its order, by the values' ids: `height,agl,wind`
-    if let Some(values) = var_os("VIEWER_TELEMETRY").and_then(|v| v.into_string().ok()) {
-        state.map_telemetry = values
-            .split(',')
-            .filter_map(dronerefly_viewer::panels::map::MapValue::from_id)
-            .collect();
-    }
-    // The 3D camera: free, follow, fpv or pilot
-    if let Some(camera) = var_os("VIEWER_CAMERA").and_then(|c| c.into_string().ok()) {
-        state.map_camera = match camera.as_str() {
-            "follow" => dronerefly_viewer::panels::map::MapCamera::Follow,
-            "fpv" => dronerefly_viewer::panels::map::MapCamera::Fpv,
-            "pilot" => dronerefly_viewer::panels::map::MapCamera::Pilot,
-            _ => dronerefly_viewer::panels::map::MapCamera::Free,
-        };
-    }
-    // A workspace of the app's tabs, by their names, `empty` for an empty one, the last one open
-    if let Some(names) = var_os("VIEWER_TABS").and_then(|n| n.into_string().ok()) {
-        use crate::default_tabs::DefaultTab;
-        let tabs: Vec<_> = names
-            .split(',')
-            .map(|name| {
-                DefaultTab::ALL
-                    .into_iter()
-                    .find(|tab| tab.title().eq_ignore_ascii_case(name))
-            })
-            .collect();
-        state.workspaces = Some(Workspaces::of(&tabs));
-    }
-    // The app's workspaces, the tab of this name open in the flight's
-    if let Some(tab) = var_os("VIEWER_TAB").and_then(|t| t.into_string().ok()) {
-        let mut workspaces = Workspaces::default();
-        workspaces.opening = Some(tab);
-        state.workspaces = Some(workspaces);
-    }
-    // What the track's colors show, in every tab: speed, height, agl, distance, battery,
-    // signal, satellites or time
-    if let Some(colors) = var_os("VIEWER_COLORS").and_then(|c| c.into_string().ok()) {
-        if let Ok(colors) = serde_json::from_value(serde_json::Value::String(colors)) {
-            for tab in every_tab(state.workspaces.get_or_insert_default()) {
-                tab.change_maps(|map| map.colors = colors);
-            }
-        }
-    }
-    // The group of a panel shown alone, in every tab that has it
-    if let Some(pane) = var_os("VIEWER_MAXIMIZE").and_then(|p| p.into_string().ok()) {
-        let pane = dronerefly_viewer::panels::Pane::from(pane);
-        for tab in every_tab(state.workspaces.get_or_insert_default()) {
-            // Each panel in its group, as once drawn
-            crate::panel_tree::simplify(&mut tab.tree);
-            tab.maximized = crate::panel_tree::find(&tab.tree, pane)
-                .and_then(|tile| tab.tree.tiles.parent_of(tile));
-        }
-    }
-    if let Some(choice) = var_os("VIEWER_THEME")
-        .and_then(|t| dronerefly_viewer::theme::Choice::from_name(t.to_str()?))
-    {
-        state.theme = choice;
-    }
-    state
-}
-
 impl ViewerApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // What was chosen and kept between launches
         let state = stored::<State>(cc, STATE_KEY).unwrap_or_default();
         #[cfg(not(target_arch = "wasm32"))]
-        let state = launch_state(state);
+        let state = launch::state(state);
         let mapbox = stored::<Option<String>>(cc, MAPBOX_KEY).flatten();
         // The token kept, shown in its field: it is public
         let settings = Settings {
@@ -282,7 +157,7 @@ impl ViewerApp {
         };
         let map = settings.map_sources();
         #[cfg(not(target_arch = "wasm32"))]
-        let map = launch_map(map);
+        let map = launch::map(map);
         // The 3D scene draws with wgpu, which eframe always uses here
         dronerefly_viewer::install_map_renderer(cc.wgpu_render_state.as_ref());
         let mut app = ViewerApp {
@@ -295,11 +170,11 @@ impl ViewerApp {
             key: KeyState::Loading,
             settings,
             about: Default::default(),
-            renderer: crate::about::renderer(cc.wgpu_render_state.as_ref()),
+            renderer: crate::dialogs::about::renderer(cc.wgpu_render_state.as_ref()),
             keychains: key::first_keychains(),
             waiting: None,
             opening_without_key: false,
-            title_bar: crate::window::TitleBar::default(),
+            title_bar: crate::platform::window::TitleBar::default(),
             key_needed: None,
             #[cfg(target_arch = "wasm32")]
             open_url: Default::default(),
@@ -314,7 +189,7 @@ impl ViewerApp {
             #[cfg(not(target_arch = "wasm32"))]
             screenshot: None,
             #[cfg(target_os = "macos")]
-            menu: crate::menu::NativeMenu::install(&cc.egui_ctx),
+            menu: crate::platform::menu::NativeMenu::install(&cc.egui_ctx),
         };
         #[cfg(not(target_arch = "wasm32"))]
         app.launch_options();
@@ -365,7 +240,7 @@ impl ViewerApp {
                 self.settings.checking = true;
                 self.settings.problem = None;
                 self.jobs.spawn(async move {
-                    let checked = crate::settings::check(&token).await;
+                    let checked = crate::dialogs::settings::check(&token).await;
                     Done::TokenChecked(token, checked)
                 });
             }
@@ -427,49 +302,6 @@ impl ViewerApp {
             .spawn(async move { Done::Read(id, files::download(link).await) });
     }
 
-    /// `VIEWER_OPEN` (a log), `VIEWER_AT` (seconds), `VIEWER_ZOOM` (the map nearer or farther
-    /// by a factor), `VIEWER_PLAY` (seconds of playback before the shot), `VIEWER_SETTINGS`
-    /// (the settings open on `general`, `map` or `key`) and `VIEWER_SCREENSHOT` (a PNG, then
-    /// quit): visual checks without a person
-    #[cfg(not(target_arch = "wasm32"))]
-    fn launch_options(&mut self) {
-        use std::env::var_os;
-
-        if let Some(path) = var_os("VIEWER_OPEN") {
-            let path = std::path::PathBuf::from(path);
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-            let id = self.start_loading(name, "Reading the file");
-            let read = files::read(path);
-            self.jobs.spawn(async move { Done::Read(id, read.await) });
-        }
-        self.open_at = var_os("VIEWER_AT").and_then(|t| t.to_str()?.parse().ok());
-        if let Some(page) = var_os("VIEWER_SETTINGS") {
-            self.settings.page = match page.to_str() {
-                Some("map") => crate::settings::Page::Map,
-                Some("key") => crate::settings::Page::Key,
-                _ => crate::settings::Page::General,
-            };
-            self.settings.open = true;
-        }
-        // The maps in 3D, or in 2D with 0
-        if let Some(three_d) = var_os("VIEWER_3D") {
-            let three_d = three_d != "0";
-            for tab in every_tab(&mut self.content.workspaces) {
-                tab.change_maps(|map| map.three_d = three_d);
-            }
-        }
-        let window = screenshot_window();
-        self.screenshot = var_os("VIEWER_SCREENSHOT").map(|path| Screenshot {
-            path: path.into(),
-            window,
-            settled_since: None,
-            zoom: var_os("VIEWER_ZOOM").and_then(|s| s.to_str()?.parse().ok()),
-            play: var_os("VIEWER_PLAY").and_then(|s| s.to_str()?.parse().ok()),
-            playing_since: None,
-            taken: false,
-        });
-    }
-
     /// Runs a command of the playback, its error told to the user
     fn dispatch(&mut self, call: Call) {
         if let Some(Err(error)) = self.content.viewer.execute(call) {
@@ -493,7 +325,7 @@ impl ViewerApp {
             None => crate::TITLE.to_owned(),
         };
         if title != self.window_title {
-            crate::window::set_title(ctx, &title);
+            crate::platform::window::set_title(ctx, &title);
             self.window_title = title;
         }
     }
@@ -521,10 +353,9 @@ impl ViewerApp {
     }
 
     /// Does what the menu of the workspaces asks for
-    pub fn workspace_action(&mut self, action: crate::workspace_menu::Action) {
-        use crate::workspace_menu::Action;
+    pub fn workspace_action(&mut self, action: WorkspaceAction) {
         match action {
-            Action::Export => {
+            WorkspaceAction::Export => {
                 let file = self.content.workspaces.export();
                 match file.write() {
                     Ok(bytes) => {
@@ -534,7 +365,7 @@ impl ViewerApp {
                     Err(error) => self.content.toast(error, Tone::Error),
                 }
             }
-            Action::Import => {
+            WorkspaceAction::Import => {
                 let pick = files::pick_workspace();
                 self.jobs.spawn(async move { Done::Workspace(pick.await) });
             }
@@ -587,7 +418,7 @@ impl ViewerApp {
 
     fn open(&mut self, source: Source) {
         // A workspace dropped or opened as a log would be
-        if crate::workspace_file::is_named(&source.name) {
+        if crate::workspaces::file::is_named(&source.name) {
             self.loading = None;
             self.content.import_workspace(&source.bytes);
             self.save_now = true;
@@ -804,13 +635,13 @@ impl ViewerApp {
 
     /// What the menu bar shows: the flight's workspaces and tabs, its map and its playback
     #[cfg(target_os = "macos")]
-    fn menu_state(&mut self) -> crate::menu::MenuState {
+    fn menu_state(&mut self) -> crate::platform::menu::MenuState {
         let flight = self.content.viewer.session.flight().is_some();
         let workspaces = &self.content.workspaces;
         let current = workspaces.current();
         let settings = self.content.viewer.settings();
         let mut map = self.content.map_overlays();
-        crate::menu::MenuState {
+        crate::platform::menu::MenuState {
             flight,
             exporting: flight,
             workspaces: (workspaces.list().iter())
@@ -823,7 +654,7 @@ impl ViewerApp {
             tab: current.active,
             three_d: map.three_d,
             camera: settings.map.camera,
-            overlays: crate::menu::OVERLAYS.map(|(_, shown)| *shown(&mut map)),
+            overlays: crate::platform::menu::OVERLAYS.map(|(_, shown)| *shown(&mut map)),
             units: settings.units,
             playing: self.content.viewer.session.is_playing(),
             speed: self.content.viewer.session.speed(),
@@ -832,8 +663,8 @@ impl ViewerApp {
 
     /// Does what an item of the menu bar asks for
     #[cfg(target_os = "macos")]
-    fn menu_command(&mut self, ctx: &egui::Context, command: crate::menu::Command) {
-        use crate::menu::{Command, OVERLAYS};
+    fn menu_command(&mut self, ctx: &egui::Context, command: crate::platform::menu::Command) {
+        use crate::platform::menu::{Command, OVERLAYS};
         /// Seconds the menu skips, as the arrows do
         const SKIP: f64 = 10.0;
         let direction =
@@ -858,13 +689,13 @@ impl ViewerApp {
                 return;
             }
             Command::NewWorkspace => {
-                return self.workspace_action(crate::workspace_menu::Action::New);
+                return self.workspace_action(WorkspaceAction::New);
             }
             Command::ExportWorkspace => {
-                return self.workspace_action(crate::workspace_menu::Action::Export);
+                return self.workspace_action(WorkspaceAction::Export);
             }
             Command::ImportWorkspace => {
-                return self.workspace_action(crate::workspace_menu::Action::Import);
+                return self.workspace_action(WorkspaceAction::Import);
             }
             Command::ThreeD => {
                 let three_d = !self.content.map_overlays().three_d;
@@ -895,111 +726,6 @@ impl ViewerApp {
         };
         self.dispatch(call);
     }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn take_screenshot(&mut self, ctx: &egui::Context) {
-        let Some(screenshot) = &mut self.screenshot else {
-            return;
-        };
-        if screenshot.taken {
-            // Until it comes and closes the window: it is read some frames after it was asked
-            // for, and nothing else may ask for them
-            ctx.request_repaint();
-            return;
-        }
-        // Waits until the jobs end and the map's tiles are drawn, then for the panels and the
-        // animations to settle
-        let now = ctx.input(|i| i.time);
-        if let Some(size) = screenshot.window {
-            let have = ctx.content_rect().size();
-            if (have - size).length() > 1.0 {
-                // Asked again for a while, not against a window manager that keeps its own
-                if now < RESIZE_FOR {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
-                    screenshot.settled_since = None;
-                    ctx.request_repaint();
-                    return;
-                }
-                eprintln!(
-                    "The window is {}x{}, not {}x{}: the screenshot is taken at its size",
-                    have.x, have.y, size.x, size.y
-                );
-                screenshot.window = None;
-            }
-        }
-        if self.jobs.is_busy() || self.content.viewer.is_busy() {
-            screenshot.settled_since = None;
-            return;
-        }
-        let since = *screenshot.settled_since.get_or_insert(now);
-        if now - since < 0.6 {
-            ctx.request_repaint();
-            return;
-        }
-        if let Some(factor) = screenshot.zoom.take() {
-            screenshot.settled_since = None;
-            self.content.viewer.zoom_maps(factor);
-            ctx.request_repaint();
-            return;
-        }
-        if let Some(seconds) = screenshot.play {
-            match screenshot.playing_since {
-                None => {
-                    screenshot.playing_since = Some(now);
-                    self.dispatch(Call::new("playback_play", json!({})));
-                    return;
-                }
-                Some(started) if now - started < seconds => return,
-                Some(_) => self.dispatch(Call::new("playback_pause", json!({}))),
-            }
-        }
-        let Some(screenshot) = &mut self.screenshot else {
-            return;
-        };
-        screenshot.taken = true;
-        let path = screenshot.path.clone();
-        let ctx_ = ctx.clone();
-        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(
-            egui::ScreenshotCallback::new(move |image| {
-                if let Err(error) = files::write_png(&path, &image) {
-                    eprintln!("{error}");
-                }
-                ctx_.send_viewport_cmd(egui::ViewportCommand::Close);
-            }),
-        ));
-        ctx.request_repaint();
-    }
-}
-
-/// `VIEWER_WINDOW=900x640`: the window's size in points, for a screenshot at one of the map's
-/// breakpoints
-#[cfg(not(target_arch = "wasm32"))]
-pub fn screenshot_window() -> Option<egui::Vec2> {
-    let size = std::env::var("VIEWER_WINDOW").ok()?;
-    let (width, height) = size.split_once('x')?;
-    Some(egui::vec2(width.parse().ok()?, height.parse().ok()?))
-}
-
-/// Seconds from the start that a screenshot's window is asked for its size
-#[cfg(not(target_arch = "wasm32"))]
-const RESIZE_FOR: f64 = 2.0;
-
-#[cfg(not(target_arch = "wasm32"))]
-struct Screenshot {
-    path: std::path::PathBuf,
-    /// The window's size asked for, asked again until it has it, for `RESIZE_FOR` seconds at
-    /// most: a window manager may set its own once the window shows
-    window: Option<egui::Vec2>,
-    /// When the jobs ended: animations (a modal fading in) take a moment after
-    settled_since: Option<f64>,
-    /// `VIEWER_ZOOM`: the map nearer or farther by that factor once settled, as its zoom
-    /// buttons go, before the shot
-    zoom: Option<f32>,
-    /// `VIEWER_PLAY`: seconds of playback once settled, before the shot, and when it started;
-    /// the same frames at each run, to measure what they cost
-    play: Option<f64>,
-    playing_since: Option<f64>,
-    taken: bool,
 }
 
 impl eframe::App for ViewerApp {
@@ -1054,7 +780,7 @@ impl eframe::App for ViewerApp {
         self.name_window(ui.ctx());
         shell::ui(self, ui);
         #[cfg(target_os = "macos")]
-        crate::window::set_movable(_frame, !self.title_bar.over_control);
+        crate::platform::window::set_movable(_frame, !self.title_bar.over_control);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -1086,7 +812,9 @@ impl eframe::App for ViewerApp {
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
+    use super::launch::every_tab;
     use super::*;
+    use crate::workspaces::Workspaces;
 
     #[derive(Default)]
     struct Kept(BTreeMap<String, String>);

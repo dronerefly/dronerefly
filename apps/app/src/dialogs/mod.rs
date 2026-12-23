@@ -1,5 +1,14 @@
-//! The top of the app's windows that have a title bar, the settings and the about window: the same
+//! The windows and the dialogs over the app. Here, what they share: the width of a dialog, and the
+//! top of the windows that have a title bar, the settings and the about window, with the same
 //! height, margins and title, and the button that closes them
+
+pub mod about;
+pub mod key_needed;
+pub mod name_workspace;
+pub mod open_failed;
+#[cfg(target_arch = "wasm32")]
+pub mod open_url;
+pub mod settings;
 
 use egui::{Align2, Id, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
 

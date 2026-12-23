@@ -58,7 +58,7 @@ pub fn ui(toasts: &[Toast], ui: &Ui) -> Option<Action> {
                     .shadow(theme::shadow())
                     .inner_margin(Margin::symmetric(12, 8))
                     .show(ui, |ui| {
-                        ui.set_max_width(crate::dialog::width(ui.ctx(), 360.0));
+                        ui.set_max_width(crate::dialogs::width(ui.ctx(), 360.0));
                         ui.horizontal(|ui| {
                             let color = match toast.tone {
                                 Tone::Error => theme::error(),

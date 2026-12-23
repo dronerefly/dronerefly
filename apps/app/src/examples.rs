@@ -242,7 +242,8 @@ mod tests {
         for example in &EXAMPLES {
             let path = folder.join(example.id);
             assert!(path.with_extension("jpg").is_file(), "{}", example.place);
-            let source = block_on(crate::files::read(path.with_extension("refly"))).unwrap();
+            let source =
+                block_on(crate::platform::files::read(path.with_extension("refly"))).unwrap();
             let Ok(Opened::Flight(flight)) = block_on(open(&source, &NoKeychains)) else {
                 panic!("{} doesn't open", example.id);
             };

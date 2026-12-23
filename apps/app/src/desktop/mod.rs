@@ -2,6 +2,11 @@
 //! app's menu, the flight's title and the menu of the workspaces, the bar of the tabs under it, the
 //! panels of the open one, and the timeline at the bottom. [`crate::phone`] is its counterpart.
 
+mod catalog;
+mod docking;
+mod tabs;
+mod workspace_menu;
+
 use dronerefly_convert::Format;
 use dronerefly_model::FlightLog;
 use dronerefly_viewer::theme;
@@ -11,7 +16,6 @@ use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, 
 
 use crate::app::ViewerApp;
 use crate::content::title;
-use crate::{docking, tabs};
 
 /// What goes on in it, between frames
 #[derive(Default)]
@@ -113,8 +117,8 @@ fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
     let bar = ui
         .max_rect()
         .expand2(Vec2::new(f32::from(theme::PANEL_GAP), 0.0));
-    let empty = crate::window::title_bar(ui, bar);
-    app.title_bar.over_control = crate::window::over_control(ui, &empty);
+    let empty = crate::platform::window::title_bar(ui, bar);
+    app.title_bar.over_control = crate::platform::window::over_control(ui, &empty);
     ui.horizontal(|ui| {
         ui.set_height(BAR_HEIGHT);
         // After the system's window buttons, the app's menu: its mark and its name. On macOS
@@ -130,7 +134,7 @@ fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
         // How the flight is shown, on the right, and what runs now beside it
         let right = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if flight.is_some() {
-                let action = crate::workspace_menu::button(ui, &app.content.workspaces);
+                let action = workspace_menu::button(ui, &app.content.workspaces);
                 if let Some(action) = action {
                     app.workspace_action(action);
                 }

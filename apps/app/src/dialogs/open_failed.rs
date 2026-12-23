@@ -12,7 +12,7 @@ pub fn ui(why: &str, ctx: &egui::Context) -> bool {
     let response = egui::Modal::new(egui::Id::unique("open_failed"))
         .frame(widgets::dialog_frame())
         .show(ctx, |ui| {
-            ui.set_width(crate::dialog::width(ctx, 400.0));
+            ui.set_width(crate::dialogs::width(ctx, 400.0));
             ui.label(
                 RichText::new("The flight didn't open")
                     .font(theme::semibold(15.0))

@@ -303,6 +303,8 @@ fn without_data_row(ui: &Ui, rect: egui::Rect, count: usize, unfolded: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workspaces::default_tabs::DefaultTab;
+    use crate::workspaces::panel_tree;
 
     #[test]
     fn the_catalogs_groups_fill_the_shortest_column() {
@@ -316,5 +318,17 @@ mod tests {
         // Under the controls, the shortest
         assert_eq!(columns[4], 3);
         assert!(height < tall);
+    }
+
+    #[test]
+    fn every_panel_of_the_catalog_is_in_a_tab() {
+        let placed: Vec<Pane> = (DefaultTab::ALL.iter())
+            .flat_map(|tab| panel_tree::panes(&tab.tree(egui::Id::unique("tab"))))
+            .collect();
+        for (_, group) in CATALOG {
+            for pane in group {
+                assert!(placed.contains(pane), "{} is in no tab", pane.title());
+            }
+        }
     }
 }

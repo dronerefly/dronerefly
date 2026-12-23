@@ -480,8 +480,7 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::CATALOG;
-    use crate::panel_tree;
+    use crate::workspaces::panel_tree;
 
     #[test]
     fn a_tab_keeps_its_arrangement_once_drawn() {
@@ -491,18 +490,6 @@ mod tests {
             let before = arrangement(&tree);
             panel_tree::simplify(&mut tree);
             assert_eq!(arrangement(&tree), before, "{}", tab.title());
-        }
-    }
-
-    #[test]
-    fn every_panel_of_the_catalog_is_in_a_tab() {
-        let placed: Vec<Pane> = (DefaultTab::ALL.iter())
-            .flat_map(|tab| panel_tree::panes(&tab.tree(egui::Id::unique("tab"))))
-            .collect();
-        for (_, group) in CATALOG {
-            for pane in group {
-                assert!(placed.contains(pane), "{} is in no tab", pane.title());
-            }
         }
     }
 

@@ -5,8 +5,8 @@
 
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
 
-use crate::dialog;
-use crate::key::{self, Stored};
+use crate::dialogs;
+use crate::platform::key::{self, Stored};
 use dronerefly_viewer::panels::map::{MapSources, Projection, TileServer};
 use dronerefly_viewer::theme;
 use dronerefly_viewer::ui::icons::{self, Icon};
@@ -184,24 +184,24 @@ pub fn ui(settings: &mut Settings, values: Values<'_>, ctx: &egui::Context) -> O
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(SIZE, Sense::hover());
             // Its top moves it, as a title bar, where no control is
-            let top = rect.with_max_y(rect.top() + dialog::HEADER_HEIGHT);
-            settings.moved += dialog::drag(ui, top, id);
+            let top = rect.with_max_y(rect.top() + dialogs::HEADER_HEIGHT);
+            settings.moved += dialogs::drag(ui, top, id);
             let (side, page) = rect.split_left_right_at_x(rect.left() + SIDEBAR_WIDTH);
             sidebar(ui, side, &mut settings.page);
             let mut page_ui = ui.new_child(UiBuilder::new().max_rect(page));
             let bar = page.with_max_y(top.bottom());
-            if dialog::header(&mut page_ui, bar, settings.page.title()) {
+            if dialogs::header(&mut page_ui, bar, settings.page.title()) {
                 ui.close();
             }
             let body =
-                Rect::from_min_max(page.min + Vec2::new(0.0, dialog::HEADER_HEIGHT), page.max);
+                Rect::from_min_max(page.min + Vec2::new(0.0, dialogs::HEADER_HEIGHT), page.max);
             let mut body_ui = ui.new_child(UiBuilder::new().max_rect(body));
             egui::ScrollArea::vertical()
                 .id_salt(("settings page", settings.page))
                 .auto_shrink(false)
                 .show(&mut body_ui, |ui| {
                     Frame::new()
-                        .inner_margin(Margin::same(dialog::MARGIN as i8))
+                        .inner_margin(Margin::same(dialogs::MARGIN as i8))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             let chosen = match settings.page {

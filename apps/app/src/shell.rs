@@ -5,7 +5,7 @@ use dronerefly_viewer::theme;
 use egui::{Align2, Color32, CornerRadius, Order, Stroke, StrokeKind, Ui};
 
 use crate::app::ViewerApp;
-use crate::settings::Page;
+use crate::dialogs::settings::Page;
 
 pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
     let phone = crate::phone::fits(ui.ctx());
@@ -26,7 +26,7 @@ fn over(app: &mut ViewerApp, ui: &Ui) {
     let mut projection = before.map.projection;
     let (mut hints, mut hide_serials) = (before.hints, before.hide_serials);
     let mut stick_mode = before.stick_mode;
-    let values = crate::settings::Values {
+    let values = crate::dialogs::settings::Values {
         key: &app.key,
         units: &mut units,
         theme: &mut choice,
@@ -36,7 +36,7 @@ fn over(app: &mut ViewerApp, ui: &Ui) {
         stick_mode: &mut stick_mode,
         busy,
     };
-    let action = crate::settings::ui(&mut app.settings, values, ui.ctx());
+    let action = crate::dialogs::settings::ui(&mut app.settings, values, ui.ctx());
     let viewer = &mut app.content.viewer;
     if units != before.units {
         viewer.set_units(units);
@@ -59,15 +59,15 @@ fn over(app: &mut ViewerApp, ui: &Ui) {
     if let Some(action) = action {
         app.settings_action(action);
     }
-    crate::about::ui(&mut app.about, &app.renderer, ui.ctx());
+    crate::dialogs::about::ui(&mut app.about, &app.renderer, ui.ctx());
     if let Some(reason) = &app.key_needed {
-        match crate::key_needed::ui(reason.as_deref(), ui.ctx()) {
-            Some(crate::key_needed::Answer::Settings) => {
+        match crate::dialogs::key_needed::ui(reason.as_deref(), ui.ctx()) {
+            Some(crate::dialogs::key_needed::Answer::Settings) => {
                 app.key_needed = None;
                 app.settings.page = Page::Key;
                 app.open_settings();
             }
-            Some(crate::key_needed::Answer::Cancel) => app.cancel_waiting(),
+            Some(crate::dialogs::key_needed::Answer::Cancel) => app.cancel_waiting(),
             None => {}
         }
     }
@@ -76,7 +76,7 @@ fn over(app: &mut ViewerApp, ui: &Ui) {
         app.open_link(link);
     }
     if let Some(why) = &app.open_failed {
-        if crate::open_failed::ui(why, ui.ctx()) {
+        if crate::dialogs::open_failed::ui(why, ui.ctx()) {
             app.open_failed = None;
         }
     }

@@ -1,39 +1,19 @@
 //! The flight log viewer, on the desktop and in the browser from the same code.
 
-mod about;
 mod app;
-mod catalog;
 mod content;
-mod default_tabs;
 mod desktop;
-mod dialog;
-mod docking;
+mod dialogs;
 #[cfg(any(target_arch = "wasm32", test))]
 mod examples;
-mod files;
 mod flights;
 mod home;
-mod key;
-mod key_needed;
 mod loading;
 mod logo;
-#[cfg(target_os = "macos")]
-mod menu;
-mod open_failed;
-#[cfg(target_arch = "wasm32")]
-mod open_url;
-mod panel_tree;
 mod phone;
-mod settings;
+mod platform;
 mod shell;
-mod tab_icons;
-mod tabs;
-#[cfg(target_arch = "wasm32")]
-mod tiles;
 mod toasts;
-mod window;
-mod workspace_file;
-mod workspace_menu;
 mod workspaces;
 
 /// The app's name: the window's title without a flight, and the brand of the web page
@@ -114,7 +94,7 @@ fn main() {
             .and_then(|element| element.dyn_into::<web_sys::HtmlCanvasElement>().ok());
         let result = match canvas {
             Some(canvas) => {
-                tiles::start();
+                platform::tiles::start();
                 eframe::WebRunner::new()
                     .start(
                         canvas,

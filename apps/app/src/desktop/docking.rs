@@ -1,6 +1,6 @@
 //! The panels of the open tab side by side, as tiles the user splits, moves, tabs and adds to, in
 //! a window wide enough. What is in a panel is the viewer's: see [`Viewer::show`]; the tree they
-//! are kept in is [`crate::panel_tree`]'s.
+//! are kept in is [`crate::workspaces::panel_tree`]'s.
 
 use dronerefly_viewer::panels::{bar_color, Pane, View};
 use dronerefly_viewer::theme;
@@ -10,9 +10,9 @@ use dronerefly_viewer::Viewer;
 use egui::{Rect, Stroke, Ui, WidgetText};
 use egui_tiles::{Behavior, SimplificationOptions, TabState, TileId, Tiles, UiResponse};
 
-use crate::catalog;
+use super::catalog;
 use crate::content::Content;
-use crate::panel_tree::{self, panes, Place};
+use crate::workspaces::panel_tree::{self, panes, Place};
 
 /// The panels of the open tab, or the catalog when it has none, and what the user does to them.
 /// `resizing` while an edge between them is dragged: one change to undo, however long.

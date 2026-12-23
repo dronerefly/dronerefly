@@ -7,8 +7,8 @@ use dronerefly_viewer::ui::widgets;
 use dronerefly_viewer::{shortcut_tip, theme};
 
 use crate::content::NEW_TAB;
-use crate::default_tabs::DefaultTab;
-use crate::tab_icons;
+use crate::workspaces::default_tabs::DefaultTab;
+use crate::workspaces::tab_icons;
 use crate::workspaces::{Tab, TabId, Workspace, WorkspaceId, Workspaces};
 
 /// What goes on in the bar

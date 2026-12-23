@@ -60,10 +60,9 @@ pub fn examples(app: &mut ViewerApp, ui: &mut Ui, rect: Rect) {
         return;
     }
     let units = app.content.viewer.settings().units;
-    let link = app
-        .examples
-        .ui(ui, rect, units)
-        .and_then(|example| crate::files::Link::beside(&format!("examples/{}.refly", example.id)));
+    let link = app.examples.ui(ui, rect, units).and_then(|example| {
+        crate::platform::files::Link::beside(&format!("examples/{}.refly", example.id))
+    });
     if let Some(link) = link {
         app.open_link(link);
     }

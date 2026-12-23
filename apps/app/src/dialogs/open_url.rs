@@ -5,7 +5,7 @@ use egui::{Align, Layout, Margin, RichText};
 use dronerefly_viewer::theme;
 use dronerefly_viewer::ui::widgets::{self, Kind};
 
-use crate::files::Link;
+use crate::platform::files::Link;
 
 /// The dialog, closed at first
 #[derive(Default)]

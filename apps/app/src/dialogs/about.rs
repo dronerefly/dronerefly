@@ -2,7 +2,7 @@
 
 use egui::{CornerRadius, RichText, Sense, Ui, Vec2};
 
-use crate::dialog;
+use crate::dialogs;
 use dronerefly_viewer::theme;
 use dronerefly_viewer::ui::widgets;
 
@@ -52,16 +52,16 @@ pub fn ui(about: &mut About, renderer: &str, ctx: &egui::Context) {
         .area(area)
         .frame(widgets::dialog_frame().inner_margin(egui::Margin::ZERO))
         .show(ctx, |ui| {
-            let size = Vec2::new(WIDTH + 2.0 * dialog::MARGIN, dialog::HEADER_HEIGHT);
+            let size = Vec2::new(WIDTH + 2.0 * dialogs::MARGIN, dialogs::HEADER_HEIGHT);
             let spacing = std::mem::take(&mut ui.spacing_mut().item_spacing);
             let (top, _) = ui.allocate_exact_size(size, Sense::hover());
             // Its top moves it, as a title bar, where no control is
-            about.moved += dialog::drag(ui, top, id);
-            if dialog::header(ui, top, &format!("About {}", crate::NAME)) {
+            about.moved += dialogs::drag(ui, top, id);
+            if dialogs::header(ui, top, &format!("About {}", crate::NAME)) {
                 ui.close();
             }
             egui::Frame::new()
-                .inner_margin(dialog::MARGIN)
+                .inner_margin(dialogs::MARGIN)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = spacing;
                     ui.set_width(WIDTH);

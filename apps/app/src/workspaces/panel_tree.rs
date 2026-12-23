@@ -208,7 +208,7 @@ mod tests {
     use dronerefly_viewer::panels::charts;
 
     use super::*;
-    use crate::default_tabs::DefaultTab;
+    use crate::workspaces::default_tabs::DefaultTab;
 
     fn tree(tab: DefaultTab) -> egui_tiles::Tree<View> {
         let mut tree = tab.tree(egui::Id::unique("tab"));

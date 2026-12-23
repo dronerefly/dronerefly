@@ -20,10 +20,10 @@ use dronerefly_viewer::{theme, Event, Settings, StickMode, Viewer, ViewerOptions
 use egui::Ui;
 use serde::{Deserialize, Serialize};
 
+use crate::dialogs::name_workspace::{Named, Naming};
 use crate::toasts::{self, Toast};
-use crate::workspace_file::WorkspaceFile;
-use crate::workspace_menu::{self, Named, Naming};
-use crate::workspaces::Workspaces;
+use crate::workspaces::file::WorkspaceFile;
+use crate::workspaces::{Action, Workspaces};
 
 /// Adds an empty tab
 pub const NEW_TAB: egui::KeyboardShortcut =
@@ -290,8 +290,7 @@ impl Content {
     }
 
     /// Does what the menu of the workspaces asks for, but with files, which are the app's
-    pub fn workspace_action(&mut self, action: workspace_menu::Action) {
-        use workspace_menu::Action;
+    pub fn workspace_action(&mut self, action: Action) {
         let name = self.workspaces.current().name().to_owned();
         match action {
             Action::Open(id) => self.workspaces.open(id),
@@ -372,7 +371,7 @@ mod tests {
     use dronerefly_viewer::panels::View;
 
     use super::*;
-    use crate::panel_tree;
+    use crate::workspaces::panel_tree;
 
     fn content(state: State) -> Content {
         let ctx = egui::Context::default();
@@ -423,7 +422,9 @@ mod tests {
         let flight = content.workspaces.tab_mut();
         flight.change_maps(|map| (map.three_d, map.sticks) = (true, false));
         let data = (content.workspaces.current().tabs.iter())
-            .position(|tab| tab.default_tab() == Some(crate::default_tabs::DefaultTab::Data))
+            .position(|tab| {
+                tab.default_tab() == Some(crate::workspaces::default_tabs::DefaultTab::Data)
+            })
             .unwrap();
         content.workspaces.open_tab(data);
         let data = content.map_overlays();

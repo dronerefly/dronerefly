@@ -21,7 +21,7 @@ use egui_tiles::{Tile, TileId, Tiles, Tree};
 
 use crate::app::ViewerApp;
 use crate::content::Content;
-use crate::tab_icons;
+use crate::workspaces::tab_icons;
 use crate::workspaces::{TabId, WorkspaceId, Workspaces};
 
 /// Under this width, or this height for a phone on its side, the panels don't fit side by side
@@ -207,8 +207,8 @@ fn panel(app: &mut ViewerApp, ui: &mut Ui) {
 
 /// The app's name, or the open tab's, which opens the others, then the menu
 fn bar(app: &mut ViewerApp, ui: &mut Ui, side: bool) {
-    let empty = crate::window::title_bar(ui, ui.max_rect().expand2(Vec2::new(EDGE, 0.0)));
-    app.title_bar.over_control = crate::window::over_control(ui, &empty);
+    let empty = crate::platform::window::title_bar(ui, ui.max_rect().expand2(Vec2::new(EDGE, 0.0)));
+    app.title_bar.over_control = crate::platform::window::over_control(ui, &empty);
     let flight = app.content.viewer.session.flight().cloned();
     ui.horizontal(|ui| {
         ui.set_height(TOUCH);
@@ -501,7 +501,7 @@ fn choose(ui: &Ui, rect: Rect) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panel_tree::{add_at, add_pane, find, Place};
+    use crate::workspaces::panel_tree::{add_at, add_pane, find, Place};
 
     #[test]
     fn the_panels_of_a_phone_are_in_the_order_they_are_read() {

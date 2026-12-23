@@ -3,6 +3,11 @@
 //! them can be changed, are saved as they are left, and go back to how they started. View state of
 //! the app, not commands of the session, and nothing of how they are drawn.
 
+pub mod default_tabs;
+pub mod file;
+pub mod panel_tree;
+pub mod tab_icons;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -13,9 +18,21 @@ use dronerefly_model::{FlightLog, LogKind};
 use dronerefly_viewer::panels::map::MapOverlays;
 use dronerefly_viewer::panels::{Pane, View, ViewId};
 
-use crate::default_tabs::DefaultTab;
-use crate::panel_tree;
-use crate::workspace_file::{Panels, TabFile, WorkspaceFile};
+use default_tabs::DefaultTab;
+use file::{Panels, TabFile, WorkspaceFile};
+
+/// What the user asks of the workspaces, in their menu or the system's
+pub enum Action {
+    Open(WorkspaceId),
+    Reset,
+    New,
+    Rename,
+    Delete,
+    /// Saves the open one in a file
+    Export,
+    /// Adds the one of a file
+    Import,
+}
 
 /// The version of what is saved: another one starts again from the app's workspaces
 const VERSION: u32 = 1;

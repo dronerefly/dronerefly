@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use dronerefly_viewer::ui::icons::{self, Icon};
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2};
 
-use crate::default_tabs::DefaultTab;
+use crate::workspaces::default_tabs::DefaultTab;
 use crate::workspaces::Tab;
 
 /// An icon to choose
@@ -18,7 +18,7 @@ pub struct LibraryIcon {
 }
 
 static ICONS: LazyLock<Vec<LibraryIcon>> = LazyLock::new(|| {
-    include_str!("../assets/icons/icons.txt")
+    include_str!("../../assets/icons/icons.txt")
         .lines()
         .filter_map(parse)
         .collect()
@@ -103,7 +103,7 @@ mod tests {
 
     #[test]
     fn every_icon_is_read_and_fits_its_grid() {
-        let file = include_str!("../assets/icons/icons.txt");
+        let file = include_str!("../../assets/icons/icons.txt");
         assert_eq!(all().len(), file.lines().count());
         for icon in all() {
             assert!(!icon.lines.is_empty(), "{}", icon.name);

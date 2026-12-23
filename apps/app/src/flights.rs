@@ -95,7 +95,7 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures")
             .join(name);
-        block_on(crate::files::read(path)).unwrap()
+        block_on(crate::platform::files::read(path)).unwrap()
     }
 
     fn spark() -> Arc<FlightLog> {
