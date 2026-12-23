@@ -18,7 +18,7 @@ const [, version] = readFileSync(`${here}Cargo.toml`, "utf8").match(/^version = 
 const manifest = {
   name: "@dronerefly/convert",
   version,
-  description: "Flight logs (DJI, Litchi, Airdata, DroneDeploy, Parrot, GUTMA) turned into .refly, GPX, KML, GeoJSON and CSV",
+  description: "Flight logs (DJI, Litchi, Airdata, DroneDeploy, Parrot, Autel, GUTMA) turned into .refly, GPX, KML, GeoJSON and CSV",
   type: "module",
   exports: {
     ".": { types: "./index.d.ts", node: "./node.js", default: "./index.js" },

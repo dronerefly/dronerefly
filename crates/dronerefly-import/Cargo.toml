@@ -9,11 +9,13 @@ edition.workspace = true
 publish = false
 
 [features]
-default = ["airdata", "ardupilot", "blackbox", "dji", "dronedeploy", "flight-file", "gutma", "litchi", "parrot"]
+default = ["airdata", "ardupilot", "autel", "blackbox", "dji", "dronedeploy", "flight-file", "gutma", "litchi", "parrot"]
 # The CSV Airdata makes of a flight
 airdata = ["dep:csv"]
 # The logs of ArduPilot's autopilots, in DataFlash (.bin, .log)
 ardupilot = ["airdata"]
+# The logs of Autel's apps
+autel = ["airdata"]
 # The Blackbox logs of Betaflight and INAV (.bbl, .bfl), of aircraft with a GPS
 blackbox = ["airdata"]
 # DJI flight records (.txt), read by dji-log-parser

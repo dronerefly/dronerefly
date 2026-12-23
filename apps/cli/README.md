@@ -36,6 +36,7 @@ dronerefly info --json logs/*.txt                        # a line of JSON a log
 | Litchi, Airdata | `.csv` |
 | DroneDeploy | `.log` |
 | Parrot | `.pud`, `.json` |
+| Autel | `autel_*`, with or without `.bin` |
 | GUTMA | `.gutma`, `.json` |
 | ArduPilot | `.bin`, `.log` |
 | Betaflight and INAV Blackbox, with a GPS | `.bbl`, `.bfl` |

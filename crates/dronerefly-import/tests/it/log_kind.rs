@@ -10,7 +10,7 @@ fn each_importer_gives_the_kind_of_its_logs() {
     for importer in importers() {
         let expected = match importer.format() {
             "DJI flight record" | "Litchi CSV" | "Airdata CSV" | "DroneDeploy log"
-            | "Parrot flight" => LogKind::CameraDrone,
+            | "Parrot flight" | "Autel flight log" => LogKind::CameraDrone,
             "Blackbox log" => LogKind::Fpv,
             "ArduPilot log" => LogKind::Autopilot,
             "GUTMA flight log" | "DroneRefly flight file" => LogKind::Other,

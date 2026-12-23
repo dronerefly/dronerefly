@@ -10,6 +10,8 @@ use dronerefly_model::FlightLog;
 pub mod airdata;
 #[cfg(feature = "ardupilot")]
 pub mod ardupilot;
+#[cfg(feature = "autel")]
+pub mod autel;
 #[cfg(feature = "blackbox")]
 pub mod blackbox;
 #[cfg(feature = "dji")]
@@ -26,6 +28,8 @@ pub mod keychains;
 pub mod litchi;
 #[cfg(feature = "parrot")]
 pub mod parrot;
+#[cfg(any(feature = "autel", feature = "dronedeploy"))]
+mod sticks;
 #[cfg(feature = "airdata")]
 mod table;
 #[cfg(feature = "time-zones")]
@@ -119,6 +123,8 @@ pub fn importers() -> Vec<&'static dyn Importer> {
         &dronedeploy::DroneDeployImporter,
         #[cfg(feature = "parrot")]
         &parrot::ParrotImporter,
+        #[cfg(feature = "autel")]
+        &autel::AutelImporter,
         #[cfg(feature = "gutma")]
         &gutma::GutmaImporter,
         #[cfg(feature = "ardupilot")]

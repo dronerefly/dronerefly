@@ -15,7 +15,7 @@ The CLI is rebuilt on `dronerefly-convert`, the conversion of the app and of `@d
 
 ### Added
 
-- The logs of Litchi and Airdata (`.csv`), DroneDeploy (`.log`), Parrot (`.pud`, `.json`), GUTMA (`.gutma`, `.json`), ArduPilot (`.bin`, `.log`), the Blackbox logs of Betaflight and INAV with a GPS (`.bbl`, `.bfl`), and flight files (`.refly`), the format found from the file's name and its first bytes.
+- The logs of Litchi and Airdata (`.csv`), DroneDeploy (`.log`), Parrot (`.pud`, `.json`), Autel (`autel_*`, with or without `.bin`), GUTMA (`.gutma`, `.json`), ArduPilot (`.bin`, `.log`), the Blackbox logs of Betaflight and INAV with a GPS (`.bbl`, `.bfl`), and flight files (`.refly`), the format found from the file's name and its first bytes.
 - Several logs in one run, their files in a folder with `-o <DIR>`: a log that can't be read is reported, the others are converted, and the exit code tells.
 - `-o -` writes the file to the standard output.
 - In CSV, `--channels` picks the channels and their order, `--rate` the rows a second (1, 10 or 50), and `--stream` a row per record of one stream.

@@ -10,7 +10,7 @@ use crate::LogMeta;
 #[serde(rename_all = "snake_case")]
 pub enum LogKind {
     /// The picture, the smart battery, the GPS and the obstacles: DJI, Litchi, Airdata,
-    /// DroneDeploy, Parrot
+    /// DroneDeploy, Parrot, Autel
     CameraDrone,
     /// The PID loop, the noise and the motors of a racing or freestyle quad, often without a GPS:
     /// Betaflight and INAV, even on a wing, as their logs are Blackbox's
@@ -38,7 +38,7 @@ impl LogKind {
     pub fn of_format(format: &str) -> LogKind {
         match format {
             "DJI flight record" | "Litchi CSV" | "Airdata CSV" | "DroneDeploy log"
-            | "Parrot flight" => LogKind::CameraDrone,
+            | "Parrot flight" | "Autel flight log" => LogKind::CameraDrone,
             "Blackbox log" => LogKind::Fpv,
             "ArduPilot log" => LogKind::Autopilot,
             _ => LogKind::Other,

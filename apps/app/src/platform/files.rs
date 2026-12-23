@@ -7,15 +7,8 @@ use dronerefly_convert::Source;
 
 /// Asks the user for a log. `None` when the dialog was closed.
 pub fn pick() -> impl Future<Output = Option<Source>> {
-    let dialog = rfd::AsyncFileDialog::new()
-        .set_title("Open a flight log")
-        .add_filter(
-            "Flight log",
-            &[
-                "txt", "csv", "log", "tsv", "pud", "json", "gutma", "bin", "BIN", "bbl", "BBL",
-                "bfl", "BFL", "refly",
-            ],
-        );
+    // Any file: some logs have no extension, which a filter can't let through
+    let dialog = rfd::AsyncFileDialog::new().set_title("Open a flight log");
     async move {
         let file = dialog.pick_file().await?;
         Some(Source {
