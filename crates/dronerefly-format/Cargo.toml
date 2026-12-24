@@ -1,7 +1,7 @@
 [package]
-name = "dronerefly-parquet"
+name = "dronerefly-format"
 version = "0.1.0"
-description = "The flight file, .refly: a flight of the model in Parquet, written and read back"
+description = "Read and write .refly, the open file format for the flights of every drone, in Parquet"
 authors.workspace = true
 homepage = "https://dronerefly.com"
 documentation = "https://dronerefly.com/docs/format/file/"

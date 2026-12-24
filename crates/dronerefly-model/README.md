@@ -2,21 +2,24 @@
 
 One model for the flights of every drone: the [Refly format](https://dronerefly.com/docs/format/) in Rust, with its [computed values](https://dronerefly.com/docs/format/computed/).
 
-A flight is a set of channels, each with one name, one unit and one sign, whatever recorded it. Importers make this model from the logs, and the views, the exports and your code read it, without knowing which drone it was. Its file is the [`.refly`](https://dronerefly.com/docs/format/file/), a small Parquet file that [`dronerefly-parquet`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-parquet) reads and writes.
+- **One name, one unit, one sign** for each channel, whatever recorded it: code written for one drone works for all.
+- **What the log doesn't tell, computed.** Distances, speeds, phases, events and totals are added, and told apart from what was recorded.
+- **At its own rate.** Each stream keeps its times: nothing is resampled.
+- **A file of its own.** A flight is saved as a [`.refly`](https://dronerefly.com/docs/format/file/), a small Parquet file, by [`dronerefly-format`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-format).
 
-To read logs, start from [`dronerefly-flight-log`](https://dronerefly.com/docs/flight-log/rust/). This crate is for building flights of your own, from a log we don't read or a simulator.
+To read logs, start from [`dronerefly-flight-log`](https://dronerefly.com/docs/flight-log/rust/), which gives this model. Use this crate alone to build flights, from a log we don't read or a simulator.
 
 ```sh
 cargo add dronerefly-model
 ```
 
-## Building a flight
+## Quick start
 
 ```rust
 use std::collections::BTreeMap;
 use dronerefly_model::{Channel, FlightData, FlightLog, Series, StateValue, States, Stream};
 
-// The height three times a second, and whether the aircraft stands on the ground
+// The height once a second, and whether the aircraft stands on the ground
 let t = vec![0.0, 1.0, 2.0];
 let height = Series::F32(vec![0.0, 2.0, 6.0]);
 let mut data = FlightData::default();
@@ -40,9 +43,7 @@ assert!(!flight.has(Channel::WindSpeed));
 # Ok::<(), dronerefly_model::FlightError>(())
 ```
 
-`try_new` checks the data and returns a `FlightError` when it doesn't hold together; `new` panics instead, for data made by the
-program. Both add the channels the data doesn't have and find the derived events again. `is_computed(channel)` tells whether a
-channel was added, and `data()` gives back what was recorded, to write it or to build the flight again.
+`try_new` checks the data and returns a `FlightError` when it doesn't hold together; `new` panics instead, for data made by the program. Both add the channels the data doesn't have and find the derived events again. `is_computed(channel)` tells whether a channel was added, and `data()` gives back what was recorded, to write it or to build the flight again.
 
 ## Channels
 
@@ -76,20 +77,38 @@ A program holds 4,096 custom channels at most, as they are never freed, with lab
 | The phase, the aircraft around | `phase_at(t)`, `traffic_at(t)` |
 | The images the log holds | `media()` |
 
-Three modules go further than the format: `alerts` (values that call for attention), `cells` (cells wearing out) and `performance` (answer
-to the yaw stick, range of a full charge).
+Three modules go further than the format: `alerts` (values that call for attention), `cells` (cells wearing out) and `performance` (answer to the yaw stick, range of a full charge).
 
 ## Where it differs from the format
 
-- Two rules read texts in English: the severity of the steps of a return home (the labels "Braking" and "Bypassing"), and the
-  home point a message says already.
+- Two rules read texts in English: the severity of the steps of a return home (the labels "Braking" and "Bypassing"), and the home point a message says already.
 - `area` is wrong for a flight across the 180° meridian.
-- `height_above_ground`, `ground_height_above_takeoff` and the computed `altitude_msl` are only named here: the elevation isn't in
-  the log, and whoever has it computes them.
+- `height_above_ground`, `ground_height_above_takeoff` and the computed `altitude_msl` are only named here: the elevation isn't in the log, and whoever has it computes them.
 - The channels of a second gimbal or camera, such as `gimbal_2_pitch`, aren't there yet.
 
-## Changing it
+## `.refly`, one format for every drone
 
-The format's reference and the code go together. Tests check that every channel is in the site's, that no identifier changed, and that
-the examples work. To add a channel: the `Channel` enum, then what the compiler asks for, its identifier in the list of the test, its
-group in `website/src/docs/catalog.rs`, then `npm run catalog` in `website/`.
+With `dronerefly-format`, `write(&flight)` gives the bytes of a [`.refly`](https://dronerefly.com/docs/format/), which DuckDB, pandas, Polars, the app and the views open. `write(&flight.rounded())` gives a smaller one, rounded to the precision of the sensors.
+
+## The DroneRefly crates
+
+| Crate | What it is for |
+|---|---|
+| [`dronerefly-flight-log`](https://dronerefly.com/docs/flight-log/rust/) | Read the logs of every drone, and write `.refly`, GPX, KML, GeoJSON and CSV |
+| [`dronerefly-flight-views`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-flight-views) | Show a flight in an egui app: the map in 3D, the charts, the instruments |
+| [`dronerefly-format`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-format) | Read and write `.refly` files alone |
+| [`dronerefly-model`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-model) | Build a flight of your own, in the Refly format |
+| [`dronerefly`](https://dronerefly.com/docs/cli/) | Convert logs from the command line |
+
+## Links
+
+- [The Refly format](https://dronerefly.com/docs/format/): [the channels](https://dronerefly.com/docs/format/channels/), [the computed values](https://dronerefly.com/docs/format/computed/) and [the rules to write a file](https://dronerefly.com/docs/format/writing/)
+- [Source and issues](https://github.com/dronerefly/dronerefly)
+
+## Contributing
+
+The format's reference and the code go together. Tests check that every channel is in the site's, that no identifier changed, and that the examples work. To add a channel: the `Channel` enum, then what the compiler asks for, its identifier in the list of the test, its group in `website/src/docs/catalog.rs`, then `npm run catalog` in `website/`.
+
+## License
+
+MIT

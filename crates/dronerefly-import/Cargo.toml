@@ -1,11 +1,15 @@
 [package]
 name = "dronerefly-import"
 version = "0.1.0"
-description = "Importers of flight logs into the flight model, one per format"
+description = "Importers of the flight logs of every drone into one model: DJI, ArduPilot, PX4, Betaflight, Parrot, Autel and more"
 authors.workspace = true
+homepage = "https://dronerefly.com"
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
+readme = "README.md"
+keywords = ["drone", "dji", "ardupilot", "px4", "flight-log"]
+categories = ["aerospace::drones", "parser-implementations"]
 publish = false
 
 [features]
@@ -25,7 +29,7 @@ litchi = ["airdata", "dji"]
 # The logs of DroneDeploy's app (.log)
 dronedeploy = ["litchi", "dep:serde_json"]
 # Our own flight files (.refly)
-flight-file = ["dep:dronerefly-parquet"]
+flight-file = ["dep:dronerefly-format"]
 # The flight logs in GUTMA's format (.gutma), which Parrot's recent aircraft write
 gutma = ["airdata", "dep:serde_json"]
 # The flights of Parrot's apps (.pud, .json)
@@ -46,7 +50,7 @@ csv = { workspace = true, optional = true }
 dji-log-parser = { workspace = true, optional = true }
 dronerefly-model.workspace = true
 jiff = { workspace = true, optional = true }
-dronerefly-parquet = { workspace = true, features = ["read"], optional = true }
+dronerefly-format = { workspace = true, features = ["read"], optional = true }
 serde_json = { workspace = true, optional = true }
 sha2.workspace = true
 thiserror.workspace = true
@@ -54,7 +58,7 @@ tzf-dist = { workspace = true, optional = true }
 tzf-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
-dronerefly-parquet = { workspace = true, features = ["read", "write"] }
+dronerefly-format = { workspace = true, features = ["read", "write"] }
 insta = { workspace = true, features = ["json"] }
 pollster.workspace = true
 serde_json.workspace = true

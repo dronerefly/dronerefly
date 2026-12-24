@@ -20,7 +20,7 @@ fn each_importer_gives_the_kind_of_its_logs() {
     }
     // A flight file is read with its first log's metadata
     let flight = import("v11_spark");
-    let file = dronerefly_parquet::write(&flight).unwrap();
-    let again = dronerefly_parquet::read(&file).unwrap();
+    let file = dronerefly_format::write(&flight).unwrap();
+    let again = dronerefly_format::read(&file).unwrap();
     assert_eq!(LogKind::of(&again.meta), LogKind::CameraDrone);
 }

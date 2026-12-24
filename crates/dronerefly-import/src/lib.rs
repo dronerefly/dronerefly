@@ -165,3 +165,8 @@ pub fn sha256(bytes: &[u8]) -> String {
     let hash = sha2::Sha256::digest(bytes);
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
+
+/// The example of the README compiles
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

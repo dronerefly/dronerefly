@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
+use dronerefly_format::FileError;
 use dronerefly_model::table::reduce;
 use dronerefly_model::{Channel, ChannelKind, Event, EventFilter, EventKind, FlightLog, Phase};
-use dronerefly_parquet::FileError;
 use serde_json::{json, Value};
 
 use crate::params::{integer, number, required_number, required_string, string};
@@ -362,7 +362,7 @@ fn flight_open(_session: &Session, call: Call) -> Result<Work, CommandError> {
         CommandError::new(ErrorCode::InvalidParams, "no file brought with the call")
     })?;
     Ok(work(async move {
-        let log = Arc::new(dronerefly_parquet::read(&file).map_err(|error| file_error(&error))?);
+        let log = Arc::new(dronerefly_format::read(&file).map_err(|error| file_error(&error))?);
         Ok(Box::new(move |session: &mut Session| {
             session.set_flight(log);
             Ok(json!({}))

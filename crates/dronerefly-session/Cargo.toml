@@ -1,17 +1,21 @@
 [package]
 name = "dronerefly-session"
 version = "0.1.0"
-description = "The session of one flight and its commands, shared by the viewer, its hosts, the CLI and the MCP server"
+description = "A drone flight being replayed, without its display: the flight, its clock and the commands on them"
 authors.workspace = true
+homepage = "https://dronerefly.com"
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
+readme = "README.md"
+keywords = ["drone", "uav", "flight-log", "replay", "refly"]
+categories = ["aerospace::drones"]
 publish = false
 
 [dependencies]
 dronerefly-model.workspace = true
 # The one format it opens
-dronerefly-parquet = { workspace = true, features = ["read"] }
+dronerefly-format = { workspace = true, features = ["read"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 thiserror.workspace = true
@@ -19,5 +23,5 @@ thiserror.workspace = true
 [dev-dependencies]
 # The flights of real logs
 dronerefly-import.workspace = true
-dronerefly-parquet = { workspace = true, features = ["write"] }
+dronerefly-format = { workspace = true, features = ["write"] }
 pollster.workspace = true

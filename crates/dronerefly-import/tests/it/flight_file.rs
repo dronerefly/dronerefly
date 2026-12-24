@@ -8,7 +8,7 @@ use crate::fixtures::import;
 /// What differs in a flight once written and read back, if anything
 pub fn difference(flight: &FlightLog) -> Option<String> {
     let again =
-        match dronerefly_parquet::write(flight).and_then(|file| dronerefly_parquet::read(&file)) {
+        match dronerefly_format::write(flight).and_then(|file| dronerefly_format::read(&file)) {
             Ok(again) => again,
             Err(error) => return Some(error.to_string()),
         };

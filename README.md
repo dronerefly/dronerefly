@@ -58,7 +58,7 @@ DJI's are read by [dji-log-parser](https://github.com/dronerefly/dji-log-parser)
 | `crates/dronerefly-flight-views-js` | `@dronerefly/flight-views` | The same views in JavaScript: each in a canvas of the page, on WebGPU or WebGL 2 |
 | `crates/dronerefly-session`    | `dronerefly-session`    | The session of one flight and its commands                     |
 | `crates/dronerefly-import`     | `dronerefly-import`     | Importers of flight logs into the model                        |
-| `crates/dronerefly-parquet`    | `dronerefly-parquet`    | The flight file, `.refly`: a flight of the model in Parquet    |
+| `crates/dronerefly-format`     | `dronerefly-format`     | The flight file, `.refly`: a flight of the model in Parquet    |
 | `crates/dronerefly-export`     | `dronerefly-export`     | Flight file, GPX, KML, GeoJSON and CSV exports of the model    |
 | `crates/dronerefly-flight-log` | `dronerefly-flight-log` | The logs of every drone read: their values at any rate, and files of other formats |
 | `crates/dronerefly-map`        | `dronerefly-map`        | The map in 3D, lines and models over it, as a renderer draws   |

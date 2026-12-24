@@ -1,8 +1,8 @@
 //! Our own flight files (`.refly`), which hold a flight whole: no keychains to ask for, and the
 //! metadata of the log it was first read from, with the importer that read it.
 
+use dronerefly_format::FileError;
 use dronerefly_model::FlightLog;
-use dronerefly_parquet::FileError;
 
 use crate::{Confidence, ImportContext, ImportError, Importer, Needs};
 
@@ -30,7 +30,7 @@ impl Importer for FlightFileImporter {
     }
 
     fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<FlightLog, ImportError> {
-        dronerefly_parquet::read(bytes).map_err(|error| match error {
+        dronerefly_format::read(bytes).map_err(|error| match error {
             FileError::NotAFlight => ImportError::UnknownFormat,
             error => ImportError::Parse(error.to_string()),
         })

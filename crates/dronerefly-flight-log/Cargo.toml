@@ -1,7 +1,7 @@
 [package]
 name = "dronerefly-flight-log"
 version = "0.1.0"
-description = "The flight logs of any drone, read into one model: their values at any rate, and files of other formats"
+description = "Read the flight log of any drone: its values at any rate, and .refly, GPX, KML, GeoJSON and CSV files"
 authors.workspace = true
 homepage = "https://dronerefly.com"
 documentation = "https://dronerefly.com/docs/flight-log/rust/"
@@ -26,11 +26,11 @@ dji-api = ["dronerefly-import/dji-api"]
 dronerefly-export.workspace = true
 dronerefly-import = { workspace = true, features = ["time-zones"] }
 dronerefly-model.workspace = true
-dronerefly-parquet = { workspace = true, features = ["read"] }
+dronerefly-format = { workspace = true, features = ["read"] }
 serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-dronerefly-parquet = { workspace = true, features = ["read", "write"] }
+dronerefly-format = { workspace = true, features = ["read", "write"] }
 pollster.workspace = true
 serde_json.workspace = true

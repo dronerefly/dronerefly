@@ -1,7 +1,7 @@
 [package]
 name = "dronerefly-flight-views"
 version = "0.1.0"
-description = "Views of a flight as a widget that an app embeds: map, charts, instruments, lists and timeline, on egui"
+description = "The views of a flight log viewer as egui widgets: the map in 3D, the charts and the instruments, on one clock"
 authors.workspace = true
 homepage = "https://dronerefly.com"
 documentation = "https://dronerefly.com/docs/flight-views/"

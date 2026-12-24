@@ -150,9 +150,20 @@ None is on by default.
 
 It builds for `wasm32-unknown-unknown` too.
 
+## The DroneRefly crates
+
+| Crate | What it is for |
+|---|---|
+| [`dronerefly-flight-log`](https://dronerefly.com/docs/flight-log/rust/) | Read the logs of every drone, and write `.refly`, GPX, KML, GeoJSON and CSV |
+| [`dronerefly-flight-views`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-flight-views) | Show a flight in an egui app: the map in 3D, the charts, the instruments |
+| [`dronerefly-format`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-format) | Read and write `.refly` files alone |
+| [`dronerefly-model`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-model) | Build a flight of your own, in the Refly format |
+| [`dronerefly`](https://dronerefly.com/docs/cli/) | Convert logs from the command line |
+
 ## Links
 
 - [Documentation](https://dronerefly.com/docs/flight-log/rust/)
+- [The Refly format](https://dronerefly.com/docs/format/)
 - [Source and issues](https://github.com/dronerefly/dronerefly)
 
 ## License

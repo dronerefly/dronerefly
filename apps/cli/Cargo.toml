@@ -1,12 +1,15 @@
 [package]
 name = "dronerefly"
 version = "0.8.0"
-description = "Flight logs of DJI, ArduPilot, Betaflight, Parrot and more to .refly, GPX, KML, GeoJSON or CSV, from the command line"
-categories.workspace = true
+description = "Read the flight logs of every drone from the command line, and convert them to .refly, GPX, KML, GeoJSON or CSV"
+homepage = "https://dronerefly.com"
+documentation = "https://dronerefly.com/docs/cli/"
+readme = "README.md"
+categories = ["aerospace::drones", "command-line-utilities"]
 authors.workspace = true
 repository.workspace = true
 license.workspace = true
-keywords.workspace = true
+keywords = ["drone", "dji", "ardupilot", "px4", "flight-log"]
 edition.workspace = true
 publish = false
 

@@ -8,7 +8,7 @@ mod wake;
 
 use std::sync::Arc;
 
-use dronerefly_parquet::FileError;
+use dronerefly_format::FileError;
 use dronerefly_session::{Call, Dispatched};
 use serde_json::Value;
 use wasm_bindgen::prelude::*;
@@ -96,7 +96,7 @@ impl Viewer {
 impl Viewer {
     /// Replaces the flight with that of a `.refly`; `utc_offset` for a file that doesn't tell
     pub fn open(&self, refly: &[u8], utc_offset: Option<f64>) -> Result<(), JsValue> {
-        let mut flight = dronerefly_parquet::read(refly).map_err(|error| {
+        let mut flight = dronerefly_format::read(refly).map_err(|error| {
             let code = match error {
                 FileError::NotAFlight => "not_refly",
                 FileError::TooRecent { .. } => "unsupported_version",

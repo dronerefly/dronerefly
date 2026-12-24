@@ -177,7 +177,7 @@ fn main() {
         ..Frames::default()
     };
     let flight = FlightLog::new(FlightData::from_frames(meta, frames));
-    let file = dronerefly_parquet::write(&flight).expect("the flight is written");
+    let file = dronerefly_format::write(&flight).expect("the flight is written");
     std::io::stdout()
         .write_all(&file)
         .expect("the file is written out");

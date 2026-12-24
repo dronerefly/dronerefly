@@ -162,7 +162,7 @@ mod tests {
         export.compact = true;
         let compact = export.content(&flight).unwrap();
         assert!(compact.len() < exact.len());
-        let source = |file: &[u8]| dronerefly_parquet::read_header(file).unwrap().meta.source;
+        let source = |file: &[u8]| dronerefly_format::read_header(file).unwrap().meta.source;
         assert!(!source(&exact).rounded && source(&compact).rounded);
     }
 

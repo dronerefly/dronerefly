@@ -21,7 +21,7 @@ use crate::{FileError, VERSION};
 const REPEATS: usize = 4;
 
 /// Name and version of this writer
-const WRITER: &str = concat!("dronerefly-parquet ", env!("CARGO_PKG_VERSION"));
+const WRITER: &str = concat!("dronerefly-format ", env!("CARGO_PKG_VERSION"));
 
 impl From<ParquetError> for FileError {
     fn from(error: ParquetError) -> Self {

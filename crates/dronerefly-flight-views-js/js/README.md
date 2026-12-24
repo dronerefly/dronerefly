@@ -53,7 +53,7 @@ scrubber.oninput = () => viewer.seek(scrubber.valueAsNumber);
 
 The options of a view are plain JSON, to save and to create it again as it was. The details, the events and the channels of the flight are data, for your own HTML: see [a flight player](https://dronerefly.com/docs/flight-views/player/).
 
-## `.refly`, one small file per flight
+## `.refly`, one format for every drone
 
 A [`.refly`](https://dronerefly.com/docs/format/) holds a whole flight, with the same names, units and signs whatever the drone. Convert a log once, with [`@dronerefly/flight-log`](https://dronerefly.com/docs/flight-log/) or [the CLI](https://dronerefly.com/docs/cli/), then serve the file as any other:
 

@@ -1260,8 +1260,8 @@ dependencies = [
 name = "dronerefly-docs"
 version = "0.0.0"
 dependencies = [
+ "dronerefly-format",
  "dronerefly-model",
- "dronerefly-parquet",
  "serde_json",
 ]
 
@@ -1271,8 +1271,8 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "csv",
+ "dronerefly-format",
  "dronerefly-model",
- "dronerefly-parquet",
  "geojson",
  "kml",
  "serde_json",
@@ -1283,9 +1283,9 @@ name = "dronerefly-flight-log"
 version = "0.1.0"
 dependencies = [
  "dronerefly-export",
+ "dronerefly-format",
  "dronerefly-import",
  "dronerefly-model",
- "dronerefly-parquet",
  "pollster 0.4.0",
  "serde",
  "serde_json",
@@ -1296,8 +1296,8 @@ name = "dronerefly-flight-log-js"
 version = "0.1.0"
 dependencies = [
  "dronerefly-flight-log",
+ "dronerefly-format",
  "dronerefly-model",
- "dronerefly-parquet",
  "js-sys",
  "serde",
  "serde-wasm-bindgen",
@@ -1344,9 +1344,9 @@ name = "dronerefly-flight-views-js"
 version = "0.1.0"
 dependencies = [
  "dronerefly-flight-views",
+ "dronerefly-format",
  "dronerefly-map",
  "dronerefly-model",
- "dronerefly-parquet",
  "dronerefly-session",
  "egui",
  "egui-wgpu",
@@ -1361,14 +1361,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "dronerefly-format"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chrono",
+ "dronerefly-model",
+ "parquet",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "dronerefly-import"
 version = "0.1.0"
 dependencies = [
  "chrono",
  "csv",
  "dji-log-parser",
+ "dronerefly-format",
  "dronerefly-model",
- "dronerefly-parquet",
  "insta",
  "jiff",
  "pollster 0.4.0",
@@ -1420,25 +1433,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "dronerefly-parquet"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "chrono",
- "dronerefly-model",
- "parquet",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "dronerefly-session"
 version = "0.1.0"
 dependencies = [
+ "dronerefly-format",
  "dronerefly-import",
  "dronerefly-model",
- "dronerefly-parquet",
  "pollster 0.4.0",
  "serde",
  "serde_json",

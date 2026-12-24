@@ -1,18 +1,22 @@
 [package]
 name = "dronerefly-export"
 version = "0.1.0"
-description = "Exports of a flight of the model: flight file, GPX, KML, GeoJSON and CSV, with no log format"
+description = "The files a drone flight is written to: .refly, GPX, KML, GeoJSON and CSV"
 authors.workspace = true
+homepage = "https://dronerefly.com"
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
+readme = "README.md"
+keywords = ["drone", "gpx", "kml", "geojson", "flight-log"]
+categories = ["aerospace::drones", "encoding"]
 publish = false
 
 [dependencies]
 chrono.workspace = true
 csv.workspace = true
 dronerefly-model.workspace = true
-dronerefly-parquet = { workspace = true, features = ["write"] }
+dronerefly-format = { workspace = true, features = ["write"] }
 geojson.workspace = true
 kml.workspace = true
 serde_json.workspace = true

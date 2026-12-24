@@ -3,9 +3,13 @@ name = "dronerefly-map-wgpu"
 version = "0.1.0"
 description = "The map in 3D drawn with wgpu, into an image its host shows"
 authors.workspace = true
+homepage = "https://dronerefly.com"
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
+readme = "README.md"
+keywords = ["map", "terrain", "wgpu", "3d", "drone"]
+categories = ["graphics", "rendering", "visualization"]
 publish = false
 
 [dependencies]

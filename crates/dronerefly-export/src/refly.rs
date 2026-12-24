@@ -1,11 +1,11 @@
 //! The flight whole, in a flight file.
 
+use dronerefly_format::FileError;
 use dronerefly_model::FlightLog;
-use dronerefly_parquet::FileError;
 
 /// The flight file of a flight, which opens again as the flight it was
 pub fn refly(flight: &FlightLog) -> Result<Vec<u8>, FileError> {
-    dronerefly_parquet::write(flight)
+    dronerefly_format::write(flight)
 }
 
 /// The flight without the serial numbers of its aircraft, remote controller, cameras, gimbals and

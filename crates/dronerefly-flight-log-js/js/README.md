@@ -145,6 +145,7 @@ Only this request leaves the page, not the log. [The guide](https://dronerefly.c
 
 - [Documentation](https://dronerefly.com/docs/flight-log/) and [reference](https://dronerefly.com/docs/flight-log/reference/)
 - [`dronerefly-flight-log`](https://dronerefly.com/docs/flight-log/rust/), the same in Rust
+- [The Refly format](https://dronerefly.com/docs/format/)
 - [Source and issues](https://github.com/dronerefly/dronerefly)
 
 ## License

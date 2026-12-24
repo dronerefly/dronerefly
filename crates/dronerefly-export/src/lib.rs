@@ -58,3 +58,8 @@ pub(crate) mod tests {
         FlightLog::new(FlightData::from_frames(LogMeta::default(), frames))
     }
 }
+
+/// The example of the README compiles
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;

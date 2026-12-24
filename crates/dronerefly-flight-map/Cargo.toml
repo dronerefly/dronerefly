@@ -3,9 +3,13 @@ name = "dronerefly-flight-map"
 version = "0.1.0"
 description = "A flight on the map: its track on the land, the aircraft, the home point and the photos as models, and the ground under it"
 authors.workspace = true
+homepage = "https://dronerefly.com"
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
+readme = "README.md"
+keywords = ["drone", "uav", "flight-log", "map", "3d"]
+categories = ["aerospace::drones", "visualization"]
 publish = false
 
 [dependencies]

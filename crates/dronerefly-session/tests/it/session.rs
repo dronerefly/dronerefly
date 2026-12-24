@@ -192,7 +192,7 @@ fn events_are_listed_by_page() {
 #[test]
 fn a_flight_file_opens_as_the_flight_it_was() {
     let flight = flight("v11_spark.txt");
-    let file = dronerefly_parquet::write(&flight).unwrap();
+    let file = dronerefly_format::write(&flight).unwrap();
     let mut session = session();
     block_on(session.run(Call::new("flight_open", json!({})).with_file(file))).unwrap();
     let opened = session.flight().unwrap();

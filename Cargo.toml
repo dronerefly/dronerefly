@@ -2,7 +2,7 @@
 resolver = "2"
 members = [
     "crates/dronerefly-model",
-    "crates/dronerefly-parquet",
+    "crates/dronerefly-format",
     "crates/dronerefly-import",
     "crates/dronerefly-session",
     "crates/dronerefly-export",
@@ -23,7 +23,7 @@ members = [
 # and CI include it
 default-members = [
     "crates/dronerefly-model",
-    "crates/dronerefly-parquet",
+    "crates/dronerefly-format",
     "crates/dronerefly-import",
     "crates/dronerefly-session",
     "crates/dronerefly-export",
@@ -43,7 +43,7 @@ categories = ["aerospace::drones", "visualization"]
 [workspace.dependencies]
 dji-log-parser = "0.9"
 dronerefly-model = { path = "crates/dronerefly-model" }
-dronerefly-parquet = { path = "crates/dronerefly-parquet", default-features = false }
+dronerefly-format = { path = "crates/dronerefly-format", default-features = false }
 dronerefly-import = { path = "crates/dronerefly-import" }
 dronerefly-session = { path = "crates/dronerefly-session" }
 dronerefly-export = { path = "crates/dronerefly-export" }

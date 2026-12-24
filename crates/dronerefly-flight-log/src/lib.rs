@@ -42,14 +42,14 @@ mod frames;
 pub mod json;
 mod log_format;
 
+use dronerefly_format::FileError;
 use dronerefly_import::{importer_for, importer_of, ImportContext, ImportError, Importer, Needs};
-use dronerefly_parquet::FileError;
 
+pub use dronerefly_format::{read_header, Header};
 pub use dronerefly_model as model;
 pub use dronerefly_model::{
     Channel, ChannelInfo, ChannelKind, Event, EventKind, FlightLog, LogMeta, Severity, Summary,
 };
-pub use dronerefly_parquet::{read_header, Header};
 pub use frames::{Column, Frame, Frames, FramesOptions, Series, SeriesOptions, SeriesSet};
 pub use log_format::LogFormat;
 
@@ -180,7 +180,7 @@ impl Log {
     fn of(name: &str, bytes: Vec<u8>, importer: &'static dyn Importer) -> Result<Self, Error> {
         // Its footer tells a flight file newer than this version from a damaged one
         if importer.id() == "refly" {
-            dronerefly_parquet::read_header(&bytes)?;
+            dronerefly_format::read_header(&bytes)?;
         }
         Ok(Log {
             name: name.to_owned(),

@@ -27,7 +27,7 @@ use serde_json::Value;
 /// be added here, or `layers` fails.
 const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly-model", Layer::Core(0)),
-    ("dronerefly-parquet", Layer::Core(1)),
+    ("dronerefly-format", Layer::Core(1)),
     ("dronerefly-import", Layer::Core(2)),
     ("dronerefly-export", Layer::Core(2)),
     ("dronerefly-session", Layer::Core(2)),
@@ -48,7 +48,7 @@ const LAYERS: &[(&str, Layer)] = &[
 /// Crates that must build for the browser
 const WASM: &[&str] = &[
     "dronerefly-model",
-    "dronerefly-parquet",
+    "dronerefly-format",
     "dronerefly-import",
     "dronerefly-export",
     "dronerefly-flight-log",

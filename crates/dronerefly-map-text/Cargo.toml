@@ -3,9 +3,13 @@ name = "dronerefly-map-text"
 version = "0.1.0"
 description = "The names of the map, laid out and cut in triangles by epaint in the fonts of its host"
 authors.workspace = true
+homepage = "https://dronerefly.com"
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
+readme = "README.md"
+keywords = ["map", "labels", "epaint", "text", "drone"]
+categories = ["graphics", "visualization"]
 publish = false
 
 [dependencies]

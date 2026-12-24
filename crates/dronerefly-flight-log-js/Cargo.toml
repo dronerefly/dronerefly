@@ -16,7 +16,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 dronerefly-flight-log.workspace = true
 dronerefly-model.workspace = true
-dronerefly-parquet = { workspace = true, features = ["read", "write"] }
+dronerefly-format = { workspace = true, features = ["read", "write"] }
 serde_json.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

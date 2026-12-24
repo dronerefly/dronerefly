@@ -16,8 +16,6 @@ The views of a drone flight log viewer as [egui](https://github.com/emilk/egui) 
 cargo add dronerefly-flight-views dronerefly-session dronerefly-flight-log
 ```
 
-Your app must use the same version of egui as this crate, with wgpu as its renderer: the map draws with it.
-
 ## Quick start
 
 ```rust,no_run
@@ -83,13 +81,24 @@ The flight comes from a log or a `.refly`, by [`dronerefly-flight-log`](https://
 
 `Viewer::timeline` draws the timeline, `Viewer::events` tells what happened and `Viewer::execute` runs a command of the session: play, seek, open.
 
-## `.refly`, one small file per flight
+## `.refly`, one format for every drone
 
 A [`.refly`](https://dronerefly.com/docs/format/) holds a whole flight, with the same names, units and signs whatever the drone, in a fraction of the log's size: 5.6 MB for a PX4 log of 38.8 MB, 3.4 MB once compact. It is plain Parquet, which DuckDB, pandas and Polars read too.
 
 ## Good to know
 
-By default the map's tiles come from Esri (satellite), OpenFreeMap (map, buildings) and Mapterhorn (relief), each under its own terms. `MapSources` takes yours, and `MapSources::none()` makes no request.
+- **Map tiles.** By default they come from Esri (satellite), OpenFreeMap (map, buildings) and Mapterhorn (relief), each under its own terms. `MapSources` takes yours, and `MapSources::none()` makes no request. The flight itself is sent nowhere, but the tiles asked tell where it was.
+- **Same egui.** Your app must use the same version of egui as this crate, with wgpu as its renderer: the map draws with it.
+
+## The DroneRefly crates
+
+| Crate | What it is for |
+|---|---|
+| [`dronerefly-flight-log`](https://dronerefly.com/docs/flight-log/rust/) | Read the logs of every drone, and write `.refly`, GPX, KML, GeoJSON and CSV |
+| [`dronerefly-flight-views`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-flight-views) | Show a flight in an egui app: the map in 3D, the charts, the instruments |
+| [`dronerefly-format`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-format) | Read and write `.refly` files alone |
+| [`dronerefly-model`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-model) | Build a flight of your own, in the Refly format |
+| [`dronerefly`](https://dronerefly.com/docs/cli/) | Convert logs from the command line |
 
 ## Links
 

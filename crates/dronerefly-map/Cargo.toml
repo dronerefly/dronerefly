@@ -3,9 +3,13 @@ name = "dronerefly-map"
 version = "0.1.0"
 description = "The map in 3D: the terrain with aerial imagery or a painted map on it, and lines and models over it, as a renderer draws them"
 authors.workspace = true
+homepage = "https://dronerefly.com"
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
+readme = "README.md"
+keywords = ["map", "terrain", "tiles", "3d", "drone"]
+categories = ["graphics", "visualization"]
 publish = false
 
 [dependencies]
