@@ -38,6 +38,7 @@ const TOGETHER: &[&[Channel]] = &[
     &[Channel::Latitude, Channel::Longitude],
     &[Channel::HomeLatitude, Channel::HomeLongitude],
     &[Channel::PilotLatitude, Channel::PilotLongitude],
+    &[Channel::LatitudeSetpoint, Channel::LongitudeSetpoint],
 ];
 
 /// Checks what the rest of the model takes for granted

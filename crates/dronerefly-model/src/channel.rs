@@ -76,9 +76,17 @@ pub enum Channel {
     Satellites,
     /// From 0 (no position) to 5
     GnssSignalLevel,
+    /// Meters, how far off the GNSS thinks its position may be, horizontally
+    GnssHorizontalAccuracy,
+    /// Meters, how far off it thinks its altitude may be
+    GnssVerticalAccuracy,
+    /// Percent, how much the GNSS receiver finds its signals jammed
+    GnssJamming,
     Rtk(RtkChannel),
 
     // Environment
+    /// Meters per second through the air, calibrated: what the wings feel
+    Airspeed,
     /// Meters per second
     WindSpeed,
     /// Degrees clockwise from north, where the wind comes from
@@ -95,6 +103,14 @@ pub enum Channel {
     Media,
 
     // Tuning
+    /// Degrees the autopilot asks for, as those of [`Channel::Attitude`], which follow it
+    AttitudeSetpoint(Angle),
+    /// Degrees, where the autopilot asks the aircraft to be: [`Channel::Latitude`] follows it
+    LatitudeSetpoint,
+    /// Degrees, with [`Channel::LatitudeSetpoint`]
+    LongitudeSetpoint,
+    /// Meters per second over the ground the autopilot asks for: [`Channel::Velocity`] follows it
+    VelocitySetpoint(Axis),
     /// Degrees per second the flight controller asks for, in the axes of [`Channel::Rate`]
     RateSetpoint(Angle),
     /// Degrees per second of the gyro before its filters, in the axes of [`Channel::Rate`]
@@ -127,6 +143,9 @@ pub enum Channel {
     /// Meters per second squared, how much the accelerometer shakes along an axis of the
     /// aircraft: its vibration
     Vibration(BodyAxis),
+    /// Meters per second squared, how much the accelerometer changes from one measure to the
+    /// next, all axes together, as the autopilot follows it: what its own limits are of
+    VibrationLevel,
     /// How many times the accelerometer measured past its range since the start: each one a
     /// shake it couldn't tell
     Clipping,
@@ -184,7 +203,9 @@ pub enum Axis {
     East,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, serde::Deserialize,
+)]
 pub enum Angle {
     Pitch,
     Roll,
@@ -346,6 +367,10 @@ pub enum Derived {
     DistanceToTakeoff,
     /// Meters, horizontal, from the pilot's device
     DistanceToPilot,
+    /// Meters per second over the ground the autopilot asks for
+    HorizontalSpeedSetpoint,
+    /// Meters, horizontal, from where the autopilot asks the aircraft to be
+    PositionError,
 }
 
 /// A name of the code in words: `CompassError` is "Compass error"
@@ -497,15 +522,20 @@ impl Channel {
         use Channel::*;
         let (quantity, precision) = match self {
             Latitude | Longitude | HomeLatitude | HomeLongitude | PilotLatitude
-            | PilotLongitude => (Quantity::Coordinate, 7),
+            | PilotLongitude | LatitudeSetpoint | LongitudeSetpoint => (Quantity::Coordinate, 7),
             HeightAboveTakeoff
             | AltitudeMsl
             | HeightAboveGroundMeasured
             | DistanceToHome
             | DistanceTraveled => (Quantity::Length, 1),
             ReturnHomeHeight | HeightLimit => (Quantity::Length, 0),
-            Velocity(_) | HorizontalSpeed | VerticalSpeed | WindSpeed => (Quantity::Speed, 1),
-            DirectionOfTravel | Attitude(_) | Gimbal(_) => (Quantity::Angle, 1),
+            Velocity(_) | VelocitySetpoint(_) | HorizontalSpeed | VerticalSpeed | WindSpeed
+            | Airspeed => (Quantity::Speed, 1),
+            GnssHorizontalAccuracy | GnssVerticalAccuracy => (Quantity::Length, 2),
+            GnssJamming => (Quantity::Percent, 0),
+            DirectionOfTravel | Attitude(_) | Gimbal(_) | AttitudeSetpoint(_) => {
+                (Quantity::Angle, 1)
+            }
             WindDirection => (Quantity::Angle, 0),
             Battery(_, channel) => match channel {
                 BatteryChannel::ChargeLevel => (Quantity::Percent, 0),
@@ -530,7 +560,9 @@ impl Channel {
             Rtk(RtkChannel::Satellites) => (Quantity::Count, 0),
             Rtk(_) => (Quantity::Length, 3),
             Obstacle(_) => (Quantity::Length, 1),
-            Derived(self::Derived::Speed3d) => (Quantity::Speed, 1),
+            Derived(self::Derived::Speed3d | self::Derived::HorizontalSpeedSetpoint) => {
+                (Quantity::Speed, 1)
+            }
             Derived(self::Derived::BatteryPower) => (Quantity::Power, 0),
             Derived(self::Derived::EnergyUsed) => (Quantity::Energy, 2),
             Rate(_) | RateSetpoint(_) | RateUnfiltered(_) => (Quantity::AngularSpeed, 1),
@@ -539,7 +571,7 @@ impl Channel {
             Motor(_, MotorChannel::Rpm) => (Quantity::RotationSpeed, 0),
             Servo(_) => (Quantity::Ratio, 2),
             Acceleration(_) => (Quantity::Acceleration, 2),
-            Vibration(_) => (Quantity::Acceleration, 1),
+            Vibration(_) | VibrationLevel => (Quantity::Acceleration, 1),
             Clipping => (Quantity::Count, 0),
             EkfTestRatio(_) => (Quantity::Ratio, 0),
             MagneticField => (Quantity::MagneticField, 0),
@@ -550,7 +582,8 @@ impl Channel {
                 self::Derived::HeightAboveGround
                 | self::Derived::GroundHeight
                 | self::Derived::DistanceToTakeoff
-                | self::Derived::DistanceToPilot,
+                | self::Derived::DistanceToPilot
+                | self::Derived::PositionError,
             ) => (Quantity::Length, 1),
             FlightMode | ReturnHomeStatus | MotorsOn | OnGround | GimbalMode | CameraRecording
             | RemoteModeSwitch | PositionSource | RtkSolution | GnssUnused | MotorStartFailure
@@ -579,6 +612,7 @@ impl Channel {
                 | WindDirection
                 | Attitude(self::Angle::Yaw | self::Angle::Roll)
                 | Gimbal(self::Angle::Yaw | self::Angle::Roll)
+                | AttitudeSetpoint(self::Angle::Yaw | self::Angle::Roll)
         );
         ChannelInfo {
             quantity,
@@ -675,6 +709,17 @@ impl Channel {
             Derived(self::Derived::DistanceToTakeoff) => "Distance to takeoff".into(),
             Derived(self::Derived::DistanceToPilot) => "Distance to pilot".into(),
             Rate(angle) => format!("{angle:?} rate"),
+            LatitudeSetpoint => "Latitude setpoint".into(),
+            LongitudeSetpoint => "Longitude setpoint".into(),
+            VelocitySetpoint(self::Axis::North) => "North speed setpoint".into(),
+            VelocitySetpoint(self::Axis::East) => "East speed setpoint".into(),
+            GnssHorizontalAccuracy => "GPS horizontal accuracy".into(),
+            GnssVerticalAccuracy => "GPS vertical accuracy".into(),
+            GnssJamming => "GPS jamming".into(),
+            Airspeed => "Airspeed".into(),
+            Derived(self::Derived::HorizontalSpeedSetpoint) => "Horizontal speed setpoint".into(),
+            Derived(self::Derived::PositionError) => "Position error".into(),
+            AttitudeSetpoint(angle) => format!("{angle:?} setpoint"),
             RateSetpoint(angle) => format!("{angle:?} rate setpoint"),
             RateUnfiltered(angle) => format!("{angle:?} rate unfiltered"),
             Pid(term, angle) => {
@@ -693,6 +738,7 @@ impl Channel {
             Servo(servo) => format!("Servo {servo}"),
             Acceleration(axis) => format!("Acceleration {}", format!("{axis:?}").to_lowercase()),
             Vibration(axis) => format!("Vibration {}", format!("{axis:?}").to_lowercase()),
+            VibrationLevel => "Vibration level".into(),
             Clipping => "Accelerometer clipping".into(),
             EkfTestRatio(test) => format!("EKF {} test ratio", format!("{test:?}").to_lowercase()),
             MagneticField => "Magnetic field".into(),
@@ -864,6 +910,28 @@ impl Channel {
                 "How fast the nose turns, right positive: from the gyro, else computed from the \
                  heading."
             }
+            LatitudeSetpoint | LongitudeSetpoint => {
+                "Where the autopilot asks the aircraft to be: its position follows it."
+            }
+            VelocitySetpoint(self::Axis::North) => {
+                "The speed toward the north the autopilot asks for, negative toward the south."
+            }
+            VelocitySetpoint(self::Axis::East) => {
+                "The speed toward the east the autopilot asks for, negative toward the west."
+            }
+            GnssHorizontalAccuracy => "How far off the GPS thinks its position may be.",
+            GnssVerticalAccuracy => "How far off the GPS thinks its altitude may be.",
+            GnssJamming => "How much the GPS receiver finds its signals jammed, from its maker's scale.",
+            Airspeed => {
+                "The speed through the air a sensor measures, calibrated: what holds the wings up."
+            }
+            Derived(self::Derived::HorizontalSpeedSetpoint) => {
+                "The speed over the ground the autopilot asks for: the horizontal speed follows it."
+            }
+            Derived(self::Derived::PositionError) => {
+                "How far the aircraft is from where the autopilot asks it to be, horizontally."
+            }
+            AttitudeSetpoint(_) => "The angle the autopilot asks for: the attitude follows it.",
             RateSetpoint(_) => "The rate the flight controller asks for: the gyro follows it.",
             RateUnfiltered(_) => "The rate the gyro measures before its filters: with its noise.",
             Pid(Term::P, _) => "The part of the correction proportional to the error.",
@@ -884,6 +952,10 @@ impl Channel {
             Vibration(_) => {
                 "How much the accelerometer shakes along this axis: under 30 is fine, over 60 \
                  troubles the position."
+            }
+            VibrationLevel => {
+                "How much the accelerometer changes from one measure to the next, as PX4 follows \
+                 it: under 5 is fine, over 10 is too much."
             }
             Clipping => "How many times the accelerometer measured past its range since the start.",
             EkfTestRatio(_) => {

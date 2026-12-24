@@ -4,7 +4,7 @@ Flight log analysis for drones: an app on the desktop and in the browser, a view
 embed, and a CLI. DJI logs are read by [dji-log-parser](https://github.com/dronerefly/dji-log-parser), also those
 of the apps built on DJI's SDK, such as Dronelink. The flights of Litchi and those exported from Airdata, both in CSV,
 the logs of DroneDeploy, the flights of Parrot's and Autel's apps, the logs in GUTMA's open format, those of ArduPilot's
-autopilots and the Blackbox logs of Betaflight and INAV, for aircraft with a GPS, open too, as do our own flight files
+and PX4's autopilots and the Blackbox logs of Betaflight and INAV, for aircraft with a GPS, open too, as do our own flight files
 (`.refly`).
 
 | Path                           | Package                 | What it is                                                     |

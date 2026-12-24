@@ -27,6 +27,7 @@ pub const CATALOG: [(&str, &[Pane]); 6] = [
             Pane::Chart(charts::Chart::Height),
             Pane::Chart(charts::Chart::Speed),
             Pane::Chart(charts::Chart::DistanceToHome),
+            Pane::Chart(charts::Chart::PositionError),
             Pane::Chart(charts::Chart::Attitude),
             Pane::Chart(charts::Chart::Gimbal),
             Pane::Chart(charts::Chart::States),
@@ -48,6 +49,9 @@ pub const CATALOG: [(&str, &[Pane]); 6] = [
     (
         "Controls",
         &[
+            Pane::Chart(charts::Chart::AttitudeTracking(Angle::Roll)),
+            Pane::Chart(charts::Chart::AttitudeTracking(Angle::Pitch)),
+            Pane::Chart(charts::Chart::AttitudeTracking(Angle::Yaw)),
             Pane::Chart(charts::Chart::Sticks),
             Pane::Chart(charts::Chart::YawResponse),
         ],
@@ -57,8 +61,11 @@ pub const CATALOG: [(&str, &[Pane]); 6] = [
         &[
             Pane::Chart(charts::Chart::Signal),
             Pane::Chart(charts::Chart::Gps),
+            Pane::Chart(charts::Chart::GpsAccuracy),
+            Pane::Chart(charts::Chart::GpsJamming),
             Pane::Chart(charts::Chart::Rtk),
             Pane::Chart(charts::Chart::Obstacles),
+            Pane::Chart(charts::Chart::VibrationLevel),
             Pane::Chart(charts::Chart::Vibration),
             Pane::Chart(charts::Chart::EkfTests),
             Pane::Chart(charts::Chart::Compass),

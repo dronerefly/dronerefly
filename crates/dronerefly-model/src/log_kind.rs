@@ -15,7 +15,7 @@ pub enum LogKind {
     /// The PID loop, the noise and the motors of a racing or freestyle quad, often without a GPS:
     /// Betaflight and INAV, even on a wing, as their logs are Blackbox's
     Fpv,
-    /// The mission, the estimator and the vibrations: ArduPilot
+    /// The mission, the estimator and the vibrations: ArduPilot and PX4
     Autopilot,
     /// Any other log
     Other,
@@ -40,7 +40,7 @@ impl LogKind {
             "DJI flight record" | "Litchi CSV" | "Airdata CSV" | "DroneDeploy log"
             | "Parrot flight" | "Autel flight log" => LogKind::CameraDrone,
             "Blackbox log" => LogKind::Fpv,
-            "ArduPilot log" => LogKind::Autopilot,
+            "ArduPilot log" | "PX4 log" => LogKind::Autopilot,
             _ => LogKind::Other,
         }
     }

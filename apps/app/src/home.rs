@@ -9,7 +9,7 @@ use crate::app::ViewerApp;
 
 /// The logs the app opens, as pilots know them: the maker or the app, and the extensions of its
 /// files
-const OPENS: [(&str, &str); 11] = [
+const OPENS: [(&str, &str); 12] = [
     ("DJI", ".txt"),
     ("Litchi", ".csv"),
     ("Airdata", ".csv"),
@@ -17,6 +17,7 @@ const OPENS: [(&str, &str); 11] = [
     ("Parrot", ".pud .json"),
     ("Autel", "autel_*"),
     ("ArduPilot", ".bin .log"),
+    ("PX4", ".ulg"),
     ("Betaflight", ".bbl .bfl"),
     ("INAV", ".bbl .txt"),
     ("GUTMA", ".gutma .json"),

@@ -1,9 +1,10 @@
-//! ArduPilot logs out of the repository, in a folder `ARDUPILOT_LOGS_DIR` names: they belong to
-//! the people who flew them. Checks relations every flight must keep, and writes what each tells
-//! to `flights.json` in that folder.
+//! The logs of autopilots out of the repository, in a folder `ARDUPILOT_LOGS_DIR` or
+//! `PX4_LOGS_DIR` names: they belong to the people who flew them. Checks relations every flight
+//! must keep, and writes what each tells to `flights.json` in that folder.
 //!
 //! ```sh
 //! ARDUPILOT_LOGS_DIR=… cargo test -p dronerefly-import --release -- --ignored --nocapture ardupilot
+//! PX4_LOGS_DIR=… cargo test -p dronerefly-import --release -- --ignored --nocapture px4_logs
 //! ```
 
 use std::collections::BTreeMap;
@@ -12,6 +13,7 @@ use std::fs;
 use std::time::Instant;
 
 use dronerefly_import::ardupilot::ArduPilotImporter;
+use dronerefly_import::px4::Px4Importer;
 use dronerefly_import::{ImportContext, Importer};
 use dronerefly_model::{Channel, FlightLog};
 use serde_json::json;
@@ -19,13 +21,23 @@ use serde_json::json;
 #[test]
 #[ignore = "needs ArduPilot logs"]
 fn ardupilot() {
-    let folder = env::var_os("ARDUPILOT_LOGS_DIR").expect("ARDUPILOT_LOGS_DIR");
+    check("ARDUPILOT_LOGS_DIR", &[".bin", ".log"], &ArduPilotImporter);
+}
+
+#[test]
+#[ignore = "needs PX4 logs"]
+fn px4_logs() {
+    check("PX4_LOGS_DIR", &[".ulg"], &Px4Importer);
+}
+
+fn check(folder: &str, extensions: &[&str], importer: &dyn Importer) {
+    let folder = env::var_os(folder).expect(folder);
     let mut names: Vec<_> = fs::read_dir(&folder)
         .unwrap()
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
         .filter(|name| {
             let name = name.to_lowercase();
-            name.ends_with(".bin") || name.ends_with(".log")
+            extensions.iter().any(|extension| name.ends_with(extension))
         })
         .collect();
     names.sort();
@@ -35,7 +47,7 @@ fn ardupilot() {
     for name in names {
         let bytes = fs::read(std::path::Path::new(&folder).join(&name)).unwrap();
         let started = Instant::now();
-        let log = match ArduPilotImporter.import(&bytes, &ImportContext::default()) {
+        let log = match importer.import(&bytes, &ImportContext::default()) {
             Ok(log) => log,
             Err(error) => {
                 failures.push(format!("{name}: {error}"));

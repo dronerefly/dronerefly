@@ -59,6 +59,7 @@ impl Kind {
                 zones: None,
                 hidden: Vec::new(),
                 legend: true,
+                modes: true,
                 wheel: Wheel::default(),
             }),
             Kind::States => to_json(&StatesOptions {
@@ -591,8 +592,14 @@ names!(Preset, Chart, chart, {
     "yawResponse" => YawResponse = Chart::YawResponse,
     "signal" => Signal = Chart::Signal,
     "gps" => Gps = Chart::Gps,
+    "gpsAccuracy" => GpsAccuracy = Chart::GpsAccuracy,
+    "gpsJamming" => GpsJamming = Chart::GpsJamming,
+    "positionError" => PositionError = Chart::PositionError,
     "rtk" => Rtk = Chart::Rtk,
     "obstacles" => Obstacles = Chart::Obstacles,
+    "attitudeTrackingRoll" => AttitudeTrackingRoll = Chart::AttitudeTracking(Angle::Roll),
+    "attitudeTrackingPitch" => AttitudeTrackingPitch = Chart::AttitudeTracking(Angle::Pitch),
+    "attitudeTrackingYaw" => AttitudeTrackingYaw = Chart::AttitudeTracking(Angle::Yaw),
     "trackingRoll" => TrackingRoll = Chart::Tracking(Angle::Roll),
     "trackingPitch" => TrackingPitch = Chart::Tracking(Angle::Pitch),
     "trackingYaw" => TrackingYaw = Chart::Tracking(Angle::Yaw),
@@ -603,6 +610,7 @@ names!(Preset, Chart, chart, {
     "filteringPitch" => FilteringPitch = Chart::Filtering(Angle::Pitch),
     "filteringYaw" => FilteringYaw = Chart::Filtering(Angle::Yaw),
     "dTerm" => DTerm = Chart::DTerm,
+    "vibrationLevel" => VibrationLevel = Chart::VibrationLevel,
     "vibration" => Vibration = Chart::Vibration,
     "ekfTests" => EkfTests = Chart::EkfTests,
     "compass" => Compass = Chart::Compass,
@@ -622,6 +630,7 @@ struct ChartOptions {
     zones: Option<Vec<GivenZone>>,
     hidden: Vec<String>,
     legend: bool,
+    modes: bool,
     wheel: Wheel,
 }
 
@@ -709,6 +718,7 @@ impl ChartOptions {
             range,
             zones,
             legend: self.legend,
+            modes: self.modes,
         };
         Ok((chart, drawn))
     }
@@ -737,6 +747,7 @@ impl ChartOptions {
             }),
             hidden: drawn.hidden.into_iter().collect(),
             legend: drawn.legend,
+            modes: drawn.modes,
             wheel,
         }
     }
@@ -959,6 +970,7 @@ mod tests {
             "zones": null,
             "hidden": ["a"],
             "legend": true,
+            "modes": true,
             "wheel": "always",
         });
         assert_eq!(read, expected);
@@ -975,6 +987,7 @@ mod tests {
             "range": { "max": 120 },
             "zones": [{ "from": 100, "to": 120, "tone": "danger" }],
             "legend": false,
+            "modes": false,
         });
         let (read, view) = round_trip(Kind::Chart, given).unwrap();
         assert_eq!(view.pane, Pane::Chart(Chart::Lines));
@@ -996,6 +1009,7 @@ mod tests {
             json!([{ "from": 100.0, "to": 120.0, "tone": "danger" }])
         );
         assert_eq!(read["legend"], json!(false));
+        assert_eq!(read["modes"], json!(false));
         // A preset whose scale the host sets
         let (read, view) = round_trip(
             Kind::Chart,

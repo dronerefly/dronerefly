@@ -1,6 +1,6 @@
 //! The tabs the app has ready, each the panels of one question on the flight
 
-use dronerefly_model::LogKind;
+use dronerefly_model::{BodyAxis, Channel, LogKind};
 use dronerefly_viewer::panels::analyser::{self, AnalyserOptions};
 use dronerefly_viewer::panels::{charts, map, Pane, View};
 use dronerefly_viewer::ui::icons::Icon;
@@ -18,7 +18,12 @@ pub enum DefaultTab {
     Trajectory,
     Battery,
     Sensors,
+    /// What an autopilot senses: how much it shakes, over time and by frequency, before the rest
+    SensorsByVibration,
     Controls,
+    /// The controls of an aircraft an autopilot flies: the angles it asks for and those reached
+    /// first, the sticks, often still, after them
+    ControlsByAttitude,
     Tuning,
     Filters,
     Motors,
@@ -31,13 +36,15 @@ impl DefaultTab {
     /// the pilot asked and how it answered, how noisy the aircraft is and how well its flight
     /// controller follows, as Betaflight tunes the filters before the PIDs, and every frame to
     /// look for anything else.
-    pub const ALL: [DefaultTab; 10] = [
+    pub const ALL: [DefaultTab; 12] = [
         DefaultTab::Flight,
         DefaultTab::FlightByAttitude,
         DefaultTab::Trajectory,
         DefaultTab::Battery,
         DefaultTab::Sensors,
+        DefaultTab::SensorsByVibration,
         DefaultTab::Controls,
+        DefaultTab::ControlsByAttitude,
         DefaultTab::Filters,
         DefaultTab::Tuning,
         DefaultTab::Motors,
@@ -68,8 +75,8 @@ impl DefaultTab {
                 DefaultTab::FlightByAttitude,
                 DefaultTab::Trajectory,
                 DefaultTab::Battery,
-                DefaultTab::Sensors,
-                DefaultTab::Controls,
+                DefaultTab::SensorsByVibration,
+                DefaultTab::ControlsByAttitude,
                 DefaultTab::Tuning,
                 DefaultTab::Motors,
                 DefaultTab::Data,
@@ -83,8 +90,8 @@ impl DefaultTab {
             DefaultTab::Flight | DefaultTab::FlightByAttitude => "Flight",
             DefaultTab::Trajectory => "Trajectory",
             DefaultTab::Battery => "Battery",
-            DefaultTab::Sensors => "Sensors",
-            DefaultTab::Controls => "Controls",
+            DefaultTab::Sensors | DefaultTab::SensorsByVibration => "Sensors",
+            DefaultTab::Controls | DefaultTab::ControlsByAttitude => "Controls",
             DefaultTab::Tuning => "PID tuning",
             DefaultTab::Filters => "Filters",
             DefaultTab::Motors => "Motors and power",
@@ -100,7 +107,13 @@ impl DefaultTab {
             DefaultTab::Trajectory => "Height, speed and distance along the path",
             DefaultTab::Battery => "Charge, voltage, current, cells and health",
             DefaultTab::Sensors => "GPS, radio link, obstacles, vibrations, estimator and compass",
+            DefaultTab::SensorsByVibration => {
+                "Vibrations and their spectrum, estimator, GPS, compass and radio link"
+            }
             DefaultTab::Controls => "Sticks, attitude, yaw response and gimbal",
+            DefaultTab::ControlsByAttitude => {
+                "The angles asked for and reached, the sticks, the yaw response and the gimbal"
+            }
             DefaultTab::Tuning => {
                 "Step response, setpoint and gyro, PID terms, the motors and the error by setpoint"
             }
@@ -117,8 +130,8 @@ impl DefaultTab {
             DefaultTab::Flight | DefaultTab::FlightByAttitude => Icon::Flight,
             DefaultTab::Trajectory => Icon::Route,
             DefaultTab::Battery => Icon::Battery,
-            DefaultTab::Sensors => Icon::Navigation,
-            DefaultTab::Controls => Icon::Sticks,
+            DefaultTab::Sensors | DefaultTab::SensorsByVibration => Icon::Navigation,
+            DefaultTab::Controls | DefaultTab::ControlsByAttitude => Icon::Sticks,
             DefaultTab::Tuning => Icon::Tuning,
             DefaultTab::Filters => Icon::Filter,
             DefaultTab::Motors => Icon::Fan,
@@ -160,11 +173,12 @@ impl DefaultTab {
                 &[3.0, 1.0],
             ),
             // Where the aircraft went and how: the map, its track colored by height, beside
-            // the height, the speed and the distance one above the other, on one time axis
+            // the height, the speed, the distance and, where an autopilot flies it, how far it is
+            // from where it is asked to be, one above the other, on one time axis
             DefaultTab::Trajectory => Node::row(
                 vec![
                     Node::Panel(Pane::Map),
-                    Node::column(charts(&[Height, Speed, DistanceToHome]), &[]),
+                    Node::column(charts(&[Height, Speed, DistanceToHome, PositionError]), &[]),
                 ],
                 &[1.3, 1.0],
             ),
@@ -193,8 +207,7 @@ impl DefaultTab {
             // What the aircraft sensed and received: where on the map, its track colored by
             // the radio link; the satellites (the RTK precision in a tab behind them, for the
             // aircraft that have it) and the radio link beside it; the obstacles under them,
-            // around the aircraft and over time. An autopilot's vibrations, its estimator's
-            // tests and its compass in a column of their own, which the others hide.
+            // around the aircraft and over time
             DefaultTab::Sensors => Node::row(
                 vec![
                     Node::column(
@@ -209,9 +222,45 @@ impl DefaultTab {
                         ],
                         &[],
                     ),
-                    Node::column(charts(&[Vibration, EkfTests, Compass]), &[]),
                 ],
-                &[1.3, 1.0, 1.0],
+                &[1.3, 1.0],
+            ),
+            // How an autopilot's sensors fare, the vibrations first as they trouble the others:
+            // large, how much the aircraft shakes over the limits, along each axis, then at which
+            // frequencies through the whole flight; beside them its estimator's tests, the
+            // GPS, how accurate it is first, the compass and the radio link, the obstacles in a
+            // tab
+            DefaultTab::SensorsByVibration => Node::row(
+                vec![
+                    Node::column(
+                        vec![
+                            chart(VibrationLevel),
+                            chart(Vibration),
+                            Node::Analyser(Box::new(AnalyserOptions {
+                                kind: analyser::Kind::DensityByTime,
+                                channels: [(
+                                    analyser::Kind::DensityByTime,
+                                    Channel::Acceleration(BodyAxis::Up).id(),
+                                )]
+                                .into(),
+                                // An aircraft that shakes much goes past the gyro's scale
+                                max_db: 20.0,
+                                ..AnalyserOptions::default()
+                            })),
+                        ],
+                        &[1.0, 1.0, 1.5],
+                    ),
+                    Node::column(
+                        vec![
+                            chart(EkfTests),
+                            Node::Tabs(charts(&[GpsAccuracy, Gps, GpsJamming, Rtk])),
+                            chart(Compass),
+                            Node::Tabs(charts(&[Signal, Obstacles])),
+                        ],
+                        &[],
+                    ),
+                ],
+                &[1.5, 1.0],
             ),
             // What the pilot asked and how the aircraft answered: the sticks and the attitude
             // at the playhead down the left side; over time, wide, the sticks, the yaw's
@@ -226,6 +275,31 @@ impl DefaultTab {
                 ],
                 &[1.0, 2.8],
             ),
+            // What the autopilot asked and how the aircraft answered: over time, large, the angle
+            // of each axis over the one asked for; under them the sticks, the yaw's answer to
+            // its stick, the attitude and the gimbal, in tabs; the attitude and the sticks at the
+            // playhead down the left side
+            DefaultTab::ControlsByAttitude => {
+                use dronerefly_model::Angle::{Pitch, Roll, Yaw};
+                Node::row(
+                    vec![
+                        Node::column(
+                            vec![Node::Panel(Pane::Attitude), Node::Panel(Pane::Sticks)],
+                            &[1.6, 1.0],
+                        ),
+                        Node::column(
+                            vec![
+                                chart(AttitudeTracking(Roll)),
+                                chart(AttitudeTracking(Pitch)),
+                                chart(AttitudeTracking(Yaw)),
+                                Node::Tabs(charts(&[Sticks, YawResponse, Attitude, Gimbal])),
+                            ],
+                            &[],
+                        ),
+                    ],
+                    &[1.0, 3.2],
+                )
+            }
             // How well the flight controller follows, as Betaflight's developers lay it out: the
             // setpoint and the gyro of each axis beside its PID terms, the motors and the
             // throttle under them across the width; the step response, for P and D, and the
@@ -365,7 +439,9 @@ impl DefaultTab {
                 ..all
             },
             DefaultTab::Battery
+            | DefaultTab::SensorsByVibration
             | DefaultTab::Controls
+            | DefaultTab::ControlsByAttitude
             | DefaultTab::Tuning
             | DefaultTab::Filters
             | DefaultTab::Motors => all,

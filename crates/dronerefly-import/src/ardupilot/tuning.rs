@@ -16,6 +16,8 @@
 //! - The height and the climb the autopilot asks for and the throttle it gives (`CTUN`): the
 //!   heights in meters above home, the climbs in centimeters a second, the throttles from 0 to
 //!   1. The throttle it allows (`MOTB`), from 0 to 1.
+//! - The position and the speed it asks for (`PSCN`, `PSCE`): meters from the origin of its
+//!   estimator (`ORGN`), and the speed its controller follows, a correction of the position in it.
 //! - The batch sampler (`ISBH`, `ISBD`) logs the first gyro before its filters in bursts, a
 //!   thousand records or more a second: the gyro unfiltered, for the spectrum. A header gives
 //!   each burst's sensor, its first record's time, its rate and the divisor of its integers; its
@@ -24,10 +26,11 @@
 
 use std::collections::BTreeMap;
 
-use dronerefly_model::{Angle, BodyAxis, Channel, MotorChannel, Stream, Term};
+use dronerefly_model::{Angle, Axis, BodyAxis, Channel, MotorChannel, Stream, Term};
 
 use super::codes::Vehicle;
-use super::{all, first, instance, Channels, Flight, Messages};
+use super::{all, first, instance, number, Channels, Flight, Messages};
+use crate::tracks::{offset, until_pauses};
 
 pub(super) const PID: [&str; 5] = ["TimeUS", "P", "I", "D", "FF"];
 pub(super) const OUTPUTS: [&str; 15] = [
@@ -177,6 +180,42 @@ impl Flight<'_> {
             channels.add(Channel::ThrottleOutput, percent("ThO").collect());
             channels.add(Channel::HoverThrottle, percent("ThH").collect());
             streams.extend(channels.stream("control", &control));
+        }
+        // Where the autopilot wants the aircraft and how fast, along the north then the east, a
+        // record of each at the same moment: meters from the origin of its estimator
+        if let Some(north) = self.records("PSCN", all) {
+            const SAME: f64 = 0.02;
+            let beside = |field| {
+                let east = self.track("PSCE", field, all);
+                let near = north.t.iter().map(|&t| {
+                    let after = east.partition_point(|(at, _)| *at < t);
+                    let around = [after.checked_sub(1), Some(after)].into_iter().flatten();
+                    let around = around.filter_map(|i| east.get(i));
+                    let near = around.min_by(|a, b| (a.0 - t).abs().total_cmp(&(b.0 - t).abs()));
+                    near.filter(|(at, _)| (at - t).abs() < SAME)
+                        .map_or(f64::NAN, |(_, value)| *value)
+                });
+                near.collect::<Vec<f64>>()
+            };
+            let origin = |m: &Messages, row| {
+                number(m, "Type", row) == 0.0
+                    && (number(m, "Lat", row) != 0.0 || number(m, "Lng", row) != 0.0)
+            };
+            let held = |field| north.held(&self.track("ORGN", field, origin)).into_iter();
+            let to = north.field("TPN").into_iter().zip(beside("TPE"));
+            let (latitude, longitude) = (held("Lat").zip(held("Lng")).zip(to))
+                .map(|((lat, lon), (north, east))| offset([lat, lon], north, east).into())
+                .unzip();
+            let mut channels = Channels::default();
+            for (channel, values) in [
+                (Channel::LatitudeSetpoint, latitude),
+                (Channel::LongitudeSetpoint, longitude),
+                (Channel::VelocitySetpoint(Axis::North), north.field("TVN")),
+                (Channel::VelocitySetpoint(Axis::East), beside("TVE")),
+            ] {
+                channels.add(channel, until_pauses(&north.t, values));
+            }
+            streams.extend(channels.stream("setpoint", &north));
         }
         if let Some(motors) = self.records("MOTB", all) {
             let mut channels = Channels::default();

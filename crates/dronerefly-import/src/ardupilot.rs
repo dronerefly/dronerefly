@@ -54,7 +54,12 @@ const KEEP: Keep = &[
         ],
     ),
     ("POS", &["TimeUS", "Lat", "Lng", "Alt", "RelHomeAlt"]),
-    ("ATT", &["TimeUS", "TimeMS", "Roll", "Pitch", "Yaw"]),
+    (
+        "ATT",
+        &[
+            "TimeUS", "TimeMS", "Roll", "Pitch", "Yaw", "DesRoll", "DesPitch", "DesYaw",
+        ],
+    ),
     ("XKF1", &["TimeUS", "C", "VN", "VE", "VD"]),
     ("NKF1", &["TimeUS", "VN", "VE", "VD"]),
     ("XKF2", &["TimeUS", "C", "VWN", "VWE"]),
@@ -111,6 +116,10 @@ const KEEP: Keep = &[
         &["TimeUS", "ThO", "ThH", "DAlt", "Alt", "DCRt", "CRt"],
     ),
     ("MOTB", &["TimeUS", "ThLimit"]),
+    ("PSCN", &["TimeUS", "TPN", "TVN"]),
+    ("PSCE", &["TimeUS", "TPE", "TVE"]),
+    ("GPA", &["TimeUS", "I", "HAcc", "VAcc"]),
+    ("ARSP", &["TimeUS", "I", "Airspeed"]),
     (
         "ISBH",
         &[
@@ -215,6 +224,14 @@ struct Flight<'a> {
     vehicle: Option<Vehicle>,
     /// The last value of each parameter
     parameters: HashMap<String, f64>,
+}
+
+/// Meters off from which a GPS has no position
+const LOST: f64 = 100.0;
+
+/// Whether some value is known and isn't 0: what isn't measured is often left at 0
+fn measured(values: &[f64]) -> bool {
+    values.iter().any(|v| v.is_finite() && *v != 0.0)
 }
 
 impl<'a> Flight<'a> {
@@ -400,7 +417,6 @@ impl<'a> Flight<'a> {
     /// the one on the ground receives, for the downlink (`RAD`, from 0 to 255). A link that
     /// stays at 0 isn't measured.
     fn links(&self) -> Vec<Stream> {
-        let measured = |values: &[f64]| values.iter().any(|v| v.is_finite() && *v > 0.0);
         let mut streams = Vec::new();
         let remote = self.records("RSSI", all).map(|rssi| {
             let percent = rssi.field("RXRSSI").into_iter();
@@ -595,6 +611,28 @@ impl<'a> Flight<'a> {
         streams.extend(self.links());
         streams.extend(self.gimbal());
 
+        if let Some(accuracy) = self.records("GPA", first) {
+            let mut channels = Channels::default();
+            for (channel, field) in [
+                (Channel::GnssHorizontalAccuracy, "HAcc"),
+                (Channel::GnssVerticalAccuracy, "VAcc"),
+            ] {
+                // 0 from the receivers that don't tell, hundreds of meters without a fix
+                let values = accuracy.field(field).into_iter();
+                let known = |v| if v > 0.0 && v < LOST { v } else { f64::NAN };
+                channels.add(channel, values.map(known).collect());
+            }
+            streams.extend(channels.stream("gps_accuracy", &accuracy));
+        }
+        if let Some(air) = self.records("ARSP", first) {
+            let speed = air.field("Airspeed");
+            if measured(&speed) {
+                let mut channels = Channels::default();
+                channels.add(Channel::Airspeed, speed);
+                streams.extend(channels.stream("air", &air));
+            }
+        }
+
         // Between two records, the model turns the shortest way, smooth through a flip or a loop
         if let Some(attitude) = self.records("ATT", all) {
             let mut channels = Channels::default();
@@ -602,6 +640,20 @@ impl<'a> Flight<'a> {
             channels.add(Channel::Attitude(Angle::Pitch), attitude.field("Pitch"));
             let yaw = headings(Some(attitude.field("Yaw"))).unwrap_or_default();
             channels.add(Channel::Attitude(Angle::Yaw), yaw);
+            // What a vehicle doesn't hold, as a plane its heading, stays at 0
+            for (angle, field) in [
+                (Angle::Roll, "DesRoll"),
+                (Angle::Pitch, "DesPitch"),
+                (Angle::Yaw, "DesYaw"),
+            ] {
+                let mut asked = attitude.field(field);
+                if angle == Angle::Yaw {
+                    asked = headings(Some(asked)).unwrap_or_default();
+                }
+                if measured(&asked) {
+                    channels.add(Channel::AttitudeSetpoint(angle), asked);
+                }
+            }
             streams.extend(channels.stream("attitude", &attitude));
         }
 
@@ -710,9 +762,13 @@ impl<'a> Flight<'a> {
                 let voltage = records.field("Volt").into_iter();
                 let voltage = voltage.map(|v| if v > 0.0 { v } else { f64::NAN });
                 channels.add(battery(BatteryChannel::Voltage), voltage.collect());
-                channels.add(battery(BatteryChannel::Current), records.field("Curr"));
+                // Without a sensor of the current, it stays at 0 and so does the charge used
+                let current = records.field("Curr");
+                if measured(&current) {
+                    channels.add(battery(BatteryChannel::Current), current);
+                }
                 let temperature = records.field("Temp");
-                if temperature.iter().any(|v| *v != 0.0 && !v.is_nan()) {
+                if measured(&temperature) {
                     channels.add(battery(BatteryChannel::Temperature), temperature);
                 }
 
@@ -729,7 +785,7 @@ impl<'a> Flight<'a> {
                     .collect();
                 match (percent.iter().any(|v| *v > 0.0), capacity) {
                     (true, _) => channels.add(battery(BatteryChannel::ChargeLevel), percent),
-                    (false, Some(capacity)) => {
+                    (false, Some(capacity)) if measured(&used) => {
                         let level = used
                             .iter()
                             .map(|used| (100.0 * (1.0 - used / capacity)).clamp(0.0, 100.0));
@@ -738,8 +794,10 @@ impl<'a> Flight<'a> {
                     _ => {}
                 }
                 if let Some(capacity) = capacity {
-                    let left = used.iter().map(|used| (capacity - used).max(0.0));
-                    channels.add(battery(BatteryChannel::RemainingCapacity), left.collect());
+                    if measured(&used) {
+                        let left = used.iter().map(|used| (capacity - used).max(0.0));
+                        channels.add(battery(BatteryChannel::RemainingCapacity), left.collect());
+                    }
                     // The capacity left under which the battery is low, then critical, as set
                     // in milliampere-hours: 0 for none
                     for (threshold, setting) in [
@@ -1138,7 +1196,7 @@ fn leap_seconds(date: DateTime<Utc>) -> i64 {
 mod tests {
     use super::dataflash::tests::{format, record};
     use super::*;
-    use dronerefly_model::{BodyAxis, MotorChannel, Term};
+    use dronerefly_model::{BodyAxis, Derived, MotorChannel, Term};
 
     /// A copter that arms, takes off north at 2 m/s to 10 m, warns of its battery and lands
     fn log() -> Vec<u8> {
@@ -1569,6 +1627,70 @@ mod tests {
         near(Channel::Acceleration(BodyAxis::Front), 0.5);
         near(Channel::Acceleration(BodyAxis::Right), -0.2);
         near(Channel::Acceleration(BodyAxis::Up), 9.8);
+    }
+
+    #[test]
+    fn the_angles_asked_for_are_read_but_those_the_vehicle_does_not_hold() {
+        let mut log = format(128, "FMT", "BBnNZ", "Type,Length,Name,Format,Columns");
+        log.extend(format(
+            132,
+            "ATT",
+            "Qcccccc",
+            "TimeUS,DesRoll,Roll,DesPitch,Pitch,DesYaw,Yaw",
+        ));
+        log.extend(format(135, "BAT", "QBfff", "TimeUS,Inst,Volt,Curr,CurrTot"));
+        for tenth in 0..=20 {
+            let t = 1e6 + f64::from(tenth) * 1e5;
+            let attitude = [t, 12.0, 10.0, -4.0, -3.0, 0.0, 90.0];
+            log.extend(record(132, "Qcccccc", &attitude, None));
+            log.extend(record(135, "QBfff", &[t, 0.0, 16.0, 0.0, 0.0], None));
+        }
+        let flight = import(&log);
+        let at = |channel: Channel| flight.value_at(channel, 1.0).unwrap();
+        assert!((at(Channel::AttitudeSetpoint(Angle::Roll)) - 12.0).abs() < 1e-3);
+        assert!((at(Channel::AttitudeSetpoint(Angle::Pitch)) + 4.0).abs() < 1e-3);
+        assert!(!flight.has(Channel::AttitudeSetpoint(Angle::Yaw)));
+        let battery = |channel| Channel::Battery(BatteryId::Total, channel);
+        assert!((at(battery(BatteryChannel::Voltage)) - 16.0).abs() < 1e-3);
+        assert!(!flight.has(battery(BatteryChannel::Current)));
+    }
+
+    #[test]
+    fn the_position_asked_for_is_from_the_origin_of_the_estimator() {
+        let mut log = format(128, "FMT", "BBnNZ", "Type,Length,Name,Format,Columns");
+        log.extend(format(137, "POS", "QLLff", "TimeUS,Lat,Lng,Alt,RelHomeAlt"));
+        log.extend(format(140, "ORGN", "QBLLe", "TimeUS,Type,Lat,Lng,Alt"));
+        log.extend(format(141, "PSCN", "Qfff", "TimeUS,TPN,PN,TVN"));
+        log.extend(format(142, "PSCE", "Qfff", "TimeUS,TPE,PE,TVE"));
+        log.extend(format(143, "GPA", "QBff", "TimeUS,I,HAcc,VAcc"));
+        log.extend(format(144, "ARSP", "QBf", "TimeUS,I,Airspeed"));
+        // The estimator's origin, then the home point, elsewhere
+        log.extend(record(140, "QBLLe", &[1e6, 0.0, 60.0, 2.0, 0.0], None));
+        log.extend(record(140, "QBLLe", &[1e6, 1.0, 61.0, 3.0, 0.0], None));
+        for tenth in 0..=30 {
+            let t = 1e6 + f64::from(tenth) * 1e5;
+            log.extend(record(137, "QLLff", &[t, 60.0, 2.0, 0.0, 10.0], None));
+            // The pilot takes over for a while
+            if tenth <= 12 || tenth >= 28 {
+                log.extend(record(141, "Qfff", &[t, 30.0, 0.0, 3.0], None));
+                log.extend(record(142, "Qfff", &[t + 50.0, 40.0, 0.0, -4.0], None));
+            }
+            log.extend(record(143, "QBff", &[t, 0.0, 0.8, 1.2], None));
+            log.extend(record(144, "QBf", &[t, 0.0, 14.0], None));
+        }
+        let flight = import(&log);
+        let near = |channel: Channel, value: f64| {
+            let at = flight.value_at(channel, 1.0).unwrap();
+            assert!((at - value).abs() < 0.02, "{}: {at}", channel.id());
+        };
+        near(Channel::Derived(Derived::PositionError), 50.0);
+        near(Channel::Derived(Derived::HorizontalSpeedSetpoint), 5.0);
+        near(Channel::GnssHorizontalAccuracy, 0.8);
+        near(Channel::GnssVerticalAccuracy, 1.2);
+        near(Channel::Airspeed, 14.0);
+        let error = Channel::Derived(Derived::PositionError);
+        let paused = flight.value_at(error, 2.0);
+        assert!(paused.is_none_or(f64::is_nan), "{paused:?}");
     }
 
     #[test]

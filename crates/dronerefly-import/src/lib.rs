@@ -28,13 +28,15 @@ pub mod keychains;
 pub mod litchi;
 #[cfg(feature = "parrot")]
 pub mod parrot;
+#[cfg(feature = "px4")]
+pub mod px4;
 #[cfg(any(feature = "autel", feature = "dronedeploy"))]
 mod sticks;
 #[cfg(feature = "airdata")]
 mod table;
 #[cfg(feature = "time-zones")]
 pub mod time_zone;
-#[cfg(any(feature = "ardupilot", feature = "blackbox"))]
+#[cfg(any(feature = "ardupilot", feature = "blackbox", feature = "px4"))]
 mod tracks;
 
 #[cfg(feature = "dji-api")]
@@ -129,6 +131,8 @@ pub fn importers() -> Vec<&'static dyn Importer> {
         &gutma::GutmaImporter,
         #[cfg(feature = "ardupilot")]
         &ardupilot::ArduPilotImporter,
+        #[cfg(feature = "px4")]
+        &px4::Px4Importer,
         #[cfg(feature = "blackbox")]
         &blackbox::BlackboxImporter,
         #[cfg(feature = "flight-file")]

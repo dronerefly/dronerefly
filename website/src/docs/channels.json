@@ -109,6 +109,14 @@
         "label": "Pitch rate",
         "quantity": "AngularSpeed",
         "unit": "°/s"
+      },
+      {
+        "description": "The speed through the air a sensor measures, calibrated: what holds the wings up.",
+        "id": "airspeed",
+        "kind": "sampled",
+        "label": "Airspeed",
+        "quantity": "Speed",
+        "unit": "m/s"
       }
     ],
     "group": "Motion"
@@ -462,6 +470,30 @@
         "label": "RTK satellites",
         "quantity": "Count",
         "unit": ""
+      },
+      {
+        "description": "How far off the GPS thinks its position may be.",
+        "id": "gnss_horizontal_accuracy",
+        "kind": "sampled",
+        "label": "GPS horizontal accuracy",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "How far off the GPS thinks its altitude may be.",
+        "id": "gnss_vertical_accuracy",
+        "kind": "sampled",
+        "label": "GPS vertical accuracy",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "How much the GPS receiver finds its signals jammed, from its maker's scale.",
+        "id": "gnss_jamming",
+        "kind": "sampled",
+        "label": "GPS jamming",
+        "quantity": "Percent",
+        "unit": "%"
       }
     ],
     "group": "Navigation"
@@ -537,6 +569,62 @@
   },
   {
     "channels": [
+      {
+        "description": "Where the autopilot asks the aircraft to be: its position follows it.",
+        "id": "latitude_setpoint",
+        "kind": "sampled",
+        "label": "Latitude setpoint",
+        "quantity": "Coordinate",
+        "unit": "°"
+      },
+      {
+        "description": "Where the autopilot asks the aircraft to be: its position follows it.",
+        "id": "longitude_setpoint",
+        "kind": "sampled",
+        "label": "Longitude setpoint",
+        "quantity": "Coordinate",
+        "unit": "°"
+      },
+      {
+        "description": "The speed toward the north the autopilot asks for, negative toward the south.",
+        "id": "velocity_north_setpoint",
+        "kind": "sampled",
+        "label": "North speed setpoint",
+        "quantity": "Speed",
+        "unit": "m/s"
+      },
+      {
+        "description": "The speed toward the east the autopilot asks for, negative toward the west.",
+        "id": "velocity_east_setpoint",
+        "kind": "sampled",
+        "label": "East speed setpoint",
+        "quantity": "Speed",
+        "unit": "m/s"
+      },
+      {
+        "description": "The angle the autopilot asks for: the attitude follows it.",
+        "id": "attitude_roll_setpoint",
+        "kind": "sampled",
+        "label": "Roll setpoint",
+        "quantity": "Angle",
+        "unit": "°"
+      },
+      {
+        "description": "The angle the autopilot asks for: the attitude follows it.",
+        "id": "attitude_pitch_setpoint",
+        "kind": "sampled",
+        "label": "Pitch setpoint",
+        "quantity": "Angle",
+        "unit": "°"
+      },
+      {
+        "description": "The angle the autopilot asks for: the attitude follows it.",
+        "id": "attitude_yaw_setpoint",
+        "kind": "sampled",
+        "label": "Yaw setpoint",
+        "quantity": "Angle",
+        "unit": "°"
+      },
       {
         "description": "The rate the flight controller asks for: the gyro follows it.",
         "id": "roll_rate_setpoint",
@@ -774,6 +862,14 @@
         "id": "vibration_up",
         "kind": "sampled",
         "label": "Vibration up",
+        "quantity": "Acceleration",
+        "unit": "m/s²"
+      },
+      {
+        "description": "How much the accelerometer changes from one measure to the next, as PX4 follows it: under 5 is fine, over 10 is too much.",
+        "id": "vibration_level",
+        "kind": "sampled",
+        "label": "Vibration level",
         "quantity": "Acceleration",
         "unit": "m/s²"
       },
@@ -1250,6 +1346,22 @@
         "id": "distance_to_pilot",
         "kind": "sampled",
         "label": "Distance to pilot",
+        "quantity": "Length",
+        "unit": "m"
+      },
+      {
+        "description": "The speed over the ground the autopilot asks for: the horizontal speed follows it.",
+        "id": "horizontal_speed_setpoint",
+        "kind": "sampled",
+        "label": "Horizontal speed setpoint",
+        "quantity": "Speed",
+        "unit": "m/s"
+      },
+      {
+        "description": "How far the aircraft is from where the autopilot asks it to be, horizontally.",
+        "id": "position_error",
+        "kind": "sampled",
+        "label": "Position error",
         "quantity": "Length",
         "unit": "m"
       }

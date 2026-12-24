@@ -13,6 +13,31 @@ pub(crate) fn held_at(track: &[(f64, f64)], t: f64) -> f64 {
     after.checked_sub(1).map_or(f64::NAN, |i| track[i].1)
 }
 
+/// What an autopilot asks for, up to where it stops asking: it stops the records then, as when
+/// the pilot takes over, and the last one doesn't hold until the next
+pub(crate) fn until_pauses(t: &[f64], mut values: Vec<f64>) -> Vec<f64> {
+    /// Seconds without a record, of ten a second or more
+    const PAUSE: f64 = 1.0;
+    for (value, times) in values.iter_mut().zip(t.windows(2)) {
+        if times[1] - times[0] > PAUSE {
+            *value = f64::NAN;
+        }
+    }
+    values
+}
+
+/// The latitude and the longitude of a place told in meters north and east of another
+pub(crate) fn offset([latitude, longitude]: [f64; 2], north: f64, east: f64) -> [f64; 2] {
+    const EARTH_RADIUS: f64 = 6_371_000.0;
+    let there = latitude + (north / EARTH_RADIUS).to_degrees();
+    // The meridians between the two, as the distances are worked out
+    let across = ((latitude + there) / 2.0).to_radians().cos();
+    [
+        there,
+        longitude + (east / EARTH_RADIUS / across).to_degrees(),
+    ]
+}
+
 /// The changes of a value that holds until the next, within the flight's `0..=end`: one before
 /// 0 holds from 0
 pub(crate) fn changes(track: &[(f64, f64)], end: f64) -> Track {

@@ -40,6 +40,7 @@ dronerefly images DJIFlightRecord.txt -o images/         # the images the log ho
 | Autel | `autel_*`, with or without `.bin` |
 | GUTMA | `.gutma`, `.json` |
 | ArduPilot | `.bin`, `.log` |
+| PX4 | `.ulg` |
 | Betaflight and INAV Blackbox, with a GPS | `.bbl`, `.bfl` |
 | Refly | `.refly` |
 

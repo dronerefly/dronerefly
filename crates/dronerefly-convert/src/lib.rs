@@ -103,7 +103,7 @@ impl From<KeychainError> for Error {
 /// The formats a log may be in, for people
 pub const FORMATS: &str = "a DJI flight record (.txt), a flight from Litchi or Airdata (.csv), a \
                            DroneDeploy log (.log), a flight from Parrot (.pud, .json, .gutma), an \
-                           Autel log (autel_*), an ArduPilot log (.bin, .log), a Blackbox log of \
+                           Autel log (autel_*), an ArduPilot log (.bin, .log), a PX4 log (.ulg), a Blackbox log of \
                            Betaflight or INAV with a GPS (.bbl, .bfl), or a flight file (.refly)";
 
 /// A log, and the importer of its format

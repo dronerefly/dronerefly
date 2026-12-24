@@ -12,7 +12,7 @@ fn each_importer_gives_the_kind_of_its_logs() {
             "DJI flight record" | "Litchi CSV" | "Airdata CSV" | "DroneDeploy log"
             | "Parrot flight" | "Autel flight log" => LogKind::CameraDrone,
             "Blackbox log" => LogKind::Fpv,
-            "ArduPilot log" => LogKind::Autopilot,
+            "ArduPilot log" | "PX4 log" => LogKind::Autopilot,
             "GUTMA flight log" | "DroneRefly flight file" => LogKind::Other,
             other => panic!("{other}: a kind to choose"),
         };

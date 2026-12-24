@@ -33,8 +33,8 @@ pub struct Rotor {
 }
 
 /// Where the motors of each multirotor are, by their numbers from 1, as their flight
-/// controller numbers them: Betaflight's and INAV's quad, from the rear right; ArduPilot's, as
-/// its motor matrix lays out its frames in X, the uppers of an X8 first
+/// controller numbers them: Betaflight's and INAV's quad, from the rear right; ArduPilot's,
+/// as its motor matrix lays out its frames in X, the uppers of an X8 first, which are PX4's too
 const BETAFLIGHT_QUAD: [f64; 4] = [135.0, 45.0, -135.0, -45.0];
 const ARDUPILOT_QUAD: [f64; 4] = [45.0, -135.0, -45.0, 135.0];
 const ARDUPILOT_HEXA: [f64; 6] = [90.0, -90.0, -30.0, 150.0, 30.0, -150.0];
@@ -63,6 +63,20 @@ pub struct Elevons {
 const FOLLOWS: f64 = 0.3;
 /// How many times of the flight the servos are compared with the controller at
 const SAMPLES: usize = 4000;
+
+impl Airframe {
+    /// The degrees clockwise from the nose to the arm of each motor, by its number from 1, as
+    /// the autopilots number them: none for a wing
+    pub fn autopilot_bearings(self) -> &'static [f64] {
+        match self {
+            Airframe::Quad => &ARDUPILOT_QUAD,
+            Airframe::Hexa => &ARDUPILOT_HEXA,
+            Airframe::Octo => &ARDUPILOT_OCTO,
+            Airframe::OctoQuad => &ARDUPILOT_OCTO_QUAD,
+            Airframe::Wing => &[],
+        }
+    }
+}
 
 impl FlightLog {
     /// The shape of the aircraft, as its log tells it; else a flight controller's log with a

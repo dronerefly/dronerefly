@@ -775,17 +775,24 @@ fn group(channel: Channel) -> &'static str {
         Latitude | Longitude | HeightAboveTakeoff | AltitudeMsl | HeightAboveGroundMeasured => {
             "Position"
         }
-        Velocity(_) | HorizontalSpeed | VerticalSpeed | DirectionOfTravel | Rate(_) => "Motion",
+        Velocity(_) | Airspeed | HorizontalSpeed | VerticalSpeed | DirectionOfTravel | Rate(_) => {
+            "Motion"
+        }
         Attitude(_) | Gimbal(_) => "Attitude",
         HomeLatitude | HomeLongitude | DistanceToHome | DistanceTraveled | ReturnHomeHeight
         | HeightLimit => "Home",
         Battery(..) => "Battery",
         Stick(_) | Signal(_) | PilotLatitude | PilotLongitude => "Remote",
-        Satellites | GnssSignalLevel | Rtk(_) => "Navigation",
+        Satellites
+        | GnssSignalLevel
+        | GnssHorizontalAccuracy
+        | GnssVerticalAccuracy
+        | GnssJamming
+        | Rtk(_) => "Navigation",
         WindSpeed | WindDirection | Obstacle(_) | Traffic => "Surroundings",
-        RateSetpoint(_) | RateUnfiltered(_) | Pid(..) | Motor(..) | Servo(_) | Acceleration(_) => {
-            "Tuning"
-        }
+        AttitudeSetpoint(_) | LatitudeSetpoint | LongitudeSetpoint | VelocitySetpoint(_)
+        | RateSetpoint(_) | RateUnfiltered(_) | Pid(..) | Motor(..) | Servo(_)
+        | Acceleration(_) => "Tuning",
         FlightMode | ReturnHomeStatus | MotorsOn | OnGround | GimbalMode | CameraRecording
         | RemoteModeSwitch | PositionSource | RtkSolution | GnssUnused | MotorStartFailure
         | MotorFailure | CameraStorageState | SignalLostAction => "States",

@@ -304,13 +304,27 @@ impl Workspace {
             return;
         };
         self.name = title(kind).to_owned();
-        let open = self.tabs[self.active].id;
+        let mut open = self.tabs[self.active].id;
         let mut after = 0;
         for &tab in DefaultTab::of(kind) {
             let found = self.tabs.iter().position(|t| t.id == TabId::App(tab));
             if let Some(index) = found {
                 after = index + 1;
-            } else if !self.given.contains(&tab) {
+                continue;
+            }
+            // One of the same title is what it takes the place of, but one the user changed
+            let same = |other: &DefaultTab| other.title() == tab.title();
+            let replaced =
+                (self.tabs.iter()).position(|t| matches!(&t.id, TabId::App(other) if same(other)));
+            if let Some(index) = replaced {
+                if !self.tabs[index].changed {
+                    if open == self.tabs[index].id {
+                        open = TabId::App(tab);
+                    }
+                    self.tabs[index] = Tab::ready(self.id, tab);
+                }
+                after = index + 1;
+            } else if !self.given.iter().any(same) {
                 self.tabs.insert(after, Tab::ready(self.id, tab));
                 after += 1;
             }
@@ -1096,6 +1110,35 @@ mod tests {
         );
         // Battery, closed, is offered first
         assert_eq!(back.current().ready_made()[0], DefaultTab::Battery);
+    }
+
+    #[test]
+    fn a_tab_that_replaces_another_takes_its_place_but_not_one_changed() {
+        let (old, new) = (DefaultTab::Controls, DefaultTab::ControlsByAttitude);
+        for changed in [false, true] {
+            let mut saved = Workspaces::default();
+            saved.open(WorkspaceId::App(LogKind::Autopilot));
+            let workspace = saved.current_mut();
+            let count = workspace.tabs.len();
+            let index = (workspace.tabs.iter())
+                .position(|tab| tab.id == TabId::App(new))
+                .unwrap();
+            workspace.tabs[index] = Tab::ready(workspace.id, old);
+            workspace.tabs[index].changed = changed;
+            workspace.active = index;
+            workspace.given = vec![old];
+            workspace.update();
+            let kept = if changed { old } else { new };
+            assert_eq!(workspace.tabs.len(), count);
+            assert_eq!(workspace.tabs[index].id, TabId::App(kept));
+            assert_eq!(workspace.active, index);
+            // Closed, it doesn't come back in the new one's place
+            workspace.tabs.remove(index);
+            workspace.given = vec![old];
+            workspace.active = 0;
+            workspace.update();
+            assert_eq!(workspace.tabs.len(), count - 1);
+        }
     }
 
     #[test]

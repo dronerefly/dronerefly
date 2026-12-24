@@ -10,13 +10,16 @@
 //! - **The spectrum** is Welch's: segments of half a second, overlapping by three quarters,
 //!   each under a Hann window, their power averaged, in decibels of (°/s)² per hertz.
 //! - **The step response** comes from the setpoint and the gyro over windows of a second where
-//!   the sticks moved, short of a flip: the gyro's answer to an impulse, found by Wiener's deconvolution, then
-//!   summed into its answer to a step, averaged over the windows.
+//!   the setpoint changes and the gyro follows its shape, in the air and short of a flip: in the
+//!   others, an autopilot asks against the wind, which tells nothing of the answer. The gyro's answer to an impulse,
+//!   found by Wiener's deconvolution, then summed into its answer to a step. At each time, the
+//!   mean of the middle half of the windows: a gust or a turn against a stop makes some of them
+//!   answer anything.
 
 use rustfft::num_complex::Complex;
 use rustfft::{Fft, FftPlanner};
 
-use crate::{Angle, Channel, FlightLog};
+use crate::{Angle, Channel, FlightLog, Phase};
 
 /// Intervals further apart than this share of the usual one make records irregular
 const EVEN: f64 = 0.05;
@@ -27,17 +30,20 @@ const SEGMENT: f64 = 0.5;
 /// Seconds of a window of the step response, and of the answer kept
 const WINDOW: f64 = 1.0;
 const ANSWER: f64 = 0.5;
-/// Degrees a second the setpoint must reach in a window for its answer to count, and not pass:
-/// in a flip the motors saturate, and the answer is no longer the controller's
+/// Degrees a second the setpoint must change by in a window for its answer to count, as a turn
+/// held tells nothing of it, and those it must not reach: in a flip the motors saturate, and the
+/// answer is no longer the controller's
 const MOVED: f64 = 20.0;
 const FLIP: f64 = 500.0;
+/// The least correlation of the gyro with the setpoint in a window, at the best delay up to
+/// [`LATEST`] seconds, for the window to tell an answer: of its shape, whatever its size
+const FOLLOWS: f64 = 0.7;
+const LATEST: f64 = 0.2;
 /// The noise of Wiener's deconvolution, a share of the mean power of the setpoint
 const NOISE: f64 = 0.01;
 /// Hertz past which the deconvolution is smoothed out, without moving the answer in time: what
 /// it finds there is noise more than answer
 const SMOOTHED: f64 = 200.0;
-/// The answers past this, or under its inverse, at their end are of a window that tells nothing
-const SETTLED: f64 = 3.0;
 
 /// The values of a channel over a span, in stretches without a gap
 #[derive(Debug, Clone, PartialEq)]
@@ -267,7 +273,10 @@ pub struct StepResponse {
     pub t: Vec<f64>,
     /// The gyro over the setpoint: 1 where it follows
     pub answer: Vec<f64>,
-    /// The windows averaged
+    /// Between which the middle half of the windows are, whose mean is the answer: far apart, it
+    /// is less sure
+    pub spread: Vec<(f64, f64)>,
+    /// The windows it comes from, all of them
     pub windows: usize,
 }
 
@@ -280,9 +289,19 @@ impl StepResponse {
         let gyro = flight.series_on(rate, setpoint)?;
         let start = timeline.t.partition_point(|&t| t < from);
         let end = timeline.t.partition_point(|&t| t <= to);
+        // On the ground the aircraft can't turn as it is asked
+        let phases = flight.states(Channel::Phase);
+        let grounded = |t: f64| {
+            phases
+                .and_then(|phases| phases.at(t))
+                .is_some_and(|phase| Phase::of(phase) == Phase::Ground)
+        };
         StepResponse::within(
             &timeline.t,
-            |i| asked.get(i),
+            |i| match grounded(timeline.t[i]) {
+                true => f64::NAN,
+                false => asked.get(i),
+            },
             |i| gyro.get(i),
             start..end,
             |i| timeline.is_gap(i),
@@ -313,32 +332,40 @@ impl StepResponse {
         let forward = planner.plan_fft_forward(size);
         let inverse = planner.plan_fft_inverse(size);
         let window = hann(length);
-        let mut sum = vec![0.0; kept];
-        let mut windows = 0;
+        let cutoff = SMOOTHED.min(input.rate / 2.0);
+        let mut answers: Vec<Vec<f64>> = Vec::new();
         let (mut x, mut y) = (
             vec![Complex::default(); size],
             vec![Complex::default(); size],
         );
         for (t0, values) in &input.stretches {
             let first = t.partition_point(|&t| t < *t0);
-            let step = (length / 4).max(1);
+            let hop = (length / 4).max(1);
             for offset in (0..)
-                .map(|k| k * step)
+                .map(|k| k * hop)
                 .take_while(|o| o + length <= values.len())
             {
                 let asked = &values[offset..offset + length];
                 let most = asked.iter().fold(0.0_f64, |most, v| most.max(v.abs()));
-                if !(MOVED..FLIP).contains(&most) {
+                let (low, high) = (asked.iter()).fold((f64::MAX, f64::MIN), |(low, high), v| {
+                    (low.min(*v), high.max(*v))
+                });
+                if high - low < MOVED || most >= FLIP {
                     continue;
                 }
                 let answered: Vec<f64> = (first + offset..first + offset + length)
                     .map(&gyro)
                     .collect();
+                let latest = (input.rate * LATEST) as usize;
+                if !(0..=latest)
+                    .any(|late| correlation(&asked[..length - late], &answered[late..]) >= FOLLOWS)
+                {
+                    continue;
+                }
                 transform(&*forward, asked, &window, &mut x);
                 transform(&*forward, &answered, &window, &mut y);
                 let power = x.iter().map(|c| c.norm_sqr()).sum::<f64>() / size as f64;
                 let noise = NOISE * power;
-                let cutoff = SMOOTHED.min(input.rate / 2.0);
                 for (bin, (x, y)) in x.iter().zip(&mut y).enumerate() {
                     let frequency = bin.min(size - bin) as f64 * input.rate / size as f64;
                     let smooth = match frequency < cutoff {
@@ -349,30 +376,34 @@ impl StepResponse {
                 }
                 inverse.process(&mut y);
                 let mut total = 0.0;
-                let answer: Vec<f64> = y[..kept]
-                    .iter()
-                    .map(|c| {
-                        total += c.re / size as f64;
-                        total
-                    })
-                    .collect();
-                let end = answer[kept * 3 / 4..].iter().sum::<f64>() / (kept - kept * 3 / 4) as f64;
-                if !(1.0 / SETTLED..SETTLED).contains(&end) {
-                    continue;
-                }
-                for (sum, value) in sum.iter_mut().zip(answer) {
-                    *sum += value;
-                }
-                windows += 1;
+                answers.push(
+                    (y[..kept].iter())
+                        .map(|c| {
+                            total += c.re / size as f64;
+                            total
+                        })
+                        .collect(),
+                );
             }
         }
-        if windows == 0 {
+        if answers.is_empty() {
             return None;
         }
+        let quarter = answers.len() / 4;
+        let (answer, spread) = (0..kept)
+            .map(|i| {
+                let mut at: Vec<f64> = answers.iter().map(|answer| answer[i]).collect();
+                at.sort_by(f64::total_cmp);
+                let middle = &at[quarter..at.len() - quarter];
+                let mean = middle.iter().sum::<f64>() / middle.len() as f64;
+                (mean, (middle[0], middle[middle.len() - 1]))
+            })
+            .unzip();
         Some(StepResponse {
             t: (0..kept).map(|i| i as f64 / input.rate).collect(),
-            answer: sum.into_iter().map(|v| v / windows as f64).collect(),
-            windows,
+            answer,
+            spread,
+            windows: answers.len(),
         })
     }
 
@@ -389,6 +420,23 @@ impl StepResponse {
     pub fn delay(&self) -> Option<f64> {
         let i = self.answer.iter().position(|v| *v >= 0.5)?;
         Some(self.t[i])
+    }
+}
+
+/// How alike two series are, from -1 to 1, 0 where one doesn't move
+fn correlation(a: &[f64], b: &[f64]) -> f64 {
+    let n = a.len() as f64;
+    let (mean_a, mean_b) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
+    let (mut both, mut of_a, mut of_b) = (0.0, 0.0, 0.0);
+    for (a, b) in a.iter().zip(b) {
+        let (a, b) = (a - mean_a, b - mean_b);
+        both += a * b;
+        of_a += a * a;
+        of_b += b * b;
+    }
+    match of_a * of_b > 0.0 {
+        true => both / (of_a * of_b).sqrt(),
+        false => 0.0,
     }
 }
 
@@ -478,6 +526,94 @@ mod tests {
         assert!((0.9..1.1).contains(&peak), "{peak}");
         let end = step.answer.last().unwrap();
         assert!((end - 1.0).abs() < 0.1, "{end}");
+    }
+
+    #[test]
+    fn a_noisy_gyro_that_follows_ends_at_the_step() {
+        // Short pushes of the stick, most of them small, at the rate of an autopilot's log
+        let rate = 50.0;
+        let n = 6_000;
+        let t: Vec<f64> = (0..n).map(|i| i as f64 / rate).collect();
+        let push = |i: usize| [22.0, -25.0, 80.0, -21.0, 24.0, -60.0][(i / 60) % 6];
+        let asked: Vec<f64> = (0..n)
+            .map(|i| if i % 60 < 12 { push(i) } else { 0.0 })
+            .collect();
+        let mut gyro = vec![0.0; n];
+        let mut seed = 1_u32;
+        let (mut followed, mut drift) = (0.0, 0.0);
+        for i in 1..n {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            drift = 0.95 * drift + 4.0 * (f64::from(seed >> 8) / f64::from(1 << 24) - 0.5);
+            followed += (asked[i - 1] - followed) * 0.4;
+            gyro[i] = followed + drift;
+        }
+        let step = StepResponse::within(&t, |i| asked[i], |i| gyro[i], 0..n, |_| false).unwrap();
+        let end = step.answer.last().unwrap();
+        assert!((end - 1.0).abs() < 0.1, "{end}");
+        let (low, high) = step.spread.last().unwrap();
+        assert!(low < end && end < high, "{low} {end} {high}");
+        assert!(high - low > 0.1, "{low} {high}");
+    }
+
+    #[test]
+    fn a_setpoint_the_gyro_does_not_follow_tells_nothing_of_the_answer() {
+        // An autopilot against the wind for most of the flight, then the sticks
+        let rate = 50.0;
+        let n = 6_000;
+        let t: Vec<f64> = (0..n).map(|i| i as f64 / rate).collect();
+        let asked: Vec<f64> = (0..n)
+            .map(|i| match i < 5_000 {
+                true => 14.0 * (i as f64 * 0.9).sin(),
+                false => [80.0, -60.0, 0.0][(i / 20) % 3],
+            })
+            .collect();
+        let gyro: Vec<f64> = (0..n)
+            .map(|i| match i < 5_000 {
+                true => 6.0 * (i as f64 * 0.37).sin(),
+                false => asked[i - 2],
+            })
+            .collect();
+        let step = StepResponse::within(&t, |i| asked[i], |i| gyro[i], 0..n, |_| false).unwrap();
+        let end = step.answer.last().unwrap();
+        assert!((end - 1.0).abs() < 0.1, "{end}");
+        let wind = StepResponse::within(&t, |i| asked[i], |i| gyro[i], 0..5_000, |_| false);
+        assert_eq!(wind, None);
+    }
+
+    #[test]
+    fn a_turn_held_and_the_ground_tell_nothing_of_the_answer() {
+        let t: Vec<f64> = (0..2_000).map(|i| f64::from(i) / 100.0).collect();
+        // A turn held at 90 degrees a second, that the gyro does or not
+        let held = StepResponse::within(&t, |_| 90.0, |_| 90.0, 0..2_000, |_| false);
+        assert_eq!(held, None);
+
+        // A setpoint that moves the same all along, the aircraft on the ground for the first half
+        use crate::{FlightData, Frames, LogMeta, Series, States};
+        let asked: Vec<f64> = (0..2_000)
+            .map(|i| [80.0, -60.0, 0.0][(i / 30) % 3])
+            .collect();
+        let gyro: Vec<f64> = (0..2_000)
+            .map(|i| if i < 500 { 0.0 } else { asked[i - 2] })
+            .collect();
+        let frames = Frames {
+            series: [
+                (Channel::RateSetpoint(Angle::Roll), Series::F64(asked)),
+                (Channel::Rate(Angle::Roll), Series::F64(gyro)),
+            ]
+            .into(),
+            states: [(
+                Channel::OnGround,
+                States::from_frames(&t, t.iter().map(|&t| crate::StateValue::bool(t < 5.0))),
+            )]
+            .into(),
+            t: t.clone(),
+            ..Frames::default()
+        };
+        let flight = FlightLog::new(FlightData::from_frames(LogMeta::default(), frames));
+        let step = StepResponse::of(&flight, Angle::Roll, 0.0, 20.0).unwrap();
+        let end = step.answer.last().unwrap();
+        assert!((end - 1.0).abs() < 0.1, "{end}");
+        assert_eq!(StepResponse::of(&flight, Angle::Roll, 0.0, 4.9), None);
     }
 
     #[test]

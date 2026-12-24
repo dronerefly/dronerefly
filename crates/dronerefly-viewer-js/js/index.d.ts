@@ -290,6 +290,9 @@ export interface ChartLook {
   hidden?: readonly ChannelId[];
   /** The names and values above the lines, where a click hides one. True by default. */
   legend?: boolean;
+  /** The flight modes behind the lines, when the flight has several: their colors and names. Never in a
+   * chart with zones. True by default. */
+  modes?: boolean;
   /** What the wheel does over the view: it zooms "always", by default, or only with Ctrl or Cmd held or a
    * pinch, for a page that scrolls ("modifier"), or "never". Unless "always", a finger scrolls the page too. */
   wheel?: Wheel;

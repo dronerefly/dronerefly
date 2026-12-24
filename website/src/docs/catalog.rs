@@ -28,13 +28,20 @@ fn group(channel: Channel) -> &'static str {
         Latitude | Longitude | HeightAboveTakeoff | AltitudeMsl | HeightAboveGroundMeasured => {
             "Position"
         }
-        Velocity(_) | HorizontalSpeed | VerticalSpeed | DirectionOfTravel | Rate(_) => "Motion",
+        Velocity(_) | Airspeed | HorizontalSpeed | VerticalSpeed | DirectionOfTravel | Rate(_) => {
+            "Motion"
+        }
         Attitude(_) | Gimbal(_) => "Attitude and gimbal",
         HomeLatitude | HomeLongitude | DistanceToHome | DistanceTraveled | ReturnHomeHeight
         | HeightLimit => "Home and limits",
         Battery(..) => "Battery",
         Stick(_) | Signal(_) | PilotLatitude | PilotLongitude => "Remote and pilot",
-        Satellites | GnssSignalLevel | Rtk(_) => "Navigation",
+        Satellites
+        | GnssSignalLevel
+        | GnssHorizontalAccuracy
+        | GnssVerticalAccuracy
+        | GnssJamming
+        | Rtk(_) => "Navigation",
         WindSpeed | WindDirection | Obstacle(_) => "Surroundings",
         Traffic | Events | Media => "Records",
         FlightMode | ReturnHomeStatus | MotorsOn | OnGround | GimbalMode | CameraRecording

@@ -293,6 +293,19 @@ pub(crate) fn derive(streams: &mut Streams) -> BTreeSet<Channel> {
             add(streams, s, Channel::DistanceTraveled, traveled);
         }
     }
+    let asked = [Axis::North, Axis::East].map(Channel::VelocitySetpoint);
+    if let Some(s) = streams.fastest(&asked) {
+        let speed = (|| {
+            let (north, east) = (streams.on(s, asked[0])?, streams.on(s, asked[1])?);
+            Some(each(streams.timeline(s), |i| {
+                north.get(i).hypot(east.get(i))
+            }))
+        })();
+        if let Some(speed) = speed {
+            let channel = Channel::Derived(Derived::HorizontalSpeedSetpoint);
+            add(streams, s, channel, speed);
+        }
+    }
     let both = [Channel::HorizontalSpeed, Channel::VerticalSpeed];
     if let Some(s) = streams.fastest(&both) {
         let speed = (|| {
@@ -383,6 +396,10 @@ pub(crate) fn derive(streams: &mut Streams) -> BTreeSet<Channel> {
         (
             [Channel::PilotLatitude, Channel::PilotLongitude],
             Channel::Derived(Derived::DistanceToPilot),
+        ),
+        (
+            [Channel::LatitudeSetpoint, Channel::LongitudeSetpoint],
+            Channel::Derived(Derived::PositionError),
         ),
     ];
     for ([latitude, longitude], channel) in distances {

@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::pyramid::Pyramid;
-use super::states::{self, Lane};
+use super::states::{self, Lane, Mode};
 use super::ViewId;
 use crate::theme::{self, Hue};
 use crate::timeline::clock;
@@ -65,8 +65,16 @@ pub enum Chart {
     YawResponse,
     Signal,
     Gps,
+    /// How far off the GPS thinks its position may be
+    GpsAccuracy,
+    /// How much the GPS receiver finds its signals jammed
+    GpsJamming,
     Rtk,
     Obstacles,
+    /// How far the aircraft is from where the autopilot asks it to be
+    PositionError,
+    /// The angle the autopilot asks for on an axis, and the aircraft's
+    AttitudeTracking(Angle),
     /// The rate the flight controller asks for on an axis, and the gyro's
     Tracking(Angle),
     /// The terms of an axis's PID controller and their sum, its limit marked
@@ -75,9 +83,11 @@ pub enum Chart {
     Filtering(Angle),
     /// The D term of each axis, which the gyro's noise goes through to the motors
     DTerm,
-    /// The vibrations along the three axes, the clipping above them: fine under 30, past 60 the
-    /// position suffers
+    /// The vibrations along the three axes, the clipping above them, over the limits of
+    /// ArduPilot: past the second the position suffers
     Vibration,
+    /// How much the accelerometer shakes, all axes together, over the limits of PX4
+    VibrationLevel,
     /// How far each sensor is from what the estimator expects, 1 where it is rejected
     EkfTests,
     /// The strength of the compass's magnetic field
@@ -173,6 +183,10 @@ const fn cell(cell: u8, hue: Hue, name: &'static str) -> Series {
 /// lines, at the same scale: the takeoff's ground at 0. The ground's lines come a moment after
 /// the others, with its elevation tiles.
 const HEIGHT: &[Series] = &[
+    Series {
+        pen: Pen::Thin,
+        ..series(Channel::HeightSetpoint, Hue::Amber, "Setpoint")
+    },
     series(Channel::HeightAboveTakeoff, Hue::Blue, "Height"),
     series(ground::ABOVE_GROUND, Hue::Green, "AGL"),
     series(Channel::HeightAboveGroundMeasured, Hue::Orange, "VPS"),
@@ -182,8 +196,17 @@ const HEIGHT: &[Series] = &[
     },
 ];
 const SPEED: &[Series] = &[
+    Series {
+        pen: Pen::Thin,
+        ..series(
+            Channel::Derived(dronerefly_model::Derived::HorizontalSpeedSetpoint),
+            Hue::Amber,
+            "H setpoint",
+        )
+    },
     series(Channel::HorizontalSpeed, Hue::Green, "H"),
     series(Channel::VerticalSpeed, Hue::Pink, "V"),
+    series(Channel::Airspeed, Hue::Blue, "Air"),
     series(Channel::WindSpeed, Hue::Teal, "Wind"),
 ];
 /// The charge, then what the aircraft needs to return home and to land, thinner: the charge
@@ -302,6 +325,16 @@ const GPS: &[Series] = &[
     series(Channel::GnssSignalLevel, Hue::Amber, "Level"),
     series(Channel::Rtk(RtkChannel::Satellites), Hue::Teal, "RTK"),
 ];
+const GPS_ACCURACY: &[Series] = &[
+    series(Channel::GnssHorizontalAccuracy, Hue::Blue, "H"),
+    series(Channel::GnssVerticalAccuracy, Hue::Amber, "V"),
+];
+const GPS_JAMMING: &[Series] = &[series(Channel::GnssJamming, Hue::Pink, "Jamming")];
+const POSITION_ERROR: &[Series] = &[series(
+    Channel::Derived(dronerefly_model::Derived::PositionError),
+    Hue::Pink,
+    "Error",
+)];
 const RTK: &[Series] = &[
     series(
         Channel::Rtk(RtkChannel::LatitudeDeviation),
@@ -368,6 +401,17 @@ const VIBRATION: &[Series] = &[
 /// Meters per second squared of vibration, the bad and the very bad: ArduPilot's own advice
 const VIBRATION_ZONES: (f64, f64) = (30.0, 60.0);
 
+/// The bad and the very bad vibration along an axis, none where the autopilot has no limits of
+/// it: PX4's are of all three together
+fn vibration_zones(flight: &FlightLog) -> Option<(f64, f64)> {
+    (flight.meta.source.format != "PX4 log").then_some(VIBRATION_ZONES)
+}
+
+const VIBRATION_LEVEL: &[Series] = &[series(Channel::VibrationLevel, Hue::Blue, "Level")];
+/// Meters per second squared of vibration level, the bad and the very bad: half the gravity and
+/// all of it, PX4's own advice
+const VIBRATION_LEVEL_ZONES: (f64, f64) = (4.905, 9.81);
+
 const EKF_TESTS: &[Series] = &[
     series(
         Channel::EkfTestRatio(EkfTest::Velocity),
@@ -411,7 +455,7 @@ impl Chart {
     }
 
     /// The charts drawn as lines, every one but the states
-    const LINES: [Chart; 36] = [
+    const LINES: [Chart; 43] = [
         Chart::Height,
         Chart::Speed,
         Chart::Battery,
@@ -428,8 +472,14 @@ impl Chart {
         Chart::YawResponse,
         Chart::Signal,
         Chart::Gps,
+        Chart::GpsAccuracy,
+        Chart::GpsJamming,
         Chart::Rtk,
         Chart::Obstacles,
+        Chart::PositionError,
+        Chart::AttitudeTracking(Angle::Roll),
+        Chart::AttitudeTracking(Angle::Pitch),
+        Chart::AttitudeTracking(Angle::Yaw),
         Chart::Tracking(Angle::Roll),
         Chart::Tracking(Angle::Pitch),
         Chart::Tracking(Angle::Yaw),
@@ -440,6 +490,7 @@ impl Chart {
         Chart::Filtering(Angle::Pitch),
         Chart::Filtering(Angle::Yaw),
         Chart::DTerm,
+        Chart::VibrationLevel,
         Chart::Vibration,
         Chart::EkfTests,
         Chart::Compass,
@@ -470,8 +521,14 @@ impl Chart {
             Chart::YawResponse => "Yaw response",
             Chart::Signal => "Radio link",
             Chart::Gps => "GPS",
+            Chart::GpsAccuracy => "GPS accuracy",
+            Chart::GpsJamming => "GPS jamming",
+            Chart::PositionError => "Position error",
             Chart::Rtk => "RTK precision",
             Chart::Obstacles => "Obstacles",
+            Chart::AttitudeTracking(Angle::Roll) => "Roll angle",
+            Chart::AttitudeTracking(Angle::Pitch) => "Pitch angle",
+            Chart::AttitudeTracking(Angle::Yaw) => "Yaw angle",
             Chart::Tracking(Angle::Roll) => "Roll tracking",
             Chart::Tracking(Angle::Pitch) => "Pitch tracking",
             Chart::Tracking(Angle::Yaw) => "Yaw tracking",
@@ -482,6 +539,7 @@ impl Chart {
             Chart::Filtering(Angle::Pitch) => "Pitch filtering",
             Chart::Filtering(Angle::Yaw) => "Yaw filtering",
             Chart::DTerm => "D term",
+            Chart::VibrationLevel => "Vibration level",
             Chart::Vibration => "Vibration",
             Chart::EkfTests => "EKF innovations",
             Chart::Compass => "Compass",
@@ -524,8 +582,14 @@ impl Chart {
             Chart::YawResponse => "yaw_response",
             Chart::Signal => "signal",
             Chart::Gps => "gps",
+            Chart::GpsAccuracy => "gps_accuracy",
+            Chart::GpsJamming => "gps_jamming",
+            Chart::PositionError => "position_error",
             Chart::Rtk => "rtk",
             Chart::Obstacles => "obstacles",
+            Chart::AttitudeTracking(Angle::Roll) => "attitude_tracking_roll",
+            Chart::AttitudeTracking(Angle::Pitch) => "attitude_tracking_pitch",
+            Chart::AttitudeTracking(Angle::Yaw) => "attitude_tracking_yaw",
             Chart::Tracking(Angle::Roll) => "tracking_roll",
             Chart::Tracking(Angle::Pitch) => "tracking_pitch",
             Chart::Tracking(Angle::Yaw) => "tracking_yaw",
@@ -536,6 +600,7 @@ impl Chart {
             Chart::Filtering(Angle::Pitch) => "filtering_pitch",
             Chart::Filtering(Angle::Yaw) => "filtering_yaw",
             Chart::DTerm => "d_term",
+            Chart::VibrationLevel => "vibration_level",
             Chart::Vibration => "vibration",
             Chart::EkfTests => "ekf_tests",
             Chart::Compass => "compass",
@@ -583,6 +648,13 @@ impl Chart {
             }
         }
         match self {
+            Chart::AttitudeTracking(axis) => {
+                // The angle over the setpoint, which jumps more: the aircraft smooths it
+                return vec![
+                    series(Channel::AttitudeSetpoint(axis), Hue::Amber, "Setpoint"),
+                    series(Channel::Attitude(axis), Hue::Blue, "Angle"),
+                ];
+            }
             Chart::Tracking(axis) => {
                 // The setpoint over the gyro, which follows it
                 return vec![
@@ -658,8 +730,12 @@ impl Chart {
             Chart::YawResponse => YAW_RESPONSE,
             Chart::Signal => SIGNAL,
             Chart::Gps => GPS,
+            Chart::GpsAccuracy => GPS_ACCURACY,
+            Chart::GpsJamming => GPS_JAMMING,
+            Chart::PositionError => POSITION_ERROR,
             Chart::Rtk => RTK,
             Chart::Obstacles => OBSTACLES,
+            Chart::VibrationLevel => VIBRATION_LEVEL,
             Chart::Vibration => VIBRATION,
             Chart::EkfTests => EKF_TESTS,
             Chart::Compass => COMPASS,
@@ -668,6 +744,7 @@ impl Chart {
             Chart::Throttle => THROTTLE,
             Chart::States
             | Chart::Lines
+            | Chart::AttitudeTracking(_)
             | Chart::Tracking(_)
             | Chart::Pid(_)
             | Chart::Filtering(_)
@@ -678,6 +755,20 @@ impl Chart {
         series.to_vec()
     }
 
+    /// Whether it draws colored bands of its own under its lines
+    fn has_zones(self) -> bool {
+        matches!(
+            self,
+            Chart::Battery
+                | Chart::CellImbalance
+                | Chart::Obstacles
+                | Chart::Vibration
+                | Chart::VibrationLevel
+                | Chart::EkfTests
+                | Chart::YawResponse
+        )
+    }
+
     /// Whether the flight has something to draw in it
     pub fn has_data(self, flight: &FlightLog) -> bool {
         match self {
@@ -686,6 +777,7 @@ impl Chart {
             Chart::Lines => true,
             // What a chart of tracking or filtering is about: without its setpoint or its gyro
             // before the filters, the line left is only what other charts show
+            Chart::AttitudeTracking(axis) => flight.has(Channel::AttitudeSetpoint(axis)),
             Chart::Tracking(axis) => flight.has(Channel::RateSetpoint(axis)),
             Chart::Filtering(axis) => flight.has(Channel::RateUnfiltered(axis)),
             Chart::HeightTracking => flight.has(Channel::HeightSetpoint),
@@ -769,6 +861,10 @@ pub struct ChartOptions {
     /// The names and values above the lines
     #[serde(skip_serializing_if = "is_true")]
     pub legend: bool,
+    /// The flight modes behind the lines, but in a chart with zones, whose colors they would be
+    /// mistaken for
+    #[serde(skip_serializing_if = "is_true")]
+    pub modes: bool,
 }
 
 impl Default for ChartOptions {
@@ -779,6 +875,7 @@ impl Default for ChartOptions {
             range: None,
             zones: None,
             legend: true,
+            modes: true,
         }
     }
 }
@@ -1021,6 +1118,8 @@ pub struct ChartsView {
     pyramids: Vec<(Channel, Pyramid)>,
     /// The lanes of the states
     lanes: Vec<Lane>,
+    /// The flight modes behind the lines
+    modes: Vec<Mode>,
     /// The turns of the yaw response, and how far each side of 0 its chart shows
     yaw_turns: Vec<Turn>,
     yaw_shown: f64,
@@ -1143,6 +1242,7 @@ impl ChartsView {
             })
             .collect();
         self.lanes = states::lanes(flight);
+        self.modes = states::modes(flight);
         self.yaw_turns = yaw_response(flight)
             .map(|yaw| yaw.turns)
             .unwrap_or_default();
@@ -1581,18 +1681,23 @@ pub fn ui(
             }
         }
         let upper = match chart {
-            Chart::Vibration => Some((VIBRATION_ZONES, Quantity::Acceleration)),
+            Chart::Vibration => {
+                vibration_zones(flight).map(|zones| (zones, Quantity::Acceleration))
+            }
+            Chart::VibrationLevel => Some((VIBRATION_LEVEL_ZONES, Quantity::Acceleration)),
             Chart::EkfTests => Some((EKF_ZONES, Quantity::Ratio)),
             _ => None,
         };
         if let (Some(((caution, danger), quantity)), true) = (upper, own_zones) {
-            // Amber, then red half as far again: a fixed top, as the zones set the chart's
-            // scale when it fits itself
+            // Amber, then red half as far again, or up to the highest value shown when it goes
+            // past: not the chart's top, as the zones set its scale when it fits itself
+            let lines = series.iter().filter(|s| s.drawn && !s.right);
+            let highest = extent(view, lines, (from, to), max, units).map_or(0.0, |(_, high)| high);
             let (caution, danger) = (
                 units.convert(quantity, caution),
                 units.convert(quantity, danger),
             );
-            let ceiling = danger * 1.5;
+            let ceiling = highest.max(danger * 1.5);
             for (low, high, bad) in [(caution, danger, false), (danger, ceiling, true)] {
                 let color = if bad {
                     theme::error()
@@ -1772,7 +1877,14 @@ pub fn ui(
         // The values at that time beside the pointer, over the curves only
         if chart != Chart::States && frame.contains(p) && !scrubbing {
             let response = &response.response;
-            values_tooltip(response, chart, &series, channels, units, t_of(p.x), start);
+            let t = t_of(p.x);
+            let time = signed_clock(t - start);
+            // The mode too, whose name may not fit behind the lines
+            let title = match states::mode_at(&view.modes, t).filter(|_| options.modes) {
+                Some(mode) => format!("{time}  {}", mode.label),
+                None => time,
+            };
+            values_tooltip(response, chart, &series, channels, units, t, &title);
         }
     }
     view.next_near_playhead |= near_playhead;
@@ -1830,6 +1942,10 @@ pub fn ui(
             &transform,
             start,
         );
+        all
+    } else if options.modes && options.zones.is_none() && !chart.has_zones() {
+        let mut all = states::mode_bands(ui.painter(), &view.modes, &transform);
+        all.extend(shapes);
         all
     } else {
         shapes
@@ -1974,7 +2090,7 @@ fn values_tooltip(
     channels: Channels,
     units: Units,
     t: f64,
-    start: f64,
+    title: &str,
 ) {
     let has_values = |channel| channels.series(channel).is_some_and(|s| s.has_values());
     let rows: Vec<(&Trace, String)> = (series.iter())
@@ -1987,7 +2103,7 @@ fn values_tooltip(
     let rows: Vec<_> = (rows.into_iter())
         .map(|(line, value)| (line.color, line.name.clone(), value))
         .collect();
-    widgets::values_tooltip(response, &signed_clock(t - start), &rows);
+    widgets::values_tooltip(response, title, &rows);
 }
 
 /// The value under the pointer, with its times, on the lanes of the states

@@ -11,6 +11,7 @@ use super::analyser::AnalyserOptions;
 use super::charts::ChartOptions;
 use super::frames::FramesOptions;
 use super::map::MapOverlays;
+use super::tuning::StepOptions;
 use super::Pane;
 
 /// Names a view while the app runs: what it keeps between frames is found by it. Not saved.
@@ -36,6 +37,7 @@ pub struct View {
     pub chart: Option<ChartOptions>,
     pub frames: Option<FramesOptions>,
     pub analyser: Option<AnalyserOptions>,
+    pub step: Option<StepOptions>,
     /// The shape an attitude draws the aircraft in, rather than its log's
     pub airframe: Option<Airframe>,
 }
@@ -57,6 +59,7 @@ impl View {
             chart: None,
             frames: None,
             analyser: None,
+            step: None,
             airframe: None,
         }
     }
@@ -110,6 +113,8 @@ enum Saved {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         analyser: Option<AnalyserOptions>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<StepOptions>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         airframe: Option<Airframe>,
     },
 }
@@ -124,12 +129,14 @@ impl From<Saved> for View {
                 chart,
                 frames,
                 analyser,
+                step,
                 airframe,
             } => View {
                 map,
                 chart,
                 frames,
                 analyser,
+                step,
                 airframe,
                 ..View::new(panel)
             },
@@ -146,10 +153,11 @@ impl From<View> for Saved {
             chart,
             frames,
             analyser,
+            step,
             airframe,
         } = view;
         let none = map.is_none() && chart.is_none() && frames.is_none() && analyser.is_none();
-        if none && airframe.is_none() {
+        if none && step.is_none() && airframe.is_none() {
             return Saved::Panel(panel);
         }
         Saved::View {
@@ -158,6 +166,7 @@ impl From<View> for Saved {
             chart,
             frames,
             analyser,
+            step,
             airframe,
         }
     }
@@ -190,5 +199,20 @@ mod tests {
             &FramesOptions::default(),
         );
         assert_eq!(back.chart, view.chart);
+    }
+
+    #[test]
+    fn a_step_response_keeps_what_it_is_over_and_its_hidden_axes() {
+        use crate::panels::tuning::Over;
+        use dronerefly_model::Angle;
+        let mut view = View::new(Pane::StepResponse);
+        view.step = Some(StepOptions {
+            over: Over::Shown,
+            hidden: BTreeSet::from([Angle::Yaw]),
+        });
+        let json = serde_json::to_string(&view).unwrap();
+        let back: View = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.step, view.step);
+        assert_eq!(StepOptions::default().over, Over::Flight);
     }
 }

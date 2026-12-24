@@ -1,14 +1,16 @@
-//! The step response: how the gyro answers a step of its setpoint, over the time the charts
-//! show, worked out again when that time moves by more than a fiftieth of itself. And what the
+//! The step response: how the gyro answers a step of its setpoint, over the whole flight, or the
+//! time the charts show, worked out again when that time moves by more than a fiftieth of
+//! itself. And what the
 //! analyser's panels share: the line of values over them, the colors of their maps.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use dronerefly_model::tuning::{Signal, StepResponse};
 use dronerefly_model::{Angle, Channel, FlightLog};
 use egui::{Color32, Ui, Vec2};
-use egui_plot::{AxisHints, HLine, Line, Plot, PlotPoint, PlotPoints};
+use egui_plot::{AxisHints, FilledArea, HLine, Line, Plot, PlotPoint, PlotPoints};
+use serde::{Deserialize, Serialize};
 
 use super::{Pane, ViewId};
 use crate::theme::{self, Hue};
@@ -33,6 +35,28 @@ pub struct TuningView {
     worked: HashMap<ViewId, (Key, Worked)>,
 }
 
+/// The choices of a step response, kept with its view
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StepOptions {
+    pub over: Over,
+    /// The axes hidden by a click on their name
+    pub hidden: BTreeSet<Angle>,
+}
+
+/// What a step response is worked out over
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Over {
+    /// The gains rarely change in a flight, and the more it moves, the surer the answer
+    #[default]
+    Flight,
+    /// The time the charts show: a test of the sticks, a battery running low
+    Shown,
+}
+
+const OVERS: [(Over, &str); 2] = [(Over::Flight, "Whole flight"), (Over::Shown, "Time shown")];
+
 /// Whether the flight has a setpoint and a gyro on an axis
 pub(crate) fn has_data(flight: &FlightLog) -> bool {
     AXES.iter()
@@ -43,8 +67,9 @@ pub(crate) fn ui(
     ui: &mut Ui,
     view: &mut TuningView,
     id: ViewId,
+    options: &mut StepOptions,
     flight: &Arc<FlightLog>,
-    (from, to): (f64, f64),
+    shown: (f64, f64),
 ) {
     if !has_data(flight) {
         let title = Pane::StepResponse.title();
@@ -52,6 +77,20 @@ pub(crate) fn ui(
         return;
     }
     ui.spacing_mut().item_spacing.y = 4.0;
+    // A row as high as its menu, no more
+    let size = Vec2::new(ui.available_width(), widgets::COMPACT_HEIGHT);
+    let row = egui::Layout::left_to_right(egui::Align::Center);
+    ui.allocate_ui_with_layout(size, row, |ui| {
+        let names = OVERS.map(|(_, name)| name);
+        let at = OVERS.iter().position(|(over, _)| *over == options.over);
+        if let Some(i) = widgets::dropdown(ui, "step response over", &names, at.unwrap_or(0)) {
+            options.over = OVERS[i].0;
+        }
+    });
+    let (from, to) = match options.over {
+        Over::Flight => (0.0, flight.summary.duration),
+        Over::Shown => shown,
+    };
     let step = ((to - from) / STEPS).max(1e-3);
     let key = (
         Arc::as_ptr(flight) as usize,
@@ -66,7 +105,7 @@ pub(crate) fn ui(
             worked
         }
     };
-    step_response(ui, &steps, rate);
+    step_response(ui, &steps, rate, options);
 }
 
 /// The step response of each axis
@@ -169,36 +208,42 @@ pub(super) const MOTOR_LINE: Color32 = Color32::from_rgb(0x7f, 0xd8, 0xff);
 /// Under it, the gyro's records are too far apart to see an answer of a few milliseconds
 const SLOW: f64 = 100.0;
 
-fn step_response(ui: &mut Ui, steps: &[Option<StepResponse>], rate: Option<f64>) {
-    if steps.iter().all(Option::is_none) {
+/// Under it, the windows are too few for their answer to be told from chance: from there on, that
+/// of a few seconds is within a tenth or two of the whole flight's
+const ENOUGH: usize = 16;
+
+fn sure(step: &StepResponse) -> bool {
+    step.windows >= ENOUGH
+}
+
+fn step_response(
+    ui: &mut Ui,
+    steps: &[Option<StepResponse>],
+    rate: Option<f64>,
+    options: &mut StepOptions,
+) {
+    if !steps.iter().flatten().any(sure) {
         let why = match rate {
             Some(rate) if rate < SLOW => format!(
                 "The gyro is logged {rate:.0} times a second: too few to see how it answers"
             ),
-            _ => "The sticks barely move in the time shown: widen it to more of the flight".into(),
+            _ if options.over == Over::Shown => {
+                "Too few moves of the sticks in the time shown: widen it, or take the whole flight"
+                    .into()
+            }
+            _ => "The sticks move too little in this flight to see how the gyro answers".into(),
         };
         widgets::placeholder(ui, Icon::Chart, Pane::StepResponse.title(), &why);
         return;
     }
-    // Each axis in its color with its delay and overshoot, the windows on hover
-    let mut windows = Vec::new();
-    let parts: Vec<Part> = (steps.iter().zip(AXIS_HUES).zip(AXIS_NAMES))
-        .filter_map(|((step, hue), name)| {
+    legend(ui, steps, &mut options.hidden);
+    // What is drawn: the axes that aren't hidden
+    let steps: Vec<Option<&StepResponse>> = (steps.iter().zip(AXES))
+        .map(|(step, axis)| {
             let step = step.as_ref()?;
-            let delay = step
-                .delay()
-                .map_or("—".into(), |d| format!("{:.0} ms", d * 1000.0));
-            let overshoot = (step.peak().1 - 1.0) * 100.0;
-            windows.push(format!("{name}: {} windows", step.windows));
-            let value = format!("{delay} · {overshoot:+.0}%");
-            Some(Part::of(theme::hue(hue), name, value))
+            (sure(step) && !options.hidden.contains(&axis)).then_some(step)
         })
         .collect();
-    let detail = format!(
-        "The delay to half the step, and how far over it the gyro goes\nAveraged over one-second windows where the sticks move: few, a less sure answer\n{}",
-        windows.join(" · ")
-    );
-    readout(ui, &parts, &detail);
     let height = ui.available_height().max(40.0);
     let shown = Plot::new(("step response", ui.scope_id()))
         .height(height)
@@ -231,6 +276,18 @@ fn step_response(ui: &mut Ui, steps: &[Option<StepResponse>], rate: Option<f64>)
                     .style(super::charts::DASHED)
                     .allow_hover(false),
             );
+            // Where the middle half of the windows are, under every line
+            for ((step, hue), name) in steps.iter().zip(AXIS_HUES).zip(AXIS_NAMES) {
+                if let Some(step) = step {
+                    let (low, high): (Vec<f64>, Vec<f64>) = step.spread.iter().copied().unzip();
+                    plot.add(
+                        FilledArea::new(name, &step.t, &low, &high)
+                            .id(("spread", name))
+                            .fill_color(theme::hue(hue).gamma_multiply(0.14))
+                            .allow_hover(false),
+                    );
+                }
+            }
             for ((step, hue), name) in steps.iter().zip(AXIS_HUES).zip(AXIS_NAMES) {
                 if let Some(step) = step {
                     let points: Vec<[f64; 2]> = step
@@ -266,7 +323,7 @@ fn step_response(ui: &mut Ui, steps: &[Option<StepResponse>], rate: Option<f64>)
         );
         let rows: Vec<(Color32, String, String)> = (steps.iter().zip(AXIS_HUES).zip(AXIS_NAMES))
             .filter_map(|((step, hue), name)| {
-                let value = answer_at(step.as_ref()?, x)?;
+                let value = answer_at((*step)?, x)?;
                 // A dot where the line crosses the curve, as on the charts
                 let at = shown
                     .transform
@@ -277,6 +334,66 @@ fn step_response(ui: &mut Ui, steps: &[Option<StepResponse>], rate: Option<f64>)
             .collect();
         let header = format!("{:.0} ms", x * 1000.0);
         widgets::values_tooltip(&shown.response, &header, &rows);
+    }
+}
+
+/// Each axis in its color, with its delay and its overshoot: a click on one hides its line or
+/// shows it again, the last one shown staying, as on the charts
+fn legend(ui: &mut Ui, steps: &[Option<StepResponse>], hidden: &mut BTreeSet<Angle>) {
+    let shown = (steps.iter().zip(AXES))
+        .filter(|(step, axis)| step.as_ref().is_some_and(sure) && !hidden.contains(axis))
+        .count();
+    ui.scope(|ui| {
+        // Its lines as high as their text, not as a control: read before the row is laid
+        ui.spacing_mut().interact_size.y = 14.0;
+        ui.spacing_mut().item_spacing = Vec2::new(10.0, 2.0);
+        ui.horizontal_wrapped(|ui| {
+            for (i, step) in steps.iter().enumerate() {
+                let Some(step) = step else { continue };
+                let (name, hue) = (AXIS_NAMES[i], theme::hue(AXIS_HUES[i]));
+                let is_hidden = hidden.contains(&AXES[i]);
+                let keyed = widgets::keyed(ui, Some(hue), is_hidden, name, &told(step));
+                let toggles = is_hidden || (sure(step) && shown > 1);
+                let action = match (toggles, is_hidden) {
+                    (false, _) => String::new(),
+                    (true, true) => format!("\n\nClick to show {name}"),
+                    (true, false) => format!("\n\nClick to hide {name}"),
+                };
+                let detail = format!(
+                    "The delay to half of what is asked, then how far past it the gyro goes\nFrom {} one-second windows where the gyro follows the setpoint, the band holding the middle half of them: wide or few, a less sure answer{action}",
+                    step.windows
+                );
+                let sense = match toggles {
+                    true => egui::Sense::click(),
+                    false => egui::Sense::hover(),
+                };
+                let response = ui
+                    .interact(keyed.rect, keyed.id.with("toggle"), sense)
+                    .on_hover_text(detail);
+                if toggles && response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    match is_hidden {
+                        true => hidden.remove(&AXES[i]),
+                        false => hidden.insert(AXES[i]),
+                    };
+                }
+            }
+        });
+    });
+}
+
+/// The delay of an answer, and its overshoot if it has one
+fn told(step: &StepResponse) -> String {
+    if !sure(step) {
+        return "too few moves".into();
+    }
+    let Some(delay) = step.delay() else {
+        return "never reaches half".into();
+    };
+    let delay = format!("{:.0} ms", delay * 1000.0);
+    let over = ((step.peak().1 - 1.0) * 100.0).round();
+    match over > 0.0 {
+        true => format!("{delay}, {over:.0}% over"),
+        false => delay,
     }
 }
 
@@ -297,15 +414,27 @@ fn answer_at(step: &StepResponse, x: f64) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{answer_at, StepResponse};
+    use super::{answer_at, told, StepResponse, ENOUGH};
 
     #[test]
     fn the_answer_under_the_pointer_is_read_between_its_two_points() {
         let step = StepResponse {
             t: vec![0.0, 0.01, 0.02],
             answer: vec![0.0, 1.0, 0.5],
-            windows: 1,
+            spread: vec![(0.0, 0.0), (0.9, 1.1), (0.4, 0.6)],
+            windows: ENOUGH,
         };
+        assert_eq!(told(&step), "10 ms");
+        let over = StepResponse {
+            answer: vec![0.0, 1.13, 0.5],
+            ..step.clone()
+        };
+        assert_eq!(told(&over), "10 ms, 13% over");
+        let few = StepResponse {
+            windows: ENOUGH - 1,
+            ..step.clone()
+        };
+        assert_eq!(told(&few), "too few moves");
         assert_eq!(answer_at(&step, 0.005), Some(0.5));
         assert_eq!(answer_at(&step, 0.015), Some(0.75));
         assert_eq!(answer_at(&step, -1.0), Some(0.0));

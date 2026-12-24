@@ -642,9 +642,13 @@ impl Viewer {
                     }
                 }
                 (Pane::StepResponse, Some(flight)) => {
-                    // Over the time the charts show
-                    let span = self.charts.time_shown(flight, self.session.playhead());
-                    tuning::ui(ui, &mut self.tuning, id, flight, span);
+                    let options = view.step.get_or_insert_default();
+                    let before = options.clone();
+                    let shown = self.charts.time_shown(flight, self.session.playhead());
+                    tuning::ui(ui, &mut self.tuning, id, options, flight, shown);
+                    if *options != before {
+                        self.changed.push(id);
+                    }
                 }
                 (Pane::Attitude, Some(flight)) => {
                     attitude::ui(ui, flight, self.session.playhead(), view.airframe)

@@ -9,7 +9,7 @@ edition.workspace = true
 publish = false
 
 [features]
-default = ["airdata", "ardupilot", "autel", "blackbox", "dji", "dronedeploy", "flight-file", "gutma", "litchi", "parrot"]
+default = ["airdata", "ardupilot", "autel", "blackbox", "dji", "dronedeploy", "flight-file", "gutma", "litchi", "parrot", "px4"]
 # The CSV Airdata makes of a flight
 airdata = ["dep:csv"]
 # The logs of ArduPilot's autopilots, in DataFlash (.bin, .log)
@@ -30,6 +30,8 @@ flight-file = ["dep:dronerefly-parquet"]
 gutma = ["airdata", "dep:serde_json"]
 # The flights of Parrot's apps (.pud, .json)
 parrot = ["airdata", "dep:serde_json"]
+# The logs of PX4's autopilots, in ULog (.ulg)
+px4 = ["airdata"]
 # Keychains fetched from the DJI API with the user's key
 dji-api = ["dji"]
 # The local time of the flights whose log doesn't tell it, with a map of the time zones the caller

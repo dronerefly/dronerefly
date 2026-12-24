@@ -16,6 +16,7 @@ Go straight to the part for your drone. You need a computer, and most often the 
 | [Autel](#autel) | `autel_…`, with or without `.bin` |
 | [Betaflight or INAV](#betaflight-or-inav) | `.bbl`, `.bfl` or `.txt` |
 | [ArduPilot](#ardupilot) | `.bin` |
+| [PX4](#px4) | `.ulg` |
 | [Litchi](#litchi) | `.csv` |
 | [Airdata](#airdata) | `.txt` or `.csv` |
 
@@ -122,6 +123,16 @@ Otherwise, with Mission Planner:
 2. On the **Flight Data** screen, open the **DataFlash Logs** tab.
 3. Click **Download DataFlash Log Via Mavlink** and choose your flight.
 4. Find the `.bin` file in the `logs` folder of Mission Planner.
+
+## PX4
+
+If you can reach the autopilot's **SD card**, put it in your computer and copy the `.ulg` files of the `log` folder, which has a folder for each day.
+
+Otherwise, with QGroundControl:
+
+1. Connect to the aircraft by USB, disarmed.
+2. Open **Analyze**, then **Log Download**.
+3. Click **Refresh**, select your flight and click **Download**.
 
 ## Litchi
 

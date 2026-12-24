@@ -1,11 +1,11 @@
 //! The states of the flight as lanes on the time axis of the charts: one lane per state, named
 //! above its bar, its values as colored spans named inside when they fit
 
-use dronerefly_model::{Channel, Flag, FlightLog};
+use dronerefly_model::{Channel, Flag, FlightLog, StateCategory};
 use egui::emath::{lerp, remap, remap_clamp};
 use egui::{
     Color32, CornerRadius, FadeOut, HighlightState, Id, Painter, Rangef, Rect, Role, Sense, Shape,
-    Ui, WidgetInfo,
+    Stroke, Ui, WidgetInfo,
 };
 use egui_plot::PlotTransform;
 
@@ -79,6 +79,75 @@ pub fn lanes(flight: &FlightLog) -> Vec<Lane> {
             })
         })
         .collect()
+}
+
+/// The opacity of a mode's color behind the lines of a chart
+const MODE_FILL: f32 = 0.13;
+/// The size of its name there
+const MODE_NAME: f32 = 10.0;
+
+/// A flight mode behind the lines of a chart
+pub struct Mode {
+    pub from: f64,
+    pub to: f64,
+    pub label: String,
+    /// None for the modes that hold the position, the usual way to fly by hand, so that the
+    /// others stand out
+    color: Option<Color32>,
+}
+
+/// The modes of a flight, to tell behind its charts: none when it has only one
+pub fn modes(flight: &FlightLog) -> Vec<Mode> {
+    let channel = Channel::FlightMode;
+    let Some(states) = flight.states(channel).filter(|states| states.varies()) else {
+        return Vec::new();
+    };
+    states
+        .runs(flight.end())
+        .map(|(from, to, value)| Mode {
+            from,
+            to,
+            label: value.label.clone(),
+            color: theme::state_color(channel, value)
+                .filter(|_| value.category != StateCategory::Positioning),
+        })
+        .collect()
+}
+
+/// The mode at a time
+pub fn mode_at(modes: &[Mode], t: f64) -> Option<&Mode> {
+    modes.iter().rev().find(|mode| mode.from <= t)
+}
+
+/// The modes over the height of a chart, to draw under its lines: their colors, a line where one
+/// changes to another, and their names at the top where they fit
+pub fn mode_bands(painter: &Painter, modes: &[Mode], transform: &PlotTransform) -> Vec<Shape> {
+    let frame = *transform.frame();
+    let mut shapes = Vec::new();
+    for (i, mode) in modes.iter().enumerate() {
+        let start = transform.position_from_point_x(mode.from);
+        let left = start.max(frame.left());
+        let right = transform.position_from_point_x(mode.to).min(frame.right());
+        if right <= left {
+            continue;
+        }
+        if let Some(color) = mode.color {
+            let rect = Rect::from_x_y_ranges(left..=right, frame.y_range());
+            let fill = color.gamma_multiply(MODE_FILL);
+            shapes.push(Shape::rect_filled(rect, CornerRadius::ZERO, fill));
+        }
+        if i > 0 && start >= frame.left() {
+            let stroke = Stroke::new(1.0, theme::line());
+            shapes.push(Shape::vline(start, frame.y_range(), stroke));
+        }
+        let ink = theme::ink_4();
+        let name = painter.layout_no_wrap(mode.label.clone(), theme::mono(MODE_NAME), ink);
+        if name.size().x + 6.0 <= right - left {
+            let at = egui::pos2(left + 3.0, frame.top() + 1.0);
+            shapes.push(Shape::galley(at, name, ink));
+        }
+    }
+    shapes
 }
 
 /// The name of a lane, above its bar
@@ -396,6 +465,45 @@ pub fn span_at(lane: &Lane, t: f64) -> Option<&Span> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_modes_are_told_behind_the_charts_when_there_are_several() {
+        use dronerefly_model::{FlightData, StateValue, States};
+        let flight = |modes: [(&str, StateCategory); 3]| {
+            let mut data = FlightData::default();
+            let values = modes.map(|(label, category)| StateValue::new(label, category));
+            data.push_state(
+                Channel::FlightMode,
+                States::from_frames(&[0.0, 10.0, 20.0], values),
+            );
+            FlightLog::new(data)
+        };
+        let position = ("Position", StateCategory::Positioning);
+        let several = modes(&flight([
+            position,
+            ("Mission", StateCategory::Automatic),
+            ("Return", StateCategory::ReturnHome),
+        ]));
+        let told: Vec<_> = several
+            .iter()
+            .map(|mode| (mode.from, mode.label.as_str(), mode.color.is_some()))
+            .collect();
+        // Flying by hand with the position held has no color
+        assert_eq!(
+            told,
+            [
+                (0.0, "Position", false),
+                (10.0, "Mission", true),
+                (20.0, "Return", true)
+            ]
+        );
+        let at = |t| mode_at(&several, t).map(|mode| mode.label.as_str());
+        assert_eq!(
+            (at(-1.0), at(12.0), at(20.0)),
+            (None, Some("Mission"), Some("Return"))
+        );
+        assert!(modes(&flight([position; 3])).is_empty());
+    }
 
     #[test]
     fn lanes_that_dont_fit_at_their_least_height_scroll() {
