@@ -84,6 +84,7 @@ rustfft = "6.4"
 keyring = "4.2"
 pollster = "0.4"
 serde = { version = "1.0.229", features = ["derive"] }
+serde_path_to_error = "0.1"
 serde_json = "1.0.154"
 thiserror = "2.0"
 # The map of the time zones, and its data

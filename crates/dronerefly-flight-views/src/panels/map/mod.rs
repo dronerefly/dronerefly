@@ -90,7 +90,7 @@ impl ColorBy {
                 Channel::Signal(Link::Uplink),
                 Channel::Signal(Link::Downlink),
             ],
-            ColorBy::Satellites => &[Channel::Satellites],
+            ColorBy::Satellites => &[Channel::GnssSatellites],
             ColorBy::Time => &[],
         }
     }
@@ -1162,7 +1162,7 @@ mod tests {
                 vec![100.0, 80.0, 40.0, 90.0],
             ),
             // Logged, but never known
-            (Channel::Satellites, vec![f32::NAN; 4]),
+            (Channel::GnssSatellites, vec![f32::NAN; 4]),
         ]));
         let ground = log(vec![(ground::ABOVE_GROUND, vec![0.0, 10.0, 30.0, 20.0])]);
 

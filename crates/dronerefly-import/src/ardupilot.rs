@@ -24,7 +24,7 @@ use dronerefly_model::{
     StateCategory, StateValue, States, Stick, Stream, Values,
 };
 
-use crate::table::{headings, insert, on_ground};
+use crate::table::{headings, insert, on_ground, ratios};
 use crate::tracks::{self, Track};
 use crate::{Confidence, ImportContext, ImportError, Importer, Needs, IMPORTER};
 use codes::Vehicle;
@@ -364,19 +364,27 @@ impl<'a> Reading<'a> {
         starts.get(starts.len() / 2).copied()
     }
 
-    /// The shape of a multicopter in X, from its frame's class and type: those of another
-    /// shape, or of another vehicle, aren't drawn as theirs
+    /// The shape of the vehicle, from its firmware and its frame's class: that of a multicopter
+    /// only in X, as those whose rotors lie otherwise aren't drawn as theirs
     fn airframe(&self) -> Option<Airframe> {
-        if self.vehicle != Some(Vehicle::Copter) || self.parameters.get("FRAME_TYPE") != Some(&1.0)
-        {
-            return None;
-        }
-        match self.parameters.get("FRAME_CLASS").copied()? as u8 {
-            1 => Some(Airframe::Quad),
-            2 => Some(Airframe::Hexa),
-            3 => Some(Airframe::Octo),
-            4 => Some(Airframe::OctoQuad),
-            _ => None,
+        let set = |name| self.parameters.get(name).map(|value| *value as i64);
+        let class = set("FRAME_CLASS");
+        match self.vehicle? {
+            Vehicle::Copter => match class? {
+                6 | 11 | 13 => Some(Airframe::Helicopter),
+                7 => Some(Airframe::Tri),
+                _ if set("FRAME_TYPE") != Some(1) => None,
+                1 => Some(Airframe::Quad),
+                2 => Some(Airframe::Hexa),
+                3 => Some(Airframe::Octo),
+                4 => Some(Airframe::OctoQuad),
+                _ => None,
+            },
+            Vehicle::Plane if set("Q_ENABLE").is_some_and(|on| on > 0) => Some(Airframe::Vtol),
+            Vehicle::Plane => Some(Airframe::Plane),
+            // The others are boats and balancing robots
+            Vehicle::Rover => matches!(class, None | Some(0 | 1)).then_some(Airframe::Rover),
+            Vehicle::Sub => None,
         }
     }
 
@@ -385,17 +393,6 @@ impl<'a> Reading<'a> {
         let firmware = messages
             .iter()
             .find(|(_, m)| Vehicle::of_firmware(m).is_some());
-        let frame = messages.iter().find_map(|(_, m)| m.strip_prefix("Frame:"));
-        let quadplane = self.vehicle == Some(Vehicle::Plane)
-            && self.parameters.get("Q_ENABLE").is_some_and(|v| *v > 0.0);
-        let vehicle = match quadplane {
-            true => Some("QuadPlane"),
-            false => self.vehicle.map(Vehicle::name),
-        };
-        let model = match (vehicle, frame.map(str::trim)) {
-            (Some(vehicle), Some(frame)) if !frame.is_empty() => Some(format!("{vehicle} {frame}")),
-            (vehicle, _) => vehicle.map(str::to_owned),
-        };
         LogMeta {
             source: Source {
                 format: importer.id().to_owned(),
@@ -409,7 +406,7 @@ impl<'a> Reading<'a> {
             aircraft: Aircraft {
                 name: None,
                 manufacturer: None,
-                model,
+                model: None,
                 serial: None,
                 firmware: firmware.map(|(_, m)| (*m).to_owned()),
                 airframe: self.airframe(),
@@ -502,7 +499,7 @@ impl<'a> Reading<'a> {
         let mut on_position = Channels::default();
         let mut on_gps = Channels::default();
         if let Some(gps) = &gps {
-            on_gps.add(Channel::Satellites, gps.field("NSats"));
+            on_gps.add(Channel::GnssSatellites, gps.field("NSats"));
             if ekf.is_none() {
                 let usable = |value: fn(&Messages, usize) -> f64| {
                     gps.map(move |m, row| match fixed(m, row) {
@@ -642,7 +639,16 @@ impl<'a> Reading<'a> {
         // Between two records, the model turns the shortest way, smooth through a flip or a loop
         if let Some(attitude) = self.records("ATT", all) {
             let mut channels = Channels::default();
-            channels.add(Channel::Attitude(Angle::Roll), attitude.field("Roll"));
+            // Over 180° at times
+            let roll = attitude.field("Roll").into_iter();
+            let roll = roll.map(|v| {
+                if v.abs() > 180.0 {
+                    v - 360.0 * v.signum()
+                } else {
+                    v
+                }
+            });
+            channels.add(Channel::Attitude(Angle::Roll), roll.collect());
             channels.add(Channel::Attitude(Angle::Pitch), attitude.field("Pitch"));
             let yaw = headings(Some(attitude.field("Yaw"))).unwrap_or_default();
             channels.add(Channel::Attitude(Angle::Yaw), yaw);
@@ -689,7 +695,7 @@ impl<'a> Reading<'a> {
                 (EkfTest::Height, "SH"),
                 (EkfTest::Compass, "SM"),
             ] {
-                channels.add(Channel::EkfTestRatio(test), tests.field(field));
+                channels.add(Channel::EkfTestRatio(test), ratios(tests.field(field)));
             }
             streams.extend(channels.stream("ekf_tests", &tests));
         }
@@ -945,8 +951,14 @@ impl<'a> Reading<'a> {
                 &self.parameter("FS_THR_ENABLE"),
                 &|code| {
                     let code = code as i64;
+                    let category = match code {
+                        0 => StateCategory::Off,
+                        1 => StateCategory::ReturnHome,
+                        3 => StateCategory::Landing,
+                        _ => StateCategory::Other,
+                    };
                     let label = match code {
-                        0 => return StateValue::new("Off", StateCategory::Off).with_code(code),
+                        0 => "Off",
                         1 => "Return home",
                         2 => "Continue the mission, else return home",
                         3 => "Land",
@@ -956,7 +968,7 @@ impl<'a> Reading<'a> {
                         7 => "Brake, else land",
                         _ => "Unknown",
                     };
-                    StateValue::new(label, StateCategory::Other).with_code(code)
+                    StateValue::new(label, category).with_code(code)
                 },
             );
         }
@@ -1707,7 +1719,7 @@ mod tests {
 
         assert_eq!(flight.main_timeline().unwrap().len(), 101);
         assert_eq!(stream(Channel::Latitude), "position");
-        assert_eq!(stream(Channel::Satellites), "gps");
+        assert_eq!(stream(Channel::GnssSatellites), "gps");
         assert_eq!(stream(Channel::Attitude(Angle::Roll)), "attitude");
         assert_eq!(stream(Channel::Stick(Stick::Pitch)), "sticks");
         let battery = Channel::Battery(BatteryId::Total, BatteryChannel::Voltage);
@@ -1717,7 +1729,7 @@ mod tests {
         assert_eq!(at(Channel::AltitudeMsl, 5.0), 110.0);
         assert_eq!(at(Channel::Attitude(Angle::Roll), 5.0), 1.5);
         assert_eq!(at(Channel::Attitude(Angle::Pitch), 5.0), -5.0);
-        assert_eq!(at(Channel::Satellites, 5.0), 12.0);
+        assert_eq!(at(Channel::GnssSatellites, 5.0), 12.0);
         let start = flight.start.unwrap();
         assert_eq!(start.to_rfc3339(), "2025-03-03T12:00:00+00:00");
     }
@@ -1803,7 +1815,7 @@ mod tests {
             ]
         );
         let meta = &flight.meta;
-        assert_eq!(meta.aircraft.model.as_deref(), Some("Copter QUAD/X"));
+        assert_eq!(meta.aircraft.model, None);
         assert_eq!(meta.aircraft.airframe, Some(Airframe::Quad));
         assert_eq!(
             meta.aircraft.firmware.as_deref(),

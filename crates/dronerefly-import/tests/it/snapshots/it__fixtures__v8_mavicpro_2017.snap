@@ -75,7 +75,7 @@ expression: digest(& import(stringify! (v8_mavicpro_2017)))
     ],
     "remote": null,
     "reported": {
-      "distance": 2073.08203125,
+      "distance_traveled": 2073.08203125,
       "duration": 451.8,
       "max_height": 56.79999923706055,
       "max_horizontal_speed": 10.720541000366211,
@@ -142,12 +142,12 @@ expression: digest(& import(stringify! (v8_mavicpro_2017)))
     "Stick(Pitch)",
     "Stick(Throttle)",
     "Stick(Yaw)",
-    "Satellites",
+    "GnssSatellites",
     "GnssSignalLevel",
     "Obstacle(Front)",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)"
+    "Derived(BatteryEnergyUsed)"
   ],
   "states": {
     "CameraRecording": [
@@ -197,7 +197,7 @@ expression: digest(& import(stringify! (v8_mavicpro_2017)))
     ],
     "SignalLostAction": [
       "Unknown (Other)",
-      "Land (Other)"
+      "Land (Landing)"
     ]
   },
   "summary": {

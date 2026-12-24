@@ -21,6 +21,15 @@ pub enum Airframe {
     OctoQuad,
     /// A flying wing in delta with a pusher propeller: the FPV wings, which INAV flies
     Wing,
+    /// Three rotors, the rear one tilting
+    Tri,
+    /// Fixed wings, of a shape its log doesn't tell
+    Plane,
+    /// Takes off upright, on rotors or its tail, and flies on its wings
+    Vtol,
+    Helicopter,
+    /// Drives on the ground
+    Rover,
 }
 
 /// Where a rotor of a multirotor is
@@ -65,15 +74,36 @@ const FOLLOWS: f64 = 0.3;
 const SAMPLES: usize = 4000;
 
 impl Airframe {
+    /// As people read it
+    pub fn name(self) -> &'static str {
+        match self {
+            Airframe::Quad => "Quadcopter",
+            Airframe::Hexa => "Hexacopter",
+            Airframe::Octo => "Octocopter",
+            Airframe::OctoQuad => "Octocopter X8",
+            Airframe::Wing => "Flying wing",
+            Airframe::Tri => "Tricopter",
+            Airframe::Plane => "Plane",
+            Airframe::Vtol => "VTOL",
+            Airframe::Helicopter => "Helicopter",
+            Airframe::Rover => "Rover",
+        }
+    }
+
     /// The degrees clockwise from the nose to the arm of each motor, by its number from 1, as
-    /// the autopilots number them: none for a wing
+    /// the autopilots number them: none for those not in X
     pub fn autopilot_bearings(self) -> &'static [f64] {
         match self {
             Airframe::Quad => &ARDUPILOT_QUAD,
             Airframe::Hexa => &ARDUPILOT_HEXA,
             Airframe::Octo => &ARDUPILOT_OCTO,
             Airframe::OctoQuad => &ARDUPILOT_OCTO_QUAD,
-            Airframe::Wing => &[],
+            Airframe::Wing
+            | Airframe::Tri
+            | Airframe::Plane
+            | Airframe::Vtol
+            | Airframe::Helicopter
+            | Airframe::Rover => &[],
         }
     }
 }
@@ -126,7 +156,8 @@ impl Flight {
 
     /// Where each motor would be on another frame than the log's, by its number from 1: the
     /// numbering of the flight controller when the log is one's, Betaflight's for a quad, else
-    /// ArduPilot's. None for a wing, whose one motor pushes from behind.
+    /// ArduPilot's. None for a wing, whose one motor pushes from behind, nor for the shapes that
+    /// aren't in X.
     pub fn rotors_as(&self, airframe: Airframe) -> Vec<Rotor> {
         let flat = |bearings: &[f64]| {
             let rotor = |&bearing| Rotor {
@@ -136,7 +167,15 @@ impl Flight {
             bearings.iter().map(rotor).collect()
         };
         match (LogKind::of(&self.meta), airframe) {
-            (_, Airframe::Wing) => Vec::new(),
+            (
+                _,
+                Airframe::Wing
+                | Airframe::Tri
+                | Airframe::Plane
+                | Airframe::Vtol
+                | Airframe::Helicopter
+                | Airframe::Rover,
+            ) => Vec::new(),
             (LogKind::Fpv, Airframe::Quad) => flat(&BETAFLIGHT_QUAD),
             (_, Airframe::Quad) => flat(&ARDUPILOT_QUAD),
             (_, Airframe::Hexa) => flat(&ARDUPILOT_HEXA),

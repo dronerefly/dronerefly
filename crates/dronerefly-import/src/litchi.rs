@@ -244,7 +244,7 @@ fn series(table: &Table) -> BTreeMap<Channel, Values> {
     ] {
         add(Channel::Signal(link), not_all_zero(table.numbers(name)));
     }
-    add(Channel::Satellites, table.numbers("satellites"));
+    add(Channel::GnssSatellites, table.numbers("satellites"));
     for (direction, name) in [
         (Direction::Front, "frontavoiddist"),
         (Direction::Back, "backavoiddist"),

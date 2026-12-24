@@ -374,13 +374,14 @@ impl Content {
     }
 }
 
-/// The aircraft's name, else its model
+/// The aircraft's name, else its model, else its shape
 pub fn title(flight: &Flight) -> String {
     let aircraft = &flight.meta.aircraft;
     aircraft
         .name
         .clone()
         .or_else(|| aircraft.model.clone())
+        .or_else(|| Some(aircraft.airframe?.name().to_owned()))
         .unwrap_or_else(|| "Flight".to_owned())
 }
 
@@ -421,7 +422,7 @@ mod tests {
             export_images: false,
             stick_mode: StickMode::Mode1,
             hidden_lines: vec!["cells/battery_cell_1_voltage".to_owned()],
-            frame_columns: Some(vec!["satellites".to_owned()]),
+            frame_columns: Some(vec!["gnss_satellites".to_owned()]),
             ..State::default()
         };
         let json = |state: &State| {

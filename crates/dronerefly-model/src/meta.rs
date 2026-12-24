@@ -179,7 +179,7 @@ pub struct Reported {
     /// Seconds
     pub duration: Option<f64>,
     /// Meters
-    pub distance: Option<f64>,
+    pub distance_traveled: Option<f64>,
     /// Meters
     pub max_height: Option<f64>,
     /// Meters per second

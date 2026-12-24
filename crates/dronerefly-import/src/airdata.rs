@@ -186,7 +186,7 @@ fn series(table: &Table) -> BTreeMap<Channel, Values> {
         add(Channel::Stick(stick), commands);
     }
 
-    add(Channel::Satellites, measures("satellites"));
+    add(Channel::GnssSatellites, measures("satellites"));
     add(Channel::GnssSignalLevel, not_all_zero("gpslevel"));
     add(Channel::WindSpeed, measures("wind_speed"));
     add(Channel::WindDirection, heading("wind_direction"));

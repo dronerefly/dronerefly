@@ -64,7 +64,7 @@ expression: digest(& import(stringify! (v14_mini4pro)))
       "serial": "6ZDZLBG007008Z"
     },
     "reported": {
-      "distance": 269.00689697265625,
+      "distance_traveled": 269.00689697265625,
       "duration": 108.0,
       "max_height": 55.0,
       "max_horizontal_speed": 11.371895790100098,
@@ -133,13 +133,13 @@ expression: digest(& import(stringify! (v14_mini4pro)))
     "Stick(Yaw)",
     "Signal(Uplink)",
     "Signal(Downlink)",
-    "Satellites",
+    "GnssSatellites",
     "GnssSignalLevel",
     "WindSpeed",
     "WindDirection",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)",
+    "Derived(BatteryEnergyUsed)",
     "Derived(DistanceToPilot)"
   ],
   "states": {
@@ -172,7 +172,7 @@ expression: digest(& import(stringify! (v14_mini4pro)))
       "Standby (Off)"
     ],
     "SignalLostAction": [
-      "Return home (Other)"
+      "Return home (ReturnHome)"
     ]
   },
   "summary": {

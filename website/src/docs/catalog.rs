@@ -36,7 +36,7 @@ fn group(channel: Channel) -> &'static str {
         | HeightLimit => "Home and limits",
         Battery(..) => "Battery",
         Stick(_) | Signal(_) | PilotLatitude | PilotLongitude => "Remote and pilot",
-        Satellites
+        GnssSatellites
         | GnssSignalLevel
         | GnssHorizontalAccuracy
         | GnssVerticalAccuracy

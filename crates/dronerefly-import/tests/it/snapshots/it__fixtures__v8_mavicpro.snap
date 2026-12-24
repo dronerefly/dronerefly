@@ -67,7 +67,7 @@ expression: digest(& import(stringify! (v8_mavicpro)))
       "serial": "08XJE5F00201DF"
     },
     "reported": {
-      "distance": 1609.3817138671875,
+      "distance_traveled": 1609.3817138671875,
       "duration": 498.0,
       "max_height": 26.299999237060547,
       "max_horizontal_speed": 15.174321174621582,
@@ -133,12 +133,12 @@ expression: digest(& import(stringify! (v8_mavicpro)))
     "Stick(Pitch)",
     "Stick(Throttle)",
     "Stick(Yaw)",
-    "Satellites",
+    "GnssSatellites",
     "GnssSignalLevel",
     "Obstacle(Front)",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)"
+    "Derived(BatteryEnergyUsed)"
   ],
   "states": {
     "CameraRecording": [
@@ -168,7 +168,7 @@ expression: digest(& import(stringify! (v8_mavicpro)))
       "Standby (Off)"
     ],
     "SignalLostAction": [
-      "Return home (Other)"
+      "Return home (ReturnHome)"
     ]
   },
   "summary": {

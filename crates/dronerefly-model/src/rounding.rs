@@ -82,6 +82,20 @@ mod tests {
     use crate::{Angle, ChannelKind, FlightData, FrameData, LogMeta};
 
     #[test]
+    fn north_is_0_however_it_is_written() {
+        let yaw = Channel::Attitude(Angle::Yaw);
+        let frames = FrameData {
+            t: vec![0.0, 1.0, 2.0],
+            series: BTreeMap::from([(yaw, Values::F32(vec![360.0, 359.5, f32::NAN]))]),
+            ..FrameData::default()
+        };
+        let flight = Flight::new(FlightData::from_frames(LogMeta::default(), frames));
+        let values = flight.values(yaw).unwrap();
+        assert_eq!((values.get(0), values.get(1)), (0.0, 359.5));
+        assert!(values.get(2).is_nan());
+    }
+
+    #[test]
     fn values_are_kept_to_the_precision_of_their_sensor() {
         let kind = ChannelKind::Sampled;
         let custom = Channel::custom("x_tiny", "Tiny", "T", kind).unwrap();
@@ -102,7 +116,7 @@ mod tests {
                 Channel::Attitude(Angle::Yaw),
                 Values::F32(vec![-179.123, 90.0]),
             ),
-            (Channel::Satellites, Values::F32(vec![17.0, 18.0])),
+            (Channel::GnssSatellites, Values::F32(vec![17.0, 18.0])),
             (custom, Values::F32(vec![0.000_012, 0.0])),
         ]);
         let frames = FrameData {
@@ -123,7 +137,7 @@ mod tests {
         assert!(get(Channel::HeightAboveTakeoff, 1).is_nan());
         assert_eq!(get(Channel::DirectionOfTravel, 0), 0.0);
         assert!(get(Channel::DirectionOfTravel, 1).is_sign_positive());
-        assert_eq!(get(Channel::Satellites, 0), 17.0);
+        assert_eq!(get(Channel::GnssSatellites, 0), 17.0);
         assert_eq!(get(custom, 0), f64::from(0.000_012_f32));
         // Once rounded, nothing changes any more
         assert_eq!(

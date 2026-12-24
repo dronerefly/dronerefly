@@ -24,15 +24,6 @@ impl Vehicle {
             _ => return None,
         })
     }
-
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Vehicle::Copter => "Copter",
-            Vehicle::Plane => "Plane",
-            Vehicle::Rover => "Rover",
-            Vehicle::Sub => "Sub",
-        }
-    }
 }
 
 /// The name of a flight mode and its category

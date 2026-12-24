@@ -225,6 +225,16 @@ pub(crate) fn volts(values: Option<Vec<f64>>) -> Option<Vec<f64>> {
     )
 }
 
+/// Ratios of a measure to its limit, never under 0: missing where the filter that writes them
+/// gives no number, or none that can be one
+pub(crate) fn ratios(values: Vec<f64>) -> Vec<f64> {
+    let there = |v: &f64| v.is_finite() && *v >= 0.0;
+    let values = values.into_iter();
+    values
+        .map(|v| if there(&v) { v } else { f64::NAN })
+        .collect()
+}
+
 /// Headings from 0 to 360
 pub(crate) fn headings(values: Option<Vec<f64>>) -> Option<Vec<f64>> {
     Some(values?.into_iter().map(|v| v.rem_euclid(360.0)).collect())

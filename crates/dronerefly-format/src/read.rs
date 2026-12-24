@@ -6,8 +6,8 @@ use std::sync::Arc;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use dronerefly_model::{
-    Channel, ChannelKind, Field, Flight, FlightData, LogMeta, Records, StateValue, States, Stream,
-    Summary, Values,
+    lenient, Channel, ChannelKind, Field, Flight, FlightData, LogMeta, Records, StateCategory,
+    StateValue, States, Stream, Summary, Values,
 };
 use parquet::basic::{Compression, ConvertedType, LogicalType, Type as Physical};
 use parquet::column::reader::get_typed_column_reader;
@@ -15,6 +15,7 @@ use parquet::data_type::{ByteArrayType, DataType, DoubleType, FloatType, Int32Ty
 use parquet::errors::ParquetError;
 use parquet::file::reader::{FileReader, SerializedFileReader};
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use crate::footer::{self, ColumnInfo, Columns};
 use crate::{FileError, VERSION};
@@ -66,7 +67,7 @@ pub fn read(bytes: &[u8]) -> Result<Flight, FileError> {
 fn flight(bytes: &[u8]) -> Result<Flight, FileError> {
     let file = File::open(bytes)?;
     file.check_compression()?;
-    let columns: Columns = file.json(footer::COLUMNS)?.unwrap_or_default();
+    let columns: Columns = file.json_map(footer::COLUMNS)?;
     let rows = file.rows()?;
 
     // The sampled channels by stream, in the order of the streams
@@ -109,7 +110,7 @@ fn flight(bytes: &[u8]) -> Result<Flight, FileError> {
             _ => {}
         }
     }
-    let thinned: footer::Streams = file.json(footer::STREAMS)?.unwrap_or_default();
+    let thinned: footer::Streams = file.json_map(footer::STREAMS)?;
     for (stream, series) in sampled {
         let name = rows.names[stream].clone();
         let original_rate = thinned.get(&name).and_then(|info| info.original_rate);
@@ -275,12 +276,22 @@ impl File {
         entries.iter().find(|e| e.key == key)?.value.as_deref()
     }
 
+    /// An entry of the footer in JSON, without what can't be read of it
     fn json<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>, FileError> {
-        self.entry(key)
-            .map(|json| {
-                serde_json::from_str(json).map_err(|error| invalid(format!("{key}: {error}")))
-            })
-            .transpose()
+        let Some(json) = self.entry(key) else {
+            return Ok(None);
+        };
+        let json = serde_json::from_str(json);
+        let json = json.map_err(|error| invalid(format!("{key}: {error}")))?;
+        Ok(lenient::read(json))
+    }
+
+    /// An entry that describes several things by their names, each read alone
+    fn json_map<T: DeserializeOwned>(&self, key: &str) -> Result<BTreeMap<String, T>, FileError> {
+        let entries: Option<BTreeMap<String, Value>> = self.json(key)?;
+        let entries = entries.unwrap_or_default().into_iter();
+        let read = |(name, json)| Some((name, lenient::read(json)?));
+        Ok(entries.filter_map(read).collect())
     }
 
     fn start(&self) -> Result<Option<DateTime<Utc>>, FileError> {
@@ -425,26 +436,47 @@ impl File {
     /// A sampled channel, at the records of its stream
     fn series(&self, id: &str, rows: &Rows, stream: usize) -> Result<Values, FileError> {
         let place = self.place(id)?;
-        let mine = |row: usize| rows.of[row] as usize == stream;
-        if self.physical(place) == Physical::DOUBLE {
-            let mut values = Vec::new();
-            self.each::<DoubleType>(place, |row, _, value| {
-                if mine(row) {
-                    values.push(value.copied().unwrap_or(f64::NAN));
-                }
-                Ok(())
-            })?;
-            Ok(Values::F64(values))
-        } else {
-            let mut values = Vec::new();
-            self.each::<FloatType>(place, |row, _, value| {
-                if mine(row) {
-                    values.push(value.copied().unwrap_or(f32::NAN));
-                }
-                Ok(())
-            })?;
-            Ok(Values::F32(values))
-        }
+        Ok(match self.physical(place) {
+            Physical::DOUBLE => {
+                Values::F64(self.sampled::<DoubleType, _>(place, rows, stream, f64::NAN, |v| v)?)
+            }
+            // Whole numbers, as other tools write a count: in full, past what a float holds
+            Physical::INT32 => Values::F64(self.sampled::<Int32Type, _>(
+                place,
+                rows,
+                stream,
+                f64::NAN,
+                f64::from,
+            )?),
+            Physical::INT64 => {
+                Values::F64(
+                    self.sampled::<Int64Type, _>(place, rows, stream, f64::NAN, |v| v as f64)?,
+                )
+            }
+            _ => Values::F32(self.sampled::<FloatType, _>(place, rows, stream, f32::NAN, |v| v)?),
+        })
+    }
+
+    /// The numbers of a column at the records of a stream, `none` where it has none
+    fn sampled<T: DataType, V: Copy>(
+        &self,
+        place: usize,
+        rows: &Rows,
+        stream: usize,
+        none: V,
+        number: impl Fn(T::T) -> V,
+    ) -> Result<Vec<V>, FileError>
+    where
+        T::T: Copy,
+    {
+        let mut values = Vec::new();
+        self.each::<T>(place, |row, _, value| {
+            if rows.of[row] as usize == stream {
+                values.push(value.copied().map_or(none, &number));
+            }
+            Ok(())
+        })?;
+        Ok(values)
     }
 
     /// A state, at the records of its stream: each tells its new value by its label
@@ -455,11 +487,13 @@ impl File {
         stream: usize,
         values: &[StateValue],
     ) -> Result<States, FileError> {
-        let unknown = || invalid(format!("`{id}` has a value that isn't described"));
-        let places: BTreeMap<&[u8], u16> = values
+        let many = || invalid(format!("`{id}` has too many values"));
+        let mut places: BTreeMap<Vec<u8>, u16> = values
             .iter()
             .enumerate()
-            .filter_map(|(i, value)| Some((value.label.as_bytes(), u16::try_from(i).ok()?)))
+            .filter_map(|(i, value)| {
+                Some((value.label.clone().into_bytes(), u16::try_from(i).ok()?))
+            })
             .collect();
         let mut states = States {
             t: Vec::new(),
@@ -474,7 +508,19 @@ impl File {
             let Some(label) = label else {
                 return Ok(());
             };
-            let value = *places.get(label.data()).ok_or_else(unknown)?;
+            let value = match places.get(label.data()) {
+                Some(&value) => value,
+                // One the footer doesn't describe
+                None => {
+                    let place = u16::try_from(states.values.len()).map_err(|_| many())?;
+                    let label = label.data();
+                    let text = String::from_utf8_lossy(label);
+                    let value = StateValue::new(text, StateCategory::Other);
+                    states.values.push(value);
+                    places.insert(label.to_vec(), place);
+                    place
+                }
+            };
             if states.changes.last() != Some(&value) {
                 states.t.push(rows.t[row]);
                 states.changes.push(value);

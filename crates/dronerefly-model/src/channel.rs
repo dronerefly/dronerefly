@@ -73,7 +73,7 @@ pub enum Channel {
     Signal(Link),
 
     // Navigation
-    Satellites,
+    GnssSatellites,
     /// From 0 (no position) to 5
     GnssSignalLevel,
     /// Meters, how far off the GNSS thinks its position may be, horizontally
@@ -255,13 +255,13 @@ pub enum BatteryChannel {
 /// The sticks, named after what they do in the usual mode 2
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub enum Stick {
-    /// Right stick, horizontal
+    /// Right stick in mode 2, horizontal
     Roll,
-    /// Right stick, vertical
+    /// Right stick in mode 2, vertical
     Pitch,
-    /// Left stick, vertical
+    /// Left stick in mode 2, vertical
     Throttle,
-    /// Left stick, horizontal
+    /// Left stick in mode 2, horizontal
     Yaw,
 }
 
@@ -357,7 +357,7 @@ pub enum Derived {
     /// Watts drawn from the battery
     BatteryPower,
     /// Watt-hours drawn since the start of the log
-    EnergyUsed,
+    BatteryEnergyUsed,
     /// Meters above the ground under the aircraft, from elevation data out of the log
     HeightAboveGround,
     /// Meters of the ground under the aircraft above the ground at the takeoff, from elevation
@@ -556,7 +556,7 @@ impl Channel {
             },
             Stick(_) => (Quantity::Ratio, 2),
             Signal(_) => (Quantity::Percent, 0),
-            Satellites | GnssSignalLevel => (Quantity::Count, 0),
+            GnssSatellites | GnssSignalLevel => (Quantity::Count, 0),
             Rtk(RtkChannel::Satellites) => (Quantity::Count, 0),
             Rtk(_) => (Quantity::Length, 3),
             Obstacle(_) => (Quantity::Length, 1),
@@ -564,7 +564,7 @@ impl Channel {
                 (Quantity::Speed, 1)
             }
             Derived(self::Derived::BatteryPower) => (Quantity::Power, 0),
-            Derived(self::Derived::EnergyUsed) => (Quantity::Energy, 2),
+            Derived(self::Derived::BatteryEnergyUsed) => (Quantity::Energy, 2),
             Rate(_) | RateSetpoint(_) | RateUnfiltered(_) => (Quantity::AngularSpeed, 1),
             Pid(..) | PidSum(_) => (Quantity::Percent, 1),
             Motor(_, MotorChannel::Output) => (Quantity::Percent, 1),
@@ -673,7 +673,7 @@ impl Channel {
             Signal(Link::Uplink) => "Uplink signal".into(),
             Signal(Link::Downlink) => "Downlink signal".into(),
             Signal(Link::Overall) => "Signal".into(),
-            Satellites => "Satellites".into(),
+            GnssSatellites => "Satellites".into(),
             GnssSignalLevel => "GPS signal level".into(),
             Rtk(RtkChannel::LatitudeDeviation) => "RTK latitude deviation".into(),
             Rtk(RtkChannel::LongitudeDeviation) => "RTK longitude deviation".into(),
@@ -703,7 +703,7 @@ impl Channel {
             Phase => "Phase".into(),
             Derived(self::Derived::Speed3d) => "3D speed".into(),
             Derived(self::Derived::BatteryPower) => "Battery power".into(),
-            Derived(self::Derived::EnergyUsed) => "Energy used".into(),
+            Derived(self::Derived::BatteryEnergyUsed) => "Battery energy used".into(),
             Derived(self::Derived::HeightAboveGround) => "Height above ground".into(),
             Derived(self::Derived::GroundHeight) => "Ground height above takeoff".into(),
             Derived(self::Derived::DistanceToTakeoff) => "Distance to takeoff".into(),
@@ -795,7 +795,7 @@ impl Channel {
                 BatteryChannel::Voltage => "The voltage of the whole battery.",
                 BatteryChannel::Current => "The current drawn, positive when discharging.",
                 BatteryChannel::Temperature => "The battery's temperature.",
-                BatteryChannel::RemainingCapacity => "The charge left, in milliampere-hours.",
+                BatteryChannel::RemainingCapacity => "The capacity left, in milliampere-hours.",
                 BatteryChannel::CellVoltage(_) => "The voltage of one cell of the battery.",
                 BatteryChannel::CellImbalance => {
                     "The voltage between the highest and the lowest cell: a high one means an \
@@ -813,17 +813,17 @@ impl Channel {
                     "The charge of the critical battery warning, as set."
                 }
             },
-            Stick(self::Stick::Roll) => "The right stick, sideways: right positive.",
-            Stick(self::Stick::Pitch) => "The right stick, up and down: forward positive.",
-            Stick(self::Stick::Throttle) => "The left stick, up and down: up positive.",
-            Stick(self::Stick::Yaw) => "The left stick, sideways: right positive.",
+            Stick(self::Stick::Roll) => "The stick that rolls the aircraft, the right one in mode 2: right positive.",
+            Stick(self::Stick::Pitch) => "The stick that pitches the aircraft, the right one in mode 2: forward positive.",
+            Stick(self::Stick::Throttle) => "The stick that makes the aircraft climb, the left one in mode 2: up positive.",
+            Stick(self::Stick::Yaw) => "The stick that turns the aircraft, the left one in mode 2: right positive.",
             Signal(Link::Uplink) => "The strength of the signal from the remote to the aircraft.",
             Signal(Link::Downlink) => "The strength of the signal from the aircraft to the remote.",
             Signal(Link::Overall) => {
                 "The strength of the signal between the remote and the aircraft, when the log gives \
                  one."
             }
-            Satellites => "The satellites the aircraft's GPS uses.",
+            GnssSatellites => "The satellites the aircraft's GPS uses.",
             GnssSignalLevel => "How good the GPS signal is, from 0 (none) to 5: the bars the apps show.",
             Rtk(RtkChannel::Satellites) => "The satellites the RTK module uses.",
             Rtk(_) => "How precise the RTK position is: its standard deviation.",
@@ -886,7 +886,7 @@ impl Channel {
             Derived(self::Derived::BatteryPower) => {
                 "The power drawn from the battery, from its voltage and current."
             }
-            Derived(self::Derived::EnergyUsed) => {
+            Derived(self::Derived::BatteryEnergyUsed) => {
                 "The energy drawn from the battery since the start of the log."
             }
             Derived(self::Derived::HeightAboveGround) => {

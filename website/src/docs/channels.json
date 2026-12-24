@@ -262,7 +262,7 @@
         "unit": "°C"
       },
       {
-        "description": "The charge left, in milliampere-hours.",
+        "description": "The capacity left, in milliampere-hours.",
         "id": "battery_remaining_capacity",
         "kind": "sampled",
         "label": "Battery remaining capacity",
@@ -363,7 +363,7 @@
         "unit": "°"
       },
       {
-        "description": "The right stick, sideways: right positive.",
+        "description": "The stick that rolls the aircraft, the right one in mode 2: right positive.",
         "id": "stick_roll",
         "kind": "sampled",
         "label": "Roll stick",
@@ -371,7 +371,7 @@
         "unit": ""
       },
       {
-        "description": "The right stick, up and down: forward positive.",
+        "description": "The stick that pitches the aircraft, the right one in mode 2: forward positive.",
         "id": "stick_pitch",
         "kind": "sampled",
         "label": "Pitch stick",
@@ -379,7 +379,7 @@
         "unit": ""
       },
       {
-        "description": "The left stick, up and down: up positive.",
+        "description": "The stick that makes the aircraft climb, the left one in mode 2: up positive.",
         "id": "stick_throttle",
         "kind": "sampled",
         "label": "Throttle stick",
@@ -387,7 +387,7 @@
         "unit": ""
       },
       {
-        "description": "The left stick, sideways: right positive.",
+        "description": "The stick that turns the aircraft, the left one in mode 2: right positive.",
         "id": "stick_yaw",
         "kind": "sampled",
         "label": "Yaw stick",
@@ -425,7 +425,7 @@
     "channels": [
       {
         "description": "The satellites the aircraft's GPS uses.",
-        "id": "satellites",
+        "id": "gnss_satellites",
         "kind": "sampled",
         "label": "Satellites",
         "quantity": "Count",
@@ -1311,9 +1311,9 @@
       },
       {
         "description": "The energy drawn from the battery since the start of the log.",
-        "id": "energy_used",
+        "id": "battery_energy_used",
         "kind": "sampled",
-        "label": "Energy used",
+        "label": "Battery energy used",
         "quantity": "Energy",
         "unit": "Wh"
       },

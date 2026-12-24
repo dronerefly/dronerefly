@@ -79,10 +79,10 @@ A device has a `model`, a `serial` and a `firmware`, all strings.
 |---|---|---|
 | `name` | string | The name its owner gave it |
 | `manufacturer` | string | Its maker: `DJI` |
-| `model` | string | Its commercial name, without the maker: `Mini 4 Pro`. Always the same for a model, as tools group flights by it |
+| `model` | string | Its commercial name, without the maker: `Mini 4 Pro`. Always the same for a model, as tools group flights by it. Left out when the log doesn't tell it: neither the firmware nor the shape are a model |
 | `serial` | string | Its serial number. Left out when the log has a placeholder, such as zeros: several aircraft would pass for one |
 | `firmware` | string | Its firmware version |
-| `airframe` | string | Its shape: `quad`, `hexa`, `octo`, `octo_quad` (two rotors on each of four arms) or `wing` |
+| `airframe` | string | Its shape: `quad`, `hexa`, `octo`, `octo_quad` (two rotors on each of four arms), these with rotors in X, `tri`, `wing` (a flying wing), `plane`, `vtol`, `helicopter` or `rover`. Left out for any other, and when the log doesn't tell it |
 
 ### The batteries
 
@@ -98,7 +98,7 @@ A device has a `model`, a `serial` and a `firmware`, all strings.
 ### The totals of the app
 
 `reported` holds the totals the app or the aircraft computed, to compare with those of the [summary](#the-summary), never to replace
-them: `duration` (s), `distance` (m), `max_height` (m), `max_horizontal_speed` (m/s), `max_vertical_speed` (m/s), `photos` and
+them: `duration` (s), `distance_traveled` (m), `max_height` (m), `max_horizontal_speed` (m/s), `max_vertical_speed` (m/s), `photos` and
 `video_time` (s).
 
 ### The tuning

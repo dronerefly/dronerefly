@@ -158,16 +158,21 @@ fn lines(flight: &Flight) -> Vec<(&'static str, String)> {
     lines
 }
 
-/// Its maker and model, its name, its serial number
+/// Its maker and model, else its shape, its name, its serial number
 fn aircraft(meta: &LogMeta) -> Option<String> {
     let aircraft = &meta.aircraft;
-    let model = join([aircraft.manufacturer.clone(), aircraft.model.clone()])?.replace(", ", " ");
-    let name = aircraft.name.as_ref().filter(|name| **name != model);
+    let model = join([aircraft.manufacturer.clone(), aircraft.model.clone()]);
+    let model = model.map(|model| model.replace(", ", " "));
+    let model = model.or_else(|| Some(aircraft.airframe?.name().to_owned()));
+    let name = aircraft
+        .name
+        .as_ref()
+        .filter(|name| Some(*name) != model.as_ref());
     let serial = aircraft
         .serial
         .as_ref()
         .map(|serial| format!("serial {serial}"));
-    join([Some(model), name.map(|name| format!("\"{name}\"")), serial])
+    join([model, name.map(|name| format!("\"{name}\"")), serial])
 }
 
 fn join<const N: usize>(parts: [Option<String>; N]) -> Option<String> {

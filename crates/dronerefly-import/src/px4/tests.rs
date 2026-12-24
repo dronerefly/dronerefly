@@ -245,7 +245,7 @@ fn the_position_the_attitude_and_the_speeds_are_in_the_units_and_signs_of_the_mo
 fn the_aircraft_is_the_one_the_log_tells() {
     let flight = import(&log());
     let aircraft = &flight.meta.aircraft;
-    assert_eq!(aircraft.model.as_deref(), Some("Quadcopter"));
+    assert_eq!(aircraft.model, None);
     assert_eq!(aircraft.firmware.as_deref(), Some("PX4 v1.15.4 (99c40407)"));
     assert_eq!(aircraft.airframe, Some(Airframe::Quad));
     assert_eq!(flight.rotors().unwrap().len(), 4);

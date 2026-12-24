@@ -30,14 +30,6 @@ impl Firmware {
         }
     }
 
-    pub(crate) fn name(self) -> Option<&'static str> {
-        match self {
-            Firmware::Betaflight(..) => Some("Betaflight"),
-            Firmware::Inav(_) => Some("INAV"),
-            Firmware::Other => None,
-        }
-    }
-
     /// Meters in a unit of the GPS's altitude: decimeters since Betaflight 4, meters before and
     /// for INAV
     pub(crate) fn altitude_unit(self) -> f64 {

@@ -36,7 +36,7 @@ flowchart LR
   hs --> phase
   vs --> phase
   supply["battery_voltage<br/>battery_current"] --> power["battery_power"]
-  power --> energy["energy_used"]
+  power --> energy["battery_energy_used"]
   cells["battery_cell_n_voltage"] --> imbalance["battery_cell_imbalance"]
   terms["pid_p/i/d/f/s_axis"] --> sum["pid_sum_axis"]
   yaw["attitude_yaw"] --> rate["yaw_rate"]
@@ -92,7 +92,7 @@ above.
 
 ```
 horizontal_speed    = √(north² + east²)
-direction_of_travel = atan2(east, north), from 0 to 360°
+direction_of_travel = atan2(east, north), from 0 to 360°, north being 0
 ```
 
 The direction is missing under 0.1 m/s: the aircraft doesn't move.
@@ -138,12 +138,12 @@ takeoff's: the first position in the air, from the [phase](#phase), else the fir
 
 `battery_power`, in W. From `battery_voltage` and `battery_current`: `voltage × current`.
 
-### Energy used
+### Battery energy used
 
-`energy_used`, in Wh since the first record. From `battery_power`, integrated by trapezoids:
+`battery_energy_used`, in Wh since the first record. From `battery_power`, integrated by trapezoids:
 
 ```
-energy_used += (power[i-1] + power[i]) / 2 × (t[i] - t[i-1]) / 3600
+battery_energy_used += (power[i-1] + power[i]) / 2 × (t[i] - t[i-1]) / 3600
 ```
 
 ### Cell imbalance

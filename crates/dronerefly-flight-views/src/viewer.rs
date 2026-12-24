@@ -1063,7 +1063,7 @@ mod tests {
     fn a_view_added_starts_from_what_was_last_chosen() {
         let mut viewer = viewer();
         viewer.settings.hidden_lines.insert("height/a".into());
-        viewer.settings.frames.columns = Some(vec!["satellites".into()]);
+        viewer.settings.frames.columns = Some(vec!["gnss_satellites".into()]);
         let panes = [Pane::Map, Pane::Chart(charts::Chart::Height), Pane::Frames];
         let mut views = panes.map(View::new);
         let map = MapOverlays {

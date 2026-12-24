@@ -60,7 +60,7 @@ expression: digest(& import(stringify! (v8_mavic2enterprise)))
     ],
     "remote": null,
     "reported": {
-      "distance": 0.3144083023071289,
+      "distance_traveled": 0.3144083023071289,
       "duration": 12.9,
       "max_height": null,
       "max_horizontal_speed": null,
@@ -118,12 +118,12 @@ expression: digest(& import(stringify! (v8_mavic2enterprise)))
     "Stick(Pitch)",
     "Stick(Throttle)",
     "Stick(Yaw)",
-    "Satellites",
+    "GnssSatellites",
     "GnssSignalLevel",
     "Obstacle(Front)",
     "Obstacle(Back)",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)"
+    "Derived(BatteryEnergyUsed)"
   ],
   "states": {
     "CameraRecording": [

@@ -209,7 +209,7 @@ fn streams_at_their_own_rates_are_read_back_at_them() {
         "gps",
         gps,
         BTreeMap::from([(
-            Channel::Satellites,
+            Channel::GnssSatellites,
             Values::F32(vec![9.0, 10.0, 11.0, 12.0]),
         )]),
     ));
@@ -234,7 +234,7 @@ fn streams_at_their_own_rates_are_read_back_at_them() {
     assert_eq!(attitude.original_rate, Some(500.0));
     let roll = Channel::Attitude(dronerefly_model::Angle::Roll);
     assert_eq!(back.timeline(roll).unwrap().t.len(), 16);
-    assert_eq!(back.timeline(Channel::Satellites).unwrap().t.len(), 4);
+    assert_eq!(back.timeline(Channel::GnssSatellites).unwrap().t.len(), 4);
 }
 
 #[test]
@@ -373,4 +373,24 @@ fn a_file_written_in_python_is_read_in_snappy_and_refused_in_another() {
     // What its footer says is still known
     let header = read_header(other).unwrap();
     assert_eq!(header.meta.aircraft.model.as_deref(), Some("Falcon 2"));
+}
+
+/// That of the example in Python, as a version 1.7 could write it: a shape of aircraft, a severity
+/// and an origin of events that this one doesn't have, a kind of column too, a null list, a number
+/// written as a float, a count as integers and a state the footer doesn't describe
+#[test]
+fn a_file_of_a_later_minor_version_loses_only_what_is_new() {
+    let flight = read(include_bytes!("../fixtures/later-minor.refly")).unwrap();
+    assert_eq!(flight.meta.aircraft.model.as_deref(), Some("Falcon 2"));
+    assert_eq!(flight.meta.aircraft.airframe, None);
+    assert_eq!(flight.meta.utc_offset, Some(7200));
+    assert_eq!(flight.value_at(Channel::GnssSatellites, 1.0), Some(12.0));
+    let mode = flight.state_at(Channel::FlightMode, 1.9).unwrap();
+    assert_eq!(
+        (mode.label.as_str(), mode.category),
+        ("RTL", StateCategory::Other)
+    );
+    let mut events = flight.events().iter();
+    let wind = events.find(|e| e.message.as_deref() == Some("Strong wind"));
+    assert_eq!(wind.unwrap().severity, Severity::Info);
 }

@@ -1,7 +1,7 @@
 //! What the numbers of the logs mean: the flight modes, the kinds of vehicle, the actions the
 //! autopilot is set to take and how serious its messages are.
 
-use dronerefly_model::{Severity, StateCategory};
+use dronerefly_model::{Airframe, Severity, StateCategory};
 
 /// How a vehicle moves: what its settings and its outputs mean depends on it
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,20 +15,20 @@ pub(crate) enum Vehicle {
     Other,
 }
 
-/// The kind and the name of a vehicle, from its MAVLink type
-pub(crate) fn vehicle(system_type: i64) -> Option<(Vehicle, &'static str)> {
+/// The kind of a vehicle, and its shape when its MAVLink type tells it all: not how the rotors of
+/// a multicopter lie
+pub(crate) fn vehicle(system_type: i64) -> Option<(Vehicle, Option<Airframe>)> {
     Some(match system_type {
-        1 => (Vehicle::Plane, "Plane"),
-        2 => (Vehicle::Multicopter, "Quadcopter"),
-        3 | 4 => (Vehicle::Other, "Helicopter"),
-        7 => (Vehicle::Other, "Airship"),
-        10 => (Vehicle::Surface, "Rover"),
-        11 => (Vehicle::Surface, "Boat"),
-        12 => (Vehicle::Other, "Submarine"),
-        13 => (Vehicle::Multicopter, "Hexacopter"),
-        14 => (Vehicle::Multicopter, "Octocopter"),
-        15 => (Vehicle::Multicopter, "Tricopter"),
-        19..=25 => (Vehicle::Vtol, "VTOL"),
+        1 => (Vehicle::Plane, Some(Airframe::Plane)),
+        2 | 13 | 14 => (Vehicle::Multicopter, None),
+        3 | 4 => (Vehicle::Other, Some(Airframe::Helicopter)),
+        // An airship, a submarine
+        7 | 12 => (Vehicle::Other, None),
+        10 => (Vehicle::Surface, Some(Airframe::Rover)),
+        // A boat
+        11 => (Vehicle::Surface, None),
+        15 => (Vehicle::Multicopter, Some(Airframe::Tri)),
+        19..=25 => (Vehicle::Vtol, Some(Airframe::Vtol)),
         _ => return None,
     })
 }
@@ -70,15 +70,16 @@ pub(crate) fn flight_mode(number: i64, before_1_14: bool) -> (&'static str, Stat
 }
 
 /// What the aircraft does when the remote is lost, as set
-pub(crate) fn signal_lost_action(number: i64) -> &'static str {
+pub(crate) fn signal_lost_action(number: i64) -> (&'static str, StateCategory) {
+    use StateCategory::*;
     match number {
-        0 => "Off",
-        1 => "Hold",
-        2 => "Return home",
-        3 => "Land",
-        5 => "Terminate",
-        6 => "Disarm",
-        _ => "Unknown",
+        0 => ("Off", Off),
+        1 => ("Hold", Other),
+        2 => ("Return home", ReturnHome),
+        3 => ("Land", Landing),
+        5 => ("Terminate", Other),
+        6 => ("Disarm", Other),
+        _ => ("Unknown", Other),
     }
 }
 

@@ -170,7 +170,7 @@ are no longer the log's to the last digit: keep the exact file, or the log, as t
 | Voltages, currents, energy | 1 mV, 0.01 A, 0.01 Wh |
 | Percents, ratios | 0.01 %, 0.001 |
 | Temperatures, power, magnetic field, durations | 0.1 °C, 0.1 W, 0.1 mG, 0.1 s |
-| Rotation speeds, charge | 1 rpm, 1 mAh |
+| Rotation speeds, capacity | 1 rpm, 1 mAh |
 
 The times, the states, the records, the counts and the channels of your own stay as they are. Round to a multiple of a power of
 two, such as 1/128 for 0.01: the last bits of the number are then zeros, which compress to almost nothing, while a decimal such
@@ -203,7 +203,9 @@ A second device takes its number after its name: `gimbal_2_pitch`. The first has
 
 - **Any channel or metadata can be missing.** A missing value isn't 0.
 - **Keep or skip what you don't know, never refuse it**: a channel, a field, a kind of column, a key of the JSON. Show a channel of
-  someone else with the label and the unit of the footer, and take a category you don't know as `other`.
+  someone else with the label and the unit of the footer, and take a category you don't know as
+  `other`, a severity as `info`. Leave out the rest of what you can't read, and keep the file: a new value of `airframe` isn't a reason to lose
+  the flight.
 - **Refuse a file of a higher major version**, and data that doesn't hold together, such as a time that goes back, with an error that
   says what.
 - **Rely on the category of a state**, not on its label, which changes from one maker to another.

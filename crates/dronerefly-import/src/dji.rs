@@ -370,7 +370,7 @@ fn series(frames: &[Frame]) -> BTreeMap<Channel, Values> {
     });
 
     // Navigation
-    f32s(Channel::Satellites, &|f| f32::from(f.osd.gps_num));
+    f32s(Channel::GnssSatellites, &|f| f32::from(f.osd.gps_num));
     f32s(Channel::GnssSignalLevel, &|f| f32::from(f.osd.gps_level));
     f32s(Channel::Rtk(RtkChannel::LatitudeDeviation), &|f| {
         opt(f.rtk.std_latitude)
@@ -658,8 +658,10 @@ fn states(frames: &[Frame], t: &[f64]) -> BTreeMap<Channel, States> {
     });
     add(Channel::SignalLostAction, &|f| {
         f.rc.fail_safe_action.map(|action| match action {
-            FailSafeProtectionType::GoHome => other("Return home"),
-            FailSafeProtectionType::Landing => other("Land"),
+            FailSafeProtectionType::GoHome => {
+                StateValue::new("Return home", StateCategory::ReturnHome)
+            }
+            FailSafeProtectionType::Landing => StateValue::new("Land", StateCategory::Landing),
             FailSafeProtectionType::Hover => other("Hover"),
             FailSafeProtectionType::Unknown(code) => unknown(code),
         })
@@ -1394,7 +1396,7 @@ fn meta(log: &DJILog, frames: &[Frame]) -> LogMeta {
         utc_offset: None,
         reported: Some(Reported {
             duration: positive(details.total_time),
-            distance: positive(f64::from(details.total_distance)),
+            distance_traveled: positive(f64::from(details.total_distance)),
             max_height: positive(f64::from(details.max_height)),
             max_horizontal_speed: positive(f64::from(details.max_horizontal_speed)),
             max_vertical_speed: positive(f64::from(details.max_vertical_speed)),

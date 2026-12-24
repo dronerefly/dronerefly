@@ -489,6 +489,7 @@ fn sections(flight: &Flight, units: Units, hide_serials: bool) -> Vec<Section> {
     let aircraft_rows = [
         ("Name", meta.aircraft.name.clone()),
         ("Model", meta.aircraft.model.clone()),
+        ("Shape", meta.aircraft.airframe.map(|a| a.name().to_owned())),
         ("Serial", serial(&meta.aircraft.serial)),
         ("Firmware", meta.aircraft.firmware.clone()),
         ("Camera serial", serials(&meta.cameras)),

@@ -615,7 +615,7 @@ impl Joined {
             aircraft: Aircraft {
                 name: first.craft.clone(),
                 manufacturer: None,
-                model: first.firmware.name().map(str::to_owned),
+                model: None,
                 serial: None,
                 firmware: first.revision.clone(),
                 airframe: None,
@@ -758,7 +758,7 @@ impl Joined {
             Some(found(|f| -f.velocity[2])),
         );
         let satellites = fixes.iter().map(|fix| fix.satellites).collect();
-        insert(&mut gps, Channel::Satellites, Some(satellites));
+        insert(&mut gps, Channel::GnssSatellites, Some(satellites));
         // INAV's estimate of the wind, held at each fix: its slow frames come now and then. It
         // stays at 0 where INAV doesn't work it out, as on a multirotor: none then, rather than
         // a calm
@@ -1096,7 +1096,7 @@ mod tests {
             "2025-06-01T10:00:00+00:00"
         );
         assert_eq!(log.meta.aircraft.name.as_deref(), Some("Test"));
-        assert_eq!(log.meta.aircraft.model.as_deref(), Some("Betaflight"));
+        assert_eq!(log.meta.aircraft.model, None);
         // North at 10 m/s, 10 m up
         assert!((at(Channel::Latitude, 20.0) - 48.8566 - 20.0 * 898.3e-7).abs() < 1e-6);
         assert!((at(Channel::HorizontalSpeed, 10.0) - 10.0).abs() < 1e-6);

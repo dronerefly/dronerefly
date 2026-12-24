@@ -2,7 +2,7 @@
 
 Open source tools for the flight logs of every drone, around one open format, [`.refly`](https://dronerefly.com/docs/format/).
 
-![Refly, the app: the flight on the satellite map in 3D, its states, its events and its details](https://dronerefly.com/guides/flight.webp)
+![Refly, the app: the flight on the satellite map in 3D, its states, its events and its details](website/public/guides/flight.webp)
 
 - **[Refly](https://app.dronerefly.com)**, the app: on the desktop and in the browser.
 - **[`flight-log`](https://dronerefly.com/docs/flight-log/)** reads the logs, in Rust and in JavaScript: values at any rate, and files.

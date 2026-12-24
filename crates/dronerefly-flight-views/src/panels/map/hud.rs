@@ -443,7 +443,7 @@ fn status_parts(ui: &Ui, flight: &Flight, t: f64, style: BarStyle) -> (Vec<Line>
         }
         parts.push(line);
     }
-    if let Some(satellites) = value(flight, Channel::Satellites, t) {
+    if let Some(satellites) = value(flight, Channel::GnssSatellites, t) {
         let quality = value(flight, Channel::GnssSignalLevel, t);
         hints.push(Hint {
             title: "Positioning",

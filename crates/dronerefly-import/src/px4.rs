@@ -29,7 +29,7 @@ use dronerefly_model::{
     TrafficSource, Values,
 };
 
-use crate::table::{headings, insert, on_ground, winds};
+use crate::table::{headings, insert, on_ground, ratios, winds};
 use crate::tracks::{self, Track};
 use crate::{Confidence, ImportContext, ImportError, Importer, Needs, IMPORTER};
 use codes::Vehicle;
@@ -515,7 +515,7 @@ impl<'a> Reading<'a> {
         }
     }
 
-    fn named_vehicle(&self) -> Option<(Vehicle, &'static str)> {
+    fn named_vehicle(&self) -> Option<(Vehicle, Option<Airframe>)> {
         let kind = self.status("system_type");
         let kind = kind.filter(|kind| *kind > 0.0);
         codes::vehicle(kind.or_else(|| self.setting("MAV_TYPE"))? as i64)
@@ -541,6 +541,17 @@ impl<'a> Reading<'a> {
             .collect();
         starts.sort_unstable();
         starts.get(starts.len() / 2).copied()
+    }
+
+    /// The shape of the vehicle, as its log names it
+    fn shape(&self) -> Option<Airframe> {
+        match (self.vehicle, self.named_vehicle()) {
+            (Vehicle::Vtol, _) => Some(Airframe::Vtol),
+            (_, Some((_, shape))) => shape,
+            (Vehicle::Plane, None) => Some(Airframe::Plane),
+            (Vehicle::Surface, None) => Some(Airframe::Rover),
+            (Vehicle::Multicopter | Vehicle::Other, None) => None,
+        }
     }
 
     /// The shape of a multicopter in X whose motors are numbered as the autopilot's own frames:
@@ -608,14 +619,6 @@ impl<'a> Reading<'a> {
     }
 
     fn meta(&self, importer: &dyn Importer) -> LogMeta {
-        let model = match (self.vehicle, self.named_vehicle()) {
-            (Vehicle::Vtol, _) => Some("VTOL"),
-            (_, Some((_, name))) => Some(name),
-            (Vehicle::Multicopter, None) => Some("Multicopter"),
-            (Vehicle::Plane, None) => Some("Plane"),
-            (Vehicle::Surface, None) => Some("Rover"),
-            (Vehicle::Other, None) => None,
-        };
         // Set by hand: 0 when it isn't
         let offset = self.log.numbers.get("time_ref_utc").map(|v| *v as i32);
         LogMeta {
@@ -631,10 +634,10 @@ impl<'a> Reading<'a> {
             aircraft: Aircraft {
                 name: None,
                 manufacturer: None,
-                model: model.map(str::to_owned),
+                model: None,
                 serial: None,
                 firmware: self.firmware(),
-                airframe: self.airframe(),
+                airframe: self.airframe().or(self.shape()),
             },
             utc_offset: offset.filter(|offset| *offset != 0 && offset.abs() <= 14 * 3600),
             ..LogMeta::default()
@@ -771,7 +774,7 @@ impl<'a> Reading<'a> {
         });
         let own_height = own_height.filter(|height| height.iter().any(|v| v.is_finite()));
         if let Some(gps) = &gps {
-            let mut channels = vec![(Channel::Satellites, gps.field("satellites_used"))];
+            let mut channels = vec![(Channel::GnssSatellites, gps.field("satellites_used"))];
             // Thousands of kilometers without a fix
             for (channel, field) in [
                 (Channel::GnssHorizontalAccuracy, "eph"),
@@ -1053,8 +1056,8 @@ impl<'a> Reading<'a> {
                 (EkfTest::Height, "hgt_test_ratio"),
                 (EkfTest::Compass, "mag_test_ratio"),
             ];
-            let channels =
-                channels.map(|(test, field)| (Channel::EkfTestRatio(test), tests.field(field)));
+            let channels = channels
+                .map(|(test, field)| (Channel::EkfTestRatio(test), ratios(tests.field(field))));
             streams.extend(tests.stream("ekf_tests", channels));
         }
         if let Some(imu) = self.accelerometer() {
@@ -1225,11 +1228,8 @@ impl<'a> Reading<'a> {
         let lost = self.parameter("NAV_RCL_ACT");
         add(Channel::SignalLostAction, &lost, &|action| {
             let action = action as i64;
-            let category = match action {
-                0 => StateCategory::Off,
-                _ => StateCategory::Other,
-            };
-            StateValue::new(codes::signal_lost_action(action), category).with_code(action)
+            let (label, category) = codes::signal_lost_action(action);
+            StateValue::new(label, category).with_code(action)
         });
 
         let gps = ["vehicle_gps_position", "sensor_gps"];

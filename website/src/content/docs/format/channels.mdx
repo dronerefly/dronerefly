@@ -19,17 +19,17 @@ the channel's unit, whatever the log recorded.
 | Rotation | °/s, rpm for a motor |
 | Acceleration | m/s² |
 | Voltage, current, power, energy | V, A, W, Wh |
-| Charge | mAh |
+| Capacity | mAh |
 | Temperature | °C |
 | Magnetic field | mG |
 | Duration | s |
-| Share | % |
+| Share, charge level | % |
 | Stick | none, from -1 to 1 |
 
 ## Conventions
 
 - **Missing values** are null: a position the log hasn't, a sensor out of its range. Never 0.
-- **Directions** are clockwise from north, from 0 to 360: the aircraft's heading, its direction of travel, where the wind comes
+- **Directions** are clockwise from north, from 0 up to 360, which is 0: the aircraft's heading, its direction of travel, where the wind comes
   from.
 - **Signs**: up, right, nose up and forward are positive. A vertical speed is positive climbing, a roll positive leaning right.
 - **Heights** are above the takeoff point, unless the id says otherwise: `altitude_msl` is above sea level,

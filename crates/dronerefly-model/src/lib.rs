@@ -30,6 +30,7 @@ mod error;
 mod frames;
 mod generated;
 pub mod json;
+pub mod lenient;
 mod log_kind;
 mod media;
 mod meta;
@@ -239,8 +240,10 @@ impl Flight {
             mut streams,
         } = data;
         for stream in &mut streams {
-            if let StreamData::State { states, .. } = &mut stream.data {
-                unique_labels(states);
+            match &mut stream.data {
+                StreamData::State { states, .. } => unique_labels(states),
+                StreamData::Sampled { series, .. } => north_at_zero(series),
+                StreamData::Records { .. } => {}
             }
         }
         // Time 0 is the first record
@@ -699,6 +702,22 @@ fn shift(streams: &mut [Stream], by: f64) {
             StreamData::Records { records, .. } => &mut records.t,
         };
         t.iter_mut().for_each(|t| *t = time(*t));
+    }
+}
+
+/// North is 0°, never 360°: a heading just under it can reach it once kept in fewer digits
+fn north_at_zero(series: &mut BTreeMap<Channel, Values>) {
+    for (_, values) in series.iter_mut().filter(|(c, _)| c.info().wraps) {
+        match values {
+            Values::F32(values) => values
+                .iter_mut()
+                .filter(|v| **v == 360.0)
+                .for_each(|v| *v = 0.0),
+            Values::F64(values) => values
+                .iter_mut()
+                .filter(|v| **v == 360.0)
+                .for_each(|v| *v = 0.0),
+        }
     }
 }
 

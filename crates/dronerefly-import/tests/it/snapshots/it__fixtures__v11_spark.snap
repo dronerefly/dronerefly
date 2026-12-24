@@ -68,7 +68,7 @@ expression: digest(& import(stringify! (v11_spark)))
     ],
     "remote": null,
     "reported": {
-      "distance": 449.17498779296875,
+      "distance_traveled": 449.17498779296875,
       "duration": 304.1,
       "max_height": 30.700000762939453,
       "max_horizontal_speed": 13.743725776672363,
@@ -134,12 +134,12 @@ expression: digest(& import(stringify! (v11_spark)))
     "Stick(Pitch)",
     "Stick(Throttle)",
     "Stick(Yaw)",
-    "Satellites",
+    "GnssSatellites",
     "GnssSignalLevel",
     "Obstacle(Front)",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)",
+    "Derived(BatteryEnergyUsed)",
     "Derived(DistanceToPilot)"
   ],
   "states": {
@@ -174,7 +174,7 @@ expression: digest(& import(stringify! (v11_spark)))
       "Standby (Off)"
     ],
     "SignalLostAction": [
-      "Return home (Other)"
+      "Return home (ReturnHome)"
     ]
   },
   "summary": {

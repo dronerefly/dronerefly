@@ -184,7 +184,7 @@ pub(crate) fn summary(log: &Flight, airborne: Option<&[Airborne]>) -> Summary {
         last_home_position,
         return_home_height: range(Channel::ReturnHomeHeight, |_| true),
         height_limit: range(Channel::HeightLimit, |_| true),
-        satellites: range(Channel::Satellites, |v| v > 0.0),
+        satellites: range(Channel::GnssSatellites, |v| v > 0.0),
         area,
         max_distance_to_home: max(Channel::DistanceToHome),
         max_distance_to_takeoff: max(Channel::Derived(crate::Derived::DistanceToTakeoff)),

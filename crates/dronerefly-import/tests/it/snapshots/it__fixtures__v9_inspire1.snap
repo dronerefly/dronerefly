@@ -57,7 +57,7 @@ expression: digest(& import(stringify! (v9_inspire1)))
       "serial": "03LD015147"
     },
     "reported": {
-      "distance": null,
+      "distance_traveled": null,
       "duration": 39.987,
       "max_height": 0.20000000298023224,
       "max_horizontal_speed": null,
@@ -113,7 +113,7 @@ expression: digest(& import(stringify! (v9_inspire1)))
     "Stick(Throttle)",
     "Stick(Yaw)",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)"
+    "Derived(BatteryEnergyUsed)"
   ],
   "states": {
     "CameraRecording": [
@@ -142,7 +142,7 @@ expression: digest(& import(stringify! (v9_inspire1)))
       "Standby (Off)"
     ],
     "SignalLostAction": [
-      "Return home (Other)"
+      "Return home (ReturnHome)"
     ]
   },
   "summary": {

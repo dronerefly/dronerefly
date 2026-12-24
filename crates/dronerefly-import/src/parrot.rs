@@ -224,7 +224,10 @@ fn series(table: &Table) -> BTreeMap<Channel, Values> {
         Channel::Attitude(Angle::Yaw),
         headings(degrees("angle_psi")),
     );
-    add(Channel::Satellites, table.numbers("product_gps_sv_number"));
+    add(
+        Channel::GnssSatellites,
+        table.numbers("product_gps_sv_number"),
+    );
 
     // 0 until the aircraft tells it
     let charge = table.numbers("battery_level").map(|mut levels| {

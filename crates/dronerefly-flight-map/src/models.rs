@@ -33,11 +33,17 @@ const PROPELLER_HEIGHT: f32 = 0.07;
 const LOWER_PROPELLER_HEIGHT: f32 = -0.08;
 
 /// The frame of an airframe: the quad's arms as long as the body is wide, more arms longer and
-/// their propellers narrower, so that they never meet. None for a wing.
+/// their propellers narrower, so that they never meet. The shapes without a model of their own are
+/// drawn as a quad. None for a wing.
 fn layout(airframe: Airframe) -> Option<Layout> {
     let x4 = &[45.0, -45.0, -135.0, 135.0];
     match airframe {
-        Airframe::Quad => Some(Layout {
+        Airframe::Quad
+        | Airframe::Tri
+        | Airframe::Plane
+        | Airframe::Vtol
+        | Airframe::Helicopter
+        | Airframe::Rover => Some(Layout {
             arms: x4,
             arm: 0.877,
             propeller: 0.34,

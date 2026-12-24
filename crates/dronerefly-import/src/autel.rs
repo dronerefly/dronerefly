@@ -142,7 +142,7 @@ fn meta(log: &Log, importer: &dyn Importer) -> LogMeta {
         utc_offset: utc_offset(header.time_zone).filter(|_| !located),
         reported: Some(Reported {
             duration: positive(f64::from(header.duration)),
-            distance: positive(header.distance),
+            distance_traveled: positive(header.distance),
             max_height: positive(header.max_height),
             photos: Some(u32::from(header.photos)),
             video_time: Some(f64::from(header.video_time)),
@@ -353,7 +353,7 @@ fn status(statuses: &[Status]) -> BTreeMap<Channel, Values> {
         Channel::HeightLimit,
         column(&|s| s.height_limit).map(without_zeros),
     );
-    add(Channel::Satellites, column(&|s| s.satellites));
+    add(Channel::GnssSatellites, column(&|s| s.satellites));
     // From 0 to 5 in some logs, in percent in others, which the model has no channel for
     let levels = column(&|s| s.gnss_level);
     add(

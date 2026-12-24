@@ -80,7 +80,7 @@ expression: digest(& import(stringify! (v8)))
     ],
     "remote": null,
     "reported": {
-      "distance": 3295.107421875,
+      "distance_traveled": 3295.107421875,
       "duration": 954.3,
       "max_height": 43.400001525878906,
       "max_horizontal_speed": 17.712425231933594,
@@ -149,12 +149,12 @@ expression: digest(& import(stringify! (v8)))
     "Stick(Pitch)",
     "Stick(Throttle)",
     "Stick(Yaw)",
-    "Satellites",
+    "GnssSatellites",
     "GnssSignalLevel",
     "Obstacle(Front)",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)",
+    "Derived(BatteryEnergyUsed)",
     "Derived(DistanceToPilot)"
   ],
   "states": {

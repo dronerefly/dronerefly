@@ -203,7 +203,9 @@ pub struct Event {
 #[derive(Serialize, Deserialize)]
 struct EventFields {
     t: f64,
+    #[serde(default = "unknown")]
     kind: EventKind,
+    #[serde(default = "info")]
     severity: Severity,
     #[serde(default)]
     message: Option<String>,
@@ -250,6 +252,15 @@ impl From<Event> for EventFields {
 
 fn one() -> u32 {
     1
+}
+
+fn unknown() -> EventKind {
+    EventKind::Unknown
+}
+
+/// That of an event which tells none, or one of a later version
+fn info() -> Severity {
+    Severity::Info
 }
 
 /// Where an event comes from

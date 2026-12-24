@@ -66,7 +66,7 @@ expression: digest(& import(stringify! (v11_mavic2enterprise)))
       "serial": null
     },
     "reported": {
-      "distance": 1918.67578125,
+      "distance_traveled": 1918.67578125,
       "duration": 205.2,
       "max_height": 15.600000381469727,
       "max_horizontal_speed": 14.22146224975586,
@@ -132,11 +132,11 @@ expression: digest(& import(stringify! (v11_mavic2enterprise)))
     "Stick(Pitch)",
     "Stick(Throttle)",
     "Stick(Yaw)",
-    "Satellites",
+    "GnssSatellites",
     "GnssSignalLevel",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)",
+    "Derived(BatteryEnergyUsed)",
     "Derived(DistanceToPilot)"
   ],
   "states": {
@@ -172,7 +172,7 @@ expression: digest(& import(stringify! (v11_mavic2enterprise)))
       "Unknown (7) (Other)"
     ],
     "SignalLostAction": [
-      "Return home (Other)"
+      "Return home (ReturnHome)"
     ]
   },
   "summary": {

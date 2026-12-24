@@ -406,11 +406,12 @@ impl Frame {
 
     fn of(airframe: Airframe) -> Self {
         match airframe {
-            Airframe::Quad => Frame::Quad,
             Airframe::Hexa => Frame::Hexa,
             Airframe::Octo => Frame::Octo,
             Airframe::OctoQuad => Frame::OctoQuad,
             Airframe::Wing => Frame::Wing,
+            // The shapes without a drawing of their own are a quad's
+            _ => Frame::Quad,
         }
     }
 }

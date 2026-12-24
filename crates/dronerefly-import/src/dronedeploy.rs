@@ -428,7 +428,10 @@ fn series(table: &Table) -> BTreeMap<Channel, Values> {
         let percent = best.map(|v| if v > 0.0 { v } else { f64::NAN }).collect();
         add(Channel::Signal(Link::Overall), Some(percent));
     }
-    add(Channel::Satellites, table.numbers("aircraft satellites"));
+    add(
+        Channel::GnssSatellites,
+        table.numbers("aircraft satellites"),
+    );
     add(
         Channel::GnssSignalLevel,
         table.numbers("aircraft gps signal value"),

@@ -59,7 +59,7 @@ fn default_columns(flight: &Flight) -> Vec<Channel> {
     });
     [
         Channel::FlightMode,
-        Channel::Satellites,
+        Channel::GnssSatellites,
         Channel::HeightAboveTakeoff,
         Channel::HeightAboveGroundMeasured,
         Channel::HorizontalSpeed,
@@ -99,7 +99,7 @@ fn fpv_columns(flight: &Flight) -> Vec<Channel> {
         Channel::HeightAboveTakeoff,
         Channel::HorizontalSpeed,
         Channel::DistanceToHome,
-        Channel::Satellites,
+        Channel::GnssSatellites,
         Channel::Signal(Link::Uplink),
     ]);
     columns.retain(|&channel| has_values(flight, channel));
@@ -786,7 +786,7 @@ fn group(channel: Channel) -> &'static str {
         | HeightLimit => "Home",
         Battery(..) => "Battery",
         Stick(_) | Signal(_) | PilotLatitude | PilotLongitude => "Remote",
-        Satellites
+        GnssSatellites
         | GnssSignalLevel
         | GnssHorizontalAccuracy
         | GnssVerticalAccuracy
@@ -869,7 +869,7 @@ fn short_name(channel: Channel) -> String {
     };
     match channel {
         Channel::FlightMode => "Mode".into(),
-        Channel::Satellites => "Sats".into(),
+        Channel::GnssSatellites => "Sats".into(),
         Channel::HeightAboveTakeoff => "Height".into(),
         Channel::HeightAboveGroundMeasured => "VPS".into(),
         Channel::HorizontalSpeed => "Speed".into(),

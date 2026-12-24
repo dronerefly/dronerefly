@@ -89,7 +89,7 @@ pub fn alert(flight: &Flight, channel: Channel, t: f64, value: f64) -> Option<Al
         Channel::Battery(_, BatteryChannel::ChargeLevel) => charge(flight, t, value),
         Channel::Battery(_, BatteryChannel::CellVoltage(_)) => CELL_VOLTAGE.of(value),
         Channel::Battery(_, BatteryChannel::CellImbalance) => CELL_IMBALANCE.of(value),
-        Channel::Satellites => SATELLITES.of(value),
+        Channel::GnssSatellites => SATELLITES.of(value),
         Channel::GnssSignalLevel => GNSS_SIGNAL_LEVEL.of(value),
         Channel::Signal(_) => SIGNAL.of(value),
         Channel::Obstacle(_) => OBSTACLE.of(value),

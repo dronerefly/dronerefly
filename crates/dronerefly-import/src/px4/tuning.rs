@@ -123,7 +123,7 @@ impl<'a> Reading<'a> {
             Airframe::Quad => 4,
             Airframe::Hexa => 6,
             Airframe::Octo | Airframe::OctoQuad => 8,
-            Airframe::Wing => return None,
+            _ => return None,
         };
         if digital {
             return None;

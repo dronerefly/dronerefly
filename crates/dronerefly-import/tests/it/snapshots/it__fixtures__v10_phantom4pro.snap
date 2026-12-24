@@ -64,7 +64,7 @@ expression: digest(& import(stringify! (v10_phantom4pro)))
       "serial": "0CKJ2026ZD"
     },
     "reported": {
-      "distance": 3.737940788269043,
+      "distance_traveled": 3.737940788269043,
       "duration": 76.335,
       "max_height": 2.9000000953674316,
       "max_horizontal_speed": 0.41231057047843933,
@@ -131,13 +131,13 @@ expression: digest(& import(stringify! (v10_phantom4pro)))
     "Stick(Pitch)",
     "Stick(Throttle)",
     "Stick(Yaw)",
-    "Satellites",
+    "GnssSatellites",
     "GnssSignalLevel",
     "Obstacle(Front)",
     "Obstacle(Back)",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)"
+    "Derived(BatteryEnergyUsed)"
   ],
   "states": {
     "CameraRecording": [
@@ -173,7 +173,7 @@ expression: digest(& import(stringify! (v10_phantom4pro)))
       "Standby (Off)"
     ],
     "SignalLostAction": [
-      "Return home (Other)"
+      "Return home (ReturnHome)"
     ]
   },
   "summary": {

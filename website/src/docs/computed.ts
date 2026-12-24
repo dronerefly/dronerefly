@@ -12,7 +12,7 @@ export const COMPUTED: Record<string, string> = {
   speed_3d: "3d-speed",
   battery_cell_imbalance: "cell-imbalance",
   battery_power: "battery-power",
-  energy_used: "energy-used",
+  battery_energy_used: "battery-energy-used",
   distance_to_home: "distances-to-home-and-to-the-pilot",
   distance_to_pilot: "distances-to-home-and-to-the-pilot",
   distance_to_takeoff: "distance-to-takeoff",

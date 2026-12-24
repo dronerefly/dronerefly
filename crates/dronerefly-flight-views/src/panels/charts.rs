@@ -322,7 +322,7 @@ const SIGNAL: &[Series] = &[
     series(Channel::Signal(Link::Overall), Hue::Purple, "Signal"),
 ];
 const GPS: &[Series] = &[
-    series(Channel::Satellites, Hue::Blue, "Satellites"),
+    series(Channel::GnssSatellites, Hue::Blue, "Satellites"),
     series(Channel::GnssSignalLevel, Hue::Amber, "Level"),
     series(Channel::Rtk(RtkChannel::Satellites), Hue::Teal, "RTK"),
 ];

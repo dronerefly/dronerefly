@@ -60,7 +60,7 @@ expression: digest(& import(stringify! (v4)))
       "serial": "04DJA64612"
     },
     "reported": {
-      "distance": 22.441694259643555,
+      "distance_traveled": 22.441694259643555,
       "duration": 92.941,
       "max_height": 39.5,
       "max_horizontal_speed": 2.745906114578247,
@@ -125,11 +125,11 @@ expression: digest(& import(stringify! (v4)))
     "Stick(Pitch)",
     "Stick(Throttle)",
     "Stick(Yaw)",
-    "Satellites",
+    "GnssSatellites",
     "GnssSignalLevel",
     "Derived(Speed3d)",
     "Derived(BatteryPower)",
-    "Derived(EnergyUsed)"
+    "Derived(BatteryEnergyUsed)"
   ],
   "states": {
     "CameraRecording": [

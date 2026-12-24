@@ -66,7 +66,7 @@ ids! {
     Signal(Link::Uplink) => "signal_uplink",
     Signal(Link::Downlink) => "signal_downlink",
     Signal(Link::Overall) => "signal_strength",
-    Satellites => "satellites",
+    GnssSatellites => "gnss_satellites",
     GnssSignalLevel => "gnss_signal_level",
     Rtk(RtkChannel::LatitudeDeviation) => "rtk_latitude_deviation",
     Rtk(RtkChannel::LongitudeDeviation) => "rtk_longitude_deviation",
@@ -118,7 +118,7 @@ ids! {
     Phase => "phase",
     Derived(Derived::Speed3d) => "speed_3d",
     Derived(Derived::BatteryPower) => "battery_power",
-    Derived(Derived::EnergyUsed) => "energy_used",
+    Derived(Derived::BatteryEnergyUsed) => "battery_energy_used",
     Derived(Derived::HeightAboveGround) => "height_above_ground",
     Derived(Derived::GroundHeight) => "ground_height_above_takeoff",
     Derived(Derived::DistanceToTakeoff) => "distance_to_takeoff",
@@ -317,7 +317,7 @@ mod tests {
         Signal(Uplink) = signal_uplink
         Signal(Downlink) = signal_downlink
         Signal(Overall) = signal_strength
-        Satellites = satellites
+        GnssSatellites = gnss_satellites
         GnssSignalLevel = gnss_signal_level
         Rtk(LatitudeDeviation) = rtk_latitude_deviation
         Rtk(LongitudeDeviation) = rtk_longitude_deviation
@@ -367,7 +367,7 @@ mod tests {
         Flag(GimbalStuck) = flag_gimbal_stuck
         Derived(Speed3d) = speed_3d
         Derived(BatteryPower) = battery_power
-        Derived(EnergyUsed) = energy_used
+        Derived(BatteryEnergyUsed) = battery_energy_used
         Derived(HeightAboveGround) = height_above_ground
         Derived(GroundHeight) = ground_height_above_takeoff
         Derived(DistanceToTakeoff) = distance_to_takeoff

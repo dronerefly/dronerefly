@@ -384,7 +384,12 @@ pub(crate) fn derive(streams: &mut Streams) -> BTreeSet<Channel> {
         let power = streams.values(Channel::Derived(Derived::BatteryPower));
         let energy = power.map(|power| integral(streams.timeline(s), power, 3600.0));
         if let Some(energy) = energy {
-            add(streams, s, Channel::Derived(Derived::EnergyUsed), energy);
+            add(
+                streams,
+                s,
+                Channel::Derived(Derived::BatteryEnergyUsed),
+                energy,
+            );
         }
     }
 

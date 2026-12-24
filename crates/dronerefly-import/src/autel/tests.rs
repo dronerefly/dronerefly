@@ -231,7 +231,7 @@ fn every_version_reads_to_its_end() {
             assert_eq!(flight.has(Channel::HomeLatitude), located);
             let limit = flight.value_at(Channel::HeightLimit, 5.0);
             assert_eq!(limit, (version > 1).then_some(120.0));
-            assert_eq!(flight.has(Channel::Satellites), located);
+            assert_eq!(flight.has(Channel::GnssSatellites), located);
             let mode = flight.state_at(Channel::FlightMode, 5.0).unwrap();
             assert_eq!(mode.label, "GPS");
             let voltage = Channel::Battery(BatteryId::Total, BatteryChannel::Voltage);
@@ -261,7 +261,7 @@ fn the_values_are_in_the_units_and_the_signs_of_the_model() {
     close(at(Channel::Stick(Stick::Yaw), 5.0), 0.0);
     close(at(Channel::DistanceToHome, 5.0), 50.0);
     close(at(Channel::ReturnHomeHeight, 5.0), 30.0);
-    close(at(Channel::Satellites, 5.0), 17.0);
+    close(at(Channel::GnssSatellites, 5.0), 17.0);
     close(at(Channel::GnssSignalLevel, 5.0), 4.0);
     close(at(battery(BatteryChannel::ChargeLevel), 5.0), 70.0);
     close(at(battery(BatteryChannel::Current), 5.0), 8.0);

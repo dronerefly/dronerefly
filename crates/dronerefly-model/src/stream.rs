@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::{Channel, ChannelKind, Event, Media, Report, States, Timeline, Values};
+use crate::{lenient, Channel, ChannelKind, Event, Media, Report, States, Timeline, Values};
 
 /// Records of channels at their own times
 #[derive(Debug, Clone, PartialEq)]
@@ -246,7 +246,7 @@ impl Records {
                     records: Vec::new(),
                 });
             }
-            let record = fields.and_then(|f| serde_json::from_value(Value::Object(f)).ok());
+            let record = fields.and_then(|f| lenient::read(Value::Object(f)));
             if let (Some(record), Some(last)) = (record, reports.last_mut()) {
                 last.records.push(record);
             }
@@ -291,7 +291,7 @@ impl Records {
             .filter_map(|((t, fields), data)| {
                 let mut fields: Map<String, Value> = fields?;
                 fields.insert("t".into(), Value::from(t));
-                let image: Media = serde_json::from_value(Value::Object(fields)).ok()?;
+                let image: Media = lenient::read(Value::Object(fields))?;
                 let data = data.clone().filter(|data| !data.is_empty())?;
                 Some(Media { data, ..image })
             })
@@ -304,7 +304,7 @@ impl Records {
             .filter_map(|(t, fields)| {
                 let mut fields: Map<String, Value> = fields?;
                 fields.insert("t".into(), Value::from(t));
-                serde_json::from_value(Value::Object(fields)).ok()
+                lenient::read(Value::Object(fields))
             })
             .collect()
     }
