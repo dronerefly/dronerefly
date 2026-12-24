@@ -67,6 +67,8 @@ pub struct Loading {
 const STATE_KEY: &str = "viewer";
 /// The Mapbox token set in the settings, whose imagery the map shows in place of the viewer's own
 const MAPBOX_KEY: &str = "mapbox_token";
+/// What the token is used for
+const LAYERS_KEY: &str = "mapbox_layers";
 
 /// The shortcuts, with ⌘ on macOS and Ctrl elsewhere; tooltips name them with
 /// [`shortcut_tip`], in the system's way
@@ -152,15 +154,19 @@ impl ViewerApp {
         #[cfg(not(target_arch = "wasm32"))]
         let state = launch::state(state);
         let mapbox = stored::<Option<String>>(cc, MAPBOX_KEY).flatten();
+        let layers = stored(cc, LAYERS_KEY).unwrap_or_default();
+        #[cfg(not(target_arch = "wasm32"))]
+        let layers = launch::layers(layers);
         // The token kept, shown in its field: it is public
         let settings = Settings {
             token_draft: mapbox.clone().unwrap_or_default(),
             mapbox,
+            layers,
             ..Settings::default()
         };
         let map = settings.map_sources();
         #[cfg(not(target_arch = "wasm32"))]
-        let map = launch::map(map);
+        let map = launch::map(map, settings.layers);
         // The 3D scene draws with wgpu, which eframe always uses here
         dronerefly_viewer::install_map_renderer(cc.wgpu_render_state.as_ref());
         let mut app = ViewerApp {
@@ -252,15 +258,22 @@ impl ViewerApp {
                 self.settings.token_draft.clear();
                 self.set_mapbox(None);
             }
+            Action::ChooseLayers => self.show_sources(),
         }
     }
 
     /// The Mapbox token kept, or none: the map is Mapbox's, or the viewer's own
     fn set_mapbox(&mut self, token: Option<String>) {
         self.settings.mapbox = token;
+        self.show_sources();
+    }
+
+    /// The map from the tiles the settings tell
+    fn show_sources(&mut self) {
         let sources = self.settings.map_sources();
         self.content.viewer.set_map_imagery(sources.imagery);
         self.content.viewer.set_map_vector(sources.vector);
+        self.content.viewer.set_map_tree_tiles(sources.trees);
         self.save_now = true;
     }
 
@@ -807,6 +820,7 @@ impl eframe::App for ViewerApp {
         }
         eframe::set_value(storage, STATE_KEY, &self.content.state());
         eframe::set_value(storage, MAPBOX_KEY, &self.settings.mapbox);
+        eframe::set_value(storage, LAYERS_KEY, &self.settings.layers);
     }
 
     /// At once when a setting was chosen, else as eframe does

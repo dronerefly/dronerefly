@@ -18,6 +18,7 @@ use super::mvt::{Feature, Layer};
 use super::style::Paint;
 use crate::buildings::Footprint;
 use crate::geo::TileId;
+use crate::trees::Place;
 
 /// What a layer of a tile holds for the map
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -78,6 +79,10 @@ pub trait TileSchema {
     fn role(layer: &str) -> Role;
     /// What a feature of a painted layer is painted as; none for what the map leaves out
     fn paint(layer: &Layer, keys: &Self::Keys, feature: &Feature) -> Option<Paint>;
+    /// Whether trees stand all over a feature painted as a wood
+    fn wooded(_layer: &Layer, _keys: &Self::Keys, _feature: &Feature) -> bool {
+        true
+    }
     /// The name of a feature, in Latin letters where it has them
     fn name<'a>(layer: &Layer<'a>, keys: &Self::Keys, feature: &Feature<'a>) -> Option<&'a str>;
     /// What the name of a place is and its rank, the lower the more it matters; none for the
@@ -109,6 +114,15 @@ impl Schema {
         match self {
             Schema::OpenMapTiles => Drawing::new::<OpenMapTiles>(bytes),
             Schema::MapboxStreets => Drawing::new::<MapboxStreets>(bytes),
+        }
+    }
+
+    /// The trees of a tile, and places for others in its woods
+    pub fn trees(self, id: TileId, bytes: &[u8]) -> Vec<Place> {
+        use crate::trees::places;
+        match self {
+            Schema::OpenMapTiles => places::<OpenMapTiles>(id, bytes),
+            Schema::MapboxStreets => places::<MapboxStreets>(id, bytes),
         }
     }
 

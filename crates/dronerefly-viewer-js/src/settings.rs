@@ -112,6 +112,7 @@ impl Overrides {
 struct Tiles {
     imagery: Option<Server>,
     vector: Option<Server>,
+    trees: Option<Server>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -125,6 +126,8 @@ struct Server {
     tile_size: u32,
     #[serde(default = "max_zoom")]
     max_zoom: u8,
+    #[serde(default)]
+    min_zoom: u8,
     #[serde(default)]
     schema: Layers,
 }
@@ -154,6 +157,7 @@ impl Server {
             credit_url: server.credit_url.clone(),
             tile_size: server.tile_size,
             max_zoom: server.max_zoom,
+            min_zoom: server.min_zoom,
             schema: match server.schema {
                 Schema::MapboxStreets => Layers::MapboxStreets,
                 _ => Layers::OpenMapTiles,
@@ -168,6 +172,7 @@ impl Server {
             credit_url: self.credit_url,
             tile_size: self.tile_size,
             max_zoom: self.max_zoom,
+            min_zoom: self.min_zoom,
             schema: match self.schema {
                 Layers::OpenMapTiles => Schema::OpenMapTiles,
                 Layers::MapboxStreets => Schema::MapboxStreets,
@@ -186,6 +191,7 @@ pub fn defaults() -> Value {
         tiles: Tiles {
             imagery: tiles.imagery.as_ref().map(Server::of),
             vector: tiles.vector.as_ref().map(Server::of),
+            trees: tiles.trees.as_ref().map(Server::of),
         },
         hide_serials: false,
         stick_mode: StickMode::Mode2,
@@ -249,7 +255,11 @@ pub fn check(settings: &Value) -> Result<Checked, String> {
         dark: dark.map_or(Ok(DARK), |colors| colors.over(DARK))?,
         light: light.map_or(Ok(LIGHT), |colors| colors.over(LIGHT))?,
     };
-    let Tiles { imagery, vector } = settings.tiles;
+    let Tiles {
+        imagery,
+        vector,
+        trees,
+    } = settings.tiles;
     Ok(Checked {
         theme: settings.theme,
         palettes,
@@ -258,6 +268,7 @@ pub fn check(settings: &Value) -> Result<Checked, String> {
             imagery: imagery.map(Server::server),
             elevation: None,
             vector: vector.map(Server::server),
+            trees: trees.map(Server::server),
         },
         hide_serials: settings.hide_serials,
         stick_mode: settings.stick_mode,
@@ -314,6 +325,16 @@ mod tests {
         assert!(checked.tiles.vector.is_none());
         assert!(given(json!({ "units": "feet" })).is_err());
         assert!(given(json!({ "zoom": 2 })).is_err());
+    }
+
+    #[test]
+    fn trees_come_from_a_server_of_their_own_when_given() {
+        assert!(given(json!({})).unwrap().tiles.trees.is_none());
+        let server = json!({ "url": "https://trees/{z}/{x}/{y}.pbf", "credit": "Trees", "minZoom": 15, "maxZoom": 16 });
+        let checked = given(json!({ "tiles": { "trees": server } })).unwrap();
+        let trees = checked.tiles.trees.unwrap();
+        assert_eq!((trees.min_zoom, trees.max_zoom), (15, 16));
+        assert_eq!(checked.tiles.vector, MapSources::default().vector);
     }
 
     #[test]

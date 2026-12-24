@@ -601,7 +601,7 @@ fn covered(at: f32, reach: f32, pixel: f32) -> f32 {
 // straight up; `light.z` how much of the night it is, for the lamps; all of them in the light of
 // the hour. Roofs in their full color; walls a little darker, from three quarters of the color
 // away from the light to nearly all of it facing it, with a little of a fill light turned 100 degrees from
-// it, so that two walls the light sees alike still differ.
+// it, so that two walls the light sees alike still differ. Windows on them where `skin.w` is 1.
 @fragment
 fn fs_building(in: BuildingOut) -> @location(0) vec4<f32> {
     let size = max(in.wall.xy, vec2<f32>(0.1));
@@ -634,7 +634,7 @@ fn fs_building(in: BuildingOut) -> @location(0) vec4<f32> {
         let tint = mix(vec3<f32>(1.05, 1.0, 0.91), vec3<f32>(0.93, 0.98, 1.06), in.wall.z);
         rgb *= tint * pow(shade, 2.2);
 
-        if (all(size >= WINDOWS_FROM)) {
+        if (u.skin.w > 0.0 && all(size >= WINDOWS_FROM)) {
             let cell = clamp(floor(at), vec2<f32>(0.0), cells - 1.0);
             let from_middle = at - cell - 0.5;
             let sharp = covered(from_middle.x, WINDOW.x, pixel.x)
@@ -661,6 +661,136 @@ fn fs_building(in: BuildingOut) -> @location(0) vec4<f32> {
         rgb *= 1.0 - CAST_ROOF * shadowed(in.world, vec3<f32>(0.0, 0.0, 1.0));
     }
     let seen = rgb * lit(1.0, 0.6, 0.4, u.ambient.w) + lamps;
+    return vec4<f32>(fogged(seen, in.world), 1.0);
+}
+
+// The trees
+//
+// Of their set's uniforms: `clip`, the meters from the camera's target from which they get
+// smaller and where none is left, from which those of the woods are fewer, and their size;
+// `skin`, the way to the light; `tile`, the color of their crowns, its last value 1 where theirs
+// of the imagery goes before it.
+
+const FEWEST: f32 = 0.35;
+const SOWN: f32 = 0.1;
+// The color of needles, in shares of the common one
+const NEEDLES: vec3<f32> = vec3<f32>(0.42, 0.6, 0.62);
+const TRUNK: vec3<f32> = vec3<f32>(0.17, 0.115, 0.075);
+const CAST_TREE: f32 = 0.34;
+
+struct TreeOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    // The share of its height, 1 on the trunk, and 1 for a conifer
+    @location(2) on: vec3<f32>,
+    @location(3) @interpolate(flat, either) own: f32,
+    // Linear, its last value the share of it over the common color
+    @location(4) @interpolate(flat, either) color: vec4<f32>,
+};
+
+// A conifer's crown, from the round one's directions: a cone of radius 1 from its foot, flat under
+// it, to its top
+const CONE_FOOT: f32 = 0.12;
+const CONE_EDGE: f32 = -0.4;
+
+// A point of the shape of a tree: the round one's, or a conifer's
+fn shaped(position: vec3<f32>, normal: vec3<f32>, trunk: f32, needles: f32) -> vec3<f32> {
+    if (needles < 0.5 || trunk > 0.5) {
+        return position;
+    }
+    let wide = length(normal.xy);
+    let up = clamp((normal.z - CONE_EDGE) / (1.0 - CONE_EDGE), 0.0, 1.0);
+    let radius = select(1.0 - up, wide / sqrt(1.0 - CONE_EDGE * CONE_EDGE), normal.z < CONE_EDGE);
+    return vec3<f32>(normal.xy / max(wide, 1e-4) * radius, mix(CONE_FOOT, 1.0, up));
+}
+
+// A point of a tree in its set's frame; `size` is its height, its crown's radius, its own number
+// and its rank
+fn grown(position: vec3<f32>, foot: vec3<f32>, size: vec4<f32>, needles: f32) -> vec3<f32> {
+    let away = length(place(foot).xy - u.fog.xy);
+    // The first to go from the woods are those of the highest ranks, each getting smaller
+    let left = mix(1.0, FEWEST, smoothstep(u.clip.z, max(u.clip.y, u.clip.z + 1.0), away));
+    let kept = smoothstep(0.0, 0.08, mix(SOWN, 1.0, left) + 0.08 - size.w);
+    let k = kept * (1.0 - smoothstep(u.clip.x, u.clip.y, away)) * u.clip.w * u.light.w;
+    let turn = size.z * 6.2831853;
+    let c = cos(turn);
+    let s = sin(turn);
+    let level = vec2<f32>(c * position.x - s * position.y, s * position.x + c * position.y);
+    // The tall and narrow ones, those of the woods, thinner to their top
+    let slim = smoothstep(2.8, 4.5, size.x / size.y) * (1.0 - needles);
+    let wide = size.y * (1.0 - 0.45 * slim * max(position.z - 0.45, 0.0));
+    return foot + vec3<f32>(level * wide, position.z * size.x) * k;
+}
+
+@vertex
+fn vs_tree(
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) trunk: f32,
+    @location(3) foot: vec3<f32>,
+    @location(4) size: vec4<f32>,
+    @location(5) color: vec4<f32>,
+    @location(6) needles: f32,
+) -> TreeOut {
+    var out: TreeOut;
+    let point = shaped(position, normal, trunk, needles);
+    let world = place(grown(point, foot, size, needles));
+    out.clip = u.view_proj * world;
+    out.world = world.xyz;
+    let c = cos(size.z * 6.2831853);
+    let s = sin(size.z * 6.2831853);
+    var n = normal;
+    if (needles > 0.5 && trunk < 0.5 && n.z >= CONE_EDGE) {
+        // Out of the side of the cone, and up at its top
+        n = normalize(vec3<f32>(n.xy / max(length(n.xy), 0.05) * size.x, size.y));
+    }
+    out.normal = vec3<f32>(c * n.x - s * n.y, s * n.x + c * n.y, n.z);
+    out.on = vec3<f32>(point.z, trunk, needles);
+    out.own = size.z;
+    out.color = vec4<f32>(linear(color.rgb), color.a * u.tile.w);
+    return out;
+}
+
+// A tree in the depths
+@vertex
+fn vs_tree_caster(
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) trunk: f32,
+    @location(3) foot: vec3<f32>,
+    @location(4) size: vec4<f32>,
+    @location(6) needles: f32,
+) -> @builtin(position) vec4<f32> {
+    let point = shaped(position, normal, trunk, needles);
+    return caster * place(grown(point, foot, size, needles));
+}
+
+@fragment
+fn fs_tree(in: TreeOut) -> @location(0) vec4<f32> {
+    let n = normalize(in.normal);
+    // The tiers of a conifer's branches, too small to see from afar
+    let tiers = in.on.x * 7.0 + 0.6 * in.own;
+    let clear = 1.0 - smoothstep(0.15, 0.5, fwidth(tiers));
+    // Each a little lighter or darker, yellower or bluer than the next
+    let tint = mix(vec3<f32>(1.1, 1.02, 0.82), vec3<f32>(0.86, 0.97, 1.02), in.own);
+    let light = 0.88 + 0.24 * fract(in.own * 7.13);
+    // Those of the imagery differ on their own
+    let usual = u.tile.rgb * mix(vec3<f32>(1.0), NEEDLES, in.on.z);
+    let crown = mix(usual * tint * light, in.color.rgb, in.color.a);
+    let rgb = mix(crown, TRUNK, in.on.y);
+    // Soft, as light goes through leaves: around to the side away from the sun, and darker low,
+    // under the rest of the crown
+    let facing = dot(n, u.skin.xyz);
+    var shade = 0.68 + 0.36 * smoothstep(-0.7, 1.0, facing);
+    shade *= mix(0.8, 1.0, smoothstep(0.2, 0.8, in.on.x));
+    // Each tier darker at its top, under the one over it
+    shade *= 1.0 - 0.22 * in.on.z * (1.0 - in.on.y) * mix(0.5, smoothstep(0.35, 1.0, fract(tiers)), clear);
+    var seen = rgb * pow(shade, 2.2) * lit(1.0, 0.6, 0.4, u.ambient.w);
+    let faces = smoothstep(0.0, 0.4, facing);
+    if (faces > 0.0) {
+        seen *= 1.0 - CAST_TREE * faces * shadowed(in.world, n);
+    }
     return vec4<f32>(fogged(seen, in.world), 1.0);
 }
 

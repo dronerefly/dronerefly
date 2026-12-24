@@ -53,6 +53,22 @@ impl Buffers {
         Buffers::new(device, &mesh.vertices, &mesh.indices)
     }
 
+    /// Draws a range of its triangles once for each of a range of instances of a buffer, that
+    /// many bytes each. From the start of what is bound: WebGL has no first instance.
+    pub(super) fn draw_each(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        triangles: std::ops::Range<u32>,
+        instances: &wgpu::Buffer,
+        stride: u64,
+        range: std::ops::Range<u32>,
+    ) {
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.set_vertex_buffer(1, instances.slice(u64::from(range.start) * stride..));
+        pass.draw_indexed(triangles, 0, 0..range.end - range.start);
+    }
+
     pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, count: u32) {
         let count = count.min(self.count);
         if count == 0 {

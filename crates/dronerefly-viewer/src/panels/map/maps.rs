@@ -14,8 +14,12 @@ pub struct MapChoices {
     pub basemap: Basemap,
     pub projection: Projection,
     pub lighting: Lighting,
+    /// The windows on the walls of the buildings
+    pub windows: bool,
     /// The shadows the buildings cast
     pub shadows: bool,
+    /// The trees, where the vector tiles hold them
+    pub trees: bool,
     /// The camera's tilt in 3D, in radians down from the horizon; none for the fitted one
     pub tilt: Option<f32>,
     /// How far the camera that follows stays from the aircraft, in meters; none for the default
@@ -45,7 +49,9 @@ impl Default for MapChoices {
             basemap: Basemap::default(),
             projection: Projection::default(),
             lighting: Lighting::default(),
+            windows: true,
             shadows: true,
+            trees: true,
             tilt: None,
             distance: None,
             padding: [0.0; 4],
@@ -62,8 +68,8 @@ pub struct Maps {
     /// Those of the views; while there are none, the last one, for the next
     shown: Vec<Shown>,
     last: MapChoices,
-    /// No map draws shadows, whatever was chosen
-    unshadowed: bool,
+    /// No map draws shadows nor trees, whatever was chosen
+    simple: bool,
 }
 
 impl Maps {
@@ -73,7 +79,7 @@ impl Maps {
             sources,
             shown: Vec::new(),
             last,
-            unshadowed: false,
+            simple: false,
         }
     }
 
@@ -117,7 +123,7 @@ impl Maps {
     fn add(&self, view: ViewId) -> Shown {
         let mut map = MapView::new(&self.ctx, &self.sources);
         map.set_choices(&self.last);
-        map.leave_shadows_out(self.unshadowed);
+        map.keep_simple(self.simple);
         Shown {
             view,
             map,
@@ -189,16 +195,27 @@ impl Maps {
         self.each().for_each(|map| map.set_lighting(lighting));
     }
 
+    pub fn set_windows(&mut self, windows: bool) {
+        self.last.windows = windows;
+        self.each().for_each(|map| map.set_windows(windows));
+    }
+
     pub fn set_shadows(&mut self, shadows: bool) {
         self.last.shadows = shadows;
         self.each().for_each(|map| map.set_shadows(shadows));
     }
 
-    /// Leaves the shadows out of every map whatever was chosen, which stays as it is, or not
-    pub fn leave_shadows_out(&mut self, out: bool) {
-        if self.unshadowed != out {
-            self.unshadowed = out;
-            self.each().for_each(|map| map.leave_shadows_out(out));
+    pub fn set_trees(&mut self, trees: bool) {
+        self.last.trees = trees;
+        self.each().for_each(|map| map.set_trees(trees));
+    }
+
+    /// Leaves the shadows and the trees out of every map whatever was chosen, which stays as it
+    /// is, or not
+    pub fn keep_simple(&mut self, simple: bool) {
+        if self.simple != simple {
+            self.simple = simple;
+            self.each().for_each(|map| map.keep_simple(simple));
         }
     }
 
@@ -216,6 +233,12 @@ impl Maps {
         self.sources.vector = vector;
     }
 
+    pub fn set_tree_tiles(&mut self, trees: Option<TileServer>) {
+        self.each()
+            .for_each(|map| map.set_tree_tiles(trees.clone()));
+        self.sources.trees = trees;
+    }
+
     pub fn is_loading(&self) -> bool {
         self.shown.iter().any(|shown| shown.map.is_loading())
     }
@@ -228,13 +251,13 @@ mod tests {
     use crate::panels::{Pane, View};
 
     #[test]
-    fn shadows_left_out_stay_chosen() {
+    fn shadows_and_trees_left_out_stay_chosen() {
         let mut maps = maps();
-        maps.leave_shadows_out(true);
-        assert!(maps.choices().shadows);
+        maps.keep_simple(true);
+        assert!(maps.choices().shadows && maps.choices().trees);
         // A map more has none either, and tells what was chosen
         let map = maps.add(View::new(Pane::Map).id()).map;
-        assert!(map.shadows() && map.scene.leaves_shadows_out());
+        assert!(map.shadows() && map.trees() && map.scene.is_simple());
     }
 
     fn maps() -> Maps {

@@ -7,6 +7,7 @@
 use crate::geo::{Area, Local};
 use crate::math;
 use crate::mesh::Mesh;
+use crate::trees::Trees;
 use crate::triangulate::{signed_area, triangulate};
 
 /// A building given by its host: its outline and heights
@@ -57,6 +58,8 @@ pub struct Buildings {
     /// The shade on the ground around them, where they hide a part of the sky from it: strips
     /// along their walls and fans around their corners, which overlap
     pub shade: Mesh<ShadeVertex>,
+    /// The trees of the same land, which rise with them
+    pub trees: Trees,
 }
 
 /// Meters the walls go into the ground, so that no gap shows under them on a slope
@@ -95,6 +98,11 @@ impl Buildings {
             buildings.add(site, footprint, color);
         }
         buildings
+    }
+
+    /// Whether nothing stands there
+    pub fn is_empty(&self) -> bool {
+        self.mesh.indices.is_empty() && self.trees.list.is_empty()
     }
 
     fn add(&mut self, site: &Site, footprint: &Footprint, color: [u8; 4]) {

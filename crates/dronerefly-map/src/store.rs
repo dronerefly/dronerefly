@@ -18,6 +18,7 @@ use crate::raster::{Raster, RasterTile};
 use crate::server::{described, TileServer};
 use crate::terrain::Dem;
 use crate::tiles::{self, Draped, ImageTile, MapTile, Piece, Sight, MAP_TILE};
+use crate::trees::{alone, joined, Place, Trees, FARTHEST};
 use crate::vector::drawing::{Drawing, Label};
 use crate::vector::schema::BuildingZooms;
 use crate::vector::style::Palette;
@@ -26,6 +27,7 @@ use crate::vector::style::Palette;
 /// only names for what the renderer painted
 const IMAGES_KEPT: usize = 256;
 const VECTORS_KEPT: usize = 96;
+const TREES_KEPT: usize = 512;
 const MAP_TILES_KEPT: usize = 512;
 const DEMS_KEPT: usize = 128;
 /// The tiles whose lowest and highest points are kept, before they are all worked out again
@@ -63,6 +65,8 @@ const WALLS: [u8; 4] = [0xe2, 0xde, 0xd6, 0xff];
 const BUILDINGS_REACH: (f32, f32, f32) = (3.0, 800.0, 8000.0);
 const BUILDING_TILES: usize = 192;
 const BUILDING_JOBS: usize = 4;
+/// The zoom of the imagery the trees take their colors from: a pixel or two of their crowns
+const TINT_ZOOM: u8 = 15;
 /// The zoom of the tiles of land kept along the track, whatever the view, and the cells of their
 /// terrain on a side, as a tile of 512 pixels: they hold the track's heights where the view
 /// doesn't look
@@ -81,12 +85,15 @@ enum Kind {
     Imagery,
     Vector,
     Elevation,
+    /// Trees alone
+    Trees,
 }
 
-/// A vector tile, decoded: what the map paints, and the buildings on its zoom
+/// A vector tile, decoded: what the map paints, and on its zoom the buildings and the trees
 struct VectorTile {
     drawing: Arc<Drawing>,
     footprints: Option<Arc<Vec<Footprint>>>,
+    trees: Arc<Vec<Place>>,
 }
 
 /// A tile, decoded
@@ -94,6 +101,7 @@ enum Decoded {
     Image(ImageTile),
     Vector(VectorTile),
     Elevation(Dem),
+    Trees(Vec<Place>),
 }
 
 /// A tile that came, or didn't
@@ -160,15 +168,43 @@ enum Heights {
 /// The buildings of a vector tile: those at least `lowest` meters high, how far they have risen,
 /// and the frame they were last wanted in
 pub struct Built {
-    lowest: f32,
+    made: Made,
     pub buildings: Arc<Buildings>,
     pub risen: f32,
     used: u64,
 }
 
-/// Buildings made off the UI thread, for a tile and the lowest of them, from the tiles of the
-/// servers of then
-type Raised = (TileId, f32, Buildings, u64);
+/// The trees to plant among the buildings
+#[derive(Clone, Copy)]
+pub struct Planting<'a> {
+    /// The server of those in tiles of their own; none: those of the vector tiles
+    pub trees: Option<&'a TileServer>,
+    /// The imagery they take their colors from; none: the map's
+    pub imagery: Option<&'a TileServer>,
+}
+
+/// What the buildings of a tile are made with
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Made {
+    /// The height of the lowest of them
+    lowest: f32,
+    /// With its trees
+    planted: bool,
+    /// Its trees in the colors of the imagery
+    tinted: bool,
+}
+
+impl Made {
+    /// Whether it does where another is wanted: with as much, if not more
+    fn does_for(self, wanted: Made) -> bool {
+        self.lowest == wanted.lowest
+            && (self.planted || !wanted.planted)
+            && (self.tinted || !wanted.tinted)
+    }
+}
+
+/// Buildings made off the UI thread, for a tile, from the tiles of the servers of then
+type Raised = (TileId, Made, Buildings, u64);
 
 /// The tiles of the land
 pub struct Store {
@@ -184,6 +220,7 @@ pub struct Store {
     images: HashMap<TileId, (Arc<ImageTile>, u64)>,
     vectors: HashMap<TileId, (Arc<VectorTile>, u64)>,
     dems: HashMap<TileId, (Arc<Dem>, u64)>,
+    trees: HashMap<TileId, (Arc<Vec<Place>>, u64)>,
     /// The lowest and highest points of the tiles asked for, from the elevation tiles above
     /// them: asked for again each frame, for every tile the view may draw, and a scan of the
     /// heights each time. Forgotten as a sharper elevation tile comes, or theirs goes.
@@ -221,9 +258,11 @@ pub struct Store {
     wanted: HashSet<TileId>,
     raising: Jobs<Raised>,
     being_raised: HashSet<TileId>,
+    /// Whether the trees of the vector tiles are read: from when a view first shows them
+    planted: bool,
     /// Counts the changes of the server of each kind of tile: what comes from those of before
     /// is dropped
-    sources: [u64; 3],
+    sources: [u64; 4],
 }
 
 impl Store {
@@ -239,6 +278,7 @@ impl Store {
             images: HashMap::new(),
             vectors: HashMap::new(),
             dems: HashMap::new(),
+            trees: HashMap::new(),
             ranges: Default::default(),
             stand_ins: HashMap::new(),
             flat: None,
@@ -256,7 +296,8 @@ impl Store {
             buildings: HashMap::new(),
             wanted: HashSet::new(),
             being_raised: HashSet::new(),
-            sources: [0; 3],
+            planted: false,
+            sources: [0; 4],
         }
     }
 
@@ -268,6 +309,7 @@ impl Store {
 
     /// Forgets the vector tiles, the map painted from them and the buildings: another server
     pub fn clear_vectors(&mut self) {
+        self.planted = false;
         self.vectors.clear();
         self.map.clear();
         self.buildings.clear();
@@ -275,6 +317,28 @@ impl Store {
         self.being_raised.clear();
         self.described = Description::new(&self.platform);
         self.forget_kind(Kind::Vector);
+    }
+
+    /// Reads the trees of the vector tiles from now on, of those there too: they are asked for
+    /// again. Until then, a view that shows none doesn't spend time on them.
+    /// Trees come from the vector tiles, or from tiles of their own.
+    pub fn plant(&mut self, vector: &TileServer, trees: Option<&TileServer>) {
+        if !self.planted && (vector.has_trees() || trees.is_some()) {
+            self.clear_vectors();
+            self.planted = true;
+        }
+    }
+
+    /// Forgets the trees that came in tiles of their own, and what was built with them: another
+    /// server
+    pub fn clear_trees(&mut self) {
+        self.trees.clear();
+        self.forget_kind(Kind::Trees);
+        self.clear_vectors();
+    }
+
+    pub fn has_trees(&self) -> bool {
+        !self.trees.is_empty()
     }
 
     /// Forgets the tiles of a kind on their way, missing or failed; those that come later are
@@ -830,6 +894,7 @@ impl Store {
         camera: &OrbitCamera,
         vector: &TileServer,
         elevation: Option<&TileServer>,
+        planting: Option<Planting>,
     ) {
         let (now, frame) = self.arrived();
         let zooms = building_zooms(vector);
@@ -884,12 +949,61 @@ impl Store {
         near.truncate(BUILDING_TILES);
         self.wanted = near.iter().map(|&(id, ..)| id).collect();
 
-        for &(id, _, lowest) in &near {
+        for &(id, far, lowest) in &near {
+            // No tree so far that they would be specks
+            let planting = planting.filter(|_| self.planted && far <= FARTHEST);
+            let wanted = Made {
+                lowest,
+                planted: planting.is_some(),
+                tinted: planting.is_some_and(|planting| planting.imagery.is_some()),
+            };
             if let Some(built) = self.buildings.get_mut(&id) {
                 built.used = frame;
-                if built.lowest == lowest {
+                if built.made.does_for(wanted) {
                     continue;
                 }
+            }
+            // Trees of tiles of their own, once they all came: the buildings don't wait for them
+            let mut planted = planting.is_some();
+            let alone = planting.and_then(|planting| planting.trees).map(|server| {
+                let tiles: Vec<TileId> = if id.z < server.min_zoom {
+                    descendants(id, server.min_zoom).collect()
+                } else {
+                    vec![ancestor(id, server.max_zoom)]
+                };
+                let mut alone = Vec::new();
+                for at in tiles {
+                    if let Some((tile, used)) = self.trees.get_mut(&at) {
+                        *used = frame;
+                        alone.push((at, tile.clone()));
+                    } else if !self.missing.contains(&(Kind::Trees, at)) {
+                        planted = false;
+                        if self.pending.len() < PARALLEL {
+                            self.request(Kind::Trees, at, server, now);
+                        }
+                    }
+                }
+                alone
+            });
+            // The imagery its trees take their colors from, once it came
+            let mut tint = None;
+            let imagery = planting.and_then(|planting| planting.imagery);
+            if let (true, Some(server)) = (planted, imagery) {
+                let at = ancestor(id, server.max_zoom.min(TINT_ZOOM));
+                if let Some((image, used)) = self.images.get_mut(&at) {
+                    *used = frame;
+                    tint = Some(image.clone());
+                } else if self.pending.len() < PARALLEL {
+                    self.request(Kind::Imagery, at, server, now);
+                }
+            }
+            let made = Made {
+                lowest,
+                planted,
+                tinted: tint.is_some(),
+            };
+            if (self.buildings.get(&id)).is_some_and(|built| built.made.does_for(made)) {
+                continue;
             }
             if self.being_raised.contains(&id) || self.being_raised.len() >= BUILDING_JOBS {
                 continue;
@@ -904,6 +1018,7 @@ impl Store {
             let Some(footprints) = tile.footprints.clone() else {
                 continue;
             };
+            let trees = planted.then(|| tile.trees.clone());
             // Their ground as sharp as the land drawn around them up close: from the elevation
             // tile of their own zoom, not one that holds the whole tile in a pixel a cell
             let heights = match elevation {
@@ -951,7 +1066,22 @@ impl Store {
                     .filter(|footprint| footprint.height >= lowest)
                     .cloned()
                     .collect();
-                (id, lowest, Buildings::new(&site, &standing, WALLS), sources)
+                let mut buildings = Buildings::new(&site, &standing, WALLS);
+                if standing.is_empty() {
+                    let n = f64::from(1u32 << id.z);
+                    buildings.origin =
+                        Local::at_world([(f64::from(id.x) + 0.5) / n, (f64::from(id.y) + 0.5) / n]);
+                }
+                if let Some(mut trees) = trees {
+                    if let Some(alone) = alone {
+                        trees = Arc::new(joined(id, &alone, &trees));
+                    }
+                    buildings.trees =
+                        Trees::new(id, &buildings.origin, &trees, &height, &|lat, lon| {
+                            tint.as_ref()?.color_at(lat, lon)
+                        });
+                }
+                (id, made, buildings, sources)
             });
         }
         self.retry_later(now);
@@ -970,6 +1100,7 @@ impl Store {
             }
         }
         forget(&mut self.vectors, VECTORS_KEPT, frame);
+        forget(&mut self.trees, TREES_KEPT, frame);
     }
 
     /// Starts a frame, at a time in seconds: before anything else is asked of it in the frame
@@ -990,7 +1121,7 @@ impl Store {
     /// used now: forgotten before they are drawn, they would be asked for again and again.
     fn receive(&mut self, now: f64, frame: u64) {
         for ended in self.raising.poll() {
-            let Ok((id, lowest, buildings, sources)) = ended else {
+            let Ok((id, made, buildings, sources)) = ended else {
                 continue;
             };
             if sources != self.sources[Kind::Vector as usize] {
@@ -1007,7 +1138,7 @@ impl Store {
             self.buildings.insert(
                 id,
                 Built {
-                    lowest,
+                    made,
                     buildings: Arc::new(buildings),
                     risen,
                     used: frame,
@@ -1039,6 +1170,9 @@ impl Store {
                         Decoded::Vector(tile) => {
                             self.vectors.insert(arrived.id, (Arc::new(tile), frame));
                         }
+                        Decoded::Trees(trees) => {
+                            self.trees.insert(arrived.id, (Arc::new(trees), frame));
+                        }
                         Decoded::Elevation(dem) => {
                             self.dems.insert(arrived.id, (Arc::new(dem), frame));
                             // Only the tiles it is sharper for than the one they were from: all
@@ -1056,6 +1190,7 @@ impl Store {
                     let empty = VectorTile {
                         drawing: Arc::new(Drawing::default()),
                         footprints: Some(Arc::new(Vec::new())),
+                        trees: Arc::default(),
                     };
                     self.vectors.insert(arrived.id, (Arc::new(empty), frame));
                 }
@@ -1100,6 +1235,7 @@ impl Store {
             Kind::Imagery => self.images.contains_key(&id),
             Kind::Vector => self.vectors.contains_key(&id),
             Kind::Elevation => self.dems.contains_key(&id),
+            Kind::Trees => self.trees.contains_key(&id),
         };
         if there
             || self.missing.contains(&key)
@@ -1114,6 +1250,7 @@ impl Store {
         self.pending.insert(key);
         let zooms = building_zooms(server);
         let buildings = id.z == zooms.all || id.z == zooms.tall;
+        let planted = self.planted;
         let (schema, sources) = (server.schema, self.sources[kind as usize]);
         let failed = move |message: String| Arrived {
             kind,
@@ -1129,7 +1266,7 @@ impl Store {
             let raster = match kind {
                 Kind::Imagery => Some(Raster::Imagery),
                 Kind::Elevation => Some(Raster::Elevation),
-                Kind::Vector => None,
+                Kind::Vector | Kind::Trees => None,
             };
             let tile = match (bytes, raster) {
                 (Err(failure), _) => Err(failure),
@@ -1138,14 +1275,23 @@ impl Store {
                     Some(RasterTile::Elevation(dem)) => Ok(Decoded::Elevation(dem)),
                     None => Err(undecoded()),
                 },
+                (Ok(bytes), None) if kind == Kind::Trees => {
+                    alone(&bytes).map(Decoded::Trees).ok_or_else(undecoded)
+                }
                 (Ok(bytes), None) => schema
                     .drawing(&bytes)
                     .map(|drawing| {
                         let footprints =
                             buildings.then(|| Arc::new(schema.footprints(id, &bytes, 0.0)));
+                        let trees = if buildings && planted {
+                            schema.trees(id, &bytes)
+                        } else {
+                            Vec::new()
+                        };
                         Decoded::Vector(VectorTile {
                             drawing: Arc::new(drawing),
                             footprints,
+                            trees: Arc::new(trees),
                         })
                     })
                     .ok_or_else(undecoded),
@@ -1415,7 +1561,11 @@ mod tests {
         assert_eq!(children.len(), 4);
         assert!(children.iter().all(|child| overlap(*child, parent)));
         let built = |risen: f32| Built {
-            lowest: 0.0,
+            made: Made {
+                lowest: 0.0,
+                planted: true,
+                tinted: false,
+            },
             buildings: Arc::new(Buildings::default()),
             risen,
             used: 0,
@@ -1507,6 +1657,7 @@ mod tests {
         // Only the vector tile two zooms above the clip's own source is there
         let loaded = ancestor(clip, 12);
         let vector = VectorTile {
+            trees: Default::default(),
             drawing: Arc::new(Default::default()),
             footprints: None,
         };
@@ -1524,6 +1675,7 @@ mod tests {
         // Once its own vector tile comes, painted from it
         let own = ancestor(clip, 14);
         let vector = VectorTile {
+            trees: Default::default(),
             drawing: Arc::new(Default::default()),
             footprints: None,
         };
@@ -1532,5 +1684,34 @@ mod tests {
             panic!("no part of the map");
         };
         assert_eq!(map.source, own);
+    }
+
+    #[test]
+    fn trees_are_read_once_a_view_shows_them() {
+        let mut store = Store::new(Still::platform());
+        let empty = || VectorTile {
+            trees: Default::default(),
+            drawing: Arc::new(Default::default()),
+            footprints: None,
+        };
+        let id = TileId { z: 14, x: 1, y: 1 };
+        store.vectors.insert(id, (Arc::new(empty()), 0));
+        // Tiles without any stay as they are
+        store.plant(&TileServer::open_free_map(), None);
+        assert!(!store.planted && store.vectors.contains_key(&id));
+        // Those read without their trees are asked for again, once
+        let server = TileServer::mapbox_streets("token");
+        store.plant(&server, None);
+        assert!(store.planted && store.vectors.is_empty());
+        store.vectors.insert(id, (Arc::new(empty()), 0));
+        store.plant(&server, None);
+        assert!(store.vectors.contains_key(&id));
+        // Another server may have none
+        store.clear_vectors();
+        store.plant(&TileServer::open_free_map(), None);
+        assert!(!store.planted);
+        // Those of tiles of their own go with any map
+        store.plant(&TileServer::open_free_map(), Some(&server));
+        assert!(store.planted);
     }
 }

@@ -281,6 +281,20 @@ impl Viewer {
         self.ctx.request_repaint();
     }
 
+    /// Whether every map shows the trees, where its vector tiles hold them
+    pub fn set_map_trees(&mut self, trees: bool) {
+        self.settings.map.trees = trees;
+        self.maps.set_trees(trees);
+        self.ctx.request_repaint();
+    }
+
+    /// Whether the buildings of every map have windows on their walls
+    pub fn set_map_windows(&mut self, windows: bool) {
+        self.settings.map.windows = windows;
+        self.maps.set_windows(windows);
+        self.ctx.request_repaint();
+    }
+
     /// Whether the buildings of every map cast shadows
     pub fn set_map_shadows(&mut self, shadows: bool) {
         self.settings.map.shadows = shadows;
@@ -312,6 +326,12 @@ impl Viewer {
     /// was made of the others is made again
     pub fn set_map_vector(&mut self, vector: Option<TileServer>) {
         self.maps.set_vector(vector);
+        self.ctx.request_repaint();
+    }
+
+    /// Takes the trees from vector tiles of their own, or without, from those of the map
+    pub fn set_map_tree_tiles(&mut self, trees: Option<TileServer>) {
+        self.maps.set_tree_tiles(trees);
         self.ctx.request_repaint();
     }
 
@@ -772,10 +792,10 @@ impl Viewer {
         self.export = export;
     }
 
-    /// Leaves the shadows of the buildings out of the maps from now on, whatever the settings say,
-    /// or not: for a small device, which they would slow down
-    pub fn leave_shadows_out(&mut self, out: bool) {
-        self.maps.leave_shadows_out(out);
+    /// Leaves the shadows of the buildings and the trees out of the maps from now on, whatever the
+    /// settings say, or not: for a small device, which they would slow down
+    pub fn keep_maps_simple(&mut self, simple: bool) {
+        self.maps.keep_simple(simple);
     }
 
     /// The timeline for a thumb on a narrow screen, on two lines

@@ -324,6 +324,9 @@ pub struct MapSources {
     pub elevation: Option<TileServer>,
     /// Vector tiles, for the map and the buildings: of OpenMapTiles' schema or Mapbox Streets'
     pub vector: Option<TileServer>,
+    /// Trees in vector tiles of their own, the points of a layer `tree`: none by default. Those
+    /// the vector tiles hold need none.
+    pub trees: Option<TileServer>,
 }
 
 impl Default for MapSources {
@@ -332,6 +335,7 @@ impl Default for MapSources {
             imagery: Some(TileServer::esri_world_imagery()),
             elevation: Some(TileServer::mapterhorn()),
             vector: Some(TileServer::open_free_map()),
+            trees: None,
         }
     }
 }
@@ -343,6 +347,7 @@ impl MapSources {
             imagery: None,
             elevation: None,
             vector: None,
+            trees: None,
         }
     }
 }
@@ -501,6 +506,7 @@ impl MapView {
             sources.elevation.clone(),
             sources.imagery.clone(),
             sources.vector.clone(),
+            sources.trees.clone(),
         );
         // In 2D until told otherwise
         scene.set_flat(true);
@@ -537,7 +543,9 @@ impl MapView {
             basemap: self.basemap(),
             projection: self.projection(),
             lighting: self.lighting(),
+            windows: self.windows(),
             shadows: self.shadows(),
+            trees: self.trees(),
             tilt: self.tilt(),
             distance: self.follow_distance(),
             padding: self.padding(),
@@ -553,7 +561,9 @@ impl MapView {
         self.set_basemap(choices.basemap);
         self.set_projection(choices.projection);
         self.set_lighting(choices.lighting);
+        self.set_windows(choices.windows);
         self.set_shadows(choices.shadows);
+        self.set_trees(choices.trees);
         self.set_tilt(choices.tilt);
         self.set_follow_distance(choices.distance);
         self.set_padding(choices.padding);
@@ -624,6 +634,15 @@ impl MapView {
         self.scene.show_buildings(shown);
     }
 
+    /// Whether the walls of the buildings have windows
+    pub fn windows(&self) -> bool {
+        self.scene.windows()
+    }
+
+    pub fn set_windows(&mut self, windows: bool) {
+        self.scene.set_windows(windows);
+    }
+
     /// Whether the buildings cast shadows, away from the light of the scene
     pub fn shadows(&self) -> bool {
         self.scene.shadows()
@@ -633,9 +652,18 @@ impl MapView {
         self.scene.set_shadows(shadows);
     }
 
-    /// Leaves the shadows out whatever was chosen, which stays as it is, or not
-    pub(super) fn leave_shadows_out(&mut self, out: bool) {
-        self.scene.leave_shadows_out(out);
+    /// Whether the trees show, where the vector tiles hold them
+    pub fn trees(&self) -> bool {
+        self.scene.trees()
+    }
+
+    pub fn set_trees(&mut self, trees: bool) {
+        self.scene.set_trees(trees);
+    }
+
+    /// Leaves the shadows and the trees out whatever was chosen, which stays as it is, or not
+    pub(super) fn keep_simple(&mut self, simple: bool) {
+        self.scene.keep_simple(simple);
     }
 
     /// What the land is painted with
@@ -726,6 +754,11 @@ impl MapView {
     /// leaves out the buildings and the map
     pub fn set_vector(&mut self, vector: Option<TileServer>) {
         self.scene.set_vector(vector);
+    }
+
+    /// Takes the trees from tiles of their own, or from the vector tiles
+    pub fn set_tree_tiles(&mut self, trees: Option<TileServer>) {
+        self.scene.set_tree_tiles(trees);
     }
 
     /// To 3D or back to 2D, the camera going from one to the other

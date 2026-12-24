@@ -36,7 +36,7 @@ use crate::globe::Globe;
 use crate::labels::{self, Labels, Lettering, Names};
 use crate::platform::Platform;
 use crate::server::TileServer;
-use crate::store::{Skin, Sources, Store};
+use crate::store::{Planting, Skin, Sources, Store};
 use crate::tiles::Sight;
 use crate::vector::style::Palette;
 
@@ -79,6 +79,9 @@ pub struct Servers {
     pub elevation: Option<TileServer>,
     pub imagery: Option<TileServer>,
     pub vector: Option<TileServer>,
+    /// Trees in vector tiles of their own, the points of a layer `tree`: in place of those the
+    /// vector tiles may hold
+    pub trees: Option<TileServer>,
 }
 
 /// Where a view is on its host's surface
@@ -197,6 +200,13 @@ impl View {
         }
     }
 
+    pub fn set_trees(&mut self, trees: Option<TileServer>) {
+        if trees != self.servers.trees {
+            self.servers.trees = trees;
+            self.store.clear_trees();
+        }
+    }
+
     /// Paints the land as a map in a palette, where the view has vector tiles to paint it
     /// from; none drapes the imagery on it
     pub fn paint(&mut self, map: Option<Palette>) {
@@ -234,6 +244,7 @@ impl View {
             .filter(|_| !map)
             .chain(self.servers.elevation.iter())
             .chain(vector)
+            .chain(self.servers.trees.iter().filter(|_| self.store.has_trees()))
             .collect()
     }
 
@@ -442,6 +453,9 @@ impl View {
     /// turns into Mercator as the view nears zoom 12. Over a map, its names, each over its
     /// place.
     pub fn frame(&mut self, style: Style) -> Option<Drawn> {
+        if let (true, Some(vector)) = (style.trees, &self.servers.vector) {
+            self.store.plant(vector, self.servers.trees.as_ref());
+        }
         let store = &self.store;
         let camera = self.rig.end(&|world| store.land_at(world))?;
         let (local, gestures) = (self.rig.local(), self.rig.gestures());
@@ -503,8 +517,17 @@ impl View {
         if let (Some(vector), true) = (&self.servers.vector, self.buildings && self.buildings_near)
         {
             profiling::scope!("buildings");
-            self.store
-                .raise(&local, &camera, vector, self.servers.elevation.as_ref());
+            self.store.raise(
+                &local,
+                &camera,
+                vector,
+                self.servers.elevation.as_ref(),
+                style.trees.then_some(Planting {
+                    trees: self.servers.trees.as_ref(),
+                    // The map has colors of its own
+                    imagery: self.servers.imagery.as_ref().filter(|_| map.is_none()),
+                }),
+            );
         }
         let names = map.map(|palette| {
             profiling::scope!("labels");
@@ -536,7 +559,7 @@ impl View {
             buildings: self
                 .store
                 .standing()
-                .filter(|built| !built.buildings.mesh.indices.is_empty())
+                .filter(|built| !built.buildings.is_empty())
                 .map(|built| {
                     let risen = rise(built.risen.min(self.risen));
                     (built.buildings.clone(), risen)
@@ -578,7 +601,9 @@ mod tests {
             sky: None,
             ground: [10, 10, 10, 255],
             light: crate::light::Light::default(),
+            windows: true,
             shadows: true,
+            trees: true,
         }
     }
 
@@ -697,6 +722,7 @@ mod tests {
             elevation: server(),
             imagery: server(),
             vector: server(),
+            trees: None,
         };
         let mut view = view(servers);
         assert_eq!(view.painted(), None);

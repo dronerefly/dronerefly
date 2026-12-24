@@ -163,6 +163,14 @@ impl Palette {
         }
     }
 
+    /// The crowns of the trees that stand on the map
+    pub fn crowns(self) -> [u8; 4] {
+        match self {
+            Palette::Light => rgb(0xa6c996),
+            Palette::Dark => rgb(0x2b463a),
+        }
+    }
+
     /// The names on the map and what is around their letters, for the water's names and the
     /// others
     pub fn label(self, water: bool) -> ([u8; 4], [u8; 4]) {

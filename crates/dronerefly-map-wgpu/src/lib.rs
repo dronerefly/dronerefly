@@ -11,6 +11,7 @@ mod gpu;
 mod map;
 mod names;
 mod pipelines;
+mod trees;
 mod view;
 
 use dronerefly_map::Frame;
@@ -100,8 +101,11 @@ pub struct Renderer {
     line: [wgpu::RenderPipeline; 2],
     /// The buildings, opaque: a line shows faintly where they hide it
     buildings: wgpu::RenderPipeline,
-    /// The depth of the buildings from the light, for the shadows they cast
+    /// The depth of the buildings from the light, for the shadows they cast, and of the trees
     caster: wgpu::RenderPipeline,
+    tree_caster: wgpu::RenderPipeline,
+    trees: wgpu::RenderPipeline,
+    tree_shapes: trees::Shapes,
     /// The shade of the buildings on the ground: how much light it leaves, in the image's
     /// alpha, then the land darkened by it
     shade: wgpu::RenderPipeline,

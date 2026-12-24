@@ -65,6 +65,8 @@ pub(super) struct BuildingsGpu {
     pub(super) mesh: Buffers,
     /// Their shade on the ground
     pub(super) shade: Buffers,
+    /// Their trees, an instance each; none without any
+    pub(super) trees: Option<wgpu::Buffer>,
     pub(super) slot: Slot,
 }
 
@@ -452,6 +454,7 @@ impl View {
                         of: buildings.clone(),
                         mesh: Buffers::of(device, &buildings.mesh),
                         shade: Buffers::of(device, &buildings.shade),
+                        trees: super::trees::instances(device, &buildings.trees),
                         slot: renderer.slot(device),
                     },
                 },

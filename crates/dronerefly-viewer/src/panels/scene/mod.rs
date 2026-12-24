@@ -113,9 +113,13 @@ pub struct SceneView {
     models: Look,
     /// The light the user chose, and the light it gave in the last frame
     lighting: Lighting,
-    /// The shadows the buildings cast, as chosen, and whether the host leaves them out all the same
+    /// Whether the walls of the buildings have windows
+    windows: bool,
+    /// The shadows the buildings cast and the trees, as chosen, and whether the host leaves them
+    /// out all the same
     shadows: bool,
-    unshadowed: bool,
+    trees: bool,
+    simple: bool,
     light: Light,
 }
 
@@ -125,12 +129,14 @@ impl SceneView {
         elevation: Option<TileServer>,
         imagery: Option<TileServer>,
         vector: Option<TileServer>,
+        trees: Option<TileServer>,
     ) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let servers = Servers {
             elevation,
             imagery,
             vector,
+            trees,
         };
         let platform = platform::ViewerPlatform::of(ctx);
         let mut view = SceneView {
@@ -148,8 +154,10 @@ impl SceneView {
             models: Look::new(look::colors(), Airframe::Quad),
             curtained: 1.0,
             lighting: Lighting::default(),
+            windows: true,
             shadows: true,
-            unshadowed: false,
+            trees: true,
+            simple: false,
             light: Light::default(),
         };
         view.paint();
@@ -177,6 +185,15 @@ impl SceneView {
         self.lighting = lighting;
     }
 
+    /// Whether the walls of the buildings have windows
+    pub(super) fn windows(&self) -> bool {
+        self.windows
+    }
+
+    pub(super) fn set_windows(&mut self, windows: bool) {
+        self.windows = windows;
+    }
+
     /// Whether the buildings cast shadows
     pub(super) fn shadows(&self) -> bool {
         self.shadows
@@ -186,14 +203,23 @@ impl SceneView {
         self.shadows = shadows;
     }
 
-    #[cfg(test)]
-    pub(super) fn leaves_shadows_out(&self) -> bool {
-        self.unshadowed
+    /// Whether the trees show, where the vector tiles hold them
+    pub(super) fn trees(&self) -> bool {
+        self.trees
     }
 
-    /// Leaves the shadows out whatever was chosen, or not
-    pub(super) fn leave_shadows_out(&mut self, out: bool) {
-        self.unshadowed = out;
+    pub(super) fn set_trees(&mut self, trees: bool) {
+        self.trees = trees;
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_simple(&self) -> bool {
+        self.simple
+    }
+
+    /// Leaves the shadows and the trees out whatever was chosen, or not
+    pub(super) fn keep_simple(&mut self, simple: bool) {
+        self.simple = simple;
     }
 
     /// Whether the land is light: a map by day. The imagery is dark and busy, and so is a map
@@ -348,6 +374,10 @@ impl SceneView {
     /// Other vector tiles, or none: the map and the buildings made of them again as they come
     pub(super) fn set_vector(&mut self, vector: Option<TileServer>) {
         self.map.set_vector(vector);
+    }
+
+    pub(super) fn set_tree_tiles(&mut self, trees: Option<TileServer>) {
+        self.map.set_trees(trees);
     }
 
     /// Whether the ground of the flight, tiles or buildings are on their way
@@ -602,17 +632,27 @@ fn draw(
         pose.position = local.place(&track.origin).apply(pose.position);
         pose
     });
+    // Where its cameras are: on it, else where its track starts or ends, or they would stay where
+    // the last flight left them
+    let carrier = aircraft.or_else(|| {
+        let (flight, track) = flown?;
+        let mut pose = flight.carrier(view.map.store(), track, input.playhead)?;
+        pose.position = local.place(&track.origin).apply(pose.position);
+        Some(pose)
+    });
     // The camera's viewpoint: the user's; the aircraft, which it follows and turns with;
     // the aircraft's own camera, never under the land; or the pilot's eyes on the aircraft
     let viewpoint = match view.mode {
         MapCamera::Free => Viewpoint::Free,
+        // Nothing to follow in a flight without a position: the user moves the camera
+        _ if flight.is_none() => Viewpoint::Free,
         MapCamera::Follow => Viewpoint::Follow {
             id: 0,
-            at: aircraft.map(|pose| pose.followed()),
+            at: carrier.map(|pose| pose.followed()),
         },
         MapCamera::Fpv => Viewpoint::Eyes {
             id: AIRCRAFT_EYES,
-            at: aircraft.map(|pose| {
+            at: carrier.map(|pose| {
                 let [east, north, _] = pose.position;
                 pose.camera(land_under(
                     view.map.store(),
@@ -623,7 +663,7 @@ fn draw(
         },
         MapCamera::Pilot => Viewpoint::Eyes {
             id: PILOT_EYES,
-            at: flown.zip(aircraft).and_then(|((flight, track), pose)| {
+            at: flown.zip(carrier).and_then(|((flight, track), pose)| {
                 let eye = flight.pilot(view.map.store(), track)?;
                 Some(pose.seen_from(local.place(&track.origin).apply(eye)))
             }),
@@ -665,7 +705,12 @@ fn draw(
     view.light = look::light(view.lighting, input.flight.map(|f| &**f), input.playhead);
     view.paint();
     let map = view.map.painted();
-    let mut style = look::style(view.light, view.shadows && !view.unshadowed);
+    let mut style = look::style(
+        view.light,
+        view.windows,
+        view.shadows && !view.simple,
+        view.trees && !view.simple,
+    );
     if map.is_none() {
         style.sky = Some(look::sky(pixels_per_point));
     }
@@ -934,7 +979,7 @@ mod tests {
     use super::*;
 
     fn view() -> SceneView {
-        SceneView::new(&egui::Context::default(), None, None, None)
+        SceneView::new(&egui::Context::default(), None, None, None, None)
     }
 
     #[test]

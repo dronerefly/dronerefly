@@ -4,6 +4,7 @@
 //! viewer's own. DJI API key: what opens the encrypted logs, on the desktop only.
 
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
+use serde::{Deserialize, Serialize};
 
 use crate::dialogs;
 use crate::platform::key::{self, Stored};
@@ -75,6 +76,8 @@ pub struct Settings {
     /// The Mapbox token, kept between launches: the map is Mapbox's with it, the viewer's own
     /// without
     pub mapbox: Option<String>,
+    /// What it is used for
+    pub layers: Layers,
     /// The token being typed
     pub token_draft: String,
     /// Whether a tile is being fetched with the token typed, before it is kept
@@ -83,23 +86,50 @@ pub struct Settings {
     pub problem: Option<String>,
 }
 
-impl Settings {
-    /// Where the map's tiles come from: Mapbox with a token, the viewer's own without
-    pub fn map_sources(&self) -> MapSources {
-        self.mapbox
-            .as_deref()
-            .map_or_else(MapSources::default, mapbox_sources)
+/// What of the map is Mapbox's with a token, the viewer's own else. The trees are only Mapbox's:
+/// they show or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layers {
+    pub satellite: bool,
+    /// The map and the buildings
+    pub map: bool,
+}
+
+impl Default for Layers {
+    fn default() -> Self {
+        Layers {
+            satellite: true,
+            map: true,
+        }
     }
 }
 
-/// Mapbox's imagery, and its vector tiles for the map and the buildings; the viewer's own
-/// elevation, sharper
-pub fn mapbox_sources(token: &str) -> MapSources {
-    MapSources {
-        imagery: Some(TileServer::mapbox_satellite(token)),
-        vector: Some(TileServer::mapbox_streets(token)),
-        ..MapSources::default()
+impl Settings {
+    /// Where the map's tiles come from: Mapbox with a token, for what was chosen, the viewer's
+    /// own else
+    pub fn map_sources(&self) -> MapSources {
+        self.mapbox
+            .as_deref()
+            .map_or_else(MapSources::default, |token| {
+                mapbox_sources(token, self.layers)
+            })
     }
+}
+
+/// Mapbox's imagery, and its vector tiles for the map, the buildings and the trees, or for the
+/// trees alone; the viewer's own elevation, sharper
+pub fn mapbox_sources(token: &str, layers: Layers) -> MapSources {
+    let mut sources = MapSources::default();
+    if layers.satellite {
+        sources.imagery = Some(TileServer::mapbox_satellite(token));
+    }
+    if layers.map {
+        sources.vector = Some(TileServer::mapbox_streets(token));
+    } else {
+        sources.trees = Some(TileServer::mapbox_trees(token));
+    }
+    sources
 }
 
 /// A token as typed: one word
@@ -146,6 +176,8 @@ pub enum Action {
     CheckToken(String),
     /// Back to the viewer's own imagery
     RemoveToken,
+    /// What the Mapbox token is used for changed
+    ChooseLayers,
 }
 
 const DEVELOPER: &str = "https://developer.dji.com/user";
@@ -159,8 +191,12 @@ pub struct Values<'a> {
     pub theme: &'a mut theme::Choice,
     /// How the map draws the world far out
     pub projection: &'a mut Projection,
+    /// The windows on the buildings of the map
+    pub windows: &'a mut bool,
     /// The shadows the buildings cast on the map
     pub shadows: &'a mut bool,
+    /// The trees on the map, with a Mapbox token
+    pub trees: &'a mut bool,
     /// The parts over the map named on hover
     pub hints: &'a mut bool,
     /// The serial numbers shown only by their ends, and left out of the exports
@@ -204,32 +240,38 @@ pub fn ui(settings: &mut Settings, values: Values<'_>, ctx: &egui::Context) -> O
                 .id_salt(("settings page", settings.page))
                 .auto_shrink(false)
                 .show(&mut body_ui, |ui| {
-                    Frame::new()
-                        .inner_margin(Margin::same(dialogs::MARGIN as i8))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            let chosen = match settings.page {
-                                Page::General => general(
-                                    ui,
-                                    values.units,
-                                    values.theme,
-                                    values.stick_mode,
-                                    values.hide_serials,
-                                    values.export_images,
-                                ),
-                                Page::Map => map(
-                                    ui,
-                                    settings,
-                                    values.projection,
-                                    values.shadows,
-                                    values.hints,
-                                ),
-                                Page::Key => key_page(ui, settings, values.key, values.busy),
-                            };
-                            if chosen.is_some() {
-                                action = chosen;
-                            }
-                        });
+                    // Each page's parts are its own: by their place alone, a switch would take the
+                    // state of the one there on the page before, and slide from it
+                    ui.push_id(settings.page, |ui| {
+                        Frame::new()
+                            .inner_margin(Margin::same(dialogs::MARGIN as i8))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                let chosen = match settings.page {
+                                    Page::General => general(
+                                        ui,
+                                        values.units,
+                                        values.theme,
+                                        values.stick_mode,
+                                        values.hide_serials,
+                                        values.export_images,
+                                    ),
+                                    Page::Map => map(
+                                        ui,
+                                        settings,
+                                        values.projection,
+                                        values.windows,
+                                        values.shadows,
+                                        values.trees,
+                                        values.hints,
+                                    ),
+                                    Page::Key => key_page(ui, settings, values.key, values.busy),
+                                };
+                                if chosen.is_some() {
+                                    action = chosen;
+                                }
+                            });
+                    });
                 });
         });
     if response.should_close() {
@@ -401,14 +443,16 @@ fn general(
     action
 }
 
-/// The world far out, the shadows, the hints, and the Mapbox token: with it, the map is Mapbox's; without,
+/// The world far out, the windows, the shadows, the hints, and the Mapbox token: with it, the map is Mapbox's; without,
 /// the viewer's own. A token typed is kept once a tile came with it; once kept, only its removal
 /// shows the field again.
 fn map(
     ui: &mut Ui,
     settings: &mut Settings,
     projection: &mut Projection,
+    windows: &mut bool,
     shadows: &mut bool,
+    trees: &mut bool,
     hints: &mut bool,
 ) -> Option<Action> {
     let mut action = None;
@@ -430,6 +474,17 @@ fn map(
         );
     });
     group(ui, "Buildings", |ui| {
+        row(
+            ui,
+            "Windows",
+            "Drawn on the walls of the buildings in 3D, some of them lit at night.",
+            |ui| {
+                if widgets::switch(ui, *windows, "Windows", 18.0) {
+                    *windows = !*windows;
+                }
+            },
+        );
+        gap(ui);
         row(
             ui,
             "Shadows",
@@ -456,7 +511,7 @@ fn map(
     group(ui, "Mapbox", |ui| {
         ui.label(
             egui::RichText::new(
-                "Use your own Mapbox access token for better imagery and buildings.",
+                "Use your own Mapbox access token for better imagery and buildings, and for trees.",
             )
             .color(theme::ink_2()),
         );
@@ -465,6 +520,39 @@ fn map(
             if set_line(ui, "Mapbox token set", Some("Remove")) {
                 action = Some(Action::RemoveToken);
             }
+            line(ui);
+            let before = settings.layers;
+            let layers = &mut settings.layers;
+            row(ui, "Satellite", "The imagery from Mapbox.", |ui| {
+                if widgets::switch(ui, layers.satellite, "Satellite", 18.0) {
+                    layers.satellite = !layers.satellite;
+                }
+            });
+            gap(ui);
+            row(
+                ui,
+                "Map and buildings",
+                "The map and the buildings in 3D from Mapbox.",
+                |ui| {
+                    if widgets::switch(ui, layers.map, "Map and buildings", 18.0) {
+                        layers.map = !layers.map;
+                    }
+                },
+            );
+            if settings.layers != before {
+                action = Some(Action::ChooseLayers);
+            }
+            gap(ui);
+            row(
+                ui,
+                "Trees",
+                "In 3D, in the streets and the woods, only from Mapbox. Turn them off if the map is slow.",
+                |ui| {
+                    if widgets::switch(ui, *trees, "Trees", 18.0) {
+                        *trees = !*trees;
+                    }
+                },
+            );
             return;
         }
         let label = if settings.checking {
@@ -561,6 +649,18 @@ fn group(ui: &mut Ui, name: &str, add_contents: impl FnOnce(&mut Ui)) {
 /// The room between the rows of a card
 fn gap(ui: &mut Ui) {
     ui.add_space(14.0);
+}
+
+/// A line across a card, between what it holds and its settings
+fn line(ui: &mut Ui) {
+    gap(ui);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().hline(
+        rect.x_range(),
+        rect.center().y,
+        Stroke::new(1.0, theme::line()),
+    );
+    gap(ui);
 }
 
 /// A setting on a line: its name and what it does on the left, its control on the right
@@ -700,7 +800,9 @@ mod tests {
                     units: &mut Units::default(),
                     theme: &mut theme::Choice::Dark,
                     projection: &mut Projection::default(),
+                    windows: &mut true,
                     shadows: &mut true,
+                    trees: &mut true,
                     hints: &mut true,
                     hide_serials: &mut false,
                     export_images: &mut true,
@@ -736,6 +838,53 @@ mod tests {
     }
 
     #[test]
+    fn a_switch_takes_nothing_from_another_page() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx, &theme::Palettes::default(), theme::Choice::Dark);
+        let mut settings = Settings {
+            open: true,
+            ..Settings::default()
+        };
+        let mut switches = |page: Page| {
+            settings.page = page;
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, SIZE * 2.0)),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    let values = Values {
+                        key: &KeyState::Missing,
+                        units: &mut Units::default(),
+                        theme: &mut theme::Choice::Dark,
+                        projection: &mut Projection::default(),
+                        windows: &mut true,
+                        shadows: &mut true,
+                        trees: &mut true,
+                        hints: &mut true,
+                        hide_serials: &mut false,
+                        export_images: &mut true,
+                        stick_mode: &mut StickMode::default(),
+                        busy: false,
+                    };
+                    super::ui(&mut settings, values, ui.ctx());
+                });
+                output.textures_delta.clear();
+            }
+            ctx.viewport(|viewport| {
+                (viewport.prev_pass.widgets.layers())
+                    .flat_map(|(_, widgets)| widgets)
+                    .filter(|widget| (widget.rect.size() - Vec2::new(32.4, 18.0)).length() < 0.5)
+                    .map(|widget| widget.id)
+                    .collect::<Vec<_>>()
+            })
+        };
+        let (general, map) = (switches(Page::General), switches(Page::Map));
+        assert!(!general.is_empty() && !map.is_empty());
+        assert!(general.iter().all(|id| !map.contains(id)));
+    }
+
+    #[test]
     fn a_server_is_credited_to_its_host() {
         assert_eq!(
             host_of("https://tiles.example.org/{z}/{x}/{y}.jpg"),
@@ -755,5 +904,16 @@ mod tests {
         assert_eq!(mapbox.vector, Some(TileServer::mapbox_streets("pk.abc")));
         assert_eq!(mapbox.elevation, MapSources::default().elevation);
         assert_eq!(mapbox.imagery, Some(TileServer::mapbox_satellite("pk.abc")));
+        // The trees come with its map
+        assert_eq!(mapbox.trees, None);
+        // The trees alone: the rest is the viewer's own
+        settings.layers = Layers {
+            satellite: false,
+            map: false,
+        };
+        let trees = settings.map_sources();
+        assert_eq!(trees.trees, Some(TileServer::mapbox_trees("pk.abc")));
+        let own = MapSources::default();
+        assert_eq!((trees.imagery, trees.vector), (own.imagery, own.vector));
     }
 }

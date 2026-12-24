@@ -58,6 +58,8 @@ pub enum Kind {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Feature<'a> {
+    /// Its number in its tileset; 0 without one
+    pub id: u64,
     pub kind: Kind,
     /// Pairs of indices into the layer's keys and values
     tags: &'a [u8],
@@ -154,12 +156,14 @@ impl<'a> Feature<'a> {
     fn parse(bytes: &'a [u8]) -> Option<Feature<'a>> {
         let mut reader = Reader::new(bytes);
         let mut feature = Feature {
+            id: 0,
             kind: Kind::Unknown,
             tags: &[],
             geometry: &[],
         };
         while let Some((field, wire)) = reader.key()? {
             match (field, wire) {
+                (1, VARINT) => feature.id = reader.varint()?,
                 (2, LENGTH) => feature.tags = reader.bytes()?,
                 (3, VARINT) => {
                     feature.kind = match reader.varint()? {
@@ -582,6 +586,7 @@ mod tests {
         }
         // A command that announces more points than its bytes hold
         let feature = Feature {
+            id: 0,
             kind: Kind::Line,
             tags: &[],
             geometry: &[0xf9, 0xff, 0xff, 0xff, 0x0f, 2, 2],

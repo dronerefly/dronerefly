@@ -147,6 +147,10 @@ impl TileSchema for MapboxStreets {
         }
     }
 
+    fn wooded(layer: &Layer, keys: &Keys, feature: &Feature) -> bool {
+        feature.text(layer, keys.class) != Some("scrub")
+    }
+
     fn name<'a>(layer: &Layer<'a>, keys: &Keys, feature: &Feature<'a>) -> Option<&'a str> {
         let name = feature.text(layer, keys.name);
         if feature.text(layer, keys.script) == Some("Latin") {

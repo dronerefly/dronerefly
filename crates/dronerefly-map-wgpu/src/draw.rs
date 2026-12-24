@@ -31,6 +31,10 @@ const AIR_FROM: (f32, f32) = (8_000.0, 24_000.0);
 /// slopes too
 const NEAR_OF_HEIGHT: f32 = 0.5;
 
+/// The trees' crowns over the imagery, in sRGB: as dark as trees seen from the air, a little
+/// lighter to tell them from those of the image
+const CROWNS: [u8; 4] = [0x6f, 0x8a, 0x58, 0xff];
+
 /// How pale a ghost is, from 0 in its colors to 1 gray
 const GHOST_PALE: f32 = 0.6;
 
@@ -334,6 +338,7 @@ impl Renderer {
         } else {
             [back[0] * c35 + left[0] * s35, back[1] * c35 + left[1] * s35]
         };
+        let fade = super::trees::fade(frame);
         // How far each set has risen, in the light's last value
         for (gpu, (buildings, risen)) in view.buildings.iter().zip(&frame.buildings) {
             // On a map, in its color
@@ -351,6 +356,14 @@ impl Renderer {
             if frame.map.is_some() {
                 lit.ambient[3] = 1.0;
             }
+            // For their trees: how they fade, the way to the light, and the crowns' color
+            lit.clip = fade;
+            // The last value is the buildings': 1 with windows on their walls
+            let windows = if frame.style.windows { 1.0 } else { 0.0 };
+            lit.skin = [sun[0], sun[1], sun[2], windows];
+            lit.tile = linear(frame.map.map_or(CROWNS, |palette| palette.crowns()));
+            // Over the imagery, in its colors where they are known
+            lit.tile[3] = if frame.map.is_some() { 0.0 } else { 1.0 };
             write(&gpu.slot, lit);
         }
         // The models, each layer in a frame of its own: moved into the camera's, on the globe
@@ -763,6 +776,22 @@ impl Renderer {
             if *risen > 0.0 {
                 pass.set_bind_group(0, &gpu.slot.group, &[]);
                 gpu.mesh.draw(&mut pass, u32::MAX);
+            }
+        }
+        if fade[3] > 0.0 {
+            let sight = super::trees::Sight {
+                view_proj: &view_proj,
+                globe: frame.globe > 0.0,
+                target: middle,
+                fade,
+            };
+            pass.set_pipeline(&self.trees);
+            for (gpu, (buildings, risen)) in view.buildings.iter().zip(&frame.buildings) {
+                if *risen > 0.0 && gpu.trees.is_some() {
+                    pass.set_bind_group(0, &gpu.slot.group, &[]);
+                    let placed = from_eye(&buildings.origin);
+                    self.draw_trees(&mut pass, gpu, &placed, &sight);
+                }
             }
         }
         // The lines where the buildings or the terrain hide them

@@ -5,18 +5,28 @@ use dronerefly_viewer::panels::map::{MapSources, TileServer};
 use super::screenshot::Screenshot;
 use super::{Done, ViewerApp};
 use crate::content::State;
+use crate::dialogs::settings::Layers;
 use crate::platform::files;
 use crate::workspaces::{Tab, Workspaces};
 
+/// What the Mapbox token is used for: `VIEWER_MAPBOX_LAYERS`, the names of `satellite` and `map`,
+/// or neither for the trees alone
+pub fn layers(kept: Layers) -> Layers {
+    std::env::var("VIEWER_MAPBOX_LAYERS").map_or(kept, |names| Layers {
+        satellite: names.contains("satellite"),
+        map: names.contains("map"),
+    })
+}
+
 /// The map's tiles the environment asks for at launch: `VIEWER_MAP=none` for none, as a host
 /// that makes no outside request, and `VIEWER_IMAGERY` for an imagery server's URL
-pub fn map(mut map: MapSources) -> MapSources {
+pub fn map(mut map: MapSources, layers: Layers) -> MapSources {
     if std::env::var("VIEWER_MAP").as_deref() == Ok("none") {
         return MapSources::none();
     }
     // A Mapbox token, as one set in the settings
     if let Ok(token) = std::env::var("VIEWER_MAPBOX") {
-        map = crate::dialogs::settings::mapbox_sources(&token);
+        map = crate::dialogs::settings::mapbox_sources(&token, layers);
     }
     if let Ok(url) = std::env::var("VIEWER_IMAGERY") {
         map.imagery = Some(TileServer::new(
@@ -60,6 +70,14 @@ pub fn state(mut state: State) -> State {
         } else {
             dronerefly_viewer::panels::map::Projection::Globe
         };
+    }
+    // Whether the trees show, with a Mapbox token
+    if let Some(trees) = var_os("VIEWER_TREES") {
+        state.map_trees = trees != "0";
+    }
+    // Whether the buildings have windows
+    if let Some(windows) = var_os("VIEWER_BUILDING_WINDOWS") {
+        state.map_windows = windows != "0";
     }
     // Whether the buildings cast shadows
     if let Some(shadows) = var_os("VIEWER_SHADOWS") {

@@ -38,8 +38,12 @@ export interface Settings {
   /** "metric" by default: meters and m/s; "kmh": meters and km/h; "imperial": feet, mph, °F */
   units: "metric" | "kmh" | "imperial";
   /** Where the map's tiles come from. One set to null makes no request, one left out is ours.
-   * `imagery` is the photo of the style "satellite"; `vector` the style "map" and the buildings. */
-  tiles: { imagery?: TileServer | null; vector?: TileServer | null };
+   * `imagery` is the photo of the style "satellite"; `vector` the style "map" and the buildings.
+   * `trees` adds trees in 3D, none by default: vector tiles with a layer `tree`, a point for each
+   * tree, as Mapbox's tileset `mapbox.mapbox-models-v1`. The woods of `vector` are then filled too.
+   * Conifers are those whose `leaf_type` is "needleleaved".
+   * Set its `minZoom` and `maxZoom` to the zooms it has: 15 and 16 for that one. */
+  tiles: { imagery?: TileServer | null; vector?: TileServer | null; trees?: TileServer | null };
   /** Serial numbers shown only by their ends. False by default. */
   hideSerials: boolean;
   /** Which axes each stick of the remote moves, in the sticks shown. "mode2" by default: yaw and
@@ -220,8 +224,12 @@ export type ColorBy = "speed" | "height" | "agl" | "distance" | "battery" | "sig
 
 export type MapScene = {
   buildings?: boolean;
+  /** Drawn on the walls of the buildings in 3D, some lit at night. True by default. */
+  windows?: boolean;
   /** Cast by the buildings in 3D, by the light of `lighting`: to turn off on small devices */
   shadows?: boolean;
+  /** In 3D, from `tiles.trees`: to turn off on small devices. True by default. */
+  trees?: boolean;
   /** The camera at the playhead, and whether it records */
   camera?: boolean;
   photos?: boolean;
@@ -498,6 +506,8 @@ export interface TileServer {
   tileSize?: number;
   /** 19 by default */
   maxZoom?: number;
+  /** For `tiles.trees`: the first zoom the server has, 0 by default */
+  minZoom?: number;
   /** For vector tiles: "openmaptiles" by default */
   schema?: "openmaptiles" | "mapboxStreets";
 }

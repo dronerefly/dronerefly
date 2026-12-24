@@ -10,6 +10,7 @@ use dronerefly_map::land::GridVertex;
 use dronerefly_map::line::{CurtainVertex, LineVertex};
 use dronerefly_map::mesh::SolidVertex;
 use dronerefly_map::stars::StarInstance;
+use dronerefly_map::trees::{Tree, TreeVertex};
 
 impl Renderer {
     /// The pipelines for frames of `target` format, the host's
@@ -275,32 +276,77 @@ impl Renderer {
         };
         let casing = lines(false, wgpu::CompareFunction::LessEqual);
         let line = lines(true, wgpu::CompareFunction::LessEqual);
+        // A tree of the shape's vertices, each of its instances after them
+        let tree_attributes = attributes(&[Float32x3, Float32x3, Float32]);
+        let tree_instance: Vec<wgpu::VertexAttribute> =
+            attributes(&[Float32x3, Float32x4, Unorm8x4, Float32])
+                .into_iter()
+                .map(|a| wgpu::VertexAttribute {
+                    shader_location: a.shader_location + 3,
+                    ..a
+                })
+                .collect();
+        let tree_stride = std::mem::size_of::<Tree>() as u64;
         // Both sides of the walls: a part raised above the ground has no floor to hold the light
-        let caster = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("dronerefly-map shadows"),
-            layout: Some(&caster_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_caster"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<BuildingVertex>() as u64,
+        let casters = |vertex: &str, buffers: &[Option<wgpu::VertexBufferLayout>]| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("dronerefly-map shadows"),
+                layout: Some(&caster_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(vertex),
+                    compilation_options: Default::default(),
+                    buffers,
+                },
+                fragment: None,
+                primitive: Default::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let caster = casters(
+            "vs_caster",
+            &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<BuildingVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &building_attributes,
+            })],
+        );
+        let tree_caster = casters(
+            "vs_tree_caster",
+            &[
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<TreeVertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &building_attributes,
-                })],
-            },
-            fragment: None,
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
+                    attributes: &tree_attributes,
+                }),
+                Some(wgpu::VertexBufferLayout {
+                    array_stride: tree_stride,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &tree_instance,
+                }),
+            ],
+        );
+        let trees = pipeline(Spec {
+            layout: &building_layout,
+            vertex: "vs_tree",
+            fragment: "fs_tree",
+            attributes: &tree_attributes,
+            stride: std::mem::size_of::<TreeVertex>() as u64,
+            blend: None,
+            depth_write: true,
+            cull: Some(wgpu::Face::Back),
+            compare: wgpu::CompareFunction::LessEqual,
+            write: wgpu::ColorWrites::ALL,
+            instance: Some((&tree_instance, tree_stride)),
         });
         let buildings = pipeline(Spec {
             layout: &building_layout,
@@ -674,6 +720,9 @@ impl Renderer {
             line,
             buildings,
             caster,
+            tree_caster,
+            trees,
+            tree_shapes: super::trees::Shapes::new(device),
             shade,
             shaded,
             hidden,

@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 use crate::geo::TileId;
 use crate::vector::schema::Schema;
 
+/// Mapbox's tileset of the trees, asked for in the same tiles as its map
+const MAPBOX_TREES: &str = "mapbox.mapbox-models-v1";
+
 /// A server of map tiles, and the credit its terms ask for
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TileServer {
@@ -18,6 +21,9 @@ pub struct TileServer {
     pub tile_size: u32,
     #[serde(default = "TileServer::default_zoom")]
     pub max_zoom: u8,
+    /// The first zoom it has: for trees in tiles of their own, which may come near only
+    #[serde(default)]
+    pub min_zoom: u8,
     /// For vector tiles: the schema of their layers
     #[serde(default)]
     pub schema: Schema,
@@ -40,6 +46,7 @@ impl TileServer {
             credit_url: String::new(),
             tile_size: Self::default_size(),
             max_zoom: Self::default_zoom(),
+            min_zoom: 0,
             schema: Schema::default(),
         }
     }
@@ -53,24 +60,44 @@ impl TileServer {
             credit_url: "https://openfreemap.org".into(),
             tile_size: 512,
             max_zoom: 14,
+            min_zoom: 0,
             schema: Schema::OpenMapTiles,
         }
     }
 
     /// Vector tiles of Mapbox Streets v8, with the public token of the user's Mapbox account:
     /// all the buildings from zoom 16, with those of Microsoft's footprints where OpenStreetMap
-    /// has none
+    /// has none, and the trees
     pub fn mapbox_streets(token: &str) -> Self {
         TileServer {
             url: format!(
-                "https://api.mapbox.com/v4/mapbox.mapbox-streets-v8/{{z}}/{{x}}/{{y}}.mvt?access_token={token}"
+                "https://api.mapbox.com/v4/mapbox.mapbox-streets-v8,{MAPBOX_TREES}/{{z}}/{{x}}/{{y}}.mvt?access_token={token}"
             ),
             credit: "© Mapbox © OpenStreetMap".into(),
             credit_url: "https://www.mapbox.com/about/maps/".into(),
             tile_size: 512,
             max_zoom: 16,
+            min_zoom: 0,
             schema: Schema::MapboxStreets,
         }
+    }
+
+    /// The trees of Mapbox alone, to go with another map, with the public token of the user's
+    /// Mapbox account
+    pub fn mapbox_trees(token: &str) -> Self {
+        TileServer {
+            url: format!(
+                "https://api.mapbox.com/v4/{MAPBOX_TREES}/{{z}}/{{x}}/{{y}}.mvt?access_token={token}"
+            ),
+            max_zoom: 16,
+            min_zoom: 15,
+            ..Self::mapbox_streets(token)
+        }
+    }
+
+    /// Whether its tiles hold trees, one by one
+    pub fn has_trees(&self) -> bool {
+        self.schema == Schema::MapboxStreets && self.url.contains(MAPBOX_TREES)
     }
 
     /// Elevation in Terrarium's encoding, by Mapterhorn
@@ -83,6 +110,7 @@ impl TileServer {
             // Only some places, the Alps for example; where a tile is missing, a lower zoom
             // level's is drawn instead
             max_zoom: 17,
+            min_zoom: 0,
             schema: Schema::default(),
         }
     }
@@ -97,6 +125,7 @@ impl TileServer {
             credit_url: "https://www.esri.com/en-us/legal/terms/full-master-agreement".into(),
             tile_size: 256,
             max_zoom: 19,
+            min_zoom: 0,
             schema: Schema::default(),
         }
     }
@@ -112,6 +141,7 @@ impl TileServer {
             credit_url: "https://www.mapbox.com/about/maps/".into(),
             tile_size: 512,
             max_zoom: 22,
+            min_zoom: 0,
             schema: Schema::default(),
         }
     }

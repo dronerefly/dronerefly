@@ -54,6 +54,8 @@ struct Key {
     areas: [Area; 2],
     /// The buildings, and how far each set has risen
     casting: Vec<(Arc<Buildings>, f32)>,
+    /// Whether their trees cast theirs too
+    trees: bool,
 }
 
 impl Key {
@@ -67,7 +69,7 @@ impl Key {
         let casting: Vec<_> = frame
             .buildings
             .iter()
-            .filter(|(buildings, risen)| *risen > 0.0 && !buildings.mesh.indices.is_empty())
+            .filter(|(buildings, risen)| *risen > 0.0 && !buildings.is_empty())
             .map(|(buildings, risen)| (buildings.clone(), risen.clamp(0.0, 1.0)))
             .collect();
         if casting.is_empty() {
@@ -87,6 +89,7 @@ impl Key {
             toward,
             areas,
             casting,
+            trees: frame.style.trees,
         })
     }
 
@@ -94,6 +97,7 @@ impl Key {
         self.local == other.local
             && self.toward == other.toward
             && self.areas == other.areas
+            && self.trees == other.trees
             && self.casting.len() == other.casting.len()
             && self
                 .casting
@@ -381,15 +385,29 @@ impl View {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_pipeline(&renderer.caster);
         let side = cast.side as f32;
+        let target = frame.camera.target;
+        let fade = super::trees::fade(frame);
         for (k, (_, group)) in cast.casters.iter().enumerate() {
             pass.set_viewport(side * k as f32, 0.0, side, side, 0.0, 1.0);
+            pass.set_pipeline(&renderer.caster);
             pass.set_bind_group(1, group, &[]);
             for (gpu, (_, risen)) in self.buildings.iter().zip(&frame.buildings) {
                 if *risen > 0.0 {
                     pass.set_bind_group(0, &gpu.slot.group, &[]);
                     gpu.mesh.draw(&mut pass, u32::MAX);
+                }
+            }
+            let Some(area) = cast.key.as_ref().map(|key| key.areas[k]) else {
+                continue;
+            };
+            let reach = (area.reach, 2.0 * area.reach / side);
+            pass.set_pipeline(&renderer.tree_caster);
+            for (gpu, (buildings, risen)) in self.buildings.iter().zip(&frame.buildings) {
+                if *risen > 0.0 && gpu.trees.is_some() && fade[3] > 0.0 {
+                    let placed = frame.local.place(&buildings.origin);
+                    pass.set_bind_group(0, &gpu.slot.group, &[]);
+                    renderer.cast_trees(&mut pass, gpu, placed, target, reach, fade);
                 }
             }
         }

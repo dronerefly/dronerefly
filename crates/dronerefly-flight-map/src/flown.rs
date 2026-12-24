@@ -213,6 +213,15 @@ impl Flown {
         pose::pose_at(track, height, &land, &self.log, t)
     }
 
+    /// Where the cameras on the aircraft are at a time: on it, or while the log has no position
+    /// yet, or no more, where the track starts or ends. The aircraft itself isn't there.
+    pub fn carrier(&self, store: &Store, track: &Line, t: f64) -> Option<Pose> {
+        self.pose(store, track, t).or_else(|| {
+            let (first, last) = (track.points.first()?, track.points.last()?);
+            self.pose(store, track, t.clamp(first.t, last.t))
+        })
+    }
+
     /// The photos taken, or the snapshots, where the aircraft was on its track and where its gimbal looked: made
     /// again only with the track
     pub fn shots(&mut self, store: &Store, track: &Arc<Line>, taken: Taken) -> Arc<[Shot]> {
@@ -304,6 +313,9 @@ fn over(track: &Line, ground: &dyn Fn([f64; 2]) -> f32) -> Line {
 
 #[cfg(test)]
 mod tests {
+    use dronerefly_map::platform::{Failure, Fetching, Platform, Work};
+    use dronerefly_model::{FlightData, Frames, LogMeta, Series};
+
     use super::*;
 
     #[test]
@@ -325,6 +337,64 @@ mod tests {
         assert_ne!(sharp.fit(&origin), coarse.fit(&origin));
         assert_eq!(over(&coarse, &|_| 36.0), sharp);
         assert_eq!(over(&coarse, &|_| 36.0).fit(&origin), sharp.fit(&origin));
+    }
+
+    /// A platform that does nothing: no server is asked for the land
+    struct Idle;
+
+    impl Platform for Idle {
+        fn fetch(&self, _: String) -> Fetching {
+            Box::pin(async { Err(Failure::Missing) })
+        }
+
+        fn spawn(&self, _: Work) {}
+
+        fn wake(&self, _: std::time::Duration) {}
+    }
+
+    #[test]
+    fn the_cameras_wait_where_the_track_starts_until_the_log_has_a_position() {
+        let (nan, t) = (f64::NAN, vec![0.0, 1.0, 2.0, 3.0]);
+        let series = [
+            (Channel::Latitude, vec![nan, nan, 45.0, 45.001]),
+            (Channel::Longitude, vec![nan, nan, 6.0, 6.0]),
+            (Channel::HeightAboveTakeoff, vec![0.0, 0.0, 10.0, 20.0]),
+        ];
+        let series = series.map(|(channel, values)| (channel, Series::F64(values)));
+        let frames = Frames {
+            t,
+            series: series.into_iter().collect(),
+            ..Frames::default()
+        };
+        let data = FlightData::from_frames(LogMeta::default(), frames);
+        let mut flown = Flown::of(&Arc::new(FlightLog::new(data))).unwrap();
+        let path = || {
+            [(2.0, 45.0, 10.0), (3.0, 45.001, 20.0)]
+                .map(|(t, lat, height)| PathPoint {
+                    t,
+                    lat,
+                    lon: 6.0,
+                    height,
+                    color: [0; 4],
+                    breaks: false,
+                })
+                .to_vec()
+        };
+        let mut store = Store::new(Arc::new(Idle));
+        assert!(flown.keep_land(&mut store, None, 1, &path));
+        let track = flown.track(&store, 1, &path);
+        // No aircraft to draw before its first position, but a place for the cameras
+        assert!(flown.pose(&store, &track, 0.0).is_none());
+        let waiting = flown.carrier(&store, &track, 0.0).unwrap();
+        let first = flown.pose(&store, &track, 2.0).unwrap();
+        assert_eq!(waiting.position, first.position);
+        // On the aircraft from then on
+        let flying = flown.carrier(&store, &track, 2.5).unwrap();
+        assert_eq!(
+            flying.position,
+            flown.pose(&store, &track, 2.5).unwrap().position
+        );
+        assert_ne!(flying.position, first.position);
     }
 
     #[test]

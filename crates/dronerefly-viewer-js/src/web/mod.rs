@@ -210,6 +210,9 @@ impl Viewer {
             if checked.tiles.vector != before.tiles.vector {
                 viewer.set_map_vector(checked.tiles.vector);
             }
+            if checked.tiles.trees != before.tiles.trees {
+                viewer.set_map_tree_tiles(checked.tiles.trees);
+            }
             slot.shortcuts = checked.shortcuts;
             slot.settings = merged;
             slot.all_due();
