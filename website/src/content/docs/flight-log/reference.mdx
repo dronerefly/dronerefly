@@ -9,15 +9,30 @@ import Options from "../../../components/docs/Options.astro";
 
 | Function | What it does |
 |---|---|
-| `open(log, options?)` | Reads a log of any [format read](/docs/flight-log/formats/), a promise of a [`Flight`](#flight) |
+| `open(log, options?)` | Reads a log of any [supported format](/docs/flight-log/#supported-logs), a promise of a [`Flight`](#flight) |
 | `readHeader(refly)` | A promise of `{ meta, summary }`, from a `.refly`'s footer, without reading the rest |
-| `logId(log)` | A promise of [the id](/docs/flight-log/formats/#the-flights-id) of a log, without reading its flight |
+| `logId(log)` | A promise of [the id](/docs/flight-log/#lists-of-flights) of a log, without reading its flight |
 
 A log is a `File`, a `Blob`, a `Uint8Array` or an `ArrayBuffer`.
 
 ## OpenOptions
 
 <Options package="flight-log" type="OpenOptions" />
+
+## Local time
+
+Few logs record their time zone. When a log doesn't, it is found from the takeoff position, with a map of the time
+zones of 3.5 MB that comes with the package. It is loaded for the first flight that needs it, once.
+
+`meta.utcOffset` is the offset in seconds from UTC, `null` when unknown. The `timeZones` option gives another place for the map,
+a URL in a page or a path in Node, or `false` to do without it:
+
+```ts
+await open(file, { timeZones: "/assets/timezones.tzb" });
+await open(file, { timeZones: false }); // meta.utcOffset is null when the log doesn't tell
+```
+
+A map that fails to load leaves the local time unknown, with a warning in the console: the flight is read all the same.
 
 ## Flight
 

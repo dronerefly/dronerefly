@@ -6,6 +6,10 @@ description: The crate dronerefly-flight-log, which reads flight logs with the s
 `dronerefly-flight-log` is the crate `@dronerefly/flight-log` is made of, and the one the app and the CLI read logs with. Its API is the same, with
 the types of Rust.
 
+- **One API for every drone.** [The same logs](/docs/flight-log/#supported-logs) are read, into the same channels and units.
+- **One small file for every flight.** Any log becomes a [`.refly`](/docs/format/), an open format in Parquet.
+- **Local.** It reads the log's bytes on the machine. Only `DjiApi`, for encrypted DJI logs, makes a request.
+
 ## Install
 
 ```sh

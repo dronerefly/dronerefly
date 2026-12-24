@@ -35,7 +35,7 @@ jobs:
       - id: cli
         env:
           RELEASES: ${{ steps.release-plz.outputs.releases }}
-        run: echo "tag=$(jq -r '.[]? | select(.package_name == "dronerefly-cli") | .tag' <<< "${RELEASES:-[]}")" >> "$GITHUB_OUTPUT"
+        run: echo "tag=$(jq -r '.[]? | select(.package_name == "dronerefly") | .tag' <<< "${RELEASES:-[]}")" >> "$GITHUB_OUTPUT"
 
   upload-assets:
     needs: release

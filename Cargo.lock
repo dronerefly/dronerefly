@@ -1214,6 +1214,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
+name = "dronerefly"
+version = "0.8.0"
+dependencies = [
+ "chrono",
+ "clap",
+ "dronerefly-flight-log",
+ "dronerefly-model",
+ "pollster 0.4.0",
+ "serde_json",
+]
+
+[[package]]
 name = "dronerefly-app"
 version = "0.1.0"
 dependencies = [
@@ -1242,18 +1254,6 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
-]
-
-[[package]]
-name = "dronerefly-cli"
-version = "0.8.0"
-dependencies = [
- "chrono",
- "clap",
- "dronerefly-flight-log",
- "dronerefly-model",
- "pollster 0.4.0",
- "serde_json",
 ]
 
 [[package]]

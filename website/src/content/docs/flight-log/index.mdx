@@ -3,9 +3,16 @@ title: Getting started
 description: Read the flight log of any drone in a page, a worker or Node, and take its values or a file from it. It runs locally.
 ---
 
-`@dronerefly/flight-log` reads the flight logs of DJI, ArduPilot, PX4, Betaflight, Parrot and others. It gives their values at the rate
-you choose, and writes them as a `.refly` file, GPX, KML, GeoJSON or CSV. It runs in a page, a worker or Node, as WebAssembly: the log
-is read where it is, without upload. The same exists [in Rust](/docs/flight-log/rust/).
+import ReflySizes from "../../../components/docs/ReflySizes.mdx";
+
+`@dronerefly/flight-log` reads the flight log of any drone: its values at the rate you choose, its events, its totals, and a `.refly`,
+GPX, KML, GeoJSON or CSV file of the flight.
+
+- **One API for every drone.** DJI, ArduPilot, PX4, Betaflight, Parrot, Autel and more give the same channels, in the same units.
+- **One small file for every flight.** Any log becomes a [`.refly`](#refly-one-format-for-every-drone), an open format in Parquet, often a quarter of the log's size or less.
+- **Runs where the log is.** In a page, a worker or Node, as WebAssembly. The log is never uploaded.
+- **Typed.** The channels you ask for are the fields you get.
+- **Also in Rust.** [The crate](/docs/flight-log/rust/) has the same API.
 
 ## Install
 
@@ -13,9 +20,9 @@ is read where it is, without upload. The same exists [in Rust](/docs/flight-log/
 npm install @dronerefly/flight-log
 ```
 
-## Open a log
+## Quick start
 
-`open` takes a `File`, or bytes. The format is found from the file, or [given](/docs/flight-log/formats/) in `format`.
+`open` takes a `File`, or the bytes of one:
 
 ```ts
 import { open } from "@dronerefly/flight-log";
@@ -24,46 +31,94 @@ import { open } from "@dronerefly/flight-log";
 const flight = await open(file);
 
 flight.meta.aircraft.model; // "Mini 4 Pro"
-flight.summary.maxHeight; // 118.6
+flight.summary.maxHeight; // 118.6, in meters
 
 // A row a second
-const frames = flight.frames({ rate: 1 });
+const frames = flight.frames({
+  rate: 1,
+  channels: ["latitude", "longitude", "height_above_takeoff", "flight_mode"],
+});
 
 // A file, to store or to give to the views
 const refly = flight.export("refly");
 ```
 
-| Field | What it is |
+The log is read once: ask for as many rates and files as you want.
+
+## Supported logs
+
+| From | What | Files | `format` |
+|---|---|---|---|
+| DJI | Flight records of DJI Fly, DJI GO, DJI Pilot and the apps built on DJI's SDK, as Dronelink. Encrypted since version 13: see [encrypted DJI logs](/docs/flight-log/dji/) | `.txt` | `dji` |
+| ArduPilot | DataFlash logs of Copter, Plane, Rover and Sub | `.bin`, `.log` | `ardupilot` |
+| PX4 | ULog files of multicopters, planes, VTOLs and rovers | `.ulg` | `px4` |
+| Betaflight, INAV | Blackbox logs, with or without a GPS | `.bbl`, `.bfl`, `.txt` | `blackbox` |
+| Parrot | Flights of Parrot's apps | `.pud`, `.json` | `parrot` |
+| Autel | Flight logs of Autel's apps | `autel_*`, with or without `.bin` | `autel` |
+| Litchi | Flight logs of the app | `.csv` | `litchi` |
+| Airdata | Flights exported in CSV | `.csv` | `airdata` |
+| DroneDeploy | Flight logs of the app | `.log` | `dronedeploy` |
+| GUTMA | The open exchange format, as Parrot and senseFly write it | `.gutma`, `.json` | `gutma` |
+| Refly | The flight file of DroneRefly | `.refly` | `refly` |
+
+The format is found from the file's name and its first 4 KB. When you know it, give it: nothing is guessed, and a file that isn't of this
+format is rejected.
+
+```ts
+const flight = await open(bytes, { format: "px4" });
+```
+
+`meta.format` names the format the flight was read from.
+
+## .refly, one format for every drone
+
+Every log becomes the same file: a [`.refly`](/docs/format/), where each channel has one name, one unit and one sign, whatever the drone or
+the app. Write your code once, for this format, and it works with all of them.
+
+- **Small.** A flight is stored by column and compressed: a fraction of the log, and far less than a CSV.
+- **Smaller still.** [`compact: true`](/docs/flight-log/exports/#a-smaller-refly) rounds the values to the precision of the sensors. Without it, they are the log's to the last digit.
+- **Open.** It is a plain Parquet file: DuckDB, pandas and Polars read it without this library.
+- **Traceable.** It keeps [the SHA-256](#lists-of-flights) of the log it was made from.
+
+<ReflySizes />
+
+Real flights, the percents being of the original log: [how they were measured](/docs/format/file/#size). A `.refly` holds the channels of the
+format, not all that an autopilot writes for its developers: keep the logs you may need whole.
+
+[The flight views](/docs/flight-views/) draw it: the map in 3D, the charts and the instruments.
+
+## The flight
+
+| Member | What it is |
 |---|---|
 | `meta` | The aircraft, its batteries, cameras and gimbals, the remote, the app, the place, the time zone: [`FlightMeta`](/docs/flight-log/reference/#flightmeta) |
 | `summary` | The start and end, duration, distance, heights, speeds, charge used, photos and warnings: [`FlightSummary`](/docs/flight-log/reference/#flightsummary) |
-| `channels`, `events` | [What it holds](/docs/flight-log/values/#channels-and-events), and what happened |
-| `frames`, `series` | [Its values](/docs/flight-log/values/), at the rate you choose |
-| `export` | [A file](/docs/flight-log/exports/) of the flight |
+| `channels` | [What the log has](/docs/flight-log/values/#channels-and-events): the id, the unit and the description of each channel |
+| `events` | The takeoffs, landings, warnings, photos and changes of mode, [in order](/docs/flight-log/values/#channels-and-events) |
+| `frames(options?)` | [Rows of values](/docs/flight-log/values/#frames), at a rate or as recorded |
+| `series(channels, options?)` | [One channel or several](/docs/flight-log/values/#series), as typed arrays for a chart |
+| `export(format, options?)` | [A file](/docs/flight-log/exports/): `refly`, `gpx`, `kml`, `geojson` or `csv` |
 
-The log is read once: ask for as many rates and files as you want.
+## Lists of flights
 
-## Read a .refly's header
-
-`readHeader` gives the `meta` and `summary` of a `.refly` from its footer, without reading the channels: what a list of flights
-shows.
+`readHeader` gives the `meta` and `summary` of a `.refly` without reading the rest of the file. `logId` gives the id of a log, the SHA-256 of
+its bytes, without reading its flight nor asking for the keys of an encrypted one. Its `.refly` files keep it in `meta.id`, `compact` or without
+serial numbers too: it tells a log you already have.
 
 ```ts
-import { readHeader } from "@dronerefly/flight-log";
+import { logId, readHeader } from "@dronerefly/flight-log";
 
 const { meta, summary } = await readHeader(refly);
+const made = meta.id === (await logId(file)); // whether this .refly was made from this log
 ```
 
-`meta.id` is [the id](/docs/flight-log/formats/#the-flights-id) of the log it was made from, which `logId` gives for a log: it tells whether you
-already have it.
+The same flight exported by two apps is two files, with an id each.
 
-## Next
+## Good to know
 
-- [Log formats](/docs/flight-log/formats/): what is read, and the local time of a flight.
-- [Frames and series](/docs/flight-log/values/): the values at the rate you choose.
-- [Exports](/docs/flight-log/exports/): `.refly`, GPX, KML, GeoJSON and CSV.
-- [Encrypted DJI logs](/docs/flight-log/dji/): the keys of the logs of version 13 and later.
-- [Workers and Node](/docs/flight-log/environments/).
-- [In Rust](/docs/flight-log/rust/): the crate, with the same API.
-- [Reference](/docs/flight-log/reference/): the functions, the types and the errors.
-- [CLI](/docs/cli/): the same from a terminal.
+- **Encrypted DJI logs.** Since version 13, their keys come from DJI's API, [through your server](/docs/flight-log/dji/).
+- **Workers.** A long log takes a moment to read: [do it in a worker](/docs/flight-log/environments/) to keep the page responsive.
+- **Local time.** Few logs tell it: it is [found from the takeoff](/docs/flight-log/reference/#local-time), with a map of the time zones in the package.
+- **Content Security Policy.** A page that has one needs [`'wasm-unsafe-eval'`](/docs/flight-log/environments/#content-security-policy) in its `script-src`.
+- **Errors.** They have a [`code`](/docs/flight-log/reference/#errors), to tell a damaged log from one that needs its keys.
+- **From a terminal.** [The CLI](/docs/cli/) converts a folder of logs at once.

@@ -9,7 +9,7 @@ Autel, DroneDeploy and GUTMA, on your machine: nothing is uploaded.
 
 ## Install
 
-Download the archive of your system from the [releases of the CLI](https://github.com/dronerefly/dronerefly/releases?q=dronerefly-cli)
+Download the archive of your system from the [releases of the CLI](https://github.com/dronerefly/dronerefly/releases?q=dronerefly-v)
 on GitHub:
 
 | System | Archive |
@@ -44,7 +44,7 @@ environment variables. It runs in PowerShell or the Command Prompt.
 With [Rust](https://rustup.rs) installed:
 
 ```sh
-cargo install --git https://github.com/dronerefly/dronerefly dronerefly-cli
+cargo install --git https://github.com/dronerefly/dronerefly dronerefly
 ```
 
 ## Convert a log
@@ -54,7 +54,7 @@ dronerefly convert DJIFlightRecord_2024-09-01_14-55-49.txt
 ```
 
 The flight file, `DJIFlightRecord_2024-09-01_14-55-49.refly`, is written beside the log, and its path printed. The format of
-the log is found from its name and its first bytes: see [log formats](/docs/flight-log/formats/).
+the log is found from its name and its first bytes: see [supported logs](/docs/flight-log/#supported-logs).
 
 `--to` picks the formats, one file each:
 

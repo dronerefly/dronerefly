@@ -38,5 +38,5 @@ writeFileSync(`${here}pkg/package.json`, `${JSON.stringify(manifest, null, 2)}\n
 
 if (process.argv.includes("--example")) {
   const log = `${here}../../tests/fixtures/v11_mavic2enterprise.txt`;
-  run("cargo", ["run", "--quiet", "-p", "dronerefly-cli", "--", "convert", log, "-o", `${here}examples/flight.refly`]);
+  run("cargo", ["run", "--quiet", "-p", "dronerefly", "--", "convert", log, "-o", `${here}examples/flight.refly`]);
 }

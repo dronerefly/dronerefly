@@ -8,7 +8,7 @@ The documentation is at [dronerefly.com/docs/cli](https://dronerefly.com/docs/cl
 
 ## Installation
 
-Download the archive of your system from the [releases of the CLI](https://github.com/dronerefly/dronerefly/releases?q=dronerefly-cli):
+Download the archive of your system from the [releases of the CLI](https://github.com/dronerefly/dronerefly/releases?q=dronerefly-v):
 `dronerefly-universal-apple-darwin.tar.gz` for macOS, `dronerefly-x86_64-pc-windows-msvc.zip` for Windows,
 `dronerefly-x86_64-unknown-linux-musl.tar.gz` or `dronerefly-aarch64-unknown-linux-musl.tar.gz` for Linux. It holds the
 `dronerefly` program alone: put it in a folder of your `PATH`. See [the docs](https://dronerefly.com/docs/cli/#install).
@@ -16,7 +16,7 @@ Download the archive of your system from the [releases of the CLI](https://githu
 Or build it from the sources, with [Rust](https://rustup.rs):
 
 ```bash
-cargo install --git https://github.com/dronerefly/dronerefly dronerefly-cli
+cargo install --git https://github.com/dronerefly/dronerefly dronerefly
 ```
 
 ## Usage
@@ -71,7 +71,7 @@ The DJI logs of version 13 and later are encrypted, and their keys come from the
 [DJI developer program](https://developer.dji.com/). Only the keys of the log are sent to DJI, never its telemetry.
 
 ```bash
-export DJI_API_KEY=…
+export DJI_API_KEY=<DJI_API_KEY>
 dronerefly convert --keychains ~/.dronerefly/keychains DJIFlightRecord.txt
 ```
 
@@ -82,5 +82,3 @@ Run `dronerefly convert --help` for every option.
 ## License
 
 MIT, see the [LICENSE](../../LICENSE) file. Not affiliated with or endorsed by DJI.
-
-The map of the time zones it holds is © OpenStreetMap contributors, under the [ODbL](https://opendatacommons.org/licenses/odbl/).

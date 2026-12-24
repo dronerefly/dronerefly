@@ -52,7 +52,7 @@ DJI's are read by [dji-log-parser](https://github.com/dronerefly/dji-log-parser)
 | Path                           | Package                 | What it is                                                     |
 |--------------------------------|-------------------------|----------------------------------------------------------------|
 | `apps/app`                     | `dronerefly-app`        | DroneRefly, the app (shown as Refly): desktop and web          |
-| `apps/cli`                     | `dronerefly-cli`        | The `dronerefly` command: logs to `.refly`, GPX, KML, GeoJSON and CSV |
+| `apps/cli`                     | `dronerefly`            | The `dronerefly` command: logs to `.refly`, GPX, KML, GeoJSON and CSV |
 | `crates/dronerefly-flight-views` | `dronerefly-flight-views` | The views of a flight on egui, on one clock, as widgets an app embeds |
 | `crates/dronerefly-flight-log-js` | `@dronerefly/flight-log` | The same as `dronerefly-flight-log`, in JavaScript           |
 | `crates/dronerefly-flight-views-js` | `@dronerefly/flight-views` | The same views in JavaScript: each in a canvas of the page, on WebGPU or WebGL 2 |
@@ -69,7 +69,7 @@ DJI's are read by [dji-log-parser](https://github.com/dronerefly/dji-log-parser)
 
 ```sh
 cargo run -p dronerefly-app --release   # the app
-cargo run -p dronerefly-cli -- --help   # the CLI
+cargo run -p dronerefly -- --help   # the CLI
 cargo xtask layers                      # each crate depends only on lower layers
 ```
 

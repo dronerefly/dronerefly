@@ -36,7 +36,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly-flight-map", Layer::Core(1)),
     ("dronerefly-map-text", Layer::Render),
     ("dronerefly-map-wgpu", Layer::Render),
-    ("dronerefly-cli", Layer::App),
+    ("dronerefly", Layer::App),
     ("dronerefly-flight-views", Layer::Widget),
     ("dronerefly-app", Layer::App),
     ("dronerefly-flight-log-js", Layer::App),
@@ -533,7 +533,7 @@ mod tests {
                 .insert((*to).into());
         }
         Graph {
-            members: ["dronerefly-model", "dronerefly-import", "dronerefly-cli"]
+            members: ["dronerefly-model", "dronerefly-import", "dronerefly"]
                 .map(String::from)
                 .into(),
             dependencies,
@@ -544,8 +544,8 @@ mod tests {
     fn lower_layers_and_apps_are_allowed() {
         let graph = graph(&[
             ("dronerefly-import", "dronerefly-model"),
-            ("dronerefly-cli", "dronerefly-import"),
-            ("dronerefly-cli", "eframe"),
+            ("dronerefly", "dronerefly-import"),
+            ("dronerefly", "eframe"),
         ]);
         assert!(violations(&graph).is_empty());
     }
@@ -604,13 +604,13 @@ mod tests {
         );
         let mut graph = self::graph(&[
             ("dronerefly-map-text", "egui-wgpu"),
-            ("dronerefly-map-text", "dronerefly-cli"),
+            ("dronerefly-map-text", "dronerefly"),
         ]);
         graph.members.insert("dronerefly-map-text".into());
         assert_eq!(
             violations(&graph),
             [
-                "dronerefly-map-text (a renderer) depends on dronerefly-cli",
+                "dronerefly-map-text (a renderer) depends on dronerefly",
                 "dronerefly-map-text (a renderer) depends on the UI framework egui-wgpu",
             ]
         );

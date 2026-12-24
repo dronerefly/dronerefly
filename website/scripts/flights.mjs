@@ -19,7 +19,7 @@ const file = (id) => `${site}../apps/app/assets/examples/${id}.refly`;
 
 /** The CLI, its standard output as text */
 function dronerefly(...args) {
-  return execFileSync("cargo", ["run", "--release", "--quiet", "-p", "dronerefly-cli", "--", ...args], {
+  return execFileSync("cargo", ["run", "--release", "--quiet", "-p", "dronerefly", "--", ...args], {
     cwd: `${site}..`,
     stdio: ["ignore", "pipe", "inherit"],
     encoding: "utf8",

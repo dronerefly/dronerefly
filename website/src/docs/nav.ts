@@ -45,6 +45,27 @@ export const SECTIONS: Section[] = [
     groups: [{ label: "Start here", links: [{ href: "/docs/", label: "Introduction" }] }],
   },
   {
+    label: "Log reader",
+    icon: "M2 3.5h1M5.5 3.5H14M2 8h1M5.5 8H11M2 12.5h1M5.5 12.5H13",
+    blurb: "The logs of every drone read in JavaScript or Rust, at any rate, and written as .refly, GPX, KML, GeoJSON or CSV",
+    href: "/docs/flight-log/",
+    menu: "build",
+    groups: [
+      {
+        label: "Log reader",
+        links: [
+          { href: "/docs/flight-log/", label: "Getting started" },
+          { href: "/docs/flight-log/values/", label: "Frames and series" },
+          { href: "/docs/flight-log/exports/", label: "Exports" },
+          { href: "/docs/flight-log/dji/", label: "Encrypted DJI logs" },
+          { href: "/docs/flight-log/environments/", label: "Workers and Node" },
+          { href: "/docs/flight-log/rust/", label: "In Rust" },
+        ],
+      },
+      { label: "API", links: [{ href: "/docs/flight-log/reference/", label: "Reference" }] },
+    ],
+  },
+  {
     label: "Refly format",
     icon: "M4 1.5h5l3 3v10H4zM9 1.5v3h3M6 8h4M6 10.5h4",
     blurb: "An open file format for the flights of every drone: its channels, units and meanings",
@@ -55,28 +76,6 @@ export const SECTIONS: Section[] = [
         label: "Refly format",
         links: FORMAT.map(([page, label]) => ({ href: page ? `/docs/format/${page}/` : "/docs/format/", label })),
       },
-    ],
-  },
-  {
-    label: "Log reader",
-    icon: "M2.5 5h10M10 2.5 12.5 5 10 7.5M13.5 11h-10M6 8.5 3.5 11 6 13.5",
-    blurb: "The logs of every drone read in JavaScript or Rust, at any rate, and written as .refly, GPX, KML, GeoJSON or CSV",
-    href: "/docs/flight-log/",
-    menu: "build",
-    groups: [
-      {
-        label: "Log reader",
-        links: [
-          { href: "/docs/flight-log/", label: "Getting started" },
-          { href: "/docs/flight-log/formats/", label: "Log formats" },
-          { href: "/docs/flight-log/values/", label: "Frames and series" },
-          { href: "/docs/flight-log/exports/", label: "Exports" },
-          { href: "/docs/flight-log/dji/", label: "Encrypted DJI logs" },
-          { href: "/docs/flight-log/environments/", label: "Workers and Node" },
-          { href: "/docs/flight-log/rust/", label: "In Rust" },
-        ],
-      },
-      { label: "API", links: [{ href: "/docs/flight-log/reference/", label: "Reference" }] },
     ],
   },
   {

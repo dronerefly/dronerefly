@@ -1,5 +1,5 @@
 [package]
-name = "dronerefly-cli"
+name = "dronerefly"
 version = "0.8.0"
 description = "Flight logs of DJI, ArduPilot, Betaflight, Parrot and more to .refly, GPX, KML, GeoJSON or CSV, from the command line"
 categories.workspace = true

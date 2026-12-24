@@ -4,6 +4,7 @@ description: A flight written as .refly, GPX, KML, GeoJSON or CSV.
 ---
 
 import Options from "../../../components/docs/Options.astro";
+import ReflySizes from "../../../components/docs/ReflySizes.mdx";
 
 `flight.export` gives the bytes of a file, a `Uint8Array`, to download, send or store:
 
@@ -19,7 +20,7 @@ const gpx = flight.export("gpx", { name: "Around the lake" });
 
 | Format | What it holds |
 |---|---|
-| `refly` | The flight whole, to open again |
+| `refly` | The flight whole, in [the Refly format](/docs/format/): to store, to open again, to query in DuckDB or pandas |
 | `gpx` | The track in GPX 1.1: each point with its date and time, and its speed in the Garmin extension |
 | `kml` | The track in KML 2.2, at its altitudes above sea level, as one placemark |
 | `geojson` | The track as a GeoJSON feature: a line of the positions, their times in `coordTimes`, and the flight's details in `properties` |
@@ -45,8 +46,9 @@ sensors, a millimeter for a position and a centimeter for a height, so that they
 const small = flight.export("refly", { compact: true });
 ```
 
-A 14-minute PX4 log of 38.8 MB makes a `.refly` of 5.6 MB, 3.4 MB once compact: see [the sizes](/docs/format/file/#size) of the other logs, and
-[what is rounded](/docs/format/writing/#rounding). Keep the exact file, or the log, as the archive.
+<ReflySizes />
+
+Real flights, the percents being of the original log: see [how they were measured](/docs/format/file/#size) and [what is rounded](/docs/format/writing/#rounding). Keep the exact file, or the log, as the archive.
 
 ## The rows of a CSV
 
