@@ -281,6 +281,8 @@ pub(super) struct View {
     /// fewer where no more show
     pub(super) cells: Vec<usize>,
     pub(super) buildings: Vec<BuildingsGpu>,
+    /// The shadows they cast; none without any
+    pub(super) cast: Option<super::cast::CastGpu>,
     /// The frame's lines, in its order
     pub(super) lines: Vec<LineDrawn>,
     /// The meshes of the frame's models, each sent once and kept while the frames have it
@@ -363,6 +365,7 @@ impl View {
             pieces: Vec::new(),
             cells: Vec::new(),
             buildings: Vec::new(),
+            cast: None,
             lines: Vec::new(),
             meshes: Vec::new(),
             stems: Vec::new(),

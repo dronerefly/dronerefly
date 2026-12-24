@@ -61,6 +61,10 @@ pub fn state(mut state: State) -> State {
             dronerefly_viewer::panels::map::Projection::Globe
         };
     }
+    // Whether the buildings cast shadows
+    if let Some(shadows) = var_os("VIEWER_SHADOWS") {
+        state.map_shadows = shadows != "0";
+    }
     // The land as a map, or as aerial imagery
     if let Some(basemap) = var_os("VIEWER_BASEMAP") {
         state.map_basemap = if basemap == "map" {

@@ -14,6 +14,8 @@ pub struct MapChoices {
     pub basemap: Basemap,
     pub projection: Projection,
     pub lighting: Lighting,
+    /// The shadows the buildings cast
+    pub shadows: bool,
     /// The camera's tilt in 3D, in radians down from the horizon; none for the fitted one
     pub tilt: Option<f32>,
     /// How far the camera that follows stays from the aircraft, in meters; none for the default
@@ -43,6 +45,7 @@ impl Default for MapChoices {
             basemap: Basemap::default(),
             projection: Projection::default(),
             lighting: Lighting::default(),
+            shadows: true,
             tilt: None,
             distance: None,
             padding: [0.0; 4],
@@ -59,6 +62,8 @@ pub struct Maps {
     /// Those of the views; while there are none, the last one, for the next
     shown: Vec<Shown>,
     last: MapChoices,
+    /// No map draws shadows, whatever was chosen
+    unshadowed: bool,
 }
 
 impl Maps {
@@ -68,6 +73,7 @@ impl Maps {
             sources,
             shown: Vec::new(),
             last,
+            unshadowed: false,
         }
     }
 
@@ -111,6 +117,7 @@ impl Maps {
     fn add(&self, view: ViewId) -> Shown {
         let mut map = MapView::new(&self.ctx, &self.sources);
         map.set_choices(&self.last);
+        map.leave_shadows_out(self.unshadowed);
         Shown {
             view,
             map,
@@ -182,6 +189,19 @@ impl Maps {
         self.each().for_each(|map| map.set_lighting(lighting));
     }
 
+    pub fn set_shadows(&mut self, shadows: bool) {
+        self.last.shadows = shadows;
+        self.each().for_each(|map| map.set_shadows(shadows));
+    }
+
+    /// Leaves the shadows out of every map whatever was chosen, which stays as it is, or not
+    pub fn leave_shadows_out(&mut self, out: bool) {
+        if self.unshadowed != out {
+            self.unshadowed = out;
+            self.each().for_each(|map| map.leave_shadows_out(out));
+        }
+    }
+
     pub fn zoom_by(&mut self, factor: f32) {
         self.each().for_each(|map| map.zoom_by(factor));
     }
@@ -206,6 +226,16 @@ mod tests {
     use super::super::ColorBy;
     use super::*;
     use crate::panels::{Pane, View};
+
+    #[test]
+    fn shadows_left_out_stay_chosen() {
+        let mut maps = maps();
+        maps.leave_shadows_out(true);
+        assert!(maps.choices().shadows);
+        // A map more has none either, and tells what was chosen
+        let map = maps.add(View::new(Pane::Map).id()).map;
+        assert!(map.shadows() && map.scene.leaves_shadows_out());
+    }
 
     fn maps() -> Maps {
         let ctx = egui::Context::default();

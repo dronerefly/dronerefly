@@ -354,6 +354,7 @@ mod tests {
                 sky: None,
                 ground: [10, 10, 10, 255],
                 light: crate::light::Light::default(),
+                shadows: true,
             },
         };
         let middle = [400.0, 300.0];

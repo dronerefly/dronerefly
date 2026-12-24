@@ -537,6 +537,7 @@ impl MapView {
             basemap: self.basemap(),
             projection: self.projection(),
             lighting: self.lighting(),
+            shadows: self.shadows(),
             tilt: self.tilt(),
             distance: self.follow_distance(),
             padding: self.padding(),
@@ -552,6 +553,7 @@ impl MapView {
         self.set_basemap(choices.basemap);
         self.set_projection(choices.projection);
         self.set_lighting(choices.lighting);
+        self.set_shadows(choices.shadows);
         self.set_tilt(choices.tilt);
         self.set_follow_distance(choices.distance);
         self.set_padding(choices.padding);
@@ -620,6 +622,20 @@ impl MapView {
 
     pub fn set_buildings(&mut self, shown: bool) {
         self.scene.show_buildings(shown);
+    }
+
+    /// Whether the buildings cast shadows, away from the light of the scene
+    pub fn shadows(&self) -> bool {
+        self.scene.shadows()
+    }
+
+    pub fn set_shadows(&mut self, shadows: bool) {
+        self.scene.set_shadows(shadows);
+    }
+
+    /// Leaves the shadows out whatever was chosen, which stays as it is, or not
+    pub(super) fn leave_shadows_out(&mut self, out: bool) {
+        self.scene.leave_shadows_out(out);
     }
 
     /// What the land is painted with

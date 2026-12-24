@@ -70,12 +70,13 @@ pub(super) fn track(pixels_per_point: f32) -> LineStyle {
 }
 
 /// The scene in the theme's colors around it, lit by the hour whatever the theme
-pub(super) fn style(light: Light) -> Style {
+pub(super) fn style(light: Light, shadows: bool) -> Style {
     Style {
         background: rgba(theme::bg()),
         sky: None,
         ground: rgba(theme::panel()),
         light,
+        shadows,
     }
 }
 

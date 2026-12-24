@@ -578,6 +578,7 @@ mod tests {
             sky: None,
             ground: [10, 10, 10, 255],
             light: crate::light::Light::default(),
+            shadows: true,
         }
     }
 

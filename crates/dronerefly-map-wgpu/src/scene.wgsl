@@ -240,6 +240,96 @@ fn hazed(rgb: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     return mix(rgb, air_tint(through, seen / far), haze);
 }
 
+// The shadows the buildings cast
+
+struct Cast {
+    // From the eye to the two depths seen from the light, the sharp one then the coarse one
+    // around it: -1 to 1 across them, 0 to 1 away from the light
+    sharp: mat4x4<f32>,
+    coarse: mat4x4<f32>,
+    // The way to the light, and how much the shadows show
+    toward: vec4<f32>,
+    // The meters of a pixel of each, and the share of the texture's width and height of one
+    pixel: vec4<f32>,
+};
+
+@group(3) @binding(0) var<uniform> shadows: Cast;
+@group(3) @binding(1) var depths: texture_depth_2d;
+@group(3) @binding(2) var depths_sampler: sampler_comparison;
+// The one a building is drawn into
+@group(1) @binding(0) var<uniform> caster: mat4x4<f32>;
+
+// The share of the light the ground, a roof and a wall lose in a shadow, linear. A wall facing
+// the light, once in the shadow, is about as dark as one facing away. Imagery has shadows of its
+// own: those there are lighter.
+const CAST_GROUND: f32 = 0.46;
+const CAST_IMAGERY: f32 = 0.38;
+const CAST_ROOF: f32 = 0.38;
+const CAST_WALL: f32 = 0.3;
+
+// How much of the light one of the depths leaves at a point of it, over the five pixels around it
+// each way, less for the farther ones, so that the edge of a shadow is soft and without steps:
+// nine reads, each between four pixels at the place that gives them their shares. `left` is where
+// the depth starts across the texture.
+fn light_at(at: vec3<f32>, left: f32) -> f32 {
+    let uv = vec2<f32>((at.x * 0.5 + 0.5) * 0.5 + left, 0.5 - at.y * 0.5);
+    let pixels = uv / shadows.pixel.zw;
+    let corner = floor(pixels + 0.5);
+    let s = pixels + 0.5 - corner;
+    let shares = array<vec2<f32>, 3>(4.0 - 3.0 * s, vec2<f32>(7.0), 1.0 + 3.0 * s);
+    let places = array<vec2<f32>, 3>(
+        (3.0 - 2.0 * s) / shares[0] - 2.0,
+        (3.0 + s) / shares[1],
+        s / shares[2] + 2.0,
+    );
+    var light = 0.0;
+    for (var y = 0; y < 3; y++) {
+        for (var x = 0; x < 3; x++) {
+            let place = corner - 0.5 + vec2<f32>(places[x].x, places[y].y);
+            light += shares[x].x * shares[y].y
+                * textureSampleCompareLevel(depths, depths_sampler, place * shadows.pixel.zw, at.z);
+        }
+    }
+    return light / 144.0;
+}
+
+// How much a point from the eye is in a shadow, from 0 to 1, on a surface that faces `normal`:
+// read a little off it, by as many pixels of the depths as are read around it, so that it
+// doesn't shade itself even under a low light
+fn shadowed(world: vec3<f32>, normal: vec3<f32>) -> f32 {
+    if (shadows.toward.w <= 0.0) {
+        return 0.0;
+    }
+    let sharp = (shadows.sharp * vec4<f32>(world + normal * shadows.pixel.x * 3.2, 1.0)).xyz;
+    let from_middle = max(abs(sharp.x), abs(sharp.y));
+    // From one to the other over the last of the sharp one, and to none at the coarse one's edge
+    let to_coarse = smoothstep(0.85, 0.97, from_middle);
+    var light = 0.0;
+    if (to_coarse < 1.0) {
+        light += light_at(sharp, 0.0) * (1.0 - to_coarse);
+    }
+    if (to_coarse > 0.0) {
+        let coarse = (shadows.coarse * vec4<f32>(world + normal * shadows.pixel.y * 3.2, 1.0)).xyz;
+        let ends = smoothstep(0.85, 0.97, max(abs(coarse.x), abs(coarse.y)));
+        if (ends < 1.0) {
+            light += mix(light_at(coarse, 0.5), 1.0, ends) * to_coarse;
+        } else {
+            light += to_coarse;
+        }
+    }
+    return (1.0 - light) * shadows.toward.w;
+}
+
+// A building in the depths
+@vertex
+fn vs_caster(
+    @location(0) position: vec3<f32>,
+    @location(3) floor: f32,
+) -> @builtin(position) vec4<f32> {
+    let risen = vec3<f32>(position.xy, floor + (position.z - floor) * u.light.w);
+    return caster * place(risen);
+}
+
 // Terrain
 
 struct TerrainOut {
@@ -313,7 +403,9 @@ fn land(in: TerrainOut, sampled: vec3<f32>) -> vec4<f32> {
     let lambert = max(dot(normalize(in.normal), u.light.xyz), 0.0);
     let glow = u.ambient.w;
     let shade = mix(lit(lambert, 0.45, 0.55, glow), lit(lambert, 0.8, 0.3, glow), u.light.w);
-    return vec4<f32>(fogged(base * shade, in.world), 1.0);
+    let cast_share = mix(CAST_GROUND, CAST_IMAGERY, u.light.w);
+    let left = 1.0 - cast_share * shadowed(in.world, normalize(in.normal));
+    return vec4<f32>(fogged(base * shade * left, in.world), 1.0);
 }
 
 // A tile of land with its texture, all of it: no pixel of it is left out, which lets the GPU
@@ -560,6 +652,13 @@ fn fs_building(in: BuildingOut) -> @location(0) vec4<f32> {
             // Dimmer once faded: spread over a wall, their light would show as a brown one
             lamps = LAMP * window * mix(lamp, share * 0.3, far);
         }
+        // Only what faces the light has any to lose
+        let facing = smoothstep(0.0, 0.25, dot(n, shadows.toward.xyz));
+        if (facing > 0.0) {
+            rgb *= 1.0 - CAST_WALL * facing * shadowed(in.world, n);
+        }
+    } else {
+        rgb *= 1.0 - CAST_ROOF * shadowed(in.world, vec3<f32>(0.0, 0.0, 1.0));
     }
     let seen = rgb * lit(1.0, 0.6, 0.4, u.ambient.w) + lamps;
     return vec4<f32>(fogged(seen, in.world), 1.0);

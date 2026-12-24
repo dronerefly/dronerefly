@@ -50,6 +50,8 @@ pub struct State {
     pub map_projection: Projection,
     /// The light of the map's scene: of the flight's hour, or of one chosen
     pub map_lighting: Lighting,
+    /// The shadows the buildings cast on the map
+    pub map_shadows: bool,
     /// The values of the telemetry under the map, in their order
     pub map_telemetry: Vec<MapValue>,
     /// The parts over the map named as the pointer goes over them
@@ -81,6 +83,7 @@ impl Default for State {
             map_basemap: Basemap::default(),
             map_projection: Projection::default(),
             map_lighting: Lighting::default(),
+            map_shadows: true,
             map_telemetry: MapValue::defaults(),
             hints: true,
             hide_serials: false,
@@ -108,6 +111,7 @@ impl State {
                 basemap: self.map_basemap,
                 projection: self.map_projection,
                 lighting: self.map_lighting,
+                shadows: self.map_shadows,
                 telemetry: self.map_telemetry.clone(),
                 ..MapChoices::default()
             },
@@ -140,6 +144,7 @@ impl State {
             map_basemap: map.basemap,
             map_projection: map.projection,
             map_lighting: map.lighting,
+            map_shadows: map.shadows,
             map_telemetry: map.telemetry,
             hints,
             hide_serials,
@@ -402,6 +407,7 @@ mod tests {
             map_basemap: Basemap::Map,
             map_projection: Projection::Mercator,
             map_lighting: Lighting::Dusk,
+            map_shadows: false,
             hints: false,
             hide_serials: true,
             export_images: false,

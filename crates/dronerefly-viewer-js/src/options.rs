@@ -295,6 +295,7 @@ fn read_map(overlays: &MapOverlays, choices: &MapChoices, wheel: Wheel) -> Value
         color_by: overlays.colors,
         scene: MapScene {
             buildings: choices.buildings,
+            shadows: choices.shadows,
             camera: overlays.camera,
             photos: overlays.photos,
             snapshots: overlays.snapshots,
@@ -433,6 +434,7 @@ impl MapOptions {
         let choices = MapChoices {
             camera: self.camera.camera(),
             buildings: self.scene.buildings,
+            shadows: self.scene.shadows,
             basemap: self.style,
             projection: self.projection.projection(),
             lighting: self.lighting,
@@ -496,6 +498,7 @@ impl Padding {
 #[serde(deny_unknown_fields)]
 struct MapScene {
     buildings: bool,
+    shadows: bool,
     camera: bool,
     photos: bool,
     snapshots: bool,
@@ -877,7 +880,7 @@ mod tests {
         assert_eq!(
             read["scene"],
             json!({
-                "buildings": false, "camera": false, "photos": false, "snapshots": false, "obstacles": false, "traffic": false
+                "buildings": false, "shadows": false, "camera": false, "photos": false, "snapshots": false, "obstacles": false, "traffic": false
             })
         );
         assert_eq!(read["telemetry"], json!(["wind", "height"]));

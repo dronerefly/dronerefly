@@ -1,6 +1,6 @@
 //! The settings window: a page per subject, chosen in a sidebar. General: the theme, the units,
 //! the serial numbers hidden and the workspaces. Map: the world far out on the globe or flat, the
-//! hints over it and the Mapbox token, whose imagery, map and buildings it shows in place of the
+//! shadows of the buildings, the hints over it and the Mapbox token, whose imagery, map and buildings it shows in place of the
 //! viewer's own. DJI API key: what opens the encrypted logs, on the desktop only.
 
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
@@ -159,6 +159,8 @@ pub struct Values<'a> {
     pub theme: &'a mut theme::Choice,
     /// How the map draws the world far out
     pub projection: &'a mut Projection,
+    /// The shadows the buildings cast on the map
+    pub shadows: &'a mut bool,
     /// The parts over the map named on hover
     pub hints: &'a mut bool,
     /// The serial numbers shown only by their ends, and left out of the exports
@@ -215,7 +217,13 @@ pub fn ui(settings: &mut Settings, values: Values<'_>, ctx: &egui::Context) -> O
                                     values.hide_serials,
                                     values.export_images,
                                 ),
-                                Page::Map => map(ui, settings, values.projection, values.hints),
+                                Page::Map => map(
+                                    ui,
+                                    settings,
+                                    values.projection,
+                                    values.shadows,
+                                    values.hints,
+                                ),
                                 Page::Key => key_page(ui, settings, values.key, values.busy),
                             };
                             if chosen.is_some() {
@@ -393,13 +401,14 @@ fn general(
     action
 }
 
-/// The world far out, the hints, and the Mapbox token: with it, the map is Mapbox's; without,
+/// The world far out, the shadows, the hints, and the Mapbox token: with it, the map is Mapbox's; without,
 /// the viewer's own. A token typed is kept once a tile came with it; once kept, only its removal
 /// shows the field again.
 fn map(
     ui: &mut Ui,
     settings: &mut Settings,
     projection: &mut Projection,
+    shadows: &mut bool,
     hints: &mut bool,
 ) -> Option<Action> {
     let mut action = None;
@@ -416,6 +425,18 @@ fn map(
                     .unwrap_or(0);
                 if let Some(index) = widgets::segmented(ui, &labels, selected) {
                     *projection = Projection::ALL[index];
+                }
+            },
+        );
+    });
+    group(ui, "Buildings", |ui| {
+        row(
+            ui,
+            "Shadows",
+            "Cast by the buildings on the ground and on each other, in 3D. Turn them off if the map is slow.",
+            |ui| {
+                if widgets::switch(ui, *shadows, "Shadows", 18.0) {
+                    *shadows = !*shadows;
                 }
             },
         );
@@ -679,6 +700,7 @@ mod tests {
                     units: &mut Units::default(),
                     theme: &mut theme::Choice::Dark,
                     projection: &mut Projection::default(),
+                    shadows: &mut true,
                     hints: &mut true,
                     hide_serials: &mut false,
                     export_images: &mut true,

@@ -24,6 +24,8 @@ pub struct Style {
     pub ground: [u8; 4],
     /// The light of the hour: on the land, the buildings and the models, and the air's colors
     pub light: Light,
+    /// The shadows the buildings cast away from the light
+    pub shadows: bool,
 }
 
 /// A sky behind the land, in the colors of the light's air: pale and hazy at the horizon,

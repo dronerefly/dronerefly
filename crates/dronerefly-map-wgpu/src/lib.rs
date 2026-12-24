@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+mod cast;
 mod draw;
 mod gpu;
 mod map;
@@ -99,6 +100,8 @@ pub struct Renderer {
     line: [wgpu::RenderPipeline; 2],
     /// The buildings, opaque: a line shows faintly where they hide it
     buildings: wgpu::RenderPipeline,
+    /// The depth of the buildings from the light, for the shadows they cast
+    caster: wgpu::RenderPipeline,
     /// The shade of the buildings on the ground: how much light it leaves, in the image's
     /// alpha, then the land darkened by it
     shade: wgpu::RenderPipeline,
@@ -129,6 +132,10 @@ pub struct Renderer {
     image_layout: wgpu::BindGroupLayout,
     /// The heights of an elevation tile, for the terrain
     heights_layout: wgpu::BindGroupLayout,
+    /// The shadows, for what is lit
+    cast_layout: wgpu::BindGroupLayout,
+    /// No shadow
+    uncast: wgpu::BindGroup,
     /// The heights of the land without elevation: at sea level
     sea_level: wgpu::BindGroup,
     sampler: wgpu::Sampler,
@@ -168,6 +175,7 @@ impl Renderer {
         let drawn = view.target.is_some() && view.drawn.as_ref().is_some_and(|d| d.same(frame));
         if !drawn {
             view.sync(self, device, queue, encoder, frame, size);
+            view.sync_cast(self, device, queue, frame);
             self.draw(&view, device, encoder, frame, size);
             view.drawn = Some(frame.clone());
         }

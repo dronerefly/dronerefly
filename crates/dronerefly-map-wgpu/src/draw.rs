@@ -550,6 +550,8 @@ impl Renderer {
         });
 
         send(device, encoder, &writes.into_inner());
+        view.draw_cast(self, encoder, frame);
+        let cast = view.cast.as_ref().map_or(&self.uncast, |cast| &cast.group);
 
         let Some(target) = &view.target else {
             return;
@@ -588,6 +590,7 @@ impl Renderer {
         // drawn in part
         for (pipeline, whole) in self.terrain.iter().zip([true, false]) {
             pass.set_pipeline(pipeline);
+            pass.set_bind_group(3, cast, &[]);
             let land = frame.land.iter().zip(&view.pieces).zip(&view.cells);
             for ((piece, slot), &cells) in land {
                 if (piece.rect() == [0.0, 0.0, 1.0, 1.0]) != whole {
@@ -755,6 +758,7 @@ impl Renderer {
         }
 
         pass.set_pipeline(&self.buildings);
+        pass.set_bind_group(3, cast, &[]);
         for (gpu, (_, risen)) in view.buildings.iter().zip(&frame.buildings) {
             if *risen > 0.0 {
                 pass.set_bind_group(0, &gpu.slot.group, &[]);

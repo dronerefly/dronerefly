@@ -220,6 +220,8 @@ export type ColorBy = "speed" | "height" | "agl" | "distance" | "battery" | "sig
 
 export type MapScene = {
   buildings?: boolean;
+  /** Cast by the buildings in 3D, by the light of `lighting`: to turn off on small devices */
+  shadows?: boolean;
   /** The camera at the playhead, and whether it records */
   camera?: boolean;
   photos?: boolean;

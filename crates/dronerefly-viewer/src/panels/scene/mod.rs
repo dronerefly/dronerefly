@@ -113,6 +113,9 @@ pub struct SceneView {
     models: Look,
     /// The light the user chose, and the light it gave in the last frame
     lighting: Lighting,
+    /// The shadows the buildings cast, as chosen, and whether the host leaves them out all the same
+    shadows: bool,
+    unshadowed: bool,
     light: Light,
 }
 
@@ -145,6 +148,8 @@ impl SceneView {
             models: Look::new(look::colors(), Airframe::Quad),
             curtained: 1.0,
             lighting: Lighting::default(),
+            shadows: true,
+            unshadowed: false,
             light: Light::default(),
         };
         view.paint();
@@ -170,6 +175,25 @@ impl SceneView {
     /// Lights the scene as the flight's hour, or another
     pub(super) fn set_lighting(&mut self, lighting: Lighting) {
         self.lighting = lighting;
+    }
+
+    /// Whether the buildings cast shadows
+    pub(super) fn shadows(&self) -> bool {
+        self.shadows
+    }
+
+    pub(super) fn set_shadows(&mut self, shadows: bool) {
+        self.shadows = shadows;
+    }
+
+    #[cfg(test)]
+    pub(super) fn leaves_shadows_out(&self) -> bool {
+        self.unshadowed
+    }
+
+    /// Leaves the shadows out whatever was chosen, or not
+    pub(super) fn leave_shadows_out(&mut self, out: bool) {
+        self.unshadowed = out;
     }
 
     /// Whether the land is light: a map by day. The imagery is dark and busy, and so is a map
@@ -641,7 +665,7 @@ fn draw(
     view.light = look::light(view.lighting, input.flight.map(|f| &**f), input.playhead);
     view.paint();
     let map = view.map.painted();
-    let mut style = look::style(view.light);
+    let mut style = look::style(view.light, view.shadows && !view.unshadowed);
     if map.is_none() {
         style.sky = Some(look::sky(pixels_per_point));
     }

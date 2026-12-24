@@ -10,6 +10,7 @@ use crate::dialogs::settings::Page;
 pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
     let phone = crate::phone::fits(ui.ctx());
     app.content.viewer.set_export(!phone);
+    app.content.viewer.leave_shadows_out(phone);
     if phone {
         crate::phone::ui(app, ui);
     } else {
@@ -24,6 +25,7 @@ fn over(app: &mut ViewerApp, ui: &Ui) {
     let before = app.content.viewer.settings().clone();
     let (mut units, mut choice) = (before.units, before.theme);
     let mut projection = before.map.projection;
+    let mut shadows = before.map.shadows;
     let (mut hints, mut hide_serials) = (before.hints, before.hide_serials);
     let mut stick_mode = before.stick_mode;
     let values = crate::dialogs::settings::Values {
@@ -31,6 +33,7 @@ fn over(app: &mut ViewerApp, ui: &Ui) {
         units: &mut units,
         theme: &mut choice,
         projection: &mut projection,
+        shadows: &mut shadows,
         hints: &mut hints,
         hide_serials: &mut hide_serials,
         export_images: &mut app.content.export_images,
@@ -47,6 +50,9 @@ fn over(app: &mut ViewerApp, ui: &Ui) {
     }
     if projection != before.map.projection {
         viewer.set_map_projection(projection);
+    }
+    if shadows != before.map.shadows {
+        viewer.set_map_shadows(shadows);
     }
     if hints != before.hints {
         viewer.set_hints(hints);

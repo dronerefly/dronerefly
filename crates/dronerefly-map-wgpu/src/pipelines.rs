@@ -65,13 +65,25 @@ impl Renderer {
                 count: None,
             }],
         });
+        let cast_layout = super::cast::layout(device);
         let terrain_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("dronerefly-map terrain"),
             bind_group_layouts: &[
                 Some(&uniform_layout),
                 Some(&image_layout),
                 Some(&heights_layout),
+                Some(&cast_layout),
             ],
+            immediate_size: 0,
+        });
+        let building_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("dronerefly-map buildings"),
+            bind_group_layouts: &[Some(&uniform_layout), None, None, Some(&cast_layout)],
+            immediate_size: 0,
+        });
+        let caster_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("dronerefly-map shadows"),
+            bind_group_layouts: &[Some(&uniform_layout), Some(&uniform_layout)],
             immediate_size: 0,
         });
         let solid_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -263,8 +275,35 @@ impl Renderer {
         };
         let casing = lines(false, wgpu::CompareFunction::LessEqual);
         let line = lines(true, wgpu::CompareFunction::LessEqual);
+        // Both sides of the walls: a part raised above the ground has no floor to hold the light
+        let caster = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("dronerefly-map shadows"),
+            layout: Some(&caster_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_caster"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<BuildingVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &building_attributes,
+                })],
+            },
+            fragment: None,
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         let buildings = pipeline(Spec {
-            layout: &solid_layout,
+            layout: &building_layout,
             vertex: "vs_building",
             fragment: "fs_building",
             attributes: &building_attributes,
@@ -625,6 +664,7 @@ impl Renderer {
             &heights_layout,
             &upload_heights(device, queue, 1, &[0.0]),
         );
+        let uncast = super::cast::none(device, &cast_layout);
         let map = super::map::MapPainter::new(device, &shader, &blit_layout);
         Renderer {
             terrain,
@@ -633,6 +673,7 @@ impl Renderer {
             casing,
             line,
             buildings,
+            caster,
             shade,
             shaded,
             hidden,
@@ -649,6 +690,8 @@ impl Renderer {
             uniform_layout,
             image_layout,
             heights_layout,
+            cast_layout,
+            uncast,
             sea_level,
             sampler,
             blank,

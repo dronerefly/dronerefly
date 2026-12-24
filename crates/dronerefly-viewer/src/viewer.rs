@@ -281,6 +281,13 @@ impl Viewer {
         self.ctx.request_repaint();
     }
 
+    /// Whether the buildings of every map cast shadows
+    pub fn set_map_shadows(&mut self, shadows: bool) {
+        self.settings.map.shadows = shadows;
+        self.maps.set_shadows(shadows);
+        self.ctx.request_repaint();
+    }
+
     /// How the camera of every map moves with the aircraft
     pub fn set_map_camera(&mut self, camera: MapCamera) {
         self.settings.map.camera = camera;
@@ -763,6 +770,12 @@ impl Viewer {
     /// Whether the panels offer their files from now on, as [`ViewerOptions::export`]
     pub fn set_export(&mut self, export: bool) {
         self.export = export;
+    }
+
+    /// Leaves the shadows of the buildings out of the maps from now on, whatever the settings say,
+    /// or not: for a small device, which they would slow down
+    pub fn leave_shadows_out(&mut self, out: bool) {
+        self.maps.leave_shadows_out(out);
     }
 
     /// The timeline for a thumb on a narrow screen, on two lines
