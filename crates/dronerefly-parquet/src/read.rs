@@ -9,7 +9,7 @@ use dronerefly_model::{
     Channel, ChannelKind, Field, FlightData, FlightLog, LogMeta, Records, Series, StateValue,
     States, Stream, Summary,
 };
-use parquet::basic::{ConvertedType, LogicalType, Type as Physical};
+use parquet::basic::{Compression, ConvertedType, LogicalType, Type as Physical};
 use parquet::column::reader::get_typed_column_reader;
 use parquet::data_type::{ByteArrayType, DataType, DoubleType, FloatType, Int32Type, Int64Type};
 use parquet::errors::ParquetError;
@@ -64,6 +64,7 @@ pub fn read(bytes: &[u8]) -> Result<FlightLog, FileError> {
 
 fn flight(bytes: &[u8]) -> Result<FlightLog, FileError> {
     let file = File::open(bytes)?;
+    file.check_compression()?;
     let columns: Columns = file.json(footer::COLUMNS)?.unwrap_or_default();
     let rows = file.rows()?;
 
@@ -244,6 +245,23 @@ impl File {
         }
         file.version = version;
         Ok(file)
+    }
+
+    /// Whether its columns are in a compression read here: the footer, which isn't compressed,
+    /// is read whatever theirs
+    fn check_compression(&self) -> Result<(), FileError> {
+        let groups = self.reader.metadata().row_groups().iter();
+        for column in groups.flat_map(|group| group.columns()) {
+            let name = match column.compression() {
+                Compression::UNCOMPRESSED | Compression::SNAPPY | Compression::GZIP(_) => continue,
+                Compression::ZSTD(_) => "Zstandard",
+                Compression::BROTLI(_) => "Brotli",
+                Compression::LZ4 | Compression::LZ4_RAW => "LZ4",
+                Compression::LZO => "LZO",
+            };
+            return Err(FileError::Compression(name.to_owned()));
+        }
+        Ok(())
     }
 
     /// An entry of the footer

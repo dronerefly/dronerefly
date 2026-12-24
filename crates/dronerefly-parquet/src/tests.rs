@@ -353,3 +353,23 @@ fn a_footer_of_the_format_reads_as_ours() {
     let streams: crate::footer::Streams = serde_json::from_str(streams).unwrap();
     assert_eq!(streams["main"].original_rate, Some(2000.0));
 }
+
+/// The files of the site's example in Python, but for their compression
+#[test]
+fn a_file_written_in_python_is_read_in_snappy_and_refused_in_another() {
+    let flight = read(include_bytes!("../fixtures/python-snappy.refly")).unwrap();
+    assert_eq!(flight.meta.aircraft.model.as_deref(), Some("Falcon 2"));
+    let height = flight.value_at(Channel::HeightAboveTakeoff, 2.0).unwrap();
+    assert!((height - 9.8).abs() < 1e-5, "{height}");
+    let mode = flight.state_at(Channel::FlightMode, 1.9).unwrap();
+    assert_eq!(mode.label, "RTL");
+    let mut messages = flight.events().iter().filter_map(|e| e.message.as_deref());
+    assert!(messages.any(|message| message == "Strong wind"));
+
+    let other = include_bytes!("../fixtures/python-zstd.refly");
+    let error = read(other).unwrap_err();
+    assert_eq!(error, FileError::Compression("Zstandard".into()));
+    // What its footer says is still known
+    let header = read_header(other).unwrap();
+    assert_eq!(header.meta.aircraft.model.as_deref(), Some("Falcon 2"));
+}

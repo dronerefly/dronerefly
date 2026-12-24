@@ -49,6 +49,11 @@ pub enum FileError {
     TooLarge,
     #[error("a flight without records can't be written")]
     NoRecords,
+    /// With the name of its compression
+    #[error(
+        "this flight file is compressed with {0}, which isn't read: write it with gzip or Snappy"
+    )]
+    Compression(String),
     #[error("invalid flight file: {0}")]
     Invalid(String),
     #[error("the flight file can't be written: {0}")]

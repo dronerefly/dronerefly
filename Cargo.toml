@@ -75,8 +75,9 @@ rfd = "0.18"
 muda = { version = "0.22", default-features = false }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSButton", "NSControl", "NSMenu", "NSMenuItem", "NSResponder", "NSView", "NSWindow"] }
 raw-window-handle = "0.6"
-# Without Arrow, whose crates would triple its weight on the web
-parquet = { version = "60.2", default-features = false, features = ["flate2-zlib-rs"] }
+# Without Arrow, whose crates would triple its weight on the web. Snappy is what most tools compress
+# with unless told otherwise: read, never written
+parquet = { version = "60.2", default-features = false, features = ["flate2-zlib-rs", "snap"] }
 png = "0.18"
 # The spectra and the step response of the tuning
 rustfft = "6.4"

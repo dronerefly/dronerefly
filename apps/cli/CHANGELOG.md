@@ -25,6 +25,7 @@ The CLI is rebuilt on `dronerefly-convert`, the conversion of the app and of `@d
 - `dronerefly images` adds to the EXIF of each image its date, in the local time of the flight, its position and its altitude, when the log tells them, unless `--no-exif` is given; `info` counts the images of a log.
 - `info --json`, a line of JSON a log with its `meta` and `summary`, the same as `@dronerefly/convert` gives.
 - The local time of the flights whose logs don't tell it, found from their takeoff.
+- A `.refly` compressed with Snappy opens, as most Parquet tools write it by default; one in another compression is refused with its name.
 
 ## [0.8.0] - 2026-12-03
 

@@ -16,6 +16,7 @@ code, any Parquet library will do. These are the rules that make a file mean the
 - **The version**, `1.0`, is under `dronerefly.format` in the footer, and what each column is under
   [`dronerefly.columns`](/docs/format/metadata/#the-columns).
 - **One row group** without statistics is enough, as a flight is most often read whole. A reader accepts several.
+- **Compress with gzip or Snappy**, or not at all: our tools read no other compression. Gzip makes the smaller files.
 - **Bytes**, such as those of an image, are a field without the string type, best stored without compression.
 
 ## Streams
@@ -66,6 +67,89 @@ What logs often write another way:
 
 To check a new converter, compare a few flights with what the maker's app shows: the highest height, the sign of the vertical speed in
 a climb, the heading along a straight line, the charge at the end.
+
+## Example
+
+A whole file in Python, with [pyarrow](https://arrow.apache.org/docs/python/): three positions, two voltages, a change of flight mode
+and a warning.
+
+```python
+import json
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+# A row per record: its stream, its time in microseconds, and the values it has
+rows = [
+    {"stream": "gps", "t": 0,
+     "latitude": 45.8992, "longitude": 6.1294, "height_above_takeoff": 0.0},
+    {"stream": "gps", "t": 1_000_000,
+     "latitude": 45.8992, "longitude": 6.1295, "height_above_takeoff": 4.2},
+    {"stream": "gps", "t": 2_000_000,
+     "latitude": 45.8993, "longitude": 6.1296, "height_above_takeoff": 9.8},
+    {"stream": "battery", "t": 500_000, "battery_voltage": 16.4},
+    {"stream": "battery", "t": 1_500_000, "battery_voltage": 16.2},
+    {"stream": "flight_mode", "t": 0, "flight_mode": "Loiter"},
+    {"stream": "flight_mode", "t": 1_800_000, "flight_mode": "RTL"},
+    {"stream": "events", "t": 1_200_000,
+     "events": {"kind": "message", "severity": "warning",
+                "message": "Strong wind", "count": 1, "origin": "recorded"}},
+]
+
+event = pa.struct({
+    "kind": pa.string(),
+    "severity": pa.string(),
+    "message": pa.string(),
+    "count": pa.int64(),
+    "origin": pa.string(),
+})
+schema = pa.schema([
+    pa.field("stream", pa.string(), nullable=False),
+    pa.field("t", pa.int64(), nullable=False),
+    pa.field("latitude", pa.float64()),
+    pa.field("longitude", pa.float64()),
+    pa.field("height_above_takeoff", pa.float32()),
+    pa.field("battery_voltage", pa.float32()),
+    pa.field("flight_mode", pa.string()),
+    pa.field("events", event),
+])
+
+# What each column is
+columns = {
+    "latitude": {"kind": "sampled", "stream": "gps"},
+    "longitude": {"kind": "sampled", "stream": "gps"},
+    "height_above_takeoff": {"kind": "sampled", "stream": "gps"},
+    "battery_voltage": {"kind": "sampled", "stream": "battery"},
+    "flight_mode": {
+        "kind": "state",
+        "values": [
+            {"label": "Loiter", "category": "positioning"},
+            {"label": "RTL", "category": "return_home"},
+        ],
+    },
+    "events": {"kind": "records"},
+}
+meta = {
+    "source": {"format": "ACME flight log", "importer": "acme-import 1.0.0"},
+    "aircraft": {"manufacturer": "ACME", "model": "Falcon 2"},
+}
+
+table = pa.Table.from_pylist(rows, schema=schema).replace_schema_metadata({
+    "dronerefly.format": "1.0",
+    "dronerefly.start": "2026-06-26T10:30:00Z",
+    "dronerefly.meta": json.dumps(meta),
+    "dronerefly.columns": json.dumps(columns),
+})
+pq.write_table(table, "flight.refly", compression="gzip")
+```
+
+To check a file, open it in [the app](https://app.dronerefly.com), or read it with [the CLI](/docs/cli/):
+
+```sh
+dronerefly info flight.refly
+dronerefly convert -t csv flight.refly
+```
+
+The speeds and the distances aren't in the file, but the CSV has them: they are [computed](/docs/format/computed/).
 
 ## Channels of your own
 
