@@ -463,7 +463,7 @@ impl Workspaces {
         &self.list
     }
 
-    #[cfg(any(test, not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn list_mut(&mut self) -> &mut [Workspace] {
         &mut self.list
     }

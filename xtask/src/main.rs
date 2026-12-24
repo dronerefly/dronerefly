@@ -41,6 +41,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly-app", Layer::App),
     ("dronerefly-convert-js", Layer::App),
     ("dronerefly-viewer-js", Layer::App),
+    ("dronerefly-docs", Layer::Tool),
     ("xtask", Layer::Tool),
 ];
 

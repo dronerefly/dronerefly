@@ -824,7 +824,8 @@ impl eframe::App for ViewerApp {
     }
 }
 
-#[cfg(test)]
+// `launch`, whose tabs it goes through, is off the web only
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
