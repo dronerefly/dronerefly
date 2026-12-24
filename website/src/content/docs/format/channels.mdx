@@ -24,6 +24,7 @@ the channel's unit, whatever the log recorded.
 | Magnetic field | mG |
 | Duration | s |
 | Share | % |
+| Stick | none, from -1 to 1 |
 
 ## Conventions
 
@@ -96,6 +97,24 @@ Values that hold until they change. The values are each maker's, each with a cat
 
 <Channels group="States" />
 
+### Categories
+
+The labels change from one maker to another, the categories don't: a tool relies on them.
+
+| Category | What it means |
+|---|---|
+| `on`, `off` | Yes, no. For a failure: there is one, there is none |
+| `manual` | The pilot controls the angles or the motors, with no leveling |
+| `attitude` | Levels by itself, but drifts with the wind |
+| `positioning` | Holds its position |
+| `sport` | Faster than positioning, with less protection |
+| `automatic` | Flies by itself: a mission, tracking, an orbit |
+| `takeoff`, `landing` | Takes off, lands by itself |
+| `return_home` | Returns home |
+| `other` | Anything else |
+
+Before the first change, the value of a state isn't known.
+
 ## Flags
 
 Warnings of the aircraft, on or off.
@@ -118,14 +137,24 @@ The fields of an event:
 | `value` | double | A measure the message tells, in the unit of `unit` |
 | `unit` | string | One of the units of the channels |
 | `count` | int64 | How many it stands for: the photos of a burst. 1 for the others |
+| `origin` | string | `recorded`, from the log, or `derived`, [found by the model](/docs/format/computed/#events). A file has only the first |
+
+The severities:
+
+| Severity | What it means |
+|---|---|
+| `info` | The normal course of the flight |
+| `caution` | Worth watching |
+| `warning` | Needed the pilot's attention |
+| `critical` | The aircraft or people were at risk |
 
 The fields of an aircraft around, in `traffic`:
 
 | Field | Type | What it is |
 |---|---|---|
-| `id` | string | Its identifier |
+| `id` | string | Its identifier, the same in every report of the flight. An ICAO or FLARM address is 6 hexadecimal digits in lower case |
 | `id_type` | string | `icao`, `flarm`, `serial` or `other` |
-| `source` | string | How it was received: `adsb`, `flarm` or `remote_id` |
+| `source` | string | How it was received: `adsb`, `flarm`, `remote_id` or `other` |
 | `latitude`, `longitude` | double | Where it is, in degrees |
 | `height_above_drone` | double | m above the aircraft, negative under it |
 | `altitude_msl` | double | m above sea level |
@@ -133,6 +162,8 @@ The fields of an aircraft around, in `traffic`:
 | `horizontal_speed` | double | m/s |
 | `distance` | double | m from the aircraft, horizontally |
 | `severity` | string | The risk of a collision, as the drone judges it: `info` to `critical` |
+
+An aircraft without a position is left out. A report holds until the next one, 5 s at most.
 
 The fields of an image, in `media`: what the pilot saw on the screen, as some DJI logs hold.
 

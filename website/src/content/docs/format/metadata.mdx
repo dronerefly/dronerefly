@@ -1,0 +1,211 @@
+---
+title: "Metadata"
+description: "What a .refly says once about its flight: the aircraft, its batteries, the app, the source log, and what each column is."
+---
+
+What is said once about a flight is JSON in the footer of the file, under the keys `dronerefly.*`: see
+[the footer](/docs/format/file/#the-footer) for the list. This page describes each one's fields. Field names are in lower case, with
+`_` between words. A field the log doesn't have is `null` or left out.
+
+## The flight
+
+`dronerefly.meta` holds what the log says of the flight. Every field is optional.
+
+```json
+{
+  "source": {
+    "format": "ACME flight log",
+    "format_version": "3",
+    "importer": "acme-import 1.2.0"
+  },
+  "aircraft": {
+    "name": "Blue one",
+    "manufacturer": "ACME",
+    "model": "Falcon 2",
+    "serial": "AC20419",
+    "firmware": "1.0.4"
+  },
+  "remote": { "model": "RC 2", "serial": "R7731", "firmware": "1.1" },
+  "cameras": [{ "model": "Wide", "firmware": "2.1" }],
+  "gimbals": [{ "firmware": "2.1" }],
+  "batteries": [
+    {
+      "pack": 1,
+      "serial": "B0417",
+      "cell_count": 6,
+      "cycle_count": 38,
+      "full_capacity": 5870,
+      "health": 97
+    }
+  ],
+  "app": { "name": "ACME Pilot", "platform": "Android", "version": "5.2" },
+  "address": "Annecy, France",
+  "utc_offset": 7200,
+  "reported": { "duration": 1260.0, "photos": 12 }
+}
+```
+
+| Field | Type | What it is |
+|---|---|---|
+| `source` | object | [The log](#the-source) the flight was made from |
+| `aircraft` | object | [The aircraft](#the-aircraft) |
+| `remote` | device | The remote controller |
+| `cameras`, `gimbals` | list of devices | In the order of their numbers |
+| `batteries` | list | [Each battery](#the-batteries) |
+| `app` | object | The app that recorded the flight: `name`, `platform` (the system it ran on, `iOS` or `Android`) and `version` |
+| `address` | string | The address of the flight, as the app wrote it |
+| `utc_offset` | integer | Seconds the local time of the flight is ahead of UTC: 7200 for UTC+2 |
+| `reported` | object | [Totals the app gives](#the-totals-of-the-app) |
+| `tuning` | object | [How the flight controller was set](#the-tuning) |
+
+A device has a `model`, a `serial` and a `firmware`, all strings.
+
+### The source
+
+| Field | Type | What it is |
+|---|---|---|
+| `format` | string | The format of the log |
+| `format_version` | string | Its version |
+| `importer` | string | The program that made the flight, and its version |
+| `recorded_by` | string | `app` when the log was written by the app that received the telemetry, `aircraft` when it was written on board. A gap is a lost signal in the first, a pause of the recording in the second |
+| `sha256` | string | SHA-256 of the log's file, in lower case hexadecimal. It tells the flight from any other |
+
+### The aircraft
+
+| Field | Type | What it is |
+|---|---|---|
+| `name` | string | The name its owner gave it |
+| `manufacturer` | string | Its maker: `DJI` |
+| `model` | string | Its commercial name, without the maker: `Mini 4 Pro`. Always the same for a model, as tools group flights by it |
+| `serial` | string | Its serial number. Left out when the log has a placeholder, such as zeros: several aircraft would pass for one |
+| `firmware` | string | Its firmware version |
+| `airframe` | string | Its shape: `quad`, `hexa`, `octo`, `octo_quad` (two rotors on each of four arms) or `wing` |
+
+### The batteries
+
+| Field | Type | What it is |
+|---|---|---|
+| `pack` | integer | Its number, from 1, as in `battery_1_voltage`. Left out for an only battery |
+| `serial`, `firmware` | string | Its serial number and firmware version |
+| `cell_count` | integer | Cells in series |
+| `cycle_count` | integer | Charge cycles |
+| `full_capacity` | integer | mAh it holds now, fully charged |
+| `health` | integer | % of its capacity when new it still holds |
+
+### The totals of the app
+
+`reported` holds the totals the app or the aircraft computed, to compare with those of the [summary](#the-summary), never to replace
+them: `duration` (s), `distance` (m), `max_height` (m), `max_horizontal_speed` (m/s), `max_vertical_speed` (m/s), `photos` and
+`video_time` (s).
+
+### The tuning
+
+| Field | Type | What it is |
+|---|---|---|
+| `pid_sum_limit` | number | % within which the flight controller holds the sum of the PID terms of the roll and the pitch, each way |
+| `pid_sum_limit_yaw` | number | Likewise, of the yaw |
+| `filters` | list | The filters set, in the order the signal goes through them. Those off are left out |
+
+Each filter:
+
+| Field | Type | What it is |
+|---|---|---|
+| `input` | string | What it filters: `gyro`, `d_term` or `yaw`, the PID terms of the yaw |
+| `kind` | string | `lowpass`, `notch`, `dynamic_notch` (notches that move to the loudest peaks) or `motor_notch` (notches on the frequency of each motor) |
+| `hz` | number | The cutoff of a lowpass, the center of a notch, the lowest frequency a dynamic or a motor notch goes to |
+| `max_hz` | number | The cutoff at full throttle of a lowpass that follows the throttle, `hz` being the one at none; the highest frequency of a dynamic notch |
+| `expo` | number | How far from straight that lowpass follows the throttle, from 0 to 10 |
+| `harmonics` | integer | How many harmonics of the motors a motor notch filters, the first being the frequency itself |
+| `cutoff_hz` | number | The low edge of a notch's band, which goes as far above its center |
+| `shape` | string | How a lowpass is made: `pt1`, `pt2`, `pt3` or `biquad` |
+
+At a throttle `t` from 0 to 1, the cutoff of a lowpass that follows it is:
+
+```
+cutoff = hz + (max_hz - hz) × (t + t × (1 - t) × expo / 10)
+```
+
+## The columns
+
+`dronerefly.columns` tells what each channel's column is, by its name.
+
+```json
+{
+  "attitude_roll": { "kind": "sampled", "stream": "attitude" },
+  "x_acme_radar_height": {
+    "kind": "sampled",
+    "stream": "radar",
+    "label": "Radar height",
+    "unit": "m"
+  },
+  "flight_mode": {
+    "kind": "state",
+    "values": [
+      { "label": "Loiter", "category": "positioning" },
+      { "label": "RTL", "category": "return_home" }
+    ]
+  },
+  "traffic": { "kind": "records" },
+  "x_acme_obstacles": {
+    "kind": "records",
+    "label": "Obstacles",
+    "fields": {
+      "distance": { "label": "Distance", "unit": "m" },
+      "bearing": { "label": "Bearing", "unit": "°" }
+    }
+  }
+}
+```
+
+| Field | For | What it is |
+|---|---|---|
+| `kind` | all | `sampled`, `state` or `records` |
+| `stream` | sampled | The stream its values are in. That of a state or of records has the name of the channel |
+| `values` | states | Every value the column has: its `label`, its [`category`](/docs/format/channels/#categories), and its `code`, the number the log has for it, when it has one |
+| `label`, `unit` | [channels of your own](/docs/format/writing/#channels-of-your-own) | Those of the format's channels aren't repeated |
+| `fields` | records of your own | The label and the unit of each field |
+| `computed` | all | `true` for a column that was worked out. A `.refly` shouldn't have one, and a reader sets it aside |
+
+## The streams
+
+`dronerefly.streams` describes the streams that have something to say, by name. It is left out when none does.
+
+```json
+{ "main": { "label": "Main frames", "original_rate": 2000 } }
+```
+
+- **`label`**: the name to show for the stream.
+- **`original_rate`**: the records per second in the log, for a stream thinned to fit in memory, one record kept out of several.
+  Nothing faster than half the rate kept can be found in it.
+
+## The summary
+
+`dronerefly.summary` holds the totals of the flight, so that a tool can list files without reading their rows. They are
+computed: a reader that opens the flight works them out again. What can't be computed is `null`.
+
+| Field | Unit | What it is |
+|---|---|---|
+| `start`, `end` | date | Of time 0, and of the last record of any stream |
+| `duration` | s | From time 0 to the last record |
+| `air_time` | s | The time in the air: the [phases](/docs/format/computed/#phase) `Flight` and `Return home` |
+| `takeoffs` | | Stretches in the air |
+| `takeoff_position` | [°, °] | Latitude and longitude of the first position in the air, else of the first one |
+| `home_position` | [°, °] | The first home point |
+| `last_home_position` | [°, °] | The last one, when it is more than 10 m from the first |
+| `area` | ° | `south`, `west`, `north` and `east` of the positions |
+| `distance_traveled` | m | The distance flown |
+| `max_distance_to_home`, `max_distance_to_takeoff`, `max_distance_to_pilot` | m | The farthest from each |
+| `max_height` | m | Above the takeoff |
+| `max_horizontal_speed`, `max_ascent_speed`, `max_descent_speed` | m/s | All positive |
+| `charge_used` | % | The first charge less the last |
+| `lowest_cell_voltage` | V | Of all the cells |
+| `return_home_height`, `height_limit` | [m, m] | The lowest and the highest set |
+| `satellites` | [n, n] | The fewest and the most, once some were seen |
+| `photos` | | Those of the events, or the app's count when it is higher |
+| `videos` | | Videos started |
+| `warnings` | | Events of severity `warning` or `critical` |
+
+## Personal data
+
+Serial numbers, positions, names, addresses and [images](/docs/format/channels/#records) can identify people. A program that shares a
+flight should offer to leave them out.

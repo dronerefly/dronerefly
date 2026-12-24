@@ -20,6 +20,8 @@ export const COMPUTED: Record<string, string> = {
   pid_sum_pitch: "pid-sum",
   pid_sum_yaw: "pid-sum",
   yaw_rate: "yaw-rate",
+  horizontal_speed_setpoint: "speed-and-position-asked-for",
+  position_error: "speed-and-position-asked-for",
   phase: "phase",
   height_above_ground: "the-ground",
   ground_height_above_takeoff: "the-ground",

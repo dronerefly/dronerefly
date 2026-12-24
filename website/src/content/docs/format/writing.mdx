@@ -1,0 +1,114 @@
+---
+title: "Writing and reading a .refly"
+description: "The rules for a program that writes .refly files from its own logs, or reads them."
+---
+
+[The converter](/docs/convert/) writes `.refly` files from the logs it knows. To write them from another log, or to read them without our
+code, any Parquet library will do. These are the rules that make a file mean the same for every tool.
+
+## The table
+
+- **`stream`** is a required string column, and **`t`** a required int64: microseconds since time 0, the first record of any stream.
+- **Each channel is an optional column named by its id**, a double or a float when it is sampled, a string when it is a state, a struct
+  when it has records.
+- **Latitudes and longitudes are doubles.** A float is off by up to a meter. A float is enough for the other channels.
+- **The rows of a stream follow one another**, and their time never goes back. Two records may have the same time.
+- **The version**, `1.0`, is under `dronerefly.format` in the footer, and what each column is under
+  [`dronerefly.columns`](/docs/format/metadata/#the-columns).
+- **One row group** without statistics is enough, as a flight is most often read whole. A reader accepts several.
+- **Bytes**, such as those of an image, are a field without the string type, best stored without compression.
+
+## Streams
+
+| Kind | What a stream holds | Its name |
+|---|---|---|
+| Sampled | The channels recorded together, a value of each per record | What recorded them: `gps`, `attitude`, `frames`. Never the id of a channel |
+| State | The changes of one state | The id of the state |
+| Records | The records of one channel | The id of the channel |
+
+- **Don't resample.** Each record keeps its time and its values. A log with a message per sensor gives a stream per message.
+- **Channels that turn together are in one stream**: the latitude and the longitude; the pitch, the roll and the yaw.
+- **A state is written once per change**, with its new value's label. Each label is unique among its values: when two share one, add the
+  log's code, as in `Sport (31)`.
+- **Records at the same `t` are one report**: all the aircraft received then. A row whose struct is null is an empty report: none is
+  around any more.
+- **When the log's clock jumps or restarts**, mend it: `t` follows the time that passed.
+
+## Values
+
+- **Convert to the [units](/docs/format/channels/#units) and the [signs](/docs/format/channels/#conventions) of the format.**
+- **Leave out what the log doesn't have.** A missing value is null, never 0 nor -1. A channel with no value in the whole flight has no
+  column.
+- **Write only what the log recorded**: no [computed channel](/docs/format/computed/), no derived event. Each reader works them out.
+- **Give what a state tells as the state**, not as events: with `camera_recording`, a reader finds where the videos start and stop.
+- **Name the states as the pilot knows them**, and give each its [category](/docs/format/channels/#categories): readers rely on it.
+
+What logs often write another way:
+
+| The log has | Write |
+|---|---|
+| Feet, miles per hour, kilometers per hour | Meters, meters per second |
+| A current in milliamperes, or negative when discharging | Amperes, positive when discharging |
+| Sticks as raw numbers, such as 364 to 1,684, or as percents | -1 to 1, with 0 at the center |
+| One column named "altitude" | The channel of its real reference, most often `height_above_takeoff` |
+| One column named "speed", above 0 in a climb on the spot | Nothing: it is the speed in three dimensions. Look for the velocities north and east |
+| A heading from -180 to 180 | 0 to 360 |
+| A vertical speed positive down | Positive up |
+| A position at 0°, 0° before the first fix | A missing position |
+| A 0 where the sensor has no value | A missing value |
+| A channel at 0 all along, for a sensor the aircraft doesn't have | No column |
+| The voltage of the pack divided by its cells | No cell voltage: a cell's must be measured |
+| A column that says a photo is being taken | A `photo` event each time it turns on |
+| A column that says a video is being recorded | The state `camera_recording` |
+| Messages without a severity | `message` events of severity `info` |
+| A local time | `dronerefly.start` in UTC, and `utc_offset` in the metadata |
+| A last row cut short | No such record: its last number may be cut too |
+
+To check a new converter, compare a few flights with what the maker's app shows: the highest height, the sign of the vertical speed in
+a climb, the heading along a straight line, the charge at the end.
+
+## Channels of your own
+
+A value the format doesn't have goes in a channel of your own. Its id starts with `x_` and your name: `x_acme_radar_height`. The format
+will never use that prefix.
+
+An id has lower case letters, digits and `_`, 64 characters at most. Its unit and its meaning never change: for something else, take
+another id.
+
+`dronerefly.columns` gives its label and its unit, and those of each field of its records:
+
+```json
+{
+  "x_acme_radar_height": {
+    "kind": "sampled",
+    "stream": "radar",
+    "label": "Radar height",
+    "unit": "m"
+  }
+}
+```
+
+A second device takes its number after its name: `gimbal_2_pitch`. The first has none.
+
+## Reading
+
+- **Any channel or metadata can be missing.** A missing value isn't 0.
+- **Keep or skip what you don't know, never refuse it**: a channel, a field, a kind of column, a key of the JSON. Show a channel of
+  someone else with the label and the unit of the footer, and take a category you don't know as `other`.
+- **Refuse a file of a higher major version**, and data that doesn't hold together, such as a time that goes back, with an error that
+  says what.
+- **Rely on the category of a state**, not on its label, which changes from one maker to another.
+- **Between two records**, interpolate a sampled channel, the short way round for a direction. A state holds until it changes.
+- **Don't interpolate across a [gap](/docs/format/file/#gaps)**: show it.
+- **Never replace a recorded channel** by a computed one. Set aside a column marked `computed` and the events whose `origin` is `derived`.
+
+## Versions
+
+The version is `major.minor`.
+
+- **Minor**: something is added, a channel, a kind, a field. The files already written stay valid, and older readers skip what they
+  don't know.
+- **Major**: something changed that older readers would get wrong. We plan never to need one.
+
+An id is never removed nor given to something else. To propose a channel, open an issue on
+[GitHub](https://github.com/dronerefly/dronerefly) with its id, unit, sign and reference, and the logs that have it.

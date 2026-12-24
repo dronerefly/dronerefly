@@ -40,6 +40,9 @@ flowchart LR
   cells["battery_cell_n_voltage"] --> imbalance["battery_cell_imbalance"]
   terms["pid_p/i/d/f/s_axis"] --> sum["pid_sum_axis"]
   yaw["attitude_yaw"] --> rate["yaw_rate"]
+  velset["velocity_north_setpoint<br/>velocity_east_setpoint"] --> hset["horizontal_speed_setpoint"]
+  posset["latitude_setpoint<br/>longitude_setpoint"] --> error["position_error"]
+  pos --> error
   classDef computed font-weight:normal
   vel:::computed
   vs:::computed
@@ -55,6 +58,8 @@ flowchart LR
   imbalance:::computed
   sum:::computed
   rate:::computed
+  hset:::computed
+  error:::computed
 ```
 
 The channels framed in blue are computed, from the others.
@@ -153,6 +158,14 @@ the lowest, among those measured at the record. Each pack has its own too: `batt
 `pid_sum_roll`, `pid_sum_pitch`, `pid_sum_yaw`, in %, when the log has one of the terms. From `pid_p_<axis>`, `pid_i_<axis>`,
 `pid_d_<axis>`, `pid_f_<axis>` and `pid_s_<axis>`: those the record has, added up.
 
+### Speed and position asked for
+
+`horizontal_speed_setpoint`, in m/s, the speed over the ground the autopilot asks for:
+`√(velocity_north_setpoint² + velocity_east_setpoint²)`.
+
+`position_error`, in m, how far the aircraft is from where the autopilot asks it to be: the horizontal
+[distance](#distances-to-home-and-to-the-pilot) from its position to `latitude_setpoint` and `longitude_setpoint`.
+
 ## Phase
 
 `phase`, a state: `Ground`, `Flight` or `Return home`. Always computed, at the records of the main stream.
@@ -191,16 +204,20 @@ The takeoff is the home point, else the first position.
 
 The model finds events in the channels too, each time it reads a flight, so that every log has them:
 
-| Event | When |
-|---|---|
-| `takeoff`, `landing` | At the ends of each stretch in the air of the [phase](#phase) |
-| `flight_mode` | The flight mode changes, and the new one holds 2 s |
-| `return_home` | Each step of a return home |
-| `home_point` | The home point is recorded, then each time it moves more than 10 m |
-| `setting` | The return home height or the height limit changes in flight, and holds 2 s |
-| `battery_level` | The charge goes under a ten percent mark |
-| `farthest` | The farthest point from home, else from the takeoff, with the charge left there |
-| `gnss_unused` | The aircraft flies without its GNSS position for more than 2 s |
-| `snapshot` | The log holds an image, and tells when it was taken |
-| `signal_lost` | Nothing recorded in the air for more than 2 s, in a log an app recorded: a warning past 5 s |
-| `video_start`, `video_stop`, `low_battery`, `critical_battery` | A state turns on: the camera's recording, a battery flag |
+| Event | When | Severity |
+|---|---|---|
+| `takeoff`, `landing` | At the ends of each stretch in the air of the [phase](#phase). No landing when the log ends in the air | `info` |
+| `flight_mode` | The flight mode changes, and the new one holds 2 s, or is a return home. Not for an automatic takeoff or landing | `caution` for the categories `attitude` and `manual`, else `info` |
+| `return_home` | Each step of a return home | `caution` when it brakes for an obstacle or goes around it, else `info` |
+| `home_point` | The home point is recorded, then each time it moves more than 10 m, unless a message of the log says it within 5 s | `info` |
+| `setting` | The return home height or the height limit changes by 0.5 m or more in flight, and holds 2 s | `info` |
+| `battery_level` | The charge reaches a ten percent mark or goes under it | `info` |
+| `farthest` | The farthest point from home, else from the takeoff, with the charge left there | `info` |
+| `gnss_unused` | The aircraft flies without its GNSS position for 2 s or more | `warning` |
+| `snapshot` | The log holds an image, and tells when it was taken | `info` |
+| `signal_lost` | Nothing recorded in the air for 2 s or more, in a log an app recorded | `warning` from 5 s, else `caution` |
+| `video_start`, `video_stop` | `camera_recording` turns on, then off | `info` |
+| `low_battery` | `flag_low_battery` turns on | `caution` |
+| `critical_battery` | `flag_critical_battery` turns on | `critical` |
+
+When the log can't tell what is in the air, all of it counts for `gnss_unused` and `signal_lost`.

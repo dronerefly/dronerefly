@@ -18,6 +18,12 @@ too large to fit in memory is thinned, and the footer keeps its original rate.
 
 A DJI log records one stream, `frames`. An ArduPilot log records several, among them `gps`, `attitude` and `vibration`.
 
+### Gaps
+
+A gap is an interval between two records of a sampled stream longer than three times its median interval: records are missing there.
+Each stream has its own, so the position can be lost while the attitude goes on. Gaps aren't in the file: a reader works them out from
+`t`. States and records have none.
+
 ## Rows and columns
 
 A `.refly` is one table. Each row is one record of one stream, and the streams follow one another: all the rows of `gps`, then all
@@ -66,6 +72,8 @@ What is said once about the flight is JSON in the Parquet footer, under the keys
 | `dronerefly.streams` | The label of a stream, and its original rate when it was thinned to fit in memory |
 | `dronerefly.summary` | Totals of the flight, for tools that list flights without reading the rows. Computed: a reader works it out again |
 
+[Metadata](/docs/format/metadata/) describes the fields of each, with examples.
+
 ## Size
 
 The columns of a channel compress well: its values follow each other, and the times are written as the differences from one
@@ -94,4 +102,5 @@ aircraft = json.loads(meta[b"dronerefly.meta"])["aircraft"]
 ```
 
 The [computed values](/docs/format/computed/) aren't in the file. The model works them out when it reads it:
-[the viewer](/docs/viewer/) in a page, `dronerefly-parquet` in Rust.
+[the viewer](/docs/viewer/) in a page, `dronerefly-parquet` in Rust. To read or write the file with your own code, see
+[the rules](/docs/format/writing/).

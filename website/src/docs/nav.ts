@@ -30,6 +30,8 @@ const FORMAT: [string, string][] = [
   ["file", "The file"],
   ["channels", "Channels"],
   ["computed", "Computed values"],
+  ["metadata", "Metadata"],
+  ["writing", "Writing and reading"],
 ];
 
 /** The tabs and their pages, in reading order: the previous and next pages follow it too */
