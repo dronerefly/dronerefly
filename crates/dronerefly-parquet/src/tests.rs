@@ -325,16 +325,26 @@ fn what_is_computed_is_left_out() {
 }
 
 #[test]
-fn the_footer_of_the_specification_reads_as_ours() {
-    let specification = include_str!("../../../REFLY_FORMAT.md");
-    let json: Vec<&str> = specification
-        .split("```json\n")
-        .skip(1)
-        .filter_map(|rest| rest.split("```").next())
-        .collect();
-    let [.., columns, streams] = json[..] else {
-        panic!("{} examples in JSON", json.len());
-    };
+fn a_footer_of_the_format_reads_as_ours() {
+    // With the channels of someone else, and their fields
+    let columns = r#"{
+  "attitude_roll": { "kind": "sampled", "stream": "attitude" },
+  "x_acme_radar_height": { "kind": "sampled", "stream": "radar", "label": "Radar height", "unit": "m" },
+  "flight_mode": {
+    "kind": "state",
+    "values": [{ "label": "Loiter", "category": "positioning" }, { "label": "RTL", "category": "return_home" }]
+  },
+  "traffic": { "kind": "records" },
+  "x_acme_obstacles": {
+    "kind": "records",
+    "label": "Obstacles",
+    "fields": {
+      "distance": { "label": "Distance", "unit": "m" },
+      "bearing": { "label": "Bearing", "unit": "°" }
+    }
+  }
+}"#;
+    let streams = r#"{ "main": { "label": "Main frames", "original_rate": 2000 } }"#;
     let columns: crate::footer::Columns = serde_json::from_str(columns).unwrap();
     assert_eq!(columns["attitude_roll"].stream, "attitude");
     assert_eq!(columns["flight_mode"].values.len(), 2);

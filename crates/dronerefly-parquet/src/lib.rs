@@ -5,7 +5,8 @@
 //! its stream and none elsewhere. A state is written once per change, its new value's label; the
 //! records of the events and the air traffic are structs, a field per field. What is said once (the
 //! metadata, what each column is, the summary) is JSON in the footer, under the keys
-//! `dronerefly.*`. `REFLY_FORMAT.md`, at the root of the repository, specifies it.
+//! `dronerefly.*`. The site documents it, in
+//! `website/src/content/docs/format/file.mdx`.
 //!
 //! What the model computes is written for other tools, marked `computed` or `derived`, and left out
 //! when the file is read: the model works it out again.

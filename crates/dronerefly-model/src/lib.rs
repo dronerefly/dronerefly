@@ -6,8 +6,9 @@
 //! logs that are complete when loaded: streams of records at their own times, states stored as
 //! their changes, and phases and a summary computed once.
 //!
-//! It implements `REFLY_FORMAT.md`, at the root of the repository: the specification of a flight for
-//! any language, every channel, the conventions, the rules of what is computed, and its file.
+//! It implements the Refly format, a flight for any language, which the site documents in
+//! `website/src/content/docs/format`: every channel, the conventions, the rules of what is computed,
+//! and its file.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1068,7 +1069,7 @@ mod tests {
     }
 
     #[test]
-    fn the_json_of_the_readme_is_read_and_written_the_same() {
+    fn the_json_of_the_format_is_read_and_written_the_same() {
         /// Without its nulls, which mean the same as nothing
         fn bare(value: serde_json::Value) -> serde_json::Value {
             use serde_json::Value;
@@ -1090,20 +1091,55 @@ mod tests {
                 serde_json::from_str::<serde_json::Value>(json).unwrap()
             );
         }
-        let specification = include_str!("../../../REFLY_FORMAT.md");
-        let json: Vec<&str> = specification
-            .split("```json\n")
-            .skip(1)
-            .filter_map(|rest| rest.split("```").next())
-            .collect();
-        // Then those of the footer of the file, which its crate reads
-        let [event, state, traffic, meta, ..] = json[..] else {
-            panic!("{} examples in JSON", json.len());
-        };
-        check::<Event>(event);
-        check::<StateValue>(state);
-        check::<TrafficReport>(traffic);
-        check::<LogMeta>(meta);
+        check::<Event>(
+            r#"{
+  "t": 412.3,
+  "kind": "farthest",
+  "severity": "info",
+  "message": "Farthest from home: {}, battery at 54%",
+  "value": 1830.5,
+  "unit": "m",
+  "count": 1,
+  "origin": "derived"
+}"#,
+        );
+        check::<StateValue>(r#"{ "label": "Sport", "category": "sport", "code": 31 }"#);
+        check::<TrafficReport>(
+            r#"{
+  "t": 95.0,
+  "records": [
+    {
+      "id": "3944ef",
+      "id_type": "icao",
+      "source": "adsb",
+      "latitude": 48.8566,
+      "longitude": 2.3522,
+      "height_above_drone": 420.0,
+      "altitude_msl": 610.0,
+      "heading": 274.0,
+      "horizontal_speed": 71.5,
+      "distance": 5200.0,
+      "severity": "info"
+    }
+  ]
+}"#,
+        );
+        check::<LogMeta>(
+            r#"{
+  "source": { "format": "ACME flight log", "format_version": "3", "importer": "acme-import 1.2.0" },
+  "aircraft": { "name": "Blue one", "manufacturer": "ACME", "model": "Falcon 2", "serial": "AC20419", "firmware": "1.0.4" },
+  "remote": { "model": "RC 2", "serial": "R7731", "firmware": "1.1" },
+  "cameras": [{ "model": "Wide", "firmware": "2.1" }],
+  "gimbals": [{ "firmware": "2.1" }],
+  "batteries": [
+    { "pack": 1, "serial": "B0417", "cell_count": 6, "cycle_count": 38, "full_capacity": 5870, "health": 97 }
+  ],
+  "app": { "name": "ACME Pilot", "platform": "Android", "version": "5.2" },
+  "address": "Annecy, France",
+  "utc_offset": 7200,
+  "reported": { "duration": 1260.0, "photos": 12 }
+}"#,
+        );
     }
 
     #[test]

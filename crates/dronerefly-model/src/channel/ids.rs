@@ -214,7 +214,7 @@ battery_ids! {
 }
 
 impl Channel {
-    /// The channels of the specification: those with an id of their own, then those of the whole
+    /// The channels of the format: those with an id of their own, then those of the whole
     /// battery. A pack's, a cell's, a motor's and a servo's are numbered: see [`Channel::id`].
     pub fn catalog() -> impl Iterator<Item = Channel> {
         let battery = BATTERY
@@ -484,14 +484,16 @@ mod tests {
     }
 
     #[test]
-    fn the_specification_has_every_channel() {
-        let specification = include_str!("../../../../REFLY_FORMAT.md");
-        let ids = FIXED.iter().map(Channel::id);
-        for id in ids.chain(BATTERY.iter().map(|&channel| battery_id(channel))) {
-            let line = format!("\n| `{id}` |");
+    fn the_reference_of_the_site_has_every_channel() {
+        let reference = include_str!("../../../../website/src/docs/channels.json");
+        let batteries = BATTERY
+            .iter()
+            .map(|&b| Channel::Battery(BatteryId::Total, b));
+        for channel in FIXED.iter().copied().chain(batteries) {
+            let id = channel.id();
             assert!(
-                specification.contains(&line),
-                "`{id}` isn't in the specification"
+                reference.contains(&format!("\"id\": \"{id}\"")),
+                "`{id}` isn't in the reference: `npm run catalog` in website/"
             );
         }
     }

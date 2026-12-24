@@ -1,8 +1,7 @@
 # dronerefly-model
 
-The flight model of DroneRefly, in Rust: it implements the [DroneRefly open flight format](../../REFLY_FORMAT.md), the
-specification of a flight for any language, with the formulas of its section 5, all of its section 10 and its annex. The importers of
-`dronerefly-import` are producers; the viewer, the exports and the commands are readers.
+The flight model of DroneRefly, in Rust: it implements the [Refly format](https://dronerefly.com/docs/format/), a flight for any
+language, with its [computed values](https://dronerefly.com/docs/format/computed/). The importers of `dronerefly-import` are producers; the viewer, the exports and the commands are readers.
 
 ```toml
 [dependencies]
@@ -75,10 +74,10 @@ A program holds 4,096 custom channels at most, as they are never freed, with lab
 | The phase, the aircraft around | `phase_at(t)`, `traffic_at(t)` |
 | The images the log holds | `media()` |
 
-Three modules go further than the specification: `alerts` (values that call for attention), `cells` (cells wearing out) and `performance` (answer
+Three modules go further than the format: `alerts` (values that call for attention), `cells` (cells wearing out) and `performance` (answer
 to the yaw stick, range of a full charge).
 
-## Where it differs from the specification
+## Where it differs from the format
 
 - Two rules read texts in English: the severity of the steps of a return home (the labels "Braking" and "Bypassing"), and the
   home point a message says already.
@@ -89,6 +88,6 @@ to the yaw stick, range of a full charge).
 
 ## Changing it
 
-The specification and the code go together. Tests check that every channel is in `REFLY_FORMAT.md`, that no identifier changed,
-and that the examples of both work. To add a channel: the `Channel` enum, then what the compiler asks for, its identifier in the
-list of the test, and its line in the specification.
+The format's reference and the code go together. Tests check that every channel is in the site's, that no identifier changed, and that
+the examples work. To add a channel: the `Channel` enum, then what the compiler asks for, its identifier in the list of the test, its
+group in `website/src/docs/catalog.rs`, then `npm run catalog` in `website/`.
