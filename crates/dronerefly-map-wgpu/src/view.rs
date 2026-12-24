@@ -63,6 +63,8 @@ pub(super) struct SkinGpu {
 pub(super) struct BuildingsGpu {
     pub(super) of: Arc<Buildings>,
     pub(super) mesh: Buffers,
+    /// Their shade on the ground
+    pub(super) shade: Buffers,
     pub(super) slot: Slot,
 }
 
@@ -446,6 +448,7 @@ impl View {
                     None => BuildingsGpu {
                         of: buildings.clone(),
                         mesh: Buffers::of(device, &buildings.mesh),
+                        shade: Buffers::of(device, &buildings.shade),
                         slot: renderer.slot(device),
                     },
                 },

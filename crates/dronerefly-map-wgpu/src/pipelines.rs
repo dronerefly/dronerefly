@@ -4,10 +4,10 @@ use std::collections::HashMap;
 
 use super::gpu::{heights_group, image_group, upload_heights, upload_image, COLOR, DEPTH, SAMPLES};
 use super::Renderer;
-use dronerefly_map::buildings::BuildingVertex;
+use dronerefly_map::buildings::{BuildingVertex, ShadeVertex};
 use dronerefly_map::labels::NameVertex;
 use dronerefly_map::land::GridVertex;
-use dronerefly_map::line::LineVertex;
+use dronerefly_map::line::{CurtainVertex, LineVertex};
 use dronerefly_map::mesh::SolidVertex;
 use dronerefly_map::stars::StarInstance;
 
@@ -104,7 +104,9 @@ impl Renderer {
         use wgpu::VertexFormat::{Float32, Float32x2, Float32x3, Float32x4, Unorm8x4};
         let terrain_attributes = attributes(&[Float32x4]);
         let solid_attributes = attributes(&[Float32x3, Float32x3, Unorm8x4]);
-        let building_attributes = attributes(&[Float32x3, Float32x3, Unorm8x4, Float32]);
+        let building_attributes = attributes(&[Float32x3, Float32x3, Unorm8x4, Float32, Float32x4]);
+        let curtain_attributes = attributes(&[Float32x3, Unorm8x4, Float32]);
+        let shade_attributes = attributes(&[Float32x3, Float32]);
         let line_attributes = attributes(&[
             Float32x3, Float32x3, Float32x2, Unorm8x4, Float32, Float32x2,
         ]);
@@ -141,8 +143,8 @@ impl Renderer {
             cull: Option<wgpu::Face>,
             /// Draws where it is nearer than what is there, or with `Greater`, where it is hidden
             compare: wgpu::CompareFunction,
-            /// False for a pass that writes the depth only
-            color: bool,
+            /// What it writes of the color: nothing for a pass that writes the depth only
+            write: wgpu::ColorWrites,
             /// The attributes of each instance, and their stride
             instance: Option<(&'a [wgpu::VertexAttribute], u64)>,
         }
@@ -175,11 +177,7 @@ impl Renderer {
                     targets: &[Some(wgpu::ColorTargetState {
                         format: COLOR,
                         blend: spec.blend,
-                        write_mask: if spec.color {
-                            wgpu::ColorWrites::ALL
-                        } else {
-                            wgpu::ColorWrites::empty()
-                        },
+                        write_mask: spec.write,
                     })],
                 }),
                 primitive: wgpu::PrimitiveState {
@@ -213,7 +211,7 @@ impl Renderer {
                 depth_write: true,
                 cull: None,
                 compare: wgpu::CompareFunction::LessEqual,
-                color: true,
+                write: wgpu::ColorWrites::ALL,
                 instance: None,
             })
         });
@@ -227,21 +225,21 @@ impl Renderer {
             depth_write: true,
             cull: None,
             compare: wgpu::CompareFunction::LessEqual,
-            color: true,
+            write: wgpu::ColorWrites::ALL,
             instance: None,
         });
         // Sinking onto the ground with its line, as the buildings rise from theirs
         let curtain = pipeline(Spec {
             layout: &solid_layout,
-            vertex: "vs_building",
+            vertex: "vs_curtain",
             fragment: "fs_curtain",
-            attributes: &building_attributes,
-            stride: std::mem::size_of::<BuildingVertex>() as u64,
+            attributes: &curtain_attributes,
+            stride: std::mem::size_of::<CurtainVertex>() as u64,
             blend: Some(premultiplied),
             depth_write: false,
             cull: None,
             compare: wgpu::CompareFunction::LessEqual,
-            color: true,
+            write: wgpu::ColorWrites::ALL,
             instance: None,
         });
         // A line's segments: those drawn whole, then those that leave pixels out, dashed or
@@ -258,7 +256,7 @@ impl Renderer {
                     depth_write,
                     cull: None,
                     compare,
-                    color: true,
+                    write: wgpu::ColorWrites::ALL,
                     instance: None,
                 })
             })
@@ -275,7 +273,29 @@ impl Renderer {
             depth_write: true,
             cull: Some(wgpu::Face::Back),
             compare: wgpu::CompareFunction::LessEqual,
-            color: true,
+            write: wgpu::ColorWrites::ALL,
+            instance: None,
+        });
+        // The least of the light left by the strips over a pixel, in the image's alpha
+        let least = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Min,
+        };
+        let shade = pipeline(Spec {
+            layout: &solid_layout,
+            vertex: "vs_shade",
+            fragment: "fs_shade",
+            attributes: &shade_attributes,
+            stride: std::mem::size_of::<ShadeVertex>() as u64,
+            blend: Some(wgpu::BlendState {
+                color: least,
+                alpha: least,
+            }),
+            depth_write: false,
+            cull: None,
+            compare: wgpu::CompareFunction::LessEqual,
+            write: wgpu::ColorWrites::ALPHA,
             instance: None,
         });
         // A line where something hides it, faintly
@@ -290,7 +310,7 @@ impl Renderer {
             depth_write: true,
             cull: None,
             compare: wgpu::CompareFunction::LessEqual,
-            color: false,
+            write: wgpu::ColorWrites::empty(),
             instance: None,
         });
         let ghost = pipeline(Spec {
@@ -303,7 +323,7 @@ impl Renderer {
             depth_write: false,
             cull: None,
             compare: wgpu::CompareFunction::Equal,
-            color: true,
+            write: wgpu::ColorWrites::ALL,
             instance: None,
         });
         let tinted = pipeline(Spec {
@@ -316,7 +336,7 @@ impl Renderer {
             depth_write: false,
             cull: None,
             compare: wgpu::CompareFunction::LessEqual,
-            color: true,
+            write: wgpu::ColorWrites::ALL,
             instance: None,
         });
         // The models that are one among many, translucent: not hidden by each other
@@ -330,7 +350,7 @@ impl Renderer {
             depth_write: false,
             cull: None,
             compare: wgpu::CompareFunction::LessEqual,
-            color: true,
+            write: wgpu::ColorWrites::ALL,
             instance: Some((
                 &instance_attributes,
                 std::mem::size_of::<super::Instance>() as u64,
@@ -372,6 +392,50 @@ impl Renderer {
             multiview_mask: None,
             cache: None,
         });
+        // The land darkened by what its alpha holds, opaque again; only where there is some:
+        // where nothing is drawn yet, the background keeps its own alpha
+        let shaded = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("dronerefly-map sky"),
+            layout: Some(&solid_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_sky"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_shaded"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: COLOR,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::Zero,
+                            dst_factor: wgpu::BlendFactor::DstAlpha,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent::REPLACE,
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Greater),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: SAMPLES,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        });
+
         // A square per star, behind everything as the sky and after it: its light added to the
         // sky's, where the land leaves it
         let star_attributes = attributes(&[Float32x4, Float32, Unorm8x4]);
@@ -569,6 +633,8 @@ impl Renderer {
             casing,
             line,
             buildings,
+            shade,
+            shaded,
             hidden,
             ghost_depth,
             ghost,

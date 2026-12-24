@@ -1,7 +1,7 @@
 //! Buildings as blocks on the ground: their footprints raised to their heights,
 //! in a light color, a touch of the imagery under them in it, lit by a
-//! light that turns with the view so that no two walls side by side look alike, and a little
-//! darker at the foot of their walls. Their roofs aren't draped with the imagery, which shows
+//! light that turns with the view so that no two walls side by side look alike. Each wall knows how
+//! far along it and how high its points are, from which the renderer draws its windows. Their roofs aren't draped with the imagery, which shows
 //! tall buildings leaning, their roofs off their footprints.
 
 use crate::geo::{Area, Local};
@@ -31,6 +31,19 @@ pub struct BuildingVertex {
     /// sRGB, opaque
     pub color: [u8; 4],
     pub floor: f32,
+    /// A wall's: the meters along it, its length, the height of its top above the ground, and a
+    /// number of its building's own from 0 to 1. A roof's has no length.
+    pub wall: [f32; 4],
+}
+
+/// A vertex of the shade buildings cast on the ground around them
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ShadeVertex {
+    /// On the ground
+    pub position: [f32; 3],
+    /// 1 at the foot of the wall, 0 where the shade ends; over 1 under the building
+    pub near: f32,
 }
 
 /// The buildings of the ground, ready to draw
@@ -41,16 +54,27 @@ pub struct Buildings {
     pub origin: Local,
     /// Their roofs and walls, opaque
     pub mesh: Mesh<BuildingVertex>,
+    /// The shade on the ground around them, where they hide a part of the sky from it: strips
+    /// along their walls and fans around their corners, which overlap
+    pub shade: Mesh<ShadeVertex>,
 }
 
 /// Meters the walls go into the ground, so that no gap shows under them on a slope
 const FOOTING: f32 = 1.0;
-/// The shade of the foot of a wall, darkened by the ground around it, and the meters up which it
-/// lightens to the full color
-const WALL_FOOT: f32 = 0.5;
-const FOOT_HEIGHT: f32 = 25.0;
-/// The bands a wall is cut into over those meters
-const FOOT_BANDS: usize = 5;
+/// How far the shade of a building goes on the ground, in shares of its height, and the least
+/// and the most of it, in meters
+const SHADE_REACH: f32 = 0.4;
+const SHADE_FROM: f32 = 1.5;
+const SHADE_TO: f32 = 8.0;
+/// The meters the shade goes on under the building, so that no light shows at the foot of a wall
+const SHADE_UNDER: f32 = 0.4;
+/// The longest piece of a strip of shade, in meters, so that it follows the ground
+const SHADE_STEP: f32 = 15.0;
+/// The most a piece of the fan around a corner turns, in radians
+const SHADE_TURN: f32 = 0.5;
+
+/// The cosine of the most a side turns from the one before, 25 degrees, and is still the same wall
+const SAME_WALL: f32 = 0.906;
 /// The buildings' light color, and the share of it in their color: the rest is the imagery's
 /// under them, a dark and busy mean that would make them gray
 const LIGHT: [f32; 3] = [0.94, 0.93, 0.9];
@@ -147,10 +171,8 @@ impl Buildings {
             f32::from(color[1]) / 255.0,
             f32::from(color[2]) / 255.0,
         ]);
-        let rgba = |shade: f32| {
-            let c = |v: f32| (v * shade * 255.0).round().clamp(0.0, 255.0) as u8;
-            [c(roof[0]), c(roof[1]), c(roof[2]), 255]
-        };
+        let [r, g, b] = roof.map(|v| (v * 255.0).round().clamp(0.0, 255.0) as u8);
+        let color = [r, g, b, 255];
 
         let mesh = &mut self.mesh;
         let first = mesh.vertices.len() as u32;
@@ -158,54 +180,181 @@ impl Buildings {
             mesh.vertices.push(BuildingVertex {
                 position: [p[0], p[1], top],
                 normal: [0.0, 0.0, 1.0],
-                color: rgba(1.0),
+                color,
                 floor,
+                wall: [0.0; 4],
             });
         }
         for [a, b, c] in triangulate(&near, &starts[1..]) {
             mesh.indices
                 .extend([first + a as u32, first + b as u32, first + c as u32]);
         }
-        // From the foot of the walls to their top: the shade of a wall's foot over its first
-        // meters, as the ground darkens it
-        let foot_shade = |z: f32| {
-            let up = ((z - floor) / FOOT_HEIGHT).clamp(0.0, 1.0);
-            // Smooth at both ends, as the shadow of the ground fades up the wall
-            WALL_FOOT + (1.0 - WALL_FOOT) * up * up * (3.0 - 2.0 * up)
-        };
-        // Cut into bands over those first meters, so that the shade follows its curve there
-        let mut levels = vec![bottom];
-        levels.extend(
-            (1..=FOOT_BANDS)
-                .map(|k| floor + FOOT_HEIGHT * k as f32 / FOOT_BANDS as f32)
-                .filter(|&z| site.bands && z > bottom && z < top),
-        );
-        levels.push(top);
-        let edges = rings.iter().zip(&starts).flat_map(|(ring, &start)| {
-            let n = ring.len();
-            (0..n).map(move |k| (start + k, start + (k + 1) % n))
-        });
-        for (i, j) in edges {
-            let (a, b) = (points[i], points[j]);
-            let normal = math::normalize([b[1] - a[1], a[0] - b[0], 0.0]);
-            let first = mesh.vertices.len() as u32;
-            for &z in &levels {
-                for p in [a, b] {
-                    mesh.vertices.push(BuildingVertex {
-                        position: [p[0], p[1], z],
-                        normal,
-                        color: rgba(foot_shade(z)),
-                        floor,
-                    });
+        let seed = seed(lat0, lon0);
+        for (ring, &start) in rings.iter().zip(&starts) {
+            let near: Vec<[f32; 2]> = ring.iter().map(|c| c.near).collect();
+            for (k, side) in sides(&near).into_iter().enumerate() {
+                let (a, b) = (points[start + k], points[start + (k + 1) % ring.len()]);
+                let (from, to) = (near[k], near[(k + 1) % ring.len()]);
+                let normal = math::normalize([to[1] - from[1], from[0] - to[0], 0.0]);
+                let first = mesh.vertices.len() as u32;
+                for z in [bottom, top] {
+                    for (p, along) in [(a, side.from), (b, side.to)] {
+                        mesh.vertices.push(BuildingVertex {
+                            position: [p[0], p[1], z],
+                            normal,
+                            color,
+                            floor,
+                            wall: [along, side.length, footprint.height, seed],
+                        });
+                    }
                 }
-            }
-            for k in 0..levels.len() as u32 - 1 {
-                let (low, high) = (first + 2 * k, first + 2 * k + 2);
                 mesh.indices
-                    .extend([low, low + 1, high + 1, low, high + 1, high]);
+                    .extend([0, 1, 3, 0, 3, 2].map(|corner| first + corner));
+            }
+        }
+        // A part raised above the ground leaves it in the light
+        if site.shade && footprint.min_height <= 0.0 {
+            for ring in &rings {
+                self.shade_ring(site, ring, footprint.height);
             }
         }
     }
+
+    /// The shade on the ground along a ring of a building, out of it: into the courtyard for
+    /// one around a courtyard
+    fn shade_ring(&mut self, site: &Site, ring: &[Corner], height: f32) {
+        let set = self.origin;
+        let reach = (height * SHADE_REACH).clamp(SHADE_FROM, SHADE_TO);
+        let shade = &mut self.shade;
+        // A point on the ground, some meters out of a corner or of a wall
+        let mut ground = |from: [f32; 2], way: [f32; 2], out: f32| -> u32 {
+            let (east, north) = (from[0] + way[0] * out, from[1] + way[1] * out);
+            let (lat, lon) = set.to_geo(f64::from(east), f64::from(north));
+            shade.vertices.push(ShadeVertex {
+                position: [east, north, (site.height)(lat, lon)],
+                near: 1.0 - out / reach,
+            });
+            shade.vertices.len() as u32 - 1
+        };
+        let n = ring.len();
+        // The way out of the building of each side, from the corners near the building's first,
+        // where they are precise
+        let outs: Vec<[f32; 2]> = (0..n)
+            .map(|k| {
+                let (a, b) = (ring[k].near, ring[(k + 1) % n].near);
+                let (x, y) = (b[0] - a[0], b[1] - a[1]);
+                let length = x.hypot(y).max(1e-6);
+                [y / length, -x / length]
+            })
+            .collect();
+        let mut triangles: Vec<[u32; 3]> = Vec::new();
+        for k in 0..n {
+            let (a, b) = (&ring[k], &ring[(k + 1) % n]);
+            let out = outs[k];
+            let length = (b.near[0] - a.near[0]).hypot(b.near[1] - a.near[1]);
+            let steps = (length / SHADE_STEP).ceil().max(1.0) as usize;
+            let mut last: Option<[u32; 2]> = None;
+            for step in 0..=steps {
+                let t = step as f32 / steps as f32;
+                let at = [0, 1].map(|i| a.at[i] + (b.at[i] - a.at[i]) * t);
+                let pair = [ground(at, out, -SHADE_UNDER), ground(at, out, reach)];
+                if let Some([under, far]) = last {
+                    triangles.push([under, far, pair[1]]);
+                    triangles.push([under, pair[1], pair[0]]);
+                }
+                last = Some(pair);
+            }
+            // Around the corner the side starts from, where the walls turn away from each other
+            let before = outs[(k + n - 1) % n];
+            let turn = (before[0] * out[1] - before[1] * out[0])
+                .atan2(before[0] * out[0] + before[1] * out[1]);
+            if turn <= 1e-3 {
+                continue;
+            }
+            let steps = (turn / SHADE_TURN).ceil() as usize;
+            let middle = ground(a.at, out, 0.0);
+            let mut last = ground(a.at, before, reach);
+            for step in 1..=steps {
+                let (sin, cos) = (turn * step as f32 / steps as f32).sin_cos();
+                let way = [
+                    before[0] * cos - before[1] * sin,
+                    before[0] * sin + before[1] * cos,
+                ];
+                let next = ground(a.at, way, reach);
+                triangles.push([middle, last, next]);
+                last = next;
+            }
+        }
+        shade.indices.extend(triangles.into_iter().flatten());
+    }
+}
+
+/// A side of a building along its wall: the meters from the start of the wall to its two
+/// corners, and those of the whole wall
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Side {
+    from: f32,
+    to: f32,
+    length: f32,
+}
+
+/// The sides of a ring, those that hardly turn from one to the next taken as one wall, so that
+/// its windows go on around a curve and over the corners in the middle of a straight wall
+fn sides(ring: &[[f32; 2]]) -> Vec<Side> {
+    let n = ring.len();
+    let ways: Vec<[f32; 2]> = (0..n)
+        .map(|k| {
+            let (a, b) = (ring[k], ring[(k + 1) % n]);
+            [b[0] - a[0], b[1] - a[1]]
+        })
+        .collect();
+    let lengths: Vec<f32> = ways.iter().map(|w| w[0].hypot(w[1])).collect();
+    // Whether a wall starts with a side: it turns from the one before
+    let starts: Vec<bool> = (0..n)
+        .map(|k| {
+            let (a, b) = ((k + n - 1) % n, k);
+            let along = ways[a][0] * ways[b][0] + ways[a][1] * ways[b][1];
+            along < SAME_WALL * lengths[a] * lengths[b]
+        })
+        .collect();
+    let first = starts.iter().position(|&start| start).unwrap_or(0);
+    let mut sides = vec![
+        Side {
+            from: 0.0,
+            to: 0.0,
+            length: 0.0
+        };
+        n
+    ];
+    let mut k = 0;
+    while k < n {
+        // The sides of the wall that starts there
+        let count = 1
+            + (k + 1..n)
+                .take_while(|&next| !starts[(first + next) % n])
+                .count();
+        let wall = (k..k + count).map(|k| (first + k) % n);
+        let length = wall.clone().map(|side| lengths[side]).sum();
+        let mut from = 0.0;
+        for side in wall {
+            let to = from + lengths[side];
+            sides[side] = Side { from, to, length };
+            from = to;
+        }
+        k += count;
+    }
+    sides
+}
+
+/// A number from 0 to 1 of a building's own, the same each time it is built: what tells it from
+/// its neighbors
+fn seed(lat: f64, lon: f64) -> f32 {
+    // About a meter, and mixed so that places side by side get numbers far apart
+    let part = |degrees: f64| (degrees * 1e5).round() as i64 as u64;
+    let mut mixed = part(lat).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ part(lon);
+    mixed = (mixed ^ (mixed >> 32)).wrapping_mul(0xd6e8_feb8_6659_fd93);
+    mixed ^= mixed >> 32;
+    (mixed % 4096) as f32 / 4096.0
 }
 
 /// A corner of a building: where it is, from the origin of its set, and in meters from the
@@ -222,8 +371,8 @@ pub struct Site<'a> {
     pub height: &'a dyn Fn(f64, f64) -> f32,
     /// The color of the land at a place seen from above, where it is known
     pub color: &'a dyn Fn(f64, f64) -> Option<[u8; 3]>,
-    /// Whether the walls are cut into bands at their foot: too far to tell from afar
-    pub bands: bool,
+    /// Whether the buildings shade the ground around them: too small to tell from afar
+    pub shade: bool,
 }
 
 /// The color of a building: the buildings' light color with a touch of the mean of the land
@@ -293,7 +442,7 @@ mod tests {
         let site = Site {
             height: &height,
             color: &|_, _| None,
-            bands: true,
+            shade: true,
         };
         let square = vec![
             (45.005, 6.002),
@@ -309,9 +458,8 @@ mod tests {
         };
         let buildings = Buildings::new(&site, &[footprint(square.clone(), 12.0)], [200; 4]);
         let mesh = &buildings.mesh;
-        // Each wall cut at 5 and 10 meters, as its foot lightens
-        assert_eq!(mesh.vertices.len(), 4 + 4 * 8);
-        assert_eq!(mesh.indices.len(), 6 + 4 * 3 * 6);
+        assert_eq!(mesh.vertices.len(), 4 + 4 * 4);
+        assert_eq!(mesh.indices.len(), 6 + 4 * 6);
         // Where the land's color isn't known, in the color given, opaque
         assert_eq!(mesh.vertices[0].color, [200, 200, 200, 255]);
         let floor = square
@@ -327,9 +475,108 @@ mod tests {
             let out = [v.position[0] - middle[0], v.position[1] - middle[1], 0.0];
             assert!(math::dot(out, v.normal) > 0.0);
         }
+        // Each wall from its start to its end, as high as the building; the roof none
+        assert!(mesh.vertices[..4].iter().all(|v| v.wall == [0.0; 4]));
+        for wall in mesh.vertices[4..].chunks(4) {
+            let [along, length, height, _] = wall[1].wall;
+            assert_eq!(wall[0].wall[0], 0.0);
+            assert!(along == length && length > 7.0 && height == 12.0);
+        }
         // Too few points, or no height: nothing
         let none = Buildings::new(&site, &[footprint(square[..2].to_vec(), 12.0)], [200; 4]);
         assert!(none.mesh.vertices.is_empty());
+    }
+
+    #[test]
+    fn a_building_shades_the_ground_around_it() {
+        // Land rising to the east
+        let height = |_: f64, lon: f64| 1000.0 + (lon - 6.0) as f32 * 1000.0;
+        let square = |south: f64, west: f64, side: f64| {
+            vec![
+                (south, west),
+                (south, west + side),
+                (south + side, west + side),
+                (south + side, west),
+            ]
+        };
+        let footprint = |min_height: f32| Footprint {
+            outline: square(45.005, 6.002, 0.0003),
+            holes: vec![square(45.0051, 6.0021, 0.0001)],
+            height: 10.0,
+            min_height,
+        };
+        let site = |shade: bool| Site {
+            height: &height,
+            color: &|_, _| None,
+            shade,
+        };
+        let built = |shade: bool, min_height: f32| {
+            Buildings::new(&site(shade), &[footprint(min_height)], [200; 4])
+        };
+        let buildings = built(true, 0.0);
+        let shade = &buildings.shade;
+        assert!(!shade.indices.is_empty() && shade.indices.len() % 3 == 0);
+        let (corner, far) = (
+            buildings.origin.to_local(45.005, 6.002),
+            buildings.origin.to_local(45.0053, 6.0023),
+        );
+        for v in &shade.vertices {
+            // On the ground, from under the wall to where it ends, 4 meters away
+            let [east, north] = [f64::from(v.position[0]), f64::from(v.position[1])];
+            let (lat, lon) = buildings.origin.to_geo(east, north);
+            assert!((v.position[2] - height(lat, lon)).abs() < 1e-2);
+            assert!((0.0..=1.1).contains(&v.near), "{}", v.near);
+            assert!(east > corner[0] - 4.01 && east < far[0] + 4.01);
+            assert!(north > corner[1] - 4.01 && north < far[1] + 4.01);
+        }
+        // Each triangle facing up
+        for t in shade.indices.chunks(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| shade.vertices[i as usize].position);
+            let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            assert!(area > 0.0, "{area}");
+        }
+        // None from afar, nor under a part raised above the ground
+        assert!(built(false, 0.0).shade.vertices.is_empty());
+        assert!(built(true, 3.0).shade.vertices.is_empty());
+    }
+
+    #[test]
+    fn sides_that_hardly_turn_are_one_wall() {
+        // A square with a corner in the middle of its second wall, given from the middle of its
+        // first one
+        let ring = [
+            [5.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 4.0],
+            [10.0, 10.0],
+            [0.0, 10.0],
+            [0.0, 0.0],
+        ];
+        let sides: Vec<[f32; 3]> = sides(&ring)
+            .iter()
+            .map(|side| [side.from, side.to, side.length])
+            .collect();
+        assert_eq!(
+            sides,
+            [
+                [5.0, 10.0, 10.0],
+                [0.0, 4.0, 10.0],
+                [4.0, 10.0, 10.0],
+                [0.0, 10.0, 10.0],
+                [0.0, 10.0, 10.0],
+                [0.0, 5.0, 10.0],
+            ]
+        );
+        // A tower as round as its points make it: one wall all around
+        let round: Vec<[f32; 2]> = (0..24)
+            .map(|k| {
+                let (sin, cos) = (k as f32 / 24.0 * std::f32::consts::TAU).sin_cos();
+                [10.0 * cos, 10.0 * sin]
+            })
+            .collect();
+        let sides = super::sides(&round);
+        assert!(sides.iter().all(|side| side.length == sides[0].length));
+        assert!((sides[23].to - sides[0].length).abs() < 1e-3);
     }
 
     #[test]
@@ -347,7 +594,7 @@ mod tests {
         let site = Site {
             height: &height,
             color: &|_, _| None,
-            bands: false,
+            shade: true,
         };
         let near = Local::new(outline[0].0, outline[0].1);
         let corners: Vec<[f32; 2]> = outline
@@ -396,7 +643,7 @@ mod tests {
         let site = Site {
             height: &height,
             color: &|_, _| None,
-            bands: false,
+            shade: true,
         };
         let square = |south: f64, west: f64, side: f64| {
             vec![
@@ -450,12 +697,12 @@ mod tests {
     }
 
     #[test]
-    fn a_building_far_off_stands_on_its_land_in_its_colors_without_bands() {
+    fn a_building_stands_on_its_land_in_its_colors() {
         // Land 300 meters above the sea, in a dark green
         let site = Site {
             height: &|_, _| 300.0,
             color: &|_, _| Some([0, 80, 0]),
-            bands: false,
+            shade: true,
         };
         let square = vec![
             (45.2, 6.2),
@@ -474,7 +721,7 @@ mod tests {
             [200; 4],
         );
         let mesh = &buildings.mesh;
-        // A roof and four walls of one band each, however high
+        // A roof and four walls, however high
         assert_eq!(mesh.vertices.len(), 4 + 4 * 4);
         assert!((mesh.vertices[0].position[2] - 360.0).abs() < 1e-3);
         // Light, with a touch of the green under it

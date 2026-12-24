@@ -99,6 +99,10 @@ pub struct Renderer {
     line: [wgpu::RenderPipeline; 2],
     /// The buildings, opaque: a line shows faintly where they hide it
     buildings: wgpu::RenderPipeline,
+    /// The shade of the buildings on the ground: how much light it leaves, in the image's
+    /// alpha, then the land darkened by it
+    shade: wgpu::RenderPipeline,
+    shaded: wgpu::RenderPipeline,
     /// A line where something hides it
     hidden: [wgpu::RenderPipeline; 2],
     /// A model as a ghost: its depth, then its color where it is the nearest, so that its

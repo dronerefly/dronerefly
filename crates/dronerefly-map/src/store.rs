@@ -944,7 +944,7 @@ impl Store {
                 let site = Site {
                     height: &height,
                     color: &color,
-                    bands: lowest == 0.0,
+                    shade: lowest == 0.0,
                 };
                 let standing: Vec<Footprint> = footprints
                     .iter()

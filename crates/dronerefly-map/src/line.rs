@@ -2,7 +2,6 @@
 //! the ground. Its points are in order along it, each at a value that grows with them, a time
 //! or a distance: a part of the line is shown by it.
 
-use crate::buildings::BuildingVertex;
 use crate::camera::OrbitCamera;
 use crate::geo::Local;
 use crate::math::{self, Vec3};
@@ -270,7 +269,7 @@ impl Line {
 
     /// The curtain under each segment, down to the ground: opaque at the top, fading down. Each
     /// vertex knows the ground under it, onto which the curtain sinks with the line.
-    pub fn curtain_vertices(&self, alpha: f32) -> Vec<BuildingVertex> {
+    pub fn curtain_vertices(&self, alpha: f32) -> Vec<CurtainVertex> {
         let mut vertices = Vec::with_capacity(self.points.len() * 4);
         for pair in self.points.windows(2) {
             let (a, b) = (pair[0], pair[1]);
@@ -297,9 +296,8 @@ impl Line {
                 (under(b), b_tint(b_top / 6), b.ground),
                 (under(a), tint(a, a_top / 6), a.ground),
             ] {
-                vertices.push(BuildingVertex {
+                vertices.push(CurtainVertex {
                     position,
-                    normal: [0.0; 3],
                     color,
                     floor,
                 });
@@ -307,6 +305,16 @@ impl Line {
         }
         vertices
     }
+}
+
+/// A vertex of a curtain, with the height of the ground under it, onto which it sinks
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct CurtainVertex {
+    pub position: [f32; 3],
+    /// sRGB, with its opacity
+    pub color: [u8; 4],
+    pub floor: f32,
 }
 
 /// A vertex of a line widened on the screen: its segment, which end and which side it is

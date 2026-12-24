@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use super::gpu::{Buffers, Slot};
 use super::map::linear;
-use super::view::View;
+use super::view::{BuildingsGpu, View};
 use super::{Instance, Renderer, SymbolInstance, Uniforms};
 use dronerefly_map::camera::OrbitCamera;
 use dronerefly_map::frame::Frame;
@@ -340,7 +340,13 @@ impl Renderer {
             let walls = frame.map.map_or(none, |palette| linear(palette.walls()));
             let mut lit = uniforms(from_eye(&buildings.origin), walls, 0.0);
             lit.origin = bent(&buildings.origin);
-            lit.light = [key[0], key[1], 0.0, risen.clamp(0.0, 1.0)];
+            // Their windows are lit as the stars come out
+            lit.light = [
+                key[0],
+                key[1],
+                light.stars.clamp(0.0, 1.0),
+                risen.clamp(0.0, 1.0),
+            ];
             // A map's in its own colors, as the map
             if frame.map.is_some() {
                 lit.ambient[3] = 1.0;
@@ -615,6 +621,24 @@ impl Renderer {
                 pass.set_bind_group(2, heights, &[]);
                 grid.draw(&mut pass, u32::MAX);
             }
+        }
+        // The shade of the buildings on the land, before anything stands on it. Where strips of
+        // it overlap, the darkest: each leaves in the image's alpha the light it lets through,
+        // the least of them stays, and the land is then darkened by it once.
+        let shaded = |gpu: &BuildingsGpu, risen: f32| risen > 0.0 && gpu.shade.count > 0;
+        let mut any = false;
+        pass.set_pipeline(&self.shade);
+        for (gpu, (_, risen)) in view.buildings.iter().zip(&frame.buildings) {
+            if shaded(gpu, *risen) {
+                pass.set_bind_group(0, &gpu.slot.group, &[]);
+                gpu.shade.draw(&mut pass, u32::MAX);
+                any = true;
+            }
+        }
+        if any {
+            pass.set_pipeline(&self.shaded);
+            pass.set_bind_group(0, &slots.sky.group, &[]);
+            pass.draw(0..3, 0..1);
         }
         // The sky after the land, where none of it is: under it, the walk through the air of
         // each of its pixels would be for nothing

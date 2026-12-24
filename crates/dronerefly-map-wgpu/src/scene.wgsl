@@ -384,21 +384,20 @@ fn vs_instance(
     return out;
 }
 
-// Buildings rising from the ground they stand on, by the light's last value: 0 flat on it, 1
-// at their heights
+// The curtain under a line, sunk onto the ground with it by the light's last value: 0 flat on
+// it, 1 up to its heights
 @vertex
-fn vs_building(
+fn vs_curtain(
     @location(0) position: vec3<f32>,
-    @location(1) normal: vec3<f32>,
-    @location(2) color: vec4<f32>,
-    @location(3) floor: f32,
+    @location(1) color: vec4<f32>,
+    @location(2) floor: f32,
 ) -> SolidOut {
     let risen = vec3<f32>(position.xy, floor + (position.z - floor) * u.light.w);
     var out: SolidOut;
     let world = place(risen);
     out.clip = u.view_proj * world;
     out.world = world.xyz;
-    out.normal = normal;
+    out.normal = vec3<f32>(0.0);
     out.color = vec4<f32>(linear(color.rgb), color.a);
     return out;
 }
@@ -444,32 +443,166 @@ fn fs_ghost(in: SolidOut) -> @location(0) vec4<f32> {
     return vec4<f32>(rgb * alpha, alpha);
 }
 
-// Buildings: `light.xy` is the direction to the sun, or to a light that turns with the view
-// where it is straight up, high in the sky; all of them in the light of the hour. Roofs in their full color; walls darker, from under half the
-// color away from the light to near the full color facing it, with a little of a fill light
-// turned 100 degrees from it, so that two walls the light sees alike still differ.
+// Buildings
+
+struct BuildingOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) normal: vec3<f32>,
+    @location(1) color: vec3<f32>,
+    @location(2) world: vec3<f32>,
+    // On a wall: the meters along it and up from the ground
+    @location(3) on: vec2<f32>,
+    // The wall's length and height, no length for a roof, and its building's own number
+    @location(4) @interpolate(flat, either) wall: vec3<f32>,
+};
+
+// Rising from the ground they stand on, by the light's last value: 0 flat on it, 1 at their
+// heights
+@vertex
+fn vs_building(
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) floor: f32,
+    @location(4) wall: vec4<f32>,
+) -> BuildingOut {
+    let up = position.z - floor;
+    var out: BuildingOut;
+    let world = place(vec3<f32>(position.xy, floor + up * u.light.w));
+    out.clip = u.view_proj * world;
+    out.world = world.xyz;
+    out.normal = normal;
+    out.color = linear(color.rgb);
+    out.on = vec2<f32>(wall.x, up);
+    out.wall = wall.yzw;
+    return out;
+}
+
+// The meters of a storey and from a window to the next, about: a wall has a whole number of each
+const STOREY: f32 = 3.1;
+const BAY: f32 = 2.9;
+// The lowest and the shortest wall with windows
+const WINDOWS_FROM: vec2<f32> = vec2<f32>(2.0, 2.4);
+// Half of a window, in shares of a bay and of a storey
+const WINDOW: vec2<f32> = vec2<f32>(0.19, 0.27);
+// The shade of a window by day, and its light at night, linear
+const GLASS: vec3<f32> = vec3<f32>(0.48, 0.52, 0.58);
+const LAMP: vec3<f32> = vec3<f32>(0.95, 0.62, 0.28);
+// The share of the windows lit at night
+const LAMPS: f32 = 0.28;
+
+// A number from 0 to 1 out of three
+fn scattered(at: vec3<f32>) -> f32 {
+    var p = fract(at * vec3<f32>(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
+
+// How much of a pixel a band covers, `reach` to each side of zero, by the pixel's width
+fn covered(at: f32, reach: f32, pixel: f32) -> f32 {
+    let start = max(at - pixel * 0.5, -reach);
+    let end = min(at + pixel * 0.5, reach);
+    return clamp((end - start) / pixel, 0.0, 1.0);
+}
+
+// `light.xy` is the direction to the sun, or to a light that turns with the view where it is
+// straight up; `light.z` how much of the night it is, for the lamps; all of them in the light of
+// the hour. Roofs in their full color; walls a little darker, from three quarters of the color
+// away from the light to nearly all of it facing it, with a little of a fill light turned 100 degrees from
+// it, so that two walls the light sees alike still differ.
 @fragment
-fn fs_building(in: SolidOut) -> @location(0) vec4<f32> {
-    let n = normalize(in.normal);
-    var shade = 1.0;
-    if (abs(n.z) < 0.5) {
+fn fs_building(in: BuildingOut) -> @location(0) vec4<f32> {
+    let size = max(in.wall.xy, vec2<f32>(0.1));
+    let cells = max(round(size / vec2<f32>(BAY, STOREY)), vec2<f32>(1.0));
+    let at = in.on / size * cells;
+    // Read before any branch, where the pixels around must all go the same way
+    let pixel = max(fwidth(at), vec2<f32>(1e-4));
+
+    // On a map, in the color of its buildings: the uniform's, by its alpha
+    var rgb = mix(in.color, u.color.rgb, u.color.a);
+    var lamps = vec3<f32>(0.0);
+    if (in.wall.x > 0.0) {
+        let n = normalize(in.normal);
         let key = normalize(u.light.xy);
         let turn = 1.7453293;
         let fill = vec2<f32>(
             cos(turn) * key.x - sin(turn) * key.y,
             sin(turn) * key.x + cos(turn) * key.y,
         );
-        // The light 30 degrees from the zenith: what of it a wall gets
-        let lit = max(dot(n.xy, key), 0.0) * 0.6;
         let half_fill = dot(n.xy, fill) * 0.5 + 0.5;
-        shade = 0.45 + 0.6 * lit + 0.1 * half_fill;
+        var shade = 0.73 + 0.15 * max(dot(n.xy, key), 0.0) + 0.08 * half_fill;
+        // Darker at its foot, where the ground takes some of the sky's light, over a third of a
+        // low wall and a few meters of a high one, and a touch darker down the whole of it, as
+        // in the depth of a street
+        let up = max(in.on.y, 0.0);
+        shade *= mix(0.8, 1.0, smoothstep(0.0, clamp(size.y * 0.35, 1.0, 4.0), up));
+        shade *= mix(0.92, 1.0, clamp(up / size.y, 0.0, 1.0));
+        // The shade applies to the color as seen: in linear light it would look much flatter.
+        // Each building's walls a little warmer or cooler than the next's.
+        let tint = mix(vec3<f32>(1.05, 1.0, 0.91), vec3<f32>(0.93, 0.98, 1.06), in.wall.z);
+        rgb *= tint * pow(shade, 2.2);
+
+        if (all(size >= WINDOWS_FROM)) {
+            let cell = clamp(floor(at), vec2<f32>(0.0), cells - 1.0);
+            let from_middle = at - cell - 0.5;
+            let sharp = covered(from_middle.x, WINDOW.x, pixel.x)
+                * covered(from_middle.y, WINDOW.y, pixel.y);
+            // Too small on the screen, they fade into the mean of the wall, so that it neither
+            // flickers nor changes its shade
+            let far = smoothstep(0.12, 0.4, max(pixel.x, pixel.y));
+            let mean = 4.0 * WINDOW.x * WINDOW.y;
+            let window = mix(sharp, mean, far);
+            rgb *= mix(vec3<f32>(1.0), GLASS, window);
+            // At night, some of them lit, each as bright as its own number; few at dusk
+            let share = LAMPS * sqrt(u.light.z);
+            let own = scattered(vec3<f32>(cell, in.wall.z * 4096.0 + size.x));
+            let lamp = select(0.0, 0.5 + 0.5 * own / max(share, 1e-3), own < share);
+            // Dimmer once faded: spread over a wall, their light would show as a brown one
+            lamps = LAMP * window * mix(lamp, share * 0.3, far);
+        }
     }
-    // The shade applies to the color as seen: in linear light it would look
-    // much flatter
-    // On a map, in the color of its buildings: the uniform's, by its alpha
-    let base = mix(in.color.rgb, u.color.rgb, u.color.a);
-    let rgb = fogged(base * pow(shade, 2.2) * lit(1.0, 0.6, 0.4, u.ambient.w), in.world);
-    return vec4<f32>(rgb * in.color.a, in.color.a);
+    let seen = rgb * lit(1.0, 0.6, 0.4, u.ambient.w) + lamps;
+    return vec4<f32>(fogged(seen, in.world), 1.0);
+}
+
+// The shade of the buildings on the ground
+
+struct ShadeOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    // 1 at the foot of the wall, 0 where the shade ends
+    @location(1) near: f32,
+};
+
+// The share of its distance to the eye the shade comes nearer by, so that the land's mesh,
+// coarser than its heights under the shade, doesn't cover it in places
+const SHADE_PULL: f32 = 0.03;
+// The share of the light the ground loses at the foot of a wall, linear
+const SHADE: f32 = 0.55;
+
+@vertex
+fn vs_shade(@location(0) position: vec3<f32>, @location(1) near: f32) -> ShadeOut {
+    var out: ShadeOut;
+    let world = place(position);
+    out.clip = u.view_proj * vec4<f32>(world.xyz * (1.0 - SHADE_PULL), world.w);
+    out.world = world.xyz;
+    out.near = near;
+    return out;
+}
+
+// The light the shade leaves, in the alpha: it comes as the buildings rise, by the light's last
+// value, and goes in the fog with the land
+@fragment
+fn fs_shade(in: ShadeOut) -> @location(0) vec4<f32> {
+    let near = clamp(in.near, 0.0, 1.0);
+    let far = smoothstep(u.fog.z, u.fog.w, distance(in.world.xy, u.fog.xy));
+    return vec4<f32>(0.0, 0.0, 0.0, 1.0 - SHADE * near * near * u.light.w * (1.0 - far));
+}
+
+// Its alpha is all it gives: the blending darkens the land by the one there, then sets this one
+@fragment
+fn fs_shaded(in: SkyOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0, 0.0, 0.0, 1.0);
 }
 
 // Lines widened on the screen
