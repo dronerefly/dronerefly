@@ -30,6 +30,10 @@ use decode::{Header, Log, Media, Motion, Status, MAGIC};
 pub struct AutelImporter;
 
 impl Importer for AutelImporter {
+    fn id(&self) -> &'static str {
+        "autel"
+    }
+
     fn format(&self) -> &'static str {
         "Autel flight log"
     }

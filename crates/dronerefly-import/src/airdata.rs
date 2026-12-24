@@ -26,6 +26,10 @@ const STICK: (f64, f64) = (1024.0, 660.0);
 pub struct AirdataImporter;
 
 impl Importer for AirdataImporter {
+    fn id(&self) -> &'static str {
+        "airdata"
+    }
+
     fn format(&self) -> &'static str {
         "Airdata CSV"
     }

@@ -24,6 +24,10 @@ const STICK: f64 = 660.0;
 pub struct LitchiImporter;
 
 impl Importer for LitchiImporter {
+    fn id(&self) -> &'static str {
+        "litchi"
+    }
+
     fn format(&self) -> &'static str {
         "Litchi CSV"
     }

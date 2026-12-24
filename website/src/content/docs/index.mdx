@@ -1,6 +1,6 @@
 ---
 title: Introduction
-description: The packages Refly is built from, a viewer, a file format, a converter and its command line, and how they fit together.
+description: The packages Refly is built from, a viewer, a file format, a reader of flight logs and its command line, and how they fit together.
 ---
 
 import ViewsDiagram from "../../components/docs/ViewsDiagram.astro";
@@ -16,7 +16,8 @@ The map, the charts, the instruments and the states of a flight are views of [th
 
 ## The format
 
-The views read only `.refly`: one file per flight, where every channel has [a fixed name, unit and sign](/docs/format/), whatever the drone or the app that recorded it. The views don't convert units or signs.
+`.refly` is the common format between every log and every tool. A log of any drone becomes one, and the viewer, the exports and your own code
+read only that: one file per flight, where every channel has [a fixed name, unit and sign](/docs/format/), whatever the drone or the app that recorded it. Nothing downstream converts units or signs.
 
 It is a [Parquet](https://parquet.apache.org) file, which DuckDB, pandas or Polars read:
 
@@ -30,11 +31,15 @@ Each stream of the log is kept at its own rate, without resampling; only a strea
 
 ### Size, compared with CSV, JSON and the original log
 
+A `.refly` keeps the values of the log to the last digit. A compact one rounds them to the precision of the sensors, for a smaller file still:
+
 <SizeChart />
 
-## The converter
+The gain depends on the log: see [the sizes for each kind](/docs/format/file/#size).
 
-[The converter](/docs/convert/) writes the `.refly` from the logs of DJI, Litchi, Airdata, ArduPilot, PX4, Betaflight, INAV, Parrot, Autel, DroneDeploy and GUTMA, in a browser, in Node or in Rust. The conversion runs locally.
+## The log reader
+
+[The log reader](/docs/flight-log/) gives the values of a flight at any rate, and writes the `.refly` from the logs of DJI, Litchi, Airdata, ArduPilot, PX4, Betaflight, INAV, Parrot, Autel, DroneDeploy and GUTMA, in a browser, in Node or in Rust. It runs locally.
 
 [The CLI](/docs/cli/), `dronerefly`, does the same from a terminal, a folder of logs at a time.
 
@@ -44,16 +49,17 @@ Each stream of the log is kept at its own rate, without resampling; only a strea
 |---|---|---|---|
 | [Viewer](/docs/viewer/) | The map in 2D and 3D, the charts, the instruments and the states of a flight, on one clock | `@dronerefly/viewer` | `dronerefly-viewer` |
 | [Refly&nbsp;format](/docs/format/) | The open model | | `dronerefly-model`, `dronerefly-parquet` |
-| [Converter](/docs/convert/) | Flight logs to `.refly`, GPX, KML, GeoJSON or CSV | `@dronerefly/convert` | `dronerefly-convert` |
-| [CLI](/docs/cli/) | The converter in a terminal, and what a flight holds | | `dronerefly-cli` |
+| [Log&nbsp;reader](/docs/flight-log/) | Flight logs read at any rate, and written as `.refly`, GPX, KML, GeoJSON or CSV | `@dronerefly/flight-log` | `dronerefly-flight-log` |
+| [CLI](/docs/cli/) | The same conversions in a terminal, and what a flight holds | | `dronerefly-cli` |
 
 From a log to its views, in a page:
 
 ```ts
-import { convert } from "@dronerefly/convert";
+import { open } from "@dronerefly/flight-log";
 import { createViewer } from "@dronerefly/viewer";
 
-const { refly } = await convert(file.name, await file.arrayBuffer());
+const flight = await open(file);
+const refly = flight.export("refly");
 
 const viewer = await createViewer();
 viewer.createView("map", document.querySelector("#map"), { threeD: true });
@@ -64,5 +70,5 @@ await viewer.open(refly);
 ## Install
 
 ```sh
-npm install @dronerefly/convert @dronerefly/viewer
+npm install @dronerefly/flight-log @dronerefly/viewer
 ```

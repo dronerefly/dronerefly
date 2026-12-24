@@ -171,7 +171,7 @@ fn an_encrypted_log_is_read_with_the_keys_kept_for_it() {
     let keys = dir.join("keys");
     fs::create_dir_all(&keys).unwrap();
     let bytes = fs::read(&log).unwrap();
-    let id = dronerefly_convert::sha256(&bytes);
+    let id = dronerefly_flight_log::sha256(&bytes);
     let kept = Path::new(FIXTURES).join("v14_mini4pro.keychains.json");
     fs::copy(kept, keys.join(format!("{id}.json"))).unwrap();
     let out = run(&[

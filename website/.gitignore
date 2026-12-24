@@ -4,7 +4,7 @@ dist
 # Copied by scripts/prepare.mjs from the crates and the app
 public/viewer
 public/fonts
-public/convert
+public/flight-log
 public/flights/LICENSE-VTO.txt
 public/flights/foothills.refly
 public/flights/rockies.refly

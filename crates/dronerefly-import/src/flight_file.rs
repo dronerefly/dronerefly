@@ -9,6 +9,10 @@ use crate::{Confidence, ImportContext, ImportError, Importer, Needs};
 pub struct FlightFileImporter;
 
 impl Importer for FlightFileImporter {
+    fn id(&self) -> &'static str {
+        "refly"
+    }
+
     fn format(&self) -> &'static str {
         "DroneRefly flight file"
     }

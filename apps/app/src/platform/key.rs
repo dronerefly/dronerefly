@@ -11,7 +11,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use dronerefly_convert::{DjiApi, KeychainProvider, NoKeychains};
+use dronerefly_flight_log::{DjiApi, KeychainProvider, NoKeychains};
 
 /// Where the keys of a log are asked for. The DJI API refuses the pages of other sites: the web
 /// build asks its own server, which forwards with its key (`cloudflare/worker.js`).

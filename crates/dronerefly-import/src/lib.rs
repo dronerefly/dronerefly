@@ -2,7 +2,7 @@
 //!
 //! Importers do no network and hold no secret: what a file needs from outside, such as the
 //! keychains of a DJI log of version 13 or later, is asked with [`Importer::needs`] and given back
-//! in the [`ImportContext`]. The crate `dronerefly-convert` does the whole of it for one file.
+//! in the [`ImportContext`]. The crate `dronerefly-flight-log` does the whole of it for one file.
 
 use dronerefly_model::FlightLog;
 
@@ -103,6 +103,8 @@ pub enum ImportError {
 }
 
 pub trait Importer: Send + Sync {
+    /// Name of the format in code, to ask for it: never changed
+    fn id(&self) -> &'static str;
     /// Name of the format, as shown to people
     fn format(&self) -> &'static str;
     /// How sure the importer is that the file is its format, from its name and first bytes
@@ -148,6 +150,11 @@ pub fn importer_for(name: &str, head: &[u8]) -> Option<&'static dyn Importer> {
         .filter(|(confidence, _)| *confidence > Confidence::No)
         .max_by_key(|(confidence, _)| *confidence)
         .map(|(_, importer)| importer)
+}
+
+/// The importer of a format, by its id
+pub fn importer_of(id: &str) -> Option<&'static dyn Importer> {
+    importers().into_iter().find(|importer| importer.id() == id)
 }
 
 /// SHA-256 of a file, in hexadecimal: what tells a log from any other, see

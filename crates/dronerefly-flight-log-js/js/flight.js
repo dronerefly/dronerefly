@@ -1,10 +1,10 @@
-// The conversions, whatever loads the files of the package: index.js in a page or a worker,
+// Flights read from logs, whatever loads the files of the package: index.js in a page or a worker,
 // node.js in Node.
 
-import init, * as wasm from "./wasm/dronerefly_convert_js.js";
+import init, * as wasm from "./wasm/dronerefly_flight_log_js.js";
 
 /** @param load gives the bytes, or a URL for wasm-bindgen to fetch, of the package's own files */
-export function converter(load) {
+export function reader(load) {
   let ready;
 
   /** The wasm, loaded once: again when it failed, as offline */
@@ -16,11 +16,12 @@ export function converter(load) {
     });
   }
 
-  async function convert(name, log, options = {}) {
-    const bytes = toBytes(log);
+  async function open(log, options = {}) {
+    const name = String(options.name ?? (isBlob(log) ? log.name : undefined) ?? "this file");
+    const bytes = await bytesOf(log);
     await start();
-    return freeing(async (free) => {
-      const file = free(run(() => new wasm.Log(String(name), bytes)));
+    return freeing(async (free, keep) => {
+      const file = free(run(() => new wasm.Log(name, bytes, options.format)));
       const requests = run(() => file.requests());
       const keychains = requests.length > 0 ? await fetchKeychains(requests, options) : undefined;
       const flight = free(run(() => file.import(keychains)));
@@ -28,11 +29,7 @@ export function converter(load) {
         await loadTimeZones(options.timeZones);
         run(() => flight.findLocalTime());
       }
-      return {
-        refly: run(() => flight.refly()),
-        meta: flight.meta(),
-        summary: dated(flight.summary()),
-      };
+      return new Flight(keep(flight));
     });
   }
 
@@ -42,15 +39,8 @@ export function converter(load) {
     try {
       wasm.setTimeZones(await load.timeZones(from));
     } catch (error) {
-      console.warn("@dronerefly/convert: no local time, as the map of the time zones is missing.", error);
+      console.warn("@dronerefly/flight-log: no local time, as the map of the time zones is missing.", error);
     }
-  }
-
-  async function exportFlight(refly, format, options = {}) {
-    const bytes = toBytes(refly);
-    await start();
-    const { name, serials = true, images = true } = options;
-    return run(() => wasm.exportFlight(bytes, format, name, serials, images));
   }
 
   async function readHeader(refly) {
@@ -60,8 +50,81 @@ export function converter(load) {
     return { meta, summary: dated(summary) };
   }
 
-  return { convert, exportFlight, readHeader };
+  async function logId(log) {
+    const bytes = await bytesOf(log);
+    await start();
+    return run(() => wasm.logId(bytes));
+  }
+
+  return { open, readHeader, logId };
 }
+
+const isBlob = (log) => typeof Blob !== "undefined" && log instanceof Blob;
+
+const bytesOf = async (log) => (isBlob(log) ? new Uint8Array(await log.arrayBuffer()) : toBytes(log));
+
+/** A flight in the wasm's memory, freed with this object, or before by `free` */
+class Flight {
+  #raw;
+  #channels;
+  #events;
+
+  constructor(raw) {
+    this.#raw = raw;
+    this.meta = run(() => raw.meta());
+    this.summary = dated(run(() => raw.summary()));
+  }
+
+  #open() {
+    if (!this.#raw) throw failure("freed", "this flight was freed");
+    return this.#raw;
+  }
+
+  get channels() {
+    return (this.#channels ??= run(() => this.#open().channels()));
+  }
+
+  get events() {
+    return (this.#events ??= run(() => this.#open().events()));
+  }
+
+  frames(options) {
+    const { t, columns } = run(() => this.#open().frames(options));
+    // The objects are all of one shape, which engines keep in little room
+    const frames = Array.from(t, (time) => ({ t: time }));
+    for (const { id, values, labels, rows } of columns) {
+      if (values) {
+        for (let i = 0; i < frames.length; i++) {
+          frames[i][id] = Number.isNaN(values[i]) ? null : values[i];
+        }
+      } else {
+        for (let i = 0; i < frames.length; i++) frames[i][id] = labels[rows[i]] ?? null;
+      }
+    }
+    return frames;
+  }
+
+  series(channel, options) {
+    return run(() => {
+      const raw = this.#open();
+      return Array.isArray(channel)
+        ? raw.seriesOf(channel.map(String), options)
+        : raw.series(String(channel), options);
+    });
+  }
+
+  export(format, options) {
+    return run(() => this.#open().export(String(format), options));
+  }
+
+  free() {
+    this.#raw?.free();
+    this.#raw = undefined;
+  }
+}
+
+// `using flight = await open(log)`, where the engine has it
+if (Symbol.dispose) Flight.prototype[Symbol.dispose] = Flight.prototype.free;
 
 /** The keys of an encrypted log: DJI refuses the requests made for another of its apps */
 async function fetchKeychains(requests, options) {
@@ -97,15 +160,19 @@ function run(call) {
   }
 }
 
-/** Frees what `body` gave to `free` in the wasm's memory, however it ends */
+/** Frees what `body` gave to `free` in the wasm's memory, however it ends, but what it keeps */
 async function freeing(body) {
   const used = [];
+  const keep = (object) => {
+    used.splice(used.indexOf(object), 1);
+    return object;
+  };
   const free = (object) => {
     used.push(object);
     return object;
   };
   try {
-    return await body(free);
+    return await body(free, keep);
   } finally {
     for (const object of used.reverse()) {
       try {
@@ -125,5 +192,5 @@ function dated(summary) {
 function toBytes(data) {
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
   if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-  throw new TypeError("expected a Uint8Array or an ArrayBuffer");
+  throw new TypeError("expected a File, a Blob, a Uint8Array or an ArrayBuffer");
 }

@@ -2,9 +2,9 @@
 
 import { readFile } from "node:fs/promises";
 
-import { converter } from "./convert.js";
+import { reader } from "./flight.js";
 
-export const { convert, exportFlight, readHeader } = converter({
-  wasm: () => readFile(new URL("./wasm/dronerefly_convert_js_bg.wasm", import.meta.url)),
+export const { open, readHeader, logId } = reader({
+  wasm: () => readFile(new URL("./wasm/dronerefly_flight_log_js_bg.wasm", import.meta.url)),
   timeZones: (from) => readFile(from ?? new URL("./timezones.tzb", import.meta.url)),
 });

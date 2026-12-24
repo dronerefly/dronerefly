@@ -16,9 +16,9 @@ run("cargo", ["xtask", "time-zones", `${here}pkg/timezones.tzb`]);
 
 const [, version] = readFileSync(`${here}Cargo.toml`, "utf8").match(/^version = "(.+)"$/m);
 const manifest = {
-  name: "@dronerefly/convert",
+  name: "@dronerefly/flight-log",
   version,
-  description: "Flight logs (DJI, Litchi, Airdata, DroneDeploy, Parrot, Autel, GUTMA) turned into .refly, GPX, KML, GeoJSON and CSV",
+  description: "Drone flight logs (DJI, ArduPilot, PX4, Betaflight, Litchi, Airdata, Parrot, Autel…) read at any rate, and written as .refly, GPX, KML, GeoJSON and CSV",
   type: "module",
   exports: {
     ".": { types: "./index.d.ts", node: "./node.js", default: "./index.js" },
@@ -26,8 +26,10 @@ const manifest = {
   types: "./index.d.ts",
   sideEffects: false,
   license: "MIT AND ODbL-1.0",
-  repository: { type: "git", url: "git+https://github.com/dronerefly/dronerefly.git", directory: "crates/dronerefly-convert-js" },
-  keywords: ["dji", "drones", "uav", "flight-log", "gpx"],
+  homepage: "https://dronerefly.com/docs/flight-log/",
+  bugs: "https://github.com/dronerefly/dronerefly/issues",
+  repository: { type: "git", url: "git+https://github.com/dronerefly/dronerefly.git", directory: "crates/dronerefly-flight-log-js" },
+  keywords: ["dji", "ardupilot", "px4", "betaflight", "inav", "litchi", "airdata", "drone", "uav", "telemetry", "flight-log", "gpx"],
   engines: { node: ">=20" },
 };
 writeFileSync(`${here}pkg/package.json`, `${JSON.stringify(manifest, null, 2)}\n`);

@@ -31,7 +31,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly-import", Layer::Core(2)),
     ("dronerefly-export", Layer::Core(2)),
     ("dronerefly-session", Layer::Core(2)),
-    ("dronerefly-convert", Layer::Core(3)),
+    ("dronerefly-flight-log", Layer::Core(3)),
     ("dronerefly-map", Layer::Core(0)),
     ("dronerefly-flight-map", Layer::Core(1)),
     ("dronerefly-map-text", Layer::Render),
@@ -39,7 +39,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly-cli", Layer::App),
     ("dronerefly-viewer", Layer::Widget),
     ("dronerefly-app", Layer::App),
-    ("dronerefly-convert-js", Layer::App),
+    ("dronerefly-flight-log-js", Layer::App),
     ("dronerefly-viewer-js", Layer::App),
     ("dronerefly-docs", Layer::Tool),
     ("xtask", Layer::Tool),
@@ -51,8 +51,8 @@ const WASM: &[&str] = &[
     "dronerefly-parquet",
     "dronerefly-import",
     "dronerefly-export",
-    "dronerefly-convert",
-    "dronerefly-convert-js",
+    "dronerefly-flight-log",
+    "dronerefly-flight-log-js",
     "dronerefly-viewer-js",
     "dronerefly-session",
     "dronerefly-map",
@@ -86,7 +86,7 @@ const HOST: &[&str] = &[
     "egui_tiles",
     "dronerefly-import",
     "dronerefly-export",
-    "dronerefly-convert",
+    "dronerefly-flight-log",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,7 +283,7 @@ fn is_gpu(package: &str) -> bool {
 }
 
 fn is_host(package: &str) -> bool {
-    HOST.iter().any(|prefix| package.starts_with(prefix))
+    HOST.contains(&package)
 }
 
 /// The violations of the layers in a graph

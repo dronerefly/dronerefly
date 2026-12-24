@@ -1,6 +1,6 @@
 ---
 // Refly's window, each of its parts a view of @dronerefly/viewer in its own color, every view reading the
-// same .refly file, which the converter writes from any log: the three pieces in one picture.
+// same .refly file, which the log reader writes from any log: the three pieces in one picture.
 //
 // The window's parts are placed in percents of it, so the lines to the file, drawn over the window and
 // the space beside it in a box of 100 × 100, leave from the parts wherever the window's size.
@@ -40,7 +40,7 @@ const lines = parts.map(({ y, from, hue }) => {
 });
 ---
 
-<figure class="views not-prose wide" aria-label="Refly's window: its map, chart, attitude and states are views of @dronerefly/viewer, all reading one .refly file, which @dronerefly/convert writes from any log">
+<figure class="views not-prose wide" aria-label="Refly's window: its map, chart, attitude and states are views of @dronerefly/viewer, all reading one .refly file, which @dronerefly/flight-log writes from any log">
   <div class="views-grid">
     <div class="views-stage">
       <div class="views-window" style={`--window: ${WINDOW}%`}>
@@ -122,7 +122,7 @@ const lines = parts.map(({ y, from, hue }) => {
     <div>
       <p class="views-caption-title">One format</p>
       <p>
-        The views read one file, <code>.refly</code>, where every channel has a fixed name and unit. <code>@dronerefly/convert</code> writes it from the supported log formats.
+        The views read one file, <code>.refly</code>, where every channel has a fixed name and unit. <code>@dronerefly/flight-log</code> writes it from the supported log formats.
       </p>
     </div>
   </div>

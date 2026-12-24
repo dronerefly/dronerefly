@@ -24,8 +24,8 @@ for (const file of files) {
 }
 
 // The packages of the crates, when they were built (`node build.mjs` in each): the tour and the docs'
-// examples import them as published, `@dronerefly/viewer` from /viewer, `@dronerefly/convert` from /convert
-for (const [folder, crate] of [["viewer", "dronerefly-viewer-js"], ["convert", "dronerefly-convert-js"]]) {
+// examples import them as published, `@dronerefly/viewer` from /viewer, `@dronerefly/flight-log` from /flight-log
+for (const [folder, crate] of [["viewer", "dronerefly-viewer-js"], ["flight-log", "dronerefly-flight-log-js"]]) {
   const pkg = `${crates}/${crate}/pkg`;
   rmSync(`${site}public/${folder}`, { recursive: true, force: true });
   if (existsSync(`${pkg}/index.js`)) {

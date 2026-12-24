@@ -1,6 +1,6 @@
 ---
 title: Workers and Node
-description: The converter in a worker, in Node, and under a Content Security Policy.
+description: Flights read in a worker, in Node, and under a Content Security Policy.
 ---
 
 ## In a worker
@@ -8,18 +8,20 @@ description: The converter in a worker, in Node, and under a Content Security Po
 A long log takes a moment to read, during which a page would not respond. In a worker:
 
 ```ts
-// convert-worker.ts
-import { convert } from "@dronerefly/convert";
+// flight-worker.ts
+import { open } from "@dronerefly/flight-log";
 
 onmessage = async ({ data: file }: MessageEvent<File>) => {
-  const { refly } = await convert(file.name, await file.arrayBuffer());
+  const flight = await open(file);
+  const refly = flight.export("refly");
+  flight.free();
   postMessage(refly, [refly.buffer]);
 };
 ```
 
 ```ts
 // In the page
-const worker = new Worker(new URL("./convert-worker.ts", import.meta.url), { type: "module" });
+const worker = new Worker(new URL("./flight-worker.ts", import.meta.url), { type: "module" });
 worker.onmessage = ({ data: refly }: MessageEvent<Uint8Array>) => {
   // …
 };
@@ -33,12 +35,11 @@ zones from the disk. Node 20 or later.
 
 ```ts
 import { readFile, writeFile } from "node:fs/promises";
-import { convert, exportFlight } from "@dronerefly/convert";
+import { open } from "@dronerefly/flight-log";
 
-const log = await readFile("DJIFlightRecord_2024-05-01_[10-12-00].txt");
-const { refly, summary } = await convert("DJIFlightRecord_2024-05-01_[10-12-00].txt", log);
-await writeFile("flight.refly", refly);
-await writeFile("flight.gpx", await exportFlight(refly, "gpx"));
+const flight = await open(await readFile("DJIFlightRecord_2024-05-01_[10-12-00].txt"));
+await writeFile("flight.refly", flight.export("refly"));
+await writeFile("flight.gpx", flight.export("gpx"));
 ```
 
 In Node, `timeZones` is a path.

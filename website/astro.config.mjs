@@ -8,7 +8,7 @@ import { callouts } from "./src/docs/callouts.mjs";
 // copies them from the crates), so a preview runs the very source it shows.
 const PUBLISHED = {
   "@dronerefly/viewer": "/viewer/index.js",
-  "@dronerefly/convert": "/convert/index.js",
+  "@dronerefly/flight-log": "/flight-log/index.js",
 };
 
 function published() {

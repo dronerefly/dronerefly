@@ -1,7 +1,7 @@
 [package]
-name = "dronerefly-convert-js"
+name = "dronerefly-flight-log-js"
 version = "0.1.0"
-description = "Flight logs turned into flight files, and flight files into other formats, in JavaScript"
+description = "Flight logs read in JavaScript, their values at any rate, and written in other formats"
 categories.workspace = true
 authors.workspace = true
 repository.workspace = true
@@ -14,7 +14,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-dronerefly-convert.workspace = true
+dronerefly-flight-log.workspace = true
 dronerefly-model.workspace = true
 dronerefly-parquet = { workspace = true, features = ["read", "write"] }
 serde_json.workspace = true

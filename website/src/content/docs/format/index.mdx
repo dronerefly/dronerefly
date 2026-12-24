@@ -26,6 +26,10 @@ keeps the values of a channel together, where they compress well, and lets a too
   Each has one name, one unit and one meaning, the same for all sources.
 - **A file.** A flight is written to one [`.refly` file](/docs/format/file/), a plain Parquet file: DuckDB, pandas, Polars or
   any Parquet reader opens it.
+- **The point where all logs meet.** Every log is converted to it, and the viewer, the exports and the queries read only it: a new kind of log
+  works at once with all of them.
+- **Small.** Stored by column and compressed, a DJI, PX4 or ArduPilot flight takes about a tenth to a quarter of its log, and less once
+  [compact](/docs/format/writing/#rounding), its values rounded to the precision of the sensors: see [the sizes](/docs/format/file/#size).
 - **What is recorded only.** The file holds what the log recorded. What can be worked out from it, the speeds a log lacks, the
   distances, the phases of the flight, is [computed](/docs/format/computed/) each time the file is read. Its values are the log's
   to the last digit, unless it says they are [rounded](/docs/format/writing/#rounding).
@@ -47,4 +51,4 @@ another channel. The rest can still change before the release.
 The reference implementation is in Rust: [`dronerefly-model`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-model)
 for the model, [`dronerefly-parquet`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-parquet) for the file.
 To write or read the format with your own code, follow [its rules](/docs/format/writing/).
-[The converter](/docs/convert/) writes `.refly` files from DJI, Litchi, Airdata, ArduPilot, PX4, Betaflight, INAV, Parrot, Autel, DroneDeploy and GUTMA logs.
+[The log reader](/docs/flight-log/) writes `.refly` files from DJI, Litchi, Airdata, ArduPilot, PX4, Betaflight, INAV, Parrot, Autel, DroneDeploy and GUTMA logs.

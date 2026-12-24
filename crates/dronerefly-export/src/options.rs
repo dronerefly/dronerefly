@@ -8,7 +8,7 @@ use dronerefly_model::{Channel, FlightLog};
 use crate::Format;
 
 /// What to export, and how
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Export {
     pub format: Format,
     /// Name of the track, in GPX and KML: the aircraft's with none
@@ -17,6 +17,9 @@ pub struct Export {
     pub channels: Option<Vec<Channel>>,
     /// In CSV, the rows: every channel at a rate, or one stream as recorded
     pub rows: Rows,
+    /// In CSV, only the rows from a time and to another, in seconds, both included
+    pub from: Option<f64>,
+    pub to: Option<f64>,
     /// Whether the serial numbers are in the file, in a flight file and in GeoJSON
     pub serials: bool,
     /// Whether the images of the log are in a flight file
@@ -24,6 +27,13 @@ pub struct Export {
     /// Whether the values of a flight file are rounded to the precision of the sensors, for a
     /// smaller one
     pub compact: bool,
+}
+
+/// Everything the format holds
+impl From<Format> for Export {
+    fn from(format: Format) -> Self {
+        Export::new(format)
+    }
 }
 
 impl Export {
@@ -34,6 +44,8 @@ impl Export {
             name: None,
             channels: None,
             rows: Rows::default(),
+            from: None,
+            to: None,
             serials: true,
             images: true,
             compact: false,
@@ -43,8 +55,11 @@ impl Export {
     /// The content of the file of a flight
     pub fn content(&self, flight: &FlightLog) -> Result<Vec<u8>, String> {
         match (self.format, &self.channels) {
-            (Format::Csv, channels) => crate::csv_of(flight, channels.as_deref(), &self.rows)
-                .map_err(|error| error.to_string()),
+            (Format::Csv, channels) => {
+                let span = (self.from, self.to);
+                crate::csv_of(flight, channels.as_deref(), &self.rows, span)
+                    .map_err(|error| error.to_string())
+            }
             (Format::Refly, _) => {
                 let mut flight = Cow::Borrowed(flight);
                 if !self.serials {

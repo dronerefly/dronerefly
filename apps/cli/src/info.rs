@@ -1,7 +1,7 @@
-//! `dronerefly info`: what a flight holds, for people, or in JSON as `@dronerefly/convert` gives it.
+//! `dronerefly info`: what a flight holds, for people, or in JSON as `@dronerefly/flight-log` gives it.
 
 use clap::Args;
-use dronerefly_convert::json;
+use dronerefly_flight_log::json;
 use dronerefly_model::{FlightLog, LogMeta};
 use serde_json::Value;
 

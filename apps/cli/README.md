@@ -1,7 +1,7 @@
 # dronerefly
 
 The command line of DroneRefly: flight logs of DJI, ArduPilot, Betaflight, Parrot and more to a flight file (`.refly`),
-GPX, KML, GeoJSON or CSV, and what a flight holds. The conversion is the one of the app and of `@dronerefly/convert`,
+GPX, KML, GeoJSON or CSV, and what a flight holds. It reads logs as the app and `@dronerefly/flight-log` do,
 on your machine: the logs are read where they are.
 
 The documentation is at [dronerefly.com/docs/cli](https://dronerefly.com/docs/cli/).
@@ -31,18 +31,39 @@ dronerefly info --json logs/*.txt                        # a line of JSON a log
 dronerefly images DJIFlightRecord.txt -o images/         # the images the log holds, with their date and place
 ```
 
-| Format | Files read |
-|---|---|
-| DJI flight record | `.txt`, encrypted from version 13 |
-| Litchi, Airdata | `.csv` |
-| DroneDeploy | `.log` |
-| Parrot | `.pud`, `.json` |
-| Autel | `autel_*`, with or without `.bin` |
-| GUTMA | `.gutma`, `.json` |
-| ArduPilot | `.bin`, `.log` |
-| PX4 | `.ulg` |
-| Betaflight and INAV Blackbox, with a GPS | `.bbl`, `.bfl` |
-| Refly | `.refly` |
+## Supported logs
+
+| From | What | Files |
+|---|---|---|
+| DJI | Flight records of DJI Fly, DJI GO, DJI Pilot and the apps built on DJI's SDK, as Dronelink. Encrypted since version 13 | `.txt` |
+| ArduPilot | DataFlash logs of Copter, Plane, Rover and Sub | `.bin`, `.log` |
+| PX4 | ULog files of multicopters, planes, VTOLs and rovers | `.ulg` |
+| Betaflight, INAV | Blackbox logs, with or without a GPS | `.bbl`, `.bfl`, `.txt` |
+| Parrot | Flights of Parrot's apps | `.pud`, `.json` |
+| Autel | Flight logs of Autel's apps | `autel_*`, with or without `.bin` |
+| Litchi | Flight logs of the app | `.csv` |
+| Airdata | Flights exported in CSV | `.csv` |
+| DroneDeploy | Flight logs of the app | `.log` |
+| GUTMA | The open exchange format, as Parrot and senseFly write it | `.gutma`, `.json` |
+| Refly | The flight file of DroneRefly | `.refly` |
+
+## `.refly`, one format for every drone
+
+Every log becomes the same file: a [`.refly`](https://dronerefly.com/docs/format/), where each channel has one name, one unit and one sign, whatever the drone or the app. It is what `dronerefly convert` writes by default.
+
+- **Small.** A flight is stored by column and compressed: a fraction of the log, and far less than a CSV.
+- **Smaller still.** `dronerefly convert --compact` rounds the values to the precision of the sensors. Without it, they are the log's to the last digit.
+- **Open.** It is a plain Parquet file: DuckDB, pandas and Polars read it without our code. The [specification](https://dronerefly.com/docs/format/) is public.
+- **Traceable.** It keeps the SHA-256 of the log it was made from.
+
+| Log | Original | `.refly` | `--compact` |
+|---|---|---|---|
+| PX4, 14 min | 38.8 MB | 5.6 MB (14 %) | 3.4 MB (9 %) |
+| ArduPilot, 6 min 30 s | 6.6 MB | 605 KB (9 %) | 397 KB (6 %) |
+| DJI, 3 min 24 s | 348 KB | 91 KB (26 %) | 78 KB (22 %) |
+| Betaflight Blackbox, 3 min 30 s | 659 KB | 420 KB (64 %) | 360 KB (55 %) |
+
+Real flights, the percents being of the original log: [how they were measured](https://dronerefly.com/docs/format/file/#size). A `.refly` holds the channels of the format, not all that an autopilot writes for its developers: keep the logs you may need whole.
 
 ## Encrypted DJI logs
 

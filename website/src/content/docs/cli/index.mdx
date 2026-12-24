@@ -3,8 +3,8 @@ title: Getting started
 description: Convert flight logs to .refly, GPX, KML, GeoJSON or CSV, and read what a flight holds, from your terminal.
 ---
 
-`dronerefly` converts flight logs from the command line, with the same converter as Refly and
-[`@dronerefly/convert`](/docs/convert/). It reads the logs of DJI, Litchi, Airdata, ArduPilot, PX4, Betaflight, INAV, Parrot,
+`dronerefly` converts flight logs from the command line, with the same code as Refly and
+[`@dronerefly/flight-log`](/docs/flight-log/). It reads the logs of DJI, Litchi, Airdata, ArduPilot, PX4, Betaflight, INAV, Parrot,
 Autel, DroneDeploy and GUTMA, on your machine: nothing is uploaded.
 
 ## Install
@@ -54,7 +54,7 @@ dronerefly convert DJIFlightRecord_2024-09-01_14-55-49.txt
 ```
 
 The flight file, `DJIFlightRecord_2024-09-01_14-55-49.refly`, is written beside the log, and its path printed. The format of
-the log is found from its name and its first bytes: see [log formats](/docs/convert/formats/).
+the log is found from its name and its first bytes: see [log formats](/docs/flight-log/formats/).
 
 `--to` picks the formats, one file each:
 

@@ -1217,7 +1217,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 name = "dronerefly-app"
 version = "0.1.0"
 dependencies = [
- "dronerefly-convert",
+ "dronerefly-flight-log",
  "dronerefly-model",
  "dronerefly-session",
  "dronerefly-viewer",
@@ -1250,36 +1250,10 @@ version = "0.8.0"
 dependencies = [
  "chrono",
  "clap",
- "dronerefly-convert",
+ "dronerefly-flight-log",
  "dronerefly-model",
  "pollster 0.4.0",
  "serde_json",
-]
-
-[[package]]
-name = "dronerefly-convert"
-version = "0.1.0"
-dependencies = [
- "dronerefly-export",
- "dronerefly-import",
- "dronerefly-model",
- "dronerefly-parquet",
- "pollster 0.4.0",
- "serde_json",
-]
-
-[[package]]
-name = "dronerefly-convert-js"
-version = "0.1.0"
-dependencies = [
- "dronerefly-convert",
- "dronerefly-model",
- "dronerefly-parquet",
- "js-sys",
- "serde",
- "serde-wasm-bindgen",
- "serde_json",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -1302,6 +1276,33 @@ dependencies = [
  "geojson",
  "kml",
  "serde_json",
+]
+
+[[package]]
+name = "dronerefly-flight-log"
+version = "0.1.0"
+dependencies = [
+ "dronerefly-export",
+ "dronerefly-import",
+ "dronerefly-model",
+ "dronerefly-parquet",
+ "pollster 0.4.0",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "dronerefly-flight-log-js"
+version = "0.1.0"
+dependencies = [
+ "dronerefly-flight-log",
+ "dronerefly-model",
+ "dronerefly-parquet",
+ "js-sys",
+ "serde",
+ "serde-wasm-bindgen",
+ "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]

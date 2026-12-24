@@ -6,13 +6,13 @@ members = [
     "crates/dronerefly-import",
     "crates/dronerefly-session",
     "crates/dronerefly-export",
-    "crates/dronerefly-convert",
+    "crates/dronerefly-flight-log",
     "crates/dronerefly-flight-map",
     "crates/dronerefly-map",
     "crates/dronerefly-map-text",
     "crates/dronerefly-map-wgpu",
     "crates/dronerefly-viewer",
-    "crates/dronerefly-convert-js",
+    "crates/dronerefly-flight-log-js",
     "crates/dronerefly-viewer-js",
     "apps/cli",
     "apps/app",
@@ -27,7 +27,7 @@ default-members = [
     "crates/dronerefly-import",
     "crates/dronerefly-session",
     "crates/dronerefly-export",
-    "crates/dronerefly-convert",
+    "crates/dronerefly-flight-log",
     "apps/cli",
     "xtask",
 ]
@@ -47,7 +47,7 @@ dronerefly-parquet = { path = "crates/dronerefly-parquet", default-features = fa
 dronerefly-import = { path = "crates/dronerefly-import" }
 dronerefly-session = { path = "crates/dronerefly-session" }
 dronerefly-export = { path = "crates/dronerefly-export" }
-dronerefly-convert = { path = "crates/dronerefly-convert" }
+dronerefly-flight-log = { path = "crates/dronerefly-flight-log" }
 dronerefly-flight-map = { path = "crates/dronerefly-flight-map" }
 dronerefly-map = { path = "crates/dronerefly-map" }
 dronerefly-map-text = { path = "crates/dronerefly-map-text" }

@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use dronerefly_convert::{export, Export, Format};
+use dronerefly_flight_log::{export, Export, Format};
 use dronerefly_model::table::{Rows, Table};
 use dronerefly_model::Channel;
 
@@ -100,7 +100,7 @@ pub(crate) fn run(args: &ConvertArgs) -> bool {
     };
     let rows = match &args.stream {
         Some(stream) => Rows::Stream(stream.clone()),
-        None => Rows::Rate(args.rate),
+        None => Rows::Rate(f64::from(args.rate)),
     };
 
     let mut ok = true;

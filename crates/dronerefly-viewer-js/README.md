@@ -1,6 +1,6 @@
 # dronerefly-viewer-js
 
-The viewer in JavaScript (`@dronerefly/viewer`): each view of a flight drawn in a canvas of the host's page, laid out by its CSS. One engine for the page draws every view of every viewer, on WebGPU, else on WebGL 2: there, in one canvas off the page, each view's image then going into its own canvas. `backend: "webgl"` asks for WebGL where a browser draws badly with WebGPU.
+The npm package `@dronerefly/viewer`, in wasm: [what it does](js/README.md). It draws each view of a flight in a canvas of the host's page, laid out by its CSS. One engine for the page draws every view of every viewer, on WebGPU, else on WebGL 2: there, in one canvas off the page, each view's image then going into its own canvas. `backend: "webgl"` asks for WebGL where a browser draws badly with WebGPU.
 
 ```js
 import { createViewer } from "@dronerefly/viewer";
@@ -14,7 +14,7 @@ scrubber.oninput = () => viewer.seek(scrubber.valueAsNumber);
 map.on("change", (options) => save(options));
 ```
 
-The API is that of `js/index.d.ts`: a viewer has the flight, the clock and the settings; a view its canvas and its options, plain JSON to create it again as it was; a flight is data, for a host that writes its details, its events and its timeline in its own HTML. The viewer reads only flight files (`.refly`): `@dronerefly/convert` makes them from logs.
+The API is that of `js/index.d.ts`: a viewer has the flight, the clock and the settings; a view its canvas and its options, plain JSON to create it again as it was; a flight is data, for a host that writes its details, its events and its timeline in its own HTML. The viewer reads only flight files (`.refly`): `@dronerefly/flight-log` makes them from logs.
 
 A chart draws one of the presets, retouched or not, or the host's own lines, never both: `{ lines: ["height_above_takeoff", { channel: "battery_charge_level", style: "area" }] }` draws the height on the left scale and the charge on the right one.
 

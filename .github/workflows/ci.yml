@@ -67,9 +67,9 @@ jobs:
           key: wasm
       - run: cargo xtask wasm --exclude dronerefly-viewer --exclude dronerefly-app
 
-  # The npm package of the converter, built and tested in Node
-  convert-js:
-    name: Converter package
+  # The npm package that reads flights, built and tested in Node
+  flight-log-js:
+    name: Flight package
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -78,7 +78,7 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
-          key: convert-js
+          key: flight-log-js
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -86,9 +86,9 @@ jobs:
         with:
           tool: wasm-pack
       - run: node build.mjs
-        working-directory: crates/dronerefly-convert-js
+        working-directory: crates/dronerefly-flight-log-js
       - run: node --test
-        working-directory: crates/dronerefly-convert-js
+        working-directory: crates/dronerefly-flight-log-js
 
   # Each crate depends only on lower layers, and nothing below the apps depends on egui
   layers:

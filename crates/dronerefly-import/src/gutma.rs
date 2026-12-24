@@ -23,6 +23,10 @@ use crate::{Confidence, ImportContext, ImportError, Importer, Needs, IMPORTER};
 pub struct GutmaImporter;
 
 impl Importer for GutmaImporter {
+    fn id(&self) -> &'static str {
+        "gutma"
+    }
+
     fn format(&self) -> &'static str {
         "GUTMA flight log"
     }

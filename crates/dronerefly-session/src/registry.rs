@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use dronerefly_model::table::reduce;
 use dronerefly_model::{Channel, ChannelKind, Event, EventFilter, EventKind, FlightLog, Phase};
 use dronerefly_parquet::FileError;
 use serde_json::{json, Value};
@@ -476,31 +477,6 @@ fn channel_values(session: &mut Session, call: &Call) -> Result<Value, CommandEr
         "returned": picked.len(),
         "reduced": picked.len() < frames.len(),
     }))
-}
-
-/// Picks at most `max` frames, keeping the minimum and maximum of each bucket, in time order
-fn reduce(frames: &[usize], max: usize, value: impl Fn(usize) -> f64) -> Vec<usize> {
-    if frames.len() <= max {
-        return frames.to_vec();
-    }
-    let buckets = (max / 2).max(1);
-    let size = frames.len().div_ceil(buckets);
-    let mut picked = Vec::with_capacity(buckets * 2);
-    for chunk in frames.chunks(size) {
-        let by_value = |a: &&usize, b: &&usize| value(**a).total_cmp(&value(**b));
-        let values = chunk.iter().filter(|i| !value(**i).is_nan());
-        match (values.clone().min_by(by_value), values.max_by(by_value)) {
-            (Some(min), Some(max)) => {
-                picked.push(*min.min(max));
-                if min != max {
-                    picked.push(*min.max(max));
-                }
-            }
-            // All missing: keep one, so that lines break there
-            _ => picked.push(chunk[0]),
-        }
-    }
-    picked
 }
 
 fn telemetry_at(session: &mut Session, call: &Call) -> Result<Value, CommandError> {

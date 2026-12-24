@@ -4,7 +4,7 @@ Changes of the `dronerefly` CLI. Up to 0.8.0 it read DJI logs only, with the `dj
 
 ## [Unreleased]
 
-The CLI is rebuilt on `dronerefly-convert`, the conversion of the app and of `@dronerefly/convert`: it reads every log the app opens, and writes the same files.
+The CLI is rebuilt on `dronerefly-flight-log`, which the app and `@dronerefly/flight-log` read logs with too: it reads every log the app opens, and writes the same files.
 
 ### Breaking changes
 
@@ -16,14 +16,14 @@ The CLI is rebuilt on `dronerefly-convert`, the conversion of the app and of `@d
 
 ### Added
 
-- The logs of Litchi and Airdata (`.csv`), DroneDeploy (`.log`), Parrot (`.pud`, `.json`), Autel (`autel_*`, with or without `.bin`), GUTMA (`.gutma`, `.json`), ArduPilot (`.bin`, `.log`), PX4 (`.ulg`), the Blackbox logs of Betaflight and INAV with a GPS (`.bbl`, `.bfl`), and flight files (`.refly`), the format found from the file's name and its first bytes.
+- The logs of Litchi and Airdata (`.csv`), DroneDeploy (`.log`), Parrot (`.pud`, `.json`), Autel (`autel_*`, with or without `.bin`), GUTMA (`.gutma`, `.json`), ArduPilot (`.bin`, `.log`), PX4 (`.ulg`), the Blackbox logs of Betaflight and INAV (`.bbl`, `.bfl`, `.txt`), and flight files (`.refly`), the format found from the file's name and its first bytes.
 - Several logs in one run, their files in a folder with `-o <DIR>`: a log that can't be read is reported, the others are converted, and the exit code tells.
 - `-o -` writes the file to the standard output.
 - In CSV, `--channels` picks the channels and their order, `--rate` the rows a second (1, 10 or 50), and `--stream` a row per record of one stream.
 - `--name` names the track in GPX and KML, and `--no-serials` leaves out the serial numbers, to share a flight.
 - The images some DJI logs hold are in the flight files, unless `--no-images` is given.
 - `dronerefly images` adds to the EXIF of each image its date, in the local time of the flight, its position and its altitude, when the log tells them, unless `--no-exif` is given; `info` counts the images of a log.
-- `info --json`, a line of JSON a log with its `meta` and `summary`, the same as `@dronerefly/convert` gives.
+- `info --json`, a line of JSON a log with its `meta` and `summary`, the same as `@dronerefly/flight-log` gives.
 - The local time of the flights whose logs don't tell it, found from their takeoff.
 - A `.refly` compressed with Snappy opens, as most Parquet tools write it by default; one in another compression is refused with its name.
 - `--compact` rounds the values of a `.refly` to the precision of the sensors, for a smaller file; `info` tells the files that are rounded.

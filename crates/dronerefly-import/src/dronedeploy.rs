@@ -37,6 +37,10 @@ const HEIGHT: &str = "aircraft barometric altitude";
 pub struct DroneDeployImporter;
 
 impl Importer for DroneDeployImporter {
+    fn id(&self) -> &'static str {
+        "dronedeploy"
+    }
+
     fn format(&self) -> &'static str {
         "DroneDeploy log"
     }

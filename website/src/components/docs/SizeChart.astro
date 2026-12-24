@@ -1,6 +1,7 @@
 ---
 // One flight in each format, measured: the largest DJI log of the tests (tests/fixtures/v8.txt),
-// 16 minutes, 8,984 frames, converted by the CLI to JSON, CSV and .refly, the CSV then gzipped. A bar per
+// 16 minutes, 8,984 frames, converted by the CLI to JSON, CSV and .refly without its images, as they have none, exact then with --compact,
+// the CSV gzipped. A bar per
 // format, on a linear scale from zero, the largest first; .refly in the accent, the others in the ink, each
 // valued at its end.
 const MB = 1e6;
@@ -10,6 +11,7 @@ const sizes = [
   { format: "Original log", bytes: 2_330_728 },
   { format: "CSV, gzipped", bytes: 700_349 },
   { format: ".refly", bytes: 261_298, ours: true },
+  { format: ".refly compact", bytes: 194_765, ours: true },
 ];
 const original = sizes.find((size) => size.format === "Original log")!.bytes;
 const largest = Math.max(...sizes.map((size) => size.bytes));
@@ -46,7 +48,7 @@ const ratio = (bytes: number) => {
     </tbody>
   </table>
   <figcaption>
-    One DJI log of 16 minutes, 8,984 frames: CSV and JSON one row per frame.
+    One DJI log of 16 minutes, 8,984 frames: CSV and JSON one row per frame, .refly without the 900 KB of images this log holds.
   </figcaption>
 </figure>
 

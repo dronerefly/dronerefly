@@ -135,6 +135,10 @@ const INSTANCE: [&str; 5] = ["I", "Inst", "Instance", "C", "IMU"];
 pub struct ArduPilotImporter;
 
 impl Importer for ArduPilotImporter {
+    fn id(&self) -> &'static str {
+        "ardupilot"
+    }
+
     fn format(&self) -> &'static str {
         "ArduPilot log"
     }

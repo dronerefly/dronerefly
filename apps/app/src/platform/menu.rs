@@ -6,7 +6,7 @@
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
-use dronerefly_convert::Format;
+use dronerefly_flight_log::Format;
 use dronerefly_viewer::panels::map::{MapCamera, MapOverlays};
 use dronerefly_viewer::units::Units;
 use dronerefly_viewer::SPEEDS;

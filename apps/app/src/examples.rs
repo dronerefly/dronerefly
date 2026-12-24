@@ -230,7 +230,7 @@ mod cards {
 /// Native only: the import is awaited with pollster
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use dronerefly_convert::NoKeychains;
+    use dronerefly_flight_log::NoKeychains;
     use pollster::block_on;
 
     use super::EXAMPLES;

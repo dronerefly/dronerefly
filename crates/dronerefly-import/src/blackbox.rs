@@ -49,6 +49,10 @@ const EARTH_RADIUS: f64 = 6_371_000.0;
 pub struct BlackboxImporter;
 
 impl Importer for BlackboxImporter {
+    fn id(&self) -> &'static str {
+        "blackbox"
+    }
+
     fn format(&self) -> &'static str {
         "Blackbox log"
     }

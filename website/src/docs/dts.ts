@@ -8,7 +8,7 @@ import { resolve } from "node:path";
 // From the site's folder, where astro runs: the module itself moves once bundled
 const FILES = {
   viewer: "../crates/dronerefly-viewer-js/js/index.d.ts",
-  convert: "../crates/dronerefly-convert-js/js/index.d.ts",
+  "flight-log": "../crates/dronerefly-flight-log-js/js/index.d.ts",
 } as const;
 export type Package = keyof typeof FILES;
 

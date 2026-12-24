@@ -13,9 +13,9 @@ Without `keychains`, an encrypted log is rejected with the code `keychains_neede
 `keychains` is called with the request to send to DJI, and gives back the keys of DJI's answer:
 
 ```ts
-import { convert } from "@dronerefly/convert";
+import { open } from "@dronerefly/flight-log";
 
-const { refly } = await convert(file.name, await file.arrayBuffer(), {
+const flight = await open(file, {
   keychains: async (request) => {
     const response = await fetch("/keychains", { method: "POST", body: JSON.stringify(request) });
     if (!response.ok) throw new Error(`keychains: ${response.status}`);
@@ -46,7 +46,7 @@ The request holds the encrypted keys of the log, not its telemetry.
 ## Retries
 
 DJI refuses a request made for another of its apps than the one that recorded the log. When `keychains` throws or gives nothing,
-it is called again with the next request to try. When none succeeds, the conversion is rejected with the code `keychains_failed`.
+it is called again with the next request to try. When none succeeds, `open` is rejected with the code `keychains_failed`.
 
 | Type | What it is |
 |---|---|

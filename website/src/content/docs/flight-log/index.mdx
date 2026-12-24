@@ -1,0 +1,69 @@
+---
+title: Getting started
+description: Read the flight log of any drone in a page, a worker or Node, and take its values or a file from it. It runs locally.
+---
+
+`@dronerefly/flight-log` reads the flight logs of DJI, ArduPilot, PX4, Betaflight, Parrot and others. It gives their values at the rate
+you choose, and writes them as a `.refly` file, GPX, KML, GeoJSON or CSV. It runs in a page, a worker or Node, as WebAssembly: the log
+is read where it is, without upload. The same exists [in Rust](/docs/flight-log/rust/).
+
+## Install
+
+```sh
+npm install @dronerefly/flight-log
+```
+
+## Open a log
+
+`open` takes a `File`, or bytes. The format is found from the file, or [given](/docs/flight-log/formats/) in `format`.
+
+```ts
+import { open } from "@dronerefly/flight-log";
+
+// file: a File, from an <input type="file">, a drop or showOpenFilePicker()
+const flight = await open(file);
+
+flight.meta.aircraft.model; // "Mini 4 Pro"
+flight.summary.maxHeight; // 118.6
+
+// A row a second
+const frames = flight.frames({ rate: 1 });
+
+// A file, to store or to give to the viewer
+const refly = flight.export("refly");
+```
+
+| Field | What it is |
+|---|---|
+| `meta` | The aircraft, its batteries, cameras and gimbals, the remote, the app, the place, the time zone: [`FlightMeta`](/docs/flight-log/reference/#flightmeta) |
+| `summary` | The start and end, duration, distance, heights, speeds, charge used, photos and warnings: [`FlightSummary`](/docs/flight-log/reference/#flightsummary) |
+| `channels`, `events` | [What it holds](/docs/flight-log/values/#channels-and-events), and what happened |
+| `frames`, `series` | [Its values](/docs/flight-log/values/), at the rate you choose |
+| `export` | [A file](/docs/flight-log/exports/) of the flight |
+
+The log is read once: ask for as many rates and files as you want.
+
+## Read a .refly's header
+
+`readHeader` gives the `meta` and `summary` of a `.refly` from its footer, without reading the channels: what a list of flights
+shows.
+
+```ts
+import { readHeader } from "@dronerefly/flight-log";
+
+const { meta, summary } = await readHeader(refly);
+```
+
+`meta.id` is [the id](/docs/flight-log/formats/#the-flights-id) of the log it was made from, which `logId` gives for a log: it tells whether you
+already have it.
+
+## Next
+
+- [Log formats](/docs/flight-log/formats/): what is read, and the local time of a flight.
+- [Frames and series](/docs/flight-log/values/): the values at the rate you choose.
+- [Exports](/docs/flight-log/exports/): `.refly`, GPX, KML, GeoJSON and CSV.
+- [Encrypted DJI logs](/docs/flight-log/dji/): the keys of the logs of version 13 and later.
+- [Workers and Node](/docs/flight-log/environments/).
+- [In Rust](/docs/flight-log/rust/): the crate, with the same API.
+- [Reference](/docs/flight-log/reference/): the functions, the types and the errors.
+- [CLI](/docs/cli/): the same from a terminal.

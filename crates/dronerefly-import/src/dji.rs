@@ -49,6 +49,10 @@ const MAX_VERSION: u8 = 20;
 pub struct DjiImporter;
 
 impl Importer for DjiImporter {
+    fn id(&self) -> &'static str {
+        "dji"
+    }
+
     fn format(&self) -> &'static str {
         "DJI flight record"
     }

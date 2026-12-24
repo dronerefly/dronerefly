@@ -1,28 +1,30 @@
 //! The flight as a table, for what shows or writes it in rows: every channel at a rate chosen, or
 //! one stream as it was recorded. Records channels stay out: several at a time don't fit in a row.
 
+use std::ops::Range;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{Channel, FlightLog, StateValue, StreamData, Timeline};
 
-/// The rates a table can have, in rows a second: those up to the flight's fastest stream are
-/// offered, see [`Table::rates`]
+/// The rates offered for a table, in rows a second: those up to the flight's fastest stream, see
+/// [`Table::rates`]. A table takes any other
 pub const RATES: [u16; 3] = [1, 10, 50];
 
 /// What the rows of a table are
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Rows {
     /// A row per step of time from time 0, every channel's value then: computed where its stream
-    /// has no record within the step
-    Rate(u16),
+    /// has no record within the step. Any number of rows a second: 0.1 is one every ten seconds
+    Rate(f64),
     /// A row per record of a sampled stream, by its name: its channels, nothing computed
     Stream(String),
 }
 
 impl Default for Rows {
     fn default() -> Self {
-        Rows::Rate(10)
+        Rows::Rate(10.0)
     }
 }
 
@@ -45,28 +47,31 @@ pub struct Table<'a> {
 }
 
 impl<'a> Table<'a> {
-    /// The rates offered for a flight: those its fastest sampled stream records at least, 1 a
-    /// second always. A rate above it would only repeat values worked out between its records
-    pub fn rates(flight: &FlightLog) -> Vec<u16> {
+    /// The records a second of the fastest sampled stream, in whole ones, 1 at least: a rate above it
+    /// would only repeat values worked out between its records
+    fn fastest(flight: &FlightLog) -> f64 {
         let fastest = flight
             .streams()
             .iter()
             .filter_map(|stream| stream.timeline())
             .filter_map(|timeline| crate::budget::usual_rate(&timeline.t))
             .fold(0.0, f64::max);
-        // A tenth of slack: a stream at 9.98 a second is one at 10
-        let offered = RATES.iter().copied();
-        let offered = offered.filter(|&hz| f64::from(hz) <= fastest * 1.1);
-        let rates: Vec<u16> = offered.collect();
-        if rates.is_empty() {
-            vec![RATES[0]]
-        } else {
-            rates
-        }
+        fastest.round().max(1.0)
     }
 
-    /// The table of a flight; a stream it doesn't have, or a rate of 0, gives the default rate,
-    /// and a rate past those offered the highest of them
+    /// The rates offered for a flight: those of [`RATES`] its fastest sampled stream records, and
+    /// its own when it is under the highest of them
+    pub fn rates(flight: &FlightLog) -> Vec<u16> {
+        let fastest = Self::fastest(flight);
+        let offered = RATES.iter().copied();
+        let mut rates: Vec<u16> = offered.filter(|&hz| f64::from(hz) < fastest).collect();
+        rates.push(fastest.min(f64::from(RATES[RATES.len() - 1])) as u16);
+        rates.dedup();
+        rates
+    }
+
+    /// The table of a flight; a stream it doesn't have, or a rate that isn't above 0, gives
+    /// the default rate, and a rate past the fastest stream's that one
     pub fn new(flight: &'a FlightLog, rows: &Rows) -> Self {
         if let Rows::Stream(name) = rows {
             let stream = flight.streams().iter().find(|s| s.name == *name);
@@ -80,26 +85,23 @@ impl<'a> Table<'a> {
             }
         }
         let asked = match rows {
-            Rows::Rate(hz) if *hz > 0 => *hz,
+            Rows::Rate(hz) if hz.is_finite() && *hz > 0.0 => *hz,
             _ => match Rows::default() {
                 Rows::Rate(hz) => hz,
                 Rows::Stream(_) => unreachable!(),
             },
         };
-        let rates = Self::rates(flight);
-        let highest = rates.last().copied().unwrap_or(RATES[0]);
-        let hz = asked.min(highest);
-        let step = 1.0 / f64::from(hz);
+        let hz = asked.min(Self::fastest(flight));
         let has_records = flight.streams().iter().any(|s| !s.t().is_empty());
         let count = if has_records {
-            (flight.end() * f64::from(hz)).floor() as usize + 1
+            (flight.end() * hz).floor() as usize + 1
         } else {
             0
         };
         Table {
             flight,
             rows: Rows::Rate(hz),
-            t: (0..count).map(|i| i as f64 * step).collect(),
+            t: (0..count).map(|i| i as f64 / hz).collect(),
             stream: None,
         }
     }
@@ -134,6 +136,13 @@ impl<'a> Table<'a> {
     /// The row a time is in: the last that starts at or before it
     pub fn row_at(&self, t: f64) -> Option<usize> {
         self.t.partition_point(|&row| row <= t).checked_sub(1)
+    }
+
+    /// The rows from a time to another, both included: all of them without
+    pub fn within(&self, from: Option<f64>, to: Option<f64>) -> Range<usize> {
+        let start = from.map_or(0, |from| self.t.partition_point(|&t| t < from));
+        let end = to.map_or(self.t.len(), |to| self.t.partition_point(|&t| t <= to));
+        start..end.max(start)
     }
 
     /// The channels a table has a column for: the stream's own, or every sampled and state one
@@ -194,10 +203,35 @@ impl<'a> Table<'a> {
         let (Some(&t), Some(timeline)) = (self.t.get(row), self.flight.timeline(channel)) else {
             return false;
         };
-        let half = 0.5 / f64::from(hz);
+        let half = 0.5 / hz;
         let first = timeline.t.partition_point(|&at| at < t - half);
         timeline.t.get(first).is_none_or(|&at| at >= t + half)
     }
+}
+
+/// Picks at most `max` records for a curve, keeping the minimum and maximum of each bucket, in time order
+pub fn reduce(frames: &[usize], max: usize, value: impl Fn(usize) -> f64) -> Vec<usize> {
+    if frames.len() <= max {
+        return frames.to_vec();
+    }
+    let buckets = (max / 2).max(1);
+    let size = frames.len().div_ceil(buckets);
+    let mut picked = Vec::with_capacity(buckets * 2);
+    for chunk in frames.chunks(size) {
+        let by_value = |a: &&usize, b: &&usize| value(**a).total_cmp(&value(**b));
+        let values = chunk.iter().filter(|i| !value(**i).is_nan());
+        match (values.clone().min_by(by_value), values.max_by(by_value)) {
+            (Some(min), Some(max)) => {
+                picked.push(*min.min(max));
+                if min != max {
+                    picked.push(*min.max(max));
+                }
+            }
+            // All missing: keep one, so that lines break there
+            _ => picked.push(chunk[0]),
+        }
+    }
+    picked
 }
 
 #[cfg(test)]
@@ -230,7 +264,7 @@ mod tests {
     #[test]
     fn a_rate_gives_every_channel_at_each_step() {
         let flight = flight();
-        let table = Table::new(&flight, &Rows::Rate(10));
+        let table = Table::new(&flight, &Rows::Rate(10.0));
         assert_eq!(table.len(), 21);
         assert!(table.has(Channel::WindSpeed) && table.has(Channel::FlightMode));
         // Between the battery's records: worked out, and said so
@@ -244,7 +278,7 @@ mod tests {
             Some(Cell::State(_))
         ));
         // A second a row: each has a record of the battery
-        let slow = Table::new(&flight, &Rows::Rate(1));
+        let slow = Table::new(&flight, &Rows::Rate(1.0));
         assert_eq!(slow.len(), 3);
         assert!((0..3).all(|row| !slow.computed(Channel::WindSpeed, row)));
         assert_eq!(slow.row_at(1.7), Some(1));
@@ -261,7 +295,7 @@ mod tests {
             BTreeMap::from([(Channel::WindSpeed, Series::F32(vec![1.0; n]))]),
         ));
         let jittered = FlightLog::new(data);
-        let table = Table::new(&jittered, &Rows::Rate(10));
+        let table = Table::new(&jittered, &Rows::Rate(10.0));
         assert!((0..table.len()).all(|row| !table.computed(Channel::WindSpeed, row)));
     }
 
@@ -277,9 +311,32 @@ mod tests {
         assert_eq!(table.cell(Channel::HeightAboveTakeoff, 2), None);
         // Recorded 10 times a second at most: no 50
         assert_eq!(Table::rates(&flight), [1, 10]);
-        assert_eq!(Table::new(&flight, &Rows::Rate(50)).rows(), &Rows::Rate(10));
+        assert_eq!(
+            Table::new(&flight, &Rows::Rate(50.0)).rows(),
+            &Rows::Rate(10.0)
+        );
+        // Any other rate, and a part of the flight, on the same times
+        let slow = Table::new(&flight, &Rows::Rate(0.5));
+        assert_eq!(slow.times(), [0.0, 2.0]);
+        let table = Table::new(&flight, &Rows::Rate(4.0));
+        assert_eq!(table.within(Some(0.3), Some(1.0)), 2..5);
+        assert_eq!(table.within(None, None), 0..table.len());
+        assert_eq!(table.within(Some(2.0), Some(1.0)).len(), 0);
         // A stream the flight doesn't have: the default rate
         let other = Table::new(&flight, &Rows::Stream("gps".into()));
-        assert_eq!(other.rows(), &Rows::Rate(10));
+        assert_eq!(other.rows(), &Rows::Rate(10.0));
+    }
+
+    #[test]
+    fn a_slow_flight_is_offered_its_own_rate() {
+        let mut data = FlightData::default();
+        let t: Vec<f64> = (0..20).map(|i| f64::from(i) / 5.0).collect();
+        let speed = Series::F32(vec![1.0; t.len()]);
+        let series = BTreeMap::from([(Channel::WindSpeed, speed)]);
+        data.streams.push(Stream::sampled("frames", t, series));
+        let flight = FlightLog::new(data);
+        assert_eq!(Table::rates(&flight), [1, 5]);
+        let table = Table::new(&flight, &Rows::default());
+        assert_eq!(table.rows(), &Rows::Rate(5.0));
     }
 }

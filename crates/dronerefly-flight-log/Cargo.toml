@@ -1,12 +1,20 @@
 [package]
-name = "dronerefly-convert"
+name = "dronerefly-flight-log"
 version = "0.1.0"
-description = "A flight log of any format to a flight of the model, with its local time, and the flight to a file of another format: what every host of the viewer does with logs"
+description = "The flight logs of any drone, read into one model: their values at any rate, and files of other formats"
 authors.workspace = true
+homepage = "https://dronerefly.com"
+documentation = "https://dronerefly.com/docs/flight-log/rust/"
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
+readme = "README.md"
+keywords = ["dji", "ardupilot", "px4", "drone", "flight-log"]
+categories = ["aerospace::drones", "parser-implementations"]
 publish = false
+
+[package.metadata.docs.rs]
+all-features = true
 
 [features]
 # The map of the time zones in the program: 3.5 MB. Without it, the caller gives it
@@ -19,6 +27,7 @@ dronerefly-export.workspace = true
 dronerefly-import = { workspace = true, features = ["time-zones"] }
 dronerefly-model.workspace = true
 dronerefly-parquet = { workspace = true, features = ["read"] }
+serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

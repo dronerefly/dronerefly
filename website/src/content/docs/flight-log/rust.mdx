@@ -1,0 +1,74 @@
+---
+title: In Rust
+description: The crate dronerefly-flight-log, which reads flight logs with the same API as the JavaScript package.
+---
+
+`dronerefly-flight-log` is the crate `@dronerefly/flight-log` is made of, and the one the app and the CLI read logs with. Its API is the same, with
+the types of Rust.
+
+## Install
+
+```sh
+cargo add dronerefly-flight-log --features time-zones-bundled
+```
+
+| Feature | What it adds |
+|---|---|
+| `time-zones-bundled` | The map of the time zones in your program, 3.5 MB, for the local time of a flight. Without it, give one in `OpenOptions::time_zones`, or that time stays unknown |
+| `dji-api` | `DjiApi`, which fetches the keychains of encrypted DJI logs with your key |
+
+## Read a flight
+
+```rust
+use dronerefly_flight_log::{open, Channel, Format, FramesOptions, OpenOptions};
+
+let flight = open(std::fs::read("flight.txt")?, OpenOptions::default())?;
+println!("{:?}, {:?} m", flight.meta.aircraft.model, flight.summary.max_height);
+
+// A row a second
+let frames = flight.frames(&FramesOptions {
+    rate: Some(1.0),
+    channels: Some(vec![Channel::HeightAboveTakeoff, Channel::FlightMode]),
+    ..FramesOptions::default()
+})?;
+for frame in frames.iter() {
+    let height = frame.number(Channel::HeightAboveTakeoff);
+    let mode = frame.state(Channel::FlightMode);
+    println!("{} s: {height:?} m, {mode:?}", frame.t());
+}
+
+std::fs::write("flight.gpx", flight.export(Format::Gpx)?)?;
+```
+
+## Encrypted DJI logs
+
+With the feature `dji-api` and your key of the [DJI developer program](https://developer.dji.com/):
+
+```rust
+use dronerefly_flight_log::{open_with, DjiApi, OpenOptions};
+
+let flight = open_with(bytes, OpenOptions::default(), &DjiApi::new(api_key)).await?;
+```
+
+## From JavaScript to Rust
+
+| JavaScript | Rust |
+|---|---|
+| `await open(log, options)` | `open(bytes, OpenOptions)`, which doesn't wait |
+| `format: "px4"` | `format: Some(LogFormat::Px4)` |
+| `keychains` | `open_with(bytes, options, &provider).await`, with `DjiApi` or your own `KeychainProvider`. Keychains you kept go in `OpenOptions::keychains` |
+| `flight.meta`, `flight.summary` | The same fields, in snake case |
+| `flight.channels`, `flight.events` | `flight.channels()`, `flight.events()` |
+| `flight.frames({ rate: 1 })` | `flight.frames(&FramesOptions { rate: Some(1.0), .. })` |
+| `flight.series(id, options)` | `flight.series(channel, &SeriesOptions)` |
+| `flight.series([id, id], options)` | `flight.series_of(&[channel, channel], &SeriesOptions)` |
+| `flight.export("gpx")` | `flight.export(Format::Gpx)` |
+| `flight.export("refly", { compact: true })` | `flight.export(Export { compact: true, ..Export::new(Format::Refly) })` |
+| `readHeader(refly)` | `read_header(&refly)` |
+| `logId(log)` | `log_id(&bytes)` |
+| `error.code` | `error.code`, an `ErrorCode` |
+
+A channel is a `Channel`, as `Channel::HeightAboveTakeoff`. `flight.channel("height_above_takeoff")` finds one by its id, those of the log's
+own included.
+
+`frames` keeps the rows by column: read them row by row as above, or take `frames.columns` whole, for a table or a data frame.

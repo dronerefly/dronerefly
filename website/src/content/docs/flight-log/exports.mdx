@@ -1,0 +1,61 @@
+---
+title: Exports
+description: A flight written as .refly, GPX, KML, GeoJSON or CSV.
+---
+
+import Options from "../../../components/docs/Options.astro";
+
+`flight.export` gives the bytes of a file, a `Uint8Array`, to download, send or store:
+
+```ts
+import { open } from "@dronerefly/flight-log";
+
+const flight = await open(file);
+const refly = flight.export("refly");
+const gpx = flight.export("gpx", { name: "Around the lake" });
+```
+
+## Formats
+
+| Format | What it holds |
+|---|---|
+| `refly` | The flight whole, to open again |
+| `gpx` | The track in GPX 1.1: each point with its date and time, and its speed in the Garmin extension |
+| `kml` | The track in KML 2.2, at its altitudes above sea level, as one placemark |
+| `geojson` | The track as a GeoJSON feature: a line of the positions, their times in `coordTimes`, and the flight's details in `properties` |
+| `csv` | Every channel, 10 rows a second: the time, the sampled channels in their [units](/docs/format/channels/#units), then the states as their labels |
+
+## Options
+
+<Options package="flight-log" type="ExportOptions" />
+
+To share a flight, without the serial numbers of the aircraft, the remote, the cameras, the gimbals and the batteries, nor the
+images some DJI logs hold, which may show people:
+
+```ts
+const shared = flight.export("refly", { serials: false, images: false });
+```
+
+## A smaller .refly
+
+A `.refly` is compressed as it is written, and its values are the log's to the last digit. `compact` rounds them to the precision of the
+sensors, a millimeter for a position and a centimeter for a height, so that they compress better:
+
+```ts
+const small = flight.export("refly", { compact: true });
+```
+
+A 14-minute PX4 log of 38.8 MB makes a `.refly` of 5.6 MB, 3.4 MB once compact: see [the sizes](/docs/format/file/#size) of the other logs, and
+[what is rounded](/docs/format/writing/#rounding). Keep the exact file, or the log, as the archive.
+
+## The rows of a CSV
+
+A CSV takes the options of [`frames`](/docs/flight-log/values/#options) too, for the same rows as text:
+
+```ts
+const csv = flight.export("csv", { rate: 1, channels: ["latitude", "longitude", "height_above_takeoff"] });
+```
+
+A value a row doesn't have is an empty field. Records, as the events, are left out: several at a time don't fit in a row.
+
+A flight that can't be written in the format asked throws an error with the code `export_failed`.

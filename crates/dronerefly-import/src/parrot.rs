@@ -28,6 +28,10 @@ const ROWS: &str = "details_data";
 pub struct ParrotImporter;
 
 impl Importer for ParrotImporter {
+    fn id(&self) -> &'static str {
+        "parrot"
+    }
+
     fn format(&self) -> &'static str {
         "Parrot flight"
     }

@@ -9,15 +9,16 @@ use dronerefly_model::{Channel, FlightLog, Quantity};
 
 /// The CSV of the flight's channels, at the default rate
 pub fn csv(flight: &FlightLog) -> Result<Vec<u8>, csv::Error> {
-    csv_of(flight, None, &Rows::default())
+    csv_of(flight, None, &Rows::default(), (None, None))
 }
 
 /// The CSV of some of the flight's channels, in their order, those the rows have; all of them
-/// with none
+/// with none. Only the rows from a time to another, of those given
 pub fn csv_of(
     flight: &FlightLog,
     channels: Option<&[Channel]>,
     rows: &Rows,
+    (from, to): (Option<f64>, Option<f64>),
 ) -> Result<Vec<u8>, csv::Error> {
     let table = Table::new(flight, rows);
     let columns: Vec<Channel> = match channels {
@@ -52,7 +53,8 @@ pub fn csv_of(
     writer.write_record(&header)?;
 
     let mut row = Vec::with_capacity(header.len());
-    for (index, &t) in table.times().iter().enumerate() {
+    for index in table.within(from, to) {
+        let t = table.times()[index];
         row.clear();
         row.push(format!("{t:.3}"));
         if dated {
@@ -121,7 +123,7 @@ mod tests {
             Some("2024-09-08T12:54:46.050Z"),
         );
         let frames = Rows::Stream("frames".into());
-        let csv = String::from_utf8(csv_of(&flight, None, &frames).unwrap()).unwrap();
+        let csv = String::from_utf8(csv_of(&flight, None, &frames, (None, None)).unwrap()).unwrap();
         let mut lines = csv.lines();
         let header: Vec<&str> = lines.next().unwrap().split(',').collect();
         assert_eq!(&header[..2], ["time_s", "date_time"]);

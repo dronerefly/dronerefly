@@ -1,0 +1,73 @@
+---
+title: Reference
+description: The functions of @dronerefly/flight-log, their options, the types they give and the errors.
+---
+
+import Options from "../../../components/docs/Options.astro";
+
+## Functions
+
+| Function | What it does |
+|---|---|
+| `open(log, options?)` | Reads a log of any [format read](/docs/flight-log/formats/), a promise of a [`Flight`](#flight) |
+| `readHeader(refly)` | A promise of `{ meta, summary }`, from a `.refly`'s footer, without reading the rest |
+| `logId(log)` | A promise of [the id](/docs/flight-log/formats/#the-flights-id) of a log, without reading its flight |
+
+A log is a `File`, a `Blob`, a `Uint8Array` or an `ArrayBuffer`.
+
+## OpenOptions
+
+<Options package="flight-log" type="OpenOptions" />
+
+## Flight
+
+| Member | What it is |
+|---|---|
+| `meta` | [`FlightMeta`](#flightmeta) |
+| `summary` | [`FlightSummary`](#flightsummary) |
+| `channels` | [The channels](/docs/flight-log/values/#channels-and-events) it has |
+| `events` | [What happened](/docs/flight-log/values/#channels-and-events), in order |
+| `frames(options?)` | [Rows](/docs/flight-log/values/#frames) at a rate, or the records of a stream |
+| `series(channels, options?)` | [A channel](/docs/flight-log/values/#series) of numbers, as `{ t, values }`, or several in a list, whose `values` are by channel |
+| `export(format, options?)` | [A file](/docs/flight-log/exports/): `refly`, `gpx`, `kml`, `geojson` or `csv` |
+| `free()` | Frees its memory now, for a page that reads many logs. Without it, it is freed once nothing holds the flight |
+
+The methods answer at once, without a promise.
+
+## FlightMeta
+
+<Options package="flight-log" type="FlightMeta" head="Field" />
+
+## FlightSummary
+
+Meters, seconds, meters per second, volts and percent. A value the log doesn't have is `null`.
+
+<Options package="flight-log" type="FlightSummary" head="Field" />
+
+## Errors
+
+`open` and `readHeader` are rejected, and `export` throws, with an `Error` that has a `code`, and a `message` to show:
+
+| Code | When |
+|---|---|
+| `unknown_format` | The file is not a log we know, or the `format` given isn't one of the list |
+| `damaged` | The log is truncated or broken, or isn't of the `format` given |
+| `unsupported_version` | A `.refly` newer than this version of the package |
+| `keychains_needed` | An encrypted DJI log, and no `keychains` was given |
+| `keychains_failed` | The keys of an encrypted DJI log couldn't be had |
+| `export_failed` | The flight couldn't be written in the format asked |
+| `freed` | The flight was read after `free()` |
+
+```ts
+import { open, type FlightError } from "@dronerefly/flight-log";
+
+try {
+  await open(file);
+} catch (error) {
+  if ((error as FlightError).code === "keychains_needed") {
+    // …
+  }
+}
+```
+
+A rate, a channel or a stream that can't be asked for is a `RangeError`, whose message tells why.

@@ -238,6 +238,10 @@ const WIND: &[&str] = &["windspeed_north", "windspeed_east"];
 pub struct Px4Importer;
 
 impl Importer for Px4Importer {
+    fn id(&self) -> &'static str {
+        "px4"
+    }
+
     fn format(&self) -> &'static str {
         "PX4 log"
     }

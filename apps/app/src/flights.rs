@@ -3,9 +3,9 @@
 
 use std::sync::Arc;
 
-use dronerefly_convert::{
-    find_local_time, needs_local_time, ErrorCode, Export, Format, KeychainProvider, Source,
-    TimeZones,
+use dronerefly_flight_log::{
+    find_local_time, needs_local_time, ErrorCode, Export, Format, KeychainProvider, OpenOptions,
+    Source, TimeZones,
 };
 use dronerefly_model::FlightLog;
 use dronerefly_session::Channels;
@@ -28,8 +28,13 @@ pub enum Failed {
 
 /// Imports a log, off the UI thread, with its local time
 pub async fn open(source: &Source, keychains: &dyn KeychainProvider) -> Result<Opened, Failed> {
-    match dronerefly_convert::open(source, keychains).await {
-        Ok(mut flight) => {
+    let options = OpenOptions {
+        name: Some(source.name.clone()),
+        ..OpenOptions::default()
+    };
+    match dronerefly_flight_log::open_with(source.bytes.clone(), options, keychains).await {
+        Ok(flight) => {
+            let mut flight = flight.into_log();
             if needs_local_time(&flight) {
                 if let Some(zones) = time_zones().await {
                     find_local_time(&mut flight, zones);
@@ -62,7 +67,7 @@ pub fn export(
             }
             .merged()
         });
-    dronerefly_convert::export(export, merged.as_ref().unwrap_or(flight)).map_err(|e| e.message)
+    dronerefly_flight_log::export(export, merged.as_ref().unwrap_or(flight)).map_err(|e| e.message)
 }
 
 /// The map of the time zones, in the app
@@ -95,7 +100,7 @@ async fn time_zones() -> Option<&'static TimeZones> {
 /// Native only: the import is awaited with pollster
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use dronerefly_convert::NoKeychains;
+    use dronerefly_flight_log::NoKeychains;
     use dronerefly_model::{Channel, Derived, FlightData, Series, Stream};
     use pollster::block_on;
 

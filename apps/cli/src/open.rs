@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use dronerefly_convert::{
+use dronerefly_flight_log::{
     find_local_time, sha256, DjiApi, Error, KeychainProvider, Keychains, KeychainsRequest, Log,
     TimeZones,
 };

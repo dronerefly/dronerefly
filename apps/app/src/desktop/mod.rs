@@ -7,7 +7,7 @@ mod docking;
 mod tabs;
 mod workspace_menu;
 
-use dronerefly_convert::Format;
+use dronerefly_flight_log::Format;
 use dronerefly_model::FlightLog;
 use dronerefly_viewer::theme;
 use dronerefly_viewer::ui::icons::Icon;

@@ -1,5 +1,5 @@
 //! `dronerefly`: flight logs of any format to .refly, GPX, KML, GeoJSON or CSV, and what a flight
-//! holds, its images included, from the command line. The conversion is `dronerefly-convert`'s, the same as the app's
+//! holds, its images included, from the command line. The conversion is `dronerefly-flight-log`'s, the same as the app's
 //! and the package's.
 
 use std::path::PathBuf;

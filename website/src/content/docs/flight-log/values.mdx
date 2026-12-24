@@ -1,0 +1,101 @@
+---
+title: Frames and series
+description: The values of a flight in rows at the rate you choose, or a channel alone for a chart.
+---
+
+import Options from "../../../components/docs/Options.astro";
+
+## Frames
+
+`flight.frames` gives a row per step of time, with the value of each channel then:
+
+```ts
+import { open } from "@dronerefly/flight-log";
+
+const flight = await open(file);
+
+// A row a second
+const frames = flight.frames({
+  rate: 1,
+  channels: ["latitude", "longitude", "height_above_takeoff", "flight_mode"],
+});
+```
+
+```ts
+[
+  {
+    t: 0,
+    latitude: 45.8992,
+    longitude: 6.1294,
+    height_above_takeoff: 0,
+    flight_mode: "Loiter",
+  },
+  // …
+]
+```
+
+- `t` is in seconds since the start of the flight: the date of a row is `summary.start` plus `t`.
+- The names, the units and the meanings are those of [the channels](/docs/format/channels/), the same for every drone.
+- A number is `null` when the log has none then, and a state is its name.
+- Without `channels`, a row has all those with values. A channel you ask for is always there, even in a flight without it.
+
+## Options
+
+<Options package="flight-log" type="FramesOptions" />
+
+## Choosing the rate
+
+A log records 10 rows a second for most apps, hundreds for an autopilot. A lower rate makes less to read, send and draw:
+
+| `rate` | Rows of a 15-minute flight |
+|---|---|
+| `0.1` | 90 |
+| `1` | 900 |
+| `10` | 9,000 |
+
+A row has the value **at its time**, between the two records around it when none is exactly there: it isn't a mean. A short peak can
+fall between two rows: take the highest height or speed from `summary`, and what happened from `events`, which miss none.
+
+A rate above that of the log's fastest stream would add nothing: it is brought down to it.
+
+## As recorded
+
+A log can record its position 5 times a second and its battery once. `stream` gives the records of one of them as they are, without
+any value worked out between two. The `stream` of each channel tells which:
+
+```ts
+const { stream } = flight.channels.find(({ id }) => id === "battery_voltage");
+const records = flight.frames({ stream });
+```
+
+## Series
+
+`flight.series` gives one channel of numbers in two typed arrays, for a chart:
+
+```ts
+const { t, values } = flight.series("height_above_takeoff", { points: 1000 });
+```
+
+A missing value is `NaN`. `points` thins a long flight, and keeps its lowest and highest values, which a rate could miss.
+
+For several curves on one chart, give the channels in a list. They share `t`, and `points` keeps the lowest and the highest value of each:
+
+```ts
+const { t, values } = flight.series(["height_above_takeoff", "battery_voltage"], { points: 1000 });
+values.battery_voltage; // a Float64Array, as long as t
+```
+
+Channels the log recorded together keep its times. The others are put on common ones, 10 a second unless you give a `rate`: give a
+higher one for the short peaks of an autopilot's log.
+
+<Options package="flight-log" type="SeriesOptions" />
+
+## Channels and events
+
+`flight.channels` lists what the flight has, to show in a menu or to find what to ask for:
+
+<Options package="flight-log" type="Channel" head="Field" />
+
+`flight.events` lists the takeoffs, the landings, the warnings, the photos and the changes of flight mode, in order:
+
+<Options package="flight-log" type="FlightEvent" head="Field" />

@@ -646,7 +646,10 @@ fn rows_choice(ui: &mut Ui, options: &mut FramesOptions, flight: &FlightLog, tab
         }
     }));
     let selected = match table.rows() {
-        Rows::Rate(hz) => rates.iter().position(|r| r == hz).unwrap_or_default(),
+        Rows::Rate(hz) => rates
+            .iter()
+            .position(|&r| f64::from(r) == *hz)
+            .unwrap_or_default(),
         Rows::Stream(name) => {
             rates.len() + streams.iter().position(|s| s == name).unwrap_or_default()
         }
@@ -656,7 +659,7 @@ fn rows_choice(ui: &mut Ui, options: &mut FramesOptions, flight: &FlightLog, tab
         widgets::dropdown_in_two(ui, "frames_rows", &labels, selected, Some(rates.len()))
     {
         options.rows = match rates.get(picked) {
-            Some(&hz) => Rows::Rate(hz),
+            Some(&hz) => Rows::Rate(f64::from(hz)),
             None => Rows::Stream(streams[picked - rates.len()].to_owned()),
         };
     }
@@ -1141,7 +1144,7 @@ mod tests {
             })
             .collect();
         // A row a second: the records
-        let table = Table::new(&flight, &Rows::Rate(1));
+        let table = Table::new(&flight, &Rows::Rate(1.0));
         // The second pack has one cell shown: none to compare with
         assert_eq!(lowest_cells(&table, &columns, 0), [cell(one, 2)]);
         // Alike: none lags
