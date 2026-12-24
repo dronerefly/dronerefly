@@ -40,6 +40,7 @@ A map that fails to load leaves the local time unknown, with a warning in the co
 |---|---|
 | `meta` | [`FlightMeta`](#flightmeta) |
 | `summary` | [`FlightSummary`](#flightsummary) |
+| `analysis` | [`FlightAnalysis`](#flightanalysis) |
 | `channels` | [The channels](/docs/flight-log/values/#channels-and-events) it has |
 | `events` | [What happened](/docs/flight-log/values/#channels-and-events), in order |
 | `frames(options?)` | [Rows](/docs/flight-log/values/#frames) at a rate, or the records of a stream |
@@ -58,6 +59,16 @@ The methods answer at once, without a promise.
 Meters, seconds, meters per second, volts and percent. A value the log doesn't have is `null`.
 
 <Options package="flight-log" type="FlightSummary" head="Field" />
+
+## FlightAnalysis
+
+What the channels come to beyond the summary, worked out when it is read. A `.refly` doesn't keep it, so `readHeader` doesn't give it.
+
+<Options package="flight-log" type="FlightAnalysis" head="Field" />
+
+### BatteryAnalysis
+
+<Options package="flight-log" type="BatteryAnalysis" head="Field" />
 
 ## Errors
 

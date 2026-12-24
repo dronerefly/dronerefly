@@ -40,7 +40,6 @@ use std::ops::Deref;
 use std::sync::Arc;
 
 mod frames;
-pub mod json;
 mod log_format;
 
 use dronerefly_format::FileError;
@@ -48,6 +47,8 @@ use dronerefly_import::{importer_for, importer_of, ImportContext, ImportError, I
 
 pub use dronerefly_format::{read_header, Header};
 pub use dronerefly_model as model;
+pub use dronerefly_model::analysis::Analysis;
+pub use dronerefly_model::json;
 pub use dronerefly_model::{
     Channel, ChannelInfo, ChannelKind, Event, EventKind, FlightLog, LogMeta, Severity, Summary,
 };

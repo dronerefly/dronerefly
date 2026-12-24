@@ -1,8 +1,10 @@
-//! What a flight's metadata, totals, channels and events are in JSON: the keys in camel case, as JavaScript writes
-//! them. The package and the CLI give the same.
+//! What a flight's metadata, totals, analysis, channels and events are in JSON: the keys in camel case, as JavaScript
+//! writes them. Both JavaScript packages and the CLI give these.
 
-use dronerefly_model::{ChannelKind, FlightLog, LogMeta, Summary};
 use serde_json::{json, Map, Value};
+
+use crate::analysis::Analysis;
+use crate::{ChannelKind, FlightLog, LogMeta, Summary};
 
 /// What a log says once
 pub fn meta(meta: &LogMeta) -> Value {
@@ -25,6 +27,11 @@ pub fn meta(meta: &LogMeta) -> Value {
 /// The totals of a flight: the dates are still text
 pub fn summary(summary: &Summary) -> Value {
     camel(serde_json::to_value(summary).unwrap_or_default())
+}
+
+/// What the channels of a flight come to, beyond its totals
+pub fn analysis(analysis: &Analysis) -> Value {
+    camel(serde_json::to_value(analysis).unwrap_or_default())
 }
 
 /// The channels of a flight, as a program lists them
@@ -96,42 +103,4 @@ fn camel_key(key: &str) -> String {
         camel.push_str(rest);
     }
     camel
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::Log;
-
-    use super::*;
-
-    #[test]
-    fn the_keys_are_in_camel_case() {
-        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures");
-        let bytes = std::fs::read(format!("{folder}/v11_spark.txt")).unwrap();
-        let flight = Log::new("spark.txt", bytes).unwrap().import(None).unwrap();
-        let meta = meta(&flight.meta);
-        assert_eq!(meta["aircraft"]["model"], "Spark");
-        assert_eq!(meta["id"].as_str().map(str::len), Some(64));
-        assert!(meta["batteries"][0].get("cellCount").is_some());
-        assert!(meta.get("source").is_none() && meta.get("utcOffset").is_some());
-        let summary = summary(&flight.summary);
-        assert!(summary["takeoffPosition"][0].is_number());
-        assert!(summary["maxHorizontalSpeed"].is_number());
-    }
-
-    #[test]
-    fn the_channels_and_the_events_are_listed() {
-        let flight = crate::tests::spark();
-        let channels = super::channels(&flight);
-        let channels = channels.as_array().unwrap();
-        let of = |id: &str| channels.iter().find(|channel| channel["id"] == id).unwrap();
-        assert_eq!(of("height_above_takeoff")["unit"], "m");
-        assert_eq!(of("flight_mode")["kind"], "state");
-        assert!(of("flight_mode")["unit"].is_null());
-        let events = super::events(&flight);
-        let events = events.as_array().unwrap();
-        assert!(events.iter().any(|event| event["kind"] == "takeoff"));
-        let mut messages = events.iter().filter_map(|event| event["message"].as_str());
-        assert!(messages.all(|message| !message.contains("{}")));
-    }
 }

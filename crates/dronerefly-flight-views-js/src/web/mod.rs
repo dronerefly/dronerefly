@@ -7,6 +7,7 @@ mod page;
 mod wake;
 
 use dronerefly_format::FileError;
+use dronerefly_model::json;
 use dronerefly_session::{Call, Dispatched};
 use serde_json::Value;
 use wasm_bindgen::prelude::*;
@@ -115,6 +116,28 @@ impl Viewer {
         self.with(|slot| {
             slot.viewer.close();
             slot.all_due();
+        })
+    }
+
+    /// The flight's `meta`, `summary` and `events`, as `@dronerefly/flight-log` gives them
+    pub fn flight(&self) -> Result<JsValue, JsValue> {
+        self.with(|slot| {
+            let flight = slot.viewer.session.flight();
+            flight.map_or(JsValue::NULL, |flight| {
+                to_js(&serde_json::json!({
+                    "meta": json::meta(&flight.meta),
+                    "summary": json::summary(&flight.summary),
+                    "events": json::events(flight),
+                }))
+            })
+        })
+    }
+
+    /// Its `analysis`: the ground, once known, gives the altitude the log lacks
+    pub fn analysis(&self) -> Result<JsValue, JsValue> {
+        self.with(|slot| {
+            let analysis = slot.viewer.session.analysis();
+            analysis.map_or(JsValue::NULL, |analysis| to_js(&json::analysis(&analysis)))
         })
     }
 

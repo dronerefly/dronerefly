@@ -166,3 +166,40 @@ fn the_id_of_a_log_is_that_of_its_flight_files() {
     let opened = open(untold.clone(), OpenOptions::default()).unwrap();
     assert_eq!(opened.meta.source.sha256, Some(log_id(&untold)));
 }
+
+#[test]
+fn the_keys_are_in_camel_case() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures");
+    let bytes = std::fs::read(format!("{folder}/v11_spark.txt")).unwrap();
+    let flight = crate::Log::new("spark.txt", bytes)
+        .unwrap()
+        .import(None)
+        .unwrap();
+    let meta = json::meta(&flight.meta);
+    assert_eq!(meta["aircraft"]["model"], "Spark");
+    assert_eq!(meta["id"].as_str().map(str::len), Some(64));
+    assert!(meta["batteries"][0].get("cellCount").is_some());
+    assert!(meta.get("source").is_none() && meta.get("utcOffset").is_some());
+    let summary = json::summary(&flight.summary);
+    assert!(summary["takeoffPosition"][0].is_number());
+    assert!(summary["maxHorizontalSpeed"].is_number());
+    let analysis = json::analysis(&flight.analysis());
+    assert!(analysis["flightModes"][0]["time"].is_number());
+    assert!(analysis["batteries"][0].get("cellImbalance").is_some());
+}
+
+#[test]
+fn the_channels_and_the_events_are_listed() {
+    let flight = spark();
+    let channels = json::channels(&flight);
+    let channels = channels.as_array().unwrap();
+    let of = |id: &str| channels.iter().find(|channel| channel["id"] == id).unwrap();
+    assert_eq!(of("height_above_takeoff")["unit"], "m");
+    assert_eq!(of("flight_mode")["kind"], "state");
+    assert!(of("flight_mode")["unit"].is_null());
+    let events = json::events(&flight);
+    let events = events.as_array().unwrap();
+    assert!(events.iter().any(|event| event["kind"] == "takeoff"));
+    let mut messages = events.iter().filter_map(|event| event["message"].as_str());
+    assert!(messages.all(|message| !message.contains("{}")));
+}

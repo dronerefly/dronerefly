@@ -178,11 +178,11 @@ the menus are the page's, in HTML. The views' options are saved in the page's st
     const show = (flight) => {
       menu($("preset"), presets, flight.available.charts, views.second.options.preset);
       menu($("color-by"), colorBy, flight.available.colorBy, map.options.colorBy);
-      figures(flight.summary);
+      figures({ ...flight.summary, ...flight.analysis });
     };
     viewer.on("updated", show);
 
-    // The flight's figures in the page's HTML, from the raw values of its summary
+    // The flight's figures in the page's HTML, from the raw values of its summary and its analysis
     const figures = (s) => {
       const [battery] = s.batteries;
       const rows = [

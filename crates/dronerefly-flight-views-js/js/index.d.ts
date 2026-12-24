@@ -108,7 +108,7 @@ export type TimeRange = readonly [from: number, to: number];
 
 export interface ViewerEvents {
   opened: Flight;
-  /** The same flight, completed: its ground came. Its `summary`, `channels` and `available` are read
+  /** The same flight, completed: its ground came. Its `analysis`, `channels` and `available` are read
    * again before. */
   updated: Flight;
   closed: null;
@@ -342,8 +342,9 @@ export type ChartPreset =
 
 export interface Flight {
   readonly meta: FlightMeta;
-  /** Completed when the ground comes: see the event "updated" */
   readonly summary: FlightSummary;
+  /** Its altitude may come with the ground: see the event "updated" */
+  readonly analysis: FlightAnalysis;
   readonly events: readonly FlightEvent[];
   /** Those of the ground are added once known: see the event "updated" */
   readonly channels: readonly Channel[];
@@ -380,7 +381,23 @@ export interface Series {
   readonly values: Float64Array;
 }
 
+// The same in @dronerefly/flight-log and @dronerefly/flight-views: a test of flight-log compares them
+
+export type LogFormat =
+  | "dji"
+  | "ardupilot"
+  | "px4"
+  | "blackbox"
+  | "litchi"
+  | "airdata"
+  | "dronedeploy"
+  | "parrot"
+  | "autel"
+  | "gutma"
+  | "refly";
+
 export interface FlightEvent {
+  /** Seconds since the start of the flight */
   readonly t: number;
   /** "takeoff", "low_battery", "flight_mode"…: more may come */
   readonly kind: string;
@@ -399,37 +416,48 @@ export interface Device {
 export interface FlightMeta {
   /** SHA-256 of the log it comes from: the same flight has the same everywhere */
   readonly id: string | null;
-  /** The format of the log: "dji", "litchi"… */
-  readonly format: string | null;
+  /** The id of the log's format: "dji", "litchi"… Any other in a `.refly` made by another program */
+  readonly format: LogFormat | (string & {});
   /** Its name, for people: "DJI flight record" */
   readonly formatName: string | null;
-  /** What read the log, with its version */
-  readonly importer: string | null;
+  /** What read the log, with its version: convert the log again when it changes */
+  readonly importer: string;
+  /** Present when its values were rounded to the precision of the sensors, for a smaller file */
+  readonly rounded?: true;
   readonly aircraft: Device & { readonly name: string | null; readonly manufacturer: string | null };
   readonly remote: Device | null;
   readonly cameras: readonly Device[];
   readonly gimbals: readonly Device[];
   readonly batteries: readonly {
+    /** From 1, null for the only one */
     readonly pack: number | null;
     readonly serial: string | null;
     readonly cellCount: number | null;
     readonly cycleCount: number | null;
+    /** Milliampere-hours */
     readonly fullCapacity: number | null;
+    /** Percent of its capacity when new */
     readonly health: number | null;
     readonly firmware: string | null;
   }[];
-  readonly app: { readonly name: string | null; readonly platform: string | null; readonly version: string | null } | null;
+  readonly app: {
+    readonly name: string | null;
+    readonly platform: string | null;
+    readonly version: string | null;
+  } | null;
   readonly address: string | null;
+  /** Seconds the local time of the flight is ahead of UTC, null when unknown */
   readonly utcOffset: number | null;
 }
 
-type Position = readonly [latitude: number, longitude: number];
+export type Position = readonly [latitude: number, longitude: number];
+type Range = readonly [lowest: number, highest: number];
 
-/** The flight's totals, as its file keeps them, then what its channels come to */
+/** The totals of the flight, as its `.refly` keeps them: meters, seconds, meters per second, volts and percent */
 export interface FlightSummary {
   readonly start: Date | null;
   readonly end: Date | null;
-  /** From the first to the last frame */
+  /** From the first to the last record */
   readonly duration: number;
   readonly airTime: number | null;
   readonly takeoffs: number | null;
@@ -442,7 +470,12 @@ export interface FlightSummary {
   readonly heightLimit: Range | null;
   /** The fewest and most seen, once some were */
   readonly satellites: Range | null;
-  readonly area: { readonly south: number; readonly west: number; readonly north: number; readonly east: number } | null;
+  readonly area: {
+    readonly south: number;
+    readonly west: number;
+    readonly north: number;
+    readonly east: number;
+  } | null;
   readonly distanceTraveled: number | null;
   readonly maxDistanceToHome: number | null;
   /** In the logs that don't tell the distance to home */
@@ -450,8 +483,6 @@ export interface FlightSummary {
   readonly maxDistanceToPilot: number | null;
   /** Above the takeoff */
   readonly maxHeight: number | null;
-  /** Above the sea */
-  readonly maxAltitude: number | null;
   readonly maxHorizontalSpeed: number | null;
   readonly maxAscentSpeed: number | null;
   /** Positive */
@@ -463,6 +494,12 @@ export interface FlightSummary {
   readonly videos: number;
   /** Events of warning severity or higher */
   readonly warnings: number;
+}
+
+/** What its channels come to beyond the summary, worked out when read */
+export interface FlightAnalysis {
+  /** Above the sea */
+  readonly maxAltitude: number | null;
   /** The time in each, the longest first */
   readonly flightModes: readonly { readonly mode: string; readonly time: number }[];
   /** The mean delay of the heading after the yaw stick, in seconds */
@@ -472,11 +509,11 @@ export interface FlightSummary {
   /** What the aircraft does when the link is lost, as set at the end */
   readonly signalLostAction: string | null;
   /** One per battery of `meta.batteries`, in their order, or one for the whole battery */
-  readonly batteries: readonly BatterySummary[];
+  readonly batteries: readonly BatteryAnalysis[];
 }
 
 /** A battery over the flight */
-export interface BatterySummary {
+export interface BatteryAnalysis {
   /** From 1; null for the only battery */
   readonly pack: number | null;
   /** Percent, at the start and at the end */
@@ -501,8 +538,7 @@ export interface BatterySummary {
   readonly peakCurrent: number | null;
 }
 
-/** The lowest and the highest */
-type Range = readonly [low: number, high: number];
+// The end of what is the same
 
 // ───────────────────────────── Tiles and colors ─────────────────────────────
 

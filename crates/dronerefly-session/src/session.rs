@@ -1,6 +1,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use dronerefly_model::analysis::Analysis;
 use dronerefly_model::{Channel, EventFilter, FlightLog};
 use serde_json::Value;
 
@@ -100,6 +101,16 @@ impl Session {
             flight: self.flight.as_deref()?,
             ground: self.ground.as_deref(),
         })
+    }
+
+    /// What the flight's channels come to, its highest altitude from the ground's when the log has none
+    pub fn analysis(&self) -> Option<Analysis> {
+        let all = self.channels()?;
+        let mut analysis = all.flight.analysis();
+        analysis.max_altitude = all
+            .series(Channel::AltitudeMsl)
+            .and_then(|s| s.iter().filter(|v| !v.is_nan()).reduce(f64::max));
+        Some(analysis)
     }
 
     /// Gives the channels of the ground under the open flight: the height above the ground and

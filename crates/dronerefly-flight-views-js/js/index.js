@@ -301,7 +301,7 @@ class Flight {
   #raw;
   #generation;
   #mine;
-  #summary;
+  #analysis;
   #channels;
   #available;
 
@@ -309,10 +309,10 @@ class Flight {
     this.#raw = raw;
     this.#generation = generation;
     this.#mine = generation();
-    const { events } = raw.call("event_list", { limit: 1000000 });
-    this.events = Object.freeze(events.map((e) => Object.freeze({
-      t: e.t, kind: e.kind, severity: e.severity, message: e.message ?? null, count: e.count,
-    })));
+    const { meta, summary, events } = raw.flight();
+    this.meta = Object.freeze(meta);
+    this.summary = Object.freeze(dated(summary));
+    this.events = Object.freeze(events.map(Object.freeze));
     this._refresh();
   }
 
@@ -323,8 +323,8 @@ class Flight {
     return this.#raw.call(id, params);
   }
 
-  get summary() {
-    return this.#summary;
+  get analysis() {
+    return this.#analysis;
   }
 
   get channels() {
@@ -351,9 +351,7 @@ class Flight {
   /** @internal What may change while the flight is open: read again before "updated" */
   _refresh() {
     if (this.#generation() !== this.#mine) return;
-    const { meta, summary, analysis } = this.#raw.call("flight_summary");
-    this.meta = Object.freeze(flightMeta(meta));
-    this.#summary = Object.freeze(flightSummary(summary, analysis));
+    this.#analysis = Object.freeze(this.#raw.analysis());
     const available = this.#raw.available;
     this.#available = Object.freeze({
       views: Object.freeze(available.views),
@@ -373,23 +371,9 @@ class Flight {
   }
 }
 
-/** The keys in camel case, as JavaScript writes them */
-function camel(value) {
-  if (Array.isArray(value)) return value.map(camel);
-  if (value === null || typeof value !== "object") return value;
-  return Object.fromEntries(Object.entries(value).map(([key, v]) => [key.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase()), camel(v)]));
-}
-
-function flightMeta(meta) {
-  const { source, reported, ...rest } = camel(meta);
-  return { id: source?.sha256 ?? null, format: source?.format ?? null, formatName: source?.formatName ?? null, importer: source?.importer ?? null, ...rest };
-}
-
-/** What the file keeps, then what the channels come to */
-function flightSummary(summary, analysis) {
-  const camelled = { ...camel(summary), ...camel(analysis) };
-  const date = (text) => (text == null ? null : new Date(text));
-  return { ...camelled, start: date(camelled.start), end: date(camelled.end) };
+function dated(summary) {
+  const date = (text) => (text === null ? null : new Date(text));
+  return { ...summary, start: date(summary.start), end: date(summary.end) };
 }
 
 function toBytes(data) {

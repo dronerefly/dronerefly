@@ -38,6 +38,22 @@ test("a log becomes a flight, and a flight file the same again", async () => {
   assert.deepEqual((await open(new File([refly], "flight.refly"))).meta, meta);
 });
 
+test("the analysis tells the modes and the batteries", async () => {
+  const flight = await spark();
+  assert.ok(flight.analysis.flightModes[0].time > 60);
+  assert.equal(flight.analysis.batteries.length, flight.meta.batteries.length);
+  assert.equal(flight.analysis, flight.analysis);
+});
+
+test("what a flight holds has the same types in the flight views", async () => {
+  const shared = async (folder) => {
+    const types = await readFile(new URL(`../${folder}/js/index.d.ts`, import.meta.url), "utf8");
+    const [, same] = types.match(/\n\/\/ The same in @dronerefly.*?\n(.*)\n\/\/ The end of what is the same\n/s);
+    return same;
+  };
+  assert.equal(await shared("dronerefly-flight-views-js"), await shared("dronerefly-flight-log-js"));
+});
+
 test("the id of a log is that of its flight files", async () => {
   const log = await fixture("v11_spark.txt");
   const { meta } = await spark();

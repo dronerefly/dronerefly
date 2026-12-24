@@ -36,25 +36,13 @@ export interface OpenOptions {
   timeZones?: string | URL | false;
 }
 
-export type LogFormat =
-  | "dji"
-  | "ardupilot"
-  | "px4"
-  | "blackbox"
-  | "litchi"
-  | "airdata"
-  | "dronedeploy"
-  | "parrot"
-  | "autel"
-  | "gutma"
-  | "refly";
-
 export type ExportFormat = "refly" | "gpx" | "kml" | "geojson" | "csv";
 
 /** A flight, read once: its methods answer at once */
 export interface Flight {
   readonly meta: FlightMeta;
   readonly summary: FlightSummary;
+  readonly analysis: FlightAnalysis;
   /** Those it has, recorded or worked out from the others */
   readonly channels: readonly Channel[];
   /** The takeoffs, the warnings, the photos, the changes of mode…, in order */
@@ -165,17 +153,6 @@ export interface Channel {
   readonly stream: string | null;
 }
 
-export interface FlightEvent {
-  /** Seconds since the start of the flight */
-  readonly t: number;
-  /** "takeoff", "low_battery", "flight_mode"…: more may come */
-  readonly kind: string;
-  readonly severity: "info" | "caution" | "warning" | "critical";
-  readonly message: string | null;
-  /** The photos of a series, 1 for the others */
-  readonly count: number;
-}
-
 /** What `open` and `readHeader` are rejected with, and what `export` throws */
 export interface FlightError extends Error {
   code:
@@ -201,6 +178,32 @@ export interface KeychainsRequest {
 /** What the DJI API answers, in `data` */
 export type Keychains = { featurePoint: string; aesKey: string; aesIv: string }[][];
 
+// The same in @dronerefly/flight-log and @dronerefly/flight-views: a test of flight-log compares them
+
+export type LogFormat =
+  | "dji"
+  | "ardupilot"
+  | "px4"
+  | "blackbox"
+  | "litchi"
+  | "airdata"
+  | "dronedeploy"
+  | "parrot"
+  | "autel"
+  | "gutma"
+  | "refly";
+
+export interface FlightEvent {
+  /** Seconds since the start of the flight */
+  readonly t: number;
+  /** "takeoff", "low_battery", "flight_mode"…: more may come */
+  readonly kind: string;
+  readonly severity: "info" | "caution" | "warning" | "critical";
+  readonly message: string | null;
+  /** The photos of a series, 1 for the others */
+  readonly count: number;
+}
+
 export interface Device {
   readonly model: string | null;
   readonly serial: string | null;
@@ -210,7 +213,7 @@ export interface Device {
 export interface FlightMeta {
   /** SHA-256 of the log it comes from: the same flight has the same everywhere */
   readonly id: string | null;
-  /** The format of the log, as `open` takes it: "dji", "litchi"… Any other in a `.refly` made by another program */
+  /** The id of the log's format: "dji", "litchi"… Any other in a `.refly` made by another program */
   readonly format: LogFormat | (string & {});
   /** Its name, for people: "DJI flight record" */
   readonly formatName: string | null;
@@ -247,19 +250,22 @@ export interface FlightMeta {
 export type Position = readonly [latitude: number, longitude: number];
 type Range = readonly [lowest: number, highest: number];
 
-/** Meters, seconds, meters per second, volts and percent */
+/** The totals of the flight, as its `.refly` keeps them: meters, seconds, meters per second, volts and percent */
 export interface FlightSummary {
   readonly start: Date | null;
   readonly end: Date | null;
+  /** From the first to the last record */
   readonly duration: number;
   readonly airTime: number | null;
   readonly takeoffs: number | null;
   readonly takeoffPosition: Position | null;
   readonly homePosition: Position | null;
-  /** When it moved during the flight */
+  /** When the home point moved during the flight */
   readonly lastHomePosition: Position | null;
+  /** The lowest and highest set during the flight */
   readonly returnHomeHeight: Range | null;
   readonly heightLimit: Range | null;
+  /** The fewest and most seen, once some were */
   readonly satellites: Range | null;
   readonly area: {
     readonly south: number;
@@ -269,14 +275,16 @@ export interface FlightSummary {
   } | null;
   readonly distanceTraveled: number | null;
   readonly maxDistanceToHome: number | null;
-  /** In the logs that don't tell the home point */
+  /** In the logs that don't tell the distance to home */
   readonly maxDistanceToTakeoff: number | null;
   readonly maxDistanceToPilot: number | null;
   /** Above the takeoff */
   readonly maxHeight: number | null;
   readonly maxHorizontalSpeed: number | null;
   readonly maxAscentSpeed: number | null;
+  /** Positive */
   readonly maxDescentSpeed: number | null;
+  /** Percentage points */
   readonly chargeUsed: number | null;
   readonly lowestCellVoltage: number | null;
   readonly photos: number;
@@ -284,3 +292,47 @@ export interface FlightSummary {
   /** Events of warning severity or higher */
   readonly warnings: number;
 }
+
+/** What its channels come to beyond the summary, worked out when read */
+export interface FlightAnalysis {
+  /** Above the sea */
+  readonly maxAltitude: number | null;
+  /** The time in each, the longest first */
+  readonly flightModes: readonly { readonly mode: string; readonly time: number }[];
+  /** The mean delay of the heading after the yaw stick, in seconds */
+  readonly yawResponse: { readonly left: number | null; readonly right: number | null } | null;
+  /** How long and how far a full charge would carry the aircraft at the flight's pace */
+  readonly fullCharge: { readonly time: number; readonly distance: number | null } | null;
+  /** What the aircraft does when the link is lost, as set at the end */
+  readonly signalLostAction: string | null;
+  /** One per battery of `meta.batteries`, in their order, or one for the whole battery */
+  readonly batteries: readonly BatteryAnalysis[];
+}
+
+/** A battery over the flight */
+export interface BatteryAnalysis {
+  /** From 1; null for the only battery */
+  readonly pack: number | null;
+  /** Percent, at the start and at the end */
+  readonly charge: readonly [start: number, end: number] | null;
+  /** mAh */
+  readonly consumed: number | null;
+  readonly voltage: Range | null;
+  readonly lowestCell: number | null;
+  /** The widest gap between its highest and lowest cell, in volts */
+  readonly cellImbalance: number | null;
+  /** Seconds in the air out of their zones: past caution, then danger */
+  readonly cells: {
+    readonly time: number;
+    readonly unbalanced: readonly [caution: number, danger: number];
+    readonly low: readonly [caution: number, danger: number];
+    /** The cell that sagged most, from 1, when one stands out */
+    readonly weakCell: number | null;
+  } | null;
+  /** °C */
+  readonly temperature: Range | null;
+  /** Amperes */
+  readonly peakCurrent: number | null;
+}
+
+// The end of what is the same

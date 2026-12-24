@@ -66,6 +66,7 @@ const bytesOf = async (log) => (isBlob(log) ? new Uint8Array(await log.arrayBuff
 /** A flight in the wasm's memory, freed with this object, or before by `free` */
 class Flight {
   #raw;
+  #analysis;
   #channels;
   #events;
 
@@ -78,6 +79,10 @@ class Flight {
   #open() {
     if (!this.#raw) throw failure("freed", "this flight was freed");
     return this.#raw;
+  }
+
+  get analysis() {
+    return (this.#analysis ??= run(() => this.#open().analysis()));
   }
 
   get channels() {

@@ -77,6 +77,7 @@ The format is found from the file. When you know it, `open(log, { format: "px4" 
 |---|---|
 | `meta` | The aircraft, its batteries, cameras and gimbals, the app, the place, the time zone |
 | `summary` | The start and end, duration, distance, heights, speeds, photos and warnings |
+| `analysis` | The highest altitude, the time in each flight mode, what each battery went through, how far a full charge goes |
 | `channels` | What the log has: the id, the unit and the description of each channel |
 | `events` | The takeoffs, landings, warnings, photos and changes of mode, in order |
 | `frames(options?)` | Rows of values, at a rate or as recorded |

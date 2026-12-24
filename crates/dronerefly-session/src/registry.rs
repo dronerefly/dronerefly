@@ -383,14 +383,9 @@ fn file_error(error: &FileError) -> CommandError {
 fn flight_summary(session: &mut Session, _call: &Call) -> Result<Value, CommandError> {
     let all = channels(session);
     let log = all.flight;
-    let mut analysis = log.analysis();
-    // From the ground's altitude when the log has none
-    let altitude = all.series(Channel::AltitudeMsl);
-    analysis.max_altitude =
-        altitude.and_then(|s| s.iter().filter(|v| !v.is_nan()).reduce(f64::max));
     Ok(json!({
         "summary": log.summary,
-        "analysis": analysis,
+        "analysis": session.analysis(),
         "meta": log.meta,
         "phases": log.states(Channel::Phase).into_iter().flat_map(|phases| phases.runs(log.end()))
             .filter(|(from, to, _)| to > from)

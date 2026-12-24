@@ -53,3 +53,9 @@ Every view of a viewer follows its clock. The page drives it and listens to it:
 | `on("playing", listener)` | Called when the playback starts or stops |
 
 `flight.summary.duration` is the length of the flight, from its first record to its last: the end of a timeline.
+
+## The flight
+
+`viewer.open` gives the flight. Its `meta`, `summary`, `analysis` and `events` are [those of `@dronerefly/flight-log`](/docs/flight-log/reference/),
+the same fields and the same values, for a page that shows them itself. The altitude of a log that has none comes with the map's relief: read
+`flight.analysis.maxAltitude` again on the viewer's `updated` event.

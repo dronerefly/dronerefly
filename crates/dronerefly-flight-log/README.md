@@ -80,6 +80,7 @@ The format is found from the file. When you know it, `format: Some(LogFormat::Px
 |---|---|
 | `meta` | The aircraft, its batteries, cameras and gimbals, the app, the place, the time zone |
 | `summary` | The start and end, duration, distance, heights, speeds, photos and warnings |
+| `analysis()` | The highest altitude, the time in each flight mode, what each battery went through, how far a full charge goes |
 | `channels()` | What the log has: `info()` gives the kind and the unit of each channel |
 | `events()` | The takeoffs, landings, warnings, photos and changes of mode, in order |
 | `frames(&options)` | Rows of values, at a rate or as recorded |

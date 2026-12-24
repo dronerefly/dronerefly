@@ -28,6 +28,7 @@ mod channel;
 mod data;
 mod error;
 mod generated;
+pub mod json;
 mod log_kind;
 mod media;
 mod meta;

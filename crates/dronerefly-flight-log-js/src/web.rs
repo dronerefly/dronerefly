@@ -175,6 +175,10 @@ impl Flight {
         to_js(&json::summary(&self.0.summary))
     }
 
+    pub fn analysis(&self) -> JsValue {
+        to_js(&json::analysis(&self.0.analysis()))
+    }
+
     pub fn channels(&self) -> JsValue {
         to_js(&json::channels(&self.0))
     }
