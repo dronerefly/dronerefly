@@ -8,12 +8,12 @@ use dronerefly_flight_log::{
     find_local_time, sha256, DjiApi, Error, KeychainProvider, Keychains, KeychainsRequest, Log,
     TimeZones,
 };
-use dronerefly_model::FlightLog;
+use dronerefly_model::Flight;
 
 use crate::Logs;
 
 /// The flight of a log, or what to tell of why it can't be read
-pub(crate) fn flight(path: &Path, logs: &Logs) -> Result<FlightLog, String> {
+pub(crate) fn flight(path: &Path, logs: &Logs) -> Result<Flight, String> {
     let bytes = fs::read(path).map_err(|error| format!("can't be read: {error}"))?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let id = sha256(&bytes);

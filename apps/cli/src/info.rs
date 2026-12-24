@@ -2,7 +2,7 @@
 
 use clap::Args;
 use dronerefly_flight_log::json;
-use dronerefly_model::{FlightLog, LogMeta};
+use dronerefly_model::{Flight, LogMeta};
 use serde_json::Value;
 
 use crate::{open, report, Logs};
@@ -51,7 +51,7 @@ pub(crate) fn run(args: &InfoArgs) -> bool {
 }
 
 /// The lines of a flight, those it has
-fn lines(flight: &FlightLog) -> Vec<(&'static str, String)> {
+fn lines(flight: &Flight) -> Vec<(&'static str, String)> {
     let meta = &flight.meta;
     let summary = &flight.summary;
     let mut lines = Vec::new();

@@ -6,14 +6,14 @@ use std::path::PathBuf;
 
 use dronerefly_import::dji::{DjiImporter, Keychains};
 use dronerefly_import::{ImportContext, ImportError, Importer, Needs};
-use dronerefly_model::{Channel, EventKind, FlightLog, Phase, Severity};
+use dronerefly_model::{Channel, EventKind, Flight, Phase, Severity};
 use serde_json::{json, Value};
 
 pub fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures")
 }
 
-pub fn import(name: &str) -> FlightLog {
+pub fn import(name: &str) -> Flight {
     let bytes = fs::read(fixtures().join(format!("{name}.txt"))).unwrap();
     let keychains: Option<Keychains> = fs::read(fixtures().join(format!("{name}.keychains.json")))
         .ok()
@@ -24,7 +24,7 @@ pub fn import(name: &str) -> FlightLog {
 }
 
 /// What a snapshot keeps of a flight
-fn digest(log: &FlightLog) -> Value {
+fn digest(log: &Flight) -> Value {
     let count = |kind: EventKind| log.events().iter().filter(|e| e.kind == kind).count();
     // The messages of the app, by their severity
     let messages = |severity: Severity| {
@@ -36,7 +36,7 @@ fn digest(log: &FlightLog) -> Value {
         "meta": log.meta,
         "frames": log.main_timeline().map_or(0, |t| t.len()),
         "gaps": log.main_timeline().map_or(0, |t| t.gaps().len()),
-        "series": log.channels().filter(|c| log.series(*c).is_some()).map(|c| format!("{c:?}")).collect::<Vec<_>>(),
+        "series": log.channels().filter(|c| log.values(*c).is_some()).map(|c| format!("{c:?}")).collect::<Vec<_>>(),
         "states": log.channels().filter(|c| *c != Channel::Phase).filter_map(|c| Some((c, log.states(c)?))).map(|(c, s)| {
             (format!("{c:?}"), s.values.iter().map(|v| format!("{} ({:?})", v.label, v.category)).collect::<Vec<_>>())
         }).collect::<std::collections::BTreeMap<_, _>>(),
@@ -127,17 +127,17 @@ fn values_follow_the_model_conventions() {
     for name in ["v10_phantom4pro", "v14_mini4pro"] {
         let log = import(name);
         let yaws = log
-            .series(dronerefly_model::Channel::Attitude(
+            .values(dronerefly_model::Channel::Attitude(
                 dronerefly_model::Angle::Yaw,
             ))
             .unwrap();
         assert!(yaws.iter().all(|v| (0.0..360.0).contains(&v)), "{name}");
         // Vertical speed positive up: it agrees with the change of height
         let h = log
-            .series(dronerefly_model::Channel::HeightAboveTakeoff)
+            .values(dronerefly_model::Channel::HeightAboveTakeoff)
             .unwrap();
         let v = log
-            .series(dronerefly_model::Channel::VerticalSpeed)
+            .values(dronerefly_model::Channel::VerticalSpeed)
             .unwrap();
         let t = &log
             .timeline(dronerefly_model::Channel::HeightAboveTakeoff)

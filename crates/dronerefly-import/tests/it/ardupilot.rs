@@ -15,7 +15,7 @@ use std::time::Instant;
 use dronerefly_import::ardupilot::ArduPilotImporter;
 use dronerefly_import::px4::Px4Importer;
 use dronerefly_import::{ImportContext, Importer};
-use dronerefly_model::{Channel, FlightLog};
+use dronerefly_model::{Channel, Flight};
 use serde_json::json;
 
 #[test]
@@ -68,7 +68,7 @@ fn check(folder: &str, extensions: &[&str], importer: &dyn Importer) {
             s.charge_used.is_none_or(|c| (-100.0..=100.0).contains(&c)),
             "charge used out of range",
         );
-        let again = FlightLog::try_new(log.data()).unwrap();
+        let again = Flight::try_new(log.data()).unwrap();
         check(
             again.summary == log.summary,
             "other summary when built again",

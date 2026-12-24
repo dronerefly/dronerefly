@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 
 use dronerefly_model::{
     Angle, Axis, BatteryChannel, BatteryId, Channel, Derived, Event, EventKind, EventOrigin,
-    FlightData, FlightLog, Frames, LogMeta, RecordedBy, Series, Severity, Source, StateCategory,
-    StateValue, States, Stick, Timeline,
+    Flight, FlightData, FrameData, LogMeta, RecordedBy, Severity, Source, StateCategory,
+    StateValue, States, Stick, Timeline, Values,
 };
 
 use crate::table::{insert, rises, without_zeros, Table};
@@ -51,7 +51,7 @@ impl Importer for AirdataImporter {
         Ok(Needs::Nothing)
     }
 
-    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<FlightLog, ImportError> {
+    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<Flight, ImportError> {
         let table = Table::read(bytes)?;
         let (start, timeline) = table.timeline();
         let t = &timeline.t;
@@ -71,7 +71,7 @@ impl Importer for AirdataImporter {
             },
             ..LogMeta::default()
         };
-        let frames = Frames {
+        let frames = FrameData {
             start,
             series: series(&table),
             states,
@@ -79,12 +79,12 @@ impl Importer for AirdataImporter {
             traffic: Vec::new(),
             t: timeline.t,
         };
-        FlightLog::try_new(FlightData::from_frames(meta, frames))
+        Flight::try_new(FlightData::from_frames(meta, frames))
             .map_err(|error| ImportError::Parse(error.to_string()))
     }
 }
 
-fn series(table: &Table) -> BTreeMap<Channel, Series> {
+fn series(table: &Table) -> BTreeMap<Channel, Values> {
     let mut series = BTreeMap::new();
     let mut add = |channel, values| insert(&mut series, channel, values);
     let measures = |name| table.measures(name);
@@ -341,7 +341,7 @@ mod tests {
         1000,2024-06-01 10:00:02,45,6,10,,1010,8,10,20,30,10,0,8.1,10,0,-5,0, -2, 1,1,1,1684,100,20,-90,0,90,4.05,4.1,0,12,77,11,AutoTakeoff,\"Fly safely, please\"\n\
         2000,2024-06-01 10:00:02,45.001,6,20,,1020,0,10,20,60,10,0,8,0,10,5,10, -2, 1,0,0,364,-100,20,-90,0,89,4,4.05,0,11,86,15,Go_Home,\n";
 
-    fn import(text: &str) -> FlightLog {
+    fn import(text: &str) -> Flight {
         let importer = AirdataImporter;
         importer
             .import(text.as_bytes(), &ImportContext::default())
@@ -352,7 +352,7 @@ mod tests {
     fn the_columns_are_in_the_units_and_the_signs_of_the_model() {
         let flight = import(&format!("{HEADER}\n{ROWS}"));
         let close = |channel: Channel, expected: [f64; 3]| {
-            let values: Vec<f64> = flight.series(channel).unwrap().iter().collect();
+            let values: Vec<f64> = flight.values(channel).unwrap().iter().collect();
             for (value, expected) in values.iter().zip(expected) {
                 let same = value.is_nan() && expected.is_nan();
                 assert!(
@@ -455,7 +455,7 @@ mod tests {
         );
         assert_eq!(flight.main_timeline().unwrap().t, [0.0, 0.1, 0.2]);
         let speed: Vec<f64> = flight
-            .series(Channel::HorizontalSpeed)
+            .values(Channel::HorizontalSpeed)
             .unwrap()
             .iter()
             .collect();
@@ -489,7 +489,7 @@ mod tests {
              200,2024-06-01 10:00:00,45,6,0,-20,0\n",
         );
         let values = |angle| -> Vec<Option<f64>> {
-            let series = flight.series(Channel::Gimbal(angle)).unwrap();
+            let series = flight.values(Channel::Gimbal(angle)).unwrap();
             series.iter().map(|v| (!v.is_nan()).then_some(v)).collect()
         };
         assert_eq!(values(Angle::Yaw), [Some(90.0), None, Some(0.0)]);

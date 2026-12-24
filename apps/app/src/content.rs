@@ -15,7 +15,7 @@ use dronerefly_flight_views::ui::widgets::Tone;
 use dronerefly_flight_views::units::Units;
 use dronerefly_flight_views::{theme, Event, Settings, StickMode, Viewer, ViewerOptions};
 use dronerefly_model::table::Rows;
-use dronerefly_model::FlightLog;
+use dronerefly_model::Flight;
 use egui::Ui;
 use serde::{Deserialize, Serialize};
 
@@ -175,7 +175,7 @@ struct Known {
 }
 
 impl Known {
-    fn has(&mut self, pane: Pane, flight: Option<&Arc<FlightLog>>) -> bool {
+    fn has(&mut self, pane: Pane, flight: Option<&Arc<Flight>>) -> bool {
         let address = flight.map_or(0, |f| Arc::as_ptr(f) as usize);
         if self.flight != address {
             *self = Known {
@@ -378,7 +378,7 @@ impl Content {
 }
 
 /// The aircraft's name, else its model
-pub fn title(flight: &FlightLog) -> String {
+pub fn title(flight: &Flight) -> String {
     let aircraft = &flight.meta.aircraft;
     aircraft
         .name

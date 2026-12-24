@@ -917,19 +917,19 @@ mod tests {
 
     #[test]
     fn a_flight_offers_what_it_has_values_for() {
-        use dronerefly_model::{Channel, FlightData, FlightLog, Frames, LogMeta, Series};
+        use dronerefly_model::{Channel, Flight, FlightData, FrameData, LogMeta, Values};
 
-        let flight = FlightLog::new(FlightData::from_frames(
+        let flight = Flight::new(FlightData::from_frames(
             LogMeta::default(),
-            Frames {
+            FrameData {
                 t: vec![0.0, 1.0],
                 series: [
-                    (Channel::HeightAboveTakeoff, Series::F32(vec![0.0, 10.0])),
-                    (Channel::Latitude, Series::F64(vec![48.0, 48.001])),
-                    (Channel::Longitude, Series::F64(vec![2.0, 2.0])),
+                    (Channel::HeightAboveTakeoff, Values::F32(vec![0.0, 10.0])),
+                    (Channel::Latitude, Values::F64(vec![48.0, 48.001])),
+                    (Channel::Longitude, Values::F64(vec![2.0, 2.0])),
                 ]
                 .into(),
-                ..Frames::default()
+                ..FrameData::default()
             },
         ));
         let available = available(&Channels {
@@ -942,12 +942,12 @@ mod tests {
         };
         assert!(has("views", "map") && has("views", "chart"));
         // Without positions, no map
-        let height = FlightLog::new(FlightData::from_frames(
+        let height = Flight::new(FlightData::from_frames(
             LogMeta::default(),
-            Frames {
+            FrameData {
                 t: vec![0.0, 1.0],
-                series: [(Channel::HeightAboveTakeoff, Series::F32(vec![0.0, 10.0]))].into(),
-                ..Frames::default()
+                series: [(Channel::HeightAboveTakeoff, Values::F32(vec![0.0, 10.0]))].into(),
+                ..FrameData::default()
             },
         ));
         let without = super::available(&Channels {

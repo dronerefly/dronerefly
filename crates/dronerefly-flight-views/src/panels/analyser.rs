@@ -21,7 +21,7 @@ use dronerefly_model::analyser::{
 };
 use dronerefly_model::tuning::d_term_before;
 use dronerefly_model::{
-    Angle, Channel, ChannelKind, Filter, FilterInput, FilterKind, FlightLog, Term,
+    Angle, Channel, ChannelKind, Filter, FilterInput, FilterKind, Flight, Term,
 };
 use egui::{Color32, Pos2, Rect, Stroke, Ui, Vec2};
 use egui_plot::{AxisHints, Bar, BarChart, HoverPosition, Line, Plot, PlotPoints, Span, VLine};
@@ -298,7 +298,7 @@ fn parse(text: &str) -> Option<Vec<[f64; 2]>> {
 }
 
 /// The channels a flight has that can be analysed: sampled, with numbers
-fn channels(flight: &FlightLog) -> Vec<Channel> {
+fn channels(flight: &Flight) -> Vec<Channel> {
     let mut channels: Vec<Channel> = flight
         .channels()
         .filter(|channel| channel.info().kind == ChannelKind::Sampled)
@@ -311,7 +311,7 @@ fn channels(flight: &FlightLog) -> Vec<Channel> {
 
 /// The roll gyro first shown: after its filters, unless the log has it before them far more
 /// often, as an autopilot's batches of the gyro beside its slow log of it
-fn roll_gyro(flight: &FlightLog, choices: &[Channel]) -> Option<Channel> {
+fn roll_gyro(flight: &Flight, choices: &[Channel]) -> Option<Channel> {
     let rate = |channel: Channel| {
         let (timeline, _) = flight.sampled(channel)?;
         let duration = timeline.duration();
@@ -328,7 +328,7 @@ fn roll_gyro(flight: &FlightLog, choices: &[Channel]) -> Option<Channel> {
 
 /// The channels that a kind of analysis can be of, among those the flight has: the gyro of
 /// each axis with a setpoint for the error against it, which is of the axis only, else any
-fn choices(flight: &FlightLog, kind: Kind, available: &[Channel]) -> Vec<Channel> {
+fn choices(flight: &Flight, kind: Kind, available: &[Channel]) -> Vec<Channel> {
     match kind {
         Kind::ErrorBySetpoint => [Angle::Roll, Angle::Pitch, Angle::Yaw]
             .into_iter()
@@ -374,7 +374,7 @@ enum Source {
 /// The channel before its filters, and after: the gyro where the log has both, the D term where
 /// it has the gyro to work out the one before from
 fn before_after(
-    flight: &FlightLog,
+    flight: &Flight,
     channel: Channel,
     available: &[Channel],
 ) -> Option<(Source, Channel)> {
@@ -394,7 +394,7 @@ fn before_after(
 }
 
 /// The filters to draw over a channel
-fn filters(flight: &FlightLog, overlay: Overlay, channel: Channel) -> Vec<Filter> {
+fn filters(flight: &Flight, overlay: Overlay, channel: Channel) -> Vec<Filter> {
     let all = flight.meta.tuning.iter().flat_map(|tuning| &tuning.filters);
     let auto = |input: FilterInput| match input {
         FilterInput::Gyro => matches!(channel, Channel::Rate(_) | Channel::RateUnfiltered(_)),
@@ -447,7 +447,7 @@ pub(crate) fn ui(
     view: &mut AnalyserView,
     id: ViewId,
     options: &mut AnalyserOptions,
-    flight: &Arc<FlightLog>,
+    flight: &Arc<Flight>,
     range: (f64, f64),
     playhead: f64,
     requests: &mut Vec<(ViewId, Request)>,
@@ -536,7 +536,7 @@ pub(crate) fn ui(
 }
 
 fn work(
-    flight: &FlightLog,
+    flight: &Flight,
     options: &AnalyserOptions,
     channel: Channel,
     compared: &[Channel],
@@ -613,7 +613,7 @@ fn controls(
     view: &mut AnalyserView,
     id: ViewId,
     options: &mut AnalyserOptions,
-    flight: &FlightLog,
+    flight: &Flight,
     channel: Option<Channel>,
     choices: &[Channel],
     available: &[Channel],
@@ -689,7 +689,7 @@ fn settings(
     view: &mut AnalyserView,
     id: ViewId,
     options: &mut AnalyserOptions,
-    flight: &FlightLog,
+    flight: &Flight,
     Menu {
         channel,
         available,
@@ -1955,7 +1955,7 @@ mod tests {
 
     #[test]
     fn the_filters_of_the_channel_are_its_own() {
-        use dronerefly_model::{FlightData, Frames, LogMeta, Tuning};
+        use dronerefly_model::{FlightData, FrameData, LogMeta, Tuning};
         let filter = |input| Filter {
             input,
             kind: FilterKind::Lowpass,
@@ -1977,7 +1977,7 @@ mod tests {
             }),
             ..LogMeta::default()
         };
-        let flight = FlightLog::new(FlightData::from_frames(meta, Frames::default()));
+        let flight = Flight::new(FlightData::from_frames(meta, FrameData::default()));
         let inputs = |overlay, channel| -> Vec<FilterInput> {
             filters(&flight, overlay, channel)
                 .iter()

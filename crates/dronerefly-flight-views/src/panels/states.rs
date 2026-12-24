@@ -1,7 +1,7 @@
 //! The states of the flight as lanes on the time axis of the charts: one lane per state, named
 //! above its bar, its values as colored spans named inside when they fit
 
-use dronerefly_model::{Channel, Flag, FlightLog, StateCategory};
+use dronerefly_model::{Channel, Flag, Flight, StateCategory};
 use egui::emath::{lerp, remap, remap_clamp};
 use egui::{
     Color32, CornerRadius, FadeOut, HighlightState, Id, Painter, Rangef, Rect, Role, Sense, Shape,
@@ -52,7 +52,7 @@ pub struct Span {
 }
 
 /// The lanes of a flight: the states that have at least one value drawn
-pub fn lanes(flight: &FlightLog) -> Vec<Lane> {
+pub fn lanes(flight: &Flight) -> Vec<Lane> {
     let flags = flight
         .channels()
         .filter(|channel| matches!(channel, Channel::Flag(_)));
@@ -97,7 +97,7 @@ pub struct Mode {
 }
 
 /// The modes of a flight, to tell behind its charts: none when it has only one
-pub fn modes(flight: &FlightLog) -> Vec<Mode> {
+pub fn modes(flight: &Flight) -> Vec<Mode> {
     let channel = Channel::FlightMode;
     let Some(states) = flight.states(channel).filter(|states| states.varies()) else {
         return Vec::new();
@@ -476,7 +476,7 @@ mod tests {
                 Channel::FlightMode,
                 States::from_frames(&[0.0, 10.0, 20.0], values),
             );
-            FlightLog::new(data)
+            Flight::new(data)
         };
         let position = ("Position", StateCategory::Positioning);
         let several = modes(&flight([

@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use dji_log_parser::record::osd::FlightMode;
 use dronerefly_model::{
     Aircraft, Angle, App, Axis, BatteryChannel, BatteryId, BatteryInfo, Channel, Device, Direction,
-    Event, EventKind, EventOrigin, Flag, FlightData, FlightLog, Frames, Link, LogMeta, RecordedBy,
-    Series, Severity, Source, StateCategory, StateValue, States, Stick, Timeline,
+    Event, EventKind, EventOrigin, Flag, Flight, FlightData, FrameData, Link, LogMeta, RecordedBy,
+    Severity, Source, StateCategory, StateValue, States, Stick, Timeline, Values,
 };
 
 use crate::table::{
@@ -50,7 +50,7 @@ impl Importer for LitchiImporter {
         Ok(Needs::Nothing)
     }
 
-    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<FlightLog, ImportError> {
+    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<Flight, ImportError> {
         let mut table = Table::read(bytes)?;
         // The last row can be cut where the recording stopped: its last number is then wrong
         let width = table.rows[0].len();
@@ -63,7 +63,7 @@ impl Importer for LitchiImporter {
             table.rows.dedup_by(|b, a| b.get(time) == a.get(time));
         }
         let (start, timeline) = table.timeline();
-        let frames = Frames {
+        let frames = FrameData {
             start,
             series: series(&table),
             states: states(&table, &timeline.t),
@@ -71,7 +71,7 @@ impl Importer for LitchiImporter {
             traffic: Vec::new(),
             t: timeline.t,
         };
-        FlightLog::try_new(FlightData::from_frames(meta(&table, self), frames))
+        Flight::try_new(FlightData::from_frames(meta(&table, self), frames))
             .map_err(|error| ImportError::Parse(error.to_string()))
     }
 }
@@ -151,7 +151,7 @@ fn utc_offset(table: &Table) -> Option<i32> {
     Some(quarters * 900)
 }
 
-fn series(table: &Table) -> BTreeMap<Channel, Series> {
+fn series(table: &Table) -> BTreeMap<Channel, Values> {
     let mut series = BTreeMap::new();
     let mut add = |channel, values| insert(&mut series, channel, values);
     let scaled = |name: &str, scale: f64| {
@@ -396,7 +396,7 @@ mod tests {
         -330,4000,4000,0,21,,,,,,0,0,0,0,33,0,60,0,0,10,,Too far,80,0,0,0\n\
         45,6,10,0,9,300,2024-06-01 10:00:00.550,2024-06-01 15:3";
 
-    fn import() -> FlightLog {
+    fn import() -> Flight {
         let text = format!("{HEADER}\n{ROWS}");
         let importer = LitchiImporter;
         importer
@@ -410,7 +410,7 @@ mod tests {
         // Without the row written twice, nor the last one, cut
         assert_eq!(flight.main_timeline().unwrap().t, [0.0, 0.1, 0.2]);
         let close = |channel: Channel, expected: [f64; 3]| {
-            let values: Vec<f64> = flight.series(channel).unwrap().iter().collect();
+            let values: Vec<f64> = flight.values(channel).unwrap().iter().collect();
             for (value, expected) in values.iter().zip(expected) {
                 let same = value.is_nan() && expected.is_nan();
                 assert!(

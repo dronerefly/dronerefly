@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::build::Streams;
 use crate::phases::Airborne;
-use crate::{BatteryChannel, BatteryId, Channel, EventKind, FlightLog, Phase, Series, Severity};
+use crate::{BatteryChannel, BatteryId, Channel, EventKind, Flight, Phase, Severity, Values};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -97,8 +97,8 @@ pub(crate) fn takeoff_position(
         .map(|(_, position)| *position)
 }
 
-pub(crate) fn summary(log: &FlightLog, airborne: Option<&[Airborne]>) -> Summary {
-    let series = |channel| log.series(channel);
+pub(crate) fn summary(log: &Flight, airborne: Option<&[Airborne]>) -> Summary {
+    let series = |channel| log.values(channel);
     let max = |channel| series(channel).and_then(|s| fold(s, f64::max));
     let min = |channel| series(channel).and_then(|s| fold(s, f64::min));
 
@@ -168,7 +168,7 @@ pub(crate) fn summary(log: &FlightLog, airborne: Option<&[Airborne]>) -> Summary
     let lowest_cell_voltage = log
         .channels()
         .filter(|channel| matches!(channel, Channel::Battery(_, BatteryChannel::CellVoltage(_))))
-        .filter_map(|channel| fold(log.series(channel)?, f64::min))
+        .filter_map(|channel| fold(log.values(channel)?, f64::min))
         .reduce(f64::min);
 
     let count = |kind| log.events().iter().filter(|e| e.kind == kind).count() as u32;
@@ -230,11 +230,11 @@ pub(crate) fn meters_apart([lat1, lon1]: [f64; 2], [lat2, lon2]: [f64; 2]) -> f6
 }
 
 /// Folds the values that aren't missing
-fn fold(series: &Series, f: fn(f64, f64) -> f64) -> Option<f64> {
+fn fold(series: &Values, f: fn(f64, f64) -> f64) -> Option<f64> {
     series.iter().filter(|v| !v.is_nan()).reduce(f)
 }
 
-fn last_value(series: &Series) -> Option<f64> {
+fn last_value(series: &Values) -> Option<f64> {
     (0..series.len())
         .rev()
         .map(|i| series.get(i))

@@ -4,9 +4,7 @@
 //! the sticks over the telemetry at the bottom, the compass in its corner. On a small map the controls that matter least leave
 //! the stack for the panel, and the overlays that don't fit leave the map.
 
-use dronerefly_model::{
-    Angle, BatteryChannel, BatteryId, Channel, Direction, EventKind, FlightLog,
-};
+use dronerefly_model::{Angle, BatteryChannel, BatteryId, Channel, Direction, EventKind, Flight};
 use dronerefly_session::Session;
 use egui::{
     vec2, Color32, CornerRadius, CursorIcon, Margin, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2,
@@ -234,7 +232,7 @@ pub(super) fn chrome(
     ui: &mut Ui,
     view: &mut MapView,
     session: &Session,
-    ground: Option<&dronerefly_model::FlightLog>,
+    ground: Option<&dronerefly_model::Flight>,
     units: Units,
     rect: Rect,
 ) {
@@ -600,7 +598,7 @@ fn bottom_zone(
 #[profiling::function]
 fn gimbal(
     ui: &Ui,
-    flight: &dronerefly_model::FlightLog,
+    flight: &dronerefly_model::Flight,
     t: f64,
     map: Rect,
     over: &[Rect],
@@ -659,8 +657,8 @@ impl Present {
     }
 
     /// All but the values of the telemetry
-    fn in_flight(flight: &FlightLog) -> Present {
-        let has = |channel| flight.series(channel).is_some_and(|s| s.has_values());
+    fn in_flight(flight: &Flight) -> Present {
+        let has = |channel| flight.values(channel).is_some_and(|s| s.has_values());
         let happened = |kind| flight.events().iter().any(|e| e.kind == kind);
         let battery = |channel| has(Channel::Battery(BatteryId::Total, channel));
         Present {
@@ -1799,7 +1797,7 @@ mod tests {
             }
         }
         let mut output = ctx.run_ui(input, |ui| {
-            let present = Present::in_flight(&FlightLog::new(Default::default()));
+            let present = Present::in_flight(&Flight::new(Default::default()));
             controls(ui, view, map, &[], &present);
         });
         output.textures_delta.clear();
@@ -1807,16 +1805,18 @@ mod tests {
 
     #[test]
     fn the_layers_know_what_the_flight_has() {
-        use dronerefly_model::{Event, EventOrigin, FlightData, Frames, LogMeta, Series, Severity};
+        use dronerefly_model::{
+            Event, EventOrigin, FlightData, FrameData, LogMeta, Severity, Values,
+        };
 
-        let none = Present::in_flight(&FlightLog::new(FlightData::default()));
+        let none = Present::in_flight(&Flight::new(FlightData::default()));
         assert!(!none.snapshots && !none.photos && !none.obstacles && !none.traffic);
         assert!(!none.battery && !none.attitude && !none.gimbal && !none.sticks);
 
-        let values = |value| Series::F32(vec![value; 2]);
-        let present = Present::in_flight(&FlightLog::new(FlightData::from_frames(
+        let values = |value| Values::F32(vec![value; 2]);
+        let present = Present::in_flight(&Flight::new(FlightData::from_frames(
             LogMeta::default(),
-            Frames {
+            FrameData {
                 t: vec![0.0, 1.0],
                 series: [
                     (Channel::Obstacle(Direction::Left), values(5.0)),
@@ -1838,7 +1838,7 @@ mod tests {
                     count: 1,
                     origin: EventOrigin::Recorded,
                 }],
-                ..Frames::default()
+                ..FrameData::default()
             },
         )));
         assert!(present.photos && present.obstacles);
@@ -1881,13 +1881,13 @@ mod tests {
 
     #[test]
     fn the_legend_names_what_the_track_shows_and_a_click_on_it_opens_the_list() {
-        use dronerefly_model::{Channel, FlightData, FlightLog, Frames, LogMeta, Series};
+        use dronerefly_model::{Channel, Flight, FlightData, FrameData, LogMeta, Values};
         use std::sync::Arc;
 
-        let series = |values: [f32; 4]| Series::F32(values.to_vec());
-        let flight = Arc::new(FlightLog::new(FlightData::from_frames(
+        let series = |values: [f32; 4]| Values::F32(values.to_vec());
+        let flight = Arc::new(Flight::new(FlightData::from_frames(
             LogMeta::default(),
-            Frames {
+            FrameData {
                 t: vec![0.0, 1.0, 2.0, 3.0],
                 series: [
                     (Channel::Latitude, series([45.0, 45.001, 45.002, 45.003])),
@@ -1895,7 +1895,7 @@ mod tests {
                     (Channel::HorizontalSpeed, series([0.0, 4.0, 8.0, 2.0])),
                 ]
                 .into(),
-                ..Frames::default()
+                ..FrameData::default()
             },
         )));
         let ctx = egui::Context::default();
@@ -1963,13 +1963,13 @@ mod tests {
 
     #[test]
     fn the_compass_and_the_legend_leave_the_line_of_the_telemetry_together() {
-        use dronerefly_model::{Angle, Channel, FlightData, FlightLog, Frames, LogMeta, Series};
+        use dronerefly_model::{Angle, Channel, Flight, FlightData, FrameData, LogMeta, Values};
         use std::sync::Arc;
 
-        let series = |values: [f32; 4]| Series::F32(values.to_vec());
-        let flight = Arc::new(FlightLog::new(FlightData::from_frames(
+        let series = |values: [f32; 4]| Values::F32(values.to_vec());
+        let flight = Arc::new(Flight::new(FlightData::from_frames(
             LogMeta::default(),
-            Frames {
+            FrameData {
                 t: vec![0.0, 1.0, 2.0, 3.0],
                 series: [
                     (Channel::Latitude, series([45.0, 45.001, 45.002, 45.003])),
@@ -1980,7 +1980,7 @@ mod tests {
                     (Channel::Attitude(Angle::Yaw), series([0.0; 4])),
                 ]
                 .into(),
-                ..Frames::default()
+                ..FrameData::default()
             },
         )));
         let ctx = egui::Context::default();
@@ -2044,14 +2044,14 @@ mod tests {
     #[test]
     fn a_low_map_keeps_the_telemetry_alone_and_a_narrow_one_the_legend_with_it() {
         use dronerefly_model::{
-            Angle, Channel, FlightData, FlightLog, Frames, LogMeta, Series, Stick,
+            Angle, Channel, Flight, FlightData, FrameData, LogMeta, Stick, Values,
         };
         use std::sync::Arc;
 
-        let series = |values: [f32; 4]| Series::F32(values.to_vec());
-        let flight = Arc::new(FlightLog::new(FlightData::from_frames(
+        let series = |values: [f32; 4]| Values::F32(values.to_vec());
+        let flight = Arc::new(Flight::new(FlightData::from_frames(
             LogMeta::default(),
-            Frames {
+            FrameData {
                 t: vec![0.0, 1.0, 2.0, 3.0],
                 series: [
                     (Channel::Latitude, series([45.0, 45.001, 45.002, 45.003])),
@@ -2063,7 +2063,7 @@ mod tests {
                     (Channel::Stick(Stick::Yaw), series([0.0, 0.5, -0.5, 0.0])),
                 ]
                 .into(),
-                ..Frames::default()
+                ..FrameData::default()
             },
         )));
         let ctx = egui::Context::default();

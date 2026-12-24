@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     rates, summary, traveled, Angle, Axis, BatteryChannel, BatteryId, Channel, Derived, Records,
-    Series, States, Stream, StreamData, Term, Timeline,
+    States, Stream, StreamData, Term, Timeline, Values,
 };
 
 /// The streams of a flight, and the stream of each channel
@@ -44,14 +44,14 @@ impl Streams {
     }
 
     /// The times and the values of a sampled channel
-    pub fn sampled(&self, channel: Channel) -> Option<(&Timeline, &Series)> {
+    pub fn sampled(&self, channel: Channel) -> Option<(&Timeline, &Values)> {
         match &self.stream(channel)?.data {
             StreamData::Sampled { timeline, series } => Some((timeline, series.get(&channel)?)),
             _ => None,
         }
     }
 
-    pub fn series(&self, channel: Channel) -> Option<&Series> {
+    pub fn values(&self, channel: Channel) -> Option<&Values> {
         self.sampled(channel).map(|(_, series)| series)
     }
 
@@ -91,7 +91,7 @@ impl Streams {
 
     /// The values of a sampled channel at the records of a sampled stream: its own, or read
     /// between its records, never across a gap
-    pub fn on(&self, stream: usize, channel: Channel) -> Option<Cow<'_, Series>> {
+    pub fn on(&self, stream: usize, channel: Channel) -> Option<Cow<'_, Values>> {
         let (timeline, series) = self.sampled(channel)?;
         if self.stream_of(channel) == Some(stream) {
             return Some(Cow::Borrowed(series));
@@ -102,11 +102,11 @@ impl Streams {
             .t
             .iter()
             .map(|&t| interpolate(timeline, series, wraps, t, false).unwrap_or(f64::NAN));
-        Some(Cow::Owned(Series::F64(values.collect())))
+        Some(Cow::Owned(Values::F64(values.collect())))
     }
 
     /// Adds a sampled channel to a sampled stream
-    pub fn insert(&mut self, stream: usize, channel: Channel, values: Series) {
+    pub fn insert(&mut self, stream: usize, channel: Channel, values: Values) {
         if let StreamData::Sampled { series, .. } = &mut self.streams[stream].data {
             series.insert(channel, values);
             self.index.insert(channel, stream);
@@ -166,7 +166,7 @@ impl Streams {
 /// the last
 pub(crate) fn interpolate(
     timeline: &Timeline,
-    series: &Series,
+    series: &Values,
     wraps: bool,
     t: f64,
     across_gaps: bool,
@@ -204,7 +204,7 @@ pub(crate) fn derive(streams: &mut Streams) -> BTreeSet<Channel> {
     let mut computed = BTreeSet::new();
     let mut add = |streams: &mut Streams, stream: usize, channel: Channel, values: Vec<f32>| {
         if !streams.has(channel) && values.iter().any(|value| !value.is_nan()) {
-            streams.insert(stream, channel, Series::F32(values));
+            streams.insert(stream, channel, Values::F32(values));
             computed.insert(channel);
         }
     };
@@ -212,7 +212,7 @@ pub(crate) fn derive(streams: &mut Streams) -> BTreeSet<Channel> {
         (0..timeline.len()).map(|i| value(i) as f32).collect()
     }
     /// The sum over time of a rate, by trapezoids: nothing across a gap nor beside a missing value
-    fn integral(timeline: &Timeline, rate: &Series, per: f64) -> Vec<f32> {
+    fn integral(timeline: &Timeline, rate: &Values, per: f64) -> Vec<f32> {
         let mut total = 0.0f64;
         (0..timeline.len())
             .map(|i| {
@@ -252,7 +252,7 @@ pub(crate) fn derive(streams: &mut Streams) -> BTreeSet<Channel> {
     }
     if !streams.has(Channel::VerticalSpeed) {
         if let Some(s) = streams.stream_of(Channel::HeightAboveTakeoff) {
-            let height = streams.series(Channel::HeightAboveTakeoff).cloned();
+            let height = streams.values(Channel::HeightAboveTakeoff).cloned();
             if let Some(height) = height {
                 let timeline = streams.timeline(s);
                 let rates = rates::rates(timeline, |i| [height.get(i)]);
@@ -342,7 +342,7 @@ pub(crate) fn derive(streams: &mut Streams) -> BTreeSet<Channel> {
             continue;
         };
         let imbalance = {
-            let cells: Vec<Cow<Series>> = cells.iter().filter_map(|&c| streams.on(s, c)).collect();
+            let cells: Vec<Cow<Values>> = cells.iter().filter_map(|&c| streams.on(s, c)).collect();
             each(streams.timeline(s), |i| {
                 let measured = cells.iter().map(|cell| cell.get(i)).filter(|v| !v.is_nan());
                 let (low, high, count) = measured.fold(
@@ -381,7 +381,7 @@ pub(crate) fn derive(streams: &mut Streams) -> BTreeSet<Channel> {
         }
     }
     if let Some(s) = streams.stream_of(Channel::Derived(Derived::BatteryPower)) {
-        let power = streams.series(Channel::Derived(Derived::BatteryPower));
+        let power = streams.values(Channel::Derived(Derived::BatteryPower));
         let energy = power.map(|power| integral(streams.timeline(s), power, 3600.0));
         if let Some(energy) = energy {
             add(streams, s, Channel::Derived(Derived::EnergyUsed), energy);
@@ -429,7 +429,7 @@ pub(crate) fn derive(streams: &mut Streams) -> BTreeSet<Channel> {
         let Some(s) = streams.fastest(&terms) else {
             continue;
         };
-        let values: Vec<Cow<'_, Series>> = terms.iter().filter_map(|&t| streams.on(s, t)).collect();
+        let values: Vec<Cow<'_, Values>> = terms.iter().filter_map(|&t| streams.on(s, t)).collect();
         let sum = each(streams.timeline(s), |i| {
             let terms = values.iter().map(|v| v.get(i)).filter(|v| !v.is_nan());
             terms.fold(f64::NAN, |sum, v| if sum.is_nan() { v } else { sum + v })
@@ -441,7 +441,7 @@ pub(crate) fn derive(streams: &mut Streams) -> BTreeSet<Channel> {
     let yaw = Channel::Attitude(Angle::Yaw);
     let found = streams
         .stream_of(yaw)
-        .zip(streams.series(yaw))
+        .zip(streams.values(yaw))
         .map(|(s, heading)| {
             let timeline = streams.timeline(s);
             let frames = timeline.len();

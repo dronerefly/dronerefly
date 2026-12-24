@@ -4,6 +4,9 @@ use std::path::PathBuf;
 use pollster::block_on;
 
 use super::*;
+use crate::model::OptionsError;
+
+mod frames;
 
 pub(crate) fn fixture(name: &str) -> Vec<u8> {
     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
@@ -160,9 +163,9 @@ fn the_id_of_a_log_is_that_of_its_flight_files() {
     assert_eq!(log_id(&encrypted), sha256(&encrypted));
     assert_eq!(log_id(b"PAR1 and nothing"), sha256(b"PAR1 and nothing"));
     // A flight file that doesn't tell its log has its own, as once open
-    let mut untold = flight.into_log();
+    let mut untold = flight;
     untold.meta.source.sha256 = None;
-    let untold = Flight::from(untold).export(Format::Refly).unwrap();
+    let untold = untold.export(Format::Refly).unwrap();
     let opened = open(untold.clone(), OpenOptions::default()).unwrap();
     assert_eq!(opened.meta.source.sha256, Some(log_id(&untold)));
 }

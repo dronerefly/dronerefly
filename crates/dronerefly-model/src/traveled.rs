@@ -4,7 +4,7 @@
 
 use crate::summary::meters_apart;
 use crate::timeline::Timeline;
-use crate::Series;
+use crate::Values;
 
 /// Meters per second past which a position follows the one before too fast for a flight: it
 /// jumped, and the speed tells how far the aircraft went
@@ -13,8 +13,8 @@ const JUMP: f64 = 100.0;
 /// Meters flown since the first frame
 pub(crate) fn distance_traveled(
     timeline: &Timeline,
-    speed: &Series,
-    positions: Option<(&Series, &Series)>,
+    speed: &Values,
+    positions: Option<(&Values, &Values)>,
 ) -> Vec<f32> {
     // None where the frame has no position
     let position = |i: usize| {
@@ -64,10 +64,10 @@ mod tests {
     fn flown(north: impl Fn(usize) -> f64) -> f64 {
         let frames = 41;
         let timeline = Timeline::new((0..frames).map(|i| i as f64).collect());
-        let speed = Series::F32(vec![1.0; frames]);
+        let speed = Values::F32(vec![1.0; frames]);
         let meter = 1.0 / 6_371_000.0_f64.to_radians();
-        let latitude = Series::F64((0..frames).map(|i| 45.0 + north(i) * meter).collect());
-        let longitude = Series::F64(vec![6.0; frames]);
+        let latitude = Values::F64((0..frames).map(|i| 45.0 + north(i) * meter).collect());
+        let longitude = Values::F64(vec![6.0; frames]);
         let flown = distance_traveled(&timeline, &speed, Some((&latitude, &longitude)));
         f64::from(flown[frames - 1])
     }

@@ -1,7 +1,7 @@
 //! The events of the flight: a click moves the playhead to the event, and the list follows the
 //! playhead from one event to the next
 
-use dronerefly_model::{Event, EventKind, FlightLog, Severity};
+use dronerefly_model::{Event, EventKind, Flight, Severity};
 use dronerefly_session::Call;
 use egui::{Align2, CornerRadius, Sense, Ui, Vec2};
 use serde_json::json;
@@ -24,7 +24,7 @@ struct Followed {
 }
 
 #[profiling::function]
-pub fn ui(ui: &mut Ui, flight: &FlightLog, playhead: f64, units: Units, calls: &mut Vec<Call>) {
+pub fn ui(ui: &mut Ui, flight: &Flight, playhead: f64, units: Units, calls: &mut Vec<Call>) {
     if flight.events().is_empty() {
         let pane = super::Pane::Events;
         widgets::placeholder(ui, pane.icon(), pane.title(), "No events in this flight");
@@ -204,9 +204,9 @@ mod tests {
                 origin: dronerefly_model::EventOrigin::Recorded,
             })
             .collect();
-        let flight = FlightLog::new(dronerefly_model::FlightData::from_frames(
+        let flight = Flight::new(dronerefly_model::FlightData::from_frames(
             dronerefly_model::LogMeta::default(),
-            dronerefly_model::Frames {
+            dronerefly_model::FrameData {
                 events,
                 ..Default::default()
             },

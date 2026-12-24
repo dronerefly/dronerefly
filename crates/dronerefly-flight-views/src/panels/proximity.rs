@@ -5,7 +5,7 @@
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
-use dronerefly_model::{Channel, Direction, Flag, FlightLog, Quantity, StateCategory};
+use dronerefly_model::{Channel, Direction, Flag, Flight, Quantity, StateCategory};
 use egui::{vec2, Align2, Color32, CornerRadius, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui};
 
 use crate::theme;
@@ -34,7 +34,7 @@ const FROM_THE_SIDE: [(Direction, &str, f32); 2] = [
 ];
 
 /// Whether the flight has distances to obstacles
-pub fn has_obstacles(flight: &FlightLog) -> bool {
+pub fn has_obstacles(flight: &Flight) -> bool {
     [
         Direction::Front,
         Direction::Back,
@@ -48,7 +48,7 @@ pub fn has_obstacles(flight: &FlightLog) -> bool {
 }
 
 #[profiling::function]
-pub fn ui(ui: &mut Ui, flight: &FlightLog, t: f64, units: Units) {
+pub fn ui(ui: &mut Ui, flight: &Flight, t: f64, units: Units) {
     if !has_obstacles(flight) {
         widgets::placeholder(
             ui,

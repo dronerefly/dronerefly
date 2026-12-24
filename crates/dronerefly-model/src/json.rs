@@ -4,7 +4,7 @@
 use serde_json::{json, Map, Value};
 
 use crate::analysis::Analysis;
-use crate::{ChannelKind, FlightLog, LogMeta, Summary};
+use crate::{ChannelKind, Flight, LogMeta, Summary};
 
 /// What a log says once
 pub fn meta(meta: &LogMeta) -> Value {
@@ -35,7 +35,7 @@ pub fn analysis(analysis: &Analysis) -> Value {
 }
 
 /// The channels of a flight, as a program lists them
-pub fn channels(flight: &FlightLog) -> Value {
+pub fn channels(flight: &Flight) -> Value {
     let channels = flight.channels().map(|channel| {
         let info = channel.info();
         let kind = match info.kind {
@@ -58,7 +58,7 @@ pub fn channels(flight: &FlightLog) -> Value {
 }
 
 /// The events of a flight, their values written in their message
-pub fn events(flight: &FlightLog) -> Value {
+pub fn events(flight: &Flight) -> Value {
     let events = flight.events().iter().map(|event| {
         let message = event.text(|quantity, value| {
             let unit = quantity.unit();

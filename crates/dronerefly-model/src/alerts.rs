@@ -3,7 +3,7 @@
 //! from the log itself, as the warnings of the charge the pilot set; the others are calibrated on
 //! a corpus of 140 flights of many aircraft, so that a sound flight stays mostly uncolored.
 
-use crate::{BatteryChannel, BatteryId, Channel, FlightLog};
+use crate::{BatteryChannel, BatteryId, Channel, Flight};
 
 /// A value that calls for attention, by how much
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -84,7 +84,7 @@ pub const CHARGE: Zones = Zones::below(30.0, 15.0);
 /// thresholds. The charge is weighed against the warnings the pilot set, and against what the
 /// aircraft needs, at that time, to return home (a caution: it returns) and to land where it is
 /// (a danger: it can only land).
-pub fn alert(flight: &FlightLog, channel: Channel, t: f64, value: f64) -> Option<Alert> {
+pub fn alert(flight: &Flight, channel: Channel, t: f64, value: f64) -> Option<Alert> {
     match channel {
         Channel::Battery(_, BatteryChannel::ChargeLevel) => charge(flight, t, value),
         Channel::Battery(_, BatteryChannel::CellVoltage(_)) => CELL_VOLTAGE.of(value),
@@ -98,7 +98,7 @@ pub fn alert(flight: &FlightLog, channel: Channel, t: f64, value: f64) -> Option
 }
 
 /// The zones of the charge at a time: the warnings the pilot set, or the defaults
-pub fn charge_zones(flight: &FlightLog, t: f64) -> Zones {
+pub fn charge_zones(flight: &Flight, t: f64) -> Zones {
     let set = |channel| {
         flight
             .value_at(Channel::Battery(BatteryId::Total, channel), t)
@@ -112,7 +112,7 @@ pub fn charge_zones(flight: &FlightLog, t: f64) -> Zones {
     }
 }
 
-fn charge(flight: &FlightLog, t: f64, value: f64) -> Option<Alert> {
+fn charge(flight: &Flight, t: f64, value: f64) -> Option<Alert> {
     let reached = |channel, alert| {
         flight
             .value_at(Channel::Battery(BatteryId::Total, channel), t)
@@ -132,7 +132,7 @@ fn charge(flight: &FlightLog, t: f64, value: f64) -> Option<Alert> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{FlightData, Frames, LogMeta, Series};
+    use crate::{FlightData, FrameData, LogMeta, Values};
 
     #[test]
     fn a_value_falls_in_the_zone_of_its_threshold() {
@@ -149,15 +149,15 @@ mod tests {
     fn the_charge_is_weighed_against_the_warnings_set_and_the_way_home() {
         let total = |channel| Channel::Battery(BatteryId::Total, channel);
         let flight = |series: Vec<(BatteryChannel, f32)>| {
-            let frames = Frames {
+            let frames = FrameData {
                 t: vec![0.0],
                 series: series
                     .into_iter()
-                    .map(|(channel, value)| (total(channel), Series::F32(vec![value])))
+                    .map(|(channel, value)| (total(channel), Values::F32(vec![value])))
                     .collect(),
-                ..Frames::default()
+                ..FrameData::default()
             };
-            FlightLog::new(FlightData::from_frames(LogMeta::default(), frames))
+            Flight::new(FlightData::from_frames(LogMeta::default(), frames))
         };
         let charge = total(BatteryChannel::ChargeLevel);
 

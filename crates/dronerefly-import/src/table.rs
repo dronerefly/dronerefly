@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, NaiveDateTime, TimeDelta, Utc};
-use dronerefly_model::{Channel, Quantity, Series, StateCategory, StateValue, Timeline};
+use dronerefly_model::{Channel, Quantity, StateCategory, StateValue, Timeline, Values};
 
 use crate::ImportError;
 
@@ -193,7 +193,7 @@ pub(crate) fn date(text: &str) -> Option<NaiveDateTime> {
 
 /// Adds a channel, unless it has no value at all
 pub(crate) fn insert(
-    series: &mut BTreeMap<Channel, Series>,
+    series: &mut BTreeMap<Channel, Values>,
     channel: Channel,
     values: Option<Vec<f64>>,
 ) {
@@ -201,8 +201,8 @@ pub(crate) fn insert(
         return;
     };
     let values = match channel.info().quantity {
-        Quantity::Coordinate => Series::F64(values),
-        _ => Series::F32(values.into_iter().map(|v| v as f32).collect()),
+        Quantity::Coordinate => Values::F64(values),
+        _ => Values::F32(values.into_iter().map(|v| v as f32).collect()),
     };
     series.insert(channel, values);
 }

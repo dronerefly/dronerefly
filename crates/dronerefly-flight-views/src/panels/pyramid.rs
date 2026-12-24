@@ -6,7 +6,7 @@
 //! missing value: the line breaks there at every level, as between the bursts of a gyro logged
 //! in batches.
 
-use dronerefly_model::{Series, Timeline};
+use dronerefly_model::{Timeline, Values};
 
 /// Points of a level grouped into one chunk of the next. Each chunk keeps two points, so a level
 /// has half the points of the one below: the level drawn is never much coarser than the room for
@@ -24,7 +24,7 @@ pub struct Pyramid {
 }
 
 impl Pyramid {
-    pub fn new(timeline: &Timeline, series: &Series) -> Self {
+    pub fn new(timeline: &Timeline, series: &Values) -> Self {
         let t = &timeline.t;
         let mut full: Vec<Point> = Vec::with_capacity(t.len() + timeline.gaps().len());
         for (i, &at) in t.iter().enumerate() {
@@ -98,7 +98,7 @@ mod tests {
 
     fn pyramid(values: Vec<f32>) -> Pyramid {
         let t = (0..values.len()).map(|i| i as f64).collect();
-        Pyramid::new(&Timeline::new(t), &Series::F32(values))
+        Pyramid::new(&Timeline::new(t), &Values::F32(values))
     }
 
     #[test]
@@ -129,7 +129,7 @@ mod tests {
             .map(|i| (i / 1000) as f64 * 2.0 + (i % 1000) as f64 / 1000.0)
             .collect();
         let values = (0..t.len()).map(|i| (i % 7) as f32).collect();
-        let pyramid = Pyramid::new(&Timeline::new(t), &Series::F32(values));
+        let pyramid = Pyramid::new(&Timeline::new(t), &Values::F32(values));
         for max in [50, 200, 1000, 5000, 30_000] {
             let points = pyramid.visible(0.0, 40.0, max);
             let breaks = points.iter().filter(|p| p[1].is_nan()).count();

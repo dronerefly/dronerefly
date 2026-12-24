@@ -24,9 +24,9 @@ use std::collections::{BTreeMap, HashMap};
 use chrono::{DateTime, TimeDelta, Utc};
 use dronerefly_model::{
     Aircraft, Airframe, Angle, Axis, BatteryChannel, BatteryId, BodyAxis, Channel, EkfTest, Event,
-    EventKind, EventOrigin, Flag, FlightData, FlightLog, Link, LogMeta, RecordedBy, Series,
-    Severity, Source, StateCategory, StateValue, States, Stick, Stream, Traffic, TrafficId,
-    TrafficReport, TrafficSource,
+    EventKind, EventOrigin, Flag, Flight, FlightData, Link, LogMeta, RecordedBy, Severity, Source,
+    StateCategory, StateValue, States, Stick, Stream, Traffic, TrafficId, TrafficReport,
+    TrafficSource, Values,
 };
 
 use crate::table::{headings, insert, on_ground, winds};
@@ -257,7 +257,7 @@ impl Importer for Px4Importer {
         Ok(Needs::Nothing)
     }
 
-    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<FlightLog, ImportError> {
+    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<Flight, ImportError> {
         if ulog::is_encrypted(bytes) {
             return Err(parse(
                 "the log is encrypted: decrypt it first with the private key of its autopilot",
@@ -267,7 +267,7 @@ impl Importer for Px4Importer {
             return Err(parse("not a PX4 log"));
         }
         let log = ulog::read(bytes, KEEP).map_err(parse)?;
-        let flight = Flight::new(&log)?;
+        let flight = Reading::new(&log)?;
         let mut data = FlightData {
             meta: flight.meta(self),
             start: flight.date(),
@@ -278,7 +278,7 @@ impl Importer for Px4Importer {
         }
         data.push_events(flight.events());
         data.push_traffic(flight.traffic());
-        FlightLog::try_new(data).map_err(parse)
+        Flight::try_new(data).map_err(parse)
     }
 }
 
@@ -344,7 +344,7 @@ impl Records<'_> {
         name: &str,
         channels: impl IntoIterator<Item = (Channel, Vec<f64>)>,
     ) -> Option<Stream> {
-        let mut series: BTreeMap<Channel, Series> = BTreeMap::new();
+        let mut series: BTreeMap<Channel, Values> = BTreeMap::new();
         for (channel, values) in channels {
             insert(&mut series, channel, Some(values));
         }
@@ -373,7 +373,7 @@ fn angles([w, x, y, z]: [f64; 4]) -> [f64; 3] {
     [roll, pitch, yaw].map(|angle| if known { angle.to_degrees() } else { f64::NAN })
 }
 
-struct Flight<'a> {
+struct Reading<'a> {
     log: &'a Log,
     /// Microseconds of the start of the flight
     start: f64,
@@ -382,7 +382,7 @@ struct Flight<'a> {
     vehicle: Vehicle,
 }
 
-impl<'a> Flight<'a> {
+impl<'a> Reading<'a> {
     fn new(log: &'a Log) -> Result<Self, ImportError> {
         // The topics written many times a second set the span of the flight, not those whose
         // first record is older than the log
@@ -403,7 +403,7 @@ impl<'a> Flight<'a> {
         if end > MAX_SECONDS {
             return Err(parse("the times of the log are out of range"));
         }
-        let mut flight = Flight {
+        let mut flight = Reading {
             log,
             start,
             end,

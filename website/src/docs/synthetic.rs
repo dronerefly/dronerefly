@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use std::io::Write;
 
 use dronerefly_model::{
-    Aircraft, Airframe, Angle, Channel, Direction, Flag, FlightData, FlightLog, Frames, LogMeta,
-    Series, Source, StateValue, States, Stick,
+    Aircraft, Airframe, Angle, Channel, Direction, Flag, Flight, FlightData, FrameData, LogMeta,
+    Source, StateValue, States, Stick, Values,
 };
 
 const RATE: f64 = 10.0;
@@ -161,23 +161,23 @@ fn main() {
         },
         ..LogMeta::default()
     };
-    let frames = Frames {
+    let frames = FrameData {
         t,
         // Doubles for the coordinates, floats for the rest
         series: series
             .into_iter()
             .map(|(channel, values)| match channel {
-                Channel::Latitude | Channel::Longitude => (channel, Series::F64(values)),
+                Channel::Latitude | Channel::Longitude => (channel, Values::F64(values)),
                 _ => (
                     channel,
-                    Series::F32(values.iter().map(|&v| v as f32).collect()),
+                    Values::F32(values.iter().map(|&v| v as f32).collect()),
                 ),
             })
             .collect(),
         states,
-        ..Frames::default()
+        ..FrameData::default()
     };
-    let flight = FlightLog::new(FlightData::from_frames(meta, frames));
+    let flight = Flight::new(FlightData::from_frames(meta, frames));
     let file = dronerefly_format::write(&flight).expect("the flight is written");
     std::io::stdout()
         .write_all(&file)

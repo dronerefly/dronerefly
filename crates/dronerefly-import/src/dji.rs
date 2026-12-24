@@ -25,9 +25,9 @@ use dji_log_parser::record::rtk_difference::RtkSolution;
 use dji_log_parser::DJILog;
 use dronerefly_model::{
     Aircraft, Angle, App, Axis, BatteryChannel, BatteryId, BatteryInfo, Channel, Device, Direction,
-    Event, EventKind, EventOrigin, Flag, FlightData, FlightLog, Frames, Link, LogMeta, Media,
-    RecordedBy, Reported, RtkChannel, Series, Severity, Source, StateCategory, StateValue, States,
-    Stick, Traffic, TrafficId, TrafficReport, TrafficSource,
+    Event, EventKind, EventOrigin, Flag, Flight, FlightData, FrameData, Link, LogMeta, Media,
+    RecordedBy, Reported, RtkChannel, Severity, Source, StateCategory, StateValue, States, Stick,
+    Traffic, TrafficId, TrafficReport, TrafficSource, Values,
 };
 
 use crate::{Confidence, ImportContext, ImportError, Importer, Needs};
@@ -79,7 +79,7 @@ impl Importer for DjiImporter {
             .map_err(|error| ImportError::Parse(error.to_string()))
     }
 
-    fn import(&self, bytes: &[u8], ctx: &ImportContext) -> Result<FlightLog, ImportError> {
+    fn import(&self, bytes: &[u8], ctx: &ImportContext) -> Result<Flight, ImportError> {
         let log = parse(bytes)?;
         if log.version >= 13 && ctx.keychains.is_none() {
             return Err(ImportError::NeedsKeychains);
@@ -100,10 +100,10 @@ fn parse(bytes: &[u8]) -> Result<DJILog, ImportError> {
 }
 
 /// The flight of a parsed log, its frames and its images
-fn flight_log(log: &DJILog, frames: &[Frame], media: Vec<Media>) -> Result<FlightLog, ImportError> {
+fn flight_log(log: &DJILog, frames: &[Frame], media: Vec<Media>) -> Result<Flight, ImportError> {
     let meta = meta(log, frames);
     let (start, t) = timeline(frames, &log.details);
-    let frames = Frames {
+    let frames = FrameData {
         start,
         series: series(frames),
         states: states(frames, &t),
@@ -113,7 +113,7 @@ fn flight_log(log: &DJILog, frames: &[Frame], media: Vec<Media>) -> Result<Fligh
     };
     let mut data = FlightData::from_frames(meta, frames);
     data.push_media(media);
-    FlightLog::try_new(data).map_err(|error| ImportError::Parse(error.to_string()))
+    Flight::try_new(data).map_err(|error| ImportError::Parse(error.to_string()))
 }
 
 /// The date of the first frame, and the times of the frames
@@ -199,13 +199,13 @@ fn leave_out_zeros_before_the_first(temperatures: &mut [f32]) {
     }
 }
 
-fn series(frames: &[Frame]) -> BTreeMap<Channel, Series> {
+fn series(frames: &[Frame]) -> BTreeMap<Channel, Values> {
     let mut map = BTreeMap::new();
     let mut f32s = |channel: Channel, value: &dyn Fn(&Frame) -> f32| {
         let values: Vec<f32> = frames.iter().map(value).collect();
         // A channel the aircraft never sends: all missing, or all zero
         if values.iter().any(|v| !v.is_nan() && *v != 0.0) {
-            map.insert(channel, Series::F32(values));
+            map.insert(channel, Values::F32(values));
         }
     };
 
@@ -424,7 +424,7 @@ fn series(frames: &[Frame]) -> BTreeMap<Channel, Series> {
     // Latitude and longitude need a f64
     if frames.iter().any(has_position) {
         let position = |value: fn(&Frame) -> f64| {
-            Series::F64(
+            Values::F64(
                 frames
                     .iter()
                     .map(|f| if has_position(f) { value(f) } else { f64::NAN })
@@ -436,7 +436,7 @@ fn series(frames: &[Frame]) -> BTreeMap<Channel, Series> {
     }
     if frames.iter().any(has_home) {
         let home = |value: fn(&Frame) -> f64| {
-            Series::F64(
+            Values::F64(
                 frames
                     .iter()
                     .map(|f| if has_home(f) { value(f) } else { f64::NAN })
@@ -449,13 +449,13 @@ fn series(frames: &[Frame]) -> BTreeMap<Channel, Series> {
     let pilot = pilot_positions(frames);
     if pilot.iter().any(Option::is_some) {
         let series = |value: fn((f64, f64)) -> f64| {
-            Series::F64(pilot.iter().map(|p| p.map_or(f64::NAN, value)).collect())
+            Values::F64(pilot.iter().map(|p| p.map_or(f64::NAN, value)).collect())
         };
         map.insert(Channel::PilotLatitude, series(|(lat, _)| lat));
         map.insert(Channel::PilotLongitude, series(|(_, lon)| lon));
     }
     let temperature = Channel::Battery(BatteryId::Total, BatteryChannel::Temperature);
-    if let Some(Series::F32(values)) = map.get_mut(&temperature) {
+    if let Some(Values::F32(values)) = map.get_mut(&temperature) {
         leave_out_zeros_before_the_first(values);
     }
     map

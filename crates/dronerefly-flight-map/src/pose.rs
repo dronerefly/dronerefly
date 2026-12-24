@@ -4,7 +4,7 @@ use dronerefly_map::geo::{mercator, Local};
 use dronerefly_map::math::{self, Vec3};
 use dronerefly_map::view::NEAREST;
 use dronerefly_map::{Eyes, Followed, Line};
-use dronerefly_model::{Angle, Channel, Direction, FlightLog};
+use dronerefly_model::{Angle, Channel, Direction, Flight};
 
 /// Meters within which an obstacle shows around the aircraft, and is close
 const OBSTACLE_NEAR: f64 = 10.0;
@@ -128,7 +128,7 @@ pub fn pose_at(
     track: &Line,
     takeoff: f32,
     land: &dyn Fn([f64; 2]) -> f32,
-    flight: &FlightLog,
+    flight: &Flight,
     t: f64,
 ) -> Option<Pose> {
     // Where the log lost the aircraft: on the dashes across the break, its angles guessed too
@@ -191,7 +191,7 @@ pub fn pose_at(
 }
 
 /// The obstacles within 10 m on each side, in front, on the right, behind and on the left
-pub fn obstacles_at(flight: &FlightLog, t: f64) -> [Option<Obstacle>; 4] {
+pub fn obstacles_at(flight: &Flight, t: f64) -> [Option<Obstacle>; 4] {
     [
         Direction::Front,
         Direction::Right,
@@ -213,7 +213,7 @@ fn obstacle(distance: f64) -> Option<Obstacle> {
 pub fn home_at(
     local: &Local,
     land: &dyn Fn([f64; 2]) -> f32,
-    flight: &FlightLog,
+    flight: &Flight,
     t: f64,
 ) -> Option<[f32; 3]> {
     let value = |channel| flight.value_at(channel, t).filter(|v| !v.is_nan());

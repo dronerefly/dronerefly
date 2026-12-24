@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use dronerefly_map::Projector;
 use dronerefly_model::{
-    Channel, FlightLog, Quantity, Severity, Traffic, TrafficId, TrafficReport, TrafficSource,
+    Channel, Flight, Quantity, Severity, Traffic, TrafficId, TrafficReport, TrafficSource,
     TRAFFIC_HOLD,
 };
 use egui::{vec2, Align2, CornerRadius, Pos2, Rect, Shape, Stroke};
@@ -73,7 +73,7 @@ impl Drone<'_> {
 
 /// The aircraft at `t`: each between its report before and its report after, however far apart,
 /// or carried on from its last one for a few seconds
-pub(super) fn planes(flight: &FlightLog, t: f64) -> Vec<Plane> {
+pub(super) fn planes(flight: &Flight, t: f64) -> Vec<Plane> {
     let value = |channel, t| {
         flight
             .value_guessed_at(channel, t)

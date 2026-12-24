@@ -2,14 +2,14 @@
 
 use std::collections::HashMap;
 
-use dronerefly_model::FlightLog;
+use dronerefly_model::Flight;
 use kml::types::{AltitudeMode, Coord, Geometry, LineString, Placemark};
 use kml::{Kml, KmlDocument, KmlVersion, KmlWriter};
 
 use crate::ExportError;
 
 /// The KML document of the positions of the flight, as one placemark named `name`
-pub fn kml(flight: &FlightLog, name: &str) -> Result<Vec<u8>, ExportError> {
+pub fn kml(flight: &Flight, name: &str) -> Result<Vec<u8>, ExportError> {
     let coords = flight
         .track()
         .iter()

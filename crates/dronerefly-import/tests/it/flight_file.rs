@@ -1,19 +1,19 @@
 //! The flights of real logs, written in flight files and read back.
 
 use dronerefly_import::sha256;
-use dronerefly_model::FlightLog;
+use dronerefly_model::Flight;
 
 use crate::fixtures::import;
 
 /// What differs in a flight once written and read back, if anything
-pub fn difference(flight: &FlightLog) -> Option<String> {
+pub fn difference(flight: &Flight) -> Option<String> {
     let again =
         match dronerefly_format::write(flight).and_then(|file| dronerefly_format::read(&file)) {
             Ok(again) => again,
             Err(error) => return Some(error.to_string()),
         };
     // Debug tells the missing values from each other's, which are equal to none
-    let streams = |flight: &FlightLog| format!("{:?}", flight.streams());
+    let streams = |flight: &Flight| format!("{:?}", flight.streams());
     let same = [
         ("metadata", again.meta == flight.meta),
         ("start", again.start == flight.start),

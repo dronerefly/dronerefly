@@ -29,7 +29,7 @@ use std::collections::BTreeMap;
 use dronerefly_model::{Angle, Axis, BodyAxis, Channel, MotorChannel, Stream, Term};
 
 use super::codes::Vehicle;
-use super::{all, first, instance, number, Channels, Flight, Messages};
+use super::{all, first, instance, number, Channels, Messages, Reading};
 use crate::tracks::{offset, until_pauses};
 
 pub(super) const PID: [&str; 5] = ["TimeUS", "P", "I", "D", "FF"];
@@ -48,7 +48,7 @@ const TAIL_SERVO: f64 = 39.0;
 /// of a multicopter
 const THROTTLES: [f64; 3] = [70.0, 73.0, 74.0];
 
-impl Flight<'_> {
+impl Reading<'_> {
     pub(super) fn tuning(&self) -> Vec<Stream> {
         let mut streams = Vec::new();
         let imu = self.records("IMU", first);

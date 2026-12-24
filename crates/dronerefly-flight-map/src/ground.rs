@@ -10,7 +10,7 @@ use dronerefly_map::geo::{mercator, TileId};
 use dronerefly_map::platform::{Failure, Jobs, Platform, PARALLEL};
 use dronerefly_map::terrain::Dem;
 use dronerefly_map::TileServer;
-use dronerefly_model::{Channel, Derived, FlightData, FlightLog, Series, Stream};
+use dronerefly_model::{Channel, Derived, Flight, FlightData, Stream, Values};
 
 /// The zoom of the elevation tiles asked for: a few meters a pixel in tiles of 512, sharper than
 /// the land is known in most places; where the server has none, the zooms under it
@@ -28,7 +28,7 @@ pub struct Ground {
     platform: Arc<dyn Platform>,
     elevation: Option<TileServer>,
     /// The flight the rest is for
-    flight: Option<Arc<FlightLog>>,
+    flight: Option<Arc<Flight>>,
     /// To ask for, and asked for without an answer yet
     queue: Vec<TileId>,
     asked: BTreeSet<TileId>,
@@ -63,7 +63,7 @@ impl Ground {
 
     /// Follows the open flight: asks for the tiles under a new one, takes those that came, and
     /// gives the channels of its ground once none is left to come, for the session
-    pub fn update(&mut self, flight: Option<&Arc<FlightLog>>) -> Option<Arc<FlightLog>> {
+    pub fn update(&mut self, flight: Option<&Arc<Flight>>) -> Option<Arc<Flight>> {
         let same = match (flight, &self.flight) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
@@ -102,7 +102,7 @@ impl Ground {
         None
     }
 
-    fn start(&mut self, flight: Option<&Arc<FlightLog>>) {
+    fn start(&mut self, flight: Option<&Arc<Flight>>) {
         // The answers for the flight before are dropped as they come
         self.fetching = Jobs::new(&self.platform);
         self.in_flight = 0;
@@ -162,14 +162,14 @@ impl Ground {
 
     /// The ground's channels of a flight, from the tiles that came, at the records of its
     /// position; none without the takeoff's ground
-    fn channels(&self, flight: &FlightLog) -> Option<FlightLog> {
+    fn channels(&self, flight: &Flight) -> Option<Flight> {
         let (lat, lon) = takeoff(flight)?;
         let base = self.height(lat, lon)?;
         let timeline = flight.timeline(Channel::Latitude)?;
         let frames = timeline.len();
         let mut ground = vec![f32::NAN; frames];
         let mut above = vec![f32::NAN; frames];
-        let height = flight.series_on(Channel::HeightAboveTakeoff, Channel::Latitude);
+        let height = flight.values_on(Channel::HeightAboveTakeoff, Channel::Latitude);
         let height = height.as_deref();
         for (i, (lat, lon)) in positions(flight) {
             let Some(here) = self.height(lat, lon) else {
@@ -181,25 +181,25 @@ impl Ground {
             }
         }
         let mut series = vec![
-            (GROUND_HEIGHT, Series::F32(ground)),
-            (ABOVE_GROUND, Series::F32(above)),
+            (GROUND_HEIGHT, Values::F32(ground)),
+            (ABOVE_GROUND, Values::F32(above)),
         ];
         if let Some(height) = height.filter(|_| !flight.has(Channel::AltitudeMsl)) {
             let altitude = height.iter().map(|height| height as f32 + base);
-            series.push((Channel::AltitudeMsl, Series::F32(altitude.collect())));
+            series.push((Channel::AltitudeMsl, Values::F32(altitude.collect())));
         }
         let mut data = FlightData::default();
         let t = timeline.t.clone();
         data.streams
             .push(Stream::sampled("ground", t, series.into_iter().collect()));
-        Some(FlightLog::new(data))
+        Some(Flight::new(data))
     }
 }
 
 /// The frames with a position, by their index
-fn positions(flight: &FlightLog) -> impl Iterator<Item = (usize, (f64, f64))> + '_ {
-    let lat = flight.series(Channel::Latitude);
-    let lon = flight.series(Channel::Longitude);
+fn positions(flight: &Flight) -> impl Iterator<Item = (usize, (f64, f64))> + '_ {
+    let lat = flight.values(Channel::Latitude);
+    let lon = flight.values(Channel::Longitude);
     let frames = lat.zip(lon).map_or(0, |(a, b)| a.len().min(b.len()));
     (0..frames).filter_map(move |i| {
         let (lat, lon) = (lat?.get(i), lon?.get(i));
@@ -209,10 +209,10 @@ fn positions(flight: &FlightLog) -> impl Iterator<Item = (usize, (f64, f64))> + 
 
 /// Where the height above takeoff starts from: the home point, else the first position, as the
 /// map places the track
-fn takeoff(flight: &FlightLog) -> Option<(f64, f64)> {
+fn takeoff(flight: &Flight) -> Option<(f64, f64)> {
     let home = match (
-        flight.series(Channel::HomeLatitude),
-        flight.series(Channel::HomeLongitude),
+        flight.values(Channel::HomeLatitude),
+        flight.values(Channel::HomeLongitude),
     ) {
         (Some(lat), Some(lon)) => (0..lat.len().min(lon.len()))
             .map(|i| (lat.get(i), lon.get(i)))
@@ -241,7 +241,7 @@ mod tests {
     use std::time::Duration;
 
     use dronerefly_map::platform::{Fetching, Work};
-    use dronerefly_model::{Frames, LogMeta};
+    use dronerefly_model::{FrameData, LogMeta};
 
     use super::*;
 
@@ -274,15 +274,15 @@ mod tests {
         let mut ground = Ground::new(platform.clone(), Some(server));
         // A flight that stays over Paris
         let series = [
-            (Channel::Latitude, Series::F64(vec![48.8566, 48.8566])),
-            (Channel::Longitude, Series::F64(vec![2.3522, 2.3522])),
+            (Channel::Latitude, Values::F64(vec![48.8566, 48.8566])),
+            (Channel::Longitude, Values::F64(vec![2.3522, 2.3522])),
         ];
-        let frames = Frames {
+        let frames = FrameData {
             t: vec![0.0, 1.0],
             series: series.into_iter().collect(),
-            ..Frames::default()
+            ..FrameData::default()
         };
-        let flight = Arc::new(FlightLog::new(FlightData::from_frames(
+        let flight = Arc::new(Flight::new(FlightData::from_frames(
             LogMeta::default(),
             frames,
         )));

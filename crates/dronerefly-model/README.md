@@ -17,11 +17,11 @@ cargo add dronerefly-model
 
 ```rust
 use std::collections::BTreeMap;
-use dronerefly_model::{Channel, FlightData, FlightLog, Series, StateValue, States, Stream};
+use dronerefly_model::{Channel, Flight, FlightData, SeriesOptions, StateValue, States, Stream, Values};
 
 // The height once a second, and whether the aircraft stands on the ground
 let t = vec![0.0, 1.0, 2.0];
-let height = Series::F32(vec![0.0, 2.0, 6.0]);
+let height = Values::F32(vec![0.0, 2.0, 6.0]);
 let mut data = FlightData::default();
 data.streams.push(Stream::sampled(
     "position",
@@ -33,14 +33,17 @@ data.push_state(
     States::from_frames(&t, [true, false, false].map(StateValue::bool)),
 );
 
-let flight = FlightLog::try_new(data)?;
+let flight = Flight::try_new(data)?;
 
 assert_eq!(flight.summary.max_height, Some(6.0));
 // Between two records, interpolated
 assert_eq!(flight.value_at(Channel::HeightAboveTakeoff, 1.5), Some(4.0));
+// Or a series, for a chart, and rows at any rate with `frames`
+let heights = flight.series(Channel::HeightAboveTakeoff, &SeriesOptions::default())?;
+assert_eq!((heights.t, heights.values), (vec![0.0, 1.0, 2.0], vec![0.0, 2.0, 6.0]));
 // A channel the log doesn't have
 assert!(!flight.has(Channel::WindSpeed));
-# Ok::<(), dronerefly_model::FlightError>(())
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
 `try_new` checks the data and returns a `FlightError` when it doesn't hold together; `new` panics instead, for data made by the program. Both add the channels the data doesn't have and find the derived events again. `is_computed(channel)` tells whether a channel was added, and `data()` gives back what was recorded, to write it or to build the flight again.

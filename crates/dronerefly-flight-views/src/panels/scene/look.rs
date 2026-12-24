@@ -2,7 +2,7 @@
 
 use dronerefly_flight_map::Colors;
 use dronerefly_map::{Light, LineStyle, ModelSize, Sky, Style, Sun, TimeOfDay};
-use dronerefly_model::FlightLog;
+use dronerefly_model::Flight;
 use egui::Color32;
 
 use crate::panels::attitude;
@@ -32,7 +32,7 @@ pub(super) fn sky(pixels_per_point: f32) -> Sky {
 
 /// Where the sun was over the flight at `playhead` seconds into it: at its takeoff, or its
 /// home; none without its date or place
-pub(super) fn sun(flight: &FlightLog, playhead: f64) -> Option<Sun> {
+pub(super) fn sun(flight: &Flight, playhead: f64) -> Option<Sun> {
     let start = flight.start?;
     let summary = &flight.summary;
     let [lat, lon] = summary.takeoff_position.or(summary.home_position)?;
@@ -42,7 +42,7 @@ pub(super) fn sun(flight: &FlightLog, playhead: f64) -> Option<Sun> {
 
 /// The light of the scene: as the sun was at the playhead, or of the hour chosen from the side
 /// of the sky the sun was on; by day without a flight, or one without its date or place
-pub(super) fn light(lighting: Lighting, flight: Option<&FlightLog>, playhead: f64) -> Light {
+pub(super) fn light(lighting: Lighting, flight: Option<&Flight>, playhead: f64) -> Light {
     let sun = flight.and_then(|flight| sun(flight, playhead));
     let time = match lighting {
         Lighting::Auto => return sun.map_or_else(Light::default, Light::under),
@@ -112,7 +112,7 @@ pub(super) fn size(pixels: f32, width: Option<f32>) -> ModelSize {
 
 /// The obstacles within 10 m on each side, in front, on the right, behind and on the left, each
 /// with its distance: amber, red within 4 m
-pub(super) fn obstacles_at(flight: &FlightLog, t: f64) -> [Option<(f64, Color32)>; 4] {
+pub(super) fn obstacles_at(flight: &Flight, t: f64) -> [Option<(f64, Color32)>; 4] {
     dronerefly_flight_map::obstacles_at(flight, t).map(|side| {
         let side = side?;
         let color = if side.close {

@@ -2,13 +2,13 @@
 //! channel, so that a misspelled channel doesn't compile.
 //!
 //! ```
-//! # use dronerefly_model::{FlightLog, typed::HeightAboveTakeoff};
-//! # fn show(log: &FlightLog) {
+//! # use dronerefly_model::{Flight, typed::HeightAboveTakeoff};
+//! # fn show(log: &Flight) {
 //! let height = log.typed::<HeightAboveTakeoff>();
 //! # }
 //! ```
 
-use crate::{Angle, BatteryChannel, BatteryId, Channel, FlightLog, Series, States};
+use crate::{Angle, BatteryChannel, BatteryId, Channel, Flight, States, Values};
 
 /// A sampled channel known at compile time
 pub trait Sampled {
@@ -53,9 +53,9 @@ channels! { State:
     OnGround => Channel::OnGround,
 }
 
-impl FlightLog {
-    pub fn typed<C: Sampled>(&self) -> Option<&Series> {
-        self.series(C::CHANNEL)
+impl Flight {
+    pub fn typed<C: Sampled>(&self) -> Option<&Values> {
+        self.values(C::CHANNEL)
     }
 
     pub fn state<C: State>(&self) -> Option<&States> {

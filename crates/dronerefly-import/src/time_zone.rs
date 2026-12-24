@@ -8,7 +8,7 @@
 use std::borrow::Cow;
 
 use chrono::{DateTime, Utc};
-use dronerefly_model::FlightLog;
+use dronerefly_model::Flight;
 use jiff::tz::TimeZoneDatabase;
 use jiff::Timestamp;
 use tzf_rs::EmbeddedFinder;
@@ -57,7 +57,7 @@ impl TimeZones {
 
 /// Where and when to find the local time of a flight: none when its log tells it, or when it has
 /// no position or no date
-fn unknown(flight: &FlightLog) -> Option<(f64, f64, DateTime<Utc>)> {
+fn unknown(flight: &Flight) -> Option<(f64, f64, DateTime<Utc>)> {
     if flight.meta.utc_offset.is_some() {
         return None;
     }
@@ -66,12 +66,12 @@ fn unknown(flight: &FlightLog) -> Option<(f64, f64, DateTime<Utc>)> {
 }
 
 /// Whether [`find_local_time`] would look for the local time of this flight
-pub fn needs_local_time(flight: &FlightLog) -> bool {
+pub fn needs_local_time(flight: &Flight) -> bool {
     unknown(flight).is_some()
 }
 
 /// Finds the local time of a flight whose log doesn't tell it
-pub fn find_local_time(flight: &mut FlightLog, zones: &TimeZones) {
+pub fn find_local_time(flight: &mut Flight, zones: &TimeZones) {
     if let Some((latitude, longitude, at)) = unknown(flight) {
         flight.meta.utc_offset = zones.utc_offset(latitude, longitude, at);
     }

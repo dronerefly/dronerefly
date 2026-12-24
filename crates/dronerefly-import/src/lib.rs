@@ -4,7 +4,7 @@
 //! keychains of a DJI log of version 13 or later, is asked with [`Importer::needs`] and given back
 //! in the [`ImportContext`]. The crate `dronerefly-flight-log` does the whole of it for one file.
 
-use dronerefly_model::FlightLog;
+use dronerefly_model::Flight;
 
 #[cfg(feature = "airdata")]
 pub mod airdata;
@@ -111,7 +111,7 @@ pub trait Importer: Send + Sync {
     fn sniff(&self, name: &str, head: &[u8]) -> Confidence;
     /// What the import needs from outside the file
     fn needs(&self, bytes: &[u8]) -> Result<Needs, ImportError>;
-    fn import(&self, bytes: &[u8], ctx: &ImportContext) -> Result<FlightLog, ImportError>;
+    fn import(&self, bytes: &[u8], ctx: &ImportContext) -> Result<Flight, ImportError>;
 }
 
 /// The importers of the enabled features

@@ -2,7 +2,7 @@
 //! metadata of the log it was first read from, with the importer that read it.
 
 use dronerefly_format::FileError;
-use dronerefly_model::FlightLog;
+use dronerefly_model::Flight;
 
 use crate::{Confidence, ImportContext, ImportError, Importer, Needs};
 
@@ -29,7 +29,7 @@ impl Importer for FlightFileImporter {
         Ok(Needs::Nothing)
     }
 
-    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<FlightLog, ImportError> {
+    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<Flight, ImportError> {
         dronerefly_format::read(bytes).map_err(|error| match error {
             FileError::NotAFlight => ImportError::UnknownFormat,
             error => ImportError::Parse(error.to_string()),

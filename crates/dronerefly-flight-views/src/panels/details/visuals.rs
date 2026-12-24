@@ -1,7 +1,7 @@
 //! The small drawings of the details, each as wide as the panel and a legend under it: the charge
 //! of a battery and the flight modes along the flight.
 
-use dronerefly_model::{Channel, FlightLog};
+use dronerefly_model::{Channel, Flight};
 use egui::{vec2, Color32, CornerRadius, Pos2, Rect, Sense, Ui, Vec2};
 
 use crate::theme;
@@ -71,7 +71,7 @@ pub(super) struct Modes {
     totals: Vec<(String, f64, Color32)>,
 }
 
-pub(super) fn modes(flight: &FlightLog) -> Option<Modes> {
+pub(super) fn modes(flight: &Flight) -> Option<Modes> {
     let states = flight.states(Channel::FlightMode)?;
     let (first, last) = (0.0, flight.end());
     let span = last - first;

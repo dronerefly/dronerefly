@@ -19,7 +19,7 @@
 use rustfft::num_complex::Complex;
 use rustfft::{Fft, FftPlanner};
 
-use crate::{Angle, Channel, FlightLog, Phase};
+use crate::{Angle, Channel, Flight, Phase};
 
 /// Intervals further apart than this share of the usual one make records irregular
 const EVEN: f64 = 0.05;
@@ -60,7 +60,7 @@ pub struct Signal {
 
 impl Signal {
     /// The records of a sampled channel from `from` to `to`, none without two of them
-    pub fn of(flight: &FlightLog, channel: Channel, from: f64, to: f64) -> Option<Signal> {
+    pub fn of(flight: &Flight, channel: Channel, from: f64, to: f64) -> Option<Signal> {
         let (timeline, series) = flight.sampled(channel)?;
         let first = timeline.t.partition_point(|&t| t < from);
         let last = timeline.t.partition_point(|&t| t <= to);
@@ -212,10 +212,10 @@ const D_BAND: (f64, f64) = (5.0, 40.0);
 /// The D term of an axis before its filters, one value per record of the gyro: the change of
 /// the gyro a second, in the scale of the D term the log has, matched to it over the flight in
 /// [`D_BAND`], under its filters' cutoffs. None without the gyro or the D term, or a D term that never moves.
-pub fn d_term_before(flight: &FlightLog, axis: Angle) -> Option<Vec<f64>> {
+pub fn d_term_before(flight: &Flight, axis: Angle) -> Option<Vec<f64>> {
     let gyro_channel = Channel::Rate(axis);
     let (timeline, gyro) = flight.sampled(gyro_channel)?;
-    let logged = flight.series_on(Channel::Pid(crate::Term::D, axis), gyro_channel)?;
+    let logged = flight.values_on(Channel::Pid(crate::Term::D, axis), gyro_channel)?;
     // Nothing to match a D term that is always 0 to
     if !(0..logged.len()).any(|i| logged.get(i).is_finite() && logged.get(i) != 0.0) {
         return None;
@@ -282,11 +282,11 @@ pub struct StepResponse {
 
 impl StepResponse {
     /// Of an axis, over the windows from `from` to `to` where the setpoint moved
-    pub fn of(flight: &FlightLog, axis: Angle, from: f64, to: f64) -> Option<StepResponse> {
+    pub fn of(flight: &Flight, axis: Angle, from: f64, to: f64) -> Option<StepResponse> {
         let setpoint = Channel::RateSetpoint(axis);
         let rate = Channel::Rate(axis);
         let (timeline, asked) = flight.sampled(setpoint)?;
-        let gyro = flight.series_on(rate, setpoint)?;
+        let gyro = flight.values_on(rate, setpoint)?;
         let start = timeline.t.partition_point(|&t| t < from);
         let end = timeline.t.partition_point(|&t| t <= to);
         // On the ground the aircraft can't turn as it is asked
@@ -588,17 +588,17 @@ mod tests {
         assert_eq!(held, None);
 
         // A setpoint that moves the same all along, the aircraft on the ground for the first half
-        use crate::{FlightData, Frames, LogMeta, Series, States};
+        use crate::{FlightData, FrameData, LogMeta, States, Values};
         let asked: Vec<f64> = (0..2_000)
             .map(|i| [80.0, -60.0, 0.0][(i / 30) % 3])
             .collect();
         let gyro: Vec<f64> = (0..2_000)
             .map(|i| if i < 500 { 0.0 } else { asked[i - 2] })
             .collect();
-        let frames = Frames {
+        let frames = FrameData {
             series: [
-                (Channel::RateSetpoint(Angle::Roll), Series::F64(asked)),
-                (Channel::Rate(Angle::Roll), Series::F64(gyro)),
+                (Channel::RateSetpoint(Angle::Roll), Values::F64(asked)),
+                (Channel::Rate(Angle::Roll), Values::F64(gyro)),
             ]
             .into(),
             states: [(
@@ -607,9 +607,9 @@ mod tests {
             )]
             .into(),
             t: t.clone(),
-            ..Frames::default()
+            ..FrameData::default()
         };
-        let flight = FlightLog::new(FlightData::from_frames(LogMeta::default(), frames));
+        let flight = Flight::new(FlightData::from_frames(LogMeta::default(), frames));
         let step = StepResponse::of(&flight, Angle::Roll, 0.0, 20.0).unwrap();
         let end = step.answer.last().unwrap();
         assert!((end - 1.0).abs() < 0.1, "{end}");
@@ -631,8 +631,8 @@ mod tests {
     /// A flight at 1 kHz whose throttle climbs from none to full in 20 s, the motors turning
     /// faster with it, the gyro shaking at their frequency and its D term the change of the
     /// gyro, three times smaller
-    fn motors_flight() -> FlightLog {
-        use crate::{FlightData, Frames, LogMeta, MotorChannel, Series, Stick, Term};
+    fn motors_flight() -> Flight {
+        use crate::{FlightData, FrameData, LogMeta, MotorChannel, Stick, Term, Values};
         let rate = 1000.0;
         let n = 20_000;
         let t: Vec<f64> = (0..n).map(|i| i as f64 / rate).collect();
@@ -661,14 +661,14 @@ mod tests {
             (Channel::Motor(1, MotorChannel::Rpm), rpm),
         ]
         .into_iter()
-        .map(|(channel, values)| (channel, Series::F64(values)))
+        .map(|(channel, values)| (channel, Values::F64(values)))
         .collect();
-        let frames = Frames {
+        let frames = FrameData {
             t,
             series,
-            ..Frames::default()
+            ..FrameData::default()
         };
-        FlightLog::new(FlightData::from_frames(LogMeta::default(), frames))
+        Flight::new(FlightData::from_frames(LogMeta::default(), frames))
     }
 
     #[test]
@@ -676,7 +676,7 @@ mod tests {
         let flight = motors_flight();
         let before = d_term_before(&flight, Angle::Roll).unwrap();
         let logged = flight
-            .series(Channel::Pid(crate::Term::D, Angle::Roll))
+            .values(Channel::Pid(crate::Term::D, Angle::Roll))
             .unwrap();
         // The gyro's change, a third of it: what the log has, the scale found in the low band
         // although the tone is above it most of the time

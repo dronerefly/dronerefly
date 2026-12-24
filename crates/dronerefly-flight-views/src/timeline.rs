@@ -1,7 +1,7 @@
 //! The timeline at the bottom of the viewer: the playback controls, the clock, the time bar with
 //! its playhead, and the playback speed
 
-use dronerefly_model::FlightLog;
+use dronerefly_model::Flight;
 use dronerefly_session::{Call, Session};
 use egui::{Align, CornerRadius, Layout, Rect, Sense, Stroke, Ui, Vec2};
 use serde_json::json;
@@ -123,7 +123,7 @@ fn buttons(session: &Session, ui: &mut Ui, side: f32, calls: &mut Vec<Call>) {
 }
 
 /// The clock
-fn time(session: &Session, flight: Option<&FlightLog>, ui: &mut Ui) {
+fn time(session: &Session, flight: Option<&Flight>, ui: &mut Ui) {
     let (start, end) = flight.map_or((0.0, 0.0), |f| (first(f), last(f)));
     ui.label(
         egui::RichText::new(elapsed(session.playhead() - start, end - start))
@@ -151,7 +151,7 @@ fn speeds(session: &Session, ui: &mut Ui, calls: &mut Vec<Call>) {
 fn scrubber(
     ui: &mut Ui,
     size: Vec2,
-    (flight, selection): (Option<&FlightLog>, Option<std::ops::Range<f64>>),
+    (flight, selection): (Option<&Flight>, Option<std::ops::Range<f64>>),
     playhead: f64,
 ) -> Option<f64> {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
@@ -260,11 +260,11 @@ fn hover(
     response
 }
 
-fn first(_flight: &FlightLog) -> f64 {
+fn first(_flight: &Flight) -> f64 {
     0.0
 }
 
-fn last(flight: &FlightLog) -> f64 {
+fn last(flight: &Flight) -> f64 {
     flight.end()
 }
 

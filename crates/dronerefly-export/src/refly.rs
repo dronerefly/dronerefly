@@ -1,16 +1,16 @@
 //! The flight whole, in a flight file.
 
 use dronerefly_format::FileError;
-use dronerefly_model::FlightLog;
+use dronerefly_model::Flight;
 
 /// The flight file of a flight, which opens again as the flight it was
-pub fn refly(flight: &FlightLog) -> Result<Vec<u8>, FileError> {
+pub fn refly(flight: &Flight) -> Result<Vec<u8>, FileError> {
     dronerefly_format::write(flight)
 }
 
 /// The flight without the serial numbers of its aircraft, remote controller, cameras, gimbals and
 /// batteries, as a log that doesn't tell them
-pub fn without_serials(flight: &FlightLog) -> FlightLog {
+pub fn without_serials(flight: &Flight) -> Flight {
     let mut flight = flight.clone();
     let meta = &mut flight.meta;
     meta.aircraft.serial = None;

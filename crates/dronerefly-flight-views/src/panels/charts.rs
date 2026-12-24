@@ -12,8 +12,8 @@ use std::sync::Arc;
 use dronerefly_flight_map::ground;
 use dronerefly_model::performance::{yaw_response, Turn};
 use dronerefly_model::{
-    alerts, Angle, BatteryChannel, BatteryId, BodyAxis, Channel, Direction, EkfTest, FlightLog,
-    Link, MotorChannel, Quantity, RtkChannel, Stick, Term,
+    alerts, Angle, BatteryChannel, BatteryId, BodyAxis, Channel, Direction, EkfTest, Flight, Link,
+    MotorChannel, Quantity, RtkChannel, Stick, Term,
 };
 use dronerefly_session::{Call, Channels, Session};
 use egui::{Id, Stroke, Ui};
@@ -403,7 +403,7 @@ const VIBRATION_ZONES: (f64, f64) = (30.0, 60.0);
 
 /// The bad and the very bad vibration along an axis, none where the autopilot has no limits of
 /// it: PX4's are of all three together
-fn vibration_zones(flight: &FlightLog) -> Option<(f64, f64)> {
+fn vibration_zones(flight: &Flight) -> Option<(f64, f64)> {
     (flight.meta.source.format != "px4").then_some(VIBRATION_ZONES)
 }
 
@@ -770,7 +770,7 @@ impl Chart {
     }
 
     /// Whether the flight has something to draw in it
-    pub fn has_data(self, flight: &FlightLog) -> bool {
+    pub fn has_data(self, flight: &Flight) -> bool {
         match self {
             Chart::States => !states::lanes(flight).is_empty(),
             // Of the host's lines, which the chart knows only when drawn
@@ -787,7 +787,7 @@ impl Chart {
                 .series(two_packs(flight))
                 .iter()
                 .filter(|s| !s.throttle)
-                .any(|s| flight.series(s.channel).is_some_and(|s| s.has_values())),
+                .any(|s| flight.values(s.channel).is_some_and(|s| s.has_values())),
         }
     }
 
@@ -804,7 +804,7 @@ impl Chart {
 
 /// How far each side of 0 the yaw response chart shows: the stick's travel, or the heading's
 /// fastest turns in the air, but a glitch of the heading
-fn yaw_shown(flight: &FlightLog) -> f64 {
+fn yaw_shown(flight: &Flight) -> f64 {
     let in_air = |t: f64| {
         flight
             .phase_at(t)
@@ -832,7 +832,7 @@ fn minutes(seconds: f64) -> String {
 }
 
 /// Whether the battery is two packs, whose lines are drawn apart
-fn two_packs(flight: &FlightLog) -> bool {
+fn two_packs(flight: &Flight) -> bool {
     flight.meta.batteries.len() > 1
 }
 
@@ -1111,9 +1111,9 @@ impl ChartOptions {
 /// What the charts share between frames
 #[derive(Default)]
 pub struct ChartsView {
-    flight: Option<Arc<FlightLog>>,
+    flight: Option<Arc<Flight>>,
     /// The ground's channels whose levels are among them, once known
-    ground: Option<Arc<FlightLog>>,
+    ground: Option<Arc<Flight>>,
     /// The levels of each drawn channel
     pyramids: Vec<(Channel, Pyramid)>,
     /// The lanes of the states
@@ -1158,7 +1158,7 @@ pub struct ChartsView {
 impl ChartsView {
     /// The time the charts show, from `from` to `to` seconds: the last a chart showed, else the
     /// span they follow the playhead with, around it
-    pub fn time_shown(&self, flight: &Arc<FlightLog>, playhead: f64) -> (f64, f64) {
+    pub fn time_shown(&self, flight: &Arc<Flight>, playhead: f64) -> (f64, f64) {
         let same = self.flight.as_ref().is_some_and(|f| Arc::ptr_eq(f, flight));
         match self.shown.filter(|_| same) {
             Some(shown) => shown,
@@ -1190,7 +1190,7 @@ impl ChartsView {
 
     /// The levels of the flight's channels, built once per flight, and of its ground's once
     /// they come
-    fn prepare(&mut self, flight: &Arc<FlightLog>, ground: Option<&Arc<FlightLog>>) {
+    fn prepare(&mut self, flight: &Arc<Flight>, ground: Option<&Arc<Flight>>) {
         self.prepare_flight(flight);
         let same = match (ground, &self.ground) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -1221,7 +1221,7 @@ impl ChartsView {
         self.ground = ground.cloned();
     }
 
-    fn prepare_flight(&mut self, flight: &Arc<FlightLog>) {
+    fn prepare_flight(&mut self, flight: &Arc<Flight>) {
         if self.flight.as_ref().is_some_and(|f| Arc::ptr_eq(f, flight)) {
             return;
         }
@@ -1290,7 +1290,7 @@ pub fn ui(
     id: ViewId,
     options: &mut ChartOptions,
     session: &Session,
-    ground: Option<&Arc<FlightLog>>,
+    ground: Option<&Arc<Flight>>,
     units: Units,
     calls: &mut Vec<Call>,
     pane: &mut Chart,
@@ -1435,7 +1435,7 @@ pub fn ui(
         // every minute or five as the time shown grows
         let most = FLIGHT_TIME
             .iter()
-            .filter_map(|line| flight.series(line.channel))
+            .filter_map(|line| flight.values(line.channel))
             .flat_map(|series| series.iter().filter(|v| v.is_finite()))
             .fold(0.0_f64, f64::max);
         let top = ((most / 60.0).floor() + 1.0) * 60.0;
@@ -1473,7 +1473,7 @@ pub fn ui(
         // shown has, so that the scale holds still as it moves, and the zones are seen
         let most = series
             .iter()
-            .filter_map(|line| flight.series(line.channel))
+            .filter_map(|line| flight.values(line.channel))
             .flat_map(|series| series.iter().filter(|v| v.is_finite()))
             .fold(0.0_f64, f64::max);
         let top = DEVIATION_SHOWN.max((most * 100.0).ceil() / 100.0 + 0.01);
@@ -1610,7 +1610,7 @@ pub fn ui(
             // Under the critical warning red, under the low one amber, as the pilot set them
             let set = |channel| {
                 flight
-                    .series(battery(channel))?
+                    .values(battery(channel))?
                     .iter()
                     .filter(|v| v.is_finite() && *v > 0.0)
                     .last()
@@ -1991,7 +1991,7 @@ fn legend(
 ) -> (Option<u8>, Option<Channel>) {
     let mut chosen = None;
     let mut toggled = None;
-    let has_values = |channel| channels.series(channel).is_some_and(|s| s.has_values());
+    let has_values = |channel| channels.values(channel).is_some_and(|s| s.has_values());
     // The lines that can be hidden: drawn, with values, more than one
     let drawn = series
         .iter()
@@ -2092,7 +2092,7 @@ fn values_tooltip(
     t: f64,
     title: &str,
 ) {
-    let has_values = |channel| channels.series(channel).is_some_and(|s| s.has_values());
+    let has_values = |channel| channels.values(channel).is_some_and(|s| s.has_values());
     let rows: Vec<(&Trace, String)> = (series.iter())
         .filter(|line| line.drawn && has_values(line.channel))
         .map(|line| (line, value_text(chart, line, channels, units, t)))
@@ -2392,7 +2392,7 @@ mod tests {
 
     #[test]
     fn a_hosts_lines_take_a_scale_per_unit_the_third_only_named() {
-        let flight = FlightLog::new(dronerefly_model::FlightData::default());
+        let flight = Flight::new(dronerefly_model::FlightData::default());
         let channels = Channels {
             flight: &flight,
             ground: None,

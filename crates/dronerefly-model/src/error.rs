@@ -134,20 +134,20 @@ pub(crate) fn check(data: &FlightData) -> Result<(), FlightError> {
 mod tests {
     use super::*;
     use crate::{
-        Event, EventKind, EventOrigin, FlightLog, Frames, LogMeta, Series, Severity, StateValue,
-        States, Stream,
+        Event, EventKind, EventOrigin, Flight, FrameData, LogMeta, Severity, StateValue, States,
+        Stream, Values,
     };
 
     /// Three frames, with a height and the motors
     fn data() -> FlightData {
         let t = vec![0.0, 1.0, 2.0];
-        let mut frames = Frames {
+        let mut frames = FrameData {
             t: t.clone(),
-            ..Frames::default()
+            ..FrameData::default()
         };
         frames
             .series
-            .insert(Channel::HeightAboveTakeoff, Series::F32(vec![0.0; 3]));
+            .insert(Channel::HeightAboveTakeoff, Values::F32(vec![0.0; 3]));
         frames.states.insert(
             Channel::MotorsOn,
             States::from_frames(&t, [false, true, true].map(StateValue::bool)),
@@ -158,7 +158,7 @@ mod tests {
     fn error(change: impl FnOnce(&mut FlightData)) -> FlightError {
         let mut data = data();
         change(&mut data);
-        FlightLog::try_new(data).unwrap_err()
+        Flight::try_new(data).unwrap_err()
     }
 
     fn frames(data: &mut FlightData) -> &mut Stream {
@@ -170,17 +170,17 @@ mod tests {
 
     #[test]
     fn wrong_data_is_an_error_not_a_panic() {
-        assert!(FlightLog::try_new(data()).is_ok());
-        assert!(FlightLog::try_new(FlightData::default()).is_ok());
+        assert!(Flight::try_new(data()).is_ok());
+        assert!(Flight::try_new(FlightData::default()).is_ok());
 
         let short = error(|data| {
             if let StreamData::Sampled { series, .. } = &mut frames(data).data {
-                series.insert(Channel::WindSpeed, Series::F32(vec![0.0; 2]));
+                series.insert(Channel::WindSpeed, Values::F32(vec![0.0; 2]));
             }
         });
         assert_eq!(short.to_string(), "`wind_speed` has 2 values for 3 records");
         let back = error(|data| {
-            let height = BTreeMap::from([(Channel::HeightAboveTakeoff, Series::F32(vec![0.0; 3]))]);
+            let height = BTreeMap::from([(Channel::HeightAboveTakeoff, Values::F32(vec![0.0; 3]))]);
             *frames(data) = Stream::sampled("frames", vec![0.0, 2.0, 1.0], height);
         });
         assert_eq!(
@@ -190,7 +190,7 @@ mod tests {
         assert!(matches!(
             error(|data| {
                 if let StreamData::Sampled { series, .. } = &mut frames(data).data {
-                    series.insert(Channel::FlightMode, Series::F32(vec![0.0; 3]));
+                    series.insert(Channel::FlightMode, Values::F32(vec![0.0; 3]));
                 }
             }),
             FlightError::Kind(_)
@@ -226,7 +226,7 @@ mod tests {
     #[test]
     fn a_channel_is_in_one_stream_and_turns_with_its_own() {
         let height = |t: Vec<f64>| {
-            let values = Series::F32(vec![0.0; t.len()]);
+            let values = Values::F32(vec![0.0; t.len()]);
             Stream::sampled(
                 "gps",
                 t,
@@ -238,12 +238,12 @@ mod tests {
             FlightError::Twice("height_above_takeoff".into())
         );
         let lone = |channel| {
-            let values = Series::F64(vec![45.0]);
+            let values = Values::F64(vec![45.0]);
             Stream::sampled("gps", vec![0.5], BTreeMap::from([(channel, values)]))
         };
         let apart = error(|data| {
             if let StreamData::Sampled { series, .. } = &mut frames(data).data {
-                series.insert(Channel::Latitude, Series::F64(vec![45.0; 3]));
+                series.insert(Channel::Latitude, Values::F64(vec![45.0; 3]));
             }
             data.streams.push(lone(Channel::Longitude));
         });

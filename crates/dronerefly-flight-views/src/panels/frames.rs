@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use dronerefly_model::table::{Cell, Rows, Table};
 use dronerefly_model::{
-    alerts, Angle, BatteryChannel, BatteryId, Channel, Derived, FlightLog, Link, LogKind,
+    alerts, Angle, BatteryChannel, BatteryId, Channel, Derived, Flight, Link, LogKind,
     MotorChannel, Quantity, Stick,
 };
 use dronerefly_session::{Call, Session};
@@ -48,14 +48,14 @@ const TIME: &str = "time";
 /// The columns shown until the user chooses, those the flight has: how it flew, then its
 /// battery down to each cell and their deviation, then its link. An FPV quad's are those of its
 /// pilot and its flight controller
-fn default_columns(flight: &FlightLog) -> Vec<Channel> {
+fn default_columns(flight: &Flight) -> Vec<Channel> {
     if LogKind::of(&flight.meta) == LogKind::Fpv {
         return fpv_columns(flight);
     }
     let battery = |channel| Channel::Battery(BatteryId::Total, channel);
     let cells = (1..=u8::MAX).map_while(|cell| {
         let channel = battery(BatteryChannel::CellVoltage(cell));
-        flight.series(channel).is_some().then_some(channel)
+        flight.values(channel).is_some().then_some(channel)
     });
     [
         Channel::FlightMode,
@@ -82,11 +82,11 @@ fn default_columns(flight: &FlightLog) -> Vec<Channel> {
 
 /// The [`default_columns`] of an FPV quad: what the pilot asks for, how the quad turns, what its
 /// motors give, then its battery and its flight where it has a GPS
-fn fpv_columns(flight: &FlightLog) -> Vec<Channel> {
+fn fpv_columns(flight: &Flight) -> Vec<Channel> {
     const AXES: [Angle; 3] = [Angle::Roll, Angle::Pitch, Angle::Yaw];
     let battery = |channel| Channel::Battery(BatteryId::Total, channel);
     let motors = (1..=u8::MAX).map(|motor| Channel::Motor(motor, MotorChannel::Output));
-    let motors = motors.take_while(|&motor| flight.series(motor).is_some());
+    let motors = motors.take_while(|&motor| flight.values(motor).is_some());
     let sticks = [Stick::Throttle, Stick::Roll, Stick::Pitch, Stick::Yaw];
     let mut columns = vec![Channel::FlightMode];
     columns.extend(sticks.map(Channel::Stick));
@@ -135,7 +135,7 @@ pub struct FramesView {
 
 impl FramesOptions {
     /// The columns of this flight: those chosen that it has, in their order
-    fn columns(&self, flight: &FlightLog) -> Vec<Channel> {
+    fn columns(&self, flight: &Flight) -> Vec<Channel> {
         match &self.columns {
             Some(ids) => ids
                 .iter()
@@ -151,8 +151,8 @@ impl FramesOptions {
 }
 
 /// Whether a channel has something to show: a sampled one with a value, or a state one
-fn has_values(flight: &FlightLog, channel: Channel) -> bool {
-    flight.series(channel).is_some_and(|s| s.has_values()) || flight.states(channel).is_some()
+fn has_values(flight: &Flight, channel: Channel) -> bool {
+    flight.values(channel).is_some_and(|s| s.has_values()) || flight.states(channel).is_some()
 }
 
 /// A column: its channel, its header and its width
@@ -586,7 +586,7 @@ fn continue_header(x: &mut f32, column: &Column, edges: &mut Vec<(String, f32, f
 fn toolbar(
     ui: &mut Ui,
     options: &mut FramesOptions,
-    flight: &FlightLog,
+    flight: &Flight,
     table: &Table,
     shown: &[Channel],
     can_export: bool,
@@ -632,7 +632,7 @@ fn toolbar(
 
 /// The rows of the table: every channel at one of the rates, or one of the flight's streams at the
 /// rate it was recorded
-fn rows_choice(ui: &mut Ui, options: &mut FramesOptions, flight: &FlightLog, table: &Table) {
+fn rows_choice(ui: &mut Ui, options: &mut FramesOptions, flight: &Flight, table: &Table) {
     let streams = Table::streams(flight);
     // Up to the fastest stream's rate
     let rates = Table::rates(flight);
@@ -671,7 +671,7 @@ fn columns_menu(
     response: &egui::Response,
     options: &mut FramesOptions,
     table: &Table,
-    flight: &FlightLog,
+    flight: &Flight,
     shown: &[Channel],
 ) {
     let popup = egui::Popup::menu(response)
@@ -1048,12 +1048,12 @@ mod tests {
 
     #[test]
     fn the_default_columns_have_each_cell_then_the_deviation_and_only_what_the_flight_has() {
-        use dronerefly_model::{FlightData, Frames, LogMeta, Series};
+        use dronerefly_model::{FlightData, FrameData, LogMeta, Values};
 
         let battery = |channel| Channel::Battery(BatteryId::Total, channel);
-        let flight = FlightLog::new(FlightData::from_frames(
+        let flight = Flight::new(FlightData::from_frames(
             LogMeta::default(),
-            Frames {
+            FrameData {
                 t: vec![0.0, 1.0],
                 series: [
                     Channel::HeightAboveTakeoff,
@@ -1064,9 +1064,9 @@ mod tests {
                     Channel::Signal(Link::Uplink),
                 ]
                 .into_iter()
-                .map(|channel| (channel, Series::F32(vec![1.0, 2.0])))
+                .map(|channel| (channel, Values::F32(vec![1.0, 2.0])))
                 .collect(),
-                ..Frames::default()
+                ..FrameData::default()
             },
         ));
         assert_eq!(
@@ -1084,7 +1084,7 @@ mod tests {
 
     #[test]
     fn an_fpv_quad_shows_its_sticks_its_gyro_and_its_motors() {
-        use dronerefly_model::{FlightData, Frames, LogMeta, Series};
+        use dronerefly_model::{FlightData, FrameData, LogMeta, Values};
 
         let motor = |n| Channel::Motor(n, MotorChannel::Output);
         // In the order of the columns, without a GPS
@@ -1099,13 +1099,13 @@ mod tests {
         ];
         let mut meta = LogMeta::default();
         meta.source.format = "blackbox".to_owned();
-        let series = |channel: &Channel| (*channel, Series::F32(vec![1.0, 2.0]));
-        let flight = FlightLog::new(FlightData::from_frames(
+        let series = |channel: &Channel| (*channel, Values::F32(vec![1.0, 2.0]));
+        let flight = Flight::new(FlightData::from_frames(
             meta,
-            Frames {
+            FrameData {
                 t: vec![0.0, 1.0],
                 series: expected.iter().map(series).collect(),
-                ..Frames::default()
+                ..FrameData::default()
             },
         ));
         assert_eq!(default_columns(&flight), expected);
@@ -1113,7 +1113,7 @@ mod tests {
 
     #[test]
     fn the_lowest_cell_of_each_battery_is_found_unless_they_are_alike() {
-        use dronerefly_model::{FlightData, Frames, LogMeta, Series};
+        use dronerefly_model::{FlightData, FrameData, LogMeta, Values};
 
         let cell = |id, n| Channel::Battery(id, BatteryChannel::CellVoltage(n));
         let (one, two) = (BatteryId::Pack(1), BatteryId::Pack(2));
@@ -1123,15 +1123,15 @@ mod tests {
             (cell(one, 3), [3.74, 3.70]),
             (cell(two, 1), [3.80, 3.80]),
         ];
-        let flight = FlightLog::new(FlightData::from_frames(
+        let flight = Flight::new(FlightData::from_frames(
             LogMeta::default(),
-            Frames {
+            FrameData {
                 t: vec![0.0, 1.0],
                 series: values
                     .iter()
-                    .map(|(channel, v)| (*channel, Series::F32(v.to_vec())))
+                    .map(|(channel, v)| (*channel, Values::F32(v.to_vec())))
                     .collect(),
-                ..Frames::default()
+                ..FrameData::default()
             },
         ));
         let columns: Vec<Column> = values
@@ -1186,7 +1186,7 @@ mod tests {
 #[cfg(test)]
 mod scrolling {
     use super::*;
-    use dronerefly_model::{FlightData, Frames, LogMeta, Series};
+    use dronerefly_model::{FlightData, FrameData, LogMeta, Values};
     use std::sync::Arc;
 
     /// A frame of the panel, the pointer over the rows and the wheel turned by `wheel`: where
@@ -1230,16 +1230,16 @@ mod scrolling {
     #[test]
     fn the_rows_scroll_freely_when_paused_and_follow_the_playhead_when_playing() {
         let n = 2000;
-        let flight = FlightLog::new(FlightData::from_frames(
+        let flight = Flight::new(FlightData::from_frames(
             LogMeta::default(),
-            Frames {
+            FrameData {
                 t: (0..n).map(|i| f64::from(i) * 0.1).collect(),
                 series: [(
                     Channel::HeightAboveTakeoff,
-                    Series::F32((0..n).map(|i| i as f32).collect()),
+                    Values::F32((0..n).map(|i| i as f32).collect()),
                 )]
                 .into(),
-                ..Frames::default()
+                ..FrameData::default()
             },
         ));
         let mut session = Session::new();

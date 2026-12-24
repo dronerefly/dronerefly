@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use dronerefly_model::{Channel, FlightLog, Media, MediaTime};
+use dronerefly_model::{Channel, Flight, Media, MediaTime};
 
 use crate::exif::{self, Taken};
 use crate::{open, report, Logs};
@@ -41,7 +41,7 @@ pub(crate) fn run(args: &ImagesArgs) -> bool {
 /// Writes the images of a log, and tells where
 fn write(
     log: &Path,
-    flight: &FlightLog,
+    flight: &Flight,
     args: &ImagesArgs,
     written: &mut HashSet<PathBuf>,
 ) -> Result<(), String> {
@@ -84,7 +84,7 @@ fn write(
 }
 
 /// What the flight knows of an image: its date only when its time is that it was taken at
-fn taken(flight: &FlightLog, image: &Media) -> Taken {
+fn taken(flight: &Flight, image: &Media) -> Taken {
     let t = (image.time == MediaTime::Taken).then_some(image.t);
     Taken {
         date: t

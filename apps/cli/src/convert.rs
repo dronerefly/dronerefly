@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use dronerefly_flight_log::{export, Export, Format};
+use dronerefly_flight_log::{Export, ExportFlight, Format};
 use dronerefly_model::table::{Rows, Table};
 use dronerefly_model::Channel;
 
@@ -139,7 +139,8 @@ pub(crate) fn run(args: &ConvertArgs) -> bool {
                 compact: args.compact,
                 ..Export::new(format)
             };
-            let result = export(&to, &flight)
+            let result = flight
+                .export(to)
                 .map_err(|error| error.message)
                 .and_then(|content| write(path, format, &output, &content, &mut written));
             if let Err(error) = result {

@@ -12,7 +12,7 @@
 use std::fmt::Write as _;
 use std::{env, fs, path::Path};
 
-use dronerefly_model::FlightLog;
+use dronerefly_model::Flight;
 use egui::epaint::{ColorMode, Mesh, Shape};
 use egui::{Color32, FontFamily, Pos2, Rect, Stroke, Theme};
 
@@ -230,7 +230,7 @@ fn escape(text: &str) -> String {
 }
 
 #[expect(clippy::disallowed_methods, reason = "a test reads its log")]
-fn flight(path: &str) -> FlightLog {
+fn flight(path: &str) -> Flight {
     let bytes = fs::read(path).expect("the log");
     let importer = dronerefly_import::importer_for(path, &bytes).expect("its format");
     importer

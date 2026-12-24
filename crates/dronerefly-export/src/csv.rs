@@ -5,19 +5,19 @@
 //! field. The channels of records are left out: several at a time don't fit in a row.
 
 use dronerefly_model::table::{Cell, Rows, Table};
-use dronerefly_model::{Channel, FlightLog, Quantity};
+use dronerefly_model::{Channel, Flight, Quantity};
 
 use crate::ExportError;
 
 /// The CSV of the flight's channels, at the default rate
-pub fn csv(flight: &FlightLog) -> Result<Vec<u8>, ExportError> {
+pub fn csv(flight: &Flight) -> Result<Vec<u8>, ExportError> {
     csv_of(flight, None, &Rows::default(), (None, None))
 }
 
 /// The CSV of some of the flight's channels, in their order, those the rows have; all of them
 /// with none. Only the rows from a time to another, of those given
 pub fn csv_of(
-    flight: &FlightLog,
+    flight: &Flight,
     channels: Option<&[Channel]>,
     rows: &Rows,
     (from, to): (Option<f64>, Option<f64>),
@@ -34,7 +34,7 @@ pub fn csv_of(
             .into_iter()
             .filter(|&channel| {
                 flight.states(channel).is_some()
-                    || flight.series(channel).is_some_and(|s| s.has_values())
+                    || flight.values(channel).is_some_and(|s| s.has_values())
             })
             .collect(),
     };

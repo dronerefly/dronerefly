@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use dronerefly_model::analysis::Analysis;
-use dronerefly_model::{Channel, EventFilter, FlightLog};
+use dronerefly_model::{Channel, EventFilter, Flight};
 use serde_json::Value;
 
 use crate::registry::{command, run_of};
@@ -54,10 +54,10 @@ pub enum Stop {
 /// given to it, or read from a flight file brought with `flight_open`. View state (panel sizes, the
 /// layout) belongs to the viewer.
 pub struct Session {
-    flight: Option<Arc<FlightLog>>,
+    flight: Option<Arc<Flight>>,
     /// The channels of the ground under the flight, on its timeline: from elevation data the
     /// host gives, a moment after the flight
-    ground: Option<Arc<FlightLog>>,
+    ground: Option<Arc<Flight>>,
     /// Seconds since the first frame
     playhead: f64,
     playing: bool,
@@ -86,12 +86,12 @@ impl Session {
         std::mem::take(&mut self.changes)
     }
 
-    pub fn flight(&self) -> Option<&Arc<FlightLog>> {
+    pub fn flight(&self) -> Option<&Arc<Flight>> {
         self.flight.as_ref()
     }
 
     /// The channels of the ground under the flight, once given
-    pub fn ground(&self) -> Option<&Arc<FlightLog>> {
+    pub fn ground(&self) -> Option<&Arc<Flight>> {
         self.ground.as_ref()
     }
 
@@ -108,7 +108,7 @@ impl Session {
         let all = self.channels()?;
         let mut analysis = all.flight.analysis();
         analysis.max_altitude = all
-            .series(Channel::AltitudeMsl)
+            .values(Channel::AltitudeMsl)
             .and_then(|s| s.iter().filter(|v| !v.is_nan()).reduce(f64::max));
         Some(analysis)
     }
@@ -116,7 +116,7 @@ impl Session {
     /// Gives the channels of the ground under the open flight: the height above the ground and
     /// the ground's height, on the flight's timeline. Refused without a flight or on another
     /// timeline; dropped when the flight closes or another opens.
-    pub fn set_ground(&mut self, ground: Arc<FlightLog>) -> bool {
+    pub fn set_ground(&mut self, ground: Arc<Flight>) -> bool {
         let fits = self
             .flight
             .as_ref()
@@ -254,7 +254,7 @@ impl Session {
     }
 
     /// Opens a flight the host gives: imported from a log, or kept from before
-    pub fn set_flight(&mut self, flight: impl Into<Arc<FlightLog>>) {
+    pub fn set_flight(&mut self, flight: impl Into<Arc<Flight>>) {
         self.set_playhead(0.0);
         self.drop_ground();
         self.flight = Some(flight.into());
@@ -355,7 +355,7 @@ pub trait MaybeSend {}
 impl<T> MaybeSend for T {}
 
 /// Whether the ground's channels are at the times of a stream of the flight
-fn fits_ground(flight: &FlightLog, ground: &FlightLog) -> bool {
+fn fits_ground(flight: &Flight, ground: &Flight) -> bool {
     let Some(times) = ground.main_timeline() else {
         return false;
     };

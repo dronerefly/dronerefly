@@ -4,10 +4,10 @@
 use std::fmt::Write;
 
 use chrono::SecondsFormat;
-use dronerefly_model::{Axis, Channel, FlightLog};
+use dronerefly_model::{Axis, Channel, Flight};
 
 /// The GPX document of the positions of the flight
-pub fn gpx(flight: &FlightLog, name: &str) -> String {
+pub fn gpx(flight: &Flight, name: &str) -> String {
     let (north, east) = (
         Channel::Velocity(Axis::North),
         Channel::Velocity(Axis::East),

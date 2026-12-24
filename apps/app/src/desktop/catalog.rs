@@ -3,7 +3,7 @@
 use dronerefly_flight_views::panels::{charts, Pane, NO_DATA};
 use dronerefly_flight_views::theme;
 use dronerefly_flight_views::ui::widgets;
-use dronerefly_model::{Angle, FlightLog};
+use dronerefly_model::{Angle, Flight};
 use egui::{Stroke, Ui};
 
 /// The panels the user can add, by subject
@@ -100,7 +100,7 @@ pub const MENU_WIDTH: f32 = 220.0;
 
 /// The catalog as a menu, the panels already there checked, those without data in the flight
 /// disabled. Returns the one chosen.
-pub fn menu(ui: &mut Ui, present: &[Pane], flight: Option<&FlightLog>) -> Option<Pane> {
+pub fn menu(ui: &mut Ui, present: &[Pane], flight: Option<&Flight>) -> Option<Pane> {
     let mut chosen = None;
     ui.set_width(MENU_WIDTH);
     ui.spacing_mut().item_spacing = egui::Vec2::new(0.0, 2.0);
@@ -138,7 +138,7 @@ type Group = (&'static str, Vec<Pane>);
 
 /// The catalog in an empty tab: the panels the flight has data for in columns, by subject, the
 /// others folded under them. Returns the panel chosen.
-pub fn empty_tab(ui: &mut Ui, flight: Option<&FlightLog>) -> Option<Pane> {
+pub fn empty_tab(ui: &mut Ui, flight: Option<&Flight>) -> Option<Pane> {
     const INSET: f32 = 6.0;
     const MARGIN: f32 = 18.0;
     const TITLE: f32 = 36.0;

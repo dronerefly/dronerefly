@@ -8,7 +8,7 @@ use dronerefly_map::geo::{mercator, Area, Local, TileId};
 use dronerefly_map::math::Vec3;
 use dronerefly_map::store::{Store, ALONG_ZOOM};
 use dronerefly_map::{Line, OrbitCamera, PathPoint, TileServer};
-use dronerefly_model::{Channel, EventKind, FlightLog};
+use dronerefly_model::{Channel, EventKind, Flight};
 
 use crate::photos::{Shot, Taken};
 use crate::pose::{self, Pose};
@@ -24,7 +24,7 @@ const PILOT_EYES: f32 = 1.7;
 /// A flight on the map
 pub struct Flown {
     /// The flight
-    pub log: Arc<FlightLog>,
+    pub log: Arc<Flight>,
     /// The area its track covers, with room around it
     pub area: Area,
     /// The home point where the aircraft took off; without one, its first position
@@ -55,15 +55,15 @@ struct Built {
 
 impl Flown {
     /// The flight on the map; none without a position
-    pub fn of(log: &Arc<FlightLog>) -> Option<Flown> {
+    pub fn of(log: &Arc<Flight>) -> Option<Flown> {
         let positions: Vec<(f64, f64)> = log
             .track()
             .iter()
             .map(|p| (p.latitude, p.longitude))
             .collect();
         let home = match (
-            log.series(Channel::HomeLatitude),
-            log.series(Channel::HomeLongitude),
+            log.values(Channel::HomeLatitude),
+            log.values(Channel::HomeLongitude),
         ) {
             (Some(lat), Some(lon)) => (0..lat.len().min(lon.len()))
                 .map(|i| (lat.get(i), lon.get(i)))
@@ -314,7 +314,7 @@ fn over(track: &Line, ground: &dyn Fn([f64; 2]) -> f32) -> Line {
 #[cfg(test)]
 mod tests {
     use dronerefly_map::platform::{Failure, Fetching, Platform, Work};
-    use dronerefly_model::{FlightData, Frames, LogMeta, Series};
+    use dronerefly_model::{FlightData, FrameData, LogMeta, Values};
 
     use super::*;
 
@@ -360,14 +360,14 @@ mod tests {
             (Channel::Longitude, vec![nan, nan, 6.0, 6.0]),
             (Channel::HeightAboveTakeoff, vec![0.0, 0.0, 10.0, 20.0]),
         ];
-        let series = series.map(|(channel, values)| (channel, Series::F64(values)));
-        let frames = Frames {
+        let series = series.map(|(channel, values)| (channel, Values::F64(values)));
+        let frames = FrameData {
             t,
             series: series.into_iter().collect(),
-            ..Frames::default()
+            ..FrameData::default()
         };
         let data = FlightData::from_frames(LogMeta::default(), frames);
-        let mut flown = Flown::of(&Arc::new(FlightLog::new(data))).unwrap();
+        let mut flown = Flown::of(&Arc::new(Flight::new(data))).unwrap();
         let path = || {
             [(2.0, 45.0, 10.0), (3.0, 45.001, 20.0)]
                 .map(|(t, lat, height)| PathPoint {

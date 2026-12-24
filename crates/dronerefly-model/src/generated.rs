@@ -482,14 +482,14 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::{FlightData, FlightLog, Frames, LogMeta, RecordedBy, Series};
+    use crate::{Flight, FlightData, FrameData, LogMeta, RecordedBy, Values};
 
     /// A minute at 1 Hz, in the air from 5 s to 55 s, recorded by an app
     fn flight(
         series: Vec<(Channel, Vec<f32>)>,
         states: Vec<(Channel, Vec<StateValue>)>,
         t: Option<Vec<f64>>,
-    ) -> FlightLog {
+    ) -> Flight {
         let t = t.unwrap_or_else(|| (0..60).map(f64::from).collect());
         let frames = t.len();
         let mut states: BTreeMap<Channel, States> = states
@@ -505,21 +505,21 @@ mod tests {
         );
         let mut meta = LogMeta::default();
         meta.source.recorded_by = Some(RecordedBy::App);
-        FlightLog::new(FlightData::from_frames(
+        Flight::new(FlightData::from_frames(
             meta,
-            Frames {
+            FrameData {
                 series: series
                     .into_iter()
-                    .map(|(channel, values)| (channel, Series::F32(values)))
+                    .map(|(channel, values)| (channel, Values::F32(values)))
                     .collect(),
                 states,
                 t,
-                ..Frames::default()
+                ..FrameData::default()
             },
         ))
     }
 
-    fn generated(log: &FlightLog, kind: EventKind) -> Vec<(f64, String)> {
+    fn generated(log: &Flight, kind: EventKind) -> Vec<(f64, String)> {
         log.events()
             .iter()
             .filter(|e| e.kind == kind)

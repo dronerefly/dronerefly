@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use dronerefly_flight_views::panels::map::MapOverlays;
 use dronerefly_flight_views::panels::{Pane, View, ViewId};
-use dronerefly_model::{FlightLog, LogKind};
+use dronerefly_model::{Flight, LogKind};
 
 use default_tabs::DefaultTab;
 use file::{Panels, TabFile, WorkspaceFile};
@@ -518,7 +518,7 @@ impl Workspaces {
 
     /// Follows the open flight: another one opens the workspace of its kind of log, the app's or
     /// the last one chosen for it
-    pub fn set_flight(&mut self, flight: Option<&Arc<FlightLog>>) {
+    pub fn set_flight(&mut self, flight: Option<&Arc<Flight>>) {
         let flight = flight.map(|f| (Arc::as_ptr(f) as usize, LogKind::of(&f.meta)));
         if flight == self.flight {
             return;
@@ -887,15 +887,15 @@ mod tests {
     }
 
     /// A flight of a log of this format
-    fn flight(format: &str) -> Arc<FlightLog> {
-        use dronerefly_model::{FlightData, Frames, LogMeta};
+    fn flight(format: &str) -> Arc<Flight> {
+        use dronerefly_model::{FlightData, FrameData, LogMeta};
         let mut meta = LogMeta::default();
         meta.source.format = format.to_owned();
-        let frames = Frames {
+        let frames = FrameData {
             t: vec![0.0, 1.0],
-            ..Frames::default()
+            ..FrameData::default()
         };
-        Arc::new(FlightLog::new(FlightData::from_frames(meta, frames)))
+        Arc::new(Flight::new(FlightData::from_frames(meta, frames)))
     }
 
     fn saved_and_loaded(workspaces: &Workspaces) -> Workspaces {

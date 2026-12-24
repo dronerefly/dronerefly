@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use dronerefly_import::blackbox::BlackboxImporter;
 use dronerefly_import::{Confidence, ImportContext, Importer};
-use dronerefly_model::{Angle, Channel, FlightLog};
+use dronerefly_model::{Angle, Channel, Flight};
 use serde_json::json;
 
 #[test]
@@ -59,7 +59,7 @@ fn blackbox() {
         );
         check(log.has(Channel::MotorsOn), "no arming");
         check(log.meta.aircraft.firmware.is_some(), "no firmware");
-        let again = FlightLog::try_new(log.data()).unwrap();
+        let again = Flight::try_new(log.data()).unwrap();
         check(
             again.summary == log.summary,
             "other summary when built again",

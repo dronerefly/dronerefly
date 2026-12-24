@@ -4,13 +4,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use dronerefly_import::{importer_for, ImportContext};
-use dronerefly_model::FlightLog;
+use dronerefly_model::Flight;
 use dronerefly_session::{commands, Call, Caller, ErrorCode, Session};
 use pollster::block_on;
 use serde_json::{json, Value};
 
 /// The flight of a log of the fixtures
-fn flight(name: &str) -> Arc<FlightLog> {
+fn flight(name: &str) -> Arc<Flight> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures")
         .join(name);
@@ -261,25 +261,25 @@ fn the_journal_tells_what_changed_once() {
 
 /// The channels of the ground under the open flight, as the viewer makes them: 12 m above the
 /// ground at every frame, on a ground 3 m under the takeoff's
-fn ground(session: &Session) -> Arc<dronerefly_model::FlightLog> {
-    use dronerefly_model::{Channel, Derived, FlightData, FlightLog, Series, Stream};
+fn ground(session: &Session) -> Arc<dronerefly_model::Flight> {
+    use dronerefly_model::{Channel, Derived, Flight, FlightData, Stream, Values};
     let flight = session.flight().unwrap();
     let t = flight.timeline(Channel::Latitude).unwrap().t.clone();
     let frames = t.len();
     let series = [
         (
             Channel::Derived(Derived::HeightAboveGround),
-            Series::F32(vec![12.0; frames]),
+            Values::F32(vec![12.0; frames]),
         ),
         (
             Channel::Derived(Derived::GroundHeight),
-            Series::F32(vec![-3.0; frames]),
+            Values::F32(vec![-3.0; frames]),
         ),
     ];
     let mut data = FlightData::default();
     data.streams
         .push(Stream::sampled("ground", t, series.into_iter().collect()));
-    Arc::new(FlightLog::new(data))
+    Arc::new(Flight::new(data))
 }
 
 #[test]
@@ -312,7 +312,7 @@ fn the_ground_given_is_read_with_the_flight_until_it_closes() {
     assert!(session.ground().is_none());
     assert!(session.changes().ground);
     let mut other = open();
-    let short = Arc::new(dronerefly_model::FlightLog::new(
+    let short = Arc::new(dronerefly_model::Flight::new(
         dronerefly_model::FlightData::default(),
     ));
     assert!(!other.set_ground(short));

@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::cells::cell_health;
 use crate::performance::{efficiency, yaw_response};
-use crate::{BatteryChannel, BatteryId, BatteryInfo, Channel, FlightLog, Series};
+use crate::{BatteryChannel, BatteryId, BatteryInfo, Channel, Flight, Values};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Analysis {
@@ -81,7 +81,7 @@ pub struct CellTimes {
     pub weak_cell: Option<u8>,
 }
 
-impl FlightLog {
+impl Flight {
     pub fn analysis(&self) -> Analysis {
         let batteries = match self.meta.batteries.as_slice() {
             [] => vec![battery(self, None, true)],
@@ -93,7 +93,7 @@ impl FlightLog {
         };
         Analysis {
             max_altitude: self
-                .series(Channel::AltitudeMsl)
+                .values(Channel::AltitudeMsl)
                 .and_then(|s| fold(s, f64::max)),
             flight_modes: flight_modes(self),
             yaw_response: yaw_response(self).map(|yaw| Sides {
@@ -111,13 +111,13 @@ impl FlightLog {
 }
 
 /// What a battery went through: `first` takes the whole battery's channels its pack lacks
-pub fn battery(flight: &FlightLog, info: Option<&BatteryInfo>, first: bool) -> BatteryAnalysis {
+pub fn battery(flight: &Flight, info: Option<&BatteryInfo>, first: bool) -> BatteryAnalysis {
     let id = info.map_or(BatteryId::Total, |b| b.id);
     let series = |channel: BatteryChannel| {
-        let own = flight.series(Channel::Battery(id, channel));
+        let own = flight.values(Channel::Battery(id, channel));
         own.or_else(|| {
             let total = Channel::Battery(BatteryId::Total, channel);
-            first.then(|| flight.series(total)).flatten()
+            first.then(|| flight.values(total)).flatten()
         })
     };
     let ends = |channel| series(channel).and_then(ends);
@@ -131,7 +131,7 @@ pub fn battery(flight: &FlightLog, info: Option<&BatteryInfo>, first: bool) -> B
         .filter(|channel| {
             matches!(channel, Channel::Battery(b, BatteryChannel::CellVoltage(_)) if *b == id)
         })
-        .filter_map(|channel| fold(flight.series(channel)?, f64::min))
+        .filter_map(|channel| fold(flight.values(channel)?, f64::min))
         .reduce(f64::min)
         .or_else(|| first.then_some(flight.summary.lowest_cell_voltage).flatten());
     let cells = cell_health(flight, id).or_else(|| {
@@ -162,7 +162,7 @@ pub fn battery(flight: &FlightLog, info: Option<&BatteryInfo>, first: bool) -> B
     }
 }
 
-fn flight_modes(flight: &FlightLog) -> Vec<ModeTime> {
+fn flight_modes(flight: &Flight) -> Vec<ModeTime> {
     let Some(states) = flight.states(Channel::FlightMode) else {
         return Vec::new();
     };
@@ -182,42 +182,42 @@ fn flight_modes(flight: &FlightLog) -> Vec<ModeTime> {
 }
 
 /// The value a state channel ends the log with, none when it isn't known
-fn last_state(flight: &FlightLog, channel: Channel) -> Option<String> {
+fn last_state(flight: &Flight, channel: Channel) -> Option<String> {
     let value = flight.states(channel)?.at(flight.end())?;
     (value.label != "Unknown").then(|| value.label.clone())
 }
 
 /// The first and the last values that aren't missing
-fn ends(series: &Series) -> Option<[f64; 2]> {
+fn ends(series: &Values) -> Option<[f64; 2]> {
     let mut values = series.iter().filter(|v| !v.is_nan());
     let first = values.next()?;
     Some([first, values.last().unwrap_or(first)])
 }
 
 /// Folds the values that aren't missing
-fn fold(series: &Series, f: fn(f64, f64) -> f64) -> Option<f64> {
+fn fold(series: &Values, f: fn(f64, f64) -> f64) -> Option<f64> {
     series.iter().filter(|v| !v.is_nan()).reduce(f)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{FlightData, Frames, LogMeta};
+    use crate::{FlightData, FrameData, LogMeta};
 
     #[test]
     fn a_battery_without_packs_is_the_whole_battery() {
         let charge = Channel::Battery(BatteryId::Total, BatteryChannel::ChargeLevel);
         let capacity = Channel::Battery(BatteryId::Total, BatteryChannel::RemainingCapacity);
-        let frames = Frames {
+        let frames = FrameData {
             t: vec![0.0, 1.0, 2.0],
             series: [
-                (charge, Series::F32(vec![f32::NAN, 90.0, 80.0])),
-                (capacity, Series::F32(vec![3000.0, 2900.0, 2700.0])),
+                (charge, Values::F32(vec![f32::NAN, 90.0, 80.0])),
+                (capacity, Values::F32(vec![3000.0, 2900.0, 2700.0])),
             ]
             .into(),
-            ..Frames::default()
+            ..FrameData::default()
         };
-        let flight = FlightLog::new(FlightData::from_frames(LogMeta::default(), frames));
+        let flight = Flight::new(FlightData::from_frames(LogMeta::default(), frames));
         let analysis = flight.analysis();
         let [battery] = analysis.batteries.as_slice() else {
             panic!("one battery");

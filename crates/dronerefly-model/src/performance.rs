@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use serde::Serialize;
 
-use crate::{Angle, BatteryChannel, BatteryId, Channel, FlightLog, Phase, Series, Stick, Timeline};
+use crate::{Angle, BatteryChannel, BatteryId, Channel, Flight, Phase, Stick, Timeline, Values};
 
 /// How fast the heading followed the yaw stick, one side then the other
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -66,7 +66,7 @@ pub const ANSWER: f64 = 2.0;
 pub const MIN_CHARGE: f64 = 10.0;
 
 /// How fast the heading followed the yaw stick in the air, none without a turn from the center
-pub fn yaw_response(flight: &FlightLog) -> Option<YawResponse> {
+pub fn yaw_response(flight: &Flight) -> Option<YawResponse> {
     let (stick, heading) = (Channel::Stick(Stick::Yaw), Channel::Attitude(Angle::Yaw));
     // At the records of the faster of the two
     let s = flight.streams.fastest(&[stick, heading])?;
@@ -158,10 +158,10 @@ pub fn yaw_response(flight: &FlightLog) -> Option<YawResponse> {
 
 /// How long and how far a full charge would have carried the aircraft at the pace of the flight,
 /// none under [`MIN_CHARGE`] used in the air
-pub fn efficiency(flight: &FlightLog) -> Option<Efficiency> {
+pub fn efficiency(flight: &Flight) -> Option<Efficiency> {
     // The packs' charge when the log has it: the whole battery's of some aircraft with two packs
     // jumps from one pack's to the other's
-    let packs: Vec<(&Timeline, &Series)> = flight
+    let packs: Vec<(&Timeline, &Values)> = flight
         .channels()
         .filter(|channel| {
             matches!(
@@ -185,7 +185,7 @@ pub fn efficiency(flight: &FlightLog) -> Option<Efficiency> {
     for span in in_air(flight) {
         // The values the nearest the takeoff and the landing on the ground, else in the air: the
         // charge level of some batteries sags under load and comes back up on the ground
-        let known = |(timeline, series): (&Timeline, &Series)| {
+        let known = |(timeline, series): (&Timeline, &Values)| {
             let frames = timeline.len();
             if frames == 0 {
                 return None;
@@ -222,7 +222,7 @@ pub fn efficiency(flight: &FlightLog) -> Option<Efficiency> {
 }
 
 /// The spans of time in the air, the return home included
-pub(crate) fn in_air(flight: &FlightLog) -> Vec<Range<f64>> {
+pub(crate) fn in_air(flight: &Flight) -> Vec<Range<f64>> {
     let mut spans: Vec<Range<f64>> = Vec::new();
     let Some(phases) = flight.states(Channel::Phase) else {
         return spans;
@@ -242,23 +242,23 @@ pub(crate) fn in_air(flight: &FlightLog) -> Vec<Range<f64>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{FlightData, Frames, LogMeta, StateValue, States};
+    use crate::{FlightData, FrameData, LogMeta, StateValue, States};
 
     /// A minute at 10 Hz, in the air from 5 s to 55 s
-    fn flight(series: Vec<(Channel, Vec<f32>)>) -> FlightLog {
+    fn flight(series: Vec<(Channel, Vec<f32>)>) -> Flight {
         let frames = 600;
         let t: Vec<f64> = (0..frames).map(|i| i as f64 / 10.0).collect();
         let on_ground = (0..frames).map(|i| StateValue::bool(!(50..550).contains(&i)));
-        let frames = Frames {
+        let frames = FrameData {
             states: [(Channel::OnGround, States::from_frames(&t, on_ground))].into(),
             t,
             series: series
                 .into_iter()
-                .map(|(channel, values)| (channel, Series::F32(values)))
+                .map(|(channel, values)| (channel, Values::F32(values)))
                 .collect(),
-            ..Frames::default()
+            ..FrameData::default()
         };
-        FlightLog::new(FlightData::from_frames(LogMeta::default(), frames))
+        Flight::new(FlightData::from_frames(LogMeta::default(), frames))
     }
 
     #[test]

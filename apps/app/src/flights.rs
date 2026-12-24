@@ -4,15 +4,15 @@
 use std::sync::Arc;
 
 use dronerefly_flight_log::{
-    find_local_time, needs_local_time, ErrorCode, Export, Format, KeychainProvider, OpenOptions,
-    Source, TimeZones,
+    find_local_time, needs_local_time, ErrorCode, Export, ExportFlight, Format, KeychainProvider,
+    OpenOptions, Source, TimeZones,
 };
-use dronerefly_model::FlightLog;
+use dronerefly_model::Flight;
 use dronerefly_session::Channels;
 
 /// What opening a log gave
 pub enum Opened {
-    Flight(Arc<FlightLog>),
+    Flight(Arc<Flight>),
     /// It is encrypted, and its keys couldn't be had: why, or none without a key to ask them with
     Waiting(Option<String>),
 }
@@ -33,8 +33,7 @@ pub async fn open(source: &Source, keychains: &dyn KeychainProvider) -> Result<O
         ..OpenOptions::default()
     };
     match dronerefly_flight_log::open_with(source.bytes.clone(), options, keychains).await {
-        Ok(flight) => {
-            let mut flight = flight.into_log();
+        Ok(mut flight) => {
             if needs_local_time(&flight) {
                 if let Some(zones) = time_zones().await {
                     find_local_time(&mut flight, zones);
@@ -55,8 +54,8 @@ pub async fn open(source: &Source, keychains: &dyn KeychainProvider) -> Result<O
 /// channels are in the CSV with the flight's, once its tiles came.
 pub fn export(
     export: &Export,
-    flight: &FlightLog,
-    ground: Option<&FlightLog>,
+    flight: &Flight,
+    ground: Option<&Flight>,
 ) -> Result<Vec<u8>, String> {
     let merged = ground
         .filter(|_| export.format == Format::Csv)
@@ -67,7 +66,8 @@ pub fn export(
             }
             .merged()
         });
-    dronerefly_flight_log::export(export, merged.as_ref().unwrap_or(flight)).map_err(|e| e.message)
+    let flight = merged.as_ref().unwrap_or(flight);
+    flight.export(export.clone()).map_err(|e| e.message)
 }
 
 /// The map of the time zones, in the app
@@ -101,7 +101,7 @@ async fn time_zones() -> Option<&'static TimeZones> {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use dronerefly_flight_log::NoKeychains;
-    use dronerefly_model::{Channel, Derived, FlightData, Series, Stream};
+    use dronerefly_model::{Channel, Derived, FlightData, Stream, Values};
     use pollster::block_on;
 
     use super::*;
@@ -113,7 +113,7 @@ mod tests {
         block_on(crate::platform::files::read(path)).unwrap()
     }
 
-    fn spark() -> Arc<FlightLog> {
+    fn spark() -> Arc<Flight> {
         match block_on(open(&fixture("v11_spark.txt"), &NoKeychains)).unwrap() {
             Opened::Flight(flight) => flight,
             Opened::Waiting(_) => panic!("this log isn't encrypted"),
@@ -154,14 +154,14 @@ mod tests {
         let above = Channel::Derived(Derived::HeightAboveGround);
         // On the flight's positions, as the ground is made
         let t = flight.timeline(Channel::Latitude).unwrap().t.clone();
-        let heights = Series::F32(vec![12.0; t.len()]);
+        let heights = Values::F32(vec![12.0; t.len()]);
         let mut data = FlightData::default();
         data.streams.push(Stream::sampled(
             "ground",
             t,
             [(above, heights)].into_iter().collect(),
         ));
-        let ground = FlightLog::new(data);
+        let ground = Flight::new(data);
         let columns = |asked: &Export, ground| -> Vec<String> {
             let csv = String::from_utf8(export(asked, &flight, ground).unwrap()).unwrap();
             let header = csv.lines().next().unwrap();

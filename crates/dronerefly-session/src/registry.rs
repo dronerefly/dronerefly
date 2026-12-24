@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use dronerefly_format::FileError;
 use dronerefly_model::table::reduce;
-use dronerefly_model::{Channel, ChannelKind, Event, EventFilter, EventKind, FlightLog, Phase};
+use dronerefly_model::{Channel, ChannelKind, Event, EventFilter, EventKind, Flight, Phase};
 use serde_json::{json, Value};
 
 use crate::params::{integer, number, required_number, required_string, string};
@@ -343,7 +343,7 @@ fn kind_id(kind: EventKind) -> &'static str {
         .map_or("other", |(id, _)| id)
 }
 
-fn flight(session: &Session) -> &Arc<FlightLog> {
+fn flight(session: &Session) -> &Arc<Flight> {
     session
         .flight()
         .expect("checked by the availability of the command")
@@ -434,7 +434,7 @@ fn channel_values(session: &mut Session, call: &Call) -> Result<Value, CommandEr
     let log = channels(session);
     let id = required_string(&call.params, "channel")?;
     let channel = find_channel(log, id)?;
-    let Some(series) = log.series(channel) else {
+    let Some(series) = log.values(channel) else {
         return Err(CommandError::new(
             ErrorCode::InvalidParams,
             match channel.info().kind {
@@ -480,7 +480,7 @@ fn telemetry_at(session: &mut Session, call: &Call) -> Result<Value, CommandErro
     let log = all.flight;
     let values: serde_json::Map<String, Value> = all
         .channels()
-        .filter(|channel| all.series(*channel).is_some())
+        .filter(|channel| all.values(*channel).is_some())
         .map(|channel| (channel.id(), json!(all.value_at(channel, t))))
         .collect();
     let states: serde_json::Map<String, Value> = log

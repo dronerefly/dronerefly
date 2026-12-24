@@ -9,8 +9,8 @@ use std::sync::Arc;
 use dronerefly_model::cells::cell_health;
 use dronerefly_model::performance::{efficiency, yaw_response, Turns};
 use dronerefly_model::{
-    alerts, analysis, BatteryChannel, BatteryId, BatteryInfo, Channel, Device, FlightLog, Quantity,
-    Series,
+    alerts, analysis, BatteryChannel, BatteryId, BatteryInfo, Channel, Device, Flight, Quantity,
+    Values,
 };
 use dronerefly_session::Channels;
 use egui::{vec2, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
@@ -168,7 +168,7 @@ fn tiles(channels: Channels, units: Units) -> Vec<(&'static str, String)> {
         format!("{} {unit}", widgets::number(value, 2))
     };
     let max_altitude = channels
-        .series(Channel::AltitudeMsl)
+        .values(Channel::AltitudeMsl)
         .and_then(|s| fold(s, f64::max));
     [
         ("Duration", Some(clock(summary.duration))),
@@ -389,7 +389,7 @@ fn copy_button(ui: &mut Ui, value_rect: Rect, name: &str, value: &str) {
     response.on_hover_text(if done { "Copied" } else { &label });
 }
 
-fn sections(flight: &FlightLog, units: Units, hide_serials: bool) -> Vec<Section> {
+fn sections(flight: &Flight, units: Units, hide_serials: bool) -> Vec<Section> {
     let serial = |serial: &Option<String>| shown_serial(serial.as_deref(), hide_serials);
     let summary = &flight.summary;
     let meta = &flight.meta;
@@ -553,7 +553,7 @@ fn sections(flight: &FlightLog, units: Units, hide_serials: bool) -> Vec<Section
 
 /// A battery's charge as a bar, then what it went through during the flight and what it is
 fn battery_section(
-    flight: &FlightLog,
+    flight: &Flight,
     title: &str,
     battery: Option<&BatteryInfo>,
     first: bool,
@@ -563,10 +563,10 @@ fn battery_section(
     let id = battery.map_or(BatteryId::Total, |b| b.id);
     // A channel of the battery, or the total's for the first when the pack has none
     let series = |channel: BatteryChannel| {
-        let own = flight.series(Channel::Battery(id, channel));
+        let own = flight.values(Channel::Battery(id, channel));
         own.or_else(|| {
             first
-                .then(|| flight.series(Channel::Battery(BatteryId::Total, channel)))
+                .then(|| flight.values(Channel::Battery(BatteryId::Total, channel)))
                 .flatten()
         })
     };
@@ -758,16 +758,16 @@ fn duration(seconds: f64) -> String {
 }
 
 /// The value a state channel ends the log with, none when it isn't known
-fn last_state(flight: &FlightLog, channel: Channel) -> Option<String> {
+fn last_state(flight: &Flight, channel: Channel) -> Option<String> {
     let value = flight.states(channel)?.at(flight.end())?;
     (value.label != "Unknown").then(|| value.label.clone())
 }
 
 /// The latitude and the longitude the log ends with: where to search for an aircraft that didn't
 /// come back
-fn last_position(flight: &FlightLog) -> Option<[f64; 2]> {
-    let latitude = flight.series(Channel::Latitude)?;
-    let longitude = flight.series_on(Channel::Longitude, Channel::Latitude)?;
+fn last_position(flight: &Flight) -> Option<[f64; 2]> {
+    let latitude = flight.values(Channel::Latitude)?;
+    let longitude = flight.values_on(Channel::Longitude, Channel::Latitude)?;
     (0..latitude.len())
         .rev()
         .map(|i| [latitude.get(i), longitude.get(i)])
@@ -775,14 +775,14 @@ fn last_position(flight: &FlightLog) -> Option<[f64; 2]> {
 }
 
 /// The first and the last values that aren't missing
-fn ends(series: &Series) -> Option<[f64; 2]> {
+fn ends(series: &Values) -> Option<[f64; 2]> {
     let mut values = series.iter().filter(|v| !v.is_nan());
     let first = values.next()?;
     Some([first, values.last().unwrap_or(first)])
 }
 
 /// Folds the values that aren't missing
-fn fold(series: &Series, f: fn(f64, f64) -> f64) -> Option<f64> {
+fn fold(series: &Values, f: fn(f64, f64) -> f64) -> Option<f64> {
     series.iter().filter(|v| !v.is_nan()).reduce(f)
 }
 
@@ -831,19 +831,19 @@ mod tests {
 
     #[test]
     fn the_last_position_is_the_last_one_known() {
-        use dronerefly_model::{FlightData, Frames, LogMeta, Series};
+        use dronerefly_model::{FlightData, FrameData, LogMeta, Values};
 
         let flight = |latitude, longitude| {
-            FlightLog::new(FlightData::from_frames(
+            Flight::new(FlightData::from_frames(
                 LogMeta::default(),
-                Frames {
+                FrameData {
                     t: vec![0.0, 1.0, 2.0],
                     series: [
-                        (Channel::Latitude, Series::F64(latitude)),
-                        (Channel::Longitude, Series::F64(longitude)),
+                        (Channel::Latitude, Values::F64(latitude)),
+                        (Channel::Longitude, Values::F64(longitude)),
                     ]
                     .into(),
-                    ..Frames::default()
+                    ..FrameData::default()
                 },
             ))
         };
@@ -860,16 +860,16 @@ mod tests {
 
     #[test]
     fn a_cell_deviation_in_the_charts_zones_takes_their_color() {
-        use dronerefly_model::{FlightData, Frames, LogMeta, Series};
+        use dronerefly_model::{FlightData, FrameData, LogMeta, Values};
 
         let color = |most: f32| {
             let channel = Channel::Battery(BatteryId::Total, BatteryChannel::CellImbalance);
-            let flight = FlightLog::new(FlightData::from_frames(
+            let flight = Flight::new(FlightData::from_frames(
                 LogMeta::default(),
-                Frames {
+                FrameData {
                     t: vec![0.0, 1.0],
-                    series: [(channel, Series::F32(vec![0.02, most]))].into(),
-                    ..Frames::default()
+                    series: [(channel, Values::F32(vec![0.02, most]))].into(),
+                    ..FrameData::default()
                 },
             ));
             let section = battery_section(&flight, "Battery", None, true, Units::default(), false);
@@ -883,30 +883,30 @@ mod tests {
 
     #[test]
     fn a_battery_among_the_others_is_its_charge_and_what_calls_for_attention() {
-        use dronerefly_model::{FlightData, Frames, LogMeta, Series};
+        use dronerefly_model::{FlightData, FrameData, LogMeta, Values};
 
         let rows = |most: f32| {
             let battery = |channel| Channel::Battery(BatteryId::Total, channel);
-            let flight = FlightLog::new(FlightData::from_frames(
+            let flight = Flight::new(FlightData::from_frames(
                 LogMeta::default(),
-                Frames {
+                FrameData {
                     t: vec![0.0, 1.0],
                     series: [
                         (
                             battery(BatteryChannel::ChargeLevel),
-                            Series::F32(vec![90.0, 60.0]),
+                            Values::F32(vec![90.0, 60.0]),
                         ),
                         (
                             battery(BatteryChannel::Voltage),
-                            Series::F32(vec![15.2, 14.8]),
+                            Values::F32(vec![15.2, 14.8]),
                         ),
                         (
                             battery(BatteryChannel::CellImbalance),
-                            Series::F32(vec![0.02, most]),
+                            Values::F32(vec![0.02, most]),
                         ),
                     ]
                     .into(),
-                    ..Frames::default()
+                    ..FrameData::default()
                 },
             ));
             let whole = battery_section(&flight, "Battery", None, true, Units::default(), false);

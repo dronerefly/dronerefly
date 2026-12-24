@@ -3,7 +3,9 @@
 //! JavaScript, made of this crate, which the app and the CLI use too.
 //!
 //! ```
-//! use dronerefly_flight_log::{open, Channel, Export, Format, FramesOptions, OpenOptions};
+//! use dronerefly_flight_log::{
+//!     open, Channel, Export, ExportFlight, Format, FramesOptions, OpenOptions,
+//! };
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! # let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/v11_spark.txt");
@@ -36,10 +38,7 @@
 //! ([`TimeZones`]): in the program with the feature `time-zones-bundled`, else given.
 
 use std::fmt;
-use std::ops::Deref;
-use std::sync::Arc;
 
-mod frames;
 mod log_format;
 
 use dronerefly_format::FileError;
@@ -50,9 +49,9 @@ pub use dronerefly_model as model;
 pub use dronerefly_model::analysis::Analysis;
 pub use dronerefly_model::json;
 pub use dronerefly_model::{
-    Channel, ChannelInfo, ChannelKind, Event, EventKind, FlightLog, LogMeta, Severity, Summary,
+    Channel, ChannelInfo, ChannelKind, Column, Event, EventKind, Flight, Frame, Frames,
+    FramesOptions, LogMeta, OptionsError, Series, SeriesOptions, SeriesSet, Severity, Summary,
 };
-pub use frames::{Column, Frame, Frames, FramesOptions, Series, SeriesOptions, SeriesSet};
 pub use log_format::LogFormat;
 
 pub use dronerefly_export::{Export, ExportError, Format};
@@ -204,7 +203,7 @@ impl Log {
 
     /// The flight of the log, with the hash of its file, or that of the log a flight file was made
     /// from. Its local time is found apart: see [`find_local_time`].
-    pub fn import(&self, keychains: Option<Keychains>) -> Result<FlightLog, Error> {
+    pub fn import(&self, keychains: Option<Keychains>) -> Result<Flight, Error> {
         let ctx = ImportContext { keychains };
         let mut flight = self
             .importer
@@ -263,7 +262,7 @@ impl OpenOptions<'_> {
         if let Some(zones) = zones {
             find_local_time(&mut flight, zones);
         }
-        Ok(Flight(flight))
+        Ok(flight)
     }
 }
 
@@ -304,89 +303,25 @@ pub fn log_id(bytes: &[u8]) -> String {
     made_from.unwrap_or_else(|| sha256(bytes))
 }
 
-/// A flight read: all of [`FlightLog`], as its `meta`, its `summary`, its channels and its events,
-/// and its values in rows, in series and in files
-#[derive(Debug, Clone)]
-pub struct Flight(FlightLog);
-
-impl Flight {
-    /// A channel by its id, as in a flight file: one of the flight, its own ones included, or one
-    /// of the format it doesn't have
-    pub fn channel(&self, id: &str) -> Option<Channel> {
-        let own = self.channels().find(|channel| channel.id() == id);
-        own.or_else(|| Channel::from_id(id))
-    }
-
-    /// A row per step of time with the value of each channel then, or the records of a stream
-    pub fn frames(&self, options: &FramesOptions) -> Result<Frames, Error> {
-        frames::frames(self, options)
-    }
-
-    /// The times and the values of a channel of numbers, for a chart
-    pub fn series(&self, channel: Channel, options: &SeriesOptions) -> Result<Series, Error> {
-        frames::series(self, channel, options)
-    }
-
-    /// Several channels of numbers at the same times, for the curves of one chart. Without a rate,
-    /// those of the log when one stream recorded them all, else 10 a second. `points` keeps the
-    /// lowest and the highest value of each channel
-    pub fn series_of(
-        &self,
-        channels: &[Channel],
-        options: &SeriesOptions,
-    ) -> Result<SeriesSet, Error> {
-        frames::series_of(self, channels, options)
-    }
-
+/// The files of a flight: `flight.export(Format::Gpx)`
+pub trait ExportFlight {
     /// The bytes of a file of the flight: of a [`Format`], or as an [`Export`] tells
-    pub fn export(&self, to: impl Into<Export>) -> Result<Vec<u8>, Error> {
-        export(&to.into(), self)
-    }
+    fn export(&self, to: impl Into<Export>) -> Result<Vec<u8>, Error>;
+}
 
-    /// Finds its local time once open, for a caller that loads the map only for a flight that needs
-    /// it: see [`needs_local_time`]
-    pub fn find_local_time(&mut self, zones: &TimeZones) {
-        find_local_time(&mut self.0, zones);
-    }
-
-    pub fn into_log(self) -> FlightLog {
-        self.0
+impl ExportFlight for Flight {
+    fn export(&self, to: impl Into<Export>) -> Result<Vec<u8>, Error> {
+        to.into().content(self).map_err(|error| {
+            let message = format!("The export failed: {error}.");
+            Error::new(ErrorCode::ExportFailed, message)
+        })
     }
 }
 
-impl From<Flight> for FlightLog {
-    fn from(flight: Flight) -> Self {
-        flight.0
+impl From<OptionsError> for Error {
+    fn from(error: OptionsError) -> Self {
+        Error::new(ErrorCode::InvalidOptions, error.to_string())
     }
-}
-
-/// For the views, which share it: `viewer.open(flight)`
-impl From<Flight> for Arc<FlightLog> {
-    fn from(flight: Flight) -> Self {
-        Arc::new(flight.0)
-    }
-}
-
-impl From<FlightLog> for Flight {
-    fn from(flight: FlightLog) -> Self {
-        Flight(flight)
-    }
-}
-
-impl Deref for Flight {
-    type Target = FlightLog;
-
-    fn deref(&self) -> &FlightLog {
-        &self.0
-    }
-}
-
-/// A flight as a file of another format
-pub fn export(export: &Export, flight: &FlightLog) -> Result<Vec<u8>, Error> {
-    export.content(flight).map_err(|error| {
-        let message = format!("The export failed: {error}.");
-        Error::new(ErrorCode::ExportFailed, message)
-    })
 }
 
 #[cfg(test)]

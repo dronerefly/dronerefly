@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::{Channel, ChannelKind, Event, Media, Report, Series, States, Timeline};
+use crate::{Channel, ChannelKind, Event, Media, Report, States, Timeline, Values};
 
 /// Records of channels at their own times
 #[derive(Debug, Clone, PartialEq)]
@@ -29,7 +29,7 @@ pub enum StreamData {
     /// Channels recorded together, one value per record each
     Sampled {
         timeline: Timeline,
-        series: BTreeMap<Channel, Series>,
+        series: BTreeMap<Channel, Values>,
     },
     /// The changes of one state channel
     State { channel: Channel, states: States },
@@ -42,7 +42,7 @@ impl Stream {
     pub fn sampled(
         name: impl Into<String>,
         t: Vec<f64>,
-        series: BTreeMap<Channel, Series>,
+        series: BTreeMap<Channel, Values>,
     ) -> Self {
         Stream {
             name: name.into(),
@@ -116,7 +116,7 @@ impl Stream {
     }
 
     /// The channels of a sampled stream
-    pub fn series(&self) -> Option<&BTreeMap<Channel, Series>> {
+    pub fn series(&self) -> Option<&BTreeMap<Channel, Values>> {
         match &self.data {
             StreamData::Sampled { series, .. } => Some(series),
             _ => None,

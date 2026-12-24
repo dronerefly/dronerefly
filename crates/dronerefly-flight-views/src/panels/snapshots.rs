@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::{Arc, Weak};
 
-use dronerefly_model::{FlightLog, Media, MediaTime};
+use dronerefly_model::{Flight, Media, MediaTime};
 use dronerefly_session::Call;
 use egui::{
     pos2, vec2, Align2, Color32, ColorImage, CornerRadius, Key, Modifiers, Rect, Sense, Stroke,
@@ -55,7 +55,7 @@ enum Picture {
 
 /// Whose image was decoded, and for which size
 struct Decoded {
-    flight: Weak<FlightLog>,
+    flight: Weak<Flight>,
     index: usize,
     size: u32,
     image: Option<ColorImage>,
@@ -64,7 +64,7 @@ struct Decoded {
 /// What the panels of the images share: the images decoded, and the one shown large
 pub struct SnapshotsView {
     /// The flight they are of
-    flight: Weak<FlightLog>,
+    flight: Weak<Flight>,
     small: HashMap<usize, Picture>,
     /// The one shown large, by its index
     enlarged: Option<usize>,
@@ -92,13 +92,13 @@ impl SnapshotsView {
     }
 
     /// Shows an image large, by its place in the panel
-    pub fn enlarge(&mut self, flight: &Arc<FlightLog>, place: usize) {
+    pub fn enlarge(&mut self, flight: &Arc<Flight>, place: usize) {
         self.follow(flight);
         self.enlarged = order(flight.media()).get(place).copied();
     }
 
     /// Lets go of the images of another flight
-    fn follow(&mut self, flight: &Arc<FlightLog>) {
+    fn follow(&mut self, flight: &Arc<Flight>) {
         let weak = Arc::downgrade(flight);
         if !self.flight.ptr_eq(&weak) {
             self.flight = weak;
@@ -152,13 +152,7 @@ impl SnapshotsView {
     }
 
     /// The images of the flight in a grid
-    pub fn ui(
-        &mut self,
-        ui: &mut Ui,
-        flight: &Arc<FlightLog>,
-        playhead: f64,
-        calls: &mut Vec<Call>,
-    ) {
+    pub fn ui(&mut self, ui: &mut Ui, flight: &Arc<Flight>, playhead: f64, calls: &mut Vec<Call>) {
         self.follow(flight);
         self.poll(ui.ctx());
         let media = flight.media();
@@ -301,7 +295,7 @@ impl SnapshotsView {
     }
 
     /// The image taken at a time, by the pointer: over its pinhole on the map
-    pub fn preview(&mut self, ui: &Ui, flight: &Arc<FlightLog>, t: f64) {
+    pub fn preview(&mut self, ui: &Ui, flight: &Arc<Flight>, t: f64) {
         self.follow(flight);
         self.poll(ui.ctx());
         let mut images = flight.media().iter().enumerate();
@@ -338,7 +332,7 @@ impl SnapshotsView {
 
     /// The arrows go from an image to the next while one is shown large, rather than along the
     /// flight
-    pub fn shortcuts(&mut self, ctx: &egui::Context, flight: &Arc<FlightLog>) {
+    pub fn shortcuts(&mut self, ctx: &egui::Context, flight: &Arc<Flight>) {
         self.follow(flight);
         if self.enlarged.is_none() {
             return;
@@ -363,7 +357,7 @@ impl SnapshotsView {
     pub fn enlarged(
         &mut self,
         ctx: &egui::Context,
-        flight: &Arc<FlightLog>,
+        flight: &Arc<Flight>,
         export: bool,
     ) -> Option<Save> {
         self.follow(flight);
@@ -580,12 +574,12 @@ mod tests {
     }
 
     /// A flight of 100 s with an image at 10 s, one at 20 s and one whose time is unknown
-    fn flight() -> Arc<FlightLog> {
-        use dronerefly_model::{Channel, FlightData, Frames, LogMeta, Series};
-        let frames = Frames {
+    fn flight() -> Arc<Flight> {
+        use dronerefly_model::{Channel, FlightData, FrameData, LogMeta, Values};
+        let frames = FrameData {
             t: vec![0.0, 100.0],
-            series: [(Channel::HeightAboveTakeoff, Series::F32(vec![0.0, 1.0]))].into(),
-            ..Frames::default()
+            series: [(Channel::HeightAboveTakeoff, Values::F32(vec![0.0, 1.0]))].into(),
+            ..FrameData::default()
         };
         let mut data = FlightData::from_frames(LogMeta::default(), frames);
         data.push_media(vec![
@@ -593,7 +587,7 @@ mod tests {
             image(20.0, MediaTime::Taken),
             image(90.0, MediaTime::Written),
         ]);
-        Arc::new(FlightLog::new(data))
+        Arc::new(Flight::new(data))
     }
 
     /// The times a click at a point asks for, and the image it shows large

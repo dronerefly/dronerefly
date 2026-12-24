@@ -1,7 +1,7 @@
 //! A flight whose values keep what a sensor can tell, and no more: the rest of their digits is
 //! noise, which takes most of the room in a file.
 
-use crate::{Channel, FlightLog, Quantity, Series, StreamData};
+use crate::{Channel, Flight, Quantity, StreamData, Values};
 
 /// How finely the values of a channel are kept, in its unit: none for those kept as they are,
 /// the counts, already whole, and the channels whose measure isn't known.
@@ -40,10 +40,10 @@ fn round(value: f64, power: f64, wraps: bool) -> f64 {
     rounded + 0.0
 }
 
-impl FlightLog {
+impl Flight {
     /// The flight with its sampled values rounded to the precision of the sensors, for a smaller
     /// file, and what is computed worked out again from them. Its source tells it is rounded.
-    pub fn rounded(&self) -> FlightLog {
+    pub fn rounded(&self) -> Flight {
         let mut data = self.data();
         for stream in &mut data.streams {
             let StreamData::Sampled { series, .. } = &mut stream.data else {
@@ -56,12 +56,12 @@ impl FlightLog {
                 let power = step.log2().floor().exp2();
                 let wraps = channel.info().wraps;
                 match series {
-                    Series::F32(values) => {
+                    Values::F32(values) => {
                         for value in values {
                             *value = round(f64::from(*value), power, wraps) as f32;
                         }
                     }
-                    Series::F64(values) => {
+                    Values::F64(values) => {
                         for value in values {
                             *value = round(*value, power, wraps);
                         }
@@ -70,7 +70,7 @@ impl FlightLog {
             }
         }
         data.meta.source.rounded = true;
-        FlightLog::new(data)
+        Flight::new(data)
     }
 }
 
@@ -79,7 +79,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::{Angle, ChannelKind, FlightData, Frames, LogMeta};
+    use crate::{Angle, ChannelKind, FlightData, FrameData, LogMeta};
 
     #[test]
     fn values_are_kept_to_the_precision_of_their_sensor() {
@@ -88,34 +88,34 @@ mod tests {
         let series = BTreeMap::from([
             (
                 Channel::Latitude,
-                Series::F64(vec![45.899_234_567_891, 45.9]),
+                Values::F64(vec![45.899_234_567_891, 45.9]),
             ),
             (
                 Channel::HeightAboveTakeoff,
-                Series::F32(vec![12.345_678, f32::NAN]),
+                Values::F32(vec![12.345_678, f32::NAN]),
             ),
             (
                 Channel::DirectionOfTravel,
-                Series::F32(vec![359.999, -0.001]),
+                Values::F32(vec![359.999, -0.001]),
             ),
             (
                 Channel::Attitude(Angle::Yaw),
-                Series::F32(vec![-179.123, 90.0]),
+                Values::F32(vec![-179.123, 90.0]),
             ),
-            (Channel::Satellites, Series::F32(vec![17.0, 18.0])),
-            (custom, Series::F32(vec![0.000_012, 0.0])),
+            (Channel::Satellites, Values::F32(vec![17.0, 18.0])),
+            (custom, Values::F32(vec![0.000_012, 0.0])),
         ]);
-        let frames = Frames {
+        let frames = FrameData {
             t: vec![0.0, 1.0],
             series,
-            ..Frames::default()
+            ..FrameData::default()
         };
-        let flight = FlightLog::new(FlightData::from_frames(LogMeta::default(), frames));
+        let flight = Flight::new(FlightData::from_frames(LogMeta::default(), frames));
         assert!(!flight.meta.source.rounded);
         let rounded = flight.rounded();
         assert!(rounded.meta.source.rounded);
 
-        let get = |channel, i| rounded.series(channel).unwrap().get(i);
+        let get = |channel, i| rounded.values(channel).unwrap().get(i);
         let error = (get(Channel::Latitude, 0) - 45.899_234_567_891).abs();
         assert!(error > 0.0 && error <= 0.5e-8, "{error}");
         let height = get(Channel::HeightAboveTakeoff, 0);
@@ -127,8 +127,8 @@ mod tests {
         assert_eq!(get(custom, 0), f64::from(0.000_012_f32));
         // Once rounded, nothing changes any more
         assert_eq!(
-            rounded.rounded().series(Channel::Latitude),
-            rounded.series(Channel::Latitude)
+            rounded.rounded().values(Channel::Latitude),
+            rounded.values(Channel::Latitude)
         );
     }
 }

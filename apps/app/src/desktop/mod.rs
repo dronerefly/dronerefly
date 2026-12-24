@@ -11,7 +11,7 @@ use dronerefly_flight_log::Format;
 use dronerefly_flight_views::theme;
 use dronerefly_flight_views::ui::icons::Icon;
 use dronerefly_flight_views::ui::widgets;
-use dronerefly_model::FlightLog;
+use dronerefly_model::Flight;
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, Vec2};
 
 use crate::app::ViewerApp;
@@ -185,7 +185,7 @@ fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
 
 /// The app's mark and its name, and under them its menu: open a log, export the open one, the
 /// settings, about the app. Not on macOS, where the menu bar has them.
-fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&FlightLog>) {
+fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&Flight>) {
     const PAD: f32 = 6.0;
     const MARK: f32 = 22.0;
     const CHEVRON: f32 = 7.0;
@@ -300,7 +300,7 @@ enum MenuAction {
 
 /// The open flight's name, then its date, at the middle of `rect`: the date goes first where they
 /// don't fit, then the name
-fn flight_title(ui: &mut Ui, rect: Rect, flight: &FlightLog) {
+fn flight_title(ui: &mut Ui, rect: Rect, flight: &Flight) {
     const GAP: f32 = 10.0;
     let size = |text: &str, font: egui::FontId| {
         ui.painter()

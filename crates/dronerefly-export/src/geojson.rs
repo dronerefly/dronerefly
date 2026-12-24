@@ -2,11 +2,11 @@
 //! `coordTimes`, the convention of the GPX and KML converters
 
 use chrono::SecondsFormat;
-use dronerefly_model::FlightLog;
+use dronerefly_model::Flight;
 use geojson::{Feature, GeoJson, Geometry, GeometryValue, JsonObject, JsonValue, Position};
 
 /// The feature of the positions of the flight, with `properties` and the times of the positions
-pub fn geojson(flight: &FlightLog, mut properties: JsonObject) -> GeoJson {
+pub fn geojson(flight: &Flight, mut properties: JsonObject) -> GeoJson {
     let points = flight.track();
 
     let coordinates: Vec<Position> = points
@@ -56,7 +56,7 @@ pub fn leave_out_serials(properties: &mut JsonObject) {
 /// What the model knows of the flight, in the property names of the DJI logs' details where they
 /// have one: the aircraft, the place, the start, the duration and the maximums. A value the log
 /// leaves out is null.
-pub fn properties(flight: &FlightLog) -> JsonObject {
+pub fn properties(flight: &Flight) -> JsonObject {
     let meta = &flight.meta;
     let summary = &flight.summary;
     let text = |value: &Option<String>| value.clone().map_or(JsonValue::Null, JsonValue::from);

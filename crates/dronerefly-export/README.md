@@ -15,9 +15,9 @@ cargo add dronerefly-export
 
 ```rust,no_run
 use dronerefly_export::{Export, Format};
-use dronerefly_model::FlightLog;
+use dronerefly_model::Flight;
 
-fn save(flight: &FlightLog) -> Result<(), Box<dyn std::error::Error>> {
+fn save(flight: &Flight) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::write("flight.gpx", Export::new(Format::Gpx).content(flight)?)?;
 
     // The whole flight, smaller, without the serial numbers

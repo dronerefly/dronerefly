@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use dronerefly_model::{Airframe, Angle, Axis, BodyAxis, Channel, MotorChannel, Stream, Term};
 
 use super::codes::Vehicle;
-use super::{measured, moves, Flight, Records};
+use super::{measured, moves, Reading, Records};
 use crate::tracks::{offset, until_pauses};
 
 const ANGLES: [Angle; 3] = [Angle::Roll, Angle::Pitch, Angle::Yaw];
@@ -31,7 +31,7 @@ const FIRST_MOTOR: f64 = 101.0;
 /// The records a batch of the gyro has room for
 const BATCH: usize = 32;
 
-impl<'a> Flight<'a> {
+impl<'a> Reading<'a> {
     pub(super) fn tuning(&self) -> Vec<Stream> {
         let mut streams = Vec::new();
         let sensor = self.records("sensor_combined");

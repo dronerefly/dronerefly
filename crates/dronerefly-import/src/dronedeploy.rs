@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, HashMap};
 use dji_log_parser::record::osd::FlightMode;
 use dronerefly_model::{
     Aircraft, Angle, App, Axis, BatteryChannel, BatteryId, BatteryInfo, Channel, Device, Event,
-    EventKind, EventOrigin, FlightData, FlightLog, Frames, Link, LogMeta, RecordedBy, Series,
-    Severity, Source, StateCategory, StateValue, States, Stick, Timeline,
+    EventKind, EventOrigin, Flight, FlightData, FrameData, Link, LogMeta, RecordedBy, Severity,
+    Source, StateCategory, StateValue, States, Stick, Timeline, Values,
 };
 
 use crate::sticks::left_follows;
@@ -58,7 +58,7 @@ impl Importer for DroneDeployImporter {
         Ok(Needs::Nothing)
     }
 
-    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<FlightLog, ImportError> {
+    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<Flight, ImportError> {
         let text = String::from_utf8_lossy(bytes);
         let text = text.trim_start_matches('\u{feff}');
         let rows = text
@@ -72,7 +72,7 @@ impl Importer for DroneDeployImporter {
         let mut table = read(rows)?;
         mend(&mut table);
         let (start, timeline) = table.timeline();
-        let frames = Frames {
+        let frames = FrameData {
             start,
             series: series(&table),
             states: states(&table, &timeline.t, recent_modes(about)),
@@ -80,7 +80,7 @@ impl Importer for DroneDeployImporter {
             traffic: Vec::new(),
             t: timeline.t,
         };
-        FlightLog::try_new(FlightData::from_frames(meta(about, self), frames))
+        Flight::try_new(FlightData::from_frames(meta(about, self), frames))
             .map_err(|error| ImportError::Parse(error.to_string()))
     }
 }
@@ -360,7 +360,7 @@ fn model(name: &str) -> String {
     words.collect::<Vec<_>>().join(" ")
 }
 
-fn series(table: &Table) -> BTreeMap<Channel, Series> {
+fn series(table: &Table) -> BTreeMap<Channel, Values> {
     let mut series = BTreeMap::new();
     let mut add = |channel, values| insert(&mut series, channel, values);
     let measures = |name: &str| table.measures(name);
@@ -696,15 +696,15 @@ mod tests {
         format!("{ABOUT}{}\n{end}", lines.join("\n"))
     }
 
-    fn import(text: &str) -> FlightLog {
+    fn import(text: &str) -> Flight {
         DroneDeployImporter
             .import(text.as_bytes(), &ImportContext::default())
             .unwrap()
     }
 
     #[track_caller]
-    fn close(flight: &FlightLog, channel: Channel, expected: &[f64]) {
-        let values: Vec<f64> = flight.series(channel).unwrap().iter().collect();
+    fn close(flight: &Flight, channel: Channel, expected: &[f64]) {
+        let values: Vec<f64> = flight.values(channel).unwrap().iter().collect();
         let mut pairs = values.iter().zip(expected);
         let same = pairs.all(|(a, b)| (a.is_nan() && b.is_nan()) || (a - b).abs() < 1e-3);
         assert!(
@@ -828,7 +828,7 @@ mod tests {
 
     /// A flight of six rows where `climb` and `turn` are the stick axes the aircraft follows,
     /// by the names of their columns, and the two others move with nothing
-    fn flown(climb: &str, turn: &str) -> FlightLog {
+    fn flown(climb: &str, turn: &str) -> Flight {
         let dates = ["01", "02", "03", "04", "05", "06"].map(|s| format!("06/01/2024 10:00:{s}"));
         let dates: Vec<&str> = dates.iter().map(String::as_str).collect();
         let followed = ["0", "330", "660", "330", "-330", "-660"];
@@ -866,9 +866,9 @@ mod tests {
 
     #[test]
     fn the_sticks_are_told_from_what_the_aircraft_does() {
-        let stick = |flight: &FlightLog, stick| {
+        let stick = |flight: &Flight, stick| {
             let values: Vec<f64> = flight
-                .series(Channel::Stick(stick))
+                .values(Channel::Stick(stick))
                 .unwrap()
                 .iter()
                 .collect();

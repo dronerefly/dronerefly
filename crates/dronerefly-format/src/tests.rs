@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
 use dronerefly_model::{
-    Channel, ChannelKind, Event, EventKind, EventOrigin, FlightData, FlightLog, Frames, LogMeta,
-    Media, MediaKind, MediaTime, Quantity, Series, Severity, StateCategory, StateValue, States,
-    Traffic, TrafficId, TrafficReport,
+    Channel, ChannelKind, Event, EventKind, EventOrigin, Flight, FlightData, FrameData, LogMeta,
+    Media, MediaKind, MediaTime, Quantity, Severity, StateCategory, StateValue, States, Traffic,
+    TrafficId, TrafficReport, Values,
 };
 
 use crate::{read, read_header, write, FileError, VERSION};
@@ -34,7 +34,7 @@ fn data() -> FlightData {
     data
 }
 
-fn frames() -> Frames {
+fn frames() -> FrameData {
     let event = |t, message: &str, value| Event {
         t,
         kind: EventKind::Message,
@@ -61,19 +61,19 @@ fn frames() -> Frames {
     let radar = Channel::custom("x_radar", "Radar", "dB", ChannelKind::Sampled).unwrap();
     let mode = |code| StateValue::new("Automatic", StateCategory::Automatic).with_code(code);
     let t = vec![0.0, 0.1, 0.2, 0.30000000000000004, 5.0];
-    Frames {
+    FrameData {
         // Finer than a millisecond
         start: Some("2024-09-01T12:55:49.479123Z".parse().unwrap()),
         series: BTreeMap::from([
             (
                 Channel::Latitude,
-                Series::F64(vec![f64::NAN, 45.471866878987406, 45.5, 45.5, 45.5]),
+                Values::F64(vec![f64::NAN, 45.471866878987406, 45.5, 45.5, 45.5]),
             ),
             (
                 Channel::HeightAboveTakeoff,
-                Series::F32(vec![0.0, 1.0, f32::NAN, 3.0, 0.0]),
+                Values::F32(vec![0.0, 1.0, f32::NAN, 3.0, 0.0]),
             ),
-            (radar, Series::F32(vec![1.0, 2.0, 3.0, 4.0, 5.0])),
+            (radar, Values::F32(vec![1.0, 2.0, 3.0, 4.0, 5.0])),
         ]),
         states: BTreeMap::from([
             // Nothing before the third frame, and a value never reached
@@ -109,7 +109,7 @@ fn frames() -> Frames {
     }
 }
 
-fn same(a: &FlightLog, b: &FlightLog) {
+fn same(a: &Flight, b: &Flight) {
     assert_eq!(a.meta, b.meta);
     assert_eq!(a.start, b.start);
     assert_eq!(a.computed(), b.computed());
@@ -123,26 +123,26 @@ fn same(a: &FlightLog, b: &FlightLog) {
 
 #[test]
 fn a_flight_is_read_back_as_it_was() {
-    let flight = FlightLog::new(data());
+    let flight = Flight::new(data());
     let bytes = write(&flight).unwrap();
     same(&flight, &read(&bytes).unwrap());
 }
 
 #[test]
 fn a_flight_without_a_date_events_nor_traffic_too() {
-    let frames = Frames {
+    let frames = FrameData {
         start: None,
         events: Vec::new(),
         traffic: Vec::new(),
         ..frames()
     };
-    let flight = FlightLog::new(FlightData::from_frames(LogMeta::default(), frames));
+    let flight = Flight::new(FlightData::from_frames(LogMeta::default(), frames));
     same(&flight, &read(&write(&flight).unwrap()).unwrap());
 }
 
 #[test]
 fn the_header_tells_the_flight_without_its_rows() {
-    let flight = FlightLog::new(data());
+    let flight = Flight::new(data());
     let header = read_header(&write(&flight).unwrap()).unwrap();
     assert_eq!(header.version, VERSION);
     // The records of what the log recorded
@@ -155,7 +155,7 @@ fn the_header_tells_the_flight_without_its_rows() {
 
 #[test]
 fn a_flight_without_records_is_refused() {
-    let flight = FlightLog::new(FlightData::default());
+    let flight = Flight::new(FlightData::default());
     assert_eq!(write(&flight), Err(FileError::NoRecords));
 }
 
@@ -168,7 +168,7 @@ fn another_file_is_not_a_flight() {
 
 #[test]
 fn a_file_of_a_later_major_version_is_refused() {
-    let mut bytes = write(&FlightLog::new(data())).unwrap();
+    let mut bytes = write(&Flight::new(data())).unwrap();
     let key = b"dronerefly.format";
     let place = bytes.windows(key.len()).position(|w| w == key).unwrap();
     let version = bytes[place..].windows(3).position(|w| w == b"1.0").unwrap() + place;
@@ -187,7 +187,7 @@ fn a_file_of_a_later_major_version_is_refused() {
 
 #[test]
 fn a_damaged_file_is_an_error_at_worst() {
-    let bytes = write(&FlightLog::new(data())).unwrap();
+    let bytes = write(&Flight::new(data())).unwrap();
     for end in 0..bytes.len() {
         assert!(read(&bytes[..end]).is_err());
     }
@@ -210,7 +210,7 @@ fn streams_at_their_own_rates_are_read_back_at_them() {
         gps,
         BTreeMap::from([(
             Channel::Satellites,
-            Series::F32(vec![9.0, 10.0, 11.0, 12.0]),
+            Values::F32(vec![9.0, 10.0, 11.0, 12.0]),
         )]),
     ));
     data.streams.push(dronerefly_model::Stream::sampled(
@@ -218,12 +218,12 @@ fn streams_at_their_own_rates_are_read_back_at_them() {
         attitude.clone(),
         BTreeMap::from([(
             Channel::Attitude(dronerefly_model::Angle::Roll),
-            Series::F32(attitude.iter().map(|&t| t as f32).collect()),
+            Values::F32(attitude.iter().map(|&t| t as f32).collect()),
         )]),
     ));
     // Thinned to fit in memory: the rate of the log is kept
     data.streams.last_mut().unwrap().original_rate = Some(500.0);
-    let flight = FlightLog::new(data);
+    let flight = Flight::new(data);
     let back = read(&write(&flight).unwrap()).unwrap();
     same(&flight, &back);
     let attitude = back
@@ -242,7 +242,7 @@ fn other_tools_read_a_row_per_record_of_a_stream() {
     use parquet::file::reader::{FileReader, SerializedFileReader};
     use parquet::record::Field;
 
-    let flight = FlightLog::new(data());
+    let flight = Flight::new(data());
     let bytes = bytes::Bytes::from(write(&flight).unwrap());
     let reader = SerializedFileReader::new(bytes).unwrap();
     let rows: Vec<BTreeMap<String, Field>> = reader
@@ -293,7 +293,7 @@ fn other_tools_read_a_row_per_record_of_a_stream() {
 fn what_is_computed_is_left_out() {
     use parquet::file::reader::{FileReader, SerializedFileReader};
 
-    let flight = FlightLog::new(data());
+    let flight = Flight::new(data());
     assert!(flight.is_computed(Channel::Phase));
     let bytes = bytes::Bytes::from(write(&flight).unwrap());
     let reader = SerializedFileReader::new(bytes).unwrap();

@@ -15,11 +15,11 @@ cargo add dronerefly-session
 ```rust,no_run
 use std::sync::Arc;
 
-use dronerefly_model::FlightLog;
+use dronerefly_model::Flight;
 use dronerefly_session::{commands, Call, Dispatched, Session};
 use serde_json::json;
 
-fn replay(flight: Arc<FlightLog>) {
+fn replay(flight: Arc<Flight>) {
     let mut session = Session::new();
     session.set_flight(flight);
 

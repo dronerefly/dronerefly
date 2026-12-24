@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use chrono::{DateTime, Utc};
 use dronerefly_model::{
     Aircraft, Angle, Axis, BatteryChannel, BatteryId, Channel, Event, EventKind, EventOrigin,
-    FlightData, FlightLog, Link, LogMeta, RecordedBy, Severity, Source, StateValue, States, Stick,
+    Flight, FlightData, Link, LogMeta, RecordedBy, Severity, Source, StateValue, States, Stick,
     Stream,
 };
 
@@ -68,7 +68,7 @@ impl Importer for BlackboxImporter {
         Ok(Needs::Nothing)
     }
 
-    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<FlightLog, ImportError> {
+    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<Flight, ImportError> {
         let sessions = decode::sessions(bytes);
         if sessions.is_empty() {
             return Err(parse("not a Blackbox log"));
@@ -84,7 +84,7 @@ impl Importer for BlackboxImporter {
         if pieces.is_empty() {
             return Err(parse(failed.unwrap_or_else(|| "it has no frames".into())));
         }
-        let flight = Flight::of(pieces).ok_or_else(|| parse("it has no frames"))?;
+        let flight = Joined::of(pieces).ok_or_else(|| parse("it has no frames"))?;
         if flight.end > MAX_SECONDS {
             return Err(parse("the times of the log are out of range"));
         }
@@ -97,7 +97,7 @@ impl Importer for BlackboxImporter {
             data.push_state(channel, states);
         }
         data.push_events(flight.events());
-        FlightLog::try_new(data).map_err(parse)
+        Flight::try_new(data).map_err(parse)
     }
 }
 
@@ -506,7 +506,7 @@ fn start_date(header: &Header) -> Option<DateTime<Utc>> {
 }
 
 /// The logs of one flight, one after the other on the flight controller's clock
-struct Flight {
+struct Joined {
     pieces: Vec<Piece>,
     /// Seconds of the clock of the first frame
     start: f64,
@@ -545,7 +545,7 @@ impl Kept {
     }
 }
 
-impl Flight {
+impl Joined {
     /// The logs that follow on the same clock, of those the GPS saw longest; of the longest if
     /// it never found where it was
     fn of(pieces: Vec<Piece>) -> Option<Self> {
@@ -568,7 +568,7 @@ impl Flight {
         let pieces = flights.into_iter().max_by_key(|f| (found(f), length(f)))?;
         let start = pieces[0].start;
         let end = pieces.last()?.end;
-        Some(Flight {
+        Some(Joined {
             end: end - start,
             start,
             pieces,
@@ -928,7 +928,7 @@ mod tests {
         log
     }
 
-    fn import(bytes: &[u8]) -> Result<FlightLog, ImportError> {
+    fn import(bytes: &[u8]) -> Result<Flight, ImportError> {
         BlackboxImporter.import(bytes, &ImportContext::default())
     }
 
@@ -1304,7 +1304,7 @@ mod tests {
             }
             log
         };
-        let messages = |log: &FlightLog| -> Vec<String> {
+        let messages = |log: &Flight| -> Vec<String> {
             (log.events().iter())
                 .filter_map(|e| e.message.clone())
                 .collect()

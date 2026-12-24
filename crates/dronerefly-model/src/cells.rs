@@ -6,7 +6,7 @@
 use serde::Serialize;
 
 use crate::alerts::{self, Alert};
-use crate::{BatteryChannel, BatteryId, Channel, FlightLog, Phase};
+use crate::{BatteryChannel, BatteryId, Channel, Flight, Phase};
 
 /// The cells of a battery over the flight
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -76,7 +76,7 @@ impl CellHealth {
 }
 
 /// The cells of a battery, none without its cells nor its deviation
-pub fn cell_health(flight: &FlightLog, battery: BatteryId) -> Option<CellHealth> {
+pub fn cell_health(flight: &Flight, battery: BatteryId) -> Option<CellHealth> {
     let mut channels: Vec<(u8, Channel)> = flight
         .channels()
         .filter_map(|channel| match channel {
@@ -96,7 +96,7 @@ pub fn cell_health(flight: &FlightLog, battery: BatteryId) -> Option<CellHealth>
         .collect();
     let s = flight.streams.fastest(&all)?;
     let timeline = flight.streams.timeline(s);
-    let cells: Vec<(u8, std::borrow::Cow<crate::Series>)> = channels
+    let cells: Vec<(u8, std::borrow::Cow<crate::Values>)> = channels
         .iter()
         .filter_map(|&(cell, channel)| Some((cell, flight.streams.on(s, channel)?)))
         .collect();
@@ -182,27 +182,27 @@ fn add(zones: &mut [f64; 2], zone: Option<Alert>, dt: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{FlightData, Frames, LogMeta, Series};
+    use crate::{FlightData, FrameData, LogMeta, Values};
 
     /// A battery of three cells over 100 s at 1 Hz, the third sagging from 40 s on
-    fn flight(sag: f32) -> FlightLog {
+    fn flight(sag: f32) -> Flight {
         let frames = 101;
         let cell = |n: u8| Channel::Battery(BatteryId::Total, BatteryChannel::CellVoltage(n));
         let sound: Vec<f32> = vec![3.9; frames];
         let third: Vec<f32> = (0..frames)
             .map(|i| if i >= 40 { 3.9 - sag } else { 3.9 })
             .collect();
-        let frames = Frames {
+        let frames = FrameData {
             t: (0..frames).map(|i| i as f64).collect(),
             series: [
-                (cell(1), Series::F32(sound.clone())),
-                (cell(2), Series::F32(sound)),
-                (cell(3), Series::F32(third)),
+                (cell(1), Values::F32(sound.clone())),
+                (cell(2), Values::F32(sound)),
+                (cell(3), Values::F32(third)),
             ]
             .into(),
-            ..Frames::default()
+            ..FrameData::default()
         };
-        FlightLog::new(FlightData::from_frames(LogMeta::default(), frames))
+        Flight::new(FlightData::from_frames(LogMeta::default(), frames))
     }
 
     #[test]

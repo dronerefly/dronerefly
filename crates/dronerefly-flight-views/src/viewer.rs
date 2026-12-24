@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use dronerefly_flight_map::Ground;
-use dronerefly_model::{Channel, FlightLog};
+use dronerefly_model::{Channel, Flight};
 use dronerefly_session::{
     Apply, Call, Channels, CommandError, Direction, Dispatched, ErrorCode, Session, Stop,
 };
@@ -365,7 +365,7 @@ impl Viewer {
 
     /// Shows a flight, in place of the one open: that of a log, as `dronerefly-flight-log` reads it,
     /// or of a `.refly`
-    pub fn open(&mut self, flight: impl Into<Arc<FlightLog>>) {
+    pub fn open(&mut self, flight: impl Into<Arc<Flight>>) {
         self.session.set_flight(flight);
         self.ctx.request_repaint();
     }
@@ -375,7 +375,7 @@ impl Viewer {
         self.ctx.request_repaint();
     }
 
-    pub fn flight(&self) -> Option<&Arc<FlightLog>> {
+    pub fn flight(&self) -> Option<&Arc<Flight>> {
         self.session.flight()
     }
 
@@ -935,7 +935,7 @@ mod tests {
     }
 
     /// The flight of a log, of 304 s
-    fn flight() -> std::sync::Arc<dronerefly_model::FlightLog> {
+    fn flight() -> std::sync::Arc<dronerefly_model::Flight> {
         use dronerefly_import::{importer_for, ImportContext};
         let log = include_bytes!("../../../tests/fixtures/v11_spark.txt");
         let importer = importer_for("spark.txt", log).unwrap();

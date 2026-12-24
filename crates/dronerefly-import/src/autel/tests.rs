@@ -183,11 +183,11 @@ fn log(kind: Kind) -> Vec<u8> {
     file
 }
 
-fn import(bytes: &[u8]) -> Result<FlightLog, ImportError> {
+fn import(bytes: &[u8]) -> Result<Flight, ImportError> {
     AutelImporter.import(bytes, &ImportContext::default())
 }
 
-fn at(flight: &FlightLog, channel: Channel, t: f64) -> f64 {
+fn at(flight: &Flight, channel: Channel, t: f64) -> f64 {
     flight.value_at(channel, t).unwrap()
 }
 
@@ -292,7 +292,7 @@ fn the_battery_tells_nothing_before_its_first_message() {
     let flight = import(&log(KIND)).unwrap();
     let values = |channel| {
         let channel = Channel::Battery(BatteryId::Total, channel);
-        flight.series(channel).unwrap()
+        flight.values(channel).unwrap()
     };
     assert!(values(BatteryChannel::ChargeLevel).get(0).is_nan());
     assert_eq!(values(BatteryChannel::ChargeLevel).get(1), 70.0);

@@ -21,7 +21,7 @@ use rustfft::num_complex::Complex;
 use rustfft::FftPlanner;
 
 use crate::tuning::{frequencies, hann, transform};
-use crate::{Angle, Channel, FlightLog, MotorChannel, Stick, Timeline};
+use crate::{Angle, Channel, Flight, MotorChannel, Stick, Timeline};
 
 /// Rows of the maps versus the throttle, the motors' speed or the time
 pub const VERSUS_ROWS: usize = 100;
@@ -52,7 +52,7 @@ pub struct Records {
 
 impl Records {
     /// The records of a sampled channel from `from` to `to`: none without two in a row
-    pub fn of(flight: &FlightLog, channel: Channel, from: f64, to: f64) -> Option<Records> {
+    pub fn of(flight: &Flight, channel: Channel, from: f64, to: f64) -> Option<Records> {
         let (timeline, series) = flight.sampled(channel)?;
         let values = (0..timeline.len()).map(|i| series.get(i)).collect();
         Records::within(timeline, values, from, to)
@@ -61,7 +61,7 @@ impl Records {
     /// Values worked out one per record of the stream of `beside`, from `from` to `to`: none
     /// without two in a row, or as many values as records
     pub fn of_values(
-        flight: &FlightLog,
+        flight: &Flight,
         beside: Channel,
         values: Vec<f64>,
         from: f64,
@@ -316,7 +316,7 @@ impl VersusMap {
     /// Of a channel from `from` to `to`: none without the throttle or the motors' speed beside
     /// it, or a piece
     pub fn of(
-        flight: &FlightLog,
+        flight: &Flight,
         channel: Channel,
         (from, to): (f64, f64),
         versus: Versus,
@@ -330,7 +330,7 @@ impl VersusMap {
     /// Of records one per record of the stream of `beside`, as [`Records::of_values`] gives
     /// them
     pub fn of_records(
-        flight: &FlightLog,
+        flight: &Flight,
         beside: Channel,
         records: &Records,
         versus: Versus,
@@ -343,10 +343,10 @@ impl VersusMap {
             return None;
         }
         let throttle: Option<Vec<f64>> = flight
-            .series_on(Channel::Stick(Stick::Throttle), beside)
+            .values_on(Channel::Stick(Stick::Throttle), beside)
             .map(|stick| (0..n).map(|i| (stick.get(i) + 1.0) / 2.0).collect());
         let speeds: Vec<Vec<f64>> = (1..=8)
-            .filter_map(|motor| flight.series_on(Channel::Motor(motor, MotorChannel::Rpm), beside))
+            .filter_map(|motor| flight.values_on(Channel::Motor(motor, MotorChannel::Rpm), beside))
             .map(|rpm| (0..n).map(|i| rpm.get(i) / 60.0).collect())
             .collect();
         // The motors on average at each record, those that turn
@@ -515,10 +515,10 @@ pub struct ErrorBySetpoint {
 
 impl ErrorBySetpoint {
     /// Of an axis from `from` to `to`: none without its gyro and its setpoint
-    pub fn of(flight: &FlightLog, axis: Angle, (from, to): (f64, f64)) -> Option<ErrorBySetpoint> {
+    pub fn of(flight: &Flight, axis: Angle, (from, to): (f64, f64)) -> Option<ErrorBySetpoint> {
         let gyro = Channel::Rate(axis);
         let records = Records::of(flight, gyro, from, to)?;
-        let setpoint = flight.series_on(Channel::RateSetpoint(axis), gyro)?;
+        let setpoint = flight.values_on(Channel::RateSetpoint(axis), gyro)?;
         let mut sums: Vec<f64> = Vec::new();
         let mut counts: Vec<usize> = Vec::new();
         for i in records.stretches.iter().flat_map(Clone::clone) {
@@ -569,12 +569,12 @@ impl ErrorBySetpoint {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{FlightData, Frames, LogMeta, Series};
+    use crate::{FlightData, FrameData, LogMeta, Values};
 
     /// A flight at 1 kHz over 20 s: the throttle climbing from none to full, the motors from
     /// 100 to 300 Hz, the gyro shaking at their frequency with an amplitude of 10 °/s, and the
     /// setpoint twice the gyro's slow part
-    fn flight() -> FlightLog {
+    fn flight() -> Flight {
         let rate = 1000.0;
         let n = 20_000;
         let t: Vec<f64> = (0..n).map(|i| i as f64 / rate).collect();
@@ -601,14 +601,14 @@ mod tests {
             ),
         ]
         .into_iter()
-        .map(|(channel, values)| (channel, Series::F64(values)))
+        .map(|(channel, values)| (channel, Values::F64(values)))
         .collect();
-        let frames = Frames {
+        let frames = FrameData {
             t,
             series,
-            ..Frames::default()
+            ..FrameData::default()
         };
-        FlightLog::new(FlightData::from_frames(LogMeta::default(), frames))
+        Flight::new(FlightData::from_frames(LogMeta::default(), frames))
     }
 
     #[test]
@@ -620,12 +620,12 @@ mod tests {
             .iter()
             .map(|t| 4.0 * (2.0 * std::f64::consts::PI * 125.0 * t).sin())
             .collect();
-        let frames = Frames {
+        let frames = FrameData {
             t,
-            series: [(Channel::Rate(Angle::Roll), Series::F64(tone))].into(),
-            ..Frames::default()
+            series: [(Channel::Rate(Angle::Roll), Values::F64(tone))].into(),
+            ..FrameData::default()
         };
-        let flight = FlightLog::new(FlightData::from_frames(LogMeta::default(), frames));
+        let flight = Flight::new(FlightData::from_frames(LogMeta::default(), frames));
         let records = Records::of(&flight, Channel::Rate(Angle::Roll), 0.0, 10.0).unwrap();
         assert!((records.rate - 1000.0).abs() < 1e-6);
         let amplitude = Curve::amplitude(&records, true).unwrap();

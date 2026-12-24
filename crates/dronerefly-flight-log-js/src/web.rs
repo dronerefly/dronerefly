@@ -3,8 +3,8 @@
 use std::cell::RefCell;
 
 use dronerefly_flight_log::{
-    json, needs_local_time, Channel, Column, Error, ErrorCode, Export, Format, FramesOptions,
-    LogFormat, SeriesOptions, TimeZones,
+    find_local_time, json, needs_local_time, Channel, Column, Error, ErrorCode, Export,
+    ExportFlight, Format, FramesOptions, LogFormat, OptionsError, SeriesOptions, TimeZones,
 };
 use js_sys::{Array, Float64Array, Int32Array, Object, Reflect};
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,10 @@ fn js_error(error: Error) -> JsValue {
     let js = js_sys::Error::new(&error.message);
     let _ = Reflect::set(&js, &"code".into(), &error.code.id().into());
     js.into()
+}
+
+fn refused(error: OptionsError) -> JsValue {
+    range_error(&error.to_string())
 }
 
 fn range_error(message: &str) -> JsValue {
@@ -142,7 +146,7 @@ impl Log {
             })?)
         };
         let flight = self.0.import(keychains).map_err(js_error)?;
-        Ok(Flight(flight.into()))
+        Ok(Flight(flight))
     }
 }
 
@@ -162,7 +166,7 @@ impl Flight {
     pub fn find_local_time(&mut self) {
         ZONES.with_borrow(|zones| {
             if let Some(zones) = zones {
-                self.0.find_local_time(zones);
+                find_local_time(&mut self.0, zones);
             }
         });
     }
@@ -190,7 +194,7 @@ impl Flight {
     /// The rows by column, which cross to JavaScript at once: it makes the objects of the rows
     pub fn frames(&self, options: JsValue) -> Result<JsValue, JsValue> {
         let options = Options::new(options)?.frames(&self.0)?;
-        let frames = self.0.frames(&options).map_err(js_error)?;
+        let frames = self.0.frames(&options).map_err(refused)?;
         let columns = frames.columns.iter().map(|(channel, column)| {
             let id = ("id", channel.id().into());
             match column {
@@ -218,7 +222,7 @@ impl Flight {
         let options = Options::new(options)?;
         let options = options.series();
         let series = self.0.series(channel(&self.0, id)?, &options);
-        let series = series.map_err(js_error)?;
+        let series = series.map_err(refused)?;
         Ok(object(&[
             ("t", Float64Array::from(&series.t[..]).into()),
             ("values", Float64Array::from(&series.values[..]).into()),
@@ -231,7 +235,7 @@ impl Flight {
         let options = Options::new(options)?.series();
         let channels = ids.iter().map(|id| channel(&self.0, id));
         let channels = channels.collect::<Result<Vec<_>, _>>()?;
-        let set = self.0.series_of(&channels, &options).map_err(js_error)?;
+        let set = self.0.series_of(&channels, &options).map_err(refused)?;
         let values = Object::new();
         for (channel, column) in &set.values {
             let column = Float64Array::from(&column[..]);
@@ -254,7 +258,7 @@ impl Flight {
         let mut to = Export::new(format);
         if format == Format::Csv {
             let frames = options.frames(&self.0)?;
-            to.rows = frames.rows(&self.0).map_err(js_error)?;
+            to.rows = frames.rows(&self.0).map_err(refused)?;
             to.channels = frames.channels;
             to.from = frames.from;
             to.to = frames.to;

@@ -18,7 +18,7 @@ use dronerefly_import::dji::{DjiImporter, Keychains};
 use dronerefly_import::{ImportContext, Importer};
 use dronerefly_model::cells::cell_health;
 use dronerefly_model::performance::{efficiency, yaw_response};
-use dronerefly_model::{BatteryId, Channel, FlightLog};
+use dronerefly_model::{BatteryId, Channel, Flight};
 use serde_json::{json, Value};
 
 fn cache() -> PathBuf {
@@ -100,7 +100,7 @@ fn corpus() {
         }
 
         // Built again from its own data, as from a file: nothing more, nothing less
-        let again = FlightLog::try_new(log.data()).unwrap();
+        let again = Flight::try_new(log.data()).unwrap();
         check(
             again.channels().eq(log.channels()) && again.computed() == log.computed(),
             "other channels when built again",

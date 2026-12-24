@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 use chrono::TimeDelta;
 use dronerefly_model::{
     Aircraft, Angle, App, Axis, BatteryChannel, BatteryId, Channel, ChannelKind, Event, EventKind,
-    EventOrigin, Flag, FlightData, FlightLog, Frames, LogMeta, RecordedBy, Series, Severity,
-    Source, StateCategory, StateValue, States, Timeline,
+    EventOrigin, Flag, Flight, FlightData, FrameData, LogMeta, RecordedBy, Severity, Source,
+    StateCategory, StateValue, States, Timeline, Values,
 };
 use serde_json::Value;
 
@@ -51,7 +51,7 @@ impl Importer for ParrotImporter {
         Ok(Needs::Nothing)
     }
 
-    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<FlightLog, ImportError> {
+    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<Flight, ImportError> {
         let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
         // A zero ends the JSON where the rows are in binary
         let end = bytes.iter().position(|byte| *byte == 0);
@@ -77,7 +77,7 @@ impl Importer for ParrotImporter {
             utc_offset: date.as_ref().and_then(utc_offset),
             ..meta(&about, self)
         };
-        let frames = Frames {
+        let frames = FrameData {
             start: date.map(|date| date.to_utc() + TimeDelta::milliseconds(first as i64)),
             series: series(&table),
             states: states(&table, &timeline.t),
@@ -85,7 +85,7 @@ impl Importer for ParrotImporter {
             traffic: Vec::new(),
             t: timeline.t,
         };
-        FlightLog::try_new(FlightData::from_frames(meta, frames)).map_err(parse)
+        Flight::try_new(FlightData::from_frames(meta, frames)).map_err(parse)
     }
 }
 
@@ -191,7 +191,7 @@ fn meta(about: &Value, importer: &dyn Importer) -> LogMeta {
     }
 }
 
-fn series(table: &Table) -> BTreeMap<Channel, Series> {
+fn series(table: &Table) -> BTreeMap<Channel, Values> {
     let mut series = BTreeMap::new();
     let mut add = |channel, values| insert(&mut series, channel, values);
     let degrees = |name: &str| {
@@ -477,7 +477,7 @@ mod tests {
         file
     }
 
-    fn import(bytes: &[u8]) -> FlightLog {
+    fn import(bytes: &[u8]) -> Flight {
         ParrotImporter
             .import(bytes, &ImportContext::default())
             .unwrap()
@@ -509,7 +509,7 @@ mod tests {
         let charge = Channel::Battery(BatteryId::Total, BatteryChannel::ChargeLevel);
 
         for (channel, expected) in [(Channel::Latitude, 10.5), (charge, 80.0)] {
-            let values = flight.series(channel).unwrap();
+            let values = flight.values(channel).unwrap();
             assert!(values.get(0).is_nan());
             assert_eq!(values.get(1), expected);
         }
@@ -541,7 +541,7 @@ mod tests {
             Channel::HeightAboveTakeoff,
             Channel::VerticalSpeed,
         ] {
-            let values = |flight: &FlightLog| format!("{:?}", flight.series(channel));
+            let values = |flight: &Flight| format!("{:?}", flight.values(channel));
             assert_eq!(values(&binary), values(&text));
         }
         assert_eq!(binary.events(), text.events());

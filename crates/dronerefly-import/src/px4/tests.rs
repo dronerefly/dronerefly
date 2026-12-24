@@ -194,14 +194,14 @@ fn log() -> Vec<u8> {
     log
 }
 
-fn import(bytes: &[u8]) -> FlightLog {
+fn import(bytes: &[u8]) -> Flight {
     Px4Importer
         .import(bytes, &ImportContext::default())
         .unwrap()
 }
 
 #[track_caller]
-fn near(flight: &FlightLog, channel: Channel, t: f64, expected: f64) {
+fn near(flight: &Flight, channel: Channel, t: f64, expected: f64) {
     let value = flight.value_at(channel, t);
     assert!(
         value.is_some_and(|value| (value - expected).abs() < 1e-3),
@@ -209,7 +209,7 @@ fn near(flight: &FlightLog, channel: Channel, t: f64, expected: f64) {
     );
 }
 
-fn labels(flight: &FlightLog, channel: Channel) -> Vec<(f64, String)> {
+fn labels(flight: &Flight, channel: Channel) -> Vec<(f64, String)> {
     let states = flight.states(channel).unwrap();
     let changes = states.t.iter().zip(&states.changes);
     changes
@@ -237,7 +237,7 @@ fn the_position_the_attitude_and_the_speeds_are_in_the_units_and_signs_of_the_mo
     near(&flight, Channel::Attitude(Angle::Roll), 5.0, 0.0);
     near(&flight, Channel::Velocity(Axis::East), 5.0, 7.4);
     near(&flight, Channel::VerticalSpeed, 4.9, 1.0);
-    let climb = flight.series(Channel::VerticalSpeed).unwrap();
+    let climb = flight.values(Channel::VerticalSpeed).unwrap();
     assert!(climb.get(50).is_nan(), "said not to be valid");
 }
 
@@ -303,7 +303,7 @@ fn the_battery_is_the_one_connected_without_made_up_cells() {
         3750.0,
     );
     near(&flight, battery(BatteryChannel::LowThreshold), 5.0, 15.0);
-    let current = flight.series(battery(BatteryChannel::Current)).unwrap();
+    let current = flight.values(battery(BatteryChannel::Current)).unwrap();
     assert!(current.get(50).is_nan(), "-1 is unknown");
     assert!(!flight.has(battery(BatteryChannel::Temperature)));
     assert!(!flight.has(battery(BatteryChannel::CellVoltage(1))));
@@ -553,7 +553,7 @@ fn a_flight_without_a_position_has_its_height_and_what_tunes_it() {
     near(&flight, Channel::MagneticField, 0.5, 500.0);
     near(&flight, Channel::Motor(1, MotorChannel::Rpm), 0.5, 9000.0);
     assert!(!flight.has(Channel::Motor(2, MotorChannel::Rpm)));
-    let ground = flight.series(Channel::HeightAboveGroundMeasured).unwrap();
+    let ground = flight.values(Channel::HeightAboveGroundMeasured).unwrap();
     assert!(ground.get(49) == 1.5 && ground.get(50).is_nan());
     let gyro = Channel::RateUnfiltered(Angle::Roll);
     near(&flight, gyro, 0.5, 0.03_f64.to_degrees());

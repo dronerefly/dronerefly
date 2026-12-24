@@ -40,7 +40,7 @@ use dronerefly_map::{
     PathPoint, Servers, View, Viewpoint, Viewport,
 };
 use dronerefly_map_wgpu::Renderer;
-use dronerefly_model::{Airframe, FlightLog};
+use dronerefly_model::{Airframe, Flight};
 use egui::{CursorIcon, Pos2, Rect, Sense, Ui};
 
 use super::map::{Basemap, Lighting, MapCamera, Projection, TileServer};
@@ -87,7 +87,7 @@ pub struct SceneView {
     /// What the land is painted with
     basemap: Basemap,
     /// The flight opened, and its layer over the map: none without a position
-    opened: Option<Arc<FlightLog>>,
+    opened: Option<Arc<Flight>>,
     flight: Option<Flown>,
     /// Whether the user moved the camera since the flight was opened: else it flies to the
     /// flight once it is drawn
@@ -436,7 +436,7 @@ pub fn install_renderer(render_state: &egui_wgpu::RenderState) {
 /// What the 3D view is given each frame
 pub struct Input<'a> {
     /// The flight over the map; none: the map alone
-    pub flight: Option<&'a Arc<FlightLog>>,
+    pub flight: Option<&'a Arc<Flight>>,
     /// The track's points, and a key that changes with them
     pub path: &'a dyn Fn() -> Vec<PathPoint>,
     pub path_key: u64,

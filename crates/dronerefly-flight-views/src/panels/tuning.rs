@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use dronerefly_model::tuning::{Signal, StepResponse};
-use dronerefly_model::{Angle, Channel, FlightLog};
+use dronerefly_model::{Angle, Channel, Flight};
 use egui::{Color32, Ui, Vec2};
 use egui_plot::{AxisHints, FilledArea, HLine, Line, Plot, PlotPoint, PlotPoints};
 use serde::{Deserialize, Serialize};
@@ -58,7 +58,7 @@ pub enum Over {
 const OVERS: [(Over, &str); 2] = [(Over::Flight, "Whole flight"), (Over::Shown, "Time shown")];
 
 /// Whether the flight has a setpoint and a gyro on an axis
-pub(crate) fn has_data(flight: &FlightLog) -> bool {
+pub(crate) fn has_data(flight: &Flight) -> bool {
     AXES.iter()
         .any(|&a| flight.has(Channel::RateSetpoint(a)) && flight.has(Channel::Rate(a)))
 }
@@ -68,7 +68,7 @@ pub(crate) fn ui(
     view: &mut TuningView,
     id: ViewId,
     options: &mut StepOptions,
-    flight: &Arc<FlightLog>,
+    flight: &Arc<Flight>,
     shown: (f64, f64),
 ) {
     if !has_data(flight) {
@@ -109,7 +109,7 @@ pub(crate) fn ui(
 }
 
 /// The step response of each axis
-fn work(flight: &FlightLog, from: f64, to: f64) -> Worked {
+fn work(flight: &Flight, from: f64, to: f64) -> Worked {
     let rate = Signal::of(flight, Channel::Rate(Angle::Roll), from, to).map(|signal| signal.rate);
     let slow = rate.is_some_and(|rate| rate < SLOW);
     let steps = AXES

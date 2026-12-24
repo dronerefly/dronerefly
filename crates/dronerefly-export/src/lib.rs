@@ -24,13 +24,13 @@ pub use refly::{refly, without_serials};
 pub(crate) mod tests {
     use std::collections::BTreeMap;
 
-    use dronerefly_model::{Axis, Channel, FlightData, FlightLog, Frames, LogMeta, Series};
+    use dronerefly_model::{Axis, Channel, Flight, FlightData, FrameData, LogMeta, Values};
 
     /// A flight of positions (latitude, longitude, time), 0, 0 for no position, at 152.25 m above
     /// sea level and 5 m/s
-    pub(crate) fn flight(points: &[(f64, f64, f64)], start: Option<&str>) -> FlightLog {
+    pub(crate) fn flight(points: &[(f64, f64, f64)], start: Option<&str>) -> Flight {
         let position = |get: fn(&(f64, f64, f64)) -> f64| {
-            Series::F64(
+            Values::F64(
                 points
                     .iter()
                     .map(|p| {
@@ -43,7 +43,7 @@ pub(crate) mod tests {
                     .collect(),
             )
         };
-        let constant = |value: f32| Series::F32(vec![value; points.len()]);
+        let constant = |value: f32| Values::F32(vec![value; points.len()]);
         let series = BTreeMap::from([
             (Channel::Latitude, position(|p| p.0)),
             (Channel::Longitude, position(|p| p.1)),
@@ -51,13 +51,13 @@ pub(crate) mod tests {
             (Channel::Velocity(Axis::North), constant(3.0)),
             (Channel::Velocity(Axis::East), constant(-4.0)),
         ]);
-        let frames = Frames {
+        let frames = FrameData {
             start: start.map(|start| start.parse().unwrap()),
             t: points.iter().map(|p| p.2).collect(),
             series,
-            ..Frames::default()
+            ..FrameData::default()
         };
-        FlightLog::new(FlightData::from_frames(LogMeta::default(), frames))
+        Flight::new(FlightData::from_frames(LogMeta::default(), frames))
     }
 }
 

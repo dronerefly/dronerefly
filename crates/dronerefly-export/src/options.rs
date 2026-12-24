@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use dronerefly_model::table::Rows;
-use dronerefly_model::{Channel, FlightLog};
+use dronerefly_model::{Channel, Flight};
 
 use crate::{ExportError, Format};
 
@@ -53,7 +53,7 @@ impl Export {
     }
 
     /// The content of the file of a flight
-    pub fn content(&self, flight: &FlightLog) -> Result<Vec<u8>, ExportError> {
+    pub fn content(&self, flight: &Flight) -> Result<Vec<u8>, ExportError> {
         match (self.format, &self.channels) {
             (Format::Csv, channels) => {
                 let span = (self.from, self.to);
@@ -93,7 +93,7 @@ mod tests {
     use super::*;
     use crate::tests::flight;
 
-    fn a_flight() -> FlightLog {
+    fn a_flight() -> Flight {
         let mut flight = flight(&[(45.0, 6.0, 0.0), (45.1, 6.1, 1.0)], None);
         flight.meta.aircraft.name = Some("Kestrel".into());
         flight.meta.aircraft.serial = Some("SECRET".into());
@@ -132,7 +132,7 @@ mod tests {
             longitude: None,
             data: b"an image".as_slice().into(),
         }]);
-        let flight = FlightLog::new(data);
+        let flight = Flight::new(data);
         let mut export = Export::new(Format::Refly);
         let has = |export: &Export| {
             let file = export.content(&flight).unwrap();

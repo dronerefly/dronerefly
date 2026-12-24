@@ -2,19 +2,19 @@
 //! ground, the ground's height and the altitude a log doesn't have, come from elevation data out of the log, a moment after the
 //! flight, when the host has them. A height above the ground the log recorded stays the flight's.
 
-use dronerefly_model::{Channel, FlightLog, Series, Timeline};
+use dronerefly_model::{Channel, Flight, Timeline, Values};
 
 /// The flight's channels and its ground's, on the same timeline
 #[derive(Clone, Copy)]
 pub struct Channels<'a> {
-    pub flight: &'a FlightLog,
-    pub ground: Option<&'a FlightLog>,
+    pub flight: &'a Flight,
+    pub ground: Option<&'a Flight>,
 }
 
 impl<'a> Channels<'a> {
     /// The log that has a channel: the flight's, else the ground's. What was recorded is never
     /// replaced by what is computed
-    pub fn log(&self, channel: Channel) -> &'a FlightLog {
+    pub fn log(&self, channel: Channel) -> &'a Flight {
         self.ground
             .filter(|ground| !self.flight.has(channel) && ground.has(channel))
             .unwrap_or(self.flight)
@@ -23,7 +23,7 @@ impl<'a> Channels<'a> {
     /// Every channel: the flight's, then those only its ground has
     pub fn channels(&self) -> impl Iterator<Item = Channel> + 'a {
         let flight = self.flight;
-        let ground = self.ground.into_iter().flat_map(FlightLog::channels);
+        let ground = self.ground.into_iter().flat_map(Flight::channels);
         flight
             .channels()
             .chain(ground.filter(move |channel| !flight.has(*channel)))
@@ -40,8 +40,8 @@ impl<'a> Channels<'a> {
         log.is_computed(channel) || (log.has(channel) && !self.flight.has(channel))
     }
 
-    pub fn series(&self, channel: Channel) -> Option<&'a Series> {
-        self.log(channel).series(channel)
+    pub fn values(&self, channel: Channel) -> Option<&'a Values> {
+        self.log(channel).values(channel)
     }
 
     /// The times and the gaps of the stream of a sampled channel
@@ -55,7 +55,7 @@ impl<'a> Channels<'a> {
 
     /// The flight with its ground's channels among its own, for what reads one log: a copy, when
     /// the ground is there, the ground's in the flight's stream at the same times
-    pub fn merged(&self) -> FlightLog {
+    pub fn merged(&self) -> Flight {
         let mut log = self.flight.clone();
         let Some(ground) = self.ground else {
             return log;
@@ -80,20 +80,20 @@ impl<'a> Channels<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dronerefly_model::{Derived, FlightData, Frames, LogMeta};
+    use dronerefly_model::{Derived, FlightData, FrameData, LogMeta};
 
     const ABOVE_GROUND: Channel = Channel::Derived(Derived::HeightAboveGround);
     const GROUND_HEIGHT: Channel = Channel::Derived(Derived::GroundHeight);
 
-    fn log(channels: &[(Channel, f32)]) -> FlightLog {
-        let mut frames = Frames {
+    fn log(channels: &[(Channel, f32)]) -> Flight {
+        let mut frames = FrameData {
             t: vec![0.0, 1.0],
-            ..Frames::default()
+            ..FrameData::default()
         };
         for &(channel, value) in channels {
-            frames.series.insert(channel, Series::F32(vec![value; 2]));
+            frames.series.insert(channel, Values::F32(vec![value; 2]));
         }
-        FlightLog::try_new(FlightData::from_frames(LogMeta::default(), frames)).unwrap()
+        Flight::try_new(FlightData::from_frames(LogMeta::default(), frames)).unwrap()
     }
 
     #[test]

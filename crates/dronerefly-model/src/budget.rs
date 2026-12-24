@@ -69,7 +69,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::{Angle, Channel, Series};
+    use crate::{Angle, Channel, Values};
 
     #[test]
     fn the_fastest_stream_keeps_one_record_in_two_until_it_fits() {
@@ -80,12 +80,12 @@ mod tests {
             Stream::sampled(
                 "main",
                 fast.clone(),
-                BTreeMap::from([(roll, Series::F32(fast.iter().map(|&t| t as f32).collect()))]),
+                BTreeMap::from([(roll, Values::F32(fast.iter().map(|&t| t as f32).collect()))]),
             ),
             Stream::sampled(
                 "gps",
                 slow.clone(),
-                BTreeMap::from([(Channel::Latitude, Series::F64(slow.clone()))]),
+                BTreeMap::from([(Channel::Latitude, Values::F64(slow.clone()))]),
             ),
         ];
         thin(&mut streams, 300);

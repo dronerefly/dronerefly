@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Angle, Channel, FlightLog, LogKind, MotorChannel};
+use crate::{Angle, Channel, Flight, LogKind, MotorChannel};
 
 /// The shape of an aircraft
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -78,7 +78,7 @@ impl Airframe {
     }
 }
 
-impl FlightLog {
+impl Flight {
     /// The shape of the aircraft, as its log tells it; else a flight controller's log with a
     /// single motor is a wing's, and any other a quad's
     pub fn airframe(&self) -> Airframe {
@@ -173,7 +173,7 @@ impl FlightLog {
 /// pitch the controller asks for. A roll to the right lowers the left elevon and raises the
 /// right; a pitch up raises both. So the left one follows the roll and the pitch in opposite
 /// ways, the right one in the same way, and how it follows the pitch tells which way it goes up.
-pub(crate) fn elevons(flight: &FlightLog) -> Option<Elevons> {
+pub(crate) fn elevons(flight: &Flight) -> Option<Elevons> {
     if flight.airframe() != Airframe::Wing {
         return None;
     }
@@ -242,18 +242,18 @@ fn correlation(pairs: impl Iterator<Item = (f64, f64)>) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{FlightData, Frames, LogMeta, Series, Source};
+    use crate::{FlightData, FrameData, LogMeta, Source, Values};
 
     /// A minute at 50 Hz of a flight controller's log, with these series
-    fn flight(series: Vec<(Channel, Vec<f32>)>) -> FlightLog {
+    fn flight(series: Vec<(Channel, Vec<f32>)>) -> Flight {
         let t: Vec<f64> = (0..3000).map(|i| f64::from(i) / 50.0).collect();
-        let frames = Frames {
+        let frames = FrameData {
             t,
             series: series
                 .into_iter()
-                .map(|(channel, values)| (channel, Series::F32(values)))
+                .map(|(channel, values)| (channel, Values::F32(values)))
                 .collect(),
-            ..Frames::default()
+            ..FrameData::default()
         };
         let meta = LogMeta {
             source: Source {
@@ -262,7 +262,7 @@ mod tests {
             },
             ..LogMeta::default()
         };
-        FlightLog::new(FlightData::from_frames(meta, frames))
+        Flight::new(FlightData::from_frames(meta, frames))
     }
 
     #[test]
@@ -277,9 +277,9 @@ mod tests {
         let x8 = fpv.rotors_as(Airframe::OctoQuad);
         assert_eq!(x8.iter().filter(|r| r.lower).count(), 4);
         // Any other log: ArduPilot's
-        let other = FlightLog::new(FlightData::from_frames(
+        let other = Flight::new(FlightData::from_frames(
             LogMeta::default(),
-            Frames::default(),
+            FrameData::default(),
         ));
         let quad: Vec<f64> = other
             .rotors_as(Airframe::Quad)
@@ -291,7 +291,7 @@ mod tests {
 
     /// A wing's controller asking for a roll and a pitch that wander apart, its elevons mixed
     /// from them on servos 4 and 5, the right one mirrored, and servo 1 still
-    fn wing(motors: u8) -> FlightLog {
+    fn wing(motors: u8) -> Flight {
         let wave = |f: f32| -> Vec<f32> { (0..3000).map(|i| (i as f32 * f).sin()).collect() };
         let (roll, pitch) = (wave(0.031), wave(0.017));
         let mix = |sign: f32| -> Vec<f32> {

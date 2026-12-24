@@ -14,7 +14,7 @@ use dronerefly_flight_map::models::{self, aircraft_mesh, camera_mesh};
 use dronerefly_flight_map::AircraftColors;
 use dronerefly_map::math::{self, Mat4};
 use dronerefly_map::{Mesh, SolidVertex};
-use dronerefly_model::{Airframe, Angle, Channel, Direction, FlightLog, MotorChannel, Rotor};
+use dronerefly_model::{Airframe, Angle, Channel, Direction, Flight, MotorChannel, Rotor};
 
 use crate::theme;
 use crate::ui::hint::{self, Hint, Outline, Side};
@@ -73,7 +73,7 @@ type Point = [f32; 3];
 /// The panel: the drawing as large as the panel lets it, the values under it
 #[profiling::function]
 /// `airframe` draws the aircraft in that shape rather than the log's: see [`attitude_as`]
-pub fn ui(ui: &mut Ui, flight: &FlightLog, t: f64, airframe: Option<Airframe>) {
+pub fn ui(ui: &mut Ui, flight: &Flight, t: f64, airframe: Option<Airframe>) {
     let angles = [Angle::Pitch, Angle::Roll];
     if !angles[..2]
         .iter()
@@ -107,7 +107,7 @@ pub fn ui(ui: &mut Ui, flight: &FlightLog, t: f64, airframe: Option<Airframe>) {
 }
 
 /// The attitude of the aircraft and the gimbal at a time
-pub(super) fn attitude_at(flight: &FlightLog, t: f64) -> Option<Attitude> {
+pub(super) fn attitude_at(flight: &Flight, t: f64) -> Option<Attitude> {
     attitude_as(flight, t, None)
 }
 
@@ -115,11 +115,7 @@ pub(super) fn attitude_at(flight: &FlightLog, t: f64) -> Option<Attitude> {
 /// chose one. The log's motors then go to the frame's places by their numbers, in the numbering
 /// of its flight controller: those beyond the frame's are left out, and a place without its motor
 /// shows none. Its elevons move only when the log's own frame is a wing.
-pub(super) fn attitude_as(
-    flight: &FlightLog,
-    t: f64,
-    airframe: Option<Airframe>,
-) -> Option<Attitude> {
+pub(super) fn attitude_as(flight: &Flight, t: f64, airframe: Option<Airframe>) -> Option<Attitude> {
     let at = |channel| flight.value_at(channel, t).filter(|v| v.is_finite());
     let gimbal = at(Channel::Gimbal(Angle::Pitch)).zip(at(Channel::Gimbal(Angle::Yaw)));
     let position = |lat, lon| at(lat).zip(at(lon));
@@ -165,7 +161,7 @@ pub(super) fn attitude_as(
 
 /// What the motors numbered 1 to `count` are asked for at a time, in percent: NaN for those the
 /// log doesn't have then
-fn outputs_at(flight: &FlightLog, t: f64, count: usize) -> Vec<f64> {
+fn outputs_at(flight: &Flight, t: f64, count: usize) -> Vec<f64> {
     (1..=count)
         .map(|motor| {
             let output = u8::try_from(motor)
@@ -181,7 +177,7 @@ fn outputs_at(flight: &FlightLog, t: f64, count: usize) -> Vec<f64> {
 /// What the motors are asked for at a time, by their numbers from 1: those of a multirotor
 /// whose controller's numbering is known, and a wing's. None for any other, or with more motors
 /// than its frame has.
-fn motors_at(flight: &FlightLog, t: f64) -> Option<Vec<f64>> {
+fn motors_at(flight: &Flight, t: f64) -> Option<Vec<f64>> {
     let output = |motor| Channel::Motor(motor, MotorChannel::Output);
     let count = match flight.airframe() {
         Airframe::Wing => 1,
@@ -230,7 +226,7 @@ const OBSTACLE_CLOSE: f64 = 4.0;
 /// and ticks inside its rim and the home on it; the aircraft in the middle, seen from behind as
 /// in the panel, without its motors' arcs nor the gimbal's camera, which the map shows.
 /// Nothing when the log has no attitude.
-pub fn overlay(ui: &Ui, rect: Rect, flight: &FlightLog, t: f64, obstacles: bool) {
+pub fn overlay(ui: &Ui, rect: Rect, flight: &Flight, t: f64, obstacles: bool) {
     let Some(attitude) = attitude_at(flight, t) else {
         return;
     };
@@ -400,7 +396,7 @@ pub fn overlay(ui: &Ui, rect: Rect, flight: &FlightLog, t: f64, obstacles: bool)
 }
 
 /// Whether the log has an attitude to draw
-pub fn has_attitude(flight: &FlightLog, t: f64) -> bool {
+pub fn has_attitude(flight: &Flight, t: f64) -> bool {
     attitude_at(flight, t).is_some()
 }
 

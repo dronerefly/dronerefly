@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, HashSet};
 use chrono::TimeDelta;
 use dronerefly_model::{
     Aircraft, App, Axis, BatteryChannel, BatteryId, BatteryInfo, Channel, Device, Event, EventKind,
-    EventOrigin, FlightData, FlightLog, Frames, LogMeta, Series, Severity, Source, StateValue,
-    States, Timeline,
+    EventOrigin, Flight, FlightData, FrameData, LogMeta, Severity, Source, StateValue, States,
+    Timeline, Values,
 };
 use serde_json::Value;
 
@@ -46,7 +46,7 @@ impl Importer for GutmaImporter {
         Ok(Needs::Nothing)
     }
 
-    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<FlightLog, ImportError> {
+    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<Flight, ImportError> {
         let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
         let file: Value = serde_json::from_slice(bytes).map_err(parse)?;
         let message = &file["exchange"]["message"];
@@ -75,7 +75,7 @@ impl Importer for GutmaImporter {
             utc_offset: date.as_ref().and_then(utc_offset),
             ..meta(message, self)
         };
-        let frames = Frames {
+        let frames = FrameData {
             start,
             series: series(
                 &table,
@@ -88,7 +88,7 @@ impl Importer for GutmaImporter {
             traffic: Vec::new(),
             t: timeline.t,
         };
-        FlightLog::try_new(FlightData::from_frames(meta, frames)).map_err(parse)
+        Flight::try_new(FlightData::from_frames(meta, frames)).map_err(parse)
     }
 }
 
@@ -201,7 +201,7 @@ fn series(
     altitude_system: Option<&str>,
     marks: &Marks,
     timeline: &Timeline,
-) -> BTreeMap<Channel, Series> {
+) -> BTreeMap<Channel, Values> {
     let mut series = BTreeMap::new();
     let mut add = |channel, values| insert(&mut series, channel, values);
 
@@ -490,7 +490,7 @@ mod tests {
         &mut log["exchange"]["message"]["flight_logging"]
     }
 
-    fn import(log: &Value) -> FlightLog {
+    fn import(log: &Value) -> Flight {
         GutmaImporter
             .import(log.to_string().as_bytes(), &ImportContext::default())
             .unwrap()
@@ -502,7 +502,7 @@ mod tests {
     #[test]
     fn the_columns_are_in_the_units_and_the_signs_of_the_model() {
         let flight = import(&log());
-        let values = |channel| flight.series(channel).unwrap().iter().collect::<Vec<_>>();
+        let values = |channel| flight.values(channel).unwrap().iter().collect::<Vec<_>>();
 
         assert_eq!(flight.main_timeline().unwrap().t, [0.0, 1.0, 2.0, 3.0, 4.0]);
         assert_eq!(values(Channel::Latitude)[2], 10.0002);
@@ -520,8 +520,8 @@ mod tests {
         let mut file = log();
         let heights = |file: &Value| {
             let flight = import(file);
-            let heights = flight.series(Channel::HeightAboveTakeoff).unwrap().iter();
-            let sea = flight.series(Channel::AltitudeMsl).is_some();
+            let heights = flight.values(Channel::HeightAboveTakeoff).unwrap().iter();
+            let sea = flight.values(Channel::AltitudeMsl).is_some();
             (heights.collect::<Vec<_>>(), sea)
         };
 
@@ -558,7 +558,7 @@ mod tests {
         let flight = import(&file);
 
         for channel in [Channel::Latitude, Channel::HeightAboveTakeoff] {
-            assert!(flight.series(channel).unwrap().get(3).is_nan());
+            assert!(flight.values(channel).unwrap().get(3).is_nan());
         }
     }
 

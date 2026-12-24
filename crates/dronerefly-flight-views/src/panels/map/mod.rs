@@ -8,7 +8,7 @@ use std::sync::Arc;
 use dronerefly_flight_map::ground;
 pub use dronerefly_map::vector::schema::Schema;
 pub use dronerefly_map::TileServer;
-use dronerefly_model::{BatteryChannel, BatteryId, Channel, FlightLog, Link, Quantity};
+use dronerefly_model::{BatteryChannel, BatteryId, Channel, Flight, Link, Quantity};
 use dronerefly_session::{Call, Channels, Session};
 use egui::{Color32, Rect, Ui};
 use serde::{Deserialize, Serialize};
@@ -154,7 +154,7 @@ impl ColorBy {
         self.channels()
             .iter()
             .copied()
-            .find(|&c| channels.series(c).is_some_and(|s| s.has_values()))
+            .find(|&c| channels.values(c).is_some_and(|s| s.has_values()))
     }
 }
 
@@ -776,9 +776,9 @@ impl MapView {
 
 /// The track of a flight, ready to draw
 struct Track {
-    flight: Arc<FlightLog>,
+    flight: Arc<Flight>,
     /// Its ground's channels, by where they are: none, until they come
-    ground: Option<*const FlightLog>,
+    ground: Option<*const Flight>,
     /// What its colors are asked to show, and what they show: the next the flight has, when it
     /// has nothing of what is asked
     color_by: ColorBy,
@@ -804,18 +804,18 @@ struct TrackPoint {
 }
 
 impl Track {
-    fn new(flight: &Arc<FlightLog>, ground: Option<&FlightLog>, color_by: ColorBy) -> Self {
+    fn new(flight: &Arc<Flight>, ground: Option<&Flight>, color_by: ColorBy) -> Self {
         let channels = Channels { flight, ground };
         let drawn_by = std::iter::successors(Some(color_by), |by| by.fallback())
             .find(|by| *by == ColorBy::Time || by.channel(&channels).is_some())
             .unwrap_or(color_by);
         let drawn = drawn_by
             .channel(&channels)
-            .filter(|c| channels.series(*c).is_some());
+            .filter(|c| channels.values(*c).is_some());
         let offered = ColorBy::offered(&channels);
         // At the records of the position
         let heights = flight
-            .series_on(Channel::HeightAboveTakeoff, Channel::Latitude)
+            .values_on(Channel::HeightAboveTakeoff, Channel::Latitude)
             .filter(|s| s.has_values());
         let value = |t: f64| match drawn_by {
             ColorBy::Time => t as f32,
@@ -1015,7 +1015,7 @@ pub fn ui(
     ui: &mut Ui,
     view: &mut MapView,
     session: &Session,
-    ground: Option<&FlightLog>,
+    ground: Option<&Flight>,
     units: Units,
     stick_mode: crate::panels::sticks::StickMode,
     calls: &mut Vec<Call>,
@@ -1137,19 +1137,19 @@ mod tests {
 
     #[test]
     fn a_track_is_colored_by_what_its_flight_and_its_ground_have() {
-        use dronerefly_model::{FlightData, Frames, LogMeta, Series};
+        use dronerefly_model::{FlightData, FrameData, LogMeta, Values};
 
         let frames = 4;
         let log = |series: Vec<(Channel, Vec<f32>)>| {
-            FlightLog::new(FlightData::from_frames(
+            Flight::new(FlightData::from_frames(
                 LogMeta::default(),
-                Frames {
+                FrameData {
                     t: (0..frames).map(f64::from).collect(),
                     series: series
                         .into_iter()
-                        .map(|(channel, values)| (channel, Series::F32(values)))
+                        .map(|(channel, values)| (channel, Values::F32(values)))
                         .collect(),
-                    ..Frames::default()
+                    ..FrameData::default()
                 },
             ))
         };

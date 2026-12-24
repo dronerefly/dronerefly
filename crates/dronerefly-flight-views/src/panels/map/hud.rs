@@ -8,7 +8,7 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use dronerefly_model::{
-    alerts, Angle, BatteryChannel, BatteryId, Channel, Derived, Direction, FlightLog, Link,
+    alerts, Angle, BatteryChannel, BatteryId, Channel, Derived, Direction, Flight, Link,
 };
 use dronerefly_session::Channels;
 use egui::{vec2, Color32, CornerRadius, Galley, Painter, Pos2, Rect, Stroke, Ui, Vec2};
@@ -340,7 +340,7 @@ fn widest(
 /// A channel's lowest and highest values over the whole flight: found once, kept by the
 /// series they are of
 fn range(ctx: &egui::Context, flight: Channels, channel: Channel) -> Option<(f64, f64)> {
-    let series = flight.series(channel)?;
+    let series = flight.values(channel)?;
     let data = series.as_f32().map_or_else(
         || series.as_f64().map_or(0, |v| v.as_ptr() as usize),
         |v| v.as_ptr() as usize,
@@ -360,7 +360,7 @@ fn range(ctx: &egui::Context, flight: Channels, channel: Channel) -> Option<(f64
     range
 }
 
-fn value(flight: &FlightLog, channel: Channel, t: f64) -> Option<f64> {
+fn value(flight: &Flight, channel: Channel, t: f64) -> Option<f64> {
     flight.value_at(channel, t).filter(|v| v.is_finite())
 }
 
@@ -369,7 +369,7 @@ fn value(flight: &FlightLog, channel: Channel, t: f64) -> Option<f64> {
 #[profiling::function]
 pub(super) fn status(
     ui: &Ui,
-    flight: &FlightLog,
+    flight: &Flight,
     t: f64,
     style: BarStyle,
     at: Pos2,
@@ -386,7 +386,7 @@ pub(super) fn status(
 #[profiling::function]
 pub(super) fn status_width(
     ui: &Ui,
-    flight: &FlightLog,
+    flight: &Flight,
     t: f64,
     style: BarStyle,
     max_width: f32,
@@ -399,7 +399,7 @@ pub(super) fn status_width(
 }
 
 /// The parts of the status bar and what each is
-fn status_parts(ui: &Ui, flight: &FlightLog, t: f64, style: BarStyle) -> (Vec<Line>, Vec<Hint>) {
+fn status_parts(ui: &Ui, flight: &Flight, t: f64, style: BarStyle) -> (Vec<Line>, Vec<Hint>) {
     let painter = ui.painter();
     let mut parts: Vec<Line> = Vec::new();
     let mut hints: Vec<Hint> = Vec::new();
@@ -601,7 +601,7 @@ struct Charge {
 }
 
 impl Charge {
-    fn at(flight: &FlightLog, t: f64) -> Option<Charge> {
+    fn at(flight: &Flight, t: f64) -> Option<Charge> {
         let battery = |channel| value(flight, Channel::Battery(BatteryId::Total, channel), t);
         let level = battery(BatteryChannel::ChargeLevel)?;
         let land = battery(BatteryChannel::LandCharge);
@@ -627,7 +627,7 @@ impl Charge {
 /// charges the aircraft needs nor the time left
 fn battery_line(
     painter: &Painter,
-    flight: &FlightLog,
+    flight: &Flight,
     t: f64,
     style: BarStyle,
 ) -> Option<(Line, Charge, Option<f64>)> {
@@ -667,7 +667,7 @@ fn battery_line(
 
 /// The least width the charge's bar takes, its track at its narrowest, without drawing it
 #[profiling::function]
-pub(super) fn battery_width(ui: &Ui, flight: &FlightLog, t: f64, style: BarStyle) -> Option<f32> {
+pub(super) fn battery_width(ui: &Ui, flight: &Flight, t: f64, style: BarStyle) -> Option<f32> {
     let (mut line, ..) = battery_line(ui.painter(), flight, t, style)?;
     if let Some(Piece::Charge { width, .. }) = line.0.first_mut() {
         *width = CHARGE_LEAST;
@@ -681,7 +681,7 @@ pub(super) fn battery_width(ui: &Ui, flight: &FlightLog, t: f64, style: BarStyle
 #[profiling::function]
 pub(super) fn battery(
     ui: &Ui,
-    flight: &FlightLog,
+    flight: &Flight,
     t: f64,
     style: BarStyle,
     center: f32,
@@ -1260,8 +1260,8 @@ fn gimbal_angles(get: impl Fn(Channel) -> Option<f64>) -> Option<(f64, Option<f6
 
 /// How the gimbal holds its camera, run of flight mode by run of flight mode: on the aircraft
 /// where its tilt from it is the steadier. Found once, kept by the series it is of
-fn holds(ctx: &egui::Context, flight: &FlightLog) -> Option<Holds> {
-    let series = flight.series(Channel::Gimbal(Angle::Pitch))?;
+fn holds(ctx: &egui::Context, flight: &Flight) -> Option<Holds> {
+    let series = flight.values(Channel::Gimbal(Angle::Pitch))?;
     let data = series.as_f32().map_or_else(
         || series.as_f64().map_or(0, |v| v.as_ptr() as usize),
         |v| v.as_ptr() as usize,
@@ -1281,9 +1281,9 @@ fn holds(ctx: &egui::Context, flight: &FlightLog) -> Option<Holds> {
         Channel::Attitude(Angle::Pitch),
         Channel::Attitude(Angle::Roll),
     ];
-    let on: Vec<(Channel, std::borrow::Cow<dronerefly_model::Series>)> = angles
+    let on: Vec<(Channel, std::borrow::Cow<dronerefly_model::Values>)> = angles
         .into_iter()
-        .filter_map(|channel| Some((channel, flight.series_on(channel, pitch)?)))
+        .filter_map(|channel| Some((channel, flight.values_on(channel, pitch)?)))
         .collect();
     let at = |i: usize| {
         gimbal_angles(|channel| {
@@ -1366,7 +1366,7 @@ fn holds(ctx: &egui::Context, flight: &FlightLog) -> Option<Holds> {
 /// a dash every 7.5°, a dot at the pitch with its value on its left; where the gimbal is fixed on
 /// the aircraft, its tilt from it instead. Nothing without a gimbal.
 #[profiling::function]
-pub(super) fn gimbal(ui: &Ui, flight: &FlightLog, t: f64, x: f32, span: RangeInclusive<f32>) {
+pub(super) fn gimbal(ui: &Ui, flight: &Flight, t: f64, x: f32, span: RangeInclusive<f32>) {
     let Some(holds) = holds(ui.ctx(), flight) else {
         return;
     };
@@ -1467,7 +1467,7 @@ const OBSTACLE_ROWS: [(f64, bool); 4] = [
 #[profiling::function]
 pub(super) fn obstacle(
     ui: &Ui,
-    flight: &FlightLog,
+    flight: &Flight,
     t: f64,
     units: Units,
     behind: bool,

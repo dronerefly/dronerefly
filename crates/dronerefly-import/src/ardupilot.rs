@@ -20,8 +20,8 @@ use std::collections::{BTreeMap, HashMap};
 use chrono::{DateTime, TimeDelta, Utc};
 use dronerefly_model::{
     Aircraft, Airframe, Angle, Axis, BatteryChannel, BatteryId, BodyAxis, Channel, EkfTest, Event,
-    EventKind, EventOrigin, Flag, FlightData, FlightLog, Link, LogMeta, RecordedBy, Series,
-    Severity, Source, StateCategory, StateValue, States, Stick, Stream,
+    EventKind, EventOrigin, Flag, Flight, FlightData, Link, LogMeta, RecordedBy, Severity, Source,
+    StateCategory, StateValue, States, Stick, Stream, Values,
 };
 
 use crate::table::{headings, insert, on_ground};
@@ -154,13 +154,13 @@ impl Importer for ArduPilotImporter {
         Ok(Needs::Nothing)
     }
 
-    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<FlightLog, ImportError> {
+    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<Flight, ImportError> {
         let log = match dataflash::is_binary(bytes) {
             true => dataflash::read_binary(bytes, KEEP),
             false if dataflash::is_text(bytes) => dataflash::read_text(bytes, KEEP),
             false => return Err(parse("not an ArduPilot log")),
         };
-        let flight = Flight::new(&log)?;
+        let flight = Reading::new(&log)?;
         let mut data = FlightData {
             meta: flight.meta(self),
             start: flight.date(),
@@ -170,7 +170,7 @@ impl Importer for ArduPilotImporter {
             data.push_state(channel, states);
         }
         data.push_events(flight.events());
-        FlightLog::try_new(data).map_err(parse)
+        Flight::try_new(data).map_err(parse)
     }
 }
 
@@ -206,7 +206,7 @@ impl Records<'_> {
 
 /// The channels of a stream, gathered
 #[derive(Default)]
-struct Channels(BTreeMap<Channel, Series>);
+struct Channels(BTreeMap<Channel, Values>);
 
 impl Channels {
     fn add(&mut self, channel: Channel, values: Vec<f64>) {
@@ -219,7 +219,7 @@ impl Channels {
     }
 }
 
-struct Flight<'a> {
+struct Reading<'a> {
     log: &'a Log,
     /// Microseconds of the start of the flight
     start: f64,
@@ -238,7 +238,7 @@ fn measured(values: &[f64]) -> bool {
     values.iter().any(|v| v.is_finite() && *v != 0.0)
 }
 
-impl<'a> Flight<'a> {
+impl<'a> Reading<'a> {
     fn new(log: &'a Log) -> Result<Self, ImportError> {
         // The records of the aircraft's state, not those of its start, set the span of the flight
         let span = |names: &[&str]| {
@@ -258,7 +258,7 @@ impl<'a> Flight<'a> {
             return Err(parse("the times of the log are out of range"));
         }
 
-        let mut flight = Flight {
+        let mut flight = Reading {
             log,
             start,
             end,
@@ -1307,7 +1307,7 @@ mod tests {
         log
     }
 
-    fn import(bytes: &[u8]) -> FlightLog {
+    fn import(bytes: &[u8]) -> Flight {
         ArduPilotImporter
             .import(bytes, &ImportContext::default())
             .unwrap()
@@ -1726,7 +1726,7 @@ mod tests {
     fn the_yaw_turns_the_short_way_and_the_speed_comes_from_the_gps() {
         let flight = import(&log());
 
-        let yaw = flight.series(Channel::Attitude(Angle::Yaw)).unwrap();
+        let yaw = flight.values(Channel::Attitude(Angle::Yaw)).unwrap();
         assert!((0..101)
             .map(|i| yaw.get(i))
             .all(|yaw| !(2.0..358.0).contains(&yaw)));

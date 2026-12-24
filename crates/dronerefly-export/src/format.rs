@@ -1,6 +1,6 @@
 //! The formats a flight exports to: what each gives, the file it makes
 
-use dronerefly_model::FlightLog;
+use dronerefly_model::Flight;
 
 use crate::ExportError;
 
@@ -41,7 +41,7 @@ impl Format {
     }
 
     /// The content of the file of a flight; `name` names the track in GPX and KML
-    pub fn content(self, flight: &FlightLog, name: &str) -> Result<Vec<u8>, ExportError> {
+    pub fn content(self, flight: &Flight, name: &str) -> Result<Vec<u8>, ExportError> {
         match self {
             Format::Refly => Ok(crate::refly(flight)?),
             Format::Gpx => Ok(crate::gpx(flight, name).into_bytes()),

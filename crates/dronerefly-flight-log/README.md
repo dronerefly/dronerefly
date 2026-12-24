@@ -14,7 +14,7 @@ cargo add dronerefly-flight-log --features time-zones-bundled
 ## Quick start
 
 ```rust,no_run
-use dronerefly_flight_log::{open, Channel, Format, FramesOptions, OpenOptions};
+use dronerefly_flight_log::{open, Channel, ExportFlight, Format, FramesOptions, OpenOptions};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let flight = open(std::fs::read("flight.txt")?, OpenOptions::default())?;
@@ -86,7 +86,7 @@ The format is found from the file. When you know it, `format: Some(LogFormat::Px
 | `frames(&options)` | Rows of values, at a rate or as recorded |
 | `series(channel, &options)` | The times and the values of a channel |
 | `series_of(&channels, &options)` | Several channels at the same times |
-| `export(format)` | A `.refly`, GPX, KML, GeoJSON or CSV file |
+| `export(format)` | A `.refly`, GPX, KML, GeoJSON or CSV file, with the trait `ExportFlight` |
 
 `meta.source.format` is the id of the log's format, `dji` or `px4`, and `meta.id()` the SHA-256 of the log. To show the flight, give it to [`dronerefly-flight-views`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-flight-views): `viewer.open(flight)`.
 
@@ -112,7 +112,7 @@ fn curves(flight: &Flight) -> Result<(), Error> {
 ### Files
 
 ```rust,no_run
-use dronerefly_flight_log::{log_id, read_header, Error, Export, Flight, Format};
+use dronerefly_flight_log::{log_id, read_header, Error, Export, ExportFlight, Flight, Format};
 
 fn files(flight: &Flight, log: &[u8]) -> Result<(), Error> {
     // The whole flight, smaller, without the serial numbers

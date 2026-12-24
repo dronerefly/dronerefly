@@ -12,7 +12,7 @@ use dronerefly_flight_views::ui::icons::{self, Icon};
 use dronerefly_flight_views::ui::widgets;
 use dronerefly_flight_views::units::Units;
 use dronerefly_flight_views::Viewer;
-use dronerefly_model::FlightLog;
+use dronerefly_model::Flight;
 use egui::{
     Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Rect, Response, Sense, Stroke, Ui,
     UiBuilder, Vec2,
@@ -347,7 +347,7 @@ fn names(ui: &mut Ui, app: &mut ViewerApp) {
 }
 
 /// The flight's name and date, another file to open, and the units, under three dots
-fn menu(app: &mut ViewerApp, flight: &FlightLog, ui: &mut Ui) {
+fn menu(app: &mut ViewerApp, flight: &Flight, ui: &mut Ui) {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(TOUCH), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Menu"));
     for x in [-5.0, 0.0, 5.0] {

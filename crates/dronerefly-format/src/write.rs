@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 
-use dronerefly_model::{Channel, Field, FlightLog, Records, Series, Stream, StreamData};
+use dronerefly_model::{Channel, Field, Flight, Records, Stream, StreamData, Values};
 use parquet::basic::{Compression, Encoding, GzipLevel, LogicalType, Repetition, Type as Physical};
 use parquet::data_type::{ByteArray, ByteArrayType, DoubleType, FloatType, Int64Type};
 use parquet::errors::ParquetError;
@@ -37,7 +37,7 @@ impl From<serde_json::Error> for FileError {
 
 /// The flight file of a flight: a row per record of a stream, a stream after another, of what the
 /// log recorded only
-pub fn write(flight: &FlightLog) -> Result<Vec<u8>, FileError> {
+pub fn write(flight: &Flight) -> Result<Vec<u8>, FileError> {
     let data = flight.data();
     // The streams with records, and the rows of each
     let mut streams: Vec<(&Stream, Range<usize>)> = Vec::new();
@@ -71,8 +71,8 @@ pub fn write(flight: &FlightLog) -> Result<Vec<u8>, FileError> {
                         file.split(&channel.id());
                     }
                     let physical = match series {
-                        Series::F64(_) => Physical::DOUBLE,
-                        Series::F32(_) => Physical::FLOAT,
+                        Values::F64(_) => Physical::DOUBLE,
+                        Values::F32(_) => Physical::FLOAT,
                     };
                     let field = optional(&channel.id(), physical, false)?;
                     file.add(field, Source::Sampled { index, channel });
@@ -194,7 +194,7 @@ enum Source {
 }
 
 /// The values of a column, without the missing ones
-enum Values {
+enum ColumnValues {
     F64(Vec<f64>),
     F32(Vec<f32>),
     I64(Vec<i64>),
@@ -203,7 +203,7 @@ enum Values {
 
 /// A column: its values, and which rows have one when it may be missing
 struct Column {
-    values: Values,
+    values: ColumnValues,
     definitions: Option<Vec<i16>>,
 }
 
@@ -218,10 +218,10 @@ impl Column {
             };
         }
         match &self.values {
-            Values::F64(values) => batch!(DoubleType, values),
-            Values::F32(values) => batch!(FloatType, values),
-            Values::I64(values) => batch!(Int64Type, values),
-            Values::Bytes(values) => batch!(ByteArrayType, values),
+            ColumnValues::F64(values) => batch!(DoubleType, values),
+            ColumnValues::F32(values) => batch!(FloatType, values),
+            ColumnValues::I64(values) => batch!(Int64Type, values),
+            ColumnValues::Bytes(values) => batch!(ByteArrayType, values),
         };
         writer.close()
     }
@@ -332,7 +332,7 @@ fn column(layout: &Layout, source: &Source) -> Column {
                 std::iter::repeat_n(ByteArray::from(stream.name.as_str()), rows.len())
             });
             Column {
-                values: Values::Bytes(names.collect()),
+                values: ColumnValues::Bytes(names.collect()),
                 definitions: None,
             }
         }
@@ -340,7 +340,7 @@ fn column(layout: &Layout, source: &Source) -> Column {
         Source::T => {
             let times = all().flat_map(|(s, _)| s.t().iter());
             Column {
-                values: Values::I64(times.map(|t| (t * 1e6).round() as i64).collect()),
+                values: ColumnValues::I64(times.map(|t| (t * 1e6).round() as i64).collect()),
                 definitions: None,
             }
         }
@@ -350,11 +350,11 @@ fn column(layout: &Layout, source: &Source) -> Column {
             let present = series.iter().map(|v| !v.is_nan());
             let definitions = spread(layout, rows, present);
             let values = match series {
-                Series::F64(values) => {
-                    Values::F64(values.iter().copied().filter(|v| !v.is_nan()).collect())
+                Values::F64(values) => {
+                    ColumnValues::F64(values.iter().copied().filter(|v| !v.is_nan()).collect())
                 }
-                Series::F32(values) => {
-                    Values::F32(values.iter().copied().filter(|v| !v.is_nan()).collect())
+                Values::F32(values) => {
+                    ColumnValues::F32(values.iter().copied().filter(|v| !v.is_nan()).collect())
                 }
             };
             Column {
@@ -377,7 +377,7 @@ fn column(layout: &Layout, source: &Source) -> Column {
                 .iter()
                 .map(|&i| labels[usize::from(i)].clone());
             Column {
-                values: Values::Bytes(values.collect()),
+                values: ColumnValues::Bytes(values.collect()),
                 definitions: Some(spread(layout, rows, states.changes.iter().map(|_| true))),
             }
         }
@@ -418,14 +418,14 @@ fn field(layout: &Layout, rows: &Range<usize>, records: &Records, field: &Field)
     }
     let rows = || (0..records.len()).filter(|&row| record(row));
     let values = match field {
-        Field::Number(values) => Values::F64(rows().filter_map(|row| values[row]).collect()),
-        Field::Integer(values) => Values::I64(rows().filter_map(|row| values[row]).collect()),
-        Field::Text(values) => Values::Bytes(
+        Field::Number(values) => ColumnValues::F64(rows().filter_map(|row| values[row]).collect()),
+        Field::Integer(values) => ColumnValues::I64(rows().filter_map(|row| values[row]).collect()),
+        Field::Text(values) => ColumnValues::Bytes(
             rows()
                 .filter_map(|row| values[row].as_deref().map(ByteArray::from))
                 .collect(),
         ),
-        Field::Bytes(values) => Values::Bytes(
+        Field::Bytes(values) => ColumnValues::Bytes(
             rows()
                 .filter_map(|row| values[row].as_deref().map(|v| ByteArray::from(v.to_vec())))
                 .collect(),

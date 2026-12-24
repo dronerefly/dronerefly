@@ -1,7 +1,7 @@
 //! The sticks of the remote controller at the playhead, over the bottom of the map or as a panel
 //! of their own: the left one and the right one, each with the axes the pilot's mode puts there
 
-use dronerefly_model::{Channel, FlightLog, Stick};
+use dronerefly_model::{Channel, Flight, Stick};
 use egui::{vec2, Color32, Pos2, Rect, Sense, Stroke, Ui, UiBuilder};
 use serde::{Deserialize, Serialize};
 
@@ -73,7 +73,7 @@ fn name(stick: Stick) -> &'static str {
 
 /// The left stick then the right one at `t`, each its horizontal then vertical axis from -1 to
 /// 1. A stick the log leaves out stays in the middle; None when the log has no sticks.
-fn axes(flight: &FlightLog, t: f64, mode: StickMode) -> Option<[[f32; 2]; 2]> {
+fn axes(flight: &Flight, t: f64, mode: StickMode) -> Option<[[f32; 2]; 2]> {
     if !has_sticks(flight) {
         return None;
     }
@@ -86,12 +86,12 @@ fn axes(flight: &FlightLog, t: f64, mode: StickMode) -> Option<[[f32; 2]; 2]> {
     Some(mode.axes().map(|stick| stick.map(value)))
 }
 
-pub fn has_sticks(flight: &FlightLog) -> bool {
+pub fn has_sticks(flight: &Flight) -> bool {
     [Stick::Yaw, Stick::Throttle, Stick::Roll, Stick::Pitch]
         .iter()
         .any(|&s| {
             flight
-                .series(Channel::Stick(s))
+                .values(Channel::Stick(s))
                 .is_some_and(|s| s.has_values())
         })
 }
@@ -101,7 +101,7 @@ pub fn has_sticks(flight: &FlightLog) -> bool {
 pub fn overlay(
     ui: &mut Ui,
     rect: Rect,
-    flight: &FlightLog,
+    flight: &Flight,
     t: f64,
     mode: StickMode,
     side: f32,
@@ -136,13 +136,13 @@ pub fn overlay(
 }
 
 /// The size of the sticks over the map, when the flight has them
-pub fn overlay_size(flight: &FlightLog, side: f32, gap: f32) -> Option<egui::Vec2> {
+pub fn overlay_size(flight: &Flight, side: f32, gap: f32) -> Option<egui::Vec2> {
     has_sticks(flight).then(|| vec2(2.0 * side + gap, side))
 }
 
 /// Both sticks as a panel, as large as it allows, with their names below
 #[profiling::function]
-pub fn ui(ui: &mut Ui, flight: &FlightLog, t: f64, mode: StickMode) {
+pub fn ui(ui: &mut Ui, flight: &Flight, t: f64, mode: StickMode) {
     let Some([left_axes, right_axes]) = axes(flight, t, mode) else {
         widgets::placeholder(ui, Icon::Sticks, "Sticks", "This log has no sticks");
         return;

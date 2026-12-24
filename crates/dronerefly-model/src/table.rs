@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Channel, FlightLog, StateValue, StreamData, Timeline};
+use crate::{Channel, Flight, StateValue, StreamData, Timeline};
 
 /// The rates offered for a table, in rows a second: those up to the flight's fastest stream, see
 /// [`Table::rates`]. A table takes any other
@@ -38,7 +38,7 @@ pub enum Cell<'a> {
 /// The rows of a flight, worked out once; the cells as they are asked for
 #[derive(Debug, Clone)]
 pub struct Table<'a> {
-    flight: &'a FlightLog,
+    flight: &'a Flight,
     rows: Rows,
     /// The time of each row
     t: Vec<f64>,
@@ -49,7 +49,7 @@ pub struct Table<'a> {
 impl<'a> Table<'a> {
     /// The records a second of the fastest sampled stream, in whole ones, 1 at least: a rate above it
     /// would only repeat values worked out between its records
-    fn fastest(flight: &FlightLog) -> f64 {
+    fn fastest(flight: &Flight) -> f64 {
         let fastest = flight
             .streams()
             .iter()
@@ -61,7 +61,7 @@ impl<'a> Table<'a> {
 
     /// The rates offered for a flight: those of [`RATES`] its fastest sampled stream records, and
     /// its own when it is under the highest of them
-    pub fn rates(flight: &FlightLog) -> Vec<u16> {
+    pub fn rates(flight: &Flight) -> Vec<u16> {
         let fastest = Self::fastest(flight);
         let offered = RATES.iter().copied();
         let mut rates: Vec<u16> = offered.filter(|&hz| f64::from(hz) < fastest).collect();
@@ -72,7 +72,7 @@ impl<'a> Table<'a> {
 
     /// The table of a flight; a stream it doesn't have, or a rate that isn't above 0, gives
     /// the default rate, and a rate past the fastest stream's that one
-    pub fn new(flight: &'a FlightLog, rows: &Rows) -> Self {
+    pub fn new(flight: &'a Flight, rows: &Rows) -> Self {
         if let Rows::Stream(name) = rows {
             let stream = flight.streams().iter().find(|s| s.name == *name);
             if let Some(timeline) = stream.and_then(|stream| stream.timeline()) {
@@ -112,7 +112,7 @@ impl<'a> Table<'a> {
     }
 
     /// The names of the sampled streams a table can show as recorded
-    pub fn streams(flight: &FlightLog) -> Vec<&str> {
+    pub fn streams(flight: &Flight) -> Vec<&str> {
         let sampled = flight.streams().iter();
         sampled
             .filter(|s| matches!(s.data, StreamData::Sampled { .. }))
@@ -152,7 +152,7 @@ impl<'a> Table<'a> {
             let stream = flight.streams().iter().find(|s| s.name == *name);
             return stream.map(|stream| stream.channels()).unwrap_or_default();
         }
-        let sampled = flight.channels().filter(|&c| flight.series(c).is_some());
+        let sampled = flight.channels().filter(|&c| flight.values(c).is_some());
         let states = flight.channels().filter(|&c| flight.states(c).is_some());
         sampled.chain(states).collect()
     }
@@ -161,7 +161,7 @@ impl<'a> Table<'a> {
     pub fn has(&self, channel: Channel) -> bool {
         match &self.rows {
             Rows::Stream(_) => self.own(channel).is_some(),
-            Rows::Rate(_) => self.flight.series(channel).is_some() || self.state(channel),
+            Rows::Rate(_) => self.flight.values(channel).is_some() || self.state(channel),
         }
     }
 
@@ -170,7 +170,7 @@ impl<'a> Table<'a> {
     }
 
     /// The values of a channel of the table's stream
-    fn own(&self, channel: Channel) -> Option<&'a crate::Series> {
+    fn own(&self, channel: Channel) -> Option<&'a crate::Values> {
         let (timeline, series) = self.flight.sampled(channel)?;
         let stream = self.stream?;
         std::ptr::eq(timeline, stream).then_some(series)
@@ -188,7 +188,7 @@ impl<'a> Table<'a> {
         if let Some(states) = self.flight.states(channel) {
             return states.at(t).map(Cell::State);
         }
-        self.flight.series(channel)?;
+        self.flight.values(channel)?;
         let value = self.flight.value_at(channel, t).unwrap_or(f64::NAN);
         Some(Cell::Number(value))
     }
@@ -239,13 +239,13 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::{FlightData, Series, StateCategory, States, Stream};
+    use crate::{FlightData, StateCategory, States, Stream, Values};
 
     /// The height ten times a second over 2 s, the battery once a second, and a flight mode
-    fn flight() -> FlightLog {
+    fn flight() -> Flight {
         let mut data = FlightData::default();
         let heights: Vec<f64> = (0..=20).map(|i| f64::from(i) / 10.0).collect();
-        let height = Series::F32((0..=20).map(|i| i as f32).collect());
+        let height = Values::F32((0..=20).map(|i| i as f32).collect());
         data.streams.push(Stream::sampled(
             "position",
             heights,
@@ -254,11 +254,11 @@ mod tests {
         data.streams.push(Stream::sampled(
             "battery",
             vec![0.0, 1.0, 2.0],
-            BTreeMap::from([(Channel::WindSpeed, Series::F32(vec![1.0, 2.0, 3.0]))]),
+            BTreeMap::from([(Channel::WindSpeed, Values::F32(vec![1.0, 2.0, 3.0]))]),
         ));
         let mode = StateValue::new("GPS", StateCategory::Positioning);
         data.push_state(Channel::FlightMode, States::from_frames(&[0.5], [mode]));
-        FlightLog::new(data)
+        Flight::new(data)
     }
 
     #[test]
@@ -292,9 +292,9 @@ mod tests {
         data.streams.push(Stream::sampled(
             "frames",
             t,
-            BTreeMap::from([(Channel::WindSpeed, Series::F32(vec![1.0; n]))]),
+            BTreeMap::from([(Channel::WindSpeed, Values::F32(vec![1.0; n]))]),
         ));
-        let jittered = FlightLog::new(data);
+        let jittered = Flight::new(data);
         let table = Table::new(&jittered, &Rows::Rate(10.0));
         assert!((0..table.len()).all(|row| !table.computed(Channel::WindSpeed, row)));
     }
@@ -331,10 +331,10 @@ mod tests {
     fn a_slow_flight_is_offered_its_own_rate() {
         let mut data = FlightData::default();
         let t: Vec<f64> = (0..20).map(|i| f64::from(i) / 5.0).collect();
-        let speed = Series::F32(vec![1.0; t.len()]);
+        let speed = Values::F32(vec![1.0; t.len()]);
         let series = BTreeMap::from([(Channel::WindSpeed, speed)]);
         data.streams.push(Stream::sampled("frames", t, series));
-        let flight = FlightLog::new(data);
+        let flight = Flight::new(data);
         assert_eq!(Table::rates(&flight), [1, 5]);
         let table = Table::new(&flight, &Rows::default());
         assert_eq!(table.rows(), &Rows::Rate(5.0));

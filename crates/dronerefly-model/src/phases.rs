@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use serde::Serialize;
 
-use crate::{Series, StateCategory, StateValue, States, Timeline};
+use crate::{StateCategory, StateValue, States, Timeline, Values};
 
 /// Ground shorter than this between two airborne segments is a flicker of the flag, in seconds
 const FLICKER: f64 = 1.0;
@@ -33,9 +33,9 @@ pub(crate) struct Sources<'a> {
     pub motors_on: Option<&'a States>,
     pub on_ground: Option<&'a States>,
     /// Those below stand for `on_ground` in the logs without it
-    pub height: Option<&'a Series>,
-    pub horizontal_speed: Option<&'a Series>,
-    pub vertical_speed: Option<&'a Series>,
+    pub height: Option<&'a Values>,
+    pub horizontal_speed: Option<&'a Values>,
+    pub vertical_speed: Option<&'a Values>,
 }
 
 /// The values of [`Channel::Phase`](crate::Channel::Phase)
@@ -151,10 +151,10 @@ pub(crate) fn airborne_segments(
 }
 
 /// Whether the aircraft is in the air at each frame, from its height and its speeds
-fn off_the_ground(timeline: &Timeline, height: &Series, sources: &Sources) -> Vec<bool> {
+fn off_the_ground(timeline: &Timeline, height: &Values, sources: &Sources) -> Vec<bool> {
     let frames = timeline.len();
     // False for a missing value too
-    let faster = |speed: Option<&Series>, i| speed.is_some_and(|s| s.get(i).abs() > MOVING);
+    let faster = |speed: Option<&Values>, i| speed.is_some_and(|s| s.get(i).abs() > MOVING);
     let moves = |i| faster(sources.horizontal_speed, i) || faster(sources.vertical_speed, i);
     let mut airborne: Vec<bool> = (0..frames)
         .map(|i| height.get(i).abs() > OFF_HEIGHT || moves(i))
@@ -274,7 +274,7 @@ mod tests {
     fn from_height(seconds: usize, height: fn(f64) -> f64, speed: fn(f64) -> f64) -> Vec<[f64; 2]> {
         let timeline = timeline(seconds * 10);
         let series = |value: fn(f64) -> f64| {
-            Series::F32(timeline.t.iter().map(|&t| value(t) as f32).collect())
+            Values::F32(timeline.t.iter().map(|&t| value(t) as f32).collect())
         };
         let segments = airborne_segments(
             &timeline,

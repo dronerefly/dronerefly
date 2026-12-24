@@ -6,17 +6,17 @@ use crate::Quantity;
 
 /// The values of a sampled channel, one per record of its stream. Missing values are NaN.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub enum Series {
+pub enum Values {
     F32(Vec<f32>),
     /// For latitudes and longitudes, whose precision needs more than a `f32`
     F64(Vec<f64>),
 }
 
-impl Series {
+impl Values {
     pub fn len(&self) -> usize {
         match self {
-            Series::F32(values) => values.len(),
-            Series::F64(values) => values.len(),
+            Values::F32(values) => values.len(),
+            Values::F64(values) => values.len(),
         }
     }
 
@@ -27,8 +27,8 @@ impl Series {
     /// The value of a record, NaN when missing or out of range
     pub fn get(&self, i: usize) -> f64 {
         match self {
-            Series::F32(values) => values.get(i).map_or(f64::NAN, |v| f64::from(*v)),
-            Series::F64(values) => values.get(i).copied().unwrap_or(f64::NAN),
+            Values::F32(values) => values.get(i).map_or(f64::NAN, |v| f64::from(*v)),
+            Values::F64(values) => values.get(i).copied().unwrap_or(f64::NAN),
         }
     }
 
@@ -38,24 +38,24 @@ impl Series {
 
     pub fn as_f32(&self) -> Option<&[f32]> {
         match self {
-            Series::F32(values) => Some(values),
-            Series::F64(_) => None,
+            Values::F32(values) => Some(values),
+            Values::F64(_) => None,
         }
     }
 
     pub fn as_f64(&self) -> Option<&[f64]> {
         match self {
-            Series::F64(values) => Some(values),
-            Series::F32(_) => None,
+            Values::F64(values) => Some(values),
+            Values::F32(_) => None,
         }
     }
 
     /// Whether at least one value isn't missing
     /// One value in two, from the first
-    pub fn every_other(&self) -> Series {
+    pub fn every_other(&self) -> Values {
         match self {
-            Series::F32(values) => Series::F32(values.iter().copied().step_by(2).collect()),
-            Series::F64(values) => Series::F64(values.iter().copied().step_by(2).collect()),
+            Values::F32(values) => Values::F32(values.iter().copied().step_by(2).collect()),
+            Values::F64(values) => Values::F64(values.iter().copied().step_by(2).collect()),
         }
     }
 
@@ -358,9 +358,9 @@ mod tests {
 
     #[test]
     fn missing_values_read_as_nan() {
-        let series = Series::F32(vec![1.0, f32::NAN]);
+        let series = Values::F32(vec![1.0, f32::NAN]);
         assert_eq!(series.get(0), 1.0);
         assert!(series.get(1).is_nan() && series.get(5).is_nan());
-        assert!(series.has_values() && !Series::F32(vec![f32::NAN]).has_values());
+        assert!(series.has_values() && !Values::F32(vec![f32::NAN]).has_values());
     }
 }

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use dronerefly_model::{
-    Channel, ChannelKind, Field, FlightData, FlightLog, LogMeta, Records, Series, StateValue,
-    States, Stream, Summary,
+    Channel, ChannelKind, Field, Flight, FlightData, LogMeta, Records, StateValue, States, Stream,
+    Summary, Values,
 };
 use parquet::basic::{Compression, ConvertedType, LogicalType, Type as Physical};
 use parquet::column::reader::get_typed_column_reader;
@@ -57,20 +57,20 @@ pub fn read_header(bytes: &[u8]) -> Result<Header, FileError> {
 }
 
 /// The flight of a flight file, what the model computes worked out again
-pub fn read(bytes: &[u8]) -> Result<FlightLog, FileError> {
+pub fn read(bytes: &[u8]) -> Result<Flight, FileError> {
     // The Parquet reader panics on some damaged pages. On the web, where a panic can't be caught,
     // such a file still stops the app.
     std::panic::catch_unwind(|| flight(bytes)).unwrap_or_else(|_| Err(invalid("a damaged column")))
 }
 
-fn flight(bytes: &[u8]) -> Result<FlightLog, FileError> {
+fn flight(bytes: &[u8]) -> Result<Flight, FileError> {
     let file = File::open(bytes)?;
     file.check_compression()?;
     let columns: Columns = file.json(footer::COLUMNS)?.unwrap_or_default();
     let rows = file.rows()?;
 
     // The sampled channels by stream, in the order of the streams
-    let mut sampled: BTreeMap<usize, BTreeMap<Channel, Series>> = BTreeMap::new();
+    let mut sampled: BTreeMap<usize, BTreeMap<Channel, Values>> = BTreeMap::new();
     let mut streams = Vec::new();
     let channels = columns.iter().filter(|(_, info)| !info.computed);
     for (id, info) in channels {
@@ -129,7 +129,7 @@ fn flight(bytes: &[u8]) -> Result<FlightLog, FileError> {
         start: file.start()?,
         streams: streams.into_iter().map(|(_, stream)| stream).collect(),
     };
-    FlightLog::try_new(data).map_err(|error| invalid(error.to_string()))
+    Flight::try_new(data).map_err(|error| invalid(error.to_string()))
 }
 
 /// The channel of a column, with the label and the unit of the file when this version doesn't know
@@ -423,7 +423,7 @@ impl File {
     }
 
     /// A sampled channel, at the records of its stream
-    fn series(&self, id: &str, rows: &Rows, stream: usize) -> Result<Series, FileError> {
+    fn series(&self, id: &str, rows: &Rows, stream: usize) -> Result<Values, FileError> {
         let place = self.place(id)?;
         let mine = |row: usize| rows.of[row] as usize == stream;
         if self.physical(place) == Physical::DOUBLE {
@@ -434,7 +434,7 @@ impl File {
                 }
                 Ok(())
             })?;
-            Ok(Series::F64(values))
+            Ok(Values::F64(values))
         } else {
             let mut values = Vec::new();
             self.each::<FloatType>(place, |row, _, value| {
@@ -443,7 +443,7 @@ impl File {
                 }
                 Ok(())
             })?;
-            Ok(Series::F32(values))
+            Ok(Values::F32(values))
         }
     }
 

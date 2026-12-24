@@ -1,7 +1,7 @@
 //! The panels, what a view shows of the flight. A panel reads the session and asks for commands;
 //! it never changes the session itself nor talks to another panel.
 
-use dronerefly_model::{Angle, Channel, FlightLog};
+use dronerefly_model::{Angle, Channel, Flight};
 
 use crate::theme;
 use crate::ui::icons::Icon;
@@ -110,7 +110,7 @@ impl Pane {
     }
 
     /// Whether the flight has something to show in it: the catalog shows the others disabled
-    pub fn has_data(self, flight: Option<&FlightLog>) -> bool {
+    pub fn has_data(self, flight: Option<&Flight>) -> bool {
         match (self, flight) {
             (Pane::Chart(chart), Some(flight)) => chart.has_data(flight),
             (Pane::Sticks, Some(flight)) => sticks::has_sticks(flight),
@@ -127,9 +127,9 @@ impl Pane {
 }
 
 /// Whether the flight has a position somewhere: a map without one shows nothing of it
-fn has_positions(flight: &FlightLog) -> bool {
+fn has_positions(flight: &Flight) -> bool {
     flight
-        .series(Channel::Latitude)
+        .values(Channel::Latitude)
         .is_some_and(|latitudes| latitudes.iter().any(|v| v.is_finite() && v != 0.0))
 }
 

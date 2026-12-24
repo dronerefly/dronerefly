@@ -24,7 +24,7 @@ cargo add dronerefly-flight-log --features time-zones-bundled
 ## Read a flight
 
 ```rust
-use dronerefly_flight_log::{open, Channel, Format, FramesOptions, OpenOptions};
+use dronerefly_flight_log::{open, Channel, ExportFlight, Format, FramesOptions, OpenOptions};
 
 let flight = open(std::fs::read("flight.txt")?, OpenOptions::default())?;
 println!("{:?}, {:?} m", flight.meta.aircraft.model, flight.summary.max_height);
@@ -69,7 +69,7 @@ let flight = open_with(bytes, OpenOptions::default(), &DjiApi::new(api_key)).awa
 | `flight.frames({ rate: 1 })` | `flight.frames(&FramesOptions { rate: Some(1.0), .. })` |
 | `flight.series(id, options)` | `flight.series(channel, &SeriesOptions)` |
 | `flight.series([id, id], options)` | `flight.series_of(&[channel, channel], &SeriesOptions)` |
-| `flight.export("gpx")` | `flight.export(Format::Gpx)` |
+| `flight.export("gpx")` | `flight.export(Format::Gpx)`, with the trait `ExportFlight` in scope |
 | `flight.export("refly", { compact: true })` | `flight.export(Export { compact: true, ..Export::new(Format::Refly) })` |
 | `readHeader(refly)` | `read_header(&refly)` |
 | `logId(log)` | `log_id(&bytes)` |

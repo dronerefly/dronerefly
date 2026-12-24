@@ -14,8 +14,8 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Datelike, Utc};
 use dronerefly_model::{
     Aircraft, Angle, Axis, BatteryChannel, BatteryId, BatteryInfo, Channel, Event, EventKind,
-    EventOrigin, FlightData, FlightLog, Link, LogMeta, RecordedBy, Reported, Series, Severity,
-    Source, StateValue, States, Stick, Stream,
+    EventOrigin, Flight, FlightData, Link, LogMeta, RecordedBy, Reported, Severity, Source,
+    StateValue, States, Stick, Stream, Values,
 };
 
 use crate::sticks::{correlation, left_follows};
@@ -49,7 +49,7 @@ impl Importer for AutelImporter {
         Ok(Needs::Nothing)
     }
 
-    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<FlightLog, ImportError> {
+    fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<Flight, ImportError> {
         let log = Log::read(bytes).map_err(ImportError::Parse)?;
         let mut data = FlightData {
             meta: meta(&log, self),
@@ -92,7 +92,7 @@ impl Importer for AutelImporter {
         }
         data.push_state(Channel::CameraRecording, recording);
         data.push_events(events);
-        FlightLog::try_new(data).map_err(|error| ImportError::Parse(error.to_string()))
+        Flight::try_new(data).map_err(|error| ImportError::Parse(error.to_string()))
     }
 }
 
@@ -166,7 +166,7 @@ fn utc_offset(zone: i32) -> Option<i32> {
 }
 
 /// What every record tells: the motion of the aircraft and of its gimbal, and the sticks
-fn motion(log: &Log) -> BTreeMap<Channel, Series> {
+fn motion(log: &Log) -> BTreeMap<Channel, Values> {
     let mut series = BTreeMap::new();
     let mut add = |channel, values| insert(&mut series, channel, values);
     let motions = &log.motions;
@@ -332,7 +332,7 @@ fn gimbal_positive_down(motions: &[Motion]) -> bool {
 }
 
 /// What the full records alone tell: the positions, the battery and the signals
-fn status(statuses: &[Status]) -> BTreeMap<Channel, Series> {
+fn status(statuses: &[Status]) -> BTreeMap<Channel, Values> {
     let mut series = BTreeMap::new();
     let mut add = |channel, values| insert(&mut series, channel, values);
     let column =
