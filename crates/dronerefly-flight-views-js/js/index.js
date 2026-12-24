@@ -201,6 +201,11 @@ class Viewer {
   }
 
   createView(kind, canvas, options) {
+    if (typeof kind !== "string") throw wrong("the kind of the view comes first, a string such as \"map\"");
+    // By its name rather than its class: that of a canvas of another window is another one
+    if (Object.prototype.toString.call(canvas) !== "[object HTMLCanvasElement]") {
+      throw wrong("a view is drawn in a <canvas> of the page, given after its kind");
+    }
     const id = this.#raw.mount(canvas, kind, options);
     const view = new (kind === "map" ? MapView : View)(this.#raw, id, kind, canvas, () => this.#views.delete(id));
     this.#views.set(id, view);
@@ -374,6 +379,11 @@ class Flight {
 function dated(summary) {
   const date = (text) => (text === null ? null : new Date(text));
   return { ...summary, start: date(summary.start), end: date(summary.end) };
+}
+
+/** The error of a wrong argument, as those of the wasm */
+function wrong(message) {
+  return Object.assign(new Error(message), { code: "options" });
 }
 
 function toBytes(data) {

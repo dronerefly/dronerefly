@@ -34,7 +34,7 @@ use dronerefly_map::geo::Local;
 use dronerefly_map::globe;
 use dronerefly_map::store::Store;
 use dronerefly_map::vector::style::Palette;
-use dronerefly_map::view::{ease_in_out, FLAT, SWITCH};
+use dronerefly_map::view::{ease_in_out, FLAT, NEAREST, SWITCH};
 use dronerefly_map::{
     Drawn, Frame, Gestures, Light, LineLayer, LineShown, Model, ModelLayer, ModelLook, OrbitCamera,
     PathPoint, Servers, View, Viewpoint, Viewport,
@@ -101,6 +101,10 @@ pub struct SceneView {
     pub mode: MapCamera,
     /// Whether the camera is asked to go to the whole track
     fit: bool,
+    /// How much further than the whole track the steps of zoom asked for since it was, a factor of
+    /// the distance: those of before the next frame, or before the flight is placed on its land,
+    /// which the camera then goes to the track with
+    zoomed: f32,
     /// How much the track, its curtain and the aircraft show, from 0 to 1: they fade out on
     /// the way into the aircraft's camera, and in on the way out
     outside: f32,
@@ -149,6 +153,7 @@ impl SceneView {
             map: View::new(platform, labels::typeface(), servers),
             mode: MapCamera::default(),
             fit: false,
+            zoomed: 1.0,
             outside: 1.0,
             sunk_shots: [None, None],
             models: Look::new(look::colors(), Airframe::Quad),
@@ -357,6 +362,7 @@ impl SceneView {
     /// Nearer for a factor below 1, further above, as the zoom buttons of web maps: in a short
     /// glide, from where the last step goes when steps come one after the other
     pub(super) fn zoom_by(&mut self, factor: f32) {
+        self.zoomed *= factor;
         self.map.zoom_by(factor);
     }
 
@@ -404,6 +410,7 @@ impl SceneView {
     pub fn reset_camera(&mut self) {
         self.map.hold();
         self.fit = self.map.camera().is_some();
+        self.zoomed = 1.0;
         self.mode = MapCamera::Free;
     }
 
@@ -582,12 +589,19 @@ fn draw(
         |store: &Store, east: f64, north: f64| store.land_at(local.to_world(east, north));
     // The whole track, or the flight's area until it is drawn: tilted, or straight down where
     // the map is in 2D. Without a flight, the whole world straight down.
-    let whole = |store: &Store| match (flight, &track) {
-        (Some(flight), Some(track)) => flight.fit(store, &local, track),
-        _ => {
-            let [east, north] = local.to_local(0.0, 0.0);
-            OrbitCamera::top([east, north, 0.0], farthest)
+    let zoomed = view.zoomed;
+    let whole = |store: &Store| {
+        let mut whole = match (flight, &track) {
+            (Some(flight), Some(track)) => flight.fit(store, &local, track),
+            _ => {
+                let [east, north] = local.to_local(0.0, 0.0);
+                OrbitCamera::top([east, north, 0.0], farthest)
+            }
+        };
+        if zoomed != 1.0 {
+            whole.zoom(zoomed, (NEAREST, farthest));
         }
+        whole
     };
     view.map.start(whole);
     // The whole track, in the free camera only: the others stay on the aircraft until the user
@@ -603,6 +617,10 @@ fn draw(
         } else {
             view.map.fly_to(whole);
         }
+    }
+    // Until the flight is placed, the camera is still to go to its track
+    if flight.is_none_or(|flight| flight.takeoff().is_some()) {
+        view.zoomed = 1.0;
     }
 
     // The flight at the playhead, once it is placed on the land: in its track's frame for
@@ -1054,6 +1072,61 @@ mod tests {
         view.mode = MapCamera::Follow;
         view.reset_camera();
         assert!(view.is_flat() && view.fit && view.mode == MapCamera::Free);
+    }
+
+    /// A frame of the map alone at `now`: how far its camera is then
+    fn drawn(ctx: &egui::Context, view: &mut SceneView, now: f64) -> f32 {
+        let rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 800.0));
+        let raw = egui::RawInput {
+            screen_rect: Some(rect),
+            time: Some(now),
+            ..Default::default()
+        };
+        let input = Input {
+            flight: None,
+            path: &Vec::new,
+            path_key: 0,
+            playhead: 0.0,
+            playing: false,
+            shown: LineShown::All,
+            obstacles: None,
+            traffic: None,
+            camera: false,
+            photos: false,
+            snapshots: false,
+        };
+        let mut output = ctx.run_ui(raw, |ui| {
+            self::ui(ui, view, rect, &input);
+        });
+        output.textures_delta.clear();
+        view.map.camera().unwrap().distance
+    }
+
+    #[test]
+    fn a_zoom_asked_with_the_whole_track_or_before_the_first_frame_is_kept() {
+        let ctx = egui::Context::default();
+        let mut whole = SceneView::new(&ctx, None, None, None, None);
+        let whole = drawn(&ctx, &mut whole, 0.0);
+        let is = |distance: f32, share: f32| {
+            let found = distance / whole;
+            assert!((found - share).abs() < 1e-3, "{found} for {share}");
+        };
+
+        let mut view = SceneView::new(&ctx, None, None, None, None);
+        view.zoom_by(0.5);
+        is(drawn(&ctx, &mut view, 0.0), 0.5);
+        // Once only
+        is(drawn(&ctx, &mut view, 1.0), 0.5);
+
+        view.reset_camera();
+        view.zoom_by(0.5);
+        view.zoom_by(0.5);
+        drawn(&ctx, &mut view, 2.0);
+        is(drawn(&ctx, &mut view, 60.0), 0.25);
+
+        view.reset_camera();
+        drawn(&ctx, &mut view, 61.0);
+        is(drawn(&ctx, &mut view, 120.0), 1.0);
     }
 
     #[test]

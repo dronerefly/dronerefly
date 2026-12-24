@@ -484,6 +484,11 @@ impl Rig {
         };
         let mut to = self.fly.map_or(camera, |fly| fly.to);
         to.zoom(factor, (NEAREST, self.farthest));
+        // On the way to another camera: there still, nearer or further
+        if self.fly.is_some_and(|fly| !fly.zoom_only) {
+            self.fly = Some(Fly::to(camera, to, self.farthest));
+            return;
+        }
         self.fly = Some(Fly {
             started: None,
             from: camera,
@@ -583,6 +588,7 @@ impl Rig {
     /// tilt in 3D
     pub fn jump_to(&mut self, camera: OrbitCamera) {
         self.coast = None;
+        self.fly = None;
         self.camera = Some(self.dressed(camera));
     }
 
@@ -1548,6 +1554,25 @@ mod tests {
             2.0e7,
         );
         assert!(near.seconds < away.seconds && away.seconds <= LONGEST_FLY);
+    }
+
+    #[test]
+    fn a_step_of_zoom_on_the_way_to_another_camera_still_goes_there() {
+        let mut view = tilted();
+        let mut to = view.camera.unwrap();
+        to.target = [3000.0, 1000.0, 100.0];
+        to.distance = 1000.0;
+        let there = world(&view, &to);
+        view.fly_to(to);
+        frame(&mut view, 0.0, Viewpoint::Free, Gestures::default());
+        frame(&mut view, 0.1, Viewpoint::Free, Gestures::default());
+        view.zoom_by(0.5);
+        frame(&mut view, 0.2, Viewpoint::Free, Gestures::default());
+        let (_, camera) = frame(&mut view, 60.0, Viewpoint::Free, Gestures::default());
+        assert!(!view.is_moving());
+        assert!((camera.distance - 500.0).abs() < 1.0, "{}", camera.distance);
+        let at = world(&view, &camera);
+        assert!((at[0] - there[0]).abs() < 1e-7 && (at[1] - there[1]).abs() < 1e-7);
     }
 
     #[test]
