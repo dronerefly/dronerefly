@@ -41,8 +41,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: viewer-clippy
-      - run: cargo clippy -p dronerefly-viewer -p dronerefly-app --all-targets -- -D warnings
-      - run: cargo clippy -p dronerefly-viewer -p dronerefly-app --all-targets --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo clippy -p dronerefly-flight-views -p dronerefly-app --all-targets -- -D warnings
+      - run: cargo clippy -p dronerefly-flight-views -p dronerefly-app --all-targets --target wasm32-unknown-unknown -- -D warnings
 
   test:
     name: Test (${{ matrix.os }})
@@ -60,7 +60,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: viewer-test
-      - run: cargo test -p dronerefly-viewer -p dronerefly-app
+      - run: cargo test -p dronerefly-flight-views -p dronerefly-app
 
   # The relay to the DJI API that is deployed with the web build
   relay:

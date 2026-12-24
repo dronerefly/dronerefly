@@ -4,19 +4,19 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use dronerefly_flight_views::panels::frames::FramesOptions;
+#[cfg(any(test, target_os = "macos"))]
+use dronerefly_flight_views::panels::map::MapOverlays;
+use dronerefly_flight_views::panels::map::{
+    Basemap, Lighting, MapCamera, MapChoices, MapSources, MapValue, Projection,
+};
+use dronerefly_flight_views::panels::Pane;
+use dronerefly_flight_views::ui::widgets::Tone;
+use dronerefly_flight_views::units::Units;
+use dronerefly_flight_views::{theme, Event, Settings, StickMode, Viewer, ViewerOptions};
 use dronerefly_model::table::Rows;
 use dronerefly_model::FlightLog;
 use dronerefly_session::Session;
-use dronerefly_viewer::panels::frames::FramesOptions;
-#[cfg(any(test, target_os = "macos"))]
-use dronerefly_viewer::panels::map::MapOverlays;
-use dronerefly_viewer::panels::map::{
-    Basemap, Lighting, MapCamera, MapChoices, MapSources, MapValue, Projection,
-};
-use dronerefly_viewer::panels::Pane;
-use dronerefly_viewer::ui::widgets::Tone;
-use dronerefly_viewer::units::Units;
-use dronerefly_viewer::{theme, Event, Settings, StickMode, Viewer, ViewerOptions};
 use egui::Ui;
 use serde::{Deserialize, Serialize};
 
@@ -390,7 +390,7 @@ pub fn title(flight: &FlightLog) -> String {
 
 #[cfg(test)]
 mod tests {
-    use dronerefly_viewer::panels::View;
+    use dronerefly_flight_views::panels::View;
 
     use super::*;
     use crate::workspaces::panel_tree;

@@ -3,7 +3,7 @@
 
 use std::sync::LazyLock;
 
-use dronerefly_viewer::ui::icons::{self, Icon};
+use dronerefly_flight_views::ui::icons::{self, Icon};
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2};
 
 use crate::workspaces::default_tabs::DefaultTab;
@@ -59,9 +59,10 @@ impl LibraryIcon {
         }
     }
 
-    /// Paints it in the square `rect`, as [`dronerefly_viewer::ui::icons::paint`]
+    /// Paints it in the square `rect`, as [`dronerefly_flight_views::ui::icons::paint`]
     pub fn paint(&self, painter: &Painter, rect: Rect, color: Color32) {
-        let color = dronerefly_viewer::theme::over(color, dronerefly_viewer::theme::bg());
+        let color =
+            dronerefly_flight_views::theme::over(color, dronerefly_flight_views::theme::bg());
         let scale = rect.width().min(rect.height()) / 24.0;
         let origin = rect.center() - Vec2::splat(12.0 * scale);
         let stroke = Stroke::new((1.75 * scale).max(1.0), color);

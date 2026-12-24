@@ -1,0 +1,29 @@
+import { createViewer } from "@dronerefly/flight-views";
+
+const viewer = await createViewer();
+viewer.createView("chart", document.querySelector<HTMLCanvasElement>("#chart")!, {
+  preset: "battery",
+  zones: [{ from: 0, to: 20, tone: "danger" }, { from: 20, to: 30, tone: "caution" }],
+});
+
+const file = await fetch("/flights/foothills.refly");
+const flight = await viewer.open(await file.arrayBuffer());
+
+// The timeline is the page's: the viewer gives its clock
+const play = document.querySelector<HTMLButtonElement>("#play")!;
+const time = document.querySelector<HTMLInputElement>("#time")!;
+const clock = document.querySelector<HTMLElement>("#clock")!;
+time.max = String(flight.summary.duration);
+time.oninput = () => viewer.seek(time.valueAsNumber);
+play.onclick = () => (viewer.playing ? viewer.pause() : viewer.play());
+viewer.on("playing", (playing) => {
+  play.dataset.playing = String(playing);
+  play.ariaLabel = playing ? "Pause" : "Play";
+});
+viewer.on("time", (t) => {
+  time.value = String(t);
+  time.style.setProperty("--played", `${(t / flight.summary.duration) * 100}%`);
+  clock.textContent = `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+});
+
+viewer.play();

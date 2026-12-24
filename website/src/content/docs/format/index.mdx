@@ -26,7 +26,7 @@ keeps the values of a channel together, where they compress well, and lets a too
   Each has one name, one unit and one meaning, the same for all sources.
 - **A file.** A flight is written to one [`.refly` file](/docs/format/file/), a plain Parquet file: DuckDB, pandas, Polars or
   any Parquet reader opens it.
-- **The point where all logs meet.** Every log is converted to it, and the viewer, the exports and the queries read only it: a new kind of log
+- **The point where all logs meet.** Every log is converted to it, and the views, the exports and the queries read only it: a new kind of log
   works at once with all of them.
 - **Small.** Stored by column and compressed, a DJI, PX4 or ArduPilot flight takes about a tenth to a quarter of its log, and less once
   [compact](/docs/format/writing/#rounding), its values rounded to the precision of the sensors: see [the sizes](/docs/format/file/#size).

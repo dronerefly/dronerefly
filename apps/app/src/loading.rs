@@ -6,9 +6,9 @@
 
 use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Ui, Vec2};
 
-use dronerefly_viewer::theme;
-use dronerefly_viewer::ui::icons::{self, Icon};
-use dronerefly_viewer::ui::widgets::{self, Kind};
+use dronerefly_flight_views::theme;
+use dronerefly_flight_views::ui::icons::{self, Icon};
+use dronerefly_flight_views::ui::widgets::{self, Kind};
 
 use crate::app::Loading;
 

@@ -2,11 +2,11 @@
 //! a window wide enough. What is in a panel is the viewer's: see [`Viewer::show`]; the tree they
 //! are kept in is [`crate::workspaces::panel_tree`]'s.
 
-use dronerefly_viewer::panels::{bar_color, Pane, View};
-use dronerefly_viewer::theme;
-use dronerefly_viewer::ui::icons::{self, Icon};
-use dronerefly_viewer::ui::widgets;
-use dronerefly_viewer::Viewer;
+use dronerefly_flight_views::panels::{bar_color, Pane, View};
+use dronerefly_flight_views::theme;
+use dronerefly_flight_views::ui::icons::{self, Icon};
+use dronerefly_flight_views::ui::widgets;
+use dronerefly_flight_views::Viewer;
 use egui::{Rect, Stroke, Ui, WidgetText};
 use egui_tiles::{Behavior, SimplificationOptions, TabState, TileId, Tiles, UiResponse};
 

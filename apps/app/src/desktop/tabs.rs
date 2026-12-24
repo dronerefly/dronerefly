@@ -2,9 +2,9 @@
 
 use egui::{Color32, CornerRadius, CursorIcon, Rect, Sense, Stroke, Ui, Vec2};
 
-use dronerefly_viewer::ui::icons::{self, Icon};
-use dronerefly_viewer::ui::widgets;
-use dronerefly_viewer::{shortcut_tip, theme};
+use dronerefly_flight_views::ui::icons::{self, Icon};
+use dronerefly_flight_views::ui::widgets;
+use dronerefly_flight_views::{shortcut_tip, theme};
 
 use crate::content::NEW_TAB;
 use crate::workspaces::default_tabs::DefaultTab;

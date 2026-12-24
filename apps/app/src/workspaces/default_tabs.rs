@@ -1,9 +1,9 @@
 //! The tabs the app has ready, each the panels of one question on the flight
 
+use dronerefly_flight_views::panels::analyser::{self, AnalyserOptions};
+use dronerefly_flight_views::panels::{charts, map, Pane, View};
+use dronerefly_flight_views::ui::icons::Icon;
 use dronerefly_model::{BodyAxis, Channel, LogKind};
-use dronerefly_viewer::panels::analyser::{self, AnalyserOptions};
-use dronerefly_viewer::panels::{charts, map, Pane, View};
-use dronerefly_viewer::ui::icons::Icon;
 use egui_tiles::{Container, Tile, TileId, Tiles, Tree};
 use serde::{Deserialize, Serialize};
 

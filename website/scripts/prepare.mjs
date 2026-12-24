@@ -10,7 +10,7 @@ const crates = `${site}../crates`;
 
 mkdirSync(`${site}public/fonts`, { recursive: true });
 for (const file of ["Inter-Variable.ttf", "GeistMono-Variable.ttf", "Inter-OFL.txt", "GeistMono-OFL.txt"]) {
-  cpSync(`${crates}/dronerefly-viewer/assets/fonts/${file}`, `${site}public/fonts/${file}`);
+  cpSync(`${crates}/dronerefly-flight-views/assets/fonts/${file}`, `${site}public/fonts/${file}`);
 }
 
 // The home's flight is one of the app's examples, and the docs' the first. Those have a picture; the others
@@ -24,8 +24,8 @@ for (const file of files) {
 }
 
 // The packages of the crates, when they were built (`node build.mjs` in each): the tour and the docs'
-// examples import them as published, `@dronerefly/viewer` from /viewer, `@dronerefly/flight-log` from /flight-log
-for (const [folder, crate] of [["viewer", "dronerefly-viewer-js"], ["flight-log", "dronerefly-flight-log-js"]]) {
+// examples import them as published, `@dronerefly/flight-views` from /flight-views, `@dronerefly/flight-log` from /flight-log
+for (const [folder, crate] of [["flight-views", "dronerefly-flight-views-js"], ["flight-log", "dronerefly-flight-log-js"]]) {
   const pkg = `${crates}/${crate}/pkg`;
   rmSync(`${site}public/${folder}`, { recursive: true, force: true });
   if (existsSync(`${pkg}/index.js`)) {

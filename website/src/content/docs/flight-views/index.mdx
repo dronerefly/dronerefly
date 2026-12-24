@@ -1,0 +1,35 @@
+---
+title: Getting started
+description: Draw the views of a flight in canvases of your page, the map, charts and instruments, all on the same clock.
+---
+
+`@dronerefly/flight-views` draws each view of a flight in a canvas your page gives it, sized and laid out by your CSS. It has no layout, no menus and saves nothing: your page places the canvases, and keeps a view's options, plain JSON, if it wants to. It reads only `.refly` files, which [the log reader](/docs/flight-log/) makes from logs.
+
+It draws with WebGPU, else with WebGL 2.
+
+## Install
+
+```sh
+npm install @dronerefly/flight-views
+```
+
+## A viewer and its views
+
+A viewer holds the flight, the clock and the settings. A view draws one kind of thing (`map`, `chart`, `states`, `attitude`, `sticks`, `proximity`) in one canvas. Every view of a viewer follows its clock.
+
+```ts
+import { createViewer } from "@dronerefly/flight-views";
+
+const viewer = await createViewer({ theme: "system" });
+const flight = await viewer.open(await (await fetch("flight.refly")).arrayBuffer());
+
+viewer.createView("map", document.querySelector("#map"), { threeD: true, colorBy: "battery" });
+viewer.createView("chart", document.querySelector("#battery"), { preset: "battery" });
+
+viewer.on("time", (t) => (scrubber.value = String(t)));
+scrubber.oninput = () => viewer.seek(scrubber.valueAsNumber);
+```
+
+Times are seconds since the flight's first frame, measures are in SI units and angles in degrees, whatever the units shown.
+
+[A flight player](/docs/flight-views/player/) puts views, the events and a timeline together. Each kind of view has its own page: [map](/docs/flight-views/map/), [chart](/docs/flight-views/chart/), [states](/docs/flight-views/states/), [attitude](/docs/flight-views/attitude/), [sticks](/docs/flight-views/sticks/) and [proximity](/docs/flight-views/proximity/).

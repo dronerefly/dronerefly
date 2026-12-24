@@ -1,6 +1,6 @@
 ---
 title: Introduction
-description: The packages Refly is built from, a viewer, a file format, a reader of flight logs and its command line, and how they fit together.
+description: The packages Refly is built from, views of a flight, a file format, a reader of flight logs and its command line, and how they fit together.
 ---
 
 import ViewsDiagram from "../../components/docs/ViewsDiagram.astro";
@@ -12,11 +12,11 @@ import SizeChart from "../../components/docs/SizeChart.astro";
 
 ## Views
 
-The map, the charts, the instruments and the states of a flight are views of [the viewer](/docs/viewer/). Each draws in a canvas your page gives it, sized and placed by your CSS, and all of a viewer's views follow one clock. Refly arranges them in its window.
+The map, the charts, the instruments and the states of a flight are [views](/docs/flight-views/) your page can use. Each draws in a canvas your page gives it, sized and placed by your CSS, and they all follow one clock. Refly arranges them in its window.
 
 ## The format
 
-`.refly` is the common format between every log and every tool. A log of any drone becomes one, and the viewer, the exports and your own code
+`.refly` is the common format between every log and every tool. A log of any drone becomes one, and the views, the exports and your own code
 read only that: one file per flight, where every channel has [a fixed name, unit and sign](/docs/format/), whatever the drone or the app that recorded it. Nothing downstream converts units or signs.
 
 It is a [Parquet](https://parquet.apache.org) file, which DuckDB, pandas or Polars read:
@@ -47,7 +47,7 @@ The gain depends on the log: see [the sizes for each kind](/docs/format/file/#si
 
 | Package | What it is | TypeScript | Rust |
 |---|---|---|---|
-| [Viewer](/docs/viewer/) | The map in 2D and 3D, the charts, the instruments and the states of a flight, on one clock | `@dronerefly/viewer` | `dronerefly-viewer` |
+| [Flight&nbsp;views](/docs/flight-views/) | The map in 2D and 3D, the charts, the instruments and the states of a flight, on one clock | `@dronerefly/flight-views` | `dronerefly-flight-views` |
 | [Refly&nbsp;format](/docs/format/) | The open model | | `dronerefly-model`, `dronerefly-parquet` |
 | [Log&nbsp;reader](/docs/flight-log/) | Flight logs read at any rate, and written as `.refly`, GPX, KML, GeoJSON or CSV | `@dronerefly/flight-log` | `dronerefly-flight-log` |
 | [CLI](/docs/cli/) | The same conversions in a terminal, and what a flight holds | | `dronerefly-cli` |
@@ -56,7 +56,7 @@ From a log to its views, in a page:
 
 ```ts
 import { open } from "@dronerefly/flight-log";
-import { createViewer } from "@dronerefly/viewer";
+import { createViewer } from "@dronerefly/flight-views";
 
 const flight = await open(file);
 const refly = flight.export("refly");
@@ -70,5 +70,5 @@ await viewer.open(refly);
 ## Install
 
 ```sh
-npm install @dronerefly/flight-log @dronerefly/viewer
+npm install @dronerefly/flight-log @dronerefly/flight-views
 ```

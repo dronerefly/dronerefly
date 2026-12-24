@@ -32,7 +32,7 @@ profile = ["dep:puffin", "dep:puffin_http", "profiling/profile-with-puffin"]
 eframe = { workspace = true, features = ["persistence"] }
 egui.workspace = true
 egui_tiles.workspace = true
-dronerefly-viewer.workspace = true
+dronerefly-flight-views.workspace = true
 # Fetches a tile of the imagery set up in the settings, before it is kept
 ehttp = { version = "0.7", features = ["native-async"] }
 dronerefly-flight-log = { workspace = true, features = ["dji-api"] }

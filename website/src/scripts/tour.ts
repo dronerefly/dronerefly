@@ -1,4 +1,4 @@
-// The tour: each `.live[data-view]` of the page becomes a view of @dronerefly/viewer, one viewer per
+// The tour: each `.live[data-view]` of the page becomes a view of @dronerefly/flight-views, one viewer per
 // flight, all of a flight's views on its clock. Where the viewer can't draw (no WebGPU nor WebGL 2, or
 // the package not built), the views stay empty.
 
@@ -23,7 +23,7 @@ type Loaded = { viewer: Viewer; flight: Flight };
 /** The page's flight, drawn before its first paint: all the views show it, on one clock */
 const FLIGHT = document.documentElement.dataset.flight ?? "foothills";
 
-const VIEWER = "/viewer/index.js";
+const VIEWER = "/flight-views/index.js";
 const theme = () => (document.documentElement.dataset.theme === "light" ? "light" : "dark");
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 

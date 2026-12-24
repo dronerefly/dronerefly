@@ -1,8 +1,8 @@
 //! Before a flight is open: what the app opens, and the log being opened in its place
 
-use dronerefly_viewer::theme;
-use dronerefly_viewer::ui::icons::Icon;
-use dronerefly_viewer::ui::widgets::{self, Kind};
+use dronerefly_flight_views::theme;
+use dronerefly_flight_views::ui::icons::Icon;
+use dronerefly_flight_views::ui::widgets::{self, Kind};
 use egui::{Align, Align2, Layout, Rect, Sense, Ui, Vec2};
 
 use crate::app::ViewerApp;

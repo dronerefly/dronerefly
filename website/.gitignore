@@ -2,7 +2,7 @@ node_modules
 dist
 .astro
 # Copied by scripts/prepare.mjs from the crates and the app
-public/viewer
+public/flight-views
 public/fonts
 public/flight-log
 public/flights/LICENSE-VTO.txt

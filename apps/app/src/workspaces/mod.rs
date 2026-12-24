@@ -14,9 +14,9 @@ use std::sync::Arc;
 use egui_tiles::{Tile, TileId, Tree};
 use serde::{Deserialize, Serialize};
 
+use dronerefly_flight_views::panels::map::MapOverlays;
+use dronerefly_flight_views::panels::{Pane, View, ViewId};
 use dronerefly_model::{FlightLog, LogKind};
-use dronerefly_viewer::panels::map::MapOverlays;
-use dronerefly_viewer::panels::{Pane, View, ViewId};
 
 use default_tabs::DefaultTab;
 use file::{Panels, TabFile, WorkspaceFile};
@@ -877,7 +877,7 @@ impl Workspaces {
 
 #[cfg(test)]
 mod tests {
-    use dronerefly_viewer::panels::map::ColorBy;
+    use dronerefly_flight_views::panels::map::ColorBy;
 
     use super::*;
 

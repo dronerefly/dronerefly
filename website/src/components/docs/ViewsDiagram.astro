@@ -1,5 +1,5 @@
 ---
-// Refly's window, each of its parts a view of @dronerefly/viewer in its own color, every view reading the
+// Refly's window, each of its parts a view of @dronerefly/flight-views in its own color, every view reading the
 // same .refly file, which the log reader writes from any log: the three pieces in one picture.
 //
 // The window's parts are placed in percents of it, so the lines to the file, drawn over the window and
@@ -40,7 +40,7 @@ const lines = parts.map(({ y, from, hue }) => {
 });
 ---
 
-<figure class="views not-prose wide" aria-label="Refly's window: its map, chart, attitude and states are views of @dronerefly/viewer, all reading one .refly file, which @dronerefly/flight-log writes from any log">
+<figure class="views not-prose wide" aria-label="Refly's window: its map, chart, attitude and states are views of @dronerefly/flight-views, all reading one .refly file, which @dronerefly/flight-log writes from any log">
   <div class="views-grid">
     <div class="views-stage">
       <div class="views-window" style={`--window: ${WINDOW}%`}>
@@ -116,7 +116,7 @@ const lines = parts.map(({ y, from, hue }) => {
     <div>
       <p class="views-caption-title">Views</p>
       <p>
-        Every part of Refly's window is a view of <code>@dronerefly/viewer</code>: the map, a chart, an instrument, the flight's states. Each draws in a canvas of the page, on one clock.
+        Every part of Refly's window is a view of <code>@dronerefly/flight-views</code>: the map, a chart, an instrument, the flight's states. Each draws in a canvas of the page, on one clock.
       </p>
     </div>
     <div>

@@ -2,8 +2,8 @@
 
 use egui::{Align, Layout, RichText, Sense, Vec2};
 
-use dronerefly_viewer::theme;
-use dronerefly_viewer::ui::widgets::{self, Kind};
+use dronerefly_flight_views::theme;
+use dronerefly_flight_views::ui::widgets::{self, Kind};
 
 use crate::flights::Failed;
 

@@ -43,10 +43,10 @@ pub use cards::{height, Examples};
 
 #[cfg(target_arch = "wasm32")]
 mod cards {
-    use dronerefly_viewer::jobs::Jobs;
-    use dronerefly_viewer::theme;
-    use dronerefly_viewer::ui::widgets;
-    use dronerefly_viewer::units::Units;
+    use dronerefly_flight_views::jobs::Jobs;
+    use dronerefly_flight_views::theme;
+    use dronerefly_flight_views::ui::widgets;
+    use dronerefly_flight_views::units::Units;
     use egui::{
         Align2, Color32, ColorImage, CornerRadius, Rect, Sense, Stroke, StrokeKind, TextureHandle,
         Ui, Vec2,
@@ -210,7 +210,7 @@ mod cards {
         };
         left_of(first, example.place, theme::medium(13.5), theme::ink());
         left_of(second, example.aircraft, theme::body(12.5), theme::ink_3());
-        let duration = dronerefly_viewer::clock(example.duration);
+        let duration = dronerefly_flight_views::clock(example.duration);
         let distance = format!("{} {unit}", widgets::number(distance, 1));
         for (y, text) in [(first, duration), (second, distance)] {
             painter.text(

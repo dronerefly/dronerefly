@@ -3,7 +3,7 @@
 Read the flight log of any drone in JavaScript: its values at the rate you choose, its events, its totals, and a GPX, KML, GeoJSON, CSV or `.refly` file of the flight.
 
 - **One API for every drone.** DJI, ArduPilot, PX4, Betaflight, Parrot, Autel and more give the same channels, in the same units.
-- **One small file for every flight.** `.refly`, an open format in Parquet, often a quarter of the log's size or less.
+- **One small file for every flight.** Any log becomes a [`.refly`](#refly-one-format-for-every-drone), an open format in Parquet, often a quarter of the log's size or less.
 - **Runs where the log is.** In a page, a worker or Node, as WebAssembly. The log is never uploaded.
 - **Typed.** The channels you ask for are the fields you get.
 
@@ -33,24 +33,6 @@ const gpx = flight.export("gpx"); // a Uint8Array
 
 In Node, give the bytes: `await open(await readFile("flight.txt"))`.
 
-## Supported logs
-
-| From | What | Files | `format` |
-|---|---|---|---|
-| DJI | Flight records of DJI Fly, DJI GO, DJI Pilot and the apps built on DJI's SDK, as Dronelink: [their keys](#encrypted-dji-logs) are needed since version 13 | `.txt` | `dji` |
-| ArduPilot | DataFlash logs of Copter, Plane, Rover and Sub | `.bin`, `.log` | `ardupilot` |
-| PX4 | ULog files of multicopters, planes, VTOLs and rovers | `.ulg` | `px4` |
-| Betaflight, INAV | Blackbox logs, with or without a GPS | `.bbl`, `.bfl`, `.txt` | `blackbox` |
-| Parrot | Flights of Parrot's apps | `.pud`, `.json` | `parrot` |
-| Autel | Flight logs of Autel's apps | `autel_*`, with or without `.bin` | `autel` |
-| Litchi | Flight logs of the app | `.csv` | `litchi` |
-| Airdata | Flights exported in CSV | `.csv` | `airdata` |
-| DroneDeploy | Flight logs of the app | `.log` | `dronedeploy` |
-| GUTMA | The open exchange format, as Parrot and senseFly write it | `.gutma`, `.json` | `gutma` |
-| Refly | The flight file of DroneRefly | `.refly` | `refly` |
-
-The format is found from the file. When you know it, `open(log, { format: "px4" })` guesses nothing.
-
 ## `.refly`, one format for every drone
 
 Every log becomes the same file: a [`.refly`](https://dronerefly.com/docs/format/), where each channel has one name, one unit and one sign, whatever the drone or the app. Write your code once, for this format, and it works with all of them.
@@ -69,7 +51,25 @@ Every log becomes the same file: a [`.refly`](https://dronerefly.com/docs/format
 
 Real flights, the percents being of the original log: [how they were measured](https://dronerefly.com/docs/format/file/#size). A `.refly` holds the channels of the format, not all that an autopilot writes for its developers: keep the logs you may need whole.
 
-[`@dronerefly/viewer`](https://dronerefly.com/docs/viewer/) draws it: the map in 3D, the charts and the instruments.
+[`@dronerefly/flight-views`](https://dronerefly.com/docs/flight-views/) draws it: the map in 3D, the charts and the instruments.
+
+## Supported logs
+
+| From | What | Files | `format` |
+|---|---|---|---|
+| DJI | Flight records of DJI Fly, DJI GO, DJI Pilot and the apps built on DJI's SDK, as Dronelink: [their keys](#encrypted-dji-logs) are needed since version 13 | `.txt` | `dji` |
+| ArduPilot | DataFlash logs of Copter, Plane, Rover and Sub | `.bin`, `.log` | `ardupilot` |
+| PX4 | ULog files of multicopters, planes, VTOLs and rovers | `.ulg` | `px4` |
+| Betaflight, INAV | Blackbox logs, with or without a GPS | `.bbl`, `.bfl`, `.txt` | `blackbox` |
+| Parrot | Flights of Parrot's apps | `.pud`, `.json` | `parrot` |
+| Autel | Flight logs of Autel's apps | `autel_*`, with or without `.bin` | `autel` |
+| Litchi | Flight logs of the app | `.csv` | `litchi` |
+| Airdata | Flights exported in CSV | `.csv` | `airdata` |
+| DroneDeploy | Flight logs of the app | `.log` | `dronedeploy` |
+| GUTMA | The open exchange format, as Parrot and senseFly write it | `.gutma`, `.json` | `gutma` |
+| Refly | The flight file of DroneRefly | `.refly` | `refly` |
+
+The format is found from the file. When you know it, `open(log, { format: "px4" })` guesses nothing.
 
 ## The flight
 

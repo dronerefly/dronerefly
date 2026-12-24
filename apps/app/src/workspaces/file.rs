@@ -5,8 +5,8 @@
 use egui_tiles::{Container, LinearDir, Tile, TileId, Tiles, Tree};
 use serde::{Deserialize, Serialize};
 
-use dronerefly_viewer::panels::map::MapOverlays;
-use dronerefly_viewer::panels::View;
+use dronerefly_flight_views::panels::map::MapOverlays;
+use dronerefly_flight_views::panels::View;
 
 /// The version of the files written, the last one read
 const VERSION: u32 = 1;

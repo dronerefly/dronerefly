@@ -3,7 +3,7 @@
 Read the flight log of any drone in Rust: its values at the rate you choose, its events, its totals, and a GPX, KML, GeoJSON, CSV or `.refly` file of the flight.
 
 - **One model for every drone.** DJI, ArduPilot, PX4, Betaflight, Parrot, Autel and more give the same channels, in the same units.
-- **One small file for every flight.** `.refly`, an open format in Parquet, often a quarter of the log's size or less.
+- **One small file for every flight.** Any log becomes a [`.refly`](#refly-one-format-for-every-drone), an open format in Parquet, often a quarter of the log's size or less.
 - **Local.** Nothing is sent anywhere. Only the keys of encrypted DJI logs are asked to DJI, if you turn it on.
 - **Also in JavaScript**, with the same API: [`@dronerefly/flight-log`](https://dronerefly.com/docs/flight-log/).
 
@@ -38,24 +38,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-## Supported logs
-
-| From | What | Files | `LogFormat` |
-|---|---|---|---|
-| DJI | Flight records of DJI Fly, DJI GO, DJI Pilot and the apps built on DJI's SDK, as Dronelink: [their keys](#encrypted-dji-logs) are needed since version 13 | `.txt` | `Dji` |
-| ArduPilot | DataFlash logs of Copter, Plane, Rover and Sub | `.bin`, `.log` | `ArduPilot` |
-| PX4 | ULog files of multicopters, planes, VTOLs and rovers | `.ulg` | `Px4` |
-| Betaflight, INAV | Blackbox logs, with or without a GPS | `.bbl`, `.bfl`, `.txt` | `Blackbox` |
-| Parrot | Flights of Parrot's apps | `.pud`, `.json` | `Parrot` |
-| Autel | Flight logs of Autel's apps | `autel_*`, with or without `.bin` | `Autel` |
-| Litchi | Flight logs of the app | `.csv` | `Litchi` |
-| Airdata | Flights exported in CSV | `.csv` | `Airdata` |
-| DroneDeploy | Flight logs of the app | `.log` | `DroneDeploy` |
-| GUTMA | The open exchange format, as Parrot and senseFly write it | `.gutma`, `.json` | `Gutma` |
-| Refly | The flight file of DroneRefly | `.refly` | `Refly` |
-
-The format is found from the file. When you know it, `format: Some(LogFormat::Px4)` in `OpenOptions` guesses nothing.
-
 ## `.refly`, one format for every drone
 
 Every log becomes the same file: a [`.refly`](https://dronerefly.com/docs/format/), where each channel has one name, one unit and one sign, whatever the drone or the app. Write your code once, for this format, and it works with all of them.
@@ -73,6 +55,24 @@ Every log becomes the same file: a [`.refly`](https://dronerefly.com/docs/format
 | Betaflight Blackbox, 3 min 30 s | 659 KB | 420 KB (64 %) | 360 KB (55 %) |
 
 Real flights, the percents being of the original log: [how they were measured](https://dronerefly.com/docs/format/file/#size). A `.refly` holds the channels of the format, not all that an autopilot writes for its developers: keep the logs you may need whole.
+
+## Supported logs
+
+| From | What | Files | `LogFormat` |
+|---|---|---|---|
+| DJI | Flight records of DJI Fly, DJI GO, DJI Pilot and the apps built on DJI's SDK, as Dronelink: [their keys](#encrypted-dji-logs) are needed since version 13 | `.txt` | `Dji` |
+| ArduPilot | DataFlash logs of Copter, Plane, Rover and Sub | `.bin`, `.log` | `ArduPilot` |
+| PX4 | ULog files of multicopters, planes, VTOLs and rovers | `.ulg` | `Px4` |
+| Betaflight, INAV | Blackbox logs, with or without a GPS | `.bbl`, `.bfl`, `.txt` | `Blackbox` |
+| Parrot | Flights of Parrot's apps | `.pud`, `.json` | `Parrot` |
+| Autel | Flight logs of Autel's apps | `autel_*`, with or without `.bin` | `Autel` |
+| Litchi | Flight logs of the app | `.csv` | `Litchi` |
+| Airdata | Flights exported in CSV | `.csv` | `Airdata` |
+| DroneDeploy | Flight logs of the app | `.log` | `DroneDeploy` |
+| GUTMA | The open exchange format, as Parrot and senseFly write it | `.gutma`, `.json` | `Gutma` |
+| Refly | The flight file of DroneRefly | `.refly` | `Refly` |
+
+The format is found from the file. When you know it, `format: Some(LogFormat::Px4)` in `OpenOptions` guesses nothing.
 
 ## The flight
 

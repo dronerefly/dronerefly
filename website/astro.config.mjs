@@ -7,7 +7,7 @@ import { callouts } from "./src/docs/callouts.mjs";
 // The packages the docs' examples import as published on npm: served from public/ (scripts/prepare.mjs
 // copies them from the crates), so a preview runs the very source it shows.
 const PUBLISHED = {
-  "@dronerefly/viewer": "/viewer/index.js",
+  "@dronerefly/flight-views": "/flight-views/index.js",
   "@dronerefly/flight-log": "/flight-log/index.js",
 };
 

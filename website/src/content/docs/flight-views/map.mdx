@@ -1,0 +1,35 @@
+---
+title: Map
+description: The flight's track over satellite imagery or a vector map, in 2D or 3D, with the aircraft at the playhead.
+---
+
+import Example from "../../../components/docs/Example.astro";
+import Options from "../../../components/docs/Options.astro";
+
+## Usage
+
+A map with no options: the whole track, seen from above, colored by speed.
+
+<Example name="flight-views/map/basic" />
+
+## Follow the aircraft
+
+In 3D, the camera `follow` stays behind the aircraft at `distance` meters. The track shows only what was flown, colored by height.
+
+<Example name="flight-views/map/follow" />
+
+## Options
+
+Given to `createView("map", canvas, options)`, or changed later with `view.set(options)`. They are merged over the current ones; an object within them too.
+
+<Options package="flight-views" type="MapOptions" />
+
+## Methods
+
+| Method | What it does |
+|---|---|
+| `fit()` | Goes back to the whole flight |
+| `zoomBy(factor)` | Zooms in, 2 for twice as near, or out below 1 |
+| `set(options)` | Changes the options given, merged over the current ones |
+| `on("change", listener)` | Called when the user changes an option with the view's own controls |
+| `destroy()` | Leaves the canvas to the page |

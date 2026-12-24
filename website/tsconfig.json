@@ -1,11 +1,11 @@
 {
   "extends": "astro/tsconfigs/strict",
   "include": [".astro/types.d.ts", "**/*"],
-  "exclude": ["dist", "public/viewer", "public/flight"],
+  "exclude": ["dist", "public/flight-views", "public/flight-log"],
   "compilerOptions": {
     // The examples import the packages as published: their types are those of the crates
     "paths": {
-      "@dronerefly/viewer": ["../crates/dronerefly-viewer-js/js/index.d.ts"],
+      "@dronerefly/flight-views": ["../crates/dronerefly-flight-views-js/js/index.d.ts"],
       "@dronerefly/flight-log": ["../crates/dronerefly-flight-log-js/js/index.d.ts"]
     }
   }

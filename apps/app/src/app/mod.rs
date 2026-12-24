@@ -9,10 +9,10 @@ mod screenshot;
 use std::sync::Arc;
 
 use dronerefly_flight_log::{DjiApi, Export, Format, KeychainProvider, NoKeychains, Source};
+use dronerefly_flight_views::jobs::{Ended, Jobs};
+use dronerefly_flight_views::ui::widgets::Tone;
+use dronerefly_flight_views::Event;
 use dronerefly_session::{Call, Session};
-use dronerefly_viewer::jobs::{Ended, Jobs};
-use dronerefly_viewer::ui::widgets::Tone;
-use dronerefly_viewer::Event;
 use serde_json::json;
 
 use crate::content::{Content, State};
@@ -168,7 +168,7 @@ impl ViewerApp {
         #[cfg(not(target_arch = "wasm32"))]
         let map = launch::map(map, settings.layers);
         // The 3D scene draws with wgpu, which eframe always uses here
-        dronerefly_viewer::install_map_renderer(cc.wgpu_render_state.as_ref());
+        dronerefly_flight_views::install_map_renderer(cc.wgpu_render_state.as_ref());
         let mut app = ViewerApp {
             content: Content::new(&cc.egui_ctx, Session::new(), state, map),
             desktop: crate::desktop::Desktop::default(),
@@ -739,7 +739,7 @@ impl ViewerApp {
             Command::Event(sign) => Call::new("playback_step_event", direction(sign)),
             Command::FlightMode(sign) => Call::new("playback_step_flight_mode", direction(sign)),
             Command::Speed(index) => {
-                let (speed, _) = dronerefly_viewer::SPEEDS[index];
+                let (speed, _) = dronerefly_flight_views::SPEEDS[index];
                 Call::new("playback_set_speed", json!({ "speed": speed }))
             }
             Command::Start => Call::new("playback_seek", json!({ "t": session.start() })),

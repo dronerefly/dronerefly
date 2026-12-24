@@ -11,9 +11,9 @@ members = [
     "crates/dronerefly-map",
     "crates/dronerefly-map-text",
     "crates/dronerefly-map-wgpu",
-    "crates/dronerefly-viewer",
+    "crates/dronerefly-flight-views",
     "crates/dronerefly-flight-log-js",
-    "crates/dronerefly-viewer-js",
+    "crates/dronerefly-flight-views-js",
     "apps/cli",
     "apps/app",
     "xtask",
@@ -52,7 +52,7 @@ dronerefly-flight-map = { path = "crates/dronerefly-flight-map" }
 dronerefly-map = { path = "crates/dronerefly-map" }
 dronerefly-map-text = { path = "crates/dronerefly-map-text" }
 dronerefly-map-wgpu = { path = "crates/dronerefly-map-wgpu" }
-dronerefly-viewer = { path = "crates/dronerefly-viewer" }
+dronerefly-flight-views = { path = "crates/dronerefly-flight-views" }
 bytes = "1.12"
 chrono = { version = "0.4.45", features = ["serde"] }
 clap = { version = "4.6", features = ["derive", "env"] }

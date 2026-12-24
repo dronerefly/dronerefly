@@ -1218,9 +1218,9 @@ name = "dronerefly-app"
 version = "0.1.0"
 dependencies = [
  "dronerefly-flight-log",
+ "dronerefly-flight-views",
  "dronerefly-model",
  "dronerefly-session",
- "dronerefly-viewer",
  "eframe",
  "egui",
  "egui_tiles",
@@ -1314,6 +1314,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "dronerefly-flight-views"
+version = "0.1.0"
+dependencies = [
+ "dronerefly-flight-map",
+ "dronerefly-import",
+ "dronerefly-map",
+ "dronerefly-map-text",
+ "dronerefly-map-wgpu",
+ "dronerefly-model",
+ "dronerefly-session",
+ "egui",
+ "egui-wgpu",
+ "egui_plot",
+ "ehttp",
+ "image",
+ "js-sys",
+ "pollster 0.4.0",
+ "profiling",
+ "serde",
+ "serde_json",
+ "ureq",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "dronerefly-flight-views-js"
+version = "0.1.0"
+dependencies = [
+ "dronerefly-flight-views",
+ "dronerefly-map",
+ "dronerefly-model",
+ "dronerefly-parquet",
+ "dronerefly-session",
+ "egui",
+ "egui-wgpu",
+ "js-sys",
+ "serde",
+ "serde-wasm-bindgen",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+]
+
+[[package]]
 name = "dronerefly-import"
 version = "0.1.0"
 dependencies = [
@@ -1396,53 +1443,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "dronerefly-viewer"
-version = "0.1.0"
-dependencies = [
- "dronerefly-flight-map",
- "dronerefly-import",
- "dronerefly-map",
- "dronerefly-map-text",
- "dronerefly-map-wgpu",
- "dronerefly-model",
- "dronerefly-session",
- "egui",
- "egui-wgpu",
- "egui_plot",
- "ehttp",
- "image",
- "js-sys",
- "pollster 0.4.0",
- "profiling",
- "serde",
- "serde_json",
- "ureq",
- "wasm-bindgen",
- "wasm-bindgen-futures",
-]
-
-[[package]]
-name = "dronerefly-viewer-js"
-version = "0.1.0"
-dependencies = [
- "dronerefly-map",
- "dronerefly-model",
- "dronerefly-parquet",
- "dronerefly-session",
- "dronerefly-viewer",
- "egui",
- "egui-wgpu",
- "js-sys",
- "serde",
- "serde-wasm-bindgen",
- "serde_json",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "wgpu",
 ]
 
 [[package]]

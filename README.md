@@ -1,24 +1,15 @@
 # DroneRefly
 
-Flight log analysis for drones: an app on the desktop and in the browser, a viewer that other apps embed, a library that reads the logs of any drone, in Rust and in JavaScript, and a CLI.
+Open source tools for the flight logs of every drone, around one open format, [`.refly`](https://dronerefly.com/docs/format/).
 
-## Supported logs
+![Refly, the app: the flight on the satellite map in 3D, its states, its events and its details](https://dronerefly.com/guides/flight.webp)
 
-| From | What | Files |
-|---|---|---|
-| DJI | Flight records of DJI Fly, DJI GO, DJI Pilot and the apps built on DJI's SDK, as Dronelink | `.txt` |
-| ArduPilot | DataFlash logs of Copter, Plane, Rover and Sub | `.bin`, `.log` |
-| PX4 | ULog files of multicopters, planes, VTOLs and rovers | `.ulg` |
-| Betaflight, INAV | Blackbox logs, with or without a GPS | `.bbl`, `.bfl`, `.txt` |
-| Parrot | Flights of Parrot's apps | `.pud`, `.json` |
-| Autel | Flight logs of Autel's apps | `autel_*`, with or without `.bin` |
-| Litchi | Flight logs of the app | `.csv` |
-| Airdata | Flights exported in CSV | `.csv` |
-| DroneDeploy | Flight logs of the app | `.log` |
-| GUTMA | The open exchange format, as Parrot and senseFly write it | `.gutma`, `.json` |
-| Refly | The flight file of DroneRefly | `.refly` |
+- **[Refly](https://app.dronerefly.com)**, the app: on the desktop and in the browser.
+- **[`flight-log`](https://dronerefly.com/docs/flight-log/)** reads the logs, in Rust and in JavaScript: values at any rate, and files.
+- **[`flight-views`](https://dronerefly.com/docs/flight-views/)** shows them, in Rust (egui) and in JavaScript: the map in 3D, the charts, the instruments.
+- **[`dronerefly`](https://dronerefly.com/docs/cli/)**, the command line: a folder of logs converted at once.
 
-DJI's are read by [dji-log-parser](https://github.com/dronerefly/dji-log-parser).
+A log of any kind becomes a `.refly`, and all the rest reads only that. The logs are read on your machine.
 
 ## `.refly`, one format for every drone
 
@@ -38,15 +29,33 @@ Every log becomes the same file: a [`.refly`](https://dronerefly.com/docs/format
 
 Real flights, the percents being of the original log: [how they were measured](https://dronerefly.com/docs/format/file/#size). A `.refly` holds the channels of the format, not all that an autopilot writes for its developers: keep the logs you may need whole.
 
+## Supported logs
+
+| From | What | Files |
+|---|---|---|
+| DJI | Flight records of DJI Fly, DJI GO, DJI Pilot and the apps built on DJI's SDK, as Dronelink | `.txt` |
+| ArduPilot | DataFlash logs of Copter, Plane, Rover and Sub | `.bin`, `.log` |
+| PX4 | ULog files of multicopters, planes, VTOLs and rovers | `.ulg` |
+| Betaflight, INAV | Blackbox logs, with or without a GPS | `.bbl`, `.bfl`, `.txt` |
+| Parrot | Flights of Parrot's apps | `.pud`, `.json` |
+| Autel | Flight logs of Autel's apps | `autel_*`, with or without `.bin` |
+| Litchi | Flight logs of the app | `.csv` |
+| Airdata | Flights exported in CSV | `.csv` |
+| DroneDeploy | Flight logs of the app | `.log` |
+| GUTMA | The open exchange format, as Parrot and senseFly write it | `.gutma`, `.json` |
+| Refly | The flight file of DroneRefly | `.refly` |
+
+DJI's are read by [dji-log-parser](https://github.com/dronerefly/dji-log-parser).
+
 ## Packages
 
 | Path                           | Package                 | What it is                                                     |
 |--------------------------------|-------------------------|----------------------------------------------------------------|
 | `apps/app`                     | `dronerefly-app`        | DroneRefly, the app (shown as Refly): desktop and web          |
 | `apps/cli`                     | `dronerefly-cli`        | The `dronerefly` command: logs to `.refly`, GPX, KML, GeoJSON and CSV |
-| `crates/dronerefly-viewer`     | `dronerefly-viewer`     | The viewer of a flight on egui, its views on one clock, as widgets an app embeds |
+| `crates/dronerefly-flight-views` | `dronerefly-flight-views` | The views of a flight on egui, on one clock, as widgets an app embeds |
 | `crates/dronerefly-flight-log-js` | `@dronerefly/flight-log` | The same as `dronerefly-flight-log`, in JavaScript           |
-| `crates/dronerefly-viewer-js`  | `@dronerefly/viewer`    | The viewer in JavaScript: each view of a flight in a canvas of the page, on WebGPU or WebGL 2 |
+| `crates/dronerefly-flight-views-js` | `@dronerefly/flight-views` | The same views in JavaScript: each in a canvas of the page, on WebGPU or WebGL 2 |
 | `crates/dronerefly-session`    | `dronerefly-session`    | The session of one flight and its commands                     |
 | `crates/dronerefly-import`     | `dronerefly-import`     | Importers of flight logs into the model                        |
 | `crates/dronerefly-parquet`    | `dronerefly-parquet`    | The flight file, `.refly`: a flight of the model in Parquet    |

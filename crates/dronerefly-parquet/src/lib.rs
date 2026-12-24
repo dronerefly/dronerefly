@@ -59,3 +59,8 @@ pub enum FileError {
     #[error("the flight file can't be written: {0}")]
     Write(String),
 }
+
+/// The example of the README compiles
+#[cfg(all(doctest, feature = "read", feature = "write"))]
+#[doc = include_str!("../README.md")]
+struct Readme;

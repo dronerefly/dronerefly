@@ -1,0 +1,42 @@
+---
+title: Attitude
+description: The aircraft's pitch, roll and heading at the playhead, in 3D, with the gimbal.
+---
+
+import Example from "../../../components/docs/Example.astro";
+import Options from "../../../components/docs/Options.astro";
+
+The attitude view draws the aircraft at the playhead in 3D, seen from behind and above, so that its pitch and roll always show. It
+stands over a compass ring that turns with its heading and marks where home lies. The camera of the gimbal is drawn as a pinhole.
+The values are written under it.
+
+It reads `attitude_pitch`, `attitude_roll`, `attitude_yaw`, the `gimbal_*` channels and the home point.
+
+<Example name="flight-views/attitude/basic" height={408} />
+
+## Airframes
+
+The aircraft is drawn in the shape its log tells: a quadcopter when it tells none, or a flight controller's log with a single
+motor, a flying wing. The `airframe` option draws it in another shape, for a log that doesn't tell its own:
+
+```ts
+const attitude = viewer.createView("attitude", canvas, { airframe: "wing" });
+attitude.set({ airframe: null }); // the log's again
+```
+
+| `airframe` | The aircraft |
+|---|---|
+| `"quad"` | Four rotors in X |
+| `"hexa"` | Six rotors in X |
+| `"octo"` | Eight rotors in X, each on its own arm |
+| `"octoQuad"` | Eight rotors on the four arms of an X, one over the other: an X8 |
+| `"wing"` | A delta wing with a pusher propeller, as INAV flies them |
+
+The output of each motor is drawn over its propeller. With another shape, the log's motors go to the frame's places by their
+numbers, in the numbering of its flight controller: Betaflight's for a quad from a Blackbox log, else ArduPilot's. The motors
+beyond the frame's are left out, and a place without its motor shows none. A wing's elevons move when the log is a wing's, with
+the servos that drive them.
+
+## Options
+
+<Options package="flight-views" type="AttitudeOptions" />

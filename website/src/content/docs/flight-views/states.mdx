@@ -1,0 +1,17 @@
+---
+title: States
+description: The states of the flight as lanes on the time axis, with the playhead.
+---
+
+import Example from "../../../components/docs/Example.astro";
+
+The states view draws the [states](/docs/format/channels/#states) of the flight as lanes on the time axis: one lane per state, named
+above its bar, each value as a colored span. The colors follow each value's category: on, off, a kind of flight mode, return home.
+
+<Example name="flight-views/states/basic" height={264} />
+
+## Options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `wheel` | `"always" \| "modifier" \| "never"` | `"always"` | What the wheel does over the view: it zooms `"always"`, or only with Ctrl or Cmd held or a pinch (`"modifier"`), for a page that scrolls, or `"never"` |

@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* The app's fonts, copied from crates/dronerefly-viewer/assets/fonts by scripts/prepare.mjs */
+/* The app's fonts, copied from crates/dronerefly-flight-views/assets/fonts by scripts/prepare.mjs */
 @font-face {
   font-family: "Inter";
   src: url("/fonts/Inter-Variable.ttf") format("truetype");
@@ -14,7 +14,7 @@
   font-display: swap;
 }
 
-/* The app's tokens (crates/dronerefly-viewer/src/theme.rs): its dark palette, and its light one below.
+/* The app's tokens (crates/dronerefly-flight-views/src/theme.rs): its dark palette, and its light one below.
    The page is written in white on black: in the light theme "white" is the ink and "black" the paper. */
 @theme {
   /* The width of every page, the docs too: the bar stays in place from one to another */

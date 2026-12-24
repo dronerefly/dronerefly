@@ -8,12 +8,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::dialogs;
 use crate::platform::key::{self, Stored};
-use dronerefly_viewer::panels::map::{MapSources, Projection, TileServer};
-use dronerefly_viewer::theme;
-use dronerefly_viewer::ui::icons::{self, Icon};
-use dronerefly_viewer::ui::widgets::{self, Kind};
-use dronerefly_viewer::units::Units;
-use dronerefly_viewer::StickMode;
+use dronerefly_flight_views::panels::map::{MapSources, Projection, TileServer};
+use dronerefly_flight_views::theme;
+use dronerefly_flight_views::ui::icons::{self, Icon};
+use dronerefly_flight_views::ui::widgets::{self, Kind};
+use dronerefly_flight_views::units::Units;
+use dronerefly_flight_views::StickMode;
 
 /// Where the key stands
 #[derive(Debug, Clone, PartialEq, Eq)]

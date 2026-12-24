@@ -37,10 +37,10 @@ const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly-map-text", Layer::Render),
     ("dronerefly-map-wgpu", Layer::Render),
     ("dronerefly-cli", Layer::App),
-    ("dronerefly-viewer", Layer::Widget),
+    ("dronerefly-flight-views", Layer::Widget),
     ("dronerefly-app", Layer::App),
     ("dronerefly-flight-log-js", Layer::App),
-    ("dronerefly-viewer-js", Layer::App),
+    ("dronerefly-flight-views-js", Layer::App),
     ("dronerefly-docs", Layer::Tool),
     ("xtask", Layer::Tool),
 ];
@@ -53,13 +53,13 @@ const WASM: &[&str] = &[
     "dronerefly-export",
     "dronerefly-flight-log",
     "dronerefly-flight-log-js",
-    "dronerefly-viewer-js",
+    "dronerefly-flight-views-js",
     "dronerefly-session",
     "dronerefly-map",
     "dronerefly-flight-map",
     "dronerefly-map-text",
     "dronerefly-map-wgpu",
-    "dronerefly-viewer",
+    "dronerefly-flight-views",
     "dronerefly-app",
 ];
 
@@ -517,9 +517,9 @@ mod tests {
         let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let all = wasm_packages(&[]).unwrap();
         assert_eq!(all, WASM);
-        let some = wasm_packages(&args(&["--exclude", "dronerefly-viewer"])).unwrap();
+        let some = wasm_packages(&args(&["--exclude", "dronerefly-flight-views"])).unwrap();
         assert_eq!(some.len(), WASM.len() - 1);
-        assert!(!some.contains(&"dronerefly-viewer"));
+        assert!(!some.contains(&"dronerefly-flight-views"));
         assert!(wasm_packages(&args(&["--exclude", "nope"])).is_err());
         assert!(wasm_packages(&args(&["--exclude"])).is_err());
     }

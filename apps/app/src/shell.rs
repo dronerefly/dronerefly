@@ -1,7 +1,7 @@
 //! The app's window: the flight laid out for a computer or for a phone, and what floats over either
 //! (the settings, the about window, the messages, the drop target)
 
-use dronerefly_viewer::theme;
+use dronerefly_flight_views::theme;
 use egui::{Align2, Color32, CornerRadius, Order, Stroke, StrokeKind, Ui};
 
 use crate::app::ViewerApp;

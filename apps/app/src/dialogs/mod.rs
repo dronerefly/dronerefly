@@ -12,9 +12,9 @@ pub mod settings;
 
 use egui::{Align2, Id, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
 
-use dronerefly_viewer::theme;
-use dronerefly_viewer::ui::icons::Icon;
-use dronerefly_viewer::ui::widgets;
+use dronerefly_flight_views::theme;
+use dronerefly_flight_views::ui::icons::Icon;
+use dronerefly_flight_views::ui::widgets;
 
 /// Around the content, and before the title
 pub const MARGIN: f32 = 24.0;

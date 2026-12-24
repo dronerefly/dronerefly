@@ -3,8 +3,8 @@
 use egui::{CornerRadius, RichText, Sense, Ui, Vec2};
 
 use crate::dialogs;
-use dronerefly_viewer::theme;
-use dronerefly_viewer::ui::widgets;
+use dronerefly_flight_views::theme;
+use dronerefly_flight_views::ui::widgets;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");

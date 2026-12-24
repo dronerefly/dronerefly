@@ -1,6 +1,6 @@
 //! What the environment asks for at launch, `VIEWER_*`: visual checks without a person
 
-use dronerefly_viewer::panels::map::{MapSources, TileServer};
+use dronerefly_flight_views::panels::map::{MapSources, TileServer};
 
 use super::screenshot::Screenshot;
 use super::{Done, ViewerApp};
@@ -46,8 +46,8 @@ pub fn every_tab(workspaces: &mut Workspaces) -> impl Iterator<Item = &mut Tab> 
 pub fn state(mut state: State) -> State {
     use std::env::var_os;
 
-    if let Some(units) =
-        var_os("VIEWER_UNITS").and_then(|u| dronerefly_viewer::units::Units::from_name(u.to_str()?))
+    if let Some(units) = var_os("VIEWER_UNITS")
+        .and_then(|u| dronerefly_flight_views::units::Units::from_name(u.to_str()?))
     {
         state.units = units;
     }
@@ -57,7 +57,7 @@ pub fn state(mut state: State) -> State {
     }
     // The axes of each stick: mode1 to mode4
     if let Some(mode) = var_os("VIEWER_STICK_MODE").and_then(|m| m.into_string().ok()) {
-        use dronerefly_viewer::StickMode;
+        use dronerefly_flight_views::StickMode;
         state.stick_mode = StickMode::ALL
             .into_iter()
             .find(|m| format!("{m:?}").eq_ignore_ascii_case(&mode))
@@ -66,9 +66,9 @@ pub fn state(mut state: State) -> State {
     // The world far out flat, in Mercator, or on the globe
     if let Some(projection) = var_os("VIEWER_PROJECTION") {
         state.map_projection = if projection == "mercator" {
-            dronerefly_viewer::panels::map::Projection::Mercator
+            dronerefly_flight_views::panels::map::Projection::Mercator
         } else {
-            dronerefly_viewer::panels::map::Projection::Globe
+            dronerefly_flight_views::panels::map::Projection::Globe
         };
     }
     // Whether the trees show, with a Mapbox token
@@ -86,14 +86,14 @@ pub fn state(mut state: State) -> State {
     // The land as a map, or as aerial imagery
     if let Some(basemap) = var_os("VIEWER_BASEMAP") {
         state.map_basemap = if basemap == "map" {
-            dronerefly_viewer::panels::map::Basemap::Map
+            dronerefly_flight_views::panels::map::Basemap::Map
         } else {
-            dronerefly_viewer::panels::map::Basemap::Satellite
+            dronerefly_flight_views::panels::map::Basemap::Satellite
         };
     }
     // The light of the scene: auto, dawn, day, dusk or night
     if let Some(lighting) = var_os("VIEWER_LIGHTING").and_then(|l| l.into_string().ok()) {
-        use dronerefly_viewer::panels::map::Lighting;
+        use dronerefly_flight_views::panels::map::Lighting;
         state.map_lighting = Lighting::ALL
             .into_iter()
             .find(|l| format!("{l:?}").eq_ignore_ascii_case(&lighting))
@@ -103,16 +103,16 @@ pub fn state(mut state: State) -> State {
     if let Some(values) = var_os("VIEWER_TELEMETRY").and_then(|v| v.into_string().ok()) {
         state.map_telemetry = values
             .split(',')
-            .filter_map(dronerefly_viewer::panels::map::MapValue::from_id)
+            .filter_map(dronerefly_flight_views::panels::map::MapValue::from_id)
             .collect();
     }
     // The 3D camera: free, follow, fpv or pilot
     if let Some(camera) = var_os("VIEWER_CAMERA").and_then(|c| c.into_string().ok()) {
         state.map_camera = match camera.as_str() {
-            "follow" => dronerefly_viewer::panels::map::MapCamera::Follow,
-            "fpv" => dronerefly_viewer::panels::map::MapCamera::Fpv,
-            "pilot" => dronerefly_viewer::panels::map::MapCamera::Pilot,
-            _ => dronerefly_viewer::panels::map::MapCamera::Free,
+            "follow" => dronerefly_flight_views::panels::map::MapCamera::Follow,
+            "fpv" => dronerefly_flight_views::panels::map::MapCamera::Fpv,
+            "pilot" => dronerefly_flight_views::panels::map::MapCamera::Pilot,
+            _ => dronerefly_flight_views::panels::map::MapCamera::Free,
         };
     }
     // A workspace of the app's tabs, by their names, `empty` for an empty one, the last one open
@@ -145,7 +145,7 @@ pub fn state(mut state: State) -> State {
     }
     // The group of a panel shown alone, in every tab that has it
     if let Some(pane) = var_os("VIEWER_MAXIMIZE").and_then(|p| p.into_string().ok()) {
-        let pane = dronerefly_viewer::panels::Pane::from(pane);
+        let pane = dronerefly_flight_views::panels::Pane::from(pane);
         for tab in every_tab(state.workspaces.get_or_insert_default()) {
             // Each panel in its group, as once drawn
             crate::workspaces::panel_tree::simplify(&mut tab.tree);
@@ -154,7 +154,7 @@ pub fn state(mut state: State) -> State {
         }
     }
     if let Some(choice) = var_os("VIEWER_THEME")
-        .and_then(|t| dronerefly_viewer::theme::Choice::from_name(t.to_str()?))
+        .and_then(|t| dronerefly_flight_views::theme::Choice::from_name(t.to_str()?))
     {
         state.theme = choice;
     }

@@ -1,11 +1,13 @@
 # dronerefly-model
 
-The flight model of DroneRefly, in Rust: it implements the [Refly format](https://dronerefly.com/docs/format/), a flight for any
-language, with its [computed values](https://dronerefly.com/docs/format/computed/). The importers of `dronerefly-import` are producers; the viewer, the exports and the commands are readers.
+One model for the flights of every drone: the [Refly format](https://dronerefly.com/docs/format/) in Rust, with its [computed values](https://dronerefly.com/docs/format/computed/).
 
-```toml
-[dependencies]
-dronerefly-model = { git = "https://github.com/dronerefly/dronerefly" }
+A flight is a set of channels, each with one name, one unit and one sign, whatever recorded it. Importers make this model from the logs, and the views, the exports and your code read it, without knowing which drone it was. Its file is the [`.refly`](https://dronerefly.com/docs/format/file/), a small Parquet file that [`dronerefly-parquet`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-parquet) reads and writes.
+
+To read logs, start from [`dronerefly-flight-log`](https://dronerefly.com/docs/flight-log/rust/). This crate is for building flights of your own, from a log we don't read or a simulator.
+
+```sh
+cargo add dronerefly-model
 ```
 
 ## Building a flight

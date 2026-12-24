@@ -5,7 +5,7 @@ import Docs from "../../layouts/Docs.astro";
 
 export async function getStaticPaths() {
   return (await getCollection("docs")).map((entry) => {
-    // viewer/map.mdx: viewer/map; viewer/index.mdx: viewer; index.mdx: the docs' root
+    // flight-views/map.mdx: flight-views/map; flight-views/index.mdx: flight-views; index.mdx: the docs' root
     const path = entry.filePath!.replace(/^src\/content\/docs\//, "").replace(/\.mdx?$/, "").replace(/(^|\/)index$/, "");
     return { params: { slug: path || undefined }, props: { entry } };
   });

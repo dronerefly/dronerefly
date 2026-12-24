@@ -2,8 +2,8 @@
 
 use egui::{Align, Layout, RichText};
 
-use dronerefly_viewer::theme;
-use dronerefly_viewer::ui::widgets::{self, Kind};
+use dronerefly_flight_views::theme;
+use dronerefly_flight_views::ui::widgets::{self, Kind};
 
 /// What the dialog was answered
 pub enum Answer {

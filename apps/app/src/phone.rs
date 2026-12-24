@@ -5,14 +5,14 @@
 
 use std::collections::HashMap;
 
+use dronerefly_flight_views::panels::map::MapOverlays;
+use dronerefly_flight_views::panels::{Pane, View, ViewId};
+use dronerefly_flight_views::theme;
+use dronerefly_flight_views::ui::icons::{self, Icon};
+use dronerefly_flight_views::ui::widgets;
+use dronerefly_flight_views::units::Units;
+use dronerefly_flight_views::Viewer;
 use dronerefly_model::FlightLog;
-use dronerefly_viewer::panels::map::MapOverlays;
-use dronerefly_viewer::panels::{Pane, View, ViewId};
-use dronerefly_viewer::theme;
-use dronerefly_viewer::ui::icons::{self, Icon};
-use dronerefly_viewer::ui::widgets;
-use dronerefly_viewer::units::Units;
-use dronerefly_viewer::Viewer;
 use egui::{
     Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Rect, Response, Sense, Stroke, Ui,
     UiBuilder, Vec2,

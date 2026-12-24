@@ -6,7 +6,7 @@ DroneRefly is its official name: the one of the stores, the site, the installer 
 (`DroneRefly-1.0.0.dmg`). Refly is the name it shows: under its icon, in the title bar and inside
 the app.
 
-This is the standalone app: the window, the app's menu, the workspaces, their tabs and the docking of their panels, the files and the DJI key. What the panels show, the timeline and the theme are the library `crates/dronerefly-viewer`, which this app hosts.
+This is the standalone app: the window, the app's menu, the workspaces, their tabs and the docking of their panels, the files and the DJI key. What the panels show, the timeline and the theme are the library `crates/dronerefly-flight-views`, which this app hosts.
 
 ## Run
 

@@ -8,10 +8,10 @@ mod tabs;
 mod workspace_menu;
 
 use dronerefly_flight_log::Format;
+use dronerefly_flight_views::theme;
+use dronerefly_flight_views::ui::icons::Icon;
+use dronerefly_flight_views::ui::widgets;
 use dronerefly_model::FlightLog;
-use dronerefly_viewer::theme;
-use dronerefly_viewer::ui::icons::Icon;
-use dronerefly_viewer::ui::widgets;
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, Vec2};
 
 use crate::app::ViewerApp;
@@ -227,8 +227,8 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&FlightLog>) {
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Menu");
 
-    let open_keys = dronerefly_viewer::shortcut_keys(ui.ctx(), &crate::app::OPEN);
-    let settings_keys = dronerefly_viewer::shortcut_keys(ui.ctx(), &crate::app::SETTINGS);
+    let open_keys = dronerefly_flight_views::shortcut_keys(ui.ctx(), &crate::app::OPEN);
+    let settings_keys = dronerefly_flight_views::shortcut_keys(ui.ctx(), &crate::app::SETTINGS);
     let mut action = None;
     egui::Popup::menu(&response)
         .id(popup)
@@ -243,7 +243,7 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&FlightLog>) {
             }
             #[cfg(target_arch = "wasm32")]
             {
-                let keys = dronerefly_viewer::shortcut_keys(ui.ctx(), &crate::app::OPEN_URL);
+                let keys = dronerefly_flight_views::shortcut_keys(ui.ctx(), &crate::app::OPEN_URL);
                 if widgets::menu_shortcut_row(ui, Some(Icon::Globe), "Open from URL…", &keys)
                     .clicked()
                 {

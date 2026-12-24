@@ -97,17 +97,17 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
-    label: "Viewer",
+    label: "Flight views",
     icon: "M1.5 3.5l4-1.5 5 2 4-1.5v10l-4 1.5-5-2-4 1.5zM5.5 2v10M10.5 4v10",
     blurb: "The map, charts and instruments of a flight, in your page",
-    href: "/docs/viewer/",
+    href: "/docs/flight-views/",
     menu: "build",
     groups: [
       {
-        label: "Viewer",
+        label: "Flight views",
         links: [
-          { href: "/docs/viewer/", label: "Getting started" },
-          { href: "/docs/viewer/player/", label: "A flight player" },
+          { href: "/docs/flight-views/", label: "Getting started" },
+          { href: "/docs/flight-views/player/", label: "A flight player" },
         ],
       },
       {
@@ -119,7 +119,7 @@ export const SECTIONS: Section[] = [
           ["attitude", "Attitude"],
           ["sticks", "Sticks"],
           ["proximity", "Proximity"],
-        ].map(([page, label]) => ({ href: `/docs/viewer/${page}/`, label })),
+        ].map(([page, label]) => ({ href: `/docs/flight-views/${page}/`, label })),
       },
     ],
   },

@@ -1,9 +1,9 @@
 //! The catalog of the panels a tab can have: as the menu of a `+`, and over an empty tab
 
+use dronerefly_flight_views::panels::{charts, Pane, NO_DATA};
+use dronerefly_flight_views::theme;
+use dronerefly_flight_views::ui::widgets;
 use dronerefly_model::{Angle, FlightLog};
-use dronerefly_viewer::panels::{charts, Pane, NO_DATA};
-use dronerefly_viewer::theme;
-use dronerefly_viewer::ui::widgets;
 use egui::{Stroke, Ui};
 
 /// The panels the user can add, by subject
