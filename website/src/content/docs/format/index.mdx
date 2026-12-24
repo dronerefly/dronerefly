@@ -27,7 +27,8 @@ keeps the values of a channel together, where they compress well, and lets a too
 - **A file.** A flight is written to one [`.refly` file](/docs/format/file/), a plain Parquet file: DuckDB, pandas, Polars or
   any Parquet reader opens it.
 - **What is recorded only.** The file holds what the log recorded. What can be worked out from it, the speeds a log lacks, the
-  distances, the phases of the flight, is [computed](/docs/format/computed/) each time the file is read.
+  distances, the phases of the flight, is [computed](/docs/format/computed/) each time the file is read. Its values are the log's
+  to the last digit, unless it says they are [rounded](/docs/format/writing/#rounding).
 
 ## What a flight holds
 

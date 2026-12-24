@@ -110,6 +110,7 @@ fn meta(table: &Table, format: &str) -> LogMeta {
             importer: IMPORTER.to_owned(),
             sha256: None,
             recorded_by: Some(RecordedBy::App),
+            rounded: false,
         },
         aircraft: Aircraft {
             name: text("planename"),

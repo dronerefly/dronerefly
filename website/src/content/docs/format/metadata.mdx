@@ -69,6 +69,7 @@ A device has a `model`, a `serial` and a `firmware`, all strings.
 | `importer` | string | The program that made the flight, and its version |
 | `recorded_by` | string | `app` when the log was written by the app that received the telemetry, `aircraft` when it was written on board. A gap is a lost signal in the first, a pause of the recording in the second |
 | `sha256` | string | SHA-256 of the log's file, in lower case hexadecimal. It tells the flight from any other |
+| `rounded` | boolean | `true` when the values were [rounded](/docs/format/writing/#rounding) since the log. Left out otherwise |
 
 ### The aircraft
 

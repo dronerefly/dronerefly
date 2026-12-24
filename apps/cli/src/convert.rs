@@ -40,6 +40,11 @@ pub(crate) struct ConvertArgs {
     #[arg(long)]
     no_images: bool,
 
+    /// Round the values to the precision of the sensors, for a smaller file: about a third less
+    /// for a log of PX4 or ArduPilot. They are no longer the log's to the last digit (refly)
+    #[arg(long)]
+    compact: bool,
+
     /// In CSV, only these channels, in this order: their ids, as `latitude,longitude,height_above_takeoff`
     #[arg(long, value_name = "IDS", value_delimiter = ',', value_parser = channel)]
     channels: Option<Vec<Channel>>,
@@ -131,6 +136,7 @@ pub(crate) fn run(args: &ConvertArgs) -> bool {
                 rows: rows.clone(),
                 serials: !args.no_serials,
                 images: !args.no_images,
+                compact: args.compact,
                 ..Export::new(format)
             };
             let result = export(&to, &flight)

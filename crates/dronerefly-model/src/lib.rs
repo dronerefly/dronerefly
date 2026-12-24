@@ -35,6 +35,7 @@ pub mod performance;
 mod phases;
 mod rates;
 pub mod rotation;
+mod rounding;
 mod stream;
 mod summary;
 pub mod table;

@@ -183,3 +183,23 @@ fn an_encrypted_log_is_read_with_the_keys_kept_for_it() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert!(text(&out.stdout).contains("Mini 4 Pro"));
 }
+
+#[test]
+fn a_compact_flight_file_is_smaller_and_info_tells_it() {
+    let dir = folder("compact", &["v11_spark.txt"]);
+    let log = dir.join("v11_spark.txt");
+    let (exact, compact) = (dir.join("exact.refly"), dir.join("compact.refly"));
+    let convert = |file: &Path, options: &[&str]| {
+        let files = [log.to_str().unwrap(), "-o", file.to_str().unwrap()];
+        let out = run(&[&["convert"], options, &files[..]].concat());
+        assert!(out.status.success(), "{}", text(&out.stderr));
+    };
+    convert(&exact, &[]);
+    convert(&compact, &["--compact"]);
+    let size = |file: &Path| fs::metadata(file).unwrap().len();
+    assert!(size(&compact) < size(&exact));
+
+    let info = |file: &Path| text(&run(&["info", file.to_str().unwrap()]).stdout);
+    assert!(info(&compact).contains("rounded"));
+    assert!(!info(&exact).contains("rounded"));
+}

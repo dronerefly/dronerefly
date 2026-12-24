@@ -26,6 +26,7 @@ The CLI is rebuilt on `dronerefly-convert`, the conversion of the app and of `@d
 - `info --json`, a line of JSON a log with its `meta` and `summary`, the same as `@dronerefly/convert` gives.
 - The local time of the flights whose logs don't tell it, found from their takeoff.
 - A `.refly` compressed with Snappy opens, as most Parquet tools write it by default; one in another compression is refused with its name.
+- `--compact` rounds the values of a `.refly` to the precision of the sensors, for a smaller file; `info` tells the files that are rounded.
 
 ## [0.8.0] - 2026-12-03
 

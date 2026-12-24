@@ -80,6 +80,26 @@ The columns of a channel compress well: its values follow each other, and the ti
 record to the next. A 16-minute DJI log of 2.3 MB makes a `.refly` of 261 KB, besides its 900 KB of
 images, against 11 MB in CSV.
 
+A real flight of each kind, as its log, as a `.refly`, and as a compact one, whose values are
+[rounded](/docs/format/writing/#rounding) to the precision of the sensors:
+
+| Log | Flight | Original | `.refly` | Compact `.refly` |
+|---|---|---|---|---|
+| PX4 (`.ulg`) | 14 min | 38.8 MB | 5.6 MB (14 %) | 3.4 MB (9 %) |
+| ArduPilot (`.bin`) | 6 min 30 s | 6.6 MB | 605 KB (9 %) | 397 KB (6 %) |
+| Betaflight Blackbox (`.bbl`) | 3 min 30 s | 659 KB | 420 KB (64 %) | 360 KB (55 %) |
+| DJI (`.txt`) | 3 min 24 s | 348 KB | 91 KB (26 %) | 78 KB (22 %) |
+| DJI, with 4 images | 16 min | 2.3 MB | 1.2 MB (50 %) | 1.1 MB (47 %) |
+
+The percents are of the original. Those of the flights without images are close to the medians of the 71 logs measured: 46 of PX4,
+11 of ArduPilot, 8 of Blackbox and 6 of DJI. They vary from one log to another, with the sensors it has and how often it records them.
+
+The [images](/docs/format/channels/#records) some DJI logs hold are kept as they are, compact or not: 900 KB of the last flight. Without
+them, by `--no-images`, its `.refly` is of 261 KB.
+
+A `.refly` isn't its log in a smaller box: it holds the channels of the format, not all an autopilot writes for its developers.
+A Blackbox log is packed already, in whole numbers, so there is less to gain.
+
 ## Reading it
 
 With DuckDB, the height over a flight:

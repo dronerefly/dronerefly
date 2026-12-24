@@ -66,6 +66,9 @@ pub struct Source {
     /// lost, one in the log of an aircraft only the recording that skipped
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recorded_by: Option<RecordedBy>,
+    /// Whether the values were rounded since the log: see [`crate::FlightLog::rounded`]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rounded: bool,
 }
 
 /// What recorded a log

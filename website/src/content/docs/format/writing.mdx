@@ -151,6 +151,31 @@ dronerefly convert -t csv flight.refly
 
 The speeds and the distances aren't in the file, but the CSV has them: they are [computed](/docs/format/computed/).
 
+## Rounding
+
+Most digits of a measured value are noise, and take most of the room in a file. Rounding them makes a file smaller, but its values
+are no longer the log's to the last digit: keep the exact file, or the log, as the archive. A rounded file says so with
+`"rounded": true` in [its source](/docs/format/metadata/#the-source).
+
+[The sizes](/docs/format/file/#size) compare both. `dronerefly convert --compact` keeps:
+
+| Values | To |
+|---|---|
+| Latitudes and longitudes | 0.00000001°, about a millimeter |
+| Heights, distances | 1 cm |
+| Accuracies of an RTK position | 1 mm |
+| Speeds | 1 cm/s |
+| Angles, turn rates | 0.01°, 0.01 °/s |
+| Accelerations | 0.001 m/s² |
+| Voltages, currents, energy | 1 mV, 0.01 A, 0.01 Wh |
+| Percents, ratios | 0.01 %, 0.001 |
+| Temperatures, power, magnetic field, durations | 0.1 °C, 0.1 W, 0.1 mG, 0.1 s |
+| Rotation speeds, charge | 1 rpm, 1 mAh |
+
+The times, the states, the records, the counts and the channels of your own stay as they are. Round to a multiple of a power of
+two, such as 1/128 for 0.01: the last bits of the number are then zeros, which compress to almost nothing, while a decimal such
+as 12.35 has as many digits in binary as before.
+
 ## Channels of your own
 
 A value the format doesn't have goes in a channel of your own. Its id starts with `x_` and your name: `x_acme_radar_height`. The format

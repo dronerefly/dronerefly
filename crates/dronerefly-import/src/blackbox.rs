@@ -605,6 +605,7 @@ impl Flight {
                 importer: IMPORTER.to_owned(),
                 sha256: None,
                 recorded_by: Some(RecordedBy::Aircraft),
+                rounded: false,
             },
             aircraft: Aircraft {
                 name: first.craft.clone(),

@@ -81,6 +81,8 @@ export interface FlightMeta {
   readonly format: string;
   /** What read the log, with its version: convert the log again when it changes */
   readonly importer: string;
+  /** Present when its values were rounded to the precision of the sensors, for a smaller file */
+  readonly rounded?: true;
   readonly aircraft: Device & { readonly name: string | null; readonly manufacturer: string | null };
   readonly remote: Device | null;
   readonly cameras: readonly Device[];

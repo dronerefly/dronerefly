@@ -148,6 +148,12 @@ fn lines(flight: &FlightLog) -> Vec<(&'static str, String)> {
         "Warnings",
         (summary.warnings > 0).then(|| summary.warnings.to_string()),
     );
+    line(
+        "Values",
+        source
+            .rounded
+            .then(|| "rounded to the precision of the sensors".to_owned()),
+    );
     line("Id", source.sha256.clone());
     lines
 }

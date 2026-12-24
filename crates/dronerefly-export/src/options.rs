@@ -21,6 +21,9 @@ pub struct Export {
     pub serials: bool,
     /// Whether the images of the log are in a flight file
     pub images: bool,
+    /// Whether the values of a flight file are rounded to the precision of the sensors, for a
+    /// smaller one
+    pub compact: bool,
 }
 
 impl Export {
@@ -33,6 +36,7 @@ impl Export {
             rows: Rows::default(),
             serials: true,
             images: true,
+            compact: false,
         }
     }
 
@@ -48,6 +52,9 @@ impl Export {
                 }
                 if !self.images {
                     flight.to_mut().leave_out_media();
+                }
+                if self.compact {
+                    flight = Cow::Owned(flight.rounded());
                 }
                 crate::refly(&flight).map_err(|error| error.to_string())
             }
@@ -120,6 +127,28 @@ mod tests {
         assert!(has(&export));
         export.images = false;
         assert!(!has(&export));
+    }
+
+    #[test]
+    fn a_compact_flight_file_is_smaller_and_tells_it_is_rounded() {
+        let points: Vec<_> = (0..500)
+            .map(|i| f64::from(i) / 10.0)
+            .map(|t| {
+                (
+                    45.0 + (t / 9.0).sin() / 100.0,
+                    6.0 + (t / 7.0).cos() / 100.0,
+                    t,
+                )
+            })
+            .collect();
+        let flight = flight(&points, None);
+        let mut export = Export::new(Format::Refly);
+        let exact = export.content(&flight).unwrap();
+        export.compact = true;
+        let compact = export.content(&flight).unwrap();
+        assert!(compact.len() < exact.len());
+        let source = |file: &[u8]| dronerefly_parquet::read_header(file).unwrap().meta.source;
+        assert!(!source(&exact).rounded && source(&compact).rounded);
     }
 
     #[test]

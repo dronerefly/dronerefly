@@ -62,6 +62,7 @@ impl Importer for AirdataImporter {
                 importer: IMPORTER.to_owned(),
                 sha256: None,
                 recorded_by: Some(RecordedBy::App),
+                rounded: false,
             },
             ..LogMeta::default()
         };

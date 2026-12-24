@@ -153,6 +153,7 @@ fn meta(message: &Value, format: &str) -> LogMeta {
             importer: IMPORTER.to_owned(),
             sha256: None,
             recorded_by: None,
+            rounded: false,
         },
         aircraft: Aircraft {
             name: text(&aircraft["name"]),
