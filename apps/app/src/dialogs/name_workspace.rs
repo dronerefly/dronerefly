@@ -1,7 +1,9 @@
 //! The dialog that names a workspace
 
-use dronerefly_flight_views::theme;
-use dronerefly_flight_views::ui::widgets::{self, Kind};
+use dronerefly_flight_views::internal::{
+    theme,
+    widgets::{self, Kind},
+};
 use egui::{Align, Layout, Margin, RichText};
 
 /// The dialog that names a new workspace, or renames the open one

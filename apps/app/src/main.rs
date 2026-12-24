@@ -2,6 +2,7 @@
 
 mod app;
 mod content;
+mod controls;
 mod desktop;
 mod dialogs;
 #[cfg(any(target_arch = "wasm32", test))]

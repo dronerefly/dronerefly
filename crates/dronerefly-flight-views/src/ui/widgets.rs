@@ -406,17 +406,6 @@ pub fn popup_frame() -> egui::Frame {
         .shadow(theme::shadow())
 }
 
-/// A menu on a secondary click on `response`, in the frame and spacing of the app's other menus
-pub fn context_menu(response: &Response, width: f32, add_contents: impl FnOnce(&mut Ui)) {
-    egui::Popup::context_menu(response)
-        .frame(popup_frame())
-        .show(|ui| {
-            ui.set_width(width);
-            ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
-            add_contents(ui);
-        });
-}
-
 /// A menu a click on `response` opens under it, which stays open while its rows are clicked,
 /// for options turned on and off
 pub fn click_menu(response: &Response, width: f32, add_contents: impl FnOnce(&mut Ui)) {
@@ -456,19 +445,6 @@ pub fn menu_heading(ui: &mut Ui, text: &str) {
         galley,
         theme::ink_3(),
     );
-}
-
-/// A row of a menu with its shortcut's keys on the right
-pub fn menu_shortcut_row(ui: &mut Ui, icon: Option<Icon>, label: &str, keys: &str) -> Response {
-    let response = menu_row(ui, icon, label, None, false);
-    ui.painter().text(
-        response.rect.right_center() - Vec2::new(8.0, 0.0),
-        egui::Align2::RIGHT_CENTER,
-        keys,
-        theme::body(12.0),
-        theme::ink_3(),
-    );
-    response
 }
 
 /// The frame of the app's windows over the content: the settings, the about window
@@ -736,26 +712,6 @@ pub enum Tone {
     Accent,
     Warning,
     Error,
-}
-
-/// A small label in a pill
-pub fn badge(ui: &mut Ui, text: &str, tone: Tone) -> Response {
-    let color = match tone {
-        Tone::Neutral => theme::ink_2(),
-        Tone::Accent => theme::accent(),
-        Tone::Warning => theme::warning(),
-        Tone::Error => theme::error(),
-    };
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), theme::mono(11.0), color);
-    let size = galley.size() + Vec2::new(12.0, 6.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
-    let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(255), color.gamma_multiply(0.14));
-    painter.galley(rect.center() - galley.size() / 2.0, galley, color);
-    response
 }
 
 /// A heading for a group of controls or values: mono, upper case, spaced letters

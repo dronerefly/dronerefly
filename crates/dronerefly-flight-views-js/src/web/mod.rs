@@ -8,7 +8,7 @@ mod wake;
 
 use dronerefly_format::FileError;
 use dronerefly_model::json;
-use dronerefly_session::{Call, Dispatched};
+use dronerefly_session::Call;
 use serde_json::Value;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
@@ -66,7 +66,7 @@ pub async fn create_viewer(given: JsValue) -> Result<Viewer, JsValue> {
                 stick_mode: checked.stick_mode,
                 ..Default::default()
             },
-            map: dronerefly_flight_views::panels::map::MapSources {
+            map: dronerefly_flight_views::MapSources {
                 elevation,
                 ..checked.tiles
             },
@@ -122,7 +122,7 @@ impl Viewer {
     /// The flight's `meta`, `summary` and `events`, as `@dronerefly/flight-log` gives them
     pub fn flight(&self) -> Result<JsValue, JsValue> {
         self.with(|slot| {
-            let flight = slot.viewer.session.flight();
+            let flight = slot.viewer.flight();
             flight.map_or(JsValue::NULL, |flight| {
                 to_js(&serde_json::json!({
                     "meta": json::meta(&flight.meta),
@@ -136,7 +136,7 @@ impl Viewer {
     /// Its `analysis`: the ground, once known, gives the altitude the log lacks
     pub fn analysis(&self) -> Result<JsValue, JsValue> {
         self.with(|slot| {
-            let analysis = slot.viewer.session.analysis();
+            let analysis = slot.viewer.analysis();
             analysis.map_or(JsValue::NULL, |analysis| to_js(&json::analysis(&analysis)))
         })
     }
@@ -145,13 +145,9 @@ impl Viewer {
     pub fn call(&self, id: &str, params: JsValue) -> Result<JsValue, JsValue> {
         let call = Call::new(id, from_js(params)?);
         let result = self.with(|slot| {
-            let result = match slot.viewer.session.dispatch(call) {
-                Dispatched::Done(result) => {
-                    result.map_err(|e| js_error("internal", &e.for_people()))
-                }
-                Dispatched::Work(_) => {
-                    Err(js_error("internal", "this command doesn't answer at once"))
-                }
+            let result = match slot.viewer.execute(call) {
+                Some(result) => result.map_err(|e| js_error("internal", &e.for_people())),
+                None => Err(js_error("internal", "this command doesn't answer at once")),
             };
             slot.all_due();
             result
@@ -169,34 +165,29 @@ impl Viewer {
 
     #[wasm_bindgen(getter, js_name = hasFlight)]
     pub fn has_flight(&self) -> bool {
-        self.with(|slot| slot.viewer.session.flight().is_some())
+        self.with(|slot| slot.viewer.flight().is_some())
             .unwrap_or(false)
     }
 
     #[wasm_bindgen(getter)]
     pub fn time(&self) -> f64 {
-        self.with(|slot| slot.viewer.session.playhead())
-            .unwrap_or(0.0)
+        self.with(|slot| slot.viewer.time()).unwrap_or(0.0)
     }
 
     #[wasm_bindgen(getter)]
     pub fn playing(&self) -> bool {
-        self.with(|slot| slot.viewer.session.is_playing())
-            .unwrap_or(false)
+        self.with(|slot| slot.viewer.is_playing()).unwrap_or(false)
     }
 
     #[wasm_bindgen(getter)]
     pub fn speed(&self) -> f64 {
-        self.with(|slot| slot.viewer.session.speed()).unwrap_or(1.0)
+        self.with(|slot| slot.viewer.speed()).unwrap_or(1.0)
     }
 
     /// `[from, to]`, or null
     #[wasm_bindgen(getter)]
     pub fn selection(&self) -> JsValue {
-        let selection = self
-            .with(|slot| slot.viewer.session.selection())
-            .ok()
-            .flatten();
+        let selection = self.with(|slot| slot.viewer.selection()).ok().flatten();
         selection.map_or(JsValue::NULL, |range| {
             js_sys::Array::of2(&range.start.into(), &range.end.into()).into()
         })
@@ -280,7 +271,7 @@ impl Viewer {
 
     /// A map back to the whole flight
     pub fn fit(&self, view: u32) -> Result<(), JsValue> {
-        self.map(view, |map| map.fit())
+        self.map(view, |viewer, id| viewer.fit_map(id))
     }
 
     /// A map nearer for a factor above 1
@@ -289,14 +280,13 @@ impl Viewer {
         if !(factor.is_finite() && factor > 0.0) {
             return Err(js_error("options", "the factor is a number above 0"));
         }
-        // The viewer's factor is that of the distance
-        self.map(view, |map| map.zoom_by(1.0 / factor))
+        self.map(view, |viewer, id| viewer.zoom_map(id, factor))
     }
 
     /// What the flight and its ground can show, for the host's menus: null with no flight
     #[wasm_bindgen(getter)]
     pub fn available(&self) -> Result<JsValue, JsValue> {
-        self.with(|slot| match slot.viewer.session.channels() {
+        self.with(|slot| match slot.viewer.channels() {
             Some(channels) => to_js(&options::available(&channels)),
             None => JsValue::NULL,
         })
@@ -318,16 +308,14 @@ impl Viewer {
     fn map(
         &self,
         view: u32,
-        f: impl FnOnce(&mut dronerefly_flight_views::panels::map::MapView),
+        f: impl FnOnce(&mut dronerefly_flight_views::Viewer, dronerefly_flight_views::ViewId),
     ) -> Result<(), JsValue> {
         self.with(|slot| {
             let canvas = slot.canvases.iter().find(|canvas| canvas.id == view);
             let Some(id) = canvas.filter(|c| c.kind == Kind::Map).map(|c| c.view_id()) else {
                 return;
             };
-            if let Some(map) = slot.viewer.map_mut(id) {
-                f(map);
-            }
+            f(&mut slot.viewer, id);
             slot.all_due();
         })
     }

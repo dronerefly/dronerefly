@@ -8,12 +8,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::dialogs;
 use crate::platform::key::{self, Stored};
-use dronerefly_flight_views::panels::map::{MapSources, Projection, TileServer};
-use dronerefly_flight_views::theme;
-use dronerefly_flight_views::ui::icons::{self, Icon};
-use dronerefly_flight_views::ui::widgets::{self, Kind};
-use dronerefly_flight_views::units::Units;
-use dronerefly_flight_views::StickMode;
+use dronerefly_flight_views::internal::{
+    icons::{self, Icon},
+    theme,
+    widgets::{self, Kind},
+};
+use dronerefly_flight_views::{MapSources, Projection, StickMode, Theme, TileServer, Units};
 
 /// Where the key stands
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,7 +188,7 @@ const SIDEBAR_WIDTH: f32 = 196.0;
 pub struct Values<'a> {
     pub key: &'a KeyState,
     pub units: &'a mut Units,
-    pub theme: &'a mut theme::Choice,
+    pub theme: &'a mut Theme,
     /// How the map draws the world far out
     pub projection: &'a mut Projection,
     /// The windows on the buildings of the map
@@ -358,7 +358,7 @@ fn sidebar_row(ui: &mut Ui, page: Page, selected: bool) -> egui::Response {
 fn general(
     ui: &mut Ui,
     units: &mut Units,
-    choice: &mut theme::Choice,
+    choice: &mut Theme,
     stick_mode: &mut StickMode,
     hide_serials: &mut bool,
     export_images: &mut bool,
@@ -366,13 +366,10 @@ fn general(
     let mut action = None;
     group(ui, "Appearance", |ui| {
         row(ui, "Theme", "Light or dark, or as the system is.", |ui| {
-            let labels = theme::Choice::ALL.map(theme::Choice::label);
-            let selected = theme::Choice::ALL
-                .iter()
-                .position(|c| c == choice)
-                .unwrap_or(0);
+            let labels = Theme::ALL.map(Theme::label);
+            let selected = Theme::ALL.iter().position(|c| c == choice).unwrap_or(0);
             if let Some(index) = widgets::segmented(ui, &labels, selected) {
-                *choice = theme::Choice::ALL[index];
+                *choice = Theme::ALL[index];
             }
         });
         gap(ui);
@@ -776,11 +773,12 @@ fn set_line(ui: &mut Ui, text: &str, remove: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dronerefly_flight_views::Palettes;
 
     #[test]
     fn the_window_is_moved_by_its_top_and_stays_in_the_app() {
         let ctx = egui::Context::default();
-        theme::apply(&ctx, &theme::Palettes::default(), theme::Choice::Dark);
+        theme::apply(&ctx, &Palettes::default(), Theme::Dark);
         let mut settings = Settings {
             open: true,
             ..Settings::default()
@@ -798,7 +796,7 @@ mod tests {
                 let values = Values {
                     key: &KeyState::Missing,
                     units: &mut Units::default(),
-                    theme: &mut theme::Choice::Dark,
+                    theme: &mut Theme::Dark,
                     projection: &mut Projection::default(),
                     windows: &mut true,
                     shadows: &mut true,
@@ -840,7 +838,7 @@ mod tests {
     #[test]
     fn a_switch_takes_nothing_from_another_page() {
         let ctx = egui::Context::default();
-        theme::apply(&ctx, &theme::Palettes::default(), theme::Choice::Dark);
+        theme::apply(&ctx, &Palettes::default(), Theme::Dark);
         let mut settings = Settings {
             open: true,
             ..Settings::default()
@@ -856,7 +854,7 @@ mod tests {
                     let values = Values {
                         key: &KeyState::Missing,
                         units: &mut Units::default(),
-                        theme: &mut theme::Choice::Dark,
+                        theme: &mut Theme::Dark,
                         projection: &mut Projection::default(),
                         windows: &mut true,
                         shadows: &mut true,

@@ -5,13 +5,11 @@
 
 use std::collections::HashMap;
 
-use dronerefly_flight_views::panels::map::MapOverlays;
-use dronerefly_flight_views::panels::{Pane, View, ViewId};
-use dronerefly_flight_views::theme;
-use dronerefly_flight_views::ui::icons::{self, Icon};
-use dronerefly_flight_views::ui::widgets;
-use dronerefly_flight_views::units::Units;
-use dronerefly_flight_views::Viewer;
+use dronerefly_flight_views::internal::{
+    icons::{self, Icon},
+    theme, widgets,
+};
+use dronerefly_flight_views::{MapOverlays, Pane, Units, View, ViewId, Viewer};
 use dronerefly_model::Flight;
 use egui::{
     Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Rect, Response, Sense, Stroke, Ui,
@@ -143,7 +141,7 @@ fn in_order(tree: &Tree<View>) -> Vec<TileId> {
 
 pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
     let chrome = Frame::new().fill(theme::chrome());
-    let open = app.content.viewer.session.flight().is_some();
+    let open = app.content.viewer.flight().is_some();
     let side = on_its_side(ui.ctx());
     egui::Panel::top("phone_bar")
         .frame(chrome.inner_margin(Margin::symmetric(EDGE as i8, 0)))
@@ -209,7 +207,7 @@ fn panel(app: &mut ViewerApp, ui: &mut Ui) {
 fn bar(app: &mut ViewerApp, ui: &mut Ui, side: bool) {
     let empty = crate::platform::window::title_bar(ui, ui.max_rect().expand2(Vec2::new(EDGE, 0.0)));
     app.title_bar.over_control = crate::platform::window::over_control(ui, &empty);
-    let flight = app.content.viewer.session.flight().cloned();
+    let flight = app.content.viewer.flight().cloned();
     ui.horizontal(|ui| {
         ui.set_height(TOUCH);
         ui.add_space(app.title_bar.buttons);

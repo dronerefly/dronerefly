@@ -7,6 +7,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use dronerefly_flight_map::Ground;
+use dronerefly_model::analysis::Analysis;
 use dronerefly_model::{Channel, Flight};
 use dronerefly_session::{
     Apply, Call, Channels, CommandError, Direction, Dispatched, ErrorCode, Session, Stop,
@@ -30,7 +31,7 @@ use crate::panels::{
 };
 use crate::theme;
 use crate::timeline;
-use crate::ui::widgets::{self, Tone};
+use crate::ui::widgets;
 use crate::units::Units;
 
 /// The time between the frames of the playback: under a 60th of a second, so that the next one
@@ -96,10 +97,9 @@ pub enum Event {
         id: String,
         result: Result<Value, CommandError>,
     },
-    /// A message for the user, such as the error of a command a view asked for
+    /// What the user asked for in a view failed: why, to show
     Notified {
         message: String,
-        tone: Tone,
     },
     /// A flight opened: from its file, or given by the host
     FlightLoaded,
@@ -154,7 +154,7 @@ type Ran = (String, Result<Apply, CommandError>);
 
 pub struct Viewer {
     /// The open flight and its clock, which the commands act on
-    pub session: Session,
+    pub(crate) session: Session,
     /// When the playback last moved the playhead, on egui's clock: none while paused
     ticked: Option<f64>,
     /// Whether the table offers its columns as a file
@@ -249,6 +249,7 @@ impl Viewer {
 
     /// Keeps the panels' menus under `top`, where the host's own bars end: a menu raised to hold
     /// in the window stops there. By default they go up to the window's top.
+    #[doc(hidden)]
     pub fn set_menus_below(&mut self, ctx: &egui::Context, top: f32) {
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique(crate::ui::MENUS_BELOW), top));
     }
@@ -352,9 +353,21 @@ impl Viewer {
         self.ctx.request_repaint();
     }
 
-    /// The map of a view, to move its camera
-    pub fn map_mut(&mut self, view: ViewId) -> Option<&mut map::MapView> {
-        self.maps.get_mut(view)
+    /// Brings the map of a view back to the whole flight
+    pub fn fit_map(&mut self, view: ViewId) {
+        if let Some(map) = self.maps.get_mut(view) {
+            map.fit();
+            self.ctx.request_repaint();
+        }
+    }
+
+    /// Brings the map of a view nearer, by a factor above 1, or further
+    pub fn zoom_map(&mut self, view: ViewId, factor: f32) {
+        if let Some(map) = self.maps.get_mut(view) {
+            // The map's own factor is that of the distance
+            map.zoom_by(1.0 / factor);
+            self.ctx.request_repaint();
+        }
     }
 
     /// Draws in other colors from the next frame on
@@ -377,6 +390,23 @@ impl Viewer {
 
     pub fn flight(&self) -> Option<&Arc<Flight>> {
         self.session.flight()
+    }
+
+    /// The channels of the flight, with those of the ground under it once its relief came: the height
+    /// above the ground
+    pub fn channels(&self) -> Option<Channels<'_>> {
+        self.session.channels()
+    }
+
+    #[doc(hidden)]
+    pub fn ground(&self) -> Option<&Arc<Flight>> {
+        self.session.ground()
+    }
+
+    /// What the channels come to beyond the flight's summary, its highest altitude from the ground's
+    /// when the log has none
+    pub fn analysis(&self) -> Option<Analysis> {
+        self.session.analysis()
     }
 
     /// Plays from the playhead, or from the start at the end
@@ -520,7 +550,6 @@ impl Viewer {
         if let Some(Err(error)) = self.execute(call) {
             self.events.push(Event::Notified {
                 message: error.for_people(),
-                tone: Tone::Error,
             });
             // For the host to read it
             self.ctx.request_repaint();
@@ -845,6 +874,7 @@ impl Viewer {
 
     /// Shows an image of the flight large, over the app: that of a place in the panel of the
     /// snapshots, from 0
+    #[doc(hidden)]
     pub fn enlarge_snapshot(&mut self, place: usize) {
         if let Some(flight) = self.session.flight() {
             self.snapshots.enlarge(flight, place);
@@ -865,11 +895,13 @@ impl Viewer {
 
     /// Leaves the shadows of the buildings and the trees out of the maps from now on, whatever the
     /// settings say, or not: for a small device, which they would slow down
+    #[doc(hidden)]
     pub fn keep_maps_simple(&mut self, simple: bool) {
         self.maps.keep_simple(simple);
     }
 
     /// The timeline for a thumb on a narrow screen, on two lines
+    #[doc(hidden)]
     pub fn touch_timeline(&mut self, ui: &mut Ui) {
         for call in timeline::touch(&self.session, ui) {
             self.run(call);

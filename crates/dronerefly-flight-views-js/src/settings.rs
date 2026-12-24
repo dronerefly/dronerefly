@@ -4,10 +4,10 @@
 
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
-use dronerefly_flight_views::panels::map::{MapSources, Schema, TileServer};
-use dronerefly_flight_views::theme::{Choice, Palette, Palettes, DARK, LIGHT};
-use dronerefly_flight_views::units::Units;
 use dronerefly_flight_views::StickMode;
+use dronerefly_flight_views::Units;
+use dronerefly_flight_views::{MapSources, Schema, TileServer};
+use dronerefly_flight_views::{Palette, Palettes, Theme, DARK, LIGHT};
 use egui::Color32;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,7 +15,7 @@ use serde_json::Value;
 /// Settings checked
 #[derive(Debug, Clone, PartialEq)]
 pub struct Checked {
-    pub theme: Choice,
+    pub theme: Theme,
     pub palettes: Palettes,
     pub units: Units,
     pub tiles: MapSources,
@@ -27,7 +27,7 @@ pub struct Checked {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Settings {
-    theme: Choice,
+    theme: Theme,
     colors: Colors,
     units: Units,
     tiles: Tiles,
@@ -185,7 +185,7 @@ impl Server {
 pub fn defaults() -> Value {
     let tiles = MapSources::default();
     let settings = Settings {
-        theme: Choice::System,
+        theme: Theme::System,
         colors: Colors::default(),
         units: Units::Metric,
         tiles: Tiles {
@@ -290,7 +290,7 @@ mod tests {
     #[test]
     fn the_defaults_are_the_views() {
         let checked = given(json!({})).unwrap();
-        assert_eq!(checked.theme, Choice::System);
+        assert_eq!(checked.theme, Theme::System);
         let tiles = MapSources::default();
         assert_eq!(checked.tiles.imagery, tiles.imagery);
         assert_eq!(checked.tiles.vector, tiles.vector);

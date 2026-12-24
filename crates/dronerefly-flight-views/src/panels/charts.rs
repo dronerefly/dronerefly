@@ -44,6 +44,7 @@ const GROUND_FILL: f32 = 0.18;
 
 /// A chart, and the panel showing it
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Chart {
     Height,
     Speed,

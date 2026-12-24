@@ -4,9 +4,10 @@
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
-use dronerefly_flight_views::panels::map::MapOverlays;
-use dronerefly_flight_views::panels::View;
-use dronerefly_flight_views::{theme, Event as ViewerEvent, Viewer};
+use dronerefly_flight_views::internal::theme;
+use dronerefly_flight_views::MapOverlays;
+use dronerefly_flight_views::View;
+use dronerefly_flight_views::{Event as ViewerEvent, Viewer};
 use egui::epaint::mutex::RwLock;
 use egui::{Event, Modifiers, Pos2, RawInput, Rect, Theme, ViewportId, ViewportInfo};
 use serde_json::Value;
@@ -346,7 +347,7 @@ impl Canvas {
     }
 
     /// The viewer's id of its view
-    pub fn view_id(&self) -> dronerefly_flight_views::panels::ViewId {
+    pub fn view_id(&self) -> dronerefly_flight_views::ViewId {
         self.view.id()
     }
 

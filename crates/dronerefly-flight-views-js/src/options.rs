@@ -5,14 +5,14 @@
 
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
-use dronerefly_flight_views::panels::charts::{
+use dronerefly_flight_views::{
+    Basemap, ColorBy, Lighting, MapCamera, MapChoices, MapControls, MapOverlays, MapValue,
+    Projection, TrackShown,
+};
+use dronerefly_flight_views::{
     Chart, ChartOptions as Drawn, LineSpec, LineStyle, Tone, ValueRange, Zone,
 };
-use dronerefly_flight_views::panels::map::{
-    Basemap, ColorBy, Lighting, MapCamera, MapChoices, MapControls, MapOverlays, MapValue,
-    Projection, Shown,
-};
-use dronerefly_flight_views::panels::{Pane, View};
+use dronerefly_flight_views::{Pane, View};
 use dronerefly_model::{Airframe, Angle};
 use dronerefly_session::Channels;
 use serde::{Deserialize, Serialize};
@@ -562,11 +562,11 @@ names!(Flatness, Projection, projection, {
     "flat" => Flat = Projection::Mercator,
 });
 
-names!(Track, Shown, shown, {
-    "full" => Full = Shown::Full,
-    "flown" => Flown = Shown::Flown,
-    "trail" => Trail = Shown::Trail,
-    "none" => None = Shown::None,
+names!(Track, TrackShown, shown, {
+    "full" => Full = TrackShown::Full,
+    "flown" => Flown = TrackShown::Flown,
+    "trail" => Trail = TrackShown::Trail,
+    "none" => None = TrackShown::None,
 });
 
 names!(Telemetry, MapValue, value, {

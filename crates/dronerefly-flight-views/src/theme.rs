@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use dronerefly_map_text::Face;
-use dronerefly_model::{BatteryChannel, Channel, Derived, Flag, StateCategory, StateValue};
+use dronerefly_model::{Channel, Flag, StateCategory, StateValue};
 use egui::epaint::text::VariationCoords;
 use egui::epaint::Shadow;
 use egui::{
@@ -328,8 +328,6 @@ pub const CONTROL_RADIUS: u8 = 3;
 pub const CONTROL_HEIGHT: f32 = 30.0;
 /// Corners of the inset content panel
 pub const PANEL_RADIUS: u8 = 8;
-/// Frame around the inset content
-pub const PANEL_GAP: i8 = 8;
 pub const ICON_SIZE: f32 = 16.0;
 
 // Type
@@ -444,25 +442,6 @@ fn install_fonts(ctx: &egui::Context) {
         fonts.families.insert(family, names);
     }
     ctx.set_fonts(fonts);
-}
-
-/// One color per channel, the same in the charts, the telemetry and the track. Channels with no
-/// color of their own are drawn in ink. The light theme takes deeper ones, readable on white.
-pub fn channel_color(channel: Channel) -> Color32 {
-    hue(match channel {
-        Channel::HeightAboveTakeoff | Channel::AltitudeMsl | Channel::HeightAboveGroundMeasured => {
-            Hue::Blue
-        }
-        Channel::HorizontalSpeed => Hue::Green,
-        Channel::VerticalSpeed => Hue::Pink,
-        Channel::Battery(_, BatteryChannel::ChargeLevel | BatteryChannel::Voltage) => Hue::Amber,
-        Channel::DistanceToHome
-        | Channel::DistanceTraveled
-        | Channel::Derived(Derived::DistanceToTakeoff) => Hue::Purple,
-        Channel::Derived(Derived::HeightAboveGround) => Hue::Green,
-        Channel::Signal(_) | Channel::Derived(Derived::GroundHeight) => Hue::Gray,
-        _ => return ink_2(),
-    })
 }
 
 /// The colors of the lines of the charts, readable on the panels of both themes

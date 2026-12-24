@@ -2,11 +2,13 @@
 
 use egui::{Color32, CornerRadius, CursorIcon, Rect, Sense, Stroke, Ui, Vec2};
 
-use dronerefly_flight_views::ui::icons::{self, Icon};
-use dronerefly_flight_views::ui::widgets;
-use dronerefly_flight_views::{shortcut_tip, theme};
+use dronerefly_flight_views::internal::{
+    icons::{self, Icon},
+    shortcut_tip, theme, widgets,
+};
 
 use crate::content::NEW_TAB;
+use crate::controls;
 use crate::workspaces::default_tabs::DefaultTab;
 use crate::workspaces::tab_icons;
 use crate::workspaces::{Tab, TabId, Workspace, WorkspaceId, Workspaces};
@@ -430,7 +432,7 @@ fn draw(ui: &mut Ui, workspace: &Workspace, state: &mut Bar, max_width: f32) -> 
                 state.choosing = None;
             }
         }
-        widgets::context_menu(&response, 180.0, |ui| {
+        controls::context_menu(&response, 180.0, |ui| {
             let row = |ui: &mut Ui, label: &str, enabled: bool| {
                 ui.add_enabled_ui(enabled, |ui| {
                     widgets::menu_row(ui, None, label, None, false)
@@ -599,6 +601,7 @@ fn drop_index(cells: &[Rect], from: usize, drawn: Rect) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dronerefly_flight_views::{Palettes, Theme};
 
     fn names(workspaces: &Workspaces) -> Vec<&str> {
         let tabs = workspaces.current().tabs.iter();
@@ -615,7 +618,7 @@ mod tests {
     #[test]
     fn the_tab_under_the_pointer_has_a_close_button_open_or_not() {
         let ctx = egui::Context::default();
-        theme::apply(&ctx, &theme::Palettes::default(), theme::Choice::Dark);
+        theme::apply(&ctx, &Palettes::default(), Theme::Dark);
         let mut workspaces =
             Workspaces::of(&[Some(DefaultTab::Flight), Some(DefaultTab::Battery), None]);
         workspaces.open_tab(0);
@@ -668,7 +671,7 @@ mod tests {
     #[test]
     fn a_dragged_tab_takes_the_place_of_those_it_covers() {
         let ctx = egui::Context::default();
-        theme::apply(&ctx, &theme::Palettes::default(), theme::Choice::Dark);
+        theme::apply(&ctx, &Palettes::default(), Theme::Dark);
         let mut workspaces =
             Workspaces::of(&[Some(DefaultTab::Flight), Some(DefaultTab::Battery), None]);
         let mut time = 0.0;
@@ -724,7 +727,7 @@ mod tests {
     #[test]
     fn a_name_stays_at_its_place_while_it_is_edited() {
         let ctx = egui::Context::default();
-        theme::apply(&ctx, &theme::Palettes::default(), theme::Choice::Dark);
+        theme::apply(&ctx, &Palettes::default(), Theme::Dark);
         let mut workspaces = Workspaces::of(&[Some(DefaultTab::Battery), Some(DefaultTab::Flight)]);
         let place = |workspaces: &mut Workspaces, state: &mut Bar| {
             let screen = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(800.0, 100.0));
@@ -760,7 +763,7 @@ mod tests {
     #[test]
     fn an_icon_chosen_is_kept() {
         let ctx = egui::Context::default();
-        theme::apply(&ctx, &theme::Palettes::default(), theme::Choice::Dark);
+        theme::apply(&ctx, &Palettes::default(), Theme::Dark);
         let mut workspaces = Workspaces::of(&[Some(DefaultTab::Battery), Some(DefaultTab::Flight)]);
         let mut time = 0.0;
         let mut state = Bar::default();

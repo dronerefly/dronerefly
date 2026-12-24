@@ -1,8 +1,10 @@
 //! The toasts: short messages over the app, which go away by themselves
 
-use dronerefly_flight_views::theme;
-use dronerefly_flight_views::ui::icons::Icon;
-use dronerefly_flight_views::ui::widgets::{self, Kind, Tone};
+use dronerefly_flight_views::internal::{
+    icons::Icon,
+    theme,
+    widgets::{self, Kind, Tone},
+};
 use egui::{Align2, CornerRadius, Frame, Margin, Order, Sense, Stroke, Ui, Vec2};
 
 pub struct Toast {

@@ -20,10 +20,9 @@ cargo add dronerefly-flight-views dronerefly-flight-log
 
 ```rust,no_run
 use dronerefly_flight_log::{open, OpenOptions};
-use dronerefly_flight_views::panels::charts::Chart;
-use dronerefly_flight_views::panels::map::MapOverlays;
-use dronerefly_flight_views::panels::{Pane, View};
-use dronerefly_flight_views::{install_map_renderer, Viewer, ViewerOptions};
+use dronerefly_flight_views::{
+    install_map_renderer, Chart, MapOverlays, Pane, View, Viewer, ViewerOptions,
+};
 
 struct Player {
     viewer: Viewer,

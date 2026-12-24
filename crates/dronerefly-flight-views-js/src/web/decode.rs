@@ -9,5 +9,7 @@ use wasm_bindgen::prelude::*;
 /// of the packed tile, null for an image that isn't one, undefined where no worker decodes
 #[wasm_bindgen(js_name = setTileDecoder)]
 pub fn set_tile_decoder(decode: Function) {
-    dronerefly_flight_views::set_tile_decoder(dronerefly_flight_views::decoder_of(decode));
+    dronerefly_flight_views::internal::set_tile_decoder(
+        dronerefly_flight_views::internal::decoder_of(decode),
+    );
 }

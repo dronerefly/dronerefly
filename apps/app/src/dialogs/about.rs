@@ -3,8 +3,7 @@
 use egui::{CornerRadius, RichText, Sense, Ui, Vec2};
 
 use crate::dialogs;
-use dronerefly_flight_views::theme;
-use dronerefly_flight_views::ui::widgets;
+use dronerefly_flight_views::internal::{theme, widgets};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
@@ -190,11 +189,12 @@ pub fn renderer(state: Option<&eframe::egui_wgpu::RenderState>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dronerefly_flight_views::{Palettes, Theme};
 
     #[test]
     fn the_window_is_moved_by_its_top_and_stays_in_the_app() {
         let ctx = egui::Context::default();
-        theme::apply(&ctx, &theme::Palettes::default(), theme::Choice::Dark);
+        theme::apply(&ctx, &Palettes::default(), Theme::Dark);
         let mut about = About {
             open: true,
             ..Default::default()

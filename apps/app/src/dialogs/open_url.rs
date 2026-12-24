@@ -2,8 +2,10 @@
 
 use egui::{Align, Layout, Margin, RichText};
 
-use dronerefly_flight_views::theme;
-use dronerefly_flight_views::ui::widgets::{self, Kind};
+use dronerefly_flight_views::internal::{
+    theme,
+    widgets::{self, Kind},
+};
 
 use crate::platform::files::Link;
 

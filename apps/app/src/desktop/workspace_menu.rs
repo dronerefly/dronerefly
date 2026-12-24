@@ -1,9 +1,10 @@
 //! The menu of the workspaces, at the right of the top bar: the one open, the others to open,
 //! and what can be done with it
 
-use dronerefly_flight_views::theme;
-use dronerefly_flight_views::ui::icons::{self, Icon};
-use dronerefly_flight_views::ui::widgets;
+use dronerefly_flight_views::internal::{
+    icons::{self, Icon},
+    theme, widgets,
+};
 use egui::{CornerRadius, Rect, Sense, Ui, Vec2};
 
 use crate::workspaces::{Action, Workspaces};

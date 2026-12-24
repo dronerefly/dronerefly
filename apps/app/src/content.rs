@@ -4,16 +4,13 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use dronerefly_flight_views::panels::frames::FramesOptions;
+use dronerefly_flight_views::internal::widgets::Tone;
 #[cfg(any(test, target_os = "macos"))]
-use dronerefly_flight_views::panels::map::MapOverlays;
-use dronerefly_flight_views::panels::map::{
-    Basemap, Lighting, MapCamera, MapChoices, MapSources, MapValue, Projection,
+use dronerefly_flight_views::MapOverlays;
+use dronerefly_flight_views::{
+    Basemap, Event, FramesOptions, Lighting, MapCamera, MapChoices, MapSources, MapValue, Pane,
+    Projection, Settings, StickMode, Theme, Units, Viewer, ViewerOptions,
 };
-use dronerefly_flight_views::panels::Pane;
-use dronerefly_flight_views::ui::widgets::Tone;
-use dronerefly_flight_views::units::Units;
-use dronerefly_flight_views::{theme, Event, Settings, StickMode, Viewer, ViewerOptions};
 use dronerefly_model::table::Rows;
 use dronerefly_model::Flight;
 use egui::Ui;
@@ -35,7 +32,7 @@ const UNDO: egui::KeyboardShortcut =
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
-    pub theme: theme::Choice,
+    pub theme: Theme,
     pub units: Units,
     /// The workspaces as they were left: the app's when none, or saved by another version
     pub workspaces: Option<Workspaces>,
@@ -78,7 +75,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         State {
-            theme: theme::Choice::default(),
+            theme: Theme::default(),
             units: Units::default(),
             workspaces: None,
             map_camera: MapCamera::default(),
@@ -231,13 +228,13 @@ impl Content {
     /// Between frames, before drawing: the shortcuts, the viewer's work, the toasts. Gives what
     /// happened in the viewer, but its messages, which are toasts.
     pub fn logic(&mut self, ctx: &egui::Context) -> Vec<Event> {
-        self.workspaces.set_flight(self.viewer.session.flight());
+        self.workspaces.set_flight(self.viewer.flight());
         self.shortcuts(ctx);
         self.viewer.logic(ctx);
         let mut events = self.viewer.events();
         events.retain(|event| match event {
-            Event::Notified { message, tone } => {
-                self.toast(message.clone(), *tone);
+            Event::Notified { message } => {
+                self.toast(message.clone(), Tone::Error);
                 false
             }
             _ => true,
@@ -247,7 +244,7 @@ impl Content {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.viewer.session.flight().is_some() && self.naming.is_none() {
+        if self.viewer.flight().is_some() && self.naming.is_none() {
             if ctx.input_mut(|i| i.consume_shortcut(&NEW_TAB)) {
                 self.workspaces.add_tab(None);
             }
@@ -358,7 +355,7 @@ impl Content {
 
     /// Whether the open flight has data for a panel
     pub fn has_data(&mut self, pane: Pane) -> bool {
-        (self.data).has(pane, self.viewer.session.flight())
+        (self.data).has(pane, self.viewer.flight())
     }
 
     /// The toasts, over everything
@@ -389,7 +386,7 @@ pub fn title(flight: &Flight) -> String {
 
 #[cfg(test)]
 mod tests {
-    use dronerefly_flight_views::panels::View;
+    use dronerefly_flight_views::View;
 
     use super::*;
     use crate::workspaces::panel_tree;
@@ -409,7 +406,7 @@ mod tests {
     #[test]
     fn what_was_chosen_comes_back() {
         let state = State {
-            theme: theme::Choice::Light,
+            theme: Theme::Light,
             units: Units::Imperial,
             map_camera: MapCamera::Follow,
             map_buildings: false,

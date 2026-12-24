@@ -1,8 +1,9 @@
 //! The tabs the app has ready, each the panels of one question on the flight
 
-use dronerefly_flight_views::panels::analyser::{self, AnalyserOptions};
-use dronerefly_flight_views::panels::{charts, map, Pane, View};
-use dronerefly_flight_views::ui::icons::Icon;
+use dronerefly_flight_views::internal::icons::Icon;
+use dronerefly_flight_views::{
+    AnalyserKind, AnalyserOptions, AnalyserOverlay, Chart, ColorBy, MapOverlays, Pane, View,
+};
 use dronerefly_model::{BodyAxis, Channel, LogKind};
 use egui_tiles::{Container, Tile, TileId, Tiles, Tree};
 use serde::{Deserialize, Serialize};
@@ -142,9 +143,9 @@ impl DefaultTab {
     /// Its panels. Every panel of the catalog
     /// is in one of them, but the cells of a second pack, which the cells' panel switches to.
     pub fn panels(self) -> Node {
-        use charts::Chart::*;
+        use dronerefly_flight_views::Chart::*;
         let chart = |chart| Node::Panel(Pane::Chart(chart));
-        let charts = |list: &[charts::Chart]| list.iter().map(|&c| chart(c)).collect();
+        let charts = |list: &[Chart]| list.iter().map(|&c| chart(c)).collect();
         match self {
             // The whole flight: the map, large, above the states and the events side by side,
             // both in view; the details down the right side, over the images of the logs that
@@ -237,9 +238,9 @@ impl DefaultTab {
                             chart(VibrationLevel),
                             chart(Vibration),
                             Node::Analyser(Box::new(AnalyserOptions {
-                                kind: analyser::Kind::DensityByTime,
+                                kind: AnalyserKind::DensityByTime,
                                 channels: [(
-                                    analyser::Kind::DensityByTime,
+                                    AnalyserKind::DensityByTime,
                                     Channel::Acceleration(BodyAxis::Up).id(),
                                 )]
                                 .into(),
@@ -311,7 +312,7 @@ impl DefaultTab {
                         Node::column(
                             vec![
                                 Node::Panel(Pane::StepResponse),
-                                Node::analyser(analyser::Kind::ErrorBySetpoint, false),
+                                Node::analyser(AnalyserKind::ErrorBySetpoint, false),
                             ],
                             &[],
                         ),
@@ -361,15 +362,15 @@ impl DefaultTab {
                     vec![
                         Node::column(
                             vec![
-                                Node::analyser(analyser::Kind::FrequencyByThrottle, true),
+                                Node::analyser(AnalyserKind::FrequencyByThrottle, true),
                                 Node::Analyser(Box::new(AnalyserOptions {
-                                    kind: analyser::Kind::Density,
+                                    kind: AnalyserKind::Density,
                                     // The gyro before its filters over the one after, where
                                     // the log has it
                                     compared: vec![
                                         dronerefly_model::Channel::RateUnfiltered(Roll).id()
                                     ],
-                                    overlay: analyser::Overlay::Auto,
+                                    overlay: AnalyserOverlay::Auto,
                                     ..AnalyserOptions::default()
                                 })),
                             ],
@@ -431,10 +432,10 @@ impl DefaultTab {
     /// What its map shows: everything over the whole flight in 3D, its track colored by speed; by
     /// height and without the sticks to follow the path; by the radio link with what the
     /// aircraft senses only; the least in 2D beside the frames
-    pub fn map(self) -> map::MapOverlays {
-        let all = map::MapOverlays::default();
+    pub fn map(self) -> MapOverlays {
+        let all = MapOverlays::default();
         match self {
-            DefaultTab::Flight | DefaultTab::FlightByAttitude => map::MapOverlays {
+            DefaultTab::Flight | DefaultTab::FlightByAttitude => MapOverlays {
                 three_d: true,
                 ..all
             },
@@ -445,13 +446,13 @@ impl DefaultTab {
             | DefaultTab::Tuning
             | DefaultTab::Filters
             | DefaultTab::Motors => all,
-            DefaultTab::Trajectory => map::MapOverlays {
-                colors: map::ColorBy::Height,
+            DefaultTab::Trajectory => MapOverlays {
+                colors: ColorBy::Height,
                 sticks: false,
                 ..all
             },
-            DefaultTab::Sensors => map::MapOverlays {
-                colors: map::ColorBy::Signal,
+            DefaultTab::Sensors => MapOverlays {
+                colors: ColorBy::Signal,
                 attitude: false,
                 battery: false,
                 gimbal: false,
@@ -461,7 +462,7 @@ impl DefaultTab {
                 snapshots: false,
                 ..all
             },
-            DefaultTab::Data => map::MapOverlays {
+            DefaultTab::Data => MapOverlays {
                 telemetry: false,
                 attitude: false,
                 battery: false,
@@ -496,10 +497,10 @@ pub enum Node {
 impl Node {
     /// A spectrum analyser of this kind, the maps before the filters and after when
     /// `before_after`, with the filters of their channel alone over them
-    fn analyser(kind: analyser::Kind, before_after: bool) -> Node {
+    fn analyser(kind: AnalyserKind, before_after: bool) -> Node {
         let overlay = match before_after {
-            true => analyser::Overlay::Auto,
-            false => analyser::Overlay::default(),
+            true => AnalyserOverlay::Auto,
+            false => AnalyserOverlay::default(),
         };
         Node::Analyser(Box::new(AnalyserOptions {
             kind,

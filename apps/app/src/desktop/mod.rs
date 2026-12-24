@@ -8,14 +8,16 @@ mod tabs;
 mod workspace_menu;
 
 use dronerefly_flight_log::Format;
-use dronerefly_flight_views::theme;
-use dronerefly_flight_views::ui::icons::Icon;
-use dronerefly_flight_views::ui::widgets;
+use dronerefly_flight_views::internal::{icons::Icon, theme, widgets};
 use dronerefly_model::Flight;
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, Vec2};
 
 use crate::app::ViewerApp;
 use crate::content::title;
+use crate::controls;
+
+/// Points between the panels, and from the edges of the window
+const PANEL_GAP: i8 = 8;
 
 /// What goes on in it, between frames
 #[derive(Default)]
@@ -30,18 +32,18 @@ pub struct Desktop {
 pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
     let chrome = Frame::new().fill(theme::chrome());
     let top = egui::Panel::top("top_bar")
-        .frame(chrome.inner_margin(Margin::symmetric(theme::PANEL_GAP, 0)))
+        .frame(chrome.inner_margin(Margin::symmetric(PANEL_GAP, 0)))
         .show_separator_line(false)
         .show(ui, |ui| top_bar(app, ui));
     // The timeline once a flight is open: before, it would play nothing
-    let open = app.content.viewer.session.flight().is_some();
+    let open = app.content.viewer.flight().is_some();
     if open {
         egui::Panel::bottom("timeline")
-            .frame(chrome.inner_margin(Margin::symmetric(theme::PANEL_GAP, 8)))
+            .frame(chrome.inner_margin(Margin::symmetric(PANEL_GAP, 8)))
             .show_separator_line(false)
             .show(ui, |ui| app.content.viewer.timeline(ui));
     }
-    let gap = theme::PANEL_GAP;
+    let gap = PANEL_GAP;
     if open {
         // The tabs are the workspace's, apart from the window's bar over them
         let bar = top.response.rect;
@@ -73,7 +75,7 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
                 .inner_margin(0)
                 .show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
-                    if app.content.viewer.session.flight().is_some() {
+                    if app.content.viewer.flight().is_some() {
                         docking::ui(ui, &mut app.content, &mut app.desktop.resizing);
                         // The next flight being opened, over the open one's panels
                         if let Some(loading) = &app.loading {
@@ -112,11 +114,9 @@ pub const BAR_HEIGHT: f32 = 40.0;
 const BAR_GAP: f32 = 12.0;
 
 fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
-    let flight = app.content.viewer.session.flight().cloned();
+    let flight = app.content.viewer.flight().cloned();
     // The whole bar, its margins included, is the window's title bar
-    let bar = ui
-        .max_rect()
-        .expand2(Vec2::new(f32::from(theme::PANEL_GAP), 0.0));
+    let bar = ui.max_rect().expand2(Vec2::new(f32::from(PANEL_GAP), 0.0));
     let empty = crate::platform::window::title_bar(ui, bar);
     app.title_bar.over_control = crate::platform::window::over_control(ui, &empty);
     ui.horizontal(|ui| {
@@ -125,7 +125,7 @@ fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
         // the menu bar names the app and has its menu
         let buttons = app.title_bar.buttons;
         if buttons > 0.0 {
-            ui.add_space(buttons - f32::from(theme::PANEL_GAP));
+            ui.add_space(buttons - f32::from(PANEL_GAP));
         }
         if !cfg!(target_os = "macos") {
             app_menu(app, ui, flight.as_deref());
@@ -227,8 +227,9 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&Flight>) {
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Menu");
 
-    let open_keys = dronerefly_flight_views::shortcut_keys(ui.ctx(), &crate::app::OPEN);
-    let settings_keys = dronerefly_flight_views::shortcut_keys(ui.ctx(), &crate::app::SETTINGS);
+    let open_keys = dronerefly_flight_views::internal::shortcut_keys(ui.ctx(), &crate::app::OPEN);
+    let settings_keys =
+        dronerefly_flight_views::internal::shortcut_keys(ui.ctx(), &crate::app::SETTINGS);
     let mut action = None;
     egui::Popup::menu(&response)
         .id(popup)
@@ -238,13 +239,16 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&Flight>) {
         .frame(widgets::popup_frame())
         .show(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
-            if widgets::menu_shortcut_row(ui, Some(Icon::Open), "Open…", &open_keys).clicked() {
+            if controls::menu_shortcut_row(ui, Some(Icon::Open), "Open…", &open_keys).clicked() {
                 action = Some(MenuAction::Open);
             }
             #[cfg(target_arch = "wasm32")]
             {
-                let keys = dronerefly_flight_views::shortcut_keys(ui.ctx(), &crate::app::OPEN_URL);
-                if widgets::menu_shortcut_row(ui, Some(Icon::Globe), "Open from URL…", &keys)
+                let keys = dronerefly_flight_views::internal::shortcut_keys(
+                    ui.ctx(),
+                    &crate::app::OPEN_URL,
+                );
+                if controls::menu_shortcut_row(ui, Some(Icon::Globe), "Open from URL…", &keys)
                     .clicked()
                 {
                     action = Some(MenuAction::OpenUrl);
@@ -263,7 +267,7 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&Flight>) {
                 }
             }
             widgets::menu_separator(ui);
-            if widgets::menu_shortcut_row(ui, Some(Icon::Settings), "Settings…", &settings_keys)
+            if controls::menu_shortcut_row(ui, Some(Icon::Settings), "Settings…", &settings_keys)
                 .clicked()
             {
                 action = Some(MenuAction::Settings);

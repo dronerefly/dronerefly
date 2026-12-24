@@ -26,6 +26,8 @@ pub fn start() {
     let glue = GLUE.with(Clone::clone);
     let decode = start_tile_workers(wasm_bindgen::module(), &glue, &script);
     if let Ok(decode) = decode.dyn_into::<Function>() {
-        dronerefly_flight_views::set_tile_decoder(dronerefly_flight_views::decoder_of(decode));
+        dronerefly_flight_views::internal::set_tile_decoder(
+            dronerefly_flight_views::internal::decoder_of(decode),
+        );
     }
 }

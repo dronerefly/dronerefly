@@ -2,16 +2,18 @@
 //! a window wide enough. What is in a panel is the viewer's: see [`Viewer::show`]; the tree they
 //! are kept in is [`crate::workspaces::panel_tree`]'s.
 
-use dronerefly_flight_views::panels::{bar_color, Pane, View};
-use dronerefly_flight_views::theme;
-use dronerefly_flight_views::ui::icons::{self, Icon};
-use dronerefly_flight_views::ui::widgets;
-use dronerefly_flight_views::Viewer;
+use dronerefly_flight_views::internal::{
+    bar_color,
+    icons::{self, Icon},
+    theme, widgets,
+};
+use dronerefly_flight_views::{Pane, View, Viewer};
 use egui::{Rect, Stroke, Ui, WidgetText};
 use egui_tiles::{Behavior, SimplificationOptions, TabState, TileId, Tiles, UiResponse};
 
 use super::catalog;
 use crate::content::Content;
+use crate::controls;
 use crate::workspaces::panel_tree::{self, panes, Place};
 
 /// The panels of the open tab, or the catalog when it has none, and what the user does to them.
@@ -21,7 +23,7 @@ pub fn ui(ui: &mut Ui, content: &mut Content, resizing: &mut bool) {
     content
         .viewer
         .set_menus_below(ui.ctx(), ui.max_rect().top());
-    let flight = content.viewer.session.flight().cloned();
+    let flight = content.viewer.flight().cloned();
     let mut with_data = panes(&content.workspaces.current().tab().tree);
     with_data.retain(|pane| content.has_data(*pane));
     let workspace = content.workspaces.current_mut();
@@ -431,7 +433,7 @@ impl Behavior<View> for Docking<'_> {
         if !matches!(tiles.get(tile_id), Some(egui_tiles::Tile::Pane(_))) {
             return response;
         }
-        widgets::context_menu(&response, 180.0, |ui| {
+        controls::context_menu(&response, 180.0, |ui| {
             if widgets::menu_row(ui, None, "Close", None, false).clicked() {
                 tiles.remove(tile_id);
                 ui.close();
@@ -510,7 +512,7 @@ impl Behavior<View> for Docking<'_> {
                 }
             });
             ui.add_space(4.0);
-            let flight = self.viewer.session.flight().map(|f| &**f);
+            let flight = self.viewer.flight().map(|f| &**f);
             if let Some(pane) = catalog::menu(ui, &self.present, flight) {
                 self.edits.push(if self.present.contains(&pane) {
                     Edit::Show(pane)

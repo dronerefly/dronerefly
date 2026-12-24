@@ -6,6 +6,7 @@ use dronerefly_model::{Angle, Channel, Flight};
 use crate::theme;
 use crate::ui::icons::Icon;
 
+pub mod analyser;
 pub(crate) mod attitude;
 pub mod charts;
 pub(crate) mod details;
@@ -13,9 +14,6 @@ pub(crate) mod details;
 mod drawings;
 pub(crate) mod events;
 pub mod frames;
-pub use events::kind_label as event_label;
-pub use events::text as event_text;
-pub mod analyser;
 pub mod map;
 pub(crate) mod proximity;
 mod pyramid;
@@ -30,6 +28,7 @@ pub use view::{View, ViewId};
 /// A panel. Saved by its id (`map`, `chart_height`), never by its place in the enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(from = "String", into = "String")]
+#[non_exhaustive]
 pub enum Pane {
     Map,
     Chart(charts::Chart),
@@ -72,6 +71,7 @@ impl Pane {
         }
     }
 
+    #[doc(hidden)]
     pub fn icon(self) -> Icon {
         match self {
             Pane::Map => Icon::Map,

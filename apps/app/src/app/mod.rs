@@ -9,11 +9,11 @@ mod screenshot;
 use std::sync::Arc;
 
 use dronerefly_flight_log::{DjiApi, Export, Format, KeychainProvider, NoKeychains, Source};
-use dronerefly_flight_views::jobs::{Ended, Jobs};
-use dronerefly_flight_views::ui::widgets::Tone;
+use dronerefly_flight_views::internal::{
+    jobs::{Ended, Jobs},
+    widgets::Tone,
+};
 use dronerefly_flight_views::Event;
-use dronerefly_session::Call;
-use serde_json::json;
 
 use crate::content::{Content, State};
 use crate::dialogs::settings::{Action, KeyState, Settings};
@@ -319,16 +319,9 @@ impl ViewerApp {
             .spawn(async move { Done::Read(id, files::download(link).await) });
     }
 
-    /// Runs a command of the playback, its error told to the user
-    fn dispatch(&mut self, call: Call) {
-        if let Some(Err(error)) = self.content.viewer.execute(call) {
-            self.content.toast(error.for_people(), Tone::Error);
-        }
-    }
-
     /// Names the window after the open flight, else after the app
     fn name_window(&mut self, ctx: &egui::Context) {
-        let title = match self.content.viewer.session.flight() {
+        let title = match self.content.viewer.flight() {
             Some(flight) => {
                 let name = crate::content::title(flight);
                 match flight.summary.start {
@@ -355,10 +348,10 @@ impl ViewerApp {
     /// Makes an export off the UI thread: the serial numbers are left out when they are hidden
     fn make(&mut self, mut export: Export) {
         let viewer = &self.content.viewer;
-        let Some(flight) = viewer.session.flight().cloned() else {
+        let Some(flight) = viewer.flight().cloned() else {
             return;
         };
-        let ground = viewer.session.ground().cloned();
+        let ground = viewer.ground().cloned();
         export.serials = !viewer.settings().hide_serials;
         export.images = self.content.export_images;
         let format = export.format;
@@ -465,7 +458,7 @@ impl ViewerApp {
                     self.content.viewer.enlarge_snapshot(place);
                 }
                 if let Some(t) = self.open_at.take() {
-                    self.dispatch(Call::new("playback_seek", json!({ "t": t })));
+                    self.content.viewer.seek(t);
                 }
             }
             // Nothing the user can set: the server has the key
@@ -657,7 +650,7 @@ impl ViewerApp {
     /// What the menu bar shows: the flight's workspaces and tabs, its map and its playback
     #[cfg(target_os = "macos")]
     fn menu_state(&mut self) -> crate::platform::menu::MenuState {
-        let flight = self.content.viewer.session.flight().is_some();
+        let flight = self.content.viewer.flight().is_some();
         let workspaces = &self.content.workspaces;
         let current = workspaces.current();
         let settings = self.content.viewer.settings();
@@ -677,75 +670,68 @@ impl ViewerApp {
             camera: settings.map.camera,
             overlays: crate::platform::menu::OVERLAYS.map(|(_, shown)| *shown(&mut map)),
             units: settings.units,
-            playing: self.content.viewer.session.is_playing(),
-            speed: self.content.viewer.session.speed(),
+            playing: self.content.viewer.is_playing(),
+            speed: self.content.viewer.speed(),
         }
     }
 
     /// Does what an item of the menu bar asks for
     #[cfg(target_os = "macos")]
     fn menu_command(&mut self, ctx: &egui::Context, command: crate::platform::menu::Command) {
+        use dronerefly_flight_views::{Direction, Stop, SPEEDS};
+
         use crate::platform::menu::{Command, OVERLAYS};
+
         /// Seconds the menu skips, as the arrows do
         const SKIP: f64 = 10.0;
-        let direction =
-            |sign: i8| json!({ "direction": if sign < 0 { "previous" } else { "next" } });
-        let session = &self.content.viewer.session;
-        let call = match command {
+        let viewer = &mut self.content.viewer;
+        let direction = |sign: i8| {
+            if sign < 0 {
+                Direction::Previous
+            } else {
+                Direction::Next
+            }
+        };
+        match command {
             Command::About => {
                 self.about.open = true;
-                return;
             }
-            Command::Settings => return self.open_settings(),
-            Command::Open => return self.pick(),
-            Command::Export(format) => return self.export(format),
-            Command::Quit => return ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            Command::Units(units) => return self.content.viewer.set_units(units),
-            Command::Tab(index) => return self.content.workspaces.open_tab(index),
+            Command::Settings => self.open_settings(),
+            Command::Open => self.pick(),
+            Command::Export(format) => self.export(format),
+            Command::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Command::Units(units) => self.content.viewer.set_units(units),
+            Command::Tab(index) => self.content.workspaces.open_tab(index),
             Command::Workspace(index) => {
                 let id = self.content.workspaces.list().get(index).map(|w| w.id());
                 if let Some(id) = id {
                     self.content.workspaces.open(id);
                 }
-                return;
             }
-            Command::NewWorkspace => {
-                return self.workspace_action(WorkspaceAction::New);
-            }
-            Command::ExportWorkspace => {
-                return self.workspace_action(WorkspaceAction::Export);
-            }
-            Command::ImportWorkspace => {
-                return self.workspace_action(WorkspaceAction::Import);
-            }
+            Command::NewWorkspace => self.workspace_action(WorkspaceAction::New),
+            Command::ExportWorkspace => self.workspace_action(WorkspaceAction::Export),
+            Command::ImportWorkspace => self.workspace_action(WorkspaceAction::Import),
             Command::ThreeD => {
                 let three_d = !self.content.map_overlays().three_d;
                 let tab = self.content.workspaces.tab_mut();
-                return tab.change_maps(|map| map.three_d = three_d);
+                tab.change_maps(|map| map.three_d = three_d)
             }
-            Command::Camera(camera) => return self.content.viewer.set_map_camera(camera),
+            Command::Camera(camera) => self.content.viewer.set_map_camera(camera),
             Command::Overlay(index) => {
                 let (_, shown) = OVERLAYS[index];
                 let on = !*shown(&mut self.content.map_overlays());
                 let tab = self.content.workspaces.tab_mut();
-                return tab.change_maps(|map| *shown(map) = on);
+                tab.change_maps(|map| *shown(map) = on)
             }
-            Command::PlayPause if session.is_playing() => Call::new("playback_pause", json!({})),
-            Command::PlayPause => Call::new("playback_play", json!({})),
-            Command::Skip(sign) => {
-                let t = session.playhead() + f64::from(sign) * SKIP;
-                Call::new("playback_seek", json!({ "t": t }))
-            }
-            Command::Event(sign) => Call::new("playback_step_event", direction(sign)),
-            Command::FlightMode(sign) => Call::new("playback_step_flight_mode", direction(sign)),
-            Command::Speed(index) => {
-                let (speed, _) = dronerefly_flight_views::SPEEDS[index];
-                Call::new("playback_set_speed", json!({ "speed": speed }))
-            }
-            Command::Start => Call::new("playback_seek", json!({ "t": session.start() })),
-            Command::End => Call::new("playback_seek", json!({ "t": session.end() })),
-        };
-        self.dispatch(call);
+            Command::PlayPause if viewer.is_playing() => viewer.pause(),
+            Command::PlayPause => viewer.play(),
+            Command::Skip(sign) => viewer.seek(viewer.time() + f64::from(sign) * SKIP),
+            Command::Event(sign) => viewer.step(direction(sign), Stop::Event),
+            Command::FlightMode(sign) => viewer.step(direction(sign), Stop::FlightMode),
+            Command::Speed(index) => viewer.set_speed(SPEEDS[index].0),
+            Command::Start => viewer.seek(0.0),
+            Command::End => viewer.seek(f64::INFINITY),
+        }
     }
 }
 

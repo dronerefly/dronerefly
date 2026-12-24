@@ -1,7 +1,7 @@
 //! The tree of a tab's panels, apart from how it is drawn: what is in it, how it is kept tidy,
 //! what shows for a flight, and where a panel is added
 
-use dronerefly_flight_views::panels::{Pane, View};
+use dronerefly_flight_views::{Pane, View};
 use egui_tiles::{LinearDir, SimplificationOptions, TileId, Tiles};
 
 /// The panels of a tree
@@ -205,7 +205,7 @@ pub fn show_pane(tree: &mut egui_tiles::Tree<View>, pane: Pane) {
 
 #[cfg(test)]
 mod tests {
-    use dronerefly_flight_views::panels::charts;
+    use dronerefly_flight_views::Chart;
 
     use super::*;
     use crate::workspaces::default_tabs::DefaultTab;
@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn a_panel_is_added_at_its_place_and_the_others_keep_theirs() {
-        let height = Pane::Chart(charts::Chart::Height);
+        let height = Pane::Chart(Chart::Height);
         let arranged = |tree: &egui_tiles::Tree<View>| arrangement(tree, &|v| v.pane.id());
         for (place, expected) in [
             (Place::Right, "(row[0.500,0.500](map,chart_height),"),

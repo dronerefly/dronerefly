@@ -5,23 +5,67 @@
 //! [`Viewer::events`]. The work of its commands (opening a log, an export) runs off the UI thread by
 //! itself.
 
-pub mod jobs;
-pub mod panels;
+mod jobs;
+mod panels;
 mod shortcuts;
-pub mod theme;
+mod theme;
 mod timeline;
-pub mod ui;
-pub mod units;
+mod ui;
+mod units;
 mod viewer;
 
 pub use dronerefly_model as model;
 pub use dronerefly_session::{self as session, Direction, Stop};
-#[cfg(target_arch = "wasm32")]
-pub use panels::scene::platform::{decode_tile, decoder_of, set_tile_decoder, Decoder};
+
+pub use panels::analyser::{
+    AnalyserOptions, Drawn as AnalyserPair, Kind as AnalyserKind, Overlay as AnalyserOverlay,
+};
+pub use panels::charts::{Chart, ChartOptions, LineSpec, LineStyle, Tone, ValueRange, Zone};
+pub use panels::frames::FramesOptions;
+pub use panels::map::{
+    Basemap, ColorBy, Lighting, MapCamera, MapChoices, MapControls, MapOverlays, MapSources,
+    MapValue, Projection, Schema, Shown as TrackShown, TileServer,
+};
 pub use panels::sticks::StickMode;
-pub use shortcuts::{shortcut_keys, shortcut_tip};
-pub use timeline::{clock, SPEEDS};
+pub use panels::tuning::{Over as StepOver, StepOptions};
+pub use panels::{Pane, View, ViewId};
+pub use theme::{Choice as Theme, Palette, Palettes, DARK, LIGHT};
+pub use timeline::SPEEDS;
+pub use units::Units;
 pub use viewer::{Event, Settings, Viewer, ViewerOptions};
+
+/// What DroneRefly's own app shares with the views, to look like them: no part of the API of this
+/// crate, and changed in any version without notice
+#[doc(hidden)]
+pub mod internal {
+    #[cfg(target_arch = "wasm32")]
+    pub use crate::panels::scene::platform::{decode_tile, decoder_of, set_tile_decoder, Decoder};
+    pub use crate::panels::{bar_color, NO_DATA};
+    pub use crate::shortcuts::{shortcut_keys, shortcut_tip};
+    pub use crate::timeline::clock;
+
+    pub mod icons {
+        pub use crate::ui::icons::{paint, Icon};
+    }
+    pub mod jobs {
+        pub use crate::jobs::{Ended, Jobs};
+    }
+    pub mod theme {
+        pub use crate::theme::{
+            accent, apply, bg, body, chrome, controls, error, ink, ink_2, ink_3, ink_4, line,
+            medium, mono, over, panel, semibold, shadow, success, warning, wash, wash_hover,
+            wash_selected, CONTROL_HEIGHT, CONTROL_RADIUS, PANEL_RADIUS,
+        };
+    }
+    pub mod widgets {
+        pub use crate::ui::widgets::{
+            button, check, chevron, compact_icon_button, dialog_frame, dropdown, fitted_menu,
+            icon_button, menu_heading, menu_row, menu_separator, number, placeholder, popup_frame,
+            scrolled, section_label, segmented, submenu_row, switch, Kind, Tone, COMPACT_HEIGHT,
+            MENU_HEADING_HEIGHT,
+        };
+    }
+}
 
 /// Gives the map its renderer: once, before the first viewer, with the render state of egui's
 /// wgpu backend

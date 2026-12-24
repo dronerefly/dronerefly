@@ -37,7 +37,6 @@ pub enum Side {
     Below,
     Above,
     Left,
-    Right,
 }
 
 /// Where the context keeps whether hints are shown, as the viewer sets it each frame
@@ -81,7 +80,6 @@ pub fn show(ui: &Ui, response: &Response, outline: Outline, side: Side, gap: f32
         Side::Below => (rect.center_bottom() + vec2(0.0, gap), RectAlign::BOTTOM),
         Side::Above => (rect.center_top() - vec2(0.0, gap), RectAlign::TOP),
         Side::Left => (rect.left_center() - vec2(gap, 0.0), RectAlign::LEFT),
-        Side::Right => (rect.right_center() + vec2(gap, 0.0), RectAlign::RIGHT),
     };
     let mut tooltip = egui::Tooltip::for_widget(response);
     tooltip.popup = tooltip

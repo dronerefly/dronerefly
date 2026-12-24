@@ -1,8 +1,5 @@
 //! The picture of its own window the app takes for `VIEWER_SCREENSHOT`, once it has settled
 
-use dronerefly_session::Call;
-use serde_json::json;
-
 use super::ViewerApp;
 use crate::platform::files;
 
@@ -101,11 +98,11 @@ impl ViewerApp {
             match screenshot.playing_since {
                 None => {
                     screenshot.playing_since = Some(now);
-                    self.dispatch(Call::new("playback_play", json!({})));
+                    self.content.viewer.play();
                     return;
                 }
                 Some(started) if now - started < seconds => return,
-                Some(_) => self.dispatch(Call::new("playback_pause", json!({}))),
+                Some(_) => self.content.viewer.pause(),
             }
         }
         let Some(screenshot) = &mut self.screenshot else {
