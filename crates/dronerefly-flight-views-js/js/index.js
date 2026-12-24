@@ -134,7 +134,9 @@ class Viewer {
     return this.#raw.call(id, params);
   }
 
-  async open(refly, options = {}) {
+  async open(flight, options = {}) {
+    // A flight of @dronerefly/flight-log, or the bytes of a .refly
+    const refly = typeof flight?.export === "function" ? flight.export("refly") : flight;
     this.#raw.open(toBytes(refly), options.utcOffset ?? undefined);
     this.#generation += 1;
     this.#flight = new Flight(this.#raw, () => this.#generation);
@@ -380,7 +382,7 @@ function camel(value) {
 
 function flightMeta(meta) {
   const { source, reported, ...rest } = camel(meta);
-  return { id: source?.sha256 ?? null, format: source?.format ?? null, importer: source?.importer ?? null, ...rest };
+  return { id: source?.sha256 ?? null, format: source?.format ?? null, formatName: source?.formatName ?? null, importer: source?.importer ?? null, ...rest };
 }
 
 /** What the file keeps, then what the channels come to */
@@ -394,5 +396,5 @@ function toBytes(data) {
   if (data instanceof Uint8Array) return data;
   if (data instanceof ArrayBuffer) return new Uint8Array(data);
   if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-  throw new TypeError("expected a Uint8Array or an ArrayBuffer");
+  throw new TypeError("expected a flight, a Uint8Array or an ArrayBuffer");
 }

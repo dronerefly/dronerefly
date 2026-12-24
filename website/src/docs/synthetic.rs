@@ -149,7 +149,8 @@ fn main() {
 
     let meta = LogMeta {
         source: Source {
-            format: "Synthetic".into(),
+            format: "synthetic".into(),
+            format_name: Some("Synthetic".into()),
             importer: "dronerefly-docs".into(),
             ..Source::default()
         },

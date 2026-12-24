@@ -61,7 +61,9 @@ let flight = open_with(bytes, OpenOptions::default(), &DjiApi::new(api_key)).awa
 | `await open(log, options)` | `open(bytes, OpenOptions)`, which doesn't wait |
 | `format: "px4"` | `format: Some(LogFormat::Px4)` |
 | `keychains` | `open_with(bytes, options, &provider).await`, with `DjiApi` or your own `KeychainProvider`. Keychains you kept go in `OpenOptions::keychains` |
-| `flight.meta`, `flight.summary` | The same fields, in snake case |
+| `flight.meta`, `flight.summary` | The same fields, in snake case, but the four below |
+| `meta.id` | `meta.id()` |
+| `meta.format`, `meta.formatName`, `meta.importer` | `meta.source.format`, `meta.source.format_name`, `meta.source.importer` |
 | `flight.channels`, `flight.events` | `flight.channels()`, `flight.events()` |
 | `flight.frames({ rate: 1 })` | `flight.frames(&FramesOptions { rate: Some(1.0), .. })` |
 | `flight.series(id, options)` | `flight.series(channel, &SeriesOptions)` |
@@ -71,6 +73,7 @@ let flight = open_with(bytes, OpenOptions::default(), &DjiApi::new(api_key)).awa
 | `readHeader(refly)` | `read_header(&refly)` |
 | `logId(log)` | `log_id(&bytes)` |
 | `error.code` | `error.code`, an `ErrorCode` |
+| `viewer.open(flight)` | The same, in `dronerefly-flight-views` |
 
 A channel is a `Channel`, as `Channel::HeightAboveTakeoff`. `flight.channel("height_above_takeoff")` finds one by its id, those of the log's
 own included.

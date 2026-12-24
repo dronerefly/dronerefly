@@ -1098,7 +1098,7 @@ mod tests {
             Channel::Battery(BatteryId::Total, BatteryChannel::Voltage),
         ];
         let mut meta = LogMeta::default();
-        meta.source.format = "Blackbox log".to_owned();
+        meta.source.format = "blackbox".to_owned();
         let series = |channel: &Channel| (*channel, Series::F32(vec![1.0, 2.0]));
         let flight = FlightLog::new(FlightData::from_frames(
             meta,

@@ -75,7 +75,7 @@ impl Importer for ParrotImporter {
         let first = table.times()[0];
         let meta = LogMeta {
             utc_offset: date.as_ref().and_then(utc_offset),
-            ..meta(&about, self.format())
+            ..meta(&about, self)
         };
         let frames = Frames {
             start: date.map(|date| date.to_utc() + TimeDelta::milliseconds(first as i64)),
@@ -141,7 +141,7 @@ fn value(kind: &str, cell: &[u8]) -> String {
     }
 }
 
-fn meta(about: &Value, format: &str) -> LogMeta {
+fn meta(about: &Value, importer: &dyn Importer) -> LogMeta {
     let text = |name: &str| {
         let value = about[name].as_str()?.trim();
         (!value.is_empty()).then(|| value.to_owned())
@@ -166,7 +166,8 @@ fn meta(about: &Value, format: &str) -> LogMeta {
         .any(|name| device.starts_with(name));
     LogMeta {
         source: Source {
-            format: format.to_owned(),
+            format: importer.id().to_owned(),
+            format_name: Some(importer.format().to_owned()),
             format_version: text("version"),
             importer: IMPORTER.to_owned(),
             sha256: None,

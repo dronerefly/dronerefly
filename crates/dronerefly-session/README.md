@@ -23,10 +23,14 @@ fn replay(flight: Arc<FlightLog>) {
     let mut session = Session::new();
     session.set_flight(flight);
 
-    if let Dispatched::Done(Err(error)) = session.dispatch(Call::new("playback_seek", json!({ "t": 60.0 }))) {
-        eprintln!("{error:?}");
-    }
+    session.seek(60.0);
+    session.play();
     session.tick(0.1); // as time passes, while it plays
+
+    // The same by its name, for a script
+    if let Dispatched::Done(Err(error)) = session.dispatch(Call::new("playback_pause", json!({}))) {
+        eprintln!("{error}");
+    }
 
     for command in commands() {
         println!("{}", command.id);

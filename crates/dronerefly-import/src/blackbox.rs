@@ -89,7 +89,7 @@ impl Importer for BlackboxImporter {
             return Err(parse("the times of the log are out of range"));
         }
         let mut data = FlightData {
-            meta: flight.meta(self.format()),
+            meta: flight.meta(self),
             start: flight.date(),
             streams: flight.streams(),
         };
@@ -600,11 +600,12 @@ impl Flight {
         Some(piece.started? - chrono::TimeDelta::milliseconds((since * 1000.0).round() as i64))
     }
 
-    fn meta(&self, format: &str) -> LogMeta {
+    fn meta(&self, importer: &dyn Importer) -> LogMeta {
         let first = &self.pieces[0];
         LogMeta {
             source: Source {
-                format: format.to_owned(),
+                format: importer.id().to_owned(),
+                format_name: Some(importer.format().to_owned()),
                 format_version: None,
                 importer: IMPORTER.to_owned(),
                 sha256: None,

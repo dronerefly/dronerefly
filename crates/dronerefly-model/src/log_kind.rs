@@ -29,18 +29,19 @@ impl LogKind {
         LogKind::Other,
     ];
 
-    /// Of a log, by the format its importer names: a flight file keeps its first log's
+    /// Of a log, by the format of its importer: a flight file keeps its first log's
     pub fn of(meta: &LogMeta) -> LogKind {
         LogKind::of_format(&meta.source.format)
     }
 
-    /// Of a format, as its importer names it
+    /// Of a format, by its id
     pub fn of_format(format: &str) -> LogKind {
         match format {
-            "DJI flight record" | "Litchi CSV" | "Airdata CSV" | "DroneDeploy log"
-            | "Parrot flight" | "Autel flight log" => LogKind::CameraDrone,
-            "Blackbox log" => LogKind::Fpv,
-            "ArduPilot log" | "PX4 log" => LogKind::Autopilot,
+            "dji" | "litchi" | "airdata" | "dronedeploy" | "parrot" | "autel" => {
+                LogKind::CameraDrone
+            }
+            "blackbox" => LogKind::Fpv,
+            "ardupilot" | "px4" => LogKind::Autopilot,
             _ => LogKind::Other,
         }
     }

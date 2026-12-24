@@ -544,7 +544,7 @@ fn sections(flight: &FlightLog, units: Units, hide_serials: bool) -> Vec<Section
                 app.and_then(|a| a.name.clone().or(a.platform.clone())),
             ),
             ("App version", app.and_then(|a| a.version.clone())),
-            ("Format", Some(meta.source.format.clone())),
+            ("Format", Some(meta.source.format_label().to_owned())),
             ("Format version", meta.source.format_version.clone()),
         ],
     ));

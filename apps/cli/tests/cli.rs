@@ -114,7 +114,8 @@ fn info_gives_the_same_json_as_the_package() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(json["meta"]["aircraft"]["model"], "Spark");
-    assert_eq!(json["meta"]["format"], "DJI flight record");
+    assert_eq!(json["meta"]["format"], "dji");
+    assert_eq!(json["meta"]["formatName"], "DJI flight record");
     assert!(json["summary"]["maxHorizontalSpeed"].is_number());
 
     let out = run(&["info", log.to_str().unwrap()]);

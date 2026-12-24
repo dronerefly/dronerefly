@@ -30,6 +30,8 @@ viewer.on("time", (t) => (scrubber.value = String(t)));
 scrubber.oninput = () => viewer.seek(scrubber.valueAsNumber);
 ```
 
+`open` takes the bytes of a `.refly`, or the flight [`@dronerefly/flight-log`](/docs/flight-log/) read from a log of any drone: `await viewer.open(await open(file))`.
+
 Times are seconds since the flight's first frame, measures are in SI units and angles in degrees, whatever the units shown.
 
 [A flight player](/docs/flight-views/player/) puts views, the events and a timeline together. Each kind of view has its own page: [map](/docs/flight-views/map/), [chart](/docs/flight-views/chart/), [states](/docs/flight-views/states/), [attitude](/docs/flight-views/attitude/), [sticks](/docs/flight-views/sticks/) and [proximity](/docs/flight-views/proximity/).

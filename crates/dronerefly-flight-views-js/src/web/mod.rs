@@ -6,8 +6,6 @@ mod decode;
 mod page;
 mod wake;
 
-use std::sync::Arc;
-
 use dronerefly_format::FileError;
 use dronerefly_session::{Call, Dispatched};
 use serde_json::Value;
@@ -73,7 +71,7 @@ pub async fn create_viewer(given: JsValue) -> Result<Viewer, JsValue> {
             },
             export: false,
         };
-        let viewer = dronerefly_flight_views::Viewer::new(&page.ctx, Default::default(), options);
+        let viewer = dronerefly_flight_views::Viewer::new(&page.ctx, options);
         page.add(viewer, merged, checked.shortcuts)
     });
     id.map(|id| Viewer { id }).ok_or_else(destroyed)
@@ -98,7 +96,7 @@ impl Viewer {
     pub fn open(&self, refly: &[u8], utc_offset: Option<f64>) -> Result<(), JsValue> {
         let mut flight = dronerefly_format::read(refly).map_err(|error| {
             let code = match error {
-                FileError::NotAFlight => "not_refly",
+                FileError::NotAFlight => "unknown_format",
                 FileError::TooRecent { .. } => "unsupported_version",
                 _ => "damaged",
             };
@@ -108,14 +106,14 @@ impl Viewer {
             flight.meta.utc_offset = Some(offset.round() as i32);
         }
         self.with(|slot| {
-            slot.viewer.session.set_flight(Arc::new(flight));
+            slot.viewer.open(flight);
             slot.all_due();
         })
     }
 
     pub fn close(&self) -> Result<(), JsValue> {
         self.with(|slot| {
-            slot.viewer.session.close_flight();
+            slot.viewer.close();
             slot.all_due();
         })
     }

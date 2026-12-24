@@ -3,6 +3,7 @@
 //! CLI and the viewer.
 
 mod csv;
+mod error;
 mod format;
 mod geojson;
 mod gpx;
@@ -11,6 +12,7 @@ mod options;
 mod refly;
 
 pub use csv::{csv, csv_of};
+pub use error::ExportError;
 pub use format::Format;
 pub use geojson::{geojson, leave_out_serials, properties};
 pub use gpx::gpx;

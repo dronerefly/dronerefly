@@ -257,7 +257,7 @@ mod tests {
         };
         let meta = LogMeta {
             source: Source {
-                format: "Blackbox log".into(),
+                format: "blackbox".into(),
                 ..Source::default()
             },
             ..LogMeta::default()
@@ -346,7 +346,7 @@ mod tests {
         // ArduPilot's X8 from the log's frame: its uppers first, each with its lower on the
         // same arm
         let mut flight = wing(4);
-        flight.meta.source.format = "ArduPilot log".into();
+        flight.meta.source.format = "ardupilot".into();
         assert_eq!(flight.rotors(), None);
         flight.meta.aircraft.airframe = Some(Airframe::OctoQuad);
         let x8 = flight.rotors().unwrap();

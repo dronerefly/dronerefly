@@ -794,7 +794,7 @@ fn settings(
                 } else {
                     "sp"
                 };
-                let log = flight.meta.source.format.replace(' ', "_");
+                let log = flight.meta.source.format_label().replace(' ', "_");
                 let name = format!("{log}_{}_{suffix}.csv", curves[0].0.id());
                 requests.push((
                     id,

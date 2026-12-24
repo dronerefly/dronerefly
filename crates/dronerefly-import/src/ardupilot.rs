@@ -162,7 +162,7 @@ impl Importer for ArduPilotImporter {
         };
         let flight = Flight::new(&log)?;
         let mut data = FlightData {
-            meta: flight.meta(self.format()),
+            meta: flight.meta(self),
             start: flight.date(),
             streams: flight.streams(),
         };
@@ -380,7 +380,7 @@ impl<'a> Flight<'a> {
         }
     }
 
-    fn meta(&self, format: &str) -> LogMeta {
+    fn meta(&self, importer: &dyn Importer) -> LogMeta {
         let messages = self.messages();
         let firmware = messages
             .iter()
@@ -398,7 +398,8 @@ impl<'a> Flight<'a> {
         };
         LogMeta {
             source: Source {
-                format: format.to_owned(),
+                format: importer.id().to_owned(),
+                format_name: Some(importer.format().to_owned()),
                 format_version: None,
                 importer: IMPORTER.to_owned(),
                 sha256: None,

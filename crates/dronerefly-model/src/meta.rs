@@ -27,6 +27,11 @@ pub struct LogMeta {
 }
 
 impl LogMeta {
+    /// The id of the flight: the SHA-256 of the log it comes from, which its flight file keeps
+    pub fn id(&self) -> Option<&str> {
+        self.source.sha256.as_deref()
+    }
+
     /// A date in the local time of the flight, in UTC when it isn't known: see
     /// [`LogMeta::zone`] for what to write after it
     pub fn local_time(&self, at: DateTime<Utc>) -> DateTime<FixedOffset> {
@@ -52,8 +57,11 @@ impl LogMeta {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Source {
-    /// "DJI flight record", "Litchi CSV"…
+    /// The format of the log, by its id: `dji`, `litchi`… To compare, and to read another log alike
     pub format: String,
+    /// Its name, as shown to people: "DJI flight record", "Litchi CSV"…
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format_name: Option<String>,
     /// Version of the format, when the file says it
     pub format_version: Option<String>,
     /// Name and version of the importer, which change when it improves
@@ -69,6 +77,13 @@ pub struct Source {
     /// Whether the values were rounded since the log: see [`crate::FlightLog::rounded`]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub rounded: bool,
+}
+
+impl Source {
+    /// The format for people: its name, its id without one
+    pub fn format_label(&self) -> &str {
+        self.format_name.as_deref().unwrap_or(&self.format)
+    }
 }
 
 /// What recorded a log

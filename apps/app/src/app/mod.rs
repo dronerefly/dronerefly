@@ -12,7 +12,7 @@ use dronerefly_flight_log::{DjiApi, Export, Format, KeychainProvider, NoKeychain
 use dronerefly_flight_views::jobs::{Ended, Jobs};
 use dronerefly_flight_views::ui::widgets::Tone;
 use dronerefly_flight_views::Event;
-use dronerefly_session::{Call, Session};
+use dronerefly_session::Call;
 use serde_json::json;
 
 use crate::content::{Content, State};
@@ -170,7 +170,7 @@ impl ViewerApp {
         // The 3D scene draws with wgpu, which eframe always uses here
         dronerefly_flight_views::install_map_renderer(cc.wgpu_render_state.as_ref());
         let mut app = ViewerApp {
-            content: Content::new(&cc.egui_ctx, Session::new(), state, map),
+            content: Content::new(&cc.egui_ctx, state, map),
             desktop: crate::desktop::Desktop::default(),
             phone: crate::phone::Phone::default(),
             activity: None,
@@ -459,7 +459,7 @@ impl ViewerApp {
             Ok(flights::Opened::Flight(flight)) => {
                 #[cfg(target_arch = "wasm32")]
                 files::show_link(link.as_deref());
-                self.content.viewer.session.set_flight(flight);
+                self.content.viewer.open(flight);
                 self.flight_name = Some(source.name);
                 if let Some(place) = self.open_snapshot.take() {
                     self.content.viewer.enlarge_snapshot(place);

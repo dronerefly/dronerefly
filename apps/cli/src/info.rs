@@ -69,7 +69,7 @@ fn lines(flight: &FlightLog) -> Vec<(&'static str, String)> {
         .map(|version| format!(" {version}"));
     let read = format!(
         "{}{}, by {}",
-        source.format,
+        source.format_label(),
         version.unwrap_or_default(),
         source.importer
     );

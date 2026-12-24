@@ -80,7 +80,7 @@ impl Importer for DroneDeployImporter {
             traffic: Vec::new(),
             t: timeline.t,
         };
-        FlightLog::try_new(FlightData::from_frames(meta(about, self.format()), frames))
+        FlightLog::try_new(FlightData::from_frames(meta(about, self), frames))
             .map_err(|error| ImportError::Parse(error.to_string()))
     }
 }
@@ -227,7 +227,7 @@ fn in_feet(table: &Table) -> bool {
 }
 
 /// What the file says of the flight before its rows: a name and its value on each line
-fn meta(about: &str, format: &str) -> LogMeta {
+fn meta(about: &str, importer: &dyn Importer) -> LogMeta {
     let lines = about.lines().filter_map(|line| line.split_once('\t'));
     let values: HashMap<&str, &str> = lines
         .map(|(name, value)| (name.trim(), value.trim()))
@@ -259,7 +259,8 @@ fn meta(about: &str, format: &str) -> LogMeta {
     };
     LogMeta {
         source: Source {
-            format: format.to_owned(),
+            format: importer.id().to_owned(),
+            format_name: Some(importer.format().to_owned()),
             format_version: None,
             importer: IMPORTER.to_owned(),
             sha256: None,

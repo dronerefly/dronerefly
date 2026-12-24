@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use dronerefly_model::FlightLog;
+use dronerefly_model::{Channel, EventFilter, FlightLog};
 use serde_json::Value;
 
 use crate::registry::{command, run_of};
@@ -30,6 +30,23 @@ impl Changes {
     pub fn is_empty(&self) -> bool {
         *self == Changes::default()
     }
+}
+
+/// Which way [`Session::step`] goes
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Next,
+    Previous,
+}
+
+/// What [`Session::step`] stops at
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Stop {
+    /// A takeoff, a warning, a photo…
+    Event,
+    /// A change of flight mode
+    FlightMode,
 }
 
 /// What the viewer works on: the open flight and its playback. It has no backend: a flight is
@@ -226,10 +243,10 @@ impl Session {
     }
 
     /// Opens a flight the host gives: imported from a log, or kept from before
-    pub fn set_flight(&mut self, log: Arc<FlightLog>) {
+    pub fn set_flight(&mut self, flight: impl Into<Arc<FlightLog>>) {
         self.set_playhead(0.0);
         self.drop_ground();
-        self.flight = Some(log);
+        self.flight = Some(flight.into());
         self.changes.flight = true;
         self.set_playing_flag(false);
         self.set_selection_range(None);
@@ -245,23 +262,47 @@ impl Session {
         self.set_playhead(0.0);
     }
 
-    // Changes made by the commands only
-
-    /// The playhead, kept within the flight
-    pub(crate) fn seek(&mut self, t: f64) -> f64 {
+    /// Moves the playhead, kept within the flight: where it is then
+    pub fn seek(&mut self, t: f64) -> f64 {
         self.set_playhead(t.clamp(self.start(), self.end()));
         self.playhead
     }
 
-    pub(crate) fn set_playing(&mut self, playing: bool) {
-        // Playing from the end starts again
-        if playing && self.playhead >= self.end() {
+    /// Plays from the playhead, or from the start at the end. Nothing without a flight
+    pub fn play(&mut self) {
+        if self.flight.is_none() {
+            return;
+        }
+        if self.playhead >= self.end() {
             self.set_playhead(self.start());
         }
-        self.set_playing_flag(playing);
+        self.set_playing_flag(true);
     }
 
-    pub(crate) fn set_speed(&mut self, speed: f64) -> f64 {
+    pub fn pause(&mut self) {
+        self.set_playing_flag(false);
+    }
+
+    /// Moves the playhead to the next event or change of flight mode, or to the previous one:
+    /// where it is then, `None` when there is none that way
+    pub fn step(&mut self, direction: Direction, to: Stop) -> Option<f64> {
+        let (flight, t) = (self.flight.as_ref()?, self.playhead);
+        let mode = Channel::FlightMode;
+        let at = match (to, direction) {
+            (Stop::Event, Direction::Next) => flight.next_event_after(t, EventFilter::Any)?.t,
+            (Stop::Event, Direction::Previous) => {
+                flight.previous_event_before(t, EventFilter::Any)?.t
+            }
+            (Stop::FlightMode, Direction::Next) => flight.next_state_change_after(mode, t)?.0,
+            (Stop::FlightMode, Direction::Previous) => {
+                flight.previous_state_change_before(mode, t)?.0
+            }
+        };
+        Some(self.seek(at))
+    }
+
+    /// Sets the speed of the playback, kept within [`SPEEDS`]: what it is then
+    pub fn set_speed(&mut self, speed: f64) -> f64 {
         let speed = speed.clamp(SPEEDS.start, SPEEDS.end);
         if speed != self.speed {
             self.speed = speed;
@@ -270,8 +311,11 @@ impl Session {
         self.speed
     }
 
-    pub(crate) fn set_selection(&mut self, selection: Option<Range<f64>>) {
-        self.set_selection_range(selection);
+    /// Selects a range of time of the flight, or none
+    pub fn set_selection(&mut self, selection: Option<Range<f64>>) {
+        if self.flight.is_some() || selection.is_none() {
+            self.set_selection_range(selection);
+        }
     }
 }
 

@@ -210,8 +210,10 @@ export interface Device {
 export interface FlightMeta {
   /** SHA-256 of the log it comes from: the same flight has the same everywhere */
   readonly id: string | null;
-  /** "DJI flight record", "Litchi CSV"… */
-  readonly format: string;
+  /** The format of the log, as `open` takes it: "dji", "litchi"… Any other in a `.refly` made by another program */
+  readonly format: LogFormat | (string & {});
+  /** Its name, for people: "DJI flight record" */
+  readonly formatName: string | null;
   /** What read the log, with its version: convert the log again when it changes */
   readonly importer: string;
   /** Present when its values were rounded to the precision of the sensors, for a smaller file */

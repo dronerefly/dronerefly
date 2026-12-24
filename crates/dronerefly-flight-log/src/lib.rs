@@ -37,6 +37,7 @@
 
 use std::fmt;
 use std::ops::Deref;
+use std::sync::Arc;
 
 mod frames;
 pub mod json;
@@ -53,7 +54,7 @@ pub use dronerefly_model::{
 pub use frames::{Column, Frame, Frames, FramesOptions, Series, SeriesOptions, SeriesSet};
 pub use log_format::LogFormat;
 
-pub use dronerefly_export::{Export, Format};
+pub use dronerefly_export::{Export, ExportError, Format};
 pub use dronerefly_import::dji::{Keychains, KeychainsRequest};
 pub use dronerefly_import::time_zone::{find_local_time, needs_local_time, TimeZones};
 #[cfg(feature = "dji-api")]
@@ -65,6 +66,7 @@ pub use dronerefly_model::table::Rows;
 
 /// Why a log couldn't be read or written, as a stable code
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ErrorCode {
     UnknownFormat,
     Damaged,
@@ -348,6 +350,19 @@ impl Flight {
 
     pub fn into_log(self) -> FlightLog {
         self.0
+    }
+}
+
+impl From<Flight> for FlightLog {
+    fn from(flight: Flight) -> Self {
+        flight.0
+    }
+}
+
+/// For the views, which share it: `viewer.open(flight)`
+impl From<Flight> for Arc<FlightLog> {
+    fn from(flight: Flight) -> Self {
+        Arc::new(flight.0)
     }
 }
 

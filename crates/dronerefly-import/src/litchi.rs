@@ -71,12 +71,12 @@ impl Importer for LitchiImporter {
             traffic: Vec::new(),
             t: timeline.t,
         };
-        FlightLog::try_new(FlightData::from_frames(meta(&table, self.format()), frames))
+        FlightLog::try_new(FlightData::from_frames(meta(&table, self), frames))
             .map_err(|error| ImportError::Parse(error.to_string()))
     }
 }
 
-fn meta(table: &Table, format: &str) -> LogMeta {
+fn meta(table: &Table, importer: &dyn Importer) -> LogMeta {
     // Written once, in the first row
     let text = |name: &str| {
         let mut texts = table.texts(name)?;
@@ -109,7 +109,8 @@ fn meta(table: &Table, format: &str) -> LogMeta {
     };
     LogMeta {
         source: Source {
-            format: format.to_owned(),
+            format: importer.id().to_owned(),
+            format_name: Some(importer.format().to_owned()),
             format_version: None,
             importer: IMPORTER.to_owned(),
             sha256: None,

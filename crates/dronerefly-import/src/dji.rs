@@ -1351,7 +1351,8 @@ fn meta(log: &DJILog, frames: &[Frame]) -> LogMeta {
 
     LogMeta {
         source: Source {
-            format: DjiImporter.format().to_owned(),
+            format: DjiImporter.id().to_owned(),
+            format_name: Some(DjiImporter.format().to_owned()),
             format_version: Some(log.version.to_string()),
             importer: crate::IMPORTER.to_owned(),
             sha256: None,

@@ -24,7 +24,7 @@ mod session;
 
 pub use channels::Channels;
 pub use registry::{command, commands};
-pub use session::{work, Changes, MaybeSend, Session};
+pub use session::{work, Changes, Direction, MaybeSend, Session, Stop};
 
 /// A call of a command
 #[derive(Debug, Clone)]
@@ -195,6 +195,7 @@ impl CommandError {
 /// Stable codes, in snake case in JSON: never renamed
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ErrorCode {
     UnknownCommand,
     InvalidParams,
@@ -204,7 +205,8 @@ pub enum ErrorCode {
     UnknownFormat,
     /// A flight file newer than what is read here
     UnsupportedVersion,
-    Parse,
+    /// A flight file broken or cut short
+    Damaged,
     Internal,
 }
 

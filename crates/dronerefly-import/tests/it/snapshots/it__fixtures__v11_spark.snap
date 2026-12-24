@@ -77,7 +77,8 @@ expression: digest(& import(stringify! (v11_spark)))
       "video_time": 21.0
     },
     "source": {
-      "format": "DJI flight record",
+      "format": "dji",
+      "format_name": "DJI flight record",
       "format_version": "11",
       "importer": "dronerefly-import 0.1.0",
       "recorded_by": "app"

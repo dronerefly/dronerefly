@@ -16,7 +16,6 @@ use dronerefly_flight_views::units::Units;
 use dronerefly_flight_views::{theme, Event, Settings, StickMode, Viewer, ViewerOptions};
 use dronerefly_model::table::Rows;
 use dronerefly_model::FlightLog;
-use dronerefly_session::Session;
 use egui::Ui;
 use serde::{Deserialize, Serialize};
 
@@ -205,7 +204,7 @@ pub struct Content {
 }
 
 impl Content {
-    pub fn new(ctx: &egui::Context, session: Session, state: State, map: MapSources) -> Self {
+    pub fn new(ctx: &egui::Context, state: State, map: MapSources) -> Self {
         let options = ViewerOptions {
             settings: state.settings(),
             map,
@@ -213,7 +212,7 @@ impl Content {
             ..ViewerOptions::default()
         };
         Content {
-            viewer: Viewer::new(ctx, session, options),
+            viewer: Viewer::new(ctx, options),
             workspaces: (state.workspaces)
                 .and_then(Workspaces::loaded)
                 .unwrap_or_default(),
@@ -397,7 +396,7 @@ mod tests {
 
     fn content(state: State) -> Content {
         let ctx = egui::Context::default();
-        Content::new(&ctx, Session::new(), state, MapSources::none())
+        Content::new(&ctx, state, MapSources::none())
     }
 
     /// As the panels do before they are drawn

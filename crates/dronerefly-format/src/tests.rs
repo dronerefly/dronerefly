@@ -12,7 +12,8 @@ use crate::{read, read_header, write, FileError, VERSION};
 fn data() -> FlightData {
     let mut meta = LogMeta::default();
     meta.aircraft.model = Some("Mini 4 Pro".into());
-    meta.source.format = "DJI flight record".into();
+    meta.source.format = "dji".into();
+    meta.source.format_name = Some("DJI flight record".into());
     let mut data = FlightData::from_frames(meta, frames());
     let image = |t, time, latitude, data: &[u8]| Media {
         t,

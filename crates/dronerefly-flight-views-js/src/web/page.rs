@@ -470,9 +470,21 @@ pub fn start(gpu: Gpu) {
         return;
     }
     let ctx = egui::Context::default();
-    ctx.set_request_repaint_callback(|info| {
+    let ask = |info: egui::RequestRepaintInfo| {
         let delay = info.delay.as_secs_f64() * 1000.0;
         wake::ask(info.viewport_id, delay.min(1e9));
+    };
+    ctx.set_request_repaint_callback(move |info| {
+        if info.viewport_id != ViewportId::ROOT {
+            ask(info);
+        }
+    });
+    // What is asked out of a pass, as when a tile came, is the root's, which has no pass here: egui
+    // would call back for the first alone, and wait for its pass to call back again
+    ctx.set_repaint_observer(move |info| {
+        if info.viewport_id == ViewportId::ROOT {
+            ask(info);
+        }
     });
     // The browser zooms the page
     ctx.options_mut(|options| options.zoom_with_keyboard = false);

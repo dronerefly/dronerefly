@@ -404,7 +404,7 @@ const VIBRATION_ZONES: (f64, f64) = (30.0, 60.0);
 /// The bad and the very bad vibration along an axis, none where the autopilot has no limits of
 /// it: PX4's are of all three together
 fn vibration_zones(flight: &FlightLog) -> Option<(f64, f64)> {
-    (flight.meta.source.format != "PX4 log").then_some(VIBRATION_ZONES)
+    (flight.meta.source.format != "px4").then_some(VIBRATION_ZONES)
 }
 
 const VIBRATION_LEVEL: &[Series] = &[series(Channel::VibrationLevel, Hue::Blue, "Level")];

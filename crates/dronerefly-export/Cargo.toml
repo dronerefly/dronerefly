@@ -20,3 +20,4 @@ dronerefly-format = { workspace = true, features = ["write"] }
 geojson.workspace = true
 kml.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true

@@ -57,8 +57,8 @@ export interface Settings {
 
 export interface Viewer {
   // The flight
-  /** Replaces the flight */
-  open(refly: Uint8Array | ArrayBuffer, options?: OpenOptions): Promise<Flight>;
+  /** Replaces the flight: one `@dronerefly/flight-log` read from a log, or the bytes of a `.refly` */
+  open(flight: ReflySource | Uint8Array | ArrayBuffer, options?: OpenOptions): Promise<Flight>;
   close(): void;
   readonly flight: Flight | null;
   /** What the page's views are drawn with */
@@ -94,6 +94,11 @@ export interface Viewer {
   destroy(): void;
 }
 
+/** What gives the bytes of a `.refly`, as a `Flight` of `@dronerefly/flight-log` does */
+export interface ReflySource {
+  export(format: "refly"): Uint8Array;
+}
+
 export interface OpenOptions {
   /** Seconds the local time is ahead of UTC, for a file that doesn't tell */
   utcOffset?: number;
@@ -118,7 +123,7 @@ export interface ViewerEvents {
 
 export interface ViewerError extends Error {
   /** "internal" is a fault of ours */
-  code: "no_gpu" | "gpu_lost" | "not_refly" | "unsupported_version" | "damaged" | "options" | "closed" | "destroyed" | "internal";
+  code: "no_gpu" | "gpu_lost" | "unknown_format" | "unsupported_version" | "damaged" | "options" | "closed" | "destroyed" | "internal";
 }
 
 // ───────────────────────────── Views ─────────────────────────────
@@ -394,8 +399,11 @@ export interface Device {
 export interface FlightMeta {
   /** SHA-256 of the log it comes from: the same flight has the same everywhere */
   readonly id: string | null;
+  /** The format of the log: "dji", "litchi"… */
   readonly format: string | null;
-  /** What read the log: "dji", "litchi"… */
+  /** Its name, for people: "DJI flight record" */
+  readonly formatName: string | null;
+  /** What read the log, with its version */
   readonly importer: string | null;
   readonly aircraft: Device & { readonly name: string | null; readonly manufacturer: string | null };
   readonly remote: Device | null;

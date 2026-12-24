@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use dronerefly_model::table::Rows;
 use dronerefly_model::{Channel, FlightLog};
 
-use crate::Format;
+use crate::{ExportError, Format};
 
 /// What to export, and how
 #[derive(Debug, Clone, PartialEq)]
@@ -53,12 +53,11 @@ impl Export {
     }
 
     /// The content of the file of a flight
-    pub fn content(&self, flight: &FlightLog) -> Result<Vec<u8>, String> {
+    pub fn content(&self, flight: &FlightLog) -> Result<Vec<u8>, ExportError> {
         match (self.format, &self.channels) {
             (Format::Csv, channels) => {
                 let span = (self.from, self.to);
                 crate::csv_of(flight, channels.as_deref(), &self.rows, span)
-                    .map_err(|error| error.to_string())
             }
             (Format::Refly, _) => {
                 let mut flight = Cow::Borrowed(flight);
@@ -71,7 +70,7 @@ impl Export {
                 if self.compact {
                     flight = Cow::Owned(flight.rounded());
                 }
-                crate::refly(&flight).map_err(|error| error.to_string())
+                Ok(crate::refly(&flight)?)
             }
             (Format::GeoJson, _) if !self.serials => {
                 let mut properties = crate::properties(flight);

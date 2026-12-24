@@ -87,6 +87,8 @@ The format is found from the file. When you know it, `format: Some(LogFormat::Px
 | `series_of(&channels, &options)` | Several channels at the same times |
 | `export(format)` | A `.refly`, GPX, KML, GeoJSON or CSV file |
 
+`meta.source.format` is the id of the log's format, `dji` or `px4`, and `meta.id()` the SHA-256 of the log. To show the flight, give it to [`dronerefly-flight-views`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-flight-views): `viewer.open(flight)`.
+
 A row has the values at its time: a lower rate takes fewer rows, it doesn't average them. A channel is a `Channel`, or found by its id, `flight.channel("height_above_takeoff")`: they are [those of the Refly format](https://dronerefly.com/docs/format/channels/).
 
 ### Curves for a chart
@@ -120,7 +122,7 @@ fn files(flight: &Flight, log: &[u8]) -> Result<(), Error> {
     println!("{:?} s", header.summary.duration);
 
     // Whether this file was made from this log
-    assert_eq!(header.meta.source.sha256, Some(log_id(log)));
+    assert_eq!(header.meta.id(), Some(log_id(log).as_str()));
     Ok(())
 }
 ```

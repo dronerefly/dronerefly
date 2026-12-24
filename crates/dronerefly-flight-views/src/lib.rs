@@ -14,6 +14,8 @@ pub mod ui;
 pub mod units;
 mod viewer;
 
+pub use dronerefly_model as model;
+pub use dronerefly_session::{self as session, Direction, Stop};
 #[cfg(target_arch = "wasm32")]
 pub use panels::scene::platform::{decode_tile, decoder_of, set_tile_decoder, Decoder};
 pub use panels::sticks::StickMode;
@@ -24,9 +26,7 @@ pub use viewer::{Event, Settings, Viewer, ViewerOptions};
 /// Gives the map its renderer: once, before the first viewer, with the render state of egui's
 /// wgpu backend
 ///
-/// # Panics
-///
-/// Without a render state: egui doesn't draw with wgpu.
+/// Without a render state, as when egui doesn't draw with wgpu, the maps stay empty.
 pub fn install_map_renderer(render_state: Option<&egui_wgpu::RenderState>) {
     if let Some(render_state) = render_state {
         panels::scene::install_renderer(render_state);

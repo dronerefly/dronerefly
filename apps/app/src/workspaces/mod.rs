@@ -913,7 +913,7 @@ mod tests {
     #[test]
     fn a_flight_opens_the_workspace_of_its_log() {
         let mut workspaces = Workspaces::default();
-        let (dji, fpv) = (flight("DJI flight record"), flight("Blackbox log"));
+        let (dji, fpv) = (flight("dji"), flight("blackbox"));
         workspaces.set_flight(Some(&fpv));
         assert_eq!(workspaces.current().name(), "FPV");
         assert_eq!(
@@ -938,7 +938,7 @@ mod tests {
     #[test]
     fn the_workspace_chosen_for_a_kind_of_log_opens_with_the_next_one() {
         let mut workspaces = Workspaces::default();
-        let (dji, fpv) = (flight("DJI flight record"), flight("Blackbox log"));
+        let (dji, fpv) = (flight("dji"), flight("blackbox"));
         workspaces.set_flight(Some(&dji));
         workspaces.add("Inspection".to_owned());
         workspaces.set_flight(Some(&fpv));
@@ -983,7 +983,7 @@ mod tests {
     #[test]
     fn a_workspace_comes_back_from_its_file() {
         let mut workspaces = Workspaces::default();
-        workspaces.set_flight(Some(&flight("Blackbox log")));
+        workspaces.set_flight(Some(&flight("blackbox")));
         workspaces.tab_mut().change_maps(|map| map.legend = false);
         remove(&mut workspaces, Pane::Events);
         workspaces.rename_tab(1, "Mine".to_owned());

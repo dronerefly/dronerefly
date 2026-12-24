@@ -14,7 +14,8 @@ What is said once about a flight is JSON in the footer of the file, under the ke
 ```json
 {
   "source": {
-    "format": "ACME flight log",
+    "format": "acme",
+    "format_name": "ACME flight log",
     "format_version": "3",
     "importer": "acme-import 1.2.0"
   },
@@ -64,7 +65,8 @@ A device has a `model`, a `serial` and a `firmware`, all strings.
 
 | Field | Type | What it is |
 |---|---|---|
-| `format` | string | The format of the log |
+| `format` | string | The format of the log, by its id: `dji`, `ardupilot`, `px4`, `blackbox`, `litchi`, `airdata`, `dronedeploy`, `parrot`, `autel`, `gutma`, or one of your own, in lower case |
+| `format_name` | string | Its name, for people: `DJI flight record` |
 | `format_version` | string | Its version |
 | `importer` | string | The program that made the flight, and its version |
 | `recorded_by` | string | `app` when the log was written by the app that received the telemetry, `aircraft` when it was written on board. A gap is a lost signal in the first, a pause of the recording in the second |

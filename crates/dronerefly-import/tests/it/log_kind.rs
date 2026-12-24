@@ -8,15 +8,16 @@ use crate::fixtures::import;
 #[test]
 fn each_importer_gives_the_kind_of_its_logs() {
     for importer in importers() {
-        let expected = match importer.format() {
-            "DJI flight record" | "Litchi CSV" | "Airdata CSV" | "DroneDeploy log"
-            | "Parrot flight" | "Autel flight log" => LogKind::CameraDrone,
-            "Blackbox log" => LogKind::Fpv,
-            "ArduPilot log" | "PX4 log" => LogKind::Autopilot,
-            "GUTMA flight log" | "DroneRefly flight file" => LogKind::Other,
+        let expected = match importer.id() {
+            "dji" | "litchi" | "airdata" | "dronedeploy" | "parrot" | "autel" => {
+                LogKind::CameraDrone
+            }
+            "blackbox" => LogKind::Fpv,
+            "ardupilot" | "px4" => LogKind::Autopilot,
+            "gutma" | "refly" => LogKind::Other,
             other => panic!("{other}: a kind to choose"),
         };
-        assert_eq!(LogKind::of_format(importer.format()), expected);
+        assert_eq!(LogKind::of_format(importer.id()), expected);
     }
     // A flight file is read with its first log's metadata
     let flight = import("v11_spark");

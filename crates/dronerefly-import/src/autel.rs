@@ -52,7 +52,7 @@ impl Importer for AutelImporter {
     fn import(&self, bytes: &[u8], _ctx: &ImportContext) -> Result<FlightLog, ImportError> {
         let log = Log::read(bytes).map_err(ImportError::Parse)?;
         let mut data = FlightData {
-            meta: meta(&log, self.format()),
+            meta: meta(&log, self),
             start: start(&log.header),
             streams: vec![Stream::sampled(
                 "frames",
@@ -102,7 +102,7 @@ fn start(header: &Header) -> Option<DateTime<Utc>> {
     (2010..2100).contains(&date.year()).then_some(date)
 }
 
-fn meta(log: &Log, format: &str) -> LogMeta {
+fn meta(log: &Log, importer: &dyn Importer) -> LogMeta {
     let header = &log.header;
     let text = |text: &str| (!text.is_empty()).then(|| text.to_owned());
     let positive = |value: f64| (value.is_finite() && value > 0.0).then_some(value);
@@ -112,7 +112,8 @@ fn meta(log: &Log, format: &str) -> LogMeta {
     let located = log.statuses.iter().any(|status| status.position.is_some());
     LogMeta {
         source: Source {
-            format: format.to_owned(),
+            format: importer.id().to_owned(),
+            format_name: Some(importer.format().to_owned()),
             format_version: Some(log.version.to_string()),
             importer: IMPORTER.to_owned(),
             sha256: None,

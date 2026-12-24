@@ -59,12 +59,11 @@ import { open } from "@dronerefly/flight-log";
 import { createViewer } from "@dronerefly/flight-views";
 
 const flight = await open(file);
-const refly = flight.export("refly");
 
 const viewer = await createViewer();
 viewer.createView("map", document.querySelector("#map"), { threeD: true });
 viewer.createView("chart", document.querySelector("#height"), { preset: "height" });
-await viewer.open(refly);
+await viewer.open(flight);
 ```
 
 ## Install

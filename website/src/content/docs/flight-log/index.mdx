@@ -68,7 +68,7 @@ format is rejected.
 const flight = await open(bytes, { format: "px4" });
 ```
 
-`meta.format` names the format the flight was read from.
+`meta.format` gives it back, `"px4"`, and `meta.formatName` its name for people, `"PX4 log"`.
 
 ## .refly, one format for every drone
 
@@ -85,7 +85,7 @@ the app. Write your code once, for this format, and it works with all of them.
 Real flights, the percents being of the original log: [how they were measured](/docs/format/file/#size). A `.refly` holds the channels of the
 format, not all that an autopilot writes for its developers: keep the logs you may need whole.
 
-[The flight views](/docs/flight-views/) draw it: the map in 3D, the charts and the instruments.
+[The flight views](/docs/flight-views/) draw it, the map in 3D, the charts and the instruments: `viewer.open(flight)`.
 
 ## The flight
 

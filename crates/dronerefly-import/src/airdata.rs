@@ -61,7 +61,8 @@ impl Importer for AirdataImporter {
         states.extend(flight_modes(&table, t).map(|states| (Channel::FlightMode, states)));
         let meta = LogMeta {
             source: Source {
-                format: self.format().to_owned(),
+                format: self.id().to_owned(),
+                format_name: Some(self.format().to_owned()),
                 format_version: None,
                 importer: IMPORTER.to_owned(),
                 sha256: None,

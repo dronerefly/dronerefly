@@ -13,6 +13,7 @@ pub fn meta(meta: &LogMeta) -> Value {
         let source = &meta.source;
         fields.insert("id".into(), source.sha256.clone().into());
         fields.insert("format".into(), source.format.clone().into());
+        fields.insert("formatName".into(), source.format_name.clone().into());
         fields.insert("importer".into(), source.importer.clone().into());
         if source.rounded {
             fields.insert("rounded".into(), true.into());

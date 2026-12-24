@@ -13,20 +13,17 @@ The views of a drone flight log viewer as [egui](https://github.com/emilk/egui) 
 - **Also in JavaScript**: [`@dronerefly/flight-views`](https://dronerefly.com/docs/flight-views/).
 
 ```sh
-cargo add dronerefly-flight-views dronerefly-session dronerefly-flight-log
+cargo add dronerefly-flight-views dronerefly-flight-log
 ```
 
 ## Quick start
 
 ```rust,no_run
-use std::sync::Arc;
-
+use dronerefly_flight_log::{open, OpenOptions};
 use dronerefly_flight_views::panels::charts::Chart;
 use dronerefly_flight_views::panels::map::MapOverlays;
 use dronerefly_flight_views::panels::{Pane, View};
 use dronerefly_flight_views::{install_map_renderer, Viewer, ViewerOptions};
-use dronerefly_model::FlightLog;
-use dronerefly_session::Session;
 
 struct Player {
     viewer: Viewer,
@@ -35,18 +32,19 @@ struct Player {
 
 impl Player {
     /// `render_state` is that of egui's wgpu backend: eframe's `cc.wgpu_render_state`
-    fn new(
-        ctx: &egui::Context,
-        render_state: Option<&egui_wgpu::RenderState>,
-        flight: Arc<FlightLog>,
-    ) -> Self {
+    fn new(ctx: &egui::Context, render_state: Option<&egui_wgpu::RenderState>) -> Self {
         install_map_renderer(render_state);
-        let mut session = Session::new();
-        session.set_flight(flight);
         Player {
-            viewer: Viewer::new(ctx, session, ViewerOptions::default()),
+            viewer: Viewer::new(ctx, ViewerOptions::default()),
             views: [View::new(Pane::Map), View::new(Pane::Chart(Chart::Battery))],
         }
+    }
+
+    /// The log of any drone, or a `.refly`
+    fn open(&mut self, log: Vec<u8>) -> Result<(), dronerefly_flight_log::Error> {
+        self.viewer.open(open(log, OpenOptions::default())?);
+        self.viewer.play();
+        Ok(())
     }
 
     /// Each frame, before drawing
@@ -67,7 +65,7 @@ impl Player {
 }
 ```
 
-The flight comes from a log or a `.refly`, by [`dronerefly-flight-log`](https://dronerefly.com/docs/flight-log/rust/): `open(bytes, OpenOptions::default())?.into_log()`.
+`play`, `pause`, `seek`, `step`, `set_speed` and `set_selection` drive the playback, as in JavaScript.
 
 ## The views
 
@@ -79,7 +77,7 @@ The flight comes from a log or a `.refly`, by [`dronerefly-flight-log`](https://
 | `Events`, `Details`, `Frames` | What happened, what the log says of the flight, its values as a table |
 | `Analyser`, `StepResponse` | The frequencies of a channel, and how the gyro answers its setpoint |
 
-`Viewer::timeline` draws the timeline, `Viewer::events` tells what happened and `Viewer::execute` runs a command of the session: play, seek, open.
+`Viewer::timeline` draws the timeline, `Viewer::events` tells what happened, and `Viewer::execute` runs a command of the session by its name, for a script or a menu.
 
 ## `.refly`, one format for every drone
 

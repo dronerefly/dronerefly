@@ -7,8 +7,10 @@
 use dronerefly_model::table::{Cell, Rows, Table};
 use dronerefly_model::{Channel, FlightLog, Quantity};
 
+use crate::ExportError;
+
 /// The CSV of the flight's channels, at the default rate
-pub fn csv(flight: &FlightLog) -> Result<Vec<u8>, csv::Error> {
+pub fn csv(flight: &FlightLog) -> Result<Vec<u8>, ExportError> {
     csv_of(flight, None, &Rows::default(), (None, None))
 }
 
@@ -19,7 +21,7 @@ pub fn csv_of(
     channels: Option<&[Channel]>,
     rows: &Rows,
     (from, to): (Option<f64>, Option<f64>),
-) -> Result<Vec<u8>, csv::Error> {
+) -> Result<Vec<u8>, ExportError> {
     let table = Table::new(flight, rows);
     let columns: Vec<Channel> = match channels {
         Some(channels) => channels
@@ -78,7 +80,7 @@ pub fn csv_of(
     }
     writer
         .into_inner()
-        .map_err(|error| error.into_error().into())
+        .map_err(|error| csv::Error::from(error.into_error()).into())
 }
 
 /// The name of a sampled channel's column: its id, then its unit in words

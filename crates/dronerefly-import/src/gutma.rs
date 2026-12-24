@@ -73,7 +73,7 @@ impl Importer for GutmaImporter {
         let marks = Marks::read(marks.map_or(&[], Vec::as_slice), first, &timeline);
         let meta = LogMeta {
             utc_offset: date.as_ref().and_then(utc_offset),
-            ..meta(message, self.format())
+            ..meta(message, self)
         };
         let frames = Frames {
             start,
@@ -107,7 +107,7 @@ fn text(value: &Value) -> Option<String> {
     (!none).then_some(text)
 }
 
-fn meta(message: &Value, format: &str) -> LogMeta {
+fn meta(message: &Value, importer: &dyn Importer) -> LogMeta {
     let data = &message["flight_data"];
     let aircraft = &data["aircraft"];
     let device = |part: &Value| {
@@ -152,7 +152,8 @@ fn meta(message: &Value, format: &str) -> LogMeta {
     });
     LogMeta {
         source: Source {
-            format: format.to_owned(),
+            format: importer.id().to_owned(),
+            format_name: Some(importer.format().to_owned()),
             format_version: text(&message["file"]["version"]),
             importer: IMPORTER.to_owned(),
             sha256: None,

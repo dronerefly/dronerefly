@@ -32,6 +32,7 @@ const MAX_STREAMS: usize = 10_000;
 
 /// What a flight file says of its flight, without reading its rows
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Header {
     /// Version of the format
     pub version: (u16, u16),

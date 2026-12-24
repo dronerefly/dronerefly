@@ -164,7 +164,7 @@ static COMMANDS: &[Command] = &[
         params: || json!({ "type": "object", "properties": {} }),
         },
         run: Run::Now(|session, _| {
-            session.set_playing(true);
+            session.play();
             Ok(json!({ "t": session.playhead() }))
         }),
     },
@@ -178,7 +178,7 @@ static COMMANDS: &[Command] = &[
         params: || json!({ "type": "object", "properties": {} }),
         },
         run: Run::Now(|session, _| {
-            session.set_playing(false);
+            session.pause();
             Ok(json!({ "t": session.playhead() }))
         }),
     },
@@ -375,7 +375,7 @@ fn file_error(error: &FileError) -> CommandError {
     let code = match error {
         FileError::NotAFlight => ErrorCode::UnknownFormat,
         FileError::TooRecent { .. } => ErrorCode::UnsupportedVersion,
-        _ => ErrorCode::Parse,
+        _ => ErrorCode::Damaged,
     };
     CommandError::new(code, format!("The flight can't be opened: {error}."))
 }

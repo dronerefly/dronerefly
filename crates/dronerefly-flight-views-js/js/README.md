@@ -28,7 +28,7 @@ viewer.createView("map", document.querySelector("#map"), { threeD: true, colorBy
 viewer.createView("chart", document.querySelector("#battery"), { preset: "battery" });
 
 const flight = await open(file); // the log of any drone
-await viewer.open(flight.export("refly"));
+await viewer.open(flight);
 
 viewer.play();
 ```

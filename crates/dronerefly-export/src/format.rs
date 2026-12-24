@@ -2,8 +2,11 @@
 
 use dronerefly_model::FlightLog;
 
+use crate::ExportError;
+
 /// A format a flight exports to
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Format {
     /// The flight file
     Refly,
@@ -38,15 +41,15 @@ impl Format {
     }
 
     /// The content of the file of a flight; `name` names the track in GPX and KML
-    pub fn content(self, flight: &FlightLog, name: &str) -> Result<Vec<u8>, String> {
+    pub fn content(self, flight: &FlightLog, name: &str) -> Result<Vec<u8>, ExportError> {
         match self {
-            Format::Refly => crate::refly(flight).map_err(|error| error.to_string()),
+            Format::Refly => Ok(crate::refly(flight)?),
             Format::Gpx => Ok(crate::gpx(flight, name).into_bytes()),
-            Format::Kml => crate::kml(flight, name).map_err(|error| error.to_string()),
+            Format::Kml => crate::kml(flight, name),
             Format::GeoJson => Ok(crate::geojson(flight, crate::properties(flight))
                 .to_string()
                 .into_bytes()),
-            Format::Csv => crate::csv(flight).map_err(|error| error.to_string()),
+            Format::Csv => crate::csv(flight),
         }
     }
 

@@ -1276,6 +1276,7 @@ dependencies = [
  "geojson",
  "kml",
  "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1317,6 +1318,7 @@ dependencies = [
 name = "dronerefly-flight-views"
 version = "0.1.0"
 dependencies = [
+ "dronerefly-flight-log",
  "dronerefly-flight-map",
  "dronerefly-import",
  "dronerefly-map",

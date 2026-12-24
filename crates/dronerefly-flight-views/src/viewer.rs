@@ -4,10 +4,13 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
+use std::sync::Arc;
 
 use dronerefly_flight_map::Ground;
-use dronerefly_model::Channel;
-use dronerefly_session::{Apply, Call, Channels, CommandError, Dispatched, ErrorCode, Session};
+use dronerefly_model::{Channel, FlightLog};
+use dronerefly_session::{
+    Apply, Call, Channels, CommandError, Direction, Dispatched, ErrorCode, Session, Stop,
+};
 use egui::Ui;
 use serde_json::{json, Value};
 
@@ -150,6 +153,7 @@ pub enum Event {
 type Ran = (String, Result<Apply, CommandError>);
 
 pub struct Viewer {
+    /// The open flight and its clock, which the commands act on
     pub session: Session,
     /// When the playback last moved the playhead, on egui's clock: none while paused
     ticked: Option<f64>,
@@ -184,9 +188,9 @@ pub struct Viewer {
 }
 
 impl Viewer {
-    /// A viewer of this session. The map's renderer must be installed before
-    /// ([`crate::install_map_renderer`]).
-    pub fn new(ctx: &egui::Context, session: Session, options: ViewerOptions) -> Self {
+    /// A viewer with no flight yet: see [`Viewer::open`]. The map's renderer must be installed
+    /// before ([`crate::install_map_renderer`]).
+    pub fn new(ctx: &egui::Context, options: ViewerOptions) -> Self {
         let ViewerOptions {
             palettes,
             settings,
@@ -196,7 +200,7 @@ impl Viewer {
         theme::apply(ctx, &palettes, settings.theme);
         let elevation = map.elevation.clone();
         Viewer {
-            session,
+            session: Session::new(),
             ticked: None,
             export,
             maps: Maps::new(ctx, map, settings.map.clone()),
@@ -357,6 +361,73 @@ impl Viewer {
     pub fn set_palettes(&mut self, ctx: &egui::Context, palettes: theme::Palettes) {
         theme::set_palettes(ctx, &palettes);
         self.palettes = palettes;
+    }
+
+    /// Shows a flight, in place of the one open: that of a log, as `dronerefly-flight-log` reads it,
+    /// or of a `.refly`
+    pub fn open(&mut self, flight: impl Into<Arc<FlightLog>>) {
+        self.session.set_flight(flight);
+        self.ctx.request_repaint();
+    }
+
+    pub fn close(&mut self) {
+        self.session.close_flight();
+        self.ctx.request_repaint();
+    }
+
+    pub fn flight(&self) -> Option<&Arc<FlightLog>> {
+        self.session.flight()
+    }
+
+    /// Plays from the playhead, or from the start at the end
+    pub fn play(&mut self) {
+        self.session.play();
+        self.ctx.request_repaint();
+    }
+
+    pub fn pause(&mut self) {
+        self.session.pause();
+        self.ctx.request_repaint();
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.session.is_playing()
+    }
+
+    /// Where the playhead is, in seconds since the start of the flight
+    pub fn time(&self) -> f64 {
+        self.session.playhead()
+    }
+
+    /// Moves the playhead, in seconds since the start of the flight
+    pub fn seek(&mut self, t: f64) {
+        self.session.seek(t);
+        self.ctx.request_repaint();
+    }
+
+    /// Moves the playhead to the next or the previous event, or change of flight mode
+    pub fn step(&mut self, direction: Direction, to: Stop) {
+        self.session.step(direction, to);
+        self.ctx.request_repaint();
+    }
+
+    pub fn speed(&self) -> f64 {
+        self.session.speed()
+    }
+
+    /// The speed of the playback, from 0.1 to 10 times real time
+    pub fn set_speed(&mut self, speed: f64) {
+        self.session.set_speed(speed);
+    }
+
+    /// The range of time selected, which the analyses work over
+    pub fn selection(&self) -> Option<Range<f64>> {
+        self.session.selection()
+    }
+
+    pub fn set_selection(&mut self, selection: Option<Range<f64>>) {
+        self.session.set_selection(selection);
+        self.ctx.request_repaint();
     }
 
     /// Between frames, before drawing: the work that ended and the playback
@@ -860,7 +931,7 @@ mod tests {
             map: MapSources::none(),
             ..ViewerOptions::default()
         };
-        Viewer::new(&ctx, Session::new(), options)
+        Viewer::new(&ctx, options)
     }
 
     /// The flight of a log, of 304 s
@@ -897,6 +968,28 @@ mod tests {
             viewer.events().as_slice(),
             [Event::FlightClosed, Event::PlayheadChanged { .. }]
         ));
+    }
+
+    #[test]
+    fn a_host_drives_the_playback_without_commands() {
+        let mut viewer = viewer();
+        // Nothing without a flight
+        viewer.play();
+        viewer.set_selection(Some(1.0..2.0));
+        assert!(!viewer.is_playing() && viewer.selection().is_none());
+
+        viewer.open(flight());
+        viewer.seek(12.0);
+        viewer.set_speed(2.0);
+        viewer.play();
+        assert_eq!((viewer.time(), viewer.speed()), (12.0, 2.0));
+        assert!(viewer.is_playing());
+        viewer.step(Direction::Next, Stop::Event);
+        assert!(viewer.time() > 12.0);
+        viewer.seek(1e9);
+        assert_eq!(viewer.time(), viewer.flight().unwrap().end());
+        viewer.close();
+        assert!(viewer.flight().is_none() && viewer.time() == 0.0);
     }
 
     #[test]
