@@ -39,7 +39,7 @@ export const SECTIONS: Section[] = [
   {
     label: "Introduction",
     icon: "M8 4.5c-1.2-1-2.9-1.5-5.5-1.5v9c2.6 0 4.3.5 5.5 1.5M8 4.5c1.2-1 2.9-1.5 5.5-1.5v9c-2.6 0-4.3.5-5.5 1.5M8 4.5v9",
-    blurb: "The packages Refly is built from, and how they fit together",
+    blurb: "The packages DroneRefly is built from, and how they fit together",
     href: "/docs/",
     menu: "build",
     groups: [{ label: "Start here", links: [{ href: "/docs/", label: "Introduction" }] }],

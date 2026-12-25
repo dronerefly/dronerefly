@@ -2,10 +2,6 @@
 
 The viewer of DJI flight logs, on the desktop and in the browser from the same code (egui).
 
-DroneRefly is its official name: the one of the stores, the site, the installer and the downloads
-(`DroneRefly-1.0.0.dmg`). Refly is the name it shows: under its icon, in the title bar and inside
-the app.
-
 This is the standalone app: the window, the app's menu, the workspaces, their tabs and the docking of their panels, the files and the DJI key. What the panels show, the timeline and the theme are the library `crates/dronerefly-flight-views`, which this app hosts.
 
 ## Run
@@ -18,12 +14,12 @@ cargo run -p dronerefly-app --release
 
 The DJI API key set in the settings goes to the system keychain. A debug build (`cargo run` without `--release`) keeps it instead in `dji-api-key.debug`, readable by the user only, in the app's settings folder (`~/Library/Application Support/com.dronerefly.app` on macOS): each build is a new binary, which the macOS keychain would ask to allow on every run.
 
-As a macOS app, shown as Refly in the menu bar and the Dock, with
+As a macOS app, with
 [cargo-packager](https://github.com/crabnebula-dev/cargo-packager) (`cargo install cargo-packager --locked`):
 
 ```sh
 cd apps/app
-cargo packager --release   # target/release/Refly.app, and a .dmg
+cargo packager --release   # target/release/DroneRefly.app, and a .dmg
 ```
 
 Run from `cargo run`, the app is named after its binary in the menu bar. Its icon,

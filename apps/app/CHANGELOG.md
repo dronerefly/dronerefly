@@ -1,6 +1,6 @@
 # Changelog
 
-Changes of Refly, the app. Its versions are its own, with `dronerefly-app-v*` tags.
+Changes of DroneRefly, the app. Its versions are its own, with `dronerefly-app-v*` tags.
 
 ## [Unreleased]
 

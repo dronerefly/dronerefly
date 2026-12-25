@@ -332,7 +332,7 @@ impl ViewerApp {
                     None => name,
                 }
             }
-            None => crate::TITLE.to_owned(),
+            None => crate::NAME.to_owned(),
         };
         if title != self.window_title {
             crate::platform::window::set_title(ctx, &title);

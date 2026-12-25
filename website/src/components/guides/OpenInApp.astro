@@ -9,7 +9,7 @@ interface Props {
   flight?: string;
   label?: string;
 }
-const { title, text, flight, label = "Open in Refly" } = Astro.props;
+const { title, text, flight, label = "Open in DroneRefly" } = Astro.props;
 const href = `https://app.dronerefly.com/${flight ? `?url=examples/${flight}` : ""}`;
 ---
 

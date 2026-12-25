@@ -2,9 +2,9 @@
 
 The views of a drone flight log viewer as [egui](https://github.com/emilk/egui) widgets, for your own app: the map in 2D and 3D, the charts, the instruments and the lists, all on one clock.
 
-![Refly, the app made of these views: the flight on the satellite map in 3D, its states, its events and its details](https://dronerefly.com/guides/flight.webp)
+![DroneRefly, the app made of these views: the flight on the satellite map in 3D, its states, its events and its details](https://dronerefly.com/guides/flight.webp)
 
-*[Refly](https://app.dronerefly.com), an app made of these views.*
+*[DroneRefly](https://app.dronerefly.com), an app made of these views.*
 
 - **Your layout.** You draw each view where you want it. The crate opens no window and no file, and saves nothing.
 - **One clock.** Play or seek once: every view follows.

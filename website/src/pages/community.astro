@@ -7,7 +7,7 @@ import Places from "../components/Places.astro";
 import { GITHUB } from "../data/links";
 
 const contribute = [
-  ["Send a log we can't read", "A log that doesn't open, or opens with something missing, is how Refly learns a new drone.", `${GITHUB}/issues`, "Open an issue"],
+  ["Send a log we can't read", "A log that doesn't open, or opens with something missing, is how DroneRefly learns a new drone.", `${GITHUB}/issues`, "Open an issue"],
   ["Improve a guide", "A step that changed, a phone that does it another way, a sentence that isn't clear.", `${GITHUB}/tree/main/website/src/content/guides`, "See the guides"],
   ["Write code", "The app, the flight views, the log reader and the format are in one repository, under the MIT license.", GITHUB, "See the code"],
 ];
@@ -24,7 +24,7 @@ const contribute = [
 
     <section id="contribute" class="mt-28 scroll-mt-24">
       <h2 class="title text-3xl md:text-4xl">Take part</h2>
-      <p class="mt-4 max-w-[620px] text-[16px] leading-relaxed text-white/70">Refly is free and open source. You don't need to write code to make it better.</p>
+      <p class="mt-4 max-w-[620px] text-[16px] leading-relaxed text-white/70">DroneRefly is free and open source. You don't need to write code to make it better.</p>
       <ul class="mt-10 grid gap-x-10 gap-y-8 md:grid-cols-3">
         {
           contribute.map(([name, text, href, action]) => (

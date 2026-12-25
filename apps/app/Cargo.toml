@@ -14,11 +14,10 @@ publish = false
 name = "dronerefly-app"
 path = "src/main.rs"
 
-# The desktop app's packages, `cargo packager --release` from here: on macOS the app shown as Refly
-# (under its icon, in the menu bar), with its icon, and a disk image to install it from. DroneRefly,
-# the official name, is the one of the downloads (DroneRefly-<version>.dmg)
+# The desktop app's packages, `cargo packager --release` from here: on macOS the app
+# with its icon, and a disk image to install it from (DroneRefly-<version>.dmg)
 [package.metadata.packager]
-product-name = "Refly"
+product-name = "DroneRefly"
 identifier = "com.dronerefly.app"
 category = "Utility"
 icons = ["assets/brand/icon@2x.png"]

@@ -4,7 +4,7 @@ description: Your drone or its app records every flight in a file. Here is where
 picture: open
 ---
 
-import OpenInRefly from "../../components/guides/OpenInRefly.astro";
+import OpenInApp from "../../components/guides/OpenInApp.astro";
 
 Go straight to the part for your drone. You need a computer, and most often the USB cable of your phone or controller.
 
@@ -87,7 +87,7 @@ Autel's apps keep the flights on the phone, the tablet or the Smart Controller y
    - Autel Enterprise: `Android/data/com.autel.enterprise/files/FlightLog`, with a folder for each aircraft
 3. Copy the files whose name starts with `autel_` to your computer.
 
-Each file is one flight, and its name gives the date and time. Some end in `.bin`, others have no extension: Refly opens both.
+Each file is one flight, and its name gives the date and time. Some end in `.bin`, others have no extension: DroneRefly opens both.
 
 On a Smart Controller, you can also use a USB drive: plug it into the controller, select the flights in its **Files** app, and choose **Copy to**.
 
@@ -153,11 +153,11 @@ To get all your flights at once:
 
 ## It doesn't work
 
-- **Copy first, then open.** A file dragged from the phone or controller straight into Refly doesn't open. Copy it to your computer, then open the copy.
+- **Copy first, then open.** A file dragged from the phone or controller straight into DroneRefly doesn't open. Copy it to your computer, then open the copy.
 - **Search by name.** For DJI, search the whole device for `DJIFlightRecord`.
-- **Leave the `.DAT` files.** DJI drones and apps write those too, but Refly doesn't open them. You want the `.txt`.
+- **Leave the `.DAT` files.** DJI drones and apps write those too, but DroneRefly doesn't open them. You want the `.txt`.
 - **The last flight ended in a crash?** Its file can be cut short, or missing when the app or the controller lost power before the end.
 
-<OpenInRefly title="You have your file?" text="Open Refly and drop it on the page. It stays on your computer." />
+<OpenInApp title="You have your file?" text="Open DroneRefly and drop it on the page. It stays on your computer." />
 
 Then [replay your first flight](/guides/first-flight/), step by step.

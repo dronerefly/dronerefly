@@ -17,7 +17,7 @@ const GAP: f32 = 36.0;
 pub fn ui(why: &Failed, ctx: &egui::Context) -> bool {
     let mut closed = false;
     let title = match why {
-        Failed::UnknownFormat(_) => "This file isn't a flight log Refly can open",
+        Failed::UnknownFormat(_) => "This file isn't a flight log DroneRefly can open",
         Failed::Other(_) => "The flight didn't open",
     };
     let text = |text: &str| {

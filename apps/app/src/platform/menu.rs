@@ -218,7 +218,7 @@ impl NativeMenu {
     /// Puts the menu in the menu bar; a click repaints the app, which reads it in its next frame
     pub fn install(ctx: &egui::Context) -> Option<NativeMenu> {
         let separator = PredefinedMenuItem::separator;
-        let name = crate::TITLE;
+        let name = crate::NAME;
         let app = Submenu::with_items(
             name,
             true,

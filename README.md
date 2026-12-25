@@ -18,9 +18,9 @@
 
 Open source tools for the flight logs of every drone, around one open format, [`.refly`](https://dronerefly.com/docs/format/).
 
-![Refly, the app: the flight on the satellite map in 3D, its states, its events and its details](website/public/guides/flight.webp)
+![DroneRefly, the app: the flight on the satellite map in 3D, its states, its events and its details](website/public/guides/flight.webp)
 
-- **[Refly](https://app.dronerefly.com)**, the app: on the desktop and in the browser.
+- **[DroneRefly](https://app.dronerefly.com)**, the app: on the desktop and in the browser.
 - **[`flight-log`](https://dronerefly.com/docs/flight-log/)** reads the logs, in Rust and in JavaScript: values at any rate, and files.
 - **[`flight-views`](https://dronerefly.com/docs/flight-views/)** shows them, in Rust (egui) and in JavaScript: the map in 3D, the charts, the instruments.
 - **[`dronerefly`](https://dronerefly.com/docs/cli/)**, the command line: a folder of logs converted at once.
@@ -67,7 +67,7 @@ DJI's are read by [dji-log-parser](https://github.com/dronerefly/dji-log-parser)
 
 | Path                           | Package                 | What it is                                                     |
 |--------------------------------|-------------------------|----------------------------------------------------------------|
-| `apps/app`                     | `dronerefly-app`        | DroneRefly, the app (shown as Refly): desktop and web          |
+| `apps/app`                     | `dronerefly-app`        | DroneRefly, the app: desktop and web                           |
 | `apps/cli`                     | `dronerefly`            | The `dronerefly` command: logs to `.refly`, GPX, KML, GeoJSON and CSV |
 | `crates/dronerefly-flight-views` | `dronerefly-flight-views` | The views of a flight on egui, on one clock, as widgets an app embeds |
 | `crates/dronerefly-flight-log-js` | `@dronerefly/flight-log` | The same as `dronerefly-flight-log`, in JavaScript           |

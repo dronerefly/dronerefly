@@ -17,14 +17,8 @@ mod shell;
 mod toasts;
 mod workspaces;
 
-/// The app's name: the window's title without a flight, and the brand of the web page
-const TITLE: &str = "Refly";
-/// Its name inside it: on the web the whole one, as on the site it is opened from
-const NAME: &str = if cfg!(target_arch = "wasm32") {
-    "DroneRefly"
-} else {
-    TITLE
-};
+/// The app's name: the window's title without a flight, its menu's, and the brand of the web page
+const NAME: &str = "DroneRefly";
 
 /// The app's icon, for the window and the Dock: on the web the page's icon is `icon.svg`
 #[cfg(not(target_arch = "wasm32"))]
@@ -49,7 +43,7 @@ fn main() -> eframe::Result {
         server
     };
     let viewport = egui::ViewportBuilder::default()
-        .with_title(TITLE)
+        .with_title(NAME)
         // A screenshot's window opens at its size, rather than growing to it once shown
         .with_inner_size(app::screenshot_window().unwrap_or(egui::vec2(1280.0, 800.0)))
         // Narrower for a screenshot at the map's smallest breakpoint
@@ -74,7 +68,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        TITLE,
+        NAME,
         options,
         Box::new(|cc| Ok(Box::new(app::ViewerApp::new(cc)))),
     )
