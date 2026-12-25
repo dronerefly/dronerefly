@@ -15,6 +15,8 @@ mod footer;
 #[cfg(feature = "read")]
 mod read;
 #[cfg(all(test, feature = "read", feature = "write"))]
+mod reference;
+#[cfg(all(test, feature = "read", feature = "write"))]
 mod tests;
 #[cfg(feature = "write")]
 mod write;
