@@ -36,3 +36,16 @@ npm run build    # the same, then the static site in dist/
      `scripts/guides.mjs`, and the frames, in `src/components/guides/marks.json`: both in points of a window of
      1280 × 720. The page draws the same frames over the picture, to make them glow.
   4. Read the guides again: they name the app's tabs, panels and buttons, and the values the pictures show.
+
+## Deploy on Cloudflare
+
+`wrangler.jsonc` puts the files of `dist/` on dronerefly.com, and `public/_headers` tells browsers which to keep.
+Build the two packages first, or the live views stay empty:
+
+```sh
+(cd ../crates/dronerefly-flight-views-js && node build.mjs)
+(cd ../crates/dronerefly-flight-log-js && node build.mjs)
+npm run deploy    # builds the site, then needs a Cloudflare account with the domain
+```
+
+For another domain, change `routes` in `wrangler.jsonc` and `site` in `astro.config.mjs`.

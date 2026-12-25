@@ -1,0 +1,24 @@
+---
+// Served for every address without a page (`not_found_handling` in wrangler.jsonc)
+import Base from "../layouts/Base.astro";
+import Nav from "../components/Nav.astro";
+import Footer from "../components/Footer.astro";
+
+const places = [
+  ["Home", "/"],
+  ["Guides", "/guides/"],
+  ["Developers", "/docs/"],
+];
+---
+
+<Base title="Page not found | DroneRefly" description="This page doesn't exist or has moved.">
+  <Nav />
+  <main class="mx-auto min-h-[70vh] max-w-page px-5 pt-16 pb-28 md:px-8 md:pt-24">
+    <h1 class="title text-4xl md:text-5xl">Page not found</h1>
+    <p class="mt-5 max-w-[620px] text-[17px] leading-relaxed text-white/70">It doesn't exist or has moved. Start again from here:</p>
+    <ul class="mt-8 flex gap-6 text-[15px]">
+      {places.map(([name, href]) => <li><a href={href} class="text-white underline underline-offset-4">{name}</a></li>)}
+    </ul>
+  </main>
+  <Footer />
+</Base>

@@ -11,6 +11,7 @@
     "dev": "node scripts/prepare.mjs && astro dev",
     "build": "node scripts/prepare.mjs && astro build",
     "preview": "astro preview",
+    "deploy": "npm run build && npx wrangler@4 deploy",
     "astro": "astro"
   },
   "dependencies": {
