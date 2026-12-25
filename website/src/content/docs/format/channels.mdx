@@ -165,6 +165,11 @@ The fields of an aircraft around, in `traffic`:
 
 An aircraft without a position is left out. A report holds until the next one, 5 s at most.
 
+- **The risk**: a log with its own scale is brought to the severities. `info` is no particular risk, `warning` when the pilot is told to
+  act, `critical` when the aircraft is about to pass very close.
+- **The altitude** is above sea level. One above another reference, such as the ellipsoid, is converted or left out.
+- **The height above the drone**, when the log hasn't it, is for the reader to work out: the aircraft's `altitude_msl` less the drone's own.
+
 The fields of an image, in `media`: what the pilot saw on the screen, as some DJI logs hold.
 
 | Field | Type | What it is |
