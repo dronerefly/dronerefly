@@ -7,10 +7,12 @@ homepage = "https://dronerefly.com"
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 readme = "README.md"
 keywords = ["drone", "dji", "ardupilot", "px4", "flight-log"]
+# The tests read the logs of the repository
+exclude = ["tests"]
 categories = ["aerospace::drones", "parser-implementations"]
-publish = false
 
 [features]
 default = ["airdata", "ardupilot", "autel", "blackbox", "dji", "dronedeploy", "flight-file", "gutma", "litchi", "parrot", "px4"]

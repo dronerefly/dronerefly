@@ -35,6 +35,8 @@ default-members = [
 [workspace.package]
 authors = ["Luc Vauvillier <luc.vauvillier@gmail.com>"]
 edition = "2021"
+# That of the dependencies which ask for the most; the crates drawn with egui ask for more
+rust-version = "1.90"
 repository = "https://github.com/dronerefly/dronerefly"
 license = "MIT"
 keywords = ["dji", "drones", "uav", "flight-log", "viewer"]
@@ -42,17 +44,17 @@ categories = ["aerospace::drones", "visualization"]
 
 [workspace.dependencies]
 dji-log-parser = "0.9"
-dronerefly-model = { path = "crates/dronerefly-model" }
-dronerefly-format = { path = "crates/dronerefly-format", default-features = false }
-dronerefly-import = { path = "crates/dronerefly-import" }
-dronerefly-session = { path = "crates/dronerefly-session" }
-dronerefly-export = { path = "crates/dronerefly-export" }
-dronerefly-flight-log = { path = "crates/dronerefly-flight-log" }
-dronerefly-flight-map = { path = "crates/dronerefly-flight-map" }
-dronerefly-map = { path = "crates/dronerefly-map" }
-dronerefly-map-text = { path = "crates/dronerefly-map-text" }
-dronerefly-map-wgpu = { path = "crates/dronerefly-map-wgpu" }
-dronerefly-flight-views = { path = "crates/dronerefly-flight-views" }
+dronerefly-model = { version = "0.1.0", path = "crates/dronerefly-model" }
+dronerefly-format = { version = "0.1.0", path = "crates/dronerefly-format", default-features = false }
+dronerefly-import = { version = "0.1.0", path = "crates/dronerefly-import" }
+dronerefly-session = { version = "0.1.0", path = "crates/dronerefly-session" }
+dronerefly-export = { version = "0.1.0", path = "crates/dronerefly-export" }
+dronerefly-flight-log = { version = "0.1.0", path = "crates/dronerefly-flight-log" }
+dronerefly-flight-map = { version = "0.1.0", path = "crates/dronerefly-flight-map" }
+dronerefly-map = { version = "0.1.0", path = "crates/dronerefly-map" }
+dronerefly-map-text = { version = "0.1.0", path = "crates/dronerefly-map-text" }
+dronerefly-map-wgpu = { version = "0.1.0", path = "crates/dronerefly-map-wgpu" }
+dronerefly-flight-views = { version = "0.1.0", path = "crates/dronerefly-flight-views" }
 bytes = "1.12"
 chrono = { version = "0.4.45", features = ["serde"] }
 clap = { version = "4.6", features = ["derive", "env"] }

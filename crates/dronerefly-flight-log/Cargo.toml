@@ -8,10 +8,10 @@ documentation = "https://dronerefly.com/docs/flight-log/rust/"
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 readme = "README.md"
 keywords = ["dji", "ardupilot", "px4", "drone", "flight-log"]
 categories = ["aerospace::drones", "parser-implementations"]
-publish = false
 
 [package.metadata.docs.rs]
 all-features = true

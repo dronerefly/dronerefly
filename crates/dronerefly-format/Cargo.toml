@@ -8,10 +8,10 @@ documentation = "https://dronerefly.com/docs/format/file/"
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 readme = "README.md"
 keywords = ["drone", "uav", "flight-log", "parquet", "refly"]
 categories = ["aerospace::drones", "encoding"]
-publish = false
 
 [features]
 default = ["read", "write"]

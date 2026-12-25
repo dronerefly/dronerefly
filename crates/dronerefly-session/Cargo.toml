@@ -7,10 +7,12 @@ homepage = "https://dronerefly.com"
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 readme = "README.md"
 keywords = ["drone", "uav", "flight-log", "replay", "refly"]
+# The tests read the logs of the repository
+exclude = ["tests"]
 categories = ["aerospace::drones"]
-publish = false
 
 [dependencies]
 dronerefly-model.workspace = true

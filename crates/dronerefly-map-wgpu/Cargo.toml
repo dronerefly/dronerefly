@@ -7,10 +7,10 @@ homepage = "https://dronerefly.com"
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 readme = "README.md"
 keywords = ["map", "terrain", "wgpu", "3d", "drone"]
 categories = ["graphics", "rendering", "visualization"]
-publish = false
 
 [dependencies]
 bytemuck = { version = "1.25", features = ["derive"] }

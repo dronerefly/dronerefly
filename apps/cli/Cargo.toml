@@ -11,6 +11,7 @@ repository.workspace = true
 license.workspace = true
 keywords = ["drone", "dji", "ardupilot", "px4", "flight-log"]
 edition.workspace = true
+rust-version.workspace = true
 publish = false
 
 [[bin]]

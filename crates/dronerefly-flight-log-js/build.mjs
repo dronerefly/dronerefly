@@ -12,6 +12,7 @@ run("wasm-pack", ["build", "--target", "web", "--no-pack", "--no-typescript", "-
 rmSync(`${here}pkg/wasm/.gitignore`, { force: true });
 cpSync(`${here}js`, `${here}pkg`, { recursive: true });
 cpSync(`${here}../../LICENSE`, `${here}pkg/LICENSE`);
+cpSync(`${here}CHANGELOG.md`, `${here}pkg/CHANGELOG.md`);
 run("cargo", ["xtask", "time-zones", `${here}pkg/timezones.tzb`]);
 
 const [, version] = readFileSync(`${here}Cargo.toml`, "utf8").match(/^version = "(.+)"$/m);

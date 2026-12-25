@@ -7,10 +7,10 @@ homepage = "https://dronerefly.com"
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 readme = "README.md"
 keywords = ["drone", "gpx", "kml", "geojson", "flight-log"]
 categories = ["aerospace::drones", "encoding"]
-publish = false
 
 [dependencies]
 chrono.workspace = true

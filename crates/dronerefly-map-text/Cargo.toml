@@ -7,10 +7,11 @@ homepage = "https://dronerefly.com"
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
+# As egui
+rust-version = "1.95"
 readme = "README.md"
 keywords = ["map", "labels", "epaint", "text", "drone"]
 categories = ["graphics", "visualization"]
-publish = false
 
 [dependencies]
 dronerefly-map.workspace = true

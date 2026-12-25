@@ -7,10 +7,10 @@ homepage = "https://dronerefly.com"
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 readme = "README.md"
 keywords = ["drone", "uav", "flight-log", "map", "3d"]
 categories = ["aerospace::drones", "visualization"]
-publish = false
 
 [dependencies]
 dronerefly-map.workspace = true
