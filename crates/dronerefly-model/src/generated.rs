@@ -322,7 +322,7 @@ fn charge_steps(sources: &Sources, events: &mut Vec<Event>) {
         return;
     };
     let mut next: Option<f64> = None;
-    for frame in 0..timeline.len() {
+    for (frame, &t) in timeline.t.iter().enumerate() {
         let value = charge.get(frame);
         if value.is_nan() {
             continue;
@@ -336,12 +336,7 @@ fn charge_steps(sources: &Sources, events: &mut Vec<Event>) {
             // The lowest mark reached, when the charge jumps over several
             let reached = mark.min((value / 10.0).ceil() * 10.0);
             let message = format!("Battery at {reached:.0}%");
-            events.push(event(
-                timeline.t[frame],
-                EventKind::BatteryLevel,
-                Severity::Info,
-                message,
-            ));
+            events.push(event(t, EventKind::BatteryLevel, Severity::Info, message));
             next = Some(reached - 10.0);
         }
     }

@@ -1,2 +1,4 @@
+# The same line endings on Windows, where tests compare files with what the code writes
+* text=auto eol=lf
 # DJI logs are binary despite their .txt extension: never convert line endings
 tests/fixtures/*.txt binary

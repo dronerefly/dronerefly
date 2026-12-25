@@ -1,4 +1,20 @@
-# DroneRefly
+<div align="center">
+  <a href="https://dronerefly.com">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/logo-dark.svg">
+      <img alt="DroneRefly logo" src=".github/logo-light.svg" height="128">
+    </picture>
+  </a>
+  <h1>DroneRefly</h1>
+
+<a href="https://app.dronerefly.com"><img alt="Open the app" src="https://img.shields.io/badge/Open%20the%20app-000000.svg?style=for-the-badge&labelColor=000000"></a>
+<a href="https://dronerefly.com"><img alt="Website" src="https://img.shields.io/badge/Website-000000.svg?style=for-the-badge&labelColor=000000"></a>
+<a href="https://dronerefly.com/docs/"><img alt="Docs" src="https://img.shields.io/badge/Docs-000000.svg?style=for-the-badge&labelColor=000000"></a>
+<a href="https://dronerefly.com/guides/"><img alt="Guides" src="https://img.shields.io/badge/Guides-000000.svg?style=for-the-badge&labelColor=000000"></a>
+<a href="https://discord.gg/hE9GjqdDSb"><img alt="Join the community on Discord" src="https://img.shields.io/badge/Join%20the%20community-000000.svg?style=for-the-badge&labelColor=000000&logo=discord&logoColor=white"></a>
+<a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/License-MIT-000000.svg?style=for-the-badge&labelColor=000000"></a>
+
+</div>
 
 Open source tools for the flight logs of every drone, around one open format, [`.refly`](https://dronerefly.com/docs/format/).
 

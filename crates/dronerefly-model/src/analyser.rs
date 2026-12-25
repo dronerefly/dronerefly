@@ -100,7 +100,7 @@ impl Records {
                 s + t[stretch.end - 1] - t[stretch.start],
             )
         });
-        (count > 0 && span > 0.0).then(|| Records {
+        (count > 0 && span > 0.0).then_some(Records {
             values,
             stretches,
             rate: count as f64 / span,
