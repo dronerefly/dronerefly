@@ -13,7 +13,7 @@ git_release_name = "{{ package }} {{ version }}"
 git_release_enable = false
 # Off until the first release: turned on, it publishes every crate of `crates/` on crates.io on the
 # next push to main, but those of the npm packages, `publish = false` in their Cargo.toml
-release = false
+release = true
 semver_check = false
 
 [[package]]
