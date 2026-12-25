@@ -2,7 +2,7 @@
 
 Changes of `@dronerefly/flight-log`. Its versions are its own.
 
-## [Unreleased]
+## [0.1.0] - 2026-12-25
 
 First version.
 
