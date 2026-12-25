@@ -53,7 +53,7 @@ const SHOTS = {
   battery: { page: FLIGHT, clicks: [MIDDLE, [290, 60]] },
   menu: { page: FLIGHT, clicks: [MIDDLE, [53, 20]] },
   "tip-end": { page: TIP_OVER, clicks: [END] },
-  "tip-sticks": { page: TIP_OVER, clicks: [TIPPING, [518, 60]] },
+  "tip-sticks": { page: TIP_OVER, clicks: [TIPPING, [470, 60]] },
   // The Flight states' time line, finer than the time bar: the sticks in the corners, not yet on the ground
   "tip-found": { page: TIP_OVER, clicks: [TIPPING, [526, 603]] },
   "tip-battery": { page: TIP_OVER, clicks: [TIPPING, [290, 60]] },
@@ -62,11 +62,11 @@ const SHOTS = {
   "lost-position": { page: CUT_SHORT, clicks: [END] },
   "home-when": { page: CAME_HOME, clicks: [TURNING_BACK] },
   // The Data tab, its events alone over it
-  "home-why": { page: CAME_HOME, clicks: [TURNING_BACK, [622, 60], [1254, 97]] },
+  "home-why": { page: CAME_HOME, clicks: [TURNING_BACK, [574, 60], [1254, 97]] },
   // The charge alone, its scale stretched where the lines cross
   "home-charge": { page: CAME_HOME, clicks: [TURNING_BACK, [290, 60], [642, 97], [38, 400, 38, 440], [900, 640, 900, 265], [38, 400, 38, 465]] },
   "stop-when": { page: NO_BRAKES, clicks: [STILL_FAST] },
-  "stop-why": { page: NO_BRAKES, clicks: [STILL_FAST, [622, 60], [1254, 97]] },
+  "stop-why": { page: NO_BRAKES, clicks: [STILL_FAST, [574, 60], [1254, 97]] },
   // The speed alone, closer in time
   "stop-speed": { page: NO_BRAKES, clicks: [STILL_FAST, [170, 60], [1254, 295], { zoom: [656, 400], by: 160 }] },
   "bat-details": { page: FLIGHT, clicks: [[890, 697], [290, 60]] },

@@ -1,4 +1,5 @@
 ---
+import Timeline from "./Timeline.astro";
 
 const map = { threeD: true, camera: "follow", hud: { telemetry: false, legend: false }, controls: { zoom: true, fit: true, compass: true, dimension: true, camera: false, layers: false }, wheel: "modifier", lighting: "auto" };
 // Each camera, its name, what it shows, and its icon on a grid of 24: moving anywhere around the flight,
@@ -16,8 +17,8 @@ const cameras = [
   <p class="mt-5 max-w-[620px] text-[17px] leading-relaxed text-white/70">
     The flight replays on real terrain and buildings, in 2D or 3D. Sticks, attitude, battery and warnings ride along on the map.
   </p>
-  <!-- The cameras, over the map -->
-  <div class="panel relative mt-12 grid grid-cols-2 gap-1 p-1 md:grid-cols-4" role="group" aria-label="Camera" data-cameras>
+  <!-- The cameras, over the map: on a phone in one row, their names alone -->
+  <div class="panel relative mt-8 grid grid-cols-4 gap-1 p-1 md:mt-12" role="group" aria-label="Camera" data-cameras>
     <!-- The chosen camera's ground, sliding to the one chosen next -->
     <span data-chosen class="pointer-events-none absolute top-0 left-0 rounded-[4px] bg-white opacity-0 in-data-[theme=light]:bg-controls transition-[transform,width,height] duration-300 ease-[cubic-bezier(.3,.7,.2,1)] motion-reduce:transition-none" aria-hidden="true"></span>
     {
@@ -26,20 +27,21 @@ const cameras = [
           type="button"
           data-camera={id}
           aria-pressed={id === map.camera ? "true" : "false"}
-          class="group relative flex cursor-pointer flex-col justify-start rounded-[4px] px-5 py-4 text-left transition-colors duration-300 hover:bg-white/6 aria-pressed:text-chrome aria-pressed:hover:bg-transparent in-data-[theme=light]:aria-pressed:text-white">
-          <span class="flex items-center gap-2.5">
-            <svg viewBox="0 0 24 24" class="size-6 flex-none" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" set:html={icon} />
-            <span class="text-xl font-semibold md:text-2xl">{label}</span>
+          class="group relative flex cursor-pointer flex-col justify-start rounded-[4px] px-1 py-3 text-left max-md:items-center md:px-5 md:py-4 transition-colors duration-300 hover:bg-white/6 aria-pressed:text-chrome aria-pressed:hover:bg-transparent in-data-[theme=light]:aria-pressed:text-white">
+          <span class="flex items-center gap-1.5 md:gap-2.5">
+            <svg viewBox="0 0 24 24" class="size-[18px] flex-none max-[359px]:hidden md:size-6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" set:html={icon} />
+            <span class="text-[14px] font-semibold md:text-2xl">{label}</span>
           </span>
-          <span class="mt-1 block text-[13px] leading-snug text-white/60 transition-colors duration-300 group-aria-pressed:text-chrome/70 in-data-[theme=light]:group-aria-pressed:text-white/70">{desc}</span>
+          <span class="mt-1 hidden text-[13px] md:block leading-snug text-white/60 transition-colors duration-300 group-aria-pressed:text-chrome/70 in-data-[theme=light]:group-aria-pressed:text-white/70">{desc}</span>
         </button>
       ))
     }
   </div>
   <div class="panel mt-3 overflow-hidden">
-  <div class="live aspect-[16/8]" data-view="map" data-replay data-options={JSON.stringify(map)}>
+  <div class="live h-[min(125vw,62svh)] w-full md:aspect-[16/8] md:h-auto" data-view="map" data-replay data-options={JSON.stringify(map)}>
     <canvas aria-label="The flight on the map, with the chosen camera"></canvas>
   </div>
+  <Timeline class="border-t border-white/10" />
   </div>
   <p class="caps mt-3 hidden text-[10px] text-white/55 pointer-fine:block">Drag to turn and tilt, Ctrl or ⌘ and scroll to zoom</p>
 </section>

@@ -464,8 +464,9 @@ impl FlightArc {
         let widened = r0.cosh() / (r0 + rho * s).cosh();
         let u1 = (to.target[0] - from.target[0]).hypot(to.target[1] - from.target[1]);
         let w0 = f64::from(from.distance.max(1e-3)) * SPAN;
-        let across = (w0 * (r0.cosh() * (r0 + rho * s).tanh() - r0.sinh()) / (rho * rho) / u1)
-            .clamp(0.0, 1.0);
+        // cosh(r0) tanh(r0 + ρs) - sinh(r0), written so that it is 0 at the start, to the last digit
+        let across =
+            (w0 * (rho * s).sinh() / (r0 + rho * s).cosh() / (rho * rho) / u1).clamp(0.0, 1.0);
         let mut camera = from.between(to, share);
         camera.target =
             [0, 1, 2].map(|k| from.target[k] + (to.target[k] - from.target[k]) * across);

@@ -235,41 +235,79 @@ document.querySelectorAll<HTMLButtonElement>("[data-seek]").forEach((button) => 
   });
 });
 
-// The sticky timeline drives the flight
-const timeline = document.querySelector<HTMLElement>("[data-timeline]");
-const clock = timeline?.querySelector("[data-clock]");
-const scrub = timeline?.querySelector<HTMLInputElement>("[data-scrub]");
-const play = timeline?.querySelector<HTMLButtonElement>("[data-play]");
-const icon = timeline?.querySelector("[data-play-icon]");
+// The timelines drive the flight, all on its clock: one in each section that shows it
+const timelines = [...document.querySelectorAll<HTMLElement>("[data-timeline]")].map((bar) => ({
+  bar,
+  clock: bar.querySelector("[data-clock]")!,
+  total: bar.querySelector("[data-total]")!,
+  track: bar.querySelector<HTMLElement>("[data-track]")!,
+  scrub: bar.querySelector<HTMLInputElement>("[data-scrub]")!,
+  play: bar.querySelector<HTMLButtonElement>("[data-play]")!,
+  icon: bar.querySelector("[data-play-icon]")!,
+}));
 let active = "";
 let unbind: (() => void)[] = [];
 
+// A finger drives a bar from anywhere on it: by itself, a phone's moves only when its knob is taken. It does
+// once it slides along it or is lifted, as one that goes up or down scrolls the page.
+for (const { track, scrub } of timelines) {
+  const KNOB = 16;
+  let from: number | null = null;
+  const to = (event: PointerEvent) => {
+    const box = scrub.getBoundingClientRect();
+    const share = (event.clientX - box.left - KNOB / 2) / (box.width - KNOB);
+    scrub.value = String(Math.min(Math.max(share, 0), 1) * Number(scrub.max));
+    scrub.dispatchEvent(new Event("input"));
+  };
+  track.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "touch" || !event.isPrimary) return;
+    from = event.clientX;
+    track.setPointerCapture(event.pointerId);
+  });
+  track.addEventListener("pointermove", (event) => {
+    if (from === null || !event.isPrimary) return;
+    if (Math.abs(event.clientX - from) > 4) from = Infinity;
+    if (from === Infinity) to(event);
+  });
+  track.addEventListener("pointerup", (event) => {
+    if (from !== null && event.isPrimary) to(event);
+    from = null;
+  });
+  track.addEventListener("pointercancel", () => (from = null));
+}
+
 function follow(id: string) {
-  if (!timeline || id === active) return;
+  if (!timelines.length || id === active) return;
   active = id;
   load(id)
     .then(({ viewer }) => {
       if (active !== id) return;
       unbind.forEach((stop) => stop());
-      timeline.hidden = false;
-      scrub!.max = String(durations[id] ?? 0);
-      const total = timeline.querySelector("[data-total]");
-      if (total) total.textContent = `/ ${format(durations[id] ?? 0)}`;
+      const duration = durations[id] ?? 0;
+      for (const { bar, total, scrub, play } of timelines) {
+        bar.classList.remove("invisible");
+        scrub.max = String(duration);
+        total.textContent = `/ ${format(duration)}`;
+        play.onclick = () => (viewer.playing ? viewer.pause() : viewer.play());
+        scrub.oninput = () => viewer.seek(scrub.valueAsNumber);
+      }
       const show = (playing: boolean) => {
-        icon!.setAttribute("d", playing ? "M3 2h3v10H3zM8 2h3v10H8z" : "M3 1l9 6-9 6z");
-        play!.setAttribute("aria-label", playing ? "Pause" : "Play");
+        for (const { icon, play } of timelines) {
+          icon.setAttribute("d", playing ? "M3 2h3v10H3zM8 2h3v10H8z" : "M3 1l9 6-9 6z");
+          play.setAttribute("aria-label", playing ? "Pause" : "Play");
+        }
       };
       show(viewer.playing);
       unbind = [
         viewer.on("time", (t: number) => {
-          scrub!.value = String(t);
           const text = format(t);
-          if (clock!.textContent !== text) clock!.textContent = text;
+          for (const { clock, scrub } of timelines) {
+            scrub.value = String(t);
+            if (clock.textContent !== text) clock.textContent = text;
+          }
         }),
         viewer.on("playing", show),
       ];
-      play!.onclick = () => (viewer.playing ? viewer.pause() : viewer.play());
-      scrub!.oninput = () => viewer.seek(scrub!.valueAsNumber);
     })
     .catch(warn);
 }
