@@ -74,22 +74,12 @@ dronerefly convert --keychains ~/.dronerefly/keychains DJIFlightRecord.txt
 
 `--keychains` keeps the keys fetched in a folder, each log's in a file named after its SHA-256, to read it again offline.
 
-## The DroneRefly crates
+## Part of DroneRefly
 
-| Crate | What it is for |
-|---|---|
-| [`dronerefly-flight-log`](https://dronerefly.com/docs/flight-log/rust/) | Read the logs of every drone, and write `.refly`, GPX, KML, GeoJSON and CSV |
-| [`dronerefly-flight-views`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-flight-views) | Show a flight in an egui app: the map in 3D, the charts, the instruments |
-| [`dronerefly-format`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-format) | Read and write `.refly` files alone |
-| [`dronerefly-model`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-model) | Build a flight of your own, in the Refly format |
-| [`dronerefly`](https://dronerefly.com/docs/cli/) | Convert logs from the command line |
-
-## Links
-
-- [Documentation](https://dronerefly.com/docs/cli/) and [every command](https://dronerefly.com/docs/cli/commands/)
-- [The Refly format](https://dronerefly.com/docs/format/)
-- [Source and issues](https://github.com/dronerefly/dronerefly)
+[DroneRefly](https://github.com/dronerefly/dronerefly) is open source tools for the flight logs of every drone. See [the documentation](https://dronerefly.com/docs/cli/), [every command](https://dronerefly.com/docs/cli/commands/), [all its packages](https://github.com/dronerefly/dronerefly#packages) and [the Refly format](https://dronerefly.com/docs/format/).
 
 ## License
 
-MIT. Not affiliated with or endorsed by the makers of the drones it reads.
+dronerefly is available under the MIT license. See the [LICENSE](https://github.com/dronerefly/dronerefly/blob/main/LICENSE) file for more info.
+
+Time zones © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, [ODbL](https://opendatacommons.org/licenses/odbl/).

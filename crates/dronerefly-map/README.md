@@ -23,22 +23,10 @@ cargo add dronerefly-map
 
 [`dronerefly-map-wgpu`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-map-wgpu) draws the frames, [`dronerefly-map-text`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-map-text) writes the names and [`dronerefly-flight-map`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-flight-map) puts a flight on it.
 
-## The DroneRefly crates
+## Part of DroneRefly
 
-| Crate | What it is for |
-|---|---|
-| [`dronerefly-flight-log`](https://dronerefly.com/docs/flight-log/rust/) | Read the logs of every drone, and write `.refly`, GPX, KML, GeoJSON and CSV |
-| [`dronerefly-flight-views`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-flight-views) | Show a flight in an egui app: the map in 3D, the charts, the instruments |
-| [`dronerefly-format`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-format) | Read and write `.refly` files alone |
-| [`dronerefly-model`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-model) | Build a flight of your own, in the Refly format |
-| [`dronerefly`](https://dronerefly.com/docs/cli/) | Convert logs from the command line |
-
-## Links
-
-- [API](https://docs.rs/dronerefly-map)
-- [The Refly format](https://dronerefly.com/docs/format/)
-- [Source and issues](https://github.com/dronerefly/dronerefly)
+[DroneRefly](https://github.com/dronerefly/dronerefly) is open source tools for the flight logs of every drone. See [all its packages](https://github.com/dronerefly/dronerefly#packages) and [the Refly format](https://dronerefly.com/docs/format/).
 
 ## License
 
-MIT
+dronerefly-map is available under the MIT license. See the [LICENSE](https://github.com/dronerefly/dronerefly/blob/main/LICENSE) file for more info.

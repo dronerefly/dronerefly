@@ -71,12 +71,10 @@ await viewer.open(await (await fetch("/flights/42.refly")).arrayBuffer());
 - **Backend.** `backend: "webgl"` asks for WebGL where a browser draws badly with WebGPU.
 - **Content Security Policy.** A page that has one needs `'wasm-unsafe-eval'` in its `script-src`.
 
-## Links
+## Part of DroneRefly
 
-- [Documentation, with live examples](https://dronerefly.com/docs/flight-views/)
-- [The Refly format](https://dronerefly.com/docs/format/)
-- [Source and issues](https://github.com/dronerefly/dronerefly)
+[DroneRefly](https://github.com/dronerefly/dronerefly) is open source tools for the flight logs of every drone. See [the documentation, with live examples](https://dronerefly.com/docs/flight-views/), [all its packages](https://github.com/dronerefly/dronerefly#packages) and [the Refly format](https://dronerefly.com/docs/format/).
 
 ## License
 
-MIT. The fonts it draws with, Inter and Geist Mono, are under the SIL Open Font License, in the package.
+@dronerefly/flight-views is available under the MIT license. See the [LICENSE](https://github.com/dronerefly/dronerefly/blob/main/LICENSE) file for more info.

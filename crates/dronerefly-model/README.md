@@ -93,20 +93,9 @@ Three modules go further than the format: `alerts` (values that call for attenti
 
 With `dronerefly-format`, `write(&flight)` gives the bytes of a [`.refly`](https://dronerefly.com/docs/format/), which DuckDB, pandas, Polars, the app and the views open. `write(&flight.rounded())` gives a smaller one, rounded to the precision of the sensors.
 
-## The DroneRefly crates
+## Part of DroneRefly
 
-| Crate | What it is for |
-|---|---|
-| [`dronerefly-flight-log`](https://dronerefly.com/docs/flight-log/rust/) | Read the logs of every drone, and write `.refly`, GPX, KML, GeoJSON and CSV |
-| [`dronerefly-flight-views`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-flight-views) | Show a flight in an egui app: the map in 3D, the charts, the instruments |
-| [`dronerefly-format`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-format) | Read and write `.refly` files alone |
-| [`dronerefly-model`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-model) | Build a flight of your own, in the Refly format |
-| [`dronerefly`](https://dronerefly.com/docs/cli/) | Convert logs from the command line |
-
-## Links
-
-- [The Refly format](https://dronerefly.com/docs/format/): [the channels](https://dronerefly.com/docs/format/channels/), [the computed values](https://dronerefly.com/docs/format/computed/) and [the rules to write a file](https://dronerefly.com/docs/format/writing/)
-- [Source and issues](https://github.com/dronerefly/dronerefly)
+[DroneRefly](https://github.com/dronerefly/dronerefly) is open source tools for the flight logs of every drone. See [all its packages](https://github.com/dronerefly/dronerefly#packages) and [the Refly format](https://dronerefly.com/docs/format/), with [its channels](https://dronerefly.com/docs/format/channels/), [its computed values](https://dronerefly.com/docs/format/computed/) and [the rules to write a file](https://dronerefly.com/docs/format/writing/).
 
 ## Contributing
 
@@ -114,4 +103,4 @@ The format's reference and the code go together. Tests check that every channel 
 
 ## License
 
-MIT
+dronerefly-model is available under the MIT license. See the [LICENSE](https://github.com/dronerefly/dronerefly/blob/main/LICENSE) file for more info.

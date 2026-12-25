@@ -142,13 +142,12 @@ Only this request leaves the page, not the log. [The guide](https://dronerefly.c
 - **Content Security Policy.** A page that has one needs `'wasm-unsafe-eval'` in its `script-src`.
 - **Errors.** They have a `code`: `unknown_format`, `damaged`, `unsupported_version`, `keychains_needed`, `keychains_failed`, `export_failed` or `freed`.
 
-## Links
+## Part of DroneRefly
 
-- [Documentation](https://dronerefly.com/docs/flight-log/) and [reference](https://dronerefly.com/docs/flight-log/reference/)
-- [`dronerefly-flight-log`](https://dronerefly.com/docs/flight-log/rust/), the same in Rust
-- [The Refly format](https://dronerefly.com/docs/format/)
-- [Source and issues](https://github.com/dronerefly/dronerefly)
+[DroneRefly](https://github.com/dronerefly/dronerefly) is open source tools for the flight logs of every drone. See [the documentation](https://dronerefly.com/docs/flight-log/), [the reference](https://dronerefly.com/docs/flight-log/reference/), [the same in Rust](https://dronerefly.com/docs/flight-log/rust/), [all its packages](https://github.com/dronerefly/dronerefly#packages) and [the Refly format](https://dronerefly.com/docs/format/).
 
 ## License
 
-MIT. The map of the time zones is © OpenStreetMap contributors, under the [ODbL](https://opendatacommons.org/licenses/odbl/). Not affiliated with or endorsed by the makers of the drones it reads.
+@dronerefly/flight-log is available under the MIT license. See the [LICENSE](https://github.com/dronerefly/dronerefly/blob/main/LICENSE) file for more info.
+
+Time zones © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, [ODbL](https://opendatacommons.org/licenses/odbl/).

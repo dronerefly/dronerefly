@@ -22,6 +22,8 @@ const PITCH: &str = "Replay your drone logs in 3D and understand everything they
 const REACH: &str = "Open source, nothing uploaded.";
 /// The makers are named for the logs the app reads
 const NOT_AFFILIATED: &str = "Not affiliated with DJI or any other drone maker.";
+/// Asked by the licence of the map in the app, with which the local time of a flight is found
+const TIME_ZONES: &str = "Time zones: © OpenStreetMap contributors, under the ODbL.";
 
 /// The content's width, between its margins
 const WIDTH: f32 = 480.0;
@@ -147,11 +149,13 @@ fn content(ui: &mut Ui, renderer: &str) {
             }
         });
     ui.add_space(14.0);
-    ui.label(
-        RichText::new(NOT_AFFILIATED)
-            .font(theme::body(12.0))
-            .color(theme::ink_3()),
-    );
+    for note in [TIME_ZONES, NOT_AFFILIATED] {
+        ui.label(
+            RichText::new(note)
+                .font(theme::body(12.0))
+                .color(theme::ink_3()),
+        );
+    }
 }
 
 /// The authors' names, without their emails: `Name <email>:Other` as Cargo gives them

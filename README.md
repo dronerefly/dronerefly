@@ -91,4 +91,4 @@ cargo xtask layers                      # each crate depends only on lower layer
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Not affiliated with or endorsed by DJI.
+DroneRefly is available under the MIT license. See the [LICENSE](LICENSE) file for more info.

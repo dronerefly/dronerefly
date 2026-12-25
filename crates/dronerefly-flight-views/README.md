@@ -87,21 +87,10 @@ A [`.refly`](https://dronerefly.com/docs/format/) holds a whole flight, with the
 - **Map tiles.** By default they come from Esri (satellite), OpenFreeMap (map, buildings) and Mapterhorn (relief), each under its own terms. `MapSources` takes yours, and `MapSources::none()` makes no request. The flight itself is sent nowhere, but the tiles asked tell where it was.
 - **Same egui.** Your app must use the same version of egui as this crate, with wgpu as its renderer: the map draws with it.
 
-## The DroneRefly crates
+## Part of DroneRefly
 
-| Crate | What it is for |
-|---|---|
-| [`dronerefly-flight-log`](https://dronerefly.com/docs/flight-log/rust/) | Read the logs of every drone, and write `.refly`, GPX, KML, GeoJSON and CSV |
-| [`dronerefly-flight-views`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-flight-views) | Show a flight in an egui app: the map in 3D, the charts, the instruments |
-| [`dronerefly-format`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-format) | Read and write `.refly` files alone |
-| [`dronerefly-model`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-model) | Build a flight of your own, in the Refly format |
-| [`dronerefly`](https://dronerefly.com/docs/cli/) | Convert logs from the command line |
-
-## Links
-
-- [The Refly format](https://dronerefly.com/docs/format/)
-- [Source and issues](https://github.com/dronerefly/dronerefly)
+[DroneRefly](https://github.com/dronerefly/dronerefly) is open source tools for the flight logs of every drone. See [all its packages](https://github.com/dronerefly/dronerefly#packages) and [the Refly format](https://dronerefly.com/docs/format/).
 
 ## License
 
-MIT. The fonts it draws with, Inter and Geist Mono, are under the SIL Open Font License.
+dronerefly-flight-views is available under the MIT license. See the [LICENSE](https://github.com/dronerefly/dronerefly/blob/main/LICENSE) file for more info.
