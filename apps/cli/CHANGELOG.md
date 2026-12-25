@@ -6,7 +6,7 @@ Changes of the `dronerefly` CLI, with `dronerefly-v*` tags. The one for DJI logs
 
 First version.
 
-- `dronerefly convert` writes logs as `.refly`, GPX, KML, GeoJSON or CSV, a folder at a time: `--compact` for a smaller `.refly`, `--no-serials` and `--no-images` to share a flight, `--channels`, `--rate` and `--stream` to choose what a CSV holds
+- `dronerefly convert` writes logs as `.refly`, GPX, KML, GeoJSON or CSV, a folder at a time: `--compact` for a smaller `.refly`, `--no-serials` and `--no-images` to share a flight, `--channels`, `--rate`, `--stream`, `--start` and `--end` to choose what a CSV holds
 - `dronerefly info` tells the aircraft, the time, the place and the totals of a flight, or a line of JSON a log with `--json`
 - `dronerefly images` writes the images a log holds, with their date and place
 - The logs of DJI, ArduPilot, PX4, Betaflight, INAV, Parrot, Autel, Litchi, Airdata, DroneDeploy and GUTMA, and `.refly` files

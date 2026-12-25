@@ -20,8 +20,9 @@ Writes a file of each format asked for each log: flight logs, or flight files (`
 | `--no-images` | Leaves out the [images](/docs/format/channels/#records) some DJI logs hold, in `refly`: to share a flight, or for a smaller file |
 | `--compact` | [Rounds](/docs/format/writing/#rounding) the values to the precision of the sensors, in `refly`: a smaller file, whose values are no longer the log's to the last digit |
 | `--channels <IDS>` | In CSV, only these [channels](/docs/format/channels/), in this order, by their ids |
-| `--rate <HZ>` | In CSV, the rows a second: `1`, `10` or `50`. `10` by default |
+| `--rate <HZ>` | In CSV, the rows a second: any number, as `1`, or `0.1` for one every ten seconds, up to those of the fastest stream. `10` by default |
 | `--stream <NAME>` | In CSV, a row per record of one [stream](/docs/format/file/#streams), as recorded, in place of rows at a rate. A flight that hasn't it is reported with the names of its streams |
+| `--start <SECONDS>`, `--end <SECONDS>` | In CSV, only the rows from one time of the flight to another, both included. Either alone is enough |
 
 Each file is named after its log, with the format's extension, and its path is printed on a line of the standard output. A
 file is never written over its log, nor over the file of another log of the same name.
@@ -29,6 +30,9 @@ file is never written over its log, nor over the file of another log of the same
 ```sh
 # The position and the battery, a row a second
 dronerefly convert flight.txt -t csv --channels latitude,longitude,height_above_takeoff,battery_charge_level --rate 1
+
+# The second minute of a flight
+dronerefly convert flight.txt -t csv --start 60 --end 120
 
 # A flight to share, without the serial numbers nor the images
 dronerefly convert flight.txt --no-serials --no-images -o shared.refly

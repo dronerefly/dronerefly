@@ -49,13 +49,22 @@ pub(crate) struct ConvertArgs {
     #[arg(long, value_name = "IDS", value_delimiter = ',', value_parser = channel)]
     channels: Option<Vec<Channel>>,
 
-    /// In CSV, the rows a second: 1, 10 or 50
-    #[arg(long, value_name = "HZ", default_value_t = 10, value_parser = rate, conflicts_with = "stream")]
-    rate: u16,
+    /// In CSV, the rows a second, up to those of the fastest stream: 1, or 0.1 for one every ten
+    /// seconds
+    #[arg(long, value_name = "HZ", default_value_t = 10.0, value_parser = rate, conflicts_with = "stream")]
+    rate: f64,
 
     /// In CSV, a row per record of this stream, as recorded, instead of rows at a rate
     #[arg(long, value_name = "NAME")]
     stream: Option<String>,
+
+    /// In CSV, only the rows from this time of the flight, in seconds, included
+    #[arg(long, value_name = "SECONDS", value_parser = seconds)]
+    start: Option<f64>,
+
+    /// In CSV, only the rows up to this time of the flight, in seconds, included
+    #[arg(long, value_name = "SECONDS", value_parser = seconds)]
+    end: Option<f64>,
 }
 
 fn format(id: &str) -> Result<Format, String> {
@@ -69,10 +78,17 @@ fn channel(id: &str) -> Result<Channel, String> {
     Channel::from_id(id).ok_or_else(|| format!("no channel `{id}`"))
 }
 
-fn rate(text: &str) -> Result<u16, String> {
-    match text.parse() {
-        Ok(rate @ (1 | 10 | 50)) => Ok(rate),
-        _ => Err("1, 10 or 50".into()),
+fn rate(text: &str) -> Result<f64, String> {
+    match text.parse::<f64>() {
+        Ok(rate) if rate.is_finite() && rate > 0.0 => Ok(rate),
+        _ => Err("a number above 0".into()),
+    }
+}
+
+fn seconds(text: &str) -> Result<f64, String> {
+    match text.parse::<f64>() {
+        Ok(t) if t.is_finite() && t >= 0.0 => Ok(t),
+        _ => Err("a number of seconds".into()),
     }
 }
 
@@ -85,6 +101,10 @@ enum Output {
 }
 
 pub(crate) fn run(args: &ConvertArgs) -> bool {
+    if matches!((args.start, args.end), (Some(start), Some(end)) if start > end) {
+        eprintln!("error: --start is after --end");
+        return false;
+    }
     let several = args.logs.paths.len() * args.to.len() > 1;
     let output = match &args.output {
         None => Output::Beside,
@@ -100,7 +120,7 @@ pub(crate) fn run(args: &ConvertArgs) -> bool {
     };
     let rows = match &args.stream {
         Some(stream) => Rows::Stream(stream.clone()),
-        None => Rows::Rate(f64::from(args.rate)),
+        None => Rows::Rate(args.rate),
     };
 
     let mut ok = true;
@@ -134,6 +154,8 @@ pub(crate) fn run(args: &ConvertArgs) -> bool {
                 name: args.name.clone(),
                 channels: args.channels.clone(),
                 rows: rows.clone(),
+                from: args.start,
+                to: args.end,
                 serials: !args.no_serials,
                 images: !args.no_images,
                 compact: args.compact,

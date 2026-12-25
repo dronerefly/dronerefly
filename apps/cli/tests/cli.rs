@@ -102,6 +102,38 @@ fn one_file_goes_to_the_standard_output() {
         csv.lines().count()
     );
 
+    // Any other rate: one every ten seconds
+    let rows = |rate| {
+        run(&[
+            "convert",
+            "-tcsv",
+            "--rate",
+            rate,
+            "-o-",
+            log.to_str().unwrap(),
+        ])
+    };
+    assert_eq!(text(&rows("0.1").stdout).lines().count(), 32);
+    assert!(!rows("0").status.success());
+
+    // A part of the flight, its times those of the whole
+    let part = |start, end| {
+        let span = ["--start", start, "--end", end];
+        run(&[
+            &["convert", "-tcsv", "--rate=1", "-o-", log.to_str().unwrap()][..],
+            &span,
+        ]
+        .concat())
+    };
+    let csv = text(&part("60", "62").stdout).to_owned();
+    let times: Vec<_> = csv
+        .lines()
+        .skip(1)
+        .filter_map(|row| row.split(',').next())
+        .collect();
+    assert_eq!(times, ["60.000", "61.000", "62.000"]);
+    assert!(!part("62", "60").status.success());
+
     let out = run(&["convert", "-t", "gpx,kml", "-o", "-", log.to_str().unwrap()]);
     assert!(!out.status.success());
 }
