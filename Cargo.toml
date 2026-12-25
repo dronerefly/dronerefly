@@ -43,7 +43,7 @@ keywords = ["dji", "drones", "uav", "flight-log", "viewer"]
 categories = ["aerospace::drones", "visualization"]
 
 [workspace.dependencies]
-dji-log-parser = "0.9"
+dji-log-parser = "0.10"
 dronerefly-model = { version = "0.1.0", path = "crates/dronerefly-model" }
 dronerefly-format = { version = "0.1.0", path = "crates/dronerefly-format", default-features = false }
 dronerefly-import = { version = "0.1.0", path = "crates/dronerefly-import" }
@@ -104,7 +104,3 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
-
-# Unreleased version of the parser, until its next release
-[patch.crates-io]
-dji-log-parser = { git = "https://github.com/dronerefly/dji-log-parser", rev = "5b84eff067ce5984ffb06b5234fba09937db5c9b" }
