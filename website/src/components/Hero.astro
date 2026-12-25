@@ -1,6 +1,7 @@
 ---
 import Timeline from "./Timeline.astro";
 import flights from "../data/flights.json";
+import { SYSTEMS } from "../data/systems";
 import { tour } from "../data/tour";
 
 const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, "0")}`;
@@ -59,6 +60,12 @@ const cameras = [
         <div class="mt-8 flex flex-wrap gap-3">
           <a href="https://app.dronerefly.com" class="inline-flex gap-1.5 h-12 items-center rounded-[3px] bg-white px-5 text-[15px] font-semibold text-chrome">Try in browser<svg viewBox="0 0 16 16" class="size-[1em]" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" /></svg></a>
         </div>
+        <p class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-white/65">
+          <span class="flex gap-2 max-[359px]:hidden" aria-hidden="true">
+            {SYSTEMS.map(({ icon }) => <svg viewBox="0 0 24 24" class="size-3.5" fill="currentColor"><path d={icon} /></svg>)}
+          </span>
+          Soon on macOS, Windows and Linux
+        </p>
       </div>
       <dl class="hidden gap-7 rounded-[3px] border border-white/10 bg-black/50 px-5 py-3.5 lg:flex">
         <div><dt class="caps text-[10px] text-white/60">Height</dt><dd class="mt-1 font-mono text-xl tabular-nums" data-hud="height">— m</dd></div>

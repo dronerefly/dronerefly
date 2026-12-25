@@ -1,3 +1,8 @@
+---
+import { DISCORD } from "../data/links";
+import { SYSTEMS } from "../data/systems";
+---
+
 <section class="mx-auto max-w-page px-5 pt-40 text-center md:px-8 md:pt-52">
   <p class="title text-4xl leading-[1.05] md:text-[64px]">Every flight deserves<br />to be flown twice.</p>
 </section>
@@ -6,4 +11,21 @@
   <h2 class="title text-5xl md:text-[56px]">Try DroneRefly.</h2>
   <p class="mt-4 text-[17px] text-white/70">Right in your browser. Nothing to install, nothing uploaded.</p>
   <a href="https://app.dronerefly.com" class="mt-10 inline-flex gap-1.5 h-13 items-center justify-center rounded-[3px] bg-white px-8 font-semibold text-chrome">Try in browser<svg viewBox="0 0 16 16" class="size-[1em]" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" /></svg></a>
+
+  <!-- The desktop app, not out yet: names, not buttons, until there is something to download -->
+  <div class="mx-auto mt-20 max-w-[640px] border-t border-white/10 pt-12">
+    <h3 class="text-xl font-semibold">Soon on your desktop.</h3>
+    <p class="mt-2 text-[15px] text-white/70">The same app, in a window of its own. Free and open source too.</p>
+    <ul class="mt-8 grid grid-cols-3 gap-px border border-white/12 bg-white/12">
+      {
+        SYSTEMS.map(({ name, icon }) => (
+          <li class="flex flex-col items-center gap-3 bg-chrome py-6 text-[13px] font-medium text-white/75">
+            <svg viewBox="0 0 24 24" class="size-6" fill="currentColor" aria-hidden="true"><path d={icon} /></svg>
+            {name}
+          </li>
+        ))
+      }
+    </ul>
+    <a href={DISCORD} target="_blank" rel="noopener" class="mt-6 inline-flex items-center gap-1.5 text-[13px] font-medium text-white/75 hover:text-white">Hear about it on Discord<svg viewBox="0 0 16 16" class="size-[1em]" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" /></svg></a>
+  </div>
 </section>
