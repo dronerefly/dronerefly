@@ -9,9 +9,12 @@ let ready;
 /** Loads the wasm the first time, then starts a viewer. Rejects with "no_gpu" where it can't draw. */
 export async function createViewer(options = {}) {
   const { assets, ...settings } = options;
-  const folder = assets ? new URL(assets.endsWith("/") ? assets : `${assets}/`, location.href) : new URL("./wasm/", import.meta.url);
   if (!ready) {
-    ready = compile(new URL("dronerefly_flight_views_js_bg.wasm", folder)).then(async (module) => {
+    // The whole path in one text: bundlers find the file by it, and put it with the page's
+    const url = assets
+      ? new URL("dronerefly_flight_views_js_bg.wasm", new URL(assets.endsWith("/") ? assets : `${assets}/`, location.href))
+      : new URL("./wasm/dronerefly_flight_views_js_bg.wasm", import.meta.url);
+    ready = compile(url).then(async (module) => {
       await init({ module_or_path: module });
       decodeInWorkers(module);
     });

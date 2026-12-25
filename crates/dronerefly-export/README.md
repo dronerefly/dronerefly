@@ -8,7 +8,7 @@ The files a flight is written to: [`.refly`](https://dronerefly.com/docs/format/
 [`dronerefly-flight-log`](https://dronerefly.com/docs/flight-log/rust/) has these exports: use this crate alone for flights you build with [`dronerefly-model`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-model).
 
 ```sh
-cargo add dronerefly-export
+cargo add dronerefly-export dronerefly-model
 ```
 
 ## Quick start

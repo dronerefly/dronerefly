@@ -58,7 +58,7 @@ export const SECTIONS: Section[] = [
           { href: "/docs/flight-log/values/", label: "Frames and series" },
           { href: "/docs/flight-log/exports/", label: "Exports" },
           { href: "/docs/flight-log/dji/", label: "Encrypted DJI logs" },
-          { href: "/docs/flight-log/environments/", label: "Workers and Node" },
+          { href: "/docs/flight-log/environments/", label: "Workers, Node and Vite" },
           { href: "/docs/flight-log/rust/", label: "In Rust" },
         ],
       },

@@ -13,7 +13,7 @@ The views of a drone flight log viewer as [egui](https://github.com/emilk/egui) 
 - **Also in JavaScript**: [`@dronerefly/flight-views`](https://dronerefly.com/docs/flight-views/).
 
 ```sh
-cargo add dronerefly-flight-views dronerefly-flight-log
+cargo add dronerefly-flight-views dronerefly-flight-log egui@0.38 egui-wgpu@0.38
 ```
 
 ## Quick start

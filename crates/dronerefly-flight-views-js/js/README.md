@@ -70,6 +70,7 @@ await viewer.open(await (await fetch("/flights/42.refly")).arrayBuffer());
 - **Map tiles.** By default they come from Esri (satellite), OpenFreeMap (map, buildings) and Mapterhorn (relief), each under its own terms. Give yours in `tiles`; `null` makes no request. The flight itself is sent nowhere, but the tiles asked tell where it was.
 - **Backend.** `backend: "webgl"` asks for WebGL where a browser draws badly with WebGPU.
 - **Content Security Policy.** A page that has one needs `'wasm-unsafe-eval'` in its `script-src`.
+- **Vite 7 and before.** Its development server doesn't find the WebAssembly of a package: [one setting](https://dronerefly.com/docs/flight-log/environments/#vite) solves it. Vite 8 needs nothing.
 
 ## Part of DroneRefly
 

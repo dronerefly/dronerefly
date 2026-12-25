@@ -132,6 +132,10 @@ fn files(flight: &Flight, log: &[u8]) -> Result<(), Error> {
 
 DJI encrypts its logs since version 13. With the feature `dji-api`, their keys are fetched with your key of the [DJI developer program](https://developer.dji.com/):
 
+```sh
+cargo add dronerefly-flight-log --features dji-api
+```
+
 ```rust,no_run
 use dronerefly_flight_log::{open_with, DjiApi, Error, Flight, OpenOptions};
 

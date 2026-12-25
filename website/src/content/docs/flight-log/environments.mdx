@@ -1,6 +1,6 @@
 ---
-title: Workers and Node
-description: Flights read in a worker, in Node, and under a Content Security Policy.
+title: Workers, Node and Vite
+description: Flights read in a worker, in Node, with Vite, and under a Content Security Policy.
 ---
 
 ## In a worker
@@ -43,6 +43,20 @@ await writeFile("flight.gpx", flight.export("gpx"));
 ```
 
 In Node, `timeZones` is a path.
+
+## Vite
+
+Vite 8 needs no setting. The development server of Vite 7 and before moves the JavaScript of a package without its WebAssembly, which
+then isn't found: `CompileError: expected magic word 00 61 73 6d`. Leave these packages where they are:
+
+```js
+// vite.config.js
+export default {
+  optimizeDeps: { exclude: ["@dronerefly/flight-log", "@dronerefly/flight-views"] },
+};
+```
+
+The built site is right in every case.
 
 ## Content Security Policy
 

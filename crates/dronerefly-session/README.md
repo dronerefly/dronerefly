@@ -7,7 +7,7 @@ A flight being replayed, without its display: the open flight, its clock, and th
 - **No display, no files.** The host reads the files and gives their bytes. `flight_open` takes a [`.refly`](https://dronerefly.com/docs/format/).
 
 ```sh
-cargo add dronerefly-session
+cargo add dronerefly-session dronerefly-model serde_json
 ```
 
 ## Quick start

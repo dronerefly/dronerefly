@@ -140,6 +140,7 @@ Only this request leaves the page, not the log. [The guide](https://dronerefly.c
 - **Workers.** A long log takes a moment to read: [do it in a worker](https://dronerefly.com/docs/flight-log/environments/) to keep the page responsive.
 - **Memory.** A flight is freed once nothing holds it. `flight.free()` frees it now, for a page that reads many.
 - **Content Security Policy.** A page that has one needs `'wasm-unsafe-eval'` in its `script-src`.
+- **Vite 7 and before.** Its development server doesn't find the WebAssembly of a package: [one setting](https://dronerefly.com/docs/flight-log/environments/#vite) solves it. Vite 8 needs nothing.
 - **Errors.** They have a `code`: `unknown_format`, `damaged`, `unsupported_version`, `keychains_needed`, `keychains_failed`, `export_failed` or `freed`.
 
 ## Part of DroneRefly
