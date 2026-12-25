@@ -14,7 +14,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 
 mod airframe;
@@ -84,7 +84,7 @@ struct Readme;
 pub struct Flight {
     pub meta: LogMeta,
     /// Date and time of the flight's time 0, its first record; none in the logs without any date
-    pub start: Option<DateTime<Utc>>,
+    pub start: Option<Timestamp>,
     streams: Streams,
     /// The channels the log doesn't have, worked out from the others
     computed: BTreeSet<Channel>,
@@ -106,7 +106,7 @@ pub struct Flight {
 pub struct FlightData {
     pub meta: LogMeta,
     /// Date and time of the time 0 of the streams
-    pub start: Option<DateTime<Utc>>,
+    pub start: Option<Timestamp>,
     pub streams: Vec<Stream>,
 }
 
@@ -114,7 +114,7 @@ pub struct FlightData {
 /// `frames`, a stream per state, and the streams of its events and traffic
 #[derive(Debug, Clone, Default)]
 pub struct FrameData {
-    pub start: Option<DateTime<Utc>>,
+    pub start: Option<Timestamp>,
     /// Seconds of each frame
     pub t: Vec<f64>,
     /// One value per frame each
@@ -489,8 +489,8 @@ impl Flight {
     }
 
     /// Date and time of a time of the flight
-    pub fn date_time(&self, t: f64) -> Option<DateTime<Utc>> {
-        Some(self.start? + seconds(t))
+    pub fn date_time(&self, t: f64) -> Option<Timestamp> {
+        self.start?.checked_add(seconds(t)).ok()
     }
 
     /// The last report of the aircraft around at or before `t`, while it holds ([`TRAFFIC_HOLD`])
@@ -683,8 +683,8 @@ impl Flight {
     }
 }
 
-fn seconds(t: f64) -> TimeDelta {
-    TimeDelta::microseconds((t * 1e6).round() as i64)
+fn seconds(t: f64) -> SignedDuration {
+    SignedDuration::from_micros((t * 1e6).round() as i64)
 }
 
 /// Moves the times of all the streams
@@ -879,11 +879,11 @@ mod tests {
 
     #[test]
     fn time_0_is_the_first_record_of_any_stream() {
-        let start = DateTime::parse_from_rfc3339("2026-12-19T10:00:00Z").unwrap();
+        let start = "2026-12-19T10:00:00Z".parse().unwrap();
         let mut data = FlightData::from_frames(
             LogMeta::default(),
             FrameData {
-                start: Some(start.into()),
+                start: Some(start),
                 t: vec![2.0, 3.0],
                 series: BTreeMap::from([(Channel::WindSpeed, Values::F32(vec![1.0, 2.0]))]),
                 ..FrameData::default()
@@ -896,8 +896,8 @@ mod tests {
         assert_eq!(log.timeline(Channel::WindSpeed).unwrap().t, [0.5, 1.5]);
         assert_eq!(log.end(), 1.5);
         assert_eq!(log.summary.duration, 1.5);
-        let start = log.start.unwrap().to_rfc3339();
-        assert_eq!(start, "2026-12-19T10:00:01.500+00:00");
+        let start = log.start.unwrap().to_string();
+        assert_eq!(start, "2026-12-19T10:00:01.5Z");
     }
 
     #[test]

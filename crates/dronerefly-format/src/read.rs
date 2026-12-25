@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use chrono::{DateTime, Utc};
 use dronerefly_model::{
     lenient, Channel, ChannelKind, Field, Flight, FlightData, LogMeta, Records, StateCategory,
     StateValue, States, Stream, Summary, Values,
 };
+use jiff::Timestamp;
 use parquet::basic::{Compression, ConvertedType, LogicalType, Type as Physical};
 use parquet::column::reader::get_typed_column_reader;
 use parquet::data_type::{ByteArrayType, DataType, DoubleType, FloatType, Int32Type, Int64Type};
@@ -39,7 +39,7 @@ pub struct Header {
     pub version: (u16, u16),
     /// The records of all its streams
     pub rows: usize,
-    pub start: Option<DateTime<Utc>>,
+    pub start: Option<Timestamp>,
     pub meta: LogMeta,
     /// As its writer worked it out: ours may differ, see [`read`]
     pub summary: Summary,
@@ -294,7 +294,7 @@ impl File {
         Ok(entries.filter_map(read).collect())
     }
 
-    fn start(&self) -> Result<Option<DateTime<Utc>>, FileError> {
+    fn start(&self) -> Result<Option<Timestamp>, FileError> {
         self.entry(footer::START)
             .map(|start| start.parse().map_err(|_| invalid("its date can't be read")))
             .transpose()

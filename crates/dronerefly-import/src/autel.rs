@@ -11,12 +11,13 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Datelike, Utc};
 use dronerefly_model::{
     Aircraft, Angle, Axis, BatteryChannel, BatteryId, BatteryInfo, Channel, Event, EventKind,
     EventOrigin, Flight, FlightData, Link, LogMeta, RecordedBy, Reported, Severity, Source,
     StateValue, States, Stick, Stream, Values,
 };
+use jiff::tz::Offset;
+use jiff::Timestamp;
 
 use crate::sticks::{correlation, left_follows};
 use crate::table::{headings, insert, negated, on_ground, volts, without_zeros};
@@ -97,9 +98,11 @@ impl Importer for AutelImporter {
 }
 
 /// The date the times count from, none of an app that didn't know it
-fn start(header: &Header) -> Option<DateTime<Utc>> {
-    let date = DateTime::from_timestamp_millis(i64::try_from(header.start).ok()?)?;
-    (2010..2100).contains(&date.year()).then_some(date)
+fn start(header: &Header) -> Option<Timestamp> {
+    let date = Timestamp::from_millisecond(i64::try_from(header.start).ok()?).ok()?;
+    (2010..2100)
+        .contains(&Offset::UTC.to_datetime(date).year())
+        .then_some(date)
 }
 
 fn meta(log: &Log, importer: &dyn Importer) -> LogMeta {

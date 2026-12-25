@@ -21,13 +21,13 @@ mod ulog;
 
 use std::collections::{BTreeMap, HashMap};
 
-use chrono::{DateTime, TimeDelta, Utc};
 use dronerefly_model::{
     Aircraft, Airframe, Angle, Axis, BatteryChannel, BatteryId, BodyAxis, Channel, EkfTest, Event,
     EventKind, EventOrigin, Flag, Flight, FlightData, Link, LogMeta, RecordedBy, Severity, Source,
     StateCategory, StateValue, States, Stick, Stream, Traffic, TrafficId, TrafficReport,
     TrafficSource, Values,
 };
+use jiff::{SignedDuration, Timestamp};
 
 use crate::table::{headings, insert, on_ground, ratios, winds};
 use crate::tracks::{self, Track};
@@ -523,20 +523,20 @@ impl<'a> Reading<'a> {
 
     /// The date of the start of the flight, from the GPS's time. Many records tell it: their
     /// middle holds against a wrong one
-    fn date(&self) -> Option<DateTime<Utc>> {
+    fn date(&self) -> Option<Timestamp> {
         let gps = ["vehicle_gps_position", "sensor_gps"];
         let dates = gps
             .iter()
             .map(|name| self.track(name, "time_utc_usec", Some("time_utc_usec")));
         let dates = dates.into_iter().find(|dates| !dates.is_empty())?;
         // Before 2010, the GPS doesn't know the date yet
-        let known = DateTime::from_timestamp(1_262_304_000, 0)?;
+        let known = Timestamp::from_second(1_262_304_000).ok()?;
         let mut starts: Vec<_> = dates
             .iter()
             .filter_map(|&(t, micros)| {
-                let date = DateTime::from_timestamp_micros(micros as i64)?;
-                let start = date - TimeDelta::microseconds((t * 1e6).round() as i64);
-                (date > known).then_some(start)
+                let date = Timestamp::from_microsecond(micros as i64).ok()?;
+                let since = SignedDuration::from_micros((t * 1e6).round() as i64);
+                date.checked_sub(since).ok().filter(|_| date > known)
             })
             .collect();
         starts.sort_unstable();

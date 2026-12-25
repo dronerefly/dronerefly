@@ -327,7 +327,7 @@ impl ViewerApp {
                 match flight.summary.start {
                     Some(start) => {
                         let start = flight.meta.local_time(start);
-                        format!("{name} — {}", start.format("%Y-%m-%d %H:%M"))
+                        format!("{name} — {}", start.strftime("%Y-%m-%d %H:%M"))
                     }
                     None => name,
                 }

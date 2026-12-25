@@ -335,7 +335,7 @@ fn the_aircraft_its_states_and_its_media_are_told() {
     assert_eq!(battery.cycle_count, Some(42));
     assert_eq!(battery.full_capacity, Some(7100));
     let start = flight.start.unwrap();
-    assert_eq!(start.to_rfc3339(), "2024-06-01T10:00:00+00:00");
+    assert_eq!(start.to_string(), "2024-06-01T10:00:00Z");
 
     let state = |channel, t| flight.state_at(channel, t).unwrap().label.clone();
     assert_eq!(state(Channel::OnGround, 0.0), "On ground");

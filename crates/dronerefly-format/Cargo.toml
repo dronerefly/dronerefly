@@ -21,8 +21,8 @@ write = []
 
 [dependencies]
 bytes.workspace = true
-chrono.workspace = true
 dronerefly-model.workspace = true
+jiff.workspace = true
 parquet.workspace = true
 serde = { workspace = true, features = ["derive"] }
 # Numbers read back to the last bit

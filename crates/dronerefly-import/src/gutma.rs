@@ -9,15 +9,15 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use chrono::TimeDelta;
 use dronerefly_model::{
     Aircraft, App, Axis, BatteryChannel, BatteryId, BatteryInfo, Channel, Device, Event, EventKind,
     EventOrigin, Flight, FlightData, FrameData, LogMeta, Severity, Source, StateValue, States,
     Timeline, Values,
 };
+use jiff::SignedDuration;
 use serde_json::Value;
 
-use crate::table::{insert, json_row, negated, on_ground, utc_offset, volts, zoned_date, Table};
+use crate::table::{insert, json_row, negated, on_ground, volts, zoned_date, Table};
 use crate::{Confidence, ImportContext, ImportError, Importer, Needs, IMPORTER};
 
 pub struct GutmaImporter;
@@ -66,13 +66,13 @@ impl Importer for GutmaImporter {
         let (_, timeline) = table.timeline();
         let first = table.times()[0] / 1000.0;
         let date = logging["logging_start_dtg"].as_str().and_then(zoned_date);
-        let start =
-            date.map(|date| date.to_utc() + TimeDelta::milliseconds((first * 1000.0) as i64));
+        let since = SignedDuration::from_millis((first * 1000.0) as i64);
+        let start = date.and_then(|(date, _)| date.checked_add(since).ok());
         // "event" in the first version of the format
         let marks = list("events").or_else(|| list("event"));
         let marks = Marks::read(marks.map_or(&[], Vec::as_slice), first, &timeline);
         let meta = LogMeta {
-            utc_offset: date.as_ref().and_then(utc_offset),
+            utc_offset: date.and_then(|(_, offset)| offset),
             ..meta(message, self)
         };
         let frames = FrameData {
@@ -511,7 +511,7 @@ mod tests {
         assert!(values(CURRENT)[0].is_nan());
         assert!(values(CHARGE)[0].is_nan());
         let start = flight.start.unwrap();
-        assert_eq!(start.to_rfc3339(), "2020-06-01T08:15:00+00:00");
+        assert_eq!(start.to_string(), "2020-06-01T08:15:00Z");
         assert_eq!(flight.meta.utc_offset, Some(7200));
     }
 
@@ -614,7 +614,7 @@ mod tests {
         assert_eq!(flight.main_timeline().unwrap().t, [0.0, 0.5]);
         assert_eq!(flight.value_at(Channel::HorizontalSpeed, 0.5), Some(2.0));
         let start = flight.start.unwrap();
-        assert_eq!(start.to_rfc3339(), "2017-05-16T13:19:25.750+00:00");
+        assert_eq!(start.to_string(), "2017-05-16T13:19:25.75Z");
         let app = flight.meta.app.as_ref().unwrap();
         assert_eq!(app.name.as_deref(), Some("eMotion"));
     }

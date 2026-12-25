@@ -7,7 +7,6 @@
 
 use std::borrow::Cow;
 
-use chrono::{DateTime, Utc};
 use dronerefly_model::Flight;
 use jiff::tz::TimeZoneDatabase;
 use jiff::Timestamp;
@@ -47,17 +46,16 @@ impl TimeZones {
     }
 
     /// Seconds the local time is ahead of UTC at a position and a date
-    pub fn utc_offset(&self, latitude: f64, longitude: f64, at: DateTime<Utc>) -> Option<i32> {
+    pub fn utc_offset(&self, latitude: f64, longitude: f64, at: Timestamp) -> Option<i32> {
         let zone = self.map.get_tz_name(longitude, latitude);
         let zone = self.rules.get(zone).ok()?;
-        let at = Timestamp::from_second(at.timestamp()).ok()?;
         Some(zone.to_offset(at).seconds())
     }
 }
 
 /// Where and when to find the local time of a flight: none when its log tells it, or when it has
 /// no position or no date
-fn unknown(flight: &Flight) -> Option<(f64, f64, DateTime<Utc>)> {
+fn unknown(flight: &Flight) -> Option<(f64, f64, Timestamp)> {
     if flight.meta.utc_offset.is_some() {
         return None;
     }

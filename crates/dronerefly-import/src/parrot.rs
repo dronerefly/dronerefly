@@ -9,16 +9,16 @@
 
 use std::collections::BTreeMap;
 
-use chrono::TimeDelta;
 use dronerefly_model::{
     Aircraft, Angle, App, Axis, BatteryChannel, BatteryId, Channel, ChannelKind, Event, EventKind,
     EventOrigin, Flag, Flight, FlightData, FrameData, LogMeta, RecordedBy, Severity, Source,
     StateCategory, StateValue, States, Timeline, Values,
 };
+use jiff::SignedDuration;
 use serde_json::Value;
 
 use crate::table::{
-    headings, insert, json_row, negated, on_ground, utc_offset, without_zeros, zoned_date, Table,
+    headings, insert, json_row, negated, on_ground, without_zeros, zoned_date, Table,
 };
 use crate::{Confidence, ImportContext, ImportError, Importer, Needs, IMPORTER};
 
@@ -72,13 +72,13 @@ impl Importer for ParrotImporter {
 
         let (_, timeline) = table.timeline();
         let date = about["date"].as_str().and_then(zoned_date);
-        let first = table.times()[0];
+        let first = SignedDuration::from_millis(table.times()[0] as i64);
         let meta = LogMeta {
-            utc_offset: date.as_ref().and_then(utc_offset),
+            utc_offset: date.and_then(|(_, offset)| offset),
             ..meta(&about, self)
         };
         let frames = FrameData {
-            start: date.map(|date| date.to_utc() + TimeDelta::milliseconds(first as i64)),
+            start: date.and_then(|(date, _)| date.checked_add(first).ok()),
             series: series(&table),
             states: states(&table, &timeline.t),
             events: events(&table, &timeline),
@@ -502,7 +502,7 @@ mod tests {
         assert_eq!(at(Channel::VerticalSpeed, 1.5), 2.0);
         assert!((at(Channel::Attitude(Angle::Yaw), 1.5) - 274.056).abs() < 0.01);
         let start = flight.start.unwrap();
-        assert_eq!(start.to_rfc3339(), "2020-06-01T08:15:01+00:00");
+        assert_eq!(start.to_string(), "2020-06-01T08:15:01Z");
         assert_eq!(flight.meta.utc_offset, Some(7200));
     }
 

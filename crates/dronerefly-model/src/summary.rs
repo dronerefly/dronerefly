@@ -1,6 +1,6 @@
 //! The catalog row of a flight, computed from the model.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::build::Streams;
@@ -10,8 +10,8 @@ use crate::{BatteryChannel, BatteryId, Channel, EventKind, Flight, Phase, Severi
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Summary {
-    pub start: Option<DateTime<Utc>>,
-    pub end: Option<DateTime<Utc>>,
+    pub start: Option<Timestamp>,
+    pub end: Option<Timestamp>,
     /// Seconds from the first to the last record
     pub duration: f64,
     /// Seconds in the air, none when the log can't tell

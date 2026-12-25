@@ -149,8 +149,7 @@ pub fn write(flight: &Flight) -> Result<Vec<u8>, FileError> {
         entries.push((footer::STREAMS, serde_json::to_string(&streams)?));
     }
     if let Some(start) = flight.start {
-        let start = start.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
-        entries.push((footer::START, start));
+        entries.push((footer::START, start.to_string()));
     }
     file.write(&layout, entries)
 }

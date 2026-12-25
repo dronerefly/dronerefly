@@ -17,12 +17,14 @@ mod tuning;
 
 use std::collections::{BTreeMap, HashMap};
 
-use chrono::{DateTime, TimeDelta, Utc};
 use dronerefly_model::{
     Aircraft, Airframe, Angle, Axis, BatteryChannel, BatteryId, BodyAxis, Channel, EkfTest, Event,
     EventKind, EventOrigin, Flag, Flight, FlightData, Link, LogMeta, RecordedBy, Severity, Source,
     StateCategory, StateValue, States, Stick, Stream, Values,
 };
+use jiff::civil;
+use jiff::tz::Offset;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::table::{headings, insert, on_ground, ratios};
 use crate::tracks::{self, Track};
@@ -345,19 +347,21 @@ impl<'a> Reading<'a> {
 
     /// The date of the start of the flight, from the GPS's time: weeks since 6 January 1980, then
     /// milliseconds in the week. Many records tell it: their middle holds against a wrong one
-    fn date(&self) -> Option<DateTime<Utc>> {
+    fn date(&self) -> Option<Timestamp> {
         let gps = self.get("GPS")?;
         let (weeks, millis) = (gps.numbers("GWk")?, gps.numbers("GMS")?);
         let status = gps.numbers("Status")?;
         let rows = self.rows("GPS", |_, row| status[row] >= 3.0 && weeks[row] > 0.0);
-        let epoch = DateTime::from_timestamp(315_964_800, 0)?;
+        let epoch = Timestamp::from_second(315_964_800).ok()?;
         let mut starts: Vec<_> = rows
             .iter()
-            .map(|&(t, row)| {
+            .filter_map(|&(t, row)| {
                 let gps_ms = weeks[row] * 604_800_000.0 + millis[row];
-                let date = epoch + TimeDelta::milliseconds(gps_ms as i64);
-                let utc = date - TimeDelta::seconds(leap_seconds(date));
-                utc - TimeDelta::milliseconds((t * 1000.0).round() as i64)
+                let date = epoch.checked_add(SignedDuration::from_millis(gps_ms as i64));
+                let date = date.ok()?;
+                let since = SignedDuration::from_millis((t * 1000.0).round() as i64);
+                let leap = SignedDuration::from_secs(leap_seconds(date));
+                date.checked_sub(leap).ok()?.checked_sub(since).ok()
             })
             .collect();
         starts.sort_unstable();
@@ -1193,14 +1197,9 @@ fn severity(message: &str) -> Severity {
 }
 
 /// Seconds the GPS's time is ahead of UTC at a date
-fn leap_seconds(date: DateTime<Utc>) -> i64 {
-    let since = |year, month| {
-        date >= chrono::NaiveDate::from_ymd_opt(year, month, 1)
-            .unwrap()
-            .and_hms_opt(0, 0, 0)
-            .unwrap()
-            .and_utc()
-    };
+fn leap_seconds(date: Timestamp) -> i64 {
+    let date = Offset::UTC.to_datetime(date).date();
+    let since = |year, month| date >= civil::date(year, month, 1);
     match () {
         _ if since(2017, 1) => 18,
         _ if since(2015, 7) => 17,
@@ -1731,7 +1730,7 @@ mod tests {
         assert_eq!(at(Channel::Attitude(Angle::Pitch), 5.0), -5.0);
         assert_eq!(at(Channel::GnssSatellites, 5.0), 12.0);
         let start = flight.start.unwrap();
-        assert_eq!(start.to_rfc3339(), "2025-03-03T12:00:00+00:00");
+        assert_eq!(start.to_string(), "2025-03-03T12:00:00Z");
     }
 
     #[test]

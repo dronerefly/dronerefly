@@ -3,7 +3,6 @@
 
 use std::fmt::Write;
 
-use chrono::SecondsFormat;
 use dronerefly_model::{Axis, Channel, Flight};
 
 /// The GPX document of the positions of the flight
@@ -22,11 +21,7 @@ pub fn gpx(flight: &Flight, name: &str) -> String {
             point.altitude.unwrap_or(0.0) as f32
         );
         if let Some(time) = flight.date_time(point.t) {
-            let _ = write!(
-                points,
-                "<time>{}</time>",
-                time.to_rfc3339_opts(SecondsFormat::Millis, true)
-            );
+            let _ = write!(points, "<time>{time:.3}</time>");
         }
         // Speed over the ground, in the Garmin extension: GPX 1.1 has no speed; at the time of the
         // position, its stream may be another

@@ -146,8 +146,8 @@ fn meta(table: &Table, importer: &dyn Importer) -> LogMeta {
 /// written a moment apart
 fn utc_offset(table: &Table) -> Option<i32> {
     let mut dates = table.texts("datetime")?.zip(table.texts("datetime_local")?);
-    let ahead = dates.find_map(|(utc, local)| Some(date(local)? - date(utc)?))?;
-    let quarters = (ahead.num_seconds() as f64 / 900.0).round() as i32;
+    let ahead = dates.find_map(|(utc, local)| Some(date(local)?.duration_since(date(utc)?)))?;
+    let quarters = (ahead.as_secs() as f64 / 900.0).round() as i32;
     Some(quarters * 900)
 }
 
@@ -466,8 +466,8 @@ mod tests {
         );
         assert_eq!(meta.utc_offset, Some(19_800));
         assert_eq!(
-            flight.summary.start.unwrap().to_rfc3339(),
-            "2024-06-01T10:00:00.250+00:00"
+            flight.summary.start.unwrap().to_string(),
+            "2024-06-01T10:00:00.25Z"
         );
     }
 

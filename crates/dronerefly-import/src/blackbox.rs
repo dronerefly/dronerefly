@@ -21,12 +21,12 @@ mod tuning;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use chrono::{DateTime, Utc};
 use dronerefly_model::{
     Aircraft, Angle, Axis, BatteryChannel, BatteryId, Channel, Event, EventKind, EventOrigin,
     Flight, FlightData, Link, LogMeta, RecordedBy, Severity, Source, StateValue, States, Stick,
     Stream,
 };
+use jiff::{SignedDuration, Timestamp};
 
 use crate::table::{headings, insert};
 use crate::tracks::{self, Track};
@@ -143,7 +143,7 @@ struct Piece {
     revision: Option<String>,
     craft: Option<String>,
     /// When the log started, if the flight controller knew the time
-    started: Option<DateTime<Utc>>,
+    started: Option<Timestamp>,
     start: f64,
     end: f64,
 
@@ -499,10 +499,9 @@ fn lost_leaps(fixes: &mut [Fix]) {
 
 /// When a log started, if the flight controller knew the time: the GPS sets it, else it starts
 /// at year 0
-fn start_date(header: &Header) -> Option<DateTime<Utc>> {
-    let date = DateTime::parse_from_rfc3339(header.get("Log start datetime")?).ok()?;
-    let date = date.with_timezone(&Utc);
-    (date.timestamp() > 946_684_800).then_some(date)
+fn start_date(header: &Header) -> Option<Timestamp> {
+    let date: Timestamp = header.get("Log start datetime")?.parse().ok()?;
+    (date.as_second() > 946_684_800).then_some(date)
 }
 
 /// The logs of one flight, one after the other on the flight controller's clock
@@ -594,10 +593,11 @@ impl Joined {
         values.flat_map(|values| values.iter().copied()).collect()
     }
 
-    fn date(&self) -> Option<DateTime<Utc>> {
+    fn date(&self) -> Option<Timestamp> {
         let piece = self.pieces.iter().find(|piece| piece.started.is_some())?;
         let since = piece.start - self.start;
-        Some(piece.started? - chrono::TimeDelta::milliseconds((since * 1000.0).round() as i64))
+        let since = SignedDuration::from_millis((since * 1000.0).round() as i64);
+        piece.started?.checked_sub(since).ok()
     }
 
     fn meta(&self, importer: &dyn Importer) -> LogMeta {
@@ -1092,8 +1092,8 @@ mod tests {
         assert_eq!(records(Channel::Attitude(Angle::Roll)), 1500);
         assert_eq!(records(Channel::Latitude), 150);
         assert_eq!(
-            log.date_time(0.0).unwrap().to_rfc3339(),
-            "2025-06-01T10:00:00+00:00"
+            log.date_time(0.0).unwrap().to_string(),
+            "2025-06-01T10:00:00Z"
         );
         assert_eq!(log.meta.aircraft.name.as_deref(), Some("Test"));
         assert_eq!(log.meta.aircraft.model, None);

@@ -2,8 +2,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use chrono::{DateTime, NaiveDateTime, TimeDelta, Utc};
 use dronerefly_model::{Channel, Quantity, StateCategory, StateValue, Timeline, Values};
+use jiff::civil::DateTime;
+#[cfg(any(feature = "gutma", feature = "parrot"))]
+use jiff::fmt::temporal::Pieces;
+use jiff::tz::Offset;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::ImportError;
 
@@ -86,7 +90,7 @@ impl Table {
         let elapsed = self.numbers("elapsed time");
         let seconds = elapsed.map(|v| v.into_iter().map(|v| v * 1000.0).collect());
         let dated = || {
-            let millis = |text| date(text).map(|date| date.and_utc().timestamp_millis() as f64);
+            let millis = |text| date(text).map(|date| date.as_millisecond() as f64);
             let dates = self.texts("datetime")?;
             Some(dates.map(|text| millis(text).unwrap_or(f64::NAN)).collect())
         };
@@ -140,7 +144,7 @@ impl Table {
     }
 
     /// The date the times start, and the times from 0
-    pub(crate) fn timeline(&self) -> (Option<DateTime<Utc>>, Timeline) {
+    pub(crate) fn timeline(&self) -> (Option<Timestamp>, Timeline) {
         let mut ms = self.times();
         // Some flights start later than 0: their times count from when the aircraft was turned on
         let first = ms.first().copied().unwrap_or_default();
@@ -151,7 +155,8 @@ impl Table {
         let mut starts: Vec<_> = dates
             .zip(&ms)
             .filter_map(|(text, ms)| {
-                Some(date(text)?.and_utc() - TimeDelta::milliseconds(*ms as i64))
+                let since = SignedDuration::from_millis(*ms as i64);
+                date(text)?.checked_sub(since).ok()
             })
             .collect();
         starts.sort_unstable();
@@ -184,11 +189,12 @@ impl Table {
     }
 }
 
-/// A date as the files write them, with or without its milliseconds
-pub(crate) fn date(text: &str) -> Option<NaiveDateTime> {
-    ["%Y-%m-%d %H:%M:%S%.f", "%m/%d/%Y %H:%M:%S%.f"]
+/// A date as the files write them, with or without its milliseconds, read as one in UTC
+pub(crate) fn date(text: &str) -> Option<Timestamp> {
+    let date = ["%Y-%m-%d %H:%M:%S%.f", "%m/%d/%Y %H:%M:%S%.f"]
         .into_iter()
-        .find_map(|format| NaiveDateTime::parse_from_str(text, format).ok())
+        .find_map(|format| DateTime::strptime(format, text).ok());
+    Offset::UTC.to_timestamp(date?).ok()
 }
 
 /// Adds a channel, unless it has no value at all
@@ -265,20 +271,15 @@ pub(crate) fn json_row(row: &serde_json::Value) -> csv::StringRecord {
     cells.collect()
 }
 
-/// A date and the time zone it is told in: "2015-10-24T175916+0000", "2019-06-01T10:20:30+02:00".
-/// None before there was any such file: that of an aircraft that didn't know it, in 1970
+/// A date and the seconds its time zone is ahead of UTC: "2015-10-24T175916+0000",
+/// "2019-06-01T10:20:30+02:00". One in UTC doesn't tell the local time. None before there was any
+/// such file: that of an aircraft that didn't know it, in 1970
 #[cfg(any(feature = "gutma", feature = "parrot"))]
-pub(crate) fn zoned_date(text: &str) -> Option<chrono::DateTime<chrono::FixedOffset>> {
-    use chrono::{DateTime, Datelike};
-    let compact = || DateTime::parse_from_str(text, "%Y-%m-%dT%H%M%S%z");
-    let date = DateTime::parse_from_rfc3339(text).or_else(|_| compact());
-    date.ok().filter(|date| date.year() > 2005)
-}
-
-/// Seconds the time zone of a date is ahead of UTC: a date in UTC doesn't tell the local time
-#[cfg(any(feature = "gutma", feature = "parrot"))]
-pub(crate) fn utc_offset(date: &chrono::DateTime<chrono::FixedOffset>) -> Option<i32> {
-    Some(date.offset().local_minus_utc()).filter(|offset| *offset != 0)
+pub(crate) fn zoned_date(text: &str) -> Option<(Timestamp, Option<i32>)> {
+    let date: Timestamp = text.parse().ok()?;
+    let offset = Pieces::parse(text).ok()?.to_numeric_offset()?;
+    let seconds = Some(offset.seconds()).filter(|seconds| *seconds != 0);
+    (offset.to_datetime(date).year() > 2005).then_some((date, seconds))
 }
 
 /// The rows where a mark appears

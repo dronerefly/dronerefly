@@ -8,7 +8,6 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, TimeDelta, Utc};
 use dji_log_parser::frame::{records_to_frames, Frame};
 use dji_log_parser::layout::auxiliary::Department;
 use dji_log_parser::layout::details::{Details, Platform, ProductType};
@@ -29,6 +28,7 @@ use dronerefly_model::{
     RecordedBy, Reported, RtkChannel, Severity, Source, StateCategory, StateValue, States, Stick,
     Traffic, TrafficId, TrafficReport, TrafficSource, Values,
 };
+use jiff::{SignedDuration, Timestamp};
 
 use crate::{Confidence, ImportContext, ImportError, Importer, Needs};
 
@@ -117,16 +117,16 @@ fn flight_log(log: &DJILog, frames: &[Frame], media: Vec<Media>) -> Result<Fligh
 }
 
 /// The date of the first frame, and the times of the frames
-fn timeline(frames: &[Frame], details: &Details) -> (Option<DateTime<Utc>>, Vec<f64>) {
+fn timeline(frames: &[Frame], details: &Details) -> (Option<Timestamp>, Vec<f64>) {
     // The date of the first frame with one, moved back by its time, so that the date never goes
     // back and keeps the period of the frames; without any, the start time of the details
-    let start_time = (details.start_time.timestamp() != 0).then_some(details.start_time);
+    let start_time = (details.start_time.as_second() != 0).then_some(details.start_time);
     let start = frames
         .iter()
-        .find(|frame| frame.custom.date_time != DateTime::<Utc>::default())
-        .map(|frame| {
-            frame.custom.date_time
-                - TimeDelta::milliseconds((frame.custom.time * 1000.0).round() as i64)
+        .find(|frame| frame.custom.date_time != Timestamp::UNIX_EPOCH)
+        .and_then(|frame| {
+            let since = SignedDuration::from_millis((frame.custom.time * 1000.0).round() as i64);
+            frame.custom.date_time.checked_sub(since).ok()
         })
         .or(start_time);
     (
@@ -1474,9 +1474,9 @@ mod tests {
     fn date_times(frames: &[Frame], details: &Details) -> Vec<Option<String>> {
         let (start, t) = timeline(frames, details);
         let date_time =
-            |t: f64| start.map(|start| start + TimeDelta::microseconds((t * 1e6) as i64));
+            |t: f64| start.map(|start| start + SignedDuration::from_micros((t * 1e6) as i64));
         t.iter()
-            .map(|t| date_time(*t).map(|d| d.to_rfc3339()))
+            .map(|t| date_time(*t).map(|d| d.to_string()))
             .collect()
     }
 
@@ -1561,9 +1561,9 @@ mod tests {
         assert_eq!(
             dates,
             [
-                Some("2024-09-08T12:54:46.050+00:00".into()),
-                Some("2024-09-08T12:54:46.150+00:00".into()),
-                Some("2024-09-08T12:54:46.250+00:00".into()),
+                Some("2024-09-08T12:54:46.05Z".into()),
+                Some("2024-09-08T12:54:46.15Z".into()),
+                Some("2024-09-08T12:54:46.25Z".into()),
             ]
         );
     }
@@ -1578,7 +1578,7 @@ mod tests {
 
         assert_eq!(
             date_times(&frames, &details),
-            [Some("2024-09-08T12:54:47.500+00:00".into())]
+            [Some("2024-09-08T12:54:47.5Z".into())]
         );
         assert_eq!(date_times(&frames, &Details::default()), [None]);
     }

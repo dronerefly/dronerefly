@@ -14,7 +14,7 @@ keywords = ["drone", "uav", "flight-log", "telemetry", "refly"]
 categories = ["aerospace::drones", "data-structures"]
 
 [dependencies]
-chrono = { workspace = true, features = ["serde"] }
+jiff.workspace = true
 rustfft.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

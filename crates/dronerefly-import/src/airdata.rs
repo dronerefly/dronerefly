@@ -387,8 +387,8 @@ mod tests {
         }
         // The middle of the starts the dates tell
         assert_eq!(
-            flight.summary.start.unwrap().to_rfc3339(),
-            "2024-06-01T10:00:00+00:00"
+            flight.summary.start.unwrap().to_string(),
+            "2024-06-01T10:00:00Z"
         );
     }
 

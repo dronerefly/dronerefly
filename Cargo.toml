@@ -56,7 +56,6 @@ dronerefly-map-text = { version = "0.1.0", path = "crates/dronerefly-map-text" }
 dronerefly-map-wgpu = { version = "0.1.0", path = "crates/dronerefly-map-wgpu" }
 dronerefly-flight-views = { version = "0.1.0", path = "crates/dronerefly-flight-views" }
 bytes = "1.12"
-chrono = { version = "0.4.45", features = ["serde"] }
 clap = { version = "4.6", features = ["derive", "env"] }
 csv = "1.4"
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "links", "web_screen_reader", "wgpu", "wayland", "x11"] }
@@ -69,8 +68,7 @@ egui_tiles = "0.19"
 egui_plot = "0.39"
 geojson = "1.0"
 insta = "1.49"
-# The rules of the time zones, from their own data on every system
-jiff = { version = "1.1", default-features = false, features = ["std", "tz-fat", "tzdb-bundle-always"] }
+jiff = { version = "1.1", default-features = false, features = ["std", "serde"] }
 js-sys = "0.3.107"
 kml = { version = "0.15", default-features = false }
 rfd = "0.18"
@@ -85,9 +83,9 @@ png = "0.18"
 rustfft = "6.4"
 keyring = "4.2"
 pollster = "0.4"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_path_to_error = "0.1"
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 thiserror = "2.0"
 # The map of the time zones, and its data
 tzf-dist = "0.0.2026-f-fix1"
@@ -109,4 +107,4 @@ strip = true
 
 # Unreleased version of the parser, until its next release
 [patch.crates-io]
-dji-log-parser = { git = "https://github.com/dronerefly/dji-log-parser", rev = "11abba2b1251482092974b90a0be0cfb3b20cd13" }
+dji-log-parser = { git = "https://github.com/dronerefly/dji-log-parser", rev = "5b84eff067ce5984ffb06b5234fba09937db5c9b" }

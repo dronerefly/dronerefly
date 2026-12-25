@@ -13,7 +13,6 @@ keywords = ["drone", "gpx", "kml", "geojson", "flight-log"]
 categories = ["aerospace::drones", "encoding"]
 
 [dependencies]
-chrono.workspace = true
 csv.workspace = true
 dronerefly-model.workspace = true
 dronerefly-format = { workspace = true, features = ["write"] }

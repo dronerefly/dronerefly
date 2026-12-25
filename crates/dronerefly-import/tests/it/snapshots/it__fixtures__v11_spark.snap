@@ -188,7 +188,7 @@ expression: digest(& import(stringify! (v11_spark)))
     "charge_used": 31.0,
     "distance_traveled": 456.6814270019531,
     "duration": 304.1,
-    "end": "2019-02-11T22:14:53.260Z",
+    "end": "2019-02-11T22:14:53.26Z",
     "height_limit": [
       5.0,
       80.0
@@ -215,7 +215,7 @@ expression: digest(& import(stringify! (v11_spark)))
       5.0,
       21.0
     ],
-    "start": "2019-02-11T22:09:49.160Z",
+    "start": "2019-02-11T22:09:49.16Z",
     "takeoff_position": [
       18.07190941892828,
       -65.79873489127276

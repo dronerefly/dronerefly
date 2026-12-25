@@ -63,7 +63,7 @@ pub fn csv_of(
             row.push(
                 flight
                     .date_time(t)
-                    .map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+                    .map(|time| format!("{time:.3}"))
                     .unwrap_or_default(),
             );
         }

@@ -1,13 +1,14 @@
 //! The date and the place of an image, in the EXIF of its JPEG file: for the photo apps and the maps
 //! to find them.
 
-use chrono::{DateTime, FixedOffset, Utc};
+use jiff::tz::Offset;
+use jiff::ZonedDateTime;
 
 /// What is known of an image
 #[derive(Default)]
 pub(crate) struct Taken {
     /// In the local time of the flight
-    pub date: Option<DateTime<FixedOffset>>,
+    pub date: Option<ZonedDateTime>,
     /// Latitude and longitude, in degrees
     pub position: Option<(f64, f64)>,
     /// Meters above sea level
@@ -148,10 +149,10 @@ fn long(tag: u16, value: usize) -> Field {
 
 /// The tables of the EXIF: the main one, that of the date and that of the place
 fn tiff(taken: &Taken, orientation: Option<u16>) -> Vec<u8> {
-    let date = taken.date.map(date_fields);
+    let date = taken.date.as_ref().map(date_fields);
     let place = taken
         .position
-        .map(|position| place_fields(position, taken.altitude, taken.date));
+        .map(|position| place_fields(position, taken.altitude, taken.date.as_ref()));
     let mut main: Vec<Field> = Vec::new();
     if let Some(orientation) = orientation {
         let bytes = orientation.to_le_bytes().to_vec();
@@ -201,22 +202,22 @@ fn table(fields: &[Field], at: usize) -> Vec<u8> {
     entries
 }
 
-fn date_fields(date: DateTime<FixedOffset>) -> Vec<Field> {
+fn date_fields(date: &ZonedDateTime) -> Vec<Field> {
     vec![
         (0x9000, UNDEFINED, 4, b"0232".to_vec()),
         text(
             DATE_TIME_ORIGINAL,
-            &date.format("%Y:%m:%d %H:%M:%S").to_string(),
+            &date.strftime("%Y:%m:%d %H:%M:%S").to_string(),
         ),
-        text(0x9011, &date.format("%:z").to_string()),
-        text(0x9291, &date.format("%3f").to_string()),
+        text(0x9011, &date.strftime("%:z").to_string()),
+        text(0x9291, &date.strftime("%3f").to_string()),
     ]
 }
 
 fn place_fields(
     (latitude, longitude): (f64, f64),
     altitude: Option<f64>,
-    date: Option<DateTime<FixedOffset>>,
+    date: Option<&ZonedDateTime>,
 ) -> Vec<Field> {
     let side = |degrees: f64, positive, negative| if degrees < 0.0 { negative } else { positive };
     let mut fields = vec![
@@ -232,14 +233,14 @@ fn place_fields(
         fields.push(rationals(0x0006, &[(millimeters, 1000)]));
     }
     // In UTC, whatever the date's own zone
-    let utc = date.map(|date| date.with_timezone(&Utc));
+    let utc = date.map(|date| Offset::UTC.to_datetime(date.timestamp()));
     if let Some(utc) = utc {
-        let part = |format: &str| (utc.format(format).to_string().parse().unwrap_or(0), 1);
+        let part = |format: &str| (utc.strftime(format).to_string().parse().unwrap_or(0), 1);
         fields.push(rationals(0x0007, &[part("%H"), part("%M"), part("%S")]));
     }
     fields.push(text(0x0012, "WGS-84"));
     if let Some(utc) = utc {
-        fields.push(text(0x001d, &utc.format("%Y:%m:%d").to_string()));
+        fields.push(text(0x001d, &utc.strftime("%Y:%m:%d").to_string()));
     }
     fields
 }
@@ -263,7 +264,7 @@ mod tests {
 
     fn taken() -> Taken {
         Taken {
-            date: DateTime::parse_from_rfc3339("2016-12-03T23:30:05.250-03:30").ok(),
+            date: "2016-12-03T23:30:05.250-03:30[-03:30]".parse().ok(),
             position: Some((-48.5, 7.999_999_999_9)),
             altitude: Some(-12.5),
         }

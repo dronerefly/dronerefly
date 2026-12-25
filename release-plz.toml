@@ -1,22 +1,38 @@
-# Releases with release-plz, a tag per package: `dronerefly-v0.9.0`…
+# Releases with release-plz, a tag per package: `dronerefly-v0.1.0`…
 #
 # The versions and the changelogs are written by hand, so there is no release PR: bumping the
 # version of a package in its Cargo.toml and naming its `## [Unreleased]` section after it, then
-# pushing to main, releases it. Its GitHub release has the notes of that section.
+# pushing to main, releases it.
+#
+# Only the packages people install have a changelog, and a GitHub release with the notes of that
+# section: the crates they are made of are published without.
 
 [workspace]
 git_tag_name = "{{ package }}-v{{ version }}"
 git_release_name = "{{ package }} {{ version }}"
+git_release_enable = false
 # Off until the first release: turned on, it publishes every crate of `crates/` on crates.io on the
 # next push to main, but those of the npm packages, `publish = false` in their Cargo.toml
 release = false
 semver_check = false
 
 [[package]]
+name = "dronerefly-flight-log"
+git_release_enable = true
+
+[[package]]
+name = "dronerefly-flight-views"
+git_release_enable = true
+
+[[package]]
+name = "dronerefly-format"
+git_release_enable = true
+
+[[package]]
 name = "dronerefly"
-# Off until the first release under this name: its version, 0.8.0, has no tag in this repository,
-# so turning it on releases it on the next push to main
+# Off until its first release: turned on, the next push to main releases it
 release = false
 # Not on crates.io: tagged, with the binaries in its GitHub release
 publish = false
 git_only = true
+git_release_enable = true

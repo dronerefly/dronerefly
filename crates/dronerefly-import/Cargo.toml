@@ -42,16 +42,15 @@ px4 = ["airdata"]
 dji-api = ["dji"]
 # The local time of the flights whose log doesn't tell it, with a map of the time zones the caller
 # gives
-time-zones = ["dep:jiff", "dep:tzf-rs"]
+time-zones = ["jiff/tz-fat", "jiff/tzdb-bundle-always", "dep:tzf-rs"]
 # The same, the map in the program: 3.5 MB
 time-zones-bundled = ["time-zones", "dep:tzf-dist"]
 
 [dependencies]
-chrono = { workspace = true }
 csv = { workspace = true, optional = true }
 dji-log-parser = { workspace = true, optional = true }
 dronerefly-model.workspace = true
-jiff = { workspace = true, optional = true }
+jiff.workspace = true
 dronerefly-format = { workspace = true, features = ["read"], optional = true }
 serde_json = { workspace = true, optional = true }
 sha2.workspace = true

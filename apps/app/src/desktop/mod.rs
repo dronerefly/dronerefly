@@ -321,7 +321,7 @@ fn flight_title(ui: &mut Ui, rect: Rect, flight: &Flight) {
         .summary
         .start
         .map(|start| {
-            let start = flight.meta.local_time(start).format("%Y-%m-%d %H:%M");
+            let start = flight.meta.local_time(start).strftime("%Y-%m-%d %H:%M");
             let date = format!("{start} {}", flight.meta.zone());
             let size = size(&date, date_font.clone());
             (date, size)

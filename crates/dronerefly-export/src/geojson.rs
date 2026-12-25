@@ -1,7 +1,6 @@
 //! The track as a GeoJSON feature: a line of the positions, with the date and time of each in
 //! `coordTimes`, the convention of the GPX and KML converters
 
-use chrono::SecondsFormat;
 use dronerefly_model::Flight;
 use geojson::{Feature, GeoJson, Geometry, GeometryValue, JsonObject, JsonValue, Position};
 
@@ -28,7 +27,7 @@ pub fn geojson(flight: &Flight, mut properties: JsonObject) -> GeoJson {
         .map(|point| {
             flight
                 .date_time(point.t)
-                .map(|time| time.to_rfc3339_opts(SecondsFormat::Millis, true).into())
+                .map(|time| format!("{time:.3}").into())
         })
         .collect();
     if let Some(coord_times) = coord_times.filter(|times| !times.is_empty()) {
@@ -71,13 +70,7 @@ pub fn properties(flight: &Flight) -> JsonObject {
         ("aircraftSN", text(&meta.aircraft.serial)),
         ("cameraSN", text(&camera)),
         ("location", text(&meta.address)),
-        (
-            "startTime",
-            summary
-                .start
-                .map(|t| t.to_rfc3339_opts(SecondsFormat::Millis, true))
-                .into(),
-        ),
+        ("startTime", summary.start.map(|t| format!("{t:.3}")).into()),
         ("totalTime", number(Some(summary.duration))),
         ("airTime", number(summary.air_time)),
         ("totalDistance", number(summary.distance_traveled)),

@@ -14,7 +14,8 @@ on GitHub:
 
 | System | Archive |
 |---|---|
-| macOS | `dronerefly-universal-apple-darwin.tar.gz` |
+| macOS, Apple silicon | `dronerefly-aarch64-apple-darwin.tar.gz` |
+| macOS, Intel | `dronerefly-x86_64-apple-darwin.tar.gz` |
 | Windows | `dronerefly-x86_64-pc-windows-msvc.zip` |
 | Linux, Intel or AMD | `dronerefly-x86_64-unknown-linux-musl.tar.gz` |
 | Linux, ARM | `dronerefly-aarch64-unknown-linux-musl.tar.gz` |
@@ -24,7 +25,7 @@ It holds one program, `dronerefly`, with nothing else to install. Put it in a fo
 On macOS and Linux:
 
 ```sh
-tar xzf dronerefly-universal-apple-darwin.tar.gz
+tar xzf dronerefly-aarch64-apple-darwin.tar.gz
 sudo mv dronerefly /usr/local/bin/
 dronerefly --version
 ```

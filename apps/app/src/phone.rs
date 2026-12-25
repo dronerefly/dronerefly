@@ -367,7 +367,7 @@ fn menu(app: &mut ViewerApp, flight: &Flight, ui: &mut Ui) {
             theme::ink(),
         );
         if let Some(start) = flight.summary.start {
-            let start = flight.meta.local_time(start).format("%Y-%m-%d %H:%M");
+            let start = flight.meta.local_time(start).strftime("%Y-%m-%d %H:%M");
             let date = format!("{start} {}", flight.meta.zone());
             heading(ui, &date, theme::body(12.0), theme::ink_3());
         }

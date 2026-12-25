@@ -36,7 +36,7 @@ pub(super) fn sun(flight: &Flight, playhead: f64) -> Option<Sun> {
     let start = flight.start?;
     let summary = &flight.summary;
     let [lat, lon] = summary.takeoff_position.or(summary.home_position)?;
-    let unix = start.timestamp_millis() as f64 / 1000.0 + playhead;
+    let unix = start.as_millisecond() as f64 / 1000.0 + playhead;
     Some(Sun::at(unix, lat, lon))
 }
 

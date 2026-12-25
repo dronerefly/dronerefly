@@ -9,7 +9,7 @@ Read the flight logs of every drone from the command line: convert them to `.ref
 
 ## Install
 
-Download the archive of your system from the [releases of the CLI](https://github.com/dronerefly/dronerefly/releases?q=dronerefly-v): `dronerefly-universal-apple-darwin.tar.gz` for macOS, `dronerefly-x86_64-pc-windows-msvc.zip` for Windows, `dronerefly-x86_64-unknown-linux-musl.tar.gz` or `dronerefly-aarch64-unknown-linux-musl.tar.gz` for Linux. It holds the `dronerefly` program alone: put it in a folder of your `PATH`. See [the docs](https://dronerefly.com/docs/cli/#install).
+Download the archive of your system from the [releases of the CLI](https://github.com/dronerefly/dronerefly/releases?q=dronerefly-v): `dronerefly-aarch64-apple-darwin.tar.gz` for a Mac with Apple silicon, `dronerefly-x86_64-apple-darwin.tar.gz` for one with Intel, `dronerefly-x86_64-pc-windows-msvc.zip` for Windows, `dronerefly-x86_64-unknown-linux-musl.tar.gz` or `dronerefly-aarch64-unknown-linux-musl.tar.gz` for Linux. It holds the `dronerefly` program alone: put it in a folder of your `PATH`. See [the docs](https://dronerefly.com/docs/cli/#install).
 
 Or build it from the sources, with [Rust](https://rustup.rs):
 

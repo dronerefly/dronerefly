@@ -435,7 +435,7 @@ fn sections(flight: &Flight, units: Units, hide_serials: bool) -> Vec<Section> {
             summary.start.map(|t| {
                 format!(
                     "{} {}",
-                    meta.local_time(t).format("%Y-%m-%d %H:%M:%S"),
+                    meta.local_time(t).strftime("%Y-%m-%d %H:%M:%S"),
                     meta.zone()
                 )
             }),

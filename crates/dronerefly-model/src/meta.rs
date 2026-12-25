@@ -1,4 +1,5 @@
-use chrono::{DateTime, FixedOffset, Offset, Utc};
+use jiff::tz::Offset;
+use jiff::{Timestamp, ZonedDateTime};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{Airframe, BatteryId};
@@ -34,15 +35,13 @@ impl LogMeta {
 
     /// A date in the local time of the flight, in UTC when it isn't known: see
     /// [`LogMeta::zone`] for what to write after it
-    pub fn local_time(&self, at: DateTime<Utc>) -> DateTime<FixedOffset> {
-        let offset = self.utc_offset.and_then(FixedOffset::east_opt);
-        at.with_timezone(&offset.unwrap_or(Utc.fix()))
+    pub fn local_time(&self, at: Timestamp) -> ZonedDateTime {
+        at.to_zoned_datetime(self.offset().to_time_zone())
     }
 
     /// What the dates of [`LogMeta::local_time`] are told in: "UTC+2", "UTC−3:30", "UTC"
     pub fn zone(&self) -> String {
-        let offset = self.utc_offset.and_then(FixedOffset::east_opt);
-        let seconds = offset.map_or(0, |offset| offset.local_minus_utc());
+        let seconds = self.offset().seconds();
         let sign = if seconds < 0 { '−' } else { '+' };
         let minutes = seconds.abs() / 60;
         match (minutes / 60, minutes % 60) {
@@ -50,6 +49,12 @@ impl LogMeta {
             (hours, 0) => format!("UTC{sign}{hours}"),
             (hours, minutes) => format!("UTC{sign}{hours}:{minutes:02}"),
         }
+    }
+
+    /// That of the local time, of UTC when it isn't known or is none that exists
+    fn offset(&self) -> Offset {
+        let known = self.utc_offset.map(Offset::from_seconds);
+        known.and_then(Result::ok).unwrap_or(Offset::UTC)
     }
 }
 
@@ -319,7 +324,7 @@ mod tests {
                 utc_offset,
                 ..LogMeta::default()
             };
-            let time = meta.local_time(at).format("%Y-%m-%d %H:%M");
+            let time = meta.local_time(at).strftime("%Y-%m-%d %H:%M");
             format!("{time} {}", meta.zone())
         };
         assert_eq!(told(None), "2026-06-26 22:30 UTC");

@@ -221,10 +221,7 @@ fn labels(flight: &Flight, channel: Channel) -> Vec<(f64, String)> {
 fn the_position_the_attitude_and_the_speeds_are_in_the_units_and_signs_of_the_model() {
     let flight = import(&log());
     assert_eq!(flight.end(), 10.0);
-    assert_eq!(
-        flight.start.unwrap().to_rfc3339(),
-        "2025-03-03T12:00:00+00:00"
-    );
+    assert_eq!(flight.start.unwrap().to_string(), "2025-03-03T12:00:00Z");
     near(&flight, Channel::Latitude, 5.0, 48.0);
     near(&flight, Channel::Longitude, 5.0, 2.0005);
     near(&flight, Channel::AltitudeMsl, 5.0, 110.0);

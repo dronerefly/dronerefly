@@ -1,6 +1,6 @@
 [package]
 name = "dronerefly"
-version = "0.8.0"
+version = "0.1.0"
 description = "Read the flight logs of every drone from the command line, and convert them to .refly, GPX, KML, GeoJSON or CSV"
 homepage = "https://dronerefly.com"
 documentation = "https://dronerefly.com/docs/cli/"
@@ -19,9 +19,9 @@ name = "dronerefly"
 path = "src/main.rs"
 
 [dependencies]
-chrono.workspace = true
 clap = { workspace = true, features = ["derive", "env"] }
 dronerefly-flight-log = { workspace = true, features = ["dji-api", "time-zones-bundled"] }
 dronerefly-model.workspace = true
+jiff.workspace = true
 pollster.workspace = true
 serde_json.workspace = true

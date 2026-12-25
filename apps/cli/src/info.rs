@@ -75,7 +75,7 @@ fn lines(flight: &Flight) -> Vec<(&'static str, String)> {
     );
     line("Format", Some(read));
     let start = summary.start.map(|start| {
-        let at = meta.local_time(start).format("%Y-%m-%d %H:%M:%S");
+        let at = meta.local_time(start).strftime("%Y-%m-%d %H:%M:%S");
         format!("{at} {}", meta.zone())
     });
     line("Start", start);
