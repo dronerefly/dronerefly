@@ -1,7 +1,7 @@
 //! The settings window: a page per subject, chosen in a sidebar. General: the theme, the units,
 //! the serial numbers hidden and the workspaces. Map: the world far out on the globe or flat, the
 //! shadows of the buildings, the hints over it and the Mapbox token, whose imagery, map and buildings it shows in place of the
-//! viewer's own. DJI API key: what opens the encrypted logs, on the desktop only.
+//! viewer's own. DJI API key: what opens the encrypted logs, on the desktop only. Libraries: where those of the flights are, on the desktop only.
 
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,8 @@ pub enum Page {
     General,
     Map,
     Key,
+    #[cfg(not(target_arch = "wasm32"))]
+    Libraries,
 }
 
 impl Page {
@@ -39,6 +41,8 @@ impl Page {
             Page::General => "General",
             Page::Map => "Map",
             Page::Key => "DJI API key",
+            #[cfg(not(target_arch = "wasm32"))]
+            Page::Libraries => "Libraries",
         }
     }
 
@@ -47,11 +51,19 @@ impl Page {
             Page::General => Icon::Settings,
             Page::Map => Icon::Map,
             Page::Key => Icon::Key,
+            #[cfg(not(target_arch = "wasm32"))]
+            Page::Libraries => Icon::Disk,
         }
     }
 }
 
 /// The pages under their headings, in the sidebar
+#[cfg(not(target_arch = "wasm32"))]
+const SIDEBAR: &[(&str, &[Page])] = &[
+    ("Preferences", &[Page::General, Page::Map]),
+    ("Logs", &[Page::Libraries, Page::Key]),
+];
+#[cfg(target_arch = "wasm32")]
 const SIDEBAR: &[(&str, &[Page])] = if key::OWN {
     &[
         ("Preferences", &[Page::General, Page::Map]),
@@ -178,6 +190,9 @@ pub enum Action {
     RemoveToken,
     /// What the Mapbox token is used for changed
     ChooseLayers,
+    /// What the page of the libraries asks of them
+    #[cfg(not(target_arch = "wasm32"))]
+    Libraries(Vec<crate::library::Action>),
 }
 
 const DEVELOPER: &str = "https://developer.dji.com/user";
@@ -206,6 +221,8 @@ pub struct Values<'a> {
     /// Which axes each stick of the remote moves
     pub stick_mode: &'a mut StickMode,
     pub busy: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub libraries: &'a mut crate::library::Libraries,
 }
 
 pub fn ui(settings: &mut Settings, values: Values<'_>, ctx: &egui::Context) -> Option<Action> {
@@ -266,6 +283,12 @@ pub fn ui(settings: &mut Settings, values: Values<'_>, ctx: &egui::Context) -> O
                                         values.hints,
                                     ),
                                     Page::Key => key_page(ui, settings, values.key, values.busy),
+                                    #[cfg(not(target_arch = "wasm32"))]
+                                    Page::Libraries => {
+                                        let asked =
+                                            crate::library::settings::ui(values.libraries, ui);
+                                        (!asked.is_empty()).then_some(Action::Libraries(asked))
+                                    }
                                 };
                                 if chosen.is_some() {
                                     action = chosen;
@@ -629,13 +652,21 @@ fn key_page(ui: &mut Ui, settings: &mut Settings, key: &KeyState, busy: bool) ->
 }
 
 /// Settings that belong together: their name over a card holding them
-fn group(ui: &mut Ui, name: &str, add_contents: impl FnOnce(&mut Ui)) {
+pub fn group(ui: &mut Ui, name: &str, add_contents: impl FnOnce(&mut Ui)) {
     widgets::section_label(ui, name);
     ui.add_space(8.0);
+    card(ui, add_contents);
+}
+
+/// Between the sides of a card and what it holds
+const CARD_PAD: i8 = 16;
+
+/// What a [`group`] holds, with a line around it
+pub fn card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
     Frame::new()
         .stroke(Stroke::new(1.0, theme::line()))
         .corner_radius(CornerRadius::same(theme::PANEL_RADIUS))
-        .inner_margin(Margin::symmetric(16, 14))
+        .inner_margin(Margin::symmetric(CARD_PAD, 14))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add_contents(ui);
@@ -644,16 +675,16 @@ fn group(ui: &mut Ui, name: &str, add_contents: impl FnOnce(&mut Ui)) {
 }
 
 /// The room between the rows of a card
-fn gap(ui: &mut Ui) {
+pub fn gap(ui: &mut Ui) {
     ui.add_space(14.0);
 }
 
-/// A line across a card, between what it holds and its settings
-fn line(ui: &mut Ui) {
+/// A line across a card from side to side, between what it holds and its settings
+pub fn line(ui: &mut Ui) {
     gap(ui);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
     ui.painter().hline(
-        rect.x_range(),
+        rect.x_range().expand(f32::from(CARD_PAD)),
         rect.center().y,
         Stroke::new(1.0, theme::line()),
     );
@@ -661,7 +692,7 @@ fn line(ui: &mut Ui) {
 }
 
 /// A setting on a line: its name and what it does on the left, its control on the right
-fn row(ui: &mut Ui, name: &str, detail: &str, control: impl FnOnce(&mut Ui)) {
+pub fn row(ui: &mut Ui, name: &str, detail: &str, control: impl FnOnce(&mut Ui)) {
     const CONTROL_ROOM: f32 = 170.0;
     let width = ui.available_width();
     let top = ui.cursor().min;
@@ -806,6 +837,8 @@ mod tests {
                     export_images: &mut true,
                     stick_mode: &mut StickMode::default(),
                     busy: false,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    libraries: &mut crate::library::Libraries::closed(ui.ctx(), Default::default()),
                 };
                 super::ui(&mut settings, values, ui.ctx());
             });
@@ -864,6 +897,11 @@ mod tests {
                         export_images: &mut true,
                         stick_mode: &mut StickMode::default(),
                         busy: false,
+                        #[cfg(not(target_arch = "wasm32"))]
+                        libraries: &mut crate::library::Libraries::closed(
+                            ui.ctx(),
+                            Default::default(),
+                        ),
                     };
                     super::ui(&mut settings, values, ui.ctx());
                 });

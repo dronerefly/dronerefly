@@ -75,6 +75,10 @@ pub struct Fields {
     /// "#7dd3fc"
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Of a flight whose log tells none, left as it is by the others: when it started, in its
+    /// local time, as "2024-04-13T16:03:00+02:00"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,12 +94,18 @@ pub struct Was {
     pub notes: String,
 }
 
-/// The name of an aircraft or a battery, for all its flights
+/// An aircraft or a battery, whose name is for all its flights
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Equipment {
     pub kind: EquipmentKind,
     pub serial: String,
     pub name: Option<String>,
+    /// Of an aircraft: the one its last flight tells
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Those of the trash left out
+    #[serde(default)]
+    pub flights: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

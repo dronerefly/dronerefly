@@ -13,7 +13,16 @@ pub struct Toast {
     /// `egui` time when it goes away
     pub until: f64,
     /// The change its Undo button undoes, if it has one
-    pub undo: Option<u64>,
+    pub undo: Option<Undo>,
+}
+
+/// What an Undo button goes back on
+pub enum Undo {
+    /// The step of the workspaces
+    Workspaces(u64),
+    /// Flights put in the trash
+    #[cfg(not(target_arch = "wasm32"))]
+    Trash(Vec<String>),
 }
 
 /// What the user did to a toast, by its index
@@ -37,8 +46,8 @@ pub fn expire(toasts: &mut Vec<Toast>, ctx: &egui::Context) {
     }
 }
 
-/// Draws the toasts over the app, and gives what the user did to one
-pub fn ui(toasts: &[Toast], ui: &Ui) -> Option<Action> {
+/// Draws the toasts over the app, `lift` over its bottom, and gives what the user did to one
+pub fn ui(toasts: &[Toast], ui: &Ui, lift: f32) -> Option<Action> {
     if toasts.is_empty() {
         return None;
     }
@@ -49,7 +58,7 @@ pub fn ui(toasts: &[Toast], ui: &Ui) -> Option<Action> {
     let mut closed = None;
     let mut undone = None;
     egui::Area::new(egui::Id::unique("toasts"))
-        .anchor(Align2::RIGHT_BOTTOM, Vec2::new(-16.0, -64.0))
+        .anchor(Align2::RIGHT_BOTTOM, Vec2::new(-16.0, -lift))
         .order(Order::Foreground)
         .show(ui.ctx(), |ui| {
             for (index, toast) in toasts.iter().enumerate() {

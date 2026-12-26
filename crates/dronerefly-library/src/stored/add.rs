@@ -364,6 +364,7 @@ fn write_reading(tx: &Transaction, key: i64, reading: &Reading) -> Result<()> {
         )
         .map_err(sql)?;
     }
+    edit::write_start(tx, key)?;
     edit::write_text(tx, key)?;
     if let Some(before) = before {
         before.choose(tx)?;

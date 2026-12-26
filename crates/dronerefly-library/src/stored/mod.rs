@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
+use dronerefly_flight_log::Keychains;
 use dronerefly_import::{BoxFuture, Source};
 use jiff::Timestamp;
 use rusqlite::functions::FunctionFlags;
@@ -173,6 +174,29 @@ impl StoredLibrary {
         read(&self.db())
     }
 
+    pub fn rename(&self, name: &str) -> Result<()> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(LibraryError::Other("a library needs a name".into()));
+        }
+        self.change(|tx| {
+            tx.execute("UPDATE library SET name = ?1", [name])
+                .map_err(sql)
+                .map(|_| ())
+        })
+    }
+
+    /// The keychains kept with the log of a flight, to open it without asking for them again. Not
+    /// part of [`Library`]: a server doesn't give them.
+    pub fn keychains(&self, id: &str) -> Result<Option<Keychains>> {
+        let db = self.db();
+        let kept = "SELECT keychains FROM flights WHERE key = ?1";
+        let kept = db.query_row(kept, [key_of(&db, id)?], |row| {
+            row.get::<_, Option<String>>(0)
+        });
+        Ok((kept.map_err(sql)?).and_then(|kept| serde_json::from_str(&kept).ok()))
+    }
+
     /// The same library, for another user
     pub fn acting_as(&self, actor: Actor) -> StoredLibrary {
         StoredLibrary {
@@ -226,6 +250,7 @@ impl StoredLibrary {
                     notes: true,
                     tags: true,
                     colors: true,
+                    dates: true,
                     equipment: true,
                     trash: true,
                     details: true,
@@ -286,7 +311,20 @@ impl StoredLibrary {
         let db = self.db();
         rows(
             &db,
-            "SELECT kind, serial, name FROM equipment ORDER BY kind, serial",
+            // One aggregate max: the model is that of the row that has it
+            "WITH shown AS (
+                 SELECT f.key, r.serial, r.model, r.start FROM flights f
+                 JOIN readings r ON r.flight = f.key
+                 WHERE f.deleted_at IS NULL AND r.same_as IS NULL
+             ), used AS (
+                 SELECT 'aircraft' AS kind, serial, model, count(*) AS flights,
+                     max(coalesce(start, 0)) FROM shown WHERE serial IS NOT NULL GROUP BY serial
+                 UNION ALL
+                 SELECT 'battery', b.serial, NULL, count(DISTINCT b.flight), 0 FROM batteries b
+                 JOIN shown s ON s.key = b.flight WHERE b.serial IS NOT NULL GROUP BY b.serial
+             )
+             SELECT kind, serial, e.name, u.model, coalesce(u.flights, 0)
+             FROM used u FULL JOIN equipment e USING (kind, serial) ORDER BY kind, serial",
             [],
             |row| {
                 let kind: String = row.get(0)?;
@@ -297,6 +335,8 @@ impl StoredLibrary {
                     },
                     serial: row.get(1)?,
                     name: row.get(2)?,
+                    model: row.get(3)?,
+                    flights: row.get::<_, i64>(4)?.max(0) as u64,
                 })
             },
         )

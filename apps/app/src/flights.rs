@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use dronerefly_flight_log::{
     find_local_time, needs_local_time, ErrorCode, Export, ExportFlight, Format, KeychainProvider,
-    OpenOptions, Source, TimeZones,
+    Keychains, OpenOptions, Source, TimeZones,
 };
 use dronerefly_model::Flight;
 use dronerefly_session::Channels;
@@ -26,13 +26,19 @@ pub enum Failed {
     Other(String),
 }
 
-/// Imports a log, off the UI thread, with its local time
-pub async fn open(source: &Source, keychains: &dyn KeychainProvider) -> Result<Opened, Failed> {
+/// Imports a log, off the UI thread, with its local time. An encrypted one with the keychains given,
+/// or those that `provider` fetches.
+pub async fn open(
+    source: &Source,
+    keychains: Option<Keychains>,
+    provider: &dyn KeychainProvider,
+) -> Result<Opened, Failed> {
     let options = OpenOptions {
         name: Some(source.name.clone()),
+        keychains,
         ..OpenOptions::default()
     };
-    match dronerefly_flight_log::open_with(source.bytes.clone(), options, keychains).await {
+    match dronerefly_flight_log::open_with(source.bytes.clone(), options, provider).await {
         Ok(mut flight) => {
             if needs_local_time(&flight) {
                 if let Some(zones) = time_zones().await {
@@ -114,7 +120,7 @@ mod tests {
     }
 
     fn spark() -> Arc<Flight> {
-        match block_on(open(&fixture("v11_spark.txt"), &NoKeychains)).unwrap() {
+        match block_on(open(&fixture("v11_spark.txt"), None, &NoKeychains)).unwrap() {
             Opened::Flight(flight) => flight,
             Opened::Waiting(_) => panic!("this log isn't encrypted"),
         }
@@ -126,7 +132,7 @@ mod tests {
         assert!(flight.meta.utc_offset.is_some());
         let bytes = export(&Export::new(Format::Refly), &flight, None).unwrap();
         let name = "flight.refly".to_owned();
-        match block_on(open(&Source { name, bytes }, &NoKeychains)).unwrap() {
+        match block_on(open(&Source { name, bytes }, None, &NoKeychains)).unwrap() {
             Opened::Flight(again) => assert_eq!(again.meta, flight.meta),
             Opened::Waiting(_) => panic!("a flight file needs no key"),
         }
@@ -134,7 +140,7 @@ mod tests {
 
     #[test]
     fn an_encrypted_log_waits_for_a_key() {
-        let opened = block_on(open(&fixture("v14_mini4pro.txt"), &NoKeychains));
+        let opened = block_on(open(&fixture("v14_mini4pro.txt"), None, &NoKeychains));
         assert!(matches!(opened, Ok(Opened::Waiting(None))));
     }
 
@@ -144,7 +150,7 @@ mod tests {
             name: "notes.md".to_owned(),
             bytes: b"# Notes".to_vec(),
         };
-        let error = block_on(open(&notes, &NoKeychains)).err().unwrap();
+        let error = block_on(open(&notes, None, &NoKeychains)).err().unwrap();
         assert_eq!(error, Failed::UnknownFormat("notes.md".to_owned()));
     }
 

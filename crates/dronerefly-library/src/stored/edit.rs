@@ -1,7 +1,9 @@
-//! What the user changes: names, notes, colors, tags, the trash and the names of the equipment.
+//! What the user changes: names, notes, colors, dates, tags, the trash and the names of the equipment.
 
 use std::collections::BTreeSet;
 
+use jiff::fmt::temporal::Pieces;
+use jiff::Timestamp;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::text::fold;
@@ -15,6 +17,7 @@ impl StoredLibrary {
             return Err(LibraryError::Forbidden);
         }
         let color = edit.set.color.as_deref().map(color).transpose()?;
+        let start = edit.set.start.as_deref().map(start).transpose()?;
         let add = super::tags(&edit.tags.add);
         let remove = super::tags(&edit.tags.remove);
         self.change(|tx| {
@@ -44,6 +47,9 @@ impl StoredLibrary {
                 }
                 if let Some(color) = &color {
                     set("color", color.as_deref())?;
+                }
+                if let Some(start) = start {
+                    set_start(tx, key, start)?;
                 }
                 tx.prepare_cached(
                     "DELETE FROM tags WHERE flight = ?1 AND tag IN (SELECT value FROM json_each(?2))",
@@ -194,6 +200,73 @@ pub(super) fn add_tags(db: &Connection, key: i64, tags: &[String]) -> Result<()>
         "INSERT OR IGNORE INTO tags (flight, tag) SELECT ?1, value FROM json_each(?2)",
     )
     .and_then(|mut add| add.execute(params![key, list(tags)]))
+    .map_err(sql)
+    .map(|_| ())
+}
+
+/// Milliseconds since 1970, and the seconds the local time is ahead of UTC
+type Start = (i64, i32);
+
+/// A start as it is kept, none for an empty one
+fn start(text: &str) -> Result<Option<Start>> {
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let read = || {
+        let at: Timestamp = text.parse().ok()?;
+        let offset = Pieces::parse(text).ok()?.to_numeric_offset();
+        let offset = offset.map_or(0, |offset| offset.seconds());
+        Some((at.as_millisecond(), offset))
+    };
+    let start = read().ok_or_else(|| LibraryError::Other(format!("{text} isn't a date")))?;
+    Ok(Some(start))
+}
+
+/// Writes the start of a flight whose log tells none
+fn set_start(db: &Connection, key: i64, start: Option<Start>) -> Result<()> {
+    let told = "SELECT EXISTS (SELECT 1 FROM details
+                WHERE flight = ?1 AND json_extract(detail, '$.summary.start') IS NOT NULL)";
+    if db.query_row(told, [key], |row| row.get(0)).map_err(sql)? {
+        return Ok(());
+    }
+    let before = same::Moment::of(db, key)?;
+    show_alone(db, key)?;
+    let manual = match start {
+        Some((at, offset)) => db.execute(
+            "UPDATE flights SET manual = json_set(coalesce(manual, '{}'),
+                 '$.start', ?2, '$.utc_offset', ?3) WHERE key = ?1",
+            params![key, at, offset],
+        ),
+        None => db.execute(
+            "UPDATE flights SET manual =
+                 nullif(json_remove(manual, '$.start', '$.utc_offset'), '{}') WHERE key = ?1",
+            [key],
+        ),
+    };
+    manual.map_err(sql)?;
+    db.execute(
+        "UPDATE readings SET start = NULL, utc_offset = (SELECT
+             json_extract(detail, '$.meta.utc_offset') FROM details WHERE flight = ?1)
+         WHERE flight = ?1",
+        [key],
+    )
+    .map_err(sql)?;
+    write_start(db, key)?;
+    match before {
+        Some(before) => before.choose(db),
+        None => Ok(()),
+    }
+}
+
+/// Puts the start that the user wrote where the log told none
+pub(super) fn write_start(db: &Connection, key: i64) -> Result<()> {
+    db.prepare_cached(
+        "UPDATE readings SET start = json_extract(f.manual, '$.start'),
+             utc_offset = json_extract(f.manual, '$.utc_offset')
+         FROM flights f WHERE f.key = readings.flight AND readings.flight = ?1
+             AND readings.start IS NULL AND json_extract(f.manual, '$.start') IS NOT NULL",
+    )
+    .and_then(|mut start| start.execute([key]))
     .map_err(sql)
     .map(|_| ())
 }

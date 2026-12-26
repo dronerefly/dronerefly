@@ -28,7 +28,7 @@ use backups::Backups;
 pub use disk::DiskFolder;
 use disk::{io, sync_folder};
 pub use recover::{recover, Recovered};
-pub use transfer::{move_library, save_copy, Copied};
+pub use transfer::{delete_library, move_library, save_copy, Copied};
 
 type Result<T, E = LibraryError> = std::result::Result<T, E>;
 
@@ -126,8 +126,7 @@ impl LocalLibrary {
 
     /// The days of the backups, the latest first
     pub fn backups(&self) -> Result<Vec<jiff::civil::Date>> {
-        let backups = Backups::of(&self.root).list()?;
-        Ok(backups.into_iter().map(|(day, _)| day).collect())
+        backup_days(&self.root)
     }
 
     /// Why the last change had no backup before it, to be told: the change was made all the same
@@ -151,6 +150,20 @@ impl LocalLibrary {
         }
         size(&self.root).map_err(|error| io(error, &self.root))
     }
+}
+
+/// The days of the backups of a library that may not open, the latest first: what [`recover`] can
+/// start from
+pub fn backup_days(root: &Path) -> Result<Vec<jiff::civil::Date>> {
+    let backups = Backups::of(root).list()?;
+    Ok(backups.into_iter().map(|(day, _)| day).collect())
+}
+
+/// Whether a folder holds a library, damaged or not
+pub fn is_library(folder: &Path) -> bool {
+    [DATABASE, "backups"]
+        .iter()
+        .any(|name| folder.join(name).exists())
 }
 
 /// The logs of a library

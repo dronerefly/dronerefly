@@ -48,6 +48,8 @@ words! {
         notes,
         tags,
         colors,
+        /// Of the flights whose log tells none
+        dates,
         equipment,
         maintenance,
         trash,

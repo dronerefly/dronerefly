@@ -2,6 +2,8 @@
 //! paths given at launch and the screenshots, or on the web the log the page's address links to. The rest of the viewer never touches the file system.
 
 use std::future::Future;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
 
 use dronerefly_flight_log::Source;
 
@@ -237,6 +239,118 @@ pub async fn download(link: Link) -> Result<Source, String> {
         name,
         bytes: response.bytes,
     })
+}
+
+/// Asks the user for logs, any number of them
+#[cfg(not(target_arch = "wasm32"))]
+pub fn pick_logs(library: &str) -> impl Future<Output = Vec<PathBuf>> {
+    let dialog = rfd::AsyncFileDialog::new().set_title(format!("Add flights to {library}"));
+    async move {
+        let files = dialog.pick_files().await.unwrap_or_default();
+        files.iter().map(|file| file.path().to_owned()).collect()
+    }
+}
+
+/// Asks the user for a folder. `None` when the dialog was closed.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn pick_folder(title: &str) -> impl Future<Output = Option<PathBuf>> {
+    let dialog = rfd::AsyncFileDialog::new().set_title(title);
+    async move { Some(dialog.pick_folder().await?.path().to_owned()) }
+}
+
+/// The files given, and those in the folders given and inside them that `wanted` takes by their
+/// name. Hidden files and links are left out, as what can't be listed.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn inside(given: Vec<PathBuf>, wanted: impl Fn(&str) -> bool) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut folders = Vec::new();
+    for path in given {
+        match path.is_dir() {
+            true => folders.push(path),
+            false => files.push(path),
+        }
+    }
+    while let Some(folder) = folders.pop() {
+        let mut entries: Vec<_> = (std::fs::read_dir(folder).into_iter().flatten().flatten())
+            .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+            .collect();
+        entries.sort_by_key(std::fs::DirEntry::file_name);
+        for entry in entries {
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => folders.push(entry.path()),
+                Ok(kind) if kind.is_file() && wanted(&entry.file_name().to_string_lossy()) => {
+                    files.push(entry.path());
+                }
+                _ => {}
+            }
+        }
+    }
+    files
+}
+
+/// The app's own folder for what the user keeps in it, which no other computer shares
+#[cfg(not(target_arch = "wasm32"))]
+pub fn data_folder() -> Option<PathBuf> {
+    let from = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    let absolute = |path: &PathBuf| path.is_absolute();
+    let base = if cfg!(target_os = "macos") {
+        from("HOME")?.join("Library/Application Support")
+    } else if cfg!(windows) {
+        from("LOCALAPPDATA")?
+    } else {
+        let set = from("XDG_DATA_HOME").filter(absolute);
+        set.or_else(|| Some(from("HOME")?.join(".local/share")))?
+    };
+    absolute(&base).then(|| base.join("com.dronerefly.app"))
+}
+
+/// Shows a folder in the system's file manager
+#[cfg(not(target_arch = "wasm32"))]
+pub fn show_folder(folder: &std::path::Path) -> Result<(), String> {
+    let program = match std::env::consts::OS {
+        "macos" => "open",
+        "windows" => "explorer",
+        _ => "xdg-open",
+    };
+    run(program, |command| command.arg(folder).spawn().map(drop))
+        .map_err(|error| format!("could not show {}: {error}", folder.display()))
+}
+
+/// What the file manager is called, on the button that shows a folder in it
+#[cfg(not(target_arch = "wasm32"))]
+pub const SHOW_FOLDER: &str = if cfg!(target_os = "macos") {
+    "Show in Finder"
+} else {
+    "Show the folder"
+};
+
+/// The name the user gave this computer, else its name on the network
+#[cfg(not(target_arch = "wasm32"))]
+pub fn computer_name() -> String {
+    let said = |program: &str, args: &[&str]| {
+        let output = run(program, |command| command.args(args).output()).ok()?;
+        let name = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        (output.status.success() && !name.is_empty()).then_some(name)
+    };
+    let name = match std::env::consts::OS {
+        "macos" => said("/usr/sbin/scutil", &["--get", "ComputerName"]),
+        "windows" => std::env::var("COMPUTERNAME").ok(),
+        _ => said("uname", &["-n"]),
+    };
+    name.unwrap_or_else(|| "this computer".to_owned())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run<T>(
+    program: &str,
+    with: impl FnOnce(&mut std::process::Command) -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the system's own programs, here only"
+    )]
+    let mut command = std::process::Command::new(program);
+    with(&mut command)
 }
 
 /// Saves a screenshot as PNG

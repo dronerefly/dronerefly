@@ -24,6 +24,9 @@ icons = ["assets/brand/icon@2x.png"]
 formats = ["app", "dmg"]
 before-packaging-command = "cargo build -p dronerefly-app --release"
 
+[package.metadata.packager.macos]
+info-plist-path = "assets/Info.plist"
+
 [features]
 # The profiler, as Rerun's: `cargo run -p dronerefly-app --release --features profile`, then
 # `puffin_viewer --url 127.0.0.1:8585` shows where each frame's time goes
@@ -53,14 +56,28 @@ eframe = { workspace = true, features = ["default_fonts"] }
 keyring.workspace = true
 png.workspace = true
 pollster.workspace = true
+# The libraries on this computer: on the web, there are none yet
+dronerefly-library.workspace = true
+dronerefly-library-local.workspace = true
+# The local time of this computer, for the filter by date
+jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 puffin = { version = "0.20", optional = true }
 puffin_http = { version = "0.17", optional = true }
 
 # The window's buttons, placed in the top bar, and the app's menu in the menu bar
 [target.'cfg(target_os = "macos")'.dependencies]
 muda.workspace = true
+objc2.workspace = true
 objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
 raw-window-handle.workspace = true
+# The event loop, made before the app to hear of the files the Finder opens at launch
+winit = { version = "0.30", default-features = false }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# Makes a library of many flights
+rusqlite.workspace = true
+tempfile = "3"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # The pictures of the example flights

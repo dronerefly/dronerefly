@@ -53,6 +53,12 @@ fn a_database_is_opened_again_unless_it_is_newer_or_no_library() {
     let flight = add(&library, log("v11_spark.txt"));
     let info = block_on(library.info()).unwrap();
     assert_eq!(info.name, "Été");
+    library.rename(" Hiver ").unwrap();
+    assert!(library.rename(" ").is_err());
+    let renamed = block_on(library.info()).unwrap();
+    assert_eq!(renamed.name, "Hiver");
+    assert!(renamed.revision > info.revision);
+    let info = renamed;
     drop(library);
 
     let library = open(connect()).unwrap();
@@ -167,9 +173,11 @@ fn a_waiting_log_is_read_once_there_is_a_key_and_needs_it_no_more() {
     assert_eq!(library.to_read_again().unwrap(), [id.as_str()]);
     let state = || block_on(library.read_again(&id)).unwrap().state;
     assert_eq!(state(), FlightState::Waiting);
+    assert!(library.keychains(&id).unwrap().is_none());
 
     key.0.store(true, Ordering::Relaxed);
     assert_eq!(state(), FlightState::Ready);
+    assert!(library.keychains(&id).unwrap().is_some());
     assert!(library.to_read_again().unwrap().is_empty());
     key.0.store(false, Ordering::Relaxed);
     assert_eq!(state(), FlightState::Ready);

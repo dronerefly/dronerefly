@@ -71,6 +71,21 @@ pub enum Icon {
     /// Chevrons, to the one before and the one after
     Left,
     Right,
+    /// A magnifying glass
+    Search,
+    /// A bin, for what was deleted
+    Trash,
+    /// A label with its hole
+    Tag,
+    /// A window with a column at its left
+    Sidebar,
+    Calendar,
+    /// A disk drive, for a library on this computer
+    Disk,
+    /// An arrow into a tray, to import
+    Import,
+    /// Three dots, for more actions
+    More,
 }
 
 /// Paints `icon` in the square `rect`. A translucent color is first made opaque over the panel
@@ -439,6 +454,47 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line(&[(20.0, 15.0), (20.0, 20.0), (15.0, 20.0)]),
             line(&[(9.0, 20.0), (4.0, 20.0), (4.0, 15.0)]),
             ring(12.0, 12.0, 2.5),
+        ],
+        Icon::Search => vec![ring(10.5, 10.5, 6.5), line(&[(15.2, 15.2), (20.5, 20.5)])],
+        Icon::Trash => vec![
+            line(&[(4.0, 6.5), (20.0, 6.5)]),
+            line(&[(9.0, 6.5), (9.0, 3.5), (15.0, 3.5), (15.0, 6.5)]),
+            line(&[(6.0, 6.5), (7.0, 20.5), (17.0, 20.5), (18.0, 6.5)]),
+        ],
+        Icon::Tag => vec![
+            closed(&[
+                (3.5, 3.5),
+                (12.0, 3.5),
+                (21.0, 12.5),
+                (12.5, 21.0),
+                (3.5, 12.0),
+            ]),
+            dot(8.0, 8.0, 1.4),
+        ],
+        Icon::Sidebar => vec![
+            closed(&[(3.5, 4.5), (20.5, 4.5), (20.5, 19.5), (3.5, 19.5)]),
+            line(&[(9.5, 4.5), (9.5, 19.5)]),
+        ],
+        Icon::Calendar => vec![
+            closed(&[(4.0, 5.5), (20.0, 5.5), (20.0, 20.5), (4.0, 20.5)]),
+            line(&[(4.0, 10.5), (20.0, 10.5)]),
+            line(&[(8.5, 3.0), (8.5, 7.5)]),
+            line(&[(15.5, 3.0), (15.5, 7.5)]),
+        ],
+        Icon::Disk => vec![
+            closed(&[(3.0, 13.0), (21.0, 13.0), (21.0, 20.0), (3.0, 20.0)]),
+            line(&[(3.0, 13.0), (7.0, 4.0), (17.0, 4.0), (21.0, 13.0)]),
+            dot(7.0, 16.5, 1.2),
+        ],
+        Icon::Import => vec![
+            line(&[(12.0, 4.0), (12.0, 15.0)]),
+            line(&[(8.0, 11.0), (12.0, 15.0), (16.0, 11.0)]),
+            line(&[(4.0, 13.0), (4.0, 20.0), (20.0, 20.0), (20.0, 13.0)]),
+        ],
+        Icon::More => vec![
+            dot(5.0, 12.0, 1.6),
+            dot(12.0, 12.0, 1.6),
+            dot(19.0, 12.0, 1.6),
         ],
     };
     painter.extend(shapes);

@@ -65,7 +65,7 @@ pub trait Library: Shared {
     /// already erased is no error.
     fn purge<'a>(&'a self, ids: &'a [String]) -> BoxFuture<'a, Result<(), LibraryError>>;
 
-    /// The aircraft and batteries that have a name
+    /// The aircraft and batteries of the flights that tell their serial, and those that have a name
     fn equipment(&self) -> BoxFuture<'_, Result<Vec<Equipment>, LibraryError>>;
     /// None takes the name off
     fn name_equipment<'a>(

@@ -9,6 +9,8 @@ mod dialogs;
 mod examples;
 mod flights;
 mod home;
+#[cfg(not(target_arch = "wasm32"))]
+mod library;
 mod loading;
 mod logo;
 mod phone;
@@ -67,11 +69,19 @@ fn main() -> eframe::Result {
         persist_window: std::env::var_os("VIEWER_SCREENSHOT").is_none(),
         ..Default::default()
     };
-    eframe::run_native(
-        NAME,
-        options,
-        Box::new(|cc| Ok(Box::new(app::ViewerApp::new(cc)))),
-    )
+    let app: eframe::AppCreator<'_> = Box::new(|cc| Ok(Box::new(app::ViewerApp::new(cc))));
+    #[cfg(target_os = "macos")]
+    {
+        use winit::event_loop::EventLoop;
+
+        let events = EventLoop::<eframe::UserEvent>::with_user_event().build()?;
+        platform::opened::listen();
+        let mut app = eframe::create_native(NAME, options, app, &events);
+        events.run_app(&mut app)?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    eframe::run_native(NAME, options, app)
 }
 
 /// Starts in the page's `<canvas id="viewer">`; the loading message is replaced by the error if

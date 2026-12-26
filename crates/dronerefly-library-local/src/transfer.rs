@@ -6,7 +6,8 @@ use dronerefly_library::{LibraryError, Progress};
 use crate::backups::copy_synced;
 use crate::disk::{io, sync, sync_folder};
 use crate::{
-    disk, exists, make_empty, remove_file, rename, LocalLibrary, Opening, Result, DATABASE, PARTIAL,
+    disk, exists, make_empty, remove_database, remove_file, rename, LocalLibrary, Opening, Result,
+    DATABASE, PARTIAL,
 };
 
 /// What [`save_copy`] copied
@@ -158,6 +159,27 @@ pub(crate) async fn move_to_other_disk(
     }
     remove_empty_folders(from);
     Ok(new)
+}
+
+/// Erases a library that isn't open, for good: its database, its logs and its backups. What else was
+/// put in its folder stays, and the folder with it.
+pub fn delete_library(root: &Path, opening: &Opening) -> Result<()> {
+    // Nobody else has it
+    drop(LocalLibrary::open(root, opening)?);
+    // The database first: stopped, what is left can be repaired, or deleted by hand
+    remove_database(&root.join(DATABASE))?;
+    for folder in ["logs", "backups"] {
+        let folder = root.join(folder);
+        match fs::remove_dir_all(&folder) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(io(error, &folder));
+            }
+            _ => {}
+        }
+    }
+    let _ = fs::remove_file(root.join(".DS_Store"));
+    let _ = fs::remove_dir(root);
+    Ok(())
 }
 
 /// Erases a folder and those in it, where there is nothing else

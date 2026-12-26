@@ -42,6 +42,8 @@ fn over(app: &mut ViewerApp, ui: &Ui) {
         export_images: &mut app.content.export_images,
         stick_mode: &mut stick_mode,
         busy,
+        #[cfg(not(target_arch = "wasm32"))]
+        libraries: &mut app.libraries,
     };
     let action = crate::dialogs::settings::ui(&mut app.settings, values, ui.ctx());
     let viewer = &mut app.content.viewer;
@@ -97,12 +99,31 @@ fn over(app: &mut ViewerApp, ui: &Ui) {
         }
     }
     app.content.name_workspace(ui.ctx());
-    drop_target(ui);
-    app.content.toasts(ui);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let actions = app.libraries.over(ui.ctx());
+        app.library_actions(actions);
+        match app.libraries.any() {
+            true => drop_target(ui, &format!("Drop to add to {}", app.libraries.name())),
+            false => drop_target(ui, OPEN),
+        }
+        let restored = app.content.toasts(ui, app.libraries.card.max(64.0));
+        if !restored.is_empty() {
+            app.libraries.act(crate::library::Action::Restore(restored));
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        drop_target(ui, OPEN);
+        app.content.toasts(ui, 64.0);
+    }
 }
 
+/// Said while files are dragged over the window, without a library to add them to
+const OPEN: &str = "Drop to open the flight";
+
 /// While files are dragged over the window
-fn drop_target(ui: &Ui) {
+fn drop_target(ui: &Ui, said: &str) {
     let ctx = ui.ctx();
     if ctx.input(|i| i.raw.hovered_files.is_empty()) {
         return;
@@ -122,7 +143,7 @@ fn drop_target(ui: &Ui) {
     painter.text(
         screen.center(),
         Align2::CENTER_CENTER,
-        "Drop to open the flight",
+        said,
         theme::body(20.0),
         theme::ink(),
     );

@@ -50,6 +50,7 @@ impl Screenshot {
 
 impl ViewerApp {
     pub fn take_screenshot(&mut self, ctx: &egui::Context) {
+        let busy = self.is_busy();
         let Some(screenshot) = &mut self.screenshot else {
             return;
         };
@@ -79,7 +80,7 @@ impl ViewerApp {
                 screenshot.window = None;
             }
         }
-        if self.jobs.is_busy() || self.content.viewer.is_busy() {
+        if busy {
             screenshot.settled_since = None;
             return;
         }

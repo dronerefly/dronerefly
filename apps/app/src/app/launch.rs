@@ -3,10 +3,10 @@
 use dronerefly_flight_views::{MapSources, TileServer};
 
 use super::screenshot::Screenshot;
-use super::{Done, ViewerApp};
+use super::ViewerApp;
 use crate::content::State;
 use crate::dialogs::settings::Layers;
-use crate::platform::files;
+use crate::library::{Kept, Libraries};
 use crate::workspaces::{Tab, Workspaces};
 
 /// What the Mapbox token is used for: `VIEWER_MAPBOX_LAYERS`, the names of `satellite` and `map`,
@@ -161,21 +161,47 @@ pub fn state(mut state: State) -> State {
     state
 }
 
+/// The user's libraries. A capture never has them: only the one in the folder `VIEWER_LIBRARY`, made
+/// there if need be, with the features and rights of `VIEWER_LIBRARY_HAS` and
+/// `VIEWER_LIBRARY_CAN`, after what `VIEWER_LIBRARY_IMPORT` names was added to it, and
+/// `VIEWER_LIBRARY_CHOOSE` flights chosen, the first filters ticked with `VIEWER_LIBRARY_TICK`, or the first one open with `VIEWER_LIBRARY_PLAY`
+pub fn libraries(ctx: &egui::Context, kept: impl FnOnce() -> Kept) -> Libraries {
+    use std::env::var_os;
+
+    if let Some(folder) = var_os("VIEWER_LIBRARY") {
+        let mut libraries = Libraries::only(ctx, folder.into());
+        libraries.first = crate::library::First {
+            import: var_os("VIEWER_LIBRARY_IMPORT").map(Into::into),
+            choose: (var_os("VIEWER_LIBRARY_CHOOSE"))
+                .and_then(|n| n.to_str()?.parse().ok())
+                .unwrap_or(0),
+            tick: var_os("VIEWER_LIBRARY_TICK").is_some(),
+            play: var_os("VIEWER_LIBRARY_PLAY").is_some(),
+        };
+        libraries.kept.sidebar = libraries.first.play;
+        return libraries;
+    }
+    if Screenshot::asked().is_some() {
+        return Libraries::closed(ctx, Kept::default());
+    }
+    Libraries::new(ctx, kept())
+}
+
 impl ViewerApp {
     /// `VIEWER_OPEN` (a log), `VIEWER_AT` (seconds), `VIEWER_ZOOM` (the map nearer or farther
     /// by a factor), `VIEWER_SNAPSHOT` (an image of the flight
     /// shown large, from 0), `VIEWER_PLAY` (seconds of playback before the shot), `VIEWER_SETTINGS`
-    /// (the settings open on `general`, `map` or `key`) and `VIEWER_SCREENSHOT` (a PNG, then
+    /// (the settings open on `general`, `map`, `key` or `libraries`) and `VIEWER_SCREENSHOT` (a PNG, then
     /// quit): visual checks without a person
     pub fn launch_options(&mut self) {
         use std::env::var_os;
 
-        if let Some(path) = var_os("VIEWER_OPEN") {
+        // A log given as the app's argument, as file managers do
+        let given = || std::env::args_os().nth(1);
+        if let Some(path) = var_os("VIEWER_OPEN").or_else(given) {
+            // From the folder the app was launched in
             let path = std::path::PathBuf::from(path);
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-            let id = self.start_loading(name, "Reading the file");
-            let read = files::read(path);
-            self.jobs.spawn(async move { Done::Read(id, read.await) });
+            self.open_path(std::path::absolute(&path).unwrap_or(path));
         }
         self.open_at = var_os("VIEWER_AT").and_then(|t| t.to_str()?.parse().ok());
         self.open_snapshot = var_os("VIEWER_SNAPSHOT").and_then(|n| n.to_str()?.parse().ok());
@@ -183,6 +209,7 @@ impl ViewerApp {
             self.settings.page = match page.to_str() {
                 Some("map") => crate::dialogs::settings::Page::Map,
                 Some("key") => crate::dialogs::settings::Page::Key,
+                Some("libraries") => crate::dialogs::settings::Page::Libraries,
                 _ => crate::dialogs::settings::Page::General,
             };
             self.settings.open = true;

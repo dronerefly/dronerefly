@@ -1,5 +1,5 @@
 //! The app's menu in the system's menu bar, on macOS: the app's own menu (about, settings, hide,
-//! quit), File (open, export), View (the tabs, the workspaces, the map, the units), Playback and the system's
+//! quit), File (open, export, the library), View (the tabs, the workspaces, the map, the units), Playback and the system's
 //! Window menu. Its items send what they ask for to the app, which reads it each frame and gives
 //! the menu back what it shows: which items are checked, which can be chosen.
 
@@ -49,6 +49,10 @@ pub enum Command {
     About,
     Settings,
     Open,
+    /// Adds logs to the library
+    Import,
+    /// From the flight to the library, and back
+    Library,
     Export(Format),
     Quit,
     /// Opens the tab at this index
@@ -84,6 +88,8 @@ impl Command {
             Command::About => "about".into(),
             Command::Settings => "settings".into(),
             Command::Open => "open".into(),
+            Command::Import => "import".into(),
+            Command::Library => "library".into(),
             Command::Export(format) => format!("export:{}", format.title()),
             Command::Quit => "quit".into(),
             Command::Tab(index) => format!("tab:{index}"),
@@ -133,6 +139,8 @@ impl Command {
             Command::About,
             Command::Settings,
             Command::Open,
+            Command::Import,
+            Command::Library,
             Command::Quit,
             Command::NewWorkspace,
             Command::ExportWorkspace,
@@ -154,6 +162,10 @@ pub struct MenuState {
     pub flight: bool,
     /// The flight can be exported
     pub exporting: bool,
+    /// There are libraries, one is on the screen, and logs can be added to it
+    pub library: bool,
+    pub library_shown: bool,
+    pub importing: bool,
     pub workspaces: Vec<String>,
     /// The index of the open workspace
     pub workspace: usize,
@@ -174,6 +186,8 @@ pub struct NativeMenu {
     menu: Menu,
     /// Only while a flight is open
     export: Submenu,
+    import: MenuItem,
+    library: CheckMenuItem,
     view: Submenu,
     /// The tabs' items, first in View, and the line after them
     tabs: Vec<CheckMenuItem>,
@@ -243,12 +257,17 @@ impl NativeMenu {
             .collect();
         let export = submenu("Export", &exports)?;
         export.set_enabled(false);
+        let import = item(Command::Import, "Add to the Library…", Some(Code::KeyI));
+        let library = check(Command::Library, "Show the Library", Some(Code::KeyL));
         let file = Submenu::with_items(
             "File",
             true,
             &[
                 &item(Command::Open, "Open…", Some(Code::KeyO)),
                 &export,
+                &separator(),
+                &library,
+                &import,
                 &separator(),
                 &PredefinedMenuItem::close_window(None),
             ],
@@ -355,6 +374,8 @@ impl NativeMenu {
         Some(NativeMenu {
             menu,
             export,
+            import,
+            library,
             view,
             tabs: Vec::new(),
             tabs_line: None,
@@ -404,6 +425,9 @@ impl NativeMenu {
             item.set_checked(index == state.workspace);
         }
         self.export.set_enabled(state.exporting);
+        self.import.set_enabled(state.importing);
+        self.library.set_enabled(state.library);
+        self.library.set_checked(state.library_shown);
         self.three_d.set_enabled(state.flight);
         self.three_d.set_checked(state.three_d);
         self.camera.set_enabled(state.flight);

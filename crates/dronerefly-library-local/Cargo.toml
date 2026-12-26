@@ -8,7 +8,7 @@ repository.workspace = true
 license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-# Until the app has its libraries
+# Until its first release
 publish = false
 
 [dependencies]

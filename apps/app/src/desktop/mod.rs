@@ -13,7 +13,6 @@ use dronerefly_model::Flight;
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, Vec2};
 
 use crate::app::ViewerApp;
-use crate::content::title;
 use crate::controls;
 
 /// Points between the panels, and from the edges of the window
@@ -35,6 +34,37 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
         .frame(chrome.inner_margin(Margin::symmetric(PANEL_GAP, 0)))
         .show_separator_line(false)
         .show(ui, |ui| top_bar(app, ui));
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.shows_library() {
+        return library(app, chrome, ui);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut beside = None;
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.libraries.any() && app.libraries.kept.sidebar {
+        let room = ui.available_width();
+        let margins = Margin {
+            left: PANEL_GAP,
+            right: 0,
+            // As far down as the tabs beside it
+            top: match app.content.viewer.flight() {
+                Some(_) => tabs::MARGIN,
+                None => 0,
+            },
+            bottom: PANEL_GAP,
+        };
+        let shown = egui::Panel::left("library_sidebar")
+            .frame(chrome.inner_margin(margins))
+            .exact_size(app.libraries.kept.widths.beside(room))
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                let (look, open) = (look(app), app.beside().map(|origin| origin.id.clone()));
+                let open = open.as_deref();
+                let actions = crate::library::sidebar(&mut app.libraries, look, open, ui);
+                app.library_actions(actions);
+            });
+        beside = Some(shown.response.rect);
+    }
     // The timeline once a flight is open: before, it would play nothing
     let open = app.content.viewer.flight().is_some();
     if open {
@@ -55,6 +85,11 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.set_height(tabs::BAR_HEIGHT);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if app.libraries.any() && !app.libraries.kept.sidebar {
+                        let action = crate::library::back_button(ui);
+                        app.library_actions(action.into_iter().collect());
+                    }
                     tab_bar(app, ui);
                 });
             });
@@ -89,6 +124,53 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
                     }
                 });
         });
+    // In the gap between the two, over what was drawn
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(beside) = beside {
+        let caught = beside.right()..=beside.right() + f32::from(PANEL_GAP);
+        let caught = egui::Rect::from_x_y_ranges(caught, beside.y_range());
+        let half = f32::from(PANEL_GAP) / 2.0;
+        let width = |x: f32| x - half - beside.left();
+        let widths = &mut app.libraries.kept.widths;
+        if widths.edge(crate::library::Part::Beside, caught, width, ui) {
+            app.library_actions(vec![crate::library::Action::KeepWidths]);
+        }
+    }
+}
+
+/// The library, in the place of the flight
+#[cfg(not(target_arch = "wasm32"))]
+fn library(app: &mut ViewerApp, chrome: Frame, ui: &mut Ui) {
+    let margins = Margin {
+        left: PANEL_GAP,
+        right: PANEL_GAP,
+        top: 0,
+        bottom: PANEL_GAP,
+    };
+    let look = look(app);
+    egui::CentralPanel::no_frame()
+        .frame(chrome.inner_margin(margins))
+        .show(ui, |ui| {
+            Frame::new()
+                .fill(theme::bg())
+                .stroke(Stroke::new(1.0, theme::line()))
+                .corner_radius(CornerRadius::same(theme::PANEL_RADIUS))
+                .show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    let actions = crate::library::ui(&mut app.libraries, look, ui);
+                    app.library_actions(actions);
+                });
+        });
+}
+
+/// How the values of the flights are written
+#[cfg(not(target_arch = "wasm32"))]
+fn look(app: &ViewerApp) -> crate::library::Look {
+    let settings = app.content.viewer.settings();
+    crate::library::Look {
+        units: settings.units,
+        hide_serials: settings.hide_serials,
+    }
 }
 
 /// The tabs of the open workspace: the main navigation
@@ -129,6 +211,16 @@ fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
         }
         if !cfg!(target_os = "macos") {
             app_menu(app, ui, flight.as_deref());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if app.shows_library() {
+            return app.libraries.bar(ui, bar.center());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if app.libraries.any() {
+            let shown = app.libraries.kept.sidebar;
+            let action = crate::library::sidebar_button(shown, ui);
+            app.library_actions(action.into_iter().collect());
         }
         let left = ui.cursor().left();
         // How the flight is shown, on the right, and what runs now beside it
@@ -178,7 +270,10 @@ fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
                     app.cancel_loading();
                 }
             }
-            None => flight_title(ui, middle, flight),
+            None => {
+                let name = app.title(flight);
+                flight_title(ui, middle, name, flight);
+            }
         }
     });
 }
@@ -304,7 +399,7 @@ enum MenuAction {
 
 /// The open flight's name, then its date, at the middle of `rect`: the date goes first where they
 /// don't fit, then the name
-fn flight_title(ui: &mut Ui, rect: Rect, flight: &Flight) {
+fn flight_title(ui: &mut Ui, rect: Rect, name: String, flight: &Flight) {
     const GAP: f32 = 10.0;
     let size = |text: &str, font: egui::FontId| {
         ui.painter()
@@ -312,7 +407,6 @@ fn flight_title(ui: &mut Ui, rect: Rect, flight: &Flight) {
             .size()
     };
     let (name_font, date_font) = (theme::semibold(14.0), theme::body(13.0));
-    let name = title(flight);
     let name_size = size(&name, name_font.clone());
     if name_size.x > rect.width() {
         return;

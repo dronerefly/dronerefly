@@ -350,6 +350,33 @@ fn a_copy_is_a_whole_library_made_while_the_other_is_open() {
 }
 
 #[test]
+fn a_library_is_deleted_and_nothing_else() {
+    let (folder, library) = library();
+    add(&library, "v11_spark.txt");
+    let root = library.root().to_owned();
+    // Not while it is open
+    let files = tree(&root);
+    let refused = delete_library(&root, &opening());
+    assert!(matches!(refused, Err(LibraryError::InUse(_))));
+    assert_eq!(tree(&root), files);
+    drop(library);
+    delete_library(&root, &opening()).unwrap();
+    assert!(!root.exists());
+
+    // With something of the user's in its folder
+    let root = folder.path().join("Shared");
+    drop(LocalLibrary::create(&root, "Shared", &opening()).unwrap());
+    fs::write(root.join("mine.txt"), "mine").unwrap();
+    delete_library(&root, &opening()).unwrap();
+    let left: Vec<_> = fs::read_dir(&root).unwrap().flatten().collect();
+    assert_eq!(left.len(), 1);
+    assert_eq!(fs::read(root.join("mine.txt")).unwrap(), b"mine");
+    // Nor a folder that isn't a library
+    assert!(delete_library(&root, &opening()).is_err());
+    assert!(root.join("mine.txt").exists());
+}
+
+#[test]
 fn a_library_is_moved_whole_on_its_disk_and_to_another() {
     let (folder, library) = library();
     let id = add(&library, "v11_spark.txt");

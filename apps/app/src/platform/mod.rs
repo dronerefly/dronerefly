@@ -5,6 +5,8 @@ pub mod files;
 pub mod key;
 #[cfg(target_os = "macos")]
 pub mod menu;
+#[cfg(target_os = "macos")]
+pub mod opened;
 #[cfg(target_arch = "wasm32")]
 pub mod tiles;
 pub mod window;

@@ -1229,6 +1229,8 @@ version = "0.1.0"
 dependencies = [
  "dronerefly-flight-log",
  "dronerefly-flight-views",
+ "dronerefly-library",
+ "dronerefly-library-local",
  "dronerefly-model",
  "dronerefly-session",
  "eframe",
@@ -1236,10 +1238,13 @@ dependencies = [
  "egui_tiles",
  "ehttp",
  "image",
+ "jiff",
  "js-sys",
  "keyring",
  "muda",
+ "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "png",
  "pollster 0.4.0",
  "profiling",
@@ -1247,11 +1252,14 @@ dependencies = [
  "puffin_http",
  "raw-window-handle",
  "rfd",
+ "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "winit",
 ]
 
 [[package]]
@@ -2645,10 +2653,12 @@ dependencies = [
  "jiff-core",
  "jiff-static",
  "jiff-tzdb",
+ "jiff-tzdb-platform",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -2677,6 +2687,15 @@ name = "jiff-tzdb"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc"
+
+[[package]]
+name = "jiff-tzdb-platform"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e"
+dependencies = [
+ "jiff-tzdb",
+]
 
 [[package]]
 name = "jni"

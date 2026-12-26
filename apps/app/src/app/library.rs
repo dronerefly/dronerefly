@@ -1,0 +1,267 @@
+//! The app and its libraries: what is opened from them, what goes to them, and which is on the
+//! screen, the library or the flight. Not on the web, which has no library of its own.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use dronerefly_flight_log::{KeychainProvider, Keychains, NoKeychains, Source};
+use dronerefly_library::FlightRow;
+
+use super::{Done, ViewerApp};
+use crate::dialogs::settings::Page;
+use crate::flights::Failed;
+use crate::library::{self, Action, Asked, Takes};
+use crate::platform::files;
+
+/// The flight of a library that a log is
+#[derive(Clone, Debug)]
+pub struct Origin {
+    /// Which opening of a library it is of
+    pub serial: u64,
+    pub id: String,
+    /// What the library calls it
+    pub name: Option<String>,
+    /// The keychains the library kept, for an encrypted log
+    pub keychains: Option<Keychains>,
+}
+
+/// What the player shows, as the libraries know it
+#[derive(Default)]
+pub struct Playing {
+    /// The log open, to add it to a library
+    log: Option<Arc<Source>>,
+    origin: Option<Origin>,
+    /// The library was on the screen when the load that goes on started: it is again if that one
+    /// fails
+    from_library: bool,
+    /// The log given to this load, to be added to the library once it is open
+    given: Option<(u64, Source)>,
+}
+
+impl ViewerApp {
+    /// Whether the library is on the screen, rather than the flight
+    pub fn shows_library(&self) -> bool {
+        self.libraries.any() && self.libraries.shown
+    }
+
+    /// Goes to the library as it was left, or to the flight when there is one
+    pub fn show_library(&mut self, library: bool) {
+        if library {
+            let open = self.origin().map(|origin| origin.id.clone());
+            self.libraries.back_from(open.as_deref());
+        } else if self.content.viewer.flight().is_some() || self.loading.is_some() {
+            self.libraries.keep_typed();
+            self.libraries.shown = false;
+            self.libraries.go_to_open();
+        }
+    }
+
+    /// The flight of the library that is open, or being opened
+    pub fn beside(&self) -> Option<&Origin> {
+        let loading = self.loading.as_ref();
+        let loading = loading.and_then(|loading| loading.origin.as_ref());
+        let loading = loading.filter(|origin| origin.serial == self.libraries.serial());
+        loading.or_else(|| self.origin())
+    }
+
+    /// The flight of the library that plays
+    pub fn origin(&self) -> Option<&Origin> {
+        let origin = self.playing.origin.as_ref();
+        origin.filter(|origin| origin.serial == self.libraries.serial())
+    }
+
+    /// What the library calls the flight that plays, the same in its list and in the player
+    pub fn given_name(&self) -> Option<String> {
+        let origin = self.playing.origin.as_ref()?;
+        let row = (self.origin()).and_then(|origin| self.libraries.shelf()?.row(&origin.id));
+        match row {
+            Some(row) => Some(row.title()),
+            None => origin.name.clone(),
+        }
+    }
+
+    /// The key of the encrypted logs, for those of the libraries, or none
+    pub(super) fn give_key(&mut self, keychains: Option<Arc<dyn KeychainProvider>>) {
+        let keychains = keychains.unwrap_or_else(|| Arc::new(NoKeychains));
+        self.libraries.set_key(keychains);
+    }
+
+    /// A log is being opened: it shows in the player
+    pub(super) fn leave_library(&mut self) {
+        if std::mem::take(&mut self.libraries.shown) {
+            self.libraries.keep_typed();
+            self.libraries.go_to_open();
+            self.playing.from_library = true;
+        }
+    }
+
+    /// A log is open in the player
+    pub(super) fn plays(&mut self, log: Source, origin: Option<Origin>) {
+        self.playing.log = Some(Arc::new(log));
+        self.playing.origin = origin;
+        self.playing.from_library = false;
+        self.libraries.forget_log();
+    }
+
+    /// A log was given to be opened: it goes to the library first, and plays from there
+    pub(super) fn given(&mut self, load: Option<u64>, source: Source) {
+        if crate::workspaces::file::is_named(&source.name) || !self.libraries.any() {
+            return self.open(source);
+        }
+        let step = "Adding to the library";
+        let load = load.unwrap_or_else(|| self.start_loading(Some(source.name.clone()), step));
+        self.at_step(step);
+        self.playing.given = Some((load, source));
+    }
+
+    fn add_given(&mut self) {
+        let Some((load, source)) = self.playing.given.take() else {
+            return;
+        };
+        if !self.is_loading(load) {
+            return;
+        }
+        match self.libraries.takes() {
+            Takes::Now => self.libraries.add(load, source),
+            Takes::Soon => self.playing.given = Some((load, source)),
+            Takes::No(why) => {
+                self.loading = None;
+                self.open_failed = Some(Failed::Other(why));
+            }
+        }
+    }
+
+    /// Between two frames
+    pub(super) fn library_logic(&mut self) {
+        self.libraries.logic();
+        self.add_given();
+        if let (Some(log), None) = (&self.playing.log, self.origin()) {
+            self.libraries.look_for(&log.clone());
+        }
+        for asked in std::mem::take(&mut self.libraries.asked) {
+            self.library_asked(asked);
+        }
+        // A load that ended without a flight goes back to where it started, and there is nothing
+        // to see in a player without one
+        let loads = self.loading.is_some() || self.waiting.is_some();
+        let nothing = self.content.viewer.flight().is_none();
+        if self.libraries.any() && !loads && (self.playing.from_library || nothing) {
+            self.playing.from_library = false;
+            self.libraries.shown = true;
+        }
+    }
+
+    pub fn library_actions(&mut self, actions: Vec<Action>) {
+        for action in actions {
+            self.libraries.act(action);
+        }
+    }
+
+    fn library_asked(&mut self, asked: Asked) {
+        match asked {
+            Asked::Open(handle, row) => self.open_flight(handle, row),
+            Asked::Added(load, ..) | Asked::Refused(load, _) if !self.is_loading(load) => {}
+            Asked::Added(load, serial, handle, row) => {
+                // The one that is open was given again
+                if self
+                    .playing
+                    .origin
+                    .as_ref()
+                    .is_some_and(|o| o.serial == serial && o.id == row.id)
+                {
+                    self.loading = None;
+                    self.playing.from_library = false;
+                    return self.show_library(false);
+                }
+                self.read_flight(load, serial, handle, *row);
+            }
+            Asked::Refused(_, why) => {
+                self.loading = None;
+                self.open_failed = Some(why);
+            }
+            Asked::Toast(message, tone) => self.content.toast(message, tone),
+            Asked::Trashed(ids) => self.content.toast_trashed(ids),
+            Asked::Known(row) => {
+                self.playing.origin = Some(Origin {
+                    serial: self.libraries.serial(),
+                    name: Some(library::title(&row)),
+                    id: row.id,
+                    keychains: None,
+                });
+            }
+            Asked::KeyPage => {
+                self.settings.page = Page::Key;
+                self.open_settings();
+            }
+            Asked::LibrariesPage => {
+                self.settings.page = Page::Libraries;
+                self.open_settings();
+            }
+            Asked::ShowLibrary => self.show_library(true),
+            Asked::Save => self.save_now = true,
+        }
+    }
+
+    /// Opens a flight of the library in the player
+    fn open_flight(&mut self, handle: library::Handle, row: FlightRow) {
+        // Already there
+        if self.origin().is_some_and(|origin| origin.id == row.id) {
+            self.show_library(false);
+            return;
+        }
+        let id = self.start_loading(None, "");
+        self.read_flight(id, self.libraries.serial(), handle, row);
+    }
+
+    /// The load goes on with a flight of the library, of this opening
+    fn read_flight(&mut self, load: u64, serial: u64, handle: library::Handle, row: FlightRow) {
+        let title = library::title(&row);
+        if let Some(loading) = &mut self.loading {
+            loading.origin = Some(Origin {
+                serial,
+                id: row.id.clone(),
+                name: Some(title.clone()),
+                keychains: None,
+            });
+            loading.name = Some(title);
+            loading.step = "Reading the file";
+        }
+        self.jobs
+            .spawn(async move { Done::FromLibrary(load, library::content(&handle, &row).await) });
+    }
+
+    /// Opens a file of this computer in the player
+    pub fn open_path(&mut self, path: PathBuf) {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        let id = self.start_loading(name, "Reading the file");
+        let read = files::read(path);
+        self.jobs.spawn(async move { Done::Read(id, read.await) });
+    }
+
+    /// The system asks to open these files: one plays, several are only added to the library
+    #[cfg(target_os = "macos")]
+    pub(super) fn open_given(&mut self, mut files: Vec<PathBuf>) {
+        match files.len() {
+            0 => {}
+            2.. if self.libraries.any() => self.libraries.import(files),
+            _ => self.open_path(files.remove(0)),
+        }
+    }
+
+    /// Files dropped go to the library. One dropped on the player plays too. False when there is
+    /// no library, or for a workspace.
+    pub(super) fn drop_in_library(&mut self, mut files: Vec<PathBuf>) -> bool {
+        let workspace = files.iter().any(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            crate::workspaces::file::is_named(&name)
+        });
+        if !self.libraries.any() || workspace {
+            return false;
+        }
+        match &files[..] {
+            [file] if !self.shows_library() && !file.is_dir() => self.open_path(files.remove(0)),
+            _ => self.libraries.import(files),
+        }
+        true
+    }
+}

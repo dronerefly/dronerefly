@@ -35,6 +35,10 @@ trunk serve            # the same without the relay
 trunk build --release --cargo-profile web-release   # the build CI checks, in dist/
 ```
 
+### Libraries
+
+On the desktop, the flights are kept in libraries: folders with the logs and a database, by default in `libraries` of the app's data folder (`~/Library/Application Support/com.dronerefly.app` on macOS). `src/library` draws them, over the crates `dronerefly-library` and `dronerefly-library-local`. The web app has none.
+
 ### Open a log from its address
 
 On the web, "Open from URL…" in the app's menu opens a log by its address, and `?url=` in the
@@ -108,3 +112,5 @@ VIEWER_SCREENSHOT=viewer.png cargo run -p dronerefly-app
 The screenshot is taken once the log is open, the map drawn and the panels settled. It never reads the system keychain, which would ask to allow each new build: an encrypted log needs `DJI_API_KEY`.
 
 `VIEWER_UNITS` shows the values in other units: `metric` (the default), `kmh` or `imperial`. `VIEWER_IMAGERY` drapes the imagery of another tile server on the map's land, by its URL with `{z}`, `{x}` and `{y}` in it, over the one chosen in the settings. `VIEWER_BASEMAP` draws the land as a `map` or as `satellite` imagery (the default). `VIEWER_THEME` draws the viewer `light`, `dark` or as the `system` (the default). `VIEWER_TAB` opens a tab of the workspace the flight opens, by its name: `battery`. `VIEWER_TABS` opens a workspace made of the app's tabs, by name and separated by commas, `empty` for an empty one, the last one open: `flight,battery,empty`. `VIEWER_MAXIMIZE` shows the group of a panel alone in its tab, by its id: `map`, `details`, `chart_height`… A screenshot run saves neither its choices nor its window size.
+
+It has none of your libraries either, only the one in the folder `VIEWER_LIBRARY`, made if need be. `VIEWER_LIBRARY_IMPORT` adds a log or a folder of them to it, `VIEWER_LIBRARY_CHOOSE` chooses that many flights, `VIEWER_LIBRARY_TICK` ticks the first aircraft and the first battery, and `VIEWER_LIBRARY_PLAY` opens the first one with the list beside it. `VIEWER_LIBRARY_HAS` and `VIEWER_LIBRARY_CAN` limit it to these features and rights, as a service would: `VIEWER_LIBRARY_HAS=search,tags VIEWER_LIBRARY_CAN=add`.

@@ -39,6 +39,7 @@ impl Moment {
             db,
             "SELECT f.key,
                 f.name IS NOT NULL OR f.notes IS NOT NULL OR f.color IS NOT NULL
+                    OR f.manual IS NOT NULL
                     OR EXISTS (SELECT 1 FROM tags WHERE flight = f.key) AS written
              FROM readings r JOIN flights f ON f.key = r.flight
              WHERE r.serial = ?1 AND r.start BETWEEN ?2 AND ?3 AND f.deleted_at IS NULL

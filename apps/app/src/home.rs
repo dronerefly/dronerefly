@@ -73,6 +73,24 @@ pub fn formats(painter: &egui::Painter, rect: Rect, columns: usize, gap: f32) {
     }
 }
 
+/// The makers and the apps whose logs the app opens, on one line
+#[cfg(not(target_arch = "wasm32"))]
+pub fn makers() -> String {
+    OPENS.map(|(maker, _)| maker).join(" · ")
+}
+
+/// Whether a file found in a folder may be a log, by its name: photos and videos beside the logs
+/// aren't read. A file given by hand always is.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn may_be_a_log(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let known = || OPENS.iter().flat_map(|(_, ends)| ends.split(' '));
+    known().any(|end| match end.strip_suffix('*') {
+        Some(start) => name.starts_with(start),
+        None => name.ends_with(end),
+    })
+}
+
 /// The first log being opened, in the place of what the app opens; false when none is
 pub fn first_loading(app: &mut ViewerApp, ui: &mut Ui) -> bool {
     if let Some(loading) = app.loading.clone() {
@@ -175,4 +193,19 @@ fn welcome(app: &mut ViewerApp, ui: &mut Ui) {
 
     #[cfg(target_arch = "wasm32")]
     examples(app, ui, rect.with_min_y(button.bottom() + EXAMPLES_GAP));
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::may_be_a_log;
+
+    #[test]
+    fn logs_are_told_from_what_is_beside_them() {
+        for name in ["DJIFlightRecord.txt", "LOG1.BIN", "autel_2024", "a.refly"] {
+            assert!(may_be_a_log(name), "{name}");
+        }
+        for name in ["DJI_0001.MP4", "photo.jpg", "readme", "txt"] {
+            assert!(!may_be_a_log(name), "{name}");
+        }
+    }
 }

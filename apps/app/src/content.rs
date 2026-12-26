@@ -17,7 +17,7 @@ use egui::Ui;
 use serde::{Deserialize, Serialize};
 
 use crate::dialogs::name_workspace::{Named, Naming};
-use crate::toasts::{self, Toast};
+use crate::toasts::{self, Toast, Undo};
 use crate::workspaces::file::WorkspaceFile;
 use crate::workspaces::{Action, Workspaces};
 
@@ -226,10 +226,15 @@ impl Content {
     }
 
     /// Between frames, before drawing: the shortcuts, the viewer's work, the toasts. Gives what
-    /// happened in the viewer, but its messages, which are toasts.
-    pub fn logic(&mut self, ctx: &egui::Context) -> Vec<Event> {
+    /// happened in the viewer, but its messages, which are toasts. The flight waits, without its
+    /// shortcuts, while it is `hidden` by the library.
+    pub fn logic(&mut self, ctx: &egui::Context, hidden: bool) -> Vec<Event> {
         self.workspaces.set_flight(self.viewer.flight());
-        self.shortcuts(ctx);
+        if !hidden {
+            self.shortcuts(ctx);
+        } else if self.viewer.is_playing() {
+            self.viewer.pause();
+        }
         self.viewer.logic(ctx);
         let mut events = self.viewer.events();
         events.retain(|event| match event {
@@ -288,10 +293,20 @@ impl Content {
 
     /// What the user just did, and the step that undoes it
     pub fn toast_undo(&mut self, message: String, step: u64) {
-        self.push_toast(message, Tone::Neutral, Some(step));
+        self.push_toast(message, Tone::Neutral, Some(Undo::Workspaces(step)));
     }
 
-    fn push_toast(&mut self, message: String, tone: Tone, undo: Option<u64>) {
+    /// Flights went to the trash of the library, and can be put back
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn toast_trashed(&mut self, ids: Vec<String>) {
+        let message = match ids.len() {
+            1 => "The flight is in the trash.".to_owned(),
+            count => format!("{count} flights are in the trash."),
+        };
+        self.push_toast(message, Tone::Neutral, Some(Undo::Trash(ids)));
+    }
+
+    fn push_toast(&mut self, message: String, tone: Tone, undo: Option<Undo>) {
         self.toasts.push(Toast {
             message,
             tone,
@@ -358,19 +373,22 @@ impl Content {
         (self.data).has(pane, self.viewer.flight())
     }
 
-    /// The toasts, over everything
-    pub fn toasts(&mut self, ui: &Ui) {
-        match toasts::ui(&self.toasts, ui) {
-            Some(toasts::Action::Undo(index)) => {
-                if let Some(step) = self.toasts.remove(index).undo {
-                    self.workspaces.undo_to(step);
-                }
-            }
+    /// The toasts, over everything, `lift` over the bottom of the window. Gives the flights to take
+    /// out of the trash.
+    pub fn toasts(&mut self, ui: &Ui, lift: f32) -> Vec<String> {
+        match toasts::ui(&self.toasts, ui, lift) {
+            Some(toasts::Action::Undo(index)) => match self.toasts.remove(index).undo {
+                Some(Undo::Workspaces(step)) => self.workspaces.undo_to(step),
+                #[cfg(not(target_arch = "wasm32"))]
+                Some(Undo::Trash(ids)) => return ids,
+                None => {}
+            },
             Some(toasts::Action::Close(index)) => {
                 self.toasts.remove(index);
             }
             None => {}
         }
+        Vec::new()
     }
 }
 

@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use dronerefly_flight_log::{open, Export, ExportFlight, Format, Keychains, OpenOptions};
+use dronerefly_model::LogMeta;
 use jiff::Timestamp;
 
 use crate::track::{decode, MAX_POINTS};
@@ -27,6 +28,7 @@ macro_rules! library_series {
             a_flight_file_and_its_log_are_one_flight,
             flights_are_searched,
             pages_follow_one_another,
+            a_date_is_written_where_the_log_tells_none,
             only_what_is_edited_changes,
             an_edit_is_whole_or_not_at_all,
             notes_changed_since_are_not_lost,
@@ -190,7 +192,12 @@ pub async fn logs_are_added_and_read(library: &dyn Library) {
     assert_eq!(mavic.batteries.len(), read.meta.batteries.len());
     let detail = library.detail(&mavic.id).await.unwrap();
     assert_eq!(detail.row, mavic);
-    assert_eq!(detail.meta, read.meta);
+    // The time zones are the library's to have or not, and the import's by its features
+    let meta = LogMeta {
+        utc_offset: detail.meta.utc_offset,
+        ..read.meta
+    };
+    assert_eq!(detail.meta, meta);
     assert_eq!(detail.summary, read.summary);
 
     let file = library.content(&mavic.id, Form::Log).await.unwrap();
@@ -448,6 +455,46 @@ pub async fn pages_follow_one_another(library: &dyn Library) {
     assert!(library.flights(&Query::default(), &page).await.is_err());
 }
 
+pub async fn a_date_is_written_where_the_log_tells_none(library: &dyn Library) {
+    let start = |text: &str| Edit {
+        set: Fields {
+            start: Some(text.into()),
+            ..Fields::default()
+        },
+        ..Edit::default()
+    };
+    let mavic = add(library, MAVIC).await;
+    let waiting = add(library, ENCRYPTED).await;
+    assert_eq!((waiting.start, waiting.own_start), (None, false));
+    let ids = [mavic.id.clone(), waiting.id.clone()];
+    let text = "2031-04-13T16:03:00+02:00";
+    library.edit(&ids, &start(text)).await.unwrap();
+
+    // The latest first
+    let flights = all(library).await;
+    let at: Timestamp = text.parse().unwrap();
+    assert_eq!(flights[0].id, waiting.id);
+    assert_eq!((flights[0].start, flights[0].own_start), (Some(at), true));
+    assert_eq!(flights[0].utc_offset, Some(7200));
+    // What a log tells is left as it is
+    assert_eq!(flights[1], mavic);
+
+    let id = std::slice::from_ref(&waiting.id);
+    let wrong = library.edit(id, &start("yesterday")).await;
+    assert!(matches!(wrong, Err(LibraryError::Other(_))), "{wrong:?}");
+    library.edit(id, &start("")).await.unwrap();
+    assert_eq!(all(library).await[1], waiting);
+
+    // Once it is read, its log is right
+    library.edit(id, &start(text)).await.unwrap();
+    let complete = NewFlight {
+        keychains: Some(keychains()),
+        ..log(ENCRYPTED)
+    };
+    let ready = library.add(complete).await.unwrap().row().clone();
+    assert!(ready.start.is_some() && ready.start != Some(at) && !ready.own_start);
+}
+
 pub async fn only_what_is_edited_changes(library: &dyn Library) {
     let ids = [add(library, MAVIC).await.id, add(library, SPARK).await.id];
     let id = std::slice::from_ref(&ids[0]);
@@ -598,8 +645,18 @@ pub async fn equipment_has_a_name_for_all_its_flights(library: &dyn Library) {
         kind: EquipmentKind::Aircraft,
         serial: serial.into(),
         name: Some("Bébé".into()),
+        model: mavic.aircraft.model.clone(),
+        flights: 1,
     };
-    assert_eq!(library.equipment().await.unwrap(), [named]);
+    let aircraft = async || {
+        let mut all = library.equipment().await.unwrap();
+        all.retain(|one| one.kind == EquipmentKind::Aircraft);
+        all
+    };
+    // The other one is there too, without a name
+    let there = aircraft().await;
+    assert!(there.contains(&named) && there.len() == 2);
+    assert!(there.iter().any(|one| one.name.is_none()));
     let found = search(library, &text("bebe pro")).await;
     assert_eq!(ids(&found), [mavic.id.as_str()]);
 
@@ -618,7 +675,8 @@ pub async fn equipment_has_a_name_for_all_its_flights(library: &dyn Library) {
     assert_eq!(ids(&search(library, &by_serial).await), [mavic.id]);
 
     call(None).await;
-    assert_eq!(library.equipment().await.unwrap().len(), 1);
+    let there = aircraft().await;
+    assert!(there.len() == 2 && there.iter().all(|one| one.name.is_none()));
     assert!(search(library, &text("bebe")).await.is_empty());
 }
 

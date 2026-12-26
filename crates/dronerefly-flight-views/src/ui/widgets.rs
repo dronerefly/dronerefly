@@ -18,16 +18,36 @@ pub enum Kind {
     Secondary,
     /// No fill until hovered
     Quiet,
+    /// One to think about first: a plain control in red
+    Danger,
 }
 
 /// A button with an optional icon
 pub fn button(ui: &mut Ui, kind: Kind, icon: Option<Icon>, label: &str) -> Response {
+    button_as_wide(ui, kind, icon, label, 0.0)
+}
+
+/// A button as wide as the room there is
+pub fn wide_button(ui: &mut Ui, kind: Kind, icon: Option<Icon>, label: &str) -> Response {
+    let width = ui.available_width();
+    button_as_wide(ui, kind, icon, label, width)
+}
+
+/// At least `width` wide, its content in the middle
+fn button_as_wide(
+    ui: &mut Ui,
+    kind: Kind,
+    icon: Option<Icon>,
+    label: &str,
+    width: f32,
+) -> Response {
     let font = theme::medium(14.0);
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
     let icon_width = icon.map_or(0.0, |_| theme::ICON_SIZE + 6.0);
-    let size = Vec2::new(galley.size().x + icon_width + 24.0, theme::CONTROL_HEIGHT);
+    let content = galley.size().x + icon_width;
+    let size = Vec2::new((content + 24.0).max(width), theme::CONTROL_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
@@ -39,6 +59,7 @@ pub fn button(ui: &mut Ui, kind: Kind, icon: Option<Icon>, label: &str) -> Respo
             (Kind::Primary, true) => (theme::ink(), theme::chrome()),
             (Kind::Primary | Kind::Secondary, _) => (theme::controls(), theme::ink()),
             (Kind::Quiet, _) => (Color32::TRANSPARENT, theme::ink_2()),
+            (Kind::Danger, _) => (theme::controls(), theme::error()),
         };
         let painter = ui.painter();
         let radius = CornerRadius::same(theme::CONTROL_RADIUS);
@@ -59,7 +80,7 @@ pub fn button(ui: &mut Ui, kind: Kind, icon: Option<Icon>, label: &str) -> Respo
                 StrokeKind::Outside,
             );
         }
-        let mut x = rect.left() + 12.0;
+        let mut x = rect.center().x - content / 2.0;
         if let Some(icon) = icon {
             let icon_rect = egui::Rect::from_center_size(
                 egui::pos2(x + theme::ICON_SIZE / 2.0, rect.center().y),

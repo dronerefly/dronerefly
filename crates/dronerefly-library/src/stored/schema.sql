@@ -21,7 +21,7 @@ CREATE TABLE flights (
     color        TEXT,
     keychains    TEXT,                 -- JSON
     copied_from  TEXT,                 -- library, flight and date, JSON: for people to read
-    manual       TEXT                  -- what was written of a flight without a log, JSON
+    manual       TEXT                  -- in place of what its log doesn't tell, JSON: start, utc_offset
 );
 
 CREATE TABLE tags (

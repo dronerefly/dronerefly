@@ -198,7 +198,7 @@ impl Cursor {
 pub fn row(db: &Connection, key: i64, user: Option<&str>) -> Result<FlightRow> {
     let mut flight = db
         .prepare_cached(
-            "SELECT f.*, r.*, t.points FROM flights f JOIN readings r ON r.flight = f.key
+            "SELECT f.*, r.*, t.points, json_extract(f.manual, '$.start') AS own_start FROM flights f JOIN readings r ON r.flight = f.key
              LEFT JOIN tracks t ON t.flight = f.key WHERE f.key = ?1",
         )
         .map_err(sql)?
@@ -236,12 +236,15 @@ fn flight_row(row: &Row, user: Option<&str>) -> rusqlite::Result<FlightRow> {
     let longitude: Option<f64> = row.get("longitude")?;
     let owner: Option<String> = row.get("owner")?;
     let state: String = row.get("state")?;
+    let start: Option<i64> = row.get("start")?;
+    let own_start: Option<i64> = row.get("own_start")?;
     Ok(FlightRow {
         id: row.get("id")?,
         sha256: row.get("sha256")?,
         state: state_of(&state),
         error: row.get("error")?,
-        start: date(row.get("start")?),
+        start: date(start),
+        own_start: own_start.is_some() && own_start == start,
         utc_offset: row.get("utc_offset")?,
         duration: row.get("duration")?,
         air_time: row.get("air_time")?,

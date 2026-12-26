@@ -14,6 +14,8 @@ pub struct FlightRow {
     pub error: Option<String>,
 
     pub start: Option<Timestamp>,
+    /// The user wrote its start, its log telling none: they may change it
+    pub own_start: bool,
     /// Seconds the local time of the flight is ahead of UTC
     pub utc_offset: Option<i32>,
     /// Seconds: the length of the log

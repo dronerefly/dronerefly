@@ -62,6 +62,9 @@ enum Action {
 pub const BAR_HEIGHT: f32 = 40.0;
 /// The height of a tab, which floats in the bar
 const TAB_HEIGHT: f32 = 28.0;
+/// Over and under the tabs in their bar
+#[cfg(not(target_arch = "wasm32"))]
+pub const MARGIN: i8 = ((BAR_HEIGHT - TAB_HEIGHT) / 2.0) as i8;
 /// Room before a tab's icon, and after its name, where the close button shows: less before, as the
 /// icon has some of its own around it
 const TAB_PAD: f32 = 14.0;
