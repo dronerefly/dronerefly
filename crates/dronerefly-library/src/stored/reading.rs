@@ -1,0 +1,179 @@
+//! What is read of a log, for the tables.
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::Arc;
+
+use dronerefly_flight_log::{
+    find_local_time, sha256, ErrorCode, Flight, Keychains, Log, TimeZones,
+};
+use dronerefly_import::{KeychainProvider, NoKeychains};
+use dronerefly_model::{LogMeta, Summary};
+use serde::{Deserialize, Serialize};
+
+use crate::{track, FlightState, Form, LibraryError};
+
+/// Raised when more, or better, is read of the logs: those read before are to be read again
+pub const REVISION: i64 = 1;
+
+/// What reading a log needs beside it
+#[derive(Clone)]
+pub struct Readers {
+    /// Asked for the keychains of an encrypted log that comes without
+    pub keychains: Arc<dyn KeychainProvider>,
+    /// For the local time of the flights: with none, that of the few logs that tell it
+    pub time_zones: Option<&'static TimeZones>,
+}
+
+impl Default for Readers {
+    /// Nothing is fetched: encrypted logs wait
+    fn default() -> Self {
+        Readers {
+            keychains: Arc::new(NoKeychains),
+            time_zones: None,
+        }
+    }
+}
+
+/// What is kept of a flight to show its panel
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Detail {
+    pub meta: LogMeta,
+    pub summary: Summary,
+}
+
+/// What was read of a file
+pub struct Reading {
+    pub form: Form,
+    pub state: FlightState,
+    pub error: Option<String>,
+    /// Those that opened it
+    pub keychains: Option<Keychains>,
+    pub detail: Detail,
+    /// An encoded polyline
+    pub track: Option<String>,
+}
+
+impl Reading {
+    /// Reads a file. One that waits for keychains, or that can't be read, is a reading too: only
+    /// a format that isn't known is an error.
+    pub async fn of(
+        name: &str,
+        bytes: Vec<u8>,
+        keychains: Option<Keychains>,
+        readers: &Readers,
+    ) -> Result<Reading, LibraryError> {
+        let form = form_of(&bytes);
+        let without = |state, error: String| Reading {
+            form,
+            state,
+            error: Some(error),
+            keychains: None,
+            detail: Detail::default(),
+            track: None,
+        };
+        let failed = |error: dronerefly_flight_log::Error| match error.code {
+            ErrorCode::UnknownFormat => Err(LibraryError::UnknownFormat),
+            ErrorCode::KeychainsNeeded => Ok(without(FlightState::Waiting, error.message)),
+            _ => Ok(without(FlightState::Failed, error.message)),
+        };
+        let broken = || {
+            let error = format!("{name} can't be read: its data is damaged.");
+            Ok(without(FlightState::Failed, error))
+        };
+
+        let opened = catch_unwind(AssertUnwindSafe(|| {
+            let log = Log::new(name, bytes)?;
+            let requests = log.requests()?;
+            Ok((log, requests))
+        }));
+        let (log, requests) = match opened {
+            Ok(Ok(opened)) => opened,
+            Ok(Err(error)) => return failed(error),
+            Err(_) => return broken(),
+        };
+        let keychains = match keychains {
+            _ if requests.is_empty() => None,
+            Some(kept) => Some(kept),
+            None => match readers.keychains.fetch(&requests).await {
+                Ok(fetched) => Some(fetched),
+                Err(error) => {
+                    let error = dronerefly_flight_log::Error::from(error);
+                    return Ok(without(FlightState::Waiting, error.message));
+                }
+            },
+        };
+        let read = catch_unwind(AssertUnwindSafe(|| {
+            let mut flight = log.import(keychains.clone())?;
+            if let Some(zones) = readers.time_zones {
+                find_local_time(&mut flight, zones);
+            }
+            Ok((small_track(&flight), flight))
+        }));
+        let (track, flight) = match read {
+            Ok(Ok(read)) => read,
+            Ok(Err(error)) => return failed(error),
+            Err(_) => return broken(),
+        };
+        Ok(Reading {
+            form,
+            state: FlightState::Ready,
+            error: None,
+            keychains,
+            track,
+            detail: Detail {
+                meta: flight.meta,
+                summary: flight.summary,
+            },
+        })
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.state == FlightState::Ready
+    }
+}
+
+/// A flight file starts as any Parquet file, and no log does
+pub fn form_of(bytes: &[u8]) -> Form {
+    match bytes.starts_with(b"PAR1") {
+        true => Form::Refly,
+        false => Form::Log,
+    }
+}
+
+fn small_track(flight: &Flight) -> Option<String> {
+    let track = flight.track().into_iter();
+    let points = track::simplify(track.map(|point| [point.latitude, point.longitude]));
+    (!points.is_empty()).then(|| track::encode(&points))
+}
+
+/// The hashes of a file
+pub struct Hashes {
+    /// Of its bytes
+    pub file: String,
+    /// Of the log it is, or was made from
+    pub log: Option<String>,
+}
+
+impl Hashes {
+    pub fn of(bytes: &[u8]) -> Hashes {
+        let file = sha256(bytes);
+        let log = match form_of(bytes) {
+            Form::Log => Some(file.clone()),
+            // Written by who knows what: only a hash is taken for one
+            Form::Refly => dronerefly_flight_log::read_header(bytes)
+                .ok()
+                .and_then(|header| header.meta.source.sha256)
+                .filter(|hash| {
+                    let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+                    hash.len() == 64 && hash.bytes().all(hex)
+                }),
+        };
+        Hashes { file, log }
+    }
+
+    /// The id of the flight
+    pub fn id(&self) -> &str {
+        self.log.as_deref().unwrap_or(&self.file)
+    }
+}

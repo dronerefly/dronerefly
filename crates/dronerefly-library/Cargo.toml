@@ -1,0 +1,36 @@
+[package]
+name = "dronerefly-library"
+version = "0.1.0"
+description = "Libraries of flights: what one offers, and the one kept in SQLite with its logs"
+authors.workspace = true
+homepage = "https://dronerefly.com"
+repository.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# Until the app has its libraries
+publish = false
+
+[features]
+# The tests any library must pass, for the crates that make one
+series = []
+
+[dependencies]
+dronerefly-flight-log.workspace = true
+dronerefly-import.workspace = true
+dronerefly-model.workspace = true
+jiff.workspace = true
+serde.workspace = true
+# Numbers read back to the last bit
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+thiserror.workspace = true
+
+# On the web, the libraries are those of servers: no SQLite in the page
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+async-lock.workspace = true
+rusqlite.workspace = true
+unicode-normalization.workspace = true
+
+[dev-dependencies]
+pollster.workspace = true
+tempfile = "3"

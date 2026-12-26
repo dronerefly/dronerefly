@@ -1,0 +1,410 @@
+//! A library kept in an SQLite database, with its logs in a [`Folder`].
+
+use std::fmt::Display;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use dronerefly_import::{BoxFuture, Source};
+use jiff::Timestamp;
+use rusqlite::functions::FunctionFlags;
+use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, TransactionBehavior};
+
+use crate::{
+    Added, Edit, Equipment, EquipmentKind, Features, FlightDetail, FlightPage, FlightState, Folder,
+    Form, Library, LibraryError, LibraryInfo, NewFlight, Page, Query, Rights, TagCount,
+};
+
+mod add;
+mod edit;
+mod list;
+mod reading;
+mod same;
+#[cfg(test)]
+mod tests;
+mod text;
+
+pub use reading::Readers;
+use text::fold;
+
+type Result<T, E = LibraryError> = std::result::Result<T, E>;
+
+const SCHEMA: &str = include_str!("schema.sql");
+
+/// Version of the tables, the `user_version` of the database
+const VERSION: i64 = 1;
+
+/// Who uses a library: a change is made in their name, if they can
+#[derive(Debug, Clone, PartialEq)]
+pub struct Actor {
+    /// The id of their account: none on their own computer
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub can: Rights,
+}
+
+impl Actor {
+    /// The user of a library on their own computer
+    pub const OWNER: Actor = Actor {
+        id: None,
+        name: None,
+        can: Rights::ALL,
+    };
+}
+
+/// A library in a database, as one of its users: see [`StoredLibrary::acting_as`]. Its clones are
+/// the same library.
+///
+/// Its futures block the thread they run on, for the time of a query, or of reading a log.
+#[derive(Clone)]
+pub struct StoredLibrary {
+    shared: Arc<Stored>,
+    actor: Actor,
+}
+
+struct Stored {
+    db: Mutex<Connection>,
+    folder: Box<dyn Folder>,
+    readers: Readers,
+    /// Held by what changes the files, from the look at what is there to the rows: two logs of one
+    /// name added at once must not take the same place
+    files: async_lock::Mutex<()>,
+}
+
+impl StoredLibrary {
+    /// Makes a library in an empty database
+    pub fn create(
+        db: Connection,
+        folder: impl Folder + 'static,
+        name: &str,
+        readers: Readers,
+    ) -> Result<Self> {
+        prepare(&db)?;
+        // Tables and version together: a stop leaves the database empty
+        db.execute_batch(&format!(
+            "BEGIN IMMEDIATE;\n{SCHEMA}\nPRAGMA user_version = {VERSION};"
+        ))
+        .and_then(|()| {
+            db.execute(
+                "INSERT INTO library (one, id, name, revision)
+                 VALUES (1, lower(hex(randomblob(16))), ?1, 0)",
+                [name],
+            )?;
+            db.execute_batch("COMMIT")
+        })
+        .map_err(sql)?;
+        Ok(Self::with(db, folder, readers))
+    }
+
+    /// Opens the database of a library
+    pub fn open(db: Connection, folder: impl Folder + 'static, readers: Readers) -> Result<Self> {
+        prepare(&db)?;
+        let version = db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0));
+        match version.map_err(sql)? {
+            VERSION => {}
+            newer if newer > VERSION => return Err(LibraryError::Newer),
+            _ => return Err(damaged("it has no library")),
+        }
+        Ok(Self::with(db, folder, readers))
+    }
+
+    fn with(db: Connection, folder: impl Folder + 'static, readers: Readers) -> Self {
+        StoredLibrary {
+            shared: Arc::new(Stored {
+                db: Mutex::new(db),
+                folder: Box::new(folder),
+                readers,
+                files: async_lock::Mutex::new(()),
+            }),
+            actor: Actor::OWNER,
+        }
+    }
+
+    /// The same library, for another user
+    pub fn acting_as(&self, actor: Actor) -> StoredLibrary {
+        StoredLibrary {
+            shared: self.shared.clone(),
+            actor,
+        }
+    }
+
+    fn db(&self) -> MutexGuard<'_, Connection> {
+        // A panic while it was held rolled its transaction back
+        self.shared
+            .db
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn folder(&self) -> &dyn Folder {
+        &*self.shared.folder
+    }
+
+    fn user(&self) -> Option<&str> {
+        self.actor.id.as_deref()
+    }
+
+    /// Changes the tables, whole or not at all
+    fn change<T>(&self, change: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
+        let mut db = self.db();
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate);
+        let tx = tx.map_err(sql)?;
+        let done = change(&tx)?;
+        tx.execute("UPDATE library SET revision = revision + 1", [])
+            .map_err(sql)?;
+        tx.commit().map_err(sql)?;
+        Ok(done)
+    }
+
+    fn library_info(&self) -> Result<LibraryInfo> {
+        let db = self.db();
+        let count = list::count(&db, &Query::default())?;
+        let info = db.query_row("SELECT id, name, revision FROM library", [], |row| {
+            Ok(LibraryInfo {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                count: Some(count),
+                revision: Some(row.get::<_, i64>(2)?.max(0) as u64),
+                has: Features {
+                    names: true,
+                    notes: true,
+                    tags: true,
+                    colors: true,
+                    equipment: true,
+                    trash: true,
+                    details: true,
+                    search: true,
+                    maintenance: false,
+                    stats: false,
+                    map: false,
+                },
+                can: self.actor.can,
+            })
+        });
+        info.map_err(sql)
+    }
+
+    fn flight_detail(&self, id: &str) -> Result<FlightDetail> {
+        let db = self.db();
+        let key = key_of(&db, id)?;
+        let detail = list::detail(&db, key)?.unwrap_or_default();
+        Ok(FlightDetail {
+            row: list::row(&db, key, self.user())?,
+            meta: detail.meta,
+            summary: detail.summary,
+        })
+    }
+
+    async fn flight_content(&self, id: &str, form: Form) -> Result<Source> {
+        let files = {
+            let db = self.db();
+            list::files(&db, key_of(&db, id)?)?
+        };
+        let file = files.into_iter().find(|file| file.form == form);
+        let path = file.ok_or(LibraryError::Unsupported)?.path;
+        Ok(Source {
+            bytes: self.folder().read(&path).await?,
+            name: path.rsplit('/').next().unwrap_or(&path).to_owned(),
+        })
+    }
+
+    fn all_tags(&self) -> Result<Vec<TagCount>> {
+        let db = self.db();
+        rows(
+            &db,
+            "SELECT t.tag, count(*) FROM tags t
+             JOIN flights f ON f.key = t.flight AND f.deleted_at IS NULL
+             JOIN readings r ON r.flight = f.key AND r.same_as IS NULL
+             GROUP BY t.tag ORDER BY fold(t.tag), t.tag",
+            [],
+            |row| {
+                Ok(TagCount {
+                    tag: row.get(0)?,
+                    flights: row.get::<_, i64>(1)?.max(0) as u64,
+                })
+            },
+        )
+    }
+
+    fn all_equipment(&self) -> Result<Vec<Equipment>> {
+        let db = self.db();
+        rows(
+            &db,
+            "SELECT kind, serial, name FROM equipment ORDER BY kind, serial",
+            [],
+            |row| {
+                let kind: String = row.get(0)?;
+                Ok(Equipment {
+                    kind: match kind.as_str() {
+                        "battery" => EquipmentKind::Battery,
+                        _ => EquipmentKind::Aircraft,
+                    },
+                    serial: row.get(1)?,
+                    name: row.get(2)?,
+                })
+            },
+        )
+    }
+}
+
+impl Library for StoredLibrary {
+    fn info(&self) -> BoxFuture<'_, Result<LibraryInfo>> {
+        Box::pin(async { self.library_info() })
+    }
+
+    fn flights<'a>(
+        &'a self,
+        query: &'a Query,
+        page: &'a Page,
+    ) -> BoxFuture<'a, Result<FlightPage>> {
+        Box::pin(async { list::page(&self.db(), query, page, self.user()) })
+    }
+
+    fn detail<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<FlightDetail>> {
+        Box::pin(async { self.flight_detail(id) })
+    }
+
+    fn content<'a>(&'a self, id: &'a str, form: Form) -> BoxFuture<'a, Result<Source>> {
+        Box::pin(self.flight_content(id, form))
+    }
+
+    fn tags(&self) -> BoxFuture<'_, Result<Vec<TagCount>>> {
+        Box::pin(async { self.all_tags() })
+    }
+
+    fn add(&self, flight: NewFlight) -> BoxFuture<'_, Result<Added>> {
+        Box::pin(self.add_flight(flight))
+    }
+
+    fn edit<'a>(&'a self, ids: &'a [String], edit: &'a Edit) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { self.edit_flights(ids, edit) })
+    }
+
+    fn delete<'a>(&'a self, ids: &'a [String]) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { self.delete_flights(ids) })
+    }
+
+    fn restore<'a>(&'a self, ids: &'a [String]) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.restore_flights(ids))
+    }
+
+    fn purge<'a>(&'a self, ids: &'a [String]) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.purge_flights(ids))
+    }
+
+    fn equipment(&self) -> BoxFuture<'_, Result<Vec<Equipment>>> {
+        Box::pin(async { self.all_equipment() })
+    }
+
+    fn name_equipment<'a>(
+        &'a self,
+        kind: EquipmentKind,
+        serial: &'a str,
+        name: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { self.name_one(kind, serial, name) })
+    }
+}
+
+/// What each connection needs, whatever its database
+fn prepare(db: &Connection) -> Result<()> {
+    db.pragma_update(None, "foreign_keys", true).map_err(sql)?;
+    let flags = FunctionFlags::SQLITE_UTF8
+        | FunctionFlags::SQLITE_DETERMINISTIC
+        | FunctionFlags::SQLITE_INNOCUOUS;
+    db.create_scalar_function("fold", 1, flags, |call| {
+        let text: Option<String> = call.get(0)?;
+        Ok(text.map(|text| fold(&text)))
+    })
+    .map_err(sql)
+}
+
+/// All the rows of a query
+fn rows<T>(
+    db: &Connection,
+    query: &str,
+    values: impl Params,
+    row: impl FnMut(&Row) -> rusqlite::Result<T>,
+) -> Result<Vec<T>> {
+    db.prepare_cached(query)
+        .and_then(|mut query| query.query_map(values, row)?.collect())
+        .map_err(sql)
+}
+
+/// The key of a flight, which must be there
+fn key_of(db: &Connection, id: &str) -> Result<i64> {
+    let key = db
+        .prepare_cached("SELECT key FROM flights WHERE id = ?1")
+        .and_then(|mut key| key.query_row([id], |row| row.get(0)).optional());
+    key.map_err(sql)?
+        .ok_or_else(|| LibraryError::NotFound(id.to_owned()))
+}
+
+/// What the database says, for the app
+fn sql(error: rusqlite::Error) -> LibraryError {
+    use rusqlite::ErrorCode::*;
+
+    match error.sqlite_error_code() {
+        Some(DatabaseCorrupt | NotADatabase) => damaged(error),
+        Some(DiskFull) => LibraryError::Full,
+        Some(CannotOpen | DatabaseBusy | DatabaseLocked | SystemIoFailure) => {
+            LibraryError::Unavailable(error.to_string())
+        }
+        _ => LibraryError::Other(error.to_string()),
+    }
+}
+
+fn damaged(error: impl Display) -> LibraryError {
+    LibraryError::Damaged(error.to_string())
+}
+
+/// A list as one value: `IN (SELECT value FROM json_each(?))`
+fn list(values: &[String]) -> String {
+    serde_json::Value::from(values).to_string()
+}
+
+/// Tags as they are kept: no space around, none empty, each once
+fn tags(tags: &[String]) -> Vec<String> {
+    let tags = tags
+        .iter()
+        .map(|tag| tag.trim())
+        .filter(|tag| !tag.is_empty());
+    let tags: std::collections::BTreeSet<&str> = tags.collect();
+    tags.into_iter().map(str::to_owned).collect()
+}
+
+fn now() -> i64 {
+    Timestamp::now().as_millisecond()
+}
+
+fn date(milliseconds: Option<i64>) -> Option<Timestamp> {
+    Timestamp::from_millisecond(milliseconds?).ok()
+}
+
+fn state_name(state: FlightState) -> &'static str {
+    match state {
+        FlightState::Ready => "ready",
+        FlightState::Waiting => "waiting",
+        FlightState::Failed => "failed",
+    }
+}
+
+fn state_of(name: &str) -> FlightState {
+    match name {
+        "ready" => FlightState::Ready,
+        "waiting" => FlightState::Waiting,
+        _ => FlightState::Failed,
+    }
+}
+
+fn form_name(form: Form) -> &'static str {
+    match form {
+        Form::Log => "log",
+        Form::Refly => "refly",
+    }
+}
+
+fn kind_name(kind: EquipmentKind) -> &'static str {
+    match kind {
+        EquipmentKind::Aircraft => "aircraft",
+        EquipmentKind::Battery => "battery",
+    }
+}

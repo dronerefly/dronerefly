@@ -1,0 +1,106 @@
+use dronerefly_flight_log::Keychains;
+use dronerefly_import::Source;
+use serde::{Deserialize, Serialize};
+
+use crate::FlightRow;
+
+/// A flight to add
+#[derive(Debug, Clone)]
+pub struct NewFlight {
+    /// The log, or a `.refly`
+    pub file: Source,
+    /// Those already had, of an encrypted log
+    pub keychains: Option<Keychains>,
+    pub name: Option<String>,
+    pub notes: Option<String>,
+    pub color: Option<String>,
+    pub tags: Vec<String>,
+}
+
+impl NewFlight {
+    /// A file, and nothing said of its flight
+    pub fn new(name: impl Into<String>, bytes: Vec<u8>) -> Self {
+        NewFlight {
+            file: Source {
+                name: name.into(),
+                bytes,
+            },
+            keychains: None,
+            name: None,
+            notes: None,
+            color: None,
+            tags: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Added {
+    New(FlightRow),
+    /// What the user wrote of it was left as it was. It may have gained what it lacked: its
+    /// keychains, or its log
+    AlreadyThere(FlightRow),
+    /// It was in the trash
+    Restored(FlightRow),
+}
+
+impl Added {
+    pub fn row(&self) -> &FlightRow {
+        match self {
+            Added::New(row) | Added::AlreadyThere(row) | Added::Restored(row) => row,
+        }
+    }
+}
+
+/// A change of one or several flights
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Edit {
+    pub set: Fields,
+    pub tags: TagEdit,
+    /// The notes this change started from: refused with [`crate::LibraryError::Conflict`] if they
+    /// aren't any more
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub was: Option<Was>,
+}
+
+/// A field left out doesn't change, an empty one is cleared
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fields {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    /// "#7dd3fc"
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TagEdit {
+    pub add: Vec<String>,
+    pub remove: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Was {
+    /// Empty for none
+    pub notes: String,
+}
+
+/// The name of an aircraft or a battery, for all its flights
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Equipment {
+    pub kind: EquipmentKind,
+    pub serial: String,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EquipmentKind {
+    Aircraft,
+    Battery,
+}
