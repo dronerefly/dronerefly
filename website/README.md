@@ -36,6 +36,8 @@ npm run build    # the same, then the static site in dist/
      `scripts/guides.mjs`, and the frames, in `src/components/guides/marks.json`: both in points of a window of
      1280 × 720. The page draws the same frames over the picture, to make them glow.
   4. Read the guides again: they name the app's tabs, panels and buttons, and the values the pictures show.
+- **The picture of the links** (`public/og.jpg`), shown by social networks and chats, is made from the guides'
+  picture `flight.webp` by `npm run og`: make it again after the guides'.
 
 ## Deploy on Cloudflare
 
