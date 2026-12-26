@@ -17,7 +17,7 @@ fn stored(folder: impl Folder + 'static, readers: Readers) -> StoredLibrary {
     StoredLibrary::create(db, folder, "My flights", readers).unwrap()
 }
 
-crate::library_series!(library());
+crate::library_series!(((), library()));
 
 fn add(library: &StoredLibrary, flight: NewFlight) -> FlightRow {
     block_on(library.add(flight)).unwrap().row().clone()
@@ -314,6 +314,63 @@ fn a_flight_whose_log_isnt_written_isnt_added() {
     assert_eq!(added, Err(LibraryError::Full));
     assert!(shown(&library).is_empty());
     assert_eq!(block_on(library.info()).unwrap().revision, Some(0));
+}
+
+#[test]
+fn a_check_tells_what_is_missing_damaged_or_of_no_flight() {
+    let folder = MemoryFolder::default();
+    let library = stored(folder.clone(), Readers::default());
+    let spark = add(&library, log("v11_spark.txt")).id;
+    let mavic = add(&library, log("v8_mavicpro.txt")).id;
+    add(&library, log("v4.txt"));
+    let check = || block_on(library.check(&|_, _| true)).unwrap();
+    let whole = Check {
+        files: 3,
+        ..Check::default()
+    };
+    assert_eq!(check(), whole);
+
+    let at = |flight: &str, path: &str| FlightPath {
+        flight: flight.into(),
+        path: path.into(),
+    };
+    let missing = at(&spark, "logs/2019/v11_spark.txt");
+    let damaged = at(&mavic, "logs/2018/v8_mavicpro.txt");
+    block_on(folder.remove(&missing.path)).unwrap();
+    block_on(folder.write(&damaged.path, b"broken")).unwrap();
+    // Not where an import would put them
+    let alone = "logs/1999/odd.txt";
+    block_on(folder.write(alone, &fixture("v8_phantom3.txt"))).unwrap();
+    block_on(folder.write("logs/note.md", b"hello")).unwrap();
+    let found = check();
+    assert_eq!(found.missing, [missing]);
+    assert_eq!(found.damaged, [damaged]);
+    assert_eq!(found.unknown, [alone, "logs/note.md"]);
+    assert_eq!(shown(&library).len(), 3);
+
+    let adopted = block_on(library.adopt_all(&found.unknown, &|_, _| true)).unwrap();
+    assert!(matches!(adopted[0].1, Ok(Added::New(_))));
+    assert_eq!(adopted[1].1, Err(LibraryError::UnknownFormat));
+    assert_eq!(check().unknown, ["logs/note.md"]);
+    assert_eq!(
+        paths(&folder)
+            .iter()
+            .filter(|path| path.contains("odd"))
+            .count(),
+        1
+    );
+
+    let stopped = block_on(library.check(&|done, _| done < 1));
+    assert_eq!(stopped, Err(LibraryError::Stopped));
+}
+
+#[test]
+fn a_change_waits_for_its_backup() {
+    let library = library();
+    library.before_changes(|_| Err(LibraryError::Full));
+    let added = block_on(library.add(log("v4.txt")));
+    assert_eq!(added, Err(LibraryError::Full));
+    assert!(shown(&library).is_empty());
 }
 
 /// How long the questions of the app take: `cargo test -p dronerefly-library --release -- --ignored

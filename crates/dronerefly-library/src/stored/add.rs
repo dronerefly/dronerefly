@@ -58,7 +58,8 @@ impl Known {
 }
 
 impl StoredLibrary {
-    pub(super) async fn add_flight(&self, new: NewFlight) -> Result<Added> {
+    /// Adds a flight, whose file is already in the folder when `there` tells its path
+    pub(super) async fn add_at(&self, new: NewFlight, there: Option<&str>) -> Result<Added> {
         if !self.actor.can.add {
             return Err(LibraryError::Forbidden);
         }
@@ -87,7 +88,9 @@ impl StoredLibrary {
                 // Erased since
                 None => read().await?,
             };
-            let path = self.place(&new.file.name, bytes, &hashes, &reading).await?;
+            let path = self
+                .place(&new.file.name, bytes, &hashes, &reading, there)
+                .await?;
             return self.change(|tx| {
                 let filled = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
                 let name = new.name.as_deref().map(|name| name.trim().to_owned());
@@ -122,7 +125,10 @@ impl StoredLibrary {
                 None
             }
             None => match &better {
-                Some(reading) => Some(self.place(&new.file.name, bytes, &hashes, reading).await?),
+                Some(reading) => Some(
+                    self.place(&new.file.name, bytes, &hashes, reading, there)
+                        .await?,
+                ),
                 None => None,
             },
         };
@@ -216,7 +222,13 @@ impl StoredLibrary {
         bytes: &[u8],
         hashes: &Hashes,
         reading: &Reading,
+        there: Option<&str>,
     ) -> Result<String> {
+        if let Some(there) = there {
+            if !self.has_path(there)? {
+                return Ok(there.to_owned());
+            }
+        }
         let start = reading.detail.summary.start.unwrap_or_else(Timestamp::now);
         let year = start.to_zoned_datetime(TimeZone::UTC).year();
         let name = text::file_name(name);
@@ -243,7 +255,7 @@ impl StoredLibrary {
         Ok(path)
     }
 
-    fn has_path(&self, path: &str) -> Result<bool> {
+    pub(super) fn has_path(&self, path: &str) -> Result<bool> {
         let there = "SELECT EXISTS (SELECT 1 FROM files WHERE path = ?1)";
         let there = self.db().query_row(there, [path], |row| row.get(0));
         there.map_err(sql)

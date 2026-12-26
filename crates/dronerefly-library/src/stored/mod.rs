@@ -1,7 +1,9 @@
 //! A library kept in an SQLite database, with its logs in a [`Folder`].
 
 use std::fmt::Display;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use dronerefly_import::{BoxFuture, Source};
 use jiff::Timestamp;
@@ -14,6 +16,7 @@ use crate::{
 };
 
 mod add;
+mod check;
 mod edit;
 mod list;
 mod reading;
@@ -22,6 +25,8 @@ mod same;
 mod tests;
 mod text;
 
+pub use check::{Check, FilesHeld, FlightPath, Progress};
+pub use list::StoredFile;
 pub use reading::Readers;
 use text::fold;
 
@@ -67,6 +72,21 @@ struct Stored {
     /// Held by what changes the files, from the look at what is there to the rows: two logs of one
     /// name added at once must not take the same place
     files: async_lock::Mutex<()>,
+    before_change: OnceLock<BeforeChange>,
+    /// Whether the database tells that it is open here
+    marked: AtomicBool,
+}
+
+type BeforeChange = Box<dyn Fn(&Connection) -> Result<()> + Send + Sync>;
+
+impl Drop for Stored {
+    fn drop(&mut self) {
+        if *self.marked.get_mut() {
+            let db = self.db.get_mut().unwrap_or_else(PoisonError::into_inner);
+            // Left marked, it is opened again here without a word, and elsewhere with a warning
+            let _ = db.execute("UPDATE library SET opened_by = NULL", []);
+        }
+    }
 }
 
 impl StoredLibrary {
@@ -97,13 +117,18 @@ impl StoredLibrary {
     /// Opens the database of a library
     pub fn open(db: Connection, folder: impl Folder + 'static, readers: Readers) -> Result<Self> {
         prepare(&db)?;
+        Self::check_version(&db)?;
+        Ok(Self::with(db, folder, readers))
+    }
+
+    /// Whether a database is one of a library that this version opens
+    pub fn check_version(db: &Connection) -> Result<()> {
         let version = db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0));
         match version.map_err(sql)? {
-            VERSION => {}
-            newer if newer > VERSION => return Err(LibraryError::Newer),
-            _ => return Err(damaged("it has no library")),
+            VERSION => Ok(()),
+            newer if newer > VERSION => Err(LibraryError::Newer),
+            _ => Err(damaged("it has no library")),
         }
-        Ok(Self::with(db, folder, readers))
     }
 
     fn with(db: Connection, folder: impl Folder + 'static, readers: Readers) -> Self {
@@ -113,9 +138,39 @@ impl StoredLibrary {
                 folder: Box::new(folder),
                 readers,
                 files: async_lock::Mutex::new(()),
+                before_change: OnceLock::new(),
+                marked: AtomicBool::new(false),
             }),
             actor: Actor::OWNER,
         }
+    }
+
+    /// Writes in the database that this computer has it open, until the last clone of the library
+    /// is dropped. When another one has it open, or left it so, [`LibraryError::InUse`] tells which,
+    /// unless it is taken from it.
+    pub fn mark_open(&self, computer: &str, take: bool) -> Result<()> {
+        let db = self.db();
+        let by = db.query_row("SELECT opened_by FROM library", [], |row| row.get(0));
+        let by: Option<String> = by.map_err(sql)?;
+        match by {
+            Some(other) if other != computer && !take => return Err(LibraryError::InUse(other)),
+            _ => {}
+        }
+        db.execute("UPDATE library SET opened_by = ?1", [computer])
+            .map_err(sql)?;
+        self.shared.marked.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Called before each change of the tables, on the database as it was: for a backup. An error
+    /// refuses the change. Only the first one given is kept.
+    pub fn before_changes(&self, call: impl Fn(&Connection) -> Result<()> + Send + Sync + 'static) {
+        let _ = self.shared.before_change.set(Box::new(call));
+    }
+
+    /// Reads the database itself, to copy it: changes wait meanwhile
+    pub fn with_database<T>(&self, read: impl FnOnce(&Connection) -> T) -> T {
+        read(&self.db())
     }
 
     /// The same library, for another user
@@ -145,6 +200,9 @@ impl StoredLibrary {
     /// Changes the tables, whole or not at all
     fn change<T>(&self, change: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
         let mut db = self.db();
+        if let Some(call) = self.shared.before_change.get() {
+            call(&db)?;
+        }
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate);
         let tx = tx.map_err(sql)?;
         let done = change(&tx)?;
@@ -271,7 +329,7 @@ impl Library for StoredLibrary {
     }
 
     fn add(&self, flight: NewFlight) -> BoxFuture<'_, Result<Added>> {
-        Box::pin(self.add_flight(flight))
+        Box::pin(self.add_at(flight, None))
     }
 
     fn edit<'a>(&'a self, ids: &'a [String], edit: &'a Edit) -> BoxFuture<'a, Result<()>> {
@@ -302,6 +360,20 @@ impl Library for StoredLibrary {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move { self.name_one(kind, serial, name) })
     }
+}
+
+/// Copies the database of a library to a file that isn't there, whole even while it changes. The
+/// copy is open nowhere. It isn't flushed to the disk, and is a part of one if this stops.
+pub fn copy_database(db: &Connection, to: &Path) -> Result<()> {
+    let path = to.to_str().ok_or_else(|| {
+        let path = to.display();
+        LibraryError::Other(format!("{path} has a name that can't be written"))
+    })?;
+    db.execute("VACUUM INTO ?1", [path]).map_err(sql)?;
+    let copy = Connection::open(to).map_err(sql)?;
+    copy.execute("UPDATE library SET opened_by = NULL", [])
+        .map_err(sql)?;
+    copy.close().map_err(|(_, error)| sql(error))
 }
 
 /// What each connection needs, whatever its database
@@ -338,7 +410,11 @@ fn key_of(db: &Connection, id: &str) -> Result<i64> {
         .ok_or_else(|| LibraryError::NotFound(id.to_owned()))
 }
 
-/// What the database says, for the app
+/// What SQLite says of the database of a library, for the app
+pub fn database_error(error: rusqlite::Error) -> LibraryError {
+    sql(error)
+}
+
 fn sql(error: rusqlite::Error) -> LibraryError {
     use rusqlite::ErrorCode::*;
 

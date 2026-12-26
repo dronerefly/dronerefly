@@ -14,7 +14,8 @@ use crate::{
     LibraryError, NewFlight, Page, Query, Sort, TagCount, TagEdit, Was,
 };
 
-/// The tests of the series, each on an empty library, all rights given, that the expression makes
+/// The tests of the series, each on an empty library, all rights given. The expression makes what
+/// must outlive it, as a folder of the test, and the library.
 #[macro_export]
 macro_rules! library_series {
     ($library:expr) => {
@@ -39,7 +40,8 @@ macro_rules! library_series {
         $(
             #[test]
             fn $test() {
-                pollster::block_on($crate::series::$test(&$library));
+                let (_held, library) = $library;
+                pollster::block_on($crate::series::$test(&library));
             }
         )*
     };

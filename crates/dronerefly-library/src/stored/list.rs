@@ -273,11 +273,30 @@ fn flight_row(row: &Row, user: Option<&str>) -> rusqlite::Result<FlightRow> {
 }
 
 /// A file of a flight, as the table has it
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredFile {
+    /// In the folder of the library
     pub path: String,
     pub form: Form,
+    /// Bytes
     pub size: u64,
     pub sha256: String,
+}
+
+impl StoredFile {
+    /// From its path, form, size and hash, the first at this column
+    pub(super) fn of(row: &Row, first: usize) -> rusqlite::Result<StoredFile> {
+        let form: String = row.get(first + 1)?;
+        Ok(StoredFile {
+            path: row.get(first)?,
+            form: match form.as_str() {
+                "refly" => Form::Refly,
+                _ => Form::Log,
+            },
+            size: row.get::<_, i64>(first + 2)?.max(0) as u64,
+            sha256: row.get(first + 3)?,
+        })
+    }
 }
 
 /// The files of a flight, its log first
@@ -286,18 +305,7 @@ pub fn files(db: &Connection, key: i64) -> Result<Vec<StoredFile>> {
         db,
         "SELECT path, form, size, sha256 FROM files WHERE flight = ?1 ORDER BY form",
         [key],
-        |row| {
-            let form: String = row.get(1)?;
-            Ok(StoredFile {
-                path: row.get(0)?,
-                form: match form.as_str() {
-                    "refly" => Form::Refly,
-                    _ => Form::Log,
-                },
-                size: row.get::<_, i64>(2)?.max(0) as u64,
-                sha256: row.get(3)?,
-            })
-        },
+        |row| StoredFile::of(row, 0),
     )
 }
 

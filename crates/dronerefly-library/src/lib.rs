@@ -26,7 +26,10 @@ pub use folder::{FileInfo, Folder, MemoryFolder};
 pub use info::{Features, LibraryInfo, Rights};
 pub use query::{Bounds, FlightPage, Page, Query, Sort, TagCount, MAX_PAGE};
 #[cfg(not(target_arch = "wasm32"))]
-pub use stored::{Actor, Readers, StoredLibrary};
+pub use stored::{
+    copy_database, database_error, Actor, Check, FilesHeld, FlightPath, Progress, Readers,
+    StoredFile, StoredLibrary,
+};
 
 /// A library of flights. A change is whole or not at all, and can be sent again with the same
 /// result.

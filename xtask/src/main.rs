@@ -33,6 +33,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly-session", Layer::Core(2)),
     ("dronerefly-flight-log", Layer::Core(3)),
     ("dronerefly-library", Layer::Core(4)),
+    ("dronerefly-library-local", Layer::Core(5)),
     ("dronerefly-map", Layer::Core(0)),
     ("dronerefly-flight-map", Layer::Core(1)),
     ("dronerefly-map-text", Layer::Render),

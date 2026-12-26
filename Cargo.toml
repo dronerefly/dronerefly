@@ -8,6 +8,7 @@ members = [
     "crates/dronerefly-export",
     "crates/dronerefly-flight-log",
     "crates/dronerefly-library",
+    "crates/dronerefly-library-local",
     "crates/dronerefly-flight-map",
     "crates/dronerefly-map",
     "crates/dronerefly-map-text",
@@ -30,6 +31,7 @@ default-members = [
     "crates/dronerefly-export",
     "crates/dronerefly-flight-log",
     "crates/dronerefly-library",
+    "crates/dronerefly-library-local",
     "apps/cli",
     "xtask",
 ]
@@ -53,6 +55,7 @@ dronerefly-session = { version = "0.1.0", path = "crates/dronerefly-session" }
 dronerefly-export = { version = "0.1.0", path = "crates/dronerefly-export" }
 dronerefly-flight-log = { version = "0.1.0", path = "crates/dronerefly-flight-log" }
 dronerefly-library = { version = "0.1.0", path = "crates/dronerefly-library" }
+dronerefly-library-local = { version = "0.1.0", path = "crates/dronerefly-library-local" }
 dronerefly-flight-map = { version = "0.1.0", path = "crates/dronerefly-flight-map" }
 dronerefly-map = { version = "0.1.0", path = "crates/dronerefly-map" }
 dronerefly-map-text = { version = "0.1.0", path = "crates/dronerefly-map-text" }

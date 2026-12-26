@@ -1,0 +1,28 @@
+[package]
+name = "dronerefly-library-local"
+version = "0.1.0"
+description = "Libraries of flights on a disk: a folder with the logs, their database and its backups"
+authors.workspace = true
+homepage = "https://dronerefly.com"
+repository.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# Until the app has its libraries
+publish = false
+
+[dependencies]
+dronerefly-import.workspace = true
+dronerefly-library.workspace = true
+jiff.workspace = true
+rusqlite.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# A flush for the network disks that refuse that of the standard library
+rustix = { version = "1.1", features = ["fs"] }
+
+[dev-dependencies]
+dronerefly-flight-log.workspace = true
+dronerefly-library = { workspace = true, features = ["series"] }
+pollster.workspace = true
+tempfile = "3"

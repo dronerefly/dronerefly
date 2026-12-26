@@ -30,6 +30,9 @@ pub enum LibraryError {
     Wait(u64),
     #[error("there is no room left")]
     Full,
+    /// By who asked for it
+    #[error("it was stopped")]
+    Stopped,
     #[error("this library can't do that")]
     Unsupported,
     /// With the name of the other computer

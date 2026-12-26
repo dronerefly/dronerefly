@@ -1409,6 +1409,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "dronerefly-library-local"
+version = "0.1.0"
+dependencies = [
+ "dronerefly-flight-log",
+ "dronerefly-import",
+ "dronerefly-library",
+ "jiff",
+ "pollster 0.4.0",
+ "rusqlite",
+ "rustix 1.1.6",
+ "tempfile",
+]
+
+[[package]]
 name = "dronerefly-map"
 version = "0.1.0"
 dependencies = [
