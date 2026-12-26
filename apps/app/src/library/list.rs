@@ -400,6 +400,7 @@ fn flight(
     }
     let small = Rect::from_center_size(Pos2::new(x + 22.0, rect.center().y), Vec2::splat(44.0));
     let ready = picture(painter, small, row);
+    let response = explained(response, small, row);
     x = small.right() + 12.0;
     name(painter, row, &title, rect.center().y, x, places[0].right());
 
@@ -530,19 +531,31 @@ pub fn delete_label(shelf: &Shelf) -> &'static str {
 
 /// The small track, or why there is none: whether the flight could be read
 fn picture(painter: &egui::Painter, rect: Rect, row: &Row) -> bool {
-    let icon = match row.flight.state {
-        FlightState::Ready => {
+    let ready = row.flight.state == FlightState::Ready;
+    let (icon, ink) = match row.flight.state {
+        FlightState::Ready if !row.track.is_empty() => {
             track(painter, rect, row, 1.2);
             return true;
         }
-        FlightState::Waiting => Icon::Key,
-        FlightState::Failed => Icon::Warning,
+        // Nothing is wrong with it: flown without GPS
+        FlightState::Ready => (Icon::Aircraft, theme::ink_3()),
+        FlightState::Waiting => (Icon::Key, theme::warning()),
+        FlightState::Failed => (Icon::Warning, theme::warning()),
     };
     let radius = CornerRadius::same(theme::CONTROL_RADIUS);
     painter.rect_filled(rect, radius, theme::chrome());
     let place = Rect::from_center_size(rect.center(), Vec2::splat(18.0));
-    icons::paint(painter, place, icon, theme::warning());
-    false
+    icons::paint(painter, place, icon, ink);
+    ready
+}
+
+/// Tells why a flight has no track, over its [`picture`]
+fn explained(response: Response, rect: Rect, row: &Row) -> Response {
+    let over = response.hover_pos().is_some_and(|at| rect.contains(at));
+    if over && row.flight.state == FlightState::Ready && row.track.is_empty() {
+        return response.on_hover_text_at_pointer("No GPS position in this log");
+    }
+    response
 }
 
 /// The name of a flight, and under it its tags or why it couldn't be read
@@ -689,7 +702,8 @@ pub fn small(shelf: &mut Shelf, open: Option<&str>, ui: &mut Ui, actions: &mut V
                 theme::body(12.0),
                 theme::ink_3(),
             );
-            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            let response =
+                explained(response, small, row).on_hover_cursor(egui::CursorIcon::PointingHand);
             if response.clicked() && !on {
                 actions.push(Action::Open(flight.id.clone()));
             }
