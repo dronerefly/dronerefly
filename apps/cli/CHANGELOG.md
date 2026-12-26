@@ -2,7 +2,7 @@
 
 Changes of the `dronerefly` CLI, with `dronerefly-v*` tags. The one for DJI logs only, up to 0.8.0, was released with [dji-log-parser](https://github.com/dronerefly/dji-log-parser/releases/tag/v0.8.0): this is another program, with its own commands.
 
-## [Unreleased]
+## [0.1.0] - 2026-12-26
 
 First version.
 
