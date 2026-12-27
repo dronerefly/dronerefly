@@ -32,7 +32,7 @@ pub fn opacity(ctx: &egui::Context, loading: &Loading) -> f32 {
 /// What the load is, for people and for screen readers: the file and the step
 fn told(loading: &Loading) -> String {
     match &loading.name {
-        Some(name) => format!("{} · {}", shortened(name, 44), loading.step),
+        Some(name) => format!("{}, {}", shortened(name, 44), loading.step),
         None => loading.step.to_owned(),
     }
 }
@@ -111,7 +111,7 @@ pub fn pill(ui: &mut Ui, loading: &Loading, opacity: f32) -> bool {
     match &loading.name {
         Some(name) => {
             job.append(name, 0.0, format(theme::ink_2()));
-            job.append(&format!(" · {}", loading.step), 0.0, format(theme::ink_3()));
+            job.append(loading.step, 8.0, format(theme::ink_3()));
         }
         None => job.append(loading.step, 0.0, format(theme::ink_2())),
     }

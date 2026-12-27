@@ -203,7 +203,7 @@ impl AnalyserOptions {
             None | Some(Channel::Rate(_) | Channel::RateUnfiltered(_) | Channel::Pid(Term::D, _))
         ));
         match self.before_after && paired && self.kind.map().is_some() {
-            true => format!("{kind} · before/after"),
+            true => format!("{kind}, before/after"),
             false => kind.to_owned(),
         }
     }
@@ -1480,7 +1480,7 @@ fn draw_map(
             ],
             cross,
         );
-        let label = format!("{f:.0} Hz · {} · {cell}", level_text(versus, level));
+        let label = format!("{f:.0} Hz, {}, {cell}", level_text(versus, level));
         let right = pointer.x > area.center().x;
         painter.text(
             pointer + Vec2::new(if right { -8.0 } else { 8.0 }, -8.0),
@@ -1897,7 +1897,7 @@ mod tests {
         assert_eq!(options.title(), "Frequency");
         options.kind = Kind::FrequencyByThrottle;
         options.before_after = true;
-        assert_eq!(options.title(), "Freq. vs throttle · before/after");
+        assert_eq!(options.title(), "Freq. vs throttle, before/after");
         // A channel with nothing before its filters, or curves: the kind alone
         let throttle = Channel::Stick(dronerefly_model::Stick::Throttle).id();
         options.channels.insert(Kind::FrequencyByThrottle, throttle);
@@ -1910,7 +1910,7 @@ mod tests {
         options.paired = Drawn(Some(false));
         assert_eq!(options.title(), "Freq. vs throttle");
         options.paired = Drawn(Some(true));
-        assert_eq!(options.title(), "Freq. vs throttle · before/after");
+        assert_eq!(options.title(), "Freq. vs throttle, before/after");
         // Not a choice: the options of a view stay equal
         assert_eq!(
             options,

@@ -425,7 +425,7 @@ fn sections(flight: &Flight, units: Units, hide_serials: bool) -> Vec<Section> {
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
-            .join(" · ")
+            .join(", ")
     });
 
     // The figures of the tiles are not repeated here
@@ -646,7 +646,7 @@ fn battery_section(
         match e.full_charge_distance {
             Some(m) => {
                 let (value, unit) = units.distance(m);
-                format!("{time} · {} {unit}", widgets::number(value, 1))
+                format!("{time}, {} {unit}", widgets::number(value, 1))
             }
             None => time,
         }

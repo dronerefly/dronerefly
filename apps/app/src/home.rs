@@ -76,7 +76,7 @@ pub fn formats(painter: &egui::Painter, rect: Rect, columns: usize, gap: f32) {
 /// The makers and the apps whose logs the app opens, on one line
 #[cfg(not(target_arch = "wasm32"))]
 pub fn makers() -> String {
-    OPENS.map(|(maker, _)| maker).join(" · ")
+    OPENS.map(|(maker, _)| maker).join(", ")
 }
 
 /// Whether a file found in a folder may be a log, by its name: photos and videos beside the logs

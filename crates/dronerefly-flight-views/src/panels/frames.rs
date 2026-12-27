@@ -613,7 +613,7 @@ fn toolbar(
             let text = match table.rows() {
                 Rows::Rate(_) => format!("{count} rows"),
                 Rows::Stream(_) => match rate(table.times()) {
-                    Some(rate) => format!("{count} records · {rate}"),
+                    Some(rate) => format!("{count} records, {rate}"),
                     None => format!("{count} records"),
                 },
             };
