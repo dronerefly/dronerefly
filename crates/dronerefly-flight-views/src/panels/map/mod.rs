@@ -17,7 +17,7 @@ use serde_json::json;
 use super::scene::{self, SceneView};
 use super::ViewId;
 
-mod chrome;
+pub(super) mod chrome;
 mod hud;
 mod maps;
 mod values;

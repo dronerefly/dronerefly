@@ -201,6 +201,8 @@ impl ViewerApp {
         let map = launch::map(map, settings.layers);
         // The 3D scene draws with wgpu, which eframe always uses here
         dronerefly_flight_views::install_map_renderer(cc.wgpu_render_state.as_ref());
+        #[cfg(not(target_arch = "wasm32"))]
+        let sources = map.clone();
         let mut app = ViewerApp {
             content: Content::new(&cc.egui_ctx, state, map),
             desktop: crate::desktop::Desktop::default(),
@@ -239,6 +241,8 @@ impl ViewerApp {
             #[cfg(target_os = "macos")]
             menu: crate::platform::menu::NativeMenu::install(&cc.egui_ctx),
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        app.libraries.atlas.set_sources(sources);
         #[cfg(not(target_arch = "wasm32"))]
         app.launch_options();
         #[cfg(not(target_arch = "wasm32"))]
@@ -311,6 +315,8 @@ impl ViewerApp {
     /// The map from the tiles the settings tell
     fn show_sources(&mut self) {
         let sources = self.settings.map_sources();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.libraries.atlas.set_sources(sources.clone());
         self.content.viewer.set_map_imagery(sources.imagery);
         self.content.viewer.set_map_vector(sources.vector);
         self.content.viewer.set_map_tree_tiles(sources.trees);
@@ -445,7 +451,7 @@ impl ViewerApp {
 
     pub fn is_busy(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        if self.libraries.is_busy() {
+        if self.libraries.is_busy() || self.libraries.is_loading_map() {
             return true;
         }
         self.jobs.is_busy() || self.content.viewer.is_busy()

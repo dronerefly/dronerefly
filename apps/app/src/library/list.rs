@@ -14,7 +14,7 @@ use egui::{
 use super::nav::text;
 use super::screen::{air_time, color, day, equipment, serial_end, track, Look, NONE};
 use super::shelf::{Period, Row, Shelf, MONTH, ROW};
-use super::{count, Action};
+use super::{count, Action, LibraryView};
 
 const HEADER: f32 = 28.0;
 const PAD: f32 = 14.0;
@@ -73,20 +73,26 @@ fn columns(width: f32) -> &'static [Column] {
     &COLUMNS[..fit.count()]
 }
 
-/// The search by its key, and those of the list when it is shown and nothing is typed anywhere
-pub fn keys(shelf: &mut Shelf, list: bool, ui: &Ui, actions: &mut Vec<Action>) {
+/// The search by its key, and when nothing is typed anywhere, those of the list, and of the flight
+/// chosen beside it or the map
+pub fn keys(shelf: &mut Shelf, view: LibraryView, ui: &Ui, actions: &mut Vec<Action>) {
     let ctx = ui.ctx();
     if ctx.input_mut(|i| i.consume_shortcut(&crate::app::FIND)) {
         shelf.search = true;
     }
-    if !list || ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
+    if view == LibraryView::Overview
+        || ctx.egui_wants_keyboard_input()
+        || egui::Popup::is_any_open(ctx)
+    {
         return;
     }
     let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
-    if pressed(Modifiers::COMMAND, Key::A) {
+    let list = view == LibraryView::List;
+    if list && pressed(Modifiers::COMMAND, Key::A) {
         shelf.choose_all();
     }
-    for (key, by) in [(Key::ArrowUp, -1), (Key::ArrowDown, 1)] {
+    let arrows = [(Key::ArrowUp, -1), (Key::ArrowDown, 1)];
+    for (key, by) in arrows.into_iter().filter(|_| list) {
         if pressed(Modifiers::SHIFT, key) {
             shelf.step(by, true);
         } else if pressed(Modifiers::NONE, key) {
@@ -628,9 +634,11 @@ pub fn check_box(painter: &egui::Painter, rect: Rect, on: bool) {
     }
 }
 
+/// The height of a flight in a narrow list
+pub const SMALL: f32 = 54.0;
+
 /// Those of the library beside the player, as they are filtered there: their track, their name and their date
 pub fn small(shelf: &mut Shelf, open: Option<&str>, ui: &mut Ui, actions: &mut Vec<Action>) {
-    const HEIGHT: f32 = 54.0;
     // The trash is of the whole library's screen
     if shelf.query.trash {
         shelf.query.trash = false;
@@ -649,70 +657,74 @@ pub fn small(shelf: &mut Shelf, open: Option<&str>, ui: &mut Ui, actions: &mut V
         .auto_shrink(false);
     let at = open.and_then(|id| shelf.position(id));
     if let Some(at) = at.filter(|_| shelf.to_open) {
-        let over = (ui.available_height() - HEIGHT) / 2.0;
-        area = area.vertical_scroll_offset((at as f32 * HEIGHT - over).max(0.0));
+        let over = (ui.available_height() - SMALL) / 2.0;
+        area = area.vertical_scroll_offset((at as f32 * SMALL - over).max(0.0));
         shelf.to_open = false;
     }
-    area.show_rows(ui, HEIGHT, shelf.total, |ui, range| {
+    area.show_rows(ui, SMALL, shelf.total, |ui, range| {
         shelf.wanted = shelf.wanted.max(range.end + super::shelf::AHEAD);
         for index in range {
-            let size = Vec2::new(ui.available_width(), HEIGHT);
-            let (rect, response) = ui.allocate_exact_size(size, Sense::click());
             let Some(row) = shelf.rows.get(index) else {
+                let size = Vec2::new(ui.available_width(), SMALL);
+                ui.allocate_exact_size(size, Sense::hover());
                 continue;
             };
-            let flight = &row.flight;
-            let on = open == Some(&*flight.id);
-            let title = row.title();
-            response
-                .widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, on, &title));
-            let painter = ui.painter();
-            let radius = CornerRadius::same(theme::CONTROL_RADIUS);
-            if on {
-                painter.rect_filled(rect, radius, theme::accent().gamma_multiply(0.16));
-            } else if response.hovered() {
-                painter.rect_filled(rect, radius, theme::wash_hover());
-            }
-            let place = Pos2::new(rect.left() + 28.0, rect.center().y);
-            let small = Rect::from_center_size(place, Vec2::splat(44.0));
-            picture(painter, small, row);
-            let left = small.right() + 11.0;
-            let width = rect.right() - 6.0 - left;
-            let at = |dy: f32| Pos2::new(left, rect.center().y + dy);
-            text(
-                painter,
-                at(-8.5),
-                width,
-                &title,
-                theme::medium(13.0),
-                theme::ink(),
-            );
-            // The time at the end of the line, in a column
-            let (under, time) = match flight.state {
-                FlightState::Ready => {
-                    let date = row.start().map(|start| day(&start, true));
-                    (date.unwrap_or_else(|| "No date".into()), air_time(flight))
-                }
-                FlightState::Waiting => ("Needs a DJI key".to_owned(), String::new()),
-                FlightState::Failed => ("Can't be read".to_owned(), String::new()),
-            };
-            let end = Pos2::new(rect.right() - 10.0, rect.center().y + 9.5);
-            let font = theme::mono(11.5);
-            let ink = theme::ink_3();
-            let time = painter.text(end, Align2::RIGHT_CENTER, time, font, ink);
-            text(
-                painter,
-                at(9.5),
-                time.left() - 8.0 - left,
-                &under,
-                theme::body(12.0),
-                theme::ink_3(),
-            );
-            let response =
-                explained(response, small, row).on_hover_cursor(egui::CursorIcon::PointingHand);
-            if response.clicked() && !on {
-                actions.push(Action::Open(flight.id.clone()));
+            let on = open == Some(&*row.flight.id);
+            if small_row(row, on, ui).clicked() && !on {
+                actions.push(Action::Open(row.flight.id.clone()));
             }
         }
     });
+}
+
+/// A flight of a narrow list: its track, its name and its date
+pub fn small_row(row: &Row, on: bool, ui: &mut Ui) -> Response {
+    let flight = &row.flight;
+    let size = Vec2::new(ui.available_width(), SMALL);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let title = row.title();
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, on, &title));
+    let painter = ui.painter();
+    let radius = CornerRadius::same(theme::CONTROL_RADIUS);
+    if on {
+        painter.rect_filled(rect, radius, theme::accent().gamma_multiply(0.16));
+    } else if response.hovered() {
+        painter.rect_filled(rect, radius, theme::wash_hover());
+    }
+    let place = Pos2::new(rect.left() + 28.0, rect.center().y);
+    let small = Rect::from_center_size(place, Vec2::splat(44.0));
+    picture(painter, small, row);
+    let left = small.right() + 11.0;
+    let width = rect.right() - 6.0 - left;
+    let at = |dy: f32| Pos2::new(left, rect.center().y + dy);
+    text(
+        painter,
+        at(-8.5),
+        width,
+        &title,
+        theme::medium(13.0),
+        theme::ink(),
+    );
+    // The time at the end of the line, in a column
+    let (under, time) = match flight.state {
+        FlightState::Ready => {
+            let date = row.start().map(|start| day(&start, true));
+            (date.unwrap_or_else(|| "No date".into()), air_time(flight))
+        }
+        FlightState::Waiting => ("Needs a DJI key".to_owned(), String::new()),
+        FlightState::Failed => ("Can't be read".to_owned(), String::new()),
+    };
+    let end = Pos2::new(rect.right() - 10.0, rect.center().y + 9.5);
+    let font = theme::mono(11.5);
+    let ink = theme::ink_3();
+    let time = painter.text(end, Align2::RIGHT_CENTER, time, font, ink);
+    text(
+        painter,
+        at(9.5),
+        time.left() - 8.0 - left,
+        &under,
+        theme::body(12.0),
+        theme::ink_3(),
+    );
+    explained(response, small, row).on_hover_cursor(egui::CursorIcon::PointingHand)
 }

@@ -120,7 +120,7 @@ fn a_limited_library_shows_only_what_it_can() {
         let kept = Kept {
             places: vec![place],
             // Only where the library has totals
-            overview: true,
+            view: LibraryView::Overview,
             ..Kept::default()
         };
         let mut libraries = Libraries::closed(&ctx, kept);
@@ -202,7 +202,7 @@ fn the_overview_is_of_the_flights_that_fit() {
     let (_folder, mut libraries) = with(&ctx, &logs);
     // Not asked until it is on the screen
     assert!(libraries.shelf().unwrap().stats.is_none());
-    libraries.show_overview(true);
+    libraries.show(LibraryView::Overview);
     settle(&mut libraries);
     draw(&ctx, &mut libraries, Vec::new());
     let texts = draw(&ctx, &mut libraries, Vec::new());
@@ -790,4 +790,75 @@ fn the_player_has_the_flights_of_the_library_and_a_way_back() {
     libraries.kept.sidebar = true;
     libraries.act(Action::ToggleSidebar);
     assert!(!libraries.kept.sidebar);
+}
+
+#[test]
+fn the_map_shows_the_flights_that_fit_and_a_click_chooses_one() {
+    let ctx = ctx();
+    let logs = ["v8_mavicpro.txt", "v11_spark.txt", "v8_phantom3.txt"];
+    let (_folder, mut libraries) = with(&ctx, &logs);
+    libraries.show(LibraryView::Map);
+    // Asked, then fitted to the flights, then asked for what is in view
+    for _ in 0..4 {
+        settle(&mut libraries);
+        draw(&ctx, &mut libraries, Vec::new());
+    }
+    let texts = draw(&ctx, &mut libraries, Vec::new());
+    let shows = |texts: &[String], text: &str| texts.iter().any(|shown| shown.contains(text));
+    assert!(shows(&texts, "No flight chosen"), "{texts:?}");
+    assert!(libraries
+        .shelf()
+        .unwrap()
+        .views()
+        .contains(&LibraryView::Map));
+
+    // The flight of a place, though the list doesn't have it
+    let flight = libraries.shelf().unwrap().rows[0].flight.clone();
+    let shelf = libraries.shelf_mut().unwrap();
+    let none = || Found {
+        rows: Vec::new(),
+        total: Some(0),
+        next: None,
+    };
+    shelf.found(none(), false);
+    let [lat, lon] = flight.takeoff.unwrap();
+    let bounds = Bounds {
+        south: lat,
+        west: lon,
+        north: lat,
+        east: lon,
+    };
+    libraries.act(Action::Here(bounds, Some(flight.id.clone())));
+    settle(&mut libraries);
+    let shelf = libraries.shelf_mut().unwrap();
+    assert_eq!(shelf.chosen_ids(), std::slice::from_ref(&flight.id));
+    // It stays chosen while the list is asked again, and opens
+    shelf.found(none(), false);
+    assert_eq!(shelf.chosen_ids(), std::slice::from_ref(&flight.id));
+    let texts = draw(&ctx, &mut libraries, Vec::new());
+    assert!(shows(&texts, "Open the flight"), "{texts:?}");
+    libraries.asked.clear();
+    draw(&ctx, &mut libraries, key(egui::Key::Enter));
+    let opens = |asked: &Asked| matches!(asked, Asked::Open(_, row) if row.id == flight.id);
+    assert!(libraries.asked.iter().any(opens));
+
+    // All those of a wider place are listed
+    libraries.act(Action::Here(Bounds::WORLD, None));
+    let shelf = libraries.shelf_mut().unwrap();
+    shelf.chosen.clear();
+    settle(&mut libraries);
+    let texts = draw(&ctx, &mut libraries, Vec::new());
+    assert!(shows(&texts, "3 flights here"), "{texts:?}");
+
+    // Other filters leave the place, and the trash is a list
+    let shelf = libraries.shelf_mut().unwrap();
+    shelf.query.text = "nowhere".into();
+    shelf.filter();
+    settle(&mut libraries);
+    let texts = draw(&ctx, &mut libraries, Vec::new());
+    assert!(shows(&texts, "No flight found"), "{texts:?}");
+    assert!(!shows(&texts, "flights here"), "{texts:?}");
+    let shelf = libraries.shelf_mut().unwrap();
+    shelf.query.trash = true;
+    assert_eq!(shelf.view(LibraryView::Map), LibraryView::List);
 }

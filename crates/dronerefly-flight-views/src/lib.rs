@@ -44,6 +44,10 @@ pub mod internal {
     pub use crate::shortcuts::{shortcut_keys, shortcut_tip};
     pub use crate::timeline::clock;
 
+    /// The flights of a library on a map of the world
+    pub mod flights_map {
+        pub use crate::panels::scene::flights::{FlightsMap, Mark, Pointed, Seen, Shown, Track};
+    }
     pub mod icons {
         pub use crate::ui::icons::{paint, Icon};
     }

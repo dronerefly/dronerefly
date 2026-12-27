@@ -1405,6 +1405,7 @@ dependencies = [
  "async-lock",
  "dronerefly-flight-log",
  "dronerefly-import",
+ "dronerefly-map",
  "dronerefly-model",
  "jiff",
  "pollster 0.4.0",

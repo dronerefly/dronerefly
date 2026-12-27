@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use crate::track::{decode, MAX_POINTS};
 use crate::{
     Added, Bounds, Edit, Equipment, EquipmentKind, Fields, FlightRow, FlightState, Form, Library,
-    LibraryError, NewFlight, Page, Query, Sort, Stats, TagCount, TagEdit, Was,
+    LibraryError, MapFlights, MapView, NewFlight, Page, Query, Sort, Stats, TagCount, TagEdit, Was,
 };
 
 /// The tests of the series, each on an empty library, all rights given. The expression makes what
@@ -34,6 +34,7 @@ macro_rules! library_series {
             notes_changed_since_are_not_lost,
             tags_are_counted,
             totals_are_those_of_the_list,
+            the_map_shows_the_flights_that_fit,
             the_trash_keeps_all_until_it_is_emptied,
             equipment_has_a_name_for_all_its_flights,
             the_revision_goes_up_at_each_change,
@@ -651,6 +652,74 @@ pub async fn totals_are_those_of_the_list(library: &dyn Library) {
     library.delete(&[waiting.id, mavic.id]).await.unwrap();
     let stats = library.stats(&Query::default()).await.unwrap();
     assert_eq!((stats.total.flights, stats.total.without_time), (10, 0));
+}
+
+pub async fn the_map_shows_the_flights_that_fit(library: &dyn Library) {
+    let view = |bounds, zoom| MapView { bounds, zoom };
+    let world = |zoom| view(Bounds::WORLD, zoom);
+    let empty = library.map(&Query::default(), world(0.0)).await.unwrap();
+    assert_eq!(empty, MapFlights::default());
+
+    for log in LOGS {
+        add(library, log).await;
+    }
+    add(library, ENCRYPTED).await;
+    let mavic = add(library, MAVIC).await;
+    let flights = all(library).await;
+    let placed: Vec<&FlightRow> = flights.iter().filter(|f| f.takeoff.is_some()).collect();
+    for zoom in [0.0, 4.0, 12.0, 20.0] {
+        let map = library.map(&Query::default(), world(zoom)).await.unwrap();
+        // Each flight once, whatever the zoom
+        let of_clusters: u64 = map.clusters.iter().map(|cluster| cluster.flights).sum();
+        assert_eq!(of_clusters, placed.len() as u64);
+        assert_eq!(map.without_position, (flights.len() - placed.len()) as u64);
+        assert_eq!(map.flights.len(), placed.len());
+        let around = map.bounds.unwrap();
+        for flight in &map.flights {
+            let row = flights.iter().find(|row| row.id == flight.id).unwrap();
+            assert_eq!(
+                (Some(flight.takeoff), &flight.track),
+                (row.takeoff, &row.track)
+            );
+            assert!(around.contains(flight.takeoff));
+        }
+        for cluster in &map.clusters {
+            assert_eq!(cluster.id.is_some(), cluster.flights == 1);
+            // Its bounds find its flights in the list
+            let there = Query {
+                bounds: Some(cluster.bounds),
+                ..Query::default()
+            };
+            let there = search(library, &there).await;
+            assert!(there.len() as u64 >= cluster.flights);
+            if let Some(id) = &cluster.id {
+                assert!(there.iter().any(|flight| flight.id == *id));
+            }
+        }
+    }
+    let far = library.map(&Query::default(), world(0.0)).await.unwrap();
+    let near = library.map(&Query::default(), world(20.0)).await.unwrap();
+    assert!(far.clusters.len() < near.clusters.len());
+
+    // Around one of them, then by a filter
+    let [lat, lon] = mavic.takeoff.unwrap();
+    let around = Bounds {
+        south: lat - 0.001,
+        west: lon - 0.001,
+        north: lat + 0.001,
+        east: lon + 0.001,
+    };
+    let there = library.map(&Query::default(), view(around, 14.0)).await;
+    let there = there.unwrap();
+    assert!(there.flights.iter().any(|flight| flight.id == mavic.id));
+    assert!(there.flights.len() < placed.len());
+    assert_eq!(there.bounds, near.bounds);
+    let query = Query {
+        aircraft: mavic.aircraft.serial.clone().into_iter().collect(),
+        ..Query::default()
+    };
+    let its = library.map(&query, world(0.0)).await.unwrap();
+    assert_eq!(its.flights.len(), search(library, &query).await.len());
 }
 
 pub async fn tags_are_counted(library: &dyn Library) {

@@ -11,6 +11,7 @@ mod error;
 mod flight;
 mod folder;
 mod info;
+mod map;
 mod query;
 mod stats;
 #[cfg(not(target_arch = "wasm32"))]
@@ -25,6 +26,7 @@ pub use error::LibraryError;
 pub use flight::{AircraftRef, BatteryRef, FlightDetail, FlightFile, FlightRow, FlightState, Form};
 pub use folder::{FileInfo, Folder, MemoryFolder};
 pub use info::{Features, LibraryInfo, Rights};
+pub use map::{MapCluster, MapFlight, MapFlights, MapView, MAX_TRACKS};
 pub use query::{Bounds, FlightPage, Page, Query, Sort, TagCount, MAX_PAGE};
 pub use stats::{EquipmentTotal, MonthTotal, Records, Stats, Total};
 #[cfg(not(target_arch = "wasm32"))]
@@ -55,6 +57,12 @@ pub trait Library: Shared {
     fn tags(&self) -> BoxFuture<'_, Result<Vec<TagCount>, LibraryError>>;
     /// The totals of the flights that fit
     fn stats<'a>(&'a self, query: &'a Query) -> BoxFuture<'a, Result<Stats, LibraryError>>;
+    /// The flights that fit, on a map
+    fn map<'a>(
+        &'a self,
+        query: &'a Query,
+        view: MapView,
+    ) -> BoxFuture<'a, Result<MapFlights, LibraryError>>;
 
     fn add(&self, flight: NewFlight) -> BoxFuture<'_, Result<Added, LibraryError>>;
     fn edit<'a>(

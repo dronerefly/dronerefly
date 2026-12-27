@@ -13,13 +13,15 @@ use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, Transact
 
 use crate::{
     Added, Edit, Equipment, EquipmentKind, Features, FlightDetail, FlightPage, FlightState, Folder,
-    Form, Library, LibraryError, LibraryInfo, NewFlight, Page, Query, Rights, Stats, TagCount,
+    Form, Library, LibraryError, LibraryInfo, MapFlights, MapView, NewFlight, Page, Query, Rights,
+    Stats, TagCount,
 };
 
 mod add;
 mod check;
 mod edit;
 mod list;
+mod map;
 mod reading;
 mod same;
 mod stats;
@@ -258,7 +260,7 @@ impl StoredLibrary {
                     search: true,
                     maintenance: false,
                     stats: true,
-                    map: false,
+                    map: true,
                 },
                 can: self.actor.can,
             })
@@ -371,6 +373,10 @@ impl Library for StoredLibrary {
 
     fn stats<'a>(&'a self, query: &'a Query) -> BoxFuture<'a, Result<Stats>> {
         Box::pin(async { stats::stats(&self.db(), query, self.user()) })
+    }
+
+    fn map<'a>(&'a self, query: &'a Query, view: MapView) -> BoxFuture<'a, Result<MapFlights>> {
+        Box::pin(async move { map::map(&self.db(), query, view) })
     }
 
     fn add(&self, flight: NewFlight) -> BoxFuture<'_, Result<Added>> {

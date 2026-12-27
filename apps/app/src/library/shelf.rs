@@ -5,8 +5,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use dronerefly_library::{
-    track, Edit, Equipment, EquipmentKind, FlightRow, Library, LibraryInfo, Page, Query, Sort,
-    Stats, TagCount, Was,
+    track, Bounds, Edit, Equipment, EquipmentKind, FlightRow, Library, LibraryInfo, Page, Query,
+    Sort, Stats, TagCount, Was,
 };
 use dronerefly_library_local::LocalLibrary;
 use dronerefly_model::LogMeta;
@@ -16,7 +16,9 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan, ZonedDateTime};
 
 use super::calendar::{Calendar, Pick};
+use super::map::{Here, Mapped};
 use super::overview::Choices;
+use super::LibraryView;
 
 /// The height of a flight in the list, and of the name of a month over its flights
 pub const ROW: f32 = 56.0;
@@ -370,6 +372,8 @@ pub struct Shelf {
     pub stats_old: bool,
     /// The last time they were asked: an older answer is let go
     pub stats_asked: u64,
+    /// The same flights on the map
+    pub map: Mapped,
     /// How many flights the list wants
     pub wanted: usize,
     /// All are to be chosen, once they are there
@@ -421,6 +425,7 @@ impl Shelf {
             overview: Choices::default(),
             stats_old: true,
             stats_asked: 0,
+            map: Mapped::default(),
             wanted: AHEAD,
             choose_all: false,
             to_top: false,
@@ -439,7 +444,8 @@ impl Shelf {
     }
 
     pub fn row(&self, id: &str) -> Option<&Row> {
-        self.rows.get(*self.index.get(id)?)
+        let row = self.index.get(id).and_then(|at| self.rows.get(*at));
+        row.or_else(|| self.map.row(id))
     }
 
     /// A flight that is shown, in the list or among the records
@@ -451,9 +457,48 @@ impl Shelf {
         row.or_else(|| records.find(|flight| flight.id == id))
     }
 
-    /// Whether the totals are shown rather than the list, when they are what is wanted
-    pub fn shows_overview(&self, wanted: bool) -> bool {
-        wanted && self.has().stats && !self.query.trash
+    /// The views of the library, its list first
+    pub fn views(&self) -> Vec<LibraryView> {
+        let has = self.has();
+        let all = [
+            (LibraryView::List, true),
+            (LibraryView::Overview, has.stats),
+            (LibraryView::Map, has.map),
+        ];
+        let all = all.into_iter().filter(|(_, has)| *has);
+        all.map(|(view, _)| view).collect()
+    }
+
+    /// The view shown when this one is wanted: the trash is always a list
+    pub fn view(&self, wanted: LibraryView) -> LibraryView {
+        match !self.query.trash && self.views().contains(&wanted) {
+            true => wanted,
+            false => LibraryView::List,
+        }
+    }
+
+    /// The flights of a place of the map, one of them to choose
+    pub fn found_here(&mut self, bounds: Bounds, choose: Option<String>, found: Found) {
+        let total = found.total.map_or(found.rows.len(), |total| total as usize);
+        self.map.here = Some(Here {
+            bounds,
+            total: total.max(found.rows.len()),
+            rows: found.rows,
+        });
+        let choose = choose.filter(|id| self.row(id).is_some());
+        match choose {
+            Some(id) => self.choose(&id),
+            None => self.let_go(),
+        }
+    }
+
+    /// Those chosen that are gone aren't any more, once all the flights are there
+    fn let_go(&mut self) {
+        if self.next.is_none() {
+            let (index, map) = (&self.index, &self.map);
+            let there = |id: &String| index.contains_key(id) || map.row(id).is_some();
+            self.chosen.retain(there);
+        }
     }
 
     /// Where a flight is in the list
@@ -466,6 +511,8 @@ impl Shelf {
         self.changed = true;
         self.to_top = true;
         self.wanted = AHEAD;
+        self.map.fit = true;
+        self.map.here = None;
     }
 
     /// Whether a filter is on, the trash left out
@@ -548,11 +595,7 @@ impl Shelf {
             self.choose_all = false;
             self.chosen = self.index.keys().cloned().collect();
         }
-        if self.next.is_none() {
-            // Those filtered out, or gone
-            let index = &self.index;
-            self.chosen.retain(|id| index.contains_key(id));
-        }
+        self.let_go();
     }
 
     /// Places the flights, under the names of their months when they are in the order of time

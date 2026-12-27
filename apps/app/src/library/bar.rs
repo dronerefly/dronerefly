@@ -10,7 +10,7 @@ use egui::{CornerRadius, Margin, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, Vec2}
 
 use super::screen::Look;
 use super::shelf::Shelf;
-use super::{count, Action, Libraries, State};
+use super::{count, Action, Libraries, LibraryView, State};
 
 /// The name of the current library, as wide as the column it is at the top of, and under it the
 /// menu of the others
@@ -240,13 +240,13 @@ pub fn short_path(path: &std::path::Path) -> String {
 }
 
 /// The search, in the top bar: at the middle of the window where there is room on both sides, else in
-/// what is left. Before it, over the edge of the flights, the list or the overview. None in an empty
+/// what is left. Before it, over the edge of the flights, how they are shown. None in an empty
 /// library.
 pub fn ui(libraries: &mut Libraries, ui: &mut Ui, center: Pos2) {
     const WIDTH: f32 = 420.0;
     const HEIGHT: f32 = theme::CONTROL_HEIGHT;
     const GAP: f32 = 12.0;
-    let overview = libraries.kept.overview;
+    let wanted = libraries.kept.view;
     let room = ui.max_rect();
     let (filters, _) = libraries.kept.widths.library(room.width());
     let Some(shelf) = libraries.shelf_mut() else {
@@ -256,14 +256,14 @@ pub fn ui(libraries: &mut Libraries, ui: &mut Ui, center: Pos2) {
         return;
     }
     let (mut left, right) = (ui.cursor().left(), room.right());
-    let (search_it, views) = (shelf.has().search, shelf.shows_overview(true));
-    if views {
-        let size = Vec2::new(2.0 * VIEW, HEIGHT);
+    let (search_it, views) = (shelf.has().search, shelf.views());
+    if views.len() > 1 && !shelf.query.trash {
+        let size = Vec2::new(views.len() as f32 * VIEW, HEIGHT);
         let at = (room.left() + filters + 8.0).max(left + GAP);
         let place = Rect::from_center_size(Pos2::new(at + size.x / 2.0, center.y), size);
         left = place.right();
-        if let Some(chosen) = self::views(ui, place, overview) {
-            libraries.show_overview(chosen);
+        if let Some(chosen) = self::views(ui, place, &views, shelf.view(wanted)) {
+            libraries.show(chosen);
         }
     }
     let Some(shelf) = libraries.shelf_mut().filter(|_| search_it) else {
@@ -282,24 +282,26 @@ pub fn ui(libraries: &mut Libraries, ui: &mut Ui, center: Pos2) {
     }
 }
 
-/// How wide each of the two views is in their switch
+/// How wide each of the views is in their switch
 const VIEW: f32 = 34.0;
 
-/// The list or the overview: which one was clicked
-fn views(ui: &Ui, rect: Rect, overview: bool) -> Option<bool> {
+/// The views of the library, the `current` one lit: which one was clicked
+fn views(ui: &Ui, rect: Rect, views: &[LibraryView], current: LibraryView) -> Option<LibraryView> {
     let radius = CornerRadius::same(theme::CONTROL_RADIUS);
     ui.painter()
         .rect_filled(rect, radius, theme::wash_selected());
     let mut chosen = None;
-    for (index, (icon, tip)) in [(Icon::List, "List"), (Icon::Bars, "Overview")]
-        .into_iter()
-        .enumerate()
-    {
+    for (index, view) in views.iter().enumerate() {
+        let (icon, tip) = match view {
+            LibraryView::List => (Icon::List, "List"),
+            LibraryView::Overview => (Icon::Bars, "Overview"),
+            LibraryView::Map => (Icon::Map, "Map"),
+        };
         let cell = Rect::from_min_size(
             rect.min + Vec2::new(VIEW * index as f32, 0.0),
             Vec2::new(VIEW, rect.height()),
         );
-        let on = overview == (index == 1);
+        let on = *view == current;
         let response = ui.interact(cell, ui.scope_id().with(("view", tip)), Sense::click());
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, tip));
         let lit = on || response.hovered() || response.has_focus();
@@ -315,7 +317,7 @@ fn views(ui: &Ui, rect: Rect, overview: bool) -> Option<bool> {
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(tip);
         if response.clicked() && !on {
-            chosen = Some(index == 1);
+            chosen = Some(*view);
         }
     }
     chosen

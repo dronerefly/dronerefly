@@ -6,7 +6,7 @@ use super::screenshot::Screenshot;
 use super::ViewerApp;
 use crate::content::State;
 use crate::dialogs::settings::Layers;
-use crate::library::{Kept, Libraries};
+use crate::library::{Kept, Libraries, LibraryView};
 use crate::workspaces::{Tab, Workspaces};
 
 /// What the Mapbox token is used for: `VIEWER_MAPBOX_LAYERS`, the names of `satellite` and `map`,
@@ -165,7 +165,7 @@ pub fn state(mut state: State) -> State {
 /// there if need be, with the features and rights of `VIEWER_LIBRARY_HAS` and
 /// `VIEWER_LIBRARY_CAN`, after what `VIEWER_LIBRARY_IMPORT` names was added to it, and
 /// `VIEWER_LIBRARY_CHOOSE` flights chosen, the first filters ticked with `VIEWER_LIBRARY_TICK`, the first one open with
-/// `VIEWER_LIBRARY_PLAY`, or the totals with `VIEWER_LIBRARY_OVERVIEW`
+/// `VIEWER_LIBRARY_PLAY`, and in the view `VIEWER_LIBRARY_VIEW` names: `overview` or `map`
 pub fn libraries(ctx: &egui::Context, kept: impl FnOnce() -> Kept) -> Libraries {
     use std::env::var_os;
 
@@ -180,7 +180,11 @@ pub fn libraries(ctx: &egui::Context, kept: impl FnOnce() -> Kept) -> Libraries 
             play: var_os("VIEWER_LIBRARY_PLAY").is_some(),
         };
         libraries.kept.sidebar = libraries.first.play;
-        libraries.kept.overview = var_os("VIEWER_LIBRARY_OVERVIEW").is_some();
+        libraries.kept.view = match var_os("VIEWER_LIBRARY_VIEW") {
+            Some(view) if view == "overview" => LibraryView::Overview,
+            Some(view) if view == "map" => LibraryView::Map,
+            _ => LibraryView::List,
+        };
         return libraries;
     }
     if Screenshot::asked().is_some() {

@@ -14,7 +14,7 @@ use egui::{
 use super::nav::text;
 use super::screen::{air_time, day, equipment, serial_end, track, Look, NONE};
 use super::shelf::{Period, Row, Shelf};
-use super::{count, list, thousands, Action};
+use super::{count, list, thousands, Action, LibraryView};
 
 const PAD: f32 = 24.0;
 /// Wider, the eye loses the lines
@@ -511,7 +511,7 @@ fn activity(stats: &Stats, shelf: &mut Shelf, ui: &mut Ui, actions: &mut Vec<Act
     if let Some(period) = clicked {
         shelf.period = period;
         shelf.filter();
-        actions.push(Action::Overview(false));
+        actions.push(Action::Show(LibraryView::List));
     }
 }
 
@@ -541,7 +541,7 @@ fn gear(
                 EquipmentKind::Battery => shelf.query.batteries = vec![serial],
             }
             shelf.filter();
-            actions.push(Action::Overview(false));
+            actions.push(Action::Show(LibraryView::List));
         }
     }
     if many {

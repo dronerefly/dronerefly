@@ -22,7 +22,7 @@ use crate::ui::widgets;
 use crate::units::Units;
 
 /// The side of a control of the stack and the gap between two
-const SIDE: f32 = 30.0;
+pub(in crate::panels) const SIDE: f32 = 30.0;
 const GAP: f32 = 6.0;
 
 /// The sizes of the overlays by the map's size, in points: each part bounded, none scaled to
@@ -151,7 +151,7 @@ impl Tier {
 }
 
 /// The margin of the overlays from the edges of `map`
-fn margin(map: Rect) -> f32 {
+pub(in crate::panels) fn margin(map: Rect) -> f32 {
     Tier::of(map).margin
 }
 
@@ -1509,7 +1509,7 @@ const CONTROL_SHADOW: egui::epaint::Shadow = egui::epaint::Shadow {
 };
 
 /// The solid plate of a control, raised over the map
-fn control_plate(ui: &Ui, rect: Rect) {
+pub(in crate::panels) fn control_plate(ui: &Ui, rect: Rect) {
     let radius = CornerRadius::same(theme::CONTROL_RADIUS + 3);
     ui.painter().add(CONTROL_SHADOW.as_shape(rect, radius));
     ui.painter().rect(
@@ -1538,7 +1538,7 @@ fn button(ui: &Ui, rect: Rect, id: &str, tooltip: &str) -> egui::Response {
     response
 }
 
-fn icon_button(
+pub(in crate::panels) fn icon_button(
     ui: &Ui,
     rect: Rect,
     id: &str,
@@ -1635,7 +1635,7 @@ const CREDITS_GAP: f32 = 8.0;
 /// them. On one line whatever the map's width, the map's own first and the imagery's last: the
 /// first with no room for all of it is cut short, and those after it left out; all of them are
 /// told over the one cut.
-struct Credits {
+pub(in crate::panels) struct Credits {
     /// The size of their text, and the height of their line
     size: f32,
     height: f32,
@@ -1643,7 +1643,7 @@ struct Credits {
 
 impl Credits {
     /// Those of `servers` in `map`; none without a source
-    fn of(ui: &Ui, map: Rect, servers: &[TileServer]) -> Option<Credits> {
+    pub(in crate::panels) fn of(ui: &Ui, map: Rect, servers: &[TileServer]) -> Option<Credits> {
         if servers.is_empty() {
             return None;
         }
@@ -1715,7 +1715,7 @@ impl Credits {
     /// Over the land without a plate: each letter over a darker one, to read over the imagery.
     /// Each one a link to its page, if it has one.
     #[profiling::function]
-    fn written(&self, ui: &mut Ui, map: Rect, servers: &[TileServer]) {
+    pub(in crate::panels) fn written(&self, ui: &mut Ui, map: Rect, servers: &[TileServer]) {
         let m = margin(map);
         let room = map.width() - 2.0 * m;
         let halo = theme::panel().gamma_multiply(0.75);

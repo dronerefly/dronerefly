@@ -28,6 +28,8 @@ thiserror.workspace = true
 # On the web, the libraries are those of servers: no SQLite in the page
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 async-lock.workspace = true
+# The clusters of the takeoffs
+dronerefly-map.workspace = true
 rusqlite.workspace = true
 unicode-normalization.workspace = true
 

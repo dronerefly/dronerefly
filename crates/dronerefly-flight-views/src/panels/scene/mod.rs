@@ -46,6 +46,7 @@ use egui::{CursorIcon, Pos2, Rect, Sense, Ui};
 use super::map::{Basemap, Lighting, MapCamera, Projection, TileServer};
 
 mod captures;
+pub(crate) mod flights;
 mod gestures;
 mod labels;
 mod look;
@@ -78,6 +79,12 @@ fn sink(height: f32, floor: f32, risen: f32) -> f32 {
 fn flatness(pitch: f32) -> f32 {
     let t = ((pitch - (TOP - FLATTEN)) / (FLATTEN - FLAT)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// Names an image in the renderer, which all the maps share
+fn next_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// The 3D view's state between frames
@@ -135,7 +142,6 @@ impl SceneView {
         vector: Option<TileServer>,
         trees: Option<TileServer>,
     ) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         let servers = Servers {
             elevation,
             imagery,
@@ -144,7 +150,7 @@ impl SceneView {
         };
         let platform = platform::ViewerPlatform::of(ctx);
         let mut view = SceneView {
-            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            id: next_id(),
             basemap: Basemap::default(),
             opened: None,
             flight: None,

@@ -451,6 +451,32 @@ fn ten_thousand_flights() {
         let (flights, spent) = (stats.total.flights, started.elapsed());
         println!("totals, {what}: {flights} flights, {spent:?}");
     }
+    // Over France, as those of someone who flies a lot
+    library
+        .change(|tx| {
+            let spread = "UPDATE readings SET latitude = 43 + abs(random() % 700000) / 1e5,
+                 longitude = -1 + abs(random() % 800000) / 1e5";
+            tx.execute(spread, []).map_err(sql)
+        })
+        .unwrap();
+    let near = crate::Bounds {
+        south: 45.0,
+        west: 3.0,
+        north: 45.3,
+        east: 3.3,
+    };
+    for (zoom, bounds) in [
+        (0.0, crate::Bounds::WORLD),
+        (6.0, crate::Bounds::WORLD),
+        (10.0, crate::Bounds::WORLD),
+        (12.0, near),
+    ] {
+        let started = std::time::Instant::now();
+        let map =
+            block_on(library.map(&Query::default(), crate::MapView { bounds, zoom })).unwrap();
+        let (clusters, tracks, spent) = (map.clusters.len(), map.flights.len(), started.elapsed());
+        println!("map, zoom {zoom}: {clusters} clusters, {tracks} tracks, {spent:?}");
+    }
     let ids: Vec<String> = (1..=500)
         .map(|i| format!("{}{i}", shown_id(&library)))
         .collect();

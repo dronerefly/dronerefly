@@ -15,7 +15,10 @@ use egui::{
 use jiff::ZonedDateTime;
 
 use super::shelf::{Row, Shelf};
-use super::{bar, cards, list, nav, overview, panel, Action, Libraries, Part, State, Widths};
+use super::{
+    bar, cards, list, map, nav, overview, panel, Action, Atlas, Libraries, LibraryView, Part,
+    State, Widths,
+};
 
 /// How values are written
 #[derive(Clone, Copy)]
@@ -111,8 +114,8 @@ pub fn ui(libraries: &mut Libraries, look: Look, ui: &mut Ui) -> Vec<Action> {
             true => empty(&mut rest, shelf.can().add, &mut actions),
             false => {
                 let kept = &mut libraries.kept;
-                let overview = shelf.shows_overview(kept.overview);
-                whole(shelf, &mut kept.widths, overview, look, ui, &mut actions);
+                let shown = (shelf.view(kept.view), &mut libraries.atlas);
+                whole(shelf, &mut kept.widths, shown, look, ui, &mut actions);
             }
         },
         State::Closed(error, backups) => {
@@ -123,11 +126,11 @@ pub fn ui(libraries: &mut Libraries, look: Look, ui: &mut Ui) -> Vec<Action> {
     actions
 }
 
-/// The filters, then the list with the flight chosen, or the overview alone
+/// The filters, then the list or the map with the flight chosen, or the overview alone
 fn whole(
     shelf: &mut Shelf,
     widths: &mut Widths,
-    overview: bool,
+    (view, atlas): (LibraryView, &mut Atlas),
     look: Look,
     ui: &mut Ui,
     actions: &mut Vec<Action>,
@@ -135,6 +138,7 @@ fn whole(
     let rect = ui.available_rect_before_wrap();
     let (left, right) = widths.library(rect.width());
     let (side, rest) = rect.split_left_right_at_x(rect.left() + left);
+    let overview = view == LibraryView::Overview;
     let right = if overview { 0.0 } else { right };
     let (middle, end) = rest.split_left_right_at_x(rest.right() - right);
     let line = Stroke::new(1.0, theme::line());
@@ -149,7 +153,7 @@ fn whole(
     };
     // Not under a dialog, nor the settings
     if ui.memory(|m| m.top_modal_layer().is_none()) {
-        list::keys(shelf, !overview, ui, actions);
+        list::keys(shelf, view, ui, actions);
     }
     // Under the name of the library
     let mut filters = side.with_min_y(side.top() + 8.0 + bar::SWITCH);
@@ -162,9 +166,17 @@ fn whole(
         bar::import(&mut part(ui, place, "import"), actions);
     }
     nav::ui(shelf, look, &mut part(ui, filters, "filters"), actions);
-    match overview {
-        true => overview::ui(shelf, look, &mut part(ui, middle, "overview"), actions),
-        false => {
+    match view {
+        LibraryView::Overview => {
+            overview::ui(shelf, look, &mut part(ui, middle, "overview"), actions);
+        }
+        LibraryView::Map => {
+            // Between the lines at its sides
+            let middle = middle.shrink2(Vec2::new(0.5, 0.0));
+            map::ui(shelf, atlas, look, &mut part(ui, middle, "map"), actions);
+            map::side(shelf, look, &mut part(ui, end, "flight"), actions);
+        }
+        LibraryView::List => {
             list::ui(shelf, look, &mut part(ui, middle, "flights"), actions);
             panel::ui(shelf, look, &mut part(ui, end, "flight"), actions);
         }

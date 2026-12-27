@@ -7,6 +7,7 @@ mod calendar;
 mod cards;
 mod limited;
 mod list;
+mod map;
 mod nav;
 mod overview;
 mod panel;
@@ -28,8 +29,8 @@ use dronerefly_flight_log::{
 use dronerefly_flight_views::internal::jobs::{Ended, Jobs};
 use dronerefly_flight_views::internal::widgets::Tone;
 use dronerefly_library::{
-    Added, Check, Edit, EquipmentKind, FlightRow, Form, Library, LibraryError, NewFlight, Page,
-    Query, Readers, Stats, MAX_PAGE,
+    Added, Bounds, Check, Edit, EquipmentKind, FlightRow, Form, Library, LibraryError, MapFlights,
+    MapView, NewFlight, Page, Query, Readers, Stats, MAX_PAGE,
 };
 use dronerefly_library_local::{
     backup_days, delete_library, is_library, move_library, recover, save_copy, LocalLibrary,
@@ -38,6 +39,7 @@ use dronerefly_library_local::{
 use serde::{Deserialize, Serialize};
 
 pub use bar::{back_button, sidebar_button};
+use map::Atlas;
 pub use screen::{sidebar, ui, Look};
 pub use shelf::{title, Handle, Shelf};
 use shelf::{Facts, Found, Row};
@@ -56,8 +58,20 @@ pub struct Kept {
     /// The flights beside the player
     pub sidebar: bool,
     pub widths: Widths,
-    /// The library shows its totals rather than its list
-    pub overview: bool,
+    pub view: LibraryView,
+    /// The map of the flights is aerial imagery
+    pub satellite: bool,
+}
+
+/// How the library shows its flights
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LibraryView {
+    #[default]
+    List,
+    /// Their totals
+    Overview,
+    Map,
 }
 
 /// Where a library is
@@ -84,8 +98,11 @@ pub enum State {
 /// What a screen asks for
 #[derive(Debug, Clone)]
 pub enum Action {
-    /// The totals of the library, or its list
-    Overview(bool),
+    Show(LibraryView),
+    /// The map of the flights is aerial imagery, or not
+    Satellite(bool),
+    /// The flights that took off there are listed beside the map, and this one is chosen
+    Here(Bounds, Option<String>),
     /// An edge between two parts was moved
     KeepWidths,
     /// Opens a flight in the player
@@ -167,6 +184,14 @@ enum Done {
     Found(u64, u64, bool, Result<Found, LibraryError>),
     Facts(u64, Result<Facts, LibraryError>),
     Stats(u64, u64, Box<Result<Stats, LibraryError>>),
+    Mapped(u64, MapView, Result<MapFlights, LibraryError>),
+    Here(
+        u64,
+        u64,
+        Bounds,
+        Option<String>,
+        Result<Found, LibraryError>,
+    ),
     Changed(u64, Result<(), LibraryError>),
     Trashed(u64, Vec<String>, Result<(), LibraryError>),
     ReadAgain(u64, Result<usize, LibraryError>),
@@ -290,6 +315,7 @@ pub struct Libraries {
     pub card: f32,
     /// What a capture shows
     pub first: First,
+    pub atlas: Atlas,
     jobs: Jobs<Done>,
     ctx: egui::Context,
 }
@@ -399,6 +425,7 @@ impl Libraries {
             looked_for: None,
             card: 0.0,
             first: First::default(),
+            atlas: Atlas::default(),
             jobs: Jobs::new(ctx),
             ctx: ctx.clone(),
         }
@@ -574,6 +601,7 @@ impl Libraries {
         };
         let there = if after.is_some() { shelf.rows.len() } else { 0 };
         shelf.stats_old |= shelf.changed;
+        shelf.map.old |= shelf.changed;
         shelf.changed = false;
         shelf.asking = true;
         shelf.asked += 1;
@@ -589,11 +617,11 @@ impl Libraries {
 
     /// Asks for the totals, when they are shown and the flights aren't those they are of any more
     fn ask_stats(&mut self) {
-        let wanted = self.kept.overview;
+        let wanted = self.kept.view;
         let Some(shelf) = self.shelf_mut() else {
             return;
         };
-        if !shelf.stats_old || !shelf.shows_overview(wanted) {
+        if !shelf.stats_old || shelf.view(wanted) != LibraryView::Overview {
             return;
         }
         shelf.stats_old = false;
@@ -605,8 +633,59 @@ impl Libraries {
         });
     }
 
-    pub fn show_overview(&mut self, overview: bool) {
-        self.kept.overview = overview;
+    /// Asks for what comes in view of the map, when it is shown
+    fn ask_map(&mut self) {
+        let wanted = self.kept.view;
+        let State::Open(shelf) = &mut self.state else {
+            return;
+        };
+        if shelf.view(wanted) != LibraryView::Map {
+            return;
+        }
+        let old = shelf.map.old;
+        let Some(view) = shelf.map.question(&self.atlas) else {
+            return;
+        };
+        let here = shelf.map.here.as_ref().filter(|_| old);
+        let here = here.map(|here| here.bounds);
+        let (query, _) = shelf.question();
+        self.ask(|handle, serial| async move {
+            Done::Mapped(serial, view, handle.library.map(&query, view).await)
+        });
+        if let Some(bounds) = here {
+            self.ask_here(bounds, None);
+        }
+    }
+
+    /// Asks for the flights that fit and took off there
+    fn ask_here(&mut self, bounds: Bounds, choose: Option<String>) {
+        let Some(shelf) = self.shelf_mut() else {
+            return;
+        };
+        shelf.map.here_asked += 1;
+        let asked = shelf.map.here_asked;
+        let (query, _) = shelf.question();
+        let query = Query {
+            bounds: Some(bounds),
+            ..query
+        };
+        self.ask(|handle, serial| async move {
+            let most = MAX_PAGE as usize;
+            let found = flights(&*handle.library, &query, Page::default(), most).await;
+            Done::Here(serial, asked, bounds, choose, found)
+        });
+    }
+
+    /// Whether the tiles of the map on the screen are on their way
+    pub fn is_loading_map(&self) -> bool {
+        let shelf = self.shelf().filter(|_| self.shown);
+        let map = LibraryView::Map;
+        shelf.is_some_and(|shelf| shelf.view(self.kept.view) == map && shelf.map.is_drawn())
+            && self.atlas.is_loading()
+    }
+
+    pub fn show(&mut self, view: LibraryView) {
+        self.kept.view = view;
         self.asked.push(Asked::Save);
     }
 
@@ -751,6 +830,7 @@ impl Libraries {
         }
         self.ask_flights();
         self.ask_stats();
+        self.ask_map();
         self.do_first();
     }
 
@@ -903,6 +983,32 @@ impl Libraries {
                         shelf.stats = None;
                         self.failed(error);
                     }
+                }
+            }
+            Done::Mapped(serial, view, found) => {
+                let State::Open(shelf) = &mut self.state else {
+                    return;
+                };
+                if shelf.serial != serial {
+                    return;
+                }
+                let (found, error) = match found {
+                    Ok(found) => (Some(found), None),
+                    Err(error) => (None, Some(error)),
+                };
+                let (atlas, satellite) = (&mut self.atlas, self.kept.satellite);
+                (shelf.map).found(view, found, atlas, satellite, &self.ctx);
+                if let Some(error) = error {
+                    self.failed(error);
+                }
+            }
+            Done::Here(serial, asked, bounds, choose, found) => {
+                let shelf = self.shelf_mut().filter(|shelf| shelf.serial == serial);
+                let shelf = shelf.filter(|shelf| shelf.map.here_asked == asked);
+                match (shelf, found) {
+                    (Some(shelf), Ok(found)) => shelf.found_here(bounds, choose, found),
+                    (_, Ok(_)) => {}
+                    (_, Err(error)) => self.failed(error),
                 }
             }
             Done::Changed(serial, changed) => {
@@ -1251,7 +1357,12 @@ impl Libraries {
                 });
                 self.asked.extend(asked);
             }
-            Action::Overview(overview) => self.show_overview(overview),
+            Action::Show(view) => self.show(view),
+            Action::Satellite(satellite) => {
+                self.kept.satellite = satellite;
+                self.asked.push(Asked::Save);
+            }
+            Action::Here(bounds, choose) => self.ask_here(bounds, choose),
             Action::Edit(ids, edit) => self.edit(ids, edit),
             Action::Delete(ids) => {
                 let trash = self.shelf().is_some_and(|shelf| shelf.has().trash);
