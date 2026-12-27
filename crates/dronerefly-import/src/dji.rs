@@ -187,15 +187,16 @@ fn opt(value: Option<f32>) -> f32 {
     value.unwrap_or(f32::NAN)
 }
 
-/// The temperature is 0 until the battery sends its first one, up to minutes after the rest. A
-/// battery at 0 °C is still told: its temperature goes on from there, and doesn't jump.
-fn leave_out_zeros_before_the_first(temperatures: &mut [f32]) {
+/// The temperature and the charge are 0 until the battery sends its first ones, the temperature
+/// up to minutes after the rest. A battery at 0 °C is still told: its temperature goes on from
+/// there, and doesn't jump.
+fn leave_out_zeros_before_the_first(values: &mut [f32]) {
     const JUMP: f32 = 2.0;
-    let Some(first) = temperatures.iter().position(|t| !t.is_nan() && *t != 0.0) else {
+    let Some(first) = values.iter().position(|v| !v.is_nan() && *v != 0.0) else {
         return;
     };
-    if temperatures[first].abs() > JUMP {
-        temperatures[..first].fill(f32::NAN);
+    if values[first].abs() > JUMP {
+        values[..first].fill(f32::NAN);
     }
 }
 
@@ -454,9 +455,13 @@ fn series(frames: &[Frame]) -> BTreeMap<Channel, Values> {
         map.insert(Channel::PilotLatitude, series(|(lat, _)| lat));
         map.insert(Channel::PilotLongitude, series(|(_, lon)| lon));
     }
+    let charge = [BatteryId::Total, BatteryId::Pack(1), BatteryId::Pack(2)]
+        .map(|battery| Channel::Battery(battery, BatteryChannel::ChargeLevel));
     let temperature = Channel::Battery(BatteryId::Total, BatteryChannel::Temperature);
-    if let Some(Values::F32(values)) = map.get_mut(&temperature) {
-        leave_out_zeros_before_the_first(values);
+    for channel in charge.into_iter().chain([temperature]) {
+        if let Some(Values::F32(values)) = map.get_mut(&channel) {
+            leave_out_zeros_before_the_first(values);
+        }
     }
     map
 }
@@ -1547,6 +1552,26 @@ mod tests {
             mended(vec![0.0, -0.1, -0.2]),
             [Some(0.0), Some(-0.1), Some(-0.2)]
         );
+    }
+
+    #[test]
+    fn a_charge_is_missing_until_the_battery_sends_one_and_0_at_the_end() {
+        let frames = [0, 0, 70, 69, 0].map(|charge| {
+            let mut frame = frame(45.0, 6.0, 0.0, None);
+            frame.battery.voltage = 24.0;
+            frame.battery.charge_level = charge;
+            frame.battery2.charge_level = Some(charge);
+            frame
+        });
+        let map = series(&frames);
+        for battery in [BatteryId::Total, BatteryId::Pack(2)] {
+            let channel = Channel::Battery(battery, BatteryChannel::ChargeLevel);
+            let Some(Values::F32(values)) = map.get(&channel) else {
+                panic!("no charge of {battery:?}");
+            };
+            assert!(values[0].is_nan() && values[1].is_nan());
+            assert_eq!(values[2..], [70.0, 69.0, 0.0]);
+        }
     }
 
     #[test]

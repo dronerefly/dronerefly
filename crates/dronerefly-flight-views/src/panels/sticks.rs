@@ -71,19 +71,24 @@ fn name(stick: Stick) -> &'static str {
     }
 }
 
-/// The left stick then the right one at `t`, each its horizontal then vertical axis from -1 to
-/// 1. A stick the log leaves out stays in the middle; None when the log has no sticks.
-fn axes(flight: &Flight, t: f64, mode: StickMode) -> Option<[[f32; 2]; 2]> {
+/// The left stick then the right one at `t`, each its horizontal then vertical axis, from -1
+/// to 1. An axis the log leaves out stays in the middle, and a stick is None while the log has
+/// no value for one of its axes, as at the start; None when the log has no sticks.
+fn axes(flight: &Flight, t: f64, mode: StickMode) -> Option<[Option<[f32; 2]>; 2]> {
     if !has_sticks(flight) {
         return None;
     }
     let value = |stick| {
+        let channel = Channel::Stick(stick);
+        if !flight.values(channel).is_some_and(|v| v.has_values()) {
+            return Some(0.0);
+        }
         flight
-            .value_at(Channel::Stick(stick), t)
+            .value_at(channel, t)
             .filter(|v| !v.is_nan())
-            .map_or(0.0, |v| v.clamp(-1.0, 1.0) as f32)
+            .map(|v| v.clamp(-1.0, 1.0) as f32)
     };
-    Some(mode.axes().map(|stick| stick.map(value)))
+    Some(mode.axes().map(|[x, y]| Some([value(x)?, value(y)?])))
 }
 
 pub fn has_sticks(flight: &Flight) -> bool {
@@ -115,16 +120,18 @@ pub fn overlay(
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
             let well = theme::overlay();
-            let percent = |v: f32| format!("{:.0}%", v * 100.0);
-            for ([x, y], title, names) in [
+            let percent =
+                |v: Option<f32>| v.map_or_else(|| "—".to_owned(), |v| format!("{:.0}%", v * 100.0));
+            for (axes, title, names) in [
                 (left, "Left stick", left_names),
                 (right, "Right stick", right_names),
             ] {
-                let response = stick(ui, side, x, y, well);
+                let response = stick(ui, side, axes, well);
                 if response.hovered() {
+                    let [x, y] = [0, 1].map(|axis| percent(axes.map(|axes| axes[axis])));
                     let hint = Hint {
                         title,
-                        values: vec![(names[0], percent(x)), (names[1], percent(y))],
+                        values: vec![(names[0], x), (names[1], y)],
                         detail: None,
                     };
                     let outline = Outline::Circle(response.rect.center(), side / 2.0 + 2.0);
@@ -161,7 +168,7 @@ pub fn ui(ui: &mut Ui, flight: &Flight, t: f64, mode: StickMode) {
         .map(|[x, y]| format!("{} and {}", name(x), name(y).to_lowercase()));
     let left_name = format!("Left stick: {}", left_names.to_lowercase());
     let right_name = format!("Right stick: {}", right_names.to_lowercase());
-    for (index, ([x, y], name, short)) in [
+    for (index, (axes, name, short)) in [
         (left_axes, left_name, "Left"),
         (right_axes, right_name, "Right"),
     ]
@@ -171,7 +178,7 @@ pub fn ui(ui: &mut Ui, flight: &Flight, t: f64, mode: StickMode) {
         let min = Pos2::new(left + index as f32 * (size + gap), top);
         let rect = Rect::from_min_size(min, vec2(size, size));
         ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
-            stick(ui, size, x, y, theme::sunken().gamma_multiply(0.45)).on_hover_text(name)
+            stick(ui, size, axes, theme::sunken().gamma_multiply(0.45)).on_hover_text(name)
         });
         ui.painter().text(
             Pos2::new(rect.center().x, rect.bottom() + label / 2.0 + 2.0),
@@ -185,8 +192,8 @@ pub fn ui(ui: &mut Ui, flight: &Flight, t: f64, mode: StickMode) {
 }
 
 /// One stick: its gate, rings at half and full travel, a cross through the middle, and the
-/// head where it is, `x` to the right and `y` up from -1 to 1
-fn stick(ui: &mut Ui, size: f32, x: f32, y: f32, well: Color32) -> egui::Response {
+/// head where it is, to the right then up from -1 to 1; no head where the log has none
+fn stick(ui: &mut Ui, size: f32, axes: Option<[f32; 2]>, well: Color32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
     let painter = ui.painter();
     let center = rect.center();
@@ -206,6 +213,9 @@ fn stick(ui: &mut Ui, size: f32, x: f32, y: f32, well: Color32) -> egui::Respons
     painter.line_segment([center - vec2(arm, 0.0), center + vec2(arm, 0.0)], faint);
     painter.line_segment([center - vec2(0.0, arm), center + vec2(0.0, arm)], faint);
 
+    let Some([x, y]) = axes else {
+        return response;
+    };
     // The head, kept in the gate: full travel on both axes reaches its edge
     let reach = radius - head_radius - 3.0;
     let mut offset = vec2(x, -y);
@@ -241,4 +251,33 @@ fn stick(ui: &mut Ui, size: f32, x: f32, y: f32, well: Color32) -> egui::Respons
         Stroke::new(1.5, theme::accent()),
     );
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use dronerefly_model::{FlightData, FrameData, LogMeta, Values};
+
+    use super::*;
+
+    #[test]
+    fn a_stick_has_no_place_until_the_log_has_its_values() {
+        let nan = f32::NAN;
+        // No yaw in the log: it stays in the middle
+        let series = [
+            (Stick::Throttle, vec![nan, 0.5, 0.5]),
+            (Stick::Roll, vec![nan, nan, -1.0]),
+            (Stick::Pitch, vec![0.0, 0.0, 0.0]),
+        ]
+        .map(|(stick, values)| (Channel::Stick(stick), Values::F32(values)));
+        let frames = FrameData {
+            t: vec![0.0, 0.1, 0.2],
+            series: series.into_iter().collect(),
+            ..FrameData::default()
+        };
+        let flight = Flight::new(FlightData::from_frames(LogMeta::default(), frames));
+        let at = |t| axes(&flight, t, StickMode::Mode2).unwrap();
+        assert_eq!(at(0.0), [None, None]);
+        assert_eq!(at(0.1), [Some([0.0, 0.5]), None]);
+        assert_eq!(at(0.2), [Some([0.0, 0.5]), Some([-1.0, 0.0])]);
+    }
 }

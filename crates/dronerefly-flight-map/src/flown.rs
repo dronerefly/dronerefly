@@ -213,8 +213,22 @@ impl Flown {
         pose::pose_at(track, height, &land, &self.log, t)
     }
 
+    /// The aircraft while the log has no position yet: a ghost where the track starts, turned as
+    /// it is at that time. None from the track's start on.
+    pub fn waiting(&self, store: &Store, track: &Line, t: f64) -> Option<Pose> {
+        let first = track.points.first().filter(|first| t < first.t)?;
+        let [roll, pitch, yaw] = pose::radians(self.log.attitude_at(t));
+        Some(Pose {
+            roll,
+            pitch,
+            yaw,
+            ghost: true,
+            ..self.pose(store, track, first.t)?
+        })
+    }
+
     /// Where the cameras on the aircraft are at a time: on it, or while the log has no position
-    /// yet, or no more, where the track starts or ends. The aircraft itself isn't there.
+    /// yet, or no more, where the track starts or ends
     pub fn carrier(&self, store: &Store, track: &Line, t: f64) -> Option<Pose> {
         self.pose(store, track, t).or_else(|| {
             let (first, last) = (track.points.first()?, track.points.last()?);
@@ -383,11 +397,16 @@ mod tests {
         let mut store = Store::new(Arc::new(Idle));
         assert!(flown.keep_land(&mut store, None, 1, &path));
         let track = flown.track(&store, 1, &path);
-        // No aircraft to draw before its first position, but a place for the cameras
+        // No position before the first one, but a ghost there and a place for the cameras
         assert!(flown.pose(&store, &track, 0.0).is_none());
+        let ghost = flown.waiting(&store, &track, 0.0).unwrap();
+        assert!(ghost.ghost);
+        assert!(flown.waiting(&store, &track, 2.0).is_none());
         let waiting = flown.carrier(&store, &track, 0.0).unwrap();
         let first = flown.pose(&store, &track, 2.0).unwrap();
         assert_eq!(waiting.position, first.position);
+        assert_eq!(ghost.position, first.position);
+        assert!(!first.ghost);
         // On the aircraft from then on
         let flying = flown.carrier(&store, &track, 2.5).unwrap();
         assert_eq!(

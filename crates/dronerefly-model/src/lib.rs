@@ -514,7 +514,9 @@ impl Flight {
 
     /// The roll, pitch and yaw of the aircraft at a time, in degrees: between the records around
     /// it, the shortest turn from one to the other, as through a flip, except across a gap.
-    /// Each angle on its own where the log lacks one of them
+    /// Each angle on its own where the log lacks one of them. Before the first record of an angle,
+    /// often a moment after the start of the log, its first value: [`Flight::value_at`] tells
+    /// what the log has
     pub fn attitude_at(&self, t: f64) -> [Option<f64>; 3] {
         self.attitude(t, false)
     }
@@ -526,9 +528,14 @@ impl Flight {
 
     fn attitude(&self, t: f64, across_gaps: bool) -> [Option<f64>; 3] {
         let channels = [Angle::Roll, Angle::Pitch, Angle::Yaw].map(Channel::Attitude);
-        let each = channels.map(|channel| match across_gaps {
-            false => self.value_at(channel, t),
-            true => self.value_guessed_at(channel, t),
+        let each = channels.map(|channel| {
+            let (timeline, values) = self.sampled(channel)?;
+            let first = (0..timeline.len()).find(|&i| values.get(i).is_finite())?;
+            let t = t.max(timeline.t[first]);
+            match across_gaps {
+                false => self.value_at(channel, t),
+                true => self.value_guessed_at(channel, t),
+            }
         });
         // The three turn together, in one stream
         let Some(timeline) = self.timeline(channels[0]) else {
@@ -1384,6 +1391,35 @@ mod tests {
         assert!((height - 15.0).abs() < 1e-3, "{height}");
         assert_eq!(log.value_at(Channel::HeightAboveTakeoff, -1.0), None);
         assert_eq!(log.value_at(Channel::HeightAboveTakeoff, 100.0), None);
+    }
+
+    #[test]
+    fn the_attitude_before_its_first_record_is_the_first() {
+        let series = [
+            (Angle::Roll, vec![f32::NAN, 5.0, 7.0, 7.0]),
+            (Angle::Pitch, vec![f32::NAN, 2.0, 2.0, 2.0]),
+            // The heading comes later than the rest
+            (Angle::Yaw, vec![f32::NAN, f32::NAN, 90.0, 90.0]),
+        ]
+        .map(|(angle, values)| (Channel::Attitude(angle), Values::F32(values)))
+        .into();
+        let log = build(FrameData {
+            series,
+            ..frames(vec![0.0, 0.1, 0.2, 0.3])
+        });
+        let first = [Some(5.0), Some(2.0), Some(90.0)];
+        for t in [-0.5, 0.0, 0.05] {
+            assert_eq!(log.attitude_at(t), first, "at {t}");
+            assert_eq!(log.attitude_guessed_at(t), first, "at {t}");
+        }
+        // The values of the log stay as they are, for the charts and the exports
+        for angle in [Angle::Roll, Angle::Pitch, Angle::Yaw] {
+            assert!(log
+                .values(Channel::Attitude(angle))
+                .unwrap()
+                .get(0)
+                .is_nan());
+        }
     }
 
     #[test]

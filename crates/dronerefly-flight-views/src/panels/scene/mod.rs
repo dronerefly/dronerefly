@@ -633,8 +633,12 @@ fn draw(
     // The flight at the playhead, once it is placed on the land: in its track's frame for
     // its layer, in the view's for the camera
     let flown = flight.zip(track.as_ref());
-    let mut pose =
-        flown.and_then(|(flight, track)| flight.pose(view.map.store(), track, input.playhead));
+    let mut pose = flown.and_then(|(flight, track)| {
+        let (store, t) = (view.map.store(), input.playhead);
+        flight
+            .pose(store, track, t)
+            .or_else(|| flight.waiting(store, track, t))
+    });
     let home =
         flown.and_then(|(flight, track)| flight.home(view.map.store(), track, input.playhead));
     // The nearby obstacles as arcs of the aircraft, but from its own camera

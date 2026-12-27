@@ -28,7 +28,7 @@ pub struct Pose {
     /// aircraft's. A gimbal that only tilts, as on an FPV aircraft, rolls with the aircraft
     /// angles, not the aircraft's
     pub gimbal: Option<(f32, f32, f32)>,
-    /// Where the log lost the aircraft and its pose is guessed: drawn as a ghost, faint and
+    /// Where the log lost the aircraft, or doesn't have it yet, and its pose is guessed: drawn as a ghost, faint and
     /// pale, without its stem
     pub ghost: bool,
     /// The nearby obstacles in front, on the right, behind and on the left: the color of an
@@ -121,6 +121,15 @@ fn upright(yaw: f32, pitch: f32, roll: f32) -> (f32, f32, f32) {
     ((yaw + PI).rem_euclid(TAU), over, half_turn(roll + PI))
 }
 
+/// Angles of the log in radians, 0 for those it doesn't have
+pub(crate) fn radians(angles: [Option<f64>; 3]) -> [f32; 3] {
+    angles.map(|angle| {
+        angle
+            .filter(|v| !v.is_nan())
+            .map_or(0.0, |v| (v as f32).to_radians())
+    })
+}
+
 /// The aircraft at a time, in the frame of the track: on the track, smoothed as it is; a ghost
 /// where the log lost it, between the points around the break. `takeoff` is the height of the
 /// takeoff above the sea, and `land` the land's at a place of the world.
@@ -158,14 +167,9 @@ pub fn pose_at(
         }
     };
     // The shortest turn between the frames, smooth through a flip
-    let [roll, pitch, yaw] = match ghost {
+    let [roll, pitch, yaw] = radians(match ghost {
         true => flight.attitude_guessed_at(t),
         false => flight.attitude_at(t),
-    }
-    .map(|angle| {
-        angle
-            .filter(|v| !v.is_nan())
-            .map_or(0.0, |v| (v as f32).to_radians())
     });
     Some(Pose {
         position,
