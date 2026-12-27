@@ -164,7 +164,8 @@ pub fn state(mut state: State) -> State {
 /// The user's libraries. A capture never has them: only the one in the folder `VIEWER_LIBRARY`, made
 /// there if need be, with the features and rights of `VIEWER_LIBRARY_HAS` and
 /// `VIEWER_LIBRARY_CAN`, after what `VIEWER_LIBRARY_IMPORT` names was added to it, and
-/// `VIEWER_LIBRARY_CHOOSE` flights chosen, the first filters ticked with `VIEWER_LIBRARY_TICK`, or the first one open with `VIEWER_LIBRARY_PLAY`
+/// `VIEWER_LIBRARY_CHOOSE` flights chosen, the first filters ticked with `VIEWER_LIBRARY_TICK`, the first one open with
+/// `VIEWER_LIBRARY_PLAY`, or the totals with `VIEWER_LIBRARY_OVERVIEW`
 pub fn libraries(ctx: &egui::Context, kept: impl FnOnce() -> Kept) -> Libraries {
     use std::env::var_os;
 
@@ -179,6 +180,7 @@ pub fn libraries(ctx: &egui::Context, kept: impl FnOnce() -> Kept) -> Libraries 
             play: var_os("VIEWER_LIBRARY_PLAY").is_some(),
         };
         libraries.kept.sidebar = libraries.first.play;
+        libraries.kept.overview = var_os("VIEWER_LIBRARY_OVERVIEW").is_some();
         return libraries;
     }
     if Screenshot::asked().is_some() {

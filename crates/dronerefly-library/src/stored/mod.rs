@@ -13,7 +13,7 @@ use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, Transact
 
 use crate::{
     Added, Edit, Equipment, EquipmentKind, Features, FlightDetail, FlightPage, FlightState, Folder,
-    Form, Library, LibraryError, LibraryInfo, NewFlight, Page, Query, Rights, TagCount,
+    Form, Library, LibraryError, LibraryInfo, NewFlight, Page, Query, Rights, Stats, TagCount,
 };
 
 mod add;
@@ -22,6 +22,7 @@ mod edit;
 mod list;
 mod reading;
 mod same;
+mod stats;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -256,7 +257,7 @@ impl StoredLibrary {
                     details: true,
                     search: true,
                     maintenance: false,
-                    stats: false,
+                    stats: true,
                     map: false,
                 },
                 can: self.actor.can,
@@ -366,6 +367,10 @@ impl Library for StoredLibrary {
 
     fn tags(&self) -> BoxFuture<'_, Result<Vec<TagCount>>> {
         Box::pin(async { self.all_tags() })
+    }
+
+    fn stats<'a>(&'a self, query: &'a Query) -> BoxFuture<'a, Result<Stats>> {
+        Box::pin(async { stats::stats(&self.db(), query, self.user()) })
     }
 
     fn add(&self, flight: NewFlight) -> BoxFuture<'_, Result<Added>> {

@@ -61,8 +61,8 @@ pub mod internal {
         pub use crate::ui::widgets::{
             button, check, chevron, compact_icon_button, dialog_frame, dropdown, fitted_menu,
             icon_button, menu_heading, menu_row, menu_separator, number, placeholder, popup_frame,
-            scrolled, section_label, segmented, submenu_row, switch, wide_button, Kind, Tone,
-            COMPACT_HEIGHT, MENU_HEADING_HEIGHT,
+            scrolled, section_label, segmented, submenu_row, switch, values_tooltip, wide_button,
+            Kind, Tone, COMPACT_HEIGHT, MENU_HEADING_HEIGHT,
         };
     }
 }

@@ -445,6 +445,12 @@ fn ten_thousand_flights() {
         },
         Sort::Start,
     );
+    for (what, query) in [("all", Query::default()), ("two words", text("mavic 24"))] {
+        let started = std::time::Instant::now();
+        let stats = block_on(library.stats(&query)).unwrap();
+        let (flights, spent) = (stats.total.flights, started.elapsed());
+        println!("totals, {what}: {flights} flights, {spent:?}");
+    }
     let ids: Vec<String> = (1..=500)
         .map(|i| format!("{}{i}", shown_id(&library)))
         .collect();

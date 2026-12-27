@@ -119,6 +119,8 @@ fn a_limited_library_shows_only_what_it_can() {
         };
         let kept = Kept {
             places: vec![place],
+            // Only where the library has totals
+            overview: true,
             ..Kept::default()
         };
         let mut libraries = Libraries::closed(&ctx, kept);
@@ -191,6 +193,70 @@ fn a_limited_library_shows_only_what_it_can() {
     // Without a trash, a deletion is for good: it is confirmed first
     let (_, left, asked) = shown(Vec::new(), all);
     assert_eq!((left, asked), (1, true));
+}
+
+#[test]
+fn the_overview_is_of_the_flights_that_fit() {
+    let ctx = ctx();
+    let logs = ["v8_mavicpro.txt", "v11_spark.txt", "v8_phantom3.txt"];
+    let (_folder, mut libraries) = with(&ctx, &logs);
+    // Not asked until it is on the screen
+    assert!(libraries.shelf().unwrap().stats.is_none());
+    libraries.show_overview(true);
+    settle(&mut libraries);
+    draw(&ctx, &mut libraries, Vec::new());
+    let texts = draw(&ctx, &mut libraries, Vec::new());
+    let shows = |texts: &[String], text: &str| texts.iter().any(|shown| shown.contains(text));
+    for text in ["Air time", "Mavic Pro", "Spark", "Longest", "Feb"] {
+        assert!(shows(&texts, text), "{text}: {texts:?}");
+    }
+    let stats = libraries.shelf().unwrap().stats.as_ref().unwrap();
+    assert_eq!((stats.total.flights, stats.total.without_time), (3, 0));
+    let mean = (stats.total.time / 3.0 / 60.0).round();
+    assert!(shows(&texts, &format!("avg {mean} min")));
+    assert!(!shows(&texts, "No flight chosen"));
+    // The keys of the list do nothing on what isn't seen
+    let first = ids(&libraries)[0].clone();
+    libraries.shelf_mut().unwrap().choose(&first);
+    draw(&ctx, &mut libraries, key(egui::Key::Delete));
+    settle(&mut libraries);
+    assert_eq!(ids(&libraries).len(), 3);
+
+    // A record opens, though the list doesn't have it
+    let shelf = libraries.shelf_mut().unwrap();
+    let records = &shelf.stats.as_ref().unwrap().records;
+    let longest = records.longest.as_ref().unwrap().id.clone();
+    shelf.found(
+        Found {
+            rows: Vec::new(),
+            total: Some(0),
+            next: None,
+        },
+        false,
+    );
+    libraries.asked.clear();
+    libraries.act(Action::Open(longest.clone()));
+    assert!(matches!(&libraries.asked[..], [Asked::Open(_, row)] if row.id == longest));
+
+    let shelf = libraries.shelf_mut().unwrap();
+    shelf.period = shelf::Period::Month(2018, 2);
+    shelf.filter();
+    settle(&mut libraries);
+    let stats = libraries.shelf().unwrap().stats.as_ref().unwrap();
+    assert_eq!(stats.total.flights, 1);
+    let texts = draw(&ctx, &mut libraries, Vec::new());
+    assert!(shows(&texts, "February 2018") && shows(&texts, "1 of 3 flights"));
+    assert!(!shows(&texts, "avg"));
+
+    // The trash is always a list
+    let shelf = libraries.shelf_mut().unwrap();
+    shelf.clear_filters();
+    shelf.query.trash = true;
+    settle(&mut libraries);
+    assert!(shows(
+        &draw(&ctx, &mut libraries, Vec::new()),
+        "The trash is empty"
+    ));
 }
 
 #[test]

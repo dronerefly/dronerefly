@@ -8,6 +8,7 @@ mod cards;
 mod limited;
 mod list;
 mod nav;
+mod overview;
 mod panel;
 mod screen;
 pub mod settings;
@@ -28,7 +29,7 @@ use dronerefly_flight_views::internal::jobs::{Ended, Jobs};
 use dronerefly_flight_views::internal::widgets::Tone;
 use dronerefly_library::{
     Added, Check, Edit, EquipmentKind, FlightRow, Form, Library, LibraryError, NewFlight, Page,
-    Query, Readers, MAX_PAGE,
+    Query, Readers, Stats, MAX_PAGE,
 };
 use dronerefly_library_local::{
     backup_days, delete_library, is_library, move_library, recover, save_copy, LocalLibrary,
@@ -55,6 +56,8 @@ pub struct Kept {
     /// The flights beside the player
     pub sidebar: bool,
     pub widths: Widths,
+    /// The library shows its totals rather than its list
+    pub overview: bool,
 }
 
 /// Where a library is
@@ -81,6 +84,8 @@ pub enum State {
 /// What a screen asks for
 #[derive(Debug, Clone)]
 pub enum Action {
+    /// The totals of the library, or its list
+    Overview(bool),
     /// An edge between two parts was moved
     KeepWidths,
     /// Opens a flight in the player
@@ -161,6 +166,7 @@ enum Done {
     ),
     Found(u64, u64, bool, Result<Found, LibraryError>),
     Facts(u64, Result<Facts, LibraryError>),
+    Stats(u64, u64, Box<Result<Stats, LibraryError>>),
     Changed(u64, Result<(), LibraryError>),
     Trashed(u64, Vec<String>, Result<(), LibraryError>),
     ReadAgain(u64, Result<usize, LibraryError>),
@@ -567,6 +573,7 @@ impl Libraries {
             false => shelf.next.clone(),
         };
         let there = if after.is_some() { shelf.rows.len() } else { 0 };
+        shelf.stats_old |= shelf.changed;
         shelf.changed = false;
         shelf.asking = true;
         shelf.asked += 1;
@@ -578,6 +585,29 @@ impl Libraries {
             let found = flights(&*handle.library, &query, page, wanted).await;
             Done::Found(serial, asked, append, found)
         });
+    }
+
+    /// Asks for the totals, when they are shown and the flights aren't those they are of any more
+    fn ask_stats(&mut self) {
+        let wanted = self.kept.overview;
+        let Some(shelf) = self.shelf_mut() else {
+            return;
+        };
+        if !shelf.stats_old || !shelf.shows_overview(wanted) {
+            return;
+        }
+        shelf.stats_old = false;
+        shelf.stats_asked += 1;
+        let asked = shelf.stats_asked;
+        let (query, _) = shelf.question();
+        self.ask(|handle, serial| async move {
+            Done::Stats(serial, asked, Box::new(handle.library.stats(&query).await))
+        });
+    }
+
+    pub fn show_overview(&mut self, overview: bool) {
+        self.kept.overview = overview;
+        self.asked.push(Asked::Save);
     }
 
     /// Starts what takes long, unless something else is going on
@@ -720,6 +750,7 @@ impl Libraries {
             self.import(given);
         }
         self.ask_flights();
+        self.ask_stats();
         self.do_first();
     }
 
@@ -860,6 +891,20 @@ impl Libraries {
                 }
                 Err(error) => self.failed(error),
             },
+            Done::Stats(serial, asked, stats) => {
+                let shelf = self.shelf_mut().filter(|shelf| shelf.serial == serial);
+                let Some(shelf) = shelf.filter(|shelf| shelf.stats_asked == asked) else {
+                    return;
+                };
+                match *stats {
+                    Ok(stats) => shelf.stats = Some(stats),
+                    Err(error) => {
+                        // Not those of other filters
+                        shelf.stats = None;
+                        self.failed(error);
+                    }
+                }
+            }
             Done::Changed(serial, changed) => {
                 if let Err(error) = changed {
                     self.failed(error);
@@ -1201,12 +1246,12 @@ impl Libraries {
                 self.keep_typed();
                 let shelf = self.shelf();
                 let asked = shelf.and_then(|shelf| {
-                    let row = shelf.row(&id)?;
-                    let handle = shelf.handle.clone();
-                    Some(Asked::Open(handle, row.flight.clone()))
+                    let flight = shelf.flight(&id)?.clone();
+                    Some(Asked::Open(shelf.handle.clone(), flight))
                 });
                 self.asked.extend(asked);
             }
+            Action::Overview(overview) => self.show_overview(overview),
             Action::Edit(ids, edit) => self.edit(ids, edit),
             Action::Delete(ids) => {
                 let trash = self.shelf().is_some_and(|shelf| shelf.has().trash);

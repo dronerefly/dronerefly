@@ -101,7 +101,7 @@ fn going_on(work: &super::Work, ui: &mut Ui) {
         ),
     };
     if !file.is_empty() {
-        under = format!("{under} · {file}");
+        under = format!("{under}: {file}");
     }
     ui.add(egui::Label::new(text(under, theme::ink_3())).truncate());
 }

@@ -12,6 +12,8 @@ pub enum Icon {
     Next,
     Map,
     Chart,
+    /// Three bars, for totals
+    Bars,
     List,
     Warning,
     /// A plus, to add
@@ -154,6 +156,12 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         ],
         Icon::Left => vec![line(&[(14.5, 5.0), (8.0, 12.0), (14.5, 19.0)])],
         Icon::Right => vec![line(&[(9.5, 5.0), (16.0, 12.0), (9.5, 19.0)])],
+        Icon::Bars => vec![
+            line(&[(3.0, 20.5), (21.0, 20.5)]),
+            line(&[(6.5, 16.5), (6.5, 12.0)]),
+            line(&[(12.0, 16.5), (12.0, 4.0)]),
+            line(&[(17.5, 16.5), (17.5, 8.5)]),
+        ],
         Icon::Chart => vec![
             line(&[(3.0, 3.0), (3.0, 21.0), (21.0, 21.0)]),
             line(&[(6.5, 16.0), (10.5, 10.5), (14.0, 13.5), (20.0, 6.0)]),

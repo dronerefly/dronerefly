@@ -15,7 +15,7 @@ use egui::{
 use jiff::ZonedDateTime;
 
 use super::shelf::{Row, Shelf};
-use super::{bar, cards, list, nav, panel, Action, Libraries, Part, State, Widths};
+use super::{bar, cards, list, nav, overview, panel, Action, Libraries, Part, State, Widths};
 
 /// How values are written
 #[derive(Clone, Copy)]
@@ -110,7 +110,9 @@ pub fn ui(libraries: &mut Libraries, look: Look, ui: &mut Ui) -> Vec<Action> {
         State::Open(shelf) if shelf.facts.info.is_some() => match shelf.is_empty() {
             true => empty(&mut rest, shelf.can().add, &mut actions),
             false => {
-                whole(shelf, &mut libraries.kept.widths, look, ui, &mut actions);
+                let kept = &mut libraries.kept;
+                let overview = shelf.shows_overview(kept.overview);
+                whole(shelf, &mut kept.widths, overview, look, ui, &mut actions);
             }
         },
         State::Closed(error, backups) => {
@@ -121,9 +123,11 @@ pub fn ui(libraries: &mut Libraries, look: Look, ui: &mut Ui) -> Vec<Action> {
     actions
 }
 
+/// The filters, then the list with the flight chosen, or the overview alone
 fn whole(
     shelf: &mut Shelf,
     widths: &mut Widths,
+    overview: bool,
     look: Look,
     ui: &mut Ui,
     actions: &mut Vec<Action>,
@@ -131,9 +135,12 @@ fn whole(
     let rect = ui.available_rect_before_wrap();
     let (left, right) = widths.library(rect.width());
     let (side, rest) = rect.split_left_right_at_x(rect.left() + left);
+    let right = if overview { 0.0 } else { right };
     let (middle, end) = rest.split_left_right_at_x(rest.right() - right);
     let line = Stroke::new(1.0, theme::line());
-    ui.painter().vline(end.left(), rect.y_range(), line);
+    if !overview {
+        ui.painter().vline(end.left(), rect.y_range(), line);
+    }
     let part = |ui: &mut Ui, rect: Rect, name: &str| {
         let builder = UiBuilder::new().id_salt(name).max_rect(rect);
         let mut ui = ui.new_child(builder.layout(Layout::top_down(Align::Min)));
@@ -142,7 +149,7 @@ fn whole(
     };
     // Not under a dialog, nor the settings
     if ui.memory(|m| m.top_modal_layer().is_none()) {
-        list::keys(shelf, ui, actions);
+        list::keys(shelf, !overview, ui, actions);
     }
     // Under the name of the library
     let mut filters = side.with_min_y(side.top() + 8.0 + bar::SWITCH);
@@ -155,11 +162,18 @@ fn whole(
         bar::import(&mut part(ui, place, "import"), actions);
     }
     nav::ui(shelf, look, &mut part(ui, filters, "filters"), actions);
-    list::ui(shelf, look, &mut part(ui, middle, "flights"), actions);
-    panel::ui(shelf, look, &mut part(ui, end, "flight"), actions);
+    match overview {
+        true => overview::ui(shelf, look, &mut part(ui, middle, "overview"), actions),
+        false => {
+            list::ui(shelf, look, &mut part(ui, middle, "flights"), actions);
+            panel::ui(shelf, look, &mut part(ui, end, "flight"), actions);
+        }
+    }
     let caught = |x: f32| Rect::from_x_y_ranges(x - 3.0..=x + 3.0, rect.y_range());
     let mut moved = widths.edge(Part::Filters, caught(side.right()), |x| x - rect.left(), ui);
-    moved |= widths.edge(Part::Flight, caught(end.left()), |x| rect.right() - x, ui);
+    if !overview {
+        moved |= widths.edge(Part::Flight, caught(end.left()), |x| rect.right() - x, ui);
+    }
     if moved {
         actions.push(Action::KeepWidths);
     }
@@ -385,7 +399,7 @@ fn closed(
 }
 
 impl Libraries {
-    /// What is in the top bar of the window over the library: its search
+    /// What is in the top bar of the window over the library: its search, and how the flights are shown
     pub fn bar(&mut self, ui: &mut Ui, center: egui::Pos2) {
         bar::ui(self, ui, center);
     }

@@ -86,7 +86,11 @@ fn filters(shelf: &mut Shelf, ui: &mut Ui) {
 
 fn dates(shelf: &mut Shelf, ui: &mut Ui) {
     heading(ui, "Date");
-    let choices = Period::choices(&ZonedDateTime::now());
+    let mut choices = Period::choices(&ZonedDateTime::now());
+    // A month or an old year, from the overview
+    if !choices.contains(&shelf.period) {
+        choices.push(shelf.period);
+    }
     let labels: Vec<String> = choices.iter().map(|period| period.label()).collect();
     let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
     let on = choices.iter().position(|period| *period == shelf.period);

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use dronerefly_library::{
     track, Edit, Equipment, EquipmentKind, FlightRow, Library, LibraryInfo, Page, Query, Sort,
-    TagCount, Was,
+    Stats, TagCount, Was,
 };
 use dronerefly_library_local::LocalLibrary;
 use dronerefly_model::LogMeta;
@@ -16,6 +16,7 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan, ZonedDateTime};
 
 use super::calendar::{Calendar, Pick};
+use super::overview::Choices;
 
 /// The height of a flight in the list, and of the name of a month over its flights
 pub const ROW: f32 = 56.0;
@@ -132,6 +133,8 @@ pub enum Period {
     Any,
     LastDays(i64),
     Year(i16),
+    /// Of a year, from 1
+    Month(i16, i8),
 }
 
 impl Period {
@@ -148,18 +151,17 @@ impl Period {
             Period::Any => "Any date".into(),
             Period::LastDays(days) => format!("Last {days} days"),
             Period::Year(year) => year.to_string(),
+            Period::Month(year, month) => Date::new(year, month, 1)
+                .map_or_else(|_| year.to_string(), |d| d.strftime("%B %Y").to_string()),
         }
     }
 
     /// From the first time to the second, which is out
     fn bounds(self, now: &ZonedDateTime) -> (Option<Timestamp>, Option<Timestamp>) {
-        let new_year = |year: i16| {
-            let day = jiff::civil::Date::new(year, 1, 1).ok()?;
-            Some(
-                day.to_zoned_datetime(now.time_zone().clone())
-                    .ok()?
-                    .timestamp(),
-            )
+        let first = |year: i16, month: i8| {
+            let day = Date::new(year, month, 1).ok()?;
+            let start = day.to_zoned_datetime(now.time_zone().clone());
+            Some(start.ok()?.timestamp())
         };
         match self {
             Period::Any => (None, None),
@@ -167,7 +169,9 @@ impl Period {
                 let from = now.checked_sub(days.days()).and_then(|d| d.start_of_day());
                 (from.ok().map(|from| from.timestamp()), None)
             }
-            Period::Year(year) => (new_year(year), new_year(year + 1)),
+            Period::Year(year) => (first(year, 1), first(year + 1, 1)),
+            Period::Month(year, 12) => (first(year, 12), first(year + 1, 1)),
+            Period::Month(year, month) => (first(year, month), first(year, month + 1)),
         }
     }
 }
@@ -359,6 +363,13 @@ pub struct Shelf {
     pub asking: bool,
     /// The filters or the order changed: the flights are to be asked again
     pub changed: bool,
+    /// The totals of those that fit the filters, and what was typed or chosen of them
+    pub stats: Option<Stats>,
+    pub overview: Choices,
+    /// They are to be asked again, once they are on the screen
+    pub stats_old: bool,
+    /// The last time they were asked: an older answer is let go
+    pub stats_asked: u64,
     /// How many flights the list wants
     pub wanted: usize,
     /// All are to be chosen, once they are there
@@ -406,6 +417,10 @@ impl Shelf {
             asked: 0,
             asking: false,
             changed: true,
+            stats: None,
+            overview: Choices::default(),
+            stats_old: true,
+            stats_asked: 0,
             wanted: AHEAD,
             choose_all: false,
             to_top: false,
@@ -425,6 +440,20 @@ impl Shelf {
 
     pub fn row(&self, id: &str) -> Option<&Row> {
         self.rows.get(*self.index.get(id)?)
+    }
+
+    /// A flight that is shown, in the list or among the records
+    pub fn flight(&self, id: &str) -> Option<&FlightRow> {
+        let records = self.stats.as_ref().map(|stats| &stats.records);
+        let records = records.map(|r| [&r.longest, &r.farthest, &r.highest, &r.fastest]);
+        let mut records = records.into_iter().flatten().flatten();
+        let row = self.row(id).map(|row| &row.flight);
+        row.or_else(|| records.find(|flight| flight.id == id))
+    }
+
+    /// Whether the totals are shown rather than the list, when they are what is wanted
+    pub fn shows_overview(&self, wanted: bool) -> bool {
+        wanted && self.has().stats && !self.query.trash
     }
 
     /// Where a flight is in the list
@@ -872,6 +901,10 @@ mod tests {
         let (from, to) = Period::Year(2025).bounds(&now);
         assert_eq!(from.unwrap().to_string(), "2024-12-31T23:00:00Z");
         assert_eq!(to.unwrap().to_string(), "2025-12-31T23:00:00Z");
+        let (from, to) = Period::Month(2025, 12).bounds(&now);
+        assert_eq!(from.unwrap().to_string(), "2025-11-30T23:00:00Z");
+        assert_eq!(to.unwrap().to_string(), "2025-12-31T23:00:00Z");
+        assert_eq!(Period::Month(2025, 12).label(), "December 2025");
         let (from, to) = Period::LastDays(7).bounds(&now);
         assert_eq!(from.unwrap().to_string(), "2026-12-18T23:00:00Z");
         assert!(to.is_none());

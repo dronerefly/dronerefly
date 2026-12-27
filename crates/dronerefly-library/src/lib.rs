@@ -12,6 +12,7 @@ mod flight;
 mod folder;
 mod info;
 mod query;
+mod stats;
 #[cfg(not(target_arch = "wasm32"))]
 mod stored;
 pub mod track;
@@ -25,6 +26,7 @@ pub use flight::{AircraftRef, BatteryRef, FlightDetail, FlightFile, FlightRow, F
 pub use folder::{FileInfo, Folder, MemoryFolder};
 pub use info::{Features, LibraryInfo, Rights};
 pub use query::{Bounds, FlightPage, Page, Query, Sort, TagCount, MAX_PAGE};
+pub use stats::{EquipmentTotal, MonthTotal, Records, Stats, Total};
 #[cfg(not(target_arch = "wasm32"))]
 pub use stored::{
     copy_database, database_error, Actor, Check, FilesHeld, FlightPath, Progress, Readers,
@@ -51,6 +53,8 @@ pub trait Library: Shared {
     ) -> BoxFuture<'a, Result<Source, LibraryError>>;
     /// All the tags, with their count of flights: for the filter, and to complete one being typed
     fn tags(&self) -> BoxFuture<'_, Result<Vec<TagCount>, LibraryError>>;
+    /// The totals of the flights that fit
+    fn stats<'a>(&'a self, query: &'a Query) -> BoxFuture<'a, Result<Stats, LibraryError>>;
 
     fn add(&self, flight: NewFlight) -> BoxFuture<'_, Result<Added, LibraryError>>;
     fn edit<'a>(

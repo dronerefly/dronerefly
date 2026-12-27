@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use crate::track::{decode, MAX_POINTS};
 use crate::{
     Added, Bounds, Edit, Equipment, EquipmentKind, Fields, FlightRow, FlightState, Form, Library,
-    LibraryError, NewFlight, Page, Query, Sort, TagCount, TagEdit, Was,
+    LibraryError, NewFlight, Page, Query, Sort, Stats, TagCount, TagEdit, Was,
 };
 
 /// The tests of the series, each on an empty library, all rights given. The expression makes what
@@ -33,6 +33,7 @@ macro_rules! library_series {
             an_edit_is_whole_or_not_at_all,
             notes_changed_since_are_not_lost,
             tags_are_counted,
+            totals_are_those_of_the_list,
             the_trash_keeps_all_until_it_is_emptied,
             equipment_has_a_name_for_all_its_flights,
             the_revision_goes_up_at_each_change,
@@ -560,6 +561,96 @@ pub async fn notes_changed_since_are_not_lost(library: &dyn Library) {
     library.edit(&id, &seen).await.unwrap();
     let flight = library.detail(&id[0]).await.unwrap().row;
     assert_eq!(flight.notes.as_deref(), Some("Windy, then calm"));
+}
+
+pub async fn totals_are_those_of_the_list(library: &dyn Library) {
+    let empty = library.stats(&Query::default()).await.unwrap();
+    assert_eq!(empty, Stats::default());
+
+    for log in LOGS {
+        add(library, log).await;
+    }
+    let waiting = add(library, ENCRYPTED).await;
+    let mavic = add(library, MAVIC).await;
+    let serial = mavic.aircraft.serial.clone().unwrap();
+    let edit = tags(&["roof"], &[]);
+    let id = std::slice::from_ref(&mavic.id);
+    library.edit(id, &edit).await.unwrap();
+    let named = library.name_equipment(EquipmentKind::Aircraft, &serial, Some("Old one"));
+    named.await.unwrap();
+
+    let time = |flight: &FlightRow| flight.air_time.or(flight.duration);
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-3;
+    let queries = [
+        Query::default(),
+        text("mavic"),
+        Query {
+            tags: vec!["roof".into()],
+            ..Query::default()
+        },
+        Query {
+            aircraft: vec![serial.clone()],
+            ..Query::default()
+        },
+        Query {
+            from: mavic.start,
+            ..Query::default()
+        },
+    ];
+    for query in queries {
+        let flights = search(library, &query).await;
+        let stats = library.stats(&query).await.unwrap();
+        let sum = |of: &dyn Fn(&FlightRow) -> Option<f64>| flights.iter().filter_map(of).sum();
+        let count = flights.len() as u64;
+        assert_eq!(stats.total.flights, count);
+        assert!(near(stats.total.time, sum(&time)));
+        assert!(near(stats.total.distance, sum(&|flight| flight.distance)));
+        let without = flights.iter().filter(|flight| time(flight).is_none());
+        assert_eq!(stats.total.without_time, without.count() as u64);
+        let photos: u32 = flights.iter().filter_map(|flight| flight.photos).sum();
+        assert_eq!(stats.photos, u64::from(photos));
+
+        // Each flight is of one aircraft, known or not, and of one month when it has a date
+        let of_all: u64 = stats.aircraft.iter().map(|one| one.total.flights).sum();
+        assert_eq!(of_all, count);
+        let of_months: u64 = stats.months.iter().map(|one| one.total.flights).sum();
+        let dated = flights.iter().filter(|flight| flight.start.is_some());
+        assert_eq!(of_months, dated.count() as u64);
+        assert!(stats.months.is_sorted_by(|a, b| a.month < b.month));
+
+        let most = |of: &dyn Fn(&FlightRow) -> Option<f64>| {
+            let all = flights.iter().filter_map(of).filter(|value| *value > 0.0);
+            all.max_by(f64::total_cmp)
+        };
+        let records = stats.records;
+        assert_eq!(records.longest.as_ref().and_then(time), most(&time));
+        let highest = records.highest.and_then(|flight| flight.max_height);
+        assert_eq!(highest, most(&|flight| flight.max_height));
+    }
+
+    let stats = library.stats(&Query::default()).await.unwrap();
+    assert_eq!(stats.total.without_time, 1);
+    let one = stats
+        .aircraft
+        .iter()
+        .find(|one| one.serial.as_ref() == Some(&serial));
+    let one = one.unwrap();
+    assert_eq!(one.name.as_deref(), Some("Old one"));
+    assert_eq!(one.model, mavic.aircraft.model);
+    let battery = mavic
+        .batteries
+        .iter()
+        .find_map(|battery| battery.serial.clone());
+    let battery = battery.unwrap();
+    assert!(stats
+        .batteries
+        .iter()
+        .any(|one| one.serial.as_ref() == Some(&battery)));
+
+    // The trash counts for nothing
+    library.delete(&[waiting.id, mavic.id]).await.unwrap();
+    let stats = library.stats(&Query::default()).await.unwrap();
+    assert_eq!((stats.total.flights, stats.total.without_time), (10, 0));
 }
 
 pub async fn tags_are_counted(library: &dyn Library) {

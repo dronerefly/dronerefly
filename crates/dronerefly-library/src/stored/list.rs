@@ -12,20 +12,23 @@ use crate::{
 };
 
 /// The flights and what was read of them, as the conditions name them
-const FROM: &str = "flights f JOIN readings r ON r.flight = f.key";
+pub(super) const FROM: &str = "flights f JOIN readings r ON r.flight = f.key";
+
+/// Seconds in the air, or of the log when it can't tell
+pub(super) const TIME: &str = "coalesce(r.air_time, r.duration)";
 
 /// More words than anyone types in a search
 const MAX_WORDS: usize = 32;
 
 /// An SQL condition on [`FROM`], and its values: they are always bound, never written in it
-struct Condition {
-    sql: String,
-    values: Vec<Value>,
+pub(super) struct Condition {
+    pub sql: String,
+    pub values: Vec<Value>,
 }
 
 impl Condition {
     /// The one place where the filters become SQL: whatever counts or shows flights uses it
-    fn of(query: &Query) -> Condition {
+    pub fn of(query: &Query) -> Condition {
         let mut c = Condition {
             sql: match query.trash {
                 true => "f.deleted_at IS NOT NULL".into(),
@@ -116,8 +119,7 @@ pub fn page(db: &Connection, query: &Query, page: &Page, user: Option<&str>) -> 
         Sort::Start => "r.start",
         Sort::Added => "f.added_at",
         Sort::Name => "fold(f.name)",
-        // As shown: the length of the log when it doesn't tell
-        Sort::AirTime => "coalesce(r.air_time, r.duration)",
+        Sort::AirTime => TIME,
         Sort::Distance => "r.distance",
         Sort::MaxHeight => "r.max_height",
     };

@@ -73,13 +73,13 @@ fn columns(width: f32) -> &'static [Column] {
     &COLUMNS[..fit.count()]
 }
 
-/// The keys of the list, when nothing is typed anywhere
-pub fn keys(shelf: &mut Shelf, ui: &Ui, actions: &mut Vec<Action>) {
+/// The search by its key, and those of the list when it is shown and nothing is typed anywhere
+pub fn keys(shelf: &mut Shelf, list: bool, ui: &Ui, actions: &mut Vec<Action>) {
     let ctx = ui.ctx();
     if ctx.input_mut(|i| i.consume_shortcut(&crate::app::FIND)) {
         shelf.search = true;
     }
-    if ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
+    if !list || ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
         return;
     }
     let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
@@ -109,7 +109,7 @@ pub fn ui(shelf: &mut Shelf, look: Look, ui: &mut Ui, actions: &mut Vec<Action>)
         trash(shelf, ui, actions);
     }
     if shelf.is_filtered() {
-        filtered(shelf, look, ui);
+        filtered(shelf, look, true, ui);
     }
     let columns = columns(ui.available_width());
     header(shelf, columns, ui);
@@ -213,11 +213,12 @@ pub fn filters(shelf: &Shelf, look: Look, painter: &egui::Painter) -> String {
     let of = |kind, serials: &[String]| gear(shelf, look, kind, serials, painter);
     all.extend(of(EquipmentKind::Aircraft, &query.aircraft));
     all.extend(of(EquipmentKind::Battery, &query.batteries));
-    all.join(" · ")
+    all.join(", ")
 }
 
-/// The filters that are on, each taken off by a click, and how many flights fit them
-fn filtered(shelf: &mut Shelf, look: Look, ui: &mut Ui) {
+/// The filters that are on, each taken off by a click, and how many flights fit them, or are chosen
+/// in the `list`
+pub fn filtered(shelf: &mut Shelf, look: Look, list: bool, ui: &mut Ui) {
     let query = &shelf.query;
     let of = |kind, serials: &[String]| gear(shelf, look, kind, serials, ui.painter());
     let typed = query.text.trim();
@@ -237,7 +238,7 @@ fn filtered(shelf: &mut Shelf, look: Look, ui: &mut Ui) {
     };
     let chosen = shelf.chosen.len();
     let count = match whole {
-        _ if chosen > 1 => format!("{} selected", super::thousands(chosen as u64)),
+        _ if list && chosen > 1 => format!("{} selected", super::thousands(chosen as u64)),
         Some(whole) => format!("{found} of {}", count(whole as usize, "flight")),
         None => count(shelf.total, "flight"),
     };
@@ -686,18 +687,23 @@ pub fn small(shelf: &mut Shelf, open: Option<&str>, ui: &mut Ui, actions: &mut V
                 theme::medium(13.0),
                 theme::ink(),
             );
-            let date = row.start().map(|start| day(&start, true));
-            let time = match flight.state {
-                FlightState::Ready => air_time(flight),
-                FlightState::Waiting => "Needs a DJI key".to_owned(),
-                FlightState::Failed => "Can't be read".to_owned(),
+            // The time at the end of the line, in a column
+            let (under, time) = match flight.state {
+                FlightState::Ready => {
+                    let date = row.start().map(|start| day(&start, true));
+                    (date.unwrap_or_else(|| "No date".into()), air_time(flight))
+                }
+                FlightState::Waiting => ("Needs a DJI key".to_owned(), String::new()),
+                FlightState::Failed => ("Can't be read".to_owned(), String::new()),
             };
-            let under: Vec<String> = date.into_iter().chain([time]).collect();
-            let under = under.join(" · ");
+            let end = Pos2::new(rect.right() - 10.0, rect.center().y + 9.5);
+            let font = theme::mono(11.5);
+            let ink = theme::ink_3();
+            let time = painter.text(end, Align2::RIGHT_CENTER, time, font, ink);
             text(
                 painter,
                 at(9.5),
-                width,
+                time.left() - 8.0 - left,
                 &under,
                 theme::body(12.0),
                 theme::ink_3(),
