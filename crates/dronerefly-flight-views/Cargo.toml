@@ -36,6 +36,7 @@ dronerefly-map-wgpu.workspace = true
 image.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sys-locale.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pollster.workspace = true
@@ -50,6 +51,7 @@ wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 # Tiles for the 3D view in the browser
 ehttp = "0.7"
+sys-locale = { workspace = true, features = ["js"] }
 
 [dev-dependencies]
 # The example of the README opens a log

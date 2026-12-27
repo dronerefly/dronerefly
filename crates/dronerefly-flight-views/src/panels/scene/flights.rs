@@ -15,6 +15,7 @@ use egui::{
 };
 
 use super::{gestures, labels, look, next_id, platform, SceneCallback};
+use crate::language::map_language;
 use crate::panels::map::chrome::{control_plate, icon_button, margin, Credits, SIDE};
 use crate::panels::map::{MapSources, TileServer};
 use crate::theme;
@@ -110,6 +111,7 @@ impl FlightsMap {
         };
         let platform = platform::ViewerPlatform::of(ctx);
         let mut view = View::new(platform, labels::typeface(), servers);
+        view.set_language(map_language());
         view.set_flat(true);
         // The globe would hide the flights of its other side
         view.set_projection(Projection::Mercator);

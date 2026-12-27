@@ -13,6 +13,7 @@ use crate::camera::OrbitCamera;
 use crate::frame::LandPiece;
 use crate::geo::{Area, Local, TileId};
 use crate::land::{cells_for, TileTerrain};
+use crate::language::Language;
 use crate::platform::{Failure, Jobs, Platform, PARALLEL};
 use crate::raster::{Raster, RasterTile};
 use crate::server::{described, TileServer};
@@ -263,6 +264,8 @@ pub struct Store {
     /// Counts the changes of the server of each kind of tile: what comes from those of before
     /// is dropped
     sources: [u64; 4],
+    /// Of the names of the vector tiles
+    language: Arc<Language>,
 }
 
 impl Store {
@@ -298,6 +301,7 @@ impl Store {
             being_raised: HashSet::new(),
             planted: false,
             sources: [0; 4],
+            language: Arc::default(),
         }
     }
 
@@ -339,6 +343,14 @@ impl Store {
 
     pub fn has_trees(&self) -> bool {
         !self.trees.is_empty()
+    }
+
+    /// Names the places for a reader of the language: the vector tiles are read again for it
+    pub fn set_language(&mut self, language: Language) {
+        if *self.language != language {
+            self.language = Arc::new(language);
+            self.clear_vectors();
+        }
     }
 
     /// Forgets the tiles of a kind on their way, missing or failed; those that come later are
@@ -1252,6 +1264,7 @@ impl Store {
         let buildings = id.z == zooms.all || id.z == zooms.tall;
         let planted = self.planted;
         let (schema, sources) = (server.schema, self.sources[kind as usize]);
+        let language = self.language.clone();
         let failed = move |message: String| Arrived {
             kind,
             id,
@@ -1279,7 +1292,7 @@ impl Store {
                     alone(&bytes).map(Decoded::Trees).ok_or_else(undecoded)
                 }
                 (Ok(bytes), None) => schema
-                    .drawing(&bytes)
+                    .drawing(&bytes, &language)
                     .map(|drawing| {
                         let footprints =
                             buildings.then(|| Arc::new(schema.footprints(id, &bytes, 0.0)));

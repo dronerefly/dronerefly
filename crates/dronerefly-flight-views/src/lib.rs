@@ -6,6 +6,7 @@
 //! itself.
 
 mod jobs;
+mod language;
 mod panels;
 mod shortcuts;
 mod theme;
@@ -38,6 +39,7 @@ pub use viewer::{Event, Settings, Viewer, ViewerOptions};
 /// crate, and changed in any version without notice
 #[doc(hidden)]
 pub mod internal {
+    pub use crate::language::set_map_language;
     #[cfg(target_arch = "wasm32")]
     pub use crate::panels::scene::platform::{decode_tile, decoder_of, set_tile_decoder, Decoder};
     pub use crate::panels::{bar_color, NO_DATA};

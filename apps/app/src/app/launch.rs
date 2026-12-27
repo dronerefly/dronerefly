@@ -153,6 +153,12 @@ pub fn state(mut state: State) -> State {
                 .and_then(|tile| tab.tree.tiles.parent_of(tile));
         }
     }
+    // The names of the maps; a capture is the same on every computer
+    let language = var_os("VIEWER_LANGUAGE").and_then(|l| l.into_string().ok());
+    let captured = Screenshot::asked().map(|_| "en".to_owned());
+    if let Some(language) = language.or(captured) {
+        dronerefly_flight_views::internal::set_map_language(&language);
+    }
     if let Some(choice) =
         var_os("VIEWER_THEME").and_then(|t| dronerefly_flight_views::Theme::from_name(t.to_str()?))
     {

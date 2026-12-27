@@ -171,6 +171,7 @@ impl SceneView {
             simple: false,
             light: Light::default(),
         };
+        view.map.set_language(crate::language::map_language());
         view.paint();
         view
     }

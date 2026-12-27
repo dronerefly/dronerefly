@@ -18,6 +18,7 @@ use super::mvt::{Feature, Layer};
 use super::style::Paint;
 use crate::buildings::Footprint;
 use crate::geo::TileId;
+use crate::language::Language;
 use crate::trees::Place;
 
 /// What a layer of a tile holds for the map
@@ -66,6 +67,45 @@ pub struct BuildingZooms {
     pub tall: u8,
 }
 
+/// The names of a layer's features, by its properties: found once per layer
+pub struct Names<'l> {
+    language: &'l Language,
+    /// In the language, the preferred first
+    own: Vec<u32>,
+    /// As written there
+    local: Option<u32>,
+    /// In Latin letters
+    latin: Option<u32>,
+}
+
+impl<'l> Names<'l> {
+    /// In a layer whose names in a language are under `name`, `between` and its code
+    fn new(layer: &Layer, language: &'l Language, between: char, latin: &str) -> Self {
+        let own = language.codes();
+        Names {
+            language,
+            own: own
+                .filter_map(|code| layer.key(&format!("name{between}{code}")))
+                .collect(),
+            local: layer.key("name"),
+            latin: layer.key(latin),
+        }
+    }
+
+    /// The name of a feature its reader knows best: in the language, else as written there in
+    /// letters they read, else in Latin letters
+    pub fn of<'a>(&self, layer: &Layer<'a>, feature: &Feature<'a>) -> Option<&'a str> {
+        let text = |key| feature.text(layer, key).filter(|text| !text.is_empty());
+        let local = text(self.local);
+        let own = self.own.iter().map(|&key| text(Some(key)));
+        own.chain([local])
+            .flatten()
+            .find(|name| self.language.reads(name))
+            .or_else(|| text(self.latin))
+            .or(local)
+    }
+}
+
 /// A schema of vector tiles: what its layers and properties are to the scene
 pub trait TileSchema {
     /// The properties read in a layer, found once per layer
@@ -83,8 +123,8 @@ pub trait TileSchema {
     fn wooded(_layer: &Layer, _keys: &Self::Keys, _feature: &Feature) -> bool {
         true
     }
-    /// The name of a feature, in Latin letters where it has them
-    fn name<'a>(layer: &Layer<'a>, keys: &Self::Keys, feature: &Feature<'a>) -> Option<&'a str>;
+    /// The names of a layer, for a reader of the language
+    fn names<'l>(layer: &Layer, language: &'l Language) -> Names<'l>;
     /// What the name of a place is and its rank, the lower the more it matters; none for the
     /// names the map leaves out, as those of countries
     fn place(layer: &Layer, keys: &Self::Keys, feature: &Feature) -> Option<(LabelKind, u32)>;
@@ -109,11 +149,12 @@ pub enum Schema {
 }
 
 impl Schema {
-    /// What the map draws of a tile, from its bytes; none if they aren't a tile's
-    pub fn drawing(self, bytes: &[u8]) -> Option<Drawing> {
+    /// What the map draws of a tile, from its bytes, its names for a reader of the language;
+    /// none if they aren't a tile's
+    pub fn drawing(self, bytes: &[u8], language: &Language) -> Option<Drawing> {
         match self {
-            Schema::OpenMapTiles => Drawing::new::<OpenMapTiles>(bytes),
-            Schema::MapboxStreets => Drawing::new::<MapboxStreets>(bytes),
+            Schema::OpenMapTiles => Drawing::new::<OpenMapTiles>(bytes, language),
+            Schema::MapboxStreets => Drawing::new::<MapboxStreets>(bytes, language),
         }
     }
 

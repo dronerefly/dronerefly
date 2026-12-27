@@ -1,6 +1,7 @@
 //! OpenMapTiles' schema, as OpenFreeMap and MapTiler serve it: <https://openmaptiles.org/schema/>
 
-use super::{BuildingZooms, Labels, Role, Storeys, TileSchema};
+use super::{BuildingZooms, Labels, Names, Role, Storeys, TileSchema};
+use crate::language::Language;
 use crate::vector::drawing::LabelKind;
 use crate::vector::mvt::{Feature, Kind, Layer, Value};
 use crate::vector::style::Paint;
@@ -13,8 +14,6 @@ pub struct Keys {
     ramp: Option<u32>,
     admin_level: Option<u32>,
     maritime: Option<u32>,
-    name: Option<u32>,
-    latin: Option<u32>,
     rank: Option<u32>,
     hide_3d: Option<u32>,
     height: Option<u32>,
@@ -34,8 +33,6 @@ impl TileSchema for OpenMapTiles {
             ramp: layer.key("ramp"),
             admin_level: layer.key("admin_level"),
             maritime: layer.key("maritime"),
-            name: layer.key("name"),
-            latin: layer.key("name:latin"),
             rank: layer.key("rank"),
             hide_3d: layer.key("hide_3d"),
             height: layer.key("render_height"),
@@ -135,10 +132,8 @@ impl TileSchema for OpenMapTiles {
         }
     }
 
-    fn name<'a>(layer: &Layer<'a>, keys: &Keys, feature: &Feature<'a>) -> Option<&'a str> {
-        feature
-            .text(layer, keys.latin)
-            .or_else(|| feature.text(layer, keys.name))
+    fn names<'l>(layer: &Layer, language: &'l Language) -> Names<'l> {
+        Names::new(layer, language, ':', "name:latin")
     }
 
     fn place(layer: &Layer, keys: &Keys, feature: &Feature) -> Option<(LabelKind, u32)> {

@@ -1,7 +1,8 @@
 //! Mapbox Streets v8's schema:
 //! <https://docs.mapbox.com/data/tilesets/reference/mapbox-streets-v8/>
 
-use super::{BuildingZooms, Labels, Role, Storeys, TileSchema};
+use super::{BuildingZooms, Labels, Names, Role, Storeys, TileSchema};
+use crate::language::Language;
 use crate::vector::drawing::LabelKind;
 use crate::vector::mvt::{Feature, Kind, Layer, Value};
 use crate::vector::style::Paint;
@@ -14,9 +15,6 @@ pub struct Keys {
     structure: Option<u32>,
     admin_level: Option<u32>,
     maritime: Option<u32>,
-    name: Option<u32>,
-    english: Option<u32>,
-    script: Option<u32>,
     symbol_rank: Option<u32>,
     size_rank: Option<u32>,
     maki: Option<u32>,
@@ -44,9 +42,6 @@ impl TileSchema for MapboxStreets {
             structure: layer.key("structure"),
             admin_level: layer.key("admin_level"),
             maritime: layer.key("maritime"),
-            name: layer.key("name"),
-            english: layer.key("name_en"),
-            script: layer.key("name_script"),
             symbol_rank: layer.key("symbolrank"),
             size_rank: layer.key("sizerank"),
             maki: layer.key("maki"),
@@ -151,12 +146,8 @@ impl TileSchema for MapboxStreets {
         feature.text(layer, keys.class) != Some("scrub")
     }
 
-    fn name<'a>(layer: &Layer<'a>, keys: &Keys, feature: &Feature<'a>) -> Option<&'a str> {
-        let name = feature.text(layer, keys.name);
-        if feature.text(layer, keys.script) == Some("Latin") {
-            return name;
-        }
-        feature.text(layer, keys.english).or(name)
+    fn names<'l>(layer: &Layer, language: &'l Language) -> Names<'l> {
+        Names::new(layer, language, '_', "name_en")
     }
 
     fn place(layer: &Layer, keys: &Keys, feature: &Feature) -> Option<(LabelKind, u32)> {

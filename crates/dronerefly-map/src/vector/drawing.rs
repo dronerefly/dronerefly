@@ -10,6 +10,7 @@
 use super::mvt::{Kind, Layer, Tile};
 use super::schema::{Labels, TileSchema};
 use super::style::Paint;
+use crate::language::Language;
 
 /// A vertex of a polygon, in the tile: 0 to 1 from its north-west corner
 #[repr(C)]
@@ -76,8 +77,9 @@ pub struct Drawing {
 }
 
 impl Drawing {
-    /// The drawing of a tile in a schema, from its bytes; none if they aren't a tile's
-    pub fn new<S: TileSchema>(bytes: &[u8]) -> Option<Drawing> {
+    /// The drawing of a tile in a schema, from its bytes, its names for a reader of the language;
+    /// none if they aren't a tile's
+    pub fn new<S: TileSchema>(bytes: &[u8], language: &Language) -> Option<Drawing> {
         let tile = Tile::parse(bytes)?;
         // The paths of each paint, in the tile's units
         let mut paths: Vec<Vec<Vec<[f32; 2]>>> = vec![Vec::new(); Paint::COUNT];
@@ -95,8 +97,8 @@ impl Drawing {
             }
             let keys = S::keys(layer);
             match role.labels {
-                Labels::Places => labels.extend(names::<S>(layer, &keys, scale)),
-                Labels::Roads => labels.extend(roads::<S>(layer, &keys, scale)),
+                Labels::Places => labels.extend(names::<S>(layer, &keys, language, scale)),
+                Labels::Roads => labels.extend(roads::<S>(layer, &keys, language, scale)),
                 Labels::None => {}
             }
             if !role.painted {
@@ -200,13 +202,19 @@ impl Drawing {
 
 /// The names of a layer of names, in the tile only: a name in the margin around it is its
 /// neighbor's
-fn names<S: TileSchema>(layer: &Layer, keys: &S::Keys, scale: f32) -> Vec<Label> {
+fn names<S: TileSchema>(
+    layer: &Layer,
+    keys: &S::Keys,
+    language: &Language,
+    scale: f32,
+) -> Vec<Label> {
+    let names = S::names(layer, language);
     let mut labels = Vec::new();
     for feature in &layer.features {
         if feature.kind != Kind::Point {
             continue;
         }
-        let Some(text) = S::name(layer, keys, feature).filter(|text| !text.is_empty()) else {
+        let Some(text) = names.of(layer, feature) else {
             continue;
         };
         let Some((kind, rank)) = S::place(layer, keys, feature) else {
@@ -240,14 +248,20 @@ type Path = Vec<[f32; 2]>;
 /// The names of the roads of a layer, each with the line it is written along: the pieces of a
 /// road that follow one another are joined, as a name needs room and a road is often cut at
 /// each crossing
-fn roads<S: TileSchema>(layer: &Layer, keys: &S::Keys, scale: f32) -> Vec<Label> {
+fn roads<S: TileSchema>(
+    layer: &Layer,
+    keys: &S::Keys,
+    language: &Language,
+    scale: f32,
+) -> Vec<Label> {
+    let names = S::names(layer, language);
     // The pieces of each road, by its name and how much it matters
     let mut named: Vec<(&str, u32, Vec<Path>)> = Vec::new();
     for feature in &layer.features {
         if feature.kind != Kind::Line {
             continue;
         }
-        let Some(text) = S::name(layer, keys, feature).filter(|text| !text.is_empty()) else {
+        let Some(text) = names.of(layer, feature) else {
             continue;
         };
         let Some(rank) = S::road(layer, keys, feature) else {
@@ -379,7 +393,7 @@ mod tests {
                 }],
             ),
         ]);
-        let drawing = Drawing::new::<OpenMapTiles>(&bytes).unwrap();
+        let drawing = Drawing::new::<OpenMapTiles>(&bytes, &Language::default()).unwrap();
         // The water, the buildings over it, then the road: its casing and itself, in one step
         assert_eq!(
             drawing.steps,
@@ -396,7 +410,7 @@ mod tests {
         assert_eq!(drawing.strokes[0].corner[2], Paint::MinorCasing as u8);
         assert_eq!(drawing.strokes[8].corner[2], Paint::Minor as u8);
         assert_eq!(drawing.strokes[4].along, 0.5);
-        assert!(Drawing::new::<OpenMapTiles>(b"junk").is_none());
+        assert!(Drawing::new::<OpenMapTiles>(b"junk", &Language::default()).is_none());
     }
 
     #[test]
@@ -444,7 +458,7 @@ mod tests {
                 }],
             ),
         ]);
-        let drawing = Drawing::new::<OpenMapTiles>(&bytes).unwrap();
+        let drawing = Drawing::new::<OpenMapTiles>(&bytes, &Language::default()).unwrap();
         assert_eq!(drawing.labels.len(), 2);
         let town = &drawing.labels[0];
         assert_eq!(
@@ -587,7 +601,7 @@ mod tests {
                 ],
             ),
         ]);
-        let drawing = Drawing::new::<MapboxStreets>(&bytes).unwrap();
+        let drawing = Drawing::new::<MapboxStreets>(&bytes, &Language::default()).unwrap();
         // The building above the ground only, then the roads: the street and the ramp cased,
         // the motorway faint in its tunnel, the rail cased
         assert_eq!(drawing.steps[0], Step::Fill(Paint::Building, 0..6));
@@ -641,7 +655,7 @@ mod tests {
                 piece(vec![[0, 0], [4096, 0]], "Ligne 3", "rail"),
             ],
         )]);
-        let drawing = Drawing::new::<OpenMapTiles>(&bytes).unwrap();
+        let drawing = Drawing::new::<OpenMapTiles>(&bytes, &Language::default()).unwrap();
         assert_eq!(drawing.labels.len(), 2);
         let road = &drawing.labels[0];
         assert_eq!(
@@ -651,5 +665,55 @@ mod tests {
         assert_eq!(road.path.len(), 3);
         assert_eq!(road.at, [0.375, 0.5]);
         assert_eq!(drawing.labels[1].text, "Chemin Bas");
+    }
+
+    #[test]
+    fn a_name_is_the_one_its_reader_knows_best() {
+        let place = |tags: &[(&'static str, &'static str)]| Written {
+            kind: 1,
+            paths: vec![vec![[2048, 1024]]],
+            tags: tags
+                .iter()
+                .map(|&(key, name)| (key, Tag::Text(name)))
+                .chain([("class", Tag::Text("city"))])
+                .collect(),
+        };
+        let bytes = tile(
+            "place",
+            4096,
+            &[
+                place(&[
+                    ("name", "北京市"),
+                    ("name:latin", "Beijing"),
+                    ("name:fr", "Pékin"),
+                    ("name:zh", "北京"),
+                    ("name:ar", "بكين"),
+                ]),
+                // Named there only, and in two writings at once
+                place(&[("name", "周村"), ("name:latin", "Zhoucun")]),
+                place(&[("name", "中環 Central"), ("name:latin", "Central")]),
+                place(&[("name", "Paris"), ("name:zh", "巴黎")]),
+                place(&[("name", "湖")]),
+            ],
+        );
+        let names = |language: Language| {
+            let drawing = Drawing::new::<OpenMapTiles>(&bytes, &language).unwrap();
+            let names: Vec<String> = drawing.labels.into_iter().map(|l| l.text).collect();
+            names.join(", ")
+        };
+        let latin = "Beijing, Zhoucun, Central, Paris, 湖";
+        assert_eq!(names(Language::default()), latin);
+        assert_eq!(names(Language::of("en-GB")), latin);
+        assert_eq!(
+            names(Language::of("fr-FR")),
+            "Pékin, Zhoucun, Central, Paris, 湖"
+        );
+        assert_eq!(
+            names(Language::of("zh-CN")),
+            "北京, 周村, 中環 Central, 巴黎, 湖"
+        );
+        // Letters the map doesn't write, or that its fonts lack
+        assert_eq!(names(Language::of("ar")), latin);
+        assert_eq!(names(Language::of("zh-CN").in_alphabets()), latin);
     }
 }

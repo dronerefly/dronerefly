@@ -34,6 +34,7 @@ use crate::frame::{Frame, Style};
 use crate::geo::{Local, EARTH_RADIUS};
 use crate::globe::Globe;
 use crate::labels::{self, Labels, Lettering, Names};
+use crate::language::Language;
 use crate::platform::Platform;
 use crate::server::TileServer;
 use crate::store::{Planting, Skin, Sources, Store};
@@ -205,6 +206,11 @@ impl View {
             self.servers.trees = trees;
             self.store.clear_trees();
         }
+    }
+
+    /// Names the places of the map for a reader of the language: in Latin letters by default
+    pub fn set_language(&mut self, language: Language) {
+        self.store.set_language(language);
     }
 
     /// Paints the land as a map in a palette, where the view has vector tiles to paint it
