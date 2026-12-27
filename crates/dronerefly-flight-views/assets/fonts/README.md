@@ -17,4 +17,4 @@ fonttools varLib.instancer 'GeistMono[wght].ttf' wght=400:600 -o GeistMono-inst.
 pyftsubset GeistMono-inst.ttf --unicodes="$U" --layout-features='kern' --output-file=GeistMono-Variable.ttf
 ```
 
-Geist Mono's missing letters (most of Greek, some of Cyrillic) come from Inter. Natively, other characters fall back to egui's own fonts (emojis); the web builds leave those out, 1.4 MB: there, Chinese, Japanese, Korean, Arabic, Hebrew and emojis have no font yet.
+Geist Mono's missing letters (most of Greek, some of Cyrillic) come from Inter. Natively, other characters fall back to egui's own fonts (emojis), then, with the `system-fonts` feature, to those of the system: Chinese, Japanese, Korean and others. The web builds have neither (egui's weigh 1.4 MB): there, Chinese, Japanese, Korean, Arabic, Hebrew and emojis have no font yet.

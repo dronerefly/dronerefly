@@ -71,6 +71,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 egui = "0.38"
 # The text of egui without egui: lays out and draws the names of the scene's map
 epaint = { version = "0.38", default-features = false }
+# Finds a font of the system for the characters ours lack
+egui_system_font_provider = { version = "0.38", default-features = false }
 egui_tiles = "0.19"
 egui_plot = "0.39"
 geojson = "1.0"

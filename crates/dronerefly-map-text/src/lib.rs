@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use epaint::text::{
-    FontData, FontDefinitions, FontTweak, Fonts, TextOptions, VariationCoords, ViewportKey,
+    FontData, FontDefinitions, FontProvider, FontTweak, Fonts, TextOptions, VariationCoords,
+    ViewportKey,
 };
 use epaint::{
     pos2, vec2, Color32, FontColorTransferFunction, FontFamily, FontId, Mesh, TessellationOptions,
@@ -78,6 +79,12 @@ impl std::fmt::Debug for Typeface {
 impl Typeface {
     /// Of faces in their order: a letter is drawn from the first that has it
     pub fn new(faces: Vec<Face>) -> Self {
+        Self::with_providers(faces, Vec::new())
+    }
+
+    /// The same, the providers asked for a font for the letters no face has: those of the
+    /// system, for instance
+    pub fn with_providers(faces: Vec<Face>, providers: Vec<Arc<dyn FontProvider>>) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let mut definitions = FontDefinitions::empty();
         let mut family = Vec::new();
@@ -96,7 +103,7 @@ impl Typeface {
             .families
             .insert(FontFamily::Proportional, family);
         Self(Arc::new(Mutex::new(Type {
-            fonts: Fonts::new(TextOptions::default(), definitions),
+            fonts: Fonts::new(TextOptions::default(), definitions).with_font_providers(providers),
             atlas: Arc::new(Atlas {
                 key: (NEXT.fetch_add(1, Ordering::Relaxed), 0),
                 size: [0, 0],
@@ -364,5 +371,30 @@ mod tests {
             end = middle + width / 2.0;
         }
         assert!((end - laid.size[0]).abs() < 0.6, "{laid:?}");
+    }
+
+    #[test]
+    fn a_letter_no_face_has_is_asked_of_the_providers() {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let provider = {
+            let asked = asked.clone();
+            move |request: &epaint::text::FallbackRequest<'_>| {
+                asked.lock().unwrap().push(request.cluster.to_owned());
+                None
+            }
+        };
+        let fonts = FontDefinitions::default();
+        let name = &fonts.families[&FontFamily::Proportional][0];
+        let data = &fonts.font_data[name];
+        let face = Face {
+            bytes: data.font.clone(),
+            index: data.index,
+            axes: Vec::new(),
+            scale: 1.0,
+        };
+        let typeface = Typeface::with_providers(vec![face], vec![Arc::new(provider)]);
+        typeface.begin(1, Palette::Light);
+        typeface.measure(1, 1.0, "Lac 湖", LabelKind::Water);
+        assert_eq!(*asked.lock().unwrap(), ["湖"]);
     }
 }

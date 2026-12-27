@@ -9,8 +9,8 @@ use dronerefly_model::{Channel, Flag, StateCategory, StateValue};
 use egui::epaint::text::VariationCoords;
 use egui::epaint::Shadow;
 use egui::{
-    Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Margin,
-    Stroke, TextStyle, Theme, ThemePreference, Visuals,
+    Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontProvider, FontTweak,
+    Margin, Stroke, TextStyle, Theme, ThemePreference, Visuals,
 };
 use serde::{Deserialize, Serialize};
 
@@ -359,6 +359,20 @@ const SEMIBOLD: &str = "semibold";
 const INTER: &[u8] = include_bytes!("../assets/fonts/Inter-Variable.ttf");
 const GEIST_MONO: &[u8] = include_bytes!("../assets/fonts/GeistMono-Variable.ttf");
 
+/// Asked for a font for the characters no font of ours has: the system, with the `system-fonts`
+/// feature. The same for the text and for the names of the map: it lists the fonts only once.
+pub(crate) fn font_providers() -> Vec<Arc<dyn FontProvider>> {
+    #[cfg(all(feature = "system-fonts", not(target_arch = "wasm32")))]
+    {
+        use egui_system_font_provider::SystemFontProvider;
+        static SYSTEM: std::sync::LazyLock<Arc<SystemFontProvider>> =
+            std::sync::LazyLock::new(|| Arc::new(SystemFontProvider::new()));
+        vec![SYSTEM.clone()]
+    }
+    #[cfg(not(all(feature = "system-fonts", not(target_arch = "wasm32"))))]
+    Vec::new()
+}
+
 /// The fonts the names of the map are written in, as the text of the viewer: Inter, then
 /// egui's own for the characters it doesn't have, where they are built in (not on the web)
 pub(crate) fn map_faces() -> Vec<Face> {
@@ -442,6 +456,11 @@ fn install_fonts(ctx: &egui::Context) {
         fonts.families.insert(family, names);
     }
     ctx.set_fonts(fonts);
+    let providers = font_providers();
+    // Else those of the host stay
+    if !providers.is_empty() {
+        ctx.set_font_providers(providers);
+    }
 }
 
 /// The colors of the lines of the charts, readable on the panels of both themes

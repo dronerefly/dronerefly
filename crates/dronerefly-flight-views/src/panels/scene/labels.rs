@@ -14,7 +14,7 @@ use crate::theme;
 pub(super) fn typeface() -> Typeface {
     static SHARED: OnceLock<Typeface> = OnceLock::new();
     SHARED
-        .get_or_init(|| Typeface::new(theme::map_faces()))
+        .get_or_init(|| Typeface::with_providers(theme::map_faces(), theme::font_providers()))
         .clone()
 }
 

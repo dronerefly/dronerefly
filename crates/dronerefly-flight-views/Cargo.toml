@@ -15,6 +15,10 @@ readme = "README.md"
 keywords = ["drone", "uav", "flight-log", "egui", "viewer"]
 categories = ["aerospace::drones", "gui", "visualization"]
 
+[features]
+# The characters our fonts lack, such as Chinese, in the fonts of the system: natively only
+system-fonts = ["dep:egui_system_font_provider"]
+
 [dependencies]
 egui.workspace = true
 # Its backends are those of the host: the app's eframe, the WebGPU of the JavaScript library
@@ -35,6 +39,7 @@ serde_json.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 pollster.workspace = true
+egui_system_font_provider = { workspace = true, optional = true }
 # Tiles natively over connections kept open, rather than one each
 ureq = "3"
 

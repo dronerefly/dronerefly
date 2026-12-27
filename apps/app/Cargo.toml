@@ -53,6 +53,8 @@ serde_json.workspace = true
 dronerefly-flight-log = { workspace = true, features = ["time-zones-bundled"] }
 # egui's fonts behind ours, for the emojis; not on the web, where they weigh 1.4 MB
 eframe = { workspace = true, features = ["default_fonts"] }
+# Behind them, the fonts of the system, for the names and messages in Chinese and others
+dronerefly-flight-views = { workspace = true, features = ["system-fonts"] }
 keyring.workspace = true
 png.workspace = true
 pollster.workspace = true
