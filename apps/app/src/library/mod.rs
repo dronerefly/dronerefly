@@ -10,6 +10,7 @@ mod limited;
 mod list;
 mod map;
 mod nav;
+mod on_disk;
 mod overview;
 mod panel;
 mod screen;
@@ -24,27 +25,23 @@ mod widths;
 mod work;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock, PoisonError, RwLock, Weak};
-use std::time::Duration;
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use dronerefly_flight_log::{
-    KeychainError, KeychainProvider, Keychains, KeychainsRequest, NoKeychains, Source, TimeZones,
+    KeychainError, KeychainProvider, Keychains, KeychainsRequest, NoKeychains, Source,
 };
 use dronerefly_flight_views::internal::jobs::{Ended, Jobs};
 use dronerefly_flight_views::internal::widgets::Tone;
 use dronerefly_library::{
     Added, Bounds, Check, Edit, EquipmentKind, FlightRow, Form, Library, LibraryError, MapFlights,
-    MapView, NewFlight, Page, Query, Readers, Stats, Was, MAX_PAGE,
-};
-use dronerefly_library_local::{
-    backup_days, delete_library, is_library, move_library, recover, save_copy, LocalLibrary,
-    Opening,
+    MapView, NewFlight, Page, Query, Stats, Was, MAX_PAGE,
 };
 use serde::{Deserialize, Serialize};
 
 pub use bar::{back_button, sidebar_button};
 pub use export::Kept as Exports;
 use map::Atlas;
+use on_disk::{found_in, is_library, libraries_folder, Disk, For};
 pub use screen::{sidebar, ui, Look};
 use servers::{Elsewhere, OnServer, Secrets, Server, Servers, Told, Why};
 pub use shelf::{title, Handle, Shelf};
@@ -212,22 +209,7 @@ pub enum Asked {
     Save,
 }
 
-/// What a folder is asked for
-#[derive(Clone, Copy)]
-enum For {
-    Opening,
-    NewPlace,
-    Copy,
-    Move,
-}
-
 enum Done {
-    Opened(
-        u64,
-        PathBuf,
-        Result<Arc<LocalLibrary>, LibraryError>,
-        Vec<jiff::civil::Date>,
-    ),
     Found(u64, u64, bool, Result<Found, LibraryError>),
     Facts(u64, Result<Facts, LibraryError>),
     Stats(u64, u64, Box<Result<Stats, LibraryError>>),
@@ -244,6 +226,7 @@ enum Done {
     /// Whether a log is in a library that takes none, and why it doesn't
     Looked(u64, u64, Handle, Why, Source, Option<Box<FlightRow>>),
     Server(Told),
+    Disk(on_disk::Told),
     Trashed(u64, Vec<String>, Result<(), LibraryError>),
     ReadAgain(u64, Result<usize, LibraryError>),
     Known(u64, Option<Box<FlightRow>>),
@@ -257,26 +240,8 @@ enum Done {
     /// The files of these flights go in this folder
     Into(Handle, Vec<FlightRow>, export::What, PathBuf),
     Exported(export::Exported),
-    Folder(For, Option<PathBuf>),
-    Size(u64, Result<u64, LibraryError>),
     // The ends of the works
     Imported(u64, Report),
-    Copied(Result<(PathBuf, usize), LibraryError>),
-    Moved(
-        u64,
-        PathBuf,
-        PathBuf,
-        Result<Arc<LocalLibrary>, LibraryError>,
-    ),
-    Repaired(
-        u64,
-        PathBuf,
-        Result<(Arc<LocalLibrary>, usize), LibraryError>,
-    ),
-    /// The library that was in this folder
-    Deleted(PathBuf, Result<(), LibraryError>),
-    Checked(u64, Result<Check, LibraryError>),
-    Adopted(u64, Result<usize, LibraryError>),
     /// A work that panicked
     Broken(String),
 }
@@ -387,12 +352,9 @@ pub struct Libraries {
     pub asked: Vec<Asked>,
     /// What is made of the one open when it must look like a service's
     limits: Option<(dronerefly_library::Features, dronerefly_library::Rights)>,
-    /// Where the app keeps the libraries it makes: not the user's own in a test nor a capture
-    folder: Option<PathBuf>,
+    disk: Disk,
     /// Goes up at each opening
     serial: u64,
-    /// The libraries that jobs may still hold: one is opened once
-    held: Vec<(PathBuf, Weak<LocalLibrary>)>,
     key: Arc<CurrentKey>,
     /// Whether the logs that wait are to be read again: a key was set, or a library was opened
     read_again: bool,
@@ -453,7 +415,7 @@ impl Libraries {
     pub fn new(ctx: &egui::Context, kept: Kept) -> Libraries {
         let mut libraries = Libraries::closed(ctx, kept);
         let folder = libraries_folder();
-        libraries.folder.clone_from(&folder);
+        libraries.disk.folder.clone_from(&folder);
         let cache = files::cache_folder().or_else(files::data_folder);
         let cache = cache.map(|cache| cache.join("servers"));
         libraries.servers = Servers::new(Secrets::System, cache);
@@ -495,7 +457,7 @@ impl Libraries {
             ..Kept::default()
         };
         let mut libraries = Libraries::closed(ctx, kept);
-        libraries.folder = path.parent().map(Path::to_owned);
+        libraries.disk.folder = path.parent().map(Path::to_owned);
         let words = |name: &str| {
             let words = std::env::var(name).ok()?;
             Some(words.split(',').map(str::to_owned).collect::<Vec<_>>())
@@ -517,9 +479,8 @@ impl Libraries {
             state: State::Away,
             asked: Vec::new(),
             limits: None,
-            folder: None,
+            disk: Disk::default(),
             serial: 0,
-            held: Vec::new(),
             key: Arc::new(CurrentKey(RwLock::new(Arc::new(NoKeychains)))),
             read_again: false,
             key_known: false,
@@ -583,18 +544,6 @@ impl Libraries {
         self.key_known = true;
     }
 
-    fn opening(&self, take: bool) -> impl FnOnce() -> Opening + Send + 'static {
-        let key = self.key.clone();
-        move || Opening {
-            computer: computer().to_owned(),
-            take,
-            readers: Readers {
-                keychains: key,
-                time_zones: Some(TimeZones::bundled()),
-            },
-        }
-    }
-
     /// Opens the current library, made first with the name given
     fn open(&mut self, take: bool, create: Option<String>) {
         self.close();
@@ -605,34 +554,7 @@ impl Libraries {
         if let Some(on) = place.on.clone() {
             return self.join(place, on);
         }
-        let (serial, opening) = (self.serial, self.opening(take));
-        let held = |path: &Path| {
-            let held = self.held.iter().find(|(held, _)| held == path);
-            held.and_then(|(_, library)| library.upgrade())
-        };
-        let held = held(&place.path);
-        self.jobs.spawn(async move {
-            if let Some(library) = held {
-                return Done::Opened(serial, place.path, Ok(library), Vec::new());
-            }
-            let opening = opening();
-            let mut path = place.path;
-            let mut opened = match create {
-                Some(name) => LocalLibrary::create(&path, &name, &opening),
-                None => LocalLibrary::open(&path, &opening),
-            };
-            // The app stopped while it was moved: it is whole in one place or the other
-            if let (Err(LibraryError::Unavailable(_)), Some(to)) = (&opened, place.moving_to) {
-                if let Ok(library) = LocalLibrary::open(&to, &opening) {
-                    (path, opened) = (to, Ok(library));
-                }
-            }
-            let backups = match &opened {
-                Err(LibraryError::Damaged(_)) => backup_days(&path).unwrap_or_default(),
-                _ => Vec::new(),
-            };
-            Done::Opened(serial, path, opened.map(Arc::new), backups)
-        });
+        self.open_folder(place, take, create);
     }
 
     /// Keeps what was typed, then lets the current library go
@@ -1072,7 +994,13 @@ impl Libraries {
         if self.read_again && self.key_known && self.shelf().is_some() {
             self.read_again = false;
             self.ask(|handle, serial| async move {
-                Done::ReadAgain(serial, work::read_again(handle).await)
+                Done::ReadAgain(
+                    serial,
+                    match &handle.on_disk {
+                        Some(on_disk) => on_disk.read_again().await,
+                        None => Ok(0),
+                    },
+                )
             });
         }
         if let Some((id, edit)) = self.shelf_mut().and_then(Shelf::follow) {
@@ -1172,33 +1100,6 @@ impl Libraries {
         self.failed_of(serial, error);
     }
 
-    fn opened(&mut self, path: PathBuf, library: Arc<LocalLibrary>) {
-        self.held.retain(|(_, library)| library.strong_count() > 0);
-        if !self.held.iter().any(|(held, _)| *held == path) {
-            self.held.push((path.clone(), Arc::downgrade(&library)));
-        }
-        if let Some(place) = self.kept.places.get_mut(self.kept.current) {
-            place.path = path;
-            place.moving_to = None;
-        }
-        let mut handle = Handle::of(library);
-        if let Some((has, can)) = self.limits {
-            handle = Handle {
-                library: Arc::new(limited::Limited {
-                    of: handle.library,
-                    has,
-                    can,
-                }),
-                local: None,
-                kept: None,
-            };
-        }
-        self.state = State::Open(Box::new(Shelf::new(self.serial, handle)));
-        self.read_again = true;
-        self.asked.push(Asked::Save);
-        self.refresh();
-    }
-
     fn ended(&mut self, ended: Ended<Done>) {
         let done = match ended {
             Ok(done) => done,
@@ -1210,15 +1111,6 @@ impl Libraries {
             }
         };
         match done {
-            Done::Opened(serial, path, opened, backups) => {
-                if serial != self.serial {
-                    return;
-                }
-                match opened {
-                    Ok(library) => self.opened(path, library),
-                    Err(error) => self.state = State::Closed(error, backups),
-                }
-            }
             Done::Found(serial, asked, after, found) => {
                 let shelf = self.shelf_mut().filter(|shelf| shelf.serial == serial);
                 let Some(shelf) = shelf.filter(|shelf| shelf.asked == asked) else {
@@ -1387,11 +1279,6 @@ impl Libraries {
                 let (told, well) = exported.told();
                 self.toast(told, if well { Tone::Neutral } else { Tone::Warning });
             }
-            Done::Folder(what, Some(folder)) => self.folder(what, folder),
-            Done::Size(serial, size) if serial == self.settings.serial => {
-                self.settings.measuring = false;
-                self.settings.size = size.ok();
-            }
             Done::Added(serial, load, name, handle, added) => {
                 self.added(serial, load, name, handle, *added);
             }
@@ -1399,118 +1286,7 @@ impl Libraries {
                 self.work = None;
                 self.imported(serial, report);
             }
-            Done::Copied(copied) => {
-                self.work = None;
-                match copied {
-                    Ok((to, 0)) => {
-                        self.toast(format!("Copied to {}.", to.display()), Tone::Neutral);
-                    }
-                    Ok((to, missing)) => {
-                        let files = count(missing, "file");
-                        let to = to.display();
-                        self.toast(
-                            format!("Copied to {to}, without {files} missing from the library."),
-                            Tone::Warning,
-                        );
-                    }
-                    Err(LibraryError::Stopped) => {}
-                    Err(error) => self.failed(error),
-                }
-            }
-            Done::Moved(serial, from, to, moved) => {
-                self.work = None;
-                let place = self.kept.places.iter_mut().find(|place| place.path == from);
-                let is_moved = moved.is_ok();
-                if let Some(place) = place {
-                    place.moving_to = None;
-                    if is_moved {
-                        place.path.clone_from(&to);
-                    }
-                }
-                self.asked.push(Asked::Save);
-                if let Err(error) = &moved {
-                    if *error != LibraryError::Stopped {
-                        self.toast(sentence(error), Tone::Error);
-                    }
-                }
-                if serial == self.serial {
-                    match moved {
-                        Ok(library) => self.opened(to, library),
-                        Err(_) => self.open(false, None),
-                    }
-                }
-            }
-            Done::Deleted(path, deleted) => {
-                self.work = None;
-                let place = self.kept.places.iter().position(|place| place.path == path);
-                let Some(index) = place else {
-                    return;
-                };
-                match deleted {
-                    Ok(()) => {
-                        let name = self.take_off(index);
-                        self.toast(format!("{name} deleted."), Tone::Neutral);
-                    }
-                    Err(error) => {
-                        self.toast(sentence(&error), Tone::Error);
-                        if index == self.kept.current {
-                            self.open(false, None);
-                        }
-                    }
-                }
-            }
-            Done::Repaired(serial, path, repaired) => {
-                self.work = None;
-                let current = serial == self.serial;
-                match repaired {
-                    Ok((library, added)) => {
-                        let message = match added {
-                            0 => "The library is repaired.".to_owned(),
-                            added => format!(
-                                "The library is repaired. {} came back from the logs, without \
-                                 names, tags nor notes.",
-                                count(added, "flight")
-                            ),
-                        };
-                        self.toast(message, Tone::Neutral);
-                        if current {
-                            self.opened(path, library);
-                        }
-                    }
-                    Err(error) => {
-                        if error != LibraryError::Stopped {
-                            self.toast(sentence(&error), Tone::Error);
-                        }
-                        if current {
-                            self.open(false, None);
-                        }
-                    }
-                }
-            }
-            Done::Checked(serial, check) => {
-                self.work = None;
-                match check {
-                    Ok(check) if serial == self.settings.serial => {
-                        self.settings.check = Some(check);
-                    }
-                    Ok(_) | Err(LibraryError::Stopped) => {}
-                    Err(error) => self.failed(error),
-                }
-            }
-            Done::Adopted(serial, added) => {
-                self.work = None;
-                if serial == self.settings.serial {
-                    self.settings.check = None;
-                }
-                match added {
-                    Ok(added) => {
-                        self.toast(format!("{} added.", count(added, "flight")), Tone::Neutral);
-                    }
-                    Err(LibraryError::Stopped) => {}
-                    Err(error) => self.failed(error),
-                }
-                self.refresh();
-            }
+            Done::Disk(told) => self.told_by_disk(told),
             Done::Broken(error) => {
                 self.work = None;
                 self.toast(error, Tone::Error);
@@ -1519,26 +1295,7 @@ impl Libraries {
                 }
             }
             // Of a library that is no longer current, or nothing chosen
-            Done::Facts(..)
-            | Done::ReadAgain(..)
-            | Done::Known(..)
-            | Done::Folder(_, None)
-            | Done::Size(..) => {}
-        }
-    }
-
-    /// The last change had no backup before it: it was made all the same, and that is told once
-    fn tell_backup(&mut self) {
-        let error = self
-            .shelf()
-            .and_then(|shelf| shelf.handle.local.as_ref()?.backup_error());
-        if let Some(error) = error.filter(|_| !self.settings.backup_told) {
-            self.settings.backup_told = true;
-            let why = sentence(&error);
-            self.toast(
-                format!("The library couldn't be backed up today. {why}"),
-                Tone::Warning,
-            );
+            Done::Facts(..) | Done::ReadAgain(..) | Done::Known(..) => {}
         }
     }
 
@@ -1553,85 +1310,6 @@ impl Libraries {
         self.report = Some(report);
     }
 
-    /// A folder was chosen
-    fn folder(&mut self, what: For, folder: PathBuf) {
-        let name = self.name().to_owned();
-        match what {
-            For::NewPlace => {
-                if let Some(new) = &mut self.new {
-                    new.folder = Some(folder);
-                }
-            }
-            For::Opening => {
-                if let Some(there) = self.kept.places.iter().position(|p| p.path == folder) {
-                    return self.act(Action::Switch(there));
-                }
-                if !is_library(&folder) {
-                    let folder = folder.display();
-                    let message = format!("There is no library in {folder}.");
-                    return self.toast(message, Tone::Error);
-                }
-                let name = folder.file_name().unwrap_or_default().to_string_lossy();
-                self.add_place(name.into_owned(), folder);
-                self.open(false, None);
-            }
-            For::Copy => {
-                let to = free_in(&folder, &name);
-                let Some(local) = self.shelf().and_then(|shelf| shelf.handle.local.clone()) else {
-                    return;
-                };
-                self.start(format!("Copying {name}"), |progress| async move {
-                    let tell = |done, total| progress.tell(done, total);
-                    let copied = save_copy(&local, &to, &tell).await;
-                    Done::Copied(copied.map(|copied| (to, copied.missing.len())))
-                });
-            }
-            For::Move => {
-                let to = free_in(&folder, &name);
-                self.move_to(to);
-            }
-        }
-    }
-
-    fn move_to(&mut self, to: PathBuf) {
-        let current = self.kept.current;
-        let Some(from) = self.kept.places.get(current).map(|p| p.path.clone()) else {
-            return;
-        };
-        let what = format!("Moving {}", self.name());
-        let opening = self.opening(false);
-        // Closed first: a library moves when nobody has it open
-        let had = std::mem::replace(&mut self.state, State::Away);
-        let (serial, target) = (self.serial + 1, to.clone());
-        let source = from.clone();
-        let started = self.start(what, |progress| async move {
-            // For the place it goes to, being kept, to reach the disk first
-            std::thread::sleep(Duration::from_millis(300));
-            let opening = opening();
-            let tell = |done, total| progress.tell(done, total);
-            // What was asked before may still hold it, for a moment
-            let mut moved = move_library(&source, &target, &opening, &tell).await;
-            for _ in 0..20 {
-                match &moved {
-                    Err(LibraryError::InUse(by)) if *by == opening.computer => {
-                        std::thread::sleep(Duration::from_millis(100));
-                        moved = move_library(&source, &target, &opening, &tell).await;
-                    }
-                    _ => break,
-                }
-            }
-            Done::Moved(serial, source, target, moved.map(Arc::new))
-        });
-        self.state = had;
-        if started {
-            self.close();
-            if let Some(place) = self.kept.places.get_mut(current) {
-                place.moving_to = Some(to);
-            }
-            self.asked.push(Asked::Save);
-        }
-    }
-
     fn add_place(&mut self, name: String, path: PathBuf) {
         self.keep_typed();
         self.kept.places.push(Place {
@@ -1642,15 +1320,6 @@ impl Libraries {
         self.kept.current = self.kept.places.len() - 1;
         self.shown = true;
         self.asked.push(Asked::Save);
-    }
-
-    /// Makes a library in a folder, the app's own when none is given
-    fn create(&mut self, name: &str, folder: Option<PathBuf>) {
-        let Some(folder) = folder.or_else(|| self.folder.clone()) else {
-            return self.toast("This computer tells no folder for the app.", Tone::Error);
-        };
-        self.add_place(name.to_owned(), free_in(&folder, name));
-        self.open(false, Some(name.to_owned()));
     }
 
     /// One flight is made then saved where the user says, several go in the folder they choose
@@ -1701,12 +1370,6 @@ impl Libraries {
         self.start(said, |progress| async move {
             Done::Exported(export::all(handle, rows, what, kept, folder, progress).await)
         });
-    }
-
-    fn pick_folder(&mut self, what: For, title: &str) {
-        let pick = files::pick_folder(title);
-        self.jobs
-            .spawn(async move { Done::Folder(what, pick.await) });
     }
 
     /// The flights beside the player go to the one that is open
@@ -1809,13 +1472,7 @@ impl Libraries {
             Action::OpenFolder => self.pick_folder(For::Opening, "Open a library's folder"),
             Action::SetKey => self.asked.push(Asked::KeyPage),
             Action::Settings => self.asked.push(Asked::LibrariesPage),
-            Action::Rename(name) => self.ask(|handle, serial| async move {
-                let renamed = match &handle.local {
-                    Some(local) => local.library().rename(&name),
-                    None => Err(LibraryError::Unsupported),
-                };
-                Done::Changed(serial, renamed)
-            }),
+            Action::Rename(name) => self.rename(name),
             Action::ShowFolder(folder) => {
                 if let Err(error) = files::show_folder(&folder) {
                     self.toast(error, Tone::Error);
@@ -1830,41 +1487,18 @@ impl Libraries {
             Action::KeepWidths => self.asked.push(Asked::Save),
             Action::SaveCopy => self.pick_folder(For::Copy, "Where to save the copy"),
             Action::Move => self.pick_folder(For::Move, "Where to move the library"),
-            Action::Check => {
-                let serial = self.serial;
-                let Some(local) = self.shelf().and_then(|shelf| shelf.handle.local.clone()) else {
-                    return;
-                };
-                self.start(format!("Checking {}", self.name()), |progress| async move {
-                    let tell = |done, total| progress.tell(done, total);
-                    Done::Checked(serial, local.library().check(&tell).await)
-                });
-            }
-            Action::Adopt(files) => {
-                let serial = self.serial;
-                let Some(local) = self.shelf().and_then(|shelf| shelf.handle.local.clone()) else {
-                    return;
-                };
-                self.start(
-                    format!("Adding to {}", self.name()),
-                    |progress| async move {
-                        let tell = |done, total| progress.tell(done, total);
-                        let added = local.library().adopt_all(&files, &tell).await;
-                        let added = added.map(|all| all.iter().filter(|(_, r)| r.is_ok()).count());
-                        Done::Adopted(serial, added)
-                    },
-                );
-            }
+            Action::Check => self.check(),
+            Action::Adopt(files) => self.adopt(files),
             Action::Measure => {
                 self.settings.measuring = true;
                 let place = self.kept.places.get(self.kept.current);
                 let folder = place.map(|place| place.path.clone()).unwrap_or_default();
                 self.ask(|handle, serial| async move {
-                    let size = match handle.local {
-                        Some(local) => local.size(),
+                    let size = match handle.on_disk {
+                        Some(on_disk) => on_disk.size(),
                         None => Ok(dronerefly_library_remote::cache::size(&folder)),
                     };
-                    Done::Size(serial, size)
+                    Done::Disk(on_disk::Told::Size(serial, size))
                 });
             }
             Action::Unlink(index) => {
@@ -1920,7 +1554,7 @@ impl Libraries {
 
     /// Whether a library can go: there is always one, so the last leaves its place to a new one
     fn can_remove(&self) -> bool {
-        !self.is_only() || self.folder.is_some()
+        !self.is_only() || self.disk.folder.is_some()
     }
 
     /// Takes a library off the list, and opens another one if it was the current one, new when there
@@ -1950,53 +1584,6 @@ impl Libraries {
         let name = self.take_off(index);
         let said = format!("{name} unlinked. Its folder is still on the disk.");
         self.toast(said, Tone::Neutral);
-    }
-
-    /// Erases the current library, if it is still the one in this folder
-    fn delete_library(&mut self, path: PathBuf) {
-        let current = self.kept.places.get(self.kept.current);
-        if !self.can_remove() || current.is_none_or(|place| place.path != path) {
-            return;
-        }
-        let what = format!("Deleting {}", self.name());
-        let opening = self.opening(false);
-        // Closed first: a library is deleted when nobody has it open
-        let had = std::mem::replace(&mut self.state, State::Away);
-        let started = self.start(what, |_| async move {
-            let opening = opening();
-            let mut deleted = delete_library(&path, &opening);
-            // What was asked before may still hold it, for a moment
-            for _ in 0..20 {
-                match &deleted {
-                    Err(LibraryError::InUse(by)) if *by == opening.computer => {
-                        std::thread::sleep(Duration::from_millis(100));
-                        deleted = delete_library(&path, &opening);
-                    }
-                    _ => break,
-                }
-            }
-            Done::Deleted(path, deleted)
-        });
-        self.state = had;
-        if started {
-            self.close();
-        }
-    }
-
-    fn repair(&mut self) {
-        let Some(place) = self.kept.places.get(self.kept.current).cloned() else {
-            return;
-        };
-        let (opening, serial) = (self.opening(false), self.serial);
-        let started = self.start(format!("Repairing {}", place.name), |progress| async move {
-            let tell = |done, total| progress.tell(done, total);
-            let repaired = recover(&place.path, &place.name, &opening(), &tell).await;
-            let repaired = repaired.map(|done| (Arc::new(done.library), done.added));
-            Done::Repaired(serial, place.path, repaired)
-        });
-        if started {
-            self.state = State::Away;
-        }
     }
 
     /// What was confirmed
@@ -2150,7 +1737,7 @@ pub async fn content(
     let has = |form: Form| row.files.iter().any(|file| file.form == form);
     let mut error = None;
     // Beside an encrypted log, whose keychains a server doesn't give, there is a file that needs none
-    let forms = match handle.local {
+    let forms = match handle.on_disk {
         Some(_) => [Form::Log, Form::Refly],
         None => [Form::Refly, Form::Log],
     };
@@ -2160,8 +1747,8 @@ pub async fn content(
         }
         match handle.library.content(&row.id, form).await {
             Ok(source) => {
-                let kept = handle.local.as_ref();
-                let kept = kept.and_then(|local| local.library().keychains(&row.id).ok()?);
+                let kept = handle.on_disk.as_ref();
+                let kept = kept.and_then(|on_disk| on_disk.keychains(&row.id));
                 return Ok((source, kept));
             }
             Err(why) => {
@@ -2176,41 +1763,6 @@ pub async fn content(
         Some(error) => sentence(&error),
         None => "The library has no log of this flight.".to_owned(),
     })
-}
-
-/// Where the app keeps the libraries it makes
-fn libraries_folder() -> Option<PathBuf> {
-    Some(files::data_folder()?.join("libraries"))
-}
-
-/// The libraries in a folder
-fn found_in(folder: &Path) -> Vec<Place> {
-    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
-    let mut paths: Vec<PathBuf> = entries.map(|entry| entry.path()).collect();
-    paths.retain(|path| is_library(path));
-    paths.sort();
-    let place = |path: PathBuf| Place {
-        name: path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned(),
-        path,
-        ..Place::default()
-    };
-    paths.into_iter().map(place).collect()
-}
-
-/// A folder of this name that isn't there yet, in another one
-fn free_in(folder: &Path, name: &str) -> PathBuf {
-    let name = files::safe_name(name, "Library");
-    let mut path = folder.join(&name);
-    let mut number = 2;
-    while path.exists() {
-        path = folder.join(format!("{name} {number}"));
-        number += 1;
-    }
-    path
 }
 
 /// The name of this computer, asked once

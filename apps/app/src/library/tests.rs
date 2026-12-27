@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use dronerefly_flight_views::{Palettes, Theme, Units};
-use dronerefly_library::{MemoryFolder, StoredLibrary};
+use dronerefly_library::{MemoryFolder, Readers, StoredLibrary};
 use tempfile::TempDir;
 
 use super::*;
@@ -133,11 +133,7 @@ fn a_limited_library_shows_only_what_it_can() {
             has: has.into(),
             can: can.into(),
         };
-        let handle = Handle {
-            library: Arc::new(library),
-            local: None,
-            kept: None,
-        };
+        let handle = Handle::new(library);
         libraries.state = State::Open(Box::new(Shelf::new(0, handle)));
         libraries.refresh();
         settle(&mut libraries);

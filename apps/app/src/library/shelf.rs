@@ -9,7 +9,6 @@ use dronerefly_library::{
     track, Bounds, Edit, Equipment, EquipmentKind, FlightRow, Library, LibraryInfo, Page, Query,
     Sort, Stats, TagCount, Was,
 };
-use dronerefly_library_local::LocalLibrary;
 use dronerefly_library_remote::{Away, KeptLibrary};
 use dronerefly_model::LogMeta;
 use egui::Vec2;
@@ -19,6 +18,7 @@ use jiff::{Timestamp, ToSpan, ZonedDateTime};
 
 use super::calendar::{Calendar, Pick};
 use super::map::{Here, Mapped};
+use super::on_disk::OnDisk;
 use super::overview::Choices;
 use super::LibraryView;
 
@@ -34,25 +34,25 @@ pub const AHEAD: usize = 200;
 pub struct Handle {
     pub library: Arc<dyn Library>,
     /// Itself, on this computer
-    pub local: Option<Arc<LocalLibrary>>,
+    pub on_disk: Option<OnDisk>,
     /// Itself, on a server
     pub kept: Option<KeptLibrary>,
 }
 
 impl Handle {
-    pub fn of(local: Arc<LocalLibrary>) -> Handle {
+    /// One known by the trait alone
+    pub fn new(library: impl Library + 'static) -> Handle {
         Handle {
-            library: Arc::new(local.library().clone()),
-            local: Some(local),
+            library: Arc::new(library),
+            on_disk: None,
             kept: None,
         }
     }
 
     pub fn on_server(kept: KeptLibrary) -> Handle {
         Handle {
-            library: Arc::new(kept.clone()),
-            local: None,
-            kept: Some(kept),
+            kept: Some(kept.clone()),
+            ..Handle::new(kept)
         }
     }
 }
@@ -830,14 +830,7 @@ mod tests {
         let db = rusqlite::Connection::open_in_memory().unwrap();
         let folder = MemoryFolder::default();
         let library = StoredLibrary::create(db, folder, "Test", Readers::default()).unwrap();
-        let mut shelf = Shelf::new(
-            1,
-            Handle {
-                library: Arc::new(library),
-                local: None,
-                kept: None,
-            },
-        );
+        let mut shelf = Shelf::new(1, Handle::new(library));
         shelf.found(found(0..count, total), false);
         shelf
     }

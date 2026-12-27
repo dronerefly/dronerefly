@@ -326,7 +326,7 @@ fn new(libraries: &mut Libraries, ctx: &egui::Context) {
         });
         ui.add_space(6.0);
         // Whole, on several lines if need be
-        if let Some(folder) = new.folder.as_ref().or(libraries.folder.as_ref()) {
+        if let Some(folder) = new.folder.as_ref().or(libraries.disk.folder.as_ref()) {
             let path = RichText::new(short_path(folder)).font(theme::body(12.0));
             ui.add(egui::Label::new(path.color(theme::ink_3())).wrap());
         }

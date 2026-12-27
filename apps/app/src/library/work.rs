@@ -147,22 +147,3 @@ async fn add(handle: &Handle, path: &Path, source: Source, report: &mut Report) 
         Err(error) => report.ended = Some(error.to_string()),
     }
 }
-
-/// Reads again the logs that waited or failed, for a key set since or a better reader. How many
-/// could be read.
-pub async fn read_again(handle: Handle) -> Result<usize, LibraryError> {
-    let Some(local) = &handle.local else {
-        return Ok(0);
-    };
-    let library = local.library();
-    let mut read = 0;
-    for id in library.to_read_again()? {
-        match library.read_again(&id).await {
-            Ok(row) => read += usize::from(row.state == FlightState::Ready),
-            // Erased since, or its file is missing: the check of the library tells which
-            Err(LibraryError::NotFound(_)) => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(read)
-}

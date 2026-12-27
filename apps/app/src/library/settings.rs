@@ -220,7 +220,11 @@ fn open(libraries: &mut Libraries, ui: &mut Ui, actions: &mut Vec<Action>) {
         State::Opening | State::Away => return text(ui, "Opening…", theme::ink_3()),
     };
     let flights = shelf.facts.info.as_ref().and_then(|info| info.count);
-    let backup = shelf.handle.local.as_ref().map(|local| local.backups());
+    let backup = shelf
+        .handle
+        .on_disk
+        .as_ref()
+        .map(|on_disk| on_disk.backups());
     let shown = &mut libraries.settings;
     if shown.size.is_none() && !shown.measuring {
         actions.push(Action::Measure);

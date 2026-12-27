@@ -155,7 +155,7 @@ fn tags(add: &[&str], remove: &[&str]) -> Edit {
 pub async fn logs_are_added_and_read(library: &dyn Library) {
     let info = library.info().await.unwrap();
     assert_eq!(info.count, Some(0));
-    assert!(info.can.add && info.has.search && info.has.trash);
+    assert!(info.can.add && info.has.search);
     assert!(all(library).await.is_empty());
 
     for log in LOGS {
@@ -745,7 +745,11 @@ pub async fn tags_are_counted(library: &dyn Library) {
     assert_eq!(library.tags().await.unwrap(), [count("roof", 1)]);
 }
 
+/// Or, in a library without one, what is deleted is gone
 pub async fn the_trash_keeps_all_until_it_is_emptied(library: &dyn Library) {
+    if !library.info().await.unwrap().has.trash {
+        return a_deletion_is_for_good(library).await;
+    }
     let mavic = add(library, MAVIC).await;
     let spark = add(library, SPARK).await;
     let id = std::slice::from_ref(&mavic.id);
@@ -789,6 +793,30 @@ pub async fn the_trash_keeps_all_until_it_is_emptied(library: &dyn Library) {
     assert!(search(library, &trash).await.is_empty());
     assert!(library.content(&mavic.id, Form::Log).await.is_err());
 
+    // Nothing is remembered of it
+    let Added::New(new) = library.add(log(MAVIC)).await.unwrap() else {
+        panic!("it was remembered")
+    };
+    assert_eq!((new.name, new.tags.len()), (None, 0));
+}
+
+async fn a_deletion_is_for_good(library: &dyn Library) {
+    let mavic = add(library, MAVIC).await;
+    let spark = add(library, SPARK).await;
+    let id = std::slice::from_ref(&mavic.id);
+    let edit = Edit {
+        set: name("Harbour").set,
+        ..tags(&["sea"], &[])
+    };
+    library.edit(id, &edit).await.unwrap();
+    library.delete(id).await.unwrap();
+    library.delete(id).await.unwrap();
+    assert_eq!(ids(&all(library).await), [spark.id.as_str()]);
+    assert!(library.tags().await.unwrap().is_empty());
+    assert!(library.content(&mavic.id, Form::Log).await.is_err());
+    for refused in [library.restore(id).await, library.purge(id).await] {
+        assert_eq!(refused, Err(LibraryError::Unsupported));
+    }
     // Nothing is remembered of it
     let Added::New(new) = library.add(log(MAVIC)).await.unwrap() else {
         panic!("it was remembered")
@@ -866,6 +894,9 @@ pub async fn the_revision_goes_up_at_each_change(library: &dyn Library) {
     assert!(went_up().await);
     library.delete(&id).await.unwrap();
     assert!(went_up().await);
+    if !library.info().await.unwrap().has.trash {
+        return;
+    }
     library.restore(&id).await.unwrap();
     assert!(went_up().await);
     library.delete(&id).await.unwrap();
