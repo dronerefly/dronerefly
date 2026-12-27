@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use dronerefly_import::{BoxFuture, Shared};
 
-use crate::LibraryError;
+use dronerefly_library::LibraryError;
 
 /// Where the logs of a library are: a disk, or S3 storage on our server. The database isn't in it.
 /// Paths are separated by `/`.

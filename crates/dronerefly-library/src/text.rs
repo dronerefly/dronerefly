@@ -48,7 +48,6 @@ pub fn file_name(name: &str) -> String {
 }
 
 /// The name with a part of a hash, for the second file of that name
-#[cfg(not(target_arch = "wasm32"))]
 pub fn with_hash(name: &str, hash: &str) -> String {
     let (stem, extension) = split(name);
     format!("{stem}-{hash}{extension}")

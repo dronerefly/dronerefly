@@ -1518,18 +1518,14 @@ dependencies = [
 name = "dronerefly-library"
 version = "0.1.0"
 dependencies = [
- "async-lock",
  "dronerefly-flight-log",
  "dronerefly-import",
  "dronerefly-map",
  "dronerefly-model",
  "form_urlencoded",
  "jiff",
- "pollster 0.4.0",
- "rusqlite",
  "serde",
  "serde_json",
- "tempfile",
  "thiserror 2.0.21",
  "unicode-normalization",
 ]
@@ -1538,6 +1534,7 @@ dependencies = [
 name = "dronerefly-library-local"
 version = "0.1.0"
 dependencies = [
+ "async-lock",
  "dronerefly-flight-log",
  "dronerefly-import",
  "dronerefly-library",
@@ -1545,7 +1542,25 @@ dependencies = [
  "pollster 0.4.0",
  "rusqlite",
  "rustix 1.1.6",
+ "serde",
+ "serde_json",
  "tempfile",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "dronerefly-library-memory"
+version = "0.1.0"
+dependencies = [
+ "dronerefly-flight-log",
+ "dronerefly-import",
+ "dronerefly-library",
+ "dronerefly-library-local",
+ "jiff",
+ "pollster 0.4.0",
+ "rusqlite",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

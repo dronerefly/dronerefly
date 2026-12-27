@@ -12,17 +12,22 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+async-lock.workspace = true
+dronerefly-flight-log.workspace = true
 dronerefly-import.workspace = true
 dronerefly-library.workspace = true
 jiff.workspace = true
 rusqlite.workspace = true
+serde.workspace = true
+# Numbers read back to the last bit
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+unicode-normalization.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # A flush for the network disks that refuse that of the standard library
 rustix = { version = "1.1", features = ["fs"] }
 
 [dev-dependencies]
-dronerefly-flight-log.workspace = true
 dronerefly-library = { workspace = true, features = ["series"] }
 pollster.workspace = true
 tempfile = "3"

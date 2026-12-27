@@ -5,9 +5,9 @@ use std::cmp::Ordering;
 use serde::{Deserialize, Serialize};
 
 use super::{serials, Held, HeldFlight, Names, Result};
-use crate::text::fold;
-use crate::{
-    typed, EquipmentKind, FlightPage, FlightRow, LibraryError, Page, Query, Sort, MAX_PAGE,
+use dronerefly_library::making::fold;
+use dronerefly_library::{
+    making, EquipmentKind, FlightPage, FlightRow, LibraryError, Page, Query, Sort, MAX_PAGE,
 };
 
 /// What a flight is sorted by, if it tells it
@@ -72,7 +72,7 @@ impl Held {
         let filter = Filter {
             query,
             words: words.split_whitespace().map(str::to_owned).collect(),
-            tags: typed::tags(&query.tags),
+            tags: making::tags(&query.tags),
             names: &self.names,
         };
         self.shown().filter(|flight| filter.fits(flight)).collect()

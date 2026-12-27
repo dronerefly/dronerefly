@@ -7,21 +7,21 @@ use jiff::tz::Offset;
 use jiff::Timestamp;
 
 use super::Held;
-use crate::{EquipmentKind, EquipmentTotal, FlightRow, MonthTotal, Query, Records, Stats, Total};
+use dronerefly_library::{
+    EquipmentKind, EquipmentTotal, FlightRow, MonthTotal, Query, Records, Stats, Total,
+};
 
 /// Seconds in the air, or of the log when it can't tell
 fn time(row: &FlightRow) -> Option<f64> {
     row.air_time.or(row.duration)
 }
 
-impl Total {
-    fn count(&mut self, row: &FlightRow) {
-        self.flights += 1;
-        self.time += time(row).unwrap_or_default();
-        self.distance += row.distance.unwrap_or_default();
-        self.without_time += u64::from(time(row).is_none());
-        self.without_distance += u64::from(row.distance.is_none());
-    }
+fn add(total: &mut Total, row: &FlightRow) {
+    total.flights += 1;
+    total.time += time(row).unwrap_or_default();
+    total.distance += row.distance.unwrap_or_default();
+    total.without_time += u64::from(time(row).is_none());
+    total.without_distance += u64::from(row.distance.is_none());
 }
 
 impl Held {
@@ -34,7 +34,7 @@ impl Held {
         let mut batteries = BTreeMap::new();
         let mut months: BTreeMap<String, Total> = BTreeMap::new();
         for row in &rows {
-            stats.total.count(row);
+            add(&mut stats.total, row);
             stats.photos += u64::from(row.photos.unwrap_or_default());
             stats.videos += u64::from(row.videos.unwrap_or_default());
 
@@ -67,7 +67,7 @@ impl Held {
             }
 
             if let Some(month) = row.start.and_then(|start| month(start, row.utc_offset)) {
-                months.entry(month).or_default().count(row);
+                add(months.entry(month).or_default(), row);
             }
         }
 
@@ -110,7 +110,7 @@ impl Held {
 }
 
 fn count(one: &mut EquipmentTotal, row: &FlightRow) {
-    one.total.count(row);
+    add(&mut one.total, row);
     one.last_flight = one.last_flight.max(row.start);
 }
 

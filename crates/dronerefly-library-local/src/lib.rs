@@ -7,6 +7,9 @@
 //! └─ logs/          the original files, by year
 //! ```
 //!
+//! [`StoredLibrary`] is the database, over any [`Folder`] for the logs: a server may keep them
+//! elsewhere.
+//!
 //! It is the app's: flights come in and go out through it, and one program has it open at a time.
 
 use std::fs;
@@ -14,12 +17,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use dronerefly_library::{LibraryError, Readers, StoredLibrary};
+use dronerefly_library::{LibraryError, Readers};
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 
 mod backups;
 mod disk;
+mod folder;
 mod recover;
+mod stored;
 #[cfg(test)]
 mod tests;
 mod transfer;
@@ -27,7 +32,11 @@ mod transfer;
 use backups::Backups;
 pub use disk::DiskFolder;
 use disk::{io, sync_folder};
+pub use folder::{FileInfo, Folder, MemoryFolder};
 pub use recover::{recover, Recovered};
+pub use stored::{
+    copy_database, Actor, Check, FilesHeld, FlightPath, Progress, StoredFile, StoredLibrary,
+};
 pub use transfer::{delete_library, move_library, save_copy, Copied};
 
 type Result<T, E = LibraryError> = std::result::Result<T, E>;
@@ -269,5 +278,5 @@ fn exists(path: &Path) -> Result<bool> {
 }
 
 fn sql(error: rusqlite::Error) -> LibraryError {
-    dronerefly_library::database_error(error)
+    stored::database_error(error)
 }

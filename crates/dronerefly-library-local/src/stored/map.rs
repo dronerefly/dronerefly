@@ -4,8 +4,8 @@ use rusqlite::{params_from_iter, Connection};
 
 use super::list::{Condition, FROM};
 use super::{rows, sql, Result};
-use crate::map::{MapFlight, MapFlights, MapView, Placed};
-use crate::Query;
+use dronerefly_library::making::Placed;
+use dronerefly_library::{MapFlight, MapFlights, MapView, Query};
 
 pub fn map(db: &Connection, query: &Query, view: MapView) -> Result<MapFlights> {
     let c = Condition::of(query);

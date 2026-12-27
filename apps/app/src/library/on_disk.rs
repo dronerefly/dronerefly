@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use dronerefly_flight_log::{Keychains, TimeZones};
 use dronerefly_flight_views::internal::widgets::Tone;
-use dronerefly_library::{Check, FlightState, LibraryError, Readers};
+use dronerefly_library::{FlightState, LibraryError, Readers};
 use dronerefly_library_local::{
-    backup_days, delete_library, move_library, recover, save_copy, LocalLibrary, Opening,
+    backup_days, delete_library, move_library, recover, save_copy, Check, LocalLibrary, Opening,
 };
 
 pub(super) use dronerefly_library_local::is_library;

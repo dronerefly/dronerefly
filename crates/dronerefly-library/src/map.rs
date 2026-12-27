@@ -57,7 +57,7 @@ pub struct MapFlight {
 
 /// The takeoffs of all the flights that fit, to be seen on a map. The clusters are those of all of
 /// them, then those in view: they stay where they are as the view moves.
-pub(crate) struct Placed {
+pub struct Placed {
     view: MapView,
     /// Those that have one: which flight of those that fit, and where
     places: Vec<(usize, [f64; 2])>,

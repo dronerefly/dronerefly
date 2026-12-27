@@ -5,8 +5,9 @@ use dronerefly_import::KeychainProvider;
 use pollster::block_on;
 
 use super::*;
-use crate::series::{fixture, keychains, log, other_log};
-use crate::{FileInfo, FlightRow, MemoryFolder, Sort};
+use crate::{FileInfo, MemoryFolder};
+use dronerefly_library::series::{fixture, keychains, log, other_log};
+use dronerefly_library::{FlightRow, Sort};
 
 fn library() -> StoredLibrary {
     stored(MemoryFolder::default(), Readers::default())
@@ -17,7 +18,7 @@ fn stored(folder: impl Folder + 'static, readers: Readers) -> StoredLibrary {
     StoredLibrary::create(db, folder, "My flights", readers).unwrap()
 }
 
-crate::library_series!(((), library()));
+dronerefly_library::library_series!(((), library()));
 
 fn add(library: &StoredLibrary, flight: NewFlight) -> FlightRow {
     block_on(library.add(flight)).unwrap().row().clone()
@@ -376,8 +377,8 @@ fn a_change_waits_for_its_backup() {
     assert!(shown(&library).is_empty());
 }
 
-/// How long the questions of the app take: `cargo test -p dronerefly-library --release -- --ignored
-/// --nocapture ten_thousand`
+/// How long the questions of the app take:
+/// `cargo test -p dronerefly-library-local --release -- --ignored --nocapture ten_thousand`
 #[test]
 #[ignore = "a measure, in release"]
 fn ten_thousand_flights() {
@@ -454,21 +455,24 @@ fn ten_thousand_flights() {
             tx.execute(spread, []).map_err(sql)
         })
         .unwrap();
-    let near = crate::Bounds {
+    let near = dronerefly_library::Bounds {
         south: 45.0,
         west: 3.0,
         north: 45.3,
         east: 3.3,
     };
     for (zoom, bounds) in [
-        (0.0, crate::Bounds::WORLD),
-        (6.0, crate::Bounds::WORLD),
-        (10.0, crate::Bounds::WORLD),
+        (0.0, dronerefly_library::Bounds::WORLD),
+        (6.0, dronerefly_library::Bounds::WORLD),
+        (10.0, dronerefly_library::Bounds::WORLD),
         (12.0, near),
     ] {
         let started = std::time::Instant::now();
-        let map =
-            block_on(library.map(&Query::default(), crate::MapView { bounds, zoom })).unwrap();
+        let map = block_on(library.map(
+            &Query::default(),
+            dronerefly_library::MapView { bounds, zoom },
+        ))
+        .unwrap();
         let (clusters, tracks, spent) = (map.clusters.len(), map.flights.len(), started.elapsed());
         println!("map, zoom {zoom}: {clusters} clusters, {tracks} tracks, {spent:?}");
     }
@@ -488,7 +492,7 @@ fn shown_id(library: &StoredLibrary) -> String {
     id.unwrap()
 }
 
-/// Adds every log of a folder of one's own: `LIBRARY_LOGS_DIR=… cargo test -p dronerefly-library
+/// Adds every log of a folder of one's own: `LIBRARY_LOGS_DIR=… cargo test -p dronerefly-library-local
 /// --release -- --ignored --nocapture real_logs`
 #[test]
 #[ignore = "needs a folder of logs"]
@@ -511,8 +515,8 @@ fn real_logs() {
             }
         };
         let points = flight.track.as_deref().map(|track| {
-            let points = crate::track::decode(track).unwrap().len();
-            assert!((1..=crate::track::MAX_POINTS).contains(&points));
+            let points = dronerefly_library::track::decode(track).unwrap().len();
+            assert!((1..=dronerefly_library::track::MAX_POINTS).contains(&points));
             points
         });
         println!(

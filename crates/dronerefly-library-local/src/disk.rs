@@ -4,9 +4,9 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use dronerefly_import::BoxFuture;
-use dronerefly_library::{FileInfo, Folder, LibraryError};
+use dronerefly_library::LibraryError;
 
-use crate::Result;
+use crate::{FileInfo, Folder, Result};
 
 /// Where files are written until they are whole, on the same disk as their place
 const PARTIAL: &str = "logs/.partial";

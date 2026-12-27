@@ -10,9 +10,8 @@ use super::{
     edit, form_name, key_of, list, now, rows, same, sql, state_name, state_of, Result,
     StoredLibrary,
 };
-use crate::reading::{form_of, Hashes, Reading};
-use crate::{text, typed};
-use crate::{Added, FlightRow, FlightState, Form, LibraryError, NewFlight};
+use dronerefly_library::making::{self, form_of, Hashes, Reading};
+use dronerefly_library::{Added, FlightRow, FlightState, Form, LibraryError, NewFlight};
 
 /// Raised when more, or better, is read of the logs: those read before are to be read again
 const REVISION: i64 = 1;
@@ -70,7 +69,7 @@ impl StoredLibrary {
         let color = new
             .color
             .as_deref()
-            .map(typed::color)
+            .map(making::color)
             .transpose()?
             .flatten();
         let bytes = &new.file.bytes;
@@ -119,7 +118,7 @@ impl StoredLibrary {
                 )
                 .map_err(sql)?;
                 let key = tx.last_insert_rowid();
-                edit::add_tags(tx, key, &typed::tags(&new.tags))?;
+                edit::add_tags(tx, key, &making::tags(&new.tags))?;
                 write_file(tx, key, &path, form, bytes.len(), &hashes.file)?;
                 write_reading(tx, key, &reading)?;
                 Ok(Added::New(list::row(tx, key, self.user())?))
@@ -242,9 +241,9 @@ impl StoredLibrary {
         }
         let start = reading.detail.summary.start.unwrap_or_else(Timestamp::now);
         let year = start.to_zoned_datetime(TimeZone::UTC).year();
-        let name = text::file_name(name);
+        let name = making::file_name(name);
         let hash = &hashes.file;
-        let short = text::with_hash(&name, &hash[..8]);
+        let short = making::with_hash(&name, &hash[..8]);
         for name in [&name, &short] {
             let path = format!("logs/{year}/{name}");
             if self.has_path(&path)? {
@@ -261,7 +260,7 @@ impl StoredLibrary {
             return Ok(path);
         }
         // Nothing else can have the whole hash for its name
-        let path = format!("logs/{year}/{}", text::with_hash(&name, hash));
+        let path = format!("logs/{year}/{}", making::with_hash(&name, hash));
         self.folder().write(&path, bytes).await?;
         Ok(path)
     }

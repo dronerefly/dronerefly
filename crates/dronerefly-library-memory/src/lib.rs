@@ -8,11 +8,10 @@ use dronerefly_flight_log::Keychains;
 use dronerefly_import::{BoxFuture, Source};
 use jiff::Timestamp;
 
-use crate::map::Placed;
-use crate::reading::{form_of, Detail, Hashes, Reading};
-use crate::text::{file_name, fold};
-use crate::typed::{self, Start};
-use crate::{
+use dronerefly_library::making::{
+    self, file_name, fold, form_of, Detail, Hashes, Placed, Reading, Start,
+};
+use dronerefly_library::{
     Added, Edit, Equipment, EquipmentKind, Features, FlightDetail, FlightFile, FlightPage,
     FlightRow, FlightState, Form, Library, LibraryError, LibraryInfo, MapFlight, MapFlights,
     MapView, NewFlight, Page, PersonCount, Query, Readers, Rights, Stats, TagCount,
@@ -98,7 +97,7 @@ impl MemoryLibrary {
     }
 
     async fn add_flight(&self, new: NewFlight) -> Result<Added> {
-        let color = new.color.as_deref().map(typed::color).transpose()?;
+        let color = new.color.as_deref().map(making::color).transpose()?;
         let hashes = Hashes::of(&new.file.bytes);
         let form = form_of(&new.file.bytes);
         let mut reading = None;
@@ -164,7 +163,7 @@ impl Held {
                 name: filled(new.name.map(|name| name.trim().to_owned())),
                 notes: filled(new.notes),
                 color,
-                tags: in_order(typed::tags(&new.tags)),
+                tags: in_order(making::tags(&new.tags)),
                 added_at: Timestamp::from_millisecond(Timestamp::now().as_millisecond()).ok(),
                 own: true,
                 ..FlightRow::default()
@@ -255,10 +254,10 @@ impl Held {
     }
 
     fn edit(&mut self, ids: &[String], edit: &Edit) -> Result<()> {
-        let color = edit.set.color.as_deref().map(typed::color).transpose()?;
-        let start = edit.set.start.as_deref().map(typed::start).transpose()?;
-        let add = typed::tags(&edit.tags.add);
-        let remove = typed::tags(&edit.tags.remove);
+        let color = edit.set.color.as_deref().map(making::color).transpose()?;
+        let start = edit.set.start.as_deref().map(making::start).transpose()?;
+        let add = making::tags(&edit.tags.add);
+        let remove = making::tags(&edit.tags.remove);
         let flights = self.positions(ids)?;
         // All that may refuse it comes before the first change
         if let Some(was) = &edit.was {

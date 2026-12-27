@@ -5,9 +5,8 @@ use std::collections::BTreeSet;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{key_of, kind_name, list, now, same, sql, Result, StoredLibrary};
-use crate::text::fold;
-use crate::typed::{self, Start};
-use crate::{Edit, EquipmentKind, LibraryError};
+use dronerefly_library::making::{self, fold, Start};
+use dronerefly_library::{Edit, EquipmentKind, LibraryError};
 
 impl StoredLibrary {
     pub(super) fn edit_flights(&self, ids: &[String], edit: &Edit) -> Result<()> {
@@ -15,10 +14,10 @@ impl StoredLibrary {
         if !can.edit && !can.edit_own {
             return Err(LibraryError::Forbidden);
         }
-        let color = edit.set.color.as_deref().map(typed::color).transpose()?;
-        let start = edit.set.start.as_deref().map(typed::start).transpose()?;
-        let add = typed::tags(&edit.tags.add);
-        let remove = typed::tags(&edit.tags.remove);
+        let color = edit.set.color.as_deref().map(making::color).transpose()?;
+        let start = edit.set.start.as_deref().map(making::start).transpose()?;
+        let add = making::tags(&edit.tags.add);
+        let remove = making::tags(&edit.tags.remove);
         self.change(|tx| {
             for key in self.keys(tx, ids, can.edit)? {
                 let set = |column: &str, value: Option<&str>| {

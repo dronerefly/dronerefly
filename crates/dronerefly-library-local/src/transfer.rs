@@ -1,13 +1,13 @@
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-use dronerefly_library::{LibraryError, Progress};
+use dronerefly_library::LibraryError;
 
 use crate::backups::copy_synced;
 use crate::disk::{io, sync, sync_folder};
 use crate::{
-    disk, exists, make_empty, remove_database, remove_file, rename, LocalLibrary, Opening, Result,
-    DATABASE, PARTIAL,
+    disk, exists, make_empty, remove_database, remove_file, rename, LocalLibrary, Opening,
+    Progress, Result, DATABASE, PARTIAL,
 };
 
 /// What [`save_copy`] copied

@@ -2,12 +2,13 @@ use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 
 use dronerefly_library::series::{fixture, log};
-use dronerefly_library::{Edit, FlightRow, Folder, Form, Library, NewFlight, Page, Query, TagEdit};
+use dronerefly_library::{Edit, FlightRow, Form, Library, NewFlight, Page, Query, TagEdit};
 use jiff::civil::date;
 use pollster::block_on;
 use tempfile::TempDir;
 
 use super::*;
+use crate::Folder;
 
 fn opening() -> Opening {
     Opening {
@@ -74,14 +75,14 @@ fn tree(root: &Path) -> Vec<String> {
     files
 }
 
-fn check(library: &LocalLibrary) -> dronerefly_library::Check {
+fn check(library: &LocalLibrary) -> crate::Check {
     block_on(library.library().check(&|_, _| true)).unwrap()
 }
 
 /// Nothing missing, damaged nor alone
 fn assert_whole(library: &LocalLibrary) {
     let found = check(library);
-    let whole = dronerefly_library::Check {
+    let whole = crate::Check {
         files: found.files,
         ..Default::default()
     };

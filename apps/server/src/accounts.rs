@@ -6,7 +6,8 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use dronerefly_library::{Actor, Rights};
+use dronerefly_library::Rights;
+use dronerefly_library_local::Actor;
 use jiff::Timestamp;
 use rusqlite::{params, Connection, ErrorCode, OptionalExtension, Row, Transaction};
 

@@ -33,9 +33,10 @@ use dronerefly_flight_log::{
 use dronerefly_flight_views::internal::jobs::{Ended, Jobs};
 use dronerefly_flight_views::internal::widgets::Tone;
 use dronerefly_library::{
-    Added, Bounds, Check, Edit, EquipmentKind, FlightRow, Form, Library, LibraryError, MapFlights,
+    Added, Bounds, Edit, EquipmentKind, FlightRow, Form, Library, LibraryError, MapFlights,
     MapView, NewFlight, Page, Query, Stats, Was, MAX_PAGE,
 };
+use dronerefly_library_local::Check;
 use serde::{Deserialize, Serialize};
 
 pub use bar::{back_button, sidebar_button};

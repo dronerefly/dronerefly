@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use dronerefly_library::{Added, LibraryError, Progress, StoredLibrary};
+use dronerefly_library::{Added, LibraryError};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
@@ -9,7 +9,7 @@ use rusqlite::{Connection, OpenFlags};
 use crate::backups::{copy_synced, Backups};
 use crate::{
     beside, check_database, disk, exists, flush_to_disk, remove_database, rename, sql,
-    LocalLibrary, Opening, Result, BESIDE, DATABASE, PARTIAL,
+    LocalLibrary, Opening, Progress, Result, StoredLibrary, BESIDE, DATABASE, PARTIAL,
 };
 
 /// What [`recover`] did

@@ -2,14 +2,15 @@ use pollster::block_on;
 use rusqlite::Connection;
 
 use super::*;
-use crate::series::{keychains, log, other_log, refly};
-use crate::{Bounds, Fields, MemoryFolder, Sort, StoredLibrary, TagEdit};
+use dronerefly_library::series::{keychains, log, other_log, refly};
+use dronerefly_library::{Bounds, Fields, Sort, TagEdit};
+use dronerefly_library_local::{MemoryFolder, StoredLibrary};
 
 fn library() -> MemoryLibrary {
     MemoryLibrary::new("This session", Readers::default())
 }
 
-crate::library_series!(((), library()));
+dronerefly_library::library_series!(((), library()));
 
 fn name(name: &str) -> Edit {
     let mut edit = Edit::default();
@@ -89,7 +90,7 @@ fn answers(library: &dyn Library, query: &Query) -> impl PartialEq + std::fmt::D
     let lists: Vec<(Vec<FlightRow>, Option<u64>)> = lists;
 
     let mut stats = block_on(library.stats(query)).unwrap();
-    let round = |total: &mut crate::Total| {
+    let round = |total: &mut dronerefly_library::Total| {
         total.time = (total.time * 1e3).round();
         total.distance = (total.distance * 1e3).round();
     };

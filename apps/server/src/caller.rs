@@ -6,7 +6,8 @@ use std::sync::Arc;
 use axum::extract::{FromRequestParts, Path};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, Method};
-use dronerefly_library::{LibraryError, StoredLibrary};
+use dronerefly_library::LibraryError;
+use dronerefly_library_local::StoredLibrary;
 
 use crate::accounts::{Account, Refusal};
 use crate::answer::Failure;

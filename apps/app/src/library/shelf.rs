@@ -824,7 +824,8 @@ impl Shelf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dronerefly_library::{MemoryFolder, Readers, StoredLibrary};
+    use dronerefly_library::Readers;
+    use dronerefly_library_local::{MemoryFolder, StoredLibrary};
 
     fn shelf(count: usize, total: usize) -> Shelf {
         let db = rusqlite::Connection::open_in_memory().unwrap();

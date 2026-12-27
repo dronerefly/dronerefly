@@ -1,0 +1,28 @@
+[package]
+name = "dronerefly-library-memory"
+version = "0.1.0"
+description = "A library of flights that lasts as long as the program"
+authors.workspace = true
+homepage = "https://dronerefly.com"
+repository.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# Until its first release
+publish = false
+
+[dependencies]
+dronerefly-flight-log.workspace = true
+dronerefly-import.workspace = true
+dronerefly-library.workspace = true
+jiff.workspace = true
+serde.workspace = true
+# Numbers read back to the last bit
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+[dev-dependencies]
+dronerefly-library = { workspace = true, features = ["series"] }
+# Both answer the same
+dronerefly-library-local.workspace = true
+pollster.workspace = true
+rusqlite.workspace = true

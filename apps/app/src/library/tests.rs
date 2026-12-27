@@ -1,7 +1,8 @@
 use std::time::{Duration, Instant};
 
 use dronerefly_flight_views::{Palettes, Theme, Units};
-use dronerefly_library::{MemoryFolder, Readers, StoredLibrary};
+use dronerefly_library::Readers;
+use dronerefly_library_local::{MemoryFolder, StoredLibrary};
 use tempfile::TempDir;
 
 use super::*;

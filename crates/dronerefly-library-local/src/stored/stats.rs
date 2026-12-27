@@ -4,7 +4,7 @@ use rusqlite::{params_from_iter, Connection, OptionalExtension, Row};
 
 use super::list::{row, Condition, FROM, TIME};
 use super::{date, rows, sql, Result};
-use crate::{EquipmentTotal, FlightRow, MonthTotal, Query, Records, Stats, Total};
+use dronerefly_library::{EquipmentTotal, FlightRow, MonthTotal, Query, Records, Stats, Total};
 
 /// The columns of a [`Total`]
 fn totals() -> String {

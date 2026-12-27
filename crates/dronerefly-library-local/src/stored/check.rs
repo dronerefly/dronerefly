@@ -8,7 +8,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::list::StoredFile;
 use super::{rows, Result, StoredLibrary};
-use crate::{Added, LibraryError, NewFlight};
+use dronerefly_library::{Added, LibraryError, NewFlight};
 
 /// Told how many files are done, of how many: false stops
 pub type Progress<'a> = &'a (dyn Fn(usize, usize) -> bool + Sync);

@@ -1,14 +1,14 @@
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-use dronerefly_library::{copy_database, LibraryError};
+use dronerefly_library::LibraryError;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use rusqlite::Connection;
 
 use crate::disk::{io, sync};
-use crate::{exists, remove_database, remove_file, rename, sql, Result};
+use crate::{copy_database, exists, remove_database, remove_file, rename, sql, Result};
 
 /// How many days are kept
 const KEPT: usize = 7;
