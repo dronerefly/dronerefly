@@ -11,6 +11,8 @@ use jiff::Timestamp;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, TransactionBehavior};
 
+use crate::reading::Readers;
+use crate::text::fold;
 use crate::{
     Added, Edit, Equipment, EquipmentKind, Features, FlightDetail, FlightPage, FlightState, Folder,
     Form, Library, LibraryError, LibraryInfo, MapFlights, MapView, NewFlight, Page, PersonCount,
@@ -22,17 +24,13 @@ mod check;
 mod edit;
 mod list;
 mod map;
-mod reading;
 mod same;
 mod stats;
 #[cfg(test)]
 mod tests;
-mod text;
 
 pub use check::{Check, FilesHeld, FlightPath, Progress};
 pub use list::StoredFile;
-pub use reading::Readers;
-use text::fold;
 
 type Result<T, E = LibraryError> = std::result::Result<T, E>;
 
@@ -515,16 +513,6 @@ fn damaged(error: impl Display) -> LibraryError {
 /// A list as one value: `IN (SELECT value FROM json_each(?))`
 fn list(values: &[String]) -> String {
     serde_json::Value::from(values).to_string()
-}
-
-/// Tags as they are kept: no space around, none empty, each once
-fn tags(tags: &[String]) -> Vec<String> {
-    let tags = tags
-        .iter()
-        .map(|tag| tag.trim())
-        .filter(|tag| !tag.is_empty());
-    let tags: std::collections::BTreeSet<&str> = tags.collect();
-    tags.into_iter().map(str::to_owned).collect()
 }
 
 fn now() -> i64 {

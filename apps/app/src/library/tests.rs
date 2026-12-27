@@ -93,6 +93,25 @@ fn with(ctx: &egui::Context, logs: &[&str]) -> (TempDir, Libraries) {
     (folder, libraries)
 }
 
+#[test]
+fn the_size_follows_what_is_added() {
+    let ctx = ctx();
+    let (_folder, mut libraries) = with(&ctx, &["v11_spark.txt"]);
+    let measure = |libraries: &mut Libraries| {
+        assert!(!libraries.settings.measured);
+        libraries.act(Action::Measure);
+        settle(libraries);
+        assert!(libraries.settings.measured);
+        libraries.settings.size.unwrap()
+    };
+    let before = measure(&mut libraries);
+    let log = fixture("v8_mavicpro.txt");
+    let more = std::fs::metadata(&log).unwrap().len();
+    libraries.import(vec![log]);
+    settle(&mut libraries);
+    assert!(measure(&mut libraries) >= before + more);
+}
+
 pub fn ids(libraries: &Libraries) -> Vec<String> {
     let rows = &libraries.shelf().unwrap().rows;
     rows.iter().map(|row| row.flight.id.clone()).collect()

@@ -659,6 +659,7 @@ impl Libraries {
             Told::Left(Ok(())) => {
                 self.settings.size = None;
                 self.settings.measuring = false;
+                self.settings.measured = false;
             }
             Told::Left(Err(why)) => {
                 let said = format!("What was kept on this computer couldn't be erased: {why}.");

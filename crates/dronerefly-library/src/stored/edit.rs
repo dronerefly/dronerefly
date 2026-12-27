@@ -2,12 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use jiff::fmt::temporal::Pieces;
-use jiff::Timestamp;
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::text::fold;
 use super::{key_of, kind_name, list, now, same, sql, Result, StoredLibrary};
+use crate::text::fold;
+use crate::typed::{self, Start};
 use crate::{Edit, EquipmentKind, LibraryError};
 
 impl StoredLibrary {
@@ -16,10 +15,10 @@ impl StoredLibrary {
         if !can.edit && !can.edit_own {
             return Err(LibraryError::Forbidden);
         }
-        let color = edit.set.color.as_deref().map(color).transpose()?;
-        let start = edit.set.start.as_deref().map(start).transpose()?;
-        let add = super::tags(&edit.tags.add);
-        let remove = super::tags(&edit.tags.remove);
+        let color = edit.set.color.as_deref().map(typed::color).transpose()?;
+        let start = edit.set.start.as_deref().map(typed::start).transpose()?;
+        let add = typed::tags(&edit.tags.add);
+        let remove = typed::tags(&edit.tags.remove);
         self.change(|tx| {
             for key in self.keys(tx, ids, can.edit)? {
                 let set = |column: &str, value: Option<&str>| {
@@ -204,24 +203,6 @@ pub(super) fn add_tags(db: &Connection, key: i64, tags: &[String]) -> Result<()>
     .map(|_| ())
 }
 
-/// Milliseconds since 1970, and the seconds the local time is ahead of UTC
-type Start = (i64, i32);
-
-/// A start as it is kept, none for an empty one
-fn start(text: &str) -> Result<Option<Start>> {
-    if text.is_empty() {
-        return Ok(None);
-    }
-    let read = || {
-        let at: Timestamp = text.parse().ok()?;
-        let offset = Pieces::parse(text).ok()?.to_numeric_offset();
-        let offset = offset.map_or(0, |offset| offset.seconds());
-        Some((at.as_millisecond(), offset))
-    };
-    let start = read().ok_or_else(|| LibraryError::Other(format!("{text} isn't a date")))?;
-    Ok(Some(start))
-}
-
 /// Writes the start of a flight whose log tells none
 fn set_start(db: &Connection, key: i64, start: Option<Start>) -> Result<()> {
     let told = "SELECT EXISTS (SELECT 1 FROM details
@@ -284,17 +265,4 @@ pub(super) fn write_text(db: &Connection, key: i64) -> Result<()> {
     .and_then(|mut text| text.execute([key]))
     .map_err(sql)
     .map(|_| ())
-}
-
-/// A color as it is kept, none for an empty one: whoever reads it draws with it as it is
-pub(super) fn color(color: &str) -> Result<Option<String>> {
-    if color.is_empty() {
-        return Ok(None);
-    }
-    let digits = color.strip_prefix('#');
-    let valid = digits.is_some_and(|d| d.len() == 6 && d.bytes().all(|b| b.is_ascii_hexdigit()));
-    match valid {
-        true => Ok(Some(color.to_ascii_lowercase())),
-        false => Err(LibraryError::Other(format!("{color} isn't a color"))),
-    }
 }

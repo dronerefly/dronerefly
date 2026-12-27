@@ -322,6 +322,8 @@ pub struct Shown {
     serial: u64,
     size: Option<u64>,
     measuring: bool,
+    /// Nothing changed since the size was asked
+    measured: bool,
     check: Option<Check>,
     name: Option<String>,
     /// That it couldn't be backed up was told
@@ -732,6 +734,7 @@ impl Libraries {
             return;
         };
         shelf.changed = true;
+        self.settings.measured = false;
         self.ask(
             |handle, serial| async move { Done::Facts(serial, facts(&*handle.library).await) },
         );
@@ -1491,6 +1494,7 @@ impl Libraries {
             Action::Adopt(files) => self.adopt(files),
             Action::Measure => {
                 self.settings.measuring = true;
+                self.settings.measured = true;
                 let place = self.kept.places.get(self.kept.current);
                 let folder = place.map(|place| place.path.clone()).unwrap_or_default();
                 self.ask(|handle, serial| async move {

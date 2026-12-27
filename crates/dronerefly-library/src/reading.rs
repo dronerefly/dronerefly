@@ -1,4 +1,4 @@
-//! What is read of a log, for the tables.
+//! What is read of a log, the same for every library that reads them itself.
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
@@ -8,12 +8,10 @@ use dronerefly_flight_log::{
 };
 use dronerefly_import::{KeychainProvider, NoKeychains};
 use dronerefly_model::{LogMeta, Summary};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::{track, FlightState, Form, LibraryError};
-
-/// Raised when more, or better, is read of the logs: those read before are to be read again
-pub const REVISION: i64 = 1;
+use crate::{track, AircraftRef, BatteryRef, FlightRow, FlightState, Form, LibraryError};
 
 /// What reading a log needs beside it
 #[derive(Clone)]
@@ -130,6 +128,49 @@ impl Reading {
 
     pub fn is_ready(&self) -> bool {
         self.state == FlightState::Ready
+    }
+
+    /// What the row of a flight tells of its log
+    pub fn row(&self) -> FlightRow {
+        let (meta, summary) = (&self.detail.meta, &self.detail.summary);
+        let ready = self.is_ready();
+        // Not known, rather than none, of a log that couldn't be read
+        let count = |count: u32| ready.then_some(count);
+        let number = |value: Option<f64>| value.filter(|value| value.is_finite());
+        let start = summary.start.map(|start| start.as_millisecond());
+        let farthest = summary
+            .max_distance_to_home
+            .or(summary.max_distance_to_takeoff);
+        FlightRow {
+            state: self.state,
+            error: self.error.clone(),
+            // To the millisecond, as all the dates of a library
+            start: start.and_then(|start| Timestamp::from_millisecond(start).ok()),
+            utc_offset: meta.utc_offset,
+            duration: ready.then_some(summary.duration),
+            air_time: number(summary.air_time),
+            distance: number(summary.distance_traveled),
+            max_distance: number(farthest),
+            max_height: number(summary.max_height),
+            max_speed: number(summary.max_horizontal_speed),
+            photos: count(summary.photos),
+            videos: count(summary.videos),
+            warnings: count(summary.warnings),
+            takeoff: summary.takeoff_position,
+            track: self.track.clone(),
+            place: meta.address.clone(),
+            aircraft: AircraftRef {
+                model: meta.aircraft.model.clone(),
+                serial: meta.aircraft.serial.clone(),
+            },
+            batteries: (meta.batteries.iter())
+                .map(|battery| BatteryRef {
+                    serial: battery.serial.clone(),
+                    cycles: battery.cycle_count,
+                })
+                .collect(),
+            ..FlightRow::default()
+        }
     }
 }
 

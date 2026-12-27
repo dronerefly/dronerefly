@@ -110,7 +110,7 @@ fn on_server(libraries: &mut Libraries, on: &OnServer, ui: &mut Ui, actions: &mu
         }
         if libraries.shelf().is_some() {
             let shown = &mut libraries.settings;
-            if shown.size.is_none() && !shown.measuring {
+            if !shown.measured && !shown.measuring {
                 actions.push(Action::Measure);
             }
             gap(ui);
@@ -226,7 +226,7 @@ fn open(libraries: &mut Libraries, ui: &mut Ui, actions: &mut Vec<Action>) {
         .as_ref()
         .map(|on_disk| on_disk.backups());
     let shown = &mut libraries.settings;
-    if shown.size.is_none() && !shown.measuring {
+    if !shown.measured && !shown.measuring {
         actions.push(Action::Measure);
     }
 

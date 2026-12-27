@@ -92,6 +92,14 @@ pub fn refly(name: &str) -> NewFlight {
     NewFlight::new(name.replace(".txt", ".refly"), bytes)
 }
 
+/// Another log of the same flight, a little different, as the phone's and the aircraft's
+pub fn other_log(name: &str) -> NewFlight {
+    let mut flight = open(fixture(name), OpenOptions::default()).unwrap();
+    flight.meta.source.sha256 = Some("ab".repeat(32));
+    let bytes = flight.export(Export::new(Format::Refly)).unwrap();
+    NewFlight::new("other.refly", bytes)
+}
+
 async fn add(library: &dyn Library, name: &str) -> FlightRow {
     library.add(log(name)).await.unwrap().row().clone()
 }
@@ -810,7 +818,8 @@ async fn a_deletion_is_for_good(library: &dyn Library) {
     };
     library.edit(id, &edit).await.unwrap();
     library.delete(id).await.unwrap();
-    library.delete(id).await.unwrap();
+    let gone = Err(LibraryError::NotFound(mavic.id.clone()));
+    assert_eq!(library.delete(id).await, gone);
     assert_eq!(ids(&all(library).await), [spark.id.as_str()]);
     assert!(library.tags().await.unwrap().is_empty());
     assert!(library.content(&mavic.id, Form::Log).await.is_err());

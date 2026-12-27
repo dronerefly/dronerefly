@@ -4,8 +4,9 @@ use rusqlite::types::Value;
 use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row};
 use serde_json::Value as Json;
 
-use super::text::fold;
 use super::{damaged, date, list, rows, sql, state_of, Result};
+use crate::text::fold;
+use crate::typed;
 use crate::{
     AircraftRef, BatteryRef, FlightFile, FlightPage, FlightRow, Form, LibraryError, Page, Query,
     Sort, MAX_PAGE,
@@ -47,7 +48,7 @@ impl Condition {
                       WHERE e.kind = 'battery' AND instr(e.text, {word}) > 0))"
             ));
         }
-        let tags = super::tags(&query.tags);
+        let tags = typed::tags(&query.tags);
         if !tags.is_empty() {
             let count = c.bind(tags.len() as i64);
             let tags = c.bind(list(&tags));
@@ -321,7 +322,7 @@ pub fn files(db: &Connection, key: i64) -> Result<Vec<StoredFile>> {
 }
 
 /// What is kept for the panel of a flight, none when it couldn't be read
-pub fn detail(db: &Connection, key: i64) -> Result<Option<super::reading::Detail>> {
+pub fn detail(db: &Connection, key: i64) -> Result<Option<crate::reading::Detail>> {
     let detail = db
         .prepare_cached("SELECT detail FROM details WHERE flight = ?1")
         .and_then(|mut detail| {

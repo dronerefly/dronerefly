@@ -1,5 +1,6 @@
 //! Libraries of flights: the trait [`Library`], the same for one on this computer and one on a
-//! server, and [`StoredLibrary`], kept in an SQLite database with its logs beside.
+//! server, [`StoredLibrary`], kept in an SQLite database with its logs beside, and
+//! [`MemoryLibrary`], which lasts as long as the program.
 //!
 //! A library tells what it has ([`Features`]) and what its user can do ([`Rights`]): an interface
 //! asks these, and never what kind of library it is.
@@ -12,11 +13,15 @@ mod flight;
 mod folder;
 mod info;
 mod map;
+mod memory;
 mod query;
+mod reading;
 mod stats;
 #[cfg(not(target_arch = "wasm32"))]
 mod stored;
+mod text;
 pub mod track;
+mod typed;
 pub mod wire;
 
 #[cfg(all(any(test, feature = "series"), not(target_arch = "wasm32")))]
@@ -28,12 +33,14 @@ pub use flight::{AircraftRef, BatteryRef, FlightDetail, FlightFile, FlightRow, F
 pub use folder::{FileInfo, Folder, MemoryFolder};
 pub use info::{Features, LibraryInfo, Rights};
 pub use map::{MapCluster, MapFlight, MapFlights, MapView, MAX_TRACKS};
+pub use memory::MemoryLibrary;
 pub use query::{Bounds, FlightPage, Page, PersonCount, Query, Sort, TagCount, MAX_PAGE};
+pub use reading::Readers;
 pub use stats::{EquipmentTotal, MonthTotal, Records, Stats, Total};
 #[cfg(not(target_arch = "wasm32"))]
 pub use stored::{
-    copy_database, database_error, Actor, Check, FilesHeld, FlightPath, Progress, Readers,
-    StoredFile, StoredLibrary,
+    copy_database, database_error, Actor, Check, FilesHeld, FlightPath, Progress, StoredFile,
+    StoredLibrary,
 };
 
 /// A library of flights. A change is whole or not at all, and can be sent again with the same

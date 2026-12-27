@@ -6,12 +6,16 @@ use jiff::Timestamp;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use super::list::StoredFile;
-use super::reading::{Hashes, Reading, REVISION};
 use super::{
-    edit, form_name, key_of, list, now, rows, same, sql, state_name, state_of, text, Result,
+    edit, form_name, key_of, list, now, rows, same, sql, state_name, state_of, Result,
     StoredLibrary,
 };
+use crate::reading::{form_of, Hashes, Reading};
+use crate::{text, typed};
 use crate::{Added, FlightRow, FlightState, Form, LibraryError, NewFlight};
+
+/// Raised when more, or better, is read of the logs: those read before are to be read again
+const REVISION: i64 = 1;
 
 /// A flight already in the library
 struct Known {
@@ -63,7 +67,12 @@ impl StoredLibrary {
         if !self.actor.can.add {
             return Err(LibraryError::Forbidden);
         }
-        let color = new.color.as_deref().map(edit::color).transpose()?.flatten();
+        let color = new
+            .color
+            .as_deref()
+            .map(typed::color)
+            .transpose()?
+            .flatten();
         let bytes = &new.file.bytes;
         let hashes = Hashes::of(bytes);
         let id = hashes.id();
@@ -73,7 +82,7 @@ impl StoredLibrary {
         };
 
         // Read before the lock: it is the long part, and others may add meanwhile
-        let form = super::reading::form_of(bytes);
+        let form = form_of(bytes);
         let known = Known::of(&self.db(), id)?;
         let reading = match known {
             Some(known) if known.has_read(form) => None,
@@ -110,7 +119,7 @@ impl StoredLibrary {
                 )
                 .map_err(sql)?;
                 let key = tx.last_insert_rowid();
-                edit::add_tags(tx, key, &super::tags(&new.tags))?;
+                edit::add_tags(tx, key, &typed::tags(&new.tags))?;
                 write_file(tx, key, &path, form, bytes.len(), &hashes.file)?;
                 write_reading(tx, key, &reading)?;
                 Ok(Added::New(list::row(tx, key, self.user())?))
@@ -296,15 +305,8 @@ fn write_file(
 /// Writes what was read of a flight, in place of what was read before
 fn write_reading(tx: &Transaction, key: i64, reading: &Reading) -> Result<()> {
     let before = same::Moment::of(tx, key)?;
-    let Reading { state, error, .. } = reading;
-    let (meta, summary) = (&reading.detail.meta, &reading.detail.summary);
-    let ready = reading.is_ready();
-    let [latitude, longitude] = summary
-        .takeoff_position
-        .map_or([None; 2], |at| at.map(Some));
-    // Not known, rather than none, of a log that couldn't be read
-    let count = |count: u32| ready.then_some(count);
-    let number = |value: Option<f64>| value.filter(|value| value.is_finite());
+    let read = reading.row();
+    let [latitude, longitude] = read.takeoff.map_or([None; 2], |at| at.map(Some));
     tx.execute(
         "INSERT OR REPLACE INTO readings (flight, importer, state, error, start, utc_offset,
              duration, air_time, distance, max_distance, max_height, max_speed,
@@ -313,24 +315,24 @@ fn write_reading(tx: &Transaction, key: i64, reading: &Reading) -> Result<()> {
         params![
             key,
             REVISION,
-            state_name(*state),
-            error,
-            summary.start.map(|start| start.as_millisecond()),
-            meta.utc_offset,
-            ready.then_some(summary.duration),
-            number(summary.air_time),
-            number(summary.distance_traveled),
-            number(summary.max_distance_to_home.or(summary.max_distance_to_takeoff)),
-            number(summary.max_height),
-            number(summary.max_horizontal_speed),
-            count(summary.photos),
-            count(summary.videos),
-            count(summary.warnings),
+            state_name(read.state),
+            read.error,
+            read.start.map(|start| start.as_millisecond()),
+            read.utc_offset,
+            read.duration,
+            read.air_time,
+            read.distance,
+            read.max_distance,
+            read.max_height,
+            read.max_speed,
+            read.photos,
+            read.videos,
+            read.warnings,
             latitude,
             longitude,
-            meta.address,
-            meta.aircraft.model,
-            meta.aircraft.serial,
+            read.place,
+            read.aircraft.model,
+            read.aircraft.serial,
         ],
     )
     .map_err(sql)?;
@@ -338,21 +340,21 @@ fn write_reading(tx: &Transaction, key: i64, reading: &Reading) -> Result<()> {
         tx.execute(&format!("DELETE FROM {table} WHERE flight = ?1"), [key])
             .map_err(sql)?;
     }
-    for (slot, battery) in meta.batteries.iter().enumerate() {
+    for (slot, battery) in read.batteries.iter().enumerate() {
         tx.execute(
             "INSERT INTO batteries (flight, slot, serial, cycles) VALUES (?1, ?2, ?3, ?4)",
-            params![key, slot as i64, battery.serial, battery.cycle_count],
+            params![key, slot as i64, battery.serial, battery.cycles],
         )
         .map_err(sql)?;
     }
-    if let Some(track) = &reading.track {
+    if let Some(track) = &read.track {
         tx.execute(
             "INSERT INTO tracks (flight, points) VALUES (?1, ?2)",
             params![key, track],
         )
         .map_err(sql)?;
     }
-    if ready {
+    if reading.is_ready() {
         tx.execute(
             "INSERT INTO details (flight, detail) VALUES (?1, ?2)",
             params![key, json(&reading.detail)?],

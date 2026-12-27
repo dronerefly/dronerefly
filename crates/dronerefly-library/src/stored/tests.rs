@@ -5,7 +5,7 @@ use dronerefly_import::KeychainProvider;
 use pollster::block_on;
 
 use super::*;
-use crate::series::{fixture, keychains, log};
+use crate::series::{fixture, keychains, log, other_log};
 use crate::{FileInfo, FlightRow, MemoryFolder, Sort};
 
 fn library() -> StoredLibrary {
@@ -206,12 +206,7 @@ fn a_flight_is_read_from_its_flight_file_when_its_log_cant_be() {
 fn two_logs_of_one_flight_are_shown_once_and_nothing_written_is_hidden() {
     let library = library();
     let first = add(&library, log("v11_spark.txt"));
-    // The flight again, from a log a little different
-    let mut flight = dronerefly_flight_log::open(fixture("v11_spark.txt"), Default::default());
-    let source = &mut flight.as_mut().unwrap().meta.source;
-    source.sha256 = Some("ab".repeat(32));
-    let file = flight.unwrap().export(Format::Refly);
-    let second = add(&library, NewFlight::new("other.refly", file.unwrap()));
+    let second = add(&library, other_log("v11_spark.txt"));
     assert_ne!(first.id, second.id);
     let (first, second) = ([first.id], [second.id]);
 
