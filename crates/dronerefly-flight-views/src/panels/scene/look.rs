@@ -45,13 +45,25 @@ pub(super) fn sun(flight: &Flight, playhead: f64) -> Option<Sun> {
 pub(super) fn light(lighting: Lighting, flight: Option<&Flight>, playhead: f64) -> Light {
     let sun = flight.and_then(|flight| sun(flight, playhead));
     let time = match lighting {
-        Lighting::Auto => return sun.map_or_else(Light::default, Light::under),
+        // The theme isn't known here: see [`themed`]
+        Lighting::Auto | Lighting::Theme => {
+            return sun.map_or_else(Light::default, Light::under);
+        }
         Lighting::Dawn => TimeOfDay::Dawn,
         Lighting::Day => TimeOfDay::Day,
         Lighting::Dusk => TimeOfDay::Dusk,
         Lighting::Night => TimeOfDay::Night,
     };
     Light::of(time, sun)
+}
+
+/// The light of a theme: of the night in a dark one, else of the day
+pub(super) fn themed(dark: bool) -> Light {
+    let time = match dark {
+        true => TimeOfDay::Night,
+        false => TimeOfDay::Day,
+    };
+    Light::of(time, None)
 }
 
 /// The flight's track: cased, faint where the land or a building hides it, over a curtain

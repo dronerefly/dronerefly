@@ -15,7 +15,7 @@ use crate::photos::{Photos, Shot, Taken};
 use crate::pose::Pose;
 
 /// The opacity of the aircraft as a ghost
-const GHOST_OPACITY: f32 = 0.45;
+const GHOST_OPACITY: f32 = 0.75;
 /// The opacity of a photo's pinhole, but for the last photo taken
 const PHOTO_OPACITY: f32 = 0.45;
 /// Meters over the land from which the aircraft has a stem down to it

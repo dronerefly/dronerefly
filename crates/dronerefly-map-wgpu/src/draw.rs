@@ -36,7 +36,7 @@ const NEAR_OF_HEIGHT: f32 = 0.5;
 const CROWNS: [u8; 4] = [0x6f, 0x8a, 0x58, 0xff];
 
 /// How pale a ghost is, from 0 in its colors to 1 gray
-const GHOST_PALE: f32 = 0.6;
+const GHOST_PALE: f32 = 0.3;
 
 /// The nearest plane of a frame's view, in meters from the eye: the camera's, by how far it
 /// looks, or nearer for an eye close to the land. A pilot's eyes look at an aircraft hundreds

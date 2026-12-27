@@ -7,8 +7,7 @@
 use dronerefly_map::geo::{mercator, mercator_inverse, Local};
 use dronerefly_map::vector::style::Palette;
 use dronerefly_map::{
-    Drag, Drawn, Light, OrbitCamera, Projection, Projector, Servers, TimeOfDay, View, Viewpoint,
-    Viewport,
+    Drag, Drawn, OrbitCamera, Projection, Projector, Servers, View, Viewpoint, Viewport,
 };
 use egui::{
     vec2, Align2, Color32, CornerRadius, CursorIcon, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2,
@@ -198,11 +197,7 @@ impl FlightsMap {
             true => Palette::Dark,
             false => Palette::Light,
         }));
-        let light = match map && dark {
-            true => Light::of(TimeOfDay::Night, None),
-            false => Light::default(),
-        };
-        let mut style = look::style(light, false, false, false);
+        let mut style = look::style(look::themed(map && dark), false, false, false);
         if !map {
             style.sky = Some(look::sky(viewport.scale));
         }

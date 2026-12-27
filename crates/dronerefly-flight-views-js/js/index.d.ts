@@ -197,8 +197,9 @@ export interface MapOptions {
   /** "globe" by default */
   projection?: "globe" | "flat";
   /** The scene's light: "auto" by default, as the sun was where and when the flight was at the playhead,
-   * from night through dawn to day and dusk; by day for a flight without its date or place. Or an hour. */
-  lighting?: "auto" | "dawn" | "day" | "dusk" | "night";
+   * from night through dawn to day and dusk; by day for a flight without its date or place. "theme"
+   * is the day in a light theme and the night in a dark one. Or an hour. */
+  lighting?: "auto" | "theme" | "dawn" | "day" | "dusk" | "night";
   /** The 3D camera's tilt, in degrees down from the horizon: low to see the horizon, 90 straight down.
    * Null by default, as fitted to the flight; the user still tilts it with a drag. */
   tilt?: number | null;
@@ -232,7 +233,7 @@ export type MapScene = {
   buildings?: boolean;
   /** Drawn on the walls of the buildings in 3D, some lit at night. True by default. */
   windows?: boolean;
-  /** Cast by the buildings in 3D, by the light of `lighting`: to turn off on small devices */
+  /** Cast by the buildings in 3D, by the light of the scene: to turn off on small devices */
   shadows?: boolean;
   /** In 3D, from `tiles.trees`: to turn off on small devices. True by default. */
   trees?: boolean;

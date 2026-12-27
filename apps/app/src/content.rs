@@ -44,7 +44,7 @@ pub struct State {
     pub map_basemap: Basemap,
     /// How the map draws the world far out: on the globe, or flat at every zoom
     pub map_projection: Projection,
-    /// The light of the map's scene: of the flight's hour, or of one chosen
+    /// The light of the map's scene: of the flight's hour, of the theme, or of an hour chosen
     pub map_lighting: Lighting,
     /// The windows on the buildings of the map
     pub map_windows: bool,

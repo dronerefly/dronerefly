@@ -12,10 +12,8 @@ use egui::{
 
 use super::values::{self, MapValue};
 use super::TileServer;
-use super::{
-    hud, ramp, Basemap, ColorBy, Lighting, MapCamera, MapControls, MapView, Projection, Shown,
-};
-use crate::panels::{sticks, NO_DATA};
+use super::{hud, ramp, Basemap, ColorBy, Lighting, MapCamera, MapControls, MapView, Shown};
+use crate::panels::sticks;
 use crate::theme;
 use crate::ui::icons::{self, Icon};
 use crate::ui::widgets;
@@ -963,19 +961,6 @@ fn layers(ui: &mut Ui, view: &mut MapView, stacked: &[Control], present: &Presen
         }
     }
     {
-        let labels = Projection::ALL.map(Projection::label);
-        let selected = Projection::ALL
-            .iter()
-            .position(|&p| p == view.scene.projection())
-            .unwrap_or(0);
-        let picked = line(ui, "World", &font, |ui| {
-            widgets::segmented_sized(ui, &labels, selected, 12.0, widgets::COMPACT_HEIGHT)
-        });
-        if let Some(index) = picked {
-            view.scene.set_projection(Projection::ALL[index]);
-        }
-    }
-    {
         let labels = Lighting::ALL.map(Lighting::label);
         let selected = Lighting::ALL
             .iter()
@@ -1026,19 +1011,9 @@ fn layers(ui: &mut Ui, view: &mut MapView, stacked: &[Control], present: &Presen
     let switch = |ui: &mut Ui, label: &str, on: bool| {
         line(ui, label, &font, |ui| widgets::switch(ui, on, label, 16.0))
     };
-    // That of what this flight may not have: faded then, as the view set it, and left alone
-    let switch_of = |ui: &mut Ui, label: &str, on: bool, present: bool| {
-        if present {
-            return switch(ui, label, on);
-        }
-        let row = ui
-            .add_enabled_ui(false, |ui| switch(ui, label, on))
-            .response;
-        let id = ui.scope_id().with((label, "no data"));
-        ui.interact(row.rect, id, Sense::hover())
-            .on_hover_text(NO_DATA);
-        false
-    };
+    // That of what this flight may not have: left out then, and as the view set it
+    let switch_of =
+        |ui: &mut Ui, label: &str, on: bool, present: bool| present && switch(ui, label, on);
     // In the scene, at their places
     heading(ui, "Scene", false);
     if switch(ui, "Buildings", view.scene.shows_buildings()) {

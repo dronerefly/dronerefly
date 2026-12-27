@@ -278,7 +278,7 @@ impl From<dronerefly_map::Projection> for Projection {
 }
 
 /// The light of the scene: of the hour of the flight, where the sun was where and when it
-/// flew, or of an hour chosen
+/// flew, of the theme, or of an hour chosen. A map is dark at night, and light else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Lighting {
@@ -286,6 +286,8 @@ pub enum Lighting {
     /// rose or set; by day without a flight, or one without its date or place
     #[default]
     Auto,
+    /// Of the theme around the map: by day in a light one, at night in a dark one
+    Theme,
     Dawn,
     Day,
     Dusk,
@@ -293,8 +295,9 @@ pub enum Lighting {
 }
 
 impl Lighting {
-    pub const ALL: [Lighting; 5] = [
+    pub const ALL: [Lighting; 6] = [
         Lighting::Auto,
+        Lighting::Theme,
         Lighting::Dawn,
         Lighting::Day,
         Lighting::Dusk,
@@ -304,6 +307,7 @@ impl Lighting {
     pub fn label(self) -> &'static str {
         match self {
             Lighting::Auto => "Flight time",
+            Lighting::Theme => "Theme",
             Lighting::Dawn => "Dawn",
             Lighting::Day => "Day",
             Lighting::Dusk => "Dusk",
@@ -1032,8 +1036,9 @@ pub fn ui(
         view.track = Some(Track::new(flight, ground, view.color_by));
     }
     let rect = ui.available_rect_before_wrap();
-    // In the theme of the land rather than of the window: light over a map by day, dark over
-    // the imagery and by night
+    // In the theme of the land rather than of the window: light over a light map, dark over the
+    // imagery and a dark map. The window's is told first, for the light that follows it.
+    view.scene.set_dark(theme::palette().dark);
     let land = if view.scene.light_land() {
         egui::Theme::Light
     } else {

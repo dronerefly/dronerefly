@@ -91,7 +91,7 @@ pub fn state(mut state: State) -> State {
             dronerefly_flight_views::Basemap::Satellite
         };
     }
-    // The light of the scene: auto, dawn, day, dusk or night
+    // The light of the scene: auto, theme, dawn, day, dusk or night
     if let Some(lighting) = var_os("VIEWER_LIGHTING").and_then(|l| l.into_string().ok()) {
         use dronerefly_flight_views::Lighting;
         state.map_lighting = Lighting::ALL

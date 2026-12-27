@@ -122,8 +122,10 @@ pub struct SceneView {
     sunk_shots: [Option<Sunk>; 2],
     /// The flight's models, in the theme's colors they were made in
     models: Look,
-    /// The light the user chose, and the light it gave in the last frame
+    /// The light the user chose
     lighting: Lighting,
+    /// Whether the theme around the map is dark
+    dark: bool,
     /// Whether the walls of the buildings have windows
     windows: bool,
     /// The shadows the buildings cast and the trees, as chosen, and whether the host leaves them
@@ -131,6 +133,7 @@ pub struct SceneView {
     shadows: bool,
     trees: bool,
     simple: bool,
+    /// The light of the last frame
     light: Light,
 }
 
@@ -165,6 +168,7 @@ impl SceneView {
             models: Look::new(look::colors(), Airframe::Quad),
             curtained: 1.0,
             lighting: Lighting::default(),
+            dark: false,
             windows: true,
             shadows: true,
             trees: true,
@@ -185,6 +189,11 @@ impl SceneView {
     pub(super) fn set_basemap(&mut self, basemap: Basemap) {
         self.basemap = basemap;
         self.paint();
+    }
+
+    /// Whether the theme around the map is dark, for the light that follows it
+    pub(super) fn set_dark(&mut self, dark: bool) {
+        self.dark = dark;
     }
 
     /// The light of the scene
@@ -234,10 +243,22 @@ impl SceneView {
         self.simple = simple;
     }
 
-    /// Whether the land is light: a map by day. The imagery is dark and busy, and so is a map
-    /// at night.
+    /// Whether the land is light: a map in a light theme, or not at night. The imagery is dark and
+    /// busy.
     pub(super) fn light_land(&self) -> bool {
-        self.basemap == Basemap::Map && self.light.night < 0.5
+        self.basemap == Basemap::Map
+            && match self.lighting {
+                Lighting::Theme => !self.dark,
+                _ => self.light.night < 0.5,
+            }
+    }
+
+    /// The light of the scene at a time of the flight
+    fn light_at(&self, flight: Option<&Flight>, playhead: f64) -> Light {
+        match self.lighting {
+            Lighting::Theme => look::themed(self.dark),
+            lighting => look::light(lighting, flight, playhead),
+        }
     }
 
     /// The land as its basemap says, a map in the palette of the light: dark at night
@@ -731,7 +752,7 @@ fn draw(
     // where it changed. The aircraft's own camera is where the aircraft was, only raised onto
     // the land. Over the imagery, the land seen from the air under its sky; from far, the globe
     // in black space among the stars, its air a band around it
-    view.light = look::light(view.lighting, input.flight.map(|f| &**f), input.playhead);
+    view.light = view.light_at(input.flight.map(|f| &**f), input.playhead);
     view.paint();
     let map = view.map.painted();
     let mut style = look::style(
@@ -1004,11 +1025,40 @@ impl egui_wgpu::CallbackTrait for SceneCallback {
 #[cfg(test)]
 mod tests {
     use dronerefly_map::view::TILT;
+    use dronerefly_map::TimeOfDay;
 
     use super::*;
 
     fn view() -> SceneView {
         SceneView::new(&egui::Context::default(), None, None, None, None)
+    }
+
+    #[test]
+    fn the_light_follows_the_theme_or_the_hour_chosen_on_both_basemaps() {
+        let mut view = view();
+        let light = |view: &SceneView| view.light_at(None, 0.0);
+        let of = |time| Light::of(time, None);
+        for basemap in [Basemap::Satellite, Basemap::Map] {
+            view.set_basemap(basemap);
+            for dark in [true, false] {
+                view.set_dark(dark);
+                view.set_lighting(Lighting::Theme);
+                let themed = if dark {
+                    TimeOfDay::Night
+                } else {
+                    TimeOfDay::Day
+                };
+                assert_eq!(light(&view), of(themed));
+                // The imagery is dark in any light
+                assert_eq!(view.light_land(), !dark && basemap == Basemap::Map);
+
+                view.set_lighting(Lighting::Dusk);
+                assert_eq!(light(&view), of(TimeOfDay::Dusk));
+                // By day without a flight, whatever the theme
+                view.set_lighting(Lighting::Auto);
+                assert_eq!(light(&view), of(TimeOfDay::Day));
+            }
+        }
     }
 
     #[test]
