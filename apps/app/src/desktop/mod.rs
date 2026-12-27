@@ -352,13 +352,23 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&Flight>) {
             if flight.is_some() {
                 let chosen = widgets::submenu_row(ui, Some(Icon::Export), "Export", |ui| {
                     ui.set_width(280.0);
-                    Format::ALL.into_iter().find(|format| {
-                        widgets::menu_row(ui, None, format.title(), Some(format.detail()), false)
-                            .clicked()
-                    })
+                    let row = |ui: &mut Ui, label: &str, detail: &str| {
+                        widgets::menu_row(ui, None, label, Some(detail), false).clicked()
+                    };
+                    // On the web, the user has just given it
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        if row(ui, "Original log", "As it was imported") {
+                            return Some(MenuAction::ExportLog);
+                        }
+                        widgets::menu_separator(ui);
+                    }
+                    let mut formats = Format::ALL.into_iter();
+                    let format = formats.find(|format| row(ui, format.title(), format.detail()));
+                    format.map(MenuAction::Export)
                 });
-                if let Some(format) = chosen.flatten() {
-                    action = Some(MenuAction::Export(format));
+                if let Some(chosen) = chosen.flatten() {
+                    action = Some(chosen);
                 }
             }
             widgets::menu_separator(ui);
@@ -380,6 +390,8 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&Flight>) {
         Some(MenuAction::Open) => app.pick(),
         #[cfg(target_arch = "wasm32")]
         Some(MenuAction::OpenUrl) => app.open_url.show(),
+        #[cfg(not(target_arch = "wasm32"))]
+        Some(MenuAction::ExportLog) => app.export_log(),
         Some(MenuAction::Export(format)) => app.export(format),
         Some(MenuAction::Settings) => app.open_settings(),
         Some(MenuAction::About) => app.about.open = true,
@@ -393,6 +405,8 @@ enum MenuAction {
     Open,
     #[cfg(target_arch = "wasm32")]
     OpenUrl,
+    #[cfg(not(target_arch = "wasm32"))]
+    ExportLog,
     Export(Format),
     Settings,
 }

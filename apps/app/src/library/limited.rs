@@ -4,8 +4,8 @@
 use dronerefly_flight_log::Source;
 use dronerefly_library::{
     Added, Edit, Equipment, EquipmentKind, Features, FlightDetail, FlightPage, Form, Library,
-    LibraryError, LibraryInfo, MapFlights, MapView, NewFlight, Page, Query, Rights, Stats,
-    TagCount,
+    LibraryError, LibraryInfo, MapFlights, MapView, NewFlight, Page, PersonCount, Query, Rights,
+    Stats, TagCount,
 };
 use std::future::Future;
 use std::pin::Pin;
@@ -41,6 +41,9 @@ impl Library for Limited {
     }
     fn tags(&self) -> Answer<'_, Vec<TagCount>> {
         self.of.tags()
+    }
+    fn people(&self) -> Answer<'_, Vec<PersonCount>> {
+        self.of.people()
     }
     fn stats<'a>(&'a self, query: &'a Query) -> Answer<'a, Stats> {
         self.of.stats(query)

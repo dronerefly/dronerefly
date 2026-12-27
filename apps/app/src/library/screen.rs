@@ -2,12 +2,13 @@
 //! one chosen; and beside the player, the flights alone.
 
 use dronerefly_flight_views::internal::{
-    icons::Icon,
+    icons::{self, Icon},
     theme,
     widgets::{self, Kind},
 };
 use dronerefly_flight_views::Units;
 use dronerefly_library::{EquipmentKind, FlightRow, LibraryError};
+use dronerefly_library_remote::Away;
 use dronerefly_model::Quantity;
 use egui::{
     Align, CornerRadius, FontId, Frame, Layout, Rect, RichText, Stroke, Ui, UiBuilder, Vec2,
@@ -105,25 +106,123 @@ pub fn ui(libraries: &mut Libraries, look: Look, ui: &mut Ui) -> Vec<Action> {
     let line = Stroke::new(1.0, theme::line());
     ui.painter().vline(side.right(), rect.y_range(), line);
     let top = side.shrink(8.0);
-    let top = top.with_max_y(top.top() + bar::SWITCH);
+    let top = top.with_max_y(top.top() + bar::HEADER);
+    // From side to side: what is under it is in the library
+    ui.painter().hline(side.x_range(), top.bottom() + 8.0, line);
     let mut name = ui.new_child(UiBuilder::new().id_salt("library name").max_rect(top));
     actions.extend(bar::switch(libraries, &mut name));
     let mut rest = ui.new_child(UiBuilder::new().id_salt("library rest").max_rect(rest));
+    let host = libraries.server().map(|server| server.host.clone());
     match &mut libraries.state {
-        State::Open(shelf) if shelf.facts.info.is_some() => match shelf.is_empty() {
-            true => empty(&mut rest, shelf.can().add, &mut actions),
+        State::Open(shelf) if shelf.facts.info.is_some() => match shelf.is_empty()
+            && !shelf.query.trash
+        {
+            true => {
+                empty(&mut rest, shelf, host.as_deref(), &mut actions);
+                // As with flights, at 0: nothing moves once the first ones are there
+                filters(shelf, look, side, ui, &mut actions);
+                let caught =
+                    Rect::from_x_y_ranges(side.right() - 3.0..=side.right() + 3.0, rect.y_range());
+                let widths = &mut libraries.kept.widths;
+                if widths.edge(Part::Filters, caught, |x| x - rect.left(), ui) {
+                    actions.push(Action::KeepWidths);
+                }
+            }
             false => {
                 let kept = &mut libraries.kept;
                 let shown = (shelf.view(kept.view), &mut libraries.atlas);
+                if let (Some(away), Some(host)) = (shelf.away(), &host) {
+                    // Over the flights, at the right of the filters
+                    let builder = UiBuilder::new().id_salt("library away");
+                    let place = rect.with_min_x(rect.left() + left);
+                    let place = place.with_max_y(rect.top() + AWAY);
+                    let mut top = ui.new_child(builder.max_rect(place));
+                    self::away(&mut top, away, host, &mut actions);
+                }
                 whole(shelf, &mut kept.widths, shown, look, ui, &mut actions);
             }
         },
-        State::Closed(error, backups) => {
-            closed(&mut rest, error, backups, &libraries.kept, &mut actions);
-        }
+        State::Closed(error, backups) => match &host {
+            Some(host) => lost(&mut rest, error, host, &libraries.kept, &mut actions),
+            None => closed(&mut rest, error, backups, &libraries.kept, &mut actions),
+        },
         _ => {}
     }
     actions
+}
+
+/// The height of what is said while the server can't be reached
+const AWAY: f32 = 40.0;
+
+/// The server can't be reached: how old what is shown is
+fn away(ui: &mut Ui, away: Away, host: &str, actions: &mut Vec<Action>) {
+    let rect = ui.max_rect();
+    let line = Stroke::new(1.0, theme::line());
+    // Round as the corner of the panel it is in
+    let radius = CornerRadius {
+        ne: theme::PANEL_RADIUS - 1,
+        ..CornerRadius::ZERO
+    };
+    ui.painter().rect_filled(rect, radius, theme::wash_hover());
+    ui.painter().hline(rect.x_range(), rect.bottom(), line);
+    let icon = Rect::from_center_size(rect.left_center() + Vec2::new(23.0, 0.0), Vec2::splat(15.0));
+    icons::paint(ui.painter(), icon, Icon::CloudOff, theme::warning());
+    let button = "Try again";
+    let mut right = rect.shrink2(Vec2::new(8.0, 0.0));
+    right.min.x = right.max.x - 100.0;
+    let builder = UiBuilder::new().max_rect(right);
+    let builder = builder.layout(Layout::right_to_left(Align::Center));
+    if widgets::button(&mut ui.new_child(builder), Kind::Quiet, None, button).clicked() {
+        actions.push(Action::TryAgain);
+    }
+    let seen = away.seen.map_or(String::new(), |seen| {
+        format!(" This is the library as of {}.", when(seen))
+    });
+    let said = format!("Can't reach {host}.{seen} Nothing can be changed for now.");
+    let at = egui::pos2(icon.right() + 9.0, rect.center().y);
+    let room = right.left() - 8.0 - at.x;
+    nav::text(
+        ui.painter(),
+        at,
+        room,
+        &said,
+        theme::body(13.0),
+        theme::ink(),
+    );
+}
+
+/// "today, 14:32", "Dec 24, 2026, 09:10"
+fn when(at: jiff::Timestamp) -> String {
+    let now = ZonedDateTime::now();
+    let at = at.to_zoned_datetime(now.time_zone().clone());
+    let time = at.strftime("%H:%M");
+    match at.date() == now.date() {
+        true => format!("today, {time}"),
+        false => format!("{}, {time}", day(&at, true)),
+    }
+}
+
+/// A part of the screen, that nothing in it goes out of
+fn part(ui: &mut Ui, rect: Rect, name: &str) -> Ui {
+    let builder = UiBuilder::new().id_salt(name).max_rect(rect);
+    let mut ui = ui.new_child(builder.layout(Layout::top_down(Align::Min)));
+    ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+    ui
+}
+
+/// At the left, under the name of the library: its places and its filters, over the import
+fn filters(shelf: &mut Shelf, look: Look, side: Rect, ui: &mut Ui, actions: &mut Vec<Action>) {
+    let mut filters = side.with_min_y(side.top() + 16.0 + bar::HEADER);
+    if shelf.can().add {
+        // Always at the bottom, the filters scroll over it
+        let place = filters.shrink(8.0);
+        let place = place.with_min_y(place.bottom() - theme::CONTROL_HEIGHT);
+        filters.max.y = place.top() - 8.0;
+        let line = Stroke::new(1.0, theme::line());
+        ui.painter().hline(side.x_range(), filters.bottom(), line);
+        bar::import(&mut part(ui, place, "import"), actions);
+    }
+    nav::ui(shelf, look, &mut part(ui, filters, "filters"), actions);
 }
 
 /// The filters, then the list or the map with the flight chosen, or the overview alone
@@ -138,34 +237,22 @@ fn whole(
     let rect = ui.available_rect_before_wrap();
     let (left, right) = widths.library(rect.width());
     let (side, rest) = rect.split_left_right_at_x(rect.left() + left);
+    let rest = match shelf.away() {
+        Some(_) => rest.with_min_y(rest.top() + AWAY),
+        None => rest,
+    };
     let overview = view == LibraryView::Overview;
     let right = if overview { 0.0 } else { right };
     let (middle, end) = rest.split_left_right_at_x(rest.right() - right);
     let line = Stroke::new(1.0, theme::line());
     if !overview {
-        ui.painter().vline(end.left(), rect.y_range(), line);
+        ui.painter().vline(end.left(), end.y_range(), line);
     }
-    let part = |ui: &mut Ui, rect: Rect, name: &str| {
-        let builder = UiBuilder::new().id_salt(name).max_rect(rect);
-        let mut ui = ui.new_child(builder.layout(Layout::top_down(Align::Min)));
-        ui.set_clip_rect(rect.intersect(ui.clip_rect()));
-        ui
-    };
     // Not under a dialog, nor the settings
     if ui.memory(|m| m.top_modal_layer().is_none()) {
         list::keys(shelf, view, ui, actions);
     }
-    // Under the name of the library
-    let mut filters = side.with_min_y(side.top() + 8.0 + bar::SWITCH);
-    if shelf.can().add {
-        // Always at the bottom, the filters scroll over it
-        let place = filters.shrink(8.0);
-        let place = place.with_min_y(place.bottom() - theme::CONTROL_HEIGHT);
-        filters.max.y = place.top() - 8.0;
-        ui.painter().hline(side.x_range(), filters.bottom(), line);
-        bar::import(&mut part(ui, place, "import"), actions);
-    }
-    nav::ui(shelf, look, &mut part(ui, filters, "filters"), actions);
+    filters(shelf, look, side, ui, actions);
     match view {
         LibraryView::Overview => {
             overview::ui(shelf, look, &mut part(ui, middle, "overview"), actions);
@@ -283,18 +370,27 @@ fn buttons(ui: &mut Ui, buttons: &[(Kind, Option<Icon>, &str)]) -> Option<usize>
 }
 
 /// A library without any flight yet
-fn empty(ui: &mut Ui, can_add: bool, actions: &mut Vec<Action>) {
+fn empty(ui: &mut Ui, shelf: &Shelf, host: Option<&str>, actions: &mut Vec<Action>) {
     message(ui, 300.0, |ui| {
         let (mark, _) = ui.allocate_exact_size(Vec2::splat(64.0), egui::Sense::hover());
         crate::logo::paint(ui.painter(), mark, theme::ink());
         ui.add_space(14.0);
-        if !can_add {
+        if !shelf.can().add {
             return title(ui, "This library has no flights yet");
         }
-        title(ui, "Your flights, in one place");
+        match host {
+            Some(_) => title(ui, "This library has no flights yet"),
+            None => title(ui, "Your flights, in one place"),
+        }
         ui.add_space(4.0);
         words(ui, "Drop your flight logs here, or a whole folder of them.");
-        words(ui, "They are copied into your library, on this computer.");
+        match host {
+            Some(host) => words(
+                ui,
+                &format!("They are sent to {host}, for all those who open this library."),
+            ),
+            None => words(ui, "They are copied into your library, on this computer."),
+        }
         ui.add_space(18.0);
         if buttons(ui, &[(Kind::Primary, Some(Icon::Open), "Choose logs")]).is_some() {
             actions.push(Action::PickLogs);
@@ -303,6 +399,60 @@ fn empty(ui: &mut Ui, can_add: bool, actions: &mut Vec<Action>) {
         let makers = crate::home::makers();
         let makers = RichText::new(makers).font(theme::body(12.5));
         ui.label(makers.color(theme::ink_3()));
+    });
+}
+
+/// A library of a server that didn't open
+fn lost(
+    ui: &mut Ui,
+    error: &LibraryError,
+    host: &str,
+    kept: &super::Kept,
+    actions: &mut Vec<Action>,
+) {
+    let place = kept.places.get(kept.current).cloned().unwrap_or_default();
+    let name = &place.name;
+    let (icon, said, why, button, action) = match error {
+        LibraryError::SignedOut => (
+            Icon::Cloud,
+            format!("You are signed out of {host}"),
+            format!("Sign in again to open “{name}” and your other libraries there."),
+            "Sign in again",
+            Action::Connect(place.on.map(|on| on.server)),
+        ),
+        LibraryError::NoAccess => (
+            Icon::Warning,
+            format!("You no longer have access to “{name}”"),
+            format!("Someone who manages it on {host} can let you in again."),
+            "Remove from the list",
+            Action::Forget,
+        ),
+        LibraryError::Unavailable(_) => (
+            Icon::CloudOff,
+            format!("Can't reach {host}"),
+            format!("“{name}” wasn't opened on this computer before. Check your network."),
+            "Try again",
+            Action::Retry,
+        ),
+        error => (
+            Icon::Warning,
+            format!("“{name}” can't be opened"),
+            super::sentence(error),
+            "Try again",
+            Action::Retry,
+        ),
+    };
+    message(ui, 260.0, |ui| {
+        let (mark, _) = ui.allocate_exact_size(Vec2::splat(44.0), egui::Sense::hover());
+        icons::paint(ui.painter(), mark, icon, theme::warning());
+        ui.add_space(12.0);
+        title(ui, &said);
+        ui.add_space(4.0);
+        words(ui, &why);
+        ui.add_space(18.0);
+        if buttons(ui, &[(Kind::Primary, None, button)]).is_some() {
+            actions.push(action);
+        }
     });
 }
 
@@ -318,12 +468,7 @@ fn closed(
     let folder = place.path.display().to_string();
     message(ui, 320.0, |ui| {
         let (mark, _) = ui.allocate_exact_size(Vec2::splat(44.0), egui::Sense::hover());
-        dronerefly_flight_views::internal::icons::paint(
-            ui.painter(),
-            mark,
-            Icon::Warning,
-            theme::warning(),
-        );
+        icons::paint(ui.painter(), mark, Icon::Warning, theme::warning());
         ui.add_space(12.0);
         let show = (Kind::Secondary, None, crate::platform::files::SHOW_FOLDER);
         match error {

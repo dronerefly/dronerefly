@@ -4,11 +4,13 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use dronerefly_library::PersonCount;
 use dronerefly_library::{
     track, Bounds, Edit, Equipment, EquipmentKind, FlightRow, Library, LibraryInfo, Page, Query,
     Sort, Stats, TagCount, Was,
 };
 use dronerefly_library_local::LocalLibrary;
+use dronerefly_library_remote::{Away, KeptLibrary};
 use dronerefly_model::LogMeta;
 use egui::Vec2;
 use jiff::civil::{Date, DateTime, Time};
@@ -33,6 +35,8 @@ pub struct Handle {
     pub library: Arc<dyn Library>,
     /// Itself, on this computer
     pub local: Option<Arc<LocalLibrary>>,
+    /// Itself, on a server
+    pub kept: Option<KeptLibrary>,
 }
 
 impl Handle {
@@ -40,6 +44,15 @@ impl Handle {
         Handle {
             library: Arc::new(local.library().clone()),
             local: Some(local),
+            kept: None,
+        }
+    }
+
+    pub fn on_server(kept: KeptLibrary) -> Handle {
+        Handle {
+            library: Arc::new(kept.clone()),
+            local: None,
+            kept: Some(kept),
         }
     }
 }
@@ -184,11 +197,14 @@ pub struct Facts {
     pub info: Option<LibraryInfo>,
     pub tags: Vec<TagCount>,
     pub equipment: Vec<Equipment>,
+    /// Those who added flights
+    pub people: Vec<PersonCount>,
     /// How many flights are in the trash
     pub trash: u64,
 }
 
 /// Flights found, from the first one or from where those before end
+#[derive(Default)]
 pub struct Found {
     pub rows: Vec<Row>,
     pub total: Option<u64>,
@@ -378,6 +394,8 @@ pub struct Shelf {
     pub wanted: usize,
     /// All are to be chosen, once they are there
     pub choose_all: bool,
+    /// What the filters ask was never seen here, and the server can't be reached
+    pub unseen: bool,
     /// The list goes back to its top
     pub to_top: bool,
     /// The list goes to the flight chosen by the keyboard
@@ -428,6 +446,7 @@ impl Shelf {
             map: Mapped::default(),
             wanted: AHEAD,
             choose_all: false,
+            unseen: false,
             to_top: false,
             to_chosen: false,
             to_open: false,
@@ -527,7 +546,12 @@ impl Shelf {
     /// Whether one of the filters at the left is: the words are over the library
     pub fn is_ticked(&self) -> bool {
         let query = &self.query;
-        let ticked = [&query.tags, &query.aircraft, &query.batteries];
+        let ticked = [
+            &query.tags,
+            &query.people,
+            &query.aircraft,
+            &query.batteries,
+        ];
         self.period != Period::Any || ticked.iter().any(|ticked| !ticked.is_empty())
     }
 
@@ -535,6 +559,7 @@ impl Shelf {
     pub fn untick(&mut self) {
         self.period = Period::Any;
         self.query.tags.clear();
+        self.query.people.clear();
         self.query.aircraft.clear();
         self.query.batteries.clear();
         self.filter();
@@ -547,6 +572,7 @@ impl Shelf {
             && self.rows.is_empty()
             && self.facts.trash == 0
             && !self.asking
+            && !self.unseen
             && !self.is_filtered()
     }
 
@@ -574,6 +600,7 @@ impl Shelf {
 
     /// The flights found, in place of those there or after them
     pub fn found(&mut self, found: Found, after: bool) {
+        self.unseen = false;
         if !after {
             self.rows.clear();
             self.index.clear();
@@ -738,7 +765,16 @@ impl Shelf {
         self.facts.info.as_ref().map(|i| i.has).unwrap_or_default()
     }
 
+    /// Since when the server can't be reached
+    pub fn away(&self) -> Option<Away> {
+        self.handle.kept.as_ref()?.away()
+    }
+
+    /// Nothing while the server can't be reached
     pub fn can(&self) -> dronerefly_library::Rights {
+        if self.away().is_some() {
+            return dronerefly_library::Rights::default();
+        }
         self.facts.info.as_ref().map(|i| i.can).unwrap_or_default()
     }
 
@@ -799,6 +835,7 @@ mod tests {
             Handle {
                 library: Arc::new(library),
                 local: None,
+                kept: None,
             },
         );
         shelf.found(found(0..count, total), false);

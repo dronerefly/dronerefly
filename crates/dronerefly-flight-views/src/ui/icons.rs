@@ -84,11 +84,36 @@ pub enum Icon {
     Calendar,
     /// A disk drive, for a library on this computer
     Disk,
+    /// A cloud, for a library on a server
+    Cloud,
+    /// The same, crossed out: the server can't be reached
+    CloudOff,
+    /// An arrow up to the right, for a page that opens in the browser
+    External,
     /// An arrow into a tray, to import
     Import,
     /// Three dots, for more actions
     More,
 }
+
+/// The outline of a cloud
+const CLOUD: [(f32, f32); 15] = [
+    (6.5, 19.0),
+    (3.9, 17.8),
+    (2.8, 15.2),
+    (3.6, 12.5),
+    (6.2, 11.0),
+    (6.9, 8.2),
+    (9.0, 6.1),
+    (12.0, 5.4),
+    (15.0, 6.3),
+    (16.9, 8.6),
+    (17.4, 11.0),
+    (20.0, 11.8),
+    (21.3, 14.4),
+    (20.6, 17.4),
+    (17.8, 19.0),
+];
 
 /// Paints `icon` in the square `rect`. A translucent color is first made opaque over the panel
 /// background, so that the overlapping shapes of an icon don't show.
@@ -493,6 +518,12 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             closed(&[(3.0, 13.0), (21.0, 13.0), (21.0, 20.0), (3.0, 20.0)]),
             line(&[(3.0, 13.0), (7.0, 4.0), (17.0, 4.0), (21.0, 13.0)]),
             dot(7.0, 16.5, 1.2),
+        ],
+        Icon::Cloud => vec![closed(&CLOUD)],
+        Icon::CloudOff => vec![closed(&CLOUD), line(&[(4.0, 3.5), (20.0, 21.5)])],
+        Icon::External => vec![
+            line(&[(7.5, 16.5), (16.5, 7.5)]),
+            line(&[(9.0, 7.5), (16.5, 7.5), (16.5, 15.0)]),
         ],
         Icon::Import => vec![
             line(&[(12.0, 4.0), (12.0, 15.0)]),

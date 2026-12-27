@@ -5,11 +5,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use dronerefly_flight_log::{KeychainProvider, Keychains, NoKeychains, Source};
-use dronerefly_library::FlightRow;
+use dronerefly_flight_views::internal::widgets::Tone;
+use dronerefly_library::{FlightRow, Form};
 
 use super::{Done, ViewerApp};
 use crate::dialogs::settings::Page;
-use crate::flights::Failed;
+use crate::library::export::What;
 use crate::library::{self, Action, Asked, Takes};
 use crate::platform::files;
 
@@ -19,6 +20,8 @@ pub struct Origin {
     /// Which opening of a library it is of
     pub serial: u64,
     pub id: String,
+    /// The flight, as it was when it was opened
+    pub row: FlightRow,
     /// What the library calls it
     pub name: Option<String>,
     /// The keychains the library kept, for an encrypted log
@@ -80,6 +83,39 @@ impl ViewerApp {
         }
     }
 
+    /// Asks where to save the log of the flight that plays, as it was given or imported
+    pub fn export_log(&mut self) {
+        if let Some(row) = self.origin().map(|origin| origin.row.clone()) {
+            return self.libraries.export_rows(vec![row], What::Log);
+        }
+        let Some(log) = self.playing.log.clone() else {
+            return;
+        };
+        // A server may give a flight file to play in place of the log
+        let row = self.playing.origin.as_ref().map(|origin| &origin.row);
+        let first = row.and_then(|row| row.files.iter().find(|file| file.form == Form::Log));
+        if first.is_some_and(|first| first.name.as_ref() != Some(&log.name)) {
+            let said = "Go back to the library of this flight to export its log.";
+            return self.content.toast(said.to_owned(), Tone::Warning);
+        }
+        let name = files::safe_name(&log.name, "flight");
+        let save = files::save_any(name, log.bytes.clone());
+        self.jobs.spawn(async move { Done::Exported(save.await) });
+    }
+
+    /// Exports the flights chosen in the library when it is on the screen, else the one that plays
+    #[cfg(target_os = "macos")]
+    pub(super) fn export_shown(&mut self, what: What) {
+        match (self.shows_library(), what) {
+            (true, _) => {
+                let chosen = self.libraries.chosen();
+                self.libraries.act(Action::Export(chosen, what));
+            }
+            (false, What::Log) => self.export_log(),
+            (false, What::Format(format)) => self.export(format),
+        }
+    }
+
     /// The key of the encrypted logs, for those of the libraries, or none
     pub(super) fn give_key(&mut self, keychains: Option<Arc<dyn KeychainProvider>>) {
         let keychains = keychains.unwrap_or_else(|| Arc::new(NoKeychains));
@@ -115,6 +151,9 @@ impl ViewerApp {
     }
 
     fn add_given(&mut self) {
+        if self.libraries.asks_where() {
+            return;
+        }
         let Some((load, source)) = self.playing.given.take() else {
             return;
         };
@@ -124,15 +163,16 @@ impl ViewerApp {
         match self.libraries.takes() {
             Takes::Now => self.libraries.add(load, source),
             Takes::Soon => self.playing.given = Some((load, source)),
-            Takes::No(why) => {
-                self.loading = None;
-                self.open_failed = Some(Failed::Other(why));
-            }
+            Takes::No(why) => self.libraries.look_then_ask(load, source, why),
         }
     }
 
     /// Between two frames
     pub(super) fn library_logic(&mut self) {
+        self.libraries.exports = library::Exports {
+            serials: !self.content.viewer.settings().hide_serials,
+            images: self.content.export_images,
+        };
         self.libraries.logic();
         self.add_given();
         if let (Some(log), None) = (&self.playing.log, self.origin()) {
@@ -160,7 +200,8 @@ impl ViewerApp {
     fn library_asked(&mut self, asked: Asked) {
         match asked {
             Asked::Open(handle, row) => self.open_flight(handle, row),
-            Asked::Added(load, ..) | Asked::Refused(load, _) if !self.is_loading(load) => {}
+            Asked::Added(load, ..) | Asked::Refused(load, _) | Asked::Waits(load, _)
+                if !self.is_loading(load) => {}
             Asked::Added(load, serial, handle, row) => {
                 // The one that is open was given again
                 if self
@@ -179,13 +220,20 @@ impl ViewerApp {
                 self.loading = None;
                 self.open_failed = Some(why);
             }
+            Asked::Waits(load, log) => self.playing.given = Some((load, log)),
+            Asked::Nowhere => {
+                if self.playing.given.take().is_some() {
+                    self.loading = None;
+                }
+            }
             Asked::Toast(message, tone) => self.content.toast(message, tone),
             Asked::Trashed(ids) => self.content.toast_trashed(ids),
             Asked::Known(row) => {
                 self.playing.origin = Some(Origin {
                     serial: self.libraries.serial(),
                     name: Some(library::title(&row)),
-                    id: row.id,
+                    id: row.id.clone(),
+                    row,
                     keychains: None,
                 });
             }
@@ -220,6 +268,7 @@ impl ViewerApp {
             loading.origin = Some(Origin {
                 serial,
                 id: row.id.clone(),
+                row: row.clone(),
                 name: Some(title.clone()),
                 keychains: None,
             });

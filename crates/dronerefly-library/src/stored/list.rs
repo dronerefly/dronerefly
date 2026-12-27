@@ -69,6 +69,12 @@ impl Condition {
                     WHERE serial IN (SELECT value FROM json_each({serials})))"
             ));
         }
+        if !query.people.is_empty() {
+            let people = c.bind(list(&query.people));
+            c.and(&format!(
+                "f.added_by IN (SELECT value FROM json_each({people}))"
+            ));
+        }
         if let Some(from) = query.from {
             let from = c.bind(from.as_millisecond());
             c.and(&format!("r.start >= {from}"));

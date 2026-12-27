@@ -6,19 +6,19 @@ use tempfile::TempDir;
 
 use super::*;
 
-fn fixture(name: &str) -> PathBuf {
+pub fn fixture(name: &str) -> PathBuf {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
     fixtures.join(name)
 }
 
-fn ctx() -> egui::Context {
+pub fn ctx() -> egui::Context {
     let ctx = egui::Context::default();
     dronerefly_flight_views::internal::theme::apply(&ctx, &Palettes::default(), Theme::Dark);
     ctx
 }
 
 /// Waits for what was asked, and what that asked in turn
-fn settle(libraries: &mut Libraries) {
+pub fn settle(libraries: &mut Libraries) {
     let started = Instant::now();
     loop {
         libraries.logic();
@@ -32,7 +32,11 @@ fn settle(libraries: &mut Libraries) {
 }
 
 /// Draws a frame, and gives the texts in it
-fn draw(ctx: &egui::Context, libraries: &mut Libraries, events: Vec<egui::Event>) -> Vec<String> {
+pub fn draw(
+    ctx: &egui::Context,
+    libraries: &mut Libraries,
+    events: Vec<egui::Event>,
+) -> Vec<String> {
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0));
     let input = egui::RawInput {
         screen_rect: Some(screen),
@@ -89,7 +93,7 @@ fn with(ctx: &egui::Context, logs: &[&str]) -> (TempDir, Libraries) {
     (folder, libraries)
 }
 
-fn ids(libraries: &Libraries) -> Vec<String> {
+pub fn ids(libraries: &Libraries) -> Vec<String> {
     let rows = &libraries.shelf().unwrap().rows;
     rows.iter().map(|row| row.flight.id.clone()).collect()
 }
@@ -132,6 +136,7 @@ fn a_limited_library_shows_only_what_it_can() {
         let handle = Handle {
             library: Arc::new(library),
             local: None,
+            kept: None,
         };
         libraries.state = State::Open(Box::new(Shelf::new(0, handle)));
         libraries.refresh();
@@ -861,4 +866,153 @@ fn the_map_shows_the_flights_that_fit_and_a_click_chooses_one() {
     let shelf = libraries.shelf_mut().unwrap();
     shelf.query.trash = true;
     assert_eq!(shelf.view(LibraryView::Map), LibraryView::List);
+}
+
+#[test]
+fn the_ways_to_add_a_library_are_in_a_menu_of_the_menu() {
+    fn find(shape: &egui::Shape, text: &str) -> Option<egui::Pos2> {
+        match shape {
+            egui::Shape::Text(there) if there.galley.text() == text => {
+                Some(there.visual_bounding_rect().center())
+            }
+            egui::Shape::Vec(all) => all.iter().find_map(|shape| find(shape, text)),
+            _ => None,
+        }
+    }
+    let ctx = ctx();
+    let (_folder, mut libraries) = with(&ctx, &[]);
+    let mut frame = |at: egui::Pos2, pressed: Option<bool>| {
+        let mut events = vec![egui::Event::PointerMoved(at)];
+        events.extend(pressed.map(|pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }));
+        let size = egui::vec2(1400.0, 1000.0);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events,
+            ..Default::default()
+        };
+        let look = Look {
+            units: Units::Metric,
+            hide_serials: false,
+        };
+        let mut actions = Vec::new();
+        let mut output = ctx.run_ui(input, |ui| actions = super::ui(&mut libraries, look, ui));
+        output.textures_delta.clear();
+        (output.shapes, actions)
+    };
+    let mut at = egui::Pos2::ZERO;
+    let mut last = Vec::new();
+    for label in ["My flights", "Add a library", "Connect to a server…"] {
+        // Drawn some frames after what opens it
+        let place = (0..20).find_map(|_| {
+            let (shapes, _) = frame(at, None);
+            shapes.iter().find_map(|shape| find(&shape.shape, label))
+        });
+        at = place.unwrap_or_else(|| panic!("no {label}"));
+        for pressed in [None, None, Some(true), Some(false)] {
+            last = frame(at, pressed).1;
+        }
+    }
+    assert!(matches!(last[..], [Action::Connect(None)]), "{last:?}");
+}
+
+#[test]
+fn an_empty_library_has_its_filters_and_its_trash() {
+    let ctx = ctx();
+    let (_folder, mut libraries) = with(&ctx, &[]);
+    let texts = draw(&ctx, &mut libraries, Vec::new());
+    for text in ["All flights", "Trash", "Import", "Choose logs"] {
+        assert!(texts.iter().any(|one| one == text), "no {text}: {texts:?}");
+    }
+    libraries.shelf_mut().unwrap().query.trash = true;
+    let texts = draw(&ctx, &mut libraries, Vec::new());
+    assert!(texts.iter().all(|one| one != "Choose logs"), "{texts:?}");
+}
+
+#[test]
+fn flights_become_files() {
+    use super::export::{all, file, What};
+    use dronerefly_flight_log::Format;
+    use pollster::block_on;
+
+    let ctx = ctx();
+    let logs = ["v8_mavicpro.txt", "v11_spark.txt"];
+    let (folder, libraries) = with(&ctx, &logs);
+    let shelf = libraries.shelf().unwrap();
+    let rows: Vec<_> = shelf.rows.iter().map(|row| row.flight.clone()).collect();
+    let (handle, kept) = (shelf.handle.clone(), libraries.exports);
+    for row in &rows {
+        // The log as it was imported
+        let (name, bytes) = block_on(file(&handle, row, What::Log, kept)).unwrap();
+        assert!(logs.contains(&&*name), "{name}");
+        let given = block_on(crate::platform::files::read(fixture(&name))).unwrap();
+        assert!(bytes == given.bytes);
+        for format in Format::ALL {
+            let made = block_on(file(&handle, row, What::Format(format), kept));
+            let (made, bytes) = made.unwrap();
+            assert_eq!(made, format.file_name(&name));
+            assert!(!bytes.is_empty());
+        }
+    }
+
+    // Twice in one folder: the first files stay
+    let to = folder.path().join("exports");
+    std::fs::create_dir(&to).unwrap();
+    for _ in 0..2 {
+        let progress = super::Progress::new(&ctx);
+        let what = What::Format(Format::Gpx);
+        let made = all(
+            handle.clone(),
+            rows.clone(),
+            what,
+            kept,
+            to.clone(),
+            progress,
+        );
+        let made = block_on(made);
+        assert_eq!((made.done, made.failed.len(), made.stopped), (2, 0, false));
+    }
+    let mut names: Vec<_> = std::fs::read_dir(&to)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    let expected = [
+        "v11_spark 2.gpx",
+        "v11_spark.gpx",
+        "v8_mavicpro 2.gpx",
+        "v8_mavicpro.gpx",
+    ];
+    assert_eq!(names, expected);
+
+    // A folder that is gone is told, and a stop is one
+    let gone = folder.path().join("gone");
+    let progress = super::Progress::new(&ctx);
+    let made = block_on(all(
+        handle.clone(),
+        rows.clone(),
+        What::Log,
+        kept,
+        gone,
+        progress,
+    ));
+    assert_eq!((made.done, made.failed.len()), (0, 2));
+    assert!(!made.told().1);
+    let progress = super::Progress::new(&ctx);
+    progress.stop();
+    let made = block_on(all(handle, rows, What::Log, kept, to, progress));
+    assert!(made.stopped && made.done == 0);
+}
+
+#[test]
+fn a_name_is_safe_for_a_file() {
+    use crate::platform::files::safe_name;
+
+    assert_eq!(safe_name("../../a:b.txt", "flight"), "-..-a-b.txt");
+    assert_eq!(safe_name("..", "flight"), "flight");
+    assert_eq!(safe_name(" v8.txt", "flight"), "v8.txt");
 }

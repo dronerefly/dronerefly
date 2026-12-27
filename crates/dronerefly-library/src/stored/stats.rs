@@ -63,7 +63,7 @@ pub fn stats(db: &Connection, query: &Query, user: Option<&str>) -> Result<Stats
              {totals}
          FROM {FROM} WHERE {fit}
          GROUP BY r.serial, CASE WHEN r.serial IS NULL THEN r.model END
-         ORDER BY r.serial IS NULL, time DESC, flights DESC, r.serial, r.model"
+         ORDER BY r.serial IS NULL AND r.model IS NULL, time DESC, flights DESC, r.serial, r.model"
     );
     let batteries = format!(
         "SELECT b.serial AS serial, NULL AS model, max(b.cycles) AS cycles, max(r.start) AS last,

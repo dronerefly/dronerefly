@@ -1,0 +1,428 @@
+//! The calls of the remote interface: see [`dronerefly_library::wire`]. Each is one of [`Library`],
+//! made as the account that asks: it is the library that checks what they can do.
+
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Multipart, Path, RawQuery, State};
+use axum::http::request::Parts;
+use axum::http::{header, HeaderMap, Method, StatusCode};
+use axum::routing::{get, post, put};
+use axum::Router;
+use dronerefly_flight_log::{Export, ExportFlight, Format, Log, Source};
+use dronerefly_library::wire::{self, Asked};
+use dronerefly_library::{
+    Added, FlightFile, FlightRow, FlightState, Form, Library, LibraryError, NewFlight,
+    StoredLibrary,
+};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use tower_http::compression::predicate::{NotForContentType, Predicate, SizeAbove};
+use tower_http::compression::CompressionLayer;
+use tower_http::cors::{Any, CorsLayer};
+
+use crate::accounts::Role;
+use crate::answer::{file, json, Answer, Failure};
+use crate::caller::{refused, Member, SignedIn};
+use crate::{oauth, Server, BASE};
+
+/// The most bytes of a call without a file: a change of many flights
+const MAX_CALL: usize = 4 << 20;
+
+pub fn router(server: &Server) -> Router<Arc<Server>> {
+    // Room for what goes with the file
+    let max_file = server.settings.max_file;
+    let add = post(add).layer(DefaultBodyLimit::max(max_file.saturating_add(MAX_CALL)));
+    let flights = get(flights).patch(edit).delete(delete).merge(add);
+    let library = Router::new()
+        .route("/flights", flights)
+        .route("/flights/{id}", get(detail))
+        .route("/flights/{id}/content", get(content))
+        .route("/tags", get(tags))
+        .route("/people", get(people))
+        .route("/stats", get(stats))
+        .route("/map", get(map))
+        .route("/trash/restore", post(restore))
+        .route("/trash/purge", post(purge))
+        .route("/equipment", get(equipment))
+        .route("/equipment/{kind}/{serial}", put(name_equipment));
+
+    // From the web app of another address: a token isn't a cookie, that a page would send without
+    // knowing it, and cookies aren't taken from there
+    let cors = CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+        .expose_headers([header::CONTENT_DISPOSITION, header::RETRY_AFTER]);
+    // The files are compressed already, or encrypted
+    let compressed =
+        SizeAbove::default().and(NotForContentType::const_new("application/octet-stream"));
+
+    Router::new()
+        .route(&format!("{BASE}/"), get(service))
+        .route(BASE, get(service))
+        .route(&format!("{BASE}/libraries"), get(libraries_of))
+        .nest(&format!("{BASE}/libraries/{{library}}"), library)
+        .route(&format!("{BASE}/{{*unknown}}"), axum::routing::any(unknown))
+        .method_not_allowed_fallback(unknown)
+        .route(oauth::TOKEN, post(oauth::token))
+        .route(oauth::REVOKE, post(oauth::revoke))
+        .layer(DefaultBodyLimit::max(MAX_CALL))
+        .layer(CompressionLayer::new().compress_when(compressed))
+        .layer(cors)
+}
+
+async fn unknown() -> Failure {
+    Failure(LibraryError::Unsupported)
+}
+
+/// Runs what holds its thread apart from the network. It ends even if the one who asked is gone.
+pub async fn blocking<T: Send + 'static>(
+    call: impl FnOnce() -> Result<T, LibraryError> + Send + 'static,
+) -> Result<T, Failure> {
+    match tokio::task::spawn_blocking(call).await {
+        Ok(done) => done.map_err(Failure),
+        // It panicked: the library is as it was before
+        Err(_) => Err(Failure(LibraryError::Stopped)),
+    }
+}
+
+/// A call of a library, whose answer is JSON
+async fn ask<T: Serialize + Send + 'static>(
+    library: StoredLibrary,
+    call: impl AsyncFnOnce(&StoredLibrary) -> Result<T, LibraryError> + Send + 'static,
+) -> Answer {
+    let answer = blocking(move || pollster::block_on(call(&library))).await?;
+    Ok(json(StatusCode::OK, &answer))
+}
+
+/// A change of a library, which answers nothing
+async fn change(
+    library: StoredLibrary,
+    call: impl AsyncFnOnce(&StoredLibrary) -> Result<(), LibraryError> + Send + 'static,
+) -> Result<StatusCode, Failure> {
+    blocking(move || pollster::block_on(call(&library))).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn asked(RawQuery(query): RawQuery) -> Asked {
+    Asked::of(query.as_deref().unwrap_or_default())
+}
+
+fn body<T: DeserializeOwned>(body: &Bytes) -> Result<T, LibraryError> {
+    serde_json::from_slice(body).map_err(|error| LibraryError::Other(error.to_string()))
+}
+
+async fn service(State(server): State<Arc<Server>>) -> Answer {
+    let service = wire::Service {
+        dronerefly: wire::VERSION.into(),
+        name: server.settings.name.clone(),
+        server: Some(env!("CARGO_PKG_VERSION").into()),
+        auth: vec!["oauth".into()],
+        oauth: Some(wire::OAuth {
+            authorize: oauth::AUTHORIZE.into(),
+            token: oauth::TOKEN.into(),
+            revoke: Some(oauth::REVOKE.into()),
+        }),
+    };
+    Ok(json(StatusCode::OK, &service))
+}
+
+async fn libraries_of(State(server): State<Arc<Server>>, SignedIn(account): SignedIn) -> Answer {
+    let answer = blocking(move || {
+        let mut libraries = Vec::new();
+        for (id, role) in server.accounts.libraries_of(&account.id).map_err(refused)? {
+            let info = server
+                .library(&id)
+                .ok_or_else(|| LibraryError::Unavailable("it isn't open".into()))
+                .map(|library| library.acting_as(account.with(role)))
+                .and_then(|library| pollster::block_on(library.info()));
+            match info {
+                Ok(info) => libraries.push(wire::LibraryEntry {
+                    info,
+                    url: format!("libraries/{id}"),
+                    manage: (account.admin || role == Role::Owner)
+                        .then(|| format!("/admin/library/{id}")),
+                }),
+                // The others can still be opened
+                Err(error) => eprintln!("library {id}: {error}"),
+            }
+        }
+        libraries.sort_by_key(|library| library.info.name.to_lowercase());
+        Ok(wire::Libraries {
+            account: Some(wire::Person {
+                name: account.name,
+                page: Some("/account".into()),
+            }),
+            libraries,
+        })
+    });
+    Ok(json(StatusCode::OK, &answer.await?))
+}
+
+async fn flights(Member(library): Member, query: RawQuery) -> Answer {
+    let asked = asked(query);
+    let (query, page) = (asked.query()?, asked.page()?);
+    ask(library, async move |library| {
+        let mut page = library.flights(&query, &page).await?;
+        page.flights.iter_mut().for_each(tell_files);
+        Ok(page)
+    })
+    .await
+}
+
+async fn detail(Member(library): Member, Path((_, id)): Path<(String, String)>) -> Answer {
+    ask(library, async move |library| {
+        let mut detail = library.detail(&id).await?;
+        tell_files(&mut detail.row);
+        Ok(detail)
+    })
+    .await
+}
+
+/// A flight that was read can be had as a flight file, made when it is asked: whoever opens it needs
+/// no key of an encrypted log
+fn tell_files(row: &mut FlightRow) {
+    let has = row.files.iter().any(|file| file.form == Form::Refly);
+    if row.state == FlightState::Ready && !has {
+        row.files.push(FlightFile {
+            form: Form::Refly,
+            name: None,
+            size: None,
+            url: None,
+        });
+    }
+}
+
+async fn content(
+    State(server): State<Arc<Server>>,
+    Member(library): Member,
+    Path((_, id)): Path<(String, String)>,
+    query: RawQuery,
+) -> Answer {
+    let form = match asked(query).get("form") {
+        None => Form::Log,
+        Some(form) => wire::of_word(form).ok_or(LibraryError::Unsupported)?,
+    };
+    let kept = {
+        let (library, id) = (library.clone(), id.clone());
+        blocking(move || pollster::block_on(library.content(&id, form))).await
+    };
+    match kept {
+        Err(Failure(LibraryError::Unsupported)) if form == Form::Refly => {
+            let _reading = server.readings.acquire().await;
+            let made = blocking(move || flight_file(&library, &id));
+            Ok(file(made.await?))
+        }
+        kept => Ok(file(kept?)),
+    }
+}
+
+/// The flight file of a log
+fn flight_file(library: &StoredLibrary, id: &str) -> Result<Source, LibraryError> {
+    let log = pollster::block_on(library.content(id, Form::Log))?;
+    let keychains = library.keychains(id)?;
+    let name = match log.name.rsplit_once('.') {
+        Some((name, _)) => format!("{name}.refly"),
+        None => format!("{}.refly", log.name),
+    };
+    let made = Log::new(&log.name, log.bytes)
+        .and_then(|log| log.import(keychains))
+        .and_then(|flight| flight.export(Export::new(Format::Refly)));
+    match made {
+        Ok(bytes) => Ok(Source { name, bytes }),
+        // It waits for keychains, or is damaged
+        Err(_) => Err(LibraryError::Unsupported),
+    }
+}
+
+async fn tags(Member(library): Member) -> Answer {
+    ask(library, async |library| {
+        let tags = library.tags().await?;
+        Ok(wire::Tags { tags })
+    })
+    .await
+}
+
+async fn people(Member(library): Member) -> Answer {
+    ask(library, async |library| {
+        let people = library.people().await?;
+        Ok(wire::People { people })
+    })
+    .await
+}
+
+async fn stats(Member(library): Member, query: RawQuery) -> Answer {
+    let query = asked(query).query()?;
+    ask(library, async move |library| {
+        let mut stats = library.stats(&query).await?;
+        let records = &mut stats.records;
+        let records = [
+            &mut records.longest,
+            &mut records.farthest,
+            &mut records.highest,
+            &mut records.fastest,
+        ];
+        records.into_iter().flatten().for_each(tell_files);
+        Ok(stats)
+    })
+    .await
+}
+
+async fn map(Member(library): Member, query: RawQuery) -> Answer {
+    let asked = asked(query);
+    let (query, view) = (asked.query()?, asked.view()?);
+    ask(library, async move |library| {
+        library.map(&query, view).await
+    })
+    .await
+}
+
+/// Refuses, before it is received, what would be refused after
+struct MayAdd(StoredLibrary);
+
+impl FromRequestParts<Arc<Server>> for MayAdd {
+    type Rejection = Failure;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        server: &Arc<Server>,
+    ) -> Result<Self, Self::Rejection> {
+        let Member(library) = Member::from_request_parts(parts, server).await?;
+        if !library.can().add {
+            return Err(LibraryError::Forbidden.into());
+        }
+        let max = server.settings.max_file;
+        if length(&parts.headers) > (max.saturating_add(MAX_CALL)) as u64 {
+            return Err(too_large(max));
+        }
+        Ok(MayAdd(library))
+    }
+}
+
+fn length(headers: &HeaderMap) -> u64 {
+    let length = headers.get(header::CONTENT_LENGTH);
+    let length = length.and_then(|length| length.to_str().ok()?.parse().ok());
+    length.unwrap_or(0)
+}
+
+fn too_large(max: usize) -> Failure {
+    let limit = Some(max as u64);
+    Failure(LibraryError::TooLarge { limit })
+}
+
+async fn add(
+    State(server): State<Arc<Server>>,
+    MayAdd(library): MayAdd,
+    form: Multipart,
+) -> Answer {
+    let flight = received(form, server.settings.max_file).await?;
+    let reading = server.readings.clone().acquire_owned().await;
+    let added = blocking(move || {
+        // Held to the end of the reading, even if the one who asked is gone
+        let _reading = reading;
+        pollster::block_on(library.add(flight))
+    });
+    let added = added.await?;
+    let status = match added {
+        Added::New(_) => StatusCode::CREATED,
+        _ => StatusCode::OK,
+    };
+    let mut added = wire::AddedFlight::from(added);
+    tell_files(&mut added.flight);
+    Ok(json(status, &added))
+}
+
+/// The flight of a form, its parts in any order
+async fn received(mut form: Multipart, max: usize) -> Result<NewFlight, Failure> {
+    let wrong = |error: axum::extract::multipart::MultipartError| match error.status() {
+        StatusCode::PAYLOAD_TOO_LARGE => too_large(max),
+        _ => Failure(LibraryError::Other(error.body_text())),
+    };
+    let (mut said, mut file) = (wire::Said::default(), None);
+    while let Some(part) = form.next_field().await.map_err(wrong)? {
+        match part.name() {
+            Some(wire::SAID_PART) => said = body(&part.bytes().await.map_err(wrong)?)?,
+            Some(wire::FILE_PART) => {
+                let name = part.file_name().unwrap_or("flight").replace("%22", "\"");
+                let name = name.replace("%0D", "\r").replace("%0A", "\n");
+                let bytes = part.bytes().await.map_err(wrong)?;
+                if bytes.len() > max {
+                    return Err(too_large(max));
+                }
+                file = Some(Source {
+                    name,
+                    bytes: bytes.into(),
+                });
+            }
+            _ => {}
+        }
+    }
+    let missing = || LibraryError::Other(format!("the form has no \"{}\"", wire::FILE_PART));
+    Ok(said.with(file.ok_or_else(missing)?))
+}
+
+fn few(ids: &[String]) -> Result<(), LibraryError> {
+    match ids.len() > wire::MAX_IDS {
+        true => Err(LibraryError::Other(format!(
+            "{} flights at most are changed at once",
+            wire::MAX_IDS
+        ))),
+        false => Ok(()),
+    }
+}
+
+async fn edit(Member(library): Member, sent: Bytes) -> Result<StatusCode, Failure> {
+    let wire::Change { ids, edit } = body(&sent)?;
+    few(&ids)?;
+    change(library, async move |library| {
+        library.edit(&ids, &edit).await
+    })
+    .await
+}
+
+async fn delete(Member(library): Member, sent: Bytes) -> Result<StatusCode, Failure> {
+    let wire::Ids { ids } = body(&sent)?;
+    few(&ids)?;
+    change(library, async move |library| library.delete(&ids).await).await
+}
+
+async fn restore(Member(library): Member, sent: Bytes) -> Result<StatusCode, Failure> {
+    let wire::Ids { ids } = body(&sent)?;
+    few(&ids)?;
+    change(library, async move |library| library.restore(&ids).await).await
+}
+
+async fn purge(Member(library): Member, sent: Bytes) -> Result<StatusCode, Failure> {
+    let wire::Ids { ids } = body(&sent)?;
+    few(&ids)?;
+    change(library, async move |library| library.purge(&ids).await).await
+}
+
+async fn equipment(Member(library): Member) -> Answer {
+    ask(library, async |library| {
+        let equipment = library.equipment().await?;
+        Ok(wire::AllEquipment { equipment })
+    })
+    .await
+}
+
+async fn name_equipment(
+    Member(library): Member,
+    Path((_, kind, serial)): Path<(String, String, String)>,
+    sent: Bytes,
+) -> Result<StatusCode, Failure> {
+    let kind = wire::of_word(&kind).ok_or(LibraryError::Unsupported)?;
+    let wire::EquipmentName { name } = body(&sent)?;
+    change(library, async move |library| {
+        let name = name.as_deref();
+        library.name_equipment(kind, &serial, name).await
+    })
+    .await
+}

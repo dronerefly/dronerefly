@@ -614,6 +614,11 @@ pub async fn totals_are_those_of_the_list(library: &dyn Library) {
         // Each flight is of one aircraft, known or not, and of one month when it has a date
         let of_all: u64 = stats.aircraft.iter().map(|one| one.total.flights).sum();
         assert_eq!(of_all, count);
+        // The most flown first, with a serial or only a model, then the flights that tell neither
+        assert!(stats.aircraft.is_sorted_by_key(|one| {
+            let unknown = one.serial.is_none() && one.model.is_none();
+            (unknown, -one.total.time)
+        }));
         let of_months: u64 = stats.months.iter().map(|one| one.total.flights).sum();
         let dated = flights.iter().filter(|flight| flight.start.is_some());
         assert_eq!(of_months, dated.count() as u64);

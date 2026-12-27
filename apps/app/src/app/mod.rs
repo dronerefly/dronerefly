@@ -788,7 +788,7 @@ impl ViewerApp {
         let mut map = self.content.map_overlays();
         crate::platform::menu::MenuState {
             flight,
-            exporting: flight,
+            exporting: flight || (library && !self.libraries.chosen().is_empty()),
             library: self.libraries.any(),
             library_shown: library,
             importing: self.libraries.can_add(),
@@ -834,7 +834,10 @@ impl ViewerApp {
             Command::Open => self.pick(),
             Command::Import => self.libraries.act(crate::library::Action::PickLogs),
             Command::Library => self.show_library(!self.libraries.shown),
-            Command::Export(format) => self.export(format),
+            Command::Export(format) => {
+                self.export_shown(crate::library::export::What::Format(format));
+            }
+            Command::ExportLog => self.export_shown(crate::library::export::What::Log),
             Command::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Command::Units(units) => self.content.viewer.set_units(units),
             Command::Tab(index) => self.content.workspaces.open_tab(index),

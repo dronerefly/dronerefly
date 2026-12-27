@@ -14,6 +14,8 @@ pub struct Query {
     pub aircraft: Vec<String>,
     /// Any of them, by serial
     pub batteries: Vec<String>,
+    /// Added by any of them, by name
+    pub people: Vec<String>,
     /// Started at this time or later
     pub from: Option<Timestamp>,
     /// Started before this time
@@ -122,6 +124,13 @@ pub struct FlightPage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagCount {
     pub tag: String,
+    pub flights: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonCount {
+    pub name: String,
+    /// Those of the trash left out
     pub flights: u64,
 }
 

@@ -57,20 +57,14 @@ impl Page {
     }
 }
 
-/// The pages under their headings, in the sidebar
+/// The pages, in the sidebar
 #[cfg(not(target_arch = "wasm32"))]
-const SIDEBAR: &[(&str, &[Page])] = &[
-    ("Preferences", &[Page::General, Page::Map]),
-    ("Logs", &[Page::Libraries, Page::Key]),
-];
+const SIDEBAR: &[Page] = &[Page::General, Page::Map, Page::Libraries, Page::Key];
 #[cfg(target_arch = "wasm32")]
-const SIDEBAR: &[(&str, &[Page])] = if key::OWN {
-    &[
-        ("Preferences", &[Page::General, Page::Map]),
-        ("Logs", &[Page::Key]),
-    ]
+const SIDEBAR: &[Page] = if key::OWN {
+    &[Page::General, Page::Map, Page::Key]
 } else {
-    &[("Preferences", &[Page::General, Page::Map])]
+    &[Page::General, Page::Map]
 };
 
 #[derive(Default)]
@@ -303,7 +297,7 @@ pub fn ui(settings: &mut Settings, values: Values<'_>, ctx: &egui::Context) -> O
     action
 }
 
-/// The pages under their headings, the open one lit
+/// The window's name and its pages, the open one lit
 fn sidebar(ui: &mut Ui, rect: Rect, page: &mut Page) {
     let radius = theme::PANEL_RADIUS;
     ui.painter().rect_filled(
@@ -321,29 +315,26 @@ fn sidebar(ui: &mut Ui, rect: Rect, page: &mut Page) {
         rect.y_range(),
         Stroke::new(1.0, theme::line()),
     );
+    // The window's name, on the line of the page's: painted, the window moves by it too
+    let bar = rect.with_max_y(rect.top() + dialogs::HEADER_HEIGHT);
+    ui.painter().text(
+        bar.left_center() + Vec2::new(18.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        "Settings",
+        theme::medium(13.0),
+        theme::ink_3(),
+    );
+    let rows = rect.with_min_y(bar.bottom()).shrink2(Vec2::new(10.0, 0.0));
     let mut ui = ui.new_child(
         UiBuilder::new()
-            .max_rect(rect.shrink2(Vec2::new(10.0, 16.0)))
+            .max_rect(rows)
             .layout(Layout::top_down(Align::Min)),
     );
     ui.spacing_mut().item_spacing.y = 2.0;
-    for &(heading, pages) in SIDEBAR {
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            ui.label(
-                egui::RichText::new(heading)
-                    .font(theme::body(11.5))
-                    .color(theme::ink_3()),
-            );
-        });
-        ui.add_space(4.0);
-        for &item in pages {
-            if sidebar_row(&mut ui, item, *page == item).clicked() {
-                *page = item;
-            }
+    for &item in SIDEBAR {
+        if sidebar_row(&mut ui, item, *page == item).clicked() {
+            *page = item;
         }
-        ui.add_space(10.0);
     }
 }
 
@@ -598,7 +589,7 @@ fn map(
 
 fn key_page(ui: &mut Ui, settings: &mut Settings, key: &KeyState, busy: bool) -> Option<Action> {
     let mut action = None;
-    group(ui, "Encrypted logs", |ui| {
+    card(ui, |ui| {
         let text = |text: &str| egui::RichText::new(text).color(theme::ink_2());
         ui.label(text(
             "Flight logs from recent DJI apps are encrypted and need a DJI App Key to open.",
@@ -608,13 +599,12 @@ fn key_page(ui: &mut Ui, settings: &mut Settings, key: &KeyState, busy: bool) ->
             "To get one for free, create an app of type Open API on DJI Developer, then copy \
              its App Key.",
         ));
-        ui.add_space(4.0);
-        ui.hyperlink_to(
-            egui::RichText::new("Open DJI Developer").color(theme::accent()),
-            DEVELOPER,
-        );
-    });
-    group(ui, "App Key", |ui| {
+        ui.add_space(8.0);
+        let open = Some(Icon::External);
+        if widgets::button(ui, Kind::Secondary, open, "Open DJI Developer").clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(DEVELOPER));
+        }
+        line(ui);
         if let KeyState::Set(stored) = key {
             // Only a key the viewer kept is the viewer's to remove
             let removable = matches!(stored, Stored::Keychain);
@@ -642,7 +632,10 @@ fn key_page(ui: &mut Ui, settings: &mut Settings, key: &KeyState, busy: bool) ->
             (None, KeyState::Loading) => below(ui, "Reading the key…", theme::ink_3()),
             (None, KeyState::Failed(error)) => below(
                 ui,
-                &format!("The key could not be read: {error}."),
+                &format!(
+                    "The key could not be read: {}.",
+                    error.trim_end_matches('.')
+                ),
                 theme::error(),
             ),
             (None, _) => {}
@@ -693,6 +686,18 @@ pub fn line(ui: &mut Ui) {
 
 /// A setting on a line: its name and what it does on the left, its control on the right
 pub fn row(ui: &mut Ui, name: &str, detail: &str, control: impl FnOnce(&mut Ui)) {
+    let detail = egui::RichText::new(detail).color(theme::ink_3());
+    row_with(ui, name, detail, control);
+}
+
+/// A [`row`] whose detail says that something failed
+#[cfg(not(target_arch = "wasm32"))]
+pub fn failed_row(ui: &mut Ui, name: &str, error: &str, control: impl FnOnce(&mut Ui)) {
+    let error = egui::RichText::new(error).color(theme::error());
+    row_with(ui, name, error, control);
+}
+
+fn row_with(ui: &mut Ui, name: &str, detail: egui::RichText, control: impl FnOnce(&mut Ui)) {
     const CONTROL_ROOM: f32 = 170.0;
     let width = ui.available_width();
     let top = ui.cursor().min;
@@ -711,11 +716,7 @@ pub fn row(ui: &mut Ui, name: &str, detail: &str, control: impl FnOnce(&mut Ui))
                         .font(theme::medium(13.0))
                         .color(theme::ink()),
                 );
-                ui.label(
-                    egui::RichText::new(detail)
-                        .font(theme::body(12.0))
-                        .color(theme::ink_3()),
-                );
+                ui.label(detail.font(theme::body(12.0)));
             },
         )
         .response

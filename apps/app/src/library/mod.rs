@@ -5,6 +5,7 @@
 mod bar;
 mod calendar;
 mod cards;
+pub mod export;
 mod limited;
 mod list;
 mod map;
@@ -12,6 +13,9 @@ mod nav;
 mod overview;
 mod panel;
 mod screen;
+#[cfg(test)]
+mod server_tests;
+mod servers;
 pub mod settings;
 mod shelf;
 #[cfg(test)]
@@ -30,7 +34,7 @@ use dronerefly_flight_views::internal::jobs::{Ended, Jobs};
 use dronerefly_flight_views::internal::widgets::Tone;
 use dronerefly_library::{
     Added, Bounds, Check, Edit, EquipmentKind, FlightRow, Form, Library, LibraryError, MapFlights,
-    MapView, NewFlight, Page, Query, Readers, Stats, MAX_PAGE,
+    MapView, NewFlight, Page, Query, Readers, Stats, Was, MAX_PAGE,
 };
 use dronerefly_library_local::{
     backup_days, delete_library, is_library, move_library, recover, save_copy, LocalLibrary,
@@ -39,8 +43,10 @@ use dronerefly_library_local::{
 use serde::{Deserialize, Serialize};
 
 pub use bar::{back_button, sidebar_button};
+pub use export::Kept as Exports;
 use map::Atlas;
 pub use screen::{sidebar, ui, Look};
+use servers::{Elsewhere, OnServer, Secrets, Server, Servers, Told, Why};
 pub use shelf::{title, Handle, Shelf};
 use shelf::{Facts, Found, Row};
 pub use widths::{Part, Widths};
@@ -61,6 +67,19 @@ pub struct Kept {
     pub view: LibraryView,
     /// The map of the flights is aerial imagery
     pub satellite: bool,
+    /// Those the user signed in to
+    pub servers: Vec<Server>,
+    /// What a server didn't answer to, sent when it does
+    pub unsent: Vec<Unsent>,
+}
+
+/// A change that didn't reach its server
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Unsent {
+    /// The [`Place::path`] of its library
+    pub library: PathBuf,
+    pub flights: Vec<String>,
+    pub edit: Edit,
 }
 
 /// How the library shows its flights
@@ -80,7 +99,11 @@ pub enum LibraryView {
 pub struct Place {
     /// As it was called when it was last open
     pub name: String,
+    /// Its folder, or where what is seen of it is kept when it is on a server
     pub path: PathBuf,
+    pub on: Option<OnServer>,
+    /// The library that takes the logs this one doesn't
+    pub instead: Option<PathBuf>,
     /// Where it was being moved when the app stopped: it is in one or the other
     pub moving_to: Option<PathBuf>,
 }
@@ -112,6 +135,8 @@ pub enum Action {
     /// Shows or hides the flights beside the player
     ToggleSidebar,
     Edit(Vec<String>, Edit),
+    /// Makes files of these flights
+    Export(Vec<String>, export::What),
     /// To the trash, or for good in a library without one, once confirmed
     Delete(Vec<String>),
     Restore(Vec<String>),
@@ -144,6 +169,24 @@ pub enum Action {
     Unlink(usize),
     /// The one that is open, off the list and off the disk, once confirmed
     DeleteLibrary,
+    // Of the servers
+    /// Signs in to this one, or to one whose address is typed
+    Connect(Option<String>),
+    /// Asks again a server that didn't answer
+    TryAgain,
+    /// Opens a page of a server in the browser
+    Page(String),
+    SignOut,
+    /// Once confirmed
+    RemoveServer,
+    /// Erases what is kept of the current library
+    ClearKept,
+    /// Takes the current library off the list at once: it is no longer the user's
+    Forget,
+    /// Where the logs go that the current library doesn't take, none to be asked each time
+    Instead(Option<PathBuf>),
+    /// Adds files the current library refused to another one
+    Elsewhere(Vec<PathBuf>, String),
 }
 
 /// What the libraries ask of the app
@@ -160,6 +203,10 @@ pub enum Asked {
     Added(u64, u64, Handle, Box<FlightRow>),
     /// It couldn't be added
     Refused(u64, Failed),
+    /// This library doesn't take it: it waits for another one
+    Waits(u64, Source),
+    /// The logs that waited go nowhere
+    Nowhere,
     ShowLibrary,
     /// What is kept between launches changed
     Save,
@@ -193,12 +240,23 @@ enum Done {
         Result<Found, LibraryError>,
     ),
     Changed(u64, Result<(), LibraryError>),
+    Edited(u64, PathBuf, Vec<String>, Edit, Result<(), LibraryError>),
+    /// Whether a log is in a library that takes none, and why it doesn't
+    Looked(u64, u64, Handle, Why, Source, Option<Box<FlightRow>>),
+    Server(Told),
     Trashed(u64, Vec<String>, Result<(), LibraryError>),
     ReadAgain(u64, Result<usize, LibraryError>),
     Known(u64, Option<Box<FlightRow>>),
     /// A log given to be opened, for this load, and its name
     Added(u64, u64, String, Handle, Box<Result<Added, LibraryError>>),
     Picked(Vec<PathBuf>),
+    /// The file of a flight, to save under this name
+    Made(export::What, Result<(String, Vec<u8>), String>),
+    /// It was saved, under this name, or its dialog closed
+    Saved(Result<Option<String>, String>),
+    /// The files of these flights go in this folder
+    Into(Handle, Vec<FlightRow>, export::What, PathBuf),
+    Exported(export::Exported),
     Folder(For, Option<PathBuf>),
     Size(u64, Result<u64, LibraryError>),
     // The ends of the works
@@ -245,6 +303,44 @@ enum Confirmed {
     Unlink(PathBuf),
     /// The library in this folder
     Library(PathBuf),
+    /// The server at this address
+    Server(String),
+}
+
+/// Notes the user changed, that someone else changed too
+struct Clash {
+    library: PathBuf,
+    id: String,
+    /// The change that was refused
+    edit: Edit,
+    theirs: String,
+    keep: Keep,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    Both,
+    Yours,
+    Theirs,
+}
+
+impl Clash {
+    /// The change with the notes chosen
+    fn settled(mut self, keep: Keep) -> Edit {
+        let yours = self.edit.set.notes.take().unwrap_or_default();
+        let notes = match keep {
+            Keep::Yours => yours,
+            Keep::Theirs => self.theirs.clone(),
+            Keep::Both => match (self.theirs.trim(), yours.trim()) {
+                ("", _) => yours,
+                (_, "") => self.theirs.clone(),
+                (theirs, mine) => format!("{theirs}\n\n{mine}"),
+            },
+        };
+        self.edit.set.notes = Some(notes);
+        self.edit.was = Some(Was { notes: self.theirs });
+        self.edit
+    }
 }
 
 /// A library being named, new or not
@@ -306,9 +402,16 @@ pub struct Libraries {
     report: Option<Report>,
     confirm: Option<Confirm>,
     new: Option<NewLibrary>,
+    /// Notes to choose between, one after the other
+    clashes: Vec<Clash>,
+    /// Asked of the logs that wait
+    elsewhere: Option<Elsewhere>,
+    pub servers: Servers,
     /// Files to add once the library is open
     given: Vec<PathBuf>,
     settings: Shown,
+    /// What the exports keep, as in the player
+    pub exports: export::Kept,
     /// The open log was looked for in the library of this opening
     looked_for: Option<u64>,
     /// The height that the card of the work or of the import takes at the bottom of the window
@@ -327,7 +430,7 @@ pub enum Takes {
     /// Once it is open
     Soon,
     /// And why
-    No(String),
+    No(Why),
 }
 
 /// What a capture does once the library is open
@@ -351,6 +454,10 @@ impl Libraries {
         let mut libraries = Libraries::closed(ctx, kept);
         let folder = libraries_folder();
         libraries.folder.clone_from(&folder);
+        let cache = files::cache_folder().or_else(files::data_folder);
+        let cache = cache.map(|cache| cache.join("servers"));
+        libraries.servers = Servers::new(Secrets::System, cache);
+        libraries.trim_kept();
         if libraries.kept.places.is_empty() {
             // None at the first launch, or when what the app keeps was lost: those are still there
             if let Some(folder) = &folder {
@@ -359,7 +466,7 @@ impl Libraries {
                     libraries.kept.places = vec![Place {
                         name: FIRST.into(),
                         path: folder.join(FIRST),
-                        moving_to: None,
+                        ..Place::default()
                     }];
                 }
             }
@@ -381,7 +488,7 @@ impl Libraries {
         let place = Place {
             name: name.into_owned(),
             path: path.clone(),
-            moving_to: None,
+            ..Place::default()
         };
         let kept = Kept {
             places: vec![place],
@@ -420,8 +527,12 @@ impl Libraries {
             report: None,
             confirm: None,
             new: None,
+            clashes: Vec::new(),
+            elsewhere: None,
+            servers: Servers::new(Secrets::in_memory(), None),
             given: Vec::new(),
             settings: Shown::default(),
+            exports: export::Kept::default(),
             looked_for: None,
             card: 0.0,
             first: First::default(),
@@ -491,6 +602,9 @@ impl Libraries {
             return;
         };
         self.state = State::Opening;
+        if let Some(on) = place.on.clone() {
+            return self.join(place, on);
+        }
         let (serial, opening) = (self.serial, self.opening(take));
         let held = |path: &Path| {
             let held = self.held.iter().find(|(held, _)| held == path);
@@ -548,12 +662,39 @@ impl Libraries {
         if let Some(work) = &self.work {
             work.progress.stop();
         }
+        let current = self.kept.places.get(self.kept.current);
+        let current = current.map(|place| place.path.clone());
+        let clashes = std::mem::take(&mut self.clashes);
         if let Some(shelf) = self.shelf_mut() {
+            let library = shelf.handle.library.clone();
+            let mut last = Vec::new();
+            for clash in clashes {
+                if Some(&clash.library) == current.as_ref() {
+                    last.push((clash.id.clone(), clash.settled(Keep::Both)));
+                }
+            }
             if let Some(edit) = shelf.draft.take() {
-                let (library, id) = (shelf.handle.library.clone(), shelf.draft.id.clone());
-                let _ = pollster::block_on(library.edit(&[id], &edit));
+                last.push((shelf.draft.id.clone(), edit));
+            }
+            for (id, edit) in last {
+                let ids = [id];
+                let changed = pollster::block_on(library.edit(&ids, &edit));
+                // Nobody is there to choose
+                if let Err(LibraryError::Conflict { notes: theirs }) = changed {
+                    let [id] = ids;
+                    let clash = Clash {
+                        library: PathBuf::new(),
+                        id: id.clone(),
+                        edit,
+                        theirs,
+                        keep: Keep::Both,
+                    };
+                    let edit = clash.settled(Keep::Both);
+                    let _ = pollster::block_on(library.edit(&[id], &edit));
+                }
             }
         }
+        self.servers.connect = None;
         self.state = State::Away;
     }
 
@@ -570,9 +711,97 @@ impl Libraries {
     }
 
     fn edit(&mut self, ids: Vec<String>, edit: Edit) {
+        let place = self.kept.places.get(self.kept.current);
+        let path = place.map(|place| place.path.clone()).unwrap_or_default();
         self.ask(|handle, serial| async move {
-            Done::Changed(serial, handle.library.edit(&ids, &edit).await)
+            let edited = handle.library.edit(&ids, &edit).await;
+            Done::Edited(serial, path, ids, edit, edited)
         });
+    }
+
+    fn edited(
+        &mut self,
+        path: PathBuf,
+        ids: Vec<String>,
+        edit: Edit,
+        edited: Result<(), LibraryError>,
+    ) {
+        let on_server = self
+            .position(&path)
+            .is_some_and(|at| self.kept.places[at].on.is_some());
+        match (edited, &ids[..]) {
+            (Ok(()), _) => {}
+            (Err(LibraryError::Conflict { notes: theirs }), [id]) => {
+                // Changed again before the first was settled: the last one tells all
+                self.clashes
+                    .retain(|clash| clash.library != path || clash.id != *id);
+                self.clashes.push(Clash {
+                    library: path,
+                    id: id.clone(),
+                    edit,
+                    theirs,
+                    keep: Keep::Both,
+                });
+            }
+            (Err(LibraryError::Unavailable(_)), _) if on_server => {
+                if self.kept.unsent.is_empty() {
+                    let said = "The server can't be reached. Your change is kept here, and sent when it answers.";
+                    self.toast(said, Tone::Warning);
+                }
+                self.kept.unsent.push(Unsent {
+                    library: path,
+                    flights: ids,
+                    edit,
+                });
+                self.asked.push(Asked::Save);
+            }
+            (Err(error), _) => self.failed(error),
+        }
+    }
+
+    /// Sends what the server of the current library didn't answer to
+    fn send_again(&mut self) {
+        let Some(place) = self.kept.places.get(self.kept.current) else {
+            return;
+        };
+        let answers = self.shelf().is_some_and(|shelf| {
+            shelf.handle.kept.is_some() && shelf.facts.info.is_some() && shelf.away().is_none()
+        });
+        if !answers || !self.kept.unsent.iter().any(|one| one.library == place.path) {
+            return;
+        }
+        let path = place.path.clone();
+        let all = std::mem::take(&mut self.kept.unsent);
+        let (these, others) = all.into_iter().partition(|one| one.library == path);
+        self.kept.unsent = others;
+        self.asked.push(Asked::Save);
+        // One after the other: two may be about the same notes
+        let these: Vec<Unsent> = these;
+        for one in these {
+            self.edit(one.flights, one.edit);
+        }
+    }
+
+    /// The first of the clashes was settled
+    fn settle_clash(&mut self, keep: Keep) {
+        if self.clashes.is_empty() {
+            return;
+        }
+        let clash = self.clashes.remove(0);
+        let current = self.kept.places.get(self.kept.current);
+        let is_current = current.is_some_and(|place| place.path == clash.library);
+        let (library, id) = (clash.library.clone(), clash.id.clone());
+        let edit = clash.settled(keep);
+        if is_current && self.shelf().is_some() {
+            return self.edit(vec![id], edit);
+        }
+        // Once its library is open again
+        self.kept.unsent.push(Unsent {
+            library,
+            flights: vec![id],
+            edit,
+        });
+        self.asked.push(Asked::Save);
     }
 
     /// Asks for the flights again, as many as are there, and for the lists beside
@@ -706,19 +935,14 @@ impl Libraries {
     }
 
     pub fn takes(&self) -> Takes {
-        let name = self.name();
         match &self.state {
             State::Opening | State::Away => Takes::Soon,
             // What it can do comes with the rest of what it tells
             State::Open(shelf) if shelf.facts.info.is_none() => Takes::Soon,
             State::Open(shelf) if shelf.can().add => Takes::Now,
-            State::Open(_) => Takes::No(format!(
-                "{name} takes no new flights. Choose another library first."
-            )),
-            State::Closed(..) => Takes::No(format!(
-                "Logs are kept in {name}, which isn't open. Open it again, or choose another \
-                 library first."
-            )),
+            State::Open(shelf) if shelf.away().is_some() => Takes::No(Why::NotOpen),
+            State::Open(_) => Takes::No(Why::ReadOnly),
+            State::Closed(..) => Takes::No(Why::NotOpen),
         }
     }
 
@@ -727,7 +951,10 @@ impl Libraries {
         match self.takes() {
             Takes::Now => {}
             Takes::Soon => return self.given.extend(paths),
-            Takes::No(why) => return self.toast(why, Tone::Error),
+            Takes::No(why) => {
+                self.given.extend(paths);
+                return self.ask_where(why);
+            }
         }
         let Some(shelf) = self.shelf() else {
             return;
@@ -785,6 +1012,33 @@ impl Libraries {
         self.asked.push(flight);
     }
 
+    /// Opens a log from the current library, which takes none, when it is there. Else asks where it
+    /// goes.
+    pub fn look_then_ask(&mut self, load: u64, log: Source, why: Why) {
+        if self.shelf().is_none() {
+            self.asked.push(Asked::Waits(load, log));
+            return self.ask_where(why);
+        }
+        self.ask(|handle, serial| async move {
+            let id = dronerefly_flight_log::log_id(&log.bytes);
+            let found = handle.library.detail(&id).await.ok();
+            let found = found.filter(|detail| detail.row.deleted_at.is_none());
+            let row = found.map(|detail| Box::new(detail.row));
+            Done::Looked(serial, load, handle, why, log, row)
+        });
+    }
+
+    /// The flights chosen, that the menu bar can export
+    pub fn chosen(&self) -> Vec<String> {
+        let shelf = self.shelf().filter(|shelf| !shelf.query.trash);
+        shelf.map(Shelf::chosen_ids).unwrap_or_default()
+    }
+
+    /// Whether the user is being asked where logs go
+    pub fn asks_where(&self) -> bool {
+        self.elsewhere.is_some()
+    }
+
     /// Looks for the open log in the library that is open, once for each
     pub fn look_for(&mut self, log: &Arc<Source>) {
         let serial = self.serial;
@@ -824,10 +1078,17 @@ impl Libraries {
         if let Some((id, edit)) = self.shelf_mut().and_then(Shelf::follow) {
             self.edit(vec![id], edit);
         }
-        if !self.given.is_empty() && self.work.is_none() && self.takes() == Takes::Now {
-            let given = std::mem::take(&mut self.given);
-            self.import(given);
+        if !self.given.is_empty() && self.work.is_none() && self.elsewhere.is_none() {
+            match self.takes() {
+                Takes::Soon => {}
+                _ => {
+                    let given = std::mem::take(&mut self.given);
+                    self.import(given);
+                }
+            }
         }
+        self.watch();
+        self.send_again();
         self.ask_flights();
         self.ask_stats();
         self.ask_map();
@@ -894,6 +1155,23 @@ impl Libraries {
         }
     }
 
+    /// A question of this opening failed: what a server tells of the whole library isn't about the
+    /// question
+    fn failed_of(&mut self, serial: u64, error: LibraryError) {
+        if !self.lost(serial, &error) {
+            self.failed(error);
+        }
+    }
+
+    /// A change failed: it isn't made, and that is always told
+    fn failed_change(&mut self, serial: u64, error: LibraryError) {
+        if self.lost(serial, &error) && matches!(error, LibraryError::Unavailable(_)) {
+            let said = "The server can't be reached: nothing was changed.";
+            return self.toast(said, Tone::Error);
+        }
+        self.failed_of(serial, error);
+    }
+
     fn opened(&mut self, path: PathBuf, library: Arc<LocalLibrary>) {
         self.held.retain(|(_, library)| library.strong_count() > 0);
         if !self.held.iter().any(|(held, _)| *held == path) {
@@ -912,6 +1190,7 @@ impl Libraries {
                     can,
                 }),
                 local: None,
+                kept: None,
             };
         }
         self.state = State::Open(Box::new(Shelf::new(self.serial, handle)));
@@ -951,7 +1230,12 @@ impl Libraries {
                     Err(error) => {
                         // Not asked again and again
                         shelf.wanted = 0;
-                        self.failed(error);
+                        // Nor those of other filters
+                        if shelf.handle.kept.is_some() && !after {
+                            shelf.found(Found::default(), false);
+                            shelf.unseen = true;
+                        }
+                        self.failed_of(serial, error);
                     }
                 }
             }
@@ -960,8 +1244,13 @@ impl Libraries {
                     let name = facts.info.as_ref().map(|info| info.name.clone());
                     let place = self.kept.places.get_mut(self.kept.current);
                     if let (Some(name), Some(place)) = (name, place) {
-                        if place.name != name {
+                        let adds = facts.info.as_ref().is_some_and(|info| info.can.add);
+                        let known = place.on.as_ref().is_none_or(|on| on.adds == adds);
+                        if place.name != name || !known {
                             place.name = name;
+                            if let Some(on) = &mut place.on {
+                                on.adds = adds;
+                            }
                             self.asked.push(Asked::Save);
                         }
                     }
@@ -969,7 +1258,7 @@ impl Libraries {
                         shelf.facts = facts;
                     }
                 }
-                Err(error) => self.failed(error),
+                Err(error) => self.failed_of(serial, error),
             },
             Done::Stats(serial, asked, stats) => {
                 let shelf = self.shelf_mut().filter(|shelf| shelf.serial == serial);
@@ -981,7 +1270,7 @@ impl Libraries {
                     Err(error) => {
                         // Not those of other filters
                         shelf.stats = None;
-                        self.failed(error);
+                        self.failed_of(serial, error);
                     }
                 }
             }
@@ -999,7 +1288,7 @@ impl Libraries {
                 let (atlas, satellite) = (&mut self.atlas, self.kept.satellite);
                 (shelf.map).found(view, found, atlas, satellite, &self.ctx);
                 if let Some(error) = error {
-                    self.failed(error);
+                    self.failed_of(serial, error);
                 }
             }
             Done::Here(serial, asked, bounds, choose, found) => {
@@ -1008,12 +1297,30 @@ impl Libraries {
                 match (shelf, found) {
                     (Some(shelf), Ok(found)) => shelf.found_here(bounds, choose, found),
                     (_, Ok(_)) => {}
-                    (_, Err(error)) => self.failed(error),
+                    (_, Err(error)) => self.failed_of(serial, error),
                 }
             }
+            Done::Edited(serial, path, ids, edit, edited) => {
+                self.edited(path, ids, edit, edited);
+                if self.is_current(serial) {
+                    self.refresh();
+                }
+                self.tell_backup();
+            }
+            Done::Looked(serial, load, handle, _, _, Some(row)) => {
+                self.asked.push(Asked::Added(load, serial, handle, row));
+            }
+            Done::Looked(serial, load, _, why, log, None) => {
+                self.asked.push(Asked::Waits(load, log));
+                // Another library was chosen meanwhile: it is asked again there
+                if self.is_current(serial) {
+                    self.ask_where(why);
+                }
+            }
+            Done::Server(told) => self.told(told),
             Done::Changed(serial, changed) => {
                 if let Err(error) = changed {
-                    self.failed(error);
+                    self.failed_change(serial, error);
                 }
                 if self.is_current(serial) {
                     self.refresh();
@@ -1024,7 +1331,7 @@ impl Libraries {
                 match trashed {
                     Ok(()) if self.is_current(serial) => self.asked.push(Asked::Trashed(ids)),
                     Ok(()) => {}
-                    Err(error) => self.failed(error),
+                    Err(error) => self.failed_change(serial, error),
                 }
                 self.refresh();
                 self.tell_backup();
@@ -1047,6 +1354,38 @@ impl Libraries {
                 if !files.is_empty() {
                     self.import(files);
                 }
+            }
+            Done::Made(what, made) => {
+                self.work = None;
+                match made {
+                    Ok((name, bytes)) => match what {
+                        export::What::Log => {
+                            let save = files::save_any(name, bytes);
+                            self.jobs.spawn(async move { Done::Saved(save.await) });
+                        }
+                        export::What::Format(format) => {
+                            let save = files::save(name, format.title(), format.id(), bytes);
+                            self.jobs.spawn(async move { Done::Saved(save.await) });
+                        }
+                    },
+                    Err(why) => {
+                        let why = why.trim_end_matches('.');
+                        self.toast(format!("Not exported: {why}."), Tone::Error);
+                    }
+                }
+            }
+            Done::Saved(Ok(None)) => {}
+            Done::Saved(Ok(Some(name))) => {
+                self.toast(format!("Exported to {name}."), Tone::Neutral);
+            }
+            Done::Saved(Err(error)) => self.toast(error, Tone::Error),
+            Done::Into(handle, rows, what, folder) => {
+                self.export_all(handle, rows, what, folder);
+            }
+            Done::Exported(exported) => {
+                self.work = None;
+                let (told, well) = exported.told();
+                self.toast(told, if well { Tone::Neutral } else { Tone::Warning });
             }
             Done::Folder(what, Some(folder)) => self.folder(what, folder),
             Done::Size(serial, size) if serial == self.settings.serial => {
@@ -1298,7 +1637,7 @@ impl Libraries {
         self.kept.places.push(Place {
             name,
             path,
-            moving_to: None,
+            ..Place::default()
         });
         self.kept.current = self.kept.places.len() - 1;
         self.shown = true;
@@ -1312,6 +1651,56 @@ impl Libraries {
         };
         self.add_place(name.to_owned(), free_in(&folder, name));
         self.open(false, Some(name.to_owned()));
+    }
+
+    /// One flight is made then saved where the user says, several go in the folder they choose
+    fn export(&mut self, ids: &[String], what: export::What) {
+        let Some(shelf) = self.shelf() else {
+            return;
+        };
+        let flights = ids.iter().filter_map(|id| shelf.flight(id));
+        let rows = flights.cloned().collect();
+        self.export_rows(rows, what);
+    }
+
+    /// As [`Libraries::export`], of flights of the current library that it may not show
+    pub fn export_rows(&mut self, mut rows: Vec<FlightRow>, what: export::What) {
+        let Some(handle) = self.shelf().map(|shelf| shelf.handle.clone()) else {
+            return;
+        };
+        match rows.len() {
+            0 => {}
+            1 => {
+                let (row, kept) = (rows.remove(0), self.exports);
+                self.start(format!("Exporting {}", title(&row)), |_| async move {
+                    Done::Made(what, export::file(&handle, &row, what, kept).await)
+                });
+            }
+            many => {
+                let to = format!("Where to export {}", count(many, "flight"));
+                let pick = files::pick_folder(&to);
+                self.jobs.spawn(async move {
+                    match pick.await {
+                        Some(folder) => Done::Into(handle, rows, what, folder),
+                        None => Done::Saved(Ok(None)),
+                    }
+                });
+            }
+        }
+    }
+
+    fn export_all(
+        &mut self,
+        handle: Handle,
+        rows: Vec<FlightRow>,
+        what: export::What,
+        folder: PathBuf,
+    ) {
+        let kept = self.exports;
+        let said = format!("Exporting {}", count(rows.len(), "flight"));
+        self.start(said, |progress| async move {
+            Done::Exported(export::all(handle, rows, what, kept, folder, progress).await)
+        });
     }
 
     fn pick_folder(&mut self, what: For, title: &str) {
@@ -1364,6 +1753,7 @@ impl Libraries {
             }
             Action::Here(bounds, choose) => self.ask_here(bounds, choose),
             Action::Edit(ids, edit) => self.edit(ids, edit),
+            Action::Export(ids, what) => self.export(&ids, what),
             Action::Delete(ids) => {
                 let trash = self.shelf().is_some_and(|shelf| shelf.has().trash);
                 match trash {
@@ -1467,8 +1857,13 @@ impl Libraries {
             }
             Action::Measure => {
                 self.settings.measuring = true;
+                let place = self.kept.places.get(self.kept.current);
+                let folder = place.map(|place| place.path.clone()).unwrap_or_default();
                 self.ask(|handle, serial| async move {
-                    let size = handle.local.map_or(Ok(0), |local| local.size());
+                    let size = match handle.local {
+                        Some(local) => local.size(),
+                        None => Ok(dronerefly_library_remote::cache::size(&folder)),
+                    };
                     Done::Size(serial, size)
                 });
             }
@@ -1485,6 +1880,36 @@ impl Libraries {
                     return;
                 };
                 self.confirm = Some(Confirm::library(place, flights, self.is_only()));
+            }
+            Action::Connect(to) => self.connect(to),
+            Action::TryAgain => self.look(),
+            Action::Page(page) => self.ctx.open_url(egui::OpenUrl::new_tab(page)),
+            Action::SignOut => {
+                if let Some(address) = self.server().map(|server| server.address.clone()) {
+                    self.leave(&address, false);
+                }
+            }
+            Action::RemoveServer => {
+                let server = self.server();
+                self.confirm = server.map(|server| Confirm::server(&server.host, &server.address));
+            }
+            Action::ClearKept => self.clear_kept(),
+            Action::Forget => {
+                let current = self.kept.places.get(self.kept.current);
+                if current.is_some_and(|place| place.on.is_some()) {
+                    self.take_off(self.kept.current);
+                }
+            }
+            Action::Instead(to) => {
+                if let Some(place) = self.kept.places.get_mut(self.kept.current) {
+                    place.instead = to;
+                    self.asked.push(Asked::Save);
+                }
+            }
+            Action::Elsewhere(files, why) => {
+                self.report = None;
+                self.given.extend(files);
+                self.ask_where(Why::Refused(why));
             }
         }
     }
@@ -1585,6 +2010,7 @@ impl Libraries {
             }),
             Confirmed::Unlink(path) => self.unlink(&path),
             Confirmed::Library(path) => self.delete_library(path),
+            Confirmed::Server(address) => self.leave(&address, true),
         }
     }
 }
@@ -1617,6 +2043,18 @@ impl Confirm {
             ),
             button: "Unlink",
             yes: Confirmed::Unlink(place.path.clone()),
+        }
+    }
+
+    fn server(host: &str, address: &str) -> Confirm {
+        Confirm {
+            title: format!("Remove {host} from DroneRefly?"),
+            text:
+                "This computer is signed out, and what it kept of the libraries of this server is \
+                   erased. They stay on the server."
+                    .to_owned(),
+            button: "Remove",
+            yes: Confirmed::Server(address.to_owned()),
         }
     }
 
@@ -1677,6 +2115,10 @@ async fn facts(library: &dyn Library) -> Result<Facts, LibraryError> {
         true => library.equipment().await?,
         false => Vec::new(),
     };
+    let people = match info.has.people {
+        true => library.people().await?,
+        false => Vec::new(),
+    };
     let trash = match info.has.trash {
         true => {
             let query = Query {
@@ -1695,6 +2137,7 @@ async fn facts(library: &dyn Library) -> Result<Facts, LibraryError> {
         info: Some(info),
         tags,
         equipment,
+        people,
         trash,
     })
 }
@@ -1706,7 +2149,12 @@ pub async fn content(
 ) -> Result<(Source, Option<Keychains>), String> {
     let has = |form: Form| row.files.iter().any(|file| file.form == form);
     let mut error = None;
-    for form in [Form::Log, Form::Refly] {
+    // Beside an encrypted log, whose keychains a server doesn't give, there is a file that needs none
+    let forms = match handle.local {
+        Some(_) => [Form::Log, Form::Refly],
+        None => [Form::Refly, Form::Log],
+    };
+    for form in forms {
         if !has(form) {
             continue;
         }
@@ -1748,25 +2196,15 @@ fn found_in(folder: &Path) -> Vec<Place> {
             .to_string_lossy()
             .into_owned(),
         path,
-        moving_to: None,
+        ..Place::default()
     };
     paths.into_iter().map(place).collect()
 }
 
 /// A folder of this name that isn't there yet, in another one
 fn free_in(folder: &Path, name: &str) -> PathBuf {
-    let name: String = (name.chars())
-        .map(|c| match c {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
-            c if c.is_control() => '-',
-            c => c,
-        })
-        .collect();
-    let name = match name.trim().trim_matches('.') {
-        "" => "Library",
-        name => name,
-    };
-    let mut path = folder.join(name);
+    let name = files::safe_name(name, "Library");
+    let mut path = folder.join(&name);
     let mut number = 2;
     while path.exists() {
         path = folder.join(format!("{name} {number}"));

@@ -10,31 +10,78 @@ use egui::{CornerRadius, Margin, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, Vec2}
 
 use super::screen::Look;
 use super::shelf::Shelf;
-use super::{count, Action, Libraries, LibraryView, State};
+use super::{count, Action, Libraries, LibraryView, Place, Server};
 
 /// The name of the current library, as wide as the column it is at the top of, and under it the
 /// menu of the others
 pub fn switch(libraries: &Libraries, ui: &mut Ui) -> Option<Action> {
-    let response = name(libraries, ui.available_width(), true, ui);
+    let response = header(libraries, ui);
     let mut action = None;
     let menu = egui::Popup::menu(&response).id(response.id.with("menu"));
     widgets::fitted_menu(menu, &response, false, |ui| {
         action = places(libraries, ui);
-        widgets::menu_separator(ui);
-        for (icon, label, chosen) in [
-            (Icon::Add, "New library…", Action::New),
-            (Icon::Open, "Open a library's folder…", Action::OpenFolder),
-            (Icon::Settings, "Library settings…", Action::Settings),
-        ] {
-            if widgets::menu_row(ui, Some(icon), label, None, false).clicked() {
-                action = Some(chosen);
+        separator(ui);
+        let added = widgets::roomy_submenu_row(ui, Some(Icon::Add), "Add a library", |ui| {
+            ui.set_width(210.0);
+            let ways = [
+                (Icon::Add, "New local library…", Action::New),
+                (Icon::Open, "Open a library's folder…", Action::OpenFolder),
+                (Icon::Cloud, "Connect to a server…", Action::Connect(None)),
+            ];
+            let mut chosen = None;
+            for (icon, label, way) in ways {
+                if widgets::roomy_menu_row(ui, Some(icon), label, false).clicked() {
+                    chosen = Some(way);
+                }
             }
+            chosen
+        });
+        action = action.take().or(added.flatten());
+        let settings = Some(Icon::Settings);
+        if widgets::roomy_menu_row(ui, settings, "Library settings…", false).clicked() {
+            action = Some(Action::Settings);
         }
         if action.is_some() {
             ui.close();
         }
     });
     action
+}
+
+/// The current library over its flights: its name, where it is, and the sign of a menu
+fn header(libraries: &Libraries, ui: &mut Ui) -> egui::Response {
+    const TILE: f32 = 32.0;
+    const CHEVRON: f32 = 7.0;
+    let size = Vec2::new(ui.available_width(), HEADER);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let server = libraries.server();
+    let place = server.map_or("This computer", |server| &server.host);
+    let label = format!("Library: {}, {place}", libraries.name());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    let painter = ui.painter();
+    let open = egui::Popup::is_id_open(ui.ctx(), response.id.with("menu"));
+    let radius = CornerRadius::same(theme::CONTROL_RADIUS);
+    if response.hovered() || open {
+        painter.rect_filled(rect, radius, theme::wash_hover());
+    }
+    let y = rect.center().y;
+    let tile = Pos2::new(rect.left() + 6.0 + TILE / 2.0, y);
+    let tile = Rect::from_center_size(tile, Vec2::splat(TILE));
+    painter.rect_filled(tile, radius, theme::controls());
+    let icon = Rect::from_center_size(tile.center(), Vec2::splat(16.0));
+    icons::paint(painter, icon, self::icon(libraries), theme::ink());
+    let chevron = Pos2::new(rect.right() - PAD - CHEVRON / 2.0, y + 1.0);
+    widgets::chevron(painter, chevron, theme::ink_3());
+    let left = tile.right() + 10.0;
+    let room = chevron.x - CHEVRON - left;
+    let (name, font) = (libraries.name(), theme::semibold(14.0));
+    let at = Pos2::new(left, y - 8.5);
+    super::nav::text(painter, at, room, name, font, theme::ink());
+    let at = Pos2::new(left, y + 9.0);
+    super::nav::text(painter, at, room, place, theme::body(11.5), theme::ink_3());
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Library")
 }
 
 /// Over what the settings say of a library: which one it is, and the others in a menu
@@ -62,24 +109,88 @@ pub fn chosen(libraries: &Libraries, ui: &mut Ui) -> Option<Action> {
 
 /// The libraries in a menu: another one is opened by a click
 fn places(libraries: &Libraries, ui: &mut Ui) -> Option<Action> {
-    ui.set_width(300.0);
+    ui.set_width(250.0);
     ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
     let mut action = None;
-    for (index, place) in libraries.kept.places.iter().enumerate() {
+    let servers = &libraries.kept.servers;
+    let mut all: Vec<(Option<&Server>, usize, &Place)> = (libraries.kept.places.iter())
+        .enumerate()
+        .map(|(index, place)| (libraries.server_of(place), index, place))
+        .collect();
+    // This computer first, then each server
+    all.sort_by_key(|(server, ..)| {
+        server.and_then(|server| servers.iter().position(|one| *one == *server))
+    });
+    let mut under = None;
+    for (server, index, place) in all {
+        if !servers.is_empty() && under != Some(server) {
+            if under.is_some() {
+                separator(ui);
+            }
+            heading(ui, server);
+            ui.add_space(2.0);
+            under = Some(server);
+        }
         let current = index == libraries.kept.current;
-        let flights = libraries.shelf().filter(|_| current);
-        let flights = flights.and_then(|shelf| shelf.facts.info.as_ref()?.count);
-        let detail = match (current, &libraries.state, flights) {
-            (true, State::Closed(..), _) => "It isn't open".to_owned(),
-            (_, _, Some(flights)) => count(flights as usize, "flight"),
-            _ => short_path(&place.path),
+        let icon = if current {
+            icon(libraries)
+        } else {
+            icon_of(place)
         };
-        let row = widgets::menu_row(ui, Some(Icon::Disk), &place.name, Some(&detail), current);
+        // Two may have the same name
+        let tip = match &place.on {
+            Some(on) if on.adds => None,
+            Some(_) => Some("Read only".to_owned()),
+            None => Some(short_path(&place.path)),
+        };
+        let mut row = widgets::roomy_menu_row(ui, Some(icon), &place.name, current);
+        if let Some(tip) = tip {
+            row = row.on_hover_text(tip);
+        }
         if row.clicked() && !current {
             action = Some(Action::Switch(index));
         }
     }
     action
+}
+
+/// Between the parts of the menu
+fn separator(ui: &mut Ui) {
+    ui.add_space(3.0);
+    widgets::menu_separator(ui);
+    ui.add_space(3.0);
+}
+
+/// The server over its libraries, with the account signed in to it
+fn heading(ui: &mut Ui, server: Option<&Server>) {
+    let top = ui.cursor().top();
+    widgets::menu_heading(ui, server.map_or("This computer", |server| &server.host));
+    if let Some(account) = server.and_then(|server| server.account.as_ref()) {
+        let y = top + widgets::MENU_HEADING_HEIGHT - 4.0;
+        let at = Pos2::new(ui.max_rect().right() - 8.0, y);
+        let font = theme::body(11.5);
+        let align = egui::Align2::RIGHT_BOTTOM;
+        ui.painter().text(at, align, account, font, theme::ink_3());
+    }
+}
+
+fn icon_of(place: &Place) -> Icon {
+    match place.on {
+        Some(_) => Icon::Cloud,
+        None => Icon::Disk,
+    }
+}
+
+/// Of the current library
+fn icon(libraries: &Libraries) -> Icon {
+    let place = libraries.kept.places.get(libraries.kept.current);
+    let away = libraries
+        .shelf()
+        .is_some_and(|shelf| shelf.away().is_some());
+    match place.map_or(Icon::Disk, icon_of) {
+        Icon::Cloud if away => Icon::CloudOff,
+        icon => icon,
+    }
 }
 
 /// The name of the library, `width` wide or as wide as it needs, that opens a menu
@@ -118,7 +229,7 @@ fn name(libraries: &Libraries, width: f32, menu: bool, ui: &mut Ui) -> egui::Res
     }
     let icon = Pos2::new(rect.left() + PAD + ICON / 2.0, rect.center().y);
     let icon = Rect::from_center_size(icon, Vec2::splat(ICON));
-    icons::paint(painter, icon, Icon::Disk, theme::ink_2());
+    icons::paint(painter, icon, self::icon(libraries), theme::ink_2());
     let at = Pos2::new(rect.left() + left, rect.center().y - name.size().y / 2.0);
     painter.galley(at, name, theme::ink());
     if !menu {
@@ -220,8 +331,11 @@ pub fn sidebar_button(shown: bool, ui: &mut Ui) -> Option<Action> {
     clicked.then_some(Action::ToggleSidebar)
 }
 
-/// The height of the name of the library
-pub const SWITCH: f32 = 32.0;
+/// The height of the name of the library in the settings
+const SWITCH: f32 = 32.0;
+
+/// The height of the library over its flights
+pub const HEADER: f32 = 44.0;
 
 /// Beside what is in it
 const PAD: f32 = 8.0;

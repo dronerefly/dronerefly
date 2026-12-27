@@ -82,12 +82,17 @@ fn button_as_wide(
         }
         let mut x = rect.center().x - content / 2.0;
         if let Some(icon) = icon {
+            // The arrow that leaves the app comes after the label, the other icons before
+            let after = icon == Icon::External;
+            let left = if after { x + galley.size().x + 6.0 } else { x };
             let icon_rect = egui::Rect::from_center_size(
-                egui::pos2(x + theme::ICON_SIZE / 2.0, rect.center().y),
+                egui::pos2(left + theme::ICON_SIZE / 2.0, rect.center().y),
                 Vec2::splat(theme::ICON_SIZE),
             );
             icons::paint(painter, icon_rect, icon, ink);
-            x += icon_width;
+            if !after {
+                x += icon_width;
+            }
         }
         painter.galley(
             egui::pos2(x, rect.center().y - galley.size().y / 2.0),
@@ -486,9 +491,35 @@ pub fn submenu_row<R>(
     label: &str,
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> Option<R> {
+    submenu_under(
+        ui,
+        |ui| menu_row(ui, icon, label, None, false),
+        add_contents,
+    )
+}
+
+/// A [`submenu_row`] as tall as a [`roomy_menu_row`]
+pub fn roomy_submenu_row<R>(
+    ui: &mut Ui,
+    icon: Option<Icon>,
+    label: &str,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    submenu_under(
+        ui,
+        |ui| roomy_menu_row(ui, icon, label, false),
+        add_contents,
+    )
+}
+
+fn submenu_under<R>(
+    ui: &mut Ui,
+    row: impl FnOnce(&mut Ui) -> Response,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
     // Room under the row, to keep it lit while its submenu is open and the pointer in it
     let wash = ui.painter().add(egui::Shape::Noop);
-    let response = menu_row(ui, icon, label, None, false);
+    let response = row(ui);
     let open = egui::containers::menu::MenuState::from_ui(ui, |state, _| {
         state.open_item
             == Some(egui::containers::menu::SubMenu::id_from_widget_id(
@@ -543,12 +574,28 @@ pub fn menu_row(
     detail: Option<&str>,
     checked: bool,
 ) -> Response {
-    const PAD: f32 = 8.0;
     let height = if detail.is_some() {
         DETAIL_ROW_HEIGHT
     } else {
         COMPACT_HEIGHT
     };
+    menu_row_as_tall(ui, icon, label, detail, checked, height)
+}
+
+/// A [`menu_row`] with more room around its label, for a short menu that is often used
+pub fn roomy_menu_row(ui: &mut Ui, icon: Option<Icon>, label: &str, checked: bool) -> Response {
+    menu_row_as_tall(ui, icon, label, None, checked, theme::CONTROL_HEIGHT)
+}
+
+fn menu_row_as_tall(
+    ui: &mut Ui,
+    icon: Option<Icon>,
+    label: &str,
+    detail: Option<&str>,
+    checked: bool,
+    height: f32,
+) -> Response {
+    const PAD: f32 = 8.0;
     let width = ui.available_width();
     let (row, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let enabled = ui.is_enabled();

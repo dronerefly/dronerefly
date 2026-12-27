@@ -1,5 +1,5 @@
-//! The flights as totals, in place of the list: those the filters leave, by month, by aircraft and by
-//! battery, and the records. A click on a part goes to its flights.
+//! The flights as totals, in place of the list: those the filters leave, by month, the records,
+//! by aircraft and by battery. A click on a part goes to its flights.
 
 use dronerefly_flight_views::internal::{
     icons::{self, Icon},
@@ -43,6 +43,10 @@ pub fn ui(shelf: &mut Shelf, look: Look, ui: &mut Ui, actions: &mut Vec<Action>)
     }
     // Out of the shelf while it is drawn, as a click changes the filters
     let Some(stats) = shelf.stats.take() else {
+        if shelf.away().is_some() && !shelf.stats_old {
+            let (title, detail) = list::UNSEEN;
+            widgets::placeholder(ui, Icon::CloudOff, title, detail);
+        }
         return;
     };
     if stats.total.flights == 0 {
@@ -74,7 +78,8 @@ fn page(stats: &Stats, shelf: &mut Shelf, look: Look, ui: &mut Ui, actions: &mut
     totals(stats, look, ui);
     ui.add_space(GAP);
     activity(stats, shelf, ui, actions);
-    ui.add_space(GAP);
+    // Before the aircraft and the batteries, whose lists may be long
+    records(stats, shelf, look, ui, actions);
 
     let aircraft = !stats.aircraft.is_empty();
     // A single line would only say that no log tells its battery
@@ -86,14 +91,13 @@ fn page(stats: &Stats, shelf: &mut Shelf, look: Look, ui: &mut Ui, actions: &mut
     let kinds: Vec<_> = kinds.into_iter().filter(|(any, ..)| *any).collect();
     let across = if ui.available_width() < 620.0 { 1 } else { 2 };
     for line in kinds.chunks(across) {
+        ui.add_space(GAP);
         columns(ui, line.len().max(across), |ui, at| {
             if let Some((_, kind, all)) = line.get(at) {
                 gear(all, *kind, shelf, look, ui, actions);
             }
         });
-        ui.add_space(GAP);
     }
-    records(stats, shelf, look, ui, actions);
 }
 
 /// Columns of one width side by side
@@ -584,8 +588,12 @@ fn piece(
     let (rect, response) = ui.allocate_exact_size(size, sense);
     let name = match (&one.serial, &one.model) {
         (Some(serial), _) => equipment(shelf, look, kind, serial),
-        (None, Some(model)) => model.clone(),
-        (None, None) => "Not told by the log".to_owned(),
+        // Of one aircraft or of several: the log tells only the model
+        (None, Some(model)) => format!("{model}, no serial"),
+        (None, None) => match kind {
+            EquipmentKind::Aircraft => "Unknown aircraft".to_owned(),
+            EquipmentKind::Battery => "Unknown battery".to_owned(),
+        },
     };
     let time = match one.total.without_time < one.total.flights {
         true => hours(one.total.time),
@@ -665,6 +673,7 @@ fn records(stats: &Stats, shelf: &Shelf, look: Look, ui: &mut Ui, actions: &mut 
     if all.is_empty() || stats.total.flights < 2 {
         return;
     }
+    ui.add_space(GAP);
     heading(ui, "Records");
     let across = if ui.available_width() < 900.0 { 2 } else { 4 };
     let size = Vec2::new(

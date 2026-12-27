@@ -9,6 +9,7 @@ members = [
     "crates/dronerefly-flight-log",
     "crates/dronerefly-library",
     "crates/dronerefly-library-local",
+    "crates/dronerefly-library-remote",
     "crates/dronerefly-flight-map",
     "crates/dronerefly-map",
     "crates/dronerefly-map-text",
@@ -17,6 +18,7 @@ members = [
     "crates/dronerefly-flight-log-js",
     "crates/dronerefly-flight-views-js",
     "apps/cli",
+    "apps/server",
     "apps/app",
     "xtask",
     "website",
@@ -32,7 +34,9 @@ default-members = [
     "crates/dronerefly-flight-log",
     "crates/dronerefly-library",
     "crates/dronerefly-library-local",
+    "crates/dronerefly-library-remote",
     "apps/cli",
+    "apps/server",
     "xtask",
 ]
 
@@ -56,12 +60,16 @@ dronerefly-export = { version = "0.1.0", path = "crates/dronerefly-export" }
 dronerefly-flight-log = { version = "0.1.0", path = "crates/dronerefly-flight-log" }
 dronerefly-library = { version = "0.1.0", path = "crates/dronerefly-library" }
 dronerefly-library-local = { version = "0.1.0", path = "crates/dronerefly-library-local" }
+dronerefly-library-remote = { version = "0.1.0", path = "crates/dronerefly-library-remote" }
 dronerefly-flight-map = { version = "0.1.0", path = "crates/dronerefly-flight-map" }
 dronerefly-map = { version = "0.1.0", path = "crates/dronerefly-map" }
 dronerefly-map-text = { version = "0.1.0", path = "crates/dronerefly-map-text" }
 dronerefly-map-wgpu = { version = "0.1.0", path = "crates/dronerefly-map-wgpu" }
 dronerefly-flight-views = { version = "0.1.0", path = "crates/dronerefly-flight-views" }
+argon2 = "0.6"
 async-lock = "3.5"
+axum = { version = "0.8", default-features = false, features = ["http1", "multipart", "tokio"] }
+base64 = "0.23"
 bytes = "1.12"
 clap = { version = "4.6", features = ["derive", "env"] }
 csv = "1.4"
@@ -77,12 +85,16 @@ sys-locale = "0.3"
 egui_system_font_provider = { version = "0.38", default-features = false }
 egui_tiles = "0.19"
 egui_plot = "0.39"
+ehttp = "0.7"
+form_urlencoded = "1.2"
 geojson = "1.0"
+getrandom = "0.4"
 insta = "1.49"
 jiff = { version = "1.1", default-features = false, features = ["std", "serde"] }
 js-sys = "0.3.107"
 kml = { version = "0.15", default-features = false }
 rfd = "0.18"
+maud = "0.28"
 muda = { version = "0.22", default-features = false }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSObject", "NSString", "NSURL"] }
@@ -91,6 +103,7 @@ raw-window-handle = "0.6"
 # Without Arrow, whose crates would triple its weight on the web. Snappy is what most tools compress
 # with unless told otherwise: read, never written
 parquet = { version = "60.2", default-features = false, features = ["flate2-zlib-rs", "snap"] }
+percent-encoding = "2.3"
 png = "0.18"
 # The spectra and the step response of the tuning
 rustfft = "6.4"
@@ -106,7 +119,11 @@ tzf-dist = "0.0.2026-f-fix1"
 tzf-rs = { version = "2.3", default-features = false }
 serde-wasm-bindgen = "0.6"
 sha2 = "0.11"
+tokio = { version = "1.54", default-features = false, features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
+tower-http = { version = "0.7", default-features = false, features = ["compression-gzip", "cors"] }
 unicode-normalization = "0.1"
+ureq = "3.5"
+url = "2.5"
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
 web-sys = "0.3.107"

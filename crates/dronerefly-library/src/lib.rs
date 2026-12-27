@@ -17,6 +17,7 @@ mod stats;
 #[cfg(not(target_arch = "wasm32"))]
 mod stored;
 pub mod track;
+pub mod wire;
 
 #[cfg(all(any(test, feature = "series"), not(target_arch = "wasm32")))]
 pub mod series;
@@ -27,7 +28,7 @@ pub use flight::{AircraftRef, BatteryRef, FlightDetail, FlightFile, FlightRow, F
 pub use folder::{FileInfo, Folder, MemoryFolder};
 pub use info::{Features, LibraryInfo, Rights};
 pub use map::{MapCluster, MapFlight, MapFlights, MapView, MAX_TRACKS};
-pub use query::{Bounds, FlightPage, Page, Query, Sort, TagCount, MAX_PAGE};
+pub use query::{Bounds, FlightPage, Page, PersonCount, Query, Sort, TagCount, MAX_PAGE};
 pub use stats::{EquipmentTotal, MonthTotal, Records, Stats, Total};
 #[cfg(not(target_arch = "wasm32"))]
 pub use stored::{
@@ -55,6 +56,8 @@ pub trait Library: Shared {
     ) -> BoxFuture<'a, Result<Source, LibraryError>>;
     /// All the tags, with their count of flights: for the filter, and to complete one being typed
     fn tags(&self) -> BoxFuture<'_, Result<Vec<TagCount>, LibraryError>>;
+    /// Those who added flights, with their count: for the filter
+    fn people(&self) -> BoxFuture<'_, Result<Vec<PersonCount>, LibraryError>>;
     /// The totals of the flights that fit
     fn stats<'a>(&'a self, query: &'a Query) -> BoxFuture<'a, Result<Stats, LibraryError>>;
     /// The flights that fit, on a map

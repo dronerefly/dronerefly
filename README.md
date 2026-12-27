@@ -69,6 +69,7 @@ DJI's are read by [dji-log-parser](https://github.com/dronerefly/dji-log-parser)
 |--------------------------------|-------------------------|----------------------------------------------------------------|
 | `apps/app`                     | `dronerefly-app`        | DroneRefly, the app: desktop and web                           |
 | `apps/cli`                     | `dronerefly`            | The `dronerefly` command: logs to `.refly`, GPX, KML, GeoJSON and CSV |
+| `apps/server`                  | `dronerefly-server`     | The server that shares libraries of flights, in the making |
 | `crates/dronerefly-flight-views` | `dronerefly-flight-views` | The views of a flight on egui, on one clock, as widgets an app embeds |
 | `crates/dronerefly-flight-log-js` | `@dronerefly/flight-log` | The same as `dronerefly-flight-log`, in JavaScript           |
 | `crates/dronerefly-flight-views-js` | `@dronerefly/flight-views` | The same views in JavaScript: each in a canvas of the page, on WebGPU or WebGL 2 |

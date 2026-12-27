@@ -1,0 +1,40 @@
+[package]
+name = "dronerefly-server"
+version = "0.1.0"
+description = "Shares libraries of flights between several people, on a server of one's own"
+authors.workspace = true
+homepage = "https://dronerefly.com"
+repository.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# Until its first release
+publish = false
+
+[dependencies]
+argon2.workspace = true
+axum.workspace = true
+base64.workspace = true
+clap = { workspace = true, features = ["derive", "env"] }
+dronerefly-flight-log = { workspace = true, features = ["dji-api", "time-zones-bundled"] }
+dronerefly-library.workspace = true
+dronerefly-library-local.workspace = true
+form_urlencoded.workspace = true
+getrandom.workspace = true
+jiff.workspace = true
+maud.workspace = true
+percent-encoding.workspace = true
+pollster.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+dronerefly-library = { workspace = true, features = ["series"] }
+dronerefly-library-remote.workspace = true
+tempfile = "3"
+ureq.workspace = true

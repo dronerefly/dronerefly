@@ -4,12 +4,13 @@ use dronerefly_flight_views::internal::{
     theme,
     widgets::{self, Kind},
 };
+use dronerefly_library::{LibraryError, Rights};
 use egui::{Align, Layout, Margin, RichText, Ui, Vec2};
 
 use super::bar::short_path;
 use super::panel::size;
-use super::{count, sentence, Action, Libraries, State};
-use crate::dialogs::settings::{card, gap, line, row};
+use super::{count, sentence, Action, Libraries, OnServer, State};
+use crate::dialogs::settings::{card, failed_row, gap, line, row};
 use crate::platform::files::SHOW_FOLDER;
 
 fn text(ui: &mut Ui, text: &str, ink: egui::Color32) {
@@ -25,6 +26,10 @@ pub fn ui(libraries: &mut Libraries, ui: &mut Ui) -> Vec<Action> {
     if let Some(place) = libraries.kept.places.get(current).cloned() {
         actions.extend(super::bar::chosen(libraries, ui));
         ui.add_space(8.0);
+        if let Some(on) = &place.on {
+            on_server(libraries, on, ui, &mut actions);
+            return actions;
+        }
         card(ui, |ui| {
             // What is typed in one isn't the next one's
             ui.push_id(&place.path, |ui| open(libraries, ui, &mut actions));
@@ -67,6 +72,125 @@ pub fn ui(libraries: &mut Libraries, ui: &mut Ui) -> Vec<Action> {
     actions
 }
 
+/// A library of a server: what the user is there, and what is kept of it here
+fn on_server(libraries: &mut Libraries, on: &OnServer, ui: &mut Ui, actions: &mut Vec<Action>) {
+    let server = libraries.server().cloned().unwrap_or_default();
+    let button =
+        |ui: &mut Ui, label: &str| widgets::button(ui, Kind::Secondary, None, label).clicked();
+    card(ui, |ui| {
+        let shelf = match &libraries.state {
+            State::Open(shelf) => Some(shelf),
+            _ => None,
+        };
+        let info = shelf.and_then(|shelf| shelf.facts.info.as_ref());
+        let flights = info.and_then(|info| info.count);
+        let flights = flights.map_or(libraries.name().to_owned(), |n| count(n as usize, "flight"));
+        let role = match (&libraries.state, info) {
+            (State::Closed(error, _), _) => sentence(error),
+            (_, None) => "Opening…".to_owned(),
+            (_, Some(info)) => rights(info.can).to_owned(),
+        };
+        let control = |ui: &mut Ui| {
+            if let Some(manage) = &on.manage {
+                if button(ui, "Manage…") {
+                    actions.push(Action::Page(manage.clone()));
+                }
+            }
+        };
+        // To be signed out is no failure
+        match &libraries.state {
+            State::Closed(error, _) if !matches!(error, LibraryError::SignedOut) => {
+                failed_row(ui, &flights, &role, control);
+            }
+            _ => row(ui, &flights, &role, control),
+        }
+        if info.is_some_and(|info| !info.can.add) {
+            gap(ui);
+            instead(libraries, ui, actions);
+        }
+        if libraries.shelf().is_some() {
+            let shown = &mut libraries.settings;
+            if shown.size.is_none() && !shown.measuring {
+                actions.push(Action::Measure);
+            }
+            gap(ui);
+            let kept = match shown.size {
+                Some(bytes) => format!(
+                    "{} on this computer, to open it faster and offline.",
+                    size(bytes)
+                ),
+                None => "To open it faster and offline.".to_owned(),
+            };
+            row(ui, "Local cache", &kept, |ui| {
+                if button(ui, "Clear") {
+                    actions.push(Action::ClearKept);
+                }
+            });
+        }
+    });
+    card(ui, |ui| {
+        let signed_out = matches!(libraries.state, State::Closed(LibraryError::SignedOut, _));
+        let who = match &server.account {
+            _ if signed_out => "Signed out".to_owned(),
+            Some(account) => format!("Signed in as {account}"),
+            None => "Signed in".to_owned(),
+        };
+        row(ui, &server.host, &who, |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if signed_out {
+                if button(ui, "Sign in…") {
+                    actions.push(Action::Connect(Some(server.address.clone())));
+                }
+                return;
+            }
+            if button(ui, "Sign out") {
+                actions.push(Action::SignOut);
+            }
+            if let Some(page) = &server.page {
+                if button(ui, "Account…") {
+                    actions.push(Action::Page(page.clone()));
+                }
+            }
+        });
+        line(ui);
+        let detail = "Signs out, and takes its libraries off the list. They stay on the server.";
+        row(ui, "Remove the server", detail, |ui| {
+            if button(ui, "Remove…") {
+                actions.push(Action::RemoveServer);
+            }
+        });
+    });
+}
+
+/// What the user may do in a library
+fn rights(can: Rights) -> &'static str {
+    match (can.edit, can.add) {
+        (true, _) => "You can add flights, and change them all.",
+        (false, true) => "You can add flights, and change your own.",
+        (false, false) => "You can look at the flights.",
+    }
+}
+
+/// Where the logs go that this library doesn't take
+fn instead(libraries: &Libraries, ui: &mut Ui, actions: &mut Vec<Action>) {
+    let places = &libraries.kept.places;
+    let to = libraries.destinations();
+    let mut names = vec!["Ask each time"];
+    names.extend(to.iter().map(|index| &*places[*index].name));
+    let place = &places[libraries.kept.current];
+    let chosen = to
+        .iter()
+        .position(|index| Some(&places[*index].path) == place.instead.as_ref());
+    let chosen = chosen.map_or(0, |at| at + 1);
+    let detail = "This library takes none from you.";
+    row(ui, "Logs you open go to", detail, |ui| {
+        if let Some(at) = widgets::dropdown(ui, "library instead", &names, chosen) {
+            let to = at.checked_sub(1).map(|at| places[to[at]].path.clone());
+            actions.push(Action::Instead(to));
+        }
+    });
+}
+
 /// The ways to be rid of a library, each confirmed
 fn remove(libraries: &Libraries, ui: &mut Ui, actions: &mut Vec<Action>) {
     let detail = "Unlink it and keep its folder, or delete all of it from the disk.";
@@ -92,7 +216,7 @@ fn open(libraries: &mut Libraries, ui: &mut Ui, actions: &mut Vec<Action>) {
     let free = libraries.work.is_none();
     let shelf = match &libraries.state {
         State::Open(shelf) => shelf,
-        State::Closed(error, _) => return text(ui, &sentence(error), theme::warning()),
+        State::Closed(error, _) => return text(ui, &sentence(error), theme::error()),
         State::Opening | State::Away => return text(ui, "Opening…", theme::ink_3()),
     };
     let flights = shelf.facts.info.as_ref().and_then(|info| info.count);

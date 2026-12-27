@@ -121,6 +121,7 @@ pub fn ui(shelf: &mut Shelf, look: Look, ui: &mut Ui, actions: &mut Vec<Action>)
     header(shelf, columns, ui);
     if shelf.rows.is_empty() && !shelf.asking && !shelf.changed {
         let (title, detail) = match (shelf.query.trash, shelf.is_filtered()) {
+            _ if shelf.unseen => UNSEEN,
             (true, false) => ("The trash is empty", "Deleted flights are kept here."),
             (_, true) => ("No flight found", "Try other words, or fewer filters."),
             (false, false) => ("No flights", "Drop your flight logs here to add them."),
@@ -216,11 +217,22 @@ pub fn filters(shelf: &Shelf, look: Look, painter: &egui::Painter) -> String {
         all.push(shelf.period.label());
     }
     all.extend(query.tags.iter().cloned());
+    all.extend(query.people.iter().map(|name| by(name)));
     let of = |kind, serials: &[String]| gear(shelf, look, kind, serials, painter);
     all.extend(of(EquipmentKind::Aircraft, &query.aircraft));
     all.extend(of(EquipmentKind::Battery, &query.batteries));
     all.join(", ")
 }
+
+fn by(name: &str) -> String {
+    format!("Added by {name}")
+}
+
+/// Instead of the flights, when only the server knows which they are
+pub const UNSEEN: (&str, &str) = (
+    "Not without the server",
+    "This wasn't looked at on this computer before.",
+);
 
 /// The filters that are on, each taken off by a click, and how many flights fit them, or are chosen
 /// in the `list`
@@ -230,10 +242,11 @@ pub fn filtered(shelf: &mut Shelf, look: Look, list: bool, ui: &mut Ui) {
     let typed = query.text.trim();
     let text = (!typed.is_empty()).then(|| format!("“{typed}”"));
     let date = (shelf.period != Period::Any).then(|| shelf.period.label());
-    let all: [Vec<String>; 5] = [
+    let all: [Vec<String>; 6] = [
         text.into_iter().collect(),
         date.into_iter().collect(),
         query.tags.clone(),
+        query.people.iter().map(|name| by(name)).collect(),
         of(EquipmentKind::Aircraft, &query.aircraft),
         of(EquipmentKind::Battery, &query.batteries),
     ];
@@ -282,7 +295,8 @@ pub fn filtered(shelf: &mut Shelf, look: Look, list: bool, ui: &mut Ui) {
         0 => query.text.clear(),
         1 => shelf.period = Period::Any,
         2 => drop(query.tags.remove(index)),
-        3 => drop(query.aircraft.remove(index)),
+        3 => drop(query.people.remove(index)),
+        4 => drop(query.aircraft.remove(index)),
         _ => drop(query.batteries.remove(index)),
     }
     shelf.filter();
@@ -517,10 +531,16 @@ fn clicks(
             }
         } else {
             item(ui, Icon::Play, "Open", Action::Open(id.to_owned()));
+            let submenu = widgets::submenu_row(ui, Some(Icon::Export), "Export", |ui| {
+                let rows = ids().into_iter().filter_map(|id| shelf.row(&id));
+                super::export::menu(rows.map(|row| &row.flight), ui)
+            });
+            let export = submenu.flatten().map(|what| Action::Export(ids(), what));
             if delete {
                 let label = delete_label(shelf);
                 item(ui, Icon::Trash, label, Action::Delete(ids()));
             }
+            chosen = chosen.or(export);
         }
         if let Some(chosen) = chosen {
             actions.push(chosen);
@@ -646,6 +666,7 @@ pub fn small(shelf: &mut Shelf, open: Option<&str>, ui: &mut Ui, actions: &mut V
     }
     if shelf.rows.is_empty() && !shelf.asking && !shelf.changed {
         let (title, detail) = match shelf.is_filtered() {
+            _ if shelf.unseen => UNSEEN,
             true => ("No flight found", "The filters are in the library."),
             false => ("No flights", "Drop your flight logs here to add them."),
         };

@@ -51,6 +51,8 @@ words! {
         /// Of the flights whose log tells none
         dates,
         equipment,
+        /// Who added each flight
+        people,
         maintenance,
         trash,
         details,

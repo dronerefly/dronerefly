@@ -57,14 +57,81 @@ pub fn save(
         .set_title("Export")
         .set_file_name(&name)
         .add_filter(kind, &[extension]);
-    async move {
-        let Some(file) = dialog.save_file().await else {
-            return Ok(None);
-        };
-        file.write(&bytes)
-            .await
-            .map_err(|error| format!("could not write {}: {error}", file.file_name()))?;
-        Ok(Some(file.file_name()))
+    save_with(dialog, bytes)
+}
+
+/// Asks where to save a file of any kind, as [`save`] does
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save_any(
+    name: String,
+    bytes: Vec<u8>,
+) -> impl Future<Output = Result<Option<String>, String>> {
+    let dialog = rfd::AsyncFileDialog::new()
+        .set_title("Export")
+        .set_file_name(&name);
+    save_with(dialog, bytes)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn save_with(dialog: rfd::AsyncFileDialog, bytes: Vec<u8>) -> Result<Option<String>, String> {
+    let Some(file) = dialog.save_file().await else {
+        return Ok(None);
+    };
+    file.write(&bytes)
+        .await
+        .map_err(|error| format!("could not write {}: {error}", file.file_name()))?;
+    Ok(Some(file.file_name()))
+}
+
+/// A name a file or a folder can have on every system, `other` when nothing is left of it
+#[cfg(not(target_arch = "wasm32"))]
+pub fn safe_name(name: &str, other: &str) -> String {
+    let name: String = (name.chars())
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            c if c.is_control() => '-',
+            c => c,
+        })
+        .collect();
+    match name.trim().trim_matches('.') {
+        "" => other.to_owned(),
+        name => name.to_owned(),
+    }
+}
+
+/// Writes a new file in a folder, with a number after its name when there is one of this name: its
+/// path
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_new(folder: &std::path::Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    use std::io::{ErrorKind, Write};
+
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) => (stem, format!(".{extension}")),
+        None => (name, String::new()),
+    };
+    let mut path = folder.join(name);
+    let mut number = 2;
+    let fail = |error| format!("could not write {name}: {error}");
+    loop {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path);
+        match file {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(bytes) {
+                    // Not half a file that looks whole
+                    let _ = std::fs::remove_file(&path);
+                    return Err(fail(error));
+                }
+                return Ok(path);
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                path = folder.join(format!("{stem} {number}{extension}"));
+                number += 1;
+            }
+            Err(error) => return Err(fail(error)),
+        }
     }
 }
 
@@ -302,6 +369,23 @@ pub fn data_folder() -> Option<PathBuf> {
         set.or_else(|| Some(from("HOME")?.join(".local/share")))?
     };
     absolute(&base).then(|| base.join("com.dronerefly.app"))
+}
+
+/// The app's own folder for what can be had again: the system may empty it
+#[cfg(not(target_arch = "wasm32"))]
+pub fn cache_folder() -> Option<PathBuf> {
+    let from = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    let absolute = |path: &PathBuf| path.is_absolute();
+    let folder = if cfg!(target_os = "macos") {
+        from("HOME")?.join("Library/Caches/com.dronerefly.app")
+    } else if cfg!(windows) {
+        from("LOCALAPPDATA")?.join("com.dronerefly.app/cache")
+    } else {
+        let set = from("XDG_CACHE_HOME").filter(absolute);
+        let base = set.or_else(|| Some(from("HOME")?.join(".cache")))?;
+        base.join("com.dronerefly.app")
+    };
+    absolute(&folder).then_some(folder)
 }
 
 /// Shows a folder in the system's file manager

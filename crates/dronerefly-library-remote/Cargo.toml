@@ -1,0 +1,36 @@
+[package]
+name = "dronerefly-library-remote"
+version = "0.1.0"
+description = "Libraries of flights on a server, over HTTP, for the desktop and the web"
+authors.workspace = true
+homepage = "https://dronerefly.com"
+repository.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# Until its first release
+publish = false
+
+[dependencies]
+dronerefly-flight-log.workspace = true
+dronerefly-import.workspace = true
+dronerefly-library.workspace = true
+percent-encoding.workspace = true
+serde.workspace = true
+# Numbers read back to the last bit
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+url.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+base64.workspace = true
+getrandom.workspace = true
+jiff.workspace = true
+sha2.workspace = true
+ureq.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+ehttp.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+pollster.workspace = true
+tempfile = "3"

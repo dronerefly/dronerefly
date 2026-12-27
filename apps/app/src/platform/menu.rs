@@ -53,6 +53,8 @@ pub enum Command {
     Import,
     /// From the flight to the library, and back
     Library,
+    /// The log as it was imported
+    ExportLog,
     Export(Format),
     Quit,
     /// Opens the tab at this index
@@ -90,6 +92,7 @@ impl Command {
             Command::Open => "open".into(),
             Command::Import => "import".into(),
             Command::Library => "library".into(),
+            Command::ExportLog => "export_log".into(),
             Command::Export(format) => format!("export:{}", format.title()),
             Command::Quit => "quit".into(),
             Command::Tab(index) => format!("tab:{index}"),
@@ -141,6 +144,7 @@ impl Command {
             Command::Open,
             Command::Import,
             Command::Library,
+            Command::ExportLog,
             Command::Quit,
             Command::NewWorkspace,
             Command::ExportWorkspace,
@@ -160,7 +164,7 @@ impl Command {
 pub struct MenuState {
     /// A flight is open: its workspaces, its map and its playback can be chosen
     pub flight: bool,
-    /// The flight can be exported
+    /// The flight can be exported, or those chosen in the library
     pub exporting: bool,
     /// There are libraries, one is on the screen, and logs can be added to it
     pub library: bool,
@@ -255,7 +259,11 @@ impl NativeMenu {
             .into_iter()
             .map(|format| item(Command::Export(format), format.title(), None))
             .collect();
-        let export = submenu("Export", &exports)?;
+        let export = submenu("Export", &[item(Command::ExportLog, "Original Log", None)])?;
+        export.append(&separator()).ok()?;
+        for format in &exports {
+            export.append(format).ok()?;
+        }
         export.set_enabled(false);
         let import = item(Command::Import, "Add to the Library…", Some(Code::KeyI));
         let library = check(Command::Library, "Show the Library", Some(Code::KeyL));

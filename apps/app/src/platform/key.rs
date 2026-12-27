@@ -84,35 +84,30 @@ pub fn clean(typed: &str) -> Option<String> {
 #[cfg(not(target_arch = "wasm32"))]
 mod store {
     use super::{Key, Stored};
+    use crate::platform::secret::{self, Kept};
 
-    const SERVICE: &str = "com.dronerefly.app";
-    const USER: &str = "dji-api-key";
+    const NAME: &str = "dji-api-key";
 
-    fn entry() -> Result<keyring::Entry, String> {
-        keyring::Entry::new(SERVICE, USER)
-            .map_err(|error| format!("the system keychain is not available: {error}"))
+    fn stored(kept: Kept) -> Stored {
+        match kept {
+            Kept::Keychain => Stored::Keychain,
+            Kept::DebugFile => Stored::DebugFile,
+        }
     }
 
     pub fn load() -> Result<Option<Key>, String> {
-        if cfg!(debug_assertions) {
-            return Ok(debug_file::load()?.or_else(from_environment));
-        }
-        let stored = match entry().and_then(|entry| {
-            entry.get_password().map(Some).or_else(|error| match error {
-                keyring::Error::NoEntry => Ok(None),
-                error => Err(format!("could not read the system keychain: {error}")),
-            })
-        }) {
-            Ok(Some(value)) => Some(Key {
-                value,
-                stored: Stored::Keychain,
-            }),
-            Ok(None) => None,
+        let kept = match secret::load(NAME) {
+            Ok(kept) => kept,
             // With no keychain, the variable may still give a key
             Err(error) if std::env::var_os("DJI_API_KEY").is_none() => return Err(error),
             Err(_) => None,
         };
-        Ok(stored.or_else(from_environment))
+        let key = kept.and_then(|(value, kept)| {
+            let value = super::clean(&value)?;
+            let stored = stored(kept);
+            Some(Key { value, stored })
+        });
+        Ok(key.or_else(from_environment))
     }
 
     /// The key of `DJI_API_KEY`, when set
@@ -125,99 +120,11 @@ mod store {
     }
 
     pub fn save(value: &str) -> Result<Stored, String> {
-        if cfg!(debug_assertions) {
-            return debug_file::save(value);
-        }
-        entry()?
-            .set_password(value)
-            .map_err(|error| format!("could not write to the system keychain: {error}"))?;
-        Ok(Stored::Keychain)
+        secret::save(NAME, value).map(stored)
     }
 
     pub fn remove() -> Result<(), String> {
-        if cfg!(debug_assertions) {
-            return debug_file::remove();
-        }
-        match entry()?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(error) => Err(format!(
-                "could not remove the key from the system keychain: {error}"
-            )),
-        }
-    }
-
-    /// The key in a file of the app's settings folder, readable by the user only
-    mod debug_file {
-        use std::path::PathBuf;
-
-        use super::{Key, Stored};
-
-        const FILE: &str = "dji-api-key.debug";
-
-        /// The app's settings folder, where each system puts them
-        fn folder() -> Result<PathBuf, String> {
-            let var = |name| std::env::var_os(name).map(PathBuf::from);
-            let base = if cfg!(target_os = "macos") {
-                var("HOME").map(|home| home.join("Library/Application Support"))
-            } else if cfg!(target_os = "windows") {
-                var("APPDATA")
-            } else {
-                var("XDG_CONFIG_HOME").or_else(|| var("HOME").map(|home| home.join(".config")))
-            };
-            base.map(|base| base.join("com.dronerefly.app"))
-                .ok_or_else(|| "no folder for the settings".to_owned())
-        }
-
-        pub fn load() -> Result<Option<Key>, String> {
-            let path = folder()?.join(FILE);
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "the key's own file, read where it is kept"
-            )]
-            let read = std::fs::read_to_string(&path);
-            match read {
-                Ok(value) => Ok(super::super::clean(&value).map(|value| Key {
-                    value,
-                    stored: Stored::DebugFile,
-                })),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(format!("could not read {}: {error}", path.display())),
-            }
-        }
-
-        pub fn save(value: &str) -> Result<Stored, String> {
-            use std::io::Write;
-
-            let folder = folder()?;
-            let fail = |error: std::io::Error| format!("could not keep the key: {error}");
-            std::fs::create_dir_all(&folder).map_err(fail)?;
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create(true).truncate(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-                options.mode(0o600);
-                // A file made before keeps its mode: set it again
-                let path = folder.join(FILE);
-                if path.exists() {
-                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-                        .map_err(fail)?;
-                }
-            }
-            options
-                .open(folder.join(FILE))
-                .and_then(|mut file| file.write_all(value.as_bytes()))
-                .map_err(fail)?;
-            Ok(Stored::DebugFile)
-        }
-
-        pub fn remove() -> Result<(), String> {
-            match std::fs::remove_file(folder()?.join(FILE)) {
-                Ok(()) => Ok(()),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(error) => Err(format!("could not remove the key: {error}")),
-            }
-        }
+        secret::remove(NAME)
     }
 }
 

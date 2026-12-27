@@ -58,9 +58,11 @@ dronerefly-flight-views = { workspace = true, features = ["system-fonts"] }
 keyring.workspace = true
 png.workspace = true
 pollster.workspace = true
-# The libraries on this computer: on the web, there are none yet
+# The libraries on this computer
 dronerefly-library.workspace = true
 dronerefly-library-local.workspace = true
+# And those on servers
+dronerefly-library-remote.workspace = true
 # The local time of this computer, for the filter by date
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 puffin = { version = "0.20", optional = true }
@@ -73,6 +75,8 @@ objc2.workspace = true
 objc2-app-kit.workspace = true
 objc2-foundation.workspace = true
 raw-window-handle.workspace = true
+# Why the keychain gave nothing
+security-framework = "3.7"
 # The event loop, made before the app to hear of the files the Finder opens at launch
 winit = { version = "0.30", default-features = false }
 
@@ -80,6 +84,10 @@ winit = { version = "0.30", default-features = false }
 # Makes a library of many flights
 rusqlite.workspace = true
 tempfile = "3"
+# A server to sign in to
+axum.workspace = true
+dronerefly-server = { path = "../server" }
+tokio = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # The pictures of the example flights

@@ -11,8 +11,9 @@ use egui::{
 };
 
 use super::bar::{icon_button, short_path};
+use super::servers::{Step, Why};
 use super::work::Report;
-use super::{count, thousands, Action, Libraries};
+use super::{count, thousands, Action, Keep, Libraries};
 
 const WIDTH: f32 = 360.0;
 /// How tall the files of a report may be, before they scroll
@@ -34,6 +35,9 @@ pub fn ui(libraries: &mut Libraries, ctx: &egui::Context) -> Vec<Action> {
     }
     confirm(libraries, ctx);
     new(libraries, ctx);
+    clash(libraries, ctx);
+    elsewhere(libraries, ctx);
+    connect(libraries, ctx);
     actions
 }
 
@@ -183,7 +187,17 @@ fn ended(report: &mut Report, ui: &mut Ui, actions: &mut Vec<Action>) -> bool {
     }
     if !report.refused.is_empty() {
         let said = format!("{} not added", count(report.refused.len(), "file"));
-        line(ui, Icon::Warning, theme::error(), said, None);
+        let large = !report.too_large.is_empty();
+        let more = large.then_some("Add elsewhere…");
+        if line(ui, Icon::Warning, theme::error(), said, more) {
+            let files = std::mem::take(&mut report.too_large);
+            let what = match files.len() {
+                1 => "This log is".to_owned(),
+                n => format!("These {} are", count(n, "log")),
+            };
+            let why = format!("{what} over the size that {name} takes.");
+            actions.push(Action::Elsewhere(files, why));
+        }
     }
     if nothing && report.refused.is_empty() && !report.stopped && report.ended.is_none() {
         line(
@@ -288,7 +302,7 @@ fn new(libraries: &mut Libraries, ctx: &egui::Context) {
         return;
     };
     let mut elsewhere = false;
-    let (closed, answer) = dialog(ctx, "new library", "New library", |ui| {
+    let (closed, answer) = dialog(ctx, "new library", "New local library", |ui| {
         let input = ui.add(
             egui::TextEdit::singleline(&mut new.name)
                 .align(egui::Align2::LEFT_CENTER)
@@ -301,20 +315,21 @@ fn new(libraries: &mut Libraries, ctx: &egui::Context) {
             input.request_focus();
         }
         let entered = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        ui.add_space(10.0);
+        ui.add_space(14.0);
         ui.horizontal(|ui| {
-            let place = match &new.folder {
-                Some(folder) => format!("In {}", short_path(folder)),
-                None => "Kept with the app, on this computer".to_owned(),
-            };
+            let label = RichText::new("Location").font(theme::medium(13.0));
+            ui.label(label.color(theme::ink()));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let other = widgets::button(ui, Kind::Quiet, None, "Another place…");
+                let other = widgets::button(ui, Kind::Secondary, None, "Another location…");
                 elsewhere = other.clicked();
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(egui::Label::new(text(place, theme::ink_3())).truncate());
-                });
             });
         });
+        ui.add_space(6.0);
+        // Whole, on several lines if need be
+        if let Some(folder) = new.folder.as_ref().or(libraries.folder.as_ref()) {
+            let path = RichText::new(short_path(folder)).font(theme::body(12.0));
+            ui.add(egui::Label::new(path.color(theme::ink_3())).wrap());
+        }
         ui.add_space(18.0);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let named = !new.name.trim().is_empty();
@@ -336,5 +351,263 @@ fn new(libraries: &mut Libraries, ctx: &egui::Context) {
         if let (Some(new), Some(true)) = (new, answer) {
             libraries.create(new.name.trim(), new.folder);
         }
+    }
+}
+
+/// A line to choose, with its round mark: whether it was clicked
+fn choice(ui: &mut Ui, on: bool, label: &str, detail: &str) -> bool {
+    let size = Vec2::new(ui.available_width(), 34.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let role = egui::Role::RadioButton;
+    response.widget_info(|| egui::WidgetInfo::selected(role, true, on, label));
+    let painter = ui.painter();
+    let radius = CornerRadius::same(theme::CONTROL_RADIUS);
+    if on {
+        painter.rect_filled(rect, radius, theme::wash_selected());
+    } else if response.hovered() || response.has_focus() {
+        painter.rect_filled(rect, radius, theme::wash_hover());
+    }
+    let mark = rect.left_center() + Vec2::new(17.0, 0.0);
+    let ink = if on { theme::accent() } else { theme::ink_3() };
+    painter.circle_stroke(mark, 6.5, Stroke::new(1.5, ink));
+    if on {
+        painter.circle_filled(mark, 3.5, ink);
+    }
+    let at = rect.right_center() - Vec2::new(10.0, 0.0);
+    let small = theme::body(12.0);
+    let detail = painter.text(at, Align2::RIGHT_CENTER, detail, small, theme::ink_3());
+    let at = rect.left_center() + Vec2::new(33.0, 0.0);
+    let room = detail.left() - 8.0 - at.x;
+    super::nav::text(painter, at, room, label, theme::body(13.0), theme::ink());
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
+/// Notes changed here and by someone else: which are kept
+fn clash(libraries: &mut Libraries, ctx: &egui::Context) {
+    /// How tall each text may be, before it scrolls
+    const NOTES: f32 = 110.0;
+    let shelf = match &libraries.state {
+        super::State::Open(shelf) => Some(shelf),
+        _ => None,
+    };
+    let Some(clash) = libraries.clashes.first_mut() else {
+        return;
+    };
+    let flight = shelf.and_then(|shelf| shelf.row(&clash.id));
+    let name = flight.map_or("This flight".to_owned(), super::shelf::Row::title);
+    let yours = clash.edit.set.notes.clone().unwrap_or_default();
+    let title = "Someone changed these notes too";
+    let (closed, kept) = dialog(ctx, "library notes", title, |ui| {
+        let said = format!("{name}: both of you wrote its notes at the same time.");
+        ui.add(egui::Label::new(text(said, theme::ink_2())).wrap());
+        for (label, notes) in [("Yours", &yours), ("Theirs", &clash.theirs)] {
+            ui.add_space(12.0);
+            let said = RichText::new(label).font(theme::medium(12.0));
+            ui.label(said.color(theme::ink_3()));
+            ui.add_space(4.0);
+            Frame::new()
+                .fill(theme::chrome())
+                .corner_radius(CornerRadius::same(theme::CONTROL_RADIUS))
+                .inner_margin(Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    egui::ScrollArea::vertical()
+                        .id_salt(label)
+                        .max_height(NOTES)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            let empty = notes.trim().is_empty();
+                            let (said, ink) = match empty {
+                                true => ("Empty", theme::ink_4()),
+                                false => (&**notes, theme::ink()),
+                            };
+                            ui.add(egui::Label::new(text(said, ink)).wrap());
+                        });
+                });
+        }
+        ui.add_space(14.0);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        for (keep, label, detail) in [
+            (Keep::Both, "Keep both", "One under the other"),
+            (Keep::Yours, "Keep yours", ""),
+            (Keep::Theirs, "Keep theirs", ""),
+        ] {
+            if choice(ui, clash.keep == keep, label, detail) {
+                clash.keep = keep;
+            }
+        }
+        ui.add_space(16.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            widgets::button(ui, Kind::Primary, None, "Keep").clicked()
+        })
+        .inner
+    });
+    // Closed without a choice, nothing is lost
+    let keep = if kept { clash.keep } else { Keep::Both };
+    if closed || kept {
+        libraries.settle_clash(keep);
+    }
+}
+
+/// Where the logs go that the current library doesn't take
+fn elsewhere(libraries: &mut Libraries, ctx: &egui::Context) {
+    let destinations: Vec<(usize, String, String)> = (libraries.destinations().into_iter())
+        .map(|index| {
+            let place = &libraries.kept.places[index];
+            let server = libraries.server_of(place);
+            let on = server.map_or("This computer".to_owned(), |server| server.host.clone());
+            (index, place.name.clone(), on)
+        })
+        .collect();
+    let name = libraries.name().to_owned();
+    let Some(elsewhere) = &mut libraries.elsewhere else {
+        return;
+    };
+    let (closed, answer) = dialog(ctx, "library elsewhere", "Where should it go?", |ui| {
+        let why = match &elsewhere.why {
+            Why::ReadOnly => format!("You can look at {name}, but not add flights to it."),
+            Why::NotOpen => format!("{name} can't take flights for now: it can't be reached."),
+            Why::Refused(why) => why.clone(),
+        };
+        ui.add(egui::Label::new(text(why, theme::ink_2())).wrap());
+        ui.add_space(12.0);
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            egui::ScrollArea::vertical()
+                .max_height(220.0)
+                .show(ui, |ui| {
+                    for (index, name, on) in &destinations {
+                        if choice(ui, elsewhere.to == Some(*index), name, on) {
+                            elsewhere.to = Some(*index);
+                        }
+                    }
+                    let new = "A new library";
+                    if destinations.is_empty() && choice(ui, true, new, "This computer") {
+                        elsewhere.to = None;
+                    }
+                });
+        });
+        if elsewhere.why == Why::ReadOnly && !destinations.is_empty() {
+            ui.add_space(10.0);
+            let label = format!("Do the same each time in {name}");
+            tick(ui, &mut elsewhere.same, &label);
+        }
+        ui.add_space(16.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if widgets::button(ui, Kind::Primary, None, "Add it there").clicked() {
+                return Some(true);
+            }
+            let cancel = widgets::button(ui, Kind::Quiet, None, "Cancel").clicked();
+            cancel.then_some(false)
+        })
+        .inner
+    });
+    match answer {
+        Some(true) => libraries.chosen_where(),
+        Some(false) => libraries.nowhere(),
+        None if closed => libraries.nowhere(),
+        None => {}
+    }
+}
+
+/// A box to tick, with its text
+fn tick(ui: &mut Ui, on: &mut bool, label: &str) {
+    let size = Vec2::new(ui.available_width(), 24.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let role = egui::Role::CheckBox;
+    response.widget_info(|| egui::WidgetInfo::selected(role, true, *on, label));
+    let place = rect.left_center() + Vec2::new(17.0, 0.0);
+    let place = egui::Rect::from_center_size(place, Vec2::splat(14.0));
+    super::list::check_box(ui.painter(), place, *on);
+    let at = rect.left_center() + Vec2::new(33.0, 0.0);
+    let room = rect.right() - at.x;
+    super::nav::text(
+        ui.painter(),
+        at,
+        room,
+        label,
+        theme::body(13.0),
+        theme::ink_2(),
+    );
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if response.clicked() {
+        *on = !*on;
+    }
+}
+
+/// Signs in to a server: its address, then the wait for the browser
+fn connect(libraries: &mut Libraries, ctx: &egui::Context) {
+    let Some(connect) = &mut libraries.servers.connect else {
+        return;
+    };
+    let (mut find, mut again, mut cancel) = (false, None, false);
+    let title = match &connect.step {
+        Step::Browser { host, .. } => format!("Sign in to {host}"),
+        _ => "Connect to a server".to_owned(),
+    };
+    let (closed, ()) = dialog(ctx, "library server", &title, |ui| {
+        if let Step::Browser { page, .. } = &connect.step {
+            let said = "Its page is open in your browser. Sign in there, and come back: the \
+                        libraries will be here.";
+            ui.add(egui::Label::new(text(said, theme::ink_2())).wrap());
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(14.0).color(theme::ink_3()));
+                ui.label(text("Waiting for the browser…", theme::ink_3()));
+            });
+            ui.add_space(18.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let open = Some(Icon::External);
+                if widgets::button(ui, Kind::Secondary, open, "Open the page again").clicked() {
+                    again = Some(page.clone());
+                }
+                cancel = widgets::button(ui, Kind::Quiet, None, "Cancel").clicked();
+            });
+            return;
+        }
+        let looking = matches!(connect.step, Step::Looking);
+        let said = "Its address, or the invitation you were given.";
+        ui.label(text(said, theme::ink_2()));
+        ui.add_space(8.0);
+        let input = ui.add_enabled(
+            !looking,
+            egui::TextEdit::singleline(&mut connect.typed)
+                .align(Align2::LEFT_CENTER)
+                .hint_text("flights.example.com")
+                .font(theme::body(13.0))
+                .margin(Margin::symmetric(10, 7))
+                .desired_width(f32::INFINITY),
+        );
+        if std::mem::take(&mut connect.focus) {
+            input.request_focus();
+        }
+        if input.changed() {
+            connect.error = None;
+        }
+        let entered = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if let Some(error) = &connect.error {
+            ui.add_space(8.0);
+            ui.add(egui::Label::new(text(error, theme::error())).wrap());
+        }
+        ui.add_space(18.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let typed = !looking && !connect.typed.trim().is_empty();
+            let label = if looking { "Connecting…" } else { "Connect" };
+            let go = ui.add_enabled_ui(typed, |ui| {
+                widgets::button(ui, Kind::Primary, None, label).clicked()
+            });
+            find = typed && (go.inner || entered);
+            cancel = widgets::button(ui, Kind::Quiet, None, "Cancel").clicked();
+        });
+    });
+    if let Some(page) = again {
+        ctx.open_url(egui::OpenUrl::new_tab(page));
+    }
+    if find {
+        libraries.find_server();
+    } else if closed || cancel {
+        libraries.servers.connect = None;
     }
 }

@@ -13,8 +13,8 @@ use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, Transact
 
 use crate::{
     Added, Edit, Equipment, EquipmentKind, Features, FlightDetail, FlightPage, FlightState, Folder,
-    Form, Library, LibraryError, LibraryInfo, MapFlights, MapView, NewFlight, Page, Query, Rights,
-    Stats, TagCount,
+    Form, Library, LibraryError, LibraryInfo, MapFlights, MapView, NewFlight, Page, PersonCount,
+    Query, Rights, Stats, TagCount,
 };
 
 mod add;
@@ -208,6 +208,11 @@ impl StoredLibrary {
         }
     }
 
+    /// What its user can do
+    pub fn can(&self) -> Rights {
+        self.actor.can
+    }
+
     fn db(&self) -> MutexGuard<'_, Connection> {
         // A panic while it was held rolled its transaction back
         self.shared
@@ -255,6 +260,8 @@ impl StoredLibrary {
                     colors: true,
                     dates: true,
                     equipment: true,
+                    // Alone on one's own computer
+                    people: self.actor.id.is_some(),
                     trash: true,
                     details: true,
                     search: true,
@@ -304,6 +311,24 @@ impl StoredLibrary {
             |row| {
                 Ok(TagCount {
                     tag: row.get(0)?,
+                    flights: row.get::<_, i64>(1)?.max(0) as u64,
+                })
+            },
+        )
+    }
+
+    fn all_people(&self) -> Result<Vec<PersonCount>> {
+        let db = self.db();
+        rows(
+            &db,
+            "SELECT f.added_by, count(*) FROM flights f
+             JOIN readings r ON r.flight = f.key AND r.same_as IS NULL
+             WHERE f.deleted_at IS NULL AND f.added_by IS NOT NULL
+             GROUP BY f.added_by ORDER BY fold(f.added_by), f.added_by",
+            [],
+            |row| {
+                Ok(PersonCount {
+                    name: row.get(0)?,
                     flights: row.get::<_, i64>(1)?.max(0) as u64,
                 })
             },
@@ -369,6 +394,10 @@ impl Library for StoredLibrary {
 
     fn tags(&self) -> BoxFuture<'_, Result<Vec<TagCount>>> {
         Box::pin(async { self.all_tags() })
+    }
+
+    fn people(&self) -> BoxFuture<'_, Result<Vec<PersonCount>>> {
+        Box::pin(async { self.all_people() })
     }
 
     fn stats<'a>(&'a self, query: &'a Query) -> BoxFuture<'a, Result<Stats>> {

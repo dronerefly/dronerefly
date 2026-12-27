@@ -117,6 +117,8 @@ impl StoredLibrary {
             });
         };
 
+        // Someone else may have added the same file while this one was read
+        let reading = reading.filter(|_| !known.has_read(form));
         // A file that teaches nothing isn't kept beside one that was read
         let better = reading.filter(|new| new.is_ready() || known.state != FlightState::Ready);
         let path = match known.file(form) {

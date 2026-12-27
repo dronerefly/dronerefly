@@ -52,6 +52,9 @@ fn lists(shelf: &mut Shelf, look: Look, ui: &mut Ui, actions: &mut Vec<Action>) 
     if shelf.has().tags {
         tags(shelf, ui);
     }
+    if shelf.has().people {
+        people(shelf, ui);
+    }
     gear(shelf, look, aircraft, ui, actions);
     gear(shelf, look, battery, ui, actions);
 }
@@ -121,6 +124,26 @@ fn tags(shelf: &mut Shelf, ui: &mut Ui) {
     }
     if let Some(tag) = clicked {
         flip(&mut shelf.query.tags, tag);
+        shelf.query.trash = false;
+        shelf.filter();
+    }
+}
+
+/// Those who added flights, when there are several
+fn people(shelf: &mut Shelf, ui: &mut Ui) {
+    if shelf.facts.people.len() < 2 && shelf.query.people.is_empty() {
+        return;
+    }
+    heading(ui, "Added by");
+    let mut clicked = None;
+    for one in &shelf.facts.people {
+        let on = shelf.query.people.contains(&one.name);
+        if line(ui, Mark::Box, &one.name, false, Some(one.flights), on).clicked() {
+            clicked = Some(one.name.clone());
+        }
+    }
+    if let Some(name) = clicked {
+        flip(&mut shelf.query.people, name);
         shelf.query.trash = false;
         shelf.filter();
     }

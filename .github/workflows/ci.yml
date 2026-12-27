@@ -10,6 +10,7 @@ on:
       - crates/**
       - tests/**
       - apps/cli/**
+      - apps/server/**
       - xtask/**
       - .cargo/**
       - Cargo.toml

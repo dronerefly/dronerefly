@@ -16,7 +16,7 @@ use super::calendar::Pick;
 use super::list::delete_label;
 use super::screen::{air_time, color, equipment, serial_end, track, Look, NONE};
 use super::shelf::{Dating, Naming, Shelf};
-use super::{count, Action};
+use super::{count, export, Action};
 
 /// The colors a flight can take
 const COLORS: [&str; 6] = [
@@ -57,35 +57,14 @@ pub fn ui(shelf: &mut Shelf, look: Look, ui: &mut Ui, actions: &mut Vec<Action>)
         });
 }
 
-/// The last of the panel: there, but quiet
+/// The last of the panel, as wide as it: in red where nothing brings the flights back
 fn delete(shelf: &Shelf, ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.add_space(22.0);
-    let label = delete_label(shelf);
-    let font = theme::body(12.5);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.into(), font, Color32::PLACEHOLDER);
-    let size = Vec2::new(galley.size().x + 36.0, 26.0);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    // Its icon is under the texts over it, and what is lit around it goes further
-    let rect = rect.translate(Vec2::new(-8.0, 0.0));
-    let response = ui.interact(rect, ui.scope_id().with("delete"), Sense::click());
-    let painter = ui.painter();
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    let ink = match response.hovered() {
-        true => {
-            let radius = CornerRadius::same(theme::CONTROL_RADIUS);
-            painter.rect_filled(rect, radius, theme::wash_hover());
-            theme::ink()
-        }
-        false => theme::ink_3(),
+    let kind = match shelf.has().trash {
+        true => Kind::Secondary,
+        false => Kind::Danger,
     };
-    let icon = Rect::from_center_size(rect.left_center() + Vec2::new(15.0, 0.0), Vec2::splat(13.0));
-    icons::paint(painter, icon, Icon::Trash, ink);
-    let at = egui::pos2(rect.left() + 28.0, rect.center().y - galley.size().y / 2.0);
-    painter.galley(at, galley, ink);
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    if response.clicked() {
+    if widgets::wide_button(ui, kind, Some(Icon::Trash), delete_label(shelf)).clicked() {
         actions.push(Action::Delete(shelf.chosen_ids()));
     }
 }
@@ -226,6 +205,14 @@ fn one(shelf: &mut Shelf, look: Look, ui: &mut Ui, actions: &mut Vec<Action>) {
             let notes = RichText::new(notes).font(theme::body(13.0));
             ui.add(egui::Label::new(notes.color(theme::ink_2())).wrap());
         }
+    }
+    let can = shelf.can();
+    if can.edit_own && !can.edit && !flight.own && !shelf.query.trash {
+        ui.add_space(16.0);
+        let who = flight.added_by.as_deref().unwrap_or("someone else");
+        let said = format!("Added by {who}. You can change the flights you added yourself.");
+        let said = RichText::new(said).font(theme::body(12.5));
+        ui.add(egui::Label::new(said.color(theme::ink_3())).wrap());
     }
     if has.colors && edit {
         label(ui, "Color");
@@ -369,6 +356,11 @@ fn buttons(shelf: &Shelf, id: &str, ui: &mut Ui, actions: &mut Vec<Action>) {
         let open = widgets::wide_button(ui, Kind::Primary, Some(Icon::Play), "Open the flight");
         if open.clicked() {
             actions.push(Action::Open(id.to_owned()));
+        }
+        ui.add_space(8.0);
+        let row = shelf.row(id).map(|row| &row.flight);
+        if let Some(what) = export::button(row.into_iter(), ui) {
+            actions.push(Action::Export(vec![id.to_owned()], what));
         }
         return;
     }
@@ -806,6 +798,12 @@ fn several(shelf: &mut Shelf, ui: &mut Ui, actions: &mut Vec<Action>) {
                 actions.push(Action::Purge(ids.clone()));
             }
         });
+    }
+    if !trash {
+        let rows = ids.iter().filter_map(|id| shelf.row(id));
+        if let Some(what) = export::button(rows.map(|row| &row.flight), ui) {
+            actions.push(Action::Export(ids.clone(), what));
+        }
     }
     if !edit {
         return;

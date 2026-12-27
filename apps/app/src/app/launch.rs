@@ -171,12 +171,19 @@ pub fn state(mut state: State) -> State {
 /// there if need be, with the features and rights of `VIEWER_LIBRARY_HAS` and
 /// `VIEWER_LIBRARY_CAN`, after what `VIEWER_LIBRARY_IMPORT` names was added to it, and
 /// `VIEWER_LIBRARY_CHOOSE` flights chosen, the first filters ticked with `VIEWER_LIBRARY_TICK`, the first one open with
-/// `VIEWER_LIBRARY_PLAY`, and in the view `VIEWER_LIBRARY_VIEW` names: `overview` or `map`
+/// `VIEWER_LIBRARY_PLAY`. Without a folder, those of the server at `VIEWER_SERVER` that
+/// `VIEWER_SERVER_TOKEN` opens, the first one being opened. And in the view `VIEWER_LIBRARY_VIEW` names: `overview` or `map`
 pub fn libraries(ctx: &egui::Context, kept: impl FnOnce() -> Kept) -> Libraries {
     use std::env::var_os;
 
-    if let Some(folder) = var_os("VIEWER_LIBRARY") {
-        let mut libraries = Libraries::only(ctx, folder.into());
+    let server = || std::env::var("VIEWER_SERVER").ok();
+    let token = || std::env::var("VIEWER_SERVER_TOKEN").ok();
+    let asked = match (var_os("VIEWER_LIBRARY"), server().zip(token())) {
+        (Some(folder), _) => Some(Libraries::only(ctx, folder.into())),
+        (None, Some((address, token))) => Some(Libraries::of_server(ctx, &address, token)),
+        (None, None) => None,
+    };
+    if let Some(mut libraries) = asked {
         libraries.first = crate::library::First {
             import: var_os("VIEWER_LIBRARY_IMPORT").map(Into::into),
             choose: (var_os("VIEWER_LIBRARY_CHOOSE"))
