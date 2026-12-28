@@ -2,8 +2,9 @@
 
 use maud::{html, Html};
 
-use super::shell::{dialog, ends, frame, hidden, number, At, Head};
+use super::shell::{day, dialog, ends, frame, hidden, number, At, Head};
 use super::{Shown, Stop, Visit};
+use crate::backup::Last;
 use crate::settings::{Setting, MEGABYTE};
 
 fn fact(name: &str, value: &str, about: &str) -> Html {
@@ -11,6 +12,22 @@ fn fact(name: &str, value: &str, about: &str) -> Html {
         div.row.fact {
             dt { b { (name) } @if !about.is_empty() { span.weak { (about) } } }
             dd { (value) }
+        }
+    }
+}
+
+/// When the last backup was made, and where or how
+fn last_backup(last: &Last) -> (String, String) {
+    let date = |at: &String| at.parse().map(day).unwrap_or_default();
+    let failed = last.failed.as_ref().map(|at| {
+        let day = date(at);
+        format!("The one of {day} missed something: the log of the server tells what.")
+    });
+    match &last.made {
+        Some((at, folder)) => (date(at), failed.unwrap_or(format!("In {folder}"))),
+        None => {
+            let how = "Made by the command dronerefly-server backup.";
+            ("Never".to_owned(), failed.unwrap_or(how.into()))
         }
     }
 }
@@ -87,6 +104,7 @@ pub fn show(visit: &Visit) -> Shown {
     let libraries = visit.server.library_infos();
     let flights = libraries.iter().filter_map(|library| library.count).sum();
     let accounts = visit.server.accounts.all()?.len() as u64;
+    let (backup, about_backup) = last_backup(&Last::of(&visit.server.accounts)?);
     let head = Head {
         at: At::Server,
         title: "Server",
@@ -110,6 +128,7 @@ pub fn show(visit: &Visit) -> Shown {
             (fact("Flights", &number(flights), "Without those in the trash"))
             (fact("Space used", &bytes(visit.server.size()), "By all the libraries"))
             (fact("Accounts", &number(accounts), ""))
+            (fact("Last backup", &backup, &about_backup))
             (fact("Version", env!("CARGO_PKG_VERSION"), ""))
         }
         h2 { "Settings" }

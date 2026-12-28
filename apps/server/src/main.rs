@@ -9,7 +9,7 @@ use clap::{Parser, Subcommand};
 use dronerefly_flight_log::TimeZones;
 use dronerefly_library::{Readers, Zones};
 use dronerefly_library_local::Opening;
-use dronerefly_server::{accounts, Server, Settings};
+use dronerefly_server::{accounts, control, Server, Settings};
 
 /// Shares libraries of flights between several people
 #[derive(Parser)]
@@ -50,6 +50,14 @@ enum Command {
     /// The accounts, when the pages can't be used. The server may run.
     #[command(subcommand)]
     Account(AccountCommand),
+    /// Copies the accounts and the libraries to a folder of another disk, while the server runs
+    Backup {
+        /// Where to: the logs already there aren't copied again
+        folder: PathBuf,
+        /// This library alone, by its name or its folder
+        #[arg(long)]
+        library: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -64,6 +72,9 @@ fn main() -> ExitCode {
     let args = Args::parse();
     let done = match &args.command {
         Some(Command::Account(command)) => manage(&args.data, command),
+        Some(Command::Backup { folder, library }) => {
+            back_up(&args.data, folder, library.as_deref())
+        }
         None => serve(&args.data, args.serve),
     };
     match done {
@@ -102,6 +113,33 @@ fn manage(data: &std::path::Path, command: &AccountCommand) -> Result<(), Box<dy
     Ok(())
 }
 
+fn back_up(
+    data: &std::path::Path,
+    to: &std::path::Path,
+    library: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
+    let report = control::ask_backup(data, to, library)?;
+    let count = |count: usize, one: &str, more: &str| match count {
+        1 => format!("1 {one}"),
+        count => format!("{count} {more}"),
+    };
+    println!(
+        "{}: {} with {}, {} copied now ({:.1} MB)",
+        to.display(),
+        count(report.libraries, "library", "libraries"),
+        count(report.files, "log", "logs"),
+        report.copied,
+        report.bytes as f64 / 1e6,
+    );
+    if report.problems.is_empty() {
+        return Ok(());
+    }
+    for problem in &report.problems {
+        eprintln!("{problem}");
+    }
+    Err("the backup isn't whole".into())
+}
+
 fn serve(data: &std::path::Path, args: Serve) -> Result<(), Box<dyn Error>> {
     // An empty variable is one that isn't set
     let said = |text: Option<String>| text.filter(|text| !text.trim().is_empty());
@@ -134,13 +172,19 @@ fn serve(data: &std::path::Path, args: Serve) -> Result<(), Box<dyn Error>> {
         .build()?
         .block_on(async {
             let listener = tokio::net::TcpListener::bind(args.listen).await?;
+            let _control = control::answer(&server, data).await?;
             println!("http://{}/", listener.local_addr()?);
             if let Some(code) = server.setup_code()? {
                 println!("To make the first account, open /setup with this code: {code}");
             }
             // The libraries are closed once the last calls are answered
             let serving = axum::serve(listener, server.router());
-            serving.with_graceful_shutdown(asked_to_stop()).await?;
+            let stopping = server.clone();
+            let stopped = async move {
+                asked_to_stop().await;
+                stopping.stop();
+            };
+            serving.with_graceful_shutdown(stopped).await?;
             Ok(())
         })
 }

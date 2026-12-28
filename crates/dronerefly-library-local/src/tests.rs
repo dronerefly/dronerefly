@@ -351,6 +351,89 @@ fn a_copy_is_a_whole_library_made_while_the_other_is_open() {
 }
 
 #[test]
+fn a_backup_is_brought_up_to_date() {
+    let (folder, library) = library();
+    let id = add(&library, "v11_spark.txt");
+    let to = folder.path().join("Backup");
+    let again = || block_on(back_up(library.library(), &to, &|_, _| true)).unwrap();
+    let logs = |to: &Path| {
+        let logs = tree(to).into_iter();
+        logs.filter(|path| path != DATABASE).collect::<Vec<_>>()
+    };
+    let first = again();
+    assert_eq!((first.files, first.copied), (1, 1));
+    assert_eq!(first.bytes, fixture("v11_spark.txt").len() as u64);
+
+    // Only what is new is copied, and the names follow
+    call(&library, &id, "Harbour");
+    assert_eq!(again().copied, 0);
+    let other = add(&library, "v8.txt");
+    let more = again();
+    assert_eq!((more.files, more.copied), (2, 1));
+    let copy = open(&to).unwrap();
+    assert_eq!(name_of(&copy, &id).as_deref(), Some("Harbour"));
+    assert!(block_on(copy.library().check(&|_, _| true))
+        .unwrap()
+        .missing
+        .is_empty());
+    // Not under the feet of the one who opened it
+    assert!(block_on(back_up(library.library(), &to, &|_, _| true)).is_err());
+    drop(copy);
+
+    // What was erased for good goes, and another log may take its place
+    let (_, file) = library.library().files().unwrap().remove(0);
+    let gone = if file.path.contains("spark") {
+        &id
+    } else {
+        &other
+    };
+    block_on(library.library().delete(std::slice::from_ref(gone))).unwrap();
+    block_on(library.library().purge(std::slice::from_ref(gone))).unwrap();
+    assert_eq!(again().files, 1);
+    assert_eq!(logs(&to).len(), 1);
+
+    // Without its database, what is there is read rather than copied; what changed is copied
+    fs::remove_file(to.join(DATABASE)).unwrap();
+    assert_eq!(again().copied, 0);
+    fs::remove_file(to.join(DATABASE)).unwrap();
+    let log = to.join(&logs(&to)[0]);
+    let mut bytes = fs::read(&log).unwrap();
+    bytes[0] ^= 1;
+    fs::write(&log, &bytes).unwrap();
+    assert_eq!(again().copied, 1);
+    assert!(block_on(open(&to).unwrap().library().check(&|_, _| true))
+        .unwrap()
+        .damaged
+        .is_empty());
+}
+
+#[test]
+fn a_backup_that_stops_or_misses_a_log_tells_it() {
+    let (folder, library) = library();
+    let id = add(&library, "v11_spark.txt");
+    let to = folder.path().join("Backup");
+    block_on(back_up(library.library(), &to, &|_, _| true)).unwrap();
+    call(&library, &id, "Harbour");
+    add(&library, "v8.txt");
+    // Stopped, it is still that of before
+    let stopped = block_on(back_up(library.library(), &to, &|done, _| done < 1));
+    assert_eq!(stopped, Err(LibraryError::Stopped));
+    let copy = open(&to).unwrap();
+    assert_eq!((flights(&copy).len(), name_of(&copy, &id)), (1, None));
+    drop(copy);
+
+    // The good log of the backup isn't replaced by a damaged one, and one never copied is told
+    for (_, file) in library.library().files().unwrap() {
+        fs::write(library.root().join(&file.path), "broken").unwrap();
+    }
+    fs::remove_dir_all(to.join("logs")).unwrap();
+    let done = block_on(back_up(library.library(), &to, &|_, _| true)).unwrap();
+    assert_eq!((done.files, done.copied, done.left.len()), (2, 0, 2));
+    assert!(matches!(done.left[0].1, LibraryError::Damaged(_)));
+    assert_eq!(flights(&open(&to).unwrap()).len(), 2);
+}
+
+#[test]
 fn a_library_is_deleted_and_nothing_else() {
     let (folder, library) = library();
     add(&library, "v11_spark.txt");

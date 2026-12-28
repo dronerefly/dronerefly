@@ -8,9 +8,10 @@
 //! SQLite, the reading of a log and the hash of a password hold their thread: they run apart from the
 //! network.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use axum::Router;
 use dronerefly_library::{Library, LibraryError, LibraryInfo};
@@ -22,7 +23,9 @@ mod answer;
 mod api;
 mod app;
 mod attempts;
+pub mod backup;
 mod caller;
+pub mod control;
 mod oauth;
 mod pages;
 pub mod secret;
@@ -52,6 +55,10 @@ pub struct Server {
     attempts: Attempts,
     grants: Grants,
     notes: Notes,
+    /// Held while a backup is made
+    backing_up: Mutex<()>,
+    /// What takes long ends early
+    stopping: AtomicBool,
     /// The web app, as it was built
     app: Option<PathBuf>,
     dji_api: String,
@@ -86,6 +93,7 @@ impl Server {
             );
             return Err(Refusal::Failed(why));
         }
+        backup::put_back(data);
         let (app, dji_api) = (settings.app.clone(), settings.dji_api.clone());
         let accounts = accounts(data)?;
         let readings = Arc::new(Semaphore::new(settings.readings.max(1)));
@@ -130,9 +138,16 @@ impl Server {
             attempts: Attempts::default(),
             grants: Grants::default(),
             notes: Notes::default(),
+            backing_up: Mutex::default(),
+            stopping: AtomicBool::new(false),
             app,
             dji_api,
         }))
+    }
+
+    /// Told before it stops: a backup doesn't hold it
+    pub fn stop(&self) {
+        self.stopping.store(true, Ordering::Relaxed);
     }
 
     /// The code that makes the first account, while there is none
@@ -216,6 +231,22 @@ impl Server {
         let libraries = self.libraries.read();
         let libraries = libraries.unwrap_or_else(PoisonError::into_inner);
         libraries.get(id).map(|library| library.library().clone())
+    }
+
+    /// The first library that isn't one of these, with its id and its folder
+    fn next_library(&self, done: &BTreeSet<String>) -> Option<(String, String, StoredLibrary)> {
+        let libraries = self.libraries.read();
+        let libraries = libraries.unwrap_or_else(PoisonError::into_inner);
+        let (id, next) = libraries.iter().find(|(id, _)| !done.contains(*id))?;
+        Some((id.clone(), name_of(next.root()), next.library().clone()))
+    }
+
+    /// Where the libraries that are open are
+    fn folders(&self) -> BTreeSet<PathBuf> {
+        let libraries = self.libraries.read();
+        let libraries = libraries.unwrap_or_else(PoisonError::into_inner);
+        let folders = libraries.values();
+        folders.map(|library| library.root().to_owned()).collect()
     }
 
     /// The libraries that are open, by their names

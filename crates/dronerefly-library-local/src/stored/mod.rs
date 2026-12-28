@@ -220,7 +220,7 @@ impl StoredLibrary {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn folder(&self) -> &dyn Folder {
+    pub(crate) fn folder(&self) -> &dyn Folder {
         &*self.shared.folder
     }
 

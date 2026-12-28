@@ -98,6 +98,10 @@ impl Running {
         self.folder.path()
     }
 
+    pub fn block_on<T>(&self, future: impl std::future::Future<Output = T>) -> T {
+        self.runtime.as_ref().unwrap().block_on(future)
+    }
+
     /// As when its network is gone
     pub fn stop(&mut self) {
         if let Some(runtime) = self.runtime.take() {

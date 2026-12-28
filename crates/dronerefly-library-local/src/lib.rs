@@ -20,6 +20,7 @@ use std::time::Duration;
 use dronerefly_library::{LibraryError, Readers};
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 
+mod backing_up;
 mod backups;
 mod disk;
 mod folder;
@@ -29,6 +30,7 @@ mod stored;
 mod tests;
 mod transfer;
 
+pub use backing_up::{back_up, BackedUp};
 use backups::Backups;
 pub use disk::DiskFolder;
 use disk::{io, sync_folder};

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ use dronerefly_library_local::Actor;
 use jiff::Timestamp;
 use rusqlite::{params, Connection, ErrorCode, OptionalExtension, Row, Transaction};
 
-use crate::secret;
+use crate::{backup, secret};
 
 const SCHEMA: &str = include_str!("schema.sql");
 /// Those chosen in the pages: see [`crate::settings`]
@@ -192,13 +192,26 @@ pub struct NewAccount<'a> {
     pub password: &'a str,
 }
 
-pub struct Accounts(Mutex<Connection>);
+pub struct Accounts {
+    db: Mutex<Connection>,
+    /// Where its copies of each day go
+    backups: Option<PathBuf>,
+}
 
 impl Accounts {
     pub fn open(path: &Path) -> Result<Accounts> {
         let db = Connection::open(path)?;
         private(path)?;
-        Self::with(db)
+        let backups = path.with_file_name("backups");
+        // As it was before its tables change
+        let version = db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?;
+        if (1..VERSION).contains(&version) {
+            backup::copy_daily(&db, &backups)?;
+        }
+        Ok(Accounts {
+            backups: Some(backups),
+            ..Self::with(db)?
+        })
     }
 
     fn with(db: Connection) -> Result<Accounts> {
@@ -219,19 +232,33 @@ impl Accounts {
                 return Err(Refusal::Failed(newer.into()));
             }
         }
-        Ok(Accounts(Mutex::new(db)))
+        Ok(Accounts {
+            db: Mutex::new(db),
+            backups: None,
+        })
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.db.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn change<T>(&self, change: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
         let mut db = self.db();
+        if let Some(backups) = &self.backups {
+            // The change matters more than its backup
+            if let Err(error) = backup::copy_daily(&db, backups) {
+                eprintln!("server.db has no copy of today: {error}");
+            }
+        }
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let done = change(&tx)?;
         tx.commit()?;
         Ok(done)
+    }
+
+    /// Copies them all to a file, in place of the one that is there
+    pub fn copy_to(&self, to: &Path) -> Result<()> {
+        backup::copy_accounts(&self.db(), to)
     }
 
     // Accounts
@@ -747,7 +774,7 @@ fn forget_old_links(tx: &Transaction) -> Result<()> {
 
 /// The file has the hashes of the passwords: for the user of the server alone
 #[cfg(unix)]
-fn private(path: &Path) -> Result<()> {
+pub(crate) fn private(path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
     let private = std::fs::Permissions::from_mode(0o600);
@@ -755,7 +782,7 @@ fn private(path: &Path) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-fn private(_: &Path) -> Result<()> {
+pub(crate) fn private(_: &Path) -> Result<()> {
     Ok(())
 }
 

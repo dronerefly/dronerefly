@@ -23,7 +23,7 @@ The web app is at `/`, for those who are signed in only. What manages the server
 |---|---|---|
 | Libraries | Owners, administrators | The members, the invitations and the name of those they manage |
 | People | Administrators | The accounts: their roles, a new password, blocking or removing them |
-| Server | Administrators | What it holds, and its settings: name, DJI key, largest log, other web apps |
+| Server | Administrators | What it holds, its last backup, and its settings: name, DJI key, largest log, other web apps |
 | My account | Everyone | Their role in each library, their devices and their password |
 
 | Option | Variable | |
@@ -39,5 +39,19 @@ The web app is at `/`, for those who are signed in only. What manages the server
 - **Libraries** are in `data/libraries`, each the same folder as in the desktop app. One program opens it at a time: stop the server before opening it elsewhere.
 - **HTTPS**: the server speaks HTTP only. Anywhere but on your own computer, put a proxy with HTTPS in front, which passes the `Host` on.
 - **A lost password**: an administrator makes a link for a new one, or `dronerefly-server account reset <name>` does.
+
+## Backups
+
+```sh
+dronerefly-server --data data backup /mnt/backup/dronerefly
+```
+
+It copies the accounts and all the libraries while the server runs, with nothing to stop. Give it a folder of another disk. The next times, only the new logs are copied, and the flights erased for good go. It ends with an error when something couldn't be copied, and says what: have it run each night by `cron`, or what your system has for that. `--library club` copies one library alone.
+
+- **Putting it back**: stop the server, move its folder away, copy the backup in its place, and start. The accounts, the devices signed in, the libraries and the settings are as they were.
+- **One library** of the backup, in `libraries/`, opens in the desktop app as any other. Open a copy of it.
+- **Keep it private**: it has the hashes of the passwords and the DJI key.
+- **By a plain copy** of the folder of the server: only while it is stopped.
+- **Each day**, before the first change, the databases are also copied beside themselves, in `data/backups` and in the `backups` of each library, for 7 days. It helps after a mistake, not when the disk breaks.
 
 The calls are at `/api/`, those of `dronerefly_library::wire`, and `dronerefly-library-remote` is their client.
