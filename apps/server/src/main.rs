@@ -4,10 +4,9 @@ use std::error::Error;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
-use dronerefly_flight_log::{DjiApi, KeychainProvider, NoKeychains, TimeZones};
+use dronerefly_flight_log::TimeZones;
 use dronerefly_library::{Readers, Zones};
 use dronerefly_library_local::Opening;
 use dronerefly_server::{accounts, Server, Settings};
@@ -25,14 +24,18 @@ struct Args {
     serve: Serve,
 }
 
+/// The settings given here can't be changed in the pages of the server
 #[derive(clap::Args)]
 struct Serve {
     /// Where to listen
     #[arg(long, env = "DRONEREFLY_LISTEN", default_value = "127.0.0.1:8080")]
     listen: SocketAddr,
+    /// Folder of the web app, as it was built, to serve it at `/`
+    #[arg(long, env = "DRONEREFLY_APP")]
+    app: Option<PathBuf>,
     /// Name of the server, shown to those who sign in
-    #[arg(long, env = "DRONEREFLY_NAME", default_value = "DroneRefly")]
-    name: String,
+    #[arg(long, env = "DRONEREFLY_NAME")]
+    name: Option<String>,
     /// Address of another web app that may sign in, besides that of the server and
     /// app.dronerefly.com: "https://app.example.com"
     #[arg(long, env = "DRONEREFLY_WEB_APPS", value_delimiter = ',')]
@@ -100,26 +103,32 @@ fn manage(data: &std::path::Path, command: &AccountCommand) -> Result<(), Box<dy
 }
 
 fn serve(data: &std::path::Path, args: Serve) -> Result<(), Box<dyn Error>> {
-    let key = args.dji_api_key.filter(|key| !key.trim().is_empty());
-    let keychains: Arc<dyn KeychainProvider> = match key {
-        Some(key) => Arc::new(DjiApi::new(key)),
-        None => Arc::new(NoKeychains),
-    };
+    // An empty variable is one that isn't set
+    let said = |text: Option<String>| text.filter(|text| !text.trim().is_empty());
+    let web_apps: Vec<String> = args
+        .web_app
+        .into_iter()
+        .filter(|app| !app.is_empty())
+        .collect();
     let opening = Opening {
         // The same after each start: a container gets another name
         computer: "a DroneRefly server".into(),
         take: false,
         readers: Readers {
-            keychains,
             time_zones: Zones::Here(TimeZones::bundled()),
+            // The key is one of the settings
+            ..Readers::default()
         },
     };
     let settings = Settings {
-        name: args.name,
-        web_apps: args.web_app,
+        name: said(args.name),
+        web_apps: (!web_apps.is_empty()).then_some(web_apps),
+        dji_key: said(args.dji_api_key),
+        app: args.app.filter(|app| !app.as_os_str().is_empty()),
         ..Settings::default()
     };
     let server = Server::open(data, opening, settings)?;
+    server.read_again();
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?

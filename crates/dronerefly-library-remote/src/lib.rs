@@ -60,13 +60,24 @@ impl Remote {
     /// The service at the address of its interface. Without HTTPS, only on this computer or its
     /// network.
     pub fn new(address: &str, token: Option<String>) -> Result<Remote> {
+        Remote::at(address, token, true)
+    }
+
+    /// The service a page came from, for whoever its browser is signed in as: by a cookie, without a
+    /// token. The page itself came as safely.
+    #[cfg(target_arch = "wasm32")]
+    pub fn of_the_page(address: &str) -> Result<Remote> {
+        Remote::at(address, None, false)
+    }
+
+    fn at(address: &str, token: Option<String>, safely: bool) -> Result<Remote> {
         let wrong = || LibraryError::Other(format!("{address} isn't the address of a server"));
         let mut base = Url::parse(address.trim()).map_err(|_| wrong())?;
         let encrypted = base.scheme() == "https";
         if !encrypted && base.scheme() != "http" || base.host().is_none() {
             return Err(wrong());
         }
-        if !encrypted && !is_near(&base) {
+        if safely && !encrypted && !is_near(&base) {
             let error = "this server must be reached by https: flights tell where people live";
             return Err(LibraryError::Other(error.into()));
         }
@@ -102,9 +113,7 @@ impl Remote {
             .next()
             .filter(|link| first == "invite" && !link.is_empty());
         let invitation = link.map(|link| format!("/invite/{link}"));
-        let pages = [
-            "", "account", "admin", "invite", "password", "setup", "sign-in",
-        ];
+        let pages = ["", "invite", "manage", "password", "setup", "sign-in"];
         if pages.contains(&first) {
             url.set_path("/api/");
         }
@@ -187,6 +196,7 @@ impl Remote {
         Ok(Offered {
             account,
             account_page,
+            manage: page(answer.manage),
             libraries,
         })
     }
@@ -296,6 +306,8 @@ pub struct Offered {
     pub account: Option<String>,
     /// Where they change their password, and see their devices
     pub account_page: Option<String>,
+    /// Where they make libraries, when they may
+    pub manage: Option<String>,
     pub libraries: Vec<OfferedLibrary>,
 }
 
@@ -567,7 +579,7 @@ mod tests {
                 None,
             ),
             (
-                "flights.example.com:8443/admin/library/ab",
+                "flights.example.com:8443/manage/libraries/ab",
                 "https://flights.example.com:8443/api/",
                 None,
             ),

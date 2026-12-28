@@ -215,11 +215,8 @@ fn bar(app: &mut ViewerApp, ui: &mut Ui, side: bool) {
             ui.add_space(PAD - EDGE);
             let (mark, _) = ui.allocate_exact_size(Vec2::splat(MARK), Sense::hover());
             crate::logo::paint(ui.painter(), mark, theme::ink());
-            ui.label(
-                egui::RichText::new(crate::NAME)
-                    .font(theme::semibold(15.0))
-                    .color(theme::ink()),
-            );
+            let name = egui::RichText::new(app.called()).font(theme::semibold(15.0));
+            ui.add(egui::Label::new(name.color(theme::ink())).truncate());
             return;
         };
         if let Some(index) = tab_menu(ui, &app.content.workspaces) {
@@ -371,10 +368,12 @@ fn menu(app: &mut ViewerApp, flight: &Flight, ui: &mut Ui) {
             let date = format!("{start} {}", flight.meta.zone());
             heading(ui, &date, theme::body(12.0), theme::ink_3());
         }
-        widgets::menu_separator(ui);
-        if row(ui, Some(&open), "Open another file…", false).clicked() {
-            app.pick();
-            ui.close();
+        if app.libraries.refuses_logs().is_none() {
+            widgets::menu_separator(ui);
+            if row(ui, Some(&open), "Open another file…", false).clicked() {
+                app.pick();
+                ui.close();
+            }
         }
         widgets::menu_separator(ui);
         heading(ui, "Units", theme::body(12.0), theme::ink_3());
@@ -442,6 +441,15 @@ fn row(ui: &mut Ui, icon: Option<PaintIcon<'_>>, label: &str, checked: bool) -> 
 /// Before a flight is open: a file to choose, then on the web the example flights
 fn home(app: &mut ViewerApp, ui: &mut Ui) {
     if crate::home::first_loading(app, ui) {
+        return;
+    }
+    if let Some(host) = app.libraries.served_by() {
+        if app.libraries.any() {
+            crate::library::on_a_computer(host, ui);
+        } else {
+            let action = crate::library::nothing(&app.libraries, ui);
+            app.library_actions(action.into_iter().collect());
+        }
         return;
     }
     egui::ScrollArea::vertical()

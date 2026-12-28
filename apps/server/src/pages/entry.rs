@@ -4,7 +4,9 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use maud::{html, Html};
 
-use super::{go, local, problem, show, sign_in_then, wait, Shown, Stop, Visit};
+use super::libraries::{a, lets_you, make};
+use super::shell::{card, choices, hidden, icon, problem, Icon};
+use super::{go, local, sign_in_then, wait, Shown, Stop, Visit, HOME};
 use crate::accounts::{
     check_password, name, Account, Guest, Link, NewAccount, Refusal, Role, LINK_OVER, MIN_PASSWORD,
 };
@@ -12,8 +14,12 @@ use crate::caller::set_cookie;
 use crate::secret;
 
 /// Shows a form again, with what is wrong
-fn again(title: &str, body: Html) -> Shown {
-    Ok((StatusCode::BAD_REQUEST, show(title, None, body)).into_response())
+fn again(visit: &Visit, title: &str, body: Html) -> Shown {
+    Ok((StatusCode::BAD_REQUEST, show(visit, title, body)).into_response())
+}
+
+fn show(visit: &Visit, title: &str, body: Html) -> Response {
+    card(&visit.server.now().name, title, body)
 }
 
 /// Signs a browser in, and goes to a page
@@ -70,10 +76,11 @@ fn browser(agent: &str) -> String {
 /// The name and the password of a new account
 fn new_account(visit: &Visit) -> Html {
     html! {
-        label {
-            span { "Your name, as others will see it" }
+        label.field {
+            "Your name"
             input name="name" autocomplete="username" required maxlength="64"
                 value=(visit.field("name"));
+            small { "As the others will see it" }
         }
         (new_password("Password"))
     }
@@ -81,11 +88,11 @@ fn new_account(visit: &Visit) -> Html {
 
 pub fn new_password(label: &str) -> Html {
     html! {
-        label {
-            span { (label) }
+        label.field {
+            (label)
             input name="password" type="password" autocomplete="new-password" required
                 minlength=(MIN_PASSWORD) maxlength="256";
-            span.weak { (MIN_PASSWORD) " characters at least" }
+            small { (MIN_PASSWORD) " characters at least" }
         }
     }
 }
@@ -110,28 +117,25 @@ fn hash(visit: &Visit, named: bool) -> Result<String, Refusal> {
     hash.ok_or_else(|| Refusal::Failed("a password can't be hashed".into()))
 }
 
-// The first start
+// The first start: an account, a library, then its members
+
+fn step(step: u8) -> Html {
+    html! { p.caps { "Step " (step) " of 3" } }
+}
 
 fn setup_form(visit: &Visit, why: Option<&str>) -> Html {
-    let first = visit.server.library_names().is_empty();
     html! {
-        p { "This server is new. Make the account that will manage it." }
+        (step(1))
+        p.weak { "This server is new. Make the account that will manage it." }
         (problem(why))
         form method="post" {
-            label {
-                span { "Code" }
+            label.field {
+                "Code"
                 input name="code" autocomplete="off" required value=(visit.field("code"));
-                span.weak { "Written in the log of the server when it started" }
+                small { "Written in the log of the server when it started" }
             }
             (new_account(visit))
-            @if first {
-                label {
-                    span { "Name of the first library" }
-                    input name="library" required maxlength="64"
-                        value=(match visit.field("library") { "" => "Flights", name => name });
-                }
-            }
-            button.main { "Start" }
+            button.button.main.wide { "Continue" }
         }
     }
 }
@@ -140,39 +144,97 @@ const SETUP: &str = "Set up the server";
 
 pub fn setup(visit: &Visit) -> Shown {
     match visit.server.accounts.is_empty()? {
-        true => Ok(show(SETUP, None, setup_form(visit, None))),
-        false => Ok(go("/account")),
+        true => Ok(show(visit, SETUP, setup_form(visit, None))),
+        false => Ok(go(HOME)),
     }
 }
 
 pub fn set_up(visit: &Visit) -> Shown {
     let server = &visit.server;
     if !server.accounts.is_empty()? {
-        return Ok(go("/account"));
+        return Ok(go(HOME));
     }
     // By their hashes: the time it takes tells nothing of the code
     let code = secret::hash(&visit.field("code").trim().to_lowercase());
     if code != secret::hash(&server.setup_code) {
         let why = "This isn't the code of the log.";
-        return again(SETUP, setup_form(visit, Some(why)));
+        return again(visit, SETUP, setup_form(visit, Some(why)));
     }
-    let there = server.library_names();
+    let there = server.library_infos().into_iter();
+    let there: Vec<String> = there.map(|library| library.id).collect();
     let done = hash(visit, true).and_then(|password| {
-        // First, as a refusal of its name must leave no account
-        let libraries = match there.is_empty() {
-            true => vec![server.create_library(visit.field("library"))?],
-            false => there.into_iter().map(|(id, _)| id).collect(),
-        };
         let new = NewAccount {
             name: visit.field("name"),
             password: &password,
         };
-        server.accounts.set_up(&new, &libraries)
+        server.accounts.set_up(&new, &there)
     });
     match told(done)? {
-        Ok(account) => welcome(visit, &account, "/admin"),
-        Err(why) => again(SETUP, setup_form(visit, Some(&why))),
+        Ok(account) if there.is_empty() => welcome(visit, &account, "/setup/library"),
+        Ok(account) => welcome(visit, &account, HOME),
+        Err(why) => again(visit, SETUP, setup_form(visit, Some(&why))),
     }
+}
+
+const FIRST: &str = "Your first library";
+
+fn library_form(visit: &Visit, why: Option<&str>) -> Html {
+    let name = match visit.field("name") {
+        "" => "Flights",
+        name => name,
+    };
+    html! {
+        (step(2))
+        p.weak { "A library holds flights, and is shared with the people you choose. You can make others later." }
+        (problem(why))
+        form method="post" {
+            label.field {
+                "Name"
+                input name="name" autocomplete="off" required maxlength="64" value=(name);
+            }
+            button.button.main.wide { "Continue" }
+        }
+    }
+}
+
+pub fn first_library(visit: &Visit) -> Shown {
+    visit.admin()?;
+    // Gone back to, once it is made
+    match visit.server.library_infos().is_empty() {
+        true => Ok(show(visit, FIRST, library_form(visit, None))),
+        false => Ok(go(HOME)),
+    }
+}
+
+pub fn make_first(visit: &Visit) -> Shown {
+    let me = visit.admin()?;
+    if !visit.server.library_infos().is_empty() {
+        return Ok(go(HOME));
+    }
+    match told(make(visit, &me))? {
+        Ok(id) => Ok(go(&format!("/setup/invite/{id}"))),
+        Err(why) => again(visit, FIRST, library_form(visit, Some(&why))),
+    }
+}
+
+pub fn first_invite(visit: &Visit) -> Shown {
+    visit.admin()?;
+    let id = visit.part("library");
+    let mut libraries = visit.server.library_infos().into_iter();
+    let library = libraries.find(|library| library.id == id);
+    let library = library.ok_or(Stop::NotThere)?;
+    let to = format!("/manage/libraries/{id}");
+    let body = html! {
+        (step(3))
+        p.weak { "Choose what they can do in " (library.name) ". You get a link to send them." }
+        form method="post" action=(to) {
+            (hidden(&[("action", "invite"), ("next", HOME)]))
+            (choices(Role::Contributor))
+            button.button.main.wide { "Make the link" }
+            a.button.quiet.wide href=(HOME) { "Not now" }
+        }
+    };
+    Ok(show(visit, "Invite someone", body))
 }
 
 // Signing in
@@ -182,18 +244,18 @@ fn sign_in_form(visit: &Visit, next: &str, why: Option<&str>) -> Html {
         (problem(why))
         form method="post" action="/sign-in" {
             input type="hidden" name="next" value=(next);
-            label {
-                span { "Name" }
+            label.field {
+                "Name"
                 input name="name" autocomplete="username" autocapitalize="none" required
                     value=(visit.field("name"));
             }
-            label {
-                span { "Password" }
+            label.field {
+                "Password"
                 input name="password" type="password" autocomplete="current-password" required;
             }
-            button.main { "Sign in" }
+            button.button.main.wide { "Sign in" }
         }
-        p.weak { "No account, or no password any more? Ask whoever manages this server for a link." }
+        p.weak.under { "No account, or no password any more? Ask whoever manages this server for a link." }
     }
 }
 
@@ -203,14 +265,10 @@ pub fn sign_in(visit: &Visit) -> Shown {
     }
     let next = visit.query.get("next").and_then(local);
     if visit.known()?.is_some() {
-        return Ok(go(next.unwrap_or("/account")));
+        return Ok(go(next.unwrap_or(HOME)));
     }
-    let title = format!("Sign in to {}", visit.server.settings.name);
-    Ok(show(
-        &title,
-        None,
-        sign_in_form(visit, next.unwrap_or_default(), None),
-    ))
+    let form = sign_in_form(visit, next.unwrap_or_default(), None);
+    Ok(show(visit, "Sign in", form))
 }
 
 pub fn signed_in(visit: &Visit) -> Shown {
@@ -220,17 +278,14 @@ pub fn signed_in(visit: &Visit) -> Shown {
         Ok(Some(account)) if account.blocked => {
             "This account is blocked. Ask whoever manages this server.".to_owned()
         }
-        Ok(Some(account)) => return welcome(visit, &account, next.unwrap_or("/account")),
+        Ok(Some(account)) => return welcome(visit, &account, next.unwrap_or(HOME)),
         // Not which of the two
         Ok(None) => "This name and this password don't go together.".to_owned(),
         Err(Stop::Busy(seconds)) => wait(seconds),
         Err(stop) => return Err(stop),
     };
-    let title = format!("Sign in to {}", visit.server.settings.name);
-    again(
-        &title,
-        sign_in_form(visit, next.unwrap_or_default(), Some(&why)),
-    )
+    let form = sign_in_form(visit, next.unwrap_or_default(), Some(&why));
+    again(visit, "Sign in", form)
 }
 
 // Links
@@ -238,16 +293,16 @@ pub fn signed_in(visit: &Visit) -> Shown {
 /// What a role lets one do, in a few words
 pub fn means(role: Role) -> &'static str {
     match role {
-        Role::Reader => "sees all the flights",
-        Role::Contributor => "adds flights, and changes their own",
-        Role::Editor => "adds flights, and changes all of them",
-        Role::Owner => "does everything, and manages the members",
+        Role::Reader => "Sees all the flights.",
+        Role::Contributor => "Adds flights, and changes their own.",
+        Role::Editor => "Adds flights, and changes all of them.",
+        Role::Owner => "Does everything, and manages the members.",
     }
 }
 
 fn invite_form(visit: &Visit, why: Option<&str>) -> Shown {
     let link = visit.server.accounts.link(visit.part("token"))?;
-    let Some(Link::Invite { library, role }) = link else {
+    let Some(Link::Invite { library, role, by }) = link else {
         return Err(Stop::Told(LINK_OVER.into()));
     };
     let me = visit.known()?.map(|(me, _)| me);
@@ -255,16 +310,25 @@ fn invite_form(visit: &Visit, why: Option<&str>) -> Shown {
         Some(me) => visit.server.accounts.role(&library, &me.id)?,
         None => None,
     };
-    let names = visit.server.library_names();
-    let library = names.into_iter().find(|(id, _)| *id == library);
-    let library = library.map_or("a library".to_owned(), |(_, name)| name);
+    let mut libraries = visit.server.library_infos().into_iter();
+    let library = libraries.find(|one| one.id == library);
+    let library = library.map_or("a library".to_owned(), |library| library.name);
     let title = format!("Join {library}");
     let body = html! {
-        p { "You are invited as " (role.name()) ": someone who " (means(role)) "." }
+        p.weak {
+            @match &by {
+                Some(name) => { (name) " invites you to share flights." },
+                None => "You are invited to share flights.",
+            }
+        }
+        div.told {
+            (icon(Icon::Person))
+            span { b { "You will be " (a(role)) } span.weak { (lets_you(role)) } }
+        }
         (problem(why))
         @match &me {
             // Whoever made the link looks at it: it is to stay good for its guest
-            Some(me) if had >= Some(role) => p {
+            Some(me) if had >= Some(role) => p.weak {
                 "You are a member already, as " (me.name) ". Give this link to the one it is for."
                 @if let Some(next) = visit.query.get("next").and_then(local) {
                     " " a href=(next) { "Go on without it" }
@@ -272,18 +336,18 @@ fn invite_form(visit: &Visit, why: Option<&str>) -> Shown {
             },
             Some(me) => form method="post" {
                 input type="hidden" name="as" value="me";
-                button.main { "Join as " (me.name) }
+                button.button.main.wide { "Join as " (me.name) }
             },
             None => {
                 form method="post" {
                     (new_account(visit))
-                    button.main { "Join" }
+                    button.button.main.wide { "Join" }
                 }
-                p { a href=(sign_in_then(&visit.address)) { "I have an account here already" } }
+                p.weak.under { "Already have an account here? " a href=(sign_in_then(&visit.address)) { "Sign in" } }
             }
         }
     };
-    let page = show(&title, me.as_ref(), body);
+    let page = show(visit, &title, body);
     Ok(match why {
         Some(_) => (StatusCode::BAD_REQUEST, page).into_response(),
         None => page,
@@ -298,10 +362,10 @@ pub fn accept(visit: &Visit) -> Shown {
     let (accounts, token) = (&visit.server.accounts, visit.part("token"));
     // An app that was given the link goes on with its signing in
     let next = visit.query.get("next").and_then(local);
-    let next = next.unwrap_or("/account");
+    let next = next.unwrap_or(HOME);
     if visit.field("as") == "me" {
-        let (me, _) = visit.me()?;
-        accounts.accept(token, Guest::Known(&me.id))?;
+        let me = visit.me()?;
+        accounts.accept(token, Guest::Known(&me.account.id))?;
         return Ok(go(next));
     }
     // Before the work of a password
@@ -332,13 +396,13 @@ fn password_form(visit: &Visit, why: Option<&str>) -> Shown {
         form method="post" {
             input type="hidden" name="name" autocomplete="username" value=(account.name);
             (new_password("New password"))
-            button.main { "Save" }
+            button.button.main.wide { "Save" }
         }
-        p.weak { "All your devices will have to sign in again." }
+        p.weak.under { "All your devices will have to sign in again." }
     };
     match why {
-        Some(_) => again(&title, body),
-        None => Ok(show(&title, None, body)),
+        Some(_) => again(visit, &title, body),
+        None => Ok(show(visit, &title, body)),
     }
 }
 
@@ -354,7 +418,7 @@ pub fn choose(visit: &Visit) -> Shown {
     let done = hash(visit, false).and_then(|hash| accounts.choose_password(token, &hash));
     match told(done)? {
         Ok(account) if account.blocked => Ok(go("/sign-in")),
-        Ok(account) => welcome(visit, &account, "/account"),
+        Ok(account) => welcome(visit, &account, HOME),
         Err(why) => password_form(visit, Some(&why)),
     }
 }

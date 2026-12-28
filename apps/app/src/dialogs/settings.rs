@@ -230,7 +230,12 @@ pub fn ui(settings: &mut Settings, values: Values<'_>, ctx: &egui::Context) -> O
             let top = rect.with_max_y(rect.top() + dialogs::HEADER_HEIGHT);
             settings.moved += dialogs::drag(ui, top, id);
             let (side, page) = rect.split_left_right_at_x(rect.left() + SIDEBAR_WIDTH);
-            sidebar(ui, side, &mut settings.page);
+            // The page of a server has nothing to set of them
+            let libraries = values.libraries.served_by().is_none();
+            if !libraries && settings.page == Page::Libraries {
+                settings.page = Page::General;
+            }
+            sidebar(ui, side, &mut settings.page, libraries);
             let mut page_ui = ui.new_child(UiBuilder::new().max_rect(page));
             let bar = page.with_max_y(top.bottom());
             if dialogs::header(&mut page_ui, bar, settings.page.title()) {
@@ -289,7 +294,7 @@ pub fn ui(settings: &mut Settings, values: Values<'_>, ctx: &egui::Context) -> O
 }
 
 /// The window's name and its pages, the open one lit
-fn sidebar(ui: &mut Ui, rect: Rect, page: &mut Page) {
+fn sidebar(ui: &mut Ui, rect: Rect, page: &mut Page, libraries: bool) {
     let radius = theme::PANEL_RADIUS;
     ui.painter().rect_filled(
         rect,
@@ -322,7 +327,8 @@ fn sidebar(ui: &mut Ui, rect: Rect, page: &mut Page) {
             .layout(Layout::top_down(Align::Min)),
     );
     ui.spacing_mut().item_spacing.y = 2.0;
-    for &item in SIDEBAR {
+    let shown = |page: &&Page| libraries || **page != Page::Libraries;
+    for &item in SIDEBAR.iter().filter(shown) {
         if sidebar_row(&mut ui, item, *page == item).clicked() {
             *page = item;
         }

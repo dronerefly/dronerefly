@@ -59,6 +59,9 @@ pub struct Libraries {
     /// Who is signed in
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<Person>,
+    /// The page where libraries are made, for those who may, relative to the address of the service
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manage: Option<String>,
     pub libraries: Vec<LibraryEntry>,
 }
 

@@ -431,11 +431,7 @@ fn elsewhere(libraries: &mut Libraries, ctx: &egui::Context) {
         return;
     };
     let (closed, answer) = dialog(ctx, "library elsewhere", "Where should it go?", |ui| {
-        let why = match &elsewhere.why {
-            Why::ReadOnly => format!("You can look at {name}, but not add flights to it."),
-            Why::NotOpen => format!("{name} can't take flights for now: it can't be reached."),
-            Why::Refused(why) => why.clone(),
-        };
+        let why = elsewhere.why.said(&name);
         ui.add(egui::Label::new(text(why, theme::ink_2())).wrap());
         ui.add_space(12.0);
         ui.scope(|ui| {

@@ -1,33 +1,47 @@
-//! The pages for people: plain forms, made here, that work without scripts.
+//! The pages for people: plain forms, made here, that work without scripts too.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::{Path, RawQuery, State};
+use axum::extract::{Path, RawQuery, Request, State};
+use axum::handler::Handler;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, MethodRouter};
 use axum::Router;
 use dronerefly_library::wire::Asked;
-use maud::{html, Html, DOCTYPE};
+use maud::html;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+use tower_http::compression::CompressionLayer;
 
-use crate::accounts::{Account, Refusal};
+use crate::accounts::{Account, Refusal, Role};
 use crate::caller::{cookie, own_origin};
-use crate::{oauth, secret, Server};
+use crate::{app, oauth, secret, Server};
 
 mod account;
-mod admin;
 mod authorize;
 mod entry;
+mod libraries;
+mod people;
+mod server;
+mod shell;
 
-const CSS: &str = include_str!("pages.css");
+pub use shell::Notes;
+use shell::{card, Note};
 
 pub fn router() -> Router<Arc<Server>> {
+    let library = |show| page(show).merge(form(libraries::change));
     Router::new()
-        .route("/", page(|_| Ok(go("/account"))))
+        .route("/", page(home))
+        .route("/index.html", page(|_| Ok(go(HOME))))
+        .route("/manage", page(manage))
         .route("/setup", page(entry::setup).merge(form(entry::set_up)))
+        .route(
+            "/setup/library",
+            page(entry::first_library).merge(form(entry::make_first)),
+        )
+        .route("/setup/invite/{library}", page(entry::first_invite))
         .route(
             "/sign-in",
             page(entry::sign_in).merge(form(entry::signed_in)),
@@ -41,30 +55,125 @@ pub fn router() -> Router<Arc<Server>> {
             "/password/{token}",
             page(entry::password).merge(form(entry::choose)),
         )
-        .route("/account", page(account::show))
-        .route("/account/password", form(account::password))
-        .route("/account/device", form(account::device))
-        .route("/admin", page(admin::show))
-        .route("/admin/create", form(admin::create))
-        .route("/admin/account", form(admin::account))
         .route(
-            "/admin/library/{library}",
-            page(admin::library).merge(form(admin::change)),
+            MANAGE_LIBRARIES,
+            page(libraries::all).merge(form(libraries::create)),
         )
+        .route("/manage/libraries/{library}", library(libraries::members))
+        .route(
+            "/manage/libraries/{library}/invitations",
+            page(libraries::invitations),
+        )
+        .route(
+            "/manage/libraries/{library}/settings",
+            page(libraries::settings),
+        )
+        .route(
+            "/manage/people",
+            page(people::all).merge(form(people::invited)),
+        )
+        .route(
+            "/manage/people/{account}",
+            page(people::one).merge(form(people::change)),
+        )
+        .route(
+            "/manage/server",
+            page(server::show).merge(form(server::change)),
+        )
+        .route("/manage/account", page(account::show))
+        .route("/manage/account/password", form(account::password))
+        .route("/manage/account/device", form(account::device))
         .route(
             oauth::AUTHORIZE,
             page(authorize::ask).merge(form(authorize::answer)),
         )
-        .route("/pages.css", get(css))
-        .fallback(async || Stop::NotThere)
+        .merge(files())
+        .fallback(other.layer(CompressionLayer::new()))
 }
 
-async fn css() -> impl IntoResponse {
-    let headers = [
-        (header::CONTENT_TYPE, "text/css; charset=utf-8"),
-        (header::CACHE_CONTROL, "no-cache"),
+/// Where one goes once signed in: the app
+const HOME: &str = "/";
+pub const MANAGE_LIBRARIES: &str = "/manage/libraries";
+
+fn home(visit: &Visit) -> Shown {
+    let Some(app) = &visit.server.app else {
+        return Ok(go("/manage"));
+    };
+    visit.me()?;
+    let page = app::page(app, &visit.server.now().name);
+    page.map_err(|error| Stop::Failed(format!("the web app: {error}")))
+}
+
+/// The first page of what one manages
+fn manage(visit: &Visit) -> Shown {
+    Ok(go(match visit.me()?.manages {
+        true => MANAGE_LIBRARIES,
+        false => "/manage/account",
+    }))
+}
+
+/// What has no page: a file of the app, or nothing
+async fn other(State(server): State<Arc<Server>>, request: Request) -> Response {
+    let file = match &server.app {
+        Some(app) => app::file(app, request).await,
+        None => None,
+    };
+    file.unwrap_or_else(|| Stop::NotThere.answer(&server))
+}
+
+/// What the pages are shown with
+fn files() -> Router<Arc<Server>> {
+    macro_rules! file {
+        ($path:literal) => {
+            include_bytes!($path).as_slice()
+        };
+    }
+    let own = "no-cache";
+    // The fonts of the app: they change with it alone
+    let kept = "public, max-age=604800";
+    let files = [
+        (
+            "pages.css",
+            "text/css; charset=utf-8",
+            own,
+            file!("pages.css"),
+        ),
+        (
+            "pages.js",
+            "text/javascript; charset=utf-8",
+            own,
+            file!("pages.js"),
+        ),
+        (
+            "icon.svg",
+            "image/svg+xml",
+            own,
+            file!("../../../app/assets/brand/icon.svg"),
+        ),
+        (
+            "inter.ttf",
+            "font/ttf",
+            kept,
+            file!("../../../../crates/dronerefly-flight-views/assets/fonts/Inter-Variable.ttf"),
+        ),
+        (
+            "geist-mono.ttf",
+            "font/ttf",
+            kept,
+            file!("../../../../crates/dronerefly-flight-views/assets/fonts/GeistMono-Variable.ttf"),
+        ),
     ];
-    (headers, CSS)
+    files
+        .into_iter()
+        .fold(Router::new(), |router, (name, kind, cache, bytes)| {
+            let headers = [
+                (header::CONTENT_TYPE, kind),
+                (header::CACHE_CONTROL, cache),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ];
+            let answer = async move || (headers, bytes);
+            router.route(&format!("/pages/{name}"), get(answer))
+        })
 }
 
 /// Why a page isn't shown
@@ -89,8 +198,8 @@ impl From<Refusal> for Stop {
 
 type Shown = Result<Response, Stop>;
 
-impl IntoResponse for Stop {
-    fn into_response(self) -> Response {
+impl Stop {
+    fn answer(self, server: &Server) -> Response {
         let (status, title, why) = match self {
             Stop::SignIn(next) => return go(&sign_in_then(&next)),
             Stop::NotThere => (
@@ -111,10 +220,10 @@ impl IntoResponse for Stop {
             }
         };
         let body = html! {
-            p { (why) }
-            p { a href="/account" { "Your account" } }
+            p.weak { (why) }
+            a.button.wide href=(HOME) { "Go back" }
         };
-        (status, show(title, None, body)).into_response()
+        (status, card(&server.now().name, title, body)).into_response()
     }
 }
 
@@ -127,6 +236,15 @@ fn sign_in_then(next: &str) -> String {
         "/sign-in?next={}",
         utf8_percent_encode(next, NON_ALPHANUMERIC)
     )
+}
+
+/// Someone signed in
+struct Me {
+    account: Account,
+    /// The key of their session
+    key: String,
+    /// Whether they manage a library, or all of them
+    manages: bool,
 }
 
 /// A request of a browser
@@ -163,9 +281,36 @@ impl Visit {
         }
     }
 
-    fn me(&self) -> Result<(Account, String), Stop> {
-        self.known()?
-            .ok_or_else(|| Stop::SignIn(self.address.clone()))
+    fn me(&self) -> Result<Me, Stop> {
+        let (account, key) = self
+            .known()?
+            .ok_or_else(|| Stop::SignIn(self.address.clone()))?;
+        let mut roles = self.server.accounts.libraries_of(&account.id)?.into_iter();
+        let manages = account.admin || roles.any(|(_, role)| role == Role::Owner);
+        Ok(Me {
+            account,
+            key,
+            manages,
+        })
+    }
+
+    fn admin(&self) -> Result<Me, Stop> {
+        let me = self.me()?;
+        match me.account.admin {
+            true => Ok(me),
+            false => Err(Stop::NotThere),
+        }
+    }
+
+    /// Goes to a page that tells what a form did, or why it didn't
+    fn told(&self, me: &Me, to: &str, done: Result<String, Refusal>) -> Shown {
+        let done = entry::told(done)?;
+        let note = Note {
+            done: done.is_ok(),
+            text: done.unwrap_or_else(|why| why),
+        };
+        self.server.notes.leave(&me.key, note);
+        Ok(go(to))
     }
 
     /// Checks a password, unless too many were tried for this name
@@ -215,7 +360,7 @@ fn form(done: fn(&Visit) -> Shown) -> MethodRouter<Arc<Server>> {
             if own_origin(&headers).is_none() {
                 let why = "This form comes from another address. Behind a proxy, the server must \
                            be given the \"Host\" the browser asked for.";
-                return Stop::Told(why.into()).into_response();
+                return Stop::Told(why.into()).answer(&server);
             }
             serve(done, visit(server, path, query, uri, headers, body)).await
         },
@@ -244,83 +389,20 @@ fn visit(
 }
 
 async fn serve(show: fn(&Visit) -> Shown, visit: Visit) -> Response {
+    let server = visit.server.clone();
     let shown = tokio::task::spawn_blocking(move || show(&visit)).await;
     let shown = shown.unwrap_or_else(|error| Err(Stop::Failed(error.to_string())));
-    shown.into_response()
+    shown.unwrap_or_else(|stop| stop.answer(&server))
 }
 
 /// Goes to another page, by a request that sends nothing again
 fn go(to: &str) -> Response {
-    let to = HeaderValue::from_str(to).unwrap_or(HeaderValue::from_static("/account"));
+    let to = HeaderValue::from_str(to).unwrap_or(HeaderValue::from_static(HOME));
     let headers = [
         (header::LOCATION, to),
         (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
     ];
     (StatusCode::SEE_OTHER, headers).into_response()
-}
-
-fn show(title: &str, me: Option<&Account>, body: Html) -> Response {
-    show_to(title, me, body, "")
-}
-
-/// Shows a page whose form may lead to another address
-fn show_to(title: &str, me: Option<&Account>, body: Html, address: &str) -> Response {
-    let page = html! {
-        (DOCTYPE)
-        html lang="en" {
-            head {
-                meta charset="utf-8";
-                meta name="viewport" content="width=device-width, initial-scale=1";
-                meta name="color-scheme" content="light dark";
-                title { (title) }
-                link rel="stylesheet" href="/pages.css";
-            }
-            body {
-                @if let Some(me) = me {
-                    header {
-                        nav {
-                            a href="/account" { (me.name) }
-                            a href="/admin" { "Libraries" }
-                        }
-                        form method="post" action="/sign-out" {
-                            button.plain { "Sign out" }
-                        }
-                    }
-                }
-                main {
-                    h1 { (title) }
-                    (body)
-                }
-            }
-        }
-    };
-    // No script, nothing of another address, and in no frame of another page
-    let policy = format!(
-        "default-src 'none'; style-src 'self'; form-action 'self' {address}; \
-         frame-ancestors 'none'; base-uri 'none'"
-    );
-    let headers = [
-        (header::CONTENT_TYPE, "text/html; charset=utf-8".to_owned()),
-        (header::CONTENT_SECURITY_POLICY, policy),
-        // The addresses of links hold their token
-        (header::REFERRER_POLICY, "same-origin".to_owned()),
-        (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
-        (header::CACHE_CONTROL, "no-store".to_owned()),
-    ];
-    (headers, page.into_string()).into_response()
-}
-
-/// What went wrong with a form, over it
-fn problem(why: Option<&str>) -> Html {
-    html! {
-        @if let Some(why) = why {
-            p.problem role="alert" { (why) }
-        }
-    }
-}
-
-fn day(at: jiff::Timestamp) -> String {
-    at.strftime("%Y-%m-%d").to_string()
 }
 
 #[cfg(test)]
@@ -330,7 +412,7 @@ mod tests {
     #[test]
     fn a_form_leads_to_our_pages_only() {
         for next in [
-            "/account",
+            "/manage/account",
             "/oauth/authorize?a=b&redirect_uri=http%3A%2F%2F127.0.0.1",
         ] {
             assert_eq!(local(next), Some(next));

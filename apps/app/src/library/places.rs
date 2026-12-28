@@ -1,6 +1,7 @@
 //! The list of the libraries, where each is, and the one that takes the logs the current one
 //! doesn't.
 
+use dronerefly_flight_views::internal::widgets::Tone;
 use std::path::{Path, PathBuf};
 
 use dronerefly_library::Edit;
@@ -72,6 +73,8 @@ pub struct Server {
     pub account: Option<String>,
     /// The page of the account
     pub page: Option<String>,
+    /// The page where libraries are made, for those who may
+    pub manage: Option<String>,
 }
 
 /// Where a library that isn't on this computer is
@@ -121,9 +124,7 @@ impl Libraries {
         let name = self.kept.places.remove(index).name;
         self.asked.push(Asked::Save);
         if self.kept.places.is_empty() {
-            self.kept.current = 0;
-            #[cfg(not(target_arch = "wasm32"))]
-            self.create(super::on_disk::FIRST, None);
+            self.none_left();
         } else if index == self.kept.current {
             self.kept.current = 0;
             self.open(false, None);
@@ -133,10 +134,25 @@ impl Libraries {
         name
     }
 
+    /// The last library went off the list: a new one takes its place on a computer. In a browser, the
+    /// one in memory always is, but on the page of a server.
+    pub(super) fn none_left(&mut self) {
+        self.kept.current = 0;
+        self.close();
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.served_by().is_none() {
+            self.create(super::on_disk::FIRST, None);
+        }
+    }
+
     /// Asks where logs are to go, as the current library doesn't take them
     pub fn ask_where(&mut self, why: Why) {
         if self.elsewhere.is_some() {
             return;
+        }
+        if self.served_by().is_some() {
+            self.toast(why.said(self.name()), Tone::Warning);
+            return self.nowhere();
         }
         let current = self.kept.places.get(self.kept.current);
         let instead = current.and_then(|place| place.instead.clone());
@@ -210,4 +226,15 @@ pub enum Why {
     NotOpen,
     /// The library refused this log
     Refused(String),
+}
+
+impl Why {
+    /// Of the library of this name
+    pub(super) fn said(&self, name: &str) -> String {
+        match self {
+            Why::ReadOnly => format!("You can look at {name}, but not add flights to it."),
+            Why::NotOpen => format!("{name} can't take flights for now: it can't be reached."),
+            Why::Refused(why) => why.clone(),
+        }
+    }
 }

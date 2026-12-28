@@ -1,12 +1,14 @@
 # dronerefly-server
 
-Shares libraries of flights between several people, on a server of one's own. In the making. The desktop app and the web app open its libraries with “Connect to a server…”, in the menu under the name of the library. From app.dronerefly.com, the server must be reached by HTTPS.
+Shares libraries of flights between several people, on a server of one's own. In the making. Its own address opens the web app, already on its libraries. The desktop app and app.dronerefly.com open them with “Connect to a server…”, in the menu under the name of the library. From app.dronerefly.com, the server must be reached by HTTPS.
 
 ```sh
-cargo run -p dronerefly-server -- --data data
+cargo xtask server
 ```
 
-The first time, it writes a code. Open `http://127.0.0.1:8080/setup` with it to make the account that manages the server and the first library, then invite others from the page of the library: each invitation is a link to pass on.
+It builds the web app with [trunk](https://trunkrs.dev), then runs the server with it. The options below go after it: `cargo xtask server --data data`.
+
+The first time, it writes a code. Open `http://127.0.0.1:8080/setup` with it: three steps make the account that manages the server, the first library, and an invitation for its first member, which is a link to pass on.
 
 | Role | |
 |---|---|
@@ -15,14 +17,25 @@ The first time, it writes a code. Open `http://127.0.0.1:8080/setup` with it to 
 | Editor | Adds flights, and changes all of them |
 | Owner | Does everything, and manages the members |
 
+The web app is at `/`, for those who are signed in only. What manages the server is at `/manage`, one click away in the menu named after the server:
+
+| Page | For | |
+|---|---|---|
+| Libraries | Owners, administrators | The members, the invitations and the name of those they manage |
+| People | Administrators | The accounts: their roles, a new password, blocking or removing them |
+| Server | Administrators | What it holds, and its settings: name, DJI key, largest log, other web apps |
+| My account | Everyone | Their role in each library, their devices and their password |
+
 | Option | Variable | |
 |---|---|---|
 | `--data` | `DRONEREFLY_DATA` | Folder of the server, `data` by default |
+| `--app` | `DRONEREFLY_APP` | Folder of the web app, as trunk builds it. Without it, the server has its pages alone |
 | `--listen` | `DRONEREFLY_LISTEN` | Address and port, `127.0.0.1:8080` by default |
 | `--name` | `DRONEREFLY_NAME` | Name shown to those who sign in |
 | `--web-app` | `DRONEREFLY_WEB_APPS` | Other web apps that may sign in, separated by commas. That of the server's own address and app.dronerefly.com always may |
-| `--dji-api-key` | `DJI_API_KEY` | For encrypted DJI logs that come without their keychains |
+| `--dji-api-key` | `DJI_API_KEY` | For encrypted DJI logs that come without their keychains. Those opened in the web app without being imported use it too |
 
+- **The settings of the pages** count at once, and are kept in `data/server.db`, the DJI key as it is. One given as an option or a variable wins, and can't be changed in the pages.
 - **Libraries** are in `data/libraries`, each the same folder as in the desktop app. One program opens it at a time: stop the server before opening it elsewhere.
 - **HTTPS**: the server speaks HTTP only. Anywhere but on your own computer, put a proxy with HTTPS in front, which passes the `Host` on.
 - **A lost password**: an administrator makes a link for a new one, or `dronerefly-server account reset <name>` does.

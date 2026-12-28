@@ -35,6 +35,22 @@ pub fn settle(libraries: &mut Libraries) {
     }
 }
 
+/// The texts drawn
+pub fn texts(ctx: &egui::Context, draw: impl FnMut(&mut egui::Ui)) -> Vec<String> {
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 1000.0));
+    let input = egui::RawInput {
+        screen_rect: Some(screen),
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, draw);
+    output.textures_delta.clear();
+    let mut texts = Vec::new();
+    for shape in &output.shapes {
+        collect(&shape.shape, &mut texts);
+    }
+    texts
+}
+
 /// Draws a frame, and gives the texts in it
 pub fn draw(
     ctx: &egui::Context,

@@ -380,12 +380,17 @@ impl ViewerApp {
                     None => name,
                 }
             }
-            None => crate::NAME.to_owned(),
+            None => self.called().to_owned(),
         };
         if title != self.window_title {
             crate::platform::window::set_title(ctx, &title);
             self.window_title = title;
         }
+    }
+
+    /// What the app is called over its pages: as the server that gave it, when one did
+    pub fn called(&self) -> &str {
+        self.libraries.served_by().unwrap_or(crate::NAME)
     }
 
     /// What the open flight is called: the name it was given in the library, else its aircraft
@@ -440,8 +445,15 @@ impl ViewerApp {
         }
     }
 
-    /// Asks the user for a log, then opens it
+    /// Asks the user for a log, then opens it, or adds it to the library of a server
     pub fn pick(&mut self) {
+        if let Some(why) = self.libraries.refuses_logs() {
+            return self.content.toast(why.into(), Tone::Neutral);
+        }
+        // On the page of a server, they are only added to the library, as by its button
+        if self.libraries.served_by().is_some() {
+            return self.libraries.act(crate::library::Action::PickLogs);
+        }
         // On the web, several are the flights of the session
         let several = self.libraries.is_in_memory();
         let pick = files::pick("Open a flight log", several);
@@ -539,11 +551,13 @@ impl ViewerApp {
             }
             // Nothing the user can set: the server has the key
             Ok(flights::Opened::Waiting(_)) if !key::OWN => {
-                self.open_failed = Some(Failed::Other(
-                    "This log is encrypted, and its keys couldn't be fetched from DJI. Try again \
-                     later."
-                        .to_owned(),
-                ));
+                let then = match self.libraries.own_server() {
+                    Some(_) => "Whoever manages this server can check its DJI key.",
+                    None => "Try again later.",
+                };
+                self.open_failed = Some(Failed::Other(format!(
+                    "This log is encrypted, and its keys couldn't be fetched from DJI. {then}"
+                )));
             }
             // A log waiting for its keys: a dialog says why, and leads to the key
             Ok(flights::Opened::Waiting(why)) => match self.key {
@@ -726,7 +740,8 @@ impl ViewerApp {
             }
         }
         #[cfg(target_arch = "wasm32")]
-        if ctx.input_mut(|i| i.consume_shortcut(&OPEN_URL)) {
+        if self.libraries.served_by().is_none() && ctx.input_mut(|i| i.consume_shortcut(&OPEN_URL))
+        {
             self.open_url.show();
         }
         if ctx.input_mut(|i| i.consume_shortcut(&SETTINGS)) {

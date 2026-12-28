@@ -2,6 +2,7 @@
 //!
 //! - `api`: the remote interface of [`dronerefly_library::wire`], for the apps
 //! - pages, for people: the first start, signing in, their account, the members of a library
+//! - `app`: the web app, already on the libraries of the server
 //! - OAuth between the two: an app signs in through the browser and never sees a password
 //!
 //! SQLite, the reading of a log and the hash of a password hold their thread: they run apart from the
@@ -12,51 +13,34 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use axum::Router;
-use dronerefly_library::{Library, LibraryError};
+use dronerefly_library::{Library, LibraryError, LibraryInfo};
 use dronerefly_library_local::{is_library, LocalLibrary, Opening, StoredLibrary};
 use tokio::sync::Semaphore;
 
 pub mod accounts;
 mod answer;
 mod api;
+mod app;
 mod attempts;
 mod caller;
 mod oauth;
 mod pages;
 pub mod secret;
+mod settings;
 
 use accounts::{Accounts, Refusal};
 use attempts::Attempts;
 use oauth::Grants;
+use pages::Notes;
+use settings::{Chosen, Current};
+
+pub use settings::Settings;
 
 /// Where the interface is, on the address of the server
 pub const BASE: &str = "/api";
 
-#[derive(Debug, Clone)]
-pub struct Settings {
-    /// Shown to those who sign in
-    pub name: String,
-    /// The most bytes of a log
-    pub max_file: usize,
-    /// How many logs are read at once: each may take ten times its size in memory
-    pub readings: usize,
-    /// The web apps that may sign in, besides that of the server and ours: "https://app.example.com"
-    pub web_apps: Vec<String>,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Settings {
-            name: "DroneRefly".into(),
-            max_file: 256 << 20,
-            readings: 2,
-            web_apps: Vec::new(),
-        }
-    }
-}
-
 pub struct Server {
-    settings: Settings,
+    settings: Arc<Chosen>,
     pub accounts: Accounts,
     /// Where the libraries are, each in its folder
     folder: PathBuf,
@@ -67,6 +51,10 @@ pub struct Server {
     setup_code: String,
     attempts: Attempts,
     grants: Grants,
+    notes: Notes,
+    /// The web app, as it was built
+    app: Option<PathBuf>,
+    dji_api: String,
 }
 
 /// The accounts of a server, that runs or not
@@ -77,12 +65,32 @@ pub fn accounts(data: &Path) -> Result<Accounts, Refusal> {
 impl Server {
     /// Opens the accounts and the libraries of a folder. A library that doesn't open is told, and the
     /// others are shared all the same.
-    pub fn open(data: &Path, opening: Opening, settings: Settings) -> Result<Arc<Server>, Refusal> {
+    /// The keychains are asked for with the key of the settings.
+    pub fn open(
+        data: &Path,
+        mut opening: Opening,
+        settings: Settings,
+    ) -> Result<Arc<Server>, Refusal> {
         let folder = data.join("libraries");
         let failed =
             |error: std::io::Error| Refusal::Failed(format!("{}: {error}", folder.display()));
         std::fs::create_dir_all(&folder).map_err(failed)?;
+        if let Some(app) = settings
+            .app
+            .as_ref()
+            .filter(|app| !app.join("index.html").is_file())
+        {
+            let why = format!(
+                "the web app isn't in {}: it has no index.html",
+                app.display()
+            );
+            return Err(Refusal::Failed(why));
+        }
+        let (app, dji_api) = (settings.app.clone(), settings.dji_api.clone());
         let accounts = accounts(data)?;
+        let readings = Arc::new(Semaphore::new(settings.readings.max(1)));
+        let settings = Chosen::open(settings, &accounts)?;
+        opening.readers.keychains = settings.clone();
 
         let mut libraries: BTreeMap<String, LocalLibrary> = BTreeMap::new();
         let mut paths = Vec::new();
@@ -112,7 +120,7 @@ impl Server {
         }
 
         Ok(Arc::new(Server {
-            readings: Arc::new(Semaphore::new(settings.readings.max(1))),
+            readings,
             settings,
             accounts,
             folder,
@@ -121,6 +129,9 @@ impl Server {
             setup_code: secret::code(),
             attempts: Attempts::default(),
             grants: Grants::default(),
+            notes: Notes::default(),
+            app,
+            dji_api,
         }))
     }
 
@@ -130,8 +141,44 @@ impl Server {
         Ok(empty.then_some(self.setup_code.as_str()))
     }
 
+    /// The settings of the moment
+    fn now(&self) -> Arc<Current> {
+        self.settings.now()
+    }
+
+    /// Reads again the logs that wait for a key, once there is one, apart from the calls
+    pub fn read_again(self: &Arc<Self>) {
+        if !self.now().dji_key {
+            return;
+        }
+        let server = self.clone();
+        std::thread::spawn(move || {
+            for info in server.library_infos() {
+                let Some(library) = server.library(&info.id) else {
+                    continue;
+                };
+                if let Err(error) = server.read_again_in(&library) {
+                    eprintln!("{}: some logs weren't read again: {error}", info.name);
+                }
+            }
+        });
+    }
+
+    fn read_again_in(&self, library: &StoredLibrary) -> Result<(), LibraryError> {
+        for id in library.to_read_again()? {
+            // Along with those being added
+            let _reading = pollster::block_on(self.readings.clone().acquire_owned());
+            match pollster::block_on(library.read_again(&id)) {
+                // Erased since, or its file is missing
+                Ok(_) | Err(LibraryError::NotFound(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
     pub fn router(self: &Arc<Self>) -> Router {
-        let routes = api::router(self).merge(pages::router());
+        let routes = api::router().merge(app::router()).merge(pages::router());
         routes.with_state(self.clone())
     }
 
@@ -171,17 +218,24 @@ impl Server {
         libraries.get(id).map(|library| library.library().clone())
     }
 
-    /// The names of the libraries that are open, by their ids
-    fn library_names(&self) -> Vec<(String, String)> {
+    /// The libraries that are open, by their names
+    fn library_infos(&self) -> Vec<LibraryInfo> {
         let libraries = self.libraries.read();
         let libraries = libraries.unwrap_or_else(PoisonError::into_inner);
-        let names = libraries.iter().filter_map(|(id, library)| {
-            let info = pollster::block_on(library.library().info());
-            Some((id.clone(), info.ok()?.name))
-        });
-        let mut names: Vec<_> = names.collect();
-        names.sort_by_key(|(_, name)| name.to_lowercase());
-        names
+        let infos = libraries.values();
+        let infos = infos.filter_map(|library| pollster::block_on(library.library().info()).ok());
+        let mut infos: Vec<_> = infos.collect();
+        infos.sort_by_key(|library| library.name.to_lowercase());
+        infos
+    }
+
+    /// Bytes of all the libraries that are open
+    fn size(&self) -> u64 {
+        let libraries = self.libraries.read();
+        let libraries = libraries.unwrap_or_else(PoisonError::into_inner);
+        let sizes = libraries.values().map(|library| library.size());
+        // A file that goes away meanwhile isn't worth an error
+        sizes.map(Result::unwrap_or_default).sum()
     }
 }
 

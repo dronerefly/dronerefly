@@ -116,26 +116,32 @@ fn a_server_goes_from_nothing_to_two_people_in_a_library() {
     let anna = Browser::new(&running);
     assert_eq!(anna.get("/sign-in").to.as_deref(), Some("/setup"));
     let code = running.server.setup_code().unwrap().unwrap().to_owned();
-    let form = |code, password| {
-        [
-            ("code", code),
-            ("name", "Anna"),
-            ("password", password),
-            ("library", "Vols du club"),
-        ]
-    };
+    let form = |code, password| [("code", code), ("name", "Anna"), ("password", password)];
     // Nothing is made by a form that is refused
     for wrong in [form("aaaaa-aaaaa", PASSWORD), form(&code, "short")] {
         assert_eq!(anna.send("/setup", &wrong).status, 400);
     }
     assert!(running.server.accounts.is_empty().unwrap());
-    assert!(!running.folder().join("libraries/vols-du-club").exists());
 
     let done = anna.send("/setup", &form(&code, PASSWORD));
-    assert_eq!((done.status, done.to.as_deref()), (303, Some("/admin")));
+    assert_eq!(
+        (done.status, done.to.as_deref()),
+        (303, Some("/setup/library"))
+    );
     let cookie = done.cookie.unwrap();
     assert!(cookie.contains("HttpOnly") && cookie.contains("SameSite=Lax"));
+    assert_eq!(anna.send("/setup/library", &[("name", " ")]).status, 400);
+    let made = anna.send("/setup/library", &[("name", "Vols du club")]);
+    assert!(made.to.as_deref().unwrap().starts_with("/setup/invite/"));
+    assert!(anna
+        .get(made.to.as_deref().unwrap())
+        .text
+        .contains("Vols du club"));
     assert!(running.folder().join("libraries/vols-du-club").exists());
+    // The first one only: the others are made from the page of the libraries
+    let again = anna.send("/setup/library", &[("name", "Another")]);
+    assert_eq!(again.to.as_deref(), Some("/"));
+    assert_eq!(anna.get("/setup/library").to.as_deref(), Some("/"));
     // Once
     let eve = Browser::new(&running);
     eve.send("/setup", &form(&code, PASSWORD));
@@ -143,7 +149,7 @@ fn a_server_goes_from_nothing_to_two_people_in_a_library() {
     assert_eq!(running.server.setup_code().unwrap(), None);
 
     // Anna invites Ben
-    assert!(anna.get("/admin").text.contains("Vols du club"));
+    assert!(anna.get("/manage/libraries").text.contains("Vols du club"));
     let id = running.server.accounts.all().unwrap()[0].id.clone();
     let library = running
         .server
@@ -152,7 +158,7 @@ fn a_server_goes_from_nothing_to_two_people_in_a_library() {
         .unwrap()
         .remove(0)
         .0;
-    let page = format!("/admin/library/{library}");
+    let page = format!("/manage/libraries/{library}");
     let invited = anna.send(&page, &[("action", "invite"), ("role", "contributor")]);
     let link = invited.link().to_owned();
     // Looked at by the one who made it, it stays good
@@ -164,8 +170,8 @@ fn a_server_goes_from_nothing_to_two_people_in_a_library() {
     let taken = ben.send(&link, &[("name", "anna"), ("password", PASSWORD)]);
     assert!(taken.status == 400 && taken.text.contains("taken"));
     let joined = ben.send(&link, &[("name", "Ben"), ("password", "another good one")]);
-    assert_eq!(joined.to.as_deref(), Some("/account"));
-    assert!(ben.get("/account").text.contains("Contributor"));
+    assert_eq!(joined.to.as_deref(), Some("/"));
+    assert!(ben.get("/manage/account").text.contains("Contributor"));
     assert_eq!(eve.get(&link).status, 400);
     assert!(anna.get(&page).text.contains("Ben"));
 
@@ -173,11 +179,11 @@ fn a_server_goes_from_nothing_to_two_people_in_a_library() {
     let cookie = ben.cookie.borrow().clone();
     ben.send("/sign-out", &[]);
     assert_eq!(
-        ben.get("/account").to.as_deref(),
-        Some("/sign-in?next=%2Faccount")
+        ben.get("/manage/account").to.as_deref(),
+        Some("/sign-in?next=%2Fmanage%2Faccount")
     );
     ben.cookie.replace(cookie);
-    assert_eq!(ben.get("/account").status, 303);
+    assert_eq!(ben.get("/manage/account").status, 303);
     let form = |password| {
         [
             ("name", "ben"),
@@ -187,7 +193,7 @@ fn a_server_goes_from_nothing_to_two_people_in_a_library() {
     };
     assert_eq!(ben.send("/sign-in", &form(PASSWORD)).status, 400);
     let back = ben.send("/sign-in", &form("another good one"));
-    assert_eq!(back.to.as_deref(), Some("/account"));
+    assert_eq!(back.to.as_deref(), Some("/"));
 }
 
 /// A test that fails meanwhile ends too
@@ -253,17 +259,20 @@ fn an_app_signs_in_through_the_browser() {
     assert_eq!(
         manage,
         format!(
-            "{}/admin/library/{}",
+            "{}/manage/libraries/{}",
             running.address, offered.libraries[0].info.id
         )
     );
-    assert!(browser.get("/account").text.contains("DroneRefly on Anna"));
+    assert!(browser
+        .get("/manage/account")
+        .text
+        .contains("DroneRefly on Anna"));
 
     // It signs out alone
     block_on(remote.sign_out()).unwrap();
     let after = block_on(remote.libraries()).map(|_| ());
     assert_eq!(after, Err(LibraryError::SignedOut));
-    assert_eq!(browser.get("/account").status, 200);
+    assert_eq!(browser.get("/manage/account").status, 200);
 
     // Or isn't let in
     let signing_in = block_on(app.sign_in(device, None)).unwrap();
@@ -305,7 +314,7 @@ fn an_invitation_given_to_the_app_ends_signed_in() {
     });
     let offered = block_on(remote.libraries()).unwrap();
     assert_eq!(offered.account.as_deref(), Some("ben"));
-    let account = format!("{}/account", running.address);
+    let account = format!("{}/manage/account", running.address);
     assert_eq!(offered.account_page, Some(account));
 }
 
@@ -364,7 +373,7 @@ type Form = (String, Vec<(&'static str, String)>, &'static [&'static str]);
 
 /// The forms, each with what it would change for the worst, and who may send it
 fn forms(running: &Running) -> Vec<Form> {
-    let one = format!("/admin/library/{}", library_of(running, "owner"));
+    let one = format!("/manage/libraries/{}", library_of(running, "owner"));
     let id = |name: &str| running.id(name).to_owned();
     let text = |text: &str| text.to_owned();
     let library = |action: &str, more: Vec<(&'static str, String)>| {
@@ -372,8 +381,12 @@ fn forms(running: &Running) -> Vec<Form> {
         (one.clone(), fields, &["root", "owner"][..])
     };
     let account = |action: &str| {
-        let fields = vec![("account", id("target")), ("action", text(action))];
-        (text("/admin/account"), fields, &["root"][..])
+        let fields = vec![("action", text(action))];
+        (
+            format!("/manage/people/{}", id("target")),
+            fields,
+            &["root"][..],
+        )
     };
     vec![
         library("rename", vec![("name", text("Renamed"))]),
@@ -394,8 +407,30 @@ fn forms(running: &Running) -> Vec<Form> {
             &["root"],
         ),
         (
-            text("/admin/create"),
+            text("/manage/libraries"),
             vec![("name", text("New"))],
+            &["root"],
+        ),
+        (
+            text("/manage/people"),
+            vec![
+                ("library", library_of(running, "owner")),
+                ("role", text("reader")),
+            ],
+            &["root"],
+        ),
+        (
+            format!("/manage/people/{}", id("target")),
+            vec![
+                ("action", text("role")),
+                ("library", library_of(running, "owner")),
+                ("role", text("editor")),
+            ],
+            &["root"],
+        ),
+        (
+            text("/manage/server"),
+            vec![("setting", text("name")), ("value", text("Theirs"))],
             &["root"],
         ),
         account("password"),
@@ -468,19 +503,72 @@ fn a_form_is_sent_by_those_who_may_from_our_pages() {
         }
     }
     // Pages too
-    let page = format!("/admin/library/{}", library_of(&running, "owner"));
+    let library = format!("/manage/libraries/{}", library_of(&running, "owner"));
+    let person = format!("/manage/people/{}", running.id("owner"));
     for name in names {
-        let shown = Browser::of(&running, name).get(&page);
-        let may = ["root", "owner"].contains(&name);
-        assert_eq!(shown.status, if may { 200 } else { 404 }, "{name}");
-        // The accounts of the server are for administrators
-        let all = Browser::of(&running, name).get("/admin").text;
-        assert_eq!(
-            all.contains("neighbour") && name != "neighbour",
-            name == "root",
-            "{name}"
-        );
+        let browser = Browser::of(&running, name);
+        for page in ["", "/invitations", "/settings"] {
+            let shown = browser.get(&format!("{library}{page}"));
+            let may = ["root", "owner"].contains(&name);
+            assert_eq!(shown.status, if may { 200 } else { 404 }, "{name} {page}");
+            // The accounts of the server are for administrators
+            assert_eq!(shown.text.contains("neighbour"), name == "root", "{name}");
+        }
+        for page in [
+            "/manage/people",
+            person.as_str(),
+            "/manage/server",
+            "/setup/library",
+        ] {
+            let shown = browser.get(page).status;
+            assert_eq!(shown == 404, name != "root", "{name} {page}");
+        }
     }
+}
+
+#[test]
+fn what_a_form_did_is_told_once_to_who_sent_it() {
+    let one = |role| [Some(role), None];
+    let people = [("anna", one(Role::Owner)), ("ben", one(Role::Reader))];
+    let running = start(&people, Settings::default());
+    let page = format!("/manage/libraries/{}", library_of(&running, "anna"));
+    let (root, anna) = (Browser::of(&running, "root"), Browser::of(&running, "anna"));
+    let ben = running.id("ben");
+    let form = [("action", "role"), ("account", ben), ("role", "editor")];
+    assert_eq!(anna.send(&page, &form).to.as_deref(), Some(page.as_str()));
+    let shown = root.get(&page).text;
+    assert!(!shown.contains("ben is now an editor."));
+    // An owner alone may lose the right to change their role back
+    assert!(!shown.contains("Change your own role?"));
+    let shown = anna.get(&page).text;
+    assert!(shown.contains("ben is now an editor.") && shown.contains("Change your own role?"));
+    assert!(!anna.get(&page).text.contains("ben is now an editor."));
+
+    // Why it wasn't done too
+    let own = format!("/manage/people/{}", running.id("root"));
+    let back = root.send(&own, &[("action", "member")]);
+    assert_eq!(back.to.as_deref(), Some(own.as_str()));
+    assert!(root.get(&own).text.contains("last administrator"));
+    for action in ["block", "remove"] {
+        assert_eq!(root.send(&own, &[("action", action)]).status, 404);
+    }
+
+    // Someone who gives their role up goes back to what they still see
+    let leaves = [("action", "leave"), ("account", running.id("anna"))];
+    assert_eq!(
+        anna.send(&page, &leaves).to.as_deref(),
+        Some("/manage/libraries")
+    );
+    assert!(anna.get("/manage/account").text.contains("You left one."));
+    // And someone taken out by an administrator has no access left
+    let none = [
+        ("action", "role"),
+        ("library", page.rsplit('/').next().unwrap()),
+        ("role", ""),
+    ];
+    root.send(&format!("/manage/people/{ben}"), &none);
+    let accounts = &running.server.accounts;
+    assert_eq!(accounts.libraries_of(ben).unwrap(), Vec::new());
 }
 
 #[test]
@@ -591,7 +679,7 @@ fn a_password_is_changed_and_guessed_slowly() {
     let browser = Browser::of(&running, "anna");
     let change = |current, password| {
         let form = [("current", current), ("password", password)];
-        browser.send("/account/password", &form).status
+        browser.send("/manage/account/password", &form).status
     };
     assert_eq!(change("wrong", "a much better one"), 400);
     assert_eq!(change(PASSWORD, "short"), 400);
@@ -602,7 +690,7 @@ fn a_password_is_changed_and_guessed_slowly() {
         .unwrap();
     assert_eq!(change(PASSWORD, "a much better one"), 303);
     // This browser stays signed in, the others don't
-    assert_eq!(browser.get("/account").status, 200);
+    assert_eq!(browser.get("/manage/account").status, 200);
     assert!(block_on(running.remote(Some(&app)).libraries()).is_err());
 
     // A link of the command line, while the server runs
@@ -617,9 +705,9 @@ fn a_password_is_changed_and_guessed_slowly() {
             .status,
         303
     );
-    assert_eq!(guest.get("/account").status, 200);
+    assert_eq!(guest.get("/manage/account").status, 200);
     assert_eq!(guest.get(&link).status, 400);
-    assert_eq!(browser.get("/account").status, 303);
+    assert_eq!(browser.get("/manage/account").status, 303);
 
     let try_one = |name: &str, password: &str| {
         let form = [("name", name), ("password", password)];
@@ -637,21 +725,268 @@ fn a_password_is_changed_and_guessed_slowly() {
 }
 
 #[test]
+fn the_settings_are_changed_in_the_pages_and_count_at_once() {
+    let running = start(&[("anna", [Some(Role::Owner), None])], Settings::default());
+    let root = Browser::of(&running, "root");
+    let set = |setting: &str, value: &str| {
+        let form = [("setting", setting), ("value", value)];
+        assert_eq!(
+            root.send("/manage/server", &form).to.as_deref(),
+            Some("/manage/server")
+        );
+        root.get("/manage/server").text
+    };
+    assert!(set("name", "Alpine <Club>").contains("now called Alpine &lt;Club&gt;."));
+    let service = block_on(running.remote(None).service()).unwrap();
+    assert_eq!(service.name, "Alpine <Club>");
+    assert!(set("name", " ").contains("Choose a name."));
+    assert!(Browser::new(&running)
+        .get("/sign-in")
+        .text
+        .contains("Alpine &lt;Club&gt;"));
+
+    // A log larger than what is let in, and let in then
+    let library = running.library("anna");
+    let large = || dronerefly_library::NewFlight::new("a.txt", vec![b'a'; 1_500_000]);
+    set("max-file", "1");
+    let limit = Some(1_000_000);
+    let refused = block_on(library.add(large())).map(|_| ());
+    assert_eq!(refused, Err(LibraryError::TooLarge { limit }));
+    assert!(set("max-file", "9000").contains("from 1 to 4000"));
+    set("max-file", "2");
+    let read = block_on(library.add(large())).map(|_| ());
+    assert!(
+        !matches!(read, Err(LibraryError::TooLarge { .. })),
+        "{read:?}"
+    );
+
+    let app = "/oauth/authorize?response_type=code&client_id=dronerefly&state=s\
+               &redirect_uri=https%3A%2F%2Fapp.example.com%2F&code_challenge_method=S256\
+               &code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+    assert_eq!(root.get(app).status, 400);
+    set("web-apps", "https://app.example.com/");
+    assert_eq!(root.get(app).status, 200);
+    set("web-apps", "");
+    assert_eq!(root.get(app).status, 400);
+
+    // The key is never shown
+    let page = set("dji-key", "a-very-secret-key");
+    assert!(page.contains("The DJI key was saved.") && !page.contains("very-secret"));
+    assert!(set("dji-key", "").contains("The DJI key was removed."));
+
+    // They are there after the server started again
+    let accounts = dronerefly_server::accounts(running.folder()).unwrap();
+    assert_eq!(
+        accounts.setting("max-file").unwrap().as_deref(),
+        Some("2000000")
+    );
+    assert_eq!(accounts.setting("dji-key").unwrap(), None);
+}
+
+#[test]
+fn a_setting_given_at_the_start_wins() {
+    let settings = Settings {
+        name: Some("Given".into()),
+        dji_key: Some("a-very-secret-key".into()),
+        ..Settings::default()
+    };
+    let running = start(&[], settings);
+    let root = Browser::of(&running, "root");
+    let page = root.get("/manage/server").text;
+    assert_eq!(page.matches("Set when the server started.").count(), 2);
+    assert!(!page.contains("very-secret"));
+    root.send("/manage/server", &[("setting", "name"), ("value", "Other")]);
+    let page = root.get("/manage/server").text;
+    assert!(page.contains("is changed there") && page.contains("Given"));
+}
+
+#[test]
 fn what_people_write_is_shown_as_text() {
     let name = "<script>alert(1)</script>";
     let running = start(&[(name, [Some(Role::Owner), None])], Settings::default());
     let browser = Browser::of(&running, name);
-    let page = format!("/admin/library/{}", library_of(&running, name));
+    let page = format!("/manage/libraries/{}", library_of(&running, name));
     browser.send(&page, &[("action", "rename"), ("name", "\"><img src=x>")]);
-    for path in ["/account", "/admin", &page] {
+    let settings = format!("{page}/settings");
+    for path in ["/manage/account", "/manage/libraries", &page, &settings] {
         let shown = browser.get(path);
         assert_eq!(shown.status, 200);
         assert!(
-            !shown.text.contains("<script") && !shown.text.contains("<img"),
+            !shown.text.contains("<script>") && !shown.text.contains("<img"),
             "{path}"
         );
         assert!(shown.policy.contains("default-src 'none'"));
     }
     let shown = browser.send("/sign-in", &[("name", "\"><img src=x>"), ("password", "a")]);
     assert!(!shown.text.contains("<img"));
+}
+
+/// A web app as it is built, in little
+fn built(folder: &std::path::Path) -> std::path::PathBuf {
+    let app = folder.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let page = "<!DOCTYPE html><html><head><title>DroneRefly</title></head><body>\
+                <script type=\"module\">start()</script></body></html>";
+    std::fs::write(app.join("index.html"), page).unwrap();
+    std::fs::write(app.join("app-0123456789abcdef.js"), "start").unwrap();
+    std::fs::write(app.join("icon.svg"), "<svg/>").unwrap();
+    std::fs::write(folder.join("secret.txt"), "secret").unwrap();
+    app
+}
+
+#[test]
+fn the_app_is_for_those_who_are_signed_in() {
+    let folder = tempfile::tempdir().unwrap();
+    let settings = Settings {
+        name: Some("Alpine \"Club\"".into()),
+        app: Some(built(folder.path())),
+        ..Settings::default()
+    };
+    let one = |role| [Some(role), None];
+    let people = [("anna", one(Role::Owner)), ("ben", one(Role::Reader))];
+    let running = start(&people, settings);
+
+    // Its address is kept on the way through the signing in
+    let guest = Browser::new(&running);
+    for (path, next) in [("/", "%2F"), ("/?url=a", "%2F%3Furl%3Da")] {
+        let to = guest.get(path).to.unwrap();
+        assert_eq!(to, format!("/sign-in?next={next}"));
+    }
+    let ben = Browser::of(&running, "ben");
+    let page = ben.get("/");
+    assert_eq!(page.status, 200);
+    let mark = "<head><meta name=\"dronerefly-server\" content=\"/api/\" \
+                data-name=\"Alpine &quot;Club&quot;\">";
+    assert!(page.text.contains(mark), "{}", page.text);
+    // Its script runs, and none that would come otherwise
+    let (_, nonce) = page.text.split_once("<script nonce=\"").unwrap();
+    let (nonce, _) = nonce.split_once('"').unwrap();
+    assert!(page.policy.contains(&format!("'nonce-{nonce}'")));
+    assert!(!ben.get("/").text.contains(nonce));
+    // Never without the mark
+    assert_eq!(ben.get("/index.html").to.as_deref(), Some("/"));
+
+    let kept = |path: &str| {
+        let answer = guest.agent.get(format!("{}{path}", running.address));
+        let answer = answer.call().unwrap();
+        assert_eq!(answer.status(), 200, "{path}");
+        answer.headers()["Cache-Control"]
+            .to_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(kept("/app-0123456789abcdef.js").contains("immutable"));
+    assert_eq!(kept("/icon.svg"), "no-cache");
+    for wrong in ["/none", "/../secret.txt", "/%2e%2e/secret.txt", "/manage/x"] {
+        let shown = ben.get(wrong);
+        assert_eq!(shown.status, 404, "{wrong}");
+        assert!(!shown.text.contains("secret"));
+    }
+
+    // A member has their account alone, an owner what they manage
+    assert_eq!(ben.get("/manage").to.as_deref(), Some("/manage/account"));
+    let libraries = ben.get("/manage/libraries").to;
+    assert_eq!(libraries.as_deref(), Some("/manage/account"));
+    let account = ben.get("/manage/account").text;
+    assert!(account.contains("Reader") && account.contains("Open the app"));
+    assert!(!account.contains("/manage/libraries"));
+    let anna = Browser::of(&running, "anna");
+    let to = anna.get("/manage").to;
+    assert_eq!(to.as_deref(), Some("/manage/libraries"));
+
+    // Administrators alone make libraries
+    let makes = |name| {
+        let offered = block_on(running.remote(Some(running.token(name))).libraries());
+        offered.unwrap().manage
+    };
+    let page = format!("{}/manage/libraries", running.address);
+    assert_eq!((makes("root"), makes("anna")), (Some(page), None));
+}
+
+#[test]
+fn a_server_has_its_pages_without_the_app() {
+    let running = start(&[("ben", [Some(Role::Reader), None])], Settings::default());
+    let ben = Browser::of(&running, "ben");
+    assert_eq!(ben.get("/").to.as_deref(), Some("/manage"));
+    assert!(!ben.get("/manage/account").text.contains("Open the app"));
+}
+
+/// Something that answers as DJI does, and gives what it was asked
+fn dji(answer: &'static str) -> (String, std::sync::mpsc::Receiver<String>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/keychains", listener.local_addr().unwrap());
+    let (tell, asked) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (mut all, mut length) = (String::new(), 0);
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let line = line.to_lowercase();
+                if let Some(size) = line.strip_prefix("content-length:") {
+                    length = size.trim().parse().unwrap();
+                }
+                if line.trim().is_empty() {
+                    break;
+                }
+                all += &line;
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            all += &String::from_utf8(body).unwrap();
+            stream.write_all(answer.as_bytes()).unwrap();
+            if tell.send(all).is_err() {
+                return;
+            }
+        }
+    });
+    (address, asked)
+}
+
+#[test]
+fn the_app_has_keychains_with_the_key_of_the_server() {
+    let answer = "HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+    let (dji_api, asked) = dji(answer);
+    let settings = Settings {
+        dji_api,
+        ..Settings::default()
+    };
+    let running = start(&[("ben", [Some(Role::Reader), None])], settings);
+    let ask = |browser: &Browser, origin: Option<&str>| {
+        let mut asked = browser
+            .agent
+            .post(format!("{}/dji-api/keychains", running.address));
+        if let Some(cookie) = &*browser.cookie.borrow() {
+            asked = asked.header("Cookie", cookie);
+        }
+        if let Some(origin) = origin {
+            asked = asked.header("Origin", origin);
+        }
+        browser.page(asked.send("{\"version\":1}"))
+    };
+    let here = Some(running.address.as_str());
+    let ben = Browser::of(&running, "ben");
+    // For members, from the app of this address
+    assert_eq!(ask(&Browser::new(&running), here).status, 401);
+    assert_eq!(ask(&ben, None).status, 401);
+    assert_eq!(ask(&ben, Some("https://evil.com")).status, 401);
+    // Without a key, DJI isn't asked
+    assert_eq!(ask(&ben, here).status, 503);
+    assert!(asked.try_recv().is_err());
+
+    let root = Browser::of(&running, "root");
+    let form = [("setting", "dji-key"), ("value", "a-key")];
+    root.send("/manage/server", &form);
+    let given = ask(&ben, here);
+    assert_eq!((given.status, given.text.as_str()), (403, "{}"));
+    let asked = asked.recv().unwrap();
+    assert!(asked.contains("api-key: a-key") && asked.ends_with("{\"version\":1}"));
+    // Nothing of who asks
+    for theirs in ["origin", "cookie", "dronerefly_session"] {
+        assert!(!asked.contains(theirs), "{asked}");
+    }
 }

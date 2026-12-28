@@ -102,6 +102,7 @@ fn over(app: &mut ViewerApp, ui: &Ui) {
         let actions = app.libraries.over(ui.ctx());
         app.library_actions(actions);
         match app.has_library() {
+            _ if app.libraries.refuses_logs().is_some() => {}
             true => drop_target(ui, &format!("Drop to add to {}", app.libraries.name())),
             false => drop_target(ui, OPEN),
         }

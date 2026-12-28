@@ -1,6 +1,7 @@
 //! Who may ask what: the accounts, their role in each library, their devices and the links they were
 //! given, in `server.db`.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -14,9 +15,14 @@ use rusqlite::{params, Connection, ErrorCode, OptionalExtension, Row, Transactio
 use crate::secret;
 
 const SCHEMA: &str = include_str!("schema.sql");
+/// Those chosen in the pages: see [`crate::settings`]
+const SETTINGS: &str = "CREATE TABLE settings (
+    name         TEXT    PRIMARY KEY,
+    value        TEXT    NOT NULL
+) WITHOUT ROWID;";
 
 /// Version of the tables, the `user_version` of the database
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 
 const HOUR: i64 = 3600 * 1000;
 const DAY: i64 = 24 * HOUR;
@@ -163,11 +169,11 @@ pub enum Link {
     Invite {
         library: String,
         role: Role,
+        /// The name of who made it
+        by: Option<String>,
     },
     /// A new password for this account
-    Password {
-        account: Account,
-    },
+    Password { account: Account },
 }
 
 /// An invitation that waits for its guest
@@ -202,7 +208,11 @@ impl Accounts {
         match db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? {
             VERSION => {}
             0 => db.execute_batch(&format!(
-                "BEGIN IMMEDIATE;\n{SCHEMA}\nPRAGMA user_version = {VERSION};\nCOMMIT;"
+                "BEGIN IMMEDIATE;\n{SCHEMA}\n{SETTINGS}\nPRAGMA user_version = {VERSION};\nCOMMIT;"
+            ))?,
+            // Before there were settings
+            1 => db.execute_batch(&format!(
+                "BEGIN IMMEDIATE;\n{SETTINGS}\nPRAGMA user_version = {VERSION};\nCOMMIT;"
             ))?,
             _ => {
                 let newer = "server.db was made by a newer version of the server";
@@ -396,11 +406,45 @@ impl Accounts {
         Ok(sessions.collect::<Result<_, _>>()?)
     }
 
+    /// When the devices of each account were last used. An account without any isn't told.
+    pub fn last_seen(&self) -> Result<HashMap<String, Timestamp>> {
+        let db = self.db();
+        let mut seen = db.prepare(
+            "SELECT account, max(used_at) FROM sessions WHERE used_at >= ?1 GROUP BY account",
+        )?;
+        let seen = seen.query_map([now() - SESSION], |row| {
+            Ok((row.get(0)?, date(row.get(1)?)))
+        })?;
+        Ok(seen.collect::<Result<_, _>>()?)
+    }
+
     pub fn sign_out(&self, account: &str, key: &str) -> Result<()> {
         self.db().execute(
             "DELETE FROM sessions WHERE token = ?2 AND account = ?1",
             [account, key],
         )?;
+        Ok(())
+    }
+
+    // Settings
+
+    pub fn setting(&self, name: &str) -> Result<Option<String>> {
+        let query = "SELECT value FROM settings WHERE name = ?1";
+        let value = self.db().query_row(query, [name], |row| row.get(0));
+        Ok(value.optional()?)
+    }
+
+    /// Keeps a setting, or none
+    pub fn set_setting(&self, name: &str, value: Option<&str>) -> Result<()> {
+        let db = self.db();
+        match value {
+            Some(value) => db.execute(
+                "INSERT INTO settings (name, value) VALUES (?1, ?2)
+                 ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+                [name, value],
+            )?,
+            None => db.execute("DELETE FROM settings WHERE name = ?1", [name])?,
+        };
         Ok(())
     }
 
@@ -526,7 +570,7 @@ impl Accounts {
     /// Makes the account of a guest, or gives their role to one there is
     pub fn accept(&self, token: &str, guest: Guest) -> Result<Account> {
         self.change(|tx| {
-            let Link::Invite { library, role } = take_link(tx, token)? else {
+            let Link::Invite { library, role, .. } = take_link(tx, token)? else {
                 return Refusal::told(LINK_OVER);
             };
             let account = match guest {
@@ -660,7 +704,7 @@ fn role(row: &Row, column: usize) -> rusqlite::Result<Role> {
 /// gives nothing.
 fn link_of(db: &Connection, key: &str) -> Result<Option<Link>> {
     let found = db.query_row(
-        "SELECT l.account, l.library, l.role FROM links l
+        "SELECT l.account, l.library, l.role, a.name FROM links l
          LEFT JOIN accounts a ON a.id = l.made_by
          LEFT JOIN members m ON m.library = l.library AND m.account = l.made_by
          WHERE l.token = ?1 AND l.expires_at > ?2 AND (
@@ -672,15 +716,16 @@ fn link_of(db: &Connection, key: &str) -> Result<Option<Link>> {
             let account: Option<String> = row.get(0)?;
             let library: Option<String> = row.get(1)?;
             let role: Option<String> = row.get(2)?;
-            Ok((account, library, role))
+            let by: Option<String> = row.get(3)?;
+            Ok((account, library, role, by))
         },
     );
     Ok(match found.optional()? {
-        Some((Some(account), _, _)) => {
+        Some((Some(account), ..)) => {
             account_of(db, &account)?.map(|account| Link::Password { account })
         }
-        Some((None, Some(library), Some(role))) => {
-            Role::of(&role).map(|role| Link::Invite { library, role })
+        Some((None, Some(library), Some(role), by)) => {
+            Role::of(&role).map(|role| Link::Invite { library, role, by })
         }
         _ => None,
     })
@@ -725,6 +770,18 @@ fn date(milliseconds: i64) -> Timestamp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_database_from_before_the_settings_opens() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(SCHEMA).unwrap();
+        db.pragma_update(None, "user_version", 1).unwrap();
+        let accounts = Accounts::with(db).unwrap();
+        accounts.set_setting("name", Some("Club")).unwrap();
+        assert_eq!(accounts.setting("name").unwrap().as_deref(), Some("Club"));
+        accounts.set_setting("name", None).unwrap();
+        assert_eq!(accounts.setting("name").unwrap(), None);
+    }
 
     fn accounts() -> (Accounts, Account) {
         let accounts = Accounts::with(Connection::open_in_memory().unwrap()).unwrap();

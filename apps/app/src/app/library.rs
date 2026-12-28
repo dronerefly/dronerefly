@@ -326,6 +326,10 @@ impl ViewerApp {
     /// to the list beside it.
     #[cfg(target_arch = "wasm32")]
     pub(super) fn open_linked(&mut self) {
+        // The page of a server plays what is in its libraries
+        if self.libraries.served_by().is_some() {
+            return;
+        }
         let (links, wrong) = files::linked();
         if !wrong.is_empty() {
             let said = match &wrong[..] {
@@ -399,6 +403,9 @@ impl ViewerApp {
         let workspace = files
             .iter()
             .any(|file| crate::workspaces::file::is_named(&file.name()));
+        if let Some(why) = self.libraries.refuses_logs().filter(|_| !workspace) {
+            return self.content.toast(why.into(), Tone::Neutral);
+        }
         let several = files.len() > 1;
         let alone = !several && files.iter().all(|file| !file.is_folder());
         let plays = alone && !(dropped && self.shows_library());

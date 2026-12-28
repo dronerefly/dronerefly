@@ -141,6 +141,8 @@ impl Client {
         let method = ehttp::Method::parse(request.method.name()).map_err(unavailable)?;
         let mut asked = ehttp::Request::new(method, request.url, ehttp::Headers::default());
         asked.timeout = None;
+        // The cookie of the page goes to its own server, never to another
+        asked.credentials = ehttp::Credentials::SameOrigin;
         if let Some(token) = request.token {
             asked = asked.with_header("Authorization", format!("Bearer {token}"));
         }

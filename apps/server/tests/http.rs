@@ -261,7 +261,7 @@ fn an_encrypted_flight_opens_without_a_key() {
 #[test]
 fn a_file_too_large_is_refused_and_a_strange_name_kept() {
     let settings = Settings {
-        max_file: 2 << 20,
+        max_file: Some(2 << 20),
         ..Settings::default()
     };
     let running = start(&[("anna", one(Role::Owner))], settings);

@@ -15,7 +15,7 @@ use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, 
 
 use crate::app::ViewerApp;
 use crate::controls;
-use crate::library::Action;
+use crate::library::{Action, ServerAction};
 use slide::{faded, Place, Shape, Slide};
 
 /// Points between the panels, and from the edges of the window
@@ -192,7 +192,7 @@ fn menu_end(app: &ViewerApp, window: Rect, ui: &Ui) -> f32 {
     let gap = f32::from(PANEL_GAP);
     let width = match cfg!(target_os = "macos") {
         true => app.title_bar.buttons.max(gap),
-        false => gap + app_menu_size(ui).x,
+        false => gap + app_menu_size(app, ui).x,
     };
     window.left() + width
 }
@@ -301,6 +301,9 @@ fn flight(app: &mut ViewerApp, rect: Rect, window: Rect, back: f32, ui: &mut Ui)
                         }
                     } else if app.comes_from_library() {
                         crate::home::first_loading(app, ui);
+                    } else if app.libraries.served_by().is_some() {
+                        let action = crate::library::nothing(&app.libraries, ui);
+                        app.library_actions(action.into_iter().collect());
                     } else {
                         crate::home::ui(app, ui);
                     }
@@ -415,22 +418,25 @@ const PAD: f32 = 6.0;
 const MARK: f32 = 22.0;
 const CHEVRON: f32 = 7.0;
 
-fn app_name(ui: &Ui) -> std::sync::Arc<egui::Galley> {
-    let font = theme::semibold(13.0);
-    ui.painter()
-        .layout_no_wrap(crate::NAME.to_owned(), font, theme::ink())
+fn app_name(app: &ViewerApp, ui: &Ui) -> std::sync::Arc<egui::Galley> {
+    /// Longer, the name of a server is cut
+    const MOST: f32 = 220.0;
+    let (name, font) = (app.called().to_owned(), theme::semibold(13.0));
+    let mut job = egui::text::LayoutJob::simple_singleline(name, font, theme::ink());
+    job.wrap = egui::text::TextWrapping::truncate_at_width(MOST);
+    ui.fonts_mut(|fonts| fonts.layout_job(job))
 }
 
-fn app_menu_size(ui: &Ui) -> Vec2 {
-    let width = PAD + MARK + 6.0 + app_name(ui).size().x + 7.0 + CHEVRON + PAD;
+fn app_menu_size(app: &ViewerApp, ui: &Ui) -> Vec2 {
+    let width = PAD + MARK + 6.0 + app_name(app, ui).size().x + 7.0 + CHEVRON + PAD;
     Vec2::new(width, widgets::COMPACT_HEIGHT)
 }
 
-/// The app's mark and its name, and under them its menu: open a log, export the open one, the
+/// The app's mark and its name, or that of its server, and under them its menu: open a log, export the open one, the
 /// settings, about the app. Not on macOS, where the menu bar has them.
 fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&Flight>) {
-    let name = app_name(ui);
-    let (rect, response) = ui.allocate_exact_size(app_menu_size(ui), Sense::click());
+    let name = app_name(app, ui);
+    let (rect, response) = ui.allocate_exact_size(app_menu_size(app, ui), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Menu"));
     let popup = ui.make_persistent_id("app_menu");
     let open = egui::Popup::is_id_open(ui.ctx(), popup);
@@ -473,11 +479,16 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&Flight>) {
         .frame(widgets::popup_frame())
         .show(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
-            if controls::menu_shortcut_row(ui, Some(Icon::Open), "Open…", &open_keys).clicked() {
+            let opens = app.libraries.refuses_logs().is_none();
+            let (icon, label) = match app.libraries.served_by() {
+                Some(_) => (Icon::Import, "Import…"),
+                None => (Icon::Open, "Open…"),
+            };
+            if opens && controls::menu_shortcut_row(ui, Some(icon), label, &open_keys).clicked() {
                 action = Some(MenuAction::Open);
             }
             #[cfg(target_arch = "wasm32")]
-            {
+            if app.libraries.served_by().is_none() {
                 let keys = dronerefly_flight_views::internal::shortcut_keys(
                     ui.ctx(),
                     &crate::app::OPEN_URL,
@@ -506,11 +517,32 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&Flight>) {
                     action = Some(chosen);
                 }
             }
-            widgets::menu_separator(ui);
+            if opens || flight.is_some() {
+                widgets::menu_separator(ui);
+            }
             if controls::menu_shortcut_row(ui, Some(Icon::Settings), "Settings…", &settings_keys)
                 .clicked()
             {
                 action = Some(MenuAction::Settings);
+            }
+            // The server the page came from, which the menu is named after
+            if let Some(own) = app.libraries.own_server() {
+                widgets::menu_separator(ui);
+                let pages = [
+                    ("Manage the server…", &own.manage),
+                    ("My account…", &own.page),
+                ];
+                for (label, page) in pages {
+                    let Some(page) = page else {
+                        continue;
+                    };
+                    if widgets::menu_row(ui, Some(Icon::External), label, None, false).clicked() {
+                        action = Some(MenuAction::Server(ServerAction::Page(page.clone())));
+                    }
+                }
+                if widgets::menu_row(ui, Some(Icon::Close), "Sign out", None, false).clicked() {
+                    action = Some(MenuAction::Server(ServerAction::SignOutOfOwn));
+                }
             }
             widgets::menu_separator(ui);
             let about = format!("About {}", crate::NAME);
@@ -528,6 +560,7 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&Flight>) {
         Some(MenuAction::ExportLog) => app.export_log(),
         Some(MenuAction::Export(format)) => app.export(format),
         Some(MenuAction::Settings) => app.open_settings(),
+        Some(MenuAction::Server(action)) => app.library_actions(vec![action.into()]),
         Some(MenuAction::About) => app.about.open = true,
         None => {}
     }
@@ -542,6 +575,8 @@ enum MenuAction {
     ExportLog,
     Export(Format),
     Settings,
+    /// Of the server the app came from
+    Server(ServerAction),
 }
 
 /// The open flight's name, then its date, from the left of `rect` on: the date goes first where they

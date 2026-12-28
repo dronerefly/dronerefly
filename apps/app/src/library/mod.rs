@@ -15,6 +15,7 @@ mod nav;
 #[cfg(not(target_arch = "wasm32"))]
 mod on_disk;
 mod overview;
+mod own;
 mod panel;
 mod places;
 mod screen;
@@ -59,6 +60,7 @@ pub use servers::ServerAction;
 use servers::{Secrets, Servers, Told};
 pub use shelf::{title, Handle, Shelf};
 use shelf::{Facts, Found, Row};
+pub use unopened::{nothing, on_a_computer};
 pub use widths::{Part, Widths};
 use work::{Progress, Report};
 
@@ -1333,6 +1335,8 @@ impl Libraries {
                     self.open(false, None);
                 }
             }
+            // The server of the page didn't tell its libraries
+            Action::Retry if !self.any() => self.enter(),
             Action::Retry => self.open(false, None),
             Action::SetKey => self.asked.push(Asked::KeyPage),
             Action::Settings => self.asked.push(Asked::LibrariesPage),

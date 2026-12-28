@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use axum::body::Bytes;
+use axum::extract::multipart::{Field, MultipartError};
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Multipart, Path, RawQuery, State};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, Method, StatusCode};
@@ -24,15 +25,15 @@ use tower_http::cors::{Any, CorsLayer};
 use crate::accounts::Role;
 use crate::answer::{file, json, Answer, Failure};
 use crate::caller::{refused, Member, SignedIn};
+use crate::pages::MANAGE_LIBRARIES;
 use crate::{oauth, Server, BASE};
 
 /// The most bytes of a call without a file: a change of many flights
 const MAX_CALL: usize = 4 << 20;
 
-pub fn router(server: &Server) -> Router<Arc<Server>> {
-    // Room for what goes with the file
-    let max_file = server.settings.max_file;
-    let add = post(add).layer(DefaultBodyLimit::max(max_file.saturating_add(MAX_CALL)));
+pub fn router() -> Router<Arc<Server>> {
+    // Its parts are measured as they come: the limit is one of the settings
+    let add = post(add).layer(DefaultBodyLimit::disable());
     let flights = get(flights).patch(edit).delete(delete).merge(add);
     let library = Router::new()
         .route("/flights", flights)
@@ -122,7 +123,7 @@ fn body<T: DeserializeOwned>(body: &Bytes) -> Result<T, LibraryError> {
 async fn service(State(server): State<Arc<Server>>) -> Answer {
     let service = wire::Service {
         dronerefly: wire::VERSION.into(),
-        name: server.settings.name.clone(),
+        name: server.now().name.clone(),
         server: Some(env!("CARGO_PKG_VERSION").into()),
         auth: vec!["oauth".into()],
         oauth: Some(wire::OAuth {
@@ -148,18 +149,20 @@ async fn libraries_of(State(server): State<Arc<Server>>, SignedIn(account): Sign
                     info,
                     url: format!("libraries/{id}"),
                     manage: (account.admin || role == Role::Owner)
-                        .then(|| format!("/admin/library/{id}")),
+                        .then(|| format!("/manage/libraries/{id}")),
                 }),
                 // The others can still be opened
                 Err(error) => eprintln!("library {id}: {error}"),
             }
         }
         libraries.sort_by_key(|library| library.info.name.to_lowercase());
+        let admin = account.admin;
         Ok(wire::Libraries {
             account: Some(wire::Person {
                 name: account.name,
-                page: Some("/account".into()),
+                page: Some("/manage/account".into()),
             }),
+            manage: admin.then(|| MANAGE_LIBRARIES.into()),
             libraries,
         })
     });
@@ -298,7 +301,7 @@ impl FromRequestParts<Arc<Server>> for MayAdd {
         if !library.can().add {
             return Err(LibraryError::Forbidden.into());
         }
-        let max = server.settings.max_file;
+        let max = server.now().max_file;
         if length(&parts.headers) > (max.saturating_add(MAX_CALL)) as u64 {
             return Err(too_large(max));
         }
@@ -322,7 +325,7 @@ async fn add(
     MayAdd(library): MayAdd,
     form: Multipart,
 ) -> Answer {
-    let flight = received(form, server.settings.max_file).await?;
+    let flight = received(form, server.now().max_file).await?;
     let reading = server.readings.clone().acquire_owned().await;
     let added = blocking(move || {
         // Held to the end of the reading, even if the one who asked is gone
@@ -339,27 +342,33 @@ async fn add(
     Ok(json(status, &added))
 }
 
+fn wrong_form(error: MultipartError) -> Failure {
+    Failure(LibraryError::Other(error.body_text()))
+}
+
+/// A part of a form, refused as soon as it is too large
+async fn read(mut part: Field<'_>, max: usize) -> Result<Vec<u8>, Failure> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = part.chunk().await.map_err(wrong_form)? {
+        if bytes.len() + chunk.len() > max {
+            return Err(too_large(max));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
 /// The flight of a form, its parts in any order
 async fn received(mut form: Multipart, max: usize) -> Result<NewFlight, Failure> {
-    let wrong = |error: axum::extract::multipart::MultipartError| match error.status() {
-        StatusCode::PAYLOAD_TOO_LARGE => too_large(max),
-        _ => Failure(LibraryError::Other(error.body_text())),
-    };
     let (mut said, mut file) = (wire::Said::default(), None);
-    while let Some(part) = form.next_field().await.map_err(wrong)? {
+    while let Some(part) = form.next_field().await.map_err(wrong_form)? {
         match part.name() {
-            Some(wire::SAID_PART) => said = body(&part.bytes().await.map_err(wrong)?)?,
+            Some(wire::SAID_PART) => said = body(&read(part, MAX_CALL).await?.into())?,
             Some(wire::FILE_PART) => {
                 let name = part.file_name().unwrap_or("flight").replace("%22", "\"");
                 let name = name.replace("%0D", "\r").replace("%0A", "\n");
-                let bytes = part.bytes().await.map_err(wrong)?;
-                if bytes.len() > max {
-                    return Err(too_large(max));
-                }
-                file = Some(Source {
-                    name,
-                    bytes: bytes.into(),
-                });
+                let bytes = read(part, max).await?;
+                file = Some(Source { name, bytes });
             }
             _ => {}
         }

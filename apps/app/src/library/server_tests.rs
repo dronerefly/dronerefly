@@ -8,7 +8,8 @@ use dronerefly_server::accounts::Role;
 use dronerefly_server::Settings;
 use pollster::block_on;
 
-use super::tests::{ctx, draw, fixture, ids, settle};
+use super::places::Place;
+use super::tests::{ctx, draw, fixture, ids, settle, texts};
 use super::*;
 
 #[path = "../../../server/tests/common/mod.rs"]
@@ -291,4 +292,134 @@ fn a_wrong_address_is_told_and_what_was_typed_stays() {
     draw(&ctx, &mut libraries, Vec::new());
     let texts = draw(&ctx, &mut libraries, Vec::new());
     assert!(has(&texts, "Connect to a server"), "{texts:?}");
+}
+
+/// The web app of a server. Its cookie is a token here: only a browser has one.
+/// What is said without any library
+fn nothing(ctx: &egui::Context, libraries: &Libraries) -> Vec<String> {
+    texts(ctx, |ui| {
+        super::nothing(libraries, ui);
+    })
+}
+
+fn own(ctx: &egui::Context, running: &Running, name: &str, kept: Kept) -> Libraries {
+    let remote = running.remote(Some(running.token(name)));
+    let mut libraries = Libraries::of_own_server(ctx, kept, remote, "Alpine Club".into());
+    libraries.servers.cache = Some(running.folder().join("seen"));
+    libraries
+}
+
+#[test]
+fn the_app_of_a_server_opens_on_its_library() {
+    let ctx = ctx();
+    let both = [Some(Role::Owner), Some(Role::Reader)];
+    let people = [("anna", both), ("ben", [None, None])];
+    let running = start(&people, Settings::default());
+    let mut anna = own(&ctx, &running, "anna", Kept::default());
+    // Nothing is said meanwhile
+    assert!(matches!(anna.state, State::Opening) && !anna.any());
+    settle(&mut anna);
+    assert_eq!((anna.name(), anna.kept.places.len()), ("one", 2));
+    let server = anna.server().unwrap().clone();
+    assert!(anna.is_own(&server) && server.host == "Alpine Club");
+    assert!(server.page.is_some() && server.manage.is_none());
+
+    assert!(!has(&draw(&ctx, &mut anna, Vec::new()), "Read only"));
+
+    // The last one in this browser the next time, but one that is gone
+    anna.act(Action::Switch(1));
+    settle(&mut anna);
+    assert!(has(&draw(&ctx, &mut anna, Vec::new()), "Read only"));
+    assert_eq!(anna.name(), "two");
+    // Nor does a log go to the other one, that takes some
+    assert!(anna.refuses_logs().is_some());
+    anna.import(vec![PathBuf::from("a.txt")]);
+    settle(&mut anna);
+    assert!(!anna.asks_where() && anna.given.is_empty() && anna.name() == "two");
+    let kept = anna.kept.clone();
+    let mut again = own(&ctx, &running, "anna", kept.clone());
+    settle(&mut again);
+    assert_eq!((again.name(), again.kept.places.len()), ("two", 2));
+    let two = info(&again).id.clone();
+    let accounts = &running.server.accounts;
+    accounts.set_role(&two, running.id("anna"), None).unwrap();
+    let mut again = own(&ctx, &running, "anna", kept.clone());
+    settle(&mut again);
+    assert_eq!((again.name(), again.kept.places.len()), ("one", 1));
+
+    // It has nothing else: what the browser kept of another server goes
+    let mut mixed = kept.clone();
+    mixed.places.insert(
+        0,
+        Place {
+            in_memory: true,
+            ..Place::default()
+        },
+    );
+    mixed.current = 1;
+    let mut again = own(&ctx, &running, "anna", mixed);
+    settle(&mut again);
+    assert_eq!((again.name(), again.kept.places.len()), ("one", 1));
+
+    // What someone else didn't send isn't sent by the next one
+    let mut other = kept;
+    other.unsent.push(Unsent {
+        library: other.places[0].path.clone(),
+        flights: Vec::new(),
+        edit: notes("Anna's", ""),
+    });
+    let mut ben = own(&ctx, &running, "ben", other);
+    settle(&mut ben);
+    assert!(ben.kept.unsent.is_empty());
+    assert!(!ben.any() && ben.own_server().is_some());
+    assert!(ben.refuses_logs().unwrap().contains("shared with you"));
+    let texts = nothing(&ctx, &ben);
+    assert!(
+        has(&texts, "No library is shared with you yet"),
+        "{texts:?}"
+    );
+    // Shared meanwhile, it opens
+    let one = info(&again).id.clone();
+    accounts
+        .set_role(&one, running.id("ben"), Some(Role::Reader))
+        .unwrap();
+    ben.ask_own();
+    settle(&mut ben);
+    assert_eq!(ben.name(), "one");
+
+    // A log goes nowhere, as none of them takes it
+    assert!(ben.refuses_logs().unwrap().contains("not add any"));
+    ben.import(vec![PathBuf::from("a.txt")]);
+    settle(&mut ben);
+    assert!(!ben.asks_where() && ben.given.is_empty());
+
+    // Taken away, there is none again, nor a new one on this computer
+    accounts.set_role(&one, running.id("ben"), None).unwrap();
+    ben.ask_own();
+    settle(&mut ben);
+    assert!(!ben.any() && matches!(ben.state, State::Away));
+}
+
+#[test]
+fn the_app_of_a_server_that_does_not_answer_says_so() {
+    let ctx = ctx();
+    let mut running = club(Role::Owner, Role::Owner);
+    let mut anna = own(&ctx, &running, "anna", Kept::default());
+    settle(&mut anna);
+    let kept = anna.kept.clone();
+    running.stop();
+    let mut again = own(&ctx, &running, "anna", kept);
+    settle(&mut again);
+    let texts = draw(&ctx, &mut again, Vec::new());
+    assert!(has(&texts, "Can't reach Alpine Club"), "{texts:?}");
+    let mut first = own(&ctx, &running, "anna", Kept::default());
+    settle(&mut first);
+    assert!(!first.any());
+    let texts = nothing(&ctx, &first);
+    assert!(has(&texts, "Can't open the libraries of"), "{texts:?}");
+    // Asked again
+    first.act(Action::Retry);
+    assert!(matches!(first.state, State::Opening));
+    settle(&mut first);
+    assert!(matches!(first.state, State::Closed(..)));
 }

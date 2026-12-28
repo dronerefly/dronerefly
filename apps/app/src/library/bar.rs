@@ -17,12 +17,18 @@ use super::{Action, Libraries, LibraryView, ServerAction};
 /// The name of the current library, as wide as the column it is at the top of, and under it the
 /// menu of the others. `part` of the way beside the player, from 0 to 1.
 pub fn switch(libraries: &Libraries, part: f32, ui: &mut Ui) -> Option<Action> {
+    let one = libraries.served_by().is_some() && libraries.kept.places.len() == 1;
+    if one && managed(libraries).is_none() {
+        // Nothing else to choose
+        header(libraries, Sign::None, part, ui);
+        return None;
+    }
     let response = header(libraries, Sign::Menu, part, ui);
     let mut action = None;
     let menu = egui::Popup::menu(&response).id(response.id.with("menu"));
     widgets::fitted_menu(menu, &response, false, |ui| {
         action = places(libraries, ui);
-        action = action.take().or_else(|| more(ui));
+        action = action.take().or_else(|| more(libraries, ui));
         if action.is_some() {
             ui.close();
         }
@@ -31,7 +37,16 @@ pub fn switch(libraries: &Libraries, part: f32, ui: &mut Ui) -> Option<Action> {
 }
 
 /// Under the libraries: the ways to add one, and what can be done with the current one
-fn more(ui: &mut Ui) -> Option<Action> {
+fn more(libraries: &Libraries, ui: &mut Ui) -> Option<Action> {
+    // The page of a server has its libraries alone, which are set on its own pages
+    if libraries.served_by().is_some() {
+        let page = managed(libraries)?;
+        separator(ui);
+        let label = "Manage this library…";
+        let manage = widgets::roomy_menu_row(ui, Some(Icon::External), label, false);
+        let page = manage.clicked().then(|| ServerAction::Page(page.clone()));
+        return page.map(Into::into);
+    }
     separator(ui);
     let settings = Some(Icon::Settings);
     // Those of servers are the only ones to add
@@ -72,6 +87,13 @@ fn more(ui: &mut Ui) -> Option<Action> {
     action
 }
 
+/// The page of the members of the current library, on that of its server, for those who manage it
+fn managed(libraries: &Libraries) -> Option<&String> {
+    libraries.served_by()?;
+    let place = libraries.kept.places.get(libraries.kept.current)?;
+    place.on.as_ref()?.manage.as_ref()
+}
+
 /// What a click on the name of the library does
 #[derive(Clone, Copy, PartialEq)]
 enum Sign {
@@ -103,7 +125,14 @@ fn header(libraries: &Libraries, sign: Sign, part: f32, ui: &mut Ui) -> egui::Re
         Sense::hover()
     };
     let (rect, response) = ui.allocate_exact_size(size, sense);
+    let current = libraries.kept.places.get(libraries.kept.current);
+    let adds = current.and_then(|place| Some(place.on.as_ref()?.adds));
     let place = match libraries.server() {
+        // The name of the server is at the top of its page
+        Some(_) if libraries.served_by().is_some() => match adds {
+            Some(false) => "Read only",
+            _ => "",
+        },
         Some(server) => &*server.host,
         None if libraries.is_in_memory() => "Cleared on close",
         None => "This computer",
@@ -113,7 +142,10 @@ fn header(libraries: &Libraries, sign: Sign, part: f32, ui: &mut Ui) -> egui::Re
         true => theme::warning(),
         false => theme::ink_3(),
     };
-    let label = format!("Library: {}, {place}", libraries.name());
+    let label = match place {
+        "" => format!("Library: {}", libraries.name()),
+        place => format!("Library: {}, {place}", libraries.name()),
+    };
     let role = if clicks {
         egui::Role::Button
     } else {
@@ -150,7 +182,8 @@ fn header(libraries: &Libraries, sign: Sign, part: f32, ui: &mut Ui) -> egui::Re
     };
     let room = end - left;
     let (name, font) = (libraries.name(), theme::semibold(14.0));
-    let at = Pos2::new(left, y - 8.5);
+    // Alone, it is at the middle
+    let at = Pos2::new(left, if place.is_empty() { y } else { y - 8.5 });
     super::nav::text(painter, at, room, name, font, theme::ink());
     let at = Pos2::new(left, y + 9.0);
     super::nav::text(painter, at, room, place, theme::body(11.5), ink);
@@ -198,8 +231,9 @@ fn places(libraries: &Libraries, ui: &mut Ui) -> Option<Action> {
         .map(|(index, place)| (libraries.server_of(place), index, place))
         .collect();
     // This computer first, then each server
-    all.sort_by_key(|(server, ..)| {
-        server.and_then(|server| servers.iter().position(|one| *one == *server))
+    all.sort_by_key(|(server, ..)| match server {
+        None => 0,
+        Some(server) => 1 + (servers.iter().position(|one| one == *server)).unwrap_or_default(),
     });
     let mut under = None;
     for (server, index, place) in all {

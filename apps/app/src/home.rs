@@ -222,13 +222,13 @@ fn welcome(app: &mut ViewerApp, ui: &mut Ui) {
                 .max_rect(server)
                 .layout(Layout::top_down(Align::Center)),
         );
+        use crate::library::ServerAction;
         let label = "Connect to a server…";
         // A phone only plays
         if !app.libraries.on_a_phone()
             && widgets::button(&mut child, Kind::Quiet, Some(Icon::Cloud), label).clicked()
         {
-            let connect = crate::library::ServerAction::Connect(None);
-            app.library_actions(vec![connect.into()]);
+            app.library_actions(vec![ServerAction::Connect(None).into()]);
         }
         examples(app, ui, rect.with_min_y(server.bottom() + EXAMPLES_GAP));
     }

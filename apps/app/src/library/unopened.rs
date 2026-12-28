@@ -16,7 +16,7 @@ use super::on_disk::computer;
 use super::screen::{buttons, day, message, title, words};
 #[cfg(not(target_arch = "wasm32"))]
 use super::FolderAction;
-use super::{nav, Action, ServerAction};
+use super::{nav, Action, Libraries, ServerAction, State};
 
 /// The height of what is said while the server can't be reached
 pub const AWAY: f32 = 40.0;
@@ -125,6 +125,75 @@ pub fn lost(
         if buttons(ui, &[(Kind::Primary, None, button)]).is_some() {
             actions.push(action);
         }
+    });
+}
+
+/// On the page of a server, without any library of it: why, and what can be done
+pub fn nothing(libraries: &Libraries, ui: &mut Ui) -> Option<Action> {
+    let host = libraries.served_by()?;
+    let server = libraries.own_server();
+    let page = |page: &Option<String>| Some(ServerAction::Page(page.clone()?).into());
+    let account = server.and_then(|server| page(&server.page));
+    let make = server.and_then(|server| page(&server.manage));
+    let (icon, said, why, button, action) = match &libraries.state {
+        State::Opening => return None,
+        State::Closed(LibraryError::SignedOut, _) => {
+            let own = libraries.servers.own.as_ref();
+            let address = own.map(|own| own.remote.address().to_owned());
+            (
+                Icon::Cloud,
+                format!("You are signed out of {host}"),
+                "Sign in again to open its libraries.".to_owned(),
+                "Sign in again",
+                Some(ServerAction::Connect(address).into()),
+            )
+        }
+        State::Closed(error, _) => (
+            Icon::CloudOff,
+            format!("Can't open the libraries of {host}"),
+            super::sentence(error),
+            "Try again",
+            Some(Action::Retry),
+        ),
+        // It opens once one comes back from the page
+        _ if make.is_some() => (
+            Icon::Cloud,
+            "No library yet".to_owned(),
+            format!("The flights of {host} go in libraries, shared with those you choose."),
+            "Make a library…",
+            make,
+        ),
+        _ => (
+            Icon::Cloud,
+            "No library is shared with you yet".to_owned(),
+            format!("Someone who manages {host} can let you in one."),
+            "My account…",
+            account,
+        ),
+    };
+    let mut clicked = false;
+    message(ui, 260.0, |ui| {
+        let (mark, _) = ui.allocate_exact_size(Vec2::splat(44.0), egui::Sense::hover());
+        icons::paint(ui.painter(), mark, icon, theme::ink_2());
+        ui.add_space(12.0);
+        title(ui, &said);
+        ui.add_space(4.0);
+        words(ui, &why);
+        ui.add_space(18.0);
+        clicked = action.is_some() && buttons(ui, &[(Kind::Primary, None, button)]).is_some();
+    });
+    action.filter(|_| clicked)
+}
+
+/// On a phone, the page of a server doesn't show its flights yet
+pub fn on_a_computer(host: &str, ui: &mut Ui) {
+    message(ui, 160.0, |ui| {
+        title(ui, "Open it on a computer");
+        ui.add_space(4.0);
+        words(
+            ui,
+            &format!("The flights of {host} can't be shown on a phone yet."),
+        );
     });
 }
 

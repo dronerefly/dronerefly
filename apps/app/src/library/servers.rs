@@ -15,6 +15,7 @@ use dronerefly_library_remote::{KeptLibrary, Offered, Remote, SigningIn};
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::on_disk::computer;
+use super::own::Own;
 use super::places::{OnServer, Place, Server};
 use super::shelf::{Facts, Found, Handle, Shelf, AHEAD};
 #[cfg(not(target_arch = "wasm32"))]
@@ -92,6 +93,8 @@ pub enum ServerAction {
     /// Opens a page of a server in the browser
     Page(String),
     SignOut,
+    /// Of the server the page came from, whatever library is open
+    SignOutOfOwn,
     /// Once confirmed
     RemoveServer,
     /// Erases what is kept of the current library
@@ -151,6 +154,11 @@ pub enum Told {
     /// Whether it changed
     Watched(u64, Result<LibraryInfo, LibraryError>),
     Offered(String, Result<Offered, LibraryError>),
+    /// By the server the page came from
+    Own(Result<Offered, LibraryError>),
+    /// The browser is signed out of it, or why it isn't
+    #[cfg(target_arch = "wasm32")]
+    OwnLeft(Result<(), String>),
     /// The page to open in the browser
     Page(u64, Result<SigningIn, LibraryError>),
     /// With why its token couldn't be kept
@@ -163,6 +171,8 @@ pub enum Told {
 pub struct Servers {
     /// Those whose token is known
     remotes: HashMap<String, Remote>,
+    /// The one the page came from
+    pub own: Option<Own>,
     pub secrets: Secrets,
     /// Where what is seen of the libraries is kept
     pub cache: Option<PathBuf>,
@@ -179,6 +189,7 @@ impl Servers {
     pub fn new(secrets: Secrets, cache: Option<PathBuf>) -> Servers {
         Servers {
             remotes: HashMap::new(),
+            own: None,
             secrets,
             cache,
             connect: None,
@@ -228,7 +239,9 @@ impl Libraries {
     /// Opens a library of a server: as it was last seen, then as it is
     pub(super) fn join(&mut self, place: Place, on: OnServer) {
         let serial = self.serial;
-        let known = self.servers.remotes.get(&on.server).cloned();
+        let own = self.servers.own.as_ref().map(|own| &own.remote);
+        let own = own.filter(|own| own.address() == on.server);
+        let known = self.servers.remotes.get(&on.server).or(own).cloned();
         let secrets = self.servers.secrets.clone();
         self.jobs.spawn(async move {
             let joined = || {
@@ -270,16 +283,49 @@ impl Libraries {
         });
     }
 
+    /// How a server is called: that of the page by its name, the others by that of their network
+    fn name_of(&self, remote: &Remote) -> String {
+        let own = self.servers.own.as_ref();
+        let own = own.filter(|own| own.remote.address() == remote.address());
+        own.map_or_else(|| remote.host(), |own| own.name.clone())
+    }
+
+    /// Takes off the list the libraries a server doesn't offer any more, as another account may not
+    /// have them all, and the changes another account made
+    pub(super) fn drop_gone(&mut self, remote: &Remote, offered: &Offered) {
+        let address = remote.address();
+        let there = |id: &str| offered.libraries.iter().any(|one| one.info.id == id);
+        let theirs = |place: &Place| place.on.as_ref().is_some_and(|on| on.server == address);
+        let gone = |place: &Place| {
+            let on = place.on.as_ref().filter(|on| on.server == address);
+            on.is_some_and(|on| !there(&on.id))
+        };
+        let mut servers = self.kept.servers.iter();
+        let known = servers.find(|server| server.address == address);
+        let other = known.is_some_and(|known| known.account != offered.account);
+        let places = &self.kept.places;
+        self.kept.unsent.retain(|one| {
+            let mut places = places.iter();
+            let place = places.find(|place| place.path == one.library);
+            !place.is_some_and(|place| gone(place) || other && theirs(place))
+        });
+        let paths = places.iter().filter(|place| gone(place));
+        let paths = paths.map(|place| place.path.clone()).collect();
+        self.kept.places.retain(|place| !gone(place));
+        self.erase(paths);
+    }
+
     /// The libraries a server offers are in the list, under the names they have now: where the
     /// first new one is, else the first
-    fn take_offer(&mut self, remote: &Remote, offered: Offered) -> Option<usize> {
+    pub(super) fn take_offer(&mut self, remote: &Remote, offered: Offered) -> Option<usize> {
         let address = remote.address().to_owned();
         let folder = self.servers.folder(&address);
         let server = Server {
             address: address.clone(),
-            host: remote.host(),
+            host: self.name_of(remote),
             account: offered.account,
             page: offered.account_page,
+            manage: offered.manage,
         };
         match (self.kept.servers.iter_mut()).find(|known| known.address == address) {
             Some(known) => *known = server,
@@ -329,10 +375,15 @@ impl Libraries {
             ServerAction::TryAgain => self.look(),
             ServerAction::Page(page) => drop(open_page(&self.ctx, &page)),
             ServerAction::SignOut => {
-                if let Some(address) = self.server().map(|server| server.address.clone()) {
+                let server = self.server();
+                if server.is_some_and(|server| self.is_own(server)) {
+                    return self.leave_own();
+                }
+                if let Some(address) = server.map(|server| server.address.clone()) {
                     self.leave(&address, false);
                 }
             }
+            ServerAction::SignOutOfOwn => self.leave_own(),
             ServerAction::RemoveServer => {
                 let server = self.server();
                 self.confirm = server.map(|server| Confirm::server(&server.host, &server.address));
@@ -356,6 +407,10 @@ impl Libraries {
 
     /// The dialog that signs in: to the server given, whose page opens at once
     pub(super) fn connect(&mut self, to: Option<String>) {
+        let own = self.servers.own.as_ref();
+        if to.is_some() && to.as_deref() == own.map(|own| own.remote.address()) {
+            return self.enter_again();
+        }
         self.servers.connects += 1;
         let look = to.is_some();
         self.servers.connect = Some(Connect {
@@ -478,27 +533,13 @@ impl Libraries {
         }
         self.keep_typed();
         let address = remote.address().to_owned();
-        // Another account may not have them all
-        let there: Vec<String> = (offered.libraries.iter())
-            .map(|one| one.info.id.clone())
-            .collect();
-        let gone = |place: &Place| {
-            let on = place.on.as_ref().filter(|on| on.server == address);
-            on.is_some_and(|on| !there.contains(&on.id))
-        };
-        let paths: Vec<PathBuf> = (self.kept.places.iter())
-            .filter(|place| gone(place))
-            .map(|place| place.path.clone())
-            .collect();
         let was_here = |on: &OnServer| on.server == address;
         let current = self.kept.places.get(self.kept.current).cloned();
         let again = current
             .clone()
             .filter(|place| place.on.as_ref().is_some_and(was_here));
-        let again = again.filter(|place| !gone(place));
         let again = again.map(|place| place.path);
-        self.kept.places.retain(|place| !gone(place));
-        self.erase(paths);
+        self.drop_gone(&remote, &offered);
         self.servers.remotes.insert(address, remote.clone());
         let host = remote.host();
         let Some(first) = self.take_offer(&remote, offered) else {
@@ -586,13 +627,9 @@ impl Libraries {
     }
 
     /// Libraries went off the list: the one that was current is again, or else the first
-    fn go_back_to(&mut self, current: Option<&Place>) {
+    pub(super) fn go_back_to(&mut self, current: Option<&Place>) {
         if self.kept.places.is_empty() {
-            self.kept.current = 0;
-            // There, the one in memory always is
-            #[cfg(not(target_arch = "wasm32"))]
-            self.create(super::on_disk::FIRST, None);
-            return;
+            return self.none_left();
         }
         let at = current.and_then(|place| self.position(&place.path));
         self.kept.current = at.unwrap_or(0);
@@ -626,8 +663,14 @@ impl Libraries {
 
     /// Looks at what the others changed in the library on the screen
     pub(super) fn watch(&mut self) {
-        let focused = self.ctx.input(|i| i.focused);
-        let back = focused && !std::mem::replace(&mut self.servers.focused, focused);
+        // A page that is hidden draws nothing: it may only see that the focus came
+        let comes = egui::Event::WindowFocused(true);
+        let (focused, comes) = (self.ctx).input(|i| (i.focused, i.events.contains(&comes)));
+        let was = std::mem::replace(&mut self.servers.focused, focused);
+        let back = focused && (comes || !was);
+        if back {
+            self.ask_own();
+        }
         if !(self.shown || self.has_column()) || self.servers.watching {
             return;
         }
@@ -703,6 +746,13 @@ impl Libraries {
             }
             // The library itself tells it
             Told::Offered(_, Err(_)) => {}
+            Told::Own(offered) => self.own_told(offered),
+            #[cfg(target_arch = "wasm32")]
+            Told::OwnLeft(Ok(())) => self.enter_again(),
+            #[cfg(target_arch = "wasm32")]
+            Told::OwnLeft(Err(why)) => {
+                self.toast(format!("You are still signed in: {why}."), Tone::Error);
+            }
             Told::Page(id, page) => self.page_found(id, page),
             Told::SignedIn(id, signed_in) => self.signed_in(id, signed_in),
             #[cfg(target_arch = "wasm32")]

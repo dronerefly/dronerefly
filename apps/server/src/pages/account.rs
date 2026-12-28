@@ -1,57 +1,74 @@
-//! One's own account: password, libraries and devices.
+//! One's own account: devices and password.
 
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use maud::html;
 
-use super::entry::{means, new_password, told, with_cookie};
-use super::{day, go, problem, wait, Shown, Stop, Visit};
+use super::entry::{new_password, told, with_cookie};
+use super::libraries::lets_you;
+use super::shell::{ago, day, frame, hidden, icon, problem, At, Head, Icon};
+use super::{go, wait, Shown, Stop, Visit};
 use crate::accounts::{check_password, Refusal};
 use crate::caller::set_cookie;
 use crate::secret;
 
 fn page(visit: &Visit, why: Option<&str>) -> Shown {
-    let (me, key) = visit.me()?;
-    let accounts = &visit.server.accounts;
-    let roles = accounts.libraries_of(&me.id)?;
-    let libraries = visit
-        .server
-        .library_names()
-        .into_iter()
-        .filter_map(|(id, name)| {
-            let (_, role) = roles.iter().find(|(library, _)| *library == id)?;
-            Some((name, *role))
-        });
-    let libraries: Vec<_> = libraries.collect();
-    let sessions = accounts.sessions(&me.id)?;
+    let me = visit.me()?;
+    let roles = visit.server.accounts.libraries_of(&me.account.id)?;
+    let mut libraries = visit.server.library_infos();
+    libraries.retain(|library| roles.iter().any(|(id, _)| *id == library.id));
+    let sessions = visit.server.accounts.sessions(&me.account.id)?;
+    let head = Head {
+        at: At::Account,
+        title: &me.account.name,
+        under: None,
+        about: html! { p { "Your libraries, your devices and your password on this server." } },
+        actions: html! {
+            form method="post" action="/sign-out" { button.button { "Sign out" } }
+        },
+    };
     let body = html! {
         h2 { "Libraries" }
         @if libraries.is_empty() {
-            p.weak { "None is shared with you yet." }
+            p.panel.block.weak { "None is shared with you yet." }
         } @else {
-            ul.rows {
-                @for (name, role) in &libraries {
-                    li {
-                        div.what { (name) span.weak { (role.title()) ": " (means(*role)) } }
+            div.panel {
+                @for library in &libraries {
+                    @for (_, role) in roles.iter().filter(|(id, _)| *id == library.id) {
+                        div.row.ends-with {
+                            span.who {
+                                span.face { (icon(Icon::Library)) }
+                                span { b { (library.name) } span.weak { (lets_you(*role)) } }
+                            }
+                            span { (role.title()) }
+                        }
                     }
                 }
             }
         }
         h2 { "Devices signed in" }
-        ul.rows {
+        div.panel {
             @for session in &sessions {
-                li {
-                    div.what {
-                        (session.device)
-                        span.weak {
-                            @if session.key == key { "This one, since " (day(session.created_at)) }
-                            @else { "Last used on " (day(session.used_at)) }
+                div.row.ends-with {
+                    span.who {
+                        span.face { (icon(Icon::Device)) }
+                        span {
+                            b {
+                                (session.device)
+                                @if session.key == me.key { span.tag { "This one" } }
+                            }
+                            span.weak {
+                                "Since " (day(session.created_at))
+                                @if session.key != me.key {
+                                    ", last used: " (ago(session.used_at).to_lowercase())
+                                }
+                            }
                         }
                     }
-                    @if session.key != key {
-                        form method="post" action="/account/device" {
-                            input type="hidden" name="key" value=(session.key);
-                            button { "Sign out" }
+                    @if session.key != me.key {
+                        form method="post" action="/manage/account/device" {
+                            (hidden(&[("key", &session.key)]))
+                            button.button { "Sign out" }
                         }
                     }
                 }
@@ -59,18 +76,18 @@ fn page(visit: &Visit, why: Option<&str>) -> Shown {
         }
         h2 { "Password" }
         (problem(why))
-        form method="post" action="/account/password" {
-            input type="hidden" name="name" autocomplete="username" value=(me.name);
-            label {
-                span { "Current password" }
+        form.panel.block method="post" action="/manage/account/password" {
+            input type="hidden" name="name" autocomplete="username" value=(me.account.name);
+            label.field {
+                "Current password"
                 input name="current" type="password" autocomplete="current-password" required;
             }
             (new_password("New password"))
-            button { "Change" }
+            p.weak { "Your other devices will have to sign in again." }
+            div.ends { button.button.main { "Change the password" } }
         }
-        p.weak { "Your other devices will have to sign in again." }
     };
-    let page = super::show(&me.name, Some(&me), body);
+    let page = frame(visit, &me, head, body);
     Ok(match why {
         Some(_) => (StatusCode::BAD_REQUEST, page).into_response(),
         None => page,
@@ -82,12 +99,12 @@ pub fn show(visit: &Visit) -> Shown {
 }
 
 pub fn password(visit: &Visit) -> Shown {
-    let (me, key) = visit.me()?;
+    let me = visit.me()?;
     let password = visit.field("password");
     if let Err(why) = told(check_password(password))? {
         return page(visit, Some(&why));
     }
-    match visit.check(&me.name, visit.field("current")) {
+    match visit.check(&me.account.name, visit.field("current")) {
         Ok(Some(_)) => {}
         Ok(None) => return page(visit, Some("This isn't your current password.")),
         Err(Stop::Busy(seconds)) => return page(visit, Some(&wait(seconds))),
@@ -95,18 +112,19 @@ pub fn password(visit: &Visit) -> Shown {
     }
     let hash = secret::hash_password(password);
     let hash = hash.ok_or_else(|| Refusal::Failed("a password can't be hashed".into()))?;
-    visit
-        .server
-        .accounts
-        .set_password(&me.id, &hash, Some(&key))?;
-    Ok(go("/account"))
+    let accounts = &visit.server.accounts;
+    let done = accounts.set_password(&me.account.id, &hash, Some(&me.key));
+    let done = done.map(|()| "Your password was changed.".to_owned());
+    visit.told(&me, "/manage/account", done)
 }
 
 /// Signs out one of one's own devices
 pub fn device(visit: &Visit) -> Shown {
-    let (me, _) = visit.me()?;
-    visit.server.accounts.sign_out(&me.id, visit.field("key"))?;
-    Ok(go("/account"))
+    let me = visit.me()?;
+    let accounts = &visit.server.accounts;
+    let done = accounts.sign_out(&me.account.id, visit.field("key"));
+    let done = done.map(|()| "The device was signed out.".to_owned());
+    visit.told(&me, "/manage/account", done)
 }
 
 pub fn sign_out(visit: &Visit) -> Shown {

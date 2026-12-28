@@ -52,10 +52,23 @@ impl Libraries {
         libraries
     }
 
-    /// That of the page, and those of the servers the browser is signed in to, the last one being
-    /// opened
+    /// Those of the page: of its server alone when it came from one
     #[cfg(target_arch = "wasm32")]
     pub fn of_the_page(ctx: &egui::Context, kept: Kept) -> Libraries {
+        if let Some((remote, name)) = crate::platform::own_server::find() {
+            return Libraries::of_own_server(ctx, kept, remote, name);
+        }
+        let mut libraries = Libraries::with_servers(ctx, kept);
+        if !libraries.is_in_memory() {
+            libraries.open(false, None);
+        }
+        libraries
+    }
+
+    /// The library in memory, and those of the servers the browser is signed in to, the last one
+    /// being current
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn with_servers(ctx: &egui::Context, kept: Kept) -> Libraries {
         use super::servers::{Secrets, Servers};
 
         let last = kept.places.get(kept.current).cloned();
@@ -68,7 +81,6 @@ impl Libraries {
         let at = last.and_then(|last| libraries.position(&last.path));
         if let Some(at) = at {
             libraries.kept.current = at;
-            libraries.open(false, None);
         }
         libraries
     }
