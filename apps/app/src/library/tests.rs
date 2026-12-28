@@ -1075,6 +1075,71 @@ fn the_library_in_memory_keeps_what_is_opened_until_the_end() {
 }
 
 #[test]
+fn the_flights_show_in_memory_as_they_come() {
+    let ctx = ctx();
+    let mut libraries = Libraries::in_memory(&ctx, Kept::default());
+    settle(&mut libraries);
+    // One that is slow to come
+    use pollster::block_on;
+    let progress = Progress::new(&ctx);
+    libraries.work = Some(Work {
+        what: "Adding".into(),
+        progress: progress.clone(),
+        listed: 0,
+    });
+    assert!(!libraries.is_new());
+    let handle = libraries.shelf().unwrap().handle.clone();
+    let given = vec![fixture("v11_spark.txt").into()];
+    block_on(work::import(handle, "This session".into(), given, progress));
+    settle(&mut libraries);
+    assert!(libraries.work.is_some());
+    assert_eq!(ids(&libraries).len(), 1);
+}
+
+#[test]
+fn a_second_flight_in_memory_opens_the_column() {
+    let ctx = ctx();
+    let open = |files: &[&str]| {
+        let mut libraries = Libraries::in_memory(&ctx, Kept::default());
+        for file in files {
+            libraries.import([fixture(file)]);
+            settle(&mut libraries);
+        }
+        libraries
+    };
+    let mut one = open(&["v11_spark.txt"]);
+    assert!(!one.has_column());
+    // What the user chooses stays
+    one.act(Action::ToggleColumn);
+    one.act(Action::ToggleColumn);
+    one.import([fixture("v8_mavicpro.txt")]);
+    settle(&mut one);
+    assert!(!one.has_column());
+    assert!(open(&["v11_spark.txt", "v8_mavicpro.txt"]).has_column());
+}
+
+#[test]
+fn the_first_flight_that_can_plays_once() {
+    let ctx = ctx();
+    let mut libraries = Libraries::in_memory(&ctx, Kept::default());
+    let missing = PathBuf::from("missing.txt");
+    let files = [
+        missing,
+        fixture("v11_spark.txt"),
+        fixture("v8_mavicpro.txt"),
+    ];
+    libraries.import_and_play(files.map(Given::from).into());
+    settle(&mut libraries);
+    let (_, row) = libraries.first_to_play().unwrap();
+    assert_eq!(row.files[0].name.as_deref(), Some("v11_spark.txt"));
+    assert!(libraries.first_to_play().is_none());
+    // Another import only adds
+    libraries.import([fixture("v11_spark.txt")]);
+    settle(&mut libraries);
+    assert!(libraries.first_to_play().is_none());
+}
+
+#[test]
 fn the_list_stays_where_it_is_when_it_folds() {
     let ctx = ctx();
     let logs = ["v8_mavicpro.txt", "v11_spark.txt", "v8_phantom3.txt"];

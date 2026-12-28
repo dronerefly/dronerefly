@@ -194,6 +194,8 @@ enum Done {
 pub struct Work {
     what: String,
     progress: Arc<Progress>,
+    /// How many of its flights the list has asked for
+    listed: usize,
 }
 
 /// Something that is asked before it is done
@@ -302,6 +304,14 @@ pub struct Libraries {
     pub servers: Servers,
     /// Files to add once the library is open
     given: Vec<Given>,
+    /// Whether the flights are beside the one that plays, once chosen: until the app ends
+    pub column: Option<bool>,
+    /// The next import plays its first flight
+    plays_first: bool,
+    /// The import whose first flight is to be played, once it is there
+    first_of: Option<Arc<Progress>>,
+    /// The addresses of its flights that come from the web, and their ids
+    links: Vec<(String, String)>,
     #[cfg(not(target_arch = "wasm32"))]
     settings: Shown,
     /// What the exports keep, as in the player
@@ -375,6 +385,10 @@ impl Libraries {
             #[cfg(not(target_arch = "wasm32"))]
             servers: Servers::new(Secrets::in_memory(), None),
             given: Vec::new(),
+            column: None,
+            plays_first: false,
+            first_of: None,
+            links: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             settings: Shown::default(),
             exports: export::Kept::default(),
@@ -711,7 +725,11 @@ impl Libraries {
         }
         let progress = Progress::new(&self.ctx);
         self.jobs.spawn_or(work(progress.clone()), Done::Broken);
-        self.work = Some(Work { what, progress });
+        self.work = Some(Work {
+            what,
+            progress,
+            listed: 0,
+        });
         true
     }
 
@@ -748,7 +766,24 @@ impl Libraries {
         });
         if started {
             self.report = None;
+            if std::mem::take(&mut self.plays_first) {
+                self.first_of = self.work.as_ref().map(|work| work.progress.clone());
+            }
         }
+    }
+
+    /// As [`Libraries::import`], and the first flight that can plays, beside the list of them all
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub fn import_and_play(&mut self, given: Vec<Given>) {
+        self.plays_first = true;
+        self.import(given);
+    }
+
+    /// The flight to play, once, as soon as it is there
+    pub fn first_to_play(&mut self) -> Option<(Handle, FlightRow)> {
+        let row = self.first_of.as_ref()?.first()?.clone();
+        self.first_of = None;
+        Some((self.shelf()?.handle.clone(), row))
     }
 
     /// Adds a log that is being opened by this load, which goes on with its flight
@@ -873,6 +908,8 @@ impl Libraries {
         }
         #[cfg(not(target_arch = "wasm32"))]
         self.watch();
+        self.list_as_they_come();
+        self.open_column();
         self.send_again();
         self.ask_flights();
         self.ask_stats();
@@ -1166,7 +1203,8 @@ impl Libraries {
         }
     }
 
-    fn imported(&mut self, serial: u64, report: Report) {
+    fn imported(&mut self, serial: u64, mut report: Report) {
+        self.links.append(&mut report.links);
         if self.is_current(serial) {
             if let (Some(shelf), [id]) = (self.shelf_mut(), &report.flights[..]) {
                 shelf.choose(id);
@@ -1322,9 +1360,8 @@ impl Libraries {
             Action::Settings => self.asked.push(Asked::LibrariesPage),
             Action::ShowLibrary => self.asked.push(Asked::ShowLibrary),
             Action::ToggleColumn => {
-                self.kept.column_hidden = !self.kept.column_hidden;
+                self.column = Some(!self.has_column());
                 self.go_to_open();
-                self.asked.push(Asked::Save);
             }
             Action::KeepWidths => self.asked.push(Asked::Save),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1342,9 +1379,12 @@ impl Libraries {
     /// What was confirmed
     fn confirmed(&mut self, yes: Confirmed) {
         match yes {
-            Confirmed::Delete(ids) => self.ask(|handle, serial| async move {
-                Done::Changed(serial, handle.library.delete(&ids).await)
-            }),
+            Confirmed::Delete(ids) => {
+                self.unlink_flights(&ids);
+                self.ask(|handle, serial| async move {
+                    Done::Changed(serial, handle.library.delete(&ids).await)
+                });
+            }
             Confirmed::Purge(ids) => self.ask(|handle, serial| async move {
                 Done::Changed(serial, handle.library.purge(&ids).await)
             }),

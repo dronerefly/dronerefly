@@ -49,7 +49,7 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
             let card = app.libraries.card_width(window.width());
             (Place::Library, window.right() - card)
         }
-        (_, true) if !app.libraries.kept.column_hidden => {
+        (_, true) if app.libraries.has_column() => {
             let column = widths.beside(window.width());
             (Place::Column, window.left() + column)
         }

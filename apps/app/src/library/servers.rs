@@ -597,7 +597,7 @@ impl Libraries {
     pub(super) fn watch(&mut self) {
         let focused = self.ctx.input(|i| i.focused);
         let back = focused && !std::mem::replace(&mut self.servers.focused, focused);
-        if !(self.shown || !self.kept.column_hidden) || self.servers.watching {
+        if !(self.shown || self.has_column()) || self.servers.watching {
             return;
         }
         let Some(kept) = self.shelf().and_then(|shelf| shelf.handle.kept.clone()) else {

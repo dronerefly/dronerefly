@@ -37,10 +37,12 @@ impl Libraries {
         place.is_some_and(|place| place.in_memory)
     }
 
-    /// Whether the app only has the library in memory, without any flight yet
+    /// Whether the app only has the library in memory, without any flight yet nor on its way
     pub fn is_new(&self) -> bool {
         self.kept.places.len() == 1
             && self.is_in_memory()
+            && self.work.is_none()
+            && self.given.is_empty()
             && self.shelf().is_none_or(|shelf| {
                 let info = shelf.facts.info.as_ref();
                 info.is_none_or(|info| info.count == Some(0))
@@ -50,6 +52,50 @@ impl Libraries {
     /// Whether the window is a phone's, which has the simple player alone
     pub fn on_a_phone(&self) -> bool {
         crate::phone::fits(&self.ctx)
+    }
+
+    /// Whether the flights are beside the one that plays. The only one of the library in memory has
+    /// the window for itself.
+    pub fn has_column(&self) -> bool {
+        self.column.unwrap_or(!self.is_in_memory())
+    }
+
+    /// A second flight in memory opens the column, which then stays
+    pub(super) fn open_column(&mut self) {
+        if self.column.is_none() && self.is_in_memory() {
+            let info = self.shelf().and_then(|shelf| shelf.facts.info.as_ref());
+            let several = info.is_some_and(|info| info.count > Some(1));
+            self.column = several.then_some(true);
+        }
+    }
+
+    /// In memory, the flights being added show one after the other: they may come from slow sites
+    pub(super) fn list_as_they_come(&mut self) {
+        if !self.is_in_memory() || self.shelf().is_none_or(|shelf| shelf.asking) {
+            return;
+        }
+        let Some(work) = &mut self.work else {
+            return;
+        };
+        let more = work.progress.more();
+        if std::mem::replace(&mut work.listed, more) < more {
+            self.refresh();
+        }
+    }
+
+    /// A flight comes from this address
+    #[cfg(target_arch = "wasm32")]
+    pub fn link(&mut self, url: &str, id: &str) {
+        self.links.push((url.to_owned(), id.to_owned()));
+    }
+
+    /// These flights go for good: the address of the page no longer brings them back
+    pub(super) fn unlink_flights(&mut self, ids: &[String]) {
+        #[cfg(target_arch = "wasm32")]
+        crate::platform::files::drop_links(|url| {
+            (self.links.iter()).any(|(link, id)| link == url && ids.contains(id))
+        });
+        self.links.retain(|(_, id)| !ids.contains(id));
     }
 
     pub(super) fn open_session(&mut self) {

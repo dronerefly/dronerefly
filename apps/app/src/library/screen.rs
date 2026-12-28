@@ -123,7 +123,11 @@ pub fn ui(libraries: &mut Libraries, look: Look, ui: &mut Ui) -> Vec<Action> {
             && !shelf.query.trash
         {
             true => {
-                empty(&mut rest, shelf, host.as_deref(), &mut actions);
+                match libraries.work.is_some() {
+                    // Its card tells how far it is
+                    true => message(&mut rest, 60.0, |ui| title(ui, "Adding your flights…")),
+                    false => empty(&mut rest, shelf, host.as_deref(), &mut actions),
+                }
                 // As with flights, at 0: nothing moves once the first ones are there
                 filters(shelf, look, side, ui, &mut actions);
                 let caught =

@@ -44,11 +44,13 @@ On the web, the one library is "This session", over `dronerefly-library-memory`:
 ### Open a log from its address
 
 On the web, "Open from URL…" in the app's menu opens a log by its address, and `?url=` in the
-page's own does at launch. The page's address follows the log opened, to share it:
+page's own does at launch. The page's address follows what is opened that way, to share it:
 
 ```
 https://app.dronerefly.com/?url=https://example.com/flights/log.txt
 ```
+
+With several, `?url=…&url=…`, the first flight plays, beside the list of "This session" where the others go as they come. One that fails doesn't stop the others, and the next one plays in its place. The address keeps those of all the flights of the session that come from the web, until they are deleted. On a phone, only the first one opens.
 
 The browser downloads it from its site straight into the page: it doesn't go through the app's
 server. Its site must let other sites read it, with the header `Access-Control-Allow-Origin`.

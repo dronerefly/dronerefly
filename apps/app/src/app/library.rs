@@ -210,6 +210,13 @@ impl ViewerApp {
         if let (Some(log), None) = (&self.playing.log, self.origin()) {
             self.libraries.look_for(&log.clone());
         }
+        if let Some((handle, row)) = self.libraries.first_to_play() {
+            // Unless another was opened in the meantime
+            if self.loading.is_none() && self.content.viewer.flight().is_none() {
+                self.libraries.column = Some(true);
+                self.open_flight(handle, row);
+            }
+        }
         for asked in std::mem::take(&mut self.libraries.asked) {
             self.library_asked(asked);
         }
@@ -283,6 +290,54 @@ impl ViewerApp {
         }
     }
 
+    /// Opens one file in the player
+    fn open_file(&mut self, file: Given) {
+        #[cfg(target_arch = "wasm32")]
+        if let Given::Linked(link) = file {
+            return self.open_link(link);
+        }
+        let id = self.start_loading(Some(file.name()), "Reading the file");
+        self.jobs
+            .spawn(async move { Done::Read(id, file.read().await) });
+    }
+
+    /// The address of the page follows what was opened, by its own address when it has one. The
+    /// session keeps those of all its flights; without it, there is only one.
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn show_link(&mut self, link: Option<&str>, origin: Option<&Origin>) {
+        let keeps = self.keeps();
+        match link {
+            Some(link) => {
+                if let Some(origin) = origin {
+                    self.libraries.link(link, &origin.id);
+                }
+                files::show_link(link, keeps);
+            }
+            None if !keeps => files::drop_links(|_| true),
+            None => {}
+        }
+    }
+
+    /// Opens the logs that the address of the page links to. The first plays, the others go
+    /// to the list beside it.
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn open_linked(&mut self) {
+        let (links, wrong) = files::linked();
+        if !wrong.is_empty() {
+            let said = match &wrong[..] {
+                [one] => format!("{one} isn't the web address of a log."),
+                all => format!("These aren't web addresses of logs: {}.", all.join(", ")),
+            };
+            self.open_failed = Some(crate::flights::Failed::Other(said));
+        }
+        let links: Vec<_> = links.into_iter().map(Given::Linked).collect();
+        match links.len() {
+            0 => {}
+            2.. if self.keeps() => self.libraries.import_and_play(links),
+            _ => self.open_files(links, false),
+        }
+    }
+
     /// Opens a flight of the library in the player
     fn open_flight(&mut self, handle: library::Handle, row: FlightRow) {
         // Already there
@@ -346,10 +401,7 @@ impl ViewerApp {
         if files.is_empty() {
             return;
         }
-        let file = files.remove(0);
-        let id = self.start_loading(Some(file.name()), "Reading the file");
-        self.jobs
-            .spawn(async move { Done::Read(id, file.read().await) });
+        self.open_file(files.remove(0));
         if several {
             self.content.toast(
                 "One flight at a time: the first file is opened.".into(),

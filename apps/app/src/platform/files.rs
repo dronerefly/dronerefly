@@ -1,5 +1,5 @@
 //! Files in and out of the viewer: the file picker, dropped files, the exports and, natively, the
-//! paths given at launch and the screenshots, or on the web the log the page's address links to. The rest of the viewer never touches the file system.
+//! paths given at launch and the screenshots, or on the web the logs the page's address links to. The rest of the viewer never touches the file system.
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -16,6 +16,9 @@ pub enum Given {
     Picked(rfd::FileHandle),
     #[cfg(target_arch = "wasm32")]
     Dropped(egui::DroppedFileHandle),
+    /// Downloaded from its address
+    #[cfg(target_arch = "wasm32")]
+    Linked(Link),
 }
 
 impl std::fmt::Debug for Given {
@@ -62,6 +65,17 @@ impl Given {
             Given::Picked(file) => file.file_name(),
             #[cfg(target_arch = "wasm32")]
             Given::Dropped(file) => last(file.path()),
+            #[cfg(target_arch = "wasm32")]
+            Given::Linked(link) => link.name.clone(),
+        }
+    }
+
+    /// Its address on the web, if that is where it comes from
+    pub fn link(&self) -> Option<&str> {
+        match self {
+            #[cfg(target_arch = "wasm32")]
+            Given::Linked(link) => Some(&link.url),
+            _ => None,
         }
     }
 
@@ -91,6 +105,8 @@ impl Given {
                 let bytes = bytes.map_err(|error| format!("could not read {name}: {error}"))?;
                 Ok(Source { name, bytes })
             }
+            #[cfg(target_arch = "wasm32")]
+            Given::Linked(link) => fetch(link).await.map_err(|why| why.to_string()),
         }
     }
 }
@@ -321,6 +337,7 @@ pub async fn read(path: std::path::PathBuf) -> Result<Source, String> {
 
 /// A log on the web, linked to by the page's address or typed
 #[cfg(target_arch = "wasm32")]
+#[derive(Clone)]
 pub struct Link {
     pub url: String,
     /// The file's name, the end of its address
@@ -353,7 +370,7 @@ impl Link {
     }
 }
 
-/// The parameter of the page's address that links to a log
+/// The parameter of the page's address that links to a log. It may be there several times.
 #[cfg(target_arch = "wasm32")]
 const LINK: &str = "url";
 
@@ -363,36 +380,45 @@ fn page() -> Option<web_sys::Url> {
     web_sys::Url::new(&web_sys::window()?.location().href().ok()?).ok()
 }
 
-/// The log of the page's `?url=`, absolute or relative to the page: none without one, an error
-/// when it isn't the address of a file
+/// What the address of the page links to, as it is written there
 #[cfg(target_arch = "wasm32")]
-pub fn linked() -> Option<Result<Link, String>> {
-    let page = page()?;
-    let asked = page.search_params().get(LINK)?;
-    let asked = asked.trim();
-    if asked.is_empty() {
-        return None;
-    }
-    let link = web_sys::Url::new_with_base(asked, &page.href())
-        .ok()
-        .and_then(|url| Link::to(&url));
-    Some(link.ok_or_else(|| format!("{asked} isn't the web address of a log.")))
+fn written(page: &web_sys::Url) -> Vec<String> {
+    let all = page.search_params().get_all(LINK);
+    let all = all.iter().filter_map(|link| link.as_string());
+    all.filter(|link| !link.trim().is_empty()).collect()
 }
 
-/// Makes the page's address link to the open log, to share it or load it again; `None` for a
-/// file of the user's, which has no address
+/// The log at an address absolute or relative to the page
 #[cfg(target_arch = "wasm32")]
-pub fn show_link(url: Option<&str>) {
+fn resolved(written: &str, page: &web_sys::Url) -> Option<Link> {
+    Link::to(&web_sys::Url::new_with_base(written.trim(), &page.href()).ok()?)
+}
+
+/// The logs that the address of the page links to, each once, and what there isn't the address of
+/// a file
+#[cfg(target_arch = "wasm32")]
+pub fn linked() -> (Vec<Link>, Vec<String>) {
     let Some(page) = page() else {
-        return;
+        return Default::default();
     };
-    let asked = page.search_params();
-    if asked.get(LINK).as_deref() == url {
-        return;
+    let (mut links, mut wrong) = (Vec::<Link>::new(), Vec::new());
+    for written in written(&page) {
+        match resolved(&written, &page) {
+            Some(link) if links.iter().any(|other| other.url == link.url) => {}
+            Some(link) => links.push(link),
+            None => wrong.push(written),
+        }
     }
-    match url {
-        Some(url) => asked.set(LINK, url),
-        None => asked.delete(LINK),
+    (links, wrong)
+}
+
+/// Makes the address of the page link to these alone
+#[cfg(target_arch = "wasm32")]
+fn write_links(page: &web_sys::Url, links: &[String]) {
+    let asked = page.search_params();
+    asked.delete(LINK);
+    for link in links {
+        asked.append(LINK, link);
     }
     if let Some(history) = web_sys::window().and_then(|window| window.history().ok()) {
         let state = wasm_bindgen::JsValue::NULL;
@@ -401,28 +427,85 @@ pub fn show_link(url: Option<&str>) {
     }
 }
 
-/// Downloads a linked log. The browser doesn't tell a site that is down from one that keeps its
-/// files from other sites' pages.
+/// Makes the address of the page link to a log that was opened, to share it or load it again. With
+/// `others`, those already there stay: the library has them too.
 #[cfg(target_arch = "wasm32")]
-pub async fn download(link: Link) -> Result<Source, String> {
-    let Link { url, name } = link;
-    let response = ehttp::fetch_async(ehttp::Request::get(&url))
-        .await
-        .map_err(|_| {
-            format!(
-                "Could not download {name}. Its site can't be reached, or doesn't let other \
-                 sites read its files (CORS). Download it yourself, then open the file here."
-            )
-        })?;
+pub fn show_link(url: &str, others: bool) {
+    let Some(page) = page() else {
+        return;
+    };
+    let mut links = written(&page);
+    let is_it = |link: &String| resolved(link, &page).is_some_and(|link| link.url == url);
+    if links.iter().any(is_it) {
+        return;
+    }
+    if !others {
+        links.clear();
+    }
+    links.push(url.to_owned());
+    write_links(&page, &links);
+}
+
+/// The address of the page no longer links to those that `gone` tells
+#[cfg(target_arch = "wasm32")]
+pub fn drop_links(gone: impl Fn(&str) -> bool) {
+    let Some(page) = page() else {
+        return;
+    };
+    let mut links = written(&page);
+    let before = links.len();
+    links.retain(|link| !resolved(link, &page).is_some_and(|link| gone(&link.url)));
+    if links.len() < before {
+        write_links(&page, &links);
+    }
+}
+
+/// Why a linked log couldn't be downloaded
+#[cfg(target_arch = "wasm32")]
+enum NoDownload {
+    /// The browser doesn't tell a site that is down from one that keeps its files from the pages
+    /// of other sites
+    Site,
+    Status(u16),
+}
+
+#[cfg(target_arch = "wasm32")]
+impl std::fmt::Display for NoDownload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NoDownload::Site => f.write_str(
+                "its site can't be reached, or doesn't let other sites read its files (CORS)",
+            ),
+            NoDownload::Status(status) => write!(f, "its site answered with the error {status}"),
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn fetch(link: Link) -> Result<Source, NoDownload> {
+    let response = ehttp::fetch_async(ehttp::Request::get(&link.url)).await;
+    let response = response.map_err(|_| NoDownload::Site)?;
     if !response.ok {
-        return Err(format!(
-            "Could not download {name}: its site answered with the error {}.",
-            response.status
-        ));
+        return Err(NoDownload::Status(response.status));
     }
     Ok(Source {
-        name,
+        name: link.name,
         bytes: response.bytes,
+    })
+}
+
+/// Downloads a linked log
+#[cfg(target_arch = "wasm32")]
+pub async fn download(link: Link) -> Result<Source, String> {
+    let name = link.name.clone();
+    fetch(link).await.map_err(|why| {
+        let said = format!("Could not download {name}: {why}.");
+        match why {
+            NoDownload::Site => {
+                format!("{said} Download it yourself, then open the file here.")
+            }
+            NoDownload::Status(_) => said,
+        }
     })
 }
 

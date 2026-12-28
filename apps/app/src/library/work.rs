@@ -2,10 +2,10 @@
 //! with its progress, and a way to stop it.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use dronerefly_flight_log::Source;
-use dronerefly_library::{Added, FlightState, LibraryError, NewFlight};
+use dronerefly_library::{Added, FlightRow, FlightState, LibraryError, NewFlight};
 
 use super::shelf::Handle;
 use crate::platform::files::{self, Given};
@@ -14,6 +14,10 @@ use crate::platform::files::{self, Given};
 pub struct Progress {
     done: AtomicUsize,
     total: AtomicUsize,
+    /// How many flights the library has more, for its list to show them as they come
+    more: AtomicUsize,
+    /// The first of them that can play
+    first: OnceLock<FlightRow>,
     /// The file it is at
     file: Mutex<String>,
     stop: AtomicBool,
@@ -25,6 +29,8 @@ impl Progress {
         Arc::new(Progress {
             done: AtomicUsize::new(0),
             total: AtomicUsize::new(0),
+            more: AtomicUsize::new(0),
+            first: OnceLock::new(),
             file: Mutex::default(),
             stop: AtomicBool::new(false),
             ctx: ctx.clone(),
@@ -50,6 +56,19 @@ impl Progress {
         (count(&self.done), count(&self.total), file.clone())
     }
 
+    fn one_more(&self) {
+        self.more.fetch_add(1, Ordering::Relaxed);
+        self.ctx.request_repaint();
+    }
+
+    pub fn more(&self) -> usize {
+        self.more.load(Ordering::Relaxed)
+    }
+
+    pub fn first(&self) -> Option<&FlightRow> {
+        self.first.get()
+    }
+
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
@@ -66,6 +85,8 @@ pub struct Report {
     pub library: String,
     /// The ids of all the flights of these logs
     pub flights: Vec<String>,
+    /// The addresses of those that come from the web, and their ids
+    pub links: Vec<(String, String)>,
     pub added: usize,
     pub restored: usize,
     pub already_there: usize,
@@ -105,7 +126,13 @@ pub async fn import(
         }
         files::breathe().await;
         match file.clone().read().await {
-            Ok(source) => add(&handle, file, source, &mut report).await,
+            Ok(source) => {
+                let before = report.flights.len();
+                add(&handle, file, source, &mut report, &progress).await;
+                if report.flights.len() > before {
+                    progress.one_more();
+                }
+            }
             Err(error) => report.refused.push((name, error)),
         }
         if report.ended.is_some() {
@@ -115,7 +142,13 @@ pub async fn import(
     report
 }
 
-async fn add(handle: &Handle, file: &Given, source: Source, report: &mut Report) {
+async fn add(
+    handle: &Handle,
+    file: &Given,
+    source: Source,
+    report: &mut Report,
+    progress: &Progress,
+) {
     let name = source.name.clone();
     match handle
         .library
@@ -125,6 +158,12 @@ async fn add(handle: &Handle, file: &Given, source: Source, report: &mut Report)
         Ok(added) => {
             let row = added.row();
             report.flights.push(row.id.clone());
+            if row.state == FlightState::Ready {
+                progress.first.get_or_init(|| row.clone());
+            }
+            if let Some(link) = file.link() {
+                report.links.push((link.to_owned(), row.id.clone()));
+            }
             match (&added, row.state) {
                 (Added::AlreadyThere(_), _) => report.already_there += 1,
                 (_, FlightState::Waiting) => report.waiting.push(name),

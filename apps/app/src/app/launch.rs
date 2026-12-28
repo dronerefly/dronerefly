@@ -200,7 +200,7 @@ pub fn libraries(ctx: &egui::Context, kept: impl FnOnce() -> Kept) -> Libraries 
             seen: None,
         };
         let alone = var_os("VIEWER_LIBRARY_PLAY").is_some_and(|how| how == "alone");
-        libraries.kept.column_hidden = alone;
+        libraries.column = alone.then_some(false);
         libraries.kept.view = match var_os("VIEWER_LIBRARY_VIEW") {
             Some(view) if view == "overview" => LibraryView::Overview,
             Some(view) if view == "map" => LibraryView::Map,

@@ -15,8 +15,6 @@ use super::{Asked, Libraries};
 pub struct Kept {
     pub places: Vec<Place>,
     pub current: usize,
-    /// The flight has the whole window: the flights aren't beside it
-    pub column_hidden: bool,
     pub widths: Widths,
     pub view: LibraryView,
     /// The map of the flights is aerial imagery

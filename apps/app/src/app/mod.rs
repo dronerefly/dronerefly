@@ -119,6 +119,9 @@ pub struct ViewerApp {
     pub activity: Option<String>,
     /// The log being opened, shown over the empty state or in the top bar
     pub loading: Option<Loading>,
+    /// The logs that the address of the page links to were opened
+    #[cfg(target_arch = "wasm32")]
+    links_opened: bool,
     /// A flight that was read before its place slid in
     read: Option<Done>,
     /// The id of the last load: a load cancelled or replaced is let finish, and its end ignored
@@ -211,6 +214,8 @@ impl ViewerApp {
             playing: library::Playing::default(),
             activity: None,
             loading: None,
+            #[cfg(target_arch = "wasm32")]
+            links_opened: false,
             read: None,
             loads: 0,
             key: KeyState::Loading,
@@ -247,8 +252,6 @@ impl ViewerApp {
                 .spawn(async { Done::KeyLoaded(key::load_from_environment().await) });
             return app;
         }
-        #[cfg(target_arch = "wasm32")]
-        app.open_linked();
         // Asked without a key of the user's
         if !key::OWN {
             app.give_key(Some(app.keychains.clone()));
@@ -342,16 +345,6 @@ impl ViewerApp {
         if let Some(source) = self.waiting.take() {
             self.open(source);
             self.at_step("Fetching the keys of the log");
-        }
-    }
-
-    /// Opens the log of the page's `?url=`, if any
-    #[cfg(target_arch = "wasm32")]
-    fn open_linked(&mut self) {
-        match files::linked() {
-            Some(Ok(link)) => self.open_link(link),
-            Some(Err(error)) => self.open_failed = Some(Failed::Other(error)),
-            None => {}
         }
     }
 
@@ -525,7 +518,7 @@ impl ViewerApp {
         match opened {
             Ok(flights::Opened::Flight(flight)) => {
                 #[cfg(target_arch = "wasm32")]
-                files::show_link(link.as_deref());
+                self.show_link(link.as_deref(), origin.as_ref());
                 self.content.viewer.open(flight);
                 self.flight_name = Some(source.name.clone());
                 self.plays(source, origin);
@@ -884,6 +877,11 @@ impl eframe::App for ViewerApp {
 
     #[profiling::function]
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // The size of the window isn't known before: a phone only plays one
+        #[cfg(target_arch = "wasm32")]
+        if !std::mem::replace(&mut self.links_opened, true) {
+            self.open_linked();
+        }
         // Why this frame was drawn: what asked for it in the last one
         #[cfg(feature = "profile")]
         {

@@ -1,3 +1,7 @@
+# The relay beside the app writes there as it runs: the page would be built and loaded again
+[watch]
+ignore = ["**/cloudflare/**"]
+
 # The DJI API refuses the pages of other sites: the web build asks /dji-api/keychains on its own
 # server. Here, the relay of cloudflare/, run beside by `cargo xtask web`.
 [[proxy]]

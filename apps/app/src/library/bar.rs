@@ -336,9 +336,9 @@ fn back_tip(ctx: &egui::Context) -> String {
 
 /// Before the tabs of the player: shows or hides the flights beside it
 pub fn column_button(libraries: &Libraries, ui: &mut Ui) -> Option<Action> {
-    let tip = match libraries.kept.column_hidden {
-        true => "Show the flights",
-        false => "Hide the flights",
+    let tip = match libraries.has_column() {
+        true => "Hide the flights",
+        false => "Show the flights",
     };
     let clicked = widgets::compact_icon_button(ui, Icon::Sidebar, tip).clicked();
     let (line, _) = ui.allocate_exact_size(Vec2::new(9.0, 16.0), Sense::hover());

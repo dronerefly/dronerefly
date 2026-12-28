@@ -186,7 +186,8 @@ pub struct Workspace {
     id: WorkspaceId,
     name: String,
     pub tabs: Vec<Tab>,
-    /// The index of the open tab
+    /// The index of the open tab: the first one at each launch
+    #[serde(skip)]
     pub active: usize,
     /// The tabs one of the user's started with, to reset it
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
