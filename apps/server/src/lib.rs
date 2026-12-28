@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use axum::Router;
+use dronerefly_library::making::fold;
 use dronerefly_library::{Library, LibraryError, LibraryInfo};
 use dronerefly_library_local::{is_library, LocalLibrary, Opening, StoredLibrary};
 use tokio::sync::Semaphore;
@@ -256,7 +257,7 @@ impl Server {
         let infos = libraries.values();
         let infos = infos.filter_map(|library| pollster::block_on(library.library().info()).ok());
         let mut infos: Vec<_> = infos.collect();
-        infos.sort_by_key(|library| library.name.to_lowercase());
+        infos.sort_by_key(|library| fold(&library.name));
         infos
     }
 

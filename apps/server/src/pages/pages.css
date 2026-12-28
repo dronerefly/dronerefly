@@ -129,7 +129,7 @@ a.row:hover { background: var(--wash); }
 .choice input { width: 16px; height: 16px; margin: 3px 0 0; accent-color: var(--accent); flex: none; }
 .choice .weak { display: block; }
 .choice b { display: block; font-weight: 500; }
-.ends { display: flex; justify-content: end; gap: 8px; margin-top: 4px; }
+.ends { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; margin-top: 4px; }
 .danger { color: var(--error); }
 
 /* Before being in: signing in, an invitation */

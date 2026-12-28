@@ -1,6 +1,7 @@
 //! The libraries, for their members, and what their owners change in them.
 
 use maud::{html, Html};
+use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 
 use super::shell::{
     choices, count, day, dialog, ends, face, frame, hidden, icon, number, role_form, sure, At,
@@ -29,9 +30,47 @@ pub fn a(role: Role) -> String {
     format!("{article} {}", role.name())
 }
 
-/// A page with a link to pass on, shown this once
-pub fn link(visit: &Visit, me: &Me, at: At, path: &str, how: &str, back: &str) -> Shown {
+/// Who an invitation is for
+pub fn guest() -> Html {
+    html! {
+        label.field {
+            "Who is it for?"
+            input name="guest" required maxlength="254" autocomplete="off"
+                placeholder="A name or an email";
+            small { "To tell the links apart. A name is offered to them as that of their account." }
+        }
+    }
+}
+
+/// An address to write to, if it looks like one
+pub fn email(guest: &str) -> Option<(&str, &str)> {
+    let (user, host) = guest.split_once('@')?;
+    let odd = |c: char| c.is_whitespace() || c.is_control() || "@,;<>\"".contains(c);
+    (!user.is_empty() && host.contains('.') && !guest.replacen('@', "", 1).contains(odd))
+        .then_some((user, host))
+}
+
+/// What opens an email that is written already, for the user to send
+fn write_to(guest: &str, subject: &str, body: &str) -> String {
+    let code = |text: &str| utf8_percent_encode(text, NON_ALPHANUMERIC).to_string();
+    let to = email(guest).map(|(user, host)| format!("{}@{}", code(user), code(host)));
+    let (to, subject, body) = (to.unwrap_or_default(), code(subject), code(body));
+    format!("mailto:{to}?subject={subject}&body={body}")
+}
+
+/// A page with a link to pass on, shown this once. `mail` makes the address that opens an email,
+/// from the link.
+pub fn link(
+    visit: &Visit,
+    me: &Me,
+    at: At,
+    path: &str,
+    how: &str,
+    back: &str,
+    mail: Option<&dyn Fn(&str) -> String>,
+) -> Shown {
     let link = format!("{}{path}", visit.origin());
+    let mail = mail.map(|mail| mail(&link));
     let head = Head {
         at,
         title: "Send this link",
@@ -45,6 +84,7 @@ pub fn link(visit: &Visit, me: &Me, at: At, path: &str, how: &str, back: &str) -
             p.weak { "It works once, and isn't shown again." }
             div.ends {
                 a.button.quiet href=(back) { "Done" }
+                @if let Some(mail) = mail { a.button href=(mail) { "Write an email" } }
                 button.button.main type="button" data-copy="link" {
                     (icon(Icon::Copy)) span { "Copy the link" }
                 }
@@ -214,9 +254,10 @@ fn tab(visit: &Visit, me: &Me, library: &LibraryInfo, tab: Tab, body: Html) -> S
         },
     };
     let invite = html! {
-        p.weak { "Choose what they can do. You get a link to send them, good for 7 days." }
+        p.weak { "You get a link to send them, good for 7 days." }
         form method="post" action=(to) {
             (hidden(&[("action", "invite")]))
+            (guest())
             (choices(Role::Contributor))
             (ends("invite", html! { button.button.main { "Make the link" } }))
         }
@@ -346,8 +387,10 @@ pub fn invitations(visit: &Visit) -> Shown {
                         span.who {
                             span.face { (icon(Icon::Person)) }
                             span {
-                                b { "For " (a(one.role)) }
-                                span.weak { "Good until " (day(one.expires_at)) }
+                                b { (one.guest.as_deref().unwrap_or("Someone")) }
+                                span.weak {
+                                    "Will be " (a(one.role)) ", good until " (day(one.expires_at))
+                                }
                             }
                         }
                         form method="post" action={ "/manage/libraries/" (library.id) } {
@@ -456,8 +499,40 @@ pub fn invite(
     back: &str,
 ) -> Shown {
     let accounts = &visit.server.accounts;
-    let token = accounts.invite(&me.account.id, &library.id, role)?;
+    let guest = visit.field("guest").trim();
+    let token = accounts.invite(&me.account.id, &library.id, role, guest)?;
     let (name, role) = (&library.name, a(role));
-    let how = format!("It lets one person join {name} as {role}, within 7 days.");
-    link(visit, me, at, &format!("/invite/{token}"), &how, back)
+    let how = format!("It is for {guest}, who will join {name} as {role}, within 7 days.");
+    let mail = |link: &str| {
+        let body = format!(
+            "Hello,\r\n\r\nHere is a link to join {name}, where we share our drone flights:\r\n\
+             \r\n{link}\r\n\r\nIt works once, within 7 days.\r\n\r\n{}\r\n",
+            me.account.name
+        );
+        write_to(guest, &format!("Join {name}"), &body)
+    };
+    let path = format!("/invite/{token}");
+    link(visit, me, at, &path, &how, back, Some(&mail))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_email_is_written_to_an_address_alone() {
+        assert_eq!(
+            write_to("paul@club.example", "Join A & B", "Hi,\r\nyes"),
+            "mailto:paul@club%2Eexample?subject=Join%20A%20%26%20B&body=Hi%2C%0D%0Ayes"
+        );
+        for name in [
+            "Paul",
+            "Paul @ club.example",
+            "a@b",
+            "@club.example",
+            "a@b.c,d@e.f",
+        ] {
+            assert!(write_to(name, "", "").starts_with("mailto:?"), "{name}");
+        }
+    }
 }

@@ -4,7 +4,7 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use maud::{html, Html};
 
-use super::libraries::{a, lets_you, make};
+use super::libraries::{a, guest, lets_you, make};
 use super::shell::{card, choices, hidden, icon, problem, Icon};
 use super::{go, local, sign_in_then, wait, Shown, Stop, Visit, HOME};
 use crate::accounts::{
@@ -74,12 +74,13 @@ fn browser(agent: &str) -> String {
 }
 
 /// The name and the password of a new account
-fn new_account(visit: &Visit) -> Html {
+fn new_account(visit: &Visit, suggested: &str) -> Html {
+    let typed = visit.field("name");
     html! {
         label.field {
             "Your name"
             input name="name" autocomplete="username" required maxlength="64"
-                value=(visit.field("name"));
+                value=(if typed.is_empty() { suggested } else { typed });
             small { "As the others will see it" }
         }
         (new_password("Password"))
@@ -134,7 +135,7 @@ fn setup_form(visit: &Visit, why: Option<&str>) -> Html {
                 input name="code" autocomplete="off" required value=(visit.field("code"));
                 small { "Written in the log of the server when it started" }
             }
-            (new_account(visit))
+            (new_account(visit, ""))
             button.button.main.wide { "Continue" }
         }
     }
@@ -226,9 +227,10 @@ pub fn first_invite(visit: &Visit) -> Shown {
     let to = format!("/manage/libraries/{id}");
     let body = html! {
         (step(3))
-        p.weak { "Choose what they can do in " (library.name) ". You get a link to send them." }
+        p.weak { "They will share the flights of " (library.name) ". You get a link to send them." }
         form method="post" action=(to) {
             (hidden(&[("action", "invite"), ("next", HOME)]))
+            (guest())
             (choices(Role::Contributor))
             button.button.main.wide { "Make the link" }
             a.button.quiet.wide href=(HOME) { "Not now" }
@@ -302,9 +304,17 @@ pub fn means(role: Role) -> &'static str {
 
 fn invite_form(visit: &Visit, why: Option<&str>) -> Shown {
     let link = visit.server.accounts.link(visit.part("token"))?;
-    let Some(Link::Invite { library, role, by }) = link else {
+    let Some(Link::Invite {
+        library,
+        role,
+        by,
+        guest,
+    }) = link
+    else {
         return Err(Stop::Told(LINK_OVER.into()));
     };
+    // The others see the name of an account: an email isn't offered as one
+    let name = guest.filter(|guest| !guest.contains('@') && name(guest).is_ok());
     let me = visit.known()?.map(|(me, _)| me);
     let had = match &me {
         Some(me) => visit.server.accounts.role(&library, &me.id)?,
@@ -340,7 +350,7 @@ fn invite_form(visit: &Visit, why: Option<&str>) -> Shown {
             },
             None => {
                 form method="post" {
-                    (new_account(visit))
+                    (new_account(visit, name.as_deref().unwrap_or_default()))
                     button.button.main.wide { "Join" }
                 }
                 p.weak.under { "Already have an account here? " a href=(sign_in_then(&visit.address)) { "Sign in" } }

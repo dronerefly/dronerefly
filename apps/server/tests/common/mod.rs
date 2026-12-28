@@ -82,7 +82,8 @@ pub fn start(people: &[(&str, [Option<Role>; 2])], settings: Settings) -> Runnin
     };
     sign_in(root.clone());
     for (name, roles) in people {
-        let link = accounts.invite(&root.id, &ids[0], Role::Reader).unwrap();
+        let link = accounts.invite(&root.id, &ids[0], Role::Reader, name);
+        let link = link.unwrap();
         let account = accounts.accept(&link, Guest::New(&new(name))).unwrap();
         for (id, role) in ids.iter().zip(roles) {
             accounts.set_role(id, &account.id, *role).unwrap();

@@ -6,6 +6,7 @@ use dronerefly_flight_views::internal::{
     shortcut_tip, theme,
     widgets::{self, Kind},
 };
+use dronerefly_library::making::fold;
 use egui::{CornerRadius, Margin, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
 
 use super::places::{Place, Server};
@@ -226,17 +227,8 @@ fn places(libraries: &Libraries, ui: &mut Ui) -> Option<Action> {
     ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
     let mut action = None;
     let servers = &libraries.kept.servers;
-    let mut all: Vec<(Option<&Server>, usize, &Place)> = (libraries.kept.places.iter())
-        .enumerate()
-        .map(|(index, place)| (libraries.server_of(place), index, place))
-        .collect();
-    // This computer first, then each server
-    all.sort_by_key(|(server, ..)| match server {
-        None => 0,
-        Some(server) => 1 + (servers.iter().position(|one| one == *server)).unwrap_or_default(),
-    });
     let mut under = None;
-    for (server, index, place) in all {
+    for (server, index, place) in in_order(libraries) {
         if !servers.is_empty() && under != Some(server) {
             if under.is_some() {
                 separator(ui);
@@ -267,6 +259,21 @@ fn places(libraries: &Libraries, ui: &mut Ui) -> Option<Action> {
         }
     }
     action
+}
+
+/// The libraries by their names, with their server and their place in the list: those of this
+/// computer first, then those of each server
+pub(super) fn in_order(libraries: &Libraries) -> Vec<(Option<&Server>, usize, &Place)> {
+    let servers = &libraries.kept.servers;
+    let mut all: Vec<_> = (libraries.kept.places.iter())
+        .enumerate()
+        .map(|(index, place)| (libraries.server_of(place), index, place))
+        .collect();
+    all.sort_by_cached_key(|(server, _, place)| {
+        let server = server.map(|server| servers.iter().position(|one| one == server));
+        (server, fold(&place.name))
+    });
+    all
 }
 
 /// Between the parts of the menu

@@ -2,7 +2,7 @@
 
 use maud::{html, Html};
 
-use super::libraries::{a, invite, link};
+use super::libraries::{a, guest, invite, link};
 use super::shell::{
     ago, choices, dialog, ends, face, frame, hidden, icon, role_form, sure, At, Head, Icon,
 };
@@ -50,8 +50,9 @@ pub fn all(visit: &Visit) -> Shown {
         },
     };
     let form = html! {
-        p.weak { "Choose where, and what they can do. You get a link to send them, good for 7 days." }
+        p.weak { "You get a link to send them, good for 7 days." }
         form method="post" {
+            (guest())
             label.field {
                 "Library"
                 select name="library" {
@@ -119,6 +120,7 @@ pub fn one(visit: &Visit) -> Shown {
     let roles = accounts.libraries_of(&account.id)?;
     let libraries = visit.server.library_infos();
     let seen = accounts.last_seen()?.remove(&account.id);
+    let invited = accounts.invited(&account.id)?;
     let head = Head {
         at: At::People,
         title: &account.name,
@@ -130,6 +132,9 @@ pub fn one(visit: &Visit) -> Shown {
                     None => "Signed out",
                 }
                 " " (tags(&account, own))
+            }
+            @if let Some((guest, by)) = &invited {
+                p { "Invited as " (guest) " by " (by) }
             }
         },
         actions: html! {},
@@ -302,7 +307,7 @@ pub fn change(visit: &Visit) -> Shown {
             let token = accounts.reset_password(Some(&me.account.id), id)?;
             let how = format!("It lets {name} choose a new password, within a day.");
             let path = format!("/password/{token}");
-            return link(visit, &me, At::People, &path, &how, &back);
+            return link(visit, &me, At::People, &path, &how, &back, None);
         }
         _ => return Err(Stop::NotThere),
     };

@@ -159,13 +159,29 @@ fn a_server_goes_from_nothing_to_two_people_in_a_library() {
         .remove(0)
         .0;
     let page = format!("/manage/libraries/{library}");
-    let invited = anna.send(&page, &[("action", "invite"), ("role", "contributor")]);
+    let invite = |guest| {
+        let form = [
+            ("action", "invite"),
+            ("role", "contributor"),
+            ("guest", guest),
+        ];
+        anna.send(&page, &form)
+    };
+    assert_eq!(invite(" ").status, 400);
+    let mailed = invite("ben@club.example");
+    assert!(mailed.text.contains("mailto:ben@club%2Eexample?"));
+    let nameless = Browser::new(&running).get(mailed.link()).text;
+    assert!(!nameless.contains("ben@club") && !nameless.contains("club.example"));
+    let invited = invite("Ben <of> the club");
+    let waiting = anna.get(&format!("{page}/invitations")).text;
+    assert!(waiting.contains("Ben &lt;of&gt; the club") && waiting.contains("ben@club.example"));
     let link = invited.link().to_owned();
     // Looked at by the one who made it, it stays good
     assert!(!anna.get(&link).text.contains("Join as"));
     let ben = Browser::new(&running);
     let shown = ben.get(&link).text;
     assert!(shown.contains("Join Vols du club") && shown.contains("contributor"));
+    assert!(shown.contains("value=\"Ben &lt;of&gt; the club\""));
     // A name that is taken leaves the link as it was
     let taken = ben.send(&link, &[("name", "anna"), ("password", PASSWORD)]);
     assert!(taken.status == 400 && taken.text.contains("taken"));
@@ -174,6 +190,9 @@ fn a_server_goes_from_nothing_to_two_people_in_a_library() {
     assert!(ben.get("/manage/account").text.contains("Contributor"));
     assert_eq!(eve.get(&link).status, 400);
     assert!(anna.get(&page).text.contains("Ben"));
+    let person = running.server.accounts.by_name("ben").unwrap().unwrap().0;
+    let person = anna.get(&format!("/manage/people/{}", person.id)).text;
+    assert!(person.contains("Invited as Ben &lt;of&gt; the club by Anna"));
 
     // Then signs out, and in again
     let cookie = ben.cookie.borrow().clone();
@@ -295,7 +314,7 @@ fn an_invitation_given_to_the_app_ends_signed_in() {
     let running = start(&[("anna", [Some(Role::Owner), None])], Settings::default());
     let library = running.library("anna");
     let accounts = &running.server.accounts;
-    let link = accounts.invite(running.id("anna"), library.id(), Role::Reader);
+    let link = accounts.invite(running.id("anna"), library.id(), Role::Reader, "Ben");
     let link = format!("{}/invite/{}", running.address, link.unwrap());
     let (app, invitation) = Remote::find(&link).unwrap();
     let signing_in =
@@ -390,7 +409,10 @@ fn forms(running: &Running) -> Vec<Form> {
     };
     vec![
         library("rename", vec![("name", text("Renamed"))]),
-        library("invite", vec![("role", text("reader"))]),
+        library(
+            "invite",
+            vec![("role", text("reader")), ("guest", text("Eve"))],
+        ),
         library("cancel", vec![("key", text("none"))]),
         library(
             "role",
@@ -416,6 +438,7 @@ fn forms(running: &Running) -> Vec<Form> {
             vec![
                 ("library", library_of(running, "owner")),
                 ("role", text("reader")),
+                ("guest", text("Eve")),
             ],
             &["root"],
         ),
@@ -989,4 +1012,21 @@ fn the_app_has_keychains_with_the_key_of_the_server() {
     for theirs in ["origin", "cookie", "dronerefly_session"] {
         assert!(!asked.contains(theirs), "{asked}");
     }
+}
+
+#[test]
+fn libraries_come_by_their_names() {
+    let running = start(&[], Settings::default());
+    let root = running.id("root");
+    for name in ["Zoo", "École", "alps"] {
+        let id = running.server.create_library(name).unwrap();
+        let accounts = &running.server.accounts;
+        accounts.set_role(&id, root, Some(Role::Owner)).unwrap();
+    }
+    let offered = block_on(running.remote(Some(running.token("root"))).libraries()).unwrap();
+    let names = offered.libraries.iter().map(|one| one.info.name.as_str());
+    assert_eq!(names.collect::<Vec<_>>(), ["alps", "École", "Zoo"]);
+    let page = Browser::of(&running, "root").get("/manage/libraries").text;
+    let at = |name: &str| page.find(name).unwrap();
+    assert!(at("alps") < at("École") && at("École") < at("Zoo"));
 }

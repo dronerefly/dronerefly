@@ -20,9 +20,15 @@ const SETTINGS: &str = "CREATE TABLE settings (
     name         TEXT    PRIMARY KEY,
     value        TEXT    NOT NULL
 ) WITHOUT ROWID;";
+/// Who an invitation is for, as the one who made it wrote it, and what is kept of it once used
+const GUESTS: &str = "ALTER TABLE links ADD COLUMN guest TEXT;
+ALTER TABLE accounts ADD COLUMN invited_as TEXT;
+ALTER TABLE accounts ADD COLUMN invited_by TEXT;";
 
+/// What came to the tables of [`SCHEMA`] since, each a version
+const CHANGES: [&str; 2] = [SETTINGS, GUESTS];
 /// Version of the tables, the `user_version` of the database
-const VERSION: i64 = 2;
+const VERSION: i64 = 1 + CHANGES.len() as i64;
 
 const HOUR: i64 = 3600 * 1000;
 const DAY: i64 = 24 * HOUR;
@@ -35,6 +41,8 @@ pub const MIN_PASSWORD: usize = 10;
 /// More would be work for the server, and no safer
 const MAX_PASSWORD: usize = 256;
 const MAX_NAME: usize = 64;
+/// An email may be long
+const MAX_GUEST: usize = 254;
 
 /// Why something wasn't done, to be shown
 #[derive(Debug, Clone, PartialEq)]
@@ -171,6 +179,8 @@ pub enum Link {
         role: Role,
         /// The name of who made it
         by: Option<String>,
+        /// Who it is for
+        guest: Option<String>,
     },
     /// A new password for this account
     Password { account: Account },
@@ -181,6 +191,8 @@ pub enum Link {
 pub struct Invitation {
     /// The hash of its token
     pub key: String,
+    /// Who it is for: none in those made before they told it
+    pub guest: Option<String>,
     pub role: Role,
     pub expires_at: Timestamp,
 }
@@ -220,13 +232,16 @@ impl Accounts {
         db.pragma_update(None, "foreign_keys", true)?;
         match db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? {
             VERSION => {}
-            0 => db.execute_batch(&format!(
-                "BEGIN IMMEDIATE;\n{SCHEMA}\n{SETTINGS}\nPRAGMA user_version = {VERSION};\nCOMMIT;"
-            ))?,
-            // Before there were settings
-            1 => db.execute_batch(&format!(
-                "BEGIN IMMEDIATE;\n{SETTINGS}\nPRAGMA user_version = {VERSION};\nCOMMIT;"
-            ))?,
+            old @ 0..VERSION => {
+                let (first, changes) = match old {
+                    0 => (SCHEMA, &CHANGES[..]),
+                    old => ("", &CHANGES[old as usize - 1..]),
+                };
+                let changes = changes.join("\n");
+                db.execute_batch(&format!(
+                    "BEGIN IMMEDIATE;\n{first}\n{changes}\nPRAGMA user_version = {VERSION};\nCOMMIT;"
+                ))?;
+            }
             _ => {
                 let newer = "server.db was made by a newer version of the server";
                 return Err(Refusal::Failed(newer.into()));
@@ -528,19 +543,26 @@ impl Accounts {
     // Links
 
     /// Makes an invitation, and gives the token of its link
-    pub fn invite(&self, by: &str, library: &str, role: Role) -> Result<String> {
+    pub fn invite(&self, by: &str, library: &str, role: Role, guest: &str) -> Result<String> {
+        let guest = words(guest);
+        match guest.chars().count() {
+            0 => return Refusal::told("Say who the invitation is for."),
+            count if count > MAX_GUEST => return Refusal::told("This is too long."),
+            _ => {}
+        }
         let token = secret::token();
         self.change(|tx| {
             forget_old_links(tx)?;
             tx.execute(
-                "INSERT INTO links (token, kind, made_by, library, role, expires_at)
-                 VALUES (?1, 'invite', ?2, ?3, ?4, ?5)",
+                "INSERT INTO links (token, kind, made_by, library, role, expires_at, guest)
+                 VALUES (?1, 'invite', ?2, ?3, ?4, ?5, ?6)",
                 params![
                     secret::hash(&token),
                     by,
                     library,
                     role.name(),
-                    now() + INVITATION
+                    now() + INVITATION,
+                    guest,
                 ],
             )?;
             Ok(())
@@ -551,7 +573,7 @@ impl Accounts {
     pub fn invitations(&self, library: &str) -> Result<Vec<Invitation>> {
         let db = self.db();
         let mut links = db.prepare(
-            "SELECT token, role, expires_at FROM links
+            "SELECT token, role, expires_at, guest FROM links
              WHERE kind = 'invite' AND library = ?1 AND expires_at > ?2 ORDER BY expires_at",
         )?;
         let links = links.query_map(params![library, now()], |row| {
@@ -559,6 +581,7 @@ impl Accounts {
                 key: row.get(0)?,
                 role: role(row, 1)?,
                 expires_at: date(row.get(2)?),
+                guest: row.get(3)?,
             })
         })?;
         Ok(links.collect::<Result<_, _>>()?)
@@ -597,11 +620,26 @@ impl Accounts {
     /// Makes the account of a guest, or gives their role to one there is
     pub fn accept(&self, token: &str, guest: Guest) -> Result<Account> {
         self.change(|tx| {
-            let Link::Invite { library, role, .. } = take_link(tx, token)? else {
+            let link = take_link(tx, token)?;
+            let Link::Invite {
+                library,
+                role,
+                by,
+                guest: invited_as,
+            } = link
+            else {
                 return Refusal::told(LINK_OVER);
             };
             let account = match guest {
-                Guest::New(new) => insert(tx, new, false)?,
+                Guest::New(new) => {
+                    let account = insert(tx, new, false)?;
+                    // The name of who invited, which stays when they go
+                    tx.execute(
+                        "UPDATE accounts SET invited_as = ?2, invited_by = ?3 WHERE id = ?1",
+                        params![account.id, invited_as, by],
+                    )?;
+                    account
+                }
                 Guest::Known(id) => account_of(tx, id)?
                     .ok_or_else(|| Refusal::Told("This account isn't there any more.".into()))?,
             };
@@ -615,6 +653,15 @@ impl Accounts {
             )?;
             Ok(account)
         })
+    }
+
+    /// As whom someone was invited, and by whom
+    pub fn invited(&self, account: &str) -> Result<Option<(String, String)>> {
+        let invited = "SELECT invited_as, invited_by FROM accounts
+             WHERE id = ?1 AND invited_as IS NOT NULL AND invited_by IS NOT NULL";
+        let db = self.db();
+        let invited = db.query_row(invited, [account], |row| Ok((row.get(0)?, row.get(1)?)));
+        Ok(invited.optional()?)
     }
 
     /// Chooses a password by a link, which signs out all devices
@@ -661,9 +708,14 @@ fn insert(tx: &Transaction, new: &NewAccount, admin: bool) -> Result<Account> {
     }
 }
 
+/// What someone typed, on one line
+fn words(typed: &str) -> String {
+    typed.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The name of an account, as it is kept
 pub fn name(name: &str) -> Result<String> {
-    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = words(name);
     match name.chars().count() {
         0 => Refusal::told("Choose a name."),
         count if count > MAX_NAME => Refusal::told("This name is too long."),
@@ -731,7 +783,7 @@ fn role(row: &Row, column: usize) -> rusqlite::Result<Role> {
 /// gives nothing.
 fn link_of(db: &Connection, key: &str) -> Result<Option<Link>> {
     let found = db.query_row(
-        "SELECT l.account, l.library, l.role, a.name FROM links l
+        "SELECT l.account, l.library, l.role, a.name, l.guest FROM links l
          LEFT JOIN accounts a ON a.id = l.made_by
          LEFT JOIN members m ON m.library = l.library AND m.account = l.made_by
          WHERE l.token = ?1 AND l.expires_at > ?2 AND (
@@ -744,15 +796,21 @@ fn link_of(db: &Connection, key: &str) -> Result<Option<Link>> {
             let library: Option<String> = row.get(1)?;
             let role: Option<String> = row.get(2)?;
             let by: Option<String> = row.get(3)?;
-            Ok((account, library, role, by))
+            let guest: Option<String> = row.get(4)?;
+            Ok((account, library, role, by, guest))
         },
     );
     Ok(match found.optional()? {
         Some((Some(account), ..)) => {
             account_of(db, &account)?.map(|account| Link::Password { account })
         }
-        Some((None, Some(library), Some(role), by)) => {
-            Role::of(&role).map(|role| Link::Invite { library, role, by })
+        Some((None, Some(library), Some(role), by, guest)) => {
+            Role::of(&role).map(|role| Link::Invite {
+                library,
+                role,
+                by,
+                guest,
+            })
         }
         _ => None,
     })
@@ -810,6 +868,46 @@ mod tests {
         assert_eq!(accounts.setting("name").unwrap(), None);
     }
 
+    #[test]
+    fn an_invitation_from_before_the_guests_still_works() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(SCHEMA).unwrap();
+        db.execute_batch(SETTINGS).unwrap();
+        let link = format!(
+            "INSERT INTO accounts VALUES ('anna', 'Anna', 'anna', '', 1, 0, 0);
+             INSERT INTO libraries VALUES ('club', 'club');
+             INSERT INTO links VALUES ('{}', 'invite', 'anna', NULL, 'club', 'reader', {});",
+            secret::hash("old"),
+            now() + DAY
+        );
+        db.execute_batch(&link).unwrap();
+        db.pragma_update(None, "user_version", 2).unwrap();
+        let accounts = Accounts::with(db).unwrap();
+        assert_eq!(accounts.invitations("club").unwrap()[0].guest, None);
+        let ben = accounts.accept("old", Guest::New(&new("Ben"))).unwrap();
+        assert_eq!(accounts.invited(&ben.id).unwrap(), None);
+    }
+
+    #[test]
+    fn one_knows_who_was_invited() {
+        let (accounts, anna) = accounts();
+        let invite = |guest: &str| accounts.invite(&anna.id, "club", Role::Reader, guest);
+        assert!(invite(" ").is_err() && invite(&"a".repeat(255)).is_err());
+        let link = invite("  Paul of\nthe club ").unwrap();
+        let waiting = accounts.invitations("club").unwrap();
+        assert_eq!(waiting[0].guest.as_deref(), Some("Paul of the club"));
+        let paul = accounts
+            .accept(&link, Guest::New(&new("Maverick")))
+            .unwrap();
+        let invited = Some(("Paul of the club".to_owned(), "Anna".to_owned()));
+        assert_eq!(accounts.invited(&paul.id).unwrap(), invited);
+        // Another invitation doesn't change where they come from
+        let link = invite("Someone").unwrap();
+        accounts.accept(&link, Guest::Known(&paul.id)).unwrap();
+        assert_eq!(accounts.invited(&paul.id).unwrap(), invited);
+        assert_eq!(accounts.invited(&anna.id).unwrap(), None);
+    }
+
     fn accounts() -> (Accounts, Account) {
         let accounts = Accounts::with(Connection::open_in_memory().unwrap()).unwrap();
         accounts.add_library("club", "club").unwrap();
@@ -822,7 +920,7 @@ mod tests {
     }
 
     fn guest(accounts: &Accounts, by: &Account, name: &str, role: Role) -> Account {
-        let link = accounts.invite(&by.id, "club", role).unwrap();
+        let link = accounts.invite(&by.id, "club", role, "A guest").unwrap();
         accounts.accept(&link, Guest::New(&new(name))).unwrap()
     }
 
@@ -846,7 +944,9 @@ mod tests {
     #[test]
     fn a_link_works_once_and_not_for_long() {
         let (accounts, anna) = accounts();
-        let link = accounts.invite(&anna.id, "club", Role::Editor).unwrap();
+        let link = accounts
+            .invite(&anna.id, "club", Role::Editor, "A guest")
+            .unwrap();
         // A name that is taken doesn't use the link up
         let taken = accounts.accept(&link, Guest::New(&new(" ANNA ")));
         assert!(matches!(taken, Err(Refusal::Told(_))));
@@ -855,7 +955,9 @@ mod tests {
         assert!(!ben.admin);
         assert!(accounts.accept(&link, Guest::New(&new("Eve"))).is_err());
 
-        let late = accounts.invite(&anna.id, "club", Role::Reader).unwrap();
+        let late = accounts
+            .invite(&anna.id, "club", Role::Reader, "A guest")
+            .unwrap();
         let password = accounts.reset_password(None, &ben.id).unwrap();
         assert_eq!(accounts.invitations("club").unwrap().len(), 1);
         wait(&accounts, NEW_PASSWORD);
@@ -868,7 +970,9 @@ mod tests {
         // One isn't the other
         let password = accounts.reset_password(None, &ben.id).unwrap();
         assert!(accounts.accept(&password, Guest::New(&new("Eve"))).is_err());
-        let invite = accounts.invite(&anna.id, "club", Role::Reader).unwrap();
+        let invite = accounts
+            .invite(&anna.id, "club", Role::Reader, "A guest")
+            .unwrap();
         assert!(accounts.choose_password(&invite, "x").is_err());
         // Another link for a password takes the place of the first
         let second = accounts.reset_password(None, &ben.id).unwrap();
@@ -880,7 +984,9 @@ mod tests {
     fn the_links_of_someone_go_with_their_rights() {
         let (accounts, anna) = accounts();
         let ben = guest(&accounts, &anna, "Ben", Role::Owner);
-        let link = accounts.invite(&ben.id, "club", Role::Owner).unwrap();
+        let link = accounts
+            .invite(&ben.id, "club", Role::Owner, "A guest")
+            .unwrap();
         accounts
             .set_role("club", &ben.id, Some(Role::Editor))
             .unwrap();
@@ -901,7 +1007,9 @@ mod tests {
         let (accounts, anna) = accounts();
         let ben = guest(&accounts, &anna, "Ben", Role::Editor);
         for (invited, then) in [(Role::Reader, Role::Editor), (Role::Owner, Role::Owner)] {
-            let link = accounts.invite(&anna.id, "club", invited).unwrap();
+            let link = accounts
+                .invite(&anna.id, "club", invited, "A guest")
+                .unwrap();
             accounts.accept(&link, Guest::Known(&ben.id)).unwrap();
             assert_eq!(accounts.role("club", &ben.id).unwrap(), Some(then));
         }

@@ -155,7 +155,7 @@ async fn libraries_of(State(server): State<Arc<Server>>, SignedIn(account): Sign
                 Err(error) => eprintln!("library {id}: {error}"),
             }
         }
-        libraries.sort_by_key(|library| library.info.name.to_lowercase());
+        libraries.sort_by_key(|library| dronerefly_library::making::fold(&library.info.name));
         let admin = account.admin;
         Ok(wire::Libraries {
             account: Some(wire::Person {

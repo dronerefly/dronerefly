@@ -452,3 +452,40 @@ fn a_phone_lists_the_flights_of_the_server() {
     let told = phone(&mut anna);
     assert!(has(&told, "Can't reach") && has(&told, &title), "{told:?}");
 }
+
+#[test]
+fn the_libraries_are_listed_by_their_names() {
+    let running = start(
+        &[("anna", [Some(Role::Owner), Some(Role::Reader)])],
+        Settings::default(),
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let ctx = ctx();
+    let mut libraries = app(&ctx, &running, "anna", folder.path());
+    let listed = |libraries: &Libraries| {
+        let all = bar::in_order(libraries).into_iter();
+        let all = all.map(|(server, index, place)| {
+            assert_eq!(libraries.kept.places[index].name, place.name);
+            (server.is_some(), place.name.clone())
+        });
+        all.collect::<Vec<_>>()
+    };
+    for (place, name) in libraries
+        .kept
+        .places
+        .iter_mut()
+        .zip(["Mine", "two", "École"])
+    {
+        place.name = name.into();
+    }
+    for name in ["zoo", "Élan", "alps"] {
+        libraries.kept.places.push(Place {
+            path: folder.path().join(name),
+            name: name.into(),
+            ..Place::default()
+        });
+    }
+    let here = ["alps", "Élan", "Mine", "zoo"].map(|name| (false, name.to_owned()));
+    let there = ["École", "two"].map(|name| (true, name.to_owned()));
+    assert_eq!(listed(&libraries), [&here[..], &there[..]].concat());
+}
