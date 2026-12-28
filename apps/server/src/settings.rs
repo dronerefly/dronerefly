@@ -29,8 +29,6 @@ pub struct Settings {
     pub web_apps: Option<Vec<String>>,
     /// Key of the DJI API, for encrypted logs that come without keychains
     pub dji_key: Option<String>,
-    /// How many logs are read at once: each may take ten times its size in memory
-    pub readings: usize,
     /// The folder of the web app, as it was built. None: the server has its pages alone.
     pub app: Option<PathBuf>,
     /// Where DJI gives keychains
@@ -44,7 +42,6 @@ impl Default for Settings {
             max_file: None,
             web_apps: None,
             dji_key: None,
-            readings: 2,
             app: None,
             dji_api: DJI_API.into(),
         }

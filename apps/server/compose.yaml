@@ -1,0 +1,13 @@
+# The server on your own network, at http://<this computer>:8080
+services:
+  dronerefly:
+    image: dronerefly-server
+    restart: unless-stopped
+    ports: ["8080:8080"]
+    volumes:
+      - ./data:/data
+      # Better on another disk
+      - ./backup:/backup
+    environment:
+      # For encrypted DJI logs. It can be given in the pages of the server instead.
+      DJI_API_KEY: ${DJI_API_KEY:-}

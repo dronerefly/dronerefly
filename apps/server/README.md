@@ -2,13 +2,51 @@
 
 Shares libraries of flights between several people, on a server of one's own. In the making. Its own address opens the web app, already on its libraries. The desktop app and app.dronerefly.com open them with “Connect to a server…”, in the menu under the name of the library. From app.dronerefly.com, the server must be reached by HTTPS.
 
+## Install it with Docker
+
+The image has the server and the web app, for Intel, AMD and ARM processors. Until it is published, build it from the root of the repository:
+
+```sh
+docker build -f apps/server/Dockerfile -t dronerefly-server .
+```
+
+Then, in a folder of its own with [`compose.yaml`](compose.yaml):
+
+```sh
+mkdir data backup
+sudo chown 65532 data backup    # on Linux: the user of the server, who has no other right
+docker compose up -d
+docker compose logs             # the code of the first start
+```
+
+Open `http://<address of the computer>:8080/setup` with that code. The accounts, the logs and all the rest are in `data`. A computer with 1 GB of memory is enough: large logs wait for their turn on the disk.
+
+**On the internet**, take [`compose.https.yaml`](compose.https.yaml) in place of it. [Caddy](https://caddyserver.com) gets the certificate of your domain, which must lead to the computer, with the ports 80 and 443 open:
+
+```sh
+echo DOMAIN=flights.example.com > .env
+echo COMPOSE_FILE=compose.https.yaml >> .env
+docker compose up -d
+```
+
+| To | |
+|---|---|
+| Back up, while it runs | `docker compose exec dronerefly dronerefly-server backup /backup` |
+| Put a backup back | `docker compose down`, move `data` away, `sudo cp -a backup data`, then `docker compose up -d` |
+| Give a new password | `docker compose exec dronerefly dronerefly-server account reset <name>` |
+| Update | Build the new image, or pull it, then `docker compose up -d` |
+
+## Run it from the sources
+
 ```sh
 cargo xtask server
 ```
 
 It builds the web app with [trunk](https://trunkrs.dev), then runs the server with it. That build is made to be fast: `cargo xtask server --release` makes the small one to give to others. The options below go after it: `cargo xtask server --data data`.
 
-The first time, it writes a code. Open `http://127.0.0.1:8080/setup` with it: three steps make the account that manages the server, the first library, and an invitation for its first member, which is a link to pass on. It tells who it is for, by a name or an email. The server sends no email itself: “Write an email” opens one in your own program.
+## Use it
+
+The first time, the server writes a code. Open `http://127.0.0.1:8080/setup` with it: three steps make the account that manages the server, the first library, and an invitation for its first member, which is a link to pass on. It tells who it is for, by a name or an email. The server sends no email itself: “Write an email” opens one in your own program.
 
 | Role | |
 |---|---|

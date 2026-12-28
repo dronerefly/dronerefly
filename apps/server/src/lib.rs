@@ -17,7 +17,6 @@ use axum::Router;
 use dronerefly_library::making::fold;
 use dronerefly_library::{Library, LibraryError, LibraryInfo};
 use dronerefly_library_local::{is_library, LocalLibrary, Opening, StoredLibrary};
-use tokio::sync::Semaphore;
 
 pub mod accounts;
 mod answer;
@@ -29,6 +28,7 @@ mod caller;
 pub mod control;
 mod oauth;
 mod pages;
+mod receiving;
 pub mod secret;
 mod settings;
 
@@ -36,6 +36,7 @@ use accounts::{Accounts, Refusal};
 use attempts::Attempts;
 use oauth::Grants;
 use pages::Notes;
+use receiving::Turns;
 use settings::{Chosen, Current};
 
 pub use settings::Settings;
@@ -50,7 +51,9 @@ pub struct Server {
     folder: PathBuf,
     opening: Opening,
     libraries: RwLock<BTreeMap<String, LocalLibrary>>,
-    readings: Arc<Semaphore>,
+    readings: Turns,
+    /// Where the logs are received
+    incoming: PathBuf,
     /// Asked to the one who makes the first account
     setup_code: String,
     attempts: Attempts,
@@ -83,6 +86,7 @@ impl Server {
         let failed =
             |error: std::io::Error| Refusal::Failed(format!("{}: {error}", folder.display()));
         std::fs::create_dir_all(&folder).map_err(failed)?;
+        let incoming = receiving::folder(data).map_err(failed)?;
         if let Some(app) = settings
             .app
             .as_ref()
@@ -97,7 +101,6 @@ impl Server {
         backup::put_back(data);
         let (app, dji_api) = (settings.app.clone(), settings.dji_api.clone());
         let accounts = accounts(data)?;
-        let readings = Arc::new(Semaphore::new(settings.readings.max(1)));
         let settings = Chosen::open(settings, &accounts)?;
         opening.readers.keychains = settings.clone();
 
@@ -129,7 +132,8 @@ impl Server {
         }
 
         Ok(Arc::new(Server {
-            readings,
+            readings: Turns::new(receiving::memory()),
+            incoming,
             settings,
             accounts,
             folder,
@@ -183,7 +187,8 @@ impl Server {
     fn read_again_in(&self, library: &StoredLibrary) -> Result<(), LibraryError> {
         for id in library.to_read_again()? {
             // Along with those being added
-            let _reading = pollster::block_on(self.readings.clone().acquire_owned());
+            let size = library.log_size(&id)?;
+            let _reading = pollster::block_on(self.readings.wait(size))?;
             match pollster::block_on(library.read_again(&id)) {
                 // Erased since, or its file is missing
                 Ok(_) | Err(LibraryError::NotFound(_)) => {}

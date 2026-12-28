@@ -286,6 +286,9 @@ fn a_file_too_large_is_refused_and_a_strange_name_kept() {
     );
     let file = block_on(library.content(&flight.id, Form::Log)).unwrap();
     assert_eq!((file.name, file.bytes), (kept, fixture(MAVIC)));
+    // Nothing is left of what was received
+    let incoming = std::fs::read_dir(running.folder().join("incoming"));
+    assert_eq!(incoming.unwrap().count(), 0);
 }
 
 #[test]

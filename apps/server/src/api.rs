@@ -12,9 +12,7 @@ use axum::routing::{get, post, put};
 use axum::Router;
 use dronerefly_flight_log::{Export, ExportFlight, Format, Log, Source};
 use dronerefly_library::wire::{self, Asked};
-use dronerefly_library::{
-    Added, FlightFile, FlightRow, FlightState, Form, Library, LibraryError, NewFlight,
-};
+use dronerefly_library::{Added, FlightFile, FlightRow, FlightState, Form, Library, LibraryError};
 use dronerefly_library_local::StoredLibrary;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -26,6 +24,7 @@ use crate::accounts::Role;
 use crate::answer::{file, json, Answer, Failure};
 use crate::caller::{refused, Member, SignedIn};
 use crate::pages::MANAGE_LIBRARIES;
+use crate::receiving::{Received, Receiving};
 use crate::{oauth, Server, BASE};
 
 /// The most bytes of a call without a file: a change of many flights
@@ -219,7 +218,7 @@ async fn content(
     };
     match kept {
         Err(Failure(LibraryError::Unsupported)) if form == Form::Refly => {
-            let _reading = server.readings.acquire().await;
+            let _reading = server.readings.wait(library.log_size(&id)?).await?;
             let made = blocking(move || flight_file(&library, &id));
             Ok(file(made.await?))
         }
@@ -325,12 +324,14 @@ async fn add(
     MayAdd(library): MayAdd,
     form: Multipart,
 ) -> Answer {
-    let flight = received(form, server.now().max_file).await?;
-    let reading = server.readings.clone().acquire_owned().await;
+    let (said, name, log) = received(form, server.now().max_file, &server.incoming).await?;
+    let reading = server.readings.wait(log.size).await?;
     let added = blocking(move || {
         // Held to the end of the reading, even if the one who asked is gone
         let _reading = reading;
-        pollster::block_on(library.add(flight))
+        let bytes = log.bytes()?;
+        drop(log);
+        pollster::block_on(library.add(said.with(Source { name, bytes })))
     });
     let added = added.await?;
     let status = match added {
@@ -358,8 +359,28 @@ async fn read(mut part: Field<'_>, max: usize) -> Result<Vec<u8>, Failure> {
     Ok(bytes)
 }
 
-/// The flight of a form, its parts in any order
-async fn received(mut form: Multipart, max: usize) -> Result<NewFlight, Failure> {
+/// A file on the disk: many may come at once, slowly
+async fn receive(
+    mut part: Field<'_>,
+    max: usize,
+    folder: &std::path::Path,
+) -> Result<Received, Failure> {
+    let mut log = Receiving::start(folder).await?;
+    while let Some(chunk) = part.chunk().await.map_err(wrong_form)? {
+        if log.size() + chunk.len() as u64 > max as u64 {
+            return Err(too_large(max));
+        }
+        log.write(&chunk).await?;
+    }
+    Ok(log.end().await?)
+}
+
+/// What a form says of a flight, with the name of its log and the log, its parts in any order
+async fn received(
+    mut form: Multipart,
+    max: usize,
+    folder: &std::path::Path,
+) -> Result<(wire::Said, String, Received), Failure> {
     let (mut said, mut file) = (wire::Said::default(), None);
     while let Some(part) = form.next_field().await.map_err(wrong_form)? {
         match part.name() {
@@ -367,14 +388,14 @@ async fn received(mut form: Multipart, max: usize) -> Result<NewFlight, Failure>
             Some(wire::FILE_PART) => {
                 let name = part.file_name().unwrap_or("flight").replace("%22", "\"");
                 let name = name.replace("%0D", "\r").replace("%0A", "\n");
-                let bytes = read(part, max).await?;
-                file = Some(Source { name, bytes });
+                file = Some((name, receive(part, max, folder).await?));
             }
             _ => {}
         }
     }
     let missing = || LibraryError::Other(format!("the form has no \"{}\"", wire::FILE_PART));
-    Ok(said.with(file.ok_or_else(missing)?))
+    let (name, log) = file.ok_or_else(missing)?;
+    Ok((said, name, log))
 }
 
 fn few(ids: &[String]) -> Result<(), LibraryError> {

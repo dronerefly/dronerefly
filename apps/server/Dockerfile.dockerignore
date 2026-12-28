@@ -1,0 +1,19 @@
+# What the image is built from, and nothing else
+*
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+!.cargo
+!apps
+!crates
+!xtask
+# One of the crates of the workspace: its manifest is read
+!website/Cargo.toml
+!website/**/*.rs
+**/.DS_Store
+**/.wrangler
+**/.dev.vars
+**/dist
+**/node_modules
+**/pkg
+**/target

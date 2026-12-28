@@ -64,7 +64,11 @@ pub async fn file(app: &Path, request: Request) -> Option<Response> {
         true => "public, max-age=31536000, immutable",
         false => "no-cache",
     };
-    let mut folder = ServeDir::new(app).append_index_html_on_directories(false);
+    // Compressed beside, in the Docker image
+    let mut folder = ServeDir::new(app)
+        .append_index_html_on_directories(false)
+        .precompressed_br()
+        .precompressed_gzip();
     let answer = folder.try_call(request).await.ok()?;
     if answer.status() == StatusCode::NOT_FOUND {
         return None;

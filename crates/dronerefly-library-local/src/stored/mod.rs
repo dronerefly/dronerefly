@@ -188,6 +188,14 @@ impl StoredLibrary {
         })
     }
 
+    /// Bytes of the log of a flight, 0 without one: what reading it takes
+    pub fn log_size(&self, id: &str) -> Result<u64> {
+        let db = self.db();
+        let files = list::files(&db, key_of(&db, id)?)?;
+        let log = files.iter().find(|file| file.form == Form::Log);
+        Ok(log.map_or(0, |log| log.size))
+    }
+
     /// The keychains kept with the log of a flight, to open it without asking for them again. Not
     /// part of [`Library`]: a server doesn't give them.
     pub fn keychains(&self, id: &str) -> Result<Option<Keychains>> {
