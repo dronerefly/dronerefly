@@ -6,7 +6,7 @@ Shares libraries of flights between several people, on a server of one's own. In
 cargo xtask server
 ```
 
-It builds the web app with [trunk](https://trunkrs.dev), then runs the server with it. The options below go after it: `cargo xtask server --data data`.
+It builds the web app with [trunk](https://trunkrs.dev), then runs the server with it. That build is made to be fast: `cargo xtask server --release` makes the small one to give to others. The options below go after it: `cargo xtask server --data data`.
 
 The first time, it writes a code. Open `http://127.0.0.1:8080/setup` with it: three steps make the account that manages the server, the first library, and an invitation for its first member, which is a link to pass on.
 

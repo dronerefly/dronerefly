@@ -120,6 +120,8 @@ enum Wide<'a> {
     Whole(&'static [Column], Look),
     /// Beside the player, where this one is open: their track, their name, their date and their time
     Folded(Option<&'a str>),
+    /// Alone on a phone, with the flight that is open
+    Phone(Option<&'a str>),
     /// On the way from one to the other
     Between(&'static [Column], Look, &'a Folding<'a>),
 }
@@ -178,6 +180,13 @@ pub fn folded(
         false => NONE_YET,
     };
     lines(shelf, Wide::Folded(open), said, ui, actions);
+}
+
+/// The same alone on the screen of a phone, where a touch also goes back to the flight that plays
+pub fn on_a_phone(shelf: &mut Shelf, open: Option<&str>, ui: &mut Ui, actions: &mut Vec<Action>) {
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let none = ("No flights yet", "They are added from a computer.");
+    lines(shelf, Wide::Phone(open), none, ui, actions);
 }
 
 /// The filters that are on, in a line beside the player, and how high it is
@@ -259,7 +268,7 @@ fn lines(
     let fold = match wide {
         Wide::Whole(..) => Fold::Whole,
         Wide::Between(..) => Fold::Between,
-        Wide::Folded(_) => Fold::Folded,
+        Wide::Folded(_) | Wide::Phone(_) => Fold::Folded,
     };
     if shelf.scroll.0 != fold {
         area = area.vertical_scroll_offset(shelf.scroll.1);
@@ -301,7 +310,18 @@ fn lines(
                 Wide::Whole(columns, look) => {
                     flight(shelf, index, columns, look, rect, ui, actions);
                 }
-                Wide::Folded(open) => beside(&shelf.rows[index], open, rect, ui, actions),
+                Wide::Folded(open) => {
+                    if beside(&shelf.rows[index], open, rect, ui)
+                        && open != Some(&*shelf.rows[index].flight.id)
+                    {
+                        actions.push(Action::Open(shelf.rows[index].flight.id.clone()));
+                    }
+                }
+                Wide::Phone(open) => {
+                    if beside(&shelf.rows[index], open, rect, ui) {
+                        actions.push(Action::Open(shelf.rows[index].flight.id.clone()));
+                    }
+                }
                 Wide::Between(columns, look, folding) => {
                     between(shelf, index, columns, look, folding, rect, ui);
                 }
@@ -366,8 +386,8 @@ fn between(
     }
 }
 
-/// A flight beside the player: a click opens it
-fn beside(row: &Row, open: Option<&str>, rect: Rect, ui: &Ui, actions: &mut Vec<Action>) {
+/// A flight beside the player, or on a phone: whether it is clicked
+fn beside(row: &Row, open: Option<&str>, rect: Rect, ui: &Ui) -> bool {
     let id = &row.flight.id;
     let on = open == Some(&**id);
     let response = ui.interact(rect, ui.scope_id().with(("beside", id)), Sense::click());
@@ -382,9 +402,7 @@ fn beside(row: &Row, open: Option<&str>, rect: Rect, ui: &Ui, actions: &mut Vec<
     let inside = rect
         .with_min_x(rect.left() + PAD)
         .with_max_x(rect.right() - PAD);
-    if in_short(row, on, inside, response, ui).clicked() && !on {
-        actions.push(Action::Open(id.clone()));
-    }
+    in_short(row, on, inside, response, ui).clicked()
 }
 
 /// Over the trash: what it is, and what empties it

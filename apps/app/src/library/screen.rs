@@ -306,6 +306,38 @@ pub fn folded(
     actions
 }
 
+/// The library on a phone: its name, which opens the menu of the others, and its flights, that a
+/// touch plays
+pub fn on_a_phone(libraries: &mut Libraries, open: Option<&str>, ui: &mut Ui) -> Vec<Action> {
+    let mut actions = Vec::new();
+    let rect = ui.available_rect_before_wrap();
+    let under = rect.top() + bar::HEADER + 4.0;
+    let top = rect.with_max_y(under).shrink2(Vec2::new(8.0, 2.0));
+    let mut top = ui.new_child(UiBuilder::new().id_salt("library name").max_rect(top));
+    actions.extend(bar::switch(libraries, 0.0, &mut top));
+    let line = Stroke::new(1.0, theme::line());
+    ui.painter().hline(rect.x_range(), under, line);
+    let mut rest = rect.with_min_y(under);
+    let host = libraries.server().map(|server| server.host.clone());
+    match &mut libraries.state {
+        State::Open(shelf) => {
+            if let (Some(away), Some(host)) = (shelf.away(), &host) {
+                let (top, under) = rest.split_top_bottom_at_y(rest.top() + unopened::AWAY);
+                unopened::away(&mut part(ui, top, "away"), away, host, &mut actions);
+                rest = under;
+            }
+            list::on_a_phone(shelf, open, &mut part(ui, rest, "flights"), &mut actions);
+        }
+        State::Closed(error, _) => {
+            let host = host.unwrap_or_default();
+            let ui = &mut part(ui, rest, "lost");
+            unopened::lost(ui, error, &host, &libraries.kept, &mut actions);
+        }
+        State::Opening | State::Away => {}
+    }
+    actions
+}
+
 /// The library on its way beside the player, under its bar, up to the flight whose left is `edge`:
 /// without the flight chosen, which goes with that edge
 pub fn folding(

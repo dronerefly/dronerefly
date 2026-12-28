@@ -185,18 +185,6 @@ pub fn nothing(libraries: &Libraries, ui: &mut Ui) -> Option<Action> {
     action.filter(|_| clicked)
 }
 
-/// On a phone, the page of a server doesn't show its flights yet
-pub fn on_a_computer(host: &str, ui: &mut Ui) {
-    message(ui, 160.0, |ui| {
-        title(ui, "Open it on a computer");
-        ui.add_space(4.0);
-        words(
-            ui,
-            &format!("The flights of {host} can't be shown on a phone yet."),
-        );
-    });
-}
-
 /// A library that didn't open: why, and what can be done
 #[cfg(not(target_arch = "wasm32"))]
 pub fn closed(

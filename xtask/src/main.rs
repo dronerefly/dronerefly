@@ -12,7 +12,8 @@
 //! - `time-zones [<file>]`: the map of the time zones the app fetches on the web, written to a file,
 //!   or where trunk builds the app
 //! - `web [<argument of trunk serve>]…`: serves the web app, with the relay to the DJI API beside it
-//! - `server [<argument of the server>]…`: builds the web app, then runs the server with it
+//! - `server [--release] [<argument of the server>]…`: builds the web app, then runs the server with
+//!   it. The app is built fast, or with `--release` as it is released, small
 
 mod icons;
 
@@ -126,7 +127,7 @@ fn main() -> ExitCode {
         Some("web") => web(&env::args().skip(2).collect::<Vec<_>>()),
         Some("server") => server(&env::args().skip(2).collect::<Vec<_>>()),
         _ => {
-            eprintln!("usage: cargo xtask <layers|wasm [--exclude <crate>]…|stars <catalogue>|icons <folder>|time-zones [<file>]|web [<argument of trunk serve>]…|server [<argument of the server>]…>");
+            eprintln!("usage: cargo xtask <layers|wasm [--exclude <crate>]…|stars <catalogue>|icons <folder>|time-zones [<file>]|web [<argument of trunk serve>]…|server [--release] [<argument of the server>]…>");
             return ExitCode::FAILURE;
         }
     };
@@ -460,13 +461,18 @@ fn web(args: &[String]) -> Result<(), String> {
     }
 }
 
-/// Builds the web app as it is released, then runs the server with it, until it stops
+/// Builds the web app, then runs the server with it, until it stops
 fn server(args: &[String]) -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     // Not in `dist`, which `web` may be serving
     let built = root.join("target/server-app");
+    let (release, args): (Vec<&String>, _) = args.iter().partition(|arg| *arg == "--release");
+    let build: &[&str] = match release.is_empty() {
+        true => &["build", "--cargo-profile", "web-fast"],
+        false => &["build", "--release", "--cargo-profile", "web-release"],
+    };
     let trunk = Command::new("trunk")
-        .args(["build", "--release", "--cargo-profile", "web-release"])
+        .args(build)
         .arg("--dist")
         .arg(&built)
         .current_dir(root.join("apps/app"))

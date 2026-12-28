@@ -423,3 +423,32 @@ fn the_app_of_a_server_that_does_not_answer_says_so() {
     settle(&mut first);
     assert!(matches!(first.state, State::Closed(..)));
 }
+
+#[test]
+fn a_phone_lists_the_flights_of_the_server() {
+    let ctx = ctx();
+    let mut running = club(Role::Owner, Role::Reader);
+    let mut anna = own(&ctx, &running, "anna", Kept::default());
+    settle(&mut anna);
+    let phone = |libraries: &mut Libraries| {
+        texts(&ctx, |ui| {
+            on_a_phone(libraries, None, ui);
+        })
+    };
+    let told = phone(&mut anna);
+    assert!(
+        has(&told, "one") && has(&told, "No flights yet"),
+        "{told:?}"
+    );
+    anna.import(vec![fixture(MAVIC)]);
+    settle(&mut anna);
+    let title = anna.shelf().unwrap().rows[0].title();
+    let told = phone(&mut anna);
+    assert!(has(&told, &title), "{told:?}");
+
+    // Without its server, they are there still, and it is said
+    running.stop();
+    looks(&mut anna);
+    let told = phone(&mut anna);
+    assert!(has(&told, "Can't reach") && has(&told, &title), "{told:?}");
+}

@@ -1,7 +1,8 @@
 //! The app on a phone: a player of one flight. The tabs are those of a wider window, one of their
 //! panels at a time over a timeline for a thumb, and a menu of two choices. The panels are copies:
 //! what is changed in them here leaves the wider window's as they are, which alone arranges them,
-//! has the settings and exports.
+//! has the settings and exports. On the page of a server, the flights of its libraries come first, in
+//! a list.
 
 use std::collections::HashMap;
 
@@ -19,14 +20,18 @@ use egui_tiles::{Tile, TileId, Tiles, Tree};
 
 use crate::app::ViewerApp;
 use crate::content::Content;
+use crate::library::ServerAction;
 use crate::workspaces::tab_icons;
 use crate::workspaces::{TabId, WorkspaceId, Workspaces};
 
 /// Under this width, or this height for a phone on its side, the panels don't fit side by side
 const WIDTH: f32 = 600.0;
 const HEIGHT: f32 = 450.0;
-/// What a finger touches is at least as high
+/// What a finger touches in a menu is as high, and as wide in the bar
 const TOUCH: f32 = 44.0;
+/// The bar at the top, and the names of the panels under it: lower, as the flight needs the room
+const BAR: f32 = 38.0;
+const NAMES: f32 = 38.0;
 /// Around the text of what is touched
 const PAD: f32 = 12.0;
 /// The app's mark in the bar
@@ -139,9 +144,20 @@ fn in_order(tree: &Tree<View>) -> Vec<TileId> {
     found
 }
 
+/// Whether the flights of a server are on the screen, or one of them being opened, rather than the
+/// flight that is open
+pub fn lists(app: &ViewerApp) -> bool {
+    app.libraries.served_by().is_some() && (app.libraries.shown || app.comes_from_library())
+}
+
+/// Whether the screen is that of a flight, rather than what is chosen before
+fn plays(app: &ViewerApp) -> bool {
+    app.content.viewer.flight().is_some() && !lists(app)
+}
+
 pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
     let chrome = Frame::new().fill(theme::chrome());
-    let open = app.content.viewer.flight().is_some();
+    let open = plays(app);
     let side = on_its_side(ui.ctx());
     egui::Panel::top("phone_bar")
         .frame(chrome.inner_margin(Margin::symmetric(EDGE as i8, 0)))
@@ -155,7 +171,7 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
         });
     if open {
         egui::Panel::bottom("phone_timeline")
-            .frame(chrome.inner_margin(Margin::symmetric(PAD as i8, 4)))
+            .frame(chrome.inner_margin(Margin::symmetric(PAD as i8, 2)))
             .show_separator_line(false)
             .show(ui, |ui| {
                 if side {
@@ -208,17 +224,26 @@ fn bar(app: &mut ViewerApp, ui: &mut Ui, side: bool) {
     let empty = crate::platform::window::title_bar(ui, ui.max_rect().expand2(Vec2::new(EDGE, 0.0)));
     app.title_bar.over_control = crate::platform::window::over_control(ui, &empty);
     let flight = app.content.viewer.flight().cloned();
+    let flight = flight.filter(|_| plays(app));
     ui.horizontal(|ui| {
-        ui.set_height(TOUCH);
+        ui.set_height(BAR);
         ui.add_space(app.title_bar.buttons);
         let Some(flight) = flight else {
             ui.add_space(PAD - EDGE);
             let (mark, _) = ui.allocate_exact_size(Vec2::splat(MARK), Sense::hover());
             crate::logo::paint(ui.painter(), mark, theme::ink());
             let name = egui::RichText::new(app.called()).font(theme::semibold(15.0));
-            ui.add(egui::Label::new(name.color(theme::ink())).truncate());
+            let name = egui::Label::new(name.color(theme::ink())).truncate();
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                server_menu(app, ui);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(name));
+            });
             return;
         };
+        ui.spacing_mut().item_spacing.x = 0.0;
+        if app.libraries.served_by().is_some() && back(ui).clicked() {
+            app.show_library(true);
+        }
         if let Some(index) = tab_menu(ui, &app.content.workspaces) {
             app.content.workspaces.open_tab(index);
         }
@@ -231,7 +256,7 @@ fn bar(app: &mut ViewerApp, ui: &mut Ui, side: bool) {
     });
 }
 
-/// The app's mark and the open tab's name, and under them the tabs: the one chosen, by its place
+/// The open tab's name, and under it the tabs: the one chosen, by its place
 fn tab_menu(ui: &mut Ui, workspaces: &Workspaces) -> Option<usize> {
     const GAP: f32 = 8.0;
     const CHEVRON: f32 = 7.0;
@@ -240,7 +265,7 @@ fn tab_menu(ui: &mut Ui, workspaces: &Workspaces) -> Option<usize> {
     let current = workspaces.current();
     let tab = current.tab();
     // A long name leaves its room to the menu
-    let room = ui.available_width() - TOUCH - 2.0 * PAD - MARK - 2.0 * GAP - CHEVRON;
+    let room = ui.available_width() - TOUCH - 2.0 * PAD - GAP - CHEVRON;
     let mut job = egui::text::LayoutJob::simple_singleline(
         tab.name.clone(),
         theme::semibold(15.0),
@@ -248,16 +273,14 @@ fn tab_menu(ui: &mut Ui, workspaces: &Workspaces) -> Option<usize> {
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(0.0));
     let name = ui.fonts_mut(|fonts| fonts.layout_job(job));
-    let width = PAD + MARK + GAP + name.size().x + GAP + CHEVRON + PAD;
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, TOUCH), Sense::click());
+    let width = PAD + name.size().x + GAP + CHEVRON + PAD;
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, BAR), Sense::click());
     let label = format!("Tab: {}", tab.name);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
     let painter = ui.painter();
-    let center = egui::pos2(rect.left() + PAD + MARK / 2.0, rect.center().y);
-    let mark = Rect::from_center_size(center, Vec2::splat(MARK));
-    crate::logo::paint(painter, mark, theme::ink());
-    let right = mark.right() + GAP + name.size().x + GAP + CHEVRON / 2.0;
-    let at = egui::pos2(mark.right() + GAP, rect.center().y - name.size().y / 2.0);
+    let left = rect.left() + PAD;
+    let right = left + name.size().x + GAP + CHEVRON / 2.0;
+    let at = egui::pos2(left, rect.center().y - name.size().y / 2.0);
     painter.galley(at, name, theme::ink());
     widgets::chevron(
         painter,
@@ -289,7 +312,8 @@ fn tab_menu(ui: &mut Ui, workspaces: &Workspaces) -> Option<usize> {
 /// a finger where they don't fit
 fn names(ui: &mut Ui, app: &mut ViewerApp) {
     let (panels, open) = app.phone.panels(&mut app.content);
-    let size = Vec2::new(ui.available_width(), TOUCH);
+    let tall = if on_its_side(ui.ctx()) { BAR } else { NAMES };
+    let size = Vec2::new(ui.available_width(), tall);
     let (bar, _) = ui.allocate_exact_size(size, Sense::hover());
     // Up to the edges of the screen, the first name under the tab's
     let bar = if on_its_side(ui.ctx()) {
@@ -318,7 +342,7 @@ fn names(ui: &mut Ui, app: &mut ViewerApp) {
                 let galley = ui
                     .painter()
                     .layout_no_wrap(name.clone(), theme::medium(13.5), ink);
-                let size = Vec2::new(galley.size().x + 2.0 * PAD, TOUCH);
+                let size = Vec2::new(galley.size().x + 2.0 * PAD, tall);
                 let (rect, response) = ui.allocate_exact_size(size, Sense::click());
                 response.widget_info(|| {
                     egui::WidgetInfo::selected(egui::Role::Tab, true, selected, name)
@@ -341,14 +365,69 @@ fn names(ui: &mut Ui, app: &mut ViewerApp) {
     }
 }
 
-/// The flight's name and date, another file to open, and the units, under three dots
-fn menu(app: &mut ViewerApp, flight: &Flight, ui: &mut Ui) {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(TOUCH), Sense::click());
+/// From the flight back to the list
+fn back(ui: &mut Ui) -> Response {
+    let size = Vec2::new(TOUCH - EDGE, BAR);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Flights"));
+    // The arrow in line with the names of the panels
+    let center = rect.center() - Vec2::new(5.0, 0.0);
+    let icon = Rect::from_center_size(center, Vec2::splat(20.0));
+    icons::paint(ui.painter(), icon, Icon::Left, theme::ink_2());
+    response
+}
+
+/// Three dots, that open a menu
+fn dots(ui: &mut Ui) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(TOUCH, BAR), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Menu"));
     for x in [-5.0, 0.0, 5.0] {
         let dot = rect.center() + Vec2::new(x, 0.0);
         ui.painter().circle_filled(dot, 1.6, theme::ink_2());
     }
+    response
+}
+
+/// The pages of the server the app came from, and the way out. Nothing without one.
+fn server_menu(app: &mut ViewerApp, ui: &mut Ui) {
+    let Some(server) = app.libraries.own_server().cloned() else {
+        return;
+    };
+    let response = dots(ui);
+    let mut action = None;
+    let popup = egui::Popup::menu(&response).id(response.id.with("menu"));
+    widgets::fitted_menu(popup, &response, true, |ui| {
+        ui.set_width(240.0);
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        let rows = [
+            (
+                Icon::External,
+                "Manage the server…",
+                server.manage.map(ServerAction::Page),
+            ),
+            (
+                Icon::External,
+                "My account…",
+                server.page.map(ServerAction::Page),
+            ),
+            (Icon::Close, "Sign out", Some(ServerAction::SignOutOfOwn)),
+        ];
+        for (icon, label, does) in rows {
+            let paint = |painter: &egui::Painter, rect: Rect, ink: Color32| {
+                icons::paint(painter, rect, icon, ink);
+            };
+            if does.is_some() && row(ui, Some(&paint), label, false).clicked() {
+                action = does;
+                ui.close();
+            }
+        }
+    });
+    app.library_actions(action.map(Into::into).into_iter().collect());
+}
+
+/// The flight's name and date, another file to open, and the units, under three dots
+fn menu(app: &mut ViewerApp, flight: &Flight, ui: &mut Ui) {
+    let response = dots(ui);
     let current = app.content.viewer.settings().units;
     let popup = egui::Popup::menu(&response).id(response.id.with("menu"));
     widgets::fitted_menu(popup, &response, true, |ui| {
@@ -438,19 +517,21 @@ fn row(ui: &mut Ui, icon: Option<PaintIcon<'_>>, label: &str, checked: bool) -> 
     response
 }
 
-/// Before a flight is open: a file to choose, then on the web the example flights
+/// Before a flight is open: the flights of the server the page came from, else a file to choose, then
+/// on the web the example flights
 fn home(app: &mut ViewerApp, ui: &mut Ui) {
     if crate::home::first_loading(app, ui) {
         return;
     }
-    if let Some(host) = app.libraries.served_by() {
-        if app.libraries.any() {
-            crate::library::on_a_computer(host, ui);
+    if app.libraries.served_by().is_some() {
+        let actions = if app.libraries.any() {
+            let open = app.origin().map(|origin| origin.id.clone());
+            crate::library::on_a_phone(&mut app.libraries, open.as_deref(), ui)
         } else {
             let action = crate::library::nothing(&app.libraries, ui);
-            app.library_actions(action.into_iter().collect());
-        }
-        return;
+            action.into_iter().collect()
+        };
+        return app.library_actions(actions);
     }
     egui::ScrollArea::vertical()
         .auto_shrink(false)

@@ -55,12 +55,12 @@ pub use on_disk::FolderAction;
 use on_disk::{Disk, NewLibrary, Shown};
 use places::{Elsewhere, Unsent, Why};
 pub use places::{Kept, LibraryView};
-pub use screen::{card, folded, folding, ui, Look};
+pub use screen::{card, folded, folding, on_a_phone, ui, Look};
 pub use servers::ServerAction;
 use servers::{Secrets, Servers, Told};
 pub use shelf::{title, Handle, Shelf};
 use shelf::{Facts, Found, Row};
-pub use unopened::{nothing, on_a_computer};
+pub use unopened::nothing;
 pub use widths::{Part, Widths};
 use work::{Progress, Report};
 

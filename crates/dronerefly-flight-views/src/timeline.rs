@@ -23,8 +23,9 @@ pub const SPEEDS: [(f64, &str); 6] = [
     (10.0, "10×"),
 ];
 
-/// The height of the parts of the timeline under a finger
-const TOUCH_HEIGHT: f32 = 44.0;
+/// The buttons of the timeline under a finger: wider than high, to leave room to the flight
+const TOUCH_WIDTH: f32 = 44.0;
+const TOUCH_HEIGHT: f32 = 36.0;
 
 /// Draws the timeline, and gives the commands it asks for
 pub fn ui(session: &Session, ui: &mut Ui) -> Vec<Call> {
@@ -33,7 +34,7 @@ pub fn ui(session: &Session, ui: &mut Ui) -> Vec<Call> {
     ui.add_enabled_ui(flight.is_some(), |ui| {
         ui.horizontal(|ui| {
             ui.set_height(theme::CONTROL_HEIGHT);
-            buttons(session, ui, theme::CONTROL_HEIGHT, &mut calls);
+            buttons(session, ui, Vec2::splat(theme::CONTROL_HEIGHT), &mut calls);
             ui.add_space(4.0);
             time(session, flight.as_deref(), ui);
             ui.add_space(8.0);
@@ -60,7 +61,7 @@ pub fn touch(session: &Session, ui: &mut Ui) -> Vec<Call> {
     ui.add_enabled_ui(flight.is_some(), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let shown = (flight.as_deref(), session.selection());
-        let size = Vec2::new(ui.available_width(), 32.0);
+        let size = Vec2::new(ui.available_width(), 26.0);
         if let Some(t) = scrubber(ui, size, shown, session.playhead()) {
             calls.push(Call::new("playback_seek", json!({ "t": t })));
         }
@@ -73,13 +74,13 @@ pub fn touch(session: &Session, ui: &mut Ui) -> Vec<Call> {
         let mut left = part(ui, row, from_left);
         time(session, flight.as_deref(), &mut left);
         // At the middle, or after the clock of a flight of hours
-        let width = 3.0 * TOUCH_HEIGHT;
+        let width = 3.0 * TOUCH_WIDTH;
         let x = (row.center().x - width / 2.0).max(left.min_rect().right() + 4.0);
         let middle = Rect::from_min_size(egui::pos2(x, row.top()), Vec2::new(width, TOUCH_HEIGHT));
         buttons(
             session,
             &mut part(ui, middle, from_left),
-            TOUCH_HEIGHT,
+            Vec2::new(TOUCH_WIDTH, TOUCH_HEIGHT),
             &mut calls,
         );
         let mut right = part(ui, row, Layout::right_to_left(Align::Center));
@@ -89,7 +90,7 @@ pub fn touch(session: &Session, ui: &mut Ui) -> Vec<Call> {
 }
 
 /// To the event before, play or pause, to the next one: side by side, without room between them
-fn buttons(session: &Session, ui: &mut Ui, side: f32, calls: &mut Vec<Call>) {
+fn buttons(session: &Session, ui: &mut Ui, size: Vec2, calls: &mut Vec<Call>) {
     // Shift and an arrow, as the system writes them
     let shift = if ui.ctx().os().is_mac() {
         "⇧"
@@ -98,7 +99,7 @@ fn buttons(session: &Session, ui: &mut Ui, side: f32, calls: &mut Vec<Call>) {
     };
     let spacing = std::mem::take(&mut ui.spacing_mut().item_spacing.x);
     let tip = format!("Previous event ({shift}←)");
-    if widgets::icon_button_sized(ui, Icon::Previous, &tip, side).clicked() {
+    if widgets::icon_button_sized(ui, Icon::Previous, &tip, size).clicked() {
         calls.push(Call::new(
             "playback_step_event",
             json!({ "direction": "previous" }),
@@ -109,11 +110,11 @@ fn buttons(session: &Session, ui: &mut Ui, side: f32, calls: &mut Vec<Call>) {
     } else {
         (Icon::Play, "Play (Space)", "playback_play")
     };
-    if widgets::icon_button_sized(ui, icon, tip, side).clicked() {
+    if widgets::icon_button_sized(ui, icon, tip, size).clicked() {
         calls.push(Call::new(id, json!({})));
     }
     let tip = format!("Next event ({shift}→)");
-    if widgets::icon_button_sized(ui, Icon::Next, &tip, side).clicked() {
+    if widgets::icon_button_sized(ui, Icon::Next, &tip, size).clicked() {
         calls.push(Call::new(
             "playback_step_event",
             json!({ "direction": "next" }),

@@ -862,7 +862,8 @@ impl eframe::App for ViewerApp {
         self.open_given(crate::platform::opened::take(ctx));
         self.shortcuts(ctx);
         self.library_logic();
-        let hidden = self.shows_library();
+        let phone = self.libraries.on_a_phone();
+        let hidden = self.shows_library() || phone && crate::phone::lists(self);
         for event in self.content.logic(ctx, hidden) {
             // `VIEWER_EVENTS=1`: what a host would be told, on the standard error
             #[cfg(not(target_arch = "wasm32"))]

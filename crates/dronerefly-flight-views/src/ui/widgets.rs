@@ -109,17 +109,16 @@ pub const COMPACT_HEIGHT: f32 = theme::CONTROL_HEIGHT - 6.0;
 
 /// An icon with a wash on hover, and its tooltip
 pub fn icon_button(ui: &mut Ui, icon: Icon, tooltip: &str) -> Response {
-    icon_button_sized(ui, icon, tooltip, theme::CONTROL_HEIGHT)
+    icon_button_sized(ui, icon, tooltip, Vec2::splat(theme::CONTROL_HEIGHT))
 }
 
 /// An icon button as high as the dropdowns beside it
 pub fn compact_icon_button(ui: &mut Ui, icon: Icon, tooltip: &str) -> Response {
-    icon_button_sized(ui, icon, tooltip, COMPACT_HEIGHT)
+    icon_button_sized(ui, icon, tooltip, Vec2::splat(COMPACT_HEIGHT))
 }
 
-/// An icon button of `side` points, for a bar as high
-pub fn icon_button_sized(ui: &mut Ui, icon: Icon, tooltip: &str, side: f32) -> Response {
-    let size = Vec2::splat(side);
+/// An icon button of this size, for a bar as high
+pub fn icon_button_sized(ui: &mut Ui, icon: Icon, tooltip: &str, size: Vec2) -> Response {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, tooltip));
