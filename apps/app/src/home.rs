@@ -138,8 +138,11 @@ fn welcome(app: &mut ViewerApp, ui: &mut Ui) {
     );
     let (logo, title, subtitle, button) = (64.0, 26.0, 20.0, theme::CONTROL_HEIGHT);
     let height = logo + 18.0 + title + 4.0 + subtitle + 28.0 + grid.y + 28.0 + button;
+    /// The line that tells that nothing is saved
     #[cfg(target_arch = "wasm32")]
-    let height = height + EXAMPLES_GAP + crate::examples::height(room.x);
+    const GONE: f32 = 20.0;
+    #[cfg(target_arch = "wasm32")]
+    let height = height + GONE + EXAMPLES_GAP + crate::examples::height(room.x);
     let size = Vec2::new(room.x, room.y.max(height + 2.0 * MARGIN));
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter().clone();
@@ -167,7 +170,19 @@ fn welcome(app: &mut ViewerApp, ui: &mut Ui) {
         theme::body(14.0),
         theme::ink_3(),
     );
-    y += subtitle + 28.0;
+    y += subtitle;
+    #[cfg(target_arch = "wasm32")]
+    {
+        painter.text(
+            egui::pos2(center_x, y + GONE / 2.0),
+            Align2::CENTER_CENTER,
+            "Nothing is saved: your flights are cleared when you close this page",
+            theme::body(12.5),
+            theme::ink_3(),
+        );
+        y += GONE;
+    }
+    y += 28.0;
 
     let left = center_x - grid.x / 2.0;
     let place = Rect::from_min_size(egui::pos2(left, y), grid);

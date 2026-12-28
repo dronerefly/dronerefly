@@ -1042,7 +1042,7 @@ fn the_library_in_memory_keeps_what_is_opened_until_the_end() {
     assert!(!libraries.is_new());
     assert_eq!(ids(&libraries).len(), 2);
     let shown = draw(&ctx, &mut libraries, Vec::new());
-    for said in ["This session", "Not saved"] {
+    for said in ["This session", "Cleared on close"] {
         assert!(shown.iter().any(|text| text == said), "{said}: {shown:?}");
     }
     // Its flights have the time of where they were
@@ -1054,11 +1054,10 @@ fn the_library_in_memory_keeps_what_is_opened_until_the_end() {
     settle(&mut libraries);
     assert_eq!(ids(&libraries).len(), 2);
 
-    // Without a trash, a flight goes for good once confirmed
+    // Without a trash nor anything to lose, a flight goes at once
     let first = ids(&libraries).remove(0);
     libraries.act(Action::Delete(vec![first.clone()]));
-    let confirm = libraries.confirm.take().unwrap();
-    libraries.confirmed(confirm.yes);
+    assert!(libraries.confirm.is_none());
     settle(&mut libraries);
     assert_eq!(ids(&libraries).len(), 1);
     assert!(!ids(&libraries).contains(&first));
@@ -1116,6 +1115,34 @@ fn a_second_flight_in_memory_opens_the_column() {
     settle(&mut one);
     assert!(!one.has_column());
     assert!(open(&["v11_spark.txt", "v8_mavicpro.txt"]).has_column());
+}
+
+#[test]
+#[expect(clippy::disallowed_methods, reason = "makes the files of a test")]
+fn a_full_session_tells_how_many_files_it_left() {
+    let ctx = ctx();
+    let mut libraries = Libraries::in_memory(&ctx, Kept::default());
+    let folder = tempfile::tempdir().unwrap();
+    let log = std::fs::read(fixture("v11_spark.txt")).unwrap();
+    // Not the same files, for as many logs
+    let files = (0..23).map(|n| {
+        let path = folder.path().join(format!("{n:02}.txt"));
+        std::fs::write(&path, [&log[..], &[n]].concat()).unwrap();
+        path
+    });
+    libraries.import(files.collect::<Vec<_>>());
+    settle(&mut libraries);
+    let report = libraries.report.as_ref().unwrap();
+    assert_eq!((report.flights.len(), report.left), (20, 3));
+    assert!(report.full);
+    // One by hand is told the same
+    libraries.add(
+        7,
+        pollster::block_on(files::read(fixture("v8_mavicpro.txt"))).unwrap(),
+    );
+    settle(&mut libraries);
+    let full = |asked: &Asked| matches!(asked, Asked::Refused(7, Failed::Other(why)) if why.starts_with("This session is full"));
+    assert!(libraries.asked.iter().any(full));
 }
 
 #[test]

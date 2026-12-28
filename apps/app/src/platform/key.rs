@@ -11,7 +11,11 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use dronerefly_flight_log::{DjiApi, KeychainProvider, NoKeychains};
+use dronerefly_flight_log::KeychainProvider;
+#[cfg(not(target_arch = "wasm32"))]
+use dronerefly_flight_log::NoKeychains;
+#[cfg(target_arch = "wasm32")]
+use dronerefly_flight_log::{BoxFuture, DjiApi, KeychainError, Keychains, KeychainsRequest};
 
 /// Where the keys of a log are asked for. The DJI API refuses the pages of other sites: the web
 /// build asks its own server, which forwards with its key (`cloudflare/worker.js`).
@@ -25,11 +29,45 @@ pub const OWN: bool = cfg!(not(target_arch = "wasm32"));
 
 /// What gives the keys of the logs before the user's key is read: nothing, or the server
 pub fn first_keychains() -> Arc<dyn KeychainProvider> {
-    if OWN {
-        Arc::new(NoKeychains)
-    } else {
-        // The server adds the key
-        Arc::new(DjiApi::new("").with_endpoint(ENDPOINT))
+    #[cfg(not(target_arch = "wasm32"))]
+    return Arc::new(NoKeychains);
+    // The server adds the key
+    #[cfg(target_arch = "wasm32")]
+    Arc::new(Once(DjiApi::new("").with_endpoint(ENDPOINT)))
+}
+
+/// Asks for the keychains of a log once in a tab: they are kept in it until it is closed, for a page
+/// loaded again not to ask for those of all its logs
+#[cfg(target_arch = "wasm32")]
+struct Once(DjiApi);
+
+#[cfg(target_arch = "wasm32")]
+impl KeychainProvider for Once {
+    fn fetch<'a>(
+        &'a self,
+        requests: &'a [KeychainsRequest],
+    ) -> BoxFuture<'a, Result<Keychains, KeychainError>> {
+        Box::pin(async move {
+            let storage = web_sys::window().and_then(|window| window.session_storage().ok()?);
+            let asked = requests.first().and_then(|r| serde_json::to_vec(r).ok());
+            let name = asked.map(|asked| {
+                let id = dronerefly_flight_log::log_id(&asked);
+                format!("keychains-{id}")
+            });
+            let (Some(storage), Some(name)) = (storage, name) else {
+                return self.0.fetch(requests).await;
+            };
+            let kept = storage.get_item(&name).ok().flatten();
+            if let Some(kept) = kept.and_then(|kept| serde_json::from_str(&kept).ok()) {
+                return Ok(kept);
+            }
+            let fetched = self.0.fetch(requests).await?;
+            if let Ok(json) = serde_json::to_string(&fetched) {
+                // Without room, they are asked for again
+                let _ = storage.set_item(&name, &json);
+            }
+            Ok(fetched)
+        })
     }
 }
 

@@ -788,6 +788,7 @@ fn clicks(
 pub fn delete_label(shelf: &Shelf) -> &'static str {
     match shelf.has().trash {
         true => "Move to the trash",
+        false if shelf.handle.in_memory.is_some() => "Remove from this session",
         false => "Delete for good…",
     }
 }

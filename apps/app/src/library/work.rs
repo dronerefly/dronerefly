@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use dronerefly_flight_log::Source;
 use dronerefly_library::{Added, FlightRow, FlightState, LibraryError, NewFlight};
 
+use super::session::refusal;
 use super::shelf::Handle;
 use crate::platform::files::{self, Given};
 
@@ -101,6 +102,10 @@ pub struct Report {
     pub stopped: bool,
     /// Why it ended before the last file
     pub ended: Option<String>,
+    /// The library has no room left
+    pub full: bool,
+    /// How many files that left, with the one it ended at
+    pub left: usize,
     /// The files listed in full
     pub unfolded: bool,
 }
@@ -136,6 +141,7 @@ pub async fn import(
             Err(error) => report.refused.push((name, error)),
         }
         if report.ended.is_some() {
+            report.left = all.len() - index;
             break;
         }
     }
@@ -183,6 +189,9 @@ async fn add(
             report.too_large.push(file.clone());
         }
         // The next ones would fail as well
-        Err(error) => report.ended = Some(error.to_string()),
+        Err(error) => {
+            report.full = matches!(error, LibraryError::Full);
+            report.ended = Some(refusal(handle, &error));
+        }
     }
 }

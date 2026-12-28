@@ -2,7 +2,7 @@
 //! one chosen; and folded beside the player, the flights alone.
 
 use dronerefly_flight_views::internal::{
-    icons::Icon,
+    icons::{self, Icon},
     theme,
     widgets::{self, Kind},
 };
@@ -187,11 +187,48 @@ fn filters(shelf: &mut Shelf, look: Look, side: Rect, ui: &mut Ui, actions: &mut
         let place = filters.shrink(8.0);
         let place = place.with_min_y(place.bottom() - theme::CONTROL_HEIGHT);
         filters.max.y = place.top() - 8.0;
+        if shelf.handle.in_memory.is_some() {
+            filters.max.y -= gone_note(ui, place) + 8.0;
+        }
         let line = Stroke::new(1.0, theme::line());
         ui.painter().hline(side.x_range(), filters.bottom(), line);
         bar::import(&mut part(ui, place, "import"), actions);
     }
     nav::ui(shelf, look, &mut part(ui, filters, "filters"), actions);
+}
+
+/// Over the import, tells that the flights go with the page. Gives how high it is.
+fn gone_note(ui: &Ui, import: Rect) -> f32 {
+    const PAD: f32 = 10.0;
+    const ICON: f32 = 14.0;
+    let painter = ui.painter();
+    let warning = theme::warning();
+    let title = "Nothing is saved".to_owned();
+    let title = painter.layout_no_wrap(title, theme::semibold(12.5), warning);
+    let said = "Flights are cleared when you close or reload this page.".to_owned();
+    let ink = theme::ink_2();
+    let said = painter.layout(said, theme::body(12.0), ink, import.width() - 2.0 * PAD);
+    let first = title.size().y.max(ICON);
+    let height = PAD + first + 5.0 + said.size().y + PAD;
+    let bottom = import.top() - 8.0;
+    let card = Rect::from_x_y_ranges(import.x_range(), bottom - height..=bottom);
+    let radius = CornerRadius::same(theme::CONTROL_RADIUS);
+    painter.rect(
+        card,
+        radius,
+        warning.gamma_multiply(0.08),
+        Stroke::new(1.0, warning.gamma_multiply(0.25)),
+        egui::StrokeKind::Inside,
+    );
+    let at = card.min + Vec2::splat(PAD);
+    let middle = at.y + first / 2.0;
+    let icon = egui::pos2(at.x + ICON / 2.0, middle);
+    let icon = Rect::from_center_size(icon, Vec2::splat(ICON));
+    icons::paint(painter, icon, Icon::Warning, warning);
+    let left = egui::pos2(at.x + ICON + 7.0, middle - title.size().y / 2.0);
+    painter.galley(left, title, warning);
+    painter.galley(at + Vec2::new(0.0, first + 5.0), said, ink);
+    height
 }
 
 /// The filters, then the list or the map with the flight chosen, or the overview alone

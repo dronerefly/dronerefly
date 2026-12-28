@@ -107,8 +107,13 @@ fn header(libraries: &Libraries, sign: Sign, part: f32, ui: &mut Ui) -> egui::Re
     let (rect, response) = ui.allocate_exact_size(size, sense);
     let place = match libraries.server() {
         Some(server) => &*server.host,
-        None if libraries.is_in_memory() => "Not saved",
+        None if libraries.is_in_memory() => "Cleared on close",
         None => "This computer",
+    };
+    // Not to be missed
+    let ink = match libraries.is_in_memory() {
+        true => theme::warning(),
+        false => theme::ink_3(),
     };
     let label = format!("Library: {}, {place}", libraries.name());
     let role = if clicks {
@@ -150,7 +155,7 @@ fn header(libraries: &Libraries, sign: Sign, part: f32, ui: &mut Ui) -> egui::Re
     let at = Pos2::new(left, y - 8.5);
     super::nav::text(painter, at, room, name, font, theme::ink());
     let at = Pos2::new(left, y + 9.0);
-    super::nav::text(painter, at, room, place, theme::body(11.5), theme::ink_3());
+    super::nav::text(painter, at, room, place, theme::body(11.5), ink);
     let tip = match sign {
         Sign::None => return response,
         Sign::Menu => "Library".to_owned(),
@@ -219,7 +224,7 @@ fn places(libraries: &Libraries, ui: &mut Ui) -> Option<Action> {
         let tip = match &place.on {
             Some(on) if on.adds => None,
             Some(_) => Some("Read only".to_owned()),
-            None if place.in_memory => Some("Not saved".to_owned()),
+            None if place.in_memory => Some("Cleared on close".to_owned()),
             None => Some(short_path(&place.path)),
         };
         let mut row = widgets::roomy_menu_row(ui, Some(icon), &place.name, current);
@@ -528,6 +533,7 @@ fn search(shelf: &mut Shelf, width: f32, ui: &mut Ui) {
         .rect_filled(rect, radius, theme::wash_selected());
     let hint = match width < 260.0 {
         true => "Search",
+        false if !shelf.has().notes => "Search places and aircraft",
         false => "Search names, notes, tags, places",
     };
     let icon = Rect::from_center_size(rect.left_center() + Vec2::new(16.0, 0.0), Vec2::splat(14.0));

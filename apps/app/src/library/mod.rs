@@ -811,7 +811,7 @@ impl Libraries {
                 return self.asked.push(Asked::Refused(load, why));
             }
             Err(error) => {
-                let why = Failed::Other(sentence(&error));
+                let why = Failed::Other(sentence(&session::refusal(&handle, &error)));
                 return self.asked.push(Asked::Refused(load, why));
             }
         };
@@ -1313,6 +1313,8 @@ impl Libraries {
             Action::Delete(ids) => {
                 let trash = self.shelf().is_some_and(|shelf| shelf.has().trash);
                 match trash {
+                    // Its file is where it was opened from
+                    _ if self.is_in_memory() => self.confirmed(Confirmed::Delete(ids)),
                     true => self.ask(|handle, serial| async move {
                         let deleted = handle.library.delete(&ids).await;
                         Done::Trashed(serial, ids, deleted)
@@ -1509,12 +1511,16 @@ pub async fn content(
 }
 
 /// An error as a sentence
-fn sentence(error: &LibraryError) -> String {
+fn sentence(error: &impl ToString) -> String {
     let error = error.to_string();
-    let mut chars = error.chars();
-    let first = chars.next().map(|c| c.to_uppercase().to_string());
     let end = if error.ends_with('.') { "" } else { "." };
-    format!("{}{}{end}", first.unwrap_or_default(), chars.as_str())
+    format!("{}{end}", capital(&error))
+}
+
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    let first = chars.next().map(|c| c.to_uppercase().to_string());
+    first.unwrap_or_default() + chars.as_str()
 }
 
 /// "1 flight", "1,240 flights"

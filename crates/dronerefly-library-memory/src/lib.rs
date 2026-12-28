@@ -32,6 +32,17 @@ const APART: i64 = 2000;
 pub struct MemoryLibrary {
     held: Arc<Mutex<Held>>,
     readers: Readers,
+    limits: Option<Limits>,
+    /// The user can write names, tags and notes
+    edits: bool,
+}
+
+/// The most it holds: one flight more is [`LibraryError::Full`], before anything is read of it
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub flights: usize,
+    /// Of their files, all together
+    pub bytes: u64,
 }
 
 struct Held {
@@ -75,7 +86,20 @@ impl MemoryLibrary {
                 names: Names::new(),
             })),
             readers,
+            limits: None,
+            edits: true,
         }
+    }
+
+    /// Nothing can be written of its flights: it would be lost with them
+    pub fn without_edits(mut self) -> MemoryLibrary {
+        self.edits = false;
+        self
+    }
+
+    pub fn with_limits(mut self, limits: Limits) -> MemoryLibrary {
+        self.limits = Some(limits);
+        self
     }
 
     /// The keychains that came with the log of a flight or were fetched for it, to open it without
@@ -87,9 +111,7 @@ impl MemoryLibrary {
 
     /// Bytes of the files
     pub fn size(&self) -> u64 {
-        let held = self.held();
-        let files = held.flights.iter().flat_map(|flight| &flight.files);
-        files.map(|(_, file)| file.bytes.len() as u64).sum()
+        self.held().size()
     }
 
     fn held(&self) -> MutexGuard<'_, Held> {
@@ -118,6 +140,9 @@ impl MemoryLibrary {
                         let row = held.insert(new, color.flatten(), &hashes, reading);
                         return Ok(Added::New(row));
                     }
+                    (None, None) if self.limits.is_some_and(|most| held.is_over(most, &new)) => {
+                        return Err(LibraryError::Full);
+                    }
                     (_, None) => {}
                 }
             }
@@ -130,6 +155,17 @@ impl MemoryLibrary {
 }
 
 impl Held {
+    fn size(&self) -> u64 {
+        let files = self.flights.iter().flat_map(|flight| &flight.files);
+        files.map(|(_, file)| file.bytes.len() as u64).sum()
+    }
+
+    /// Whether it would be with this one
+    fn is_over(&self, most: Limits, new: &NewFlight) -> bool {
+        let size = self.size() + new.file.bytes.len() as u64;
+        self.flights.len() >= most.flights || size > most.bytes
+    }
+
     fn position(&self, id: &str) -> Result<usize> {
         let at = self.flights.iter().position(|flight| flight.row.id == id);
         at.ok_or_else(|| LibraryError::NotFound(id.to_owned()))
@@ -470,11 +506,11 @@ impl Library for MemoryLibrary {
                 count: Some(held.shown().count() as u64),
                 revision: Some(held.revision),
                 has: Features {
-                    names: true,
-                    notes: true,
-                    tags: true,
-                    colors: true,
-                    dates: true,
+                    names: self.edits,
+                    notes: self.edits,
+                    tags: self.edits,
+                    colors: self.edits,
+                    dates: self.edits,
                     equipment: true,
                     people: false,
                     maintenance: false,
@@ -485,6 +521,8 @@ impl Library for MemoryLibrary {
                     map: true,
                 },
                 can: Rights {
+                    edit: self.edits,
+                    edit_own: self.edits,
                     purge: false,
                     ..Rights::ALL
                 },
@@ -543,7 +581,12 @@ impl Library for MemoryLibrary {
     }
 
     fn edit<'a>(&'a self, ids: &'a [String], edit: &'a Edit) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async { self.held().edit(ids, edit) })
+        Box::pin(async {
+            match self.edits {
+                true => self.held().edit(ids, edit),
+                false => Err(LibraryError::Unsupported),
+            }
+        })
     }
 
     fn delete<'a>(&'a self, ids: &'a [String]) -> BoxFuture<'a, Result<()>> {
@@ -569,6 +612,9 @@ impl Library for MemoryLibrary {
         name: Option<&'a str>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
+            if !self.edits {
+                return Err(LibraryError::Unsupported);
+            }
             self.held().name_one(kind, serial, name);
             Ok(())
         })

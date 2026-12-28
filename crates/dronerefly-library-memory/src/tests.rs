@@ -253,3 +253,41 @@ fn it_answers_as_a_library_on_a_disk() {
         );
     }
 }
+
+#[test]
+fn it_takes_no_more_than_its_limits() {
+    let no_log = || NewFlight::new("a.txt", b"not a log".to_vec());
+    let flight = include_bytes!("../../../apps/app/assets/examples/tip-over.refly");
+    let new = || NewFlight::new("a.refly", flight.to_vec());
+    let size = flight.len() as u64;
+    let of = |flights, bytes| {
+        MemoryLibrary::new("", Readers::default()).with_limits(Limits { flights, bytes })
+    };
+    for library in [of(1, size * 9), of(9, size + 1)] {
+        let id = block_on(library.add(new())).unwrap().row().id.clone();
+        // Before it is read: this one is no log
+        assert_eq!(block_on(library.add(no_log())), Err(LibraryError::Full));
+        // One that is there takes no room
+        let again = block_on(library.add(new())).unwrap();
+        assert!(matches!(again, Added::AlreadyThere(_)));
+        block_on(library.delete(&[id])).unwrap();
+        assert_eq!(
+            block_on(library.add(no_log())),
+            Err(LibraryError::UnknownFormat)
+        );
+    }
+}
+
+#[test]
+fn without_edits_nothing_is_written() {
+    let library = library().without_edits();
+    let added = block_on(library.add(log("v11_spark.txt"))).unwrap();
+    let id = [added.row().id.clone()];
+    let info = block_on(library.info()).unwrap();
+    assert!(!info.can.edit && !info.can.edit_own && !info.has.tags && !info.has.notes);
+    let refused = Err(LibraryError::Unsupported);
+    assert_eq!(block_on(library.edit(&id, &name("Mine"))), refused);
+    let named = library.name_equipment(EquipmentKind::Battery, "1", Some("Spare"));
+    assert_eq!(block_on(named), refused);
+    block_on(library.delete(&id)).unwrap();
+}

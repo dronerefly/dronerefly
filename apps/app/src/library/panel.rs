@@ -58,10 +58,10 @@ pub fn ui(shelf: &mut Shelf, look: Look, ui: &mut Ui, actions: &mut Vec<Action>)
         });
 }
 
-/// The last of the panel, as wide as it: in red where nothing brings the flights back
+/// The last of the panel, as wide as it: in red where something would be lost
 fn delete(shelf: &Shelf, ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.add_space(22.0);
-    let kind = match shelf.has().trash {
+    let kind = match shelf.has().trash || shelf.handle.in_memory.is_some() {
         true => Kind::Secondary,
         false => Kind::Danger,
     };

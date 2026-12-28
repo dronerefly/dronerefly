@@ -1,8 +1,8 @@
 //! The library that lasts as long as the app: on the web, whatever is opened goes there, with nothing
 //! to install nor to sign in to.
 
-use dronerefly_library::{Readers, Zones};
-use dronerefly_library_memory::MemoryLibrary;
+use dronerefly_library::{LibraryError, Readers, Zones};
+use dronerefly_library_memory::{Limits, MemoryLibrary};
 
 use super::places::Place;
 use super::shelf::{Handle, Shelf};
@@ -10,6 +10,27 @@ use super::{Kept, Libraries, State};
 
 /// What it is called
 const NAME: &str = "This session";
+
+/// The most it holds. Each encrypted log asks our server for its keys, which gives them 30 times a
+/// minute to an address (`cloudflare/wrangler.jsonc`). And a page has little memory: it takes the size
+/// of the logs, and five times that of the one that opens.
+const LIMITS: Limits = Limits {
+    flights: 20,
+    bytes: 500_000_000,
+};
+
+/// Why a library took no flight, as a sentence goes on
+pub(super) fn refusal(handle: &Handle, error: &LibraryError) -> String {
+    match error {
+        LibraryError::Full if handle.in_memory.is_some() => format!(
+            "this session is full, with {} flights or {} MB of logs at most. Delete some to make \
+             room, or use the desktop app, which has no limit",
+            LIMITS.flights,
+            LIMITS.bytes / 1_000_000,
+        ),
+        error => error.to_string(),
+    }
+}
 
 impl Libraries {
     /// The library in memory alone, empty, with what the app keeps of how it is shown
@@ -103,9 +124,11 @@ impl Libraries {
             keychains: self.key.clone(),
             time_zones: Zones::Later(|| Box::pin(crate::flights::time_zones())),
         };
-        let library = self
-            .session
-            .get_or_insert_with(|| MemoryLibrary::new(NAME, readers()));
+        let library = self.session.get_or_insert_with(|| {
+            MemoryLibrary::new(NAME, readers())
+                .without_edits()
+                .with_limits(LIMITS)
+        });
         let handle = Handle::in_memory(library.clone());
         self.state = State::Open(Box::new(Shelf::new(self.serial, handle)));
         self.refresh();

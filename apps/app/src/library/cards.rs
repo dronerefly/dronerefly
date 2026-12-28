@@ -13,7 +13,7 @@ use egui::{
 use super::bar::icon_button;
 use super::places::Why;
 use super::work::Report;
-use super::{count, thousands, Action, Keep, Libraries};
+use super::{capital, count, thousands, Action, Keep, Libraries};
 use crate::platform::key;
 
 const WIDTH: f32 = 360.0;
@@ -214,8 +214,26 @@ fn ended(report: &mut Report, ui: &mut Ui, actions: &mut Vec<Action>) -> bool {
         );
     }
     if let Some(why) = &report.ended {
-        let why = format!("It ended before the last file: {why}.");
-        ui.add(egui::Label::new(text(why, theme::error())).wrap());
+        let why = match report.full {
+            true => {
+                let left = count(report.left, "file");
+                line(
+                    ui,
+                    Icon::Warning,
+                    theme::warning(),
+                    format!("{left} not added"),
+                    None,
+                );
+                format!("{}.", capital(why))
+            }
+            false => format!("It ended before the last file: {why}."),
+        };
+        let ink = if report.full {
+            theme::ink_2()
+        } else {
+            theme::error()
+        };
+        ui.add(egui::Label::new(text(why, ink)).wrap());
     }
     let waits = match key::OWN {
         true => "waits for a DJI key",
