@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
 use dronerefly_flight_log::{DjiApi, KeychainProvider, NoKeychains, TimeZones};
-use dronerefly_library::Readers;
+use dronerefly_library::{Readers, Zones};
 use dronerefly_library_local::Opening;
 use dronerefly_server::{accounts, Server, Settings};
 
@@ -110,7 +110,7 @@ fn serve(data: &std::path::Path, args: Serve) -> Result<(), Box<dyn Error>> {
         take: false,
         readers: Readers {
             keychains,
-            time_zones: Some(TimeZones::bundled()),
+            time_zones: Zones::Here(TimeZones::bundled()),
         },
     };
     let settings = Settings {

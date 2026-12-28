@@ -4,9 +4,9 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
 use dronerefly_flight_log::{
-    find_local_time, sha256, ErrorCode, Flight, Keychains, Log, TimeZones,
+    find_local_time, needs_local_time, sha256, ErrorCode, Flight, Keychains, Log, TimeZones,
 };
-use dronerefly_import::{KeychainProvider, NoKeychains};
+use dronerefly_import::{BoxFuture, KeychainProvider, NoKeychains};
 use dronerefly_model::{LogMeta, Summary};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -18,8 +18,28 @@ use crate::{track, AircraftRef, BatteryRef, FlightRow, FlightState, Form, Librar
 pub struct Readers {
     /// Asked for the keychains of an encrypted log that comes without
     pub keychains: Arc<dyn KeychainProvider>,
-    /// For the local time of the flights: with none, that of the few logs that tell it
-    pub time_zones: Option<&'static TimeZones>,
+    pub time_zones: Zones,
+}
+
+/// The map of the time zones, for the local time of the flights
+#[derive(Clone, Copy, Default)]
+pub enum Zones {
+    /// Only the few logs that tell their local time have one
+    #[default]
+    None,
+    Here(&'static TimeZones),
+    /// Had when a log first needs it: none when it can't be
+    Later(fn() -> BoxFuture<'static, Option<&'static TimeZones>>),
+}
+
+impl Zones {
+    async fn get(self) -> Option<&'static TimeZones> {
+        match self {
+            Zones::None => None,
+            Zones::Here(zones) => Some(zones),
+            Zones::Later(ask) => ask().await,
+        }
+    }
 }
 
 impl Default for Readers {
@@ -27,7 +47,7 @@ impl Default for Readers {
     fn default() -> Self {
         Readers {
             keychains: Arc::new(NoKeychains),
-            time_zones: None,
+            time_zones: Zones::None,
         }
     }
 }
@@ -102,17 +122,19 @@ impl Reading {
             },
         };
         let read = catch_unwind(AssertUnwindSafe(|| {
-            let mut flight = log.import(keychains.clone())?;
-            if let Some(zones) = readers.time_zones {
-                find_local_time(&mut flight, zones);
-            }
+            let flight = log.import(keychains.clone())?;
             Ok((small_track(&flight), flight))
         }));
-        let (track, flight) = match read {
+        let (track, mut flight) = match read {
             Ok(Ok(read)) => read,
             Ok(Err(error)) => return failed(error),
             Err(_) => return broken(),
         };
+        if needs_local_time(&flight) {
+            if let Some(zones) = readers.time_zones.get().await {
+                find_local_time(&mut flight, zones);
+            }
+        }
         Ok(Reading {
             form,
             state: FlightState::Ready,

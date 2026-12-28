@@ -72,6 +72,12 @@ impl Widths {
         width.min(room - PLAYER).max(Part::Beside.least())
     }
 
+    /// Past there, the edge of the flights beside the player closes it
+    pub fn unfolds_at(room: f32) -> f32 {
+        const PAST: f32 = 80.0;
+        Part::Beside.most().min(room - PLAYER) + PAST
+    }
+
     /// The edge of a part, `rect` being where it is caught. `width` is that of the part with the
     /// pointer at a place. Whether there is a new width to keep.
     pub fn edge(

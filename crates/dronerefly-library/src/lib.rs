@@ -30,7 +30,7 @@ pub use flight::{AircraftRef, BatteryRef, FlightDetail, FlightFile, FlightRow, F
 pub use info::{Features, LibraryInfo, Rights};
 pub use map::{MapCluster, MapFlight, MapFlights, MapView, MAX_TRACKS};
 pub use query::{Bounds, FlightPage, Page, PersonCount, Query, Sort, TagCount, MAX_PAGE};
-pub use reading::Readers;
+pub use reading::{Readers, Zones};
 pub use stats::{EquipmentTotal, MonthTotal, Records, Stats, Total};
 
 /// A library of flights. A change is whole or not at all, and can be sent again with the same

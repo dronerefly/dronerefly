@@ -985,6 +985,19 @@ struct SceneCallback {
     frame: Frame,
 }
 
+/// All of the view, what is out of the window included: egui fits the viewport in the window, which
+/// would squash a view that slides out of it
+fn whole_viewport(
+    info: &egui::PaintCallbackInfo,
+    render_pass: &mut egui_wgpu::wgpu::RenderPass<'static>,
+) {
+    let pixels = |points: f32| (points * info.pixels_per_point).round();
+    let (min, max) = (info.viewport.min, info.viewport.max);
+    let (x, y) = (pixels(min.x), pixels(min.y));
+    let (width, height) = (pixels(max.x) - x, pixels(max.y) - y);
+    render_pass.set_viewport(x, y, width, height, 0.0, 1.0);
+}
+
 impl egui_wgpu::CallbackTrait for SceneCallback {
     #[profiling::function]
     fn prepare(
@@ -1012,11 +1025,12 @@ impl egui_wgpu::CallbackTrait for SceneCallback {
     #[profiling::function]
     fn paint(
         &self,
-        _info: egui::PaintCallbackInfo,
+        info: egui::PaintCallbackInfo,
         render_pass: &mut egui_wgpu::wgpu::RenderPass<'static>,
         resources: &egui_wgpu::CallbackResources,
     ) {
         if let Some(renderer) = resources.get::<Renderer>() {
+            whole_viewport(&info, render_pass);
             renderer.paint(render_pass, self.id);
         }
     }

@@ -8,38 +8,29 @@ use dronerefly_flight_views::internal::{
 };
 use egui::{CornerRadius, Margin, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, Vec2};
 
-use super::screen::Look;
+use super::places::{Place, Server};
 use super::shelf::Shelf;
-use super::{count, Action, Libraries, LibraryView, Place, Server};
+use super::{Action, Libraries, LibraryView};
+#[cfg(not(target_arch = "wasm32"))]
+use super::{FolderAction, ServerAction};
 
 /// The name of the current library, as wide as the column it is at the top of, and under it the
-/// menu of the others
-pub fn switch(libraries: &Libraries, ui: &mut Ui) -> Option<Action> {
-    let response = header(libraries, ui);
+/// menu of the others. `part` of the way beside the player, from 0 to 1.
+pub fn switch(libraries: &Libraries, part: f32, ui: &mut Ui) -> Option<Action> {
+    // The one in memory alone: there is no other to go to, nor to add
+    let alone = libraries.is_in_memory() && libraries.kept.places.len() == 1;
+    let sign = if alone { Sign::None } else { Sign::Menu };
+    let response = header(libraries, sign, part, ui);
+    if alone {
+        return None;
+    }
     let mut action = None;
     let menu = egui::Popup::menu(&response).id(response.id.with("menu"));
     widgets::fitted_menu(menu, &response, false, |ui| {
         action = places(libraries, ui);
-        separator(ui);
-        let added = widgets::roomy_submenu_row(ui, Some(Icon::Add), "Add a library", |ui| {
-            ui.set_width(210.0);
-            let ways = [
-                (Icon::Add, "New local library…", Action::New),
-                (Icon::Open, "Open a library's folder…", Action::OpenFolder),
-                (Icon::Cloud, "Connect to a server…", Action::Connect(None)),
-            ];
-            let mut chosen = None;
-            for (icon, label, way) in ways {
-                if widgets::roomy_menu_row(ui, Some(icon), label, false).clicked() {
-                    chosen = Some(way);
-                }
-            }
-            chosen
-        });
-        action = action.take().or(added.flatten());
-        let settings = Some(Icon::Settings);
-        if widgets::roomy_menu_row(ui, settings, "Library settings…", false).clicked() {
-            action = Some(Action::Settings);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            action = action.take().or_else(|| more(ui));
         }
         if action.is_some() {
             ui.close();
@@ -48,42 +39,129 @@ pub fn switch(libraries: &Libraries, ui: &mut Ui) -> Option<Action> {
     action
 }
 
-/// The current library over its flights: its name, where it is, and the sign of a menu
-fn header(libraries: &Libraries, ui: &mut Ui) -> egui::Response {
+/// Under the libraries: the ways to add one, and what can be done with the current one
+#[cfg(not(target_arch = "wasm32"))]
+fn more(ui: &mut Ui) -> Option<Action> {
+    separator(ui);
+    let added = widgets::roomy_submenu_row(ui, Some(Icon::Add), "Add a library", |ui| {
+        ui.set_width(210.0);
+        let ways = [
+            (Icon::Add, "New local library…", FolderAction::New.into()),
+            (
+                Icon::Open,
+                "Open a library's folder…",
+                FolderAction::OpenFolder.into(),
+            ),
+            (
+                Icon::Cloud,
+                "Connect to a server…",
+                ServerAction::Connect(None).into(),
+            ),
+        ];
+        let mut chosen = None;
+        for (icon, label, way) in ways {
+            if widgets::roomy_menu_row(ui, Some(icon), label, false).clicked() {
+                chosen = Some(way);
+            }
+        }
+        chosen
+    });
+    let mut action = added.flatten();
+    let settings = Some(Icon::Settings);
+    if widgets::roomy_menu_row(ui, settings, "Library settings…", false).clicked() {
+        action = Some(Action::Settings);
+    }
+    action
+}
+
+/// What a click on the name of the library does
+#[derive(Clone, Copy, PartialEq)]
+enum Sign {
+    None,
+    /// The menu of the others
+    Menu,
+    /// Unfolds it over the flight
+    Back,
+}
+
+/// The name of the library over its flights beside the player: the way back to the whole of it
+pub fn back(libraries: &Libraries, part: f32, ui: &mut Ui) -> Option<Action> {
+    let response = header(libraries, Sign::Back, part, ui);
+    response.clicked().then_some(Action::ShowLibrary)
+}
+
+/// The current library over its flights: its name, where it is, and the sign of what a click does.
+/// That of the way back is before it, and comes with `part`.
+fn header(libraries: &Libraries, sign: Sign, part: f32, ui: &mut Ui) -> egui::Response {
     const TILE: f32 = 32.0;
+    /// The room of the way back
+    const BACK: f32 = 18.0;
     const CHEVRON: f32 = 7.0;
     let size = Vec2::new(ui.available_width(), HEADER);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let server = libraries.server();
-    let place = server.map_or("This computer", |server| &server.host);
+    let clicks = sign != Sign::None;
+    let sense = if clicks {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    let place = match libraries.server() {
+        Some(server) => &*server.host,
+        None if libraries.is_in_memory() => "Not saved",
+        None => "This computer",
+    };
     let label = format!("Library: {}, {place}", libraries.name());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    let role = if clicks {
+        egui::Role::Button
+    } else {
+        egui::Role::Label
+    };
+    response.widget_info(|| egui::WidgetInfo::labeled(role, true, &label));
     let painter = ui.painter();
     let open = egui::Popup::is_id_open(ui.ctx(), response.id.with("menu"));
     let radius = CornerRadius::same(theme::CONTROL_RADIUS);
-    if response.hovered() || open {
+    if clicks && (response.hovered() || open) {
         painter.rect_filled(rect, radius, theme::wash_hover());
     }
     let y = rect.center().y;
-    let tile = Pos2::new(rect.left() + 6.0 + TILE / 2.0, y);
+    let tile = Pos2::new(rect.left() + 6.0 + BACK * part + TILE / 2.0, y);
     let tile = Rect::from_center_size(tile, Vec2::splat(TILE));
     painter.rect_filled(tile, radius, theme::controls());
     let icon = Rect::from_center_size(tile.center(), Vec2::splat(16.0));
     icons::paint(painter, icon, self::icon(libraries), theme::ink());
     let chevron = Pos2::new(rect.right() - PAD - CHEVRON / 2.0, y + 1.0);
-    widgets::chevron(painter, chevron, theme::ink_3());
+    if sign == Sign::Menu {
+        widgets::chevron(painter, chevron, theme::ink_3());
+    }
+    if part > 0.0 {
+        let at = Pos2::new(rect.left() + 4.0 + BACK / 2.0, y);
+        let mut painter = painter.clone();
+        painter.multiply_opacity(part);
+        back_sign(&painter, at, response.hovered());
+    }
     let left = tile.right() + 10.0;
-    let room = chevron.x - CHEVRON - left;
+    let end = if sign == Sign::Menu {
+        chevron.x - CHEVRON
+    } else {
+        rect.right() - PAD
+    };
+    let room = end - left;
     let (name, font) = (libraries.name(), theme::semibold(14.0));
     let at = Pos2::new(left, y - 8.5);
     super::nav::text(painter, at, room, name, font, theme::ink());
     let at = Pos2::new(left, y + 9.0);
     super::nav::text(painter, at, room, place, theme::body(11.5), theme::ink_3());
+    let tip = match sign {
+        Sign::None => return response,
+        Sign::Menu => "Library".to_owned(),
+        Sign::Back => back_tip(ui.ctx()),
+    };
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Library")
+        .on_hover_text(tip)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// Over what the settings say of a library: which one it is, and the others in a menu
 pub fn chosen(libraries: &Libraries, ui: &mut Ui) -> Option<Action> {
     let several = libraries.kept.places.len() > 1;
@@ -141,6 +219,7 @@ fn places(libraries: &Libraries, ui: &mut Ui) -> Option<Action> {
         let tip = match &place.on {
             Some(on) if on.adds => None,
             Some(_) => Some("Read only".to_owned()),
+            None if place.in_memory => Some("Not saved".to_owned()),
             None => Some(short_path(&place.path)),
         };
         let mut row = widgets::roomy_menu_row(ui, Some(icon), &place.name, current);
@@ -176,6 +255,7 @@ fn heading(ui: &mut Ui, server: Option<&Server>) {
 
 fn icon_of(place: &Place) -> Icon {
     match place.on {
+        _ if place.in_memory => Icon::Globe,
         Some(_) => Icon::Cloud,
         None => Icon::Disk,
     }
@@ -184,15 +264,14 @@ fn icon_of(place: &Place) -> Icon {
 /// Of the current library
 fn icon(libraries: &Libraries) -> Icon {
     let place = libraries.kept.places.get(libraries.kept.current);
-    let away = libraries
-        .shelf()
-        .is_some_and(|shelf| shelf.away().is_some());
+    let away = libraries.shelf().is_some_and(|shelf| shelf.is_away());
     match place.map_or(Icon::Disk, icon_of) {
         Icon::Cloud if away => Icon::CloudOff,
         icon => icon,
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 /// The name of the library, `width` wide or as wide as it needs, that opens a menu
 fn name(libraries: &Libraries, width: f32, menu: bool, ui: &mut Ui) -> egui::Response {
     const CHEVRON: f32 = 7.0;
@@ -242,96 +321,94 @@ fn name(libraries: &Libraries, width: f32, menu: bool, ui: &mut Ui) -> egui::Res
         .on_hover_text("Library")
 }
 
-/// Beside the player, over its flights: the way back to the library, with how many flights are
-/// shown and what they are filtered by. Gives where it ends.
-pub fn back(libraries: &Libraries, look: Look, ui: &mut Ui, actions: &mut Vec<Action>) -> f32 {
-    let shelf = libraries.shelf();
-    let filters = shelf.map(|shelf| super::list::filters(shelf, look, ui.painter()));
-    let filters = filters.filter(|filters| !filters.is_empty());
-    let tall = if filters.is_some() { 62.0 } else { 44.0 };
-    let size = Vec2::new(ui.available_width(), tall);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let role = egui::Role::Button;
-    response.widget_info(|| egui::WidgetInfo::labeled(role, true, "Back to the library"));
-    let painter = ui.painter();
-    if response.hovered() {
-        // Up to the lines around it, and round as the inside of the panel's
-        let radius = theme::PANEL_RADIUS - 1;
-        let radius = CornerRadius {
-            nw: radius,
-            ne: radius,
-            ..CornerRadius::ZERO
-        };
-        let place = rect.with_max_y(rect.bottom() - 0.5);
-        painter.rect_filled(place, radius, theme::wash_hover());
+/// What a button does, with its shortcut: not on the web, where the browser takes those of the
+/// library
+fn tip(ctx: &egui::Context, said: &str, shortcut: &egui::KeyboardShortcut) -> String {
+    match cfg!(target_arch = "wasm32") {
+        true => said.to_owned(),
+        false => shortcut_tip(ctx, said, shortcut),
     }
-    let line = Stroke::new(1.0, theme::line());
-    painter.hline(rect.x_range(), rect.bottom(), line);
-    let y = rect.top() + 22.0;
-    let icon = Pos2::new(rect.left() + 23.0, y);
-    let icon = Rect::from_center_size(icon, Vec2::splat(14.0));
-    icons::paint(painter, icon, Icon::Left, theme::ink_2());
-    let left = icon.right() + 9.0;
-    let right = rect.right() - 16.0;
-    let mut end = right;
-    let small = theme::body(12.0);
-    if let Some(shelf) = shelf {
-        let count = count(shelf.total, "flight");
-        let align = egui::Align2::RIGHT_CENTER;
-        let drawn = painter.text(
-            Pos2::new(end, y),
-            align,
-            count,
-            small.clone(),
-            theme::ink_3(),
-        );
-        end = drawn.left() - 8.0;
-    }
-    let (name, font) = (libraries.name(), theme::semibold(13.5));
-    let at = Pos2::new(left, y);
-    super::nav::text(painter, at, end - left, name, font, theme::ink());
-    let mut tip = back_tip(ui.ctx());
-    if let Some(filters) = filters {
-        let ink = theme::ink_3();
-        let whole = painter.layout_no_wrap(filters.clone(), small.clone(), ink);
-        let at = Pos2::new(left, y + 21.0);
-        super::nav::text(painter, at, right - left, &filters, small, ink);
-        if whole.size().x > right - left {
-            tip = format!("{tip}\n{filters}");
-        }
-    }
-    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    if response.on_hover_text(tip).clicked() {
-        actions.push(Action::ShowLibrary);
-    }
-    rect.bottom()
 }
 
 fn back_tip(ctx: &egui::Context) -> String {
-    shortcut_tip(ctx, "Back to the library", &crate::app::LIBRARY)
+    tip(ctx, "Back to the library", &crate::app::LIBRARY)
 }
 
-/// The same way back when the flights are hidden, before the tabs of the player
-pub fn back_button(ui: &mut Ui) -> Option<Action> {
-    let tip = back_tip(ui.ctx());
-    let back = widgets::compact_icon_button(ui, Icon::Left, &tip).clicked();
+/// Before the tabs of the player: shows or hides the flights beside it
+pub fn column_button(libraries: &Libraries, ui: &mut Ui) -> Option<Action> {
+    let tip = match libraries.kept.column_hidden {
+        true => "Show the flights",
+        false => "Hide the flights",
+    };
+    let clicked = widgets::compact_icon_button(ui, Icon::Sidebar, tip).clicked();
     let (line, _) = ui.allocate_exact_size(Vec2::new(9.0, 16.0), Sense::hover());
     let stroke = Stroke::new(1.0, theme::line());
     ui.painter().vline(line.center().x, line.y_range(), stroke);
-    back.then_some(Action::ShowLibrary)
+    clicked.then_some(Action::ToggleColumn)
 }
 
-/// In the title bar of the player: shows or hides the flights beside it
-pub fn sidebar_button(shown: bool, ui: &mut Ui) -> Option<Action> {
-    let tip = match shown {
-        true => "Hide the flights of the library",
-        false => "Show the flights of the library",
+/// The way back to the library
+fn back_sign(painter: &egui::Painter, center: Pos2, hovered: bool) {
+    let ink = if hovered {
+        theme::ink()
+    } else {
+        theme::ink_2()
     };
-    let clicked = widgets::compact_icon_button(ui, Icon::Sidebar, tip).clicked();
-    clicked.then_some(Action::ToggleSidebar)
+    let place = Rect::from_center_size(center, Vec2::splat(16.0));
+    icons::paint(painter, place, Icon::Left, ink);
+}
+
+/// Before the title of the flight when the library isn't beside it: the way back to it, by its name.
+/// It comes with `part`, from 0 to 1, and moves the title.
+pub fn title_button(libraries: &Libraries, part: f32, ui: &mut Ui) -> Option<Action> {
+    const SIGN: f32 = 20.0;
+    const MOST: f32 = 180.0;
+    const GAP: f32 = 9.0;
+    if part <= 0.0 {
+        return None;
+    }
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        libraries.name().to_owned(),
+        theme::medium(13.0),
+        theme::ink(),
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(MOST);
+    let name = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    let wide = SIGN + name.size().x + PAD;
+    let size = Vec2::new((wide + GAP) * part, widgets::COMPACT_HEIGHT);
+    let (room, _) = ui.allocate_exact_size(size, Sense::hover());
+    // It comes from the left, as the library goes there
+    let min = Pos2::new(room.right() - wide - GAP, room.top());
+    let rect = Rect::from_min_size(min, Vec2::new(wide, room.height()));
+    let sense = if part < 1.0 {
+        Sense::hover()
+    } else {
+        Sense::click()
+    };
+    let response = ui.interact(rect, ui.scope_id().with("back to the library"), sense);
+    let label = format!("Back to the library: {}", libraries.name());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+    let mut painter = ui.painter().with_clip_rect(room.intersect(ui.clip_rect()));
+    painter.multiply_opacity(part);
+    let lit = part >= 1.0 && (response.hovered() || response.has_focus());
+    if lit {
+        let radius = CornerRadius::same(theme::CONTROL_RADIUS);
+        painter.rect_filled(rect, radius, theme::wash_hover());
+    }
+    let y = rect.center().y;
+    back_sign(&painter, Pos2::new(rect.left() + SIGN / 2.0, y), lit);
+    let at = Pos2::new(rect.left() + SIGN, y - name.size().y / 2.0);
+    painter.galley(at, name, theme::ink());
+    let line = Stroke::new(1.0, theme::line());
+    painter.vline(room.right() - 1.0, y - 8.0..=y + 8.0, line);
+    let response = response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(back_tip(ui.ctx()));
+    response.clicked().then_some(Action::ShowLibrary)
 }
 
 /// The height of the name of the library in the settings
+#[cfg(not(target_arch = "wasm32"))]
 const SWITCH: f32 = 32.0;
 
 /// The height of the library over its flights
@@ -353,15 +430,15 @@ pub fn short_path(path: &std::path::Path) -> String {
     }
 }
 
-/// The search, in the top bar: at the middle of the window where there is room on both sides, else in
-/// what is left. Before it, over the edge of the flights, how they are shown. None in an empty
-/// library.
-pub fn ui(libraries: &mut Libraries, ui: &mut Ui, center: Pos2) {
+/// Over the flights: how they are shown, from the edge of the filters on, then the search, as far as
+/// the flight chosen goes. None in an empty library.
+pub fn ui(libraries: &mut Libraries, ui: &mut Ui) {
     const WIDTH: f32 = 420.0;
     const HEIGHT: f32 = theme::CONTROL_HEIGHT;
     const GAP: f32 = 12.0;
     let wanted = libraries.kept.view;
     let room = ui.max_rect();
+    let end = room.right() - libraries.card_width(room.width());
     let (filters, _) = libraries.kept.widths.library(room.width());
     let Some(shelf) = libraries.shelf_mut() else {
         return;
@@ -369,13 +446,13 @@ pub fn ui(libraries: &mut Libraries, ui: &mut Ui, center: Pos2) {
     if shelf.facts.info.is_none() || shelf.is_empty() {
         return;
     }
-    let (mut left, right) = (ui.cursor().left(), room.right());
+    let y = room.center().y;
+    let mut left = ui.cursor().left().max(room.left() + filters) + 8.0;
     let (search_it, views) = (shelf.has().search, shelf.views());
     if views.len() > 1 && !shelf.query.trash {
         let size = Vec2::new(views.len() as f32 * VIEW, HEIGHT);
-        let at = (room.left() + filters + 8.0).max(left + GAP);
-        let place = Rect::from_center_size(Pos2::new(at + size.x / 2.0, center.y), size);
-        left = place.right();
+        let place = Rect::from_min_size(Pos2::new(left, y - HEIGHT / 2.0), size);
+        left = place.right() + GAP;
         if let Some(chosen) = self::views(ui, place, &views, shelf.view(wanted)) {
             libraries.show(chosen);
         }
@@ -383,13 +460,8 @@ pub fn ui(libraries: &mut Libraries, ui: &mut Ui, center: Pos2) {
     let Some(shelf) = libraries.shelf_mut().filter(|_| search_it) else {
         return;
     };
-    let half = (center.x - left).min(right - center.x) - GAP;
-    let place = if half * 2.0 >= 260.0 {
-        Rect::from_center_size(center, Vec2::new(WIDTH.min(2.0 * half), HEIGHT))
-    } else {
-        let x = left + GAP..=(right - GAP).min(left + GAP + WIDTH);
-        Rect::from_x_y_ranges(x, center.y - HEIGHT / 2.0..=center.y + HEIGHT / 2.0)
-    };
+    let size = Vec2::new((end - 8.0 - left).min(WIDTH), HEIGHT);
+    let place = Rect::from_min_size(Pos2::new(left, y - HEIGHT / 2.0), size);
     if place.width() > 80.0 {
         let mut child = ui.new_child(UiBuilder::new().max_rect(place));
         search(shelf, place.width(), &mut child);
@@ -439,7 +511,7 @@ fn views(ui: &Ui, rect: Rect, views: &[LibraryView], current: LibraryView) -> Op
 
 /// The import, at the bottom of the left panel
 pub fn import(ui: &mut Ui, actions: &mut Vec<Action>) {
-    let tip = shortcut_tip(ui.ctx(), "Add logs to the library", &crate::app::IMPORT);
+    let tip = tip(ui.ctx(), "Add logs to the library", &crate::app::IMPORT);
     let import = widgets::wide_button(ui, Kind::Secondary, Some(Icon::Import), "Import");
     if import.on_hover_text(tip).clicked() {
         actions.push(Action::PickLogs);

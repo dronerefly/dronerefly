@@ -17,6 +17,7 @@ use super::list::delete_label;
 use super::screen::{air_time, color, equipment, serial_end, track, Look, NONE};
 use super::shelf::{Dating, Naming, Shelf};
 use super::{count, export, Action};
+use crate::platform::key;
 
 /// The colors a flight can take
 const COLORS: [&str; 6] = [
@@ -351,9 +352,9 @@ fn keep(shelf: &mut Shelf, input: &egui::Response, actions: &mut Vec<Action>) {
 }
 
 /// What is done with a flight: opened, deleted, or put back
-fn buttons(shelf: &Shelf, id: &str, ui: &mut Ui, actions: &mut Vec<Action>) {
+fn buttons(shelf: &mut Shelf, id: &str, ui: &mut Ui, actions: &mut Vec<Action>) {
     if !shelf.query.trash {
-        let open = widgets::wide_button(ui, Kind::Primary, Some(Icon::Play), "Open the flight");
+        let open = widgets::wide_button(ui, Kind::Primary, None, "Open the flight");
         if open.clicked() {
             actions.push(Action::Open(id.to_owned()));
         }
@@ -381,10 +382,15 @@ fn buttons(shelf: &Shelf, id: &str, ui: &mut Ui, actions: &mut Vec<Action>) {
 fn why_not(ui: &mut Ui, flight: &dronerefly_library::FlightRow, actions: &mut Vec<Action>) {
     ui.add_space(14.0);
     let text = match flight.state {
+        FlightState::Waiting if !key::OWN => {
+            "This log is encrypted, and its keys couldn't be fetched from DJI. Import it again to \
+             try once more."
+        }
         FlightState::Waiting => {
             "This log is encrypted. It is kept, and will be read once there is a DJI key that \
              opens it."
         }
+        _ if cfg!(target_arch = "wasm32") => "This log can't be read.",
         _ => "This log can't be read. It is kept, for a later version of the app.",
     };
     let line = |text: &str, ink: Color32| RichText::new(text).font(theme::body(13.0)).color(ink);
@@ -393,7 +399,7 @@ fn why_not(ui: &mut Ui, flight: &dronerefly_library::FlightRow, actions: &mut Ve
         ui.add_space(8.0);
         ui.add(egui::Label::new(line(error, theme::ink_3())).wrap());
     }
-    if flight.state == FlightState::Waiting {
+    if key::OWN && flight.state == FlightState::Waiting {
         ui.add_space(12.0);
         if widgets::button(ui, Kind::Secondary, Some(Icon::Key), "Set the DJI key").clicked() {
             actions.push(Action::SetKey);

@@ -13,10 +13,13 @@ use egui::{
 
 use super::nav::text;
 use super::screen::{air_time, color, day, equipment, serial_end, track, Look, NONE};
-use super::shelf::{Period, Row, Shelf, MONTH, ROW};
+use super::shelf::{Fold, Period, Row, Shelf, MONTH, ROW};
 use super::{count, Action, LibraryView};
+use crate::desktop::slide::faded;
+use crate::platform::key;
 
-const HEADER: f32 = 28.0;
+/// As high as the name of the library beside it
+const HEADER: f32 = super::bar::HEADER + 16.0;
 const PAD: f32 = 14.0;
 
 /// The columns after the name: what they are, their width, and how they sort
@@ -77,7 +80,9 @@ fn columns(width: f32) -> &'static [Column] {
 /// chosen beside it or the map
 pub fn keys(shelf: &mut Shelf, view: LibraryView, ui: &Ui, actions: &mut Vec<Action>) {
     let ctx = ui.ctx();
-    if ctx.input_mut(|i| i.consume_shortcut(&crate::app::FIND)) {
+    // On the web, the browser takes it
+    if cfg!(not(target_arch = "wasm32")) && ctx.input_mut(|i| i.consume_shortcut(&crate::app::FIND))
+    {
         shelf.search = true;
     }
     if view == LibraryView::Overview
@@ -109,42 +114,175 @@ pub fn keys(shelf: &mut Shelf, view: LibraryView, ui: &Ui, actions: &mut Vec<Act
     }
 }
 
+/// How wide the flights are
+enum Wide<'a> {
+    /// All that is known of them, in these columns
+    Whole(&'static [Column], Look),
+    /// Beside the player, where this one is open: their track, their name, their date and their time
+    Folded(Option<&'a str>),
+    /// On the way from one to the other
+    Between(&'static [Column], Look, &'a Folding<'a>),
+}
+
+/// How far the list is on its way beside the player
+pub struct Folding<'a> {
+    /// The flight that is open
+    pub open: Option<&'a str>,
+    /// From 0 when it is whole to 1
+    pub part: f32,
+    /// How wide it is whole, and beside the player
+    pub whole: f32,
+    pub folded: f32,
+}
+
 pub fn ui(shelf: &mut Shelf, look: Look, ui: &mut Ui, actions: &mut Vec<Action>) {
     ui.spacing_mut().item_spacing.y = 0.0;
     if shelf.query.trash {
         trash(shelf, ui, actions);
     }
+    let columns = columns(ui.available_width());
+    header(shelf, columns, ui);
+    let top = ui.cursor().top();
     if shelf.is_filtered() {
         filtered(shelf, look, true, ui);
     }
-    let columns = columns(ui.available_width());
-    header(shelf, columns, ui);
+    shelf.filters_height = ui.cursor().top() - top;
+    let said = match (shelf.query.trash, shelf.is_filtered()) {
+        (true, false) => ("The trash is empty", "Deleted flights are kept here."),
+        (_, true) => ("No flight found", "Try other words, or fewer filters."),
+        (false, false) => NONE_YET,
+    };
+    lines(shelf, Wide::Whole(columns, look), said, ui, actions);
+}
+
+const NONE_YET: (&str, &str) = ("No flights", "Drop your flight logs here to add them.");
+
+/// The same beside the player, as they are filtered in the library
+pub fn folded(
+    shelf: &mut Shelf,
+    look: Look,
+    open: Option<&str>,
+    ui: &mut Ui,
+    actions: &mut Vec<Action>,
+) {
+    ui.spacing_mut().item_spacing.y = 0.0;
+    // The trash is of the whole library
+    if shelf.query.trash {
+        shelf.query.trash = false;
+        shelf.filter();
+    }
+    let height = filters_line(shelf, look, ui);
+    ui.add_space(height);
+    let said = match shelf.is_filtered() {
+        true => ("No flight found", "The filters are in the library."),
+        false => NONE_YET,
+    };
+    lines(shelf, Wide::Folded(open), said, ui, actions);
+}
+
+/// The filters that are on, in a line beside the player, and how high it is
+fn filters_line(shelf: &Shelf, look: Look, ui: &Ui) -> f32 {
+    const HEIGHT: f32 = 30.0;
+    let filters = filters(shelf, look, ui.painter());
+    if filters.is_empty() {
+        return 0.0;
+    }
+    let rect = ui.available_rect_before_wrap();
+    let rect = rect.with_max_y(rect.top() + HEIGHT);
+    let at = rect.left_center() + Vec2::new(PAD, 0.0);
+    let (room, font) = (rect.width() - 2.0 * PAD, theme::body(12.0));
+    text(ui.painter(), at, room, &filters, font, theme::ink_3());
+    let line = Stroke::new(1.0, theme::line().gamma_multiply(0.5));
+    ui.painter().hline(rect.x_range(), rect.bottom(), line);
+    let id = ui.scope_id().with("filters line");
+    ui.interact(rect, id, Sense::hover())
+        .on_hover_text(&filters);
+    HEIGHT
+}
+
+/// The list on its way beside the player: what is told of the flights goes out, and what is told
+/// there comes in, each flight where it was
+pub fn folding(shelf: &mut Shelf, look: Look, folding: &Folding, ui: &mut Ui) {
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let columns = columns(folding.whole);
+    let (gone, come) = faded(folding.part);
+    let rect = ui.available_rect_before_wrap();
+    let part = |ui: &mut Ui, name: &str, top: f32, width: f32, opacity: f32| {
+        let min = Pos2::new(rect.left(), top);
+        let place = Rect::from_min_size(min, Vec2::new(width, rect.height()));
+        let mut part = ui.new_child(UiBuilder::new().id_salt(name).max_rect(place));
+        part.spacing_mut().item_spacing.y = 0.0;
+        part.multiply_opacity(opacity);
+        part
+    };
+    if gone > 0.0 {
+        let ui = &mut part(ui, "titles", rect.top(), folding.whole, gone);
+        header(shelf, columns, ui);
+    }
+    let top = rect.top() + HEADER;
+    let mut filters = 0.0;
+    if shelf.is_filtered() {
+        if gone > 0.0 {
+            let ui = &mut part(ui, "filters", top, folding.whole, gone);
+            filtered(shelf, look, true, ui);
+        }
+        let ui = &part(ui, "filters line", top, folding.folded, come);
+        let line = filters_line(shelf, look, ui);
+        filters = egui::lerp(shelf.filters_height..=line, folding.part);
+    }
+    ui.add_space(HEADER + filters);
+    lines(
+        shelf,
+        Wide::Between(columns, look, folding),
+        NONE_YET,
+        ui,
+        &mut Vec::new(),
+    );
+}
+
+/// The flights under their months, in the same places whatever their width is: `none` is said when
+/// there are none
+fn lines(
+    shelf: &mut Shelf,
+    wide: Wide,
+    none: (&str, &str),
+    ui: &mut Ui,
+    actions: &mut Vec<Action>,
+) {
     if shelf.rows.is_empty() && !shelf.asking && !shelf.changed {
-        let (title, detail) = match (shelf.query.trash, shelf.is_filtered()) {
-            _ if shelf.unseen => UNSEEN,
-            (true, false) => ("The trash is empty", "Deleted flights are kept here."),
-            (_, true) => ("No flight found", "Try other words, or fewer filters."),
-            (false, false) => ("No flights", "Drop your flight logs here to add them."),
-        };
+        let (title, detail) = if shelf.unseen { UNSEEN } else { none };
         return widgets::placeholder(ui, Icon::Search, title, detail);
     }
     let mut area = egui::ScrollArea::vertical()
         .id_salt(("library flights", shelf.serial))
         .auto_shrink(false);
+    let fold = match wide {
+        Wide::Whole(..) => Fold::Whole,
+        Wide::Between(..) => Fold::Between,
+        Wide::Folded(_) => Fold::Folded,
+    };
+    if shelf.scroll.0 != fold {
+        area = area.vertical_scroll_offset(shelf.scroll.1);
+    }
     if std::mem::take(&mut shelf.to_top) {
         area = area.vertical_scroll_offset(0.0);
     }
-    area.show_viewport(ui, |ui, viewport| {
+    let shown = area.show_viewport(ui, |ui, viewport| {
         let origin = ui.max_rect().min;
         let width = ui.available_width();
         ui.set_height(shelf.height().max(viewport.height()));
         let line = Stroke::new(1.0, theme::line());
         shelf.want(viewport.bottom());
-        if std::mem::take(&mut shelf.to_chosen) {
-            if let Some(top) = shelf.head().map(|at| shelf.tops[at]) {
-                let at = origin + Vec2::new(0.0, top);
-                ui.scroll_to_rect(Rect::from_min_size(at, Vec2::new(width, ROW)), None);
-            }
+        let to = match wide {
+            Wide::Whole(..) if std::mem::take(&mut shelf.to_chosen) => shelf.head(),
+            // Once it is there
+            Wide::Folded(Some(open)) if shelf.to_open => shelf.position(open),
+            _ => None,
+        };
+        if let Some(top) = to.map(|at| shelf.tops[at]) {
+            shelf.to_open = false;
+            let at = origin + Vec2::new(0.0, top);
+            ui.scroll_to_rect(Rect::from_min_size(at, Vec2::new(width, ROW)), None);
         }
         for (y, month) in &shelf.months {
             if y + MONTH > viewport.top() && *y < viewport.bottom() {
@@ -159,9 +297,94 @@ pub fn ui(shelf: &mut Shelf, look: Look, ui: &mut Ui, actions: &mut Vec<Action>)
         for index in shelf.between(viewport.top(), viewport.bottom()) {
             let at = origin + Vec2::new(0.0, shelf.tops[index]);
             let rect = Rect::from_min_size(at, Vec2::new(width, ROW));
-            flight(shelf, index, columns, look, rect, ui, actions);
+            match wide {
+                Wide::Whole(columns, look) => {
+                    flight(shelf, index, columns, look, rect, ui, actions);
+                }
+                Wide::Folded(open) => beside(&shelf.rows[index], open, rect, ui, actions),
+                Wide::Between(columns, look, folding) => {
+                    between(shelf, index, columns, look, folding, rect, ui);
+                }
+            }
         }
     });
+    shelf.scroll = (fold, shown.state.clamped_offset().y);
+}
+
+/// A flight on the way beside the player
+fn between(
+    shelf: &Shelf,
+    index: usize,
+    columns: &[Column],
+    look: Look,
+    folding: &Folding,
+    rect: Rect,
+    ui: &Ui,
+) {
+    let row = &shelf.rows[index];
+    let id = &row.flight.id;
+    let on = match folding.open {
+        Some(open) => open == id,
+        None => shelf.chosen.contains(id),
+    };
+    let painter = ui.painter();
+    if on {
+        painter.rect_filled(rect, 0, theme::accent().gamma_multiply(0.16));
+    }
+    let line = Stroke::new(1.0, theme::line().gamma_multiply(0.5));
+    painter.hline(rect.x_range(), rect.bottom(), line);
+    let y = rect.center().y;
+    let small = Rect::from_center_size(Pos2::new(rect.left() + PAD + 22.0, y), Vec2::splat(44.0));
+    let ready = picture(painter, small, row);
+    let (gone, come) = faded(folding.part);
+    let (mut going, mut coming) = (painter.clone(), painter.clone());
+    going.multiply_opacity(gone);
+    coming.multiply_opacity(come);
+    let whole = Rect::from_min_size(rect.min, Vec2::new(folding.whole, ROW));
+    let places = places(whole, columns);
+    if gone > 0.0 {
+        details(&going, shelf, row, columns, look, &places, ready);
+    }
+    let left = small.right() + 12.0;
+    let right = rect.left() + folding.folded - PAD;
+    let first = if has_two_lines(row) { y - 9.0 } else { y };
+    let first = egui::lerp(first..=y - 8.5, folding.part);
+    let mut x = left;
+    if let Some(color) = color(row.flight.color.as_deref()) {
+        going.circle_filled(Pos2::new(x + 4.0, first), 4.0, color);
+        x += egui::lerp(15.0..=0.0, folding.part);
+    }
+    let room = egui::lerp(places[0].right()..=right, folding.part) - x;
+    let font = theme::medium(NAME);
+    let ink = name_ink(row);
+    text(painter, Pos2::new(x, first), room, &row.title(), font, ink);
+    if gone > 0.0 {
+        under_name(&going, row, y, left, places[0].right());
+    }
+    if come > 0.0 {
+        when(&coming, row, y, left, right);
+    }
+}
+
+/// A flight beside the player: a click opens it
+fn beside(row: &Row, open: Option<&str>, rect: Rect, ui: &Ui, actions: &mut Vec<Action>) {
+    let id = &row.flight.id;
+    let on = open == Some(&**id);
+    let response = ui.interact(rect, ui.scope_id().with(("beside", id)), Sense::click());
+    let painter = ui.painter();
+    if on {
+        painter.rect_filled(rect, 0, theme::accent().gamma_multiply(0.16));
+    } else if response.hovered() {
+        painter.rect_filled(rect, 0, theme::wash());
+    }
+    let line = Stroke::new(1.0, theme::line().gamma_multiply(0.5));
+    painter.hline(rect.x_range(), rect.bottom(), line);
+    let inside = rect
+        .with_min_x(rect.left() + PAD)
+        .with_max_x(rect.right() - PAD);
+    if in_short(row, on, inside, response, ui).clicked() && !on {
+        actions.push(Action::Open(id.clone()));
+    }
 }
 
 /// Over the trash: what it is, and what empties it
@@ -425,9 +648,23 @@ fn flight(
     x = small.right() + 12.0;
     name(painter, row, &title, rect.center().y, x, places[0].right());
 
+    details(painter, shelf, row, columns, look, &places, ready);
+    clicks(shelf, &id, on_box, response, ui, actions);
+}
+
+/// What is known of a flight, in its columns
+fn details(
+    painter: &egui::Painter,
+    shelf: &Shelf,
+    row: &Row,
+    columns: &[Column],
+    look: Look,
+    places: &[Rect],
+    ready: bool,
+) {
     let start = row.start();
     let date = start.as_ref();
-    let at = |dy: f32| Pos2::new(places[1].left(), rect.center().y + dy);
+    let at = |dy: f32| Pos2::new(places[1].left(), places[1].center().y + dy);
     let year = shelf.sort != Sort::Start;
     let date_ink = if date.is_some() {
         theme::ink()
@@ -477,7 +714,6 @@ fn flight(
             }
         }
     }
-    clicks(shelf, &id, on_box, response, ui, actions);
 }
 
 /// What a click on a flight of the list does, and its menu
@@ -585,47 +821,51 @@ fn explained(response: Response, rect: Rect, row: &Row) -> Response {
     response
 }
 
+/// The size of the name of a flight
+const NAME: f32 = 13.5;
+
+/// Why a flight couldn't be read
+fn why(row: &Row) -> Option<&'static str> {
+    match row.flight.state {
+        FlightState::Ready => None,
+        FlightState::Waiting if key::OWN => Some("Encrypted: needs a DJI key"),
+        FlightState::Waiting => Some("Encrypted, without its keys"),
+        FlightState::Failed => Some("This log can't be read"),
+    }
+}
+
+fn has_two_lines(row: &Row) -> bool {
+    why(row).is_some() || !row.flight.tags.is_empty()
+}
+
+fn name_ink(row: &Row) -> Color32 {
+    match why(row) {
+        Some(_) => theme::ink_3(),
+        None => theme::ink(),
+    }
+}
+
 /// The name of a flight, and under it its tags or why it couldn't be read
 fn name(painter: &egui::Painter, row: &Row, title: &str, y: f32, left: f32, right: f32) {
-    let flight = &row.flight;
-    let under = match flight.state {
-        FlightState::Ready => None,
-        FlightState::Waiting => Some("Encrypted: needs a DJI key"),
-        FlightState::Failed => Some("This log can't be read"),
-    };
-    let two = under.is_some() || !flight.tags.is_empty();
-    let first = if two { y - 9.0 } else { y };
+    let first = if has_two_lines(row) { y - 9.0 } else { y };
     let mut x = left;
-    if let Some(color) = color(flight.color.as_deref()) {
+    if let Some(color) = color(row.flight.color.as_deref()) {
         painter.circle_filled(Pos2::new(x + 4.0, first), 4.0, color);
         x += 15.0;
     }
-    let ink = match under {
-        Some(_) => theme::ink_3(),
-        None => theme::ink(),
-    };
-    text(
-        painter,
-        Pos2::new(x, first),
-        right - x,
-        title,
-        theme::medium(13.5),
-        ink,
-    );
-    if let Some(under) = under {
-        let at = Pos2::new(left, y + 10.0);
-        text(
-            painter,
-            at,
-            right - left,
-            under,
-            theme::body(12.0),
-            theme::warning(),
-        );
+    let (at, font) = (Pos2::new(x, first), theme::medium(NAME));
+    text(painter, at, right - x, title, font, name_ink(row));
+    under_name(painter, row, y, left, right);
+}
+
+fn under_name(painter: &egui::Painter, row: &Row, y: f32, left: f32, right: f32) {
+    if let Some(why) = why(row) {
+        let (at, font) = (Pos2::new(left, y + 10.0), theme::body(12.0));
+        text(painter, at, right - left, why, font, theme::warning());
         return;
     }
     let mut x = left;
-    for tag in &flight.tags {
+    for tag in &row.flight.tags {
         let font = theme::body(11.0);
         let galley = painter.layout_no_wrap(tag.clone(), font, theme::ink_2());
         let size = galley.size() + Vec2::new(12.0, 4.0);
@@ -657,54 +897,10 @@ pub fn check_box(painter: &egui::Painter, rect: Rect, on: bool) {
 /// The height of a flight in a narrow list
 pub const SMALL: f32 = 54.0;
 
-/// Those of the library beside the player, as they are filtered there: their track, their name and their date
-pub fn small(shelf: &mut Shelf, open: Option<&str>, ui: &mut Ui, actions: &mut Vec<Action>) {
-    // The trash is of the whole library's screen
-    if shelf.query.trash {
-        shelf.query.trash = false;
-        shelf.filter();
-    }
-    if shelf.rows.is_empty() && !shelf.asking && !shelf.changed {
-        let (title, detail) = match shelf.is_filtered() {
-            _ if shelf.unseen => UNSEEN,
-            true => ("No flight found", "The filters are in the library."),
-            false => ("No flights", "Drop your flight logs here to add them."),
-        };
-        return widgets::placeholder(ui, Icon::Search, title, detail);
-    }
-    ui.spacing_mut().item_spacing.y = 0.0;
-    let mut area = egui::ScrollArea::vertical()
-        .id_salt(("library sidebar", shelf.serial))
-        .auto_shrink(false);
-    let at = open.and_then(|id| shelf.position(id));
-    if let Some(at) = at.filter(|_| shelf.to_open) {
-        let over = (ui.available_height() - SMALL) / 2.0;
-        area = area.vertical_scroll_offset((at as f32 * SMALL - over).max(0.0));
-        shelf.to_open = false;
-    }
-    area.show_rows(ui, SMALL, shelf.total, |ui, range| {
-        shelf.wanted = shelf.wanted.max(range.end + super::shelf::AHEAD);
-        for index in range {
-            let Some(row) = shelf.rows.get(index) else {
-                let size = Vec2::new(ui.available_width(), SMALL);
-                ui.allocate_exact_size(size, Sense::hover());
-                continue;
-            };
-            let on = open == Some(&*row.flight.id);
-            if small_row(row, on, ui).clicked() && !on {
-                actions.push(Action::Open(row.flight.id.clone()));
-            }
-        }
-    });
-}
-
 /// A flight of a narrow list: its track, its name and its date
 pub fn small_row(row: &Row, on: bool, ui: &mut Ui) -> Response {
-    let flight = &row.flight;
     let size = Vec2::new(ui.available_width(), SMALL);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let title = row.title();
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, on, &title));
     let painter = ui.painter();
     let radius = CornerRadius::same(theme::CONTROL_RADIUS);
     if on {
@@ -712,40 +908,41 @@ pub fn small_row(row: &Row, on: bool, ui: &mut Ui) -> Response {
     } else if response.hovered() {
         painter.rect_filled(rect, radius, theme::wash_hover());
     }
-    let place = Pos2::new(rect.left() + 28.0, rect.center().y);
-    let small = Rect::from_center_size(place, Vec2::splat(44.0));
+    let inside = rect
+        .with_min_x(rect.left() + 6.0)
+        .with_max_x(rect.right() - 10.0);
+    in_short(row, on, inside, response, ui)
+}
+
+/// What a line without columns tells of a flight
+fn in_short(row: &Row, on: bool, rect: Rect, response: Response, ui: &Ui) -> Response {
+    let title = row.title();
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListItem, true, on, &title));
+    let painter = ui.painter();
+    let y = rect.center().y;
+    let small = Rect::from_center_size(Pos2::new(rect.left() + 22.0, y), Vec2::splat(44.0));
     picture(painter, small, row);
-    let left = small.right() + 11.0;
-    let width = rect.right() - 6.0 - left;
-    let at = |dy: f32| Pos2::new(left, rect.center().y + dy);
-    text(
-        painter,
-        at(-8.5),
-        width,
-        &title,
-        theme::medium(13.0),
-        theme::ink(),
-    );
-    // The time at the end of the line, in a column
+    let left = small.right() + 12.0;
+    let (at, font) = (Pos2::new(left, y - 8.5), theme::medium(NAME));
+    text(painter, at, rect.right() - left, &title, font, theme::ink());
+    when(painter, row, y, left, rect.right());
+    explained(response, small, row).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Under the name of a flight without columns: its date, and its time at the end of the line
+fn when(painter: &egui::Painter, row: &Row, y: f32, left: f32, right: f32) {
+    let flight = &row.flight;
     let (under, time) = match flight.state {
         FlightState::Ready => {
             let date = row.start().map(|start| day(&start, true));
             (date.unwrap_or_else(|| "No date".into()), air_time(flight))
         }
-        FlightState::Waiting => ("Needs a DJI key".to_owned(), String::new()),
+        FlightState::Waiting if key::OWN => ("Needs a DJI key".to_owned(), String::new()),
+        FlightState::Waiting => ("Without its keys".to_owned(), String::new()),
         FlightState::Failed => ("Can't be read".to_owned(), String::new()),
     };
-    let end = Pos2::new(rect.right() - 10.0, rect.center().y + 9.5);
-    let font = theme::mono(11.5);
-    let ink = theme::ink_3();
-    let time = painter.text(end, Align2::RIGHT_CENTER, time, font, ink);
-    text(
-        painter,
-        at(9.5),
-        time.left() - 8.0 - left,
-        &under,
-        theme::body(12.0),
-        theme::ink_3(),
-    );
-    explained(response, small, row).on_hover_cursor(egui::CursorIcon::PointingHand)
+    let (end, ink) = (Pos2::new(right, y + 9.5), theme::ink_3());
+    let time = painter.text(end, Align2::RIGHT_CENTER, time, theme::mono(11.5), ink);
+    let (at, room) = (Pos2::new(left, y + 9.5), time.left() - 8.0 - left);
+    text(painter, at, room, &under, theme::body(12.0), ink);
 }

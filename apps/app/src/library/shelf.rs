@@ -4,11 +4,13 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use dronerefly_library::PersonCount;
+use dronerefly_flight_log::Keychains;
 use dronerefly_library::{
-    track, Bounds, Edit, Equipment, EquipmentKind, FlightRow, Library, LibraryInfo, Page, Query,
-    Sort, Stats, TagCount, Was,
+    track, Bounds, Edit, Equipment, EquipmentKind, FlightRow, Library, LibraryError, LibraryInfo,
+    Page, PersonCount, Query, Sort, Stats, TagCount, Was,
 };
+use dronerefly_library_memory::MemoryLibrary;
+#[cfg(not(target_arch = "wasm32"))]
 use dronerefly_library_remote::{Away, KeptLibrary};
 use dronerefly_model::LogMeta;
 use egui::Vec2;
@@ -18,6 +20,7 @@ use jiff::{Timestamp, ToSpan, ZonedDateTime};
 
 use super::calendar::{Calendar, Pick};
 use super::map::{Here, Mapped};
+#[cfg(not(target_arch = "wasm32"))]
 use super::on_disk::OnDisk;
 use super::overview::Choices;
 use super::LibraryView;
@@ -33,9 +36,13 @@ pub const AHEAD: usize = 200;
 #[derive(Clone)]
 pub struct Handle {
     pub library: Arc<dyn Library>,
+    /// Itself, in memory
+    pub in_memory: Option<MemoryLibrary>,
     /// Itself, on this computer
+    #[cfg(not(target_arch = "wasm32"))]
     pub on_disk: Option<OnDisk>,
     /// Itself, on a server
+    #[cfg(not(target_arch = "wasm32"))]
     pub kept: Option<KeptLibrary>,
 }
 
@@ -44,16 +51,61 @@ impl Handle {
     pub fn new(library: impl Library + 'static) -> Handle {
         Handle {
             library: Arc::new(library),
+            in_memory: None,
+            #[cfg(not(target_arch = "wasm32"))]
             on_disk: None,
+            #[cfg(not(target_arch = "wasm32"))]
             kept: None,
         }
     }
 
+    pub fn in_memory(library: MemoryLibrary) -> Handle {
+        Handle {
+            in_memory: Some(library.clone()),
+            ..Handle::new(library)
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn on_server(kept: KeptLibrary) -> Handle {
         Handle {
             kept: Some(kept.clone()),
             ..Handle::new(kept)
         }
+    }
+
+    pub fn is_on_server(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.kept.is_some();
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
+    /// Whether it gives the keychains of its encrypted logs: a server doesn't
+    pub fn has_keychains(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.on_disk.is_some() {
+            return true;
+        }
+        self.in_memory.is_some()
+    }
+
+    pub fn keychains(&self, id: &str) -> Option<Keychains> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(on_disk) = &self.on_disk {
+            return on_disk.keychains(id);
+        }
+        self.in_memory.as_ref()?.keychains(id).ok()?
+    }
+
+    /// Reads again the logs that couldn't be, where they are kept from one launch to the next. How
+    /// many could be read.
+    pub async fn read_again(&self) -> Result<usize, LibraryError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(on_disk) = &self.on_disk {
+            return on_disk.read_again().await;
+        }
+        Ok(0)
     }
 }
 
@@ -355,6 +407,15 @@ pub struct Naming {
     pub focus: bool,
 }
 
+/// How the list of the flights is shown
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Fold {
+    Whole,
+    Between,
+    /// Beside the player
+    Folded,
+}
+
 pub struct Shelf {
     /// Which opening it is: what an earlier one asked is let go
     pub serial: u64,
@@ -402,6 +463,10 @@ pub struct Shelf {
     pub to_chosen: bool,
     /// The list beside the player goes to the flight that is open
     pub to_open: bool,
+    /// How far the list is scrolled, and how it was shown: it is as far when it folds and unfolds
+    pub scroll: (Fold, f32),
+    /// How high the filters were over the list
+    pub filters_height: f32,
 
     pub chosen: BTreeSet<String>,
     /// Where a choice of several starts
@@ -450,6 +515,8 @@ impl Shelf {
             to_top: false,
             to_chosen: false,
             to_open: false,
+            scroll: (Fold::Whole, 0.0),
+            filters_height: 0.0,
             chosen: BTreeSet::new(),
             anchor: None,
             head: None,
@@ -766,13 +833,21 @@ impl Shelf {
     }
 
     /// Since when the server can't be reached
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn away(&self) -> Option<Away> {
         self.handle.kept.as_ref()?.away()
     }
 
+    pub fn is_away(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.away().is_some();
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
     /// Nothing while the server can't be reached
     pub fn can(&self) -> dronerefly_library::Rights {
-        if self.away().is_some() {
+        if self.is_away() {
             return dronerefly_library::Rights::default();
         }
         self.facts.info.as_ref().map(|i| i.can).unwrap_or_default()

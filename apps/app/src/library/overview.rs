@@ -43,7 +43,7 @@ pub fn ui(shelf: &mut Shelf, look: Look, ui: &mut Ui, actions: &mut Vec<Action>)
     }
     // Out of the shelf while it is drawn, as a click changes the filters
     let Some(stats) = shelf.stats.take() else {
-        if shelf.away().is_some() && !shelf.stats_old {
+        if shelf.is_away() && !shelf.stats_old {
             let (title, detail) = list::UNSEEN;
             widgets::placeholder(ui, Icon::CloudOff, title, detail);
         }

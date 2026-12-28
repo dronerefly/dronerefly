@@ -1,7 +1,6 @@
 //! What takes long in a library, off the UI thread: adding logs, copying, checking. One at a time,
 //! with its progress, and a way to stop it.
 
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -9,7 +8,7 @@ use dronerefly_flight_log::Source;
 use dronerefly_library::{Added, FlightState, LibraryError, NewFlight};
 
 use super::shelf::Handle;
-use crate::platform::files;
+use crate::platform::files::{self, Given};
 
 /// How far a work is, told by its thread and shown by the screen
 pub struct Progress {
@@ -75,7 +74,7 @@ pub struct Report {
     /// Kept too, but they can't be read: their files, and why
     pub failed: Vec<(String, String)>,
     /// Over what the library takes: another one may
-    pub too_large: Vec<PathBuf>,
+    pub too_large: Vec<Given>,
     /// Not kept: their files, and why
     pub refused: Vec<(String, String)>,
     pub stopped: bool,
@@ -89,24 +88,25 @@ pub struct Report {
 pub async fn import(
     handle: Handle,
     name: String,
-    paths: Vec<PathBuf>,
+    given: Vec<Given>,
     progress: Arc<Progress>,
 ) -> Report {
     let mut report = Report {
         library: name,
         ..Report::default()
     };
-    let paths = files::inside(paths, crate::home::may_be_a_log);
-    for (index, path) in paths.iter().enumerate() {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let all = files::inside(given, crate::home::may_be_a_log);
+    for (index, file) in all.iter().enumerate() {
+        let name = file.name();
         progress.at(&name);
-        if !progress.tell(index, paths.len()) {
+        if !progress.tell(index, all.len()) {
             report.stopped = true;
             break;
         }
-        match files::read(path.clone()).await {
-            Ok(source) => add(&handle, path, source, &mut report).await,
-            Err(error) => report.refused.push((name.into_owned(), error)),
+        files::breathe().await;
+        match file.clone().read().await {
+            Ok(source) => add(&handle, file, source, &mut report).await,
+            Err(error) => report.refused.push((name, error)),
         }
         if report.ended.is_some() {
             break;
@@ -115,7 +115,7 @@ pub async fn import(
     report
 }
 
-async fn add(handle: &Handle, path: &Path, source: Source, report: &mut Report) {
+async fn add(handle: &Handle, file: &Given, source: Source, report: &mut Report) {
     let name = source.name.clone();
     match handle
         .library
@@ -141,7 +141,7 @@ async fn add(handle: &Handle, path: &Path, source: Source, report: &mut Report) 
         }
         Err(error @ LibraryError::TooLarge { .. }) => {
             report.refused.push((name, error.to_string()));
-            report.too_large.push(path.to_owned());
+            report.too_large.push(file.clone());
         }
         // The next ones would fail as well
         Err(error) => report.ended = Some(error.to_string()),

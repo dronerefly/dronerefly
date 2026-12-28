@@ -1,25 +1,25 @@
 //! The library on the screen: the filters at the left, the flights, and at the right the
-//! one chosen; and beside the player, the flights alone.
+//! one chosen; and folded beside the player, the flights alone.
 
 use dronerefly_flight_views::internal::{
-    icons::{self, Icon},
+    icons::Icon,
     theme,
     widgets::{self, Kind},
 };
 use dronerefly_flight_views::Units;
-use dronerefly_library::{EquipmentKind, FlightRow, LibraryError};
-use dronerefly_library_remote::Away;
+use dronerefly_library::{EquipmentKind, FlightRow};
 use dronerefly_model::Quantity;
-use egui::{
-    Align, CornerRadius, FontId, Frame, Layout, Rect, RichText, Stroke, Ui, UiBuilder, Vec2,
-};
+use egui::{Align, CornerRadius, FontId, Layout, Rect, RichText, Stroke, Ui, UiBuilder, Vec2};
 use jiff::ZonedDateTime;
 
 use super::shelf::{Row, Shelf};
+#[cfg(not(target_arch = "wasm32"))]
+use super::unopened;
 use super::{
     bar, cards, list, map, nav, overview, panel, Action, Atlas, Libraries, LibraryView, Part,
     State, Widths,
 };
+use crate::desktop::slide::faded;
 
 /// How values are written
 #[derive(Clone, Copy)]
@@ -96,7 +96,10 @@ pub fn day(start: &ZonedDateTime, year: bool) -> String {
     start.strftime(format).to_string()
 }
 
-/// The library in the whole window. Gives what the user wants.
+/// The room for the name of the library, over what is in it
+const NAME: f32 = bar::HEADER + 16.0;
+
+/// The library in the whole window, under its bar. Gives what the user wants.
 pub fn ui(libraries: &mut Libraries, look: Look, ui: &mut Ui) -> Vec<Action> {
     let mut actions = Vec::new();
     // At the left whatever the state is: another library is one click away
@@ -105,12 +108,14 @@ pub fn ui(libraries: &mut Libraries, look: Look, ui: &mut Ui) -> Vec<Action> {
     let (side, rest) = rect.split_left_right_at_x(rect.left() + left);
     let line = Stroke::new(1.0, theme::line());
     ui.painter().vline(side.right(), rect.y_range(), line);
-    let top = side.shrink(8.0);
-    let top = top.with_max_y(top.top() + bar::HEADER);
-    // From side to side: what is under it is in the library
-    ui.painter().hline(side.x_range(), top.bottom() + 8.0, line);
-    let mut name = ui.new_child(UiBuilder::new().id_salt("library name").max_rect(top));
-    actions.extend(bar::switch(libraries, &mut name));
+    // The flight chosen goes up to the top of the window
+    let end = rect.right() - libraries.card_width(rect.width());
+    ui.painter().hline(rect.left()..=end, rect.top(), line);
+    if end < rect.right() {
+        let tall = rect.top() - crate::desktop::BAR_HEIGHT..=rect.bottom();
+        ui.painter().vline(end, tall, line);
+    }
+    actions.extend(bar::switch(libraries, 0.0, &mut name(side, ui)));
     let mut rest = ui.new_child(UiBuilder::new().id_salt("library rest").max_rect(rest));
     let host = libraries.server().map(|server| server.host.clone());
     match &mut libraries.state {
@@ -131,75 +136,35 @@ pub fn ui(libraries: &mut Libraries, look: Look, ui: &mut Ui) -> Vec<Action> {
             false => {
                 let kept = &mut libraries.kept;
                 let shown = (shelf.view(kept.view), &mut libraries.atlas);
+                #[cfg(not(target_arch = "wasm32"))]
                 if let (Some(away), Some(host)) = (shelf.away(), &host) {
                     // Over the flights, at the right of the filters
                     let builder = UiBuilder::new().id_salt("library away");
                     let place = rect.with_min_x(rect.left() + left);
-                    let place = place.with_max_y(rect.top() + AWAY);
+                    let place = place.with_max_y(rect.top() + unopened::AWAY);
                     let mut top = ui.new_child(builder.max_rect(place));
-                    self::away(&mut top, away, host, &mut actions);
+                    unopened::away(&mut top, away, host, &mut actions);
                 }
                 whole(shelf, &mut kept.widths, shown, look, ui, &mut actions);
             }
         },
+        #[cfg(not(target_arch = "wasm32"))]
         State::Closed(error, backups) => match &host {
-            Some(host) => lost(&mut rest, error, host, &libraries.kept, &mut actions),
-            None => closed(&mut rest, error, backups, &libraries.kept, &mut actions),
+            Some(host) => unopened::lost(&mut rest, error, host, &libraries.kept, &mut actions),
+            None => unopened::closed(&mut rest, error, backups, &libraries.kept, &mut actions),
         },
         _ => {}
     }
     actions
 }
 
-/// The height of what is said while the server can't be reached
-const AWAY: f32 = 40.0;
-
-/// The server can't be reached: how old what is shown is
-fn away(ui: &mut Ui, away: Away, host: &str, actions: &mut Vec<Action>) {
-    let rect = ui.max_rect();
+/// Where the name of the library goes, at the top of `side`, and the line under it
+fn name(side: Rect, ui: &mut Ui) -> Ui {
+    let under = side.top() + NAME;
     let line = Stroke::new(1.0, theme::line());
-    // Round as the corner of the panel it is in
-    let radius = CornerRadius {
-        ne: theme::PANEL_RADIUS - 1,
-        ..CornerRadius::ZERO
-    };
-    ui.painter().rect_filled(rect, radius, theme::wash_hover());
-    ui.painter().hline(rect.x_range(), rect.bottom(), line);
-    let icon = Rect::from_center_size(rect.left_center() + Vec2::new(23.0, 0.0), Vec2::splat(15.0));
-    icons::paint(ui.painter(), icon, Icon::CloudOff, theme::warning());
-    let button = "Try again";
-    let mut right = rect.shrink2(Vec2::new(8.0, 0.0));
-    right.min.x = right.max.x - 100.0;
-    let builder = UiBuilder::new().max_rect(right);
-    let builder = builder.layout(Layout::right_to_left(Align::Center));
-    if widgets::button(&mut ui.new_child(builder), Kind::Quiet, None, button).clicked() {
-        actions.push(Action::TryAgain);
-    }
-    let seen = away.seen.map_or(String::new(), |seen| {
-        format!(" This is the library as of {}.", when(seen))
-    });
-    let said = format!("Can't reach {host}.{seen} Nothing can be changed for now.");
-    let at = egui::pos2(icon.right() + 9.0, rect.center().y);
-    let room = right.left() - 8.0 - at.x;
-    nav::text(
-        ui.painter(),
-        at,
-        room,
-        &said,
-        theme::body(13.0),
-        theme::ink(),
-    );
-}
-
-/// "today, 14:32", "Dec 24, 2026, 09:10"
-fn when(at: jiff::Timestamp) -> String {
-    let now = ZonedDateTime::now();
-    let at = at.to_zoned_datetime(now.time_zone().clone());
-    let time = at.strftime("%H:%M");
-    match at.date() == now.date() {
-        true => format!("today, {time}"),
-        false => format!("{}, {time}", day(&at, true)),
-    }
+    ui.painter().hline(side.x_range(), under, line);
+    let place = side.with_max_y(under).shrink(8.0);
+    ui.new_child(UiBuilder::new().id_salt("library name").max_rect(place))
 }
 
 /// A part of the screen, that nothing in it goes out of
@@ -212,7 +177,7 @@ fn part(ui: &mut Ui, rect: Rect, name: &str) -> Ui {
 
 /// At the left, under the name of the library: its places and its filters, over the import
 fn filters(shelf: &mut Shelf, look: Look, side: Rect, ui: &mut Ui, actions: &mut Vec<Action>) {
-    let mut filters = side.with_min_y(side.top() + 16.0 + bar::HEADER);
+    let mut filters = side.with_min_y(side.top() + NAME);
     if shelf.can().add {
         // Always at the bottom, the filters scroll over it
         let place = filters.shrink(8.0);
@@ -237,17 +202,14 @@ fn whole(
     let rect = ui.available_rect_before_wrap();
     let (left, right) = widths.library(rect.width());
     let (side, rest) = rect.split_left_right_at_x(rect.left() + left);
-    let rest = match shelf.away() {
-        Some(_) => rest.with_min_y(rest.top() + AWAY),
-        None => rest,
+    #[cfg(not(target_arch = "wasm32"))]
+    let rest = match shelf.is_away() {
+        true => rest.with_min_y(rest.top() + unopened::AWAY),
+        false => rest,
     };
     let overview = view == LibraryView::Overview;
     let right = if overview { 0.0 } else { right };
     let (middle, end) = rest.split_left_right_at_x(rest.right() - right);
-    let line = Stroke::new(1.0, theme::line());
-    if !overview {
-        ui.painter().vline(end.left(), end.y_range(), line);
-    }
     // Not under a dialog, nor the settings
     if ui.memory(|m| m.top_modal_layer().is_none()) {
         list::keys(shelf, view, ui, actions);
@@ -278,48 +240,148 @@ fn whole(
     }
 }
 
-/// The flights beside the player, those the library shows: a click opens one. What is found and
-/// how is chosen in the library only, one click away.
-pub fn sidebar(
+/// The library folded beside the player, under its bar: its name, that unfolds it, and the flights it
+/// shows, that a click opens
+pub fn folded(
     libraries: &mut Libraries,
     look: Look,
     open: Option<&str>,
     ui: &mut Ui,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
-    Frame::new()
-        .fill(theme::bg())
-        .stroke(Stroke::new(1.0, theme::line()))
-        .corner_radius(CornerRadius::same(theme::PANEL_RADIUS))
-        .show(ui, |ui| {
-            ui.set_min_size(ui.available_size());
-            let rect = ui.available_rect_before_wrap();
-            let mut top = ui.new_child(UiBuilder::new().id_salt("library name").max_rect(rect));
-            let under = bar::back(libraries, look, &mut top, &mut actions);
-            let rect = rect.with_min_y(under - 2.0).shrink(8.0);
-            let mut rest = UiBuilder::new().id_salt("library rest").max_rect(rect);
-            rest.layout = Some(Layout::top_down(Align::Min));
-            let ui = &mut ui.new_child(rest);
-            match &mut libraries.state {
-                State::Open(shelf) => {
-                    list::small(shelf, open, ui, &mut actions);
-                }
-                State::Closed(error, _) => {
-                    widgets::placeholder(
-                        ui,
-                        Icon::Warning,
-                        "The library isn't open",
-                        &super::sentence(error),
-                    );
-                }
-                State::Opening | State::Away => {}
-            }
-        });
+    let rect = ui.available_rect_before_wrap();
+    let line = Stroke::new(1.0, theme::line());
+    ui.painter().hline(rect.x_range(), rect.top(), line);
+    actions.extend(bar::back(libraries, 1.0, &mut name(rect, ui)));
+    let ui = &mut part(ui, rect.with_min_y(rect.top() + NAME), "flights");
+    match &mut libraries.state {
+        State::Open(shelf) => list::folded(shelf, look, open, ui, &mut actions),
+        #[cfg(not(target_arch = "wasm32"))]
+        State::Closed(error, _) => {
+            let why = super::sentence(error);
+            widgets::placeholder(ui, Icon::Warning, "The library isn't open", &why);
+        }
+        State::Opening | State::Away => {}
+    }
     actions
 }
 
+/// The library on its way beside the player, under its bar, up to the flight whose left is `edge`:
+/// without the flight chosen, which goes with that edge
+pub fn folding(
+    libraries: &mut Libraries,
+    look: Look,
+    (part, edge): (f32, f32),
+    open: Option<&str>,
+    ui: &mut Ui,
+) -> Vec<Action> {
+    let mut actions = Vec::new();
+    let rect = ui.available_rect_before_wrap();
+    ui.set_clip_rect(ui.clip_rect().with_max_x(edge));
+    let kept = &libraries.kept;
+    let (filters_width, _) = kept.widths.library(rect.width());
+    let folded = kept.widths.beside(rect.width());
+    let card = libraries.card_width(rect.width());
+    let (gone, come) = faded(part);
+    let away = egui::lerp(filters_width..=0.0, part);
+    let side = Rect::from_min_size(rect.min, Vec2::new(filters_width, rect.height()));
+    let side = side.translate(Vec2::new(away - filters_width, 0.0));
+    let line = Stroke::new(1.0, theme::line());
+    let view = libraries.kept.view;
+    if let State::Open(shelf) = &mut libraries.state {
+        if shelf.facts.info.is_some() && !shelf.is_empty() {
+            // Under what is told of a library away
+            #[cfg(not(target_arch = "wasm32"))]
+            let told = if shelf.is_away() { unopened::AWAY } else { 0.0 };
+            #[cfg(target_arch = "wasm32")]
+            let told = 0.0;
+            let mut rest = rect.with_min_x(side.right());
+            rest.min.y += egui::lerp(told..=0.0, part);
+            let middle = Rect::from_min_max(
+                rect.min + Vec2::new(filters_width, told),
+                rect.max - Vec2::new(card, 0.0),
+            );
+            // It goes with the filters
+            let middle = middle.translate(Vec2::new(away - filters_width, 0.0));
+            let view = shelf.view(view);
+            let whole = middle.width();
+            let list = |part| list::Folding {
+                open,
+                part,
+                whole,
+                folded,
+            };
+            if view == LibraryView::List {
+                rest.max.x = edge.max(rest.left());
+                list::folding(
+                    shelf,
+                    look,
+                    &list(part),
+                    &mut self::part(ui, rest, "flights"),
+                );
+            } else if gone > 0.0 {
+                let ui = &mut self::part(ui, middle, "middle");
+                match view {
+                    LibraryView::Map => {
+                        let flight = open.and_then(|id| shelf.flight(id));
+                        let flight = flight.or(shelf.one().map(|row| &row.flight));
+                        let takeoff = flight.and_then(|flight| flight.takeoff);
+                        libraries.atlas.dive(takeoff.map(|at| (at, 1.0 - gone)));
+                        map::ui(shelf, &mut libraries.atlas, look, ui, &mut actions);
+                    }
+                    _ => overview::ui(shelf, look, ui, &mut actions),
+                }
+                // The map doesn't fade by itself
+                let veil = theme::bg().gamma_multiply(1.0 - gone);
+                ui.painter().rect_filled(middle, 0, veil);
+            } else {
+                let place = rect.with_min_y(rect.top() + NAME);
+                let place = place.with_max_x(rect.left() + folded);
+                let ui = &mut self::part(ui, place, "flights beside");
+                ui.multiply_opacity(come);
+                list::folded(shelf, look, open, ui, &mut actions);
+            }
+            if away > 0.0 {
+                ui.painter().rect_filled(side, 0, theme::bg());
+                ui.painter().vline(side.right(), rect.y_range(), line);
+                filters(shelf, look, side, ui, &mut actions);
+            }
+        }
+    }
+    // What is asked of what goes away is let go
+    actions.clear();
+    let width = egui::lerp(filters_width..=folded, part);
+    let top = Rect::from_min_size(rect.min, Vec2::new(width, NAME));
+    ui.painter().rect_filled(top, 0, theme::bg());
+    ui.painter().hline(rect.x_range(), rect.top(), line);
+    let ui = &mut name(top, ui);
+    match part < 0.5 {
+        true => drop(bar::switch(libraries, part, ui)),
+        false => actions.extend(bar::back(libraries, part, ui)),
+    }
+    actions
+}
+
+/// The flight chosen, going with the edge of the player
+pub fn card(libraries: &mut Libraries, look: Look, opacity: f32, ui: &mut Ui) {
+    let view = libraries.kept.view;
+    let Some(shelf) = libraries.shelf_mut() else {
+        return;
+    };
+    ui.multiply_opacity(opacity);
+    let rect = ui.max_rect();
+    ui.painter().rect_filled(rect, 0, theme::bg());
+    let under = rect.with_min_y(rect.top() + crate::desktop::BAR_HEIGHT);
+    let ui = &mut part(ui, under, "flight");
+    let mut actions = Vec::new();
+    match shelf.view(view) {
+        LibraryView::Map => map::side(shelf, look, ui, &mut actions),
+        _ => panel::ui(shelf, look, ui, &mut actions),
+    }
+}
+
 /// Something said at the middle of the room, over buttons
-fn message(ui: &mut Ui, tall: f32, content: impl FnOnce(&mut Ui)) {
+pub fn message(ui: &mut Ui, tall: f32, content: impl FnOnce(&mut Ui)) {
     let room = ui.available_rect_before_wrap();
     let width = room.width().min(680.0);
     let size = Vec2::new(width, tall.min(room.height()));
@@ -330,18 +392,18 @@ fn message(ui: &mut Ui, tall: f32, content: impl FnOnce(&mut Ui)) {
     content(&mut ui.new_child(builder));
 }
 
-fn title(ui: &mut Ui, text: &str) {
+pub fn title(ui: &mut Ui, text: &str) {
     let text = RichText::new(text).font(theme::semibold(22.0));
     ui.label(text.color(theme::ink()));
 }
 
-fn words(ui: &mut Ui, text: &str) {
+pub fn words(ui: &mut Ui, text: &str) {
     let text = RichText::new(text).font(theme::body(14.0));
     ui.label(text.color(theme::ink_2()));
 }
 
 /// Two buttons or more side by side, at the middle: which one was clicked
-fn buttons(ui: &mut Ui, buttons: &[(Kind, Option<Icon>, &str)]) -> Option<usize> {
+pub fn buttons(ui: &mut Ui, buttons: &[(Kind, Option<Icon>, &str)]) -> Option<usize> {
     let wide = |ui: &Ui, icon: Option<Icon>, label: &str| {
         let font = theme::medium(14.0);
         let galley = ui
@@ -383,12 +445,25 @@ fn empty(ui: &mut Ui, shelf: &Shelf, host: Option<&str>, actions: &mut Vec<Actio
             None => title(ui, "Your flights, in one place"),
         }
         ui.add_space(4.0);
-        words(ui, "Drop your flight logs here, or a whole folder of them.");
+        words(
+            ui,
+            match cfg!(target_arch = "wasm32") {
+                // A page can't look inside folders
+                true => "Drop your flight logs here.",
+                false => "Drop your flight logs here, or a whole folder of them.",
+            },
+        );
         match host {
             Some(host) => words(
                 ui,
                 &format!("They are sent to {host}, for all those who open this library."),
             ),
+            None if shelf.handle.in_memory.is_some() => {
+                words(
+                    ui,
+                    "They stay here until you close this page, and go nowhere else.",
+                );
+            }
             None => words(ui, "They are copied into your library, on this computer."),
         }
         ui.add_space(18.0);
@@ -402,163 +477,23 @@ fn empty(ui: &mut Ui, shelf: &Shelf, host: Option<&str>, actions: &mut Vec<Actio
     });
 }
 
-/// A library of a server that didn't open
-fn lost(
-    ui: &mut Ui,
-    error: &LibraryError,
-    host: &str,
-    kept: &super::Kept,
-    actions: &mut Vec<Action>,
-) {
-    let place = kept.places.get(kept.current).cloned().unwrap_or_default();
-    let name = &place.name;
-    let (icon, said, why, button, action) = match error {
-        LibraryError::SignedOut => (
-            Icon::Cloud,
-            format!("You are signed out of {host}"),
-            format!("Sign in again to open “{name}” and your other libraries there."),
-            "Sign in again",
-            Action::Connect(place.on.map(|on| on.server)),
-        ),
-        LibraryError::NoAccess => (
-            Icon::Warning,
-            format!("You no longer have access to “{name}”"),
-            format!("Someone who manages it on {host} can let you in again."),
-            "Remove from the list",
-            Action::Forget,
-        ),
-        LibraryError::Unavailable(_) => (
-            Icon::CloudOff,
-            format!("Can't reach {host}"),
-            format!("“{name}” wasn't opened on this computer before. Check your network."),
-            "Try again",
-            Action::Retry,
-        ),
-        error => (
-            Icon::Warning,
-            format!("“{name}” can't be opened"),
-            super::sentence(error),
-            "Try again",
-            Action::Retry,
-        ),
-    };
-    message(ui, 260.0, |ui| {
-        let (mark, _) = ui.allocate_exact_size(Vec2::splat(44.0), egui::Sense::hover());
-        icons::paint(ui.painter(), mark, icon, theme::warning());
-        ui.add_space(12.0);
-        title(ui, &said);
-        ui.add_space(4.0);
-        words(ui, &why);
-        ui.add_space(18.0);
-        if buttons(ui, &[(Kind::Primary, None, button)]).is_some() {
-            actions.push(action);
-        }
-    });
-}
-
-/// A library that didn't open: why, and what can be done
-fn closed(
-    ui: &mut Ui,
-    error: &LibraryError,
-    backups: &[jiff::civil::Date],
-    kept: &super::Kept,
-    actions: &mut Vec<Action>,
-) {
-    let place = kept.places.get(kept.current).cloned().unwrap_or_default();
-    let folder = place.path.display().to_string();
-    message(ui, 320.0, |ui| {
-        let (mark, _) = ui.allocate_exact_size(Vec2::splat(44.0), egui::Sense::hover());
-        icons::paint(ui.painter(), mark, Icon::Warning, theme::warning());
-        ui.add_space(12.0);
-        let show = (Kind::Secondary, None, crate::platform::files::SHOW_FOLDER);
-        match error {
-            LibraryError::Damaged(_) => {
-                title(ui, &format!("“{}” can't be opened", place.name));
-                ui.add_space(4.0);
-                words(
-                    ui,
-                    "Its database is damaged. The logs are files of their own, beside it.",
-                );
-                ui.add_space(14.0);
-                let text = match backups.first() {
-                    Some(day) => format!(
-                        "It can be made again from its backup of {}, and from the logs added \
-                         since. Names, tags and notes written after that day may be lost.",
-                        day.strftime("%B %-d, %Y")
-                    ),
-                    None => "It has no backup: it can be made again from the logs alone, \
-                             without the names, tags nor notes."
-                        .to_owned(),
-                };
-                words(ui, &text);
-                ui.add_space(18.0);
-                match buttons(ui, &[(Kind::Primary, None, "Repair the library"), show]) {
-                    Some(0) => actions.push(Action::Repair),
-                    Some(_) => actions.push(Action::ShowFolder(place.path)),
-                    None => {}
-                }
-                ui.add_space(12.0);
-                let kept = "The damaged database is kept beside: nothing is erased.";
-                let kept = RichText::new(kept).font(theme::body(12.5));
-                ui.label(kept.color(theme::ink_3()));
-            }
-            LibraryError::InUse(by) if by == super::computer() => {
-                title(ui, &format!("“{}” is already open", place.name));
-                ui.add_space(4.0);
-                words(
-                    ui,
-                    "Another window of the app has it. Close that one first.",
-                );
-                ui.add_space(18.0);
-                if buttons(ui, &[(Kind::Primary, None, "Try again")]).is_some() {
-                    actions.push(Action::Retry);
-                }
-            }
-            LibraryError::InUse(by) => {
-                title(ui, &format!("“{}” is open on another computer", place.name));
-                ui.add_space(4.0);
-                words(
-                    ui,
-                    &format!(
-                        "{by} has it open, or left it so. Changing it from two computers at once \
-                         can damage it."
-                    ),
-                );
-                ui.add_space(18.0);
-                let choices = [
-                    (Kind::Primary, None, "Try again"),
-                    (Kind::Secondary, None, "Open anyway"),
-                ];
-                match buttons(ui, &choices) {
-                    Some(0) => actions.push(Action::Retry),
-                    Some(_) => actions.push(Action::TakeOver),
-                    None => {}
-                }
-            }
-            error => {
-                title(ui, &format!("“{}” can't be opened", place.name));
-                ui.add_space(4.0);
-                let why = match error {
-                    LibraryError::Unavailable(_) => {
-                        "Its folder isn't there. If it is on another disk, connect it.".to_owned()
-                    }
-                    error => super::sentence(error),
-                };
-                words(ui, &why);
-                words(ui, &folder);
-                ui.add_space(18.0);
-                if buttons(ui, &[(Kind::Primary, None, "Try again")]).is_some() {
-                    actions.push(Action::Retry);
-                }
-            }
-        }
-    });
-}
-
 impl Libraries {
-    /// What is in the top bar of the window over the library: its search, and how the flights are shown
-    pub fn bar(&mut self, ui: &mut Ui, center: egui::Pos2) {
-        bar::ui(self, ui, center);
+    /// What is over the library: how the flights are shown, and its search
+    pub fn bar(&mut self, ui: &mut Ui) {
+        bar::ui(self, ui);
+    }
+
+    /// How wide the flight chosen is, in a library this wide: 0 when it isn't told
+    pub fn card_width(&self, room: f32) -> f32 {
+        let shown = self.shelf().is_some_and(|shelf| {
+            let empty = shelf.is_empty() && !shelf.query.trash;
+            let overview = shelf.view(self.kept.view) == LibraryView::Overview;
+            shelf.facts.info.is_some() && !empty && !overview
+        });
+        match shown {
+            true => self.kept.widths.library(room).1,
+            false => 0.0,
+        }
     }
 
     /// What floats over the app: the dialogs, and how the import goes

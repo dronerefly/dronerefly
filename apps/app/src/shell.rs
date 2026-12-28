@@ -99,11 +99,10 @@ fn over(app: &mut ViewerApp, ui: &Ui) {
         }
     }
     app.content.name_workspace(ui.ctx());
-    #[cfg(not(target_arch = "wasm32"))]
     {
         let actions = app.libraries.over(ui.ctx());
         app.library_actions(actions);
-        match app.libraries.any() {
+        match app.has_library() {
             true => drop_target(ui, &format!("Drop to add to {}", app.libraries.name())),
             false => drop_target(ui, OPEN),
         }
@@ -111,11 +110,6 @@ fn over(app: &mut ViewerApp, ui: &Ui) {
         if !restored.is_empty() {
             app.libraries.act(crate::library::Action::Restore(restored));
         }
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        drop_target(ui, OPEN);
-        app.content.toasts(ui, 64.0);
     }
 }
 

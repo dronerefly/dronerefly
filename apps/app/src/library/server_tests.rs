@@ -1,5 +1,7 @@
 //! The app and a server of its own, on this computer
 
+use std::path::Path;
+
 use dronerefly_library::Rights;
 use dronerefly_library_remote::Remote;
 use dronerefly_server::accounts::Role;
@@ -28,7 +30,7 @@ fn app(ctx: &egui::Context, running: &Running, name: &str, folder: &Path) -> Lib
 /// As when the browser comes back
 fn signs_in(libraries: &mut Libraries, running: &Running, name: &str) {
     let address = running.remote(None).address().to_owned();
-    libraries.act(Action::Connect(None));
+    libraries.act(ServerAction::Connect(None));
     let remote = Remote::new(&address, Some(running.token(name).into())).unwrap();
     let offered = block_on(remote.libraries()).unwrap();
     let kept = libraries
@@ -216,12 +218,12 @@ fn what_a_server_gave_goes_with_the_access() {
     let mut libraries = app(&ctx, &running, "anna", folder.path());
     let kept = libraries.kept.places[1].path.clone();
     assert!(kept.exists());
-    libraries.act(Action::ClearKept);
+    libraries.act(ServerAction::ClearKept);
     settle(&mut libraries);
     assert!(!kept.exists() && libraries.shelf().is_some());
     looks(&mut libraries);
 
-    libraries.act(Action::SignOut);
+    libraries.act(ServerAction::SignOut);
     settle(&mut libraries);
     assert!(!kept.exists());
     let texts = draw(&ctx, &mut libraries, Vec::new());
@@ -242,7 +244,7 @@ fn what_a_server_gave_goes_with_the_access() {
         "{texts:?}"
     );
     assert!(!kept.exists());
-    libraries.act(Action::Forget);
+    libraries.act(ServerAction::Forget);
     settle(&mut libraries);
     assert_eq!(libraries.kept.places.len(), 1);
     assert!(libraries.shelf().is_some());
@@ -254,7 +256,7 @@ fn a_server_is_removed_with_its_libraries() {
     let running = club(Role::Owner, Role::Owner);
     let folder = tempfile::tempdir().unwrap();
     let mut libraries = app(&ctx, &running, "anna", folder.path());
-    libraries.act(Action::RemoveServer);
+    libraries.act(ServerAction::RemoveServer);
     let confirm = libraries.confirm.take().unwrap();
     libraries.confirmed(confirm.yes);
     settle(&mut libraries);
@@ -277,7 +279,7 @@ fn a_wrong_address_is_told_and_what_was_typed_stays() {
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = port.local_addr().unwrap().to_string();
     drop(port);
-    libraries.act(Action::Connect(Some(address.clone())));
+    libraries.act(ServerAction::Connect(Some(address.clone())));
     settle(&mut libraries);
     let connect = libraries.servers.connect.as_ref().unwrap();
     assert_eq!(connect.typed, address);

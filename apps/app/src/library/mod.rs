@@ -2,33 +2,43 @@
 //! of it. Each question goes to a thread, and its answer comes back between two frames. The screens
 //! are in the modules beside, and tell what the user wants with an [`Action`].
 
+#[cfg(not(target_arch = "wasm32"))]
+mod added;
 mod bar;
 mod calendar;
 mod cards;
 pub mod export;
+#[cfg(not(target_arch = "wasm32"))]
 mod limited;
 mod list;
 mod map;
 mod nav;
+#[cfg(not(target_arch = "wasm32"))]
 mod on_disk;
 mod overview;
 mod panel;
+mod places;
 mod screen;
 #[cfg(test)]
 mod server_tests;
+#[cfg(not(target_arch = "wasm32"))]
 mod servers;
+mod session;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod settings;
 mod shelf;
 #[cfg(test)]
 mod tests;
+#[cfg(not(target_arch = "wasm32"))]
+mod unopened;
 mod widths;
 mod work;
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock, PoisonError, RwLock};
+use std::path::PathBuf;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use dronerefly_flight_log::{
-    KeychainError, KeychainProvider, Keychains, KeychainsRequest, NoKeychains, Source,
+    BoxFuture, KeychainError, KeychainProvider, Keychains, KeychainsRequest, NoKeychains, Source,
 };
 use dronerefly_flight_views::internal::jobs::{Ended, Jobs};
 use dronerefly_flight_views::internal::widgets::Tone;
@@ -36,81 +46,37 @@ use dronerefly_library::{
     Added, Bounds, Edit, EquipmentKind, FlightRow, Form, Library, LibraryError, MapFlights,
     MapView, NewFlight, Page, Query, Stats, Was, MAX_PAGE,
 };
-use dronerefly_library_local::Check;
-use serde::{Deserialize, Serialize};
+use dronerefly_library_memory::MemoryLibrary;
+use dronerefly_session::MaybeSend;
 
-pub use bar::{back_button, sidebar_button};
+pub use bar::{column_button, title_button};
 pub use export::Kept as Exports;
 use map::Atlas;
-use on_disk::{found_in, is_library, libraries_folder, Disk, For};
-pub use screen::{sidebar, ui, Look};
-use servers::{Elsewhere, OnServer, Secrets, Server, Servers, Told, Why};
+#[cfg(not(target_arch = "wasm32"))]
+pub use on_disk::FolderAction;
+#[cfg(not(target_arch = "wasm32"))]
+use on_disk::{Disk, NewLibrary, Shown};
+use places::{Elsewhere, Unsent, Why};
+pub use places::{Kept, LibraryView};
+pub use screen::{card, folded, folding, ui, Look};
+#[cfg(not(target_arch = "wasm32"))]
+pub use servers::ServerAction;
+#[cfg(not(target_arch = "wasm32"))]
+use servers::{Secrets, Servers, Told};
 pub use shelf::{title, Handle, Shelf};
 use shelf::{Facts, Found, Row};
 pub use widths::{Part, Widths};
 use work::{Progress, Report};
 
 use crate::flights::Failed;
-use crate::platform::files;
-
-/// What is kept between launches
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Kept {
-    pub places: Vec<Place>,
-    pub current: usize,
-    /// The flights beside the player
-    pub sidebar: bool,
-    pub widths: Widths,
-    pub view: LibraryView,
-    /// The map of the flights is aerial imagery
-    pub satellite: bool,
-    /// Those the user signed in to
-    pub servers: Vec<Server>,
-    /// What a server didn't answer to, sent when it does
-    pub unsent: Vec<Unsent>,
-}
-
-/// A change that didn't reach its server
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Unsent {
-    /// The [`Place::path`] of its library
-    pub library: PathBuf,
-    pub flights: Vec<String>,
-    pub edit: Edit,
-}
-
-/// How the library shows its flights
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum LibraryView {
-    #[default]
-    List,
-    /// Their totals
-    Overview,
-    Map,
-}
-
-/// Where a library is
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Place {
-    /// As it was called when it was last open
-    pub name: String,
-    /// Its folder, or where what is seen of it is kept when it is on a server
-    pub path: PathBuf,
-    pub on: Option<OnServer>,
-    /// The library that takes the logs this one doesn't
-    pub instead: Option<PathBuf>,
-    /// Where it was being moved when the app stopped: it is in one or the other
-    pub moving_to: Option<PathBuf>,
-}
+use crate::platform::files::{self, Given};
 
 /// The library that is current
 pub enum State {
     Opening,
     Open(Box<Shelf>),
     /// It didn't open: why, and the days of its backups when it is damaged
+    #[cfg(not(target_arch = "wasm32"))]
     Closed(LibraryError, Vec<jiff::civil::Date>),
     /// Being moved or repaired
     Away,
@@ -131,7 +97,7 @@ pub enum Action {
     /// From the player to the library, as it was left
     ShowLibrary,
     /// Shows or hides the flights beside the player
-    ToggleSidebar,
+    ToggleColumn,
     Edit(Vec<String>, Edit),
     /// Makes files of these flights
     Export(Vec<String>, export::What),
@@ -147,44 +113,18 @@ pub enum Action {
     /// The library at this place in the list
     Switch(usize),
     /// Opens again the one that didn't
+    #[cfg(not(target_arch = "wasm32"))]
     Retry,
-    /// Though another computer has it open
-    TakeOver,
-    Repair,
-    New,
-    OpenFolder,
     SetKey,
+    #[cfg(not(target_arch = "wasm32"))]
     Settings,
-    // Of the settings, on the library that is open
-    Rename(String),
-    ShowFolder(PathBuf),
-    SaveCopy,
-    Move,
-    Check,
-    Adopt(Vec<String>),
-    Measure,
-    /// Takes a library off the list, once confirmed: its folder stays
-    Unlink(usize),
-    /// The one that is open, off the list and off the disk, once confirmed
-    DeleteLibrary,
-    // Of the servers
-    /// Signs in to this one, or to one whose address is typed
-    Connect(Option<String>),
-    /// Asks again a server that didn't answer
-    TryAgain,
-    /// Opens a page of a server in the browser
-    Page(String),
-    SignOut,
-    /// Once confirmed
-    RemoveServer,
-    /// Erases what is kept of the current library
-    ClearKept,
-    /// Takes the current library off the list at once: it is no longer the user's
-    Forget,
-    /// Where the logs go that the current library doesn't take, none to be asked each time
-    Instead(Option<PathBuf>),
+    /// Only what is in a folder can do
+    #[cfg(not(target_arch = "wasm32"))]
+    Folder(FolderAction),
+    #[cfg(not(target_arch = "wasm32"))]
+    Server(ServerAction),
     /// Adds files the current library refused to another one
-    Elsewhere(Vec<PathBuf>, String),
+    Elsewhere(Vec<Given>, String),
 }
 
 /// What the libraries ask of the app
@@ -196,6 +136,7 @@ pub enum Asked {
     /// The open log is this flight of the library
     Known(FlightRow),
     KeyPage,
+    #[cfg(not(target_arch = "wasm32"))]
     LibrariesPage,
     /// The log given for this load is this flight, of this opening of a library
     Added(u64, u64, Handle, Box<FlightRow>),
@@ -226,14 +167,16 @@ enum Done {
     Edited(u64, PathBuf, Vec<String>, Edit, Result<(), LibraryError>),
     /// Whether a log is in a library that takes none, and why it doesn't
     Looked(u64, u64, Handle, Why, Source, Option<Box<FlightRow>>),
+    #[cfg(not(target_arch = "wasm32"))]
     Server(Told),
+    #[cfg(not(target_arch = "wasm32"))]
     Disk(on_disk::Told),
     Trashed(u64, Vec<String>, Result<(), LibraryError>),
     ReadAgain(u64, Result<usize, LibraryError>),
     Known(u64, Option<Box<FlightRow>>),
     /// A log given to be opened, for this load, and its name
     Added(u64, u64, String, Handle, Box<Result<Added, LibraryError>>),
-    Picked(Vec<PathBuf>),
+    Picked(Vec<Given>),
     /// The file of a flight, to save under this name
     Made(export::What, Result<(String, Vec<u8>), String>),
     /// It was saved, under this name, or its dialog closed
@@ -266,10 +209,13 @@ enum Confirmed {
     Delete(Vec<String>),
     Purge(Vec<String>),
     /// The library in this folder, off the list
+    #[cfg(not(target_arch = "wasm32"))]
     Unlink(PathBuf),
     /// The library in this folder
+    #[cfg(not(target_arch = "wasm32"))]
     Library(PathBuf),
     /// The server at this address
+    #[cfg(not(target_arch = "wasm32"))]
     Server(String),
 }
 
@@ -309,28 +255,6 @@ impl Clash {
     }
 }
 
-/// A library being named, new or not
-struct NewLibrary {
-    name: String,
-    /// The folder it goes in, the app's own when none
-    folder: Option<PathBuf>,
-    focus: bool,
-}
-
-/// What the settings show of the library that is open
-#[derive(Default)]
-pub struct Shown {
-    serial: u64,
-    size: Option<u64>,
-    measuring: bool,
-    /// Nothing changed since the size was asked
-    measured: bool,
-    check: Option<Check>,
-    name: Option<String>,
-    /// That it couldn't be backed up was told
-    backup_told: bool,
-}
-
 /// The keychains of the encrypted logs, from the key set last
 struct CurrentKey(RwLock<Arc<dyn KeychainProvider>>);
 
@@ -338,9 +262,7 @@ impl KeychainProvider for CurrentKey {
     fn fetch<'a>(
         &'a self,
         requests: &'a [KeychainsRequest],
-    ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<Keychains, KeychainError>> + Send + 'a>,
-    > {
+    ) -> BoxFuture<'a, Result<Keychains, KeychainError>> {
         let provider = self.0.read().unwrap_or_else(PoisonError::into_inner);
         let provider = Arc::clone(&provider);
         Box::pin(async move { provider.fetch(requests).await })
@@ -354,8 +276,12 @@ pub struct Libraries {
     pub shown: bool,
     pub asked: Vec<Asked>,
     /// What is made of the one open when it must look like a service's
+    #[cfg(not(target_arch = "wasm32"))]
     limits: Option<(dronerefly_library::Features, dronerefly_library::Rights)>,
+    #[cfg(not(target_arch = "wasm32"))]
     disk: Disk,
+    /// The one that lasts as long as the app, once it was opened
+    session: Option<MemoryLibrary>,
     /// Goes up at each opening
     serial: u64,
     key: Arc<CurrentKey>,
@@ -366,14 +292,17 @@ pub struct Libraries {
     pub work: Option<Work>,
     report: Option<Report>,
     confirm: Option<Confirm>,
+    #[cfg(not(target_arch = "wasm32"))]
     new: Option<NewLibrary>,
     /// Notes to choose between, one after the other
     clashes: Vec<Clash>,
     /// Asked of the logs that wait
     elsewhere: Option<Elsewhere>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub servers: Servers,
     /// Files to add once the library is open
-    given: Vec<PathBuf>,
+    given: Vec<Given>,
+    #[cfg(not(target_arch = "wasm32"))]
     settings: Shown,
     /// What the exports keep, as in the player
     pub exports: export::Kept,
@@ -382,6 +311,7 @@ pub struct Libraries {
     /// The height that the card of the work or of the import takes at the bottom of the window
     pub card: f32,
     /// What a capture shows
+    #[cfg(not(target_arch = "wasm32"))]
     pub first: First,
     pub atlas: Atlas,
     jobs: Jobs<Done>,
@@ -399,6 +329,7 @@ pub enum Takes {
 }
 
 /// What a capture does once the library is open
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 pub struct First {
     pub import: Option<PathBuf>,
@@ -408,72 +339,12 @@ pub struct First {
     pub tick: bool,
     /// The first one is opened
     pub play: bool,
+    /// Once the library was seen this long
+    pub after: std::time::Duration,
+    pub seen: Option<std::time::Instant>,
 }
 
-/// The library made at the first launch
-const FIRST: &str = "My flights";
-
 impl Libraries {
-    /// The libraries of the user, the last one being opened
-    pub fn new(ctx: &egui::Context, kept: Kept) -> Libraries {
-        let mut libraries = Libraries::closed(ctx, kept);
-        let folder = libraries_folder();
-        libraries.disk.folder.clone_from(&folder);
-        let cache = files::cache_folder().or_else(files::data_folder);
-        let cache = cache.map(|cache| cache.join("servers"));
-        libraries.servers = Servers::new(Secrets::System, cache);
-        libraries.trim_kept();
-        if libraries.kept.places.is_empty() {
-            // None at the first launch, or when what the app keeps was lost: those are still there
-            if let Some(folder) = &folder {
-                libraries.kept.places = found_in(folder);
-                if libraries.kept.places.is_empty() {
-                    libraries.kept.places = vec![Place {
-                        name: FIRST.into(),
-                        path: folder.join(FIRST),
-                        ..Place::default()
-                    }];
-                }
-            }
-        }
-        let own = folder.map(|folder| folder.join(FIRST));
-        let last = libraries.kept.places.len().max(1) - 1;
-        libraries.kept.current = libraries.kept.current.min(last);
-        if let Some(place) = libraries.kept.places.get(libraries.kept.current) {
-            let create = own.as_ref() == Some(&place.path) && !place.path.exists();
-            libraries.open(false, create.then(|| place.name.clone()));
-            libraries.asked.push(Asked::Save);
-        }
-        libraries
-    }
-
-    /// One library alone, in a folder where it is made if need be: for the captures
-    pub fn only(ctx: &egui::Context, path: PathBuf) -> Libraries {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let place = Place {
-            name: name.into_owned(),
-            path: path.clone(),
-            ..Place::default()
-        };
-        let kept = Kept {
-            places: vec![place],
-            ..Kept::default()
-        };
-        let mut libraries = Libraries::closed(ctx, kept);
-        libraries.disk.folder = path.parent().map(Path::to_owned);
-        let words = |name: &str| {
-            let words = std::env::var(name).ok()?;
-            Some(words.split(',').map(str::to_owned).collect::<Vec<_>>())
-        };
-        if let Some(has) = words("VIEWER_LIBRARY_HAS") {
-            let can = words("VIEWER_LIBRARY_CAN").unwrap_or_default();
-            libraries.limits = Some((has.into(), can.into()));
-        }
-        let create = (!is_library(&path)).then(|| FIRST.to_owned());
-        libraries.open(false, create);
-        libraries
-    }
-
     /// Without any library
     pub fn closed(ctx: &egui::Context, kept: Kept) -> Libraries {
         Libraries {
@@ -481,24 +352,35 @@ impl Libraries {
             kept,
             state: State::Away,
             asked: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             limits: None,
+            #[cfg(not(target_arch = "wasm32"))]
             disk: Disk::default(),
+            session: None,
             serial: 0,
+            #[cfg_attr(
+                target_arch = "wasm32",
+                expect(clippy::arc_with_non_send_sync, reason = "the web has no threads")
+            )]
             key: Arc::new(CurrentKey(RwLock::new(Arc::new(NoKeychains)))),
             read_again: false,
             key_known: false,
             work: None,
             report: None,
             confirm: None,
+            #[cfg(not(target_arch = "wasm32"))]
             new: None,
             clashes: Vec::new(),
             elsewhere: None,
+            #[cfg(not(target_arch = "wasm32"))]
             servers: Servers::new(Secrets::in_memory(), None),
             given: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             settings: Shown::default(),
             exports: export::Kept::default(),
             looked_for: None,
             card: 0.0,
+            #[cfg(not(target_arch = "wasm32"))]
             first: First::default(),
             atlas: Atlas::default(),
             jobs: Jobs::new(ctx),
@@ -532,6 +414,7 @@ impl Libraries {
     }
 
     /// Whether flights can be added to the library that is open
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn can_add(&self) -> bool {
         self.shelf().is_some_and(|shelf| shelf.can().add)
     }
@@ -554,10 +437,16 @@ impl Libraries {
             return;
         };
         self.state = State::Opening;
-        if let Some(on) = place.on.clone() {
-            return self.join(place, on);
+        if place.in_memory {
+            return self.open_session();
         }
-        self.open_folder(place, take, create);
+        #[cfg(not(target_arch = "wasm32"))]
+        match place.on.clone() {
+            Some(on) => self.join(place, on),
+            None => self.open_folder(place, take, create),
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = (take, create);
     }
 
     /// Keeps what was typed, then lets the current library go
@@ -565,10 +454,13 @@ impl Libraries {
         self.keep_typed();
         self.serial += 1;
         self.state = State::Away;
-        self.settings = Shown {
-            serial: self.serial,
-            ..Shown::default()
-        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.settings = Shown {
+                serial: self.serial,
+                ..Shown::default()
+            };
+        }
     }
 
     /// Keeps what was typed of the flight shown
@@ -582,51 +474,10 @@ impl Libraries {
         }
     }
 
-    /// The app ends: what was typed is kept before it does, and the library is closed
-    pub fn end(&mut self) {
-        if let Some(work) = &self.work {
-            work.progress.stop();
-        }
-        let current = self.kept.places.get(self.kept.current);
-        let current = current.map(|place| place.path.clone());
-        let clashes = std::mem::take(&mut self.clashes);
-        if let Some(shelf) = self.shelf_mut() {
-            let library = shelf.handle.library.clone();
-            let mut last = Vec::new();
-            for clash in clashes {
-                if Some(&clash.library) == current.as_ref() {
-                    last.push((clash.id.clone(), clash.settled(Keep::Both)));
-                }
-            }
-            if let Some(edit) = shelf.draft.take() {
-                last.push((shelf.draft.id.clone(), edit));
-            }
-            for (id, edit) in last {
-                let ids = [id];
-                let changed = pollster::block_on(library.edit(&ids, &edit));
-                // Nobody is there to choose
-                if let Err(LibraryError::Conflict { notes: theirs }) = changed {
-                    let [id] = ids;
-                    let clash = Clash {
-                        library: PathBuf::new(),
-                        id: id.clone(),
-                        edit,
-                        theirs,
-                        keep: Keep::Both,
-                    };
-                    let edit = clash.settled(Keep::Both);
-                    let _ = pollster::block_on(library.edit(&[id], &edit));
-                }
-            }
-        }
-        self.servers.connect = None;
-        self.state = State::Away;
-    }
-
     /// Asks the library something, whose answer comes back with the serial of its opening
     fn ask<F>(&mut self, question: impl FnOnce(Handle, u64) -> F)
     where
-        F: std::future::Future<Output = Done> + Send + 'static,
+        F: std::future::Future<Output = Done> + MaybeSend + 'static,
     {
         let Some(shelf) = self.shelf() else {
             return;
@@ -690,7 +541,7 @@ impl Libraries {
             return;
         };
         let answers = self.shelf().is_some_and(|shelf| {
-            shelf.handle.kept.is_some() && shelf.facts.info.is_some() && shelf.away().is_none()
+            shelf.handle.is_on_server() && shelf.facts.info.is_some() && !shelf.is_away()
         });
         if !answers || !self.kept.unsent.iter().any(|one| one.library == place.path) {
             return;
@@ -735,7 +586,11 @@ impl Libraries {
             return;
         };
         shelf.changed = true;
-        self.settings.measured = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.settings.measured = false;
+            self.tell_backup();
+        }
         self.ask(
             |handle, serial| async move { Done::Facts(serial, facts(&*handle.library).await) },
         );
@@ -847,7 +702,7 @@ impl Libraries {
     /// Starts what takes long, unless something else is going on
     fn start<F>(&mut self, what: String, work: impl FnOnce(Arc<Progress>) -> F) -> bool
     where
-        F: std::future::Future<Output = Done> + Send + 'static,
+        F: std::future::Future<Output = Done> + MaybeSend + 'static,
     {
         if let Some(work) = &self.work {
             let busy = format!("{}: wait for its end, or stop it.", work.what);
@@ -866,19 +721,21 @@ impl Libraries {
             // What it can do comes with the rest of what it tells
             State::Open(shelf) if shelf.facts.info.is_none() => Takes::Soon,
             State::Open(shelf) if shelf.can().add => Takes::Now,
-            State::Open(shelf) if shelf.away().is_some() => Takes::No(Why::NotOpen),
+            State::Open(shelf) if shelf.is_away() => Takes::No(Why::NotOpen),
             State::Open(_) => Takes::No(Why::ReadOnly),
+            #[cfg(not(target_arch = "wasm32"))]
             State::Closed(..) => Takes::No(Why::NotOpen),
         }
     }
 
     /// Adds files, and those inside folders, to the current library
-    pub fn import(&mut self, paths: Vec<PathBuf>) {
+    pub fn import(&mut self, given: impl IntoIterator<Item = impl Into<Given>>) {
+        let given: Vec<Given> = given.into_iter().map(Into::into).collect();
         match self.takes() {
             Takes::Now => {}
-            Takes::Soon => return self.given.extend(paths),
+            Takes::Soon => return self.given.extend(given),
             Takes::No(why) => {
-                self.given.extend(paths);
+                self.given.extend(given);
                 return self.ask_where(why);
             }
         }
@@ -887,7 +744,7 @@ impl Libraries {
         };
         let (handle, serial, name) = (shelf.handle.clone(), shelf.serial, self.name().to_owned());
         let started = self.start(format!("Adding to {name}"), |progress| async move {
-            Done::Imported(serial, work::import(handle, name, paths, progress).await)
+            Done::Imported(serial, work::import(handle, name, given, progress).await)
         });
         if started {
             self.report = None;
@@ -925,14 +782,14 @@ impl Libraries {
         };
         let row = added.row().clone();
         if self.is_current(serial) {
-            if !matches!(added, Added::AlreadyThere(_)) {
+            // In memory, all that is opened is there: nothing to tell
+            if !matches!(added, Added::AlreadyThere(_)) && !self.is_in_memory() {
                 self.toast(format!("Added to {}.", self.name()), Tone::Neutral);
             }
             if let Some(shelf) = self.shelf_mut() {
                 shelf.choose(&row.id);
             }
             self.refresh();
-            self.tell_backup();
         }
         let flight = Asked::Added(load, serial, handle, Box::new(row));
         self.asked.push(flight);
@@ -955,6 +812,7 @@ impl Libraries {
     }
 
     /// The flights chosen, that the menu bar can export
+    #[cfg(target_os = "macos")]
     pub fn chosen(&self) -> Vec<String> {
         let shelf = self.shelf().filter(|shelf| !shelf.query.trash);
         shelf.map(Shelf::chosen_ids).unwrap_or_default()
@@ -997,15 +855,9 @@ impl Libraries {
         }
         if self.read_again && self.key_known && self.shelf().is_some() {
             self.read_again = false;
-            self.ask(|handle, serial| async move {
-                Done::ReadAgain(
-                    serial,
-                    match &handle.on_disk {
-                        Some(on_disk) => on_disk.read_again().await,
-                        None => Ok(0),
-                    },
-                )
-            });
+            self.ask(
+                |handle, serial| async move { Done::ReadAgain(serial, handle.read_again().await) },
+            );
         }
         if let Some((id, edit)) = self.shelf_mut().and_then(Shelf::follow) {
             self.edit(vec![id], edit);
@@ -1019,15 +871,18 @@ impl Libraries {
                 }
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
         self.watch();
         self.send_again();
         self.ask_flights();
         self.ask_stats();
         self.ask_map();
+        #[cfg(not(target_arch = "wasm32"))]
         self.do_first();
     }
 
     /// What a capture asks for, once the flights are there
+    #[cfg(not(target_arch = "wasm32"))]
     fn do_first(&mut self) {
         let ready = |shelf: &Shelf| !shelf.asking && !shelf.changed && shelf.facts.info.is_some();
         if self.work.is_some() || !self.shelf().is_some_and(ready) {
@@ -1037,10 +892,14 @@ impl Libraries {
             return self.import(vec![path]);
         }
         let tick = std::mem::take(&mut self.first.tick);
-        let (choose, play) = (
-            std::mem::take(&mut self.first.choose),
-            std::mem::take(&mut self.first.play),
-        );
+        let choose = std::mem::take(&mut self.first.choose);
+        let seen = *(self.first.seen).get_or_insert_with(std::time::Instant::now);
+        let play = self.first.play && seen.elapsed() >= self.first.after;
+        if play {
+            self.first.play = false;
+        } else if self.first.play {
+            self.ctx.request_repaint();
+        }
         let Some(shelf) = self.shelf_mut() else {
             return;
         };
@@ -1090,13 +949,18 @@ impl Libraries {
     /// A question of this opening failed: what a server tells of the whole library isn't about the
     /// question
     fn failed_of(&mut self, serial: u64, error: LibraryError) {
-        if !self.lost(serial, &error) {
-            self.failed(error);
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.lost(serial, &error) {
+            return;
         }
+        #[cfg(target_arch = "wasm32")]
+        let _ = serial;
+        self.failed(error);
     }
 
     /// A change failed: it isn't made, and that is always told
     fn failed_change(&mut self, serial: u64, error: LibraryError) {
+        #[cfg(not(target_arch = "wasm32"))]
         if self.lost(serial, &error) && matches!(error, LibraryError::Unavailable(_)) {
             let said = "The server can't be reached: nothing was changed.";
             return self.toast(said, Tone::Error);
@@ -1127,7 +991,7 @@ impl Libraries {
                         // Not asked again and again
                         shelf.wanted = 0;
                         // Nor those of other filters
-                        if shelf.handle.kept.is_some() && !after {
+                        if shelf.handle.is_on_server() && !after {
                             shelf.found(Found::default(), false);
                             shelf.unseen = true;
                         }
@@ -1201,7 +1065,6 @@ impl Libraries {
                 if self.is_current(serial) {
                     self.refresh();
                 }
-                self.tell_backup();
             }
             Done::Looked(serial, load, handle, _, _, Some(row)) => {
                 self.asked.push(Asked::Added(load, serial, handle, row));
@@ -1213,6 +1076,7 @@ impl Libraries {
                     self.ask_where(why);
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Done::Server(told) => self.told(told),
             Done::Changed(serial, changed) => {
                 if let Err(error) = changed {
@@ -1221,7 +1085,6 @@ impl Libraries {
                 if self.is_current(serial) {
                     self.refresh();
                 }
-                self.tell_backup();
             }
             Done::Trashed(serial, ids, trashed) => {
                 match trashed {
@@ -1230,7 +1093,6 @@ impl Libraries {
                     Err(error) => self.failed_change(serial, error),
                 }
                 self.refresh();
-                self.tell_backup();
             }
             Done::ReadAgain(serial, read) if self.is_current(serial) => match read {
                 Ok(0) => {}
@@ -1290,6 +1152,7 @@ impl Libraries {
                 self.work = None;
                 self.imported(serial, report);
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Done::Disk(told) => self.told_by_disk(told),
             Done::Broken(error) => {
                 self.work = None;
@@ -1309,21 +1172,8 @@ impl Libraries {
                 shelf.choose(id);
             }
             self.refresh();
-            self.tell_backup();
         }
         self.report = Some(report);
-    }
-
-    fn add_place(&mut self, name: String, path: PathBuf) {
-        self.keep_typed();
-        self.kept.places.push(Place {
-            name,
-            path,
-            ..Place::default()
-        });
-        self.kept.current = self.kept.places.len() - 1;
-        self.shown = true;
-        self.asked.push(Asked::Save);
     }
 
     /// One flight is made then saved where the user says, several go in the folder they choose
@@ -1395,6 +1245,7 @@ impl Libraries {
     }
 
     /// The search of the library takes the keyboard
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn search(&mut self) {
         if let Some(shelf) = self.shelf_mut().filter(|shelf| shelf.has().search) {
             shelf.search = true;
@@ -1402,8 +1253,8 @@ impl Libraries {
     }
 
     /// Does what a screen asks for
-    pub fn act(&mut self, action: Action) {
-        match action {
+    pub fn act(&mut self, action: impl Into<Action>) {
+        match action.into() {
             Action::Open(id) => {
                 self.keep_typed();
                 let shelf = self.shelf();
@@ -1452,7 +1303,8 @@ impl Libraries {
                 Done::Changed(opened, named)
             }),
             Action::PickLogs => {
-                let pick = files::pick_logs(self.name());
+                let title = format!("Add flights to {}", self.name());
+                let pick = files::pick(&title, true);
                 self.jobs.spawn(async move { Done::Picked(pick.await) });
             }
             Action::Switch(to) => {
@@ -1463,132 +1315,28 @@ impl Libraries {
                     self.open(false, None);
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Action::Retry => self.open(false, None),
-            Action::TakeOver => self.open(true, None),
-            Action::Repair => self.repair(),
-            Action::New => {
-                self.new = Some(NewLibrary {
-                    name: String::new(),
-                    folder: None,
-                    focus: true,
-                });
-            }
-            Action::OpenFolder => self.pick_folder(For::Opening, "Open a library's folder"),
             Action::SetKey => self.asked.push(Asked::KeyPage),
+            #[cfg(not(target_arch = "wasm32"))]
             Action::Settings => self.asked.push(Asked::LibrariesPage),
-            Action::Rename(name) => self.rename(name),
-            Action::ShowFolder(folder) => {
-                if let Err(error) = files::show_folder(&folder) {
-                    self.toast(error, Tone::Error);
-                }
-            }
             Action::ShowLibrary => self.asked.push(Asked::ShowLibrary),
-            Action::ToggleSidebar => {
-                self.kept.sidebar = !self.kept.sidebar;
+            Action::ToggleColumn => {
+                self.kept.column_hidden = !self.kept.column_hidden;
                 self.go_to_open();
                 self.asked.push(Asked::Save);
             }
             Action::KeepWidths => self.asked.push(Asked::Save),
-            Action::SaveCopy => self.pick_folder(For::Copy, "Where to save the copy"),
-            Action::Move => self.pick_folder(For::Move, "Where to move the library"),
-            Action::Check => self.check(),
-            Action::Adopt(files) => self.adopt(files),
-            Action::Measure => {
-                self.settings.measuring = true;
-                self.settings.measured = true;
-                let place = self.kept.places.get(self.kept.current);
-                let folder = place.map(|place| place.path.clone()).unwrap_or_default();
-                self.ask(|handle, serial| async move {
-                    let size = match handle.on_disk {
-                        Some(on_disk) => on_disk.size(),
-                        None => Ok(dronerefly_library_remote::cache::size(&folder)),
-                    };
-                    Done::Disk(on_disk::Told::Size(serial, size))
-                });
-            }
-            Action::Unlink(index) => {
-                let place = self.kept.places.get(index).filter(|_| self.can_remove());
-                self.confirm = place.map(|place| Confirm::unlink(place, self.is_only()));
-            }
-            Action::DeleteLibrary => {
-                let Some(shelf) = self.shelf().filter(|_| self.can_remove()) else {
-                    return;
-                };
-                let flights = shelf.facts.info.as_ref().and_then(|info| info.count);
-                let Some(place) = self.kept.places.get(self.kept.current) else {
-                    return;
-                };
-                self.confirm = Some(Confirm::library(place, flights, self.is_only()));
-            }
-            Action::Connect(to) => self.connect(to),
-            Action::TryAgain => self.look(),
-            Action::Page(page) => self.ctx.open_url(egui::OpenUrl::new_tab(page)),
-            Action::SignOut => {
-                if let Some(address) = self.server().map(|server| server.address.clone()) {
-                    self.leave(&address, false);
-                }
-            }
-            Action::RemoveServer => {
-                let server = self.server();
-                self.confirm = server.map(|server| Confirm::server(&server.host, &server.address));
-            }
-            Action::ClearKept => self.clear_kept(),
-            Action::Forget => {
-                let current = self.kept.places.get(self.kept.current);
-                if current.is_some_and(|place| place.on.is_some()) {
-                    self.take_off(self.kept.current);
-                }
-            }
-            Action::Instead(to) => {
-                if let Some(place) = self.kept.places.get_mut(self.kept.current) {
-                    place.instead = to;
-                    self.asked.push(Asked::Save);
-                }
-            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Action::Folder(action) => self.act_on_folder(action),
+            #[cfg(not(target_arch = "wasm32"))]
+            Action::Server(action) => self.act_on_server(action),
             Action::Elsewhere(files, why) => {
                 self.report = None;
                 self.given.extend(files);
                 self.ask_where(Why::Refused(why));
             }
         }
-    }
-
-    fn is_only(&self) -> bool {
-        self.kept.places.len() == 1
-    }
-
-    /// Whether a library can go: there is always one, so the last leaves its place to a new one
-    fn can_remove(&self) -> bool {
-        !self.is_only() || self.disk.folder.is_some()
-    }
-
-    /// Takes a library off the list, and opens another one if it was the current one, new when there
-    /// is no other. Gives its name.
-    fn take_off(&mut self, index: usize) -> String {
-        let name = self.kept.places.remove(index).name;
-        self.asked.push(Asked::Save);
-        if self.kept.places.is_empty() {
-            self.kept.current = 0;
-            self.create(FIRST, None);
-        } else if index == self.kept.current {
-            self.kept.current = 0;
-            self.open(false, None);
-        } else if index < self.kept.current {
-            self.kept.current -= 1;
-        }
-        name
-    }
-
-    /// Takes the library of this folder off the list
-    fn unlink(&mut self, path: &Path) {
-        let index = self.kept.places.iter().position(|place| place.path == path);
-        let Some(index) = index.filter(|_| self.can_remove()) else {
-            return;
-        };
-        self.keep_typed();
-        let name = self.take_off(index);
-        let said = format!("{name} unlinked. Its folder is still on the disk.");
-        self.toast(said, Tone::Neutral);
     }
 
     /// What was confirmed
@@ -1600,17 +1348,17 @@ impl Libraries {
             Confirmed::Purge(ids) => self.ask(|handle, serial| async move {
                 Done::Changed(serial, handle.library.purge(&ids).await)
             }),
+            #[cfg(not(target_arch = "wasm32"))]
             Confirmed::Unlink(path) => self.unlink(&path),
+            #[cfg(not(target_arch = "wasm32"))]
             Confirmed::Library(path) => self.delete_library(path),
+            #[cfg(not(target_arch = "wasm32"))]
             Confirmed::Server(address) => self.leave(&address, true),
         }
     }
 }
 
 impl Confirm {
-    /// Said of the only library
-    const NEXT: &str = " A new empty library takes its place.";
-
     fn for_good(flights: usize, yes: Confirmed) -> Confirm {
         let text = match flights {
             1 => "Its log, its tags and its notes are erased from the library.",
@@ -1621,54 +1369,6 @@ impl Confirm {
             text: text.to_owned(),
             button: "Delete for good",
             yes,
-        }
-    }
-
-    fn unlink(place: &Place, only: bool) -> Confirm {
-        let path = bar::short_path(&place.path);
-        let next = if only { Self::NEXT } else { "" };
-        Confirm {
-            title: format!("Unlink {} from DroneRefly?", place.name),
-            text: format!(
-                "Its folder and flights stay on the disk. You can open it again at any \
-                 time.{next}\n\n{path}"
-            ),
-            button: "Unlink",
-            yes: Confirmed::Unlink(place.path.clone()),
-        }
-    }
-
-    fn server(host: &str, address: &str) -> Confirm {
-        Confirm {
-            title: format!("Remove {host} from DroneRefly?"),
-            text:
-                "This computer is signed out, and what it kept of the libraries of this server is \
-                   erased. They stay on the server."
-                    .to_owned(),
-            button: "Remove",
-            yes: Confirmed::Server(address.to_owned()),
-        }
-    }
-
-    fn library(place: &Place, flights: Option<u64>, only: bool) -> Confirm {
-        let next = if only { Self::NEXT } else { "" };
-        let flights = match flights {
-            Some(0) | None => "It is".to_owned(),
-            Some(1) => "Its flight, with its log, its tags and its notes, is".to_owned(),
-            Some(n) => format!(
-                "Its {}, with their logs, their tags and their notes, are",
-                count(n as usize, "flight")
-            ),
-        };
-        let path = bar::short_path(&place.path);
-        Confirm {
-            title: format!("Delete {} for good?", place.name),
-            text: format!(
-                "{flights} erased from the disk, with its trash and its backups. This can't be \
-                 undone.{next}\n\n{path}"
-            ),
-            button: "Delete for good",
-            yes: Confirmed::Library(place.path.clone()),
         }
     }
 }
@@ -1742,9 +1442,9 @@ pub async fn content(
     let has = |form: Form| row.files.iter().any(|file| file.form == form);
     let mut error = None;
     // Beside an encrypted log, whose keychains a server doesn't give, there is a file that needs none
-    let forms = match handle.on_disk {
-        Some(_) => [Form::Log, Form::Refly],
-        None => [Form::Refly, Form::Log],
+    let forms = match handle.has_keychains() {
+        true => [Form::Log, Form::Refly],
+        false => [Form::Refly, Form::Log],
     };
     for form in forms {
         if !has(form) {
@@ -1752,9 +1452,7 @@ pub async fn content(
         }
         match handle.library.content(&row.id, form).await {
             Ok(source) => {
-                let kept = handle.on_disk.as_ref();
-                let kept = kept.and_then(|on_disk| on_disk.keychains(&row.id));
-                return Ok((source, kept));
+                return Ok((source, handle.keychains(&row.id)));
             }
             Err(why) => {
                 error.get_or_insert(why);
@@ -1768,12 +1466,6 @@ pub async fn content(
         Some(error) => sentence(&error),
         None => "The library has no log of this flight.".to_owned(),
     })
-}
-
-/// The name of this computer, asked once
-fn computer() -> &'static str {
-    static NAME: OnceLock<String> = OnceLock::new();
-    NAME.get_or_init(files::computer_name)
 }
 
 /// An error as a sentence

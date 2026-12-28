@@ -78,14 +78,14 @@ pub fn export(
 
 /// The map of the time zones, in the app
 #[cfg(not(target_arch = "wasm32"))]
-async fn time_zones() -> Option<&'static TimeZones> {
+pub async fn time_zones() -> Option<&'static TimeZones> {
     Some(TimeZones::bundled())
 }
 
 /// The map of the time zones, a file beside the app fetched for the first flight that needs it.
 /// Without it, the dates stay in UTC, and the next flight asks again.
 #[cfg(target_arch = "wasm32")]
-async fn time_zones() -> Option<&'static TimeZones> {
+pub async fn time_zones() -> Option<&'static TimeZones> {
     use std::sync::OnceLock;
     use std::time::Duration;
 

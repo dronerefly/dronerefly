@@ -171,7 +171,7 @@ pub fn state(mut state: State) -> State {
 /// there if need be, with the features and rights of `VIEWER_LIBRARY_HAS` and
 /// `VIEWER_LIBRARY_CAN`, after what `VIEWER_LIBRARY_IMPORT` names was added to it, and
 /// `VIEWER_LIBRARY_CHOOSE` flights chosen, the first filters ticked with `VIEWER_LIBRARY_TICK`, the first one open with
-/// `VIEWER_LIBRARY_PLAY`. Without a folder, those of the server at `VIEWER_SERVER` that
+/// `VIEWER_LIBRARY_PLAY` (`alone`: without the flights beside it). With `VIEWER_SESSION`, the one in memory that the web has. Without a folder, those of the server at `VIEWER_SERVER` that
 /// `VIEWER_SERVER_TOKEN` opens, the first one being opened. And in the view `VIEWER_LIBRARY_VIEW` names: `overview` or `map`
 pub fn libraries(ctx: &egui::Context, kept: impl FnOnce() -> Kept) -> Libraries {
     use std::env::var_os;
@@ -179,6 +179,7 @@ pub fn libraries(ctx: &egui::Context, kept: impl FnOnce() -> Kept) -> Libraries 
     let server = || std::env::var("VIEWER_SERVER").ok();
     let token = || std::env::var("VIEWER_SERVER_TOKEN").ok();
     let asked = match (var_os("VIEWER_LIBRARY"), server().zip(token())) {
+        _ if var_os("VIEWER_SESSION").is_some() => Some(Libraries::in_memory(ctx, Kept::default())),
         (Some(folder), _) => Some(Libraries::only(ctx, folder.into())),
         (None, Some((address, token))) => Some(Libraries::of_server(ctx, &address, token)),
         (None, None) => None,
@@ -191,8 +192,15 @@ pub fn libraries(ctx: &egui::Context, kept: impl FnOnce() -> Kept) -> Libraries 
                 .unwrap_or(0),
             tick: var_os("VIEWER_LIBRARY_TICK").is_some(),
             play: var_os("VIEWER_LIBRARY_PLAY").is_some(),
+            // The map has the time to come before it goes
+            after: std::time::Duration::from_secs(match var_os("VIEWER_SLIDE") {
+                Some(_) => 3,
+                None => 0,
+            }),
+            seen: None,
         };
-        libraries.kept.sidebar = libraries.first.play;
+        let alone = var_os("VIEWER_LIBRARY_PLAY").is_some_and(|how| how == "alone");
+        libraries.kept.column_hidden = alone;
         libraries.kept.view = match var_os("VIEWER_LIBRARY_VIEW") {
             Some(view) if view == "overview" => LibraryView::Overview,
             Some(view) if view == "map" => LibraryView::Map,
@@ -223,6 +231,8 @@ impl ViewerApp {
             self.open_path(std::path::absolute(&path).unwrap_or(path));
         }
         self.open_at = var_os("VIEWER_AT").and_then(|t| t.to_str()?.parse().ok());
+        // Between the library and the flight, as far as this part of the way
+        self.desktop.slide.stop = var_os("VIEWER_SLIDE").and_then(|p| p.to_str()?.parse().ok());
         self.open_snapshot = var_os("VIEWER_SNAPSHOT").and_then(|n| n.to_str()?.parse().ok());
         if let Some(page) = var_os("VIEWER_SETTINGS") {
             self.settings.page = match page.to_str() {

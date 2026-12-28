@@ -50,7 +50,8 @@ impl Screenshot {
 
 impl ViewerApp {
     pub fn take_screenshot(&mut self, ctx: &egui::Context) {
-        let busy = self.is_busy();
+        // The flight that the library opens is part of it
+        let busy = self.is_busy() || self.libraries.first.play;
         let Some(screenshot) = &mut self.screenshot else {
             return;
         };

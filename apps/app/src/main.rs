@@ -9,7 +9,6 @@ mod dialogs;
 mod examples;
 mod flights;
 mod home;
-#[cfg(not(target_arch = "wasm32"))]
 mod library;
 mod loading;
 mod logo;

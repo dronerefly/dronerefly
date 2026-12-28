@@ -1,6 +1,7 @@
 //! The app and its libraries: what is opened from them, what goes to them, and which is on the
-//! screen, the library or the flight. Not on the web, which has no library of its own.
+//! screen, the library or the flight.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -12,7 +13,7 @@ use super::{Done, ViewerApp};
 use crate::dialogs::settings::Page;
 use crate::library::export::What;
 use crate::library::{self, Action, Asked, Takes};
-use crate::platform::files;
+use crate::platform::files::{self, Given};
 
 /// The flight of a library that a log is
 #[derive(Clone, Debug)]
@@ -42,9 +43,15 @@ pub struct Playing {
 }
 
 impl ViewerApp {
+    /// Whether there is a library to go to. On the web, not before it has a flight: until then the
+    /// app is what opens one.
+    pub fn has_library(&self) -> bool {
+        self.libraries.any() && (self.content.viewer.flight().is_some() || !self.libraries.is_new())
+    }
+
     /// Whether the library is on the screen, rather than the flight
     pub fn shows_library(&self) -> bool {
-        self.libraries.any() && self.libraries.shown
+        self.has_library() && self.libraries.shown && !self.libraries.on_a_phone()
     }
 
     /// Goes to the library as it was left, or to the flight when there is one
@@ -65,6 +72,25 @@ impl ViewerApp {
         let loading = loading.and_then(|loading| loading.origin.as_ref());
         let loading = loading.filter(|origin| origin.serial == self.libraries.serial());
         loading.or_else(|| self.origin())
+    }
+
+    /// Which one it is
+    pub fn beside_id(&self) -> Option<String> {
+        self.beside().map(|origin| origin.id.clone())
+    }
+
+    /// Whether a flight is being opened from the library, that isn't there yet
+    pub fn comes_from_library(&self) -> bool {
+        self.loading.is_some() && self.playing.from_library
+    }
+
+    /// Whether the flight that was read waits for its place to be there: its first frames are long,
+    /// they would stop what slides
+    pub(super) fn waits_for_its_place(&self) -> bool {
+        self.comes_from_library()
+            && !self.shows_library()
+            && !self.libraries.on_a_phone()
+            && self.desktop.slide.is_coming()
     }
 
     /// The flight of the library that plays
@@ -139,9 +165,15 @@ impl ViewerApp {
         self.libraries.forget_log();
     }
 
+    /// Whether what is opened goes to a library. A phone only plays: what the page would keep in
+    /// memory is not shown there.
+    fn keeps(&self) -> bool {
+        self.libraries.any() && !(self.libraries.is_in_memory() && self.libraries.on_a_phone())
+    }
+
     /// A log was given to be opened: it goes to the library first, and plays from there
     pub(super) fn given(&mut self, load: Option<u64>, source: Source) {
-        if crate::workspaces::file::is_named(&source.name) || !self.libraries.any() {
+        if crate::workspaces::file::is_named(&source.name) || !self.keeps() {
             return self.open(source);
         }
         let step = "Adding to the library";
@@ -241,6 +273,7 @@ impl ViewerApp {
                 self.settings.page = Page::Key;
                 self.open_settings();
             }
+            #[cfg(not(target_arch = "wasm32"))]
             Asked::LibrariesPage => {
                 self.settings.page = Page::Libraries;
                 self.open_settings();
@@ -280,6 +313,7 @@ impl ViewerApp {
     }
 
     /// Opens a file of this computer in the player
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn open_path(&mut self, path: PathBuf) {
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
         let id = self.start_loading(name, "Reading the file");
@@ -297,20 +331,30 @@ impl ViewerApp {
         }
     }
 
-    /// Files dropped go to the library. One dropped on the player plays too. False when there is
-    /// no library, or for a workspace.
-    pub(super) fn drop_in_library(&mut self, mut files: Vec<PathBuf>) -> bool {
-        let workspace = files.iter().any(|path| {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            crate::workspaces::file::is_named(&name)
-        });
-        if !self.libraries.any() || workspace {
-            return false;
+    /// Files dropped or chosen go to the library. A single one plays too, but when it is dropped on
+    /// the library.
+    pub(super) fn open_files(&mut self, mut files: Vec<Given>, dropped: bool) {
+        let workspace = files
+            .iter()
+            .any(|file| crate::workspaces::file::is_named(&file.name()));
+        let several = files.len() > 1;
+        let alone = !several && files.iter().all(|file| !file.is_folder());
+        let plays = alone && !(dropped && self.shows_library());
+        if self.keeps() && !workspace && !plays {
+            return self.libraries.import(files);
         }
-        match &files[..] {
-            [file] if !self.shows_library() && !file.is_dir() => self.open_path(files.remove(0)),
-            _ => self.libraries.import(files),
+        if files.is_empty() {
+            return;
         }
-        true
+        let file = files.remove(0);
+        let id = self.start_loading(Some(file.name()), "Reading the file");
+        self.jobs
+            .spawn(async move { Done::Read(id, file.read().await) });
+        if several {
+            self.content.toast(
+                "One flight at a time: the first file is opened.".into(),
+                Tone::Neutral,
+            );
+        }
     }
 }

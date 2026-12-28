@@ -3,7 +3,6 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod launch;
-#[cfg(not(target_arch = "wasm32"))]
 mod library;
 #[cfg(not(target_arch = "wasm32"))]
 mod screenshot;
@@ -30,14 +29,13 @@ pub use screenshot::screenshot_window;
 
 /// What a job brings back
 pub enum Done {
-    /// The file picker closed, with a file or not
-    Picked(Option<Source>),
+    /// The file picker closed, with files or not
+    Picked(Vec<files::Given>),
     /// A dropped file, or one given at launch or by the page's address, was read, for the load of this id
     Read(u64, Result<Source, String>),
     /// A log was imported, or not, for the load of this id
     Opened(u64, Source, Result<flights::Opened, Failed>),
     /// The log of a flight of the library was read, with its keychains, for the load of this id
-    #[cfg(not(target_arch = "wasm32"))]
     FromLibrary(
         u64,
         Result<(Source, Option<dronerefly_flight_log::Keychains>), String>,
@@ -70,7 +68,6 @@ pub struct Loading {
     #[cfg(target_arch = "wasm32")]
     pub link: Option<String>,
     /// The flight of the library it is of
-    #[cfg(not(target_arch = "wasm32"))]
     pub origin: Option<library::Origin>,
 }
 
@@ -81,7 +78,6 @@ const MAPBOX_KEY: &str = "mapbox_token";
 /// What the token is used for
 const LAYERS_KEY: &str = "mapbox_layers";
 /// Where the libraries of flights are
-#[cfg(not(target_arch = "wasm32"))]
 const LIBRARIES_KEY: &str = "libraries";
 
 /// The shortcuts, with ⌘ on macOS and Ctrl elsewhere; tooltips name them with
@@ -95,15 +91,12 @@ pub const OPEN_URL: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
     egui::Key::L,
 );
 /// Adds logs to the library
-#[cfg(not(target_arch = "wasm32"))]
 pub const IMPORT: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::I);
 /// From the flight to the library, and back
-#[cfg(not(target_arch = "wasm32"))]
 pub const LIBRARY: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::L);
 /// Searches the flights of the library
-#[cfg(not(target_arch = "wasm32"))]
 pub const FIND: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::F);
 /// The usual shortcut of an app's settings
@@ -117,10 +110,8 @@ pub struct ViewerApp {
     pub desktop: crate::desktop::Desktop,
     pub phone: crate::phone::Phone,
     /// The libraries of flights, and the one open
-    #[cfg(not(target_arch = "wasm32"))]
     pub libraries: crate::library::Libraries,
     /// The log that plays, as they know it
-    #[cfg(not(target_arch = "wasm32"))]
     pub playing: library::Playing,
     /// The top bar as the window's title bar
     pub title_bar: crate::platform::window::TitleBar,
@@ -128,6 +119,8 @@ pub struct ViewerApp {
     pub activity: Option<String>,
     /// The log being opened, shown over the empty state or in the top bar
     pub loading: Option<Loading>,
+    /// A flight that was read before its place slid in
+    read: Option<Done>,
     /// The id of the last load: a load cancelled or replaced is let finish, and its end ignored
     loads: u64,
     pub key: KeyState,
@@ -201,7 +194,6 @@ impl ViewerApp {
         let map = launch::map(map, settings.layers);
         // The 3D scene draws with wgpu, which eframe always uses here
         dronerefly_flight_views::install_map_renderer(cc.wgpu_render_state.as_ref());
-        #[cfg(not(target_arch = "wasm32"))]
         let sources = map.clone();
         let mut app = ViewerApp {
             content: Content::new(&cc.egui_ctx, state, map),
@@ -211,10 +203,15 @@ impl ViewerApp {
             libraries: launch::libraries(&cc.egui_ctx, || {
                 stored(cc, LIBRARIES_KEY).unwrap_or_default()
             }),
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(target_arch = "wasm32")]
+            libraries: crate::library::Libraries::in_memory(
+                &cc.egui_ctx,
+                stored(cc, LIBRARIES_KEY).unwrap_or_default(),
+            ),
             playing: library::Playing::default(),
             activity: None,
             loading: None,
+            read: None,
             loads: 0,
             key: KeyState::Loading,
             settings,
@@ -241,7 +238,6 @@ impl ViewerApp {
             #[cfg(target_os = "macos")]
             menu: crate::platform::menu::NativeMenu::install(&cc.egui_ctx),
         };
-        #[cfg(not(target_arch = "wasm32"))]
         app.libraries.atlas.set_sources(sources);
         #[cfg(not(target_arch = "wasm32"))]
         app.launch_options();
@@ -253,6 +249,10 @@ impl ViewerApp {
         }
         #[cfg(target_arch = "wasm32")]
         app.open_linked();
+        // Asked without a key of the user's
+        if !key::OWN {
+            app.give_key(Some(app.keychains.clone()));
+        }
         if key::OWN {
             app.jobs.spawn(async { Done::KeyLoaded(key::load().await) });
         }
@@ -315,7 +315,6 @@ impl ViewerApp {
     /// The map from the tiles the settings tell
     fn show_sources(&mut self) {
         let sources = self.settings.map_sources();
-        #[cfg(not(target_arch = "wasm32"))]
         self.libraries.atlas.set_sources(sources.clone());
         self.content.viewer.set_map_imagery(sources.imagery);
         self.content.viewer.set_map_vector(sources.vector);
@@ -326,7 +325,6 @@ impl ViewerApp {
     /// No key was found: the log that waited for it asks for one
     fn no_key(&mut self, key: KeyState) {
         self.key = key;
-        #[cfg(not(target_arch = "wasm32"))]
         self.give_key(None);
         if self.waiting.is_some() {
             self.loading = None;
@@ -339,7 +337,6 @@ impl ViewerApp {
         self.key = KeyState::Set(key.stored);
         let api = DjiApi::new(key.value).with_endpoint(key::ENDPOINT);
         self.keychains = Arc::new(api);
-        #[cfg(not(target_arch = "wasm32"))]
         self.give_key(Some(self.keychains.clone()));
         self.key_needed = None;
         if let Some(source) = self.waiting.take() {
@@ -392,7 +389,6 @@ impl ViewerApp {
 
     /// What the open flight is called: the name it was given in the library, else its aircraft
     pub fn title(&self, flight: &dronerefly_model::Flight) -> String {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(name) = self.given_name() {
             return name;
         }
@@ -445,12 +441,13 @@ impl ViewerApp {
 
     /// Asks the user for a log, then opens it
     pub fn pick(&mut self) {
-        let pick = files::pick();
+        // On the web, several are the flights of the session
+        let several = self.libraries.is_in_memory();
+        let pick = files::pick("Open a flight log", several);
         self.jobs.spawn(async move { Done::Picked(pick.await) });
     }
 
     pub fn is_busy(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
         if self.libraries.is_busy() || self.libraries.is_loading_map() {
             return true;
         }
@@ -460,7 +457,6 @@ impl ViewerApp {
     /// Starts a load, in place of the one going on if any: its id
     fn start_loading(&mut self, name: Option<String>, step: &'static str) -> u64 {
         self.loads += 1;
-        #[cfg(not(target_arch = "wasm32"))]
         self.leave_library();
         self.loading = Some(Loading {
             id: self.loads,
@@ -468,7 +464,6 @@ impl ViewerApp {
             step,
             #[cfg(target_arch = "wasm32")]
             link: None,
-            #[cfg(not(target_arch = "wasm32"))]
             origin: None,
         });
         self.loads
@@ -503,16 +498,16 @@ impl ViewerApp {
             return;
         }
         // Of the log read before, which this load goes on from
-        #[cfg(not(target_arch = "wasm32"))]
-        let origin = self.loading.take().and_then(|loading| loading.origin);
-        #[cfg(not(target_arch = "wasm32"))]
+        let before = self.loading.take();
+        let origin = before.as_ref().and_then(|loading| loading.origin.clone());
         let kept = origin.as_ref().and_then(|origin| origin.keychains.clone());
-        #[cfg(target_arch = "wasm32")]
-        let kept = None;
         let id = self.start_loading(Some(source.name.clone()), "Reading the flight");
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(loading) = &mut self.loading {
             loading.origin = origin;
+            #[cfg(target_arch = "wasm32")]
+            {
+                loading.link = before.and_then(|loading| loading.link);
+            }
         }
         self.opening_without_key = !matches!(self.key, KeyState::Set(_));
         let keychains = Arc::clone(&self.keychains);
@@ -523,18 +518,16 @@ impl ViewerApp {
     }
 
     fn opened(&mut self, source: Source, opened: Result<flights::Opened, Failed>) {
+        let loading = self.loading.take();
         #[cfg(target_arch = "wasm32")]
-        let link = self.loading.take().and_then(|loading| loading.link);
-        #[cfg(not(target_arch = "wasm32"))]
-        let origin = self.loading.take().and_then(|loading| loading.origin);
-        self.loading = None;
+        let link = loading.as_ref().and_then(|loading| loading.link.clone());
+        let origin = loading.and_then(|loading| loading.origin);
         match opened {
             Ok(flights::Opened::Flight(flight)) => {
                 #[cfg(target_arch = "wasm32")]
                 files::show_link(link.as_deref());
                 self.content.viewer.open(flight);
                 self.flight_name = Some(source.name.clone());
-                #[cfg(not(target_arch = "wasm32"))]
                 self.plays(source, origin);
                 if let Some(place) = self.open_snapshot.take() {
                     self.content.viewer.enlarge_snapshot(place);
@@ -573,26 +566,11 @@ impl ViewerApp {
 
     fn ended(&mut self, ended: Ended<Done>) {
         match ended {
-            #[cfg(not(target_arch = "wasm32"))]
-            Ok(Done::Picked(Some(source))) => self.given(None, source),
-            #[cfg(target_arch = "wasm32")]
-            Ok(Done::Picked(Some(source))) => self.open(source),
-            Ok(Done::Picked(None)) => {}
-            #[cfg(not(target_arch = "wasm32"))]
+            Ok(Done::Picked(files)) => self.open_files(files, false),
             Ok(Done::FromLibrary(id, _)) if !self.is_loading(id) => {}
             // The end of a load cancelled or replaced since: let go
             Ok(Done::Read(id, _) | Done::Opened(id, ..)) if !self.is_loading(id) => {}
-            #[cfg(not(target_arch = "wasm32"))]
             Ok(Done::Read(id, Ok(source))) => self.given(Some(id), source),
-            #[cfg(target_arch = "wasm32")]
-            Ok(Done::Read(_, Ok(source))) => {
-                let link = self.loading.take().and_then(|loading| loading.link);
-                self.open(source);
-                if let Some(loading) = &mut self.loading {
-                    loading.link = link;
-                }
-            }
-            #[cfg(not(target_arch = "wasm32"))]
             Ok(Done::FromLibrary(_, Ok((source, keychains)))) => {
                 let origin = self.loading.as_mut().and_then(|l| l.origin.as_mut());
                 if let Some(origin) = origin {
@@ -600,7 +578,6 @@ impl ViewerApp {
                 }
                 self.open(source);
             }
-            #[cfg(not(target_arch = "wasm32"))]
             Ok(Done::FromLibrary(_, Err(error))) => {
                 self.loading = None;
                 self.open_failed = Some(Failed::Other(error));
@@ -614,6 +591,7 @@ impl ViewerApp {
                 self.activity = None;
                 self.content.toast(error, Tone::Error);
             }
+            Ok(done @ Done::Opened(..)) if self.waits_for_its_place() => self.read = Some(done),
             Ok(Done::Opened(_, source, opened)) => self.opened(source, opened),
             Ok(Done::KeyLoaded(loaded)) => match loaded {
                 Ok(Some(key)) => self.use_key(key),
@@ -660,7 +638,6 @@ impl ViewerApp {
             Ok(Done::KeyRemoved(removed)) => match removed {
                 Ok(()) => {
                     self.keychains = Arc::new(NoKeychains);
-                    #[cfg(not(target_arch = "wasm32"))]
                     self.give_key(None);
                     self.key = KeyState::Missing;
                 }
@@ -706,31 +683,11 @@ impl ViewerApp {
         }
     }
 
-    /// Files dropped on the window: one flight at a time
+    /// Files dropped on the window
     fn dropped_files(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
-        #[cfg(not(target_arch = "wasm32"))]
         if !dropped.is_empty() {
-            let paths = dropped.iter().map(|file| file.path().to_owned()).collect();
-            if self.drop_in_library(paths) {
-                return;
-            }
-        }
-        let mut dropped = dropped.into_iter();
-        if let Some(file) = dropped.next() {
-            let name = file
-                .path()
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned());
-            let id = self.start_loading(name, "Reading the file");
-            let read = files::dropped(file);
-            self.jobs.spawn(async move { Done::Read(id, read.await) });
-        }
-        if dropped.next().is_some() {
-            self.content.toast(
-                "One flight at a time: the first file is opened.".into(),
-                Tone::Neutral,
-            );
+            self.open_files(dropped.into_iter().map(Into::into).collect(), true);
         }
     }
 
@@ -880,16 +837,16 @@ impl eframe::App for ViewerApp {
         for ended in self.jobs.poll() {
             self.ended(ended);
         }
+        if let Some(read) = self.read.take() {
+            self.ended(Ok(read));
+            ctx.request_repaint();
+        }
         self.dropped_files(ctx);
         #[cfg(target_os = "macos")]
         self.open_given(crate::platform::opened::take(ctx));
         self.shortcuts(ctx);
-        #[cfg(not(target_arch = "wasm32"))]
         self.library_logic();
-        #[cfg(not(target_arch = "wasm32"))]
         let hidden = self.shows_library();
-        #[cfg(target_arch = "wasm32")]
-        let hidden = false;
         for event in self.content.logic(ctx, hidden) {
             // `VIEWER_EVENTS=1`: what a host would be told, on the standard error
             #[cfg(not(target_arch = "wasm32"))]
@@ -954,7 +911,6 @@ impl eframe::App for ViewerApp {
         eframe::set_value(storage, STATE_KEY, &self.content.state());
         eframe::set_value(storage, MAPBOX_KEY, &self.settings.mapbox);
         eframe::set_value(storage, LAYERS_KEY, &self.settings.layers);
-        #[cfg(not(target_arch = "wasm32"))]
         eframe::set_value(storage, LIBRARIES_KEY, &self.libraries.kept);
     }
 

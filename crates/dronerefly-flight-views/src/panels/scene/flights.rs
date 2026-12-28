@@ -98,6 +98,10 @@ pub struct FlightsMap {
     /// Those of the button: all the flights
     whole: Vec<[f64; 2]>,
     seen: Option<Seen>,
+    /// How far on its way to a place this frame is, from 0 to 1
+    dive: Option<([f64; 2], f32)>,
+    /// The camera without it
+    surface: Option<OrbitCamera>,
 }
 
 impl FlightsMap {
@@ -122,6 +126,8 @@ impl FlightsMap {
             fit: None,
             whole: Vec::new(),
             seen: None,
+            dive: None,
+            surface: None,
         }
     }
 
@@ -160,7 +166,20 @@ impl FlightsMap {
         self.view.is_busy() || self.fit.is_some()
     }
 
+    /// The next frame is drawn nearer a place, from 0 where the camera is to 1: it stays where it is
+    pub fn dive(&mut self, dive: Option<([f64; 2], f32)>) {
+        self.dive = dive;
+    }
+
     pub fn ui(&mut self, ui: &mut Ui, rect: Rect, shown: Shown) -> Pointed {
+        let pointed = self.draw(ui, rect, shown);
+        if let Some(camera) = self.surface.take() {
+            self.view.set_camera(camera);
+        }
+        pointed
+    }
+
+    fn draw(&mut self, ui: &mut Ui, rect: Rect, shown: Shown) -> Pointed {
         let response = ui.allocate_rect(rect, Sense::click_and_drag());
         let size: [f32; 2] = rect.size().into();
         let mut gestures = gestures::read(ui, &response, rect);
@@ -189,6 +208,18 @@ impl FlightsMap {
                 self.view.start(|_| camera.unwrap_or(world));
             }
         }
+        if let Some((([lat, lon], part), camera)) = self.dive.take().zip(self.view.camera()) {
+            /// Zoom levels to the end of the way
+            const DEEP: f32 = 3.0;
+            let [east, north] = local.to_local(lat, lon);
+            let mut nearer = camera;
+            nearer.target[0] += (east - camera.target[0]) * f64::from(part);
+            nearer.target[1] += (north - camera.target[1]) * f64::from(part);
+            let least = LEAST.min(camera.distance);
+            nearer.distance = (camera.distance * (-DEEP * part).exp2()).max(least);
+            self.view.set_camera(nearer);
+            self.surface = Some(camera);
+        }
         self.view.advance(&Viewpoint::Free);
 
         let map = !self.satellite && self.view.vector().is_some();
@@ -209,7 +240,9 @@ impl FlightsMap {
             names,
             projector,
         } = drawn;
-        self.seen = Some(seen(&frame.camera, &projector));
+        if self.surface.is_none() {
+            self.seen = Some(seen(&frame.camera, &projector));
+        }
         let painter = ui.painter().with_clip_rect(rect);
         painter.add(egui_wgpu::Callback::new_paint_callback(
             rect,
@@ -444,6 +477,25 @@ mod tests {
         let mut output = ctx.run_ui(input, |ui| pointed = map.ui(ui, RECT, shown));
         output.textures_delta.clear();
         pointed
+    }
+
+    #[test]
+    fn a_dive_leaves_the_camera_where_it_is() {
+        let (ctx, mut map) = self::map();
+        map.go_to_all(&[[48.0, 2.0], [49.0, 4.0]]);
+        frame(&ctx, &mut map, &[], 0.0, Vec::new());
+        let before = map.seen().unwrap();
+        for step in 1..10 {
+            map.dive(Some(([48.5, 3.5], step as f32 / 10.0)));
+            frame(&ctx, &mut map, &[], f64::from(step) * 0.02, Vec::new());
+            assert_eq!(map.seen(), Some(before));
+        }
+        frame(&ctx, &mut map, &[], 1.0, Vec::new());
+        let after = map.seen().unwrap();
+        assert!((after.zoom - before.zoom).abs() < 1e-3);
+        for (after, before) in after.bounds.iter().zip(before.bounds) {
+            assert!((after - before).abs() < 1e-3, "{after} {before}");
+        }
     }
 
     #[test]

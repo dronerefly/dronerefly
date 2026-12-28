@@ -190,8 +190,10 @@ pub async fn all(
             break;
         }
         let made = file(&handle, row, what, kept).await;
-        let written =
-            made.and_then(|(name, bytes)| files::write_new(&exported.folder, &name, &bytes));
+        let written = match made {
+            Ok((name, bytes)) => files::write_new(&exported.folder, &name, &bytes).await,
+            Err(why) => Err(why),
+        };
         match written {
             Ok(_) => exported.done += 1,
             Err(why) => exported.failed.push((title, why)),

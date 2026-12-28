@@ -9,7 +9,8 @@ use egui::{Align, Layout, Margin, RichText, Ui, Vec2};
 
 use super::bar::short_path;
 use super::panel::size;
-use super::{count, sentence, Action, Libraries, OnServer, State};
+use super::places::OnServer;
+use super::{count, sentence, Action, FolderAction, Libraries, ServerAction, State};
 use crate::dialogs::settings::{card, failed_row, gap, line, row};
 use crate::platform::files::SHOW_FOLDER;
 
@@ -49,16 +50,16 @@ pub fn ui(libraries: &mut Libraries, ui: &mut Ui) -> Vec<Action> {
                     widgets::button(ui, Kind::Secondary, None, label).clicked()
                 };
                 if button(ui, SHOW_FOLDER) {
-                    actions.push(Action::ShowFolder(place.path.clone()));
+                    actions.push(FolderAction::ShowFolder(place.path.clone()).into());
                 }
                 if libraries.shelf().is_some() {
                     let free = libraries.work.is_none();
                     ui.add_enabled_ui(free, |ui| {
                         if button(ui, "Save a copy…") {
-                            actions.push(Action::SaveCopy);
+                            actions.push(FolderAction::SaveCopy.into());
                         }
                         if button(ui, "Move…") {
-                            actions.push(Action::Move);
+                            actions.push(FolderAction::Move.into());
                         }
                     });
                 }
@@ -93,7 +94,7 @@ fn on_server(libraries: &mut Libraries, on: &OnServer, ui: &mut Ui, actions: &mu
         let control = |ui: &mut Ui| {
             if let Some(manage) = &on.manage {
                 if button(ui, "Manage…") {
-                    actions.push(Action::Page(manage.clone()));
+                    actions.push(ServerAction::Page(manage.clone()).into());
                 }
             }
         };
@@ -111,7 +112,7 @@ fn on_server(libraries: &mut Libraries, on: &OnServer, ui: &mut Ui, actions: &mu
         if libraries.shelf().is_some() {
             let shown = &mut libraries.settings;
             if !shown.measured && !shown.measuring {
-                actions.push(Action::Measure);
+                actions.push(FolderAction::Measure.into());
             }
             gap(ui);
             let kept = match shown.size {
@@ -123,7 +124,7 @@ fn on_server(libraries: &mut Libraries, on: &OnServer, ui: &mut Ui, actions: &mu
             };
             row(ui, "Local cache", &kept, |ui| {
                 if button(ui, "Clear") {
-                    actions.push(Action::ClearKept);
+                    actions.push(ServerAction::ClearKept.into());
                 }
             });
         }
@@ -139,16 +140,16 @@ fn on_server(libraries: &mut Libraries, on: &OnServer, ui: &mut Ui, actions: &mu
             ui.spacing_mut().item_spacing.x = 8.0;
             if signed_out {
                 if button(ui, "Sign in…") {
-                    actions.push(Action::Connect(Some(server.address.clone())));
+                    actions.push(ServerAction::Connect(Some(server.address.clone())).into());
                 }
                 return;
             }
             if button(ui, "Sign out") {
-                actions.push(Action::SignOut);
+                actions.push(ServerAction::SignOut.into());
             }
             if let Some(page) = &server.page {
                 if button(ui, "Account…") {
-                    actions.push(Action::Page(page.clone()));
+                    actions.push(ServerAction::Page(page.clone()).into());
                 }
             }
         });
@@ -156,7 +157,7 @@ fn on_server(libraries: &mut Libraries, on: &OnServer, ui: &mut Ui, actions: &mu
         let detail = "Signs out, and takes its libraries off the list. They stay on the server.";
         row(ui, "Remove the server", detail, |ui| {
             if button(ui, "Remove…") {
-                actions.push(Action::RemoveServer);
+                actions.push(ServerAction::RemoveServer.into());
             }
         });
     });
@@ -186,7 +187,7 @@ fn instead(libraries: &Libraries, ui: &mut Ui, actions: &mut Vec<Action>) {
     row(ui, "Logs you open go to", detail, |ui| {
         if let Some(at) = widgets::dropdown(ui, "library instead", &names, chosen) {
             let to = at.checked_sub(1).map(|at| places[to[at]].path.clone());
-            actions.push(Action::Instead(to));
+            actions.push(ServerAction::Instead(to).into());
         }
     });
 }
@@ -201,10 +202,10 @@ fn remove(libraries: &Libraries, ui: &mut Ui, actions: &mut Vec<Action>) {
             if libraries.shelf().is_some()
                 && widgets::button(ui, Kind::Danger, None, "Delete…").clicked()
             {
-                actions.push(Action::DeleteLibrary);
+                actions.push(FolderAction::DeleteLibrary.into());
             }
             if widgets::button(ui, Kind::Secondary, None, "Unlink…").clicked() {
-                actions.push(Action::Unlink(libraries.kept.current));
+                actions.push(FolderAction::Unlink(libraries.kept.current).into());
             }
         });
     });
@@ -227,7 +228,7 @@ fn open(libraries: &mut Libraries, ui: &mut Ui, actions: &mut Vec<Action>) {
         .map(|on_disk| on_disk.backups());
     let shown = &mut libraries.settings;
     if !shown.measured && !shown.measuring {
-        actions.push(Action::Measure);
+        actions.push(FolderAction::Measure.into());
     }
 
     row(
@@ -246,7 +247,7 @@ fn open(libraries: &mut Libraries, ui: &mut Ui, actions: &mut Vec<Action>) {
             if input.lost_focus() {
                 let typed = shown.name.take().unwrap_or_default();
                 if !typed.trim().is_empty() && typed.trim() != name {
-                    actions.push(Action::Rename(typed.trim().to_owned()));
+                    actions.push(FolderAction::Rename(typed.trim().to_owned()).into());
                 }
             } else if !input.has_focus() {
                 shown.name = None;
@@ -274,7 +275,7 @@ fn open(libraries: &mut Libraries, ui: &mut Ui, actions: &mut Vec<Action>) {
         |ui| {
             ui.add_enabled_ui(free, |ui| {
                 if widgets::button(ui, Kind::Secondary, None, "Check").clicked() {
-                    actions.push(Action::Check);
+                    actions.push(FolderAction::Check.into());
                 }
             });
         },
@@ -312,7 +313,7 @@ fn open(libraries: &mut Libraries, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.add_space(6.0);
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             if widgets::button(ui, Kind::Secondary, None, "Add their flights").clicked() {
-                actions.push(Action::Adopt(check.unknown.clone()));
+                actions.push(FolderAction::Adopt(check.unknown.clone()).into());
             }
         });
     }

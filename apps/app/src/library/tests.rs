@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use dronerefly_flight_views::{Palettes, Theme, Units};
@@ -5,6 +6,8 @@ use dronerefly_library::Readers;
 use dronerefly_library_local::{MemoryFolder, StoredLibrary};
 use tempfile::TempDir;
 
+use super::on_disk::{is_library, For, FIRST};
+use super::places::Place;
 use super::*;
 
 pub fn fixture(name: &str) -> PathBuf {
@@ -50,7 +53,7 @@ pub fn draw(
     };
     let mut actions = Vec::new();
     let mut output = ctx.run_ui(input, |ui| {
-        ui.horizontal(|ui| libraries.bar(ui, egui::pos2(700.0, 20.0)));
+        ui.horizontal(|ui| libraries.bar(ui));
         actions = super::ui(libraries, look, ui);
         actions.extend(libraries.over(ui.ctx()));
     });
@@ -88,8 +91,7 @@ fn with(ctx: &egui::Context, logs: &[&str]) -> (TempDir, Libraries) {
     let folder = tempfile::tempdir().unwrap();
     let mut libraries = Libraries::only(ctx, folder.path().join("Flights"));
     settle(&mut libraries);
-    let paths = logs.iter().map(|name| fixture(name)).collect();
-    libraries.import(paths);
+    libraries.import(logs.iter().map(|name| fixture(name)));
     settle(&mut libraries);
     (folder, libraries)
 }
@@ -100,7 +102,7 @@ fn the_size_follows_what_is_added() {
     let (_folder, mut libraries) = with(&ctx, &["v11_spark.txt"]);
     let measure = |libraries: &mut Libraries| {
         assert!(!libraries.settings.measured);
-        libraries.act(Action::Measure);
+        libraries.act(FolderAction::Measure);
         settle(libraries);
         assert!(libraries.settings.measured);
         libraries.settings.size.unwrap()
@@ -528,7 +530,7 @@ fn libraries_are_made_switched_and_taken_off_the_list() {
     libraries.act(Action::Switch(0));
     settle(&mut libraries);
     assert_eq!(ids(&libraries).len(), 1);
-    libraries.act(Action::Unlink(1));
+    libraries.act(FolderAction::Unlink(1));
     assert_eq!(libraries.kept.places.len(), 2);
     let confirm = libraries.confirm.take().unwrap();
     libraries.confirmed(confirm.yes);
@@ -558,7 +560,7 @@ fn a_library_is_deleted_once_confirmed() {
     let club = libraries.kept.places[1].path.clone();
     libraries.act(Action::Switch(0));
     settle(&mut libraries);
-    libraries.act(Action::DeleteLibrary);
+    libraries.act(FolderAction::DeleteLibrary);
     let confirm = libraries.confirm.take().unwrap();
     assert!(confirm.text.starts_with("Its flight, with its log"));
     settle(&mut libraries);
@@ -597,13 +599,13 @@ fn the_only_library_leaves_its_place_to_a_new_one() {
         assert!(ids(libraries).is_empty());
         libraries.kept.places[0].path.clone()
     };
-    let second = go(&mut libraries, Action::Unlink(0));
+    let second = go(&mut libraries, FolderAction::Unlink(0));
     assert_eq!(second, folder.path().join(FIRST));
     assert!(is_library(&first));
     // Beside the one that is still there, then in the place of the one that isn't any more
-    let third = go(&mut libraries, Action::Unlink(0));
+    let third = go(&mut libraries, FolderAction::Unlink(0));
     assert_eq!(third, folder.path().join(format!("{FIRST} 2")));
-    assert_eq!(go(&mut libraries, Action::DeleteLibrary), third);
+    assert_eq!(go(&mut libraries, FolderAction::DeleteLibrary), third);
     assert!(is_library(&second));
 }
 
@@ -662,7 +664,7 @@ fn a_damaged_library_is_repaired() {
     assert!(damaged(&libraries.state));
     let texts = draw(&ctx, &mut libraries, Vec::new());
     assert!(texts.iter().any(|text| text == "Repair the library"));
-    libraries.act(Action::Repair);
+    libraries.act(FolderAction::Repair);
     settle(&mut libraries);
     assert_eq!(ids(&libraries).len(), 2);
 }
@@ -766,7 +768,7 @@ fn the_player_has_the_flights_of_the_library_and_a_way_back() {
         };
         let mut actions = Vec::new();
         let mut output = ctx.run_ui(input, |ui| {
-            actions = sidebar(libraries, look, Some(&open), ui);
+            actions = folded(libraries, look, Some(&open), ui);
         });
         output.textures_delta.clear();
         let mut texts = Vec::new();
@@ -793,10 +795,7 @@ fn the_player_has_the_flights_of_the_library_and_a_way_back() {
     // Those filtered, and by what
     let texts = frame(&mut libraries, Vec::new());
     let has = |text: &str| texts.iter().any(|t| t == text);
-    assert!(
-        has("My flights") && has("Spark") && has("1 flight"),
-        "{texts:?}"
-    );
+    assert!(has("My flights") && has("Spark"), "{texts:?}");
 
     libraries.asked.clear();
     click(&mut libraries, egui::pos2(60.0, 24.0));
@@ -807,10 +806,6 @@ fn the_player_has_the_flights_of_the_library_and_a_way_back() {
     let shelf = libraries.shelf().unwrap();
     assert_eq!(shelf.chosen_ids(), std::slice::from_ref(&open));
     assert_eq!(shelf.query.aircraft.len(), 1);
-
-    libraries.kept.sidebar = true;
-    libraries.act(Action::ToggleSidebar);
-    assert!(!libraries.kept.sidebar);
 }
 
 #[test]
@@ -933,7 +928,10 @@ fn the_ways_to_add_a_library_are_in_a_menu_of_the_menu() {
             last = frame(at, pressed).1;
         }
     }
-    assert!(matches!(last[..], [Action::Connect(None)]), "{last:?}");
+    assert!(
+        matches!(last[..], [Action::Server(ServerAction::Connect(None))]),
+        "{last:?}"
+    );
 }
 
 #[test]
@@ -1031,4 +1029,126 @@ fn a_name_is_safe_for_a_file() {
     assert_eq!(safe_name("../../a:b.txt", "flight"), "-..-a-b.txt");
     assert_eq!(safe_name("..", "flight"), "flight");
     assert_eq!(safe_name(" v8.txt", "flight"), "v8.txt");
+}
+
+#[test]
+fn the_library_in_memory_keeps_what_is_opened_until_the_end() {
+    let ctx = ctx();
+    let mut libraries = Libraries::in_memory(&ctx, Kept::default());
+    settle(&mut libraries);
+    assert!(libraries.is_new());
+    libraries.import(["v8_mavicpro.txt", "v11_spark.txt"].map(fixture));
+    settle(&mut libraries);
+    assert!(!libraries.is_new());
+    assert_eq!(ids(&libraries).len(), 2);
+    let shown = draw(&ctx, &mut libraries, Vec::new());
+    for said in ["This session", "Not saved"] {
+        assert!(shown.iter().any(|text| text == said), "{said}: {shown:?}");
+    }
+    // Its flights have the time of where they were
+    let rows = &libraries.shelf().unwrap().rows;
+    assert!(rows.iter().all(|row| row.flight.utc_offset.is_some()));
+
+    // Opened again, it is the same
+    libraries.act(Action::Switch(0));
+    settle(&mut libraries);
+    assert_eq!(ids(&libraries).len(), 2);
+
+    // Without a trash, a flight goes for good once confirmed
+    let first = ids(&libraries).remove(0);
+    libraries.act(Action::Delete(vec![first.clone()]));
+    let confirm = libraries.confirm.take().unwrap();
+    libraries.confirmed(confirm.yes);
+    settle(&mut libraries);
+    assert_eq!(ids(&libraries).len(), 1);
+    assert!(!ids(&libraries).contains(&first));
+
+    // Another launch only finds how it was shown
+    let kept = Kept {
+        view: LibraryView::Map,
+        ..libraries.kept.clone()
+    };
+    let mut again = Libraries::in_memory(&ctx, kept);
+    settle(&mut again);
+    assert!(again.is_new() && again.kept.view == LibraryView::Map);
+    assert_eq!(again.kept.places.len(), 1);
+}
+
+#[test]
+fn the_list_stays_where_it_is_when_it_folds() {
+    let ctx = ctx();
+    let logs = ["v8_mavicpro.txt", "v11_spark.txt", "v8_phantom3.txt"];
+    let (_folder, mut libraries) = with(&ctx, &logs);
+    let look = Look {
+        units: Units::Metric,
+        hide_serials: false,
+    };
+    // Too low for them all
+    let frame = |libraries: &mut Libraries, fold: bool, events| {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 200.0));
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            match fold {
+                true => folded(libraries, look, None, ui),
+                false => super::ui(libraries, look, ui),
+            };
+        });
+        output.textures_delta.clear();
+    };
+    frame(&mut libraries, false, Vec::new());
+    let wheel = vec![
+        egui::Event::PointerMoved(egui::pos2(600.0, 150.0)),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -50.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+        },
+    ];
+    frame(&mut libraries, false, wheel);
+    for _ in 0..30 {
+        frame(&mut libraries, false, Vec::new());
+    }
+    let (_, scrolled) = libraries.shelf().unwrap().scroll;
+    assert!(scrolled > 10.0, "{scrolled}");
+    for fold in [true, true, false, false] {
+        frame(&mut libraries, fold, Vec::new());
+        assert_eq!(libraries.shelf().unwrap().scroll.1, scrolled);
+    }
+}
+
+#[test]
+fn the_title_bar_goes_back_to_the_library() {
+    let ctx = ctx();
+    let (_folder, libraries) = with(&ctx, &["v11_spark.txt"]);
+    let pane = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 800.0));
+    let frame = |events| {
+        let input = egui::RawInput {
+            screen_rect: Some(pane),
+            events,
+            ..Default::default()
+        };
+        let mut asked = None;
+        let mut output = ctx.run_ui(input, |ui| asked = title_button(&libraries, 1.0, ui));
+        output.textures_delta.clear();
+        asked
+    };
+    let at = egui::pos2(30.0, 12.0);
+    let click = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    frame(vec![egui::Event::PointerMoved(at)]);
+    frame(vec![click(true)]);
+    assert!(matches!(
+        frame(vec![click(false)]),
+        Some(Action::ShowLibrary)
+    ));
 }

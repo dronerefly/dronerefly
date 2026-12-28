@@ -2,7 +2,7 @@
 //! offers, what the others change there, and its end.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -12,41 +12,18 @@ use dronerefly_flight_views::internal::widgets::Tone;
 use dronerefly_library::{LibraryError, LibraryInfo};
 use dronerefly_library_remote::cache::{self, MAX_KEPT};
 use dronerefly_library_remote::{KeptLibrary, Offered, Remote, SigningIn};
-use serde::{Deserialize, Serialize};
 
+use super::on_disk::computer;
+use super::places::{OnServer, Place, Server};
 use super::shelf::{Facts, Found, Handle, Shelf, AHEAD};
-use super::{computer, facts, flights, sentence, Asked, Done, Kept, Libraries, Place, State};
+use super::{
+    facts, flights, sentence, Action, Asked, Confirm, Confirmed, Done, Kept, Libraries, State,
+};
 use crate::platform::secret;
 
 /// How often the changes of the others are looked for, and a server that didn't answer is asked
 const WATCH: Duration = Duration::from_secs(30);
 const WATCH_AWAY: Duration = Duration::from_secs(15);
-
-/// A server the user signed in to
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Server {
-    pub address: String,
-    /// As people call it
-    pub host: String,
-    pub account: Option<String>,
-    /// The page of the account
-    pub page: Option<String>,
-}
-
-/// Where a library that isn't on this computer is
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct OnServer {
-    /// The address of its [`Server`]
-    pub server: String,
-    pub id: String,
-    pub url: String,
-    /// The user could add flights to it when it was last seen
-    pub adds: bool,
-    /// The page of its members, for those who manage them
-    pub manage: Option<String>,
-}
 
 /// Where what opens the servers is kept: apart from the user's own in a test or a capture
 #[derive(Clone)]
@@ -98,6 +75,32 @@ impl Secrets {
                 Ok(())
             }
         }
+    }
+}
+
+/// What a screen asks of a server
+#[derive(Debug, Clone)]
+pub enum ServerAction {
+    /// Signs in to this one, or to one whose address is typed
+    Connect(Option<String>),
+    /// Asks again a server that didn't answer
+    TryAgain,
+    /// Opens a page of a server in the browser
+    Page(String),
+    SignOut,
+    /// Once confirmed
+    RemoveServer,
+    /// Erases what is kept of the current library
+    ClearKept,
+    /// Takes the current library off the list at once: it is no longer the user's
+    Forget,
+    /// Where the logs go that the current library doesn't take, none to be asked each time
+    Instead(Option<PathBuf>),
+}
+
+impl From<ServerAction> for Action {
+    fn from(action: ServerAction) -> Action {
+        Action::Server(action)
     }
 }
 
@@ -214,18 +217,6 @@ impl Libraries {
         libraries
     }
 
-    /// The server of the current library
-    pub fn server(&self) -> Option<&Server> {
-        let place = self.kept.places.get(self.kept.current)?;
-        self.server_of(place)
-    }
-
-    pub fn server_of(&self, place: &Place) -> Option<&Server> {
-        let address = &place.on.as_ref()?.server;
-        let mut servers = self.kept.servers.iter();
-        servers.find(|server| server.address == *address)
-    }
-
     /// Opens a library of a server: as it was last seen, then as it is
     pub(super) fn join(&mut self, place: Place, on: OnServer) {
         let serial = self.serial;
@@ -321,6 +312,37 @@ impl Libraries {
         }
         self.asked.push(Asked::Save);
         new.or(first)
+    }
+
+    /// Does what a screen asks of a server
+    pub(super) fn act_on_server(&mut self, action: ServerAction) {
+        match action {
+            ServerAction::Connect(to) => self.connect(to),
+            ServerAction::TryAgain => self.look(),
+            ServerAction::Page(page) => self.ctx.open_url(egui::OpenUrl::new_tab(page)),
+            ServerAction::SignOut => {
+                if let Some(address) = self.server().map(|server| server.address.clone()) {
+                    self.leave(&address, false);
+                }
+            }
+            ServerAction::RemoveServer => {
+                let server = self.server();
+                self.confirm = server.map(|server| Confirm::server(&server.host, &server.address));
+            }
+            ServerAction::ClearKept => self.clear_kept(),
+            ServerAction::Forget => {
+                let current = self.kept.places.get(self.kept.current);
+                if current.is_some_and(|place| place.on.is_some()) {
+                    self.take_off(self.kept.current);
+                }
+            }
+            ServerAction::Instead(to) => {
+                if let Some(place) = self.kept.places.get_mut(self.kept.current) {
+                    place.instead = to;
+                    self.asked.push(Asked::Save);
+                }
+            }
+        }
     }
 
     /// The dialog that signs in: to the server given, whose page opens at once
@@ -472,10 +494,6 @@ impl Libraries {
         self.signed_in(id, Ok((remote, offered, why)));
     }
 
-    pub(super) fn position(&self, path: &Path) -> Option<usize> {
-        self.kept.places.iter().position(|place| place.path == path)
-    }
-
     /// Erases what was kept of libraries, off the UI thread
     fn erase(&mut self, folders: Vec<PathBuf>) {
         if folders.is_empty() {
@@ -543,7 +561,7 @@ impl Libraries {
     fn go_back_to(&mut self, current: Option<&Place>) {
         if self.kept.places.is_empty() {
             self.kept.current = 0;
-            return self.create(super::FIRST, None);
+            return self.create(super::on_disk::FIRST, None);
         }
         let at = current.and_then(|place| self.position(&place.path));
         self.kept.current = at.unwrap_or(0);
@@ -579,7 +597,7 @@ impl Libraries {
     pub(super) fn watch(&mut self) {
         let focused = self.ctx.input(|i| i.focused);
         let back = focused && !std::mem::replace(&mut self.servers.focused, focused);
-        if !(self.shown || self.kept.sidebar) || self.servers.watching {
+        if !(self.shown || !self.kept.column_hidden) || self.servers.watching {
             return;
         }
         let Some(kept) = self.shelf().and_then(|shelf| shelf.handle.kept.clone()) else {
@@ -680,89 +698,6 @@ impl Libraries {
             });
         }
     }
-
-    /// The other libraries that take flights
-    pub(super) fn destinations(&self) -> Vec<usize> {
-        let places = self.kept.places.iter().enumerate();
-        let takes = |place: &Place| place.on.as_ref().is_none_or(|on| on.adds);
-        places
-            .filter(|(index, place)| *index != self.kept.current && takes(place))
-            .map(|(index, _)| index)
-            .collect()
-    }
-
-    /// Asks where logs are to go, as the current library doesn't take them
-    pub fn ask_where(&mut self, why: Why) {
-        if self.elsewhere.is_some() {
-            return;
-        }
-        let current = self.kept.places.get(self.kept.current);
-        let instead = current.and_then(|place| place.instead.clone());
-        let known = instead.filter(|_| why == Why::ReadOnly);
-        let destinations = self.destinations();
-        let known = known.and_then(|path| self.position(&path));
-        if let Some(known) = known.filter(|known| destinations.contains(known)) {
-            return self.go_to(known);
-        }
-        self.elsewhere = Some(Elsewhere {
-            same: why == Why::ReadOnly,
-            why,
-            to: destinations.first().copied(),
-        });
-    }
-
-    /// The logs that wait go to this library
-    pub(super) fn go_to(&mut self, to: usize) {
-        self.keep_typed();
-        self.kept.current = to;
-        self.asked.push(Asked::Save);
-        self.open(false, None);
-    }
-
-    /// Where the logs go was chosen
-    pub(super) fn chosen_where(&mut self) {
-        let Some(elsewhere) = self.elsewhere.take() else {
-            return;
-        };
-        let Some(to) = elsewhere.to.filter(|to| *to < self.kept.places.len()) else {
-            // No other one takes them: a new one, on this computer
-            return self.create(super::FIRST, None);
-        };
-        let path = self.kept.places[to].path.clone();
-        let same = elsewhere.same && elsewhere.why == Why::ReadOnly;
-        if let Some(place) = self.kept.places.get_mut(self.kept.current) {
-            if same {
-                place.instead = Some(path);
-            }
-        }
-        self.go_to(to);
-    }
-
-    /// The logs that wait go nowhere
-    pub(super) fn nowhere(&mut self) {
-        self.elsewhere = None;
-        self.given.clear();
-        self.asked.push(Asked::Nowhere);
-    }
-}
-
-/// The question of where logs go
-pub struct Elsewhere {
-    pub why: Why,
-    /// The library chosen
-    pub to: Option<usize>,
-    /// It is the same each time
-    pub same: bool,
-}
-
-/// Why the current library doesn't take logs
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Why {
-    ReadOnly,
-    /// The server can't be reached, or the library isn't open
-    NotOpen,
-    /// The library refused this log
-    Refused(String),
 }
 
 /// Why a server couldn't be signed in to
@@ -778,5 +713,19 @@ fn not_found(error: &LibraryError) -> String {
             "This isn't the address of a DroneRefly server.".to_owned()
         }
         error => sentence(error),
+    }
+}
+
+impl Confirm {
+    fn server(host: &str, address: &str) -> Confirm {
+        Confirm {
+            title: format!("Remove {host} from DroneRefly?"),
+            text:
+                "This computer is signed out, and what it kept of the libraries of this server is \
+                   erased. They stay on the server."
+                    .to_owned(),
+            button: "Remove",
+            yes: Confirmed::Server(address.to_owned()),
+        }
     }
 }

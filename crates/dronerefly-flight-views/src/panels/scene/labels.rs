@@ -51,11 +51,12 @@ impl egui_wgpu::CallbackTrait for NamesCallback {
     #[profiling::function]
     fn paint(
         &self,
-        _info: egui::PaintCallbackInfo,
+        info: egui::PaintCallbackInfo,
         render_pass: &mut egui_wgpu::wgpu::RenderPass<'static>,
         resources: &egui_wgpu::CallbackResources,
     ) {
         if let Some(renderer) = resources.get::<Renderer>() {
+            super::whole_viewport(&info, render_pass);
             renderer.paint_names(render_pass, self.id);
         }
     }

@@ -841,7 +841,7 @@ fn controls(ui: &mut Ui, view: &mut MapView, map: Rect, under: &[Rect], present:
                                     && !menu.is_some_and(|menu| menu.contains(at))
                             })
                     });
-                    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                    let escape = !list_open && escaped(ui);
                     if (outside || escape) && !list_open {
                         view.layers_open = false;
                     }
@@ -1078,7 +1078,7 @@ fn layers(ui: &mut Ui, view: &mut MapView, stacked: &[Control], present: &Presen
                         .interact_pos()
                         .is_some_and(|at| !rect.contains(at) && !count.rect.contains(at))
             });
-            if outside || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if outside || escaped(ui) {
                 view.telemetry_open = false;
             }
             menu = Some(rect);
@@ -1747,6 +1747,11 @@ impl Credits {
             }
         }
     }
+}
+
+/// Whether Escape was pressed: it closes one thing, and nothing else sees it
+fn escaped(ui: &Ui) -> bool {
+    ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
 }
 
 #[cfg(test)]

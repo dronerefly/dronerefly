@@ -21,7 +21,6 @@ pub enum Undo {
     /// The step of the workspaces
     Workspaces(u64),
     /// Flights put in the trash
-    #[cfg(not(target_arch = "wasm32"))]
     Trash(Vec<String>),
 }
 

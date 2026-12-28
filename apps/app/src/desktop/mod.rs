@@ -1,9 +1,10 @@
-//! The app in a window wide enough for panels side by side, on a computer: the top bar with the
-//! app's menu, the flight's title and the menu of the workspaces, the bar of the tabs under it, the
+//! The app in a window wide enough for panels side by side, on a computer: the library, and at its
+//! right the flight, with its title and the menu of the workspaces, the bar of the tabs under it, the
 //! panels of the open one, and the timeline at the bottom. [`crate::phone`] is its counterpart.
 
 mod catalog;
 mod docking;
+pub mod slide;
 mod tabs;
 mod workspace_menu;
 
@@ -14,6 +15,8 @@ use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, Sense, Stroke, Ui, 
 
 use crate::app::ViewerApp;
 use crate::controls;
+use crate::library::Action;
+use slide::{faded, Place, Shape, Slide};
 
 /// Points between the panels, and from the edges of the window
 const PANEL_GAP: i8 = 8;
@@ -25,69 +28,246 @@ pub struct Desktop {
     tabs: tabs::Bar,
     /// An edge between panels is being dragged
     resizing: bool,
+    escape: Escape,
+    pub slide: Slide,
+    /// The widths when the pointer was pressed
+    widths: crate::library::Widths,
 }
 
-/// The app in a window wide enough for panels side by side
+/// The app in a window wide enough for panels side by side: the library whole, or folded in a
+/// column with the flight at its right, or the flight alone. Each has its own bar, up to the top of
+/// the window.
 pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
+    let window = ui.max_rect();
+    // The whole width is the window's title bar
+    let bar = window.with_max_y(window.top() + BAR_HEIGHT);
+    let empty = crate::platform::window::title_bar(ui, bar);
+    app.title_bar.over_control = crate::platform::window::over_control(ui, &empty);
+    let widths = app.libraries.kept.widths;
+    let (place, edge) = match (app.shows_library(), app.has_library()) {
+        (true, _) => {
+            let card = app.libraries.card_width(window.width());
+            (Place::Library, window.right() - card)
+        }
+        (_, true) if !app.libraries.kept.column_hidden => {
+            let column = widths.beside(window.width());
+            (Place::Column, window.left() + column)
+        }
+        _ => (Place::Flight, window.left()),
+    };
+    let home = app.content.viewer.flight().is_none() && app.loading.is_none();
+    let slide = &mut app.desktop.slide;
+    let shape = slide.follow(place, edge, window.left(), ui.ctx());
+    if home && place != Place::Library {
+        slide.forget();
+    }
+    if slide.is_moving() {
+        between(app, window, shape, ui);
+    } else {
+        there(app, window, place, edge, ui);
+    }
+    // Over both, which slide under it
+    if !cfg!(target_os = "macos") {
+        let mut bar = self::bar(window.left() + f32::from(PANEL_GAP), window, ui);
+        let flight = app.content.viewer.flight().cloned();
+        app_menu(app, &mut bar, flight.as_deref());
+    }
+    let beside = app.has_library() && !app.shows_library();
+    if app.desktop.escape.pressed(ui.ctx()) && beside {
+        app.library_actions(vec![Action::ShowLibrary]);
+    }
+}
+
+/// Once nothing slides
+fn there(app: &mut ViewerApp, window: Rect, place: Place, edge: f32, ui: &mut Ui) {
+    match place {
+        Place::Library => library(app, window, None, ui),
+        Place::Column => {
+            let (left, right) = window.split_left_right_at_x(edge);
+            library(app, left, Some(app.beside_id().as_deref()), ui);
+            flight(app, right, window, 0.0, ui);
+            self::edge(app, window, edge, ui);
+        }
+        Place::Flight => flight(app, window, window, 1.0, ui),
+    }
+}
+
+/// The flight coming over the library, or going, while the library folds or unfolds under it
+fn between(app: &mut ViewerApp, window: Rect, shape: Shape, ui: &mut Ui) {
+    let (edge, look) = (shape.edge, look(app));
+    let open = app.beside_id();
+    if shape.open < 1.0 {
+        ui.painter().rect_filled(window, 0, theme::bg());
+        let ui = &mut pane(ui, window.with_max_x(edge), "library");
+        let mut bar = self::bar(menu_end(app, window, ui), window, ui);
+        // The search is only over the whole library
+        let (gone, _) = faded(shape.fold);
+        if gone > 0.0 {
+            bar.multiply_opacity(gone);
+            app.libraries.bar(&mut bar);
+        }
+        let under = window.with_min_y(window.top() + BAR_HEIGHT);
+        let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("under").max_rect(under));
+        let at = (shape.fold, edge);
+        let actions =
+            crate::library::folding(&mut app.libraries, look, at, open.as_deref(), &mut ui);
+        app.library_actions(actions);
+    } else {
+        // In its column, out of the window with the edge
+        let column = app.libraries.kept.widths.beside(window.width());
+        let place = window.with_max_x(edge).with_min_x(edge - column);
+        library(app, place, Some(open.as_deref()), ui);
+    }
+    // As wide on its way as it is when it is there
+    let width = match shape.open < 1.0 {
+        true => window.right() - app.desktop.slide.opened(),
+        false => window.right() - edge,
+    };
+    let place = Rect::from_min_size(
+        egui::pos2(edge, window.top()),
+        Vec2::new(width, window.height()),
+    );
+    // The way back in the flight's bar, that comes as the library goes out
+    let column = app.libraries.kept.widths.beside(window.width());
+    let back = match shape.open < 1.0 {
+        true => f32::from(u8::from(app.desktop.slide.is_alone(window.left()))),
+        false => (1.0 - (edge - window.left()) / column).clamp(0.0, 1.0),
+    };
+    flight(app, place, window, back, ui);
+    let seen = place.intersect(window);
+    let card = match shape.open < 1.0 {
+        true => app.libraries.card_width(window.width()),
+        false => 0.0,
+    };
+    let (gone, _) = faded(shape.open);
+    if card > 0.0 && gone > 0.0 {
+        let place = place.with_max_x(edge + card);
+        let builder = egui::UiBuilder::new().id_salt("card").max_rect(place);
+        let mut ui = ui.new_child(builder);
+        ui.set_clip_rect(seen);
+        crate::library::card(&mut app.libraries, look, gone, &mut ui);
+    }
+}
+
+/// Escape, that closes the flight when it has nothing else to end
+#[derive(Default)]
+struct Escape {
+    /// Something was open, dragged or typed in at the end of the last frame: it ends first
+    held: bool,
+}
+
+impl Escape {
+    /// Called at the end of each frame
+    fn pressed(&mut self, ctx: &egui::Context) -> bool {
+        let pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let held = ctx.memory(|m| m.focused().is_some() || m.top_modal_layer().is_some())
+            || egui::Popup::is_any_open(ctx)
+            || ctx.dragged_id().is_some();
+        let before = std::mem::replace(&mut self.held, held);
+        pressed && !before
+    }
+}
+
+/// A place of the window, that nothing in it goes out of
+fn pane(ui: &mut Ui, rect: Rect, name: &str) -> Ui {
+    let mut pane = ui.new_child(egui::UiBuilder::new().id_salt(name).max_rect(rect));
+    pane.set_clip_rect(rect.intersect(ui.clip_rect()));
+    pane
+}
+
+/// The bar at the top of a pane, what is in it from `left` on
+fn bar(left: f32, pane: Rect, ui: &mut Ui) -> Ui {
+    let bar = pane.with_max_y(pane.top() + BAR_HEIGHT);
+    let bar = bar.shrink2(Vec2::new(f32::from(PANEL_GAP), 0.0));
+    let layout = Layout::left_to_right(Align::Center);
+    let builder = egui::UiBuilder::new().id_salt("bar").layout(layout);
+    let mut ui = ui.new_child(builder.max_rect(bar));
+    ui.add_space((left - bar.left()).max(0.0));
+    ui
+}
+
+/// Where the app's menu ends at the left of the window, or the system's window buttons on macOS,
+/// where the menu bar names the app and has its menu
+fn menu_end(app: &ViewerApp, window: Rect, ui: &Ui) -> f32 {
+    let gap = f32::from(PANEL_GAP);
+    let width = match cfg!(target_os = "macos") {
+        true => app.title_bar.buttons.max(gap),
+        false => gap + app_menu_size(ui).x,
+    };
+    window.left() + width
+}
+
+/// The library, whole, or folded beside the flight `open`
+fn library(app: &mut ViewerApp, rect: Rect, folded: Option<Option<&str>>, ui: &mut Ui) {
+    ui.painter().rect_filled(rect, 0, theme::bg());
+    let look = look(app);
+    let ui = &mut pane(ui, rect, "library");
+    if folded.is_none() {
+        let mut bar = bar(menu_end(app, rect, ui), rect, ui);
+        app.libraries.bar(&mut bar);
+    }
+    let under = rect.with_min_y(rect.top() + BAR_HEIGHT);
+    let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("under").max_rect(under));
+    let actions = match folded {
+        None => crate::library::ui(&mut app.libraries, look, &mut ui),
+        Some(open) => crate::library::folded(&mut app.libraries, look, open, &mut ui),
+    };
+    app.library_actions(actions);
+}
+
+/// The edge between the library folded and the flight: far to the right, it closes the flight
+fn edge(app: &mut ViewerApp, window: Rect, x: f32, ui: &mut Ui) {
+    use crate::library::{Part, Widths};
+
+    let (pressed, pointer) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.latest_pos()));
+    if pressed {
+        app.desktop.widths = app.libraries.kept.widths;
+    }
+    let caught = Rect::from_x_y_ranges(x - 3.0..=x + 3.0, window.y_range());
+    let width = |x: f32| x - window.left();
+    if !(app.libraries.kept.widths).edge(Part::Beside, caught, width, ui) {
+        return;
+    }
+    let past = window.left() + Widths::unfolds_at(window.width());
+    let action = match pointer.is_some_and(|at| at.x > past) {
+        true => {
+            app.libraries.kept.widths = app.desktop.widths;
+            Action::ShowLibrary
+        }
+        false => Action::KeepWidths,
+    };
+    app.library_actions(vec![action]);
+}
+
+/// The flight: its bar, its tabs, their panels, and the timeline. `back` is how much of the way back
+/// to the library is in its bar, from 0 to 1.
+fn flight(app: &mut ViewerApp, rect: Rect, window: Rect, back: f32, ui: &mut Ui) {
     let chrome = Frame::new().fill(theme::chrome());
-    let top = egui::Panel::top("top_bar")
-        .frame(chrome.inner_margin(Margin::symmetric(PANEL_GAP, 0)))
-        .show_separator_line(false)
-        .show(ui, |ui| top_bar(app, ui));
-    #[cfg(not(target_arch = "wasm32"))]
-    if app.shows_library() {
-        return library(app, chrome, ui);
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    let mut beside = None;
-    #[cfg(not(target_arch = "wasm32"))]
-    if app.libraries.any() && app.libraries.kept.sidebar {
-        let room = ui.available_width();
-        let margins = Margin {
-            left: PANEL_GAP,
-            right: 0,
-            // As far down as the tabs beside it
-            top: match app.content.viewer.flight() {
-                Some(_) => tabs::MARGIN,
-                None => 0,
-            },
-            bottom: PANEL_GAP,
-        };
-        let shown = egui::Panel::left("library_sidebar")
-            .frame(chrome.inner_margin(margins))
-            .exact_size(app.libraries.kept.widths.beside(room))
-            .show_separator_line(false)
-            .show(ui, |ui| {
-                let (look, open) = (look(app), app.beside().map(|origin| origin.id.clone()));
-                let open = open.as_deref();
-                let actions = crate::library::sidebar(&mut app.libraries, look, open, ui);
-                app.library_actions(actions);
-            });
-        beside = Some(shown.response.rect);
-    }
+    let line = Stroke::new(1.0, theme::line());
+    // Not the one before, when another comes from the library
+    let open = app.content.viewer.flight().is_some() && !app.comes_from_library();
+    let gap = PANEL_GAP;
+    ui.painter().rect_filled(rect, 0, theme::chrome());
+    let ui = &mut pane(ui, rect, "flight");
+    flight_bar(app, rect, window, back, ui);
+    let under = rect.with_min_y(rect.top() + BAR_HEIGHT);
+    let ui = &mut ui.new_child(egui::UiBuilder::new().id_salt("under").max_rect(under));
     // The timeline once a flight is open: before, it would play nothing
-    let open = app.content.viewer.flight().is_some();
     if open {
         egui::Panel::bottom("timeline")
-            .frame(chrome.inner_margin(Margin::symmetric(PANEL_GAP, 8)))
+            .frame(chrome.inner_margin(Margin::symmetric(gap, 8)))
             .show_separator_line(false)
             .show(ui, |ui| app.content.viewer.timeline(ui));
-    }
-    let gap = PANEL_GAP;
-    if open {
-        // The tabs are the workspace's, apart from the window's bar over them
-        let bar = top.response.rect;
-        let line = Stroke::new(1.0, theme::line());
-        ui.painter().hline(bar.x_range(), bar.bottom() - 0.5, line);
+        // The tabs are the workspace's, apart from the flight's bar over them
+        ui.painter().hline(rect.x_range(), under.top() - 0.5, line);
         egui::Panel::top("tabs")
             .frame(chrome.inner_margin(Margin::symmetric(gap, 0)))
             .show_separator_line(false)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.set_height(tabs::BAR_HEIGHT);
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if app.libraries.any() && !app.libraries.kept.sidebar {
-                        let action = crate::library::back_button(ui);
+                    if app.has_library() {
+                        let action = crate::library::column_button(&app.libraries, ui);
                         app.library_actions(action.into_iter().collect());
                     }
                     tab_bar(app, ui);
@@ -105,12 +285,12 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
         .show(ui, |ui| {
             Frame::new()
                 .fill(theme::bg())
-                .stroke(Stroke::new(1.0, theme::line()))
+                .stroke(line)
                 .corner_radius(CornerRadius::same(theme::PANEL_RADIUS))
                 .inner_margin(0)
                 .show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
-                    if app.content.viewer.flight().is_some() {
+                    if open {
                         docking::ui(ui, &mut app.content, &mut app.desktop.resizing);
                         // The next flight being opened, over the open one's panels
                         if let Some(loading) = &app.loading {
@@ -119,52 +299,19 @@ pub fn ui(app: &mut ViewerApp, ui: &mut Ui) {
                                 crate::loading::top_line(ui.ctx(), ui.min_rect(), opacity);
                             }
                         }
+                    } else if app.comes_from_library() {
+                        crate::home::first_loading(app, ui);
                     } else {
                         crate::home::ui(app, ui);
                     }
                 });
         });
-    // In the gap between the two, over what was drawn
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Some(beside) = beside {
-        let caught = beside.right()..=beside.right() + f32::from(PANEL_GAP);
-        let caught = egui::Rect::from_x_y_ranges(caught, beside.y_range());
-        let half = f32::from(PANEL_GAP) / 2.0;
-        let width = |x: f32| x - half - beside.left();
-        let widths = &mut app.libraries.kept.widths;
-        if widths.edge(crate::library::Part::Beside, caught, width, ui) {
-            app.library_actions(vec![crate::library::Action::KeepWidths]);
-        }
+    if rect.left() > window.left() {
+        ui.painter().vline(rect.left(), rect.y_range(), line);
     }
 }
 
-/// The library, in the place of the flight
-#[cfg(not(target_arch = "wasm32"))]
-fn library(app: &mut ViewerApp, chrome: Frame, ui: &mut Ui) {
-    let margins = Margin {
-        left: PANEL_GAP,
-        right: PANEL_GAP,
-        top: 0,
-        bottom: PANEL_GAP,
-    };
-    let look = look(app);
-    egui::CentralPanel::no_frame()
-        .frame(chrome.inner_margin(margins))
-        .show(ui, |ui| {
-            Frame::new()
-                .fill(theme::bg())
-                .stroke(Stroke::new(1.0, theme::line()))
-                .corner_radius(CornerRadius::same(theme::PANEL_RADIUS))
-                .show(ui, |ui| {
-                    ui.set_min_size(ui.available_size());
-                    let actions = crate::library::ui(&mut app.libraries, look, ui);
-                    app.library_actions(actions);
-                });
-        });
-}
-
 /// How the values of the flights are written
-#[cfg(not(target_arch = "wasm32"))]
 fn look(app: &ViewerApp) -> crate::library::Look {
     let settings = app.content.viewer.settings();
     crate::library::Look {
@@ -189,109 +336,101 @@ fn tab_bar(app: &mut ViewerApp, ui: &mut Ui) {
     }
 }
 
-/// The height of the top bar
+/// The height of the bar at the top of the window
 pub const BAR_HEIGHT: f32 = 40.0;
 
-/// Between the groups of the top bar
+/// Between the groups of that of the flight
 const BAR_GAP: f32 = 12.0;
 
-fn top_bar(app: &mut ViewerApp, ui: &mut Ui) {
+/// Over the flight: what it is, then at the right how it is shown and what runs now
+fn flight_bar(app: &mut ViewerApp, rect: Rect, window: Rect, back: f32, ui: &mut Ui) {
     let flight = app.content.viewer.flight().cloned();
-    // The whole bar, its margins included, is the window's title bar
-    let bar = ui.max_rect().expand2(Vec2::new(f32::from(PANEL_GAP), 0.0));
-    let empty = crate::platform::window::title_bar(ui, bar);
-    app.title_bar.over_control = crate::platform::window::over_control(ui, &empty);
-    ui.horizontal(|ui| {
-        ui.set_height(BAR_HEIGHT);
-        // After the system's window buttons, the app's menu: its mark and its name. On macOS
-        // the menu bar names the app and has its menu
-        let buttons = app.title_bar.buttons;
-        if buttons > 0.0 {
-            ui.add_space(buttons - f32::from(PANEL_GAP));
-        }
+    let flight = flight.filter(|_| !app.comes_from_library());
+    let left = menu_end(app, window, ui).max(rect.left());
+    let ui = &mut bar(left, rect, ui);
+    if app.has_library() {
+        // Apart from the app's menu
         if !cfg!(target_os = "macos") {
-            app_menu(app, ui, flight.as_deref());
+            ui.add_space(BAR_GAP * back);
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        if app.shows_library() {
-            return app.libraries.bar(ui, bar.center());
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        if app.libraries.any() {
-            let shown = app.libraries.kept.sidebar;
-            let action = crate::library::sidebar_button(shown, ui);
-            app.library_actions(action.into_iter().collect());
-        }
-        let left = ui.cursor().left();
-        // How the flight is shown, on the right, and what runs now beside it
-        let right = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if flight.is_some() {
-                let action = workspace_menu::button(ui, &app.content.workspaces);
-                if let Some(action) = action {
-                    app.workspace_action(action);
-                }
-            }
-            if let Some(activity) = &app.activity {
-                ui.add_space(BAR_GAP);
-                // A throttled indicator: egui's spinner would repaint every frame
-                let time = ui.input(|i| i.time);
-                let dots = ".".repeat((time * 3.0) as usize % 3 + 1);
-                ui.label(
-                    egui::RichText::new(format!("{activity}{dots:<3}"))
-                        .font(theme::mono(12.0))
-                        .color(theme::ink_3()),
-                );
-                ui.ctx().request_repaint_after_secs(1.0 / 3.0);
-            }
-            ui.cursor().right()
-        });
-        // What the content is about, at the middle of the window, in what room is left there
-        let Some(flight) = &flight else {
-            return;
-        };
-        let center = bar.center();
-        let room = (center.x - left).min(right.inner - center.x) - BAR_GAP;
-        if room <= 0.0 {
-            return;
-        }
-        let middle = Rect::from_center_size(center, Vec2::new(2.0 * room, widgets::COMPACT_HEIGHT));
-        // The next flight being opened, in the place of the open one's title
-        let loading = app
-            .loading
-            .clone()
-            .map(|loading| (crate::loading::opacity(ui.ctx(), &loading), loading))
-            .filter(|(opacity, _)| *opacity > 0.0);
-        match loading {
-            Some((opacity, loading)) => {
-                let layout = Layout::top_down(Align::Center);
-                let builder = egui::UiBuilder::new().max_rect(middle).layout(layout);
-                let mut child = ui.new_child(builder);
-                if crate::loading::pill(&mut child, &loading, opacity) {
-                    app.cancel_loading();
-                }
-            }
-            None => {
-                let name = app.title(flight);
-                flight_title(ui, middle, name, flight);
+        let action = crate::library::title_button(&app.libraries, back, ui);
+        app.library_actions(action.into_iter().collect());
+    }
+    let left = ui.cursor().left() + 8.0;
+    let right = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if flight.is_some() {
+            let action = workspace_menu::button(ui, &app.content.workspaces);
+            if let Some(action) = action {
+                app.workspace_action(action);
             }
         }
+        if let Some(activity) = &app.activity {
+            ui.add_space(BAR_GAP);
+            // A throttled indicator: egui's spinner would repaint every frame
+            let time = ui.input(|i| i.time);
+            let dots = ".".repeat((time * 3.0) as usize % 3 + 1);
+            ui.label(
+                egui::RichText::new(format!("{activity}{dots:<3}"))
+                    .font(theme::mono(12.0))
+                    .color(theme::ink_3()),
+            );
+            ui.ctx().request_repaint_after_secs(1.0 / 3.0);
+        }
+        ui.cursor().right()
     });
+    let Some(flight) = &flight else {
+        return;
+    };
+    let room = right.inner - BAR_GAP - left;
+    if room <= 0.0 {
+        return;
+    }
+    let y = rect.top() + (BAR_HEIGHT - widgets::COMPACT_HEIGHT) / 2.0;
+    let size = Vec2::new(room, widgets::COMPACT_HEIGHT);
+    let place = Rect::from_min_size(egui::pos2(left, y), size);
+    // The next flight being opened, in the place of the open one's title
+    let loading = app
+        .loading
+        .clone()
+        .map(|loading| (crate::loading::opacity(ui.ctx(), &loading), loading))
+        .filter(|(opacity, _)| *opacity > 0.0);
+    match loading {
+        Some((opacity, loading)) => {
+            let layout = Layout::top_down(Align::Min);
+            let builder = egui::UiBuilder::new().max_rect(place).layout(layout);
+            let mut child = ui.new_child(builder);
+            if crate::loading::pill(&mut child, &loading, opacity) {
+                app.cancel_loading();
+            }
+        }
+        None => {
+            let name = app.title(flight);
+            flight_title(ui, place, name, flight);
+        }
+    }
+}
+
+// The parts of the app's menu
+const PAD: f32 = 6.0;
+const MARK: f32 = 22.0;
+const CHEVRON: f32 = 7.0;
+
+fn app_name(ui: &Ui) -> std::sync::Arc<egui::Galley> {
+    let font = theme::semibold(13.0);
+    ui.painter()
+        .layout_no_wrap(crate::NAME.to_owned(), font, theme::ink())
+}
+
+fn app_menu_size(ui: &Ui) -> Vec2 {
+    let width = PAD + MARK + 6.0 + app_name(ui).size().x + 7.0 + CHEVRON + PAD;
+    Vec2::new(width, widgets::COMPACT_HEIGHT)
 }
 
 /// The app's mark and its name, and under them its menu: open a log, export the open one, the
 /// settings, about the app. Not on macOS, where the menu bar has them.
 fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&Flight>) {
-    const PAD: f32 = 6.0;
-    const MARK: f32 = 22.0;
-    const CHEVRON: f32 = 7.0;
-    let name =
-        ui.painter()
-            .layout_no_wrap(crate::NAME.to_owned(), theme::semibold(13.0), theme::ink());
-    let size = Vec2::new(
-        PAD + MARK + 6.0 + name.size().x + 7.0 + CHEVRON + PAD,
-        widgets::COMPACT_HEIGHT,
-    );
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let name = app_name(ui);
+    let (rect, response) = ui.allocate_exact_size(app_menu_size(ui), Sense::click());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Menu"));
     let popup = ui.make_persistent_id("app_menu");
     let open = egui::Popup::is_id_open(ui.ctx(), popup);
@@ -355,14 +494,10 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&Flight>) {
                     let row = |ui: &mut Ui, label: &str, detail: &str| {
                         widgets::menu_row(ui, None, label, Some(detail), false).clicked()
                     };
-                    // On the web, the user has just given it
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        if row(ui, "Original log", "As it was imported") {
-                            return Some(MenuAction::ExportLog);
-                        }
-                        widgets::menu_separator(ui);
+                    if row(ui, "Original log", "As it was imported") {
+                        return Some(MenuAction::ExportLog);
                     }
+                    widgets::menu_separator(ui);
                     let mut formats = Format::ALL.into_iter();
                     let format = formats.find(|format| row(ui, format.title(), format.detail()));
                     format.map(MenuAction::Export)
@@ -390,7 +525,6 @@ fn app_menu(app: &mut ViewerApp, ui: &mut Ui, flight: Option<&Flight>) {
         Some(MenuAction::Open) => app.pick(),
         #[cfg(target_arch = "wasm32")]
         Some(MenuAction::OpenUrl) => app.open_url.show(),
-        #[cfg(not(target_arch = "wasm32"))]
         Some(MenuAction::ExportLog) => app.export_log(),
         Some(MenuAction::Export(format)) => app.export(format),
         Some(MenuAction::Settings) => app.open_settings(),
@@ -405,14 +539,13 @@ enum MenuAction {
     Open,
     #[cfg(target_arch = "wasm32")]
     OpenUrl,
-    #[cfg(not(target_arch = "wasm32"))]
     ExportLog,
     Export(Format),
     Settings,
 }
 
-/// The open flight's name, then its date, at the middle of `rect`: the date goes first where they
-/// don't fit, then the name
+/// The open flight's name, then its date, from the left of `rect` on: the date goes first where they
+/// don't fit, then the name is cut
 fn flight_title(ui: &mut Ui, rect: Rect, name: String, flight: &Flight) {
     const GAP: f32 = 10.0;
     let size = |text: &str, font: egui::FontId| {
@@ -422,9 +555,6 @@ fn flight_title(ui: &mut Ui, rect: Rect, name: String, flight: &Flight) {
     };
     let (name_font, date_font) = (theme::semibold(14.0), theme::body(13.0));
     let name_size = size(&name, name_font.clone());
-    if name_size.x > rect.width() {
-        return;
-    }
     let date = flight
         .summary
         .start
@@ -435,18 +565,59 @@ fn flight_title(ui: &mut Ui, rect: Rect, name: String, flight: &Flight) {
             (date, size)
         })
         .filter(|(_, size)| name_size.x + GAP + size.x <= rect.width());
-    let width = name_size.x + date.as_ref().map_or(0.0, |(_, size)| GAP + size.x);
-    let left = rect.center().x - width / 2.0;
-    let mut label = |x: f32, size: egui::Vec2, text: String, font: egui::FontId, color| {
+    let mut label = |x: f32, size: Vec2, text: String, font: egui::FontId, color| {
         let at = egui::pos2(x, rect.center().y - size.y / 2.0);
-        // A little wider than its text, which would wrap for a fraction of a point
-        let place = Rect::from_min_size(at, size + egui::vec2(1.0, 0.0));
+        // A little wider than its text, which would be cut for a fraction of a point
+        let width = (size.x + 1.0).min(rect.right() - x);
+        let place = Rect::from_min_size(at, Vec2::new(width, size.y));
         let text = egui::RichText::new(text).font(font).color(color);
-        ui.put(place, egui::Label::new(text).selectable(false).extend());
+        ui.put(place, egui::Label::new(text).selectable(false).truncate());
     };
-    label(left, name_size, name, name_font, theme::ink());
+    label(rect.left(), name_size, name, name_font, theme::ink());
     if let Some((date, size)) = date {
-        let x = left + name_size.x + GAP;
+        let x = rect.left() + name_size.x + GAP;
         label(x, size, date, date_font, theme::ink_3());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_ends_what_is_typed_before_it_closes_the_flight() {
+        let ctx = egui::Context::default();
+        let mut escape = Escape::default();
+        let mut text = String::new();
+        let mut frame = |focus: bool, press: bool| {
+            let mut events = Vec::new();
+            if press {
+                events.push(egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut pressed = false;
+            let mut output = ctx.run_ui(input, |ui| {
+                let field = ui.text_edit_singleline(&mut text);
+                if focus {
+                    field.request_focus();
+                }
+                pressed = escape.pressed(ui.ctx());
+            });
+            output.textures_delta.clear();
+            pressed
+        };
+        frame(true, false);
+        assert!(!frame(false, true));
+        assert!(!frame(false, false));
+        assert!(frame(false, true));
     }
 }

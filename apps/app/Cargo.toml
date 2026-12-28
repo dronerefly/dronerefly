@@ -40,6 +40,10 @@ dronerefly-flight-views.workspace = true
 # Fetches a tile of the imagery set up in the settings, before it is kept
 ehttp = { version = "0.7", features = ["native-async"] }
 dronerefly-flight-log = { workspace = true, features = ["dji-api"] }
+dronerefly-library.workspace = true
+dronerefly-library-memory.workspace = true
+# The dates typed and those of the filters
+jiff.workspace = true
 dronerefly-session.workspace = true
 dronerefly-model.workspace = true
 # Scopes for the profiler of the `profile` feature, free without it
@@ -59,7 +63,6 @@ keyring.workspace = true
 png.workspace = true
 pollster.workspace = true
 # The libraries on this computer
-dronerefly-library.workspace = true
 dronerefly-library-local.workspace = true
 # And those on servers
 dronerefly-library-remote.workspace = true
@@ -90,6 +93,8 @@ dronerefly-server = { path = "../server" }
 tokio = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# The clock and the time zone of the browser
+jiff = { workspace = true, features = ["js", "tzdb-bundle-always"] }
 # The pictures of the example flights
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # The tiles decoded in workers of the page

@@ -297,7 +297,6 @@ impl Content {
     }
 
     /// Flights went to the trash of the library, and can be put back
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn toast_trashed(&mut self, ids: Vec<String>) {
         let message = match ids.len() {
             1 => "The flight is in the trash.".to_owned(),
@@ -379,7 +378,6 @@ impl Content {
         match toasts::ui(&self.toasts, ui, lift) {
             Some(toasts::Action::Undo(index)) => match self.toasts.remove(index).undo {
                 Some(Undo::Workspaces(step)) => self.workspaces.undo_to(step),
-                #[cfg(not(target_arch = "wasm32"))]
                 Some(Undo::Trash(ids)) => return ids,
                 None => {}
             },

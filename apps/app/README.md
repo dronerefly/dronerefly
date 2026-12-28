@@ -37,7 +37,9 @@ trunk build --release --cargo-profile web-release   # the build CI checks, in di
 
 ### Libraries
 
-On the desktop, the flights are kept in libraries: folders with the logs and a database, by default in `libraries` of the app's data folder (`~/Library/Application Support/com.dronerefly.app` on macOS). `src/library` draws them, over the crates `dronerefly-library` and `dronerefly-library-local`. Others are on servers (`apps/server`), over `dronerefly-library-remote`: what is seen of them is kept in the app's cache folder, 1 GB at most, and what signs in to a server is in the system keychain. The web app has none yet.
+On the desktop, the flights are kept in libraries: folders with the logs and a database, by default in `libraries` of the app's data folder (`~/Library/Application Support/com.dronerefly.app` on macOS). `src/library` draws them, over the crates `dronerefly-library` and `dronerefly-library-local`. Others are on servers (`apps/server`), over `dronerefly-library-remote`: what is seen of them is kept in the app's cache folder, 1 GB at most, and what signs in to a server is in the system keychain.
+
+On the web, the one library is "This session", over `dronerefly-library-memory`: all that is opened goes to it, and is gone once the page is closed. The first screen stays until it has a flight, and a phone only plays. On the desktop, `VIEWER_SESSION=1` shows it in the captures and the tries.
 
 ### Open a log from its address
 

@@ -43,6 +43,13 @@ impl Atlas {
         self.map.as_ref().is_some_and(FlightsMap::is_loading)
     }
 
+    /// See [`FlightsMap::dive`]
+    pub fn dive(&mut self, dive: Option<([f64; 2], f32)>) {
+        if let Some(map) = &mut self.map {
+            map.dive(dive);
+        }
+    }
+
     /// Goes where all these flights are
     fn show(&mut self, bounds: Bounds, satellite: bool, ctx: &egui::Context) {
         let sources = &self.sources;

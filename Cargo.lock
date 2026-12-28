@@ -1341,6 +1341,7 @@ dependencies = [
  "dronerefly-flight-views",
  "dronerefly-library",
  "dronerefly-library-local",
+ "dronerefly-library-memory",
  "dronerefly-library-remote",
  "dronerefly-model",
  "dronerefly-server",
@@ -2958,10 +2959,12 @@ dependencies = [
  "jiff-static",
  "jiff-tzdb",
  "jiff-tzdb-platform",
+ "js-sys",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 

@@ -2,21 +2,109 @@
 //! paths given at launch and the screenshots, or on the web the log the page's address links to. The rest of the viewer never touches the file system.
 
 use std::future::Future;
-#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
 use dronerefly_flight_log::Source;
 
-/// Asks the user for a log. `None` when the dialog was closed.
-pub fn pick() -> impl Future<Output = Option<Source>> {
+/// A file the user gave, read once it is needed
+#[derive(Clone)]
+pub enum Given {
+    /// Where it is on this computer. It may be a folder.
+    #[cfg(not(target_arch = "wasm32"))]
+    Path(PathBuf),
+    #[cfg(target_arch = "wasm32")]
+    Picked(rfd::FileHandle),
+    #[cfg(target_arch = "wasm32")]
+    Dropped(egui::DroppedFileHandle),
+}
+
+impl std::fmt::Debug for Given {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Given").field(&self.name()).finish()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl From<PathBuf> for Given {
+    fn from(path: PathBuf) -> Given {
+        Given::Path(path)
+    }
+}
+
+impl From<rfd::FileHandle> for Given {
+    fn from(file: rfd::FileHandle) -> Given {
+        #[cfg(not(target_arch = "wasm32"))]
+        return Given::Path(file.path().to_owned());
+        #[cfg(target_arch = "wasm32")]
+        Given::Picked(file)
+    }
+}
+
+impl From<egui::DroppedFileHandle> for Given {
+    fn from(file: egui::DroppedFileHandle) -> Given {
+        #[cfg(not(target_arch = "wasm32"))]
+        return Given::Path(file.path().to_owned());
+        #[cfg(target_arch = "wasm32")]
+        Given::Dropped(file)
+    }
+}
+
+impl Given {
+    pub fn name(&self) -> String {
+        let last = |path: &std::path::Path| {
+            let name = path.file_name().unwrap_or_default();
+            name.to_string_lossy().into_owned()
+        };
+        match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            Given::Path(path) => last(path),
+            #[cfg(target_arch = "wasm32")]
+            Given::Picked(file) => file.file_name(),
+            #[cfg(target_arch = "wasm32")]
+            Given::Dropped(file) => last(file.path()),
+        }
+    }
+
+    /// Never known on the web, where a folder fails when it is read
+    pub fn is_folder(&self) -> bool {
+        match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            Given::Path(path) => path.is_dir(),
+            #[cfg(target_arch = "wasm32")]
+            _ => false,
+        }
+    }
+
+    pub async fn read(self) -> Result<Source, String> {
+        match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            Given::Path(path) => read(path).await,
+            #[cfg(target_arch = "wasm32")]
+            Given::Picked(file) => Ok(Source {
+                name: file.file_name(),
+                bytes: file.read().await,
+            }),
+            #[cfg(target_arch = "wasm32")]
+            Given::Dropped(ref file) => {
+                let name = self.name();
+                let bytes = file.bytes_async().await;
+                let bytes = bytes.map_err(|error| format!("could not read {name}: {error}"))?;
+                Ok(Source { name, bytes })
+            }
+        }
+    }
+}
+
+/// Asks the user for a log, or for any number of them. None when the dialog was closed.
+pub fn pick(title: &str, several: bool) -> impl Future<Output = Vec<Given>> {
     // Any file: some logs have no extension, which a filter can't let through
-    let dialog = rfd::AsyncFileDialog::new().set_title("Open a flight log");
+    let dialog = rfd::AsyncFileDialog::new().set_title(title);
     async move {
-        let file = dialog.pick_file().await?;
-        Some(Source {
-            name: file.file_name(),
-            bytes: file.read().await,
-        })
+        let files = match several {
+            true => dialog.pick_files().await.unwrap_or_default(),
+            false => dialog.pick_file().await.into_iter().collect(),
+        };
+        files.into_iter().map(Given::from).collect()
     }
 }
 
@@ -84,7 +172,6 @@ async fn save_with(dialog: rfd::AsyncFileDialog, bytes: Vec<u8>) -> Result<Optio
 }
 
 /// A name a file or a folder can have on every system, `other` when nothing is left of it
-#[cfg(not(target_arch = "wasm32"))]
 pub fn safe_name(name: &str, other: &str) -> String {
     let name: String = (name.chars())
         .map(|c| match c {
@@ -102,7 +189,11 @@ pub fn safe_name(name: &str, other: &str) -> String {
 /// Writes a new file in a folder, with a number after its name when there is one of this name: its
 /// path
 #[cfg(not(target_arch = "wasm32"))]
-pub fn write_new(folder: &std::path::Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+pub async fn write_new(
+    folder: &std::path::Path,
+    name: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, String> {
     use std::io::{ErrorKind, Write};
 
     let (stem, extension) = match name.rsplit_once('.') {
@@ -148,6 +239,48 @@ pub async fn save(
     Ok(Some(name))
 }
 
+/// Gives a file of any kind to the browser, as [`save`] does
+#[cfg(target_arch = "wasm32")]
+pub async fn save_any(name: String, bytes: Vec<u8>) -> Result<Option<String>, String> {
+    save(name, "", "", bytes).await
+}
+
+/// Where the browser puts what it downloads, which no page can choose
+#[cfg(target_arch = "wasm32")]
+pub fn pick_folder(_title: &str) -> impl Future<Output = Option<PathBuf>> {
+    async { Some(PathBuf::from("your downloads")) }
+}
+
+/// Gives one of several files to the browser
+#[cfg(target_arch = "wasm32")]
+pub async fn write_new(
+    _folder: &std::path::Path,
+    name: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, String> {
+    save(name.to_owned(), "", "", bytes.to_vec()).await?;
+    // It lets go of those that come all at once
+    pause(200).await;
+    Ok(PathBuf::from(name))
+}
+
+/// Lets the page draw and answer, between two parts of a long work
+pub async fn breathe() {
+    #[cfg(target_arch = "wasm32")]
+    pause(10).await;
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn pause(milliseconds: i32) {
+    let after = js_sys::Promise::new(&mut |done, _| {
+        if let Some(window) = web_sys::window() {
+            let _ =
+                window.set_timeout_with_callback_and_timeout_and_arguments_0(&done, milliseconds);
+        }
+    });
+    let _ = wasm_bindgen_futures::JsFuture::from(after).await;
+}
+
 /// Clicks a link to `bytes`, made for the time of the download
 #[cfg(target_arch = "wasm32")]
 fn give(name: &str, bytes: &[u8]) -> Result<(), wasm_bindgen::JsValue> {
@@ -171,21 +304,6 @@ fn give(name: &str, bytes: &[u8]) -> Result<(), wasm_bindgen::JsValue> {
     });
     window.set_timeout_with_callback_and_timeout_and_arguments_0(forget.unchecked_ref(), KEPT)?;
     Ok(())
-}
-
-/// Reads a file dropped on the window
-pub async fn dropped(file: egui::DroppedFileHandle) -> Result<Source, String> {
-    let name = file
-        .path()
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    #[cfg(not(target_arch = "wasm32"))]
-    let bytes = file.bytes();
-    #[cfg(target_arch = "wasm32")]
-    let bytes = file.bytes_async().await;
-    let bytes = bytes.map_err(|error| format!("could not read {name}: {error}"))?;
-    Ok(Source { name, bytes })
 }
 
 /// Reads a log given by path at launch
@@ -308,16 +426,6 @@ pub async fn download(link: Link) -> Result<Source, String> {
     })
 }
 
-/// Asks the user for logs, any number of them
-#[cfg(not(target_arch = "wasm32"))]
-pub fn pick_logs(library: &str) -> impl Future<Output = Vec<PathBuf>> {
-    let dialog = rfd::AsyncFileDialog::new().set_title(format!("Add flights to {library}"));
-    async move {
-        let files = dialog.pick_files().await.unwrap_or_default();
-        files.iter().map(|file| file.path().to_owned()).collect()
-    }
-}
-
 /// Asks the user for a folder. `None` when the dialog was closed.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn pick_folder(title: &str) -> impl Future<Output = Option<PathBuf>> {
@@ -328,10 +436,10 @@ pub fn pick_folder(title: &str) -> impl Future<Output = Option<PathBuf>> {
 /// The files given, and those in the folders given and inside them that `wanted` takes by their
 /// name. Hidden files and links are left out, as what can't be listed.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn inside(given: Vec<PathBuf>, wanted: impl Fn(&str) -> bool) -> Vec<PathBuf> {
+pub fn inside(given: Vec<Given>, wanted: impl Fn(&str) -> bool) -> Vec<Given> {
     let mut files = Vec::new();
     let mut folders = Vec::new();
-    for path in given {
+    for Given::Path(path) in given {
         match path.is_dir() {
             true => folders.push(path),
             false => files.push(path),
@@ -352,7 +460,13 @@ pub fn inside(given: Vec<PathBuf>, wanted: impl Fn(&str) -> bool) -> Vec<PathBuf
             }
         }
     }
-    files
+    files.into_iter().map(Given::Path).collect()
+}
+
+/// The files given: a page can't look inside folders
+#[cfg(target_arch = "wasm32")]
+pub fn inside(given: Vec<Given>, _wanted: impl Fn(&str) -> bool) -> Vec<Given> {
+    given
 }
 
 /// The app's own folder for what the user keeps in it, which no other computer shares

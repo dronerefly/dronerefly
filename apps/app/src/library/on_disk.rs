@@ -2,20 +2,26 @@
 //! repairing, checking and erasing it, and its backups.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use dronerefly_flight_log::{Keychains, TimeZones};
 use dronerefly_flight_views::internal::widgets::Tone;
-use dronerefly_library::{FlightState, LibraryError, Readers};
+use dronerefly_library::{FlightState, LibraryError, Readers, Zones};
 use dronerefly_library_local::{
     backup_days, delete_library, move_library, recover, save_copy, Check, LocalLibrary, Opening,
 };
 
 pub(super) use dronerefly_library_local::is_library;
 
+use super::bar::short_path;
+use super::places::Place;
+use super::servers::{Secrets, Servers};
 use super::shelf::{Handle, Shelf};
-use super::{computer, count, limited, sentence, Action, Asked, Done, Libraries, Place, State};
+use super::{
+    count, limited, sentence, Action, Asked, Clash, Confirm, Confirmed, Done, Keep, Kept,
+    Libraries, State,
+};
 use crate::platform::files;
 
 /// The libraries of this computer, besides the list of them
@@ -25,6 +31,58 @@ pub(super) struct Disk {
     pub folder: Option<PathBuf>,
     /// The libraries that jobs may still hold: one is opened once
     held: Vec<(PathBuf, Weak<LocalLibrary>)>,
+}
+
+/// The library made at the first launch
+pub(super) const FIRST: &str = "My flights";
+
+/// What a screen asks of a library in a folder: the one that is open, but where it is said
+#[derive(Debug, Clone)]
+pub enum FolderAction {
+    /// Though another computer has it open
+    TakeOver,
+    Repair,
+    New,
+    OpenFolder,
+    Rename(String),
+    ShowFolder(PathBuf),
+    SaveCopy,
+    Move,
+    Check,
+    Adopt(Vec<String>),
+    Measure,
+    /// Takes a library off the list, once confirmed: its folder stays
+    Unlink(usize),
+    /// The one that is open, off the list and off the disk, once confirmed
+    DeleteLibrary,
+}
+
+impl From<FolderAction> for Action {
+    fn from(action: FolderAction) -> Action {
+        Action::Folder(action)
+    }
+}
+
+/// A library being named, new or not
+pub struct NewLibrary {
+    pub name: String,
+    /// The folder it goes in, the app's own when none
+    pub folder: Option<PathBuf>,
+    pub focus: bool,
+}
+
+/// What the settings show of the library that is open
+#[derive(Default)]
+pub struct Shown {
+    pub serial: u64,
+    pub size: Option<u64>,
+    pub measuring: bool,
+    /// Nothing changed since the size was asked
+    pub measured: bool,
+    pub check: Option<Check>,
+    pub name: Option<String>,
+    /// That it couldn't be backed up was told
+    pub backup_told: bool,
 }
 
 /// What a library has more when it is in a folder of this computer
@@ -109,6 +167,210 @@ pub(super) enum Told {
 }
 
 impl Libraries {
+    /// The libraries of the user, the last one being opened
+    pub fn new(ctx: &egui::Context, kept: Kept) -> Libraries {
+        let mut libraries = Libraries::closed(ctx, kept);
+        let folder = libraries_folder();
+        libraries.disk.folder.clone_from(&folder);
+        let cache = files::cache_folder().or_else(files::data_folder);
+        let cache = cache.map(|cache| cache.join("servers"));
+        libraries.servers = Servers::new(Secrets::System, cache);
+        libraries.trim_kept();
+        if libraries.kept.places.is_empty() {
+            // None at the first launch, or when what the app keeps was lost: those are still there
+            if let Some(folder) = &folder {
+                libraries.kept.places = found_in(folder);
+                if libraries.kept.places.is_empty() {
+                    libraries.kept.places = vec![Place {
+                        name: FIRST.into(),
+                        path: folder.join(FIRST),
+                        ..Place::default()
+                    }];
+                }
+            }
+        }
+        let own = folder.map(|folder| folder.join(FIRST));
+        let last = libraries.kept.places.len().max(1) - 1;
+        libraries.kept.current = libraries.kept.current.min(last);
+        if let Some(place) = libraries.kept.places.get(libraries.kept.current) {
+            let create = own.as_ref() == Some(&place.path) && !place.path.exists();
+            libraries.open(false, create.then(|| place.name.clone()));
+            libraries.asked.push(Asked::Save);
+        }
+        libraries
+    }
+
+    /// One library alone, in a folder where it is made if need be: for the captures
+    pub fn only(ctx: &egui::Context, path: PathBuf) -> Libraries {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let place = Place {
+            name: name.into_owned(),
+            path: path.clone(),
+            ..Place::default()
+        };
+        let kept = Kept {
+            places: vec![place],
+            ..Kept::default()
+        };
+        let mut libraries = Libraries::closed(ctx, kept);
+        libraries.disk.folder = path.parent().map(Path::to_owned);
+        let words = |name: &str| {
+            let words = std::env::var(name).ok()?;
+            Some(words.split(',').map(str::to_owned).collect::<Vec<_>>())
+        };
+        if let Some(has) = words("VIEWER_LIBRARY_HAS") {
+            let can = words("VIEWER_LIBRARY_CAN").unwrap_or_default();
+            libraries.limits = Some((has.into(), can.into()));
+        }
+        let create = (!is_library(&path)).then(|| FIRST.to_owned());
+        libraries.open(false, create);
+        libraries
+    }
+
+    /// The app ends: what was typed is kept before it does, and the library is closed
+    pub fn end(&mut self) {
+        if let Some(work) = &self.work {
+            work.progress.stop();
+        }
+        let current = self.kept.places.get(self.kept.current);
+        let current = current.map(|place| place.path.clone());
+        let clashes = std::mem::take(&mut self.clashes);
+        if let Some(shelf) = self.shelf_mut() {
+            let library = shelf.handle.library.clone();
+            let mut last = Vec::new();
+            for clash in clashes {
+                if Some(&clash.library) == current.as_ref() {
+                    last.push((clash.id.clone(), clash.settled(Keep::Both)));
+                }
+            }
+            if let Some(edit) = shelf.draft.take() {
+                last.push((shelf.draft.id.clone(), edit));
+            }
+            for (id, edit) in last {
+                let ids = [id];
+                let changed = pollster::block_on(library.edit(&ids, &edit));
+                // Nobody is there to choose
+                if let Err(LibraryError::Conflict { notes: theirs }) = changed {
+                    let [id] = ids;
+                    let clash = Clash {
+                        library: PathBuf::new(),
+                        id: id.clone(),
+                        edit,
+                        theirs,
+                        keep: Keep::Both,
+                    };
+                    let edit = clash.settled(Keep::Both);
+                    let _ = pollster::block_on(library.edit(&[id], &edit));
+                }
+            }
+        }
+        self.servers.connect = None;
+        self.state = State::Away;
+    }
+
+    /// Does what a screen asks of a library in a folder
+    pub(super) fn act_on_folder(&mut self, action: FolderAction) {
+        match action {
+            FolderAction::TakeOver => self.open(true, None),
+            FolderAction::Repair => self.repair(),
+            FolderAction::New => {
+                self.new = Some(NewLibrary {
+                    name: String::new(),
+                    folder: None,
+                    focus: true,
+                });
+            }
+            FolderAction::OpenFolder => self.pick_folder(For::Opening, "Open a library's folder"),
+            FolderAction::Rename(name) => self.rename(name),
+            FolderAction::ShowFolder(folder) => {
+                if let Err(error) = files::show_folder(&folder) {
+                    self.toast(error, Tone::Error);
+                }
+            }
+            FolderAction::SaveCopy => self.pick_folder(For::Copy, "Where to save the copy"),
+            FolderAction::Move => self.pick_folder(For::Move, "Where to move the library"),
+            FolderAction::Check => self.check(),
+            FolderAction::Adopt(files) => self.adopt(files),
+            FolderAction::Measure => {
+                self.settings.measuring = true;
+                self.settings.measured = true;
+                let place = self.kept.places.get(self.kept.current);
+                let folder = place.map(|place| place.path.clone()).unwrap_or_default();
+                self.ask(|handle, serial| async move {
+                    let size = match handle.on_disk {
+                        Some(on_disk) => on_disk.size(),
+                        None => Ok(dronerefly_library_remote::cache::size(&folder)),
+                    };
+                    Done::Disk(Told::Size(serial, size))
+                });
+            }
+            FolderAction::Unlink(index) => {
+                let place = self.kept.places.get(index).filter(|_| self.can_remove());
+                self.confirm = place.map(|place| Confirm::unlink(place, self.is_only()));
+            }
+            FolderAction::DeleteLibrary => {
+                let Some(shelf) = self.shelf().filter(|_| self.can_remove()) else {
+                    return;
+                };
+                let flights = shelf.facts.info.as_ref().and_then(|info| info.count);
+                let Some(place) = self.kept.places.get(self.kept.current) else {
+                    return;
+                };
+                self.confirm = Some(Confirm::library(place, flights, self.is_only()));
+            }
+        }
+    }
+
+    pub(super) fn is_only(&self) -> bool {
+        self.kept.places.len() == 1
+    }
+
+    /// Whether a library can go: there is always one, so the last leaves its place to a new one
+    pub(super) fn can_remove(&self) -> bool {
+        !self.is_only() || self.disk.folder.is_some()
+    }
+
+    /// Takes a library off the list, and opens another one if it was the current one, new when there
+    /// is no other. Gives its name.
+    pub(super) fn take_off(&mut self, index: usize) -> String {
+        let name = self.kept.places.remove(index).name;
+        self.asked.push(Asked::Save);
+        if self.kept.places.is_empty() {
+            self.kept.current = 0;
+            self.create(FIRST, None);
+        } else if index == self.kept.current {
+            self.kept.current = 0;
+            self.open(false, None);
+        } else if index < self.kept.current {
+            self.kept.current -= 1;
+        }
+        name
+    }
+
+    /// Takes the library of this folder off the list
+    pub(super) fn unlink(&mut self, path: &Path) {
+        let index = self.kept.places.iter().position(|place| place.path == path);
+        let Some(index) = index.filter(|_| self.can_remove()) else {
+            return;
+        };
+        self.keep_typed();
+        let name = self.take_off(index);
+        let said = format!("{name} unlinked. Its folder is still on the disk.");
+        self.toast(said, Tone::Neutral);
+    }
+
+    fn add_place(&mut self, name: String, path: PathBuf) {
+        self.keep_typed();
+        self.kept.places.push(Place {
+            name,
+            path,
+            ..Place::default()
+        });
+        self.kept.current = self.kept.places.len() - 1;
+        self.shown = true;
+        self.asked.push(Asked::Save);
+    }
+
     fn opening(&self, take: bool) -> impl FnOnce() -> Opening + Send + 'static {
         let key = self.key.clone();
         move || Opening {
@@ -116,7 +378,7 @@ impl Libraries {
             take,
             readers: Readers {
                 keychains: key,
-                time_zones: Some(TimeZones::bundled()),
+                time_zones: Zones::Here(TimeZones::bundled()),
             },
         }
     }
@@ -508,6 +770,53 @@ impl Libraries {
                 Done::Disk(Told::Adopted(serial, added))
             },
         );
+    }
+}
+
+/// The name of this computer, asked once
+pub(super) fn computer() -> &'static str {
+    static NAME: OnceLock<String> = OnceLock::new();
+    NAME.get_or_init(files::computer_name)
+}
+
+impl Confirm {
+    /// Said of the only library
+    const NEXT: &str = " A new empty library takes its place.";
+
+    fn unlink(place: &Place, only: bool) -> Confirm {
+        let path = short_path(&place.path);
+        let next = if only { Self::NEXT } else { "" };
+        Confirm {
+            title: format!("Unlink {} from DroneRefly?", place.name),
+            text: format!(
+                "Its folder and flights stay on the disk. You can open it again at any \
+                 time.{next}\n\n{path}"
+            ),
+            button: "Unlink",
+            yes: Confirmed::Unlink(place.path.clone()),
+        }
+    }
+
+    fn library(place: &Place, flights: Option<u64>, only: bool) -> Confirm {
+        let next = if only { Self::NEXT } else { "" };
+        let flights = match flights {
+            Some(0) | None => "It is".to_owned(),
+            Some(1) => "Its flight, with its log, its tags and its notes, is".to_owned(),
+            Some(n) => format!(
+                "Its {}, with their logs, their tags and their notes, are",
+                count(n as usize, "flight")
+            ),
+        };
+        let path = short_path(&place.path);
+        Confirm {
+            title: format!("Delete {} for good?", place.name),
+            text: format!(
+                "{flights} erased from the disk, with its trash and its backups. This can't be \
+                 undone.{next}\n\n{path}"
+            ),
+            button: "Delete for good",
+            yes: Confirmed::Library(place.path.clone()),
+        }
     }
 }
 
