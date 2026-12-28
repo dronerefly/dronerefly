@@ -145,6 +145,22 @@ a.row:hover { background: var(--wash); }
 .card > .under { margin: 16px 0 0; text-align: center; font-size: 13px; }
 .card .under a { color: var(--accent); }
 
+/* The list of a select, in the browsers that let it be drawn. The others, and phones, have the system's. */
+@supports (appearance: base-select) {
+  @media (min-width: 721px) and (pointer: fine) {
+    select, ::picker(select) { appearance: base-select; }
+    select { align-items: center; }
+    select:hover, select:open { background-color: color-mix(in oklab, var(--pure) 4%, var(--panel)); }
+    select::picker-icon { display: none; }
+    ::picker(select) { min-width: max(anchor-size(width), 160px); max-width: 320px; margin: 4px 0; padding: 4px; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; background: var(--bg); box-shadow: 0 12px 32px #0005; }
+    /* The mark at the right of the name, and what it means under them */
+    option { display: grid; grid-template-columns: minmax(0, 1fr) 14px; align-items: center; gap: 2px 12px; min-height: 34px; padding: 6px 10px; border-radius: 3px; font: 500 13px/1.4 Inter, sans-serif; cursor: pointer; }
+    option:hover, option:focus-visible { outline: none; background: color-mix(in oklab, var(--pure) 9%, transparent); }
+    option::checkmark { order: 1; content: ""; width: 14px; height: 14px; background: var(--accent); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2'%3E%3Cpath d='m3 8.5 3.2 3.2L13 5'/%3E%3C/svg%3E") center / contain no-repeat; }
+    option[data-about]::after { order: 2; grid-column: 1 / -1; content: attr(data-about); color: var(--ink-2); font-weight: 400; font-size: 12.5px; }
+  }
+}
+
 @media (max-width: 720px) {
   .top { height: 54px; padding: 0 16px; }
   .frame { display: block; min-height: 0; }

@@ -306,10 +306,12 @@ pub fn role_form(
             (fields)
             select name="role" aria-label=(label) {
                 @if none {
-                    option value="" selected[had.is_none()] { "No access" }
+                    option value="" data-about="Doesn't see this library." selected[had.is_none()] { "No access" }
                 }
                 @for role in Role::ALL {
-                    option value=(role.name()) selected[had == Some(role)] { (role.title()) }
+                    option value=(role.name()) data-about=(means(role)) selected[had == Some(role)] {
+                        (role.title())
+                    }
                 }
             }
             button.button.save { "Save" }
