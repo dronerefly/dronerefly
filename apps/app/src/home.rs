@@ -141,8 +141,14 @@ fn welcome(app: &mut ViewerApp, ui: &mut Ui) {
     /// The line that tells that nothing is saved
     #[cfg(target_arch = "wasm32")]
     const GONE: f32 = 20.0;
+    /// The way to a server, under the button
     #[cfg(target_arch = "wasm32")]
-    let height = height + GONE + EXAMPLES_GAP + crate::examples::height(room.x);
+    const SERVER_GAP: f32 = 8.0;
+    #[cfg(target_arch = "wasm32")]
+    const SERVER: f32 = theme::CONTROL_HEIGHT;
+    #[cfg(target_arch = "wasm32")]
+    let height =
+        height + GONE + SERVER_GAP + SERVER + EXAMPLES_GAP + crate::examples::height(room.x);
     let size = Vec2::new(room.x, room.y.max(height + 2.0 * MARGIN));
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let painter = ui.painter().clone();
@@ -205,7 +211,27 @@ fn welcome(app: &mut ViewerApp, ui: &mut Ui) {
     });
 
     #[cfg(target_arch = "wasm32")]
-    examples(app, ui, rect.with_min_y(button.bottom() + EXAMPLES_GAP));
+    {
+        let top = button.bottom() + SERVER_GAP;
+        let server = Rect::from_center_size(
+            egui::pos2(center_x, top + SERVER / 2.0),
+            Vec2::new(220.0, SERVER),
+        );
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(server)
+                .layout(Layout::top_down(Align::Center)),
+        );
+        let label = "Connect to a server…";
+        // A phone only plays
+        if !app.libraries.on_a_phone()
+            && widgets::button(&mut child, Kind::Quiet, Some(Icon::Cloud), label).clicked()
+        {
+            let connect = crate::library::ServerAction::Connect(None);
+            app.library_actions(vec![connect.into()]);
+        }
+        examples(app, ui, rect.with_min_y(server.bottom() + EXAMPLES_GAP));
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

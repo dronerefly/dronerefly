@@ -1,5 +1,5 @@
 //! The library that lasts as long as the app: on the web, whatever is opened goes there, with nothing
-//! to install nor to sign in to.
+//! to install nor to sign in to. Beside it are the libraries of the servers the user signed in to.
 
 use dronerefly_library::{LibraryError, Readers, Zones};
 use dronerefly_library_memory::{Limits, MemoryLibrary};
@@ -50,6 +50,38 @@ impl Libraries {
         );
         libraries.open(false, None);
         libraries
+    }
+
+    /// That of the page, and those of the servers the browser is signed in to, the last one being
+    /// opened
+    #[cfg(target_arch = "wasm32")]
+    pub fn of_the_page(ctx: &egui::Context, kept: Kept) -> Libraries {
+        use super::servers::{Secrets, Servers};
+
+        let last = kept.places.get(kept.current).cloned();
+        let there = kept.places.clone().into_iter();
+        let mut libraries = Libraries::in_memory(ctx, kept);
+        libraries.servers = Servers::new(Secrets::System, Some("servers".into()));
+        let places = &mut libraries.kept.places;
+        places.extend(there.filter(|place| place.on.is_some()));
+        let last = last.filter(|place| place.on.is_some());
+        let at = last.and_then(|last| libraries.position(&last.path));
+        if let Some(at) = at {
+            libraries.kept.current = at;
+            libraries.open(false, None);
+        }
+        libraries
+    }
+
+    /// Goes to the library in memory: a link never adds anything to a server
+    #[cfg(target_arch = "wasm32")]
+    pub fn go_to_session(&mut self) {
+        let session = self.kept.places.iter().position(|place| place.in_memory);
+        if let Some(session) = session.filter(|_| !self.is_in_memory()) {
+            self.keep_typed();
+            self.kept.current = session;
+            self.open(false, None);
+        }
     }
 
     /// Whether the library in memory is the current one

@@ -330,23 +330,6 @@ impl Libraries {
         !self.is_only() || self.disk.folder.is_some()
     }
 
-    /// Takes a library off the list, and opens another one if it was the current one, new when there
-    /// is no other. Gives its name.
-    pub(super) fn take_off(&mut self, index: usize) -> String {
-        let name = self.kept.places.remove(index).name;
-        self.asked.push(Asked::Save);
-        if self.kept.places.is_empty() {
-            self.kept.current = 0;
-            self.create(FIRST, None);
-        } else if index == self.kept.current {
-            self.kept.current = 0;
-            self.open(false, None);
-        } else if index < self.kept.current {
-            self.kept.current -= 1;
-        }
-        name
-    }
-
     /// Takes the library of this folder off the list
     pub(super) fn unlink(&mut self, path: &Path) {
         let index = self.kept.places.iter().position(|place| place.path == path);

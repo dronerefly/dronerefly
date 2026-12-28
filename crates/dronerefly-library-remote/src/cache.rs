@@ -1,13 +1,11 @@
-//! What was seen of a library on a server, kept on this computer: it shows at once, and without a
-//! network. Nothing can be changed there: a change goes to the server, or is an error.
+//! What was seen of a library on a server, kept on this computer, or by the page that shows it on the
+//! web: it shows at once, and without a network. Nothing can be changed there: a change goes to the server, or is an error.
 
-use std::fs;
 use std::future::Future;
-use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Duration;
 
 use dronerefly_flight_log::sha256;
 use dronerefly_import::{BoxFuture, Source};
@@ -19,11 +17,22 @@ use dronerefly_library::{
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use web_time::Instant;
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::disk as store;
+#[cfg(target_arch = "wasm32")]
+use crate::page as store;
 use crate::{RemoteLibrary, Result};
+pub use store::{erase, size, trim};
+use store::{read, write};
 
 /// The most bytes kept for all the libraries
+#[cfg(not(target_arch = "wasm32"))]
 pub const MAX_KEPT: u64 = 1 << 30;
+/// They are in the memory of the page, that the flight on the screen needs
+#[cfg(target_arch = "wasm32")]
+pub const MAX_KEPT: u64 = 100 << 20;
 
 /// A server that didn't answer isn't asked again before this time: each question would wait
 const PAUSE: Duration = Duration::from_secs(10);
@@ -150,7 +159,7 @@ impl KeptLibrary {
                 Err(error) => return Err(error),
             }
         }
-        let kept = fs::read(&file).ok();
+        let kept = read(&file);
         let kept = kept.and_then(|bytes| serde_json::from_slice::<Kept<T>>(&bytes).ok());
         let kept = kept.ok_or(why)?;
         if !self.only_kept {
@@ -200,88 +209,6 @@ impl KeptLibrary {
         // It ended meanwhile
         if self.shared.over.load(Ordering::Relaxed) {
             let _ = erase(&self.shared.folder);
-        }
-    }
-}
-
-/// Its first line is the name it had
-fn read_file(file: &Path) -> Option<Source> {
-    let mut bytes = fs::read(file).ok()?;
-    let end = bytes.iter().position(|byte| *byte == b'\n')?;
-    let content = bytes.split_off(end + 1);
-    bytes.pop();
-    // Those opened lately are kept longer
-    if let Ok(file) = fs::File::options().append(true).open(file) {
-        let _ = file.set_modified(SystemTime::now());
-    }
-    Some(Source {
-        name: String::from_utf8(bytes).ok()?,
-        bytes: content,
-    })
-}
-
-/// Whole or not at all
-fn write(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    static NUMBER: AtomicU64 = AtomicU64::new(0);
-
-    let folder = file.parent().ok_or(ErrorKind::InvalidInput)?;
-    let mut make = fs::DirBuilder::new();
-    make.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
-    make.create(folder)?;
-    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-    let part = folder.join(format!("{}-{number}.part", std::process::id()));
-    let written = fs::File::create(&part)
-        .and_then(|mut part| part.write_all(bytes))
-        .and_then(|()| fs::rename(&part, file));
-    if written.is_err() {
-        let _ = fs::remove_file(&part);
-    }
-    written
-}
-
-/// Erases what was kept in a folder
-pub fn erase(folder: &Path) -> std::io::Result<()> {
-    match fs::remove_dir_all(folder) {
-        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
-}
-
-/// The files kept in a folder, with their dates and sizes
-fn files(folder: &Path, found: &mut Vec<(SystemTime, u64, PathBuf)>) {
-    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-        match entry.metadata() {
-            Ok(about) if about.is_dir() => files(&entry.path(), found),
-            Ok(about) if about.is_file() => {
-                let at = about.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-                found.push((at, about.len(), entry.path()));
-            }
-            _ => {}
-        }
-    }
-}
-
-/// The bytes kept in a folder
-pub fn size(folder: &Path) -> u64 {
-    let mut found = Vec::new();
-    files(folder, &mut found);
-    found.iter().map(|(_, size, _)| size).sum()
-}
-
-/// Erases the oldest of what is kept in a folder, until it has this many bytes at most
-pub fn trim(folder: &Path, most: u64) {
-    let mut found = Vec::new();
-    files(folder, &mut found);
-    found.sort();
-    let mut size: u64 = found.iter().map(|(_, size, _)| size).sum();
-    for (_, bytes, file) in found {
-        if size <= most {
-            return;
-        }
-        if fs::remove_file(file).is_ok() {
-            size -= bytes;
         }
     }
 }
@@ -361,27 +288,14 @@ impl Library for KeptLibrary {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_oldest_files_go_first() {
-        let folder = tempfile::tempdir().unwrap();
-        for (name, age) in [("a/old", 30), ("a/b/new", 10), ("older", 60)] {
-            let file = folder.path().join(name);
-            write(&file, &[0; 100]).unwrap();
-            let at = SystemTime::now() - Duration::from_secs(age);
-            let file = fs::File::options().append(true).open(file).unwrap();
-            file.set_modified(at).unwrap();
-        }
-        assert_eq!(size(folder.path()), 300);
-        trim(folder.path(), 250);
-        assert!(!folder.path().join("older").exists());
-        trim(folder.path(), 100);
-        assert!(folder.path().join("a/b/new").exists());
-        assert_eq!(size(folder.path()), 100);
-        erase(folder.path()).unwrap();
-        assert!(erase(folder.path()).is_ok() && size(folder.path()) == 0);
-    }
+/// Its first line is the name it had
+fn read_file(file: &Path) -> Option<Source> {
+    let mut bytes = read(file)?;
+    let end = bytes.iter().position(|byte| *byte == b'\n')?;
+    let content = bytes.split_off(end + 1);
+    bytes.pop();
+    Some(Source {
+        name: String::from_utf8(bytes).ok()?,
+        bytes: content,
+    })
 }

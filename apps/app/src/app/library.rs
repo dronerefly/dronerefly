@@ -165,10 +165,11 @@ impl ViewerApp {
         self.libraries.forget_log();
     }
 
-    /// Whether what is opened goes to a library. A phone only plays: what the page would keep in
-    /// memory is not shown there.
+    /// Whether what is opened goes to a library. A phone only plays: on the web, no library is shown
+    /// there.
     fn keeps(&self) -> bool {
-        self.libraries.any() && !(self.libraries.is_in_memory() && self.libraries.on_a_phone())
+        let page = cfg!(target_arch = "wasm32") || self.libraries.is_in_memory();
+        self.libraries.any() && !(page && self.libraries.on_a_phone())
     }
 
     /// A log was given to be opened: it goes to the library first, and plays from there
@@ -280,7 +281,6 @@ impl ViewerApp {
                 self.settings.page = Page::Key;
                 self.open_settings();
             }
-            #[cfg(not(target_arch = "wasm32"))]
             Asked::LibrariesPage => {
                 self.settings.page = Page::Libraries;
                 self.open_settings();
@@ -306,6 +306,10 @@ impl ViewerApp {
     #[cfg(target_arch = "wasm32")]
     pub(super) fn show_link(&mut self, link: Option<&str>, origin: Option<&Origin>) {
         let keeps = self.keeps();
+        // Those of a server aren't in the address of the page
+        if keeps && !self.libraries.is_in_memory() {
+            return;
+        }
         match link {
             Some(link) => {
                 if let Some(origin) = origin {
@@ -331,6 +335,9 @@ impl ViewerApp {
             self.open_failed = Some(crate::flights::Failed::Other(said));
         }
         let links: Vec<_> = links.into_iter().map(Given::Linked).collect();
+        if !links.is_empty() {
+            self.libraries.go_to_session();
+        }
         match links.len() {
             0 => {}
             2.. if self.keeps() => self.libraries.import_and_play(links),

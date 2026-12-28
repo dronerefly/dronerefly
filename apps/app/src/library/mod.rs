@@ -2,7 +2,6 @@
 //! of it. Each question goes to a thread, and its answer comes back between two frames. The screens
 //! are in the modules beside, and tell what the user wants with an [`Action`].
 
-#[cfg(not(target_arch = "wasm32"))]
 mod added;
 mod bar;
 mod calendar;
@@ -21,15 +20,12 @@ mod places;
 mod screen;
 #[cfg(test)]
 mod server_tests;
-#[cfg(not(target_arch = "wasm32"))]
 mod servers;
 mod session;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod settings;
 mod shelf;
 #[cfg(test)]
 mod tests;
-#[cfg(not(target_arch = "wasm32"))]
 mod unopened;
 mod widths;
 mod work;
@@ -59,9 +55,7 @@ use on_disk::{Disk, NewLibrary, Shown};
 use places::{Elsewhere, Unsent, Why};
 pub use places::{Kept, LibraryView};
 pub use screen::{card, folded, folding, ui, Look};
-#[cfg(not(target_arch = "wasm32"))]
 pub use servers::ServerAction;
-#[cfg(not(target_arch = "wasm32"))]
 use servers::{Secrets, Servers, Told};
 pub use shelf::{title, Handle, Shelf};
 use shelf::{Facts, Found, Row};
@@ -76,7 +70,6 @@ pub enum State {
     Opening,
     Open(Box<Shelf>),
     /// It didn't open: why, and the days of its backups when it is damaged
-    #[cfg(not(target_arch = "wasm32"))]
     Closed(LibraryError, Vec<jiff::civil::Date>),
     /// Being moved or repaired
     Away,
@@ -113,15 +106,12 @@ pub enum Action {
     /// The library at this place in the list
     Switch(usize),
     /// Opens again the one that didn't
-    #[cfg(not(target_arch = "wasm32"))]
     Retry,
     SetKey,
-    #[cfg(not(target_arch = "wasm32"))]
     Settings,
     /// Only what is in a folder can do
     #[cfg(not(target_arch = "wasm32"))]
     Folder(FolderAction),
-    #[cfg(not(target_arch = "wasm32"))]
     Server(ServerAction),
     /// Adds files the current library refused to another one
     Elsewhere(Vec<Given>, String),
@@ -136,7 +126,6 @@ pub enum Asked {
     /// The open log is this flight of the library
     Known(FlightRow),
     KeyPage,
-    #[cfg(not(target_arch = "wasm32"))]
     LibrariesPage,
     /// The log given for this load is this flight, of this opening of a library
     Added(u64, u64, Handle, Box<FlightRow>),
@@ -167,7 +156,6 @@ enum Done {
     Edited(u64, PathBuf, Vec<String>, Edit, Result<(), LibraryError>),
     /// Whether a log is in a library that takes none, and why it doesn't
     Looked(u64, u64, Handle, Why, Source, Option<Box<FlightRow>>),
-    #[cfg(not(target_arch = "wasm32"))]
     Server(Told),
     #[cfg(not(target_arch = "wasm32"))]
     Disk(on_disk::Told),
@@ -217,7 +205,6 @@ enum Confirmed {
     #[cfg(not(target_arch = "wasm32"))]
     Library(PathBuf),
     /// The server at this address
-    #[cfg(not(target_arch = "wasm32"))]
     Server(String),
 }
 
@@ -300,7 +287,6 @@ pub struct Libraries {
     clashes: Vec<Clash>,
     /// Asked of the logs that wait
     elsewhere: Option<Elsewhere>,
-    #[cfg(not(target_arch = "wasm32"))]
     pub servers: Servers,
     /// Files to add once the library is open
     given: Vec<Given>,
@@ -382,7 +368,6 @@ impl Libraries {
             new: None,
             clashes: Vec::new(),
             elsewhere: None,
-            #[cfg(not(target_arch = "wasm32"))]
             servers: Servers::new(Secrets::in_memory(), None),
             given: Vec::new(),
             column: None,
@@ -454,13 +439,13 @@ impl Libraries {
         if place.in_memory {
             return self.open_session();
         }
-        #[cfg(not(target_arch = "wasm32"))]
         match place.on.clone() {
             Some(on) => self.join(place, on),
+            #[cfg(not(target_arch = "wasm32"))]
             None => self.open_folder(place, take, create),
+            #[cfg(target_arch = "wasm32")]
+            None => drop((take, create)),
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = (take, create);
     }
 
     /// Keeps what was typed, then lets the current library go
@@ -741,7 +726,6 @@ impl Libraries {
             State::Open(shelf) if shelf.can().add => Takes::Now,
             State::Open(shelf) if shelf.is_away() => Takes::No(Why::NotOpen),
             State::Open(_) => Takes::No(Why::ReadOnly),
-            #[cfg(not(target_arch = "wasm32"))]
             State::Closed(..) => Takes::No(Why::NotOpen),
         }
     }
@@ -906,7 +890,6 @@ impl Libraries {
                 }
             }
         }
-        #[cfg(not(target_arch = "wasm32"))]
         self.watch();
         self.list_as_they_come();
         self.open_column();
@@ -986,18 +969,14 @@ impl Libraries {
     /// A question of this opening failed: what a server tells of the whole library isn't about the
     /// question
     fn failed_of(&mut self, serial: u64, error: LibraryError) {
-        #[cfg(not(target_arch = "wasm32"))]
         if self.lost(serial, &error) {
             return;
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = serial;
         self.failed(error);
     }
 
     /// A change failed: it isn't made, and that is always told
     fn failed_change(&mut self, serial: u64, error: LibraryError) {
-        #[cfg(not(target_arch = "wasm32"))]
         if self.lost(serial, &error) && matches!(error, LibraryError::Unavailable(_)) {
             let said = "The server can't be reached: nothing was changed.";
             return self.toast(said, Tone::Error);
@@ -1113,7 +1092,6 @@ impl Libraries {
                     self.ask_where(why);
                 }
             }
-            #[cfg(not(target_arch = "wasm32"))]
             Done::Server(told) => self.told(told),
             Done::Changed(serial, changed) => {
                 if let Err(error) = changed {
@@ -1355,10 +1333,8 @@ impl Libraries {
                     self.open(false, None);
                 }
             }
-            #[cfg(not(target_arch = "wasm32"))]
             Action::Retry => self.open(false, None),
             Action::SetKey => self.asked.push(Asked::KeyPage),
-            #[cfg(not(target_arch = "wasm32"))]
             Action::Settings => self.asked.push(Asked::LibrariesPage),
             Action::ShowLibrary => self.asked.push(Asked::ShowLibrary),
             Action::ToggleColumn => {
@@ -1368,7 +1344,6 @@ impl Libraries {
             Action::KeepWidths => self.asked.push(Asked::Save),
             #[cfg(not(target_arch = "wasm32"))]
             Action::Folder(action) => self.act_on_folder(action),
-            #[cfg(not(target_arch = "wasm32"))]
             Action::Server(action) => self.act_on_server(action),
             Action::Elsewhere(files, why) => {
                 self.report = None;
@@ -1394,7 +1369,6 @@ impl Libraries {
             Confirmed::Unlink(path) => self.unlink(&path),
             #[cfg(not(target_arch = "wasm32"))]
             Confirmed::Library(path) => self.delete_library(path),
-            #[cfg(not(target_arch = "wasm32"))]
             Confirmed::Server(address) => self.leave(&address, true),
         }
     }

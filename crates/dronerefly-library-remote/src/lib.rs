@@ -18,17 +18,17 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use url::{Host, Url};
 
-#[cfg(not(target_arch = "wasm32"))]
 pub mod cache;
-mod http;
 #[cfg(not(target_arch = "wasm32"))]
+mod disk;
+mod http;
+#[cfg(any(target_arch = "wasm32", test))]
+mod page;
 mod sign_in;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub use cache::{Away, KeptLibrary};
 use http::{Client, Method, Request, Response};
-#[cfg(not(target_arch = "wasm32"))]
-pub use sign_in::SigningIn;
+pub use sign_in::{SigningIn, LONGEST};
 
 type Result<T, E = LibraryError> = std::result::Result<T, E>;
 
@@ -155,7 +155,7 @@ impl Remote {
         }))
     }
 
-    /// To be kept in the keychain of the system, and nowhere else
+    /// To be kept in the keychain of the system, or by the browser for the page alone
     pub fn token(&self) -> Option<&str> {
         self.0.token.as_deref()
     }

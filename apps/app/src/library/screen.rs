@@ -13,7 +13,6 @@ use egui::{Align, CornerRadius, FontId, Layout, Rect, RichText, Stroke, Ui, UiBu
 use jiff::ZonedDateTime;
 
 use super::shelf::{Row, Shelf};
-#[cfg(not(target_arch = "wasm32"))]
 use super::unopened;
 use super::{
     bar, cards, list, map, nav, overview, panel, Action, Atlas, Libraries, LibraryView, Part,
@@ -140,7 +139,6 @@ pub fn ui(libraries: &mut Libraries, look: Look, ui: &mut Ui) -> Vec<Action> {
             false => {
                 let kept = &mut libraries.kept;
                 let shown = (shelf.view(kept.view), &mut libraries.atlas);
-                #[cfg(not(target_arch = "wasm32"))]
                 if let (Some(away), Some(host)) = (shelf.away(), &host) {
                     // Over the flights, at the right of the filters
                     let builder = UiBuilder::new().id_salt("library away");
@@ -152,9 +150,12 @@ pub fn ui(libraries: &mut Libraries, look: Look, ui: &mut Ui) -> Vec<Action> {
                 whole(shelf, &mut kept.widths, shown, look, ui, &mut actions);
             }
         },
-        #[cfg(not(target_arch = "wasm32"))]
         State::Closed(error, backups) => match &host {
             Some(host) => unopened::lost(&mut rest, error, host, &libraries.kept, &mut actions),
+            // Only those of servers may not open there
+            #[cfg(target_arch = "wasm32")]
+            None => drop(std::mem::take(backups)),
+            #[cfg(not(target_arch = "wasm32"))]
             None => unopened::closed(&mut rest, error, backups, &libraries.kept, &mut actions),
         },
         _ => {}
@@ -243,7 +244,6 @@ fn whole(
     let rect = ui.available_rect_before_wrap();
     let (left, right) = widths.library(rect.width());
     let (side, rest) = rect.split_left_right_at_x(rect.left() + left);
-    #[cfg(not(target_arch = "wasm32"))]
     let rest = match shelf.is_away() {
         true => rest.with_min_y(rest.top() + unopened::AWAY),
         false => rest,
@@ -297,7 +297,6 @@ pub fn folded(
     let ui = &mut part(ui, rect.with_min_y(rect.top() + NAME), "flights");
     match &mut libraries.state {
         State::Open(shelf) => list::folded(shelf, look, open, ui, &mut actions),
-        #[cfg(not(target_arch = "wasm32"))]
         State::Closed(error, _) => {
             let why = super::sentence(error);
             widgets::placeholder(ui, Icon::Warning, "The library isn't open", &why);
@@ -332,10 +331,7 @@ pub fn folding(
     if let State::Open(shelf) = &mut libraries.state {
         if shelf.facts.info.is_some() && !shelf.is_empty() {
             // Under what is told of a library away
-            #[cfg(not(target_arch = "wasm32"))]
             let told = if shelf.is_away() { unopened::AWAY } else { 0.0 };
-            #[cfg(target_arch = "wasm32")]
-            let told = 0.0;
             let mut rest = rect.with_min_x(side.right());
             rest.min.y += egui::lerp(told..=0.0, part);
             let middle = Rect::from_min_max(

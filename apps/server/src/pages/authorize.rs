@@ -6,7 +6,11 @@ use super::{go, show_to, Shown, Stop, Visit};
 use crate::oauth::Request;
 
 fn request(visit: &Visit) -> Result<Request, Stop> {
-    let request = Request::read(&visit.query, &visit.server.settings.web_apps);
+    let request = Request::read(
+        &visit.query,
+        &visit.headers,
+        &visit.server.settings.web_apps,
+    );
     request.map_err(|why| Stop::Told(why.into()))
 }
 

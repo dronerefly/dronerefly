@@ -287,7 +287,7 @@ pub async fn breathe() {
 }
 
 #[cfg(target_arch = "wasm32")]
-async fn pause(milliseconds: i32) {
+pub async fn pause(milliseconds: i32) {
     let after = js_sys::Promise::new(&mut |done, _| {
         if let Some(window) = web_sys::window() {
             let _ =
@@ -376,7 +376,7 @@ const LINK: &str = "url";
 
 /// The address of the page
 #[cfg(target_arch = "wasm32")]
-fn page() -> Option<web_sys::Url> {
+pub fn page() -> Option<web_sys::Url> {
     web_sys::Url::new(&web_sys::window()?.location().href().ok()?).ok()
 }
 

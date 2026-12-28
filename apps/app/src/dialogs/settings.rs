@@ -31,7 +31,6 @@ pub enum Page {
     General,
     Map,
     Key,
-    #[cfg(not(target_arch = "wasm32"))]
     Libraries,
 }
 
@@ -41,7 +40,6 @@ impl Page {
             Page::General => "General",
             Page::Map => "Map",
             Page::Key => "DJI API key",
-            #[cfg(not(target_arch = "wasm32"))]
             Page::Libraries => "Libraries",
         }
     }
@@ -51,20 +49,16 @@ impl Page {
             Page::General => Icon::Settings,
             Page::Map => Icon::Map,
             Page::Key => Icon::Key,
-            #[cfg(not(target_arch = "wasm32"))]
             Page::Libraries => Icon::Disk,
         }
     }
 }
 
 /// The pages, in the sidebar
-#[cfg(not(target_arch = "wasm32"))]
-const SIDEBAR: &[Page] = &[Page::General, Page::Map, Page::Libraries, Page::Key];
-#[cfg(target_arch = "wasm32")]
 const SIDEBAR: &[Page] = if key::OWN {
-    &[Page::General, Page::Map, Page::Key]
+    &[Page::General, Page::Map, Page::Libraries, Page::Key]
 } else {
-    &[Page::General, Page::Map]
+    &[Page::General, Page::Map, Page::Libraries]
 };
 
 #[derive(Default)]
@@ -185,7 +179,6 @@ pub enum Action {
     /// What the Mapbox token is used for changed
     ChooseLayers,
     /// What the page of the libraries asks of them
-    #[cfg(not(target_arch = "wasm32"))]
     Libraries(Vec<crate::library::Action>),
 }
 
@@ -215,7 +208,6 @@ pub struct Values<'a> {
     /// Which axes each stick of the remote moves
     pub stick_mode: &'a mut StickMode,
     pub busy: bool,
-    #[cfg(not(target_arch = "wasm32"))]
     pub libraries: &'a mut crate::library::Libraries,
 }
 
@@ -277,7 +269,6 @@ pub fn ui(settings: &mut Settings, values: Values<'_>, ctx: &egui::Context) -> O
                                         values.hints,
                                     ),
                                     Page::Key => key_page(ui, settings, values.key, values.busy),
-                                    #[cfg(not(target_arch = "wasm32"))]
                                     Page::Libraries => {
                                         let asked =
                                             crate::library::settings::ui(values.libraries, ui);
@@ -691,7 +682,6 @@ pub fn row(ui: &mut Ui, name: &str, detail: &str, control: impl FnOnce(&mut Ui))
 }
 
 /// A [`row`] whose detail says that something failed
-#[cfg(not(target_arch = "wasm32"))]
 pub fn failed_row(ui: &mut Ui, name: &str, error: &str, control: impl FnOnce(&mut Ui)) {
     let error = egui::RichText::new(error).color(theme::error());
     row_with(ui, name, error, control);

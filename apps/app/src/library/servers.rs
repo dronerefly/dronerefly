@@ -5,21 +5,25 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use dronerefly_flight_log::sha256;
 use dronerefly_flight_views::internal::widgets::Tone;
 use dronerefly_library::{LibraryError, LibraryInfo};
-use dronerefly_library_remote::cache::{self, MAX_KEPT};
+use dronerefly_library_remote::cache;
 use dronerefly_library_remote::{KeptLibrary, Offered, Remote, SigningIn};
 
+#[cfg(not(target_arch = "wasm32"))]
 use super::on_disk::computer;
 use super::places::{OnServer, Place, Server};
 use super::shelf::{Facts, Found, Handle, Shelf, AHEAD};
-use super::{
-    facts, flights, sentence, Action, Asked, Confirm, Confirmed, Done, Kept, Libraries, State,
-};
+#[cfg(not(target_arch = "wasm32"))]
+use super::Kept;
+use super::{facts, flights, sentence, Action, Asked, Confirm, Confirmed, Done, Libraries, State};
 use crate::platform::secret;
+#[cfg(target_arch = "wasm32")]
+use crate::platform::sign_in;
+use web_time::Instant;
 
 /// How often the changes of the others are looked for, and a server that didn't answer is asked
 const WATCH: Duration = Duration::from_secs(30);
@@ -91,6 +95,7 @@ pub enum ServerAction {
     /// Once confirmed
     RemoveServer,
     /// Erases what is kept of the current library
+    #[cfg(not(target_arch = "wasm32"))]
     ClearKept,
     /// Takes the current library off the list at once: it is no longer the user's
     Forget,
@@ -123,6 +128,8 @@ pub enum Step {
     Browser {
         page: String,
         host: String,
+        /// A browser may keep it from opening
+        opened: bool,
         wait: Arc<AtomicBool>,
     },
 }
@@ -196,6 +203,7 @@ fn short(text: &str) -> String {
 
 impl Libraries {
     /// Those of a server alone, that a token opens: for the captures
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn of_server(ctx: &egui::Context, address: &str, token: String) -> Libraries {
         let mut libraries = Libraries::closed(ctx, Kept::default());
         let cache = std::env::temp_dir().join(format!("dronerefly-{}", std::process::id()));
@@ -319,7 +327,7 @@ impl Libraries {
         match action {
             ServerAction::Connect(to) => self.connect(to),
             ServerAction::TryAgain => self.look(),
-            ServerAction::Page(page) => self.ctx.open_url(egui::OpenUrl::new_tab(page)),
+            ServerAction::Page(page) => drop(open_page(&self.ctx, &page)),
             ServerAction::SignOut => {
                 if let Some(address) = self.server().map(|server| server.address.clone()) {
                     self.leave(&address, false);
@@ -329,6 +337,7 @@ impl Libraries {
                 let server = self.server();
                 self.confirm = server.map(|server| Confirm::server(&server.host, &server.address));
             }
+            #[cfg(not(target_arch = "wasm32"))]
             ServerAction::ClearKept => self.clear_kept(),
             ServerAction::Forget => {
                 let current = self.kept.places.get(self.kept.current);
@@ -372,8 +381,22 @@ impl Libraries {
         self.jobs.spawn(async move {
             let page = async {
                 let (remote, invitation) = Remote::find(&typed)?;
-                let device = format!("DroneRefly on {}", computer());
-                remote.sign_in(&device, invitation.as_deref()).await
+                let invitation = invitation.as_deref();
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let device = format!("DroneRefly on {}", computer());
+                    remote.sign_in(&device, invitation).await
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    if !sign_in::may_reach(&remote) {
+                        let why = "a browser only lets this page reach servers by https: use the \
+                                   desktop app for this one";
+                        return Err(LibraryError::Other(why.into()));
+                    }
+                    let device = "DroneRefly in a browser";
+                    (remote.sign_in(device, invitation, sign_in::comes_back_to()?)).await
+                }
             };
             Done::Server(Told::Page(id, page.await))
         });
@@ -395,17 +418,21 @@ impl Libraries {
             }
         };
         let page = signing_in.page().to_owned();
-        self.ctx.open_url(egui::OpenUrl::new_tab(&page));
+        let opened = open_page(&self.ctx, &page);
         let wait = Arc::new(AtomicBool::new(true));
         connect.step = Step::Browser {
             page,
             host: signing_in.host(),
+            opened,
             wait: wait.clone(),
         };
         self.jobs.spawn(async move {
             let signed_in = async {
                 let go_on = || wait.load(Ordering::Relaxed);
+                #[cfg(not(target_arch = "wasm32"))]
                 let remote = signing_in.wait(go_on).await?;
+                #[cfg(target_arch = "wasm32")]
+                let remote = sign_in::wait(&signing_in, go_on).await?;
                 let offered = remote.libraries().await?;
                 let token = remote.token().unwrap_or_default();
                 let kept = secrets.save(remote.address(), token);
@@ -507,6 +534,7 @@ impl Libraries {
     }
 
     /// Erases what was kept of the current library. It is still open, and keeps what it sees next.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn clear_kept(&mut self) {
         let place = self.kept.places.get(self.kept.current);
         let folder = place.filter(|place| place.on.is_some());
@@ -561,7 +589,10 @@ impl Libraries {
     fn go_back_to(&mut self, current: Option<&Place>) {
         if self.kept.places.is_empty() {
             self.kept.current = 0;
-            return self.create(super::on_disk::FIRST, None);
+            // There, the one in memory always is
+            #[cfg(not(target_arch = "wasm32"))]
+            self.create(super::on_disk::FIRST, None);
+            return;
         }
         let at = current.and_then(|place| self.position(&place.path));
         self.kept.current = at.unwrap_or(0);
@@ -674,6 +705,9 @@ impl Libraries {
             Told::Offered(_, Err(_)) => {}
             Told::Page(id, page) => self.page_found(id, page),
             Told::SignedIn(id, signed_in) => self.signed_in(id, signed_in),
+            #[cfg(target_arch = "wasm32")]
+            Told::Left(Ok(())) => {}
+            #[cfg(not(target_arch = "wasm32"))]
             Told::Left(Ok(())) => {
                 self.settings.size = None;
                 self.settings.measuring = false;
@@ -687,17 +721,31 @@ impl Libraries {
     }
 
     /// Makes room for what will be seen
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn trim_kept(&mut self) {
         let Some(folder) = self.servers.cache.clone() else {
             return;
         };
         if !self.kept.servers.is_empty() {
             self.jobs.spawn(async move {
-                cache::trim(&folder, MAX_KEPT);
+                cache::trim(&folder, cache::MAX_KEPT);
                 Done::Server(Told::Left(Ok(())))
             });
         }
     }
+}
+
+/// Opens a page of a server in the browser. False when the browser kept it from opening.
+pub(super) fn open_page(ctx: &egui::Context, page: &str) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    ctx.open_url(egui::OpenUrl::new_tab(page));
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = ctx;
+        sign_in::open(page)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    true
 }
 
 /// Why a server couldn't be signed in to
@@ -720,10 +768,14 @@ impl Confirm {
     fn server(host: &str, address: &str) -> Confirm {
         Confirm {
             title: format!("Remove {host} from DroneRefly?"),
-            text:
-                "This computer is signed out, and what it kept of the libraries of this server is \
-                   erased. They stay on the server."
-                    .to_owned(),
+            text: match cfg!(target_arch = "wasm32") {
+                true => "This browser is signed out. The libraries stay on the server.",
+                false => {
+                    "This computer is signed out, and what it kept of the libraries of this \
+                     server is erased. They stay on the server."
+                }
+            }
+            .to_owned(),
             button: "Remove",
             yes: Confirmed::Server(address.to_owned()),
         }

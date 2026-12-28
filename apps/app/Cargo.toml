@@ -42,6 +42,8 @@ ehttp = { version = "0.7", features = ["native-async"] }
 dronerefly-flight-log = { workspace = true, features = ["dji-api"] }
 dronerefly-library.workspace = true
 dronerefly-library-memory.workspace = true
+# Those on servers
+dronerefly-library-remote.workspace = true
 # The dates typed and those of the filters
 jiff.workspace = true
 dronerefly-session.workspace = true
@@ -51,6 +53,8 @@ profiling = "1"
 rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# The clock of the browser too
+web-time.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The map of the time zones in the app; on the web, a file beside it, see Trunk.toml
@@ -64,8 +68,6 @@ png.workspace = true
 pollster.workspace = true
 # The libraries on this computer
 dronerefly-library-local.workspace = true
-# And those on servers
-dronerefly-library-remote.workspace = true
 # The local time of this computer, for the filter by date
 jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 puffin = { version = "0.20", optional = true }
@@ -101,4 +103,4 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
-web-sys = { workspace = true, features = ["Blob", "BlobPropertyBag", "Document", "Element", "History", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlElement", "Location", "Storage", "Url", "UrlSearchParams", "Window"] }
+web-sys = { workspace = true, features = ["Blob", "BlobPropertyBag", "BroadcastChannel", "Document", "Element", "History", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlElement", "Location", "MessageEvent", "Storage", "Url", "UrlSearchParams", "Window"] }

@@ -122,6 +122,9 @@ pub struct ViewerApp {
     /// The logs that the address of the page links to were opened
     #[cfg(target_arch = "wasm32")]
     links_opened: bool,
+    /// The libraries as this page saved them last
+    #[cfg(target_arch = "wasm32")]
+    libraries_saved: Option<crate::library::Kept>,
     /// A flight that was read before its place slid in
     read: Option<Done>,
     /// The id of the last load: a load cancelled or replaced is let finish, and its end ignored
@@ -207,7 +210,7 @@ impl ViewerApp {
                 stored(cc, LIBRARIES_KEY).unwrap_or_default()
             }),
             #[cfg(target_arch = "wasm32")]
-            libraries: crate::library::Libraries::in_memory(
+            libraries: crate::library::Libraries::of_the_page(
                 &cc.egui_ctx,
                 stored(cc, LIBRARIES_KEY).unwrap_or_default(),
             ),
@@ -216,6 +219,8 @@ impl ViewerApp {
             loading: None,
             #[cfg(target_arch = "wasm32")]
             links_opened: false,
+            #[cfg(target_arch = "wasm32")]
+            libraries_saved: None,
             read: None,
             loads: 0,
             key: KeyState::Loading,
@@ -251,6 +256,10 @@ impl ViewerApp {
             app.jobs
                 .spawn(async { Done::KeyLoaded(key::load_from_environment().await) });
             return app;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            app.libraries_saved = Some(app.libraries.kept.clone());
         }
         // Asked without a key of the user's
         if !key::OWN {
@@ -304,7 +313,6 @@ impl ViewerApp {
                 self.set_mapbox(None);
             }
             Action::ChooseLayers => self.show_sources(),
-            #[cfg(not(target_arch = "wasm32"))]
             Action::Libraries(actions) => self.library_actions(actions),
         }
     }
@@ -909,7 +917,17 @@ impl eframe::App for ViewerApp {
         eframe::set_value(storage, STATE_KEY, &self.content.state());
         eframe::set_value(storage, MAPBOX_KEY, &self.settings.mapbox);
         eframe::set_value(storage, LAYERS_KEY, &self.settings.layers);
+        // The pages of the app save in one place: one that changed nothing leaves what another
+        // did there, like signing in to a server
+        #[cfg(target_arch = "wasm32")]
+        if self.libraries_saved.as_ref() == Some(&self.libraries.kept) {
+            return;
+        }
         eframe::set_value(storage, LIBRARIES_KEY, &self.libraries.kept);
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.libraries_saved = Some(self.libraries.kept.clone());
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]

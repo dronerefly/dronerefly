@@ -1,19 +1,26 @@
 //! The page of the libraries in the settings: where each is, and what can be done with it
 
-use dronerefly_flight_views::internal::{
-    theme,
-    widgets::{self, Kind},
-};
+use dronerefly_flight_views::internal::widgets::{self, Kind};
 use dronerefly_library::{LibraryError, Rights};
-use egui::{Align, Layout, Margin, RichText, Ui, Vec2};
+use egui::Ui;
+#[cfg(not(target_arch = "wasm32"))]
+use egui::{Align, Layout, Margin, RichText, Vec2};
 
+#[cfg(not(target_arch = "wasm32"))]
 use super::bar::short_path;
+#[cfg(not(target_arch = "wasm32"))]
 use super::panel::size;
 use super::places::OnServer;
-use super::{count, sentence, Action, FolderAction, Libraries, ServerAction, State};
+#[cfg(not(target_arch = "wasm32"))]
+use super::FolderAction;
+use super::{count, sentence, Action, Libraries, ServerAction, State};
 use crate::dialogs::settings::{card, failed_row, gap, line, row};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::platform::files::SHOW_FOLDER;
+#[cfg(not(target_arch = "wasm32"))]
+use dronerefly_flight_views::internal::theme;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn text(ui: &mut Ui, text: &str, ink: egui::Color32) {
     let text = RichText::new(text).font(theme::body(12.5)).color(ink);
     ui.add(egui::Label::new(text).wrap());
@@ -31,6 +38,9 @@ pub fn ui(libraries: &mut Libraries, ui: &mut Ui) -> Vec<Action> {
             on_server(libraries, on, ui, &mut actions);
             return actions;
         }
+        #[cfg(target_arch = "wasm32")]
+        session(libraries, ui, &mut actions);
+        #[cfg(not(target_arch = "wasm32"))]
         card(ui, |ui| {
             // What is typed in one isn't the next one's
             ui.push_id(&place.path, |ui| open(libraries, ui, &mut actions));
@@ -73,6 +83,26 @@ pub fn ui(libraries: &mut Libraries, ui: &mut Ui) -> Vec<Action> {
     actions
 }
 
+/// The library of the page: nothing to set, but where flights can be kept
+#[cfg(target_arch = "wasm32")]
+fn session(libraries: &Libraries, ui: &mut Ui, actions: &mut Vec<Action>) {
+    let info = libraries
+        .shelf()
+        .and_then(|shelf| shelf.facts.info.as_ref());
+    let flights = info.and_then(|info| info.count).unwrap_or_default();
+    card(ui, |ui| {
+        let detail = "Nothing is saved. Flights are cleared when you close or reload this page.";
+        row(ui, &count(flights as usize, "flight"), detail, |_| {});
+        line(ui);
+        let detail = "Its libraries keep your flights, with their names, tags and notes.";
+        row(ui, "DroneRefly server", detail, |ui| {
+            if widgets::button(ui, Kind::Secondary, None, "Connect…").clicked() {
+                actions.push(ServerAction::Connect(None).into());
+            }
+        });
+    });
+}
+
 /// A library of a server: what the user is there, and what is kept of it here
 fn on_server(libraries: &mut Libraries, on: &OnServer, ui: &mut Ui, actions: &mut Vec<Action>) {
     let server = libraries.server().cloned().unwrap_or_default();
@@ -109,6 +139,7 @@ fn on_server(libraries: &mut Libraries, on: &OnServer, ui: &mut Ui, actions: &mu
             gap(ui);
             instead(libraries, ui, actions);
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if libraries.shelf().is_some() {
             let shown = &mut libraries.settings;
             if !shown.measured && !shown.measuring {
@@ -193,6 +224,7 @@ fn instead(libraries: &Libraries, ui: &mut Ui, actions: &mut Vec<Action>) {
 }
 
 /// The ways to be rid of a library, each confirmed
+#[cfg(not(target_arch = "wasm32"))]
 fn remove(libraries: &Libraries, ui: &mut Ui, actions: &mut Vec<Action>) {
     let detail = "Unlink it and keep its folder, or delete all of it from the disk.";
     row(ui, "Remove the library", detail, |ui| {
@@ -212,6 +244,7 @@ fn remove(libraries: &Libraries, ui: &mut Ui, actions: &mut Vec<Action>) {
 }
 
 /// The library that is open: its name, its size, and the check of its files
+#[cfg(not(target_arch = "wasm32"))]
 fn open(libraries: &mut Libraries, ui: &mut Ui, actions: &mut Vec<Action>) {
     let name = libraries.name().to_owned();
     let free = libraries.work.is_none();

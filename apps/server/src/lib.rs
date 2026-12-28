@@ -40,7 +40,7 @@ pub struct Settings {
     pub max_file: usize,
     /// How many logs are read at once: each may take ten times its size in memory
     pub readings: usize,
-    /// The web apps of other addresses that may sign in: "https://app.example.com"
+    /// The web apps that may sign in, besides that of the server and ours: "https://app.example.com"
     pub web_apps: Vec<String>,
 }
 

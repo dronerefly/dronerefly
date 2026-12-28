@@ -42,7 +42,6 @@ fn over(app: &mut ViewerApp, ui: &Ui) {
         export_images: &mut app.content.export_images,
         stick_mode: &mut stick_mode,
         busy,
-        #[cfg(not(target_arch = "wasm32"))]
         libraries: &mut app.libraries,
     };
     let action = crate::dialogs::settings::ui(&mut app.settings, values, ui.ctx());

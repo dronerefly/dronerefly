@@ -8,12 +8,15 @@ use dronerefly_flight_views::internal::{
 };
 use dronerefly_library::LibraryError;
 use dronerefly_library_remote::Away;
-use egui::{Align, CornerRadius, Layout, Rect, RichText, Stroke, Ui, UiBuilder, Vec2};
+use egui::{Align, CornerRadius, Layout, Rect, Stroke, Ui, UiBuilder, Vec2};
 use jiff::ZonedDateTime;
 
+#[cfg(not(target_arch = "wasm32"))]
 use super::on_disk::computer;
 use super::screen::{buttons, day, message, title, words};
-use super::{nav, Action, FolderAction, ServerAction};
+#[cfg(not(target_arch = "wasm32"))]
+use super::FolderAction;
+use super::{nav, Action, ServerAction};
 
 /// The height of what is said while the server can't be reached
 pub const AWAY: f32 = 40.0;
@@ -94,7 +97,12 @@ pub fn lost(
         LibraryError::Unavailable(_) => (
             Icon::CloudOff,
             format!("Can't reach {host}"),
-            format!("“{name}” wasn't opened on this computer before. Check your network."),
+            match cfg!(target_arch = "wasm32") {
+                true => format!("“{name}” can't be opened without it. Check your network."),
+                false => {
+                    format!("“{name}” wasn't opened on this computer before. Check your network.")
+                }
+            },
             "Try again",
             Action::Retry,
         ),
@@ -121,6 +129,7 @@ pub fn lost(
 }
 
 /// A library that didn't open: why, and what can be done
+#[cfg(not(target_arch = "wasm32"))]
 pub fn closed(
     ui: &mut Ui,
     error: &LibraryError,
@@ -163,7 +172,7 @@ pub fn closed(
                 }
                 ui.add_space(12.0);
                 let kept = "The damaged database is kept beside: nothing is erased.";
-                let kept = RichText::new(kept).font(theme::body(12.5));
+                let kept = egui::RichText::new(kept).font(theme::body(12.5));
                 ui.label(kept.color(theme::ink_3()));
             }
             LibraryError::InUse(by) if by == computer() => {

@@ -33,7 +33,8 @@ struct Serve {
     /// Name of the server, shown to those who sign in
     #[arg(long, env = "DRONEREFLY_NAME", default_value = "DroneRefly")]
     name: String,
-    /// Address of a web app that may sign in, besides that of the server: "https://app.example.com"
+    /// Address of another web app that may sign in, besides that of the server and
+    /// app.dronerefly.com: "https://app.example.com"
     #[arg(long, env = "DRONEREFLY_WEB_APPS", value_delimiter = ',')]
     web_app: Vec<String>,
     /// Key of the DJI API, for encrypted logs that come without keychains

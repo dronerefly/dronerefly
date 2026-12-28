@@ -7,8 +7,10 @@ pub mod key;
 pub mod menu;
 #[cfg(target_os = "macos")]
 pub mod opened;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(target_arch = "wasm32", path = "secret_web.rs")]
 pub mod secret;
+#[cfg(target_arch = "wasm32")]
+pub mod sign_in;
 #[cfg(target_arch = "wasm32")]
 pub mod tiles;
 pub mod window;

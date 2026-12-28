@@ -15,21 +15,25 @@ publish = false
 dronerefly-flight-log.workspace = true
 dronerefly-import.workspace = true
 dronerefly-library.workspace = true
+base64.workspace = true
+getrandom.workspace = true
+jiff.workspace = true
 percent-encoding.workspace = true
 serde.workspace = true
 # Numbers read back to the last bit
 serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2.workspace = true
 url.workspace = true
+# The clock of the browser too
+web-time.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-base64.workspace = true
-getrandom.workspace = true
-jiff.workspace = true
-sha2.workspace = true
 ureq.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 ehttp.workspace = true
+getrandom = { workspace = true, features = ["wasm_js"] }
+jiff = { workspace = true, features = ["js"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 pollster.workspace = true

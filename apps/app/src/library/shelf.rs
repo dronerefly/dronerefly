@@ -10,7 +10,6 @@ use dronerefly_library::{
     Page, PersonCount, Query, Sort, Stats, TagCount, Was,
 };
 use dronerefly_library_memory::MemoryLibrary;
-#[cfg(not(target_arch = "wasm32"))]
 use dronerefly_library_remote::{Away, KeptLibrary};
 use dronerefly_model::LogMeta;
 use egui::Vec2;
@@ -42,7 +41,6 @@ pub struct Handle {
     #[cfg(not(target_arch = "wasm32"))]
     pub on_disk: Option<OnDisk>,
     /// Itself, on a server
-    #[cfg(not(target_arch = "wasm32"))]
     pub kept: Option<KeptLibrary>,
 }
 
@@ -54,7 +52,6 @@ impl Handle {
             in_memory: None,
             #[cfg(not(target_arch = "wasm32"))]
             on_disk: None,
-            #[cfg(not(target_arch = "wasm32"))]
             kept: None,
         }
     }
@@ -66,7 +63,6 @@ impl Handle {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn on_server(kept: KeptLibrary) -> Handle {
         Handle {
             kept: Some(kept.clone()),
@@ -75,10 +71,7 @@ impl Handle {
     }
 
     pub fn is_on_server(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        return self.kept.is_some();
-        #[cfg(target_arch = "wasm32")]
-        false
+        self.kept.is_some()
     }
 
     /// Whether it gives the keychains of its encrypted logs: a server doesn't
@@ -833,16 +826,12 @@ impl Shelf {
     }
 
     /// Since when the server can't be reached
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn away(&self) -> Option<Away> {
         self.handle.kept.as_ref()?.away()
     }
 
     pub fn is_away(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        return self.away().is_some();
-        #[cfg(target_arch = "wasm32")]
-        false
+        self.away().is_some()
     }
 
     /// Nothing while the server can't be reached

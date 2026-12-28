@@ -10,28 +10,19 @@ use egui::{CornerRadius, Margin, Pos2, Rect, Sense, Stroke, Ui, UiBuilder, Vec2}
 
 use super::places::{Place, Server};
 use super::shelf::Shelf;
-use super::{Action, Libraries, LibraryView};
 #[cfg(not(target_arch = "wasm32"))]
-use super::{FolderAction, ServerAction};
+use super::FolderAction;
+use super::{Action, Libraries, LibraryView, ServerAction};
 
 /// The name of the current library, as wide as the column it is at the top of, and under it the
 /// menu of the others. `part` of the way beside the player, from 0 to 1.
 pub fn switch(libraries: &Libraries, part: f32, ui: &mut Ui) -> Option<Action> {
-    // The one in memory alone: there is no other to go to, nor to add
-    let alone = libraries.is_in_memory() && libraries.kept.places.len() == 1;
-    let sign = if alone { Sign::None } else { Sign::Menu };
-    let response = header(libraries, sign, part, ui);
-    if alone {
-        return None;
-    }
+    let response = header(libraries, Sign::Menu, part, ui);
     let mut action = None;
     let menu = egui::Popup::menu(&response).id(response.id.with("menu"));
     widgets::fitted_menu(menu, &response, false, |ui| {
         action = places(libraries, ui);
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            action = action.take().or_else(|| more(ui));
-        }
+        action = action.take().or_else(|| more(ui));
         if action.is_some() {
             ui.close();
         }
@@ -40,10 +31,18 @@ pub fn switch(libraries: &Libraries, part: f32, ui: &mut Ui) -> Option<Action> {
 }
 
 /// Under the libraries: the ways to add one, and what can be done with the current one
-#[cfg(not(target_arch = "wasm32"))]
 fn more(ui: &mut Ui) -> Option<Action> {
     separator(ui);
-    let added = widgets::roomy_submenu_row(ui, Some(Icon::Add), "Add a library", |ui| {
+    let settings = Some(Icon::Settings);
+    // Those of servers are the only ones to add
+    #[cfg(target_arch = "wasm32")]
+    let mut action = {
+        let label = "Connect to a server…";
+        let connect = widgets::roomy_menu_row(ui, Some(Icon::Cloud), label, false);
+        (connect.clicked()).then(|| ServerAction::Connect(None).into())
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut action = widgets::roomy_submenu_row(ui, Some(Icon::Add), "Add a library", |ui| {
         ui.set_width(210.0);
         let ways = [
             (Icon::Add, "New local library…", FolderAction::New.into()),
@@ -65,9 +64,8 @@ fn more(ui: &mut Ui) -> Option<Action> {
             }
         }
         chosen
-    });
-    let mut action = added.flatten();
-    let settings = Some(Icon::Settings);
+    })
+    .flatten();
     if widgets::roomy_menu_row(ui, settings, "Library settings…", false).clicked() {
         action = Some(Action::Settings);
     }
@@ -166,7 +164,6 @@ fn header(libraries: &Libraries, sign: Sign, part: f32, ui: &mut Ui) -> egui::Re
         .on_hover_text(tip)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 /// Over what the settings say of a library: which one it is, and the others in a menu
 pub fn chosen(libraries: &Libraries, ui: &mut Ui) -> Option<Action> {
     let several = libraries.kept.places.len() > 1;
@@ -248,7 +245,11 @@ fn separator(ui: &mut Ui) {
 /// The server over its libraries, with the account signed in to it
 fn heading(ui: &mut Ui, server: Option<&Server>) {
     let top = ui.cursor().top();
-    widgets::menu_heading(ui, server.map_or("This computer", |server| &server.host));
+    let here = match cfg!(target_arch = "wasm32") {
+        true => "This browser",
+        false => "This computer",
+    };
+    widgets::menu_heading(ui, server.map_or(here, |server| &server.host));
     if let Some(account) = server.and_then(|server| server.account.as_ref()) {
         let y = top + widgets::MENU_HEADING_HEIGHT - 4.0;
         let at = Pos2::new(ui.max_rect().right() - 8.0, y);
@@ -276,7 +277,6 @@ fn icon(libraries: &Libraries) -> Icon {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 /// The name of the library, `width` wide or as wide as it needs, that opens a menu
 fn name(libraries: &Libraries, width: f32, menu: bool, ui: &mut Ui) -> egui::Response {
     const CHEVRON: f32 = 7.0;
@@ -413,7 +413,6 @@ pub fn title_button(libraries: &Libraries, part: f32, ui: &mut Ui) -> Option<Act
 }
 
 /// The height of the name of the library in the settings
-#[cfg(not(target_arch = "wasm32"))]
 const SWITCH: f32 = 32.0;
 
 /// The height of the library over its flights

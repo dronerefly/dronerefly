@@ -1374,6 +1374,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "web-time",
  "winit",
 ]
 
@@ -1583,6 +1584,7 @@ dependencies = [
  "tempfile",
  "ureq",
  "url",
+ "web-time",
 ]
 
 [[package]]

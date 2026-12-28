@@ -115,6 +115,24 @@ impl Libraries {
             .collect()
     }
 
+    /// Takes a library off the list, and opens another one if it was the current one, new when there
+    /// is no other. Gives its name.
+    pub(super) fn take_off(&mut self, index: usize) -> String {
+        let name = self.kept.places.remove(index).name;
+        self.asked.push(Asked::Save);
+        if self.kept.places.is_empty() {
+            self.kept.current = 0;
+            #[cfg(not(target_arch = "wasm32"))]
+            self.create(super::on_disk::FIRST, None);
+        } else if index == self.kept.current {
+            self.kept.current = 0;
+            self.open(false, None);
+        } else if index < self.kept.current {
+            self.kept.current -= 1;
+        }
+        name
+    }
+
     /// Asks where logs are to go, as the current library doesn't take them
     pub fn ask_where(&mut self, why: Why) {
         if self.elsewhere.is_some() {

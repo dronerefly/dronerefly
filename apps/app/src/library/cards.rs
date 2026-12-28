@@ -37,7 +37,6 @@ pub fn ui(libraries: &mut Libraries, ctx: &egui::Context) -> Vec<Action> {
     confirm(libraries, ctx);
     clash(libraries, ctx);
     elsewhere(libraries, ctx);
-    #[cfg(not(target_arch = "wasm32"))]
     super::added::ui(libraries, ctx);
     actions
 }
