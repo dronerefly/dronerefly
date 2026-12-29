@@ -1,5 +1,5 @@
 //! What lies over the map: the battery, the status of the aircraft, its figures, its attitude,
-//! and the buttons that move the view. On dark glass in both themes, as the land is.
+//! and the buttons that move the view. On glass, light or dark as the theme.
 
 use std::f32::consts::{PI, TAU};
 use std::rc::Rc;
@@ -15,15 +15,17 @@ use nsh_core::prelude::*;
 
 use super::{Map, scene::Scene};
 use crate::icons::{self, icon};
-use crate::look::{MONO, hint, small};
+use crate::look::{MONO, hint, line, on, small};
 use crate::panels::{painted, rect, segment};
 use crate::player::Player;
 use crate::settings::{settings, units};
 
-const WHITE: u32 = 0xf4f5f7;
-const RED: u32 = 0xff6166;
-const AMBER: u32 = 0xffb93d;
-const GREEN: u32 = 0x5ccf86;
+const INK: AdaptiveColor = AdaptiveColor::rgb(0x16181d, 0xf4f5f7);
+const RED: AdaptiveColor = AdaptiveColor::rgb(0xd63a37, 0xff6166);
+const AMBER: AdaptiveColor = AdaptiveColor::rgb(0xd08a10, 0xffb93d);
+const GREEN: AdaptiveColor = AdaptiveColor::rgb(0x1f9d60, 0x5ccf86);
+/// Of the home point, as on the land
+const HOME: u32 = 0xffb93d;
 
 /// What can be shown over the map, or left out
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,8 +80,16 @@ impl Over {
     }
 }
 
-fn ink(opacity: f32) -> Hsla {
-    rgb(WHITE).to_hsla().opacity(opacity)
+fn ink(opacity: f32) -> AdaptiveColor {
+    INK.opacity(opacity)
+}
+
+/// What the glass is made of
+fn pane() -> AdaptiveColor {
+    AdaptiveColor::new(
+        rgb(0xfbfbfc).to_hsla().opacity(0.82),
+        rgb(0x101216).to_hsla().opacity(0.74),
+    )
 }
 
 fn hsla([r, g, b]: [u8; 3]) -> Hsla {
@@ -90,11 +100,11 @@ fn glass() -> View {
     view()
         .absolute()
         .rounded(px(7.0))
-        .bg(rgb(0x101216).to_hsla().opacity(0.74))
+        .bg(pane())
         .backdrop_blur(px(12.0))
         .border_1()
-        .border_color(rgb(0xffffff).to_hsla().opacity(0.09))
-        .text_color(rgb(WHITE))
+        .border_color(line())
+        .text_color(INK)
 }
 
 const fn battery(channel: BatteryChannel) -> Channel {
@@ -125,7 +135,7 @@ pub fn over(map: &Rc<Map>) -> View {
         Some((Over::Figures, figures(player))),
         has(player, Channel::Attitude(Angle::Roll)).then(|| (Over::Attitude, attitude(player))),
         has(player, stick).then(|| (Over::Sticks, sticks(player))),
-        has(player, Channel::Gimbal(Angle::Pitch)).then(|| (Over::Gimbal, gimbal(player))),
+        has(player, Channel::Gimbal(Angle::Pitch)).then(|| (Over::Gimbal, gimbal(map))),
         Some((Over::Legend, legend(map))),
     ]
     .into_iter()
@@ -162,9 +172,7 @@ fn charge(player: &Rc<Player>) -> View {
     let bar = painted(move |w, h| {
         let x = |v: f64| w * (v / 100.0).clamp(0.0, 1.0) as f32;
         let y = h / 2.0;
-        let mut p = Painter::new()
-            .line_width(5.0)
-            .stroke_color(rgb(0xffffff).to_hsla().opacity(0.2));
+        let mut p = Painter::new().line_width(5.0).stroke_color(color(ink(0.2)));
         p = segment(p, [0.0, y], [w, y]);
         let Some(charge) = now(level) else { return p };
         let set = |channel| now(battery(channel)).filter(|v| *v > 0.0);
@@ -179,21 +187,21 @@ fn charge(player: &Rc<Player>) -> View {
         ] {
             let to = to.min(charge);
             if to > from {
-                p = p.stroke_color(rgb(ink).to_hsla());
+                p = p.stroke_color(color(ink));
                 p = segment(p, [x(from), y], [x(to), y]);
             }
         }
         for (at, ink) in [(critical, RED), (low, AMBER)] {
             if at > 0.0 {
                 p = p
-                    .fill_color(rgb(ink).to_hsla())
+                    .fill_color(color(ink))
                     .fill_rect(x(at) - 1.0, y - 6.0, 2.0, 12.0);
             }
         }
         if let Some(home) = set(BatteryChannel::ReturnCharge) {
             p = home_mark(p, x(home), y, 7.5);
         }
-        p.fill_color(rgb(0xffffff).to_hsla())
+        p.fill_color(color(INK))
             .fill_rect(x(charge) - 1.5, y - 7.0, 3.0, 14.0)
     });
     view()
@@ -206,25 +214,25 @@ fn charge(player: &Rc<Player>) -> View {
         .items_center()
         .gap(px(9.0))
         .px(px(12.0))
-        .bg(rgb(0x101216).to_hsla().opacity(0.74))
+        .bg(pane())
         .backdrop_blur(px(12.0))
-        .text_color(rgb(WHITE))
+        .text_color(INK)
         .child(view().flex_1().h_full().child(bar))
-        .child(mono_white(text_of))
-        .child(mono_white(left).text_color(ink(0.7)))
+        .child(figure(text_of))
+        .child(figure(left).text_color(ink(0.7)))
 }
 
-fn mono_white(content: impl IntoReactive<SharedString>) -> Text {
+fn figure(content: impl IntoReactive<SharedString>) -> Text {
     text(content)
         .font_family(MONO)
         .text_size(px(12.0))
         .number_of_lines(1u32)
-        .text_color(rgb(WHITE))
+        .text_color(INK)
 }
 
 /// The home point, as the map marks it
 fn home_mark(p: Painter, x: f32, y: f32, radius: f32) -> Painter {
-    p.fill_color(rgb(AMBER).to_hsla())
+    p.fill_color(rgb(HOME).to_hsla())
         .begin_path()
         .arc(x, y, radius, 0.0, TAU)
         .fill()
@@ -241,7 +249,7 @@ fn bars(level: impl Fn() -> f64 + 'static) -> View {
         let lit = (level() * 5.0).ceil() as usize;
         (0..5).fold(Painter::new(), |p, index| {
             let tall = 4.0 + index as f32 * 2.0;
-            p.fill_color(ink(if index < lit { 0.95 } else { 0.28 }))
+            p.fill_color(color(ink(if index < lit { 0.95 } else { 0.28 })))
                 .fill_rect(index as f32 * 4.0, h - tall, 3.0, tall)
         })
     }))
@@ -267,7 +275,7 @@ fn status(player: &Rc<Player>) -> View {
                 .child(view().size(px(8.0)).rounded(px(4.0)).bg(dot))
                 .child(
                     small(move || mode.get().map_or("No mode".to_owned(), |(label, _)| label))
-                        .text_color(rgb(WHITE))
+                        .text_color(INK)
                         .font_weight(FontWeight::MEDIUM),
                 ),
         );
@@ -281,8 +289,8 @@ fn status(player: &Rc<Player>) -> View {
         parts.push(
             part()
                 .style_when(move || since.get().is_none(), |s| s.hidden())
-                .child(view().size(px(8.0)).rounded(px(4.0)).bg(rgb(RED)))
-                .child(mono_white(move || since.get().unwrap_or_default()).text_color(rgb(RED))),
+                .child(view().size(px(8.0)).rounded(px(4.0)).bg(RED))
+                .child(figure(move || since.get().unwrap_or_default()).text_color(RED)),
         );
     }
     if has(player, Channel::GnssSatellites) {
@@ -291,7 +299,7 @@ fn status(player: &Rc<Player>) -> View {
         parts.push(
             part()
                 .child(name("GPS"))
-                .child(mono_white(move || {
+                .child(figure(move || {
                     count.get().map_or("–".to_owned(), |v| format!("{v:.0}"))
                 }))
                 .child(bars(move || {
@@ -337,15 +345,15 @@ fn buttons(map: &Rc<Map>) -> View {
             .size(px(30.0))
             .items_center()
             .justify_center()
-            .hover(|s| s.bg(rgb(0xffffff).to_hsla().opacity(0.12)))
+            .hover(|s| s.bg(on()))
             .label(name)
             .tooltip(hint(name))
     };
     let single = || glass().relative().overflow_hidden();
-    let sign = |path| icon(path).size(px(15.0)).text_color(rgb(WHITE));
+    let sign = |path| icon(path).size(px(15.0)).text_color(INK);
     let compass = painted(move |w, h| {
-        let half = |p: Painter, ink: u32, up: f32| {
-            p.fill_color(rgb(ink).to_hsla())
+        let half = |p: Painter, ink: AdaptiveColor, up: f32| {
+            p.fill_color(color(ink))
                 .begin_path()
                 .move_to(-3.6, 0.0)
                 .line_to(0.0, up)
@@ -356,7 +364,7 @@ fn buttons(map: &Rc<Map>) -> View {
         let p = Painter::new()
             .translate(w / 2.0, h / 2.0)
             .rotate(Radians(-heading.get()));
-        half(half(p, RED, -10.0), WHITE, 10.0)
+        half(half(p, RED, -10.0), INK, 10.0)
     });
     view()
         .absolute()
@@ -389,7 +397,7 @@ fn buttons(map: &Rc<Map>) -> View {
                 button("2D or 3D").on_press(act(Scene::toggle_flat)).child(
                     small(move || SharedString::from(if flat.get() { "3D" } else { "2D" }))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(WHITE)),
+                        .text_color(INK),
                 ),
             ),
         )
@@ -460,7 +468,7 @@ fn cells(player: &Rc<Player>) -> Vec<View> {
                         .flex_row()
                         .items_baseline()
                         .gap(px(1.0))
-                        .child(mono_white(move || now.get()).text_size(px(14.0)))
+                        .child(figure(move || now.get()).text_size(px(14.0)))
                         .child(
                             text(move || SharedString::from(units().channel_unit(channel)))
                                 .text_size(px(10.5))
@@ -491,7 +499,7 @@ fn attitude(player: &Rc<Player>) -> View {
             let (disc, ring) = (28.0, 34.0);
             let mut p = Painter::new()
                 .translate(w / 2.0, h / 2.0)
-                .fill_color(rgb(0x101216).to_hsla().opacity(0.74))
+                .fill_color(color(pane()))
                 .begin_path()
                 .arc(0.0, 0.0, 40.0, 0.0, TAU)
                 .fill()
@@ -506,16 +514,16 @@ fn attitude(player: &Rc<Player>) -> View {
                 .fill_rect(-60.0, -60.0, 120.0, 60.0 + horizon)
                 .fill_color(rgb(0x6d5236).to_hsla().opacity(0.55))
                 .fill_rect(-60.0, horizon, 120.0, 60.0)
-                .stroke_color(ink(0.9))
+                .stroke_color(color(ink(0.9)))
                 .line_width(1.0);
             p = segment(p, [-60.0, horizon], [60.0, horizon])
                 .restore()
-                .stroke_color(rgb(RED).to_hsla())
+                .stroke_color(color(RED))
                 .line_width(2.0)
                 .line_cap(LineCap::Round);
             p = segment(p, [-13.0, 0.0], [-4.0, 0.0]);
             p = segment(p, [4.0, 0.0], [13.0, 0.0])
-                .stroke_color(ink(0.45))
+                .stroke_color(color(ink(0.45)))
                 .line_width(1.0);
             // Around, turning as it does: ahead is up
             for index in 0..12 {
@@ -524,7 +532,7 @@ fn attitude(player: &Rc<Player>) -> View {
             }
             let (sin, cos) = (-yaw).sin_cos();
             p = p
-                .fill_color(rgb(WHITE).to_hsla())
+                .fill_color(color(INK))
                 .font("600 10px Inter, sans-serif")
                 .text_align(CanvasTextAlign::Center)
                 .text_baseline(CanvasTextBaseline::Middle)
@@ -583,14 +591,14 @@ fn sticks(player: &Rc<Player>) -> View {
                     y - up.clamp(-1.0, 1.0) * 19.0,
                 ];
                 let p = p
-                    .fill_color(rgb(0x101216).to_hsla().opacity(0.74))
+                    .fill_color(color(pane()))
                     .begin_path()
                     .arc(x, y, 26.0, 0.0, TAU)
                     .fill()
-                    .stroke_color(ink(0.8))
+                    .stroke_color(color(ink(0.8)))
                     .line_width(1.5);
                 segment(p, [x, y], to)
-                    .fill_color(rgb(0xffffff).to_hsla())
+                    .fill_color(color(INK))
                     .begin_path()
                     .arc(to[0], to[1], 5.5, 0.0, TAU)
                     .fill()
@@ -599,8 +607,8 @@ fn sticks(player: &Rc<Player>) -> View {
 }
 
 /// How far the camera looks down, on a scale
-fn gimbal(player: &Rc<Player>) -> View {
-    let of = player.clone();
+fn gimbal(map: &Rc<Map>) -> View {
+    let (of, chosen) = (map.player.clone(), map.chosen);
     view()
         .absolute()
         .right(px(48.0))
@@ -612,7 +620,10 @@ fn gimbal(player: &Rc<Player>) -> View {
             let (top, bottom, x) = (10.0, h - 10.0, w - 12.0);
             // From 30° up to straight down
             let y = |degrees: f32| top + (bottom - top) * ((30.0 - degrees) / 120.0);
-            let mut p = Painter::new().stroke_color(ink(0.8)).line_width(1.5);
+            let bare = chosen.ink();
+            let mut p = Painter::new()
+                .stroke_color(bare.opacity(0.8))
+                .line_width(1.5);
             for index in 0..=12 {
                 let long = if index % 3 == 0 { 7.0 } else { 4.0 };
                 let at = y(30.0 - index as f32 * 10.0);
@@ -622,15 +633,15 @@ fn gimbal(player: &Rc<Player>) -> View {
                 return p;
             };
             let at = y((pitch as f32).clamp(-90.0, 30.0));
-            p.fill_color(rgb(0xffffff).to_hsla())
+            p.fill_color(bare)
                 .begin_path()
                 .arc(x, at, 6.0, 0.0, TAU)
                 .fill()
-                .fill_color(rgb(0x101216).to_hsla().opacity(0.74))
+                .fill_color(color(pane()))
                 .begin_path()
                 .round_rect(rect(8.0, at - 9.0, 34.0, 18.0), px(5.0))
                 .fill()
-                .fill_color(rgb(WHITE).to_hsla())
+                .fill_color(color(INK))
                 .font("11px 'Geist Mono', monospace")
                 .text_align(CanvasTextAlign::Center)
                 .text_baseline(CanvasTextBaseline::Middle)
@@ -675,10 +686,9 @@ fn legend(map: &Rc<Map>) -> View {
                 .fill_rect(index as f32 * part, h / 2.0 - 2.5, part + 0.5, 5.0)
         });
         match level.get() {
-            Some(level) => {
-                p.fill_color(rgb(0xffffff).to_hsla())
-                    .fill_rect(w * level - 1.0, 0.0, 2.5, h)
-            }
+            Some(level) => p
+                .fill_color(color(INK))
+                .fill_rect(w * level - 1.0, 0.0, 2.5, h),
             None => p,
         }
     });
@@ -703,8 +713,8 @@ fn legend(map: &Rc<Map>) -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
-                .child(mono_white(end(false)).text_size(px(10.0)))
+                .child(figure(end(false)).text_size(px(10.0)))
                 .child(view().flex_1().h(px(11.0)).child(bar))
-                .child(mono_white(end(true)).text_size(px(10.0))),
+                .child(figure(end(true)).text_size(px(10.0))),
         )
 }

@@ -64,6 +64,15 @@ impl Chosen {
         }
     }
 
+    /// Of what is right on the land, without glass: a photo is dark in both themes, the map drawn
+    /// is as the theme
+    fn ink(&self) -> Hsla {
+        match self.drawn.get() && !dark() {
+            true => rgb(0x16181d).to_hsla(),
+            false => rgb(0xffffff).to_hsla(),
+        }
+    }
+
     fn shows(&self, over: Over) -> bool {
         self.over.with(|shown| shown.contains(&over))
     }
@@ -220,7 +229,7 @@ fn drag_with(keys: &nsh_core::keymap::Modifiers) -> Drag {
 }
 
 pub fn map(map: &Rc<Map>) -> View {
-    let credits = map.credits;
+    let (credits, chosen) = (map.credits, map.chosen);
     view()
         .flex_1()
         .overflow_hidden()
@@ -235,7 +244,7 @@ pub fn map(map: &Rc<Map>) -> View {
                 .number_of_lines(1u32)
                 .text_size(px(10.0))
                 .line_height(px(13.0))
-                .text_color(rgb(0xffffff).opacity(0.8)),
+                .text_color(move || chosen.ink().opacity(0.8)),
         )
 }
 
