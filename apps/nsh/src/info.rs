@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use dronerefly_library::{Edit, Equipment, EquipmentKind, Fields, Form, TagEdit};
+use dronerefly_library::{Edit, EquipmentKind, Fields, Form, TagEdit};
 use nsh_core::element::input;
 use nsh_core::prelude::*;
 
@@ -21,7 +21,7 @@ use crate::opening::More;
 use crate::panels::details::titled;
 use crate::preferences::weight;
 use crate::selection::Chosen;
-use crate::settings::{hides_serials, settings};
+use crate::settings::settings;
 use crate::shelf::Change;
 
 /// A note is kept once nothing was typed for that long, or when it is left
@@ -68,64 +68,26 @@ pub fn told(tabs: &Tabs, which: impl Fn() -> Option<usize> + 'static) -> Told {
     })
 }
 
-/// What the user writes about a flight, over the window: its tags and its note, then the names of
-/// what flew
-pub fn card(tabs: &Rc<Tabs>, told: Told, open: Signal<bool>) -> View {
-    // Made again for another flight, not for each change of this one, which may be typed here
-    let which = computed(move || {
-        told.with(|told| {
-            let (entry, ours) = told.as_ref()?;
-            Some((entry.id, *ours))
-        })
-    });
+/// The note of a flight, over the window
+pub fn note_card(tabs: &Rc<Tabs>, told: Told, open: Signal<bool>) -> View {
+    // Made again for another flight, not for each change of this one, which is typed here
+    let which = computed(move || told.with(|told| Some(told.as_ref()?.0.id)));
     on_key("escape", move |_| open.set(false));
     let tabs = tabs.clone();
     view()
         .test_id("info")
-        .w(px(320.0))
-        .max_h(px(460.0))
+        .w(px(300.0))
+        .p(px(8.0))
         .child(dynamic(move || {
-            let (_, ours) = which.get()?;
-            Some(untracked(|| about(&tabs, told, ours, open)).into_element())
-        }))
-}
-
-fn about(tabs: &Rc<Tabs>, told: Told, ours: bool, open: Signal<bool>) -> View {
-    let Some((entry, _)) = told.get_untracked() else {
-        return view();
-    };
-    let edits = ours && tabs.shelf.edits.get();
-    let (equipment, names) = (tabs.shelf.equipment, tabs.shelf.names);
-    // Else it is the title
-    let place = entry.row.place.clone().filter(|_| entry.row.name.is_some());
-    let mut content = view()
-        .p(px(12.0))
-        .child(small(flown(&entry)))
-        .children(place.map(small))
-        .child(tags(tabs, told, edits).mt(px(10.0)));
-    content = match edits {
-        true => {
+            which.get()?;
+            let entry = entry_of(told)?;
             let left = move |_: String, escaped: bool| {
                 if escaped {
                     open.set(false);
                 }
             };
-            content.child(note(tabs, &entry, told, left).mt(px(10.0)))
-        }
-        false => {
-            let notes = entry.row.notes.clone();
-            content.children(notes.map(|notes| text(notes).mt(px(10.0))))
-        }
-    };
-    // The same after another look at the library: a name may be typed
-    let all = computed(move || equipment.get());
-    let tabs = tabs.clone();
-    content = content.child(dynamic(move || {
-        facts(&tabs, &entry, &all.get(), ours && names.get())
-    }));
-    view()
-        .flex_shrink_1()
-        .child(scroll().flex_shrink_1().child(content))
+            Some(untracked(|| note(&tabs, &entry, told, left)))
+        }))
 }
 
 /// What the library adds to the details of an open flight, each in the section it is about
@@ -334,17 +296,6 @@ pub fn color_in_common(of: &[Rc<Entry>]) -> Option<u32> {
     of.iter()
         .all(|entry| color_of(entry) == Some(first))
         .then_some(first)
-}
-
-/// `18 December 2026 at 14:05, Phantom 4 Pro`
-fn flown(entry: &Entry) -> String {
-    let start = entry.start("%-d %B %Y at %H:%M");
-    let start = start.unwrap_or("No date".to_owned());
-    [Some(start), entry.row.aircraft.model.clone()]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// The colors to choose from. The one they have now has a cross, and a press on it takes it off.
@@ -706,15 +657,7 @@ fn note(
         .text_color(INK)
 }
 
-fn section() -> View {
-    view()
-        .mt(px(14.0))
-        .pt(px(12.0))
-        .border_t_1()
-        .border_color(line())
-}
-
-/// A line of the card: what it is about, then what is known
+/// A line of the details: what it is about, then what is known
 fn fact(name: &'static str, value: impl IntoElement) -> View {
     view()
         .flex_row()
@@ -727,63 +670,6 @@ fn fact(name: &'static str, value: impl IntoElement) -> View {
 
 fn known(value: String) -> Text {
     text(value).flex_1().text_right().number_of_lines(1u32)
-}
-
-fn facts(tabs: &Rc<Tabs>, entry: &Rc<Entry>, all: &[Equipment], names: bool) -> View {
-    let (row, hidden) = (&entry.row, hides_serials());
-    let mut lines = Vec::new();
-    let mut named = |what, kind, serial: Option<&String>, shown: Option<String>, more| {
-        let Some(shown) = [shown, more]
-            .into_iter()
-            .flatten()
-            .reduce(|name, more| format!("{name}, {more}"))
-        else {
-            return;
-        };
-        // Known by its serial, which some logs leave out
-        let line = match serial.filter(|_| names) {
-            Some(serial) => {
-                let own = equipment::find(all, kind, serial).and_then(|one| one.name.clone());
-                nameable(
-                    tabs,
-                    entry,
-                    kind,
-                    serial,
-                    Some(shown),
-                    own.unwrap_or_default(),
-                )
-            }
-            None => known(shown).into_element(),
-        };
-        lines.push(fact(what, line));
-    };
-    let (kind, model) = (EquipmentKind::Aircraft, row.aircraft.model.as_deref());
-    let serial = row.aircraft.serial.as_ref();
-    let name = equipment::called(all, kind, serial.map(String::as_str), model, hidden);
-    // Beside the name the user gave, the model
-    let more = model.filter(|model| name.as_ref().is_some_and(|name| !name.starts_with(model)));
-    let more = more.map(str::to_owned);
-    named("Aircraft", kind, serial, name, more);
-    for battery in &row.batteries {
-        let (kind, serial) = (EquipmentKind::Battery, battery.serial.as_ref());
-        let name = equipment::called(all, kind, serial.map(String::as_str), None, hidden);
-        let cycles = battery.cycles.map(|cycles| match cycles {
-            1 => "1 cycle".to_owned(),
-            cycles => format!("{cycles} cycles"),
-        });
-        named("Battery", kind, serial, name, cycles);
-    }
-    let warnings = row.warnings.filter(|count| *count > 0);
-    let others = [
-        ("Alerts", warnings.map(|count| count.to_string())),
-        ("File", row.files.first().and_then(|file| file.name.clone())),
-    ];
-    let others = others.into_iter();
-    lines.extend(others.filter_map(|(name, value)| Some(fact(name, known(value?)))));
-    match lines.is_empty() {
-        true => view(),
-        false => section().mt(px(4.0)).children(lines),
-    }
 }
 
 /// An aircraft or a battery, whose name a press changes for all its flights

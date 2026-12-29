@@ -9,7 +9,7 @@ use crate::app::Tabs;
 use crate::export;
 use crate::flights::Entry;
 use crate::icons;
-use crate::info::{card, color_in_common, colors, finder, paint, told};
+use crate::info::{color_in_common, colors, finder, note_card, paint, told};
 use crate::menu::{Row, floating, menu_at};
 
 /// What is written in place of the menu
@@ -87,7 +87,7 @@ pub fn layer(tabs: &Rc<Tabs>) -> View {
         });
         let content = untracked(|| match which {
             Writing::Tags => finder(&tabs, of, open),
-            Writing::Note => card(&tabs, one, open),
+            Writing::Note => note_card(&tabs, one, open),
         });
         let written = overlay()
             .anchor_point(move || at.get())
