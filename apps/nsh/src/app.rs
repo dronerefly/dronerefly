@@ -28,6 +28,8 @@ use crate::preferences::{self, Page};
 use crate::settings;
 use crate::shelf::{Change, Shelf, State};
 use crate::start::start;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::upkeep::{self, Upkeep};
 
 const BAR: f32 = 40.0;
 
@@ -40,6 +42,8 @@ pub struct Tabs {
     pub shelf: Rc<Shelf>,
     #[cfg(not(target_arch = "wasm32"))]
     pub libraries: Libraries,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub upkeep: Upkeep,
     /// The flight asked for last, while it is read
     asked: Cell<Option<usize>>,
     pub open: Signal<Vec<Rc<Opened>>>,
@@ -333,6 +337,8 @@ pub fn App() -> impl IntoElement {
         shelf: Shelf::new(),
         #[cfg(not(target_arch = "wasm32"))]
         libraries: Libraries::new(),
+        #[cfg(not(target_arch = "wasm32"))]
+        upkeep: Upkeep::new(),
         asked: Cell::new(None),
         open: signal(Vec::new()),
         shown: signal(None),
@@ -410,8 +416,9 @@ fn content(tabs: &Rc<Tabs>) -> View {
                     info(tabs).style_when(move || !informs.get() || trash.get(), |s| s.hidden()),
                 ),
         )
-        .child(opening::layer(tabs))
         .child(dialogs.layer())
+        // What is told is seen over the settings too
+        .child(opening::layer(tabs))
 }
 
 fn keys(tabs: &Rc<Tabs>) {
@@ -559,6 +566,11 @@ fn bar(tabs: &Rc<Tabs>) -> View {
         .child(text("Overview").text_color(look::ink_2()));
     let progress = opening::progress(tabs);
     let exporting = export::progress(tabs);
+    #[cfg(not(target_arch = "wasm32"))]
+    let exporting = view()
+        .flex_row()
+        .child(exporting)
+        .child(upkeep::progress(tabs));
     let about = told_about(tabs);
     let noted = move || {
         about.with(|about| {
@@ -1241,6 +1253,118 @@ mod tests {
         app.wait_for("Work can't be found").unwrap();
         app.press("label:Locate the folder").unwrap();
         app.wait_for("id:list >> label:v11_spark").unwrap();
+    }
+
+    #[test]
+    fn a_library_is_checked_copied_and_moved() {
+        let (data, disk) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v11_spark.txt"]);
+        app.wait_for("Flight states").unwrap();
+        settings_of(&mut app, "My flights");
+        app.press("label:Check").unwrap();
+        app.wait_for("All the files are there, and whole.").unwrap();
+        app.on_open_dialog(vec![disk.path().to_owned()]).unwrap();
+        app.press("label:Save a copy").unwrap();
+        let copy = disk.path().join("My flights");
+        app.wait_for(&format!("Copied to {}", copy.display()))
+            .unwrap();
+        assert!(copy.join("library.db").exists());
+
+        app.press("label:Move").unwrap();
+        // The name is taken by the copy
+        let there = disk.path().join("My flights 2");
+        app.wait_for(&format!("Moved to {}", there.display()))
+            .unwrap();
+        assert!(there.join("library.db").exists());
+        assert!(!data.path().join("libraries/My flights").exists());
+        app.wait_for("id:list >> label:v11_spark").unwrap();
+        // Its tab is still that of the flight listed
+        open_row(&mut app, "v11_spark");
+        app.wait_for("Flight states").unwrap();
+        app.wait_for_gone("text:v11_spark >> nth=2", WAIT).unwrap();
+        drop(app);
+        let mut app = start(Some(data.path()));
+        app.wait_for("id:list >> label:v11_spark").unwrap();
+    }
+
+    #[test]
+    fn a_copy_stopped_leaves_nothing() {
+        let (data, disk) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        // Enough of them for the copy to be stopped before its end
+        let logs = data.path().join("libraries/My flights/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        for number in 0..3000 {
+            std::fs::write(logs.join(format!("{number}.txt")), "log").unwrap();
+        }
+        settings_of(&mut app, "My flights");
+        app.wait_for("label:Save a copy").unwrap();
+        app.on_open_dialog(vec![disk.path().to_owned()]).unwrap();
+        app.press("label:Save a copy").unwrap();
+        app.wait_for("label:Stop").unwrap();
+        app.press("label:Stop").unwrap();
+        app.wait_for("Copy stopped, nothing is kept of it").unwrap();
+        assert!(!disk.path().join("My flights").exists());
+        app.wait_for("label:Save a copy").unwrap();
+    }
+
+    #[test]
+    fn a_log_that_is_missing_is_told_and_comes_back() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v11_spark.txt", "v11_mavic2.txt"]);
+        app.wait_for("2 flights added").unwrap();
+        let logs = data.path().join("libraries/My flights/logs");
+        let mut found = vec![logs.clone()];
+        while let Some(path) = found.pop() {
+            if path.is_dir() {
+                found.extend(
+                    std::fs::read_dir(path)
+                        .unwrap()
+                        .map(|at| at.unwrap().path()),
+                );
+            } else if path.to_string_lossy().contains("spark") {
+                std::fs::remove_file(path).unwrap();
+            }
+        }
+        std::fs::copy(fixture("v8.txt"), logs.join("found.txt")).unwrap();
+        settings_of(&mut app, "My flights");
+        app.press("label:Check").unwrap();
+        app.wait_for("1 file is missing").unwrap();
+        app.wait_for("1 file of its folder is no flight of the library.")
+            .unwrap();
+        app.press("label:Add them").unwrap();
+        app.wait_for("1 flight added").unwrap();
+        app.press("label:Close the settings").unwrap();
+        add(&mut app, &["v11_spark.txt"]);
+        settings_of(&mut app, "My flights");
+        app.press("label:Check").unwrap();
+        app.wait_for("All the files are there, and whole.").unwrap();
+    }
+
+    #[test]
+    fn a_damaged_library_is_repaired_from_its_logs() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v11_spark.txt", "v11_mavic2.txt"]);
+        app.wait_for("2 flights added").unwrap();
+        drop(app);
+        let folder = data.path().join("libraries/My flights");
+        std::fs::write(folder.join("library.db"), "no database").unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("The database of My flights is damaged")
+            .unwrap();
+        app.press("label:Repair the library").unwrap();
+        app.wait_for("id:list >> label:v11_spark").unwrap();
+        app.wait_for("id:list >> label:v11_mavic2").unwrap();
+        let kept = std::fs::read_dir(&folder).unwrap();
+        let mut names = kept.map(|at| at.unwrap().file_name().into_string().unwrap());
+        assert!(names.any(|name| name.starts_with("library-damaged-")));
     }
 
     #[test]

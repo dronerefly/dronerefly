@@ -170,6 +170,12 @@ pub fn backup_days(root: &Path) -> Result<Vec<jiff::civil::Date>> {
     Ok(backups.into_iter().map(|(day, _)| day).collect())
 }
 
+/// Whether a folder has the database of a library: without it, a library in it is damaged, or the rest
+/// of a copy that didn't end
+pub fn has_database(folder: &Path) -> bool {
+    folder.join(DATABASE).exists()
+}
+
 /// Whether a folder holds a library, damaged or not
 pub fn is_library(folder: &Path) -> bool {
     [DATABASE, "backups"]

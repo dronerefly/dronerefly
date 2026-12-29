@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use dronerefly_library_local::is_library;
+use dronerefly_library_local::{has_database, is_library};
 use nsh_core::element::{blocking, input};
 use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
@@ -32,6 +32,29 @@ pub struct Place {
     /// As it was called when it was last open
     pub name: String,
     pub path: PathBuf,
+    /// Where it was being moved when the app stopped: it is whole in one or the other
+    #[serde(default)]
+    moving_to: Option<PathBuf>,
+}
+
+impl Place {
+    fn new(name: String, path: PathBuf) -> Place {
+        Place {
+            name,
+            path,
+            moving_to: None,
+        }
+    }
+
+    /// Where it is, if the app stopped while it moved
+    fn settle(&mut self) {
+        if let Some(to) = self.moving_to.take()
+            && !has_database(&self.path)
+            && has_database(&to)
+        {
+            self.path = to;
+        }
+    }
 }
 
 /// As it is kept from one start to the next
@@ -52,7 +75,14 @@ pub struct Libraries {
 impl Libraries {
     pub fn new() -> Libraries {
         let read = |json: String| serde_json::from_str::<Kept>(&json).ok();
-        let kept = Storage::get_item(NAME).and_then(read).unwrap_or_default();
+        let mut kept = Storage::get_item(NAME).and_then(read).unwrap_or_default();
+        for place in &mut kept.places {
+            let shown = kept.current == place.path;
+            place.settle();
+            if shown {
+                kept.current.clone_from(&place.path);
+            }
+        }
         Libraries {
             places: signal(kept.places),
             current: signal(kept.current),
@@ -62,6 +92,27 @@ impl Libraries {
     pub fn place(&self, path: &Path) -> Option<Place> {
         let place = |places: &Vec<Place>| places.iter().find(|place| place.path == path).cloned();
         self.places.with_untracked(place)
+    }
+
+    /// Keeps where a library goes, until it is there
+    pub fn set_moving(&self, path: &Path, to: Option<PathBuf>) {
+        self.places.update(|places| {
+            if let Some(place) = places.iter_mut().find(|place| place.path == path) {
+                place.moving_to = to;
+            }
+        });
+    }
+
+    /// A library is in another folder
+    pub fn moved(&self, from: &Path, to: &Path) {
+        self.places.update(|places| {
+            if let Some(place) = places.iter_mut().find(|place| place.path == from) {
+                to.clone_into(&mut place.path);
+            }
+        });
+        if self.current.get_untracked() == from {
+            self.current.set(to.to_owned());
+        }
     }
 
     pub fn has(&self, path: &Path) -> bool {
@@ -90,10 +141,7 @@ pub fn start(tabs: &Rc<Tabs>) {
         places.set(found_in(&own));
     }
     if places.with_untracked(Vec::is_empty) {
-        places.set(vec![Place {
-            name: FIRST.to_owned(),
-            path: own.join(FIRST),
-        }]);
+        places.set(vec![Place::new(FIRST.to_owned(), own.join(FIRST))]);
     }
     if !tabs.libraries.has(&current.get_untracked()) {
         current.set(places.with_untracked(|places| places[0].path.clone()));
@@ -133,10 +181,7 @@ fn found_in(folder: &Path) -> Vec<Place> {
     let mut paths: Vec<PathBuf> = entries.map(|entry| entry.path()).collect();
     paths.retain(|path| is_library(path));
     paths.sort();
-    let place = |path: PathBuf| Place {
-        name: name_of(&path),
-        path,
-    };
+    let place = |path: PathBuf| Place::new(name_of(&path), path);
     paths.into_iter().map(place).collect()
 }
 
@@ -148,9 +193,14 @@ fn name_of(folder: &Path) -> String {
 /// Opens the current library
 fn show(tabs: &Rc<Tabs>, create: bool, take: bool) {
     let path = tabs.libraries.current.get_untracked();
-    let Some(Place { name, path }) = tabs.libraries.place(&path) else {
+    let Some(Place { name, path, .. }) = tabs.libraries.place(&path) else {
         return;
     };
+    // It opens at the end of what is done to it
+    if tabs.upkeep.holds(&path) {
+        tabs.shelf.leave();
+        return tabs.shelf.name.set(name);
+    }
     tabs.shelf.open(Wanted {
         root: path,
         name,
@@ -162,6 +212,13 @@ fn show(tabs: &Rc<Tabs>, create: bool, take: bool) {
 /// Tries again to open the current library, `take` though another computer has it
 pub fn again(tabs: &Rc<Tabs>, take: bool) {
     show(tabs, false, take);
+}
+
+/// Opens a library that was worked on, if it is still the current one
+pub fn reopen(tabs: &Rc<Tabs>, path: &Path) {
+    if tabs.libraries.current.get_untracked() == path {
+        again(tabs, false);
+    }
 }
 
 /// Shows another library. The flights open stay in their tabs.
@@ -193,7 +250,8 @@ pub fn close_unused(tabs: &Rc<Tabs>) {
         loop {
             // For what was typed to be kept first
             timer(UNUSED).await;
-            if of.shelf.is_quiet() && !of.exporting.is_busy() && !of.opening.is_busy() {
+            let busy = of.exporting.is_busy() || of.opening.is_busy() || of.upkeep.is_busy();
+            if of.shelf.is_quiet() && !busy {
                 break;
             }
         }
@@ -231,7 +289,7 @@ pub fn ask_new(tabs: &Rc<Tabs>, inside: Option<PathBuf>) {
             }
             let path = path.get_untracked();
             dialogs.close();
-            add(&of, Place { name, path }, true);
+            add(&of, Place::new(name, path), true);
         });
         let entered = make.clone();
         let field = input()
@@ -298,8 +356,7 @@ pub fn ask_folder(tabs: &Rc<Tabs>) {
         }
         match is_library(&folder) {
             true => {
-                let name = name_of(&folder);
-                add(tabs, Place { name, path: folder }, false);
+                add(tabs, Place::new(name_of(&folder), folder), false);
             }
             false => ask_what(tabs, folder),
         }
@@ -316,19 +373,13 @@ pub fn locate(tabs: &Rc<Tabs>) {
             let says = format!("There is no library in {}.", name_of(&folder));
             return tabs.opening.say(says, More::Nothing);
         }
-        let Libraries { places, current } = tabs.libraries;
-        let before = current.get_untracked();
-        places.update(|places| {
-            if let Some(place) = places.iter_mut().find(|place| place.path == before) {
-                place.path.clone_from(&folder);
-            }
-        });
-        current.set(folder);
+        let before = tabs.libraries.current.get_untracked();
+        tabs.libraries.moved(&before, &folder);
         again(tabs, false);
     });
 }
 
-fn pick_folder(tabs: &Rc<Tabs>, title: &'static str, then: fn(&Rc<Tabs>, PathBuf)) {
+pub fn pick_folder(tabs: &Rc<Tabs>, title: &'static str, then: fn(&Rc<Tabs>, PathBuf)) {
     let of = tabs.clone();
     tabs.shelf.spawn(async move {
         let dialog = file_dialog().title(title).button_label("Open");
@@ -464,7 +515,7 @@ fn leave(tabs: &Rc<Tabs>, path: &Path) {
     let open = tabs.open.get_untracked();
     for tab in open {
         let home = tab.entry.home.as_ref().and_then(|home| home.root());
-        if home == Some(path) {
+        if home.as_deref() == Some(path) {
             tabs.close(tab.entry.id);
         }
     }
@@ -485,8 +536,8 @@ pub fn erase(tabs: &Rc<Tabs>, path: &Path) {
     if !tabs.libraries.has(path) || !untracked(|| tabs.libraries.can_remove()) {
         return;
     }
-    if tabs.exporting.is_busy() || tabs.opening.is_busy() {
-        let says = "Flights are being read or exported. Wait for the end, then delete it.";
+    if tabs.exporting.is_busy() || tabs.opening.is_busy() || tabs.upkeep.is_busy() {
+        let says = "Something is under way. Wait for its end, then delete the library.";
         return tabs.opening.say(says, More::Nothing);
     }
     leave(tabs, path);

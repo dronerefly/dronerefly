@@ -24,6 +24,8 @@ use crate::menu::button;
 use crate::settings::{Theme, settings};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::shelf::State;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::upkeep::{self, Kind};
 
 const HEIGHT: f32 = 660.0;
 const NAV: f32 = 212.0;
@@ -691,7 +693,11 @@ fn a_library(tabs: &Rc<Tabs>, path: &Path, page_shown: Signal<Page>) -> View {
             let show = button(SHOW, false, move || drop(reveal_path(shown.clone())));
             let path = place.path.display().to_string();
             let mut groups = about;
-            groups.push(group("Place", [row(path, plain).child(show)]));
+            let mut place_rows = vec![row(path, plain).child(show)];
+            if let Some(Ok(())) = how {
+                place_rows.push(copying(&tabs, &place.path));
+            }
+            groups.push(group("Place", place_rows));
             groups.push(removal(
                 &tabs,
                 &place,
@@ -760,6 +766,7 @@ fn open_library(tabs: &Rc<Tabs>) -> Vec<View> {
             last.unwrap_or(" No backup yet.".to_owned())
         )
     };
+    let path = tabs.libraries.current.get_untracked();
     vec![group(
         "Library",
         [
@@ -774,8 +781,49 @@ fn open_library(tabs: &Rc<Tabs>) -> Vec<View> {
                     .w(px(220.0)),
             ),
             row(flights, kept),
+            checking(tabs, &path),
         ],
     )]
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn checking(tabs: &Rc<Tabs>, path: &Path) -> View {
+    let (tabs, path) = (tabs.clone(), path.to_owned());
+    let on = computed(upkeep::on(&tabs, &path, &[Kind::Check, Kind::Adopt]));
+    view().child(dynamic(move || {
+        if on.get() {
+            return upkeep::bar(&tabs);
+        }
+        let of = tabs.clone();
+        let says = || {
+            "Reads every log, and tells which are missing or damaged. Changes nothing.".to_owned()
+        };
+        view()
+            .child(
+                row("Check the files", says)
+                    .child(button("Check", false, move || upkeep::check(&of))),
+            )
+            .child(upkeep::found(&tabs, &path))
+    }))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn copying(tabs: &Rc<Tabs>, path: &Path) -> View {
+    let tabs = tabs.clone();
+    let on = computed(upkeep::on(&tabs, path, &[Kind::Copy]));
+    view().child(dynamic(move || {
+        if on.get() {
+            return upkeep::bar(&tabs);
+        }
+        let (copied, moved) = (tabs.clone(), tabs.clone());
+        row("Copy or move", || {
+            "All of it: flights, logs, names and notes.".to_owned()
+        })
+        .child(button("Save a copy", false, move || {
+            upkeep::ask_copy(&copied);
+        }))
+        .child(button("Move", false, move || upkeep::ask_move(&moved)))
+    }))
 }
 
 /// Off the list, or off the disk: each is confirmed in its place

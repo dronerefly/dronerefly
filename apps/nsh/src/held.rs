@@ -40,7 +40,8 @@ pub enum Held {
 /// again here once it is open anew.
 #[cfg(not(target_arch = "wasm32"))]
 pub struct OnDisk {
-    root: PathBuf,
+    /// It changes when the library moves
+    root: RefCell<PathBuf>,
     open: RefCell<Option<Arc<LocalLibrary>>>,
 }
 
@@ -97,7 +98,7 @@ pub const NO_KEYS: &str = if cfg!(target_arch = "wasm32") {
 
 /// How the library of a folder is opened. `take` opens it even if another computer has it open.
 #[cfg(not(target_arch = "wasm32"))]
-fn opening(take: bool) -> impl FnOnce() -> Opening + Send + 'static {
+pub fn opening(take: bool) -> impl FnOnce() -> Opening + Send + 'static {
     use dronerefly_flight_log::TimeZones;
     use dronerefly_library::Zones;
 
@@ -112,22 +113,31 @@ fn opening(take: bool) -> impl FnOnce() -> Opening + Send + 'static {
     }
 }
 
-/// Erases the library of a folder for good. What was asked of it before may still have it open, for
-/// a moment.
+/// Does what asks for a library that nobody has open. What was asked of it before may still, for a
+/// moment. It blocks its thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn when_free<T, W: Future<Output = Result<T, LibraryError>>>(
+    opening: &Opening,
+    asked: impl Fn() -> W,
+) -> Result<T, LibraryError> {
+    for _ in 0..30 {
+        match asked().await {
+            Err(LibraryError::InUse(by)) if by == opening.computer => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            done => return done,
+        }
+    }
+    asked().await
+}
+
+/// Erases the library of a folder for good
 #[cfg(not(target_arch = "wasm32"))]
 pub async fn delete(root: PathBuf) -> Result<(), LibraryError> {
     let opening = opening(false);
     let deleted = work(async move {
         let opening = opening();
-        for _ in 0..30 {
-            match delete_library(&root, &opening) {
-                Err(LibraryError::InUse(by)) if by == opening.computer => {
-                    std::thread::sleep(std::time::Duration::from_millis(100));
-                }
-                deleted => return deleted,
-            }
-        }
-        delete_library(&root, &opening)
+        when_free(&opening, || async { delete_library(&root, &opening) }).await
     });
     deleted.await
 }
@@ -141,17 +151,35 @@ impl Held {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn at(root: PathBuf) -> Held {
         Held::Disk(Rc::new(OnDisk {
-            root,
+            root: RefCell::new(root),
             open: RefCell::default(),
         }))
     }
 
     /// Its folder
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn root(&self) -> Option<&Path> {
+    pub fn root(&self) -> Option<PathBuf> {
         match self {
             Held::Memory(_) => None,
-            Held::Disk(library) => Some(&library.root),
+            Held::Disk(library) => Some(library.root.borrow().clone()),
+        }
+    }
+
+    /// The library itself, while it is open
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn on_disk(&self) -> Option<Arc<LocalLibrary>> {
+        match self {
+            Held::Memory(_) => None,
+            Held::Disk(library) => library.get().ok(),
+        }
+    }
+
+    /// Takes the library, opened anew, maybe in another folder
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn put(&self, root: &Path, opened: LocalLibrary) {
+        if let Held::Disk(library) = self {
+            library.root.replace(root.to_owned());
+            library.open.replace(Some(Arc::new(opened)));
         }
     }
 
@@ -169,7 +197,7 @@ impl Held {
         let Held::Disk(library) = self else {
             return Ok(());
         };
-        let (root, opening) = (library.root.clone(), opening(take));
+        let (root, opening) = (library.root.borrow().clone(), opening(take));
         let opened = work(async move {
             match create {
                 Some(name) => LocalLibrary::create(&root, &name, &opening()),
@@ -179,6 +207,15 @@ impl Held {
         let opened = Arc::new(opened.await?);
         library.open.replace(Some(opened));
         Ok(())
+    }
+
+    /// Another library is in its folder now
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn forget(&self) {
+        if let Held::Disk(library) = self {
+            library.open.take();
+            library.root.take();
+        }
     }
 
     /// Closes it, once what was asked of it is done

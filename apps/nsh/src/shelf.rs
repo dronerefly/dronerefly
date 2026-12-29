@@ -4,7 +4,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
-use std::path::PathBuf;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -12,6 +13,8 @@ use std::sync::Arc;
 use dronerefly_library::{
     Edit, FlightRow, FlightState, Library, LibraryError, MAX_PAGE, Page, Query, Stats, TagCount,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use dronerefly_library_local::LocalLibrary;
 use nsh_core::prelude::*;
 
 use crate::flights::Entry;
@@ -43,7 +46,6 @@ pub struct Wanted {
 pub struct Shelf {
     held: RefCell<Option<Held>>,
     /// Every library shown since the app started, open or not
-    #[cfg(not(target_arch = "wasm32"))]
     known: RefCell<Vec<Held>>,
     #[cfg(not(target_arch = "wasm32"))]
     wanted: RefCell<Option<Wanted>>,
@@ -82,7 +84,7 @@ pub struct Shelf {
     #[cfg(not(target_arch = "wasm32"))]
     pub not_renamed: Signal<String>,
     /// The number of each flight in the app, by its library and its id
-    numbers: RefCell<HashMap<(PathBuf, String), usize>>,
+    numbers: RefCell<HashMap<(usize, String), usize>>,
     /// Asked again while it was looking
     again: Cell<bool>,
     reading_again: Cell<bool>,
@@ -148,7 +150,6 @@ impl Shelf {
     pub fn new() -> Rc<Shelf> {
         let shelf = Rc::new(Shelf {
             held: RefCell::default(),
-            #[cfg(not(target_arch = "wasm32"))]
             known: RefCell::default(),
             #[cfg(not(target_arch = "wasm32"))]
             wanted: RefCell::default(),
@@ -195,13 +196,12 @@ impl Shelf {
         shelf
     }
 
-    /// Shows another library, or the same opened anew
+    /// Shows no library, while the one it showed is worked on
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn open(self: &Rc<Self>, wanted: Wanted) {
+    pub fn leave(&self) {
         self.held.take();
         batch(|| {
             self.state.set(State::Opening);
-            self.name.set(wanted.name.clone());
             self.not_renamed.set(String::new());
             self.search.set(String::new());
             self.tag.set(None);
@@ -215,6 +215,26 @@ impl Shelf {
             self.edits.set(false);
         });
         self.trash_asked.set(false);
+    }
+
+    /// Takes the library of a folder, opened anew by what moved or repaired it
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn moved(&self, from: &Path, to: &Path, opened: LocalLibrary) {
+        let held = self.known_at(from);
+        // One that was there before is no more
+        for other in self.known.borrow().iter() {
+            if *other != held && other.root().as_deref() == Some(to) {
+                other.forget();
+            }
+        }
+        held.put(to, opened);
+    }
+
+    /// Shows another library, or the same opened anew
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open(self: &Rc<Self>, wanted: Wanted) {
+        self.leave();
+        self.name.set(wanted.name.clone());
         self.wanted.replace(Some(wanted));
         // One at a time: the same folder isn't opened twice
         if self.opening.replace(true) {
@@ -245,9 +265,12 @@ impl Shelf {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn known_at(&self, root: &std::path::Path) -> Held {
+    fn known_at(&self, root: &Path) -> Held {
         let mut known = self.known.borrow_mut();
-        if let Some(held) = known.iter().find(|held| held.root() == Some(root)) {
+        if let Some(held) = known
+            .iter()
+            .find(|held| held.root().as_deref() == Some(root))
+        {
             return held.clone();
         }
         let held = Held::at(root.to_owned());
@@ -273,7 +296,7 @@ impl Shelf {
 
     /// Lets go of the library of a folder, whatever shows it
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn close(&self, root: &std::path::Path) {
+    pub fn close(&self, root: &Path) {
         let held = self.known_at(root);
         if self.shows(&held) {
             self.held.take();
@@ -376,11 +399,11 @@ impl Shelf {
     pub fn entry(&self, home: Option<&Held>, row: FlightRow) -> Rc<Entry> {
         let mut numbers = self.numbers.borrow_mut();
         let next = numbers.len();
-        #[cfg(not(target_arch = "wasm32"))]
-        let root = home.and_then(Held::root).unwrap_or("".as_ref()).to_owned();
-        #[cfg(target_arch = "wasm32")]
-        let root = PathBuf::new();
-        let id = *numbers.entry((root, row.id.clone())).or_insert(next);
+        // Its folder may change
+        let known = self.known.borrow();
+        let library = known.iter().position(|known| Some(known) == home);
+        let library = library.map_or(0, |at| at + 1);
+        let id = *numbers.entry((library, row.id.clone())).or_insert(next);
         Rc::new(Entry {
             home: home.cloned(),
             ..Entry::new(id, row)

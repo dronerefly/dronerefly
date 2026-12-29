@@ -33,6 +33,8 @@ mod shelf;
 mod start;
 mod tiles;
 mod timebar;
+#[cfg(not(target_arch = "wasm32"))]
+mod upkeep;
 mod views;
 mod work;
 #[cfg(target_arch = "wasm32")]

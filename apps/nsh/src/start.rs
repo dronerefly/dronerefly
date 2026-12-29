@@ -28,6 +28,9 @@ pub fn start(tabs: &Rc<Tabs>) -> AnyElement {
     let tabs = tabs.clone();
     let (state, stats) = (tabs.shelf.state, tabs.shelf.stats);
     dynamic(move || match state.get() {
+        #[cfg(not(target_arch = "wasm32"))]
+        State::Opening => working(&tabs).into_element(),
+        #[cfg(target_arch = "wasm32")]
         State::Opening => view().into_element(),
         State::Closed(error) => closed(&tabs, &error).into_element(),
         State::Open => stats.with(|stats| match stats.total.flights {
@@ -119,6 +122,20 @@ fn welcome(tabs: &Rc<Tabs>) -> View {
     )
 }
 
+/// What is done to the library, which opens after
+#[cfg(not(target_arch = "wasm32"))]
+fn working(tabs: &Rc<Tabs>) -> View {
+    use crate::upkeep::{Kind, bar, on};
+
+    let current = tabs.libraries.current;
+    let tabs = tabs.clone();
+    view().flex_1().child(dynamic(move || {
+        let path = current.get();
+        let on = on(&tabs, &path, &[Kind::Move, Kind::Repair]);
+        on().then(|| centered(view().w(px(460.0)).max_w(percentage(0.9)).child(bar(&tabs))))
+    }))
+}
+
 /// What happens, that nothing is lost, and what to do
 #[cfg(target_arch = "wasm32")]
 fn closed(_: &Rc<Tabs>, error: &LibraryError) -> View {
@@ -132,6 +149,8 @@ fn closed(tabs: &Rc<Tabs>, error: &LibraryError) -> View {
     let name = tabs.shelf.name.get_untracked();
     let elsewhere = matches!(error, LibraryError::InUse(computer) if !is_here(computer));
     let away = matches!(error, LibraryError::Unavailable(_));
+    let damaged = matches!(error, LibraryError::Damaged(_));
+    let path = tabs.libraries.current.get_untracked();
     let title = match error {
         LibraryError::Unavailable(_) => format!("{name} can't be found"),
         LibraryError::InUse(_) if !elsewhere => format!("{name} is open in another window"),
@@ -158,7 +177,18 @@ fn closed(tabs: &Rc<Tabs>, error: &LibraryError) -> View {
             "Update DroneRefly to open it. The library isn't changed.".to_owned()
         }
         LibraryError::Damaged(_) => {
-            "Its logs are separate files, and they are left as they are.".to_owned()
+            let backups = dronerefly_library_local::backup_days(&path).unwrap_or_default();
+            let from = match backups.into_iter().max() {
+                Some(day) => format!(
+                    "The library can be made again from its backup of {} and the logs added since. \
+                     Names, tags and notes written after it are lost.",
+                    day.strftime("%-d %B")
+                ),
+                None => "There is no backup: the library can be made again from its logs, without \
+                         the names, tags and notes."
+                    .to_owned(),
+            };
+            format!("The logs are separate files, left as they are. {from}")
         }
         error => told(error),
     };
@@ -168,14 +198,25 @@ fn closed(tabs: &Rc<Tabs>, error: &LibraryError) -> View {
         let of = tabs.clone();
         buttons = buttons.child(button("Locate the folder", true, move || locate(&of)));
     }
-    buttons = buttons.child(button("Try again", !away, move || again(&retried, false)));
+    if damaged {
+        let of = tabs.clone();
+        buttons = buttons.child(button("Repair the library", true, move || {
+            crate::upkeep::repair(&of);
+        }));
+    }
+    buttons = buttons.child(button("Try again", !away && !damaged, move || {
+        again(&retried, false)
+    }));
     if elsewhere {
         let of = tabs.clone();
         buttons = buttons.child(button("Open it here", false, move || again(&of, true)));
     }
     let mut content = middle(title, says).child(buttons);
+    if damaged {
+        let says = "The damaged database is kept beside: nothing is erased.";
+        content = content.child(small(says).mt(px(10.0)));
+    }
     if away {
-        let path = tabs.libraries.current.get_untracked();
         content = content.child(
             small(path.display().to_string())
                 .mt(px(10.0))
