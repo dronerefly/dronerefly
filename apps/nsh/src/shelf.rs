@@ -3,16 +3,20 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use dronerefly_library::{
-    Edit, Fields, FlightRow, Library, LibraryError, MAX_PAGE, Page, Query, Stats,
+    Edit, Fields, FlightRow, FlightState, Library, LibraryError, MAX_PAGE, Page, Query, Stats,
 };
 use nsh_core::prelude::*;
 
 use crate::flights::Entry;
 use crate::held::{Held, told, work};
+
+/// Logs DJI refuses in a row before the others are left for later
+const REFUSALS: usize = 3;
 
 /// Whether there is a library to show
 #[derive(Clone, PartialEq)]
@@ -39,10 +43,19 @@ pub struct Shelf {
     pub trashed: Signal<usize>,
     /// Whether what is taken off can be put back
     pub has_trash: Signal<bool>,
+    /// Encrypted flights that wait for a key
+    pub waiting: Signal<usize>,
+    /// Which of how many are read again, for a key
+    pub reading: Signal<Option<(usize, usize)>>,
+    /// Why the last of them still waits
+    pub refused: Signal<Option<String>>,
+    /// Why the library couldn't be renamed, empty once it is
+    pub not_renamed: Signal<String>,
     /// The number of each flight in the app, by its id
     numbers: RefCell<HashMap<String, usize>>,
     /// Asked again while it was looking
     again: Cell<bool>,
+    reading_again: Cell<bool>,
     looking: Cell<bool>,
     owner: Owner,
 }
@@ -101,12 +114,29 @@ impl Shelf {
             stats: signal(Rc::default()),
             trashed: signal(0),
             has_trash: signal(false),
+            waiting: signal(0),
+            reading: signal(None),
+            refused: signal(None),
+            not_renamed: signal(String::new()),
             numbers: RefCell::default(),
             again: Cell::new(false),
+            reading_again: Cell::new(false),
             looking: Cell::new(false),
             owner: Owner::current(),
         });
         shelf.open(false);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let keyed = shelf.clone();
+            // Beside the library: a locked keychain waits for the user
+            shelf.spawn(async move {
+                match crate::key::load().await {
+                    Ok(()) if crate::key::is_set() => keyed.read_again(),
+                    Ok(()) => {}
+                    Err(why) => keyed.refused.set(Some(why)),
+                }
+            });
+        }
         shelf
     }
 
@@ -133,6 +163,73 @@ impl Shelf {
     fn hold(self: &Rc<Self>, held: Held) {
         *self.held.borrow_mut() = Some(held);
         self.refresh();
+        self.read_again();
+    }
+
+    /// Runs as long as the app, not as the view that asks
+    pub fn spawn(&self, work: impl Future<Output = ()> + 'static) {
+        self.owner.run(|| drop(spawn(work)));
+    }
+
+    /// Reads again the flights that wait for a key, that failed, or that an older app read
+    pub fn read_again(self: &Rc<Self>) {
+        let Some(held) = self.held() else {
+            return;
+        };
+        if self.reading.get_untracked().is_some() {
+            return self.reading_again.set(true);
+        }
+        self.reading.set(Some((0, 0)));
+        let shelf = self.clone();
+        self.spawn(async move {
+            loop {
+                shelf.reading_again.set(false);
+                shelf.refused.set(None);
+                shelf.read_all(&held).await;
+                if !shelf.reading_again.get() {
+                    break;
+                }
+            }
+            shelf.reading.set(None);
+            shelf.refresh();
+        });
+    }
+
+    async fn read_all(self: &Rc<Self>, held: &Held) {
+        let ids = held.to_read_again().await;
+        let (of, mut refusals) = (ids.len(), 0);
+        for (index, id) in ids.iter().enumerate() {
+            self.reading.set(Some((index + 1, of)));
+            let Ok(row) = held.read_again(id).await else {
+                continue;
+            };
+            if row.state != FlightState::Waiting {
+                refusals = 0;
+                continue;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if crate::key::is_set() {
+                self.refused.set(row.error);
+                refusals += 1;
+            }
+            // DJI can't be reached, or takes the key no more: the others would wait for nothing
+            if refusals == REFUSALS {
+                break;
+            }
+        }
+    }
+
+    pub fn rename(self: &Rc<Self>, name: String) {
+        let Some(held) = self.held() else {
+            return;
+        };
+        let shelf = self.clone();
+        self.spawn(async move {
+            let renamed = held.rename(name).await;
+            let why = renamed.err().map(|error| told(&error));
+            shelf.not_renamed.set(why.unwrap_or_default());
+            shelf.refresh();
+        });
     }
 
     pub fn held(&self) -> Option<Held> {
@@ -175,11 +272,18 @@ impl Shelf {
             trash,
             ..Query::default()
         };
+        // All of them are there to count
+        let all = !trash && query.text.is_empty();
         match work(look(held.library(), query)).await {
             Ok(looked) => {
+                let waits = |row: &&FlightRow| row.state == FlightState::Waiting;
+                let waiting = looked.found.iter().filter(waits).count();
                 let entries = looked.found.into_iter().map(|row| self.entry(row));
                 let entries: Vec<_> = entries.collect();
                 batch(|| {
+                    if all {
+                        self.waiting.set(waiting);
+                    }
                     self.trash.set(trash);
                     self.found.set(Rc::new(entries));
                     self.stats.set(Rc::new(looked.stats));

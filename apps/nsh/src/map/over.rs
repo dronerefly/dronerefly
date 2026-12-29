@@ -16,8 +16,9 @@ use nsh_core::prelude::*;
 use super::{Map, scene::Scene};
 use crate::icons::{self, icon};
 use crate::look::{MONO, hint, small};
-use crate::panels::{UNITS, painted, rect, segment};
+use crate::panels::{painted, rect, segment};
 use crate::player::Player;
+use crate::settings::{settings, units};
 
 const WHITE: u32 = 0xf4f5f7;
 const RED: u32 = 0xff6166;
@@ -411,7 +412,7 @@ fn figures(player: &Rc<Player>) -> View {
             let quantity = channel.info().quantity;
             let now = computed(move || {
                 at(&of, channel, of.playhead.get()).map_or("–".to_owned(), |v| {
-                    number(UNITS.convert(quantity, v), value.precision())
+                    number(units().convert(quantity, v), value.precision())
                 })
             });
             view()
@@ -434,7 +435,7 @@ fn figures(player: &Rc<Player>) -> View {
                         .gap(px(1.0))
                         .child(mono_white(move || now.get()).text_size(px(14.0)))
                         .child(
-                            text(UNITS.channel_unit(channel))
+                            text(move || SharedString::from(units().channel_unit(channel)))
                                 .text_size(px(10.5))
                                 .text_color(ink(0.6)),
                         ),
@@ -544,7 +545,7 @@ pub fn home(player: &Player, t: f64) -> Option<f32> {
     (north.hypot(east) > 3e-5).then(|| east.atan2(north) as f32)
 }
 
-/// The two sticks, as in mode 2
+/// The two sticks
 fn sticks(player: &Rc<Player>) -> View {
     let of = player.clone();
     view()
@@ -557,9 +558,10 @@ fn sticks(player: &Rc<Player>) -> View {
         .child(view().w(px(120.0)).h(px(54.0)).child(painted(move |w, h| {
             let t = of.playhead.get();
             let stick = |stick| at(&of, Channel::Stick(stick), t).unwrap_or(0.0) as f32;
+            let [left, right] = settings().sticks.get().axes();
             let sides = [
-                (27.0, stick(Stick::Yaw), stick(Stick::Throttle)),
-                (w - 27.0, stick(Stick::Roll), stick(Stick::Pitch)),
+                (27.0, stick(left[0]), stick(left[1])),
+                (w - 27.0, stick(right[0]), stick(right[1])),
             ];
             sides.into_iter().fold(Painter::new(), |p, (x, right, up)| {
                 let y = h / 2.0;
@@ -647,7 +649,7 @@ fn legend(map: &Rc<Map>) -> View {
             told.get().map_or(String::new(), |(by, (low, high))| {
                 // The gradient goes the other way where the low values matter
                 let value = if last != by.low_matters() { high } else { low };
-                by.text(value, UNITS)
+                by.text(value, units())
             })
         }
     };

@@ -13,7 +13,7 @@ use nsh_core::picker::{PickedFile, PickedStatus};
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
-use crate::held::NO_KEYS;
+use crate::app::why_waiting;
 use crate::icons::{self, icon};
 use crate::list::count;
 use crate::look::{self, ACCENT, FONT, INK, PANEL, icon_button, line, small};
@@ -94,7 +94,7 @@ pub enum More {
     Nothing,
     /// Shows why each file wasn't opened
     Reasons(Vec<String>),
-    Undo(Rc<dyn Fn()>),
+    Act(&'static str, Rc<dyn Fn()>),
 }
 
 /// What a batch gave so far
@@ -271,7 +271,11 @@ async fn read_all(tabs: &Rc<Tabs>) {
             }
             FlightState::Ready => {}
             // In the list all the same, to be read later
-            FlightState::Waiting => tally.failed.push(format!("{name} {NO_KEYS}")),
+            FlightState::Waiting if tally.of == 1 => {
+                drop(tally);
+                tabs.tell_waiting(added.row(), &name);
+            }
+            FlightState::Waiting => tally.failed.push(why_waiting(added.row(), &name)),
             FlightState::Failed => {
                 let why = added.row().error.clone();
                 tally
@@ -424,7 +428,7 @@ pub fn layer(tabs: &Rc<Tabs>) -> View {
                                 });
                                 Some(("Show", "Show the files not opened", show))
                             }
-                            More::Undo(undo) => Some(("Undo", "Undo", undo)),
+                            More::Act(name, act) => Some((name, name, act)),
                         };
                         card()
                             .flex_row()

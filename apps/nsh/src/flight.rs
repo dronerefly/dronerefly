@@ -28,6 +28,7 @@ use crate::panels::step::Step;
 use crate::panels::sticks::sticks;
 use crate::panels::{Panel, catalog, painted};
 use crate::player::Player;
+use crate::settings::{hides_serials, units};
 use crate::timebar::timebar;
 use crate::views::ready;
 
@@ -487,37 +488,52 @@ fn panel(
         computed(move || place.get().upright),
     );
     let player = &tab.player;
-    let content: AnyElement = match which {
-        Panel::Map => map(&tab.map).into_element(),
-        Panel::States => states(player).into_element(),
-        Panel::Events => events(player).into_element(),
-        Panel::Details => details(player, Part::All).into_element(),
-        Panel::Batteries => details(player, Part::Batteries).into_element(),
-        Panel::Attitude => attitude(player).into_element(),
-        Panel::Sticks => sticks(player).into_element(),
-        Panel::Proximity => proximity(player).into_element(),
-        Panel::Step => tab.step.panel(player).into_element(),
-        Panel::Snapshots => tab.snapshots.panel(player, dialogs).into_element(),
-        Panel::Frames => tab.frames.panel(player).into_element(),
-        Panel::Analyser(slot) => match tab.analyser(slot) {
-            Some(analyser) => analyser.panel(player).into_element(),
+    let (of, shown) = (tab.clone(), player.clone());
+    let content = move || match which {
+        Panel::Map => map(&of.map).into_element(),
+        Panel::States => states(&shown).into_element(),
+        Panel::Events => events(&shown).into_element(),
+        Panel::Details => details(&shown, Part::All).into_element(),
+        Panel::Batteries => details(&shown, Part::Batteries).into_element(),
+        Panel::Attitude => attitude(&shown).into_element(),
+        Panel::Sticks => sticks(&shown).into_element(),
+        Panel::Proximity => proximity(&shown).into_element(),
+        Panel::Step => of.step.panel(&shown).into_element(),
+        Panel::Snapshots => of.snapshots.panel(&shown, dialogs).into_element(),
+        Panel::Frames => of.frames.panel(&shown).into_element(),
+        Panel::Analyser(slot) => match of.analyser(slot) {
+            Some(analyser) => analyser.panel(&shown).into_element(),
             None => view().into_element(),
         },
-        Panel::Chart(of) => {
+        Panel::Chart(which) => {
             let times = computed(move || place.get().last);
-            chart(of, player, tab.hidden, times).into_element()
+            chart(which, &shown, of.hidden, times).into_element()
         }
     };
-    let aside: Vec<View> = match which {
-        Panel::Map => vec![modes(&tab.map)],
-        Panel::Step => tab.step.names(),
-        Panel::Frames => tab.frames.menus(player),
-        Panel::Analyser(slot) => tab
+    // Its units and what it hides are set for the whole app: it is made again with others
+    let content = match which {
+        Panel::Map => content(),
+        _ => dynamic(move || {
+            let _ = (units(), hides_serials());
+            untracked(&content)
+        })
+        .into_element(),
+    };
+    let (of, shown) = (tab.clone(), player.clone());
+    let aside = move || match which {
+        Panel::Map => vec![modes(&of.map)],
+        Panel::Step => of.step.names(),
+        Panel::Frames => of.frames.menus(&shown),
+        Panel::Analyser(slot) => of
             .analyser(slot)
-            .map_or(Vec::new(), |analyser| analyser.menus(player)),
-        Panel::Chart(of) => names(of, player, tab.hidden),
+            .map_or(Vec::new(), |analyser| analyser.menus(&shown)),
+        Panel::Chart(which) => names(which, &shown, of.hidden),
         _ => Vec::new(),
     };
+    let aside = dynamic(move || {
+        let _ = units();
+        untracked(&aside)
+    });
     let name = tab.title(which);
     let title = view()
         .flex_row()
@@ -542,7 +558,7 @@ fn panel(
                 .flex_shrink_1()
                 .overflow_hidden()
                 .style_when(move || folded.get(), |s| s.hidden())
-                .children(aside),
+                .child(aside),
         )
         .child(view().flex_1())
         .child(

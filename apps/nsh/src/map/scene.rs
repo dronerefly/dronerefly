@@ -14,13 +14,14 @@ use dronerefly_map::vector::style::Palette;
 use dronerefly_map::view::{NEAREST, SWITCH, ease_in_out};
 use dronerefly_map::{
     Drawn, Frame, Gestures, Light, Line, LineLayer, LineShown, LineStyle, ModelLayer, ModelLook,
-    ModelSize, PathPoint, Servers, Sky, Style, TileServer, View, Viewpoint, Viewport,
+    ModelSize, PathPoint, Projection, Servers, Sky, Style, TileServer, View, Viewpoint, Viewport,
 };
 use dronerefly_map_text::{Face, Typeface};
 use dronerefly_model::Flight;
 
 use super::INTER;
 use crate::look::bytes;
+use crate::settings::MapLook;
 
 /// Points on the screen for a unit of the aircraft's model, which is about two wide
 const MODEL_POINTS: f32 = 24.0;
@@ -101,6 +102,15 @@ pub struct Choices {
     /// A drawn map in place of the imagery, in one of its two palettes
     pub map: Option<Palette>,
     pub obstacles: bool,
+    /// The same for every flight
+    pub look: MapLook,
+}
+
+fn projection(look: MapLook) -> Projection {
+    match look.globe {
+        true => Projection::Globe,
+        false => Projection::Mercator,
+    }
 }
 
 pub struct Scene {
@@ -130,6 +140,7 @@ impl Scene {
         let lettering = Typeface::new(vec![Face::new(INTER).axis(*b"wght", 400.0)]);
         let mut view = View::new(platform, lettering, servers);
         view.set_flat(true);
+        view.set_projection(projection(choices.look));
         Scene {
             view,
             flight: flight.clone(),
@@ -149,6 +160,9 @@ impl Scene {
         }
         if choices.map != self.choices.map {
             self.view.paint(choices.map);
+        }
+        if choices.look.globe != self.choices.look.globe {
+            self.view.set_projection(projection(choices.look));
         }
         self.choices = choices;
     }
@@ -194,7 +208,9 @@ impl Scene {
         viewport: &Viewport,
         t: f64,
     ) -> Option<(Frame, Option<Names>, bool)> {
-        let Choices { camera, path, .. } = self.choices;
+        let Choices {
+            camera, path, look, ..
+        } = self.choices;
         let Scene {
             view, flown, track, ..
         } = self;
@@ -276,8 +292,8 @@ impl Scene {
             sky: view.painted().is_none().then_some(Sky { stars: scale }),
             ground: bytes(GROUND),
             light: Light::default(),
-            windows: true,
-            shadows: true,
+            windows: look.windows,
+            shadows: look.shadows,
             trees: false,
         })?;
         // From the top the flight lies on its land, where a map in 2D has it

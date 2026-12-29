@@ -7,10 +7,10 @@ use dronerefly_flight_display::format::clock;
 use dronerefly_model::{Event, EventKind, Severity};
 use nsh_core::prelude::*;
 
-use super::UNITS;
 use crate::icons::{self, icon};
 use crate::look::{self, ERROR, WARNING, mono};
 use crate::player::Player;
+use crate::settings::units;
 
 const ROW: f32 = 30.0;
 
@@ -92,7 +92,7 @@ pub fn events(player: &Rc<Player>) -> Scroll {
                         .text_color(ink),
                 )
                 .child(
-                    text(text_of(event, UNITS))
+                    text(text_of(event, units()))
                         .flex_1()
                         .number_of_lines(1u32)
                         .truncate(),

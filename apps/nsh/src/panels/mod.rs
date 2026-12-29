@@ -22,9 +22,6 @@ use nsh_core::prelude::*;
 
 use self::analyser::Slot;
 
-/// Until they can be chosen
-pub const UNITS: Units = Units::METRIC;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Panel {
     Map,
@@ -93,7 +90,7 @@ impl Panel {
                 };
                 let shown = dronerefly_flight_display::details::details(
                     channels,
-                    UNITS,
+                    Units::METRIC,
                     true,
                     Part::Batteries,
                 );

@@ -7,17 +7,17 @@ use dronerefly_flight_display::details::{Part, Section, Topic, Visual, details a
 use dronerefly_flight_display::format::clock;
 use nsh_core::prelude::*;
 
-use super::UNITS;
 use crate::icons::{self, icon};
 use crate::look::{self, ACCENT, line, rule, small};
 use crate::player::Player;
+use crate::settings::{hides_serials, units};
 
 /// Most flight modes in the legend: the longest ones
 const MOST_MODES: usize = 5;
 const TILES: usize = 3;
 
 pub fn details(player: &Rc<Player>, part: Part) -> Scroll {
-    let shown = details_of(player.channels(), UNITS, true, part);
+    let shown = details_of(player.channels(), units(), hides_serials(), part);
     let rows = shown.tiles.chunks(TILES).enumerate().map(|(index, tiles)| {
         let tiles = tiles.iter().enumerate().map(|(index, (name, value))| {
             view()

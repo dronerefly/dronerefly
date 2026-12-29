@@ -50,6 +50,21 @@ pub fn menu(
     stays: bool,
     rows: impl Fn() -> Vec<Row> + 'static,
 ) -> View {
+    menu_of(
+        small(move || SharedString::from(name())),
+        label,
+        stays,
+        rows,
+    )
+}
+
+/// The same, its name already drawn
+pub fn menu_of(
+    name: Text,
+    label: &'static str,
+    stays: bool,
+    rows: impl Fn() -> Vec<Row> + 'static,
+) -> View {
     let open = signal(false);
     let button = element_ref();
     let rows = Rc::new(rows);
@@ -68,7 +83,7 @@ pub fn menu(
                 .style_when(move || open.get(), |s| s.bg(look::on()))
                 .label(label)
                 .on_press(move || open.update(|open| *open = !*open))
-                .child(small(move || SharedString::from(name())))
+                .child(name)
                 .child(icon(icons::DOWN).size(px(12.0)).text_color(look::ink_3())),
         )
         .child(when(open, move || {
@@ -156,7 +171,8 @@ pub fn check(on: bool) -> View {
 
 #[derive(Clone)]
 struct Shown {
-    title: String,
+    /// None for a content that has its own bar
+    title: Option<String>,
     width: f32,
     content: Rc<dyn Fn() -> AnyElement>,
 }
@@ -183,7 +199,16 @@ impl Dialogs {
         content: impl Fn() -> E + 'static,
     ) {
         self.0.set(Some(Shown {
-            title: title.into(),
+            title: Some(title.into()),
+            width,
+            content: Rc::new(move || content().into_element()),
+        }));
+    }
+
+    /// Shows a content with its own bar
+    pub fn show_bare<E: IntoElement>(&self, width: f32, content: impl Fn() -> E + 'static) {
+        self.0.set(Some(Shown {
+            title: None,
             width,
             content: Rc::new(move || content().into_element()),
         }));
@@ -197,8 +222,9 @@ impl Dialogs {
             let typed = signal(name.clone());
             let named = named.clone();
             let save = Rc::new(move || {
+                let name = typed.get_untracked().trim().to_owned();
                 dialogs.close();
-                named(typed.get_untracked().trim().to_owned());
+                named(name);
             });
             let entered = save.clone();
             let field = input()
@@ -262,7 +288,7 @@ impl Dialogs {
                             .max_w(percentage(0.94))
                             .max_h(percentage(0.9))
                             .overflow_hidden()
-                            .child(
+                            .children(shown.title.clone().map(|title| {
                                 view()
                                     .flex_row()
                                     .items_center()
@@ -272,15 +298,15 @@ impl Dialogs {
                                     .pt(px(12.0))
                                     .pb(px(6.0))
                                     .child(
-                                        text(shown.title.clone())
+                                        text(title)
                                             .flex_1()
                                             .text_size(px(15.0))
                                             .font_weight(FontWeight::SEMIBOLD),
                                     )
                                     .child(icon_button(icons::CLOSE, "Close", move || {
                                         self.close();
-                                    })),
-                            )
+                                    }))
+                            }))
                             .child((shown.content)()),
                     )
             })

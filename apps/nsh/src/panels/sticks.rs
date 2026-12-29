@@ -3,13 +3,14 @@
 use std::f32::consts::TAU;
 use std::rc::Rc;
 
-use dronerefly_flight_display::sticks::{StickMode, axes, name};
+use dronerefly_flight_display::sticks::{axes, name};
 use nsh_core::canvas::{CanvasTextAlign, LineCap, LineJoin};
 use nsh_core::prelude::*;
 
 use super::{painted, segment};
 use crate::look::{self, ACCENT, CANVAS_FONT, line};
 use crate::player::Player;
+use crate::settings::settings;
 
 /// Seconds behind the sticks
 const TRAIL: f64 = 2.0;
@@ -19,7 +20,7 @@ pub fn sticks(player: &Rc<Player>) -> View {
     let player = player.clone();
     painted(move |w, h| {
         let t = player.read_at();
-        let mode = StickMode::default();
+        let mode = settings().sticks.get();
         let radius = ((h - 40.0) / 2.0).min(w / 4.0 - 16.0).clamp(12.0, 84.0);
         let y = (h - 18.0) / 2.0 + 2.0;
         let mut p = Painter::new();

@@ -14,12 +14,14 @@ use nsh_core::prelude::*;
 
 use crate::flight::{Opened, flight};
 use crate::flights::Entry;
-use crate::held::NO_KEYS;
+use crate::held::{NO_KEYS, told};
 use crate::icons::{self, icon, logo};
 use crate::list::{self, list, mark};
 use crate::look::{self, CHROME, CONTENT, FONT, INK, icon_button, line};
-use crate::menu::{Dialogs, button};
+use crate::menu::{Dialogs, Row, button, menu_of};
 use crate::opening::{self, More, Opening};
+use crate::preferences::{self, Page};
+use crate::settings;
 use crate::shelf::{Change, Shelf};
 use crate::start::start;
 
@@ -52,10 +54,7 @@ impl Tabs {
         }
         match entry.row.state {
             FlightState::Ready => {}
-            FlightState::Waiting => {
-                let says = format!("{} {NO_KEYS}", entry.title);
-                return self.opening.say(says, More::Nothing);
-            }
+            FlightState::Waiting => return self.open_waiting(entry),
             FlightState::Failed => {
                 let why = entry.row.error.clone();
                 let says = why.unwrap_or(format!("{} can't be read.", entry.title));
@@ -79,6 +78,39 @@ impl Tabs {
                 }
             })
         });
+    }
+
+    /// Asks for the keys of an encrypted flight, then shows it, or tells why it still waits
+    fn open_waiting(self: &Rc<Self>, entry: &Rc<Entry>) {
+        let has_key = !cfg!(target_arch = "wasm32") && has_key();
+        let Some(held) = self.shelf.held().filter(|_| has_key) else {
+            return self.tell_waiting(&entry.row, &entry.title);
+        };
+        let (tabs, entry) = (self.clone(), entry.clone());
+        self.shelf.spawn(async move {
+            let row = match held.read_again(&entry.row.id).await {
+                Ok(row) => row,
+                Err(error) => return tabs.opening.say(told(&error), More::Nothing),
+            };
+            tabs.shelf.refresh();
+            match row.state {
+                FlightState::Waiting => tabs.tell_waiting(&row, &entry.title),
+                _ => tabs.open(&tabs.shelf.entry(row)),
+            }
+        });
+    }
+
+    /// Says why a flight waits, with the way to the key when there is none
+    pub fn tell_waiting(self: &Rc<Self>, row: &FlightRow, name: &str) {
+        let tabs = self.clone();
+        let more = match has_key() || cfg!(target_arch = "wasm32") {
+            true => More::Nothing,
+            false => More::Act(
+                "Add a key",
+                Rc::new(move || preferences::open(&tabs, Page::Dji)),
+            ),
+        };
+        self.opening.say(why_waiting(row, name), more);
     }
 
     /// Shows a flight already read
@@ -151,7 +183,7 @@ impl Tabs {
                     let (back, row) = (tabs.clone(), entry.clone());
                     let undo = Rc::new(move || back.restore(&row));
                     let says = format!("{} moved to the trash", entry.title);
-                    tabs.opening.say(says, More::Undo(undo));
+                    tabs.opening.say(says, More::Act("Undo", undo));
                 }
                 false => {
                     let says = format!("{} removed", entry.title);
@@ -236,6 +268,21 @@ impl Tabs {
     }
 }
 
+fn has_key() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    return untracked(crate::key::is_set);
+    #[cfg(target_arch = "wasm32")]
+    false
+}
+
+/// Why an encrypted flight isn't read: what DJI said, when there is a key
+pub fn why_waiting(row: &FlightRow, name: &str) -> String {
+    match &row.error {
+        Some(error) if has_key() => format!("{name}: {error}"),
+        _ => format!("{name} {NO_KEYS}"),
+    }
+}
+
 /// The root of the app
 #[component]
 pub fn App() -> impl IntoElement {
@@ -243,6 +290,7 @@ pub fn App() -> impl IntoElement {
         // Without it the texts take the system's
         drop(register_font(font));
     }
+    settings::keep();
     let tabs = Rc::new(Tabs {
         shelf: Shelf::new(),
         asked: Cell::new(None),
@@ -326,6 +374,8 @@ fn keys(tabs: &Rc<Tabs>) {
             }
         });
     };
+    let set = tabs.clone();
+    on_key("mod+,", move |_| preferences::open(&set, Page::General));
     let opened = tabs.clone();
     on_key("mod+o", move |_| opening::pick(&opened));
     fn with(tabs: &Tabs, act: impl Fn(&Rc<Opened>)) {
@@ -367,7 +417,7 @@ fn keys(tabs: &Rc<Tabs>) {
 fn bar(tabs: &Rc<Tabs>) -> View {
     let (listed, shown, open) = (tabs.list, tabs.shown, tabs.open);
     let adding = tabs.clone();
-    let name = tabs.shelf.name;
+    let (name, of) = (tabs.shelf.name, tabs.clone());
     let library = view()
         .flex_row()
         .items_center()
@@ -378,9 +428,23 @@ fn bar(tabs: &Rc<Tabs>) -> View {
         .style_when(move || listed.get(), |s| s.w(px(list::WIDTH)))
         .child(logo().size(px(20.0)))
         .child(
-            text(move || SharedString::from(name.get()))
-                .font_weight(FontWeight::SEMIBOLD)
-                .number_of_lines(1u32),
+            menu_of(
+                text(move || SharedString::from(name.get()))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .number_of_lines(1u32),
+                "Library",
+                false,
+                move || {
+                    let (add, set) = (of.clone(), of.clone());
+                    vec![
+                        Row::choice("Add logs", false, move || opening::pick(&add)),
+                        Row::choice("Settings", false, move || {
+                            preferences::open(&set, Page::General);
+                        }),
+                    ]
+                },
+            )
+            .window_drag(false),
         )
         .child(view().flex_1())
         .child(icon_button(icons::PLUS, "Add logs", move || {
@@ -683,6 +747,77 @@ mod tests {
         app.wait_for("Replay a flight").unwrap();
         add(&mut app, &["v14_mini4pro.txt"]);
         app.wait_for("Needs a DJI key").unwrap();
+    }
+
+    #[test]
+    fn the_units_change_what_is_open_and_are_kept() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        app.press("label:Front Range foothills").unwrap();
+        app.wait_for("20.6 m/s").unwrap();
+        app.press("label:Library").unwrap();
+        app.press("label:Settings").unwrap();
+        app.press("label:km/h").unwrap();
+        app.press("label:Feet").unwrap();
+        app.press("label:Close the settings").unwrap();
+        app.wait_for("74.1 km/h").unwrap();
+        app.wait_for("139 ft").unwrap();
+        drop(app);
+
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        app.press("label:Front Range foothills").unwrap();
+        app.wait_for("74.1 km/h").unwrap();
+    }
+
+    #[test]
+    fn a_key_is_checked_kept_and_removed() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v14_mini4pro.txt"]);
+        app.wait_for("label:Add a key").unwrap();
+        app.press("label:Add a key").unwrap();
+        app.wait_for("1 flight waits for a key").unwrap();
+        app.type_text("id:app-key", "wrong").unwrap();
+        app.press("label:Save").unwrap();
+        app.wait_for(crate::key::REFUSED).unwrap();
+        app.clear("id:app-key").unwrap();
+        app.type_text("id:app-key", "abcdefghijklmnop").unwrap();
+        app.press("label:Save").unwrap();
+        // The window closes while DJI is asked
+        app.press("label:Close the settings").unwrap();
+        app.press("label:Library").unwrap();
+        app.press("label:Settings").unwrap();
+        app.press("label:DJI key").unwrap();
+        app.wait_for("App Key saved").unwrap();
+        drop(app);
+
+        let mut app = start(Some(data.path()));
+        app.wait_for("Needs a DJI key").unwrap();
+        app.press("label:Library").unwrap();
+        app.press("label:Settings").unwrap();
+        app.press("label:DJI key").unwrap();
+        app.wait_for("abcd…mnop, kept in a file, as this is a debug build")
+            .unwrap();
+        app.press("label:Remove").unwrap();
+        app.wait_for("label:Open DJI Developer").unwrap();
+    }
+
+    #[test]
+    fn a_library_is_renamed_in_its_settings() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("My flights").unwrap();
+        app.press("label:Library").unwrap();
+        app.press("label:Settings").unwrap();
+        app.press("label:My flights").unwrap();
+        app.type_text("id:library-name", " too").unwrap();
+        app.press("label:General").unwrap();
+        app.wait_for("label:My flights too").unwrap();
+        app.press("label:Close the settings").unwrap();
+        app.wait_for("text:My flights too").unwrap();
     }
 
     fn fixture(name: &str) -> PathBuf {

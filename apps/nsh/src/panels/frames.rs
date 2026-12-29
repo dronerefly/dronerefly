@@ -14,10 +14,11 @@ use dronerefly_model::{Channel, Flight, LogKind};
 use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
 use nsh_core::prelude::*;
 
-use super::{UNITS, segment};
+use super::segment;
 use crate::look::{self, ERROR, INK, WARNING, line, small};
 use crate::menu::{Row, menu};
 use crate::player::Player;
+use crate::settings::units;
 
 const HEADER: f32 = 26.0;
 const ROW: f32 = 22.0;
@@ -45,7 +46,7 @@ fn usual(flight: &Flight) -> Vec<Channel> {
 }
 
 fn width(channel: Channel) -> f32 {
-    let name = header(channel, UNITS).chars().count() as f32;
+    let name = header(channel, units()).chars().count() as f32;
     (name * 7.0 + 2.0 * PAD).clamp(LEAST, MOST)
 }
 
@@ -199,7 +200,7 @@ impl Frames {
             let time = name("Time".to_owned(), TIME);
             let others = columns
                 .iter()
-                .map(|c| name(header(*c, UNITS), width(*c)).text_right());
+                .map(|c| name(header(*c, units()), width(*c)).text_right());
             std::iter::once(time).chain(others).collect::<Vec<_>>()
         });
         let player = player.clone();
@@ -294,7 +295,7 @@ fn cells(flight: &Flight, table: &Table, columns: &[Channel], row: usize) -> Pai
             (true, None) => color(look::ink_3()),
             _ => ink,
         };
-        let Some(read) = value(table, channel, row, UNITS) else {
+        let Some(read) = value(table, channel, row, units()) else {
             p = p
                 .fill_color(color(look::ink_3()))
                 .fill_text("–", right - PAD, middle);

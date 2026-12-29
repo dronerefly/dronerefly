@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use dronerefly_flight_log::{
-    DjiApi, Error, ErrorCode, KeychainProvider, Keychains, KeychainsRequest, Log, find_local_time,
+    Error, ErrorCode, KeychainProvider, Keychains, KeychainsRequest, Log, find_local_time,
     needs_local_time,
 };
 use dronerefly_model::Flight;
@@ -27,13 +27,6 @@ fn damaged(name: &str) -> String {
 
 pub fn unknown(name: &str) -> String {
     format!("{name} is not a flight log DroneRefly reads.")
-}
-
-/// The user's key, until the settings keep it
-#[cfg(not(target_arch = "wasm32"))]
-pub fn dji_key() -> Option<String> {
-    let key = std::env::var("DJI_API_KEY").ok()?;
-    (!key.trim().is_empty()).then(|| key.trim().to_owned())
 }
 
 fn told(name: &str, error: Error) -> String {
@@ -101,10 +94,11 @@ mod here {
         name: &str,
         requests: Vec<KeychainsRequest>,
     ) -> Result<Keychains, String> {
-        let Some(key) = dji_key() else {
+        if !crate::key::is_set() {
             return Err(format!("{name} {NO_KEYS}"));
-        };
-        let fetch = move || pollster::block_on(DjiApi::new(key).fetch(&requests));
+        }
+        let keys = crate::key::provider();
+        let fetch = move || pollster::block_on(keys.fetch(&requests));
         let fetched = blocking(fetch).await;
         let fetched =
             fetched.map_err(|_| format!("DJI could not be asked for the keys of {name}."))?;
@@ -117,7 +111,7 @@ mod here {
     use std::cell::Cell;
     use std::rc::Rc;
 
-    use dronerefly_flight_log::TimeZones;
+    use dronerefly_flight_log::{DjiApi, TimeZones};
     use js_sys::{Array, Function, Promise, Reflect, Uint8Array};
     use wasm_bindgen::prelude::*;
     use wasm_bindgen_futures::JsFuture;

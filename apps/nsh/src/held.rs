@@ -2,6 +2,7 @@
 //! as in the browser. What takes long is done away from what is drawn.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use dronerefly_flight_log::Keychains;
@@ -13,6 +14,15 @@ use dronerefly_library_memory::MemoryLibrary;
 use dronerefly_model::Flight;
 
 use crate::reading;
+
+/// A library on a disk, for its settings
+#[derive(Clone, PartialEq)]
+pub struct About {
+    pub root: PathBuf,
+    /// Of its files, in bytes
+    pub size: u64,
+    pub backup: Option<jiff::civil::Date>,
+}
 
 #[derive(Clone)]
 pub enum Held {
@@ -49,7 +59,7 @@ pub fn told(error: &LibraryError) -> String {
 pub const NO_KEYS: &str = if cfg!(target_arch = "wasm32") {
     "is encrypted, and its keys could not be had from DJI."
 } else {
-    "is encrypted: start DroneRefly with your DJI key in the variable DJI_API_KEY to read it."
+    "is encrypted: it opens with a DJI key, which goes in the settings."
 };
 
 /// The library made at the first start
@@ -64,21 +74,17 @@ impl Held {
     /// The library of the app in its folder, made at the first start. `take` opens it even if
     /// another computer has it open.
     #[cfg(not(target_arch = "wasm32"))]
-    pub async fn on_disk(data: std::path::PathBuf, take: bool) -> Result<Held, LibraryError> {
-        use dronerefly_flight_log::{DjiApi, NoKeychains, TimeZones};
+    pub async fn on_disk(data: PathBuf, take: bool) -> Result<Held, LibraryError> {
+        use dronerefly_flight_log::TimeZones;
         use dronerefly_library::Zones;
 
-        let key = reading::dji_key();
-        let has_key = key.is_some();
+        let keychains = Arc::new(crate::key::provider());
         let opened = work(async move {
             let opening = Opening {
                 computer: computer(),
                 take,
                 readers: Readers {
-                    keychains: match key {
-                        Some(key) => Arc::new(DjiApi::new(key)),
-                        None => Arc::new(NoKeychains),
-                    },
+                    keychains,
                     time_zones: Zones::Here(TimeZones::bundled()),
                 },
             };
@@ -89,19 +95,66 @@ impl Held {
                 false => LocalLibrary::create(&root, FIRST, &opening),
             }
         });
-        let library = Arc::new(opened.await?);
-        if has_key {
-            let library = library.clone();
-            work(async move {
-                for id in library.library().to_read_again()? {
-                    // One that can't be read stays as it was
-                    let _ = library.library().read_again(&id).await;
-                }
-                Ok(())
-            })
-            .await?;
+        Ok(Held::Disk(Arc::new(opened.await?)))
+    }
+
+    /// The flights to read again, for a key set since or by a newer app
+    pub async fn to_read_again(&self) -> Vec<String> {
+        match self {
+            Held::Memory(_) => Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Held::Disk(library) => {
+                let library = library.library().clone();
+                let ids = work(async move { library.to_read_again() }).await;
+                ids.unwrap_or_default()
+            }
         }
-        Ok(Held::Disk(library))
+    }
+
+    pub async fn read_again(&self, id: &str) -> Result<FlightRow, LibraryError> {
+        let id = id.to_owned();
+        match self {
+            Held::Memory(_) => Err(LibraryError::NotFound(id)),
+            #[cfg(not(target_arch = "wasm32"))]
+            Held::Disk(library) => {
+                let library = library.library().clone();
+                work(async move { library.read_again(&id).await }).await
+            }
+        }
+    }
+
+    /// Whether it outlives the app
+    pub fn is_kept(&self) -> bool {
+        !matches!(self, Held::Memory(_))
+    }
+
+    pub async fn rename(&self, name: String) -> Result<(), LibraryError> {
+        match self {
+            Held::Memory(_) => Err(LibraryError::Other(format!("{name} can't be kept"))),
+            #[cfg(not(target_arch = "wasm32"))]
+            Held::Disk(library) => {
+                let library = library.library().clone();
+                work(async move { library.rename(&name) }).await
+            }
+        }
+    }
+
+    pub async fn about(&self) -> Result<About, LibraryError> {
+        match self {
+            Held::Memory(_) => Err(LibraryError::Unsupported),
+            #[cfg(not(target_arch = "wasm32"))]
+            Held::Disk(library) => {
+                let library = library.clone();
+                work(async move {
+                    Ok(About {
+                        root: library.root().to_owned(),
+                        size: library.size()?,
+                        backup: library.backups()?.into_iter().max(),
+                    })
+                })
+                .await
+            }
+        }
     }
 
     // The trait asks for an `Arc`, which the browser's one thread makes no use of

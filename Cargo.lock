@@ -1867,6 +1867,7 @@ dependencies = [
  "image",
  "jiff",
  "js-sys",
+ "keyring",
  "nsh-base",
  "nsh-core",
  "nsh-engine",

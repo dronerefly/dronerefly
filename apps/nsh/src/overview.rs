@@ -11,15 +11,15 @@ use crate::app::Tabs;
 use crate::flights::{distance, measure};
 use crate::list::{count, mark, time_flown};
 use crate::look::{self, ACCENT, line, rule, small};
-use crate::panels::UNITS;
 use crate::panels::details::figure;
+use crate::settings::units;
 
 pub fn overview(tabs: &Rc<Tabs>, stats: &Stats) -> Scroll {
     let total = &stats.total;
     let figures = [
         ("In the air", time_flown(total.time)),
         ("Flights", total.flights.to_string()),
-        ("Flown", distance(total.distance, UNITS)),
+        ("Flown", distance(total.distance, units())),
         ("Photos", stats.photos.to_string()),
         ("Videos", stats.videos.to_string()),
     ];
@@ -38,13 +38,13 @@ pub fn overview(tabs: &Rc<Tabs>, stats: &Stats) -> Scroll {
             row.air_time.or(row.duration).map(clock)
         }),
         record(tabs, "Farthest", &best.farthest, |row| {
-            Some(distance(row.max_distance?, UNITS))
+            Some(distance(row.max_distance?, units()))
         }),
         record(tabs, "Highest", &best.highest, |row| {
-            Some(measure(row.max_height?, Quantity::Length, 0, UNITS))
+            Some(measure(row.max_height?, Quantity::Length, 0, units()))
         }),
         record(tabs, "Fastest", &best.fastest, |row| {
-            Some(measure(row.max_speed?, Quantity::Speed, 1, UNITS))
+            Some(measure(row.max_speed?, Quantity::Speed, 1, units()))
         }),
     ];
     scroll().flex_1().child(

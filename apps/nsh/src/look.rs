@@ -20,6 +20,8 @@ pub const CONTENT: AdaptiveColor = AdaptiveColor::rgb(0xfbfbfc, 0x131417);
 /// What floats
 pub const PANEL: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0x18191d);
 pub const CONTROL: AdaptiveColor = AdaptiveColor::rgb(0xe8eaee, 0x1f2125);
+/// What is chosen in a control
+pub const RAISED: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0x3a3d44);
 /// Inputs and wells
 pub const SUNKEN: AdaptiveColor = AdaptiveColor::rgb(0xdfe2e7, 0x08090b);
 pub const INK: AdaptiveColor = AdaptiveColor::rgb(0x16181d, 0xeceef1);
@@ -49,6 +51,11 @@ pub fn ink_2() -> AdaptiveColor {
 
 pub fn ink_3() -> AdaptiveColor {
     faded(0.64, 0.56)
+}
+
+/// Of what is off
+pub fn ink_4() -> AdaptiveColor {
+    faded(0.30, 0.28)
 }
 
 pub fn line() -> AdaptiveColor {

@@ -22,6 +22,7 @@ pub use self::over::home;
 use self::renderer::{MapRenderer, Shown};
 use self::scene::{Camera, Choices, PathShown, Scene};
 use crate::player::Player;
+use crate::settings::settings;
 use crate::tiles::{Bell, Host};
 
 pub const INTER: &[u8] =
@@ -59,6 +60,7 @@ impl Chosen {
                 }
             }),
             obstacles: self.shows(Over::Obstacles),
+            look: settings().map.get(),
         }
     }
 

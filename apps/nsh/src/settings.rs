@@ -1,0 +1,154 @@
+//! What the user sets for the whole app, each read where it is used, and kept from one start to
+//! the next.
+
+use std::cell::Cell;
+
+use dronerefly_flight_display::Units;
+use dronerefly_flight_display::sticks::StickMode;
+use nsh_core::platform::Appearance;
+use nsh_core::prelude::*;
+use nsh_core::storage::Storage;
+use serde::{Deserialize, Serialize};
+
+const NAME: &str = "settings";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    Light,
+    Dark,
+    #[default]
+    System,
+}
+
+/// Only the ends of the serial numbers show
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HideSerials(pub bool);
+
+impl Default for HideSerials {
+    fn default() -> HideSerials {
+        HideSerials(true)
+    }
+}
+
+/// How every map looks
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MapLook {
+    /// The Earth is round, seen from afar
+    pub globe: bool,
+    pub windows: bool,
+    pub shadows: bool,
+}
+
+impl Default for MapLook {
+    fn default() -> MapLook {
+        MapLook {
+            globe: true,
+            windows: true,
+            shadows: true,
+        }
+    }
+}
+
+/// As they are kept
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Kept {
+    theme: Theme,
+    units: Units,
+    sticks: StickMode,
+    hide_serials: HideSerials,
+    map: MapLook,
+}
+
+/// Each setting, as a signal of its own: what reads one isn't made again for the others
+#[derive(Clone, Copy)]
+pub struct Settings {
+    pub theme: Signal<Theme>,
+    pub units: Signal<Units>,
+    pub sticks: Signal<StickMode>,
+    pub hide_serials: Signal<HideSerials>,
+    pub map: Signal<MapLook>,
+}
+
+impl Default for Settings {
+    /// Those kept
+    fn default() -> Settings {
+        let kept = Kept::read();
+        Settings {
+            theme: signal(kept.theme),
+            units: signal(kept.units),
+            sticks: signal(kept.sticks),
+            hide_serials: signal(kept.hide_serials),
+            map: signal(kept.map),
+        }
+    }
+}
+
+impl Kept {
+    fn read() -> Kept {
+        let read = |json: String| serde_json::from_str(&json).ok();
+        Storage::get_item(NAME).and_then(read).unwrap_or_default()
+    }
+}
+
+pub fn settings() -> Settings {
+    untracked(|| global::<Settings>().get())
+}
+
+pub fn units() -> Units {
+    settings().units.get()
+}
+
+pub fn hides_serials() -> bool {
+    settings().hide_serials.get().0
+}
+
+/// Applies the settings, and keeps each change from now on
+pub fn keep() {
+    let Settings {
+        theme,
+        units,
+        sticks,
+        hide_serials,
+        map,
+    } = settings();
+    effect(move || {
+        set_color_scheme(match theme.get() {
+            Theme::Light => Appearance::Light,
+            Theme::Dark => Appearance::Dark,
+            Theme::System => Appearance::System,
+        });
+    });
+    let kept = Cell::new(Kept::read());
+    effect(move || {
+        let now = Kept {
+            theme: theme.get(),
+            units: units.get(),
+            sticks: sticks.get(),
+            hide_serials: hide_serials.get(),
+            map: map.get(),
+        };
+        if kept.replace(now) != now {
+            let json = serde_json::to_string(&now).expect("settings are plain values");
+            // Without room for it, a setting lasts as long as the app
+            let _ = Storage::set_item(NAME, json);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_setting_that_is_missing_takes_its_default() {
+        let kept: Kept =
+            serde_json::from_str(r#"{"units":"ft-kmh","map":{"globe":false}}"#).unwrap();
+        assert_eq!(kept.units.name(), "ft-kmh");
+        assert!(!kept.map.globe && kept.map.shadows && kept.hide_serials.0);
+        let json = serde_json::to_string(&kept).unwrap();
+        assert_eq!(serde_json::from_str::<Kept>(&json).unwrap(), kept);
+    }
+}

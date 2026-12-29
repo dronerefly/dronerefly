@@ -1,0 +1,637 @@
+//! The window of the settings: its pages at the left. Each setting acts at once.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use dronerefly_flight_display::sticks::{StickMode, name as axis};
+use dronerefly_flight_display::{Length, Speed};
+use nsh_core::element::input;
+use nsh_core::prelude::*;
+
+use crate::app::Tabs;
+use crate::held::About;
+use crate::icons::{self, icon};
+use crate::list::count;
+use crate::look::{self, ACCENT, CHROME, CONTENT, icon_button, line, small};
+use crate::menu::button;
+use crate::settings::{Theme, settings};
+
+const HEIGHT: f32 = 660.0;
+const NAV: f32 = 212.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    General,
+    Map,
+    Dji,
+    Library,
+}
+
+pub fn open(tabs: &Rc<Tabs>, page: Page) {
+    let of = tabs.clone();
+    tabs.dialogs
+        .show_bare(860.0, move || window(&of, signal(page)));
+}
+
+fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
+    let shelf = &tabs.shelf;
+    let (library, waiting) = (shelf.name, shelf.waiting);
+    let item = |to: Page, path: &'static str, name: Rc<dyn Fn() -> String>| {
+        let label = name.clone();
+        view()
+            .flex_row()
+            .items_center()
+            .flex_none()
+            .h(px(32.0))
+            .px(px(8.0))
+            .gap(px(10.0))
+            .rounded(px(6.0))
+            .hover(|s| s.bg(look::hover()))
+            .style_when(move || page.get() == to, |s| s.bg(look::on()))
+            .label(move || SharedString::from(label()))
+            .on_press(move || page.set(to))
+            .child(icon(path).size(px(16.0)).text_color(look::ink_2()))
+            .child(
+                text(move || SharedString::from(name()))
+                    .flex_1()
+                    .font_weight(FontWeight::MEDIUM)
+                    .number_of_lines(1u32),
+            )
+    };
+    let fixed = |name: &'static str| Rc::new(move || name.to_owned()) as Rc<dyn Fn() -> String>;
+    let mut nav = view()
+        .w(px(NAV))
+        .flex_none()
+        .px(px(10.0))
+        .pb(px(12.0))
+        .gap(px(2.0))
+        .bg(CHROME)
+        .border_r_1()
+        .border_color(line())
+        .child(
+            text("Settings")
+                .px(px(8.0))
+                .line_height(px(52.0))
+                .text_size(px(15.0))
+                .font_weight(FontWeight::SEMIBOLD),
+        )
+        .child(item(Page::General, icons::SETTINGS, fixed("General")))
+        .child(item(Page::Map, icons::MAP, fixed("Map")));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let waits = move || waiting.get() > 0 && !crate::key::is_set();
+        let dot = view()
+            .size(px(7.0))
+            .rounded(px(3.5))
+            .bg(look::WARNING)
+            .style_when(move || !waits(), |s| s.hidden());
+        nav = nav.child(item(Page::Dji, icons::KEY, fixed("DJI key")).child(dot));
+    }
+    let _ = waiting;
+    nav = nav
+        .child(
+            small("Libraries")
+                .px(px(8.0))
+                .mt(px(16.0))
+                .mb(px(4.0))
+                .font_weight(FontWeight::MEDIUM),
+        )
+        .child(item(
+            Page::Library,
+            icons::LIBRARY,
+            Rc::new(move || library.get()),
+        ));
+    let title = move || match page.get() {
+        Page::General => "General".to_owned(),
+        Page::Map => "Map".to_owned(),
+        Page::Dji => "DJI key".to_owned(),
+        Page::Library => library.get(),
+    };
+    let (of, dialogs) = (tabs.clone(), tabs.dialogs);
+    let shown = dynamic(move || {
+        let page = page.get();
+        untracked(|| match page {
+            Page::General => general(),
+            Page::Map => map(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Page::Dji => dji(&of),
+            #[cfg(target_arch = "wasm32")]
+            Page::Dji => view(),
+            Page::Library => a_library(&of),
+        })
+    });
+    let bar = view()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .h(px(52.0))
+        .pl(px(24.0))
+        .pr(px(12.0))
+        .child(
+            text(move || SharedString::from(title()))
+                .flex_1()
+                .text_size(px(15.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .number_of_lines(1u32),
+        )
+        .child(icon_button(icons::CLOSE, "Close the settings", move || {
+            dialogs.close();
+        }));
+    view()
+        .flex_row()
+        .h(px(HEIGHT))
+        .flex_shrink_1()
+        .child(nav)
+        .child(
+            view().flex_1().min_w(px(0.0)).child(bar).child(
+                scroll().flex_1().child(
+                    view()
+                        .px(px(24.0))
+                        .pt(px(4.0))
+                        .pb(px(28.0))
+                        .gap(px(22.0))
+                        .child(shown),
+                ),
+            ),
+        )
+}
+
+/// The groups of a page, one under the other
+fn page(groups: impl IntoIterator<Item = View>) -> View {
+    view()
+        .gap(px(22.0))
+        .children(groups.into_iter().collect::<Vec<_>>())
+}
+
+fn group(name: &'static str, rows: impl IntoIterator<Item = View>) -> View {
+    let rows = rows
+        .into_iter()
+        .enumerate()
+        .map(|(index, row)| row.when(index > 0, |row| row.border_t_1().border_color(line())));
+    view()
+        .gap(px(7.0))
+        .when(!name.is_empty(), |v| {
+            v.child(small(name).ml(px(2.0)).font_weight(FontWeight::MEDIUM))
+        })
+        .child(
+            view()
+                .rounded(px(7.0))
+                .border_1()
+                .border_color(line())
+                .bg(CONTENT)
+                .children(rows.collect::<Vec<_>>()),
+        )
+}
+
+/// What is set, what it does, and its control at the right
+fn row(name: impl IntoReactive<SharedString>, says: impl Fn() -> String + 'static) -> View {
+    let says = computed(says);
+    view()
+        .flex_row()
+        .items_center()
+        .min_h(px(48.0))
+        .pl(px(14.0))
+        .pr(px(12.0))
+        .py(px(9.0))
+        .gap(px(20.0))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(text(name).font_weight(FontWeight::MEDIUM))
+                .child(when(
+                    move || says.with(|says| !says.is_empty()),
+                    move || note(move || SharedString::from(says.get())),
+                )),
+        )
+}
+
+fn note(content: impl IntoReactive<SharedString>) -> Text {
+    text(content)
+        .mt(px(1.0))
+        .text_size(px(12.0))
+        .line_height(px(17.0))
+        .text_color(look::ink_2())
+}
+
+fn plain() -> String {
+    String::new()
+}
+
+/// One of a few
+fn choice<T: Copy + PartialEq + 'static>(
+    now: impl Fn() -> T + Clone + 'static,
+    of: impl IntoIterator<Item = (T, &'static str)>,
+    pick: impl Fn(T) + Clone + 'static,
+) -> View {
+    let buttons = of.into_iter().map(|(value, name)| {
+        let (now, pick) = (now.clone(), pick.clone());
+        view()
+            .h(px(24.0))
+            .min_w(px(30.0))
+            .px(px(10.0))
+            .items_center()
+            .justify_center()
+            .rounded(px(look::RADIUS))
+            .style_when(move || now() == value, |s| s.bg(look::RAISED).shadow_sm())
+            .label(name)
+            .on_press(move || pick(value))
+            .child(text(name).number_of_lines(1u32))
+    });
+    view()
+        .flex_row()
+        .flex_none()
+        .p(px(2.0))
+        .gap(px(2.0))
+        .rounded(px(5.0))
+        .bg(look::CONTROL)
+        .children(buttons.collect::<Vec<_>>())
+}
+
+fn switch(name: &'static str, on: impl Fn() -> bool + 'static, flip: impl Fn() + 'static) -> View {
+    view()
+        .w(px(34.0))
+        .h(px(20.0))
+        .flex_none()
+        .p(px(2.0))
+        .rounded(px(10.0))
+        .bg(look::ink_4())
+        .style_when(on, |s| s.bg(ACCENT).items_end())
+        .label(name)
+        .on_press(flip)
+        .child(view().size(px(16.0)).rounded(px(8.0)).bg(rgb(0xffffff)))
+}
+
+fn general() -> View {
+    let (theme, units) = (settings().theme, settings().units);
+    let (sticks, serials) = (settings().sticks, settings().hide_serials);
+    let themes = [
+        (Theme::Light, "Light"),
+        (Theme::Dark, "Dark"),
+        (Theme::System, "System"),
+    ];
+    let speeds = [
+        (Speed::MetersPerSecond, "m/s"),
+        (Speed::KilometersPerHour, "km/h"),
+        (Speed::MilesPerHour, "mph"),
+    ];
+    let lengths = [(Length::Meters, "Metres"), (Length::Feet, "Feet")];
+    let modes = StickMode::ALL.into_iter().zip(["1", "2", "3", "4"]);
+    let says = move || {
+        let [left, right] = sticks
+            .get()
+            .axes()
+            .map(|[x, y]| format!("{} and {}", axis(y), axis(x)).to_lowercase());
+        format!("Left stick: {left}. Right stick: {right}.")
+    };
+    page([
+        group(
+            "Appearance",
+            [row("Theme", plain).child(choice(
+                move || theme.get(),
+                themes,
+                move |to| theme.set(to),
+            ))],
+        ),
+        group(
+            "Units",
+            [
+                row("Speed", plain).child(choice(
+                    move || units.get().speed,
+                    speeds,
+                    move |speed| units.update(|units| units.speed = speed),
+                )),
+                row("Height and distance", plain).child(choice(
+                    move || units.get().length,
+                    lengths,
+                    move |length| units.update(|units| units.length = length),
+                )),
+            ],
+        ),
+        group(
+            "Remote",
+            [row("Stick mode", says).child(choice(
+                move || sticks.get(),
+                modes,
+                move |mode| sticks.set(mode),
+            ))],
+        ),
+        group(
+            "Privacy",
+            [
+                row("Hide serial numbers", || "Only their ends show.".to_owned()).child(switch(
+                    "Hide serial numbers",
+                    move || serials.get().0,
+                    move || serials.update(|hide| hide.0 = !hide.0),
+                )),
+            ],
+        ),
+    ])
+}
+
+fn map() -> View {
+    let look = settings().map;
+    let globes = [(true, "Globe"), (false, "Flat")];
+    page([
+        group(
+            "World",
+            [row("Seen from afar", plain).child(choice(
+                move || look.get().globe,
+                globes,
+                move |globe| look.update(|look| look.globe = globe),
+            ))],
+        ),
+        group(
+            "Buildings in 3D",
+            [
+                row("Windows", || "Some of them lit at night.".to_owned()).child(switch(
+                    "Windows",
+                    move || look.get().windows,
+                    move || look.update(|look| look.windows = !look.windows),
+                )),
+                row("Shadows", || "Turn them off if the map is slow.".to_owned()).child(switch(
+                    "Shadows",
+                    move || look.get().shadows,
+                    move || look.update(|look| look.shadows = !look.shadows),
+                )),
+            ],
+        ),
+    ])
+}
+
+/// A field to type in, with what is typed
+fn field(typed: Signal<String>, name: &'static str) -> Input {
+    input()
+        .value(move || typed.get())
+        .on_change(move |text: &str| typed.set(text.to_owned()))
+        .test_id(name)
+        .h(px(30.0))
+        .px(px(10.0))
+        .rounded(px(look::RADIUS))
+        .bg(look::SUNKEN)
+        .font_family(look::FONT)
+        .text_size(px(13.0))
+        .text_color(look::INK)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const DEVELOPER: &str = "https://developer.dji.com/user";
+
+#[cfg(not(target_arch = "wasm32"))]
+fn dji(tabs: &Rc<Tabs>) -> View {
+    use crate::key::{self, Held, Place};
+
+    let held = global::<Held>();
+    let shelf = tabs.shelf.clone();
+    let (waiting, reading, refused) = (shelf.waiting, shelf.reading, shelf.refused);
+    let about = row("DJI encrypts its recent logs", || {
+        "A free App Key from DJI opens them. Each log is asked for once, then opens without a \
+         network."
+            .to_owned()
+    });
+    let waits = move || {
+        let n = waiting.get();
+        let wait = if n == 1 { "waits" } else { "wait" };
+        SharedString::from(format!("{} {wait} for a key", count(n)))
+    };
+    let again = shelf.clone();
+    let progress = row(waits, move || match (reading.get(), refused.get()) {
+        (Some((at, of)), _) => format!("Opening {at} of {of}"),
+        (None, Some(why)) => why,
+        (None, None) if key::is_set() => "Asks DJI for the keys.".to_owned(),
+        (None, None) if waiting.get() == 1 => "It opens once an App Key is saved.".to_owned(),
+        (None, None) => "They open once an App Key is saved.".to_owned(),
+    })
+    .child(when(
+        move || key::is_set() && reading.get().is_none(),
+        move || {
+            let again = again.clone();
+            button("Open", false, move || again.read_again())
+        },
+    ));
+    let of = shelf.clone();
+    let entry = dynamic(move || match held.get().0 {
+        Some(key) => {
+            let place = match key.place {
+                Place::Keychain => "kept in the keychain of this computer",
+                Place::Environment => "from the variable DJI_API_KEY",
+                Place::DebugFile => "kept in a file, as this is a debug build",
+            };
+            let says = format!("{}, {place}", key.ends());
+            let failed = signal(String::new());
+            let row = row("App Key saved", move || match failed.get() {
+                why if why.is_empty() => says.clone(),
+                why => why,
+            });
+            match key.place {
+                Place::Environment => row,
+                _ => row.child(button("Remove", false, move || {
+                    drop(spawn(async move {
+                        if let Err(why) = key::remove().await {
+                            failed.set(why);
+                        }
+                    }));
+                })),
+            }
+        }
+        None => new_key(&of),
+    });
+    page([
+        group("", [about, view().child(entry)]),
+        group("", [progress]).style_when(
+            move || waiting.get() == 0 && reading.get().is_none(),
+            |s| s.hidden(),
+        ),
+    ])
+}
+
+/// How to get a key, and where to paste it
+#[cfg(not(target_arch = "wasm32"))]
+fn new_key(shelf: &Rc<crate::shelf::Shelf>) -> View {
+    use crate::key::Entry;
+
+    let (typed, entry) = (signal(String::new()), global::<Entry>());
+    if matches!(entry.get_untracked(), Entry::Refused(_)) {
+        entry.set(Entry::Typed);
+    }
+    let shelf = shelf.clone();
+    let save = Rc::new(move || {
+        if entry.get_untracked() == Entry::Asking {
+            return;
+        }
+        entry.set(Entry::Asking);
+        let (keyed, typed) = (shelf.clone(), typed.get_untracked());
+        // The app's, for the key to be kept though the window closes: nothing of the window after
+        shelf.spawn(async move {
+            match crate::key::save(typed).await {
+                Ok(()) => {
+                    entry.set(Entry::Typed);
+                    keyed.read_again();
+                }
+                Err(why) => entry.set(Entry::Refused(why)),
+            }
+        });
+    });
+    let entered = save.clone();
+    let steps = [
+        "1. Sign in on DJI Developer.",
+        "2. Create an app, of the type Open API.",
+        "3. Copy its App Key and paste it here.",
+    ];
+    view()
+        .px(px(14.0))
+        .py(px(12.0))
+        .gap(px(12.0))
+        .child(
+            view()
+                .gap(px(3.0))
+                .children(steps.map(|step| text(step).text_color(look::ink_2()))),
+        )
+        .child(
+            view()
+                .flex_row()
+                .child(button("Open DJI Developer", false, || {
+                    drop(open_url(DEVELOPER));
+                })),
+        )
+        .child(
+            view()
+                .flex_row()
+                .gap(px(8.0))
+                .child(
+                    field(typed, "app-key")
+                        .placeholder("App Key")
+                        .placeholder_color(move || color(look::ink_3()))
+                        .on_submit(move |_: &str| entered())
+                        .flex_1(),
+                )
+                .child(
+                    button("Save", true, move || save())
+                        .style_when(move || entry.get() == Entry::Asking, |s| s.opacity(0.5)),
+                ),
+        )
+        .child(dynamic(move || {
+            let (says, ink) = match entry.get() {
+                Entry::Typed => return None,
+                Entry::Asking => ("Asking DJI…".to_owned(), look::ink_2()),
+                Entry::Refused(why) => (why, look::ERROR),
+            };
+            Some(note(says).text_color(ink).into_element())
+        }))
+}
+
+fn a_library(tabs: &Rc<Tabs>) -> View {
+    let shelf = tabs.shelf.clone();
+    let Some(held) = shelf.held() else {
+        return page([group(
+            "",
+            [row("This library isn't open", || {
+                "What happens is told in place of its flights.".to_owned()
+            })],
+        )]);
+    };
+    let stats = shelf.stats;
+    let flights =
+        move || SharedString::from(count(stats.with(|stats| stats.total.flights as usize)));
+    let about: Signal<Option<About>> = signal(None);
+    if held.is_kept() {
+        drop(spawn(async move {
+            if let Ok(told) = held.about().await {
+                about.set(Some(told));
+            }
+        }));
+    } else {
+        return page([group(
+            "",
+            [row(flights, || {
+                "Nothing is saved. They go when you close or reload this page.".to_owned()
+            })],
+        )]);
+    }
+    let name = shelf.name.get_untracked();
+    // Apart from the field, whose signal goes with the page
+    let last = Rc::new(RefCell::new(name.clone()));
+    let typed = signal(name);
+    let (failed, of, typing) = (shelf.not_renamed, shelf.clone(), last.clone());
+    let rename = Rc::new(move || {
+        let name = last.borrow().trim().to_owned();
+        // It needs one
+        if !name.is_empty() && name != of.name.get_untracked() {
+            of.rename(name);
+        }
+    });
+    let (entered, left) = (rename.clone(), rename.clone());
+    // The page goes before its field is left
+    cleanup(move || left());
+    let says = move || match failed.get() {
+        why if why.is_empty() => "The same on every computer that opens it.".to_owned(),
+        why => why,
+    };
+    let kept = move || {
+        let Some(About { size, backup, .. }) = about.get() else {
+            return String::new();
+        };
+        let last = backup.map(|day| format!(" Last backup on {}.", day.strftime("%-d %B %Y")));
+        format!(
+            "{}.{} One is made before the first change of each day.",
+            weight(size),
+            last.unwrap_or(" No backup yet.".to_owned())
+        )
+    };
+    let path = move || {
+        let about = about.get();
+        SharedString::from(about.map_or(String::new(), |about| about.root.display().to_string()))
+    };
+    let show = if cfg!(target_os = "macos") {
+        "Show in Finder"
+    } else {
+        "Show the folder"
+    };
+    page([
+        group(
+            "Library",
+            [
+                row("Name", says).child(
+                    field(typed, "library-name")
+                        .on_change(move |text: &str| {
+                            typed.set(text.to_owned());
+                            text.clone_into(&mut typing.borrow_mut());
+                        })
+                        .on_submit(move |_: &str| entered())
+                        .on_blur(move || rename())
+                        .w(px(220.0)),
+                ),
+                row(flights, kept),
+            ],
+        ),
+        group(
+            "Place",
+            [row(path, plain).child(button(show, false, move || {
+                if let Some(about) = about.get_untracked() {
+                    drop(reveal_path(about.root));
+                }
+            }))],
+        ),
+    ])
+}
+
+/// `2.4 GB`
+fn weight(bytes: u64) -> String {
+    match bytes as f64 / 1e6 {
+        mega if mega >= 1000.0 => format!("{:.1} GB", mega / 1000.0),
+        mega if mega >= 10.0 => format!("{mega:.0} MB"),
+        mega => format!("{mega:.1} MB"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::weight;
+
+    #[test]
+    fn a_weight_is_read_at_a_glance() {
+        assert_eq!(weight(2_400_000_000), "2.4 GB");
+        assert_eq!(weight(184_300_000), "184 MB");
+        assert_eq!(weight(1_250_000), "1.2 MB");
+    }
+}

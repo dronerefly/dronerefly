@@ -10,9 +10,10 @@ use dronerefly_model::{Channel, Direction, Flag, Flight, Quantity, StateCategory
 use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline, LineCap};
 use nsh_core::prelude::*;
 
-use super::{UNITS, painted, segment};
+use super::{painted, segment};
 use crate::look::{self, CANVAS_FONT, CANVAS_MONO, ERROR, INK, WARNING, line};
 use crate::player::Player;
+use crate::settings::units;
 
 /// Meters at the outer circle
 const REACH: f64 = 10.0;
@@ -67,7 +68,7 @@ pub fn proximity(player: &Rc<Player>) -> View {
                     _ => look::ink_3(),
                 };
                 let radius = reach * (meters / REACH).clamp(0.22, 1.0) as f32;
-                let shown = number(UNITS.convert(Quantity::Length, meters), 1);
+                let shown = number(units().convert(Quantity::Length, meters), 1);
                 // Its distance on the side it has room on
                 let read = match radius > 34.0 {
                     true => radius - 15.0,

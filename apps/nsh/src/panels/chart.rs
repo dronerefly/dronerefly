@@ -13,9 +13,10 @@ use nsh_core::canvas::{LineCap, LineJoin};
 use nsh_core::prelude::*;
 
 use super::plot::legend;
-use super::{Across, UNITS, moves_time, painted, rect, segment};
+use super::{Across, moves_time, painted, rect, segment};
 use crate::look::{self, ACCENT, CANVAS_MONO, CONTENT, ERROR, WARNING, line};
 use crate::player::Player;
+use crate::settings::units;
 
 /// Of the values written at the left of the lines
 const LEFT: f32 = 46.0;
@@ -41,7 +42,7 @@ impl Drawn {
     fn new(chart: Chart, player: &Rc<Player>, hidden: Hidden) -> Drawn {
         let options = ChartOptions::default();
         let packs = two_packs(&player.flight);
-        let lines = traces(chart, &options, packs, player.channels(), UNITS);
+        let lines = traces(chart, &options, packs, player.channels(), units());
         let known = lines.into_iter().filter(|l| player.curves.has(l.channel));
         Drawn {
             chart,
@@ -62,15 +63,18 @@ impl Drawn {
     /// The lowest and the highest values drawn
     fn scale(&self, width: f32) -> (f64, f64) {
         let player = &self.player;
-        let held = self
-            .chart
-            .scale(&player.flight, &self.lines, UNITS, player.curves.yaw_shown);
+        let held = self.chart.scale(
+            &player.flight,
+            &self.lines,
+            units(),
+            player.curves.yaw_shown,
+        );
         held.or_else(|| {
             let shown = self.shown();
             let range = player.range.get();
             player
                 .curves
-                .extent(shown.into_iter(), range, width as usize, UNITS)
+                .extent(shown.into_iter(), range, width as usize, units())
         })
         .unwrap_or((0.0, 1.0))
     }
@@ -106,7 +110,7 @@ pub fn names(chart: Chart, player: &Rc<Player>, hidden: Hidden) -> Vec<View> {
             let value = computed(move || {
                 let t = of.player.read_at();
                 let channels = of.player.channels();
-                value_text(of.chart, &of.lines[index], channels, UNITS, t)
+                value_text(of.chart, &of.lines[index], channels, units(), t)
             });
             let off = move || hidden.with(|hidden| hidden.contains(&key));
             legend(
@@ -170,7 +174,7 @@ fn lines(of: &Drawn, w: f32, h: f32, foot: f32, times: bool) -> Painter {
         .any(|line| line.channel.info().quantity == Quantity::Duration);
     let mut p = Painter::new().font(CANVAS_MONO).line_width(1.0);
 
-    let zones = of.chart.zones(&player.flight, UNITS, || high, high);
+    let zones = of.chart.zones(&player.flight, units(), || high, high);
     for zone in zones {
         let (from, to) = (zone.from.clamp(low, high), zone.to.clamp(low, high));
         let tone = match zone.tone {
@@ -245,7 +249,8 @@ fn lines(of: &Drawn, w: f32, h: f32, foot: f32, times: bool) -> Painter {
             .curves
             .runs(line.channel, across.from, across.to, most);
         for run in runs {
-            let at = |point: &[f64; 2]| (across.x(point[0]), y(line_value(line, UNITS, point[1])));
+            let at =
+                |point: &[f64; 2]| (across.x(point[0]), y(line_value(line, units(), point[1])));
             let (first, rest) = run.split_first().expect("a run has a point");
             let start = at(first);
             p = p.begin_path().move_to(start.0, start.1);
@@ -311,7 +316,7 @@ fn cursor(of: &Drawn, w: f32, h: f32, foot: f32) -> Painter {
         let Some(v) = value.filter(|v| v.is_finite()) else {
             continue;
         };
-        let v = line_value(line, UNITS, v);
+        let v = line_value(line, units(), v);
         if v < low || v > high {
             continue;
         }

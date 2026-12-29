@@ -7,6 +7,8 @@ mod flight;
 mod flights;
 mod held;
 mod icons;
+#[cfg(not(target_arch = "wasm32"))]
+mod key;
 mod layout;
 mod list;
 mod look;
@@ -19,7 +21,9 @@ mod overview;
 mod packed;
 mod panels;
 mod player;
+mod preferences;
 mod reading;
+mod settings;
 mod shelf;
 mod start;
 mod tiles;
