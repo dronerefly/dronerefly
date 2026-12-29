@@ -53,6 +53,25 @@ impl Default for MapLook {
     }
 }
 
+/// The room of the timeline, the same for every flight
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Timeline {
+    /// Only a bar to seek in
+    pub short: bool,
+    /// When it isn't, in points
+    pub height: u16,
+}
+
+impl Default for Timeline {
+    fn default() -> Timeline {
+        Timeline {
+            short: false,
+            height: 92,
+        }
+    }
+}
+
 /// As they are kept
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -63,6 +82,7 @@ struct Kept {
     hide_serials: HideSerials,
     map: MapLook,
     info: bool,
+    timeline: Timeline,
     widths: Widths,
     no_images: bool,
 }
@@ -77,6 +97,7 @@ pub struct Settings {
     pub map: Signal<MapLook>,
     /// The panel of the flight picked shows
     pub info: Signal<bool>,
+    pub timeline: Signal<Timeline>,
     /// Of the panels at the sides
     pub widths: Signal<Widths>,
     /// The images of the logs are left out of the files exported
@@ -94,6 +115,7 @@ impl Default for Settings {
             hide_serials: signal(kept.hide_serials),
             map: signal(kept.map),
             info: signal(kept.info),
+            timeline: signal(kept.timeline),
             widths: signal(kept.widths),
             no_images: signal(kept.no_images),
         }
@@ -128,6 +150,7 @@ pub fn keep() {
         hide_serials,
         map,
         info,
+        timeline,
         widths,
         no_images,
     } = settings();
@@ -147,6 +170,7 @@ pub fn keep() {
             hide_serials: hide_serials.get(),
             map: map.get(),
             info: info.get(),
+            timeline: timeline.get(),
             widths: widths.get(),
             no_images: no_images.get(),
         };

@@ -1,6 +1,7 @@
 //! The time of the flight, whole, whatever the charts show: where it is played from.
 
 use std::cell::Cell;
+use std::f32::consts::TAU;
 use std::rc::Rc;
 
 use dronerefly_flight_display::format::clock;
@@ -15,11 +16,21 @@ use crate::icons::{self, icon_of};
 use crate::look::{self, ACCENT, CONTENT, Clicked, icon_button, line, pressed_icon};
 use crate::panels::events::alert;
 use crate::panels::states::strip;
-use crate::panels::{Across, painted, rect, segment};
+use crate::panels::{Across, painted, pinched, rect, segment, wheeled};
 use crate::player::{Player, SPEEDS};
+use crate::settings::{Timeline, settings};
 
-const TALL: f32 = 92.0;
+/// The least it has when it isn't the small one
+const LEAST: f32 = 84.0;
 const SHORT: f32 = 40.0;
+/// Pulled under this, it becomes the small one
+const SNAP: f32 = 62.0;
+/// What it leaves to the panels over it
+const REST: f32 = 320.0;
+/// What its edge is pulled by
+const PULL: f32 = 9.0;
+/// Milliseconds between the two presses of a double click, at most
+const DOUBLE_CLICK: f64 = 300.0;
 const CONTROLS: f32 = 248.0;
 const EDGE: f32 = 12.0;
 /// The room of the button that makes it small, before the others
@@ -34,23 +45,131 @@ fn speed_text(speed: f64) -> String {
     format!("{speed}×")
 }
 
-pub fn timebar(player: &Rc<Player>, short: Signal<bool>) -> View {
+pub fn timebar(player: &Rc<Player>) -> View {
+    let kept = settings().timeline;
+    // While its edge is pulled: only what it ends at is kept
+    let pulled = signal(None::<Timeline>);
+    let size = computed(move || pulled.get().unwrap_or_else(|| kept.get()));
+    let short = computed(move || size.get().short);
+    let height = move || match short.get() {
+        true => SHORT,
+        false => f32::from(size.get().height).clamp(LEAST, most()),
+    };
     view()
         .flex_row()
         .flex_none()
-        .h(move || px(if short.get() { SHORT } else { TALL }))
+        .h(move || px(height()))
         .border_t_1()
         .border_color(line())
         .child(controls(player, short))
         .child(track(player, short))
+        .child(
+            view()
+                .flex_none()
+                .justify_center()
+                .pr(px(8.0))
+                .style_when(move || !short.get(), |s| s.hidden())
+                .child(rate(player)),
+        )
+        .child(edge(pulled, height))
 }
 
-fn controls(player: &Rc<Player>, short: Signal<bool>) -> View {
+fn most() -> f32 {
+    (window().height.0 - REST).max(120.0)
+}
+
+/// The edge over it: a drag gives it more room or less, down to the small one, and a double click
+/// the room it had at first
+fn edge(pulled: Signal<Option<Timeline>>, height: impl Fn() -> f32 + 'static) -> View {
+    let kept = settings().timeline;
+    let from = Rc::new(Cell::new(0.0_f32));
+    let start = from.clone();
+    let pressed = Cell::new(f64::NEG_INFINITY);
+    let end = move || {
+        if let Some(to) = pulled.get_untracked() {
+            batch(|| {
+                kept.set(to);
+                pulled.set(None);
+            });
+        }
+    };
+    let held = move || pulled.get().is_some();
+    view()
+        .test_id("timeline-edge")
+        .absolute()
+        .left_0()
+        .right_0()
+        .top(px(-(PULL + 1.0) / 2.0))
+        .h(px(PULL))
+        .justify_center()
+        .group()
+        .cursor(Cursor::RowResize)
+        .claim_touches(TouchClaim::on_start())
+        .on_responder_grant(move |event: &ResponderEvent| {
+            start.set(untracked(&height));
+            let last = pressed.replace(event.timestamp);
+            if event.timestamp - last < DOUBLE_CLICK {
+                kept.set(Timeline::default());
+            }
+        })
+        .on_responder_move(move |event: &ResponderEvent| {
+            let by = event.gesture.delta.y.0;
+            if by == 0.0 && pulled.get_untracked().is_none() {
+                return;
+            }
+            let to = from.get() - by;
+            let before = kept.get_untracked();
+            pulled.set(Some(match to < SNAP {
+                // It opens again as high as it was
+                true => Timeline {
+                    short: true,
+                    ..before
+                },
+                false => Timeline {
+                    short: false,
+                    height: to.clamp(LEAST, untracked(most)).round() as u16,
+                },
+            }));
+        })
+        .on_responder_release(move |_: &ResponderEvent| end())
+        .on_responder_terminate(move |_: &ResponderEvent| end())
+        .child(
+            view()
+                .h(px(1.0))
+                .group_hover(|s| s.bg(ACCENT))
+                .style_when(held, |s| s.bg(ACCENT)),
+        )
+}
+
+/// How fast it plays
+fn rate(player: &Rc<Player>) -> View {
+    let (speed, chosen) = (player.speed, player.clone());
+    view()
+        .h(px(24.0))
+        .px(px(7.0))
+        .justify_center()
+        .rounded(px(look::RADIUS))
+        .hover(|s| s.bg(look::on()))
+        .label("Speed")
+        .on_click(move || {
+            let items = SPEEDS.map(|speed| {
+                let player = chosen.clone();
+                MenuItem::new(speed_text(speed))
+                    .checked(player.speed.get_untracked() == speed)
+                    .on_select(move || player.set_speed(speed))
+            });
+            drop(popup_menu(items.into()));
+        })
+        .child(look::mono(move || speed_text(speed.get())))
+}
+
+fn controls(player: &Rc<Player>, short: Memo<bool>) -> View {
     let of = player.clone();
     let time = computed(move || clock(of.playhead.get()));
     let end = clock(player.flight.end());
-    let (speed, playing) = (player.speed, player.playing);
-    let chosen = player.clone();
+    let playing = player.playing;
+    // The small one leaves the time the room it takes at the end: the bar beside stays still
+    let widest = end.len() as f32 * 8.5;
     let clocks = view()
         .flex_row()
         .items_baseline()
@@ -60,34 +179,12 @@ fn controls(player: &Rc<Player>, short: Signal<bool>) -> View {
             text(move || time.get())
                 .font_family(look::MONO)
                 .number_of_lines(1u32)
-                .text_size(move || px(if short.get() { 13.0 } else { 21.0 })),
+                .text_size(move || px(if short.get() { 14.0 } else { 21.0 }))
+                .style_when(move || short.get(), move |s| s.min_w(px(widest))),
         )
-        .child(
-            look::mono(end)
-                .text_color(look::ink_3())
-                .style_when(move || short.get(), |s| s.hidden()),
-        )
+        .child(look::mono(end).text_color(look::ink_3()))
         .child(view().flex_1())
-        .child(
-            view()
-                .h(px(24.0))
-                .px(px(7.0))
-                .justify_center()
-                .rounded(px(look::RADIUS))
-                .hover(|s| s.bg(look::on()))
-                .label("Speed")
-                .style_when(move || short.get(), |s| s.hidden())
-                .on_click(move || {
-                    let items = SPEEDS.map(|speed| {
-                        let player = chosen.clone();
-                        MenuItem::new(speed_text(speed))
-                            .checked(player.speed.get_untracked() == speed)
-                            .on_select(move || player.set_speed(speed))
-                    });
-                    drop(popup_menu(items.into()));
-                })
-                .child(look::mono(move || speed_text(speed.get()))),
-        );
+        .child(rate(player).style_when(move || short.get(), |s| s.hidden()));
     let act = |act: fn(&Rc<Player>)| {
         let player = player.clone();
         move || act(&player)
@@ -99,8 +196,11 @@ fn controls(player: &Rc<Player>, short: Signal<bool>) -> View {
         .items_center()
         .justify_center()
         .rounded(px(look::RADIUS))
-        .bg(ACCENT)
-        .hover(|s| s.opacity(0.9))
+        .style_when(move || !short.get(), |s| s.bg(ACCENT))
+        .hover(move |s| match short.get() {
+            true => s.bg(look::on()),
+            false => s.opacity(0.9),
+        })
         .label(move || SharedString::from(if playing.get() { "Pause" } else { "Play" }))
         .test_id("play")
         .on_click(act(Player::toggle))
@@ -113,7 +213,10 @@ fn controls(player: &Rc<Player>, short: Signal<bool>) -> View {
                 }
             })
             .size(px(16.0))
-            .text_color(rgb(0xffffff)),
+            .text_color(move || match short.get() {
+                true => look::INK,
+                false => AdaptiveColor::rgb(0xffffff, 0xffffff),
+            }),
         );
     let folds = icon_of(move || {
         if short.get() {
@@ -124,7 +227,8 @@ fn controls(player: &Rc<Player>, short: Signal<bool>) -> View {
     });
     // At the same place whether the timeline is small or not, by the corner that doesn't move
     let fold = pressed_icon(folds, "Small timeline", move || {
-        short.update(|short| *short = !*short);
+        let timeline = settings().timeline;
+        timeline.update(|timeline| timeline.short = !timeline.short);
     })
     .absolute()
     .left(px(8.0))
@@ -154,23 +258,30 @@ fn controls(player: &Rc<Player>, short: Signal<bool>) -> View {
             act(|p| p.step(Direction::Next)),
         ));
     view()
-        .w(px(CONTROLS))
         .flex_none()
         .px(px(12.0))
-        .border_r_1()
         .border_color(line())
         .style_when(
             move || short.get(),
             |s| {
-                s.flex_row()
+                // The time after the buttons
+                s.flex_row_reverse()
                     .items_center()
-                    .justify_between()
+                    .justify_end()
+                    .gap(px(12.0))
                     .pl(px(12.0 + FOLD))
+                    .pr(px(4.0))
             },
         )
         .style_when(
             move || !short.get(),
-            |s| s.justify_between().pt(px(11.0)).pb(px(5.0)),
+            |s| {
+                s.w(px(CONTROLS))
+                    .border_r_1()
+                    .justify_between()
+                    .pt(px(11.0))
+                    .pb(px(5.0))
+            },
         )
         .child(fold)
         .child(clocks)
@@ -185,7 +296,7 @@ enum Grabbed {
 }
 
 /// The modes, the height and the events of the flight from its start to its end
-fn track(player: &Rc<Player>, short: Signal<bool>) -> View {
+fn track(player: &Rc<Player>, short: Memo<bool>) -> View {
     let width = signal(0.0_f32);
     let end = player.flight.end();
     let whole = move |w: f32| Across {
@@ -198,10 +309,31 @@ fn track(player: &Rc<Player>, short: Signal<bool>) -> View {
     let (base, shaped) = (player.clone(), profile.clone());
     let over = player.clone();
     let (grab, drag) = (player.clone(), player.clone());
+    let (wheel, pinch, hovered) = (player.clone(), player.clone(), player.clone());
+    // Whether the pointer is on the playhead, or on an end of what the charts show
+    let on_grip = signal(false);
     let grabbed = Rc::new(Cell::new(Grabbed::Playhead));
     let held = grabbed.clone();
     view()
         .test_id("timeline")
+        .cursor(move || match on_grip.get() {
+            true => Cursor::EwResize,
+            false => Cursor::Pointer,
+        })
+        // A drag keeps the one it started with
+        .on_mouse_move(move |event: &MouseEvent| {
+            if event.pressed_button.is_none() {
+                let across = whole(width.get_untracked());
+                let near = |t: f64| (across.x(t) - event.position.x.0).abs() < GRIP;
+                let (from, to) = hovered.range.get_untracked();
+                let edges = hovered.is_zoomed() && !short.get_untracked();
+                let on =
+                    near(hovered.playhead.get_untracked()) || edges && (near(from) || near(to));
+                if on_grip.get_untracked() != on {
+                    on_grip.set(on);
+                }
+            }
+        })
         .flex_1()
         .overflow_hidden()
         .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
@@ -211,7 +343,7 @@ fn track(player: &Rc<Player>, short: Signal<bool>) -> View {
             let x = event.location.x.0;
             let (from, to) = grab.range.get_untracked();
             let near = |t: f64| (across.x(t) - x).abs() < GRIP;
-            let zoomed = to - from < end - 0.5;
+            let zoomed = to - from < end - 0.5 && !short.get_untracked();
             grabbed.set(match zoomed {
                 true if near(from) => Grabbed::From,
                 true if near(to) => Grabbed::To,
@@ -230,12 +362,23 @@ fn track(player: &Rc<Player>, short: Signal<bool>) -> View {
                 Grabbed::To => drag.show(from, t.clamp(from + 2.0, end)),
             }
         })
-        .child(painted(move |w, h| {
-            still(&base, &shaped, whole(w), h, short.get())
+        // It shows the whole flight: what the charts show closes in on the playhead
+        .on_wheel(move |event: &WheelEvent| {
+            wheel.zoom(wheeled(event), wheel.playhead.get_untracked());
+        })
+        .on_pinch(move |event: &PinchEvent| {
+            pinch.zoom(pinched(event), pinch.playhead.get_untracked());
+        })
+        .child(painted(move |w, h| match short.get() {
+            true => Painter::new(),
+            false => still(&base, &shaped, whole(w), h),
         }))
         .child(
-            painted(move |w, h| moving(&over, &profile, whole(w), h, short.get()))
-                .pointer_events(PointerEvents::None),
+            painted(move |w, h| match short.get() {
+                true => bar(&over, whole(w), h),
+                false => moving(&over, &profile, whole(w), h),
+            })
+            .pointer_events(PointerEvents::None),
         )
 }
 
@@ -260,11 +403,34 @@ fn profile(player: &Player) -> Vec<[f64; 2]> {
 }
 
 /// Where the profile stands: under the modes, over the events
-fn rows(h: f32, short: bool) -> (f32, f32) {
-    match short {
-        true => (6.0, h - 8.0),
-        false => (26.0, h - 18.0),
+fn rows(h: f32) -> (f32, f32) {
+    (26.0, h - 18.0)
+}
+
+/// The small one: a bar filled up to the playhead
+fn bar(player: &Player, across: Across, h: f32) -> Painter {
+    let y = h / 2.0;
+    let strip = |p: Painter, from: f32, to: f32, tall: f32, ink: AdaptiveColor| {
+        let strip = rect(from, y - tall / 2.0, (to - from).max(tall), tall);
+        p.fill_color(color(ink))
+            .begin_path()
+            .round_rect(strip, px(tall / 2.0))
+            .fill()
+    };
+    let mut p = strip(Painter::new(), across.left, across.right, 4.0, look::on());
+    if player.is_zoomed() {
+        let (from, to) = player.range.get();
+        p = strip(p, across.x(from), across.x(to), 10.0, ACCENT.opacity(0.35));
     }
+    let x = across.x(player.playhead.get());
+    strip(p, across.left, x, 4.0, ACCENT)
+        .fill_color(color(ACCENT))
+        .stroke_color(color(CONTENT))
+        .line_width(2.0)
+        .begin_path()
+        .arc(x, y, 7.0, 0.0, TAU)
+        .fill()
+        .stroke()
 }
 
 fn shape(
@@ -283,16 +449,14 @@ fn shape(
     p.line_to(across.x(last[0]), bottom).close_path().fill()
 }
 
-fn still(player: &Player, profile: &[[f64; 2]], across: Across, h: f32, short: bool) -> Painter {
+fn still(player: &Player, profile: &[[f64; 2]], across: Across, h: f32) -> Painter {
     let mut p = Painter::new().text_baseline(CanvasTextBaseline::Middle);
-    let (top, bottom) = rows(h, short);
-    if !short {
-        for mode in &player.curves().modes {
-            let (from, to) = (across.x(mode.from), across.x(mode.to));
-            let shade = mode.shade.unwrap_or(Shade::Normal);
-            let ink = look::state(shade, &mode.label);
-            p = strip(p, [from, 6.0, to - from, 14.0], color(ink), &mode.label);
-        }
+    let (top, bottom) = rows(h);
+    for mode in &player.curves().modes {
+        let (from, to) = (across.x(mode.from), across.x(mode.to));
+        let shade = mode.shade.unwrap_or(Shade::Normal);
+        let ink = look::state(shade, &mode.label);
+        p = strip(p, [from, 6.0, to - from, 14.0], color(ink), &mode.label);
     }
     let gray = color(look::hue(Hue::Gray));
     p = shape(
@@ -303,9 +467,6 @@ fn still(player: &Player, profile: &[[f64; 2]], across: Across, h: f32, short: b
     );
     p = p.stroke_color(color(line())).line_width(1.0);
     p = segment(p, [across.left, bottom + 0.5], [across.right, bottom + 0.5]);
-    if short {
-        return p;
-    }
     // The warnings over the others
     let (warned, others): (Vec<_>, Vec<_>) = player
         .flight
@@ -331,8 +492,8 @@ fn still(player: &Player, profile: &[[f64; 2]], across: Across, h: f32, short: b
     p
 }
 
-fn moving(player: &Player, profile: &[[f64; 2]], across: Across, h: f32, short: bool) -> Painter {
-    let (top, bottom) = rows(h, short);
+fn moving(player: &Player, profile: &[[f64; 2]], across: Across, h: f32) -> Painter {
+    let (top, bottom) = rows(h);
     let x = across.x(player.playhead.get());
     let mut p = Painter::new()
         .save()

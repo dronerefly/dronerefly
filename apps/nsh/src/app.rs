@@ -455,7 +455,10 @@ fn keys(tabs: &Rc<Tabs>) {
         with(tabs, |tab| tab.player.step(Direction::Next));
     });
     on("t", |tabs| {
-        with(tabs, |tab| tab.short.update(|short| *short = !*short));
+        with(tabs, |_| {
+            let timeline = settings::settings().timeline;
+            timeline.update(|timeline| timeline.short = !timeline.short);
+        });
     });
     on("0", |tabs| tabs.show(None));
     on("mod+b", |tabs| tabs.list.update(|shown| *shown = !*shown));
@@ -782,6 +785,36 @@ mod tests {
         app.wait_for("Video started").unwrap();
         app.press("Events").unwrap();
         app.wait_for_gone("Video started", WAIT).unwrap();
+    }
+
+    #[test]
+    fn the_timeline_pulled_down_becomes_small_and_stays_so() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        app.press("label:Front Range foothills").unwrap();
+        app.wait_for("label:10 s back").unwrap();
+        let pull = |app: &mut Headless, by| {
+            let by = point(px(0.0), px(by));
+            app.drag("id:timeline-edge", by, DragOptions::default())
+                .unwrap();
+        };
+        // Up, then down a little: it is only less high
+        pull(&mut app, -100.0);
+        pull(&mut app, 40.0);
+        app.wait_for("label:10 s back").unwrap();
+        pull(&mut app, 100.0);
+        app.wait_for_gone("label:10 s back", WAIT).unwrap();
+        drop(app);
+
+        let mut app = start(Some(data.path()));
+        app.wait_for("id:list >> label:Front Range foothills")
+            .unwrap();
+        open_row(&mut app, "Front Range foothills");
+        app.wait_for("label:Play").unwrap();
+        app.wait_for_gone("label:10 s back", WAIT).unwrap();
+        pull(&mut app, -60.0);
+        app.wait_for("label:10 s back").unwrap();
     }
 
     #[test]

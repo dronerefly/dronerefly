@@ -247,8 +247,18 @@ impl Across {
     }
 }
 
-/// How the pointer moves in time over a panel: a drag moves the playhead, the wheel shows less
-/// time or more, a double click all of it
+/// How much more time is shown after a turn of the wheel
+pub fn wheeled(event: &WheelEvent) -> f64 {
+    (f64::from(event.delta.points(px(20.0)).y.0) * 0.0022).exp()
+}
+
+/// How much more time is shown after a step of a pinch
+pub fn pinched(event: &PinchEvent) -> f64 {
+    1.0 / (1.0 + f64::from(event.delta.0)).max(0.1)
+}
+
+/// How the pointer moves in time over a panel: a drag moves the playhead, the wheel or a pinch
+/// shows less time or more, a double click all of it
 pub fn moves_time(
     view: View,
     player: &std::rc::Rc<crate::player::Player>,
@@ -256,51 +266,88 @@ pub fn moves_time(
 ) -> View {
     /// Milliseconds between the two presses of a double click, at most
     const DOUBLE: f64 = 300.0;
-    let (grabbed, dragged, wheel, hovered, left) = (
+    /// From the playhead, to be on it
+    const NEAR: f32 = 5.0;
+    let (grabbed, dragged, wheel, pinch, hovered, left) = (
+        player.clone(),
         player.clone(),
         player.clone(),
         player.clone(),
         player.clone(),
         player.clone(),
     );
-    let (at_grab, at_drag, at_wheel, at_hover) =
-        (across.clone(), across.clone(), across.clone(), across);
+    let (at_grab, at_drag, at_wheel, at_pinch, at_hover) = (
+        across.clone(),
+        across.clone(),
+        across.clone(),
+        across.clone(),
+        across,
+    );
     let pressed = std::cell::Cell::new(f64::NEG_INFINITY);
-    view.claim_touches(TouchClaim::on_start())
-        .on_responder_grant(move |event: &ResponderEvent| {
-            let last = pressed.replace(event.timestamp);
-            if event.timestamp - last < DOUBLE {
-                grabbed.show(0.0, grabbed.flight.end());
+    let on_playhead = signal(false);
+    view.cursor(move || match on_playhead.get() {
+        true => Cursor::EwResize,
+        false => Cursor::Auto,
+    })
+    .claim_touches(TouchClaim::on_start())
+    .on_responder_grant(move |event: &ResponderEvent| {
+        let last = pressed.replace(event.timestamp);
+        if event.timestamp - last < DOUBLE {
+            grabbed.show(0.0, grabbed.flight.end());
+        }
+        grabbed.seek(at_grab().t(event.location.x.0));
+    })
+    .on_responder_move(move |event: &ResponderEvent| {
+        dragged.seek(at_drag().t(event.location.x.0));
+    })
+    .on_wheel(move |event: &WheelEvent| {
+        let by = event.delta.points(px(20.0));
+        let across = at_wheel();
+        if by.x.0.abs() > by.y.0.abs() {
+            let width = f64::from((across.right - across.left).max(1.0));
+            let by = f64::from(by.x.0) * (across.to - across.from) / width;
+            wheel.show(across.from + by, across.to + by);
+        } else {
+            wheel.zoom(wheeled(event), across.t(event.position.x.0));
+        }
+    })
+    .on_pinch(move |event: &PinchEvent| {
+        pinch.zoom(pinched(event), at_pinch().t(event.position.x.0));
+    })
+    .on_mouse_move(move |event: &MouseEvent| {
+        let across = at_hover();
+        let x = event.position.x.0;
+        let over = event.pressed_button.is_none() && x >= across.left && x <= across.right;
+        hovered.pointed.set(over.then(|| across.t(x)));
+        // A drag keeps the one it started with
+        if event.pressed_button.is_none() {
+            let t = hovered.playhead.get_untracked();
+            let on = over && (across.x(t) - x).abs() < NEAR;
+            if on_playhead.get_untracked() != on {
+                on_playhead.set(on);
             }
-            grabbed.seek(at_grab().t(event.location.x.0));
-        })
-        .on_responder_move(move |event: &ResponderEvent| {
-            dragged.seek(at_drag().t(event.location.x.0));
-        })
-        .on_wheel(move |event: &WheelEvent| {
-            let by = event.delta.points(px(20.0));
-            let across = at_wheel();
-            if by.x.0.abs() > by.y.0.abs() {
-                let width = f64::from((across.right - across.left).max(1.0));
-                let by = f64::from(by.x.0) * (across.to - across.from) / width;
-                wheel.show(across.from + by, across.to + by);
-            } else {
-                let factor = (f64::from(by.y.0) * 0.0022).exp();
-                wheel.zoom(factor, across.t(event.position.x.0));
-            }
-        })
-        .on_mouse_move(move |event: &MouseEvent| {
-            let across = at_hover();
-            let x = event.position.x.0;
-            let over = event.pressed_button.is_none() && x >= across.left && x <= across.right;
-            hovered.pointed.set(over.then(|| across.t(x)));
-        })
-        .on_mouse_leave(move |_: &MouseEvent| left.pointed.set(None))
+        }
+    })
+    .on_mouse_leave(move |_: &MouseEvent| left.pointed.set(None))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fingers_apart_show_less_time_and_together_more() {
+        let by = |delta| {
+            let mut event = PinchEvent::default();
+            event.delta = percentage(delta);
+            pinched(&event)
+        };
+        assert!(by(0.1) < 1.0);
+        assert!(by(-0.1) > 1.0);
+        assert!((by(0.0) - 1.0).abs() < 1e-9);
+        // Never to nothing nor the other way
+        assert!(by(-2.0) > 0.0 && by(-2.0).is_finite());
+    }
 
     #[test]
     fn the_times_written_are_round_and_apart() {

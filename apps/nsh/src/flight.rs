@@ -73,8 +73,6 @@ pub struct Opened {
     snapshots: Snapshots,
     frames: Frames,
     analysers: Vec<(Slot, Rc<Analyser>)>,
-    /// Whether the timeline is the small one
-    pub short: Signal<bool>,
     /// The panels the flight has something for
     panels: Vec<Panel>,
 }
@@ -126,7 +124,6 @@ impl Opened {
             snapshots: Snapshots::new(),
             frames: Frames::new(&player),
             analysers,
-            short: signal(false),
             panels,
             player,
         })
@@ -218,7 +215,7 @@ pub fn flight(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
         .min_h(px(0.0))
         .child(views(tab, dialogs))
         .child(panels(tab, dialogs))
-        .child(timebar(&tab.player, tab.short))
+        .child(timebar(&tab.player))
 }
 
 fn views(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
