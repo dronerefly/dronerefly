@@ -1,0 +1,462 @@
+//! Logs opened in the app: picked, dropped on the window or sent by the system, read one after the
+//! other, with what came of them said over the window.
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use nsh_core::element::FileDropEvent;
+use nsh_core::element::Spawned;
+use nsh_core::picker::{PickedFile, PickedStatus};
+use nsh_core::prelude::*;
+
+use crate::app::Tabs;
+use crate::icons::{self, icon};
+use crate::list::count;
+use crate::look::{self, ACCENT, FONT, INK, PANEL, icon_button, line, small};
+use crate::reading;
+
+/// A log read faster says nothing of it
+const SLOW: Duration = Duration::from_millis(250);
+/// How long a notice stays
+const STAYS: Duration = Duration::from_secs(8);
+
+/// A file to open
+pub enum LogFile {
+    #[cfg(not(target_arch = "wasm32"))]
+    Path(std::path::PathBuf),
+    Picked(PickedFile),
+}
+
+impl LogFile {
+    fn name(&self) -> String {
+        match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            LogFile::Path(path) => {
+                let name = path.file_name().unwrap_or(path.as_os_str());
+                name.to_string_lossy().into_owned()
+            }
+            LogFile::Picked(file) => file.name.clone(),
+        }
+    }
+
+    async fn bytes(self) -> Result<Arc<[u8]>, String> {
+        let name = self.name();
+        match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            LogFile::Path(path) => {
+                let read = nsh_core::element::blocking(move || std::fs::read(path)).await;
+                match read {
+                    Ok(Ok(bytes)) => Ok(bytes.into()),
+                    Ok(Err(error)) => Err(format!("{name} can't be opened: {error}.")),
+                    Err(_) => Err(format!("{name} can't be opened.")),
+                }
+            }
+            LogFile::Picked(file) if file.status == PickedStatus::TooLarge => {
+                Err(format!("{name} is too large to be opened here."))
+            }
+            LogFile::Picked(file) => Ok(file.data.bytes().into()),
+        }
+    }
+}
+
+/// The files being read
+#[derive(Clone, PartialEq)]
+struct Job {
+    name: String,
+    at: usize,
+    of: usize,
+}
+
+#[derive(Clone, PartialEq)]
+struct Notice {
+    id: usize,
+    says: String,
+    /// What it shows when asked: each file that wasn't opened
+    more: Vec<String>,
+}
+
+/// What a batch gave so far
+#[derive(Default)]
+struct Tally {
+    done: usize,
+    of: usize,
+    added: usize,
+    known: usize,
+    failed: Vec<String>,
+}
+
+pub struct Opening {
+    waiting: RefCell<VecDeque<LogFile>>,
+    tally: RefCell<Tally>,
+    task: RefCell<Option<Spawned<()>>>,
+    job: Signal<Option<Job>>,
+    slow: Signal<bool>,
+    /// Files are dragged over the window
+    over: Signal<bool>,
+    notices: Signal<Vec<Notice>>,
+    told: Cell<usize>,
+}
+
+impl Opening {
+    pub fn new() -> Self {
+        Opening {
+            waiting: RefCell::default(),
+            tally: RefCell::default(),
+            task: RefCell::default(),
+            job: signal(None),
+            slow: signal(false),
+            over: signal(false),
+            notices: signal(Vec::new()),
+            told: Cell::new(0),
+        }
+    }
+
+    fn say(&self, says: String, more: Vec<String>) {
+        let id = self.told.replace(self.told.get() + 1);
+        let notices = self.notices;
+        notices.update(|notices| notices.push(Notice { id, says, more }));
+        spawn(async move {
+            timer(STAYS).await;
+            notices.update(|notices| notices.retain(|notice| notice.id != id));
+        });
+    }
+
+    /// Says what the batch gave, when its flights don't
+    fn end(&self, stopped: bool) {
+        self.task.take();
+        self.job.set(None);
+        self.slow.set(false);
+        self.waiting.take();
+        let mut tally = self.tally.take();
+        if tally.failed.len() == 1 && tally.of == 1 {
+            return self.say(tally.failed.remove(0), Vec::new());
+        }
+        if let Some(says) = summary(&tally, stopped) {
+            self.say(says, tally.failed);
+        }
+    }
+}
+
+fn summary(tally: &Tally, stopped: bool) -> Option<String> {
+    let mut parts = Vec::new();
+    if tally.added > 0 || stopped {
+        parts.push(format!("{} added", count(tally.added)));
+    }
+    if tally.known > 0 {
+        parts.push(format!("{} already here", tally.known));
+    }
+    if !tally.failed.is_empty() {
+        let failed = tally.failed.len();
+        parts.push(format!("{failed} of {} files not opened", tally.of));
+    }
+    let said = parts.join(", ");
+    match stopped {
+        true => Some(format!("Stopped: {said}")),
+        // One log just shows its flight
+        false => (tally.of > 1).then_some(said),
+    }
+}
+
+/// Opens files: one shows its flight, several join the list
+pub fn open(tabs: &Rc<Tabs>, files: Vec<LogFile>) {
+    if files.is_empty() {
+        return;
+    }
+    let opening = &tabs.opening;
+    opening.tally.borrow_mut().of += files.len();
+    opening.waiting.borrow_mut().extend(files);
+    let of = opening.tally.borrow().of;
+    opening.job.update(|job| {
+        if let Some(job) = job {
+            job.of = of;
+        }
+    });
+    if opening.task.borrow().is_some() {
+        return;
+    }
+    // Of the window, not of the button pressed
+    let task = tabs.owner.run(|| {
+        let tabs = tabs.clone();
+        let slow = opening.slow;
+        spawn(async move {
+            let late = spawn(async move {
+                timer(SLOW).await;
+                slow.set(true);
+            });
+            read_all(&tabs).await;
+            late.cancel();
+            tabs.opening.end(false);
+        })
+    });
+    *opening.task.borrow_mut() = Some(task);
+}
+
+async fn read_all(tabs: &Rc<Tabs>) {
+    let opening = &tabs.opening;
+    loop {
+        // Not kept borrowed while the file is read
+        let next = opening.waiting.borrow_mut().pop_front();
+        let Some(file) = next else {
+            return;
+        };
+        let name = file.name();
+        let (at, of) = {
+            let mut tally = opening.tally.borrow_mut();
+            tally.done += 1;
+            (tally.done, tally.of)
+        };
+        let job = Job {
+            name: name.clone(),
+            at,
+            of,
+        };
+        opening.job.set(Some(job));
+        let read = match file.bytes().await {
+            Ok(bytes) => reading::read(&name, bytes).await,
+            Err(why) => Err(why),
+        };
+        let mut tally = opening.tally.borrow_mut();
+        match read {
+            Ok(flight) => {
+                let (entry, new) = tabs.add(&name, flight);
+                match new {
+                    true => tally.added += 1,
+                    false => tally.known += 1,
+                }
+                if tally.of == 1 {
+                    drop(tally);
+                    tabs.open(&entry);
+                }
+            }
+            Err(why) => tally.failed.push(why),
+        }
+    }
+}
+
+fn stop(tabs: &Tabs) {
+    // What is being read is dropped: in the browser, its worker ends
+    if let Some(task) = tabs.opening.task.take() {
+        task.cancel();
+        tabs.owner.run(|| tabs.opening.end(true));
+    }
+}
+
+/// Asks for files. A log has any extension, or none: the dialog hides nothing
+pub fn pick(tabs: &Rc<Tabs>) {
+    let opened = tabs.clone();
+    #[cfg(not(target_arch = "wasm32"))]
+    let task = async move {
+        let picked = file_dialog().title("Add logs").open_files().await;
+        match picked {
+            Ok(paths) => open(&opened, paths.into_iter().map(LogFile::Path).collect()),
+            Err(why) => opened.opening.say(why, Vec::new()),
+        }
+    };
+    #[cfg(target_arch = "wasm32")]
+    let task = async move {
+        let request = nsh_core::picker::FilePickRequest::new(true, 0);
+        let picked = nsh_core::element::pick_files(request).await;
+        open(&opened, picked.into_iter().map(LogFile::Picked).collect());
+    };
+    tabs.owner.run(|| spawn(task));
+}
+
+/// Files on their way to the window, and those the system opens with the app
+pub fn receive(window: View, tabs: &Rc<Tabs>) -> View {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let tabs = tabs.clone();
+        spawn(async move {
+            loop {
+                let paths = nsh_core::element::next_open_files().await;
+                if paths.is_empty() {
+                    return;
+                }
+                open(&tabs, paths.into_iter().map(LogFile::Path).collect());
+            }
+        });
+    }
+    let (over, dropped) = (tabs.opening.over, tabs.clone());
+    window
+        .on_file_drag_enter(move || over.set(true))
+        .on_file_drag_leave(move || over.set(false))
+        .on_file_drop(move |event: &FileDropEvent| {
+            over.set(false);
+            let files = event.files.iter().cloned().map(LogFile::Picked);
+            open(&dropped, local(event).into_iter().chain(files).collect());
+        })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn local(event: &FileDropEvent) -> Vec<LogFile> {
+    let path = |uri: &String| url::Url::parse(uri).ok()?.to_file_path().ok();
+    let paths = event.uris.iter().filter_map(path);
+    paths.map(LogFile::Path).collect()
+}
+
+/// The browser gives the files themselves
+#[cfg(target_arch = "wasm32")]
+fn local(_: &FileDropEvent) -> Vec<LogFile> {
+    Vec::new()
+}
+
+/// In the bar of the window: what is being read, and the way to stop it
+pub fn progress(tabs: &Rc<Tabs>) -> AnyElement {
+    let (job, slow) = (tabs.opening.job, tabs.opening.slow);
+    let tabs = tabs.clone();
+    let shown = computed(move || job.with(Option::is_some) && slow.get());
+    when(shown, move || {
+        let says = move || {
+            job.get().map_or(String::new(), |job| match job.of {
+                1 => format!("Reading {}", job.name),
+                of => format!("Reading {} of {of}", job.at),
+            })
+        };
+        let tabs = tabs.clone();
+        view()
+            .flex_row()
+            .items_center()
+            .flex_none()
+            .gap(px(4.0))
+            .px(px(10.0))
+            .window_drag(false)
+            .child(small(move || SharedString::from(says())).max_w(px(260.0)))
+            .child(icon_button(icons::CLOSE, "Stop", move || stop(&tabs)))
+    })
+    .into_element()
+}
+
+/// Over the window: where files are dropped, and what came of them
+pub fn layer(tabs: &Rc<Tabs>) -> View {
+    let (over, notices) = (tabs.opening.over, tabs.opening.notices);
+    let dialogs = tabs.dialogs;
+    view()
+        .absolute()
+        .inset_0()
+        .pointer_events(PointerEvents::BoxNone)
+        .child(when(over, || {
+            view()
+                .absolute()
+                .inset_0()
+                .items_center()
+                .justify_center()
+                .pointer_events(PointerEvents::None)
+                .border_2()
+                .border_color(ACCENT)
+                .bg(ACCENT.opacity(0.10))
+                .child(
+                    card()
+                        .px(px(22.0))
+                        .py(px(14.0))
+                        .child(text("Drop to open").font_weight(FontWeight::SEMIBOLD)),
+                )
+        }))
+        .child(
+            view()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(108.0))
+                .items_center()
+                .gap(px(6.0))
+                .pointer_events(PointerEvents::BoxNone)
+                .child(each(
+                    move || notices.get(),
+                    |notice| notice.id,
+                    move |notice, _| {
+                        let Notice { id, says, more } = notice.get_untracked();
+                        let gone = move || notices.update(|notices| notices.retain(|n| n.id != id));
+                        let failed = !more.is_empty();
+                        card()
+                            .flex_row()
+                            .items_center()
+                            .max_w(px(520.0))
+                            .pl(px(14.0))
+                            .pr(px(6.0))
+                            .py(px(5.0))
+                            .gap(px(10.0))
+                            .test_id("notice")
+                            .child(text(says).flex_shrink_1())
+                            .children(failed.then(|| {
+                                let more = more.clone();
+                                view()
+                                    .flex_none()
+                                    .px(px(8.0))
+                                    .py(px(4.0))
+                                    .rounded(px(look::RADIUS))
+                                    .hover(|s| s.bg(look::hover()))
+                                    .label("Show the files not opened")
+                                    .on_press(move || {
+                                        gone();
+                                        let more = more.clone();
+                                        dialogs.show("Not opened", 460.0, move || reasons(&more));
+                                    })
+                                    .child(text("Show").text_color(ACCENT))
+                            }))
+                            .child(icon_button(icons::CLOSE, "Dismiss", gone))
+                    },
+                )),
+        )
+}
+
+fn card() -> View {
+    view()
+        .rounded(px(8.0))
+        .bg(PANEL)
+        .border_1()
+        .border_color(line())
+        .shadow_lg()
+        .font_family(FONT)
+        .text_size(px(13.0))
+        .line_height(px(18.0))
+        .text_color(INK)
+}
+
+fn reasons(files: &[String]) -> View {
+    let rows = files.iter().map(|why| {
+        view()
+            .flex_row()
+            .gap(px(10.0))
+            .py(px(7.0))
+            .child(
+                icon(icons::WARNING)
+                    .size(px(16.0))
+                    .text_color(look::WARNING),
+            )
+            .child(text(why.clone()).flex_1())
+    });
+    view().px(px(20.0)).pb(px(16.0)).child(
+        scroll()
+            .max_h(px(420.0))
+            .child(view().children(rows.collect::<Vec<_>>())),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tally(of: usize, added: usize, known: usize, failed: usize) -> Tally {
+        Tally {
+            done: of,
+            of,
+            added,
+            known,
+            failed: vec!["why".to_owned(); failed],
+        }
+    }
+
+    #[test]
+    fn a_batch_says_what_it_gave() {
+        let said = |tally: &Tally| summary(tally, false);
+        assert_eq!(said(&tally(1, 1, 0, 0)), None);
+        assert_eq!(said(&tally(3, 3, 0, 0)).unwrap(), "3 flights added");
+        let mixed = "1 flight added, 1 already here, 2 of 4 files not opened";
+        assert_eq!(said(&tally(4, 1, 1, 2)).unwrap(), mixed);
+        let stopped = summary(&tally(9, 2, 0, 0), true).unwrap();
+        assert_eq!(stopped, "Stopped: 2 flights added");
+    }
+}

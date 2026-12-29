@@ -1852,6 +1852,7 @@ name = "dronerefly-nsh"
 version = "0.1.0"
 dependencies = [
  "dronerefly-flight-display",
+ "dronerefly-flight-log",
  "dronerefly-flight-map",
  "dronerefly-format",
  "dronerefly-map",
@@ -1861,6 +1862,7 @@ dependencies = [
  "dronerefly-session",
  "ehttp",
  "image",
+ "jiff",
  "js-sys",
  "nsh-base",
  "nsh-core",
@@ -1871,7 +1873,10 @@ dependencies = [
  "nsh-platform-windows",
  "nsh-testing",
  "pollster 0.4.0",
+ "serde",
+ "serde_json",
  "ureq",
+ "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

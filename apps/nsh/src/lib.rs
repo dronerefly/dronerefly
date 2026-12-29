@@ -11,13 +11,20 @@ mod list;
 mod look;
 mod map;
 mod menu;
+mod opening;
 mod overview;
+// The browser's, tested everywhere
+#[cfg(any(target_arch = "wasm32", test))]
+mod packed;
 mod panels;
 mod player;
+mod reading;
 mod tiles;
 mod timebar;
 mod views;
 mod work;
+#[cfg(target_arch = "wasm32")]
+mod worker;
 
 use nsh_core::prelude::*;
 

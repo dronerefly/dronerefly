@@ -72,8 +72,8 @@ fn months(flights: &[Rc<Entry>], search: &str) -> Vec<Month> {
 
 pub fn list(tabs: &Rc<Tabs>) -> View {
     let search = signal(String::new());
-    let flights = tabs.flights.clone();
-    let found = computed(move || months(&flights, &search.get()));
+    let flights = tabs.flights;
+    let found = computed(move || flights.with(|flights| months(flights, &search.get())));
     let field = view()
         .flex_row()
         .items_center()
@@ -166,7 +166,7 @@ fn row(tabs: &Rc<Tabs>, entry: &Rc<Entry>) -> View {
         .gap(px(10.0))
         .hover(|s| s.bg(look::hover()))
         .style_when(open, |s| s.bg(look::picked()))
-        .label(entry.title)
+        .label(entry.title.clone())
         .on_press(move || tabs.open(&opened))
         .child(
             view()
@@ -184,7 +184,7 @@ fn row(tabs: &Rc<Tabs>, entry: &Rc<Entry>) -> View {
                 .flex_1()
                 .min_w(px(0.0))
                 .child(
-                    text(entry.title)
+                    text(entry.title.clone())
                         .font_weight(FontWeight::MEDIUM)
                         .line_height(px(18.0))
                         .number_of_lines(1u32),

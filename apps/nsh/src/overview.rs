@@ -13,8 +13,12 @@ use crate::look::{self, ACCENT, line, rule, small};
 use crate::panels::UNITS;
 use crate::panels::details::figure;
 
-pub fn overview(tabs: &Rc<Tabs>) -> Scroll {
-    let flights = &tabs.flights;
+pub fn overview(tabs: &Rc<Tabs>) -> AnyElement {
+    let tabs = tabs.clone();
+    dynamic(move || of(&tabs, &tabs.flights.get())).into_element()
+}
+
+fn of(tabs: &Rc<Tabs>, flights: &[Rc<Entry>]) -> Scroll {
     let total = |of: fn(&Entry) -> f64| flights.iter().map(|entry| of(entry)).sum::<f64>();
     let events = |kind: EventKind| -> u32 {
         let all = flights.iter().flat_map(|entry| entry.flight.events());
@@ -45,16 +49,18 @@ pub fn overview(tabs: &Rc<Tabs>) -> Scroll {
             .child(small(name))
     });
     let records = [
-        record(tabs, "Longest", |s| s.air_time, clock),
-        record(tabs, "Farthest", farthest, |v| distance(v, UNITS)),
+        record(tabs, flights, "Longest", |s| s.air_time, clock),
+        record(tabs, flights, "Farthest", farthest, |v| distance(v, UNITS)),
         record(
             tabs,
+            flights,
             "Highest",
             |s| s.max_height,
             |v| measure(v, Quantity::Length, 0, UNITS),
         ),
         record(
             tabs,
+            flights,
             "Fastest",
             |s| s.max_horizontal_speed,
             |v| measure(v, Quantity::Speed, 1, UNITS),
@@ -99,12 +105,14 @@ fn card() -> View {
 /// The flight with the most of something, which it opens
 fn record(
     tabs: &Rc<Tabs>,
+    flights: &[Rc<Entry>],
     name: &'static str,
     of: fn(&Summary) -> Option<f64>,
     written: impl Fn(f64) -> String,
 ) -> Option<View> {
-    let flights = tabs.flights.iter();
-    let known = flights.filter_map(|entry| Some((entry.clone(), of(&entry.flight.summary)?)));
+    let known = flights
+        .iter()
+        .filter_map(|entry| Some((entry.clone(), of(&entry.flight.summary)?)));
     let (entry, value) = known.max_by(|a, b| a.1.total_cmp(&b.1))?;
     let (tabs, opened) = (tabs.clone(), entry.clone());
     let shown = card()
@@ -123,7 +131,7 @@ fn record(
                 .min_w(px(0.0))
                 .child(small(name))
                 .child(figure(written(value), 17.0).line_height(px(24.0)))
-                .child(small(entry.title).text_color(look::ink_3())),
+                .child(small(entry.title.clone()).text_color(look::ink_3())),
         );
     Some(shown)
 }

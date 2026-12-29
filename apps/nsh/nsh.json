@@ -4,5 +4,9 @@
   "version": "0.1.0",
   "build": 1,
   "rust": ".",
-  "root": "App"
+  "root": "App",
+  "fileTypes": [
+    { "name": "Flight file", "extensions": ["refly"] },
+    { "name": "Flight log", "extensions": ["ulg", "bbl", "bfl", "pud", "gutma"] }
+  ]
 }

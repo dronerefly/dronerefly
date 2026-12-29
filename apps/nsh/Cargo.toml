@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 dronerefly-flight-display.workspace = true
+dronerefly-flight-log = { workspace = true, features = ["dji-api"] }
 dronerefly-flight-map.workspace = true
 dronerefly-format = { workspace = true, features = ["read"] }
 dronerefly-map.workspace = true
@@ -24,15 +25,22 @@ dronerefly-map-wgpu.workspace = true
 dronerefly-model.workspace = true
 dronerefly-session.workspace = true
 image.workspace = true
+jiff.workspace = true
 # Every crate of NSH at one version: before its 1.0, any release may change what we use
 nsh-base = { version = "=0.11.1", default-features = false }
 nsh-core = "=0.11.1"
 nsh-gpu = "=0.11.1"
+serde = { workspace = true, features = ["rc"] }
+# Numbers read back to the last bit
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 web-time.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The map of the time zones in the program; on the web, a file beside the app
+dronerefly-flight-log = { workspace = true, features = ["time-zones-bundled"] }
 pollster.workspace = true
 ureq.workspace = true
+url.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 ehttp.workspace = true
@@ -46,6 +54,7 @@ web-sys = { workspace = true, features = [
     "Element",
     "MessageEvent",
     "Navigator",
+    "Response",
     "Url",
     "Window",
     "Worker",

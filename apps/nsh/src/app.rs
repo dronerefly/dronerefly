@@ -1,7 +1,9 @@
 //! The window: the flights, those open as tabs, and the one shown.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
+use dronerefly_model::Flight;
 use dronerefly_session::Direction;
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
 use nsh_core::element::desktop::{title_bar, window as app_window};
@@ -13,6 +15,7 @@ use crate::icons::{self, icon, logo};
 use crate::list::{self, list, mark};
 use crate::look::{self, CHROME, CONTENT, FONT, INK, icon_button, line};
 use crate::menu::Dialogs;
+use crate::opening::{self, Opening};
 use crate::overview::overview;
 
 const BAR: f32 = 40.0;
@@ -23,16 +26,34 @@ const MONO: &[u8] =
 
 /// The flights, and those open
 pub struct Tabs {
-    pub flights: Vec<Rc<Entry>>,
+    pub flights: Signal<Vec<Rc<Entry>>>,
     open: Signal<Vec<Rc<Opened>>>,
     /// The flight shown; none for the overview
     pub shown: Signal<Option<usize>>,
     list: Signal<bool>,
-    dialogs: Dialogs,
-    owner: Owner,
+    pub dialogs: Dialogs,
+    pub opening: Opening,
+    pub owner: Owner,
 }
 
 impl Tabs {
+    /// Puts the flight of a log in the list, unless it is there: whether it is new
+    pub fn add(&self, file: &str, flight: Arc<Flight>) -> (Rc<Entry>, bool) {
+        let flights = self.flights.get_untracked();
+        if let Some(known) = flights.iter().find(|entry| entry.is_of(&flight)) {
+            return (known.clone(), false);
+        }
+        let id = flights.iter().map(|entry| entry.id + 1).max();
+        let name = file.rsplit_once('.').map_or(file, |(name, _)| name);
+        let name = if name.is_empty() { file } else { name };
+        let entry = Rc::new(Entry::new(id.unwrap_or(0), name.to_owned(), flight));
+        self.flights.update(|flights| {
+            flights.push(entry.clone());
+            flights::sort(flights);
+        });
+        (entry, true)
+    }
+
     /// Shows a flight, in its tab when it has one
     pub fn open(&self, entry: &Rc<Entry>) {
         let known = |open: &Vec<Rc<Opened>>| open.iter().any(|tab| tab.entry.id == entry.id);
@@ -86,14 +107,18 @@ pub fn App() -> impl IntoElement {
         drop(register_font(font));
     }
     let tabs = Rc::new(Tabs {
-        flights: flights::all(),
+        flights: signal(flights::all()),
         open: signal(Vec::new()),
         shown: signal(None),
         list: signal(true),
         dialogs: Dialogs::new(),
+        opening: Opening::new(),
         owner: Owner::current(),
     });
-    if let Some(first) = tabs.flights.first().cloned() {
+    if let Some(first) = tabs
+        .flights
+        .with_untracked(|flights| flights.first().cloned())
+    {
         tabs.open(&first);
     }
     app_window()
@@ -117,7 +142,7 @@ fn content(tabs: &Rc<Tabs>) -> View {
     keys(tabs);
     let open = tabs.open;
     let (shown, listed, dialogs) = (tabs.shown, tabs.list, tabs.dialogs);
-    view()
+    opening::receive(view(), tabs)
         .flex_1()
         .bg(CONTENT)
         .font_family(FONT)
@@ -155,6 +180,7 @@ fn content(tabs: &Rc<Tabs>) -> View {
                         )),
                 ),
         )
+        .child(opening::layer(tabs))
         .child(dialogs.layer())
 }
 
@@ -168,6 +194,8 @@ fn keys(tabs: &Rc<Tabs>) {
             }
         });
     };
+    let opened = tabs.clone();
+    on_key("mod+o", move |_| opening::pick(&opened));
     fn with(tabs: &Tabs, act: impl Fn(&Rc<Opened>)) {
         if let Some(tab) = tabs.current() {
             act(&tab);
@@ -206,6 +234,7 @@ fn keys(tabs: &Rc<Tabs>) {
 
 fn bar(tabs: &Rc<Tabs>) -> View {
     let (listed, shown, open) = (tabs.list, tabs.shown, tabs.open);
+    let adding = tabs.clone();
     let library = view()
         .flex_row()
         .items_center()
@@ -216,11 +245,14 @@ fn bar(tabs: &Rc<Tabs>) -> View {
         .style_when(move || listed.get(), |s| s.w(px(list::WIDTH)))
         .child(logo().size(px(20.0)))
         .child(
-            text("Examples")
+            text("This session")
                 .font_weight(FontWeight::SEMIBOLD)
                 .number_of_lines(1u32),
         )
         .child(view().flex_1())
+        .child(icon_button(icons::PLUS, "Add logs", move || {
+            opening::pick(&adding);
+        }))
         .child(icon_button(icons::SIDE, "Show the list", move || {
             listed.update(|shown| *shown = !*shown);
         }));
@@ -241,6 +273,7 @@ fn bar(tabs: &Rc<Tabs>) -> View {
                 .text_color(look::ink_2()),
         )
         .child(text("Overview").text_color(look::ink_2()));
+    let progress = opening::progress(tabs);
     let tabs = tabs.clone();
     view()
         .flex_row()
@@ -258,6 +291,8 @@ fn bar(tabs: &Rc<Tabs>) -> View {
             |tab| tab.entry.id,
             move |opened, _| tab(&tabs, &opened.get_untracked().entry),
         ))
+        .child(view().flex_1())
+        .child(progress)
 }
 
 fn tab(tabs: &Rc<Tabs>, entry: &Rc<Entry>) -> View {
@@ -278,7 +313,7 @@ fn tab(tabs: &Rc<Tabs>, entry: &Rc<Entry>) -> View {
         .on_press(move || picked.show(Some(id)))
         .child(mark(entry, 22.0))
         .child(
-            text(entry.title)
+            text(entry.title.clone())
                 .flex_shrink_1()
                 .number_of_lines(1u32)
                 .style_when(
@@ -387,6 +422,38 @@ mod tests {
         app.wait_for("Time").unwrap();
         app.press("label:Rows").unwrap();
         app.press("label:1 Hz").unwrap();
+    }
+
+    fn fixture(name: &str) -> std::path::PathBuf {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures");
+        std::path::Path::new(folder).join(name)
+    }
+
+    #[test]
+    fn a_log_opens_in_its_tab_once() {
+        let mut app = open();
+        app.on_open_dialog(vec![fixture("v11_spark.txt")]).unwrap();
+        app.press("label:Add logs").unwrap();
+        // In the list, and on its tab
+        app.wait_for("text:v11_spark >> nth=1").unwrap();
+        app.wait_for("8 flights").unwrap();
+        app.press("label:Add logs").unwrap();
+        app.wait_for("8 flights").unwrap();
+        app.wait_for_gone("text:v11_spark >> nth=2", WAIT).unwrap();
+    }
+
+    #[test]
+    fn several_logs_join_the_list_and_say_what_failed() {
+        let mut app = open();
+        let files = ["v8_phantom3.txt", "README.md", "v11_mavic2.txt"];
+        app.on_open_dialog(files.map(fixture).to_vec()).unwrap();
+        app.press("label:Add logs").unwrap();
+        app.wait_for("2 flights added, 1 of 3 files not opened")
+            .unwrap();
+        app.press("label:Show the files not opened").unwrap();
+        app.wait_for("README.md is not a flight log DroneRefly reads.")
+            .unwrap();
+        app.wait_for("9 flights").unwrap();
     }
 
     #[test]

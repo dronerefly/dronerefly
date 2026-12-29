@@ -2,7 +2,7 @@
 
 The next app of DroneRefly, on [NSH](https://github.com/longbridge/nsh): native views on macOS, Windows and Linux, HTML in the browser. In the making beside `apps/app`, which stays the app until this one does all it does.
 
-It lists the example flights and opens each in a tab: its views, with the map, the charts, the table of the log, the analyses and the others in panels to pull, fold, move, enlarge, add and remove, and its timeline. The user's own views go beside those ready for the kind of flight. No log nor library can be opened yet, and nothing is kept from one start to the next.
+It lists the example flights and the logs opened, by the button, by a drop on the window or from the system, and shows each in a tab: its views, with the map, the charts, the table of the log, the analyses and the others in panels to pull, fold, move, enlarge, add and remove, and its timeline. The user's own views go beside those ready for the kind of flight. No library can be opened yet, and nothing is kept from one start to the next. An encrypted DJI log needs the user's key in `DJI_API_KEY`, until there are settings.
 
 ```sh
 cargo run -p dronerefly-nsh --release
@@ -22,4 +22,6 @@ The build needs a clang and an `llvm-ar` that know WebAssembly, for zstd: those 
 
 The browser must have WebGPU: without it the map stays empty.
 
-The tiles of the map are decoded in workers made from a `blob:` address. Where a Content-Security-Policy refuses it (`worker-src`), they are decoded in the page, which slows the map while it moves.
+The logs are read, and the tiles of the map decoded, in workers made from a `blob:` address. Where a Content-Security-Policy refuses it (`worker-src`), the page does it, and stops while it does.
+
+Two things are served beside the package, as for `apps/app`: `timezones.tzb`, written by `cargo xtask time-zones <file>`, without which the dates of most logs stay in UTC, and the relay at `/dji-api/keychains`, without which encrypted DJI logs can't be opened.

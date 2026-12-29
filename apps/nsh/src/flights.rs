@@ -1,4 +1,4 @@
-//! The flights of the list: the examples, until libraries can be opened.
+//! The flights of the list: the examples and the logs opened, until libraries can be.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -6,6 +6,7 @@ use std::sync::Arc;
 use dronerefly_flight_display::Units;
 use dronerefly_flight_display::format::number;
 use dronerefly_model::{Flight, Quantity};
+use nsh_core::prelude::*;
 
 macro_rules! examples {
     ($($title:literal: $file:literal),* $(,)?) => {
@@ -31,7 +32,7 @@ const MARK_POINTS: usize = 90;
 /// A flight of the list
 pub struct Entry {
     pub id: usize,
-    pub title: &'static str,
+    pub title: SharedString,
     pub flight: Arc<Flight>,
     /// Its track as a drawing, from above, north up; none without a position
     pub mark: Option<String>,
@@ -44,6 +45,21 @@ impl PartialEq for Entry {
 }
 
 impl Entry {
+    pub fn new(id: usize, title: impl Into<SharedString>, flight: Arc<Flight>) -> Entry {
+        Entry {
+            id,
+            title: title.into(),
+            mark: mark(&flight),
+            flight,
+        }
+    }
+
+    /// Whether it is the flight of the same log
+    pub fn is_of(&self, flight: &Flight) -> bool {
+        let of = |flight: &Flight| flight.meta.source.sha256.clone();
+        of(&self.flight).is_some_and(|log| of(flight) == Some(log))
+    }
+
     /// `18 Dec, Phantom 4 Pro`
     pub fn subtitle(&self) -> String {
         [self.start("%-d %b"), self.aircraft()]
@@ -75,27 +91,27 @@ impl Entry {
         let (search, of) = (search.trim().to_lowercase(), |text: &str| {
             text.to_lowercase()
         });
-        of(self.title).contains(&search) || of(&self.subtitle()).contains(&search)
+        of(&self.title).contains(&search) || of(&self.subtitle()).contains(&search)
     }
 }
 
 /// The flights, the last flown first
 pub fn all() -> Vec<Rc<Entry>> {
-    let mut flights: Vec<Entry> = EXAMPLES
+    let mut flights: Vec<Rc<Entry>> = EXAMPLES
         .iter()
         .enumerate()
         .map(|(id, (title, file))| {
             let flight = dronerefly_format::read(file).expect("an example is a flight file");
-            Entry {
-                id,
-                title,
-                mark: mark(&flight),
-                flight: Arc::new(flight),
-            }
+            Rc::new(Entry::new(id, *title, Arc::new(flight)))
         })
         .collect();
+    sort(&mut flights);
+    flights
+}
+
+/// The last flown first
+pub fn sort(flights: &mut [Rc<Entry>]) {
     flights.sort_by_key(|entry| std::cmp::Reverse(entry.flight.summary.start));
-    flights.into_iter().map(Rc::new).collect()
 }
 
 /// `1.95 km`, `240 m`
