@@ -10,7 +10,9 @@ pub const TITLE: f32 = 34.0;
 /// A panel folded in a row: its title up its side
 pub const FOLDED: f32 = 28.0;
 /// The least a panel is pulled to
-const LEAST: f32 = 60.0;
+const LEAST: f32 = 40.0;
+/// Pulled under this, it folds
+const SNAP: f32 = 20.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Along {
@@ -284,9 +286,10 @@ impl Node {
         }
     }
 
-    /// Moves a line: the two nodes it is between share their room otherwise, the first `first`
-    /// points long
-    pub fn pull(&mut self, handle: &Handle, first: f32) {
+    /// Moves a line by some points since it was grabbed, when the first of the two nodes it is
+    /// between was `first` points long: they share their room otherwise. A panel left with too
+    /// little folds, and opens again with the room it had.
+    pub fn pull(&mut self, handle: &Handle, first: f32, by: f32) {
         let both = handle.both;
         let Some(Node::Split { nodes, .. }) = self.at(&handle.path) else {
             return;
@@ -296,7 +299,20 @@ impl Node {
             return;
         }
         let weights = nodes[a].weight() + nodes[b].weight();
-        let share = first.clamp(LEAST, both - LEAST) / both;
+        let to = first + by;
+        let squeezed = match () {
+            () if to < SNAP => Some(a),
+            () if both - to < SNAP => Some(b),
+            () => None,
+        };
+        let folds = squeezed.is_some_and(|at| match &mut nodes[at] {
+            Node::Leaf { folded, .. } => {
+                *folded = true;
+                true
+            }
+            Node::Split { .. } => false,
+        });
+        let share = if folds { first } else { to }.clamp(LEAST, both - LEAST) / both;
         *nodes[a].weight_mut() = weights * share;
         *nodes[b].weight_mut() = weights * (1.0 - share);
     }
@@ -537,11 +553,26 @@ mod tests {
         let mut layout = flight();
         let (_, handles) = layout.places(WHOLE, &|_| true);
         let outer = handles.iter().find(|h| h.path.is_empty()).unwrap();
-        layout.pull(outer, 500.0);
+        layout.pull(outer, outer.first, 500.0 - outer.first);
         assert_eq!(area_of(&layout, Panel::Details).w, 500.0);
         // Never to nothing
-        layout.pull(outer, -80.0);
+        layout.pull(outer, 500.0, -580.0);
         assert_eq!(area_of(&layout, Panel::Map).w.round(), LEAST);
+    }
+
+    #[test]
+    fn a_panel_left_with_too_little_folds_and_opens_as_it_was() {
+        let mut layout = flight();
+        let before = area_of(&layout, Panel::Details).w;
+        let (_, handles) = layout.places(WHOLE, &|_| true);
+        let outer = handles.iter().find(|h| h.path.is_empty()).unwrap();
+        let far = outer.both - outer.first;
+        layout.pull(outer, outer.first, far - LEAST);
+        assert_eq!(area_of(&layout, Panel::Details).w.round(), LEAST);
+        layout.pull(outer, outer.first, far - 10.0);
+        assert_eq!(area_of(&layout, Panel::Details).w, FOLDED);
+        layout.toggle_fold(Panel::Details);
+        assert_eq!(area_of(&layout, Panel::Details).w.round(), before.round());
     }
 
     #[test]

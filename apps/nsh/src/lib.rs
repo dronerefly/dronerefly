@@ -30,6 +30,7 @@ mod reading;
 mod relief;
 mod settings;
 mod shelf;
+mod slide;
 mod start;
 mod tiles;
 mod timebar;

@@ -19,13 +19,14 @@ use crate::icons::{self, icon, logo};
 use crate::info::{info, told as told_about};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::libraries::{self, Libraries};
-use crate::list::{self, list, mark};
+use crate::list::{list, mark};
 use crate::look::{self, CHROME, CONTENT, Clicked, FONT, INK, icon_button, line};
 use crate::menu::{Dialogs, Row, button, menu_of};
 use crate::opening::{self, More, Opening};
 use crate::preferences::{self, Page};
 use crate::settings;
 use crate::shelf::{Change, Shelf, State};
+use crate::slide::{Edge, slide, width};
 use crate::start::start;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::upkeep::{self, Upkeep};
@@ -374,11 +375,12 @@ fn content(tabs: &Rc<Tabs>) -> View {
                 .flex_1()
                 .min_h(px(0.0))
                 .flex_row()
-                .child(list(tabs).style_when(move || !listed.get(), |s| s.hidden()))
+                .child(slide(Edge::Left, listed, || true, list(tabs)))
                 .child(
                     view()
                         .flex_1()
                         .min_w(px(0.0))
+                        .children(FREE_BAR.then(|| tab_row(tabs)))
                         .child(
                             view()
                                 .flex_1()
@@ -398,9 +400,12 @@ fn content(tabs: &Rc<Tabs>) -> View {
                             },
                         )),
                 )
-                .child(
-                    info(tabs).style_when(move || !informs.get() || trash.get(), |s| s.hidden()),
-                ),
+                .child(slide(
+                    Edge::Right,
+                    informs,
+                    move || !trash.get(),
+                    info(tabs),
+                )),
         )
         .child(dialogs.layer())
         // What is told is seen over the settings too
@@ -471,18 +476,94 @@ fn keys(tabs: &Rc<Tabs>) {
     on_key("escape", move |_| dialogs.close());
 }
 
+/// Whether the bar of the window is left free, but for the buttons of the panels at its sides: the
+/// library is named over its flights, and the tabs are over what they show
+pub const FREE_BAR: bool = cfg!(target_os = "macos");
+
+/// The menu of the library: the others, and the settings
+pub fn library_rows(tabs: &Rc<Tabs>) -> Vec<Row> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut rows = libraries::rows(tabs);
+    #[cfg(target_arch = "wasm32")]
+    let mut rows = vec![
+        Row::Place {
+            icon: icons::GLOBE,
+            name: tabs.shelf.name.get(),
+            says: "",
+            on: true,
+            pick: Rc::new(|| {}),
+        },
+        Row::Line,
+    ];
+    let set = tabs.clone();
+    rows.push(Row::choice("Settings", false, move || {
+        preferences::open(&set, Page::General);
+    }));
+    rows
+}
+
 fn bar(tabs: &Rc<Tabs>) -> View {
-    let (listed, shown, open) = (tabs.list, tabs.shown, tabs.open);
-    let adding = tabs.clone();
-    let (name, state, of) = (tabs.shelf.name, tabs.shelf.state, tabs.clone());
-    let library = view()
+    let listed = tabs.list;
+    let side = icon_button(icons::SIDE, "Show the list", move || {
+        listed.update(|shown| *shown = !*shown);
+    });
+    let start = view()
         .flex_row()
         .items_center()
         .flex_none()
         .gap(px(8.0))
-        .pl(move || px(title_bar().left.0.max(14.0)))
-        .pr(px(8.0))
-        .style_when(move || listed.get(), |s| s.w(px(list::WIDTH)))
+        .pl(move || px(title_bar().left.0.max(14.0)));
+    let bar = view()
+        .flex_row()
+        .items_center()
+        .h(px(BAR))
+        .flex_none()
+        .bg(CHROME)
+        .pr(move || px(title_bar().right.0))
+        .window_drag(true);
+    let bar = match FREE_BAR {
+        true => bar
+            .border_b_1()
+            .border_color(line())
+            .child(start.child(side))
+            .child(view().flex_1()),
+        false => bar
+            .child(
+                start
+                    .pr(px(8.0))
+                    .style_when(move || listed.get(), |s| s.w(px(width(Edge::Left))))
+                    .child(named(tabs))
+                    .child(view().flex_1())
+                    .child(adds(tabs))
+                    .child(side),
+            )
+            .child(strip(tabs)),
+    };
+    bar.child(details_button(tabs))
+}
+
+/// The tabs, where the bar is left free of them
+fn tab_row(tabs: &Rc<Tabs>) -> View {
+    view()
+        .flex_row()
+        .h(px(BAR))
+        .flex_none()
+        .bg(CHROME)
+        .child(strip(tabs))
+}
+
+pub fn adds(tabs: &Rc<Tabs>) -> View {
+    let tabs = tabs.clone();
+    icon_button(icons::PLUS, "Add logs", move || opening::pick(&tabs))
+}
+
+/// The library, which drops its menu
+fn named(tabs: &Rc<Tabs>) -> View {
+    let (name, state, of) = (tabs.shelf.name, tabs.shelf.state, tabs.clone());
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
         .child(logo().size(px(20.0)))
         .child(
             menu_of(
@@ -491,26 +572,7 @@ fn bar(tabs: &Rc<Tabs>) -> View {
                     .number_of_lines(1u32),
                 "Library",
                 false,
-                move || {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let mut rows = libraries::rows(&of);
-                    #[cfg(target_arch = "wasm32")]
-                    let mut rows = vec![
-                        Row::Place {
-                            icon: icons::GLOBE,
-                            name: name.get(),
-                            says: "",
-                            on: true,
-                            pick: Rc::new(|| {}),
-                        },
-                        Row::Line,
-                    ];
-                    let set = of.clone();
-                    rows.push(Row::choice("Settings", false, move || {
-                        preferences::open(&set, Page::General);
-                    }));
-                    rows
-                },
+                move || library_rows(&of),
             )
             .window_drag(false),
         )
@@ -526,13 +588,11 @@ fn bar(tabs: &Rc<Tabs>) -> View {
                     |s| s.hidden(),
                 ),
         )
-        .child(view().flex_1())
-        .child(icon_button(icons::PLUS, "Add logs", move || {
-            opening::pick(&adding);
-        }))
-        .child(icon_button(icons::SIDE, "Show the list", move || {
-            listed.update(|shown| *shown = !*shown);
-        }));
+}
+
+/// The overview and the flights open, then what goes on
+fn strip(tabs: &Rc<Tabs>) -> View {
+    let (shown, open) = (tabs.shown, tabs.open);
     let all = tabs.clone();
     let overview = view()
         .flex_row()
@@ -543,6 +603,7 @@ fn bar(tabs: &Rc<Tabs>) -> View {
         .window_drag(false)
         .style_when(move || shown.get().is_none(), |s| s.bg(CONTENT))
         .hover(|s| s.bg(look::hover()))
+        .test_id("tab-overview")
         .on_click(move || all.show(None))
         .child(
             icon(icons::OVERVIEW)
@@ -557,25 +618,14 @@ fn bar(tabs: &Rc<Tabs>) -> View {
         .flex_row()
         .child(exporting)
         .child(upkeep::progress(tabs));
-    let about = told_about(tabs);
-    let noted = move || {
-        about.with(|about| {
-            let entry = about.as_ref().map(|(entry, _)| entry);
-            entry.is_some_and(|entry| entry.row.notes.is_some())
-        })
-    };
     let tabs = tabs.clone();
     view()
         .flex_row()
         .items_center()
-        .h(px(BAR))
-        .flex_none()
-        .bg(CHROME)
-        .pr(move || px(title_bar().right.0))
-        .window_drag(true)
-        .child(library)
+        .flex_1()
+        .min_w(px(0.0))
+        .h_full()
         .child(overview)
-        .child(view().w(px(1.0)).h(px(16.0)).bg(line()))
         .child(each(
             move || open.get(),
             |tab| tab.entry.id,
@@ -584,28 +634,36 @@ fn bar(tabs: &Rc<Tabs>) -> View {
         .child(view().flex_1())
         .child(progress)
         .child(exporting)
+}
+
+fn details_button(tabs: &Rc<Tabs>) -> View {
+    let about = told_about(tabs);
+    let noted = move || {
+        about.with(|about| {
+            let entry = about.as_ref().map(|(entry, _)| entry);
+            entry.is_some_and(|entry| entry.row.notes.is_some())
+        })
+    };
+    view()
+        .flex_none()
+        .mx(px(6.0))
+        .child(icon_button(
+            icons::SIDE_RIGHT,
+            "Show the details",
+            move || {
+                settings::settings().info.update(|shown| *shown = !*shown);
+            },
+        ))
+        // Notes aren't seen without the panel
         .child(
             view()
-                .flex_none()
-                .mx(px(6.0))
-                .child(icon_button(
-                    icons::SIDE_RIGHT,
-                    "Show the details",
-                    move || {
-                        settings::settings().info.update(|shown| *shown = !*shown);
-                    },
-                ))
-                // Notes aren't seen without the panel
-                .child(
-                    view()
-                        .absolute()
-                        .top(px(4.0))
-                        .right(px(3.0))
-                        .size(px(6.0))
-                        .rounded(px(3.0))
-                        .bg(look::ACCENT)
-                        .style_when(move || !noted(), |s| s.hidden()),
-                ),
+                .absolute()
+                .top(px(4.0))
+                .right(px(3.0))
+                .size(px(6.0))
+                .rounded(px(3.0))
+                .bg(look::ACCENT)
+                .style_when(move || !noted(), |s| s.hidden()),
         )
 }
 
@@ -648,6 +706,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
+    use nsh_core::platform::{Idiom, Os};
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::{DragOptions, Headless};
 
@@ -660,6 +719,8 @@ mod tests {
         let mut config = EngineConfig::new(Root::of::<App>());
         config.viewport = size(px(1440.0), px(900.0));
         config.data_dir = data.map(Path::to_owned);
+        config.environment.os = Os::MacOs;
+        config.environment.idiom = Idiom::Desktop;
         Headless::start(config).unwrap()
     }
 
@@ -721,6 +782,27 @@ mod tests {
         app.wait_for("Video started").unwrap();
         app.press("Events").unwrap();
         app.wait_for_gone("Video started", WAIT).unwrap();
+    }
+
+    #[test]
+    fn a_side_panel_pulled_too_narrow_closes() {
+        let mut app = open();
+        let pull = |app: &mut Headless, edge: &str, by| {
+            app.drag(edge, point(px(by), px(0.0)), DragOptions::default())
+                .unwrap();
+        };
+        app.wait_for("Search flights").unwrap();
+        pull(&mut app, "id:list-edge", -60.0);
+        app.wait_for("Search flights").unwrap();
+        pull(&mut app, "id:list-edge", -250.0);
+        app.wait_for_gone("Search flights", WAIT).unwrap();
+        app.press("label:Show the list").unwrap();
+        app.wait_for("Search flights").unwrap();
+
+        app.press("label:Show the details").unwrap();
+        app.wait_for("id:info >> label:Export").unwrap();
+        pull(&mut app, "id:info-edge", 300.0);
+        app.wait_for_gone("id:info >> label:Export", WAIT).unwrap();
     }
 
     #[test]

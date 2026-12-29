@@ -731,7 +731,7 @@ fn splitter(tab: &Rc<Opened>, handle: ReadSignal<Handle>) -> View {
                 Along::Column => event.gesture.delta.y.0,
             };
             let handle = handle.get_untracked();
-            tab.change(|layout| layout.pull(&handle, grabbed.get() + by));
+            tab.change(|layout| layout.pull(&handle, grabbed.get(), by));
         })
         .on_responder_release(move |_: &ResponderEvent| held.set(false))
         .child(ink)

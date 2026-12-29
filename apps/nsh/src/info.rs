@@ -24,7 +24,6 @@ use crate::menu::{button, check, floating, menu_at};
 use crate::settings::{hides_serials, units};
 use crate::shelf::Change;
 
-const WIDTH: f32 = 336.0;
 /// A note is kept once nothing was typed for that long, or when it is left
 const PAUSE: Duration = Duration::from_millis(800);
 
@@ -81,8 +80,8 @@ pub fn info(tabs: &Rc<Tabs>) -> View {
     let tabs = tabs.clone();
     view()
         .test_id("info")
-        .w(px(WIDTH))
-        .flex_none()
+        .flex_1()
+        .min_h(px(0.0))
         .border_l_1()
         .border_color(line())
         .child(dynamic(move || match which.get() {

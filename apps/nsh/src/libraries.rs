@@ -598,7 +598,7 @@ pub fn rows(tabs: &Rc<Tabs>) -> Vec<Row> {
 }
 
 /// What is out of the ordinary with the library shown, in two or three words
-fn trouble(shelf: &Shelf) -> Option<&'static str> {
+pub fn trouble(shelf: &Shelf) -> Option<&'static str> {
     use dronerefly_library::LibraryError;
 
     match shelf.state.get() {

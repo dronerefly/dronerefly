@@ -7,16 +7,15 @@ use dronerefly_library::FlightState;
 use nsh_core::element::{ImageSrc, input, list as virtual_list};
 use nsh_core::prelude::*;
 
-use crate::app::Tabs;
+use crate::app::{FREE_BAR, Tabs, adds, library_rows};
 use crate::export;
 use crate::flights::{Entry, MARK, waiting};
-use crate::icons::{self, icon, icon_of, markup};
+use crate::icons::{self, icon, icon_of, logo, markup};
 use crate::info::{color_of, colors, dot, paint};
 use crate::look::{self, ACCENT, Clicked, ERROR, SUNKEN, WARNING, line, mono, small};
-use crate::menu::{Row, menu, menu_at};
+use crate::menu::{Row, drops, menu, menu_at, menu_under};
 use crate::settings::settings;
-
-pub const WIDTH: f32 = 288.0;
+use crate::slide::{Edge, width};
 
 /// The track of a flight, as large as asked
 pub fn mark(entry: &Entry, width: f32) -> View {
@@ -82,7 +81,73 @@ fn lines(flights: &[Rc<Entry>]) -> Vec<Line> {
     lines
 }
 
+/// Pulled so narrow that only the names are left
+fn is_narrow() -> bool {
+    width(Edge::Left) < 210.0
+}
+
+/// The library whose flights are listed, which drops its menu
+fn head(tabs: &Rc<Tabs>) -> View {
+    let (name, of) = (tabs.shelf.name, tabs.clone());
+    #[cfg(not(target_arch = "wasm32"))]
+    let trouble = {
+        let shelf = tabs.shelf.clone();
+        computed(move || crate::libraries::trouble(&shelf))
+    };
+    #[cfg(target_arch = "wasm32")]
+    let trouble = computed(|| None::<&'static str>);
+    let names = view()
+        .flex_1()
+        .min_w(px(0.0))
+        .child(
+            text(move || SharedString::from(name.get()))
+                .text_size(px(14.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .number_of_lines(1u32),
+        )
+        .child(
+            small(move || SharedString::from(trouble.get().unwrap_or("This computer")))
+                .number_of_lines(1u32)
+                .style_when(move || trouble.get().is_some(), |s| s.text_color(WARNING)),
+        );
+    let button = view()
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .h(px(46.0))
+        .pl(px(6.0))
+        .pr(px(8.0))
+        .child(
+            view()
+                .size(px(32.0))
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded(px(look::RADIUS))
+                .bg(look::CONTROL)
+                .style_when(is_narrow, |s| s.hidden())
+                .child(logo().size(px(20.0))),
+        )
+        .child(names)
+        .child(drops());
+    view()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .gap(px(4.0))
+        .p(px(6.0))
+        .border_b_1()
+        .border_color(line())
+        .child(
+            menu_under(button, "Library", false, move || library_rows(&of))
+                .flex_1()
+                .min_w(px(0.0)),
+        )
+        .child(adds(tabs))
+}
+
 pub fn list(tabs: &Rc<Tabs>) -> View {
+    let head = FREE_BAR.then(|| head(tabs));
     let shelf = tabs.shelf.clone();
     let (search, found, trash) = (shelf.search, shelf.found, shelf.trash);
     let lines = computed(move || Rc::new(lines(&found.get())));
@@ -178,10 +243,11 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
     );
     view()
         .test_id("list")
-        .w(px(WIDTH))
-        .flex_none()
+        .flex_1()
+        .min_h(px(0.0))
         .border_r_1()
         .border_color(line())
+        .children(head)
         .child(field)
         .child(
             view()
@@ -225,8 +291,12 @@ fn heading(month: Memo<Option<Line>>) -> View {
         .justify_between()
         .h(px(34.0))
         .px(px(14.0))
-        .child(text(move || of().0).font_weight(FontWeight::SEMIBOLD))
-        .child(small(move || SharedString::from(of().1)))
+        .child(
+            text(move || of().0)
+                .font_weight(FontWeight::SEMIBOLD)
+                .number_of_lines(1u32),
+        )
+        .child(small(move || SharedString::from(of().1)).style_when(is_narrow, |s| s.hidden()))
 }
 
 type Asked = Signal<Option<(Rc<Entry>, Point<Points>)>>;
@@ -341,7 +411,11 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, asked: Asked) -> View {
                         .style_when(refused, |s| s.text_color(ERROR)),
                 ),
         )
-        .child(mono(move || of(|entry| entry.air_time().map_or(String::new(), clock))).flex_none())
+        .child(
+            mono(move || of(|entry| entry.air_time().map_or(String::new(), clock)))
+                .flex_none()
+                .style_when(is_narrow, |s| s.hidden()),
+        )
 }
 
 /// What can be done to a flight, in the menu of its row

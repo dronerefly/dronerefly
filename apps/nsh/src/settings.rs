@@ -10,6 +10,8 @@ use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
 use serde::{Deserialize, Serialize};
 
+use crate::slide::Widths;
+
 const NAME: &str = "settings";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -61,6 +63,7 @@ struct Kept {
     hide_serials: HideSerials,
     map: MapLook,
     info: bool,
+    widths: Widths,
     no_images: bool,
 }
 
@@ -74,6 +77,8 @@ pub struct Settings {
     pub map: Signal<MapLook>,
     /// The panel of the flight picked shows
     pub info: Signal<bool>,
+    /// Of the panels at the sides
+    pub widths: Signal<Widths>,
     /// The images of the logs are left out of the files exported
     pub no_images: Signal<bool>,
 }
@@ -89,6 +94,7 @@ impl Default for Settings {
             hide_serials: signal(kept.hide_serials),
             map: signal(kept.map),
             info: signal(kept.info),
+            widths: signal(kept.widths),
             no_images: signal(kept.no_images),
         }
     }
@@ -122,6 +128,7 @@ pub fn keep() {
         hide_serials,
         map,
         info,
+        widths,
         no_images,
     } = settings();
     effect(move || {
@@ -140,6 +147,7 @@ pub fn keep() {
             hide_serials: hide_serials.get(),
             map: map.get(),
             info: info.get(),
+            widths: widths.get(),
             no_images: no_images.get(),
         };
         if kept.replace(now) != now {

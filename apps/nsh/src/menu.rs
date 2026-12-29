@@ -79,26 +79,42 @@ pub fn menu_of(
     stays: bool,
     rows: impl Fn() -> Vec<Row> + 'static,
 ) -> View {
+    let button = view()
+        .flex_row()
+        .items_center()
+        .gap(px(3.0))
+        .h(px(22.0))
+        .px(px(6.0))
+        .child(name)
+        .child(drops());
+    menu_under(button, label, stays, rows)
+}
+
+/// The sign of what drops a menu
+pub fn drops() -> Svg {
+    icon(icons::DOWN).size(px(12.0)).text_color(look::ink_3())
+}
+
+/// The menu that a button of any look drops
+pub fn menu_under(
+    drawn: View,
+    label: &'static str,
+    stays: bool,
+    rows: impl Fn() -> Vec<Row> + 'static,
+) -> View {
     let open = signal(false);
     let button = element_ref();
     let rows = Rc::new(rows);
     view()
         .flex_none()
         .child(
-            view()
+            drawn
                 .element_ref(&button)
-                .flex_row()
-                .items_center()
-                .gap(px(3.0))
-                .h(px(22.0))
-                .px(px(6.0))
                 .rounded(px(RADIUS))
                 .hover(|s| s.bg(look::hover()))
                 .style_when(move || open.get(), |s| s.bg(look::on()))
                 .label(label)
-                .on_click(move || open.update(|open| *open = !*open))
-                .child(name)
-                .child(icon(icons::DOWN).size(px(12.0)).text_color(look::ink_3())),
+                .on_click(move || open.update(|open| *open = !*open)),
         )
         .child(when(open, move || {
             let rows = rows.clone();
