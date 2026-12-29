@@ -13,7 +13,7 @@ use nsh_core::element::desktop::{title_bar, window as app_window};
 use nsh_core::prelude::*;
 
 use crate::flight::{Opened, flight};
-use crate::flights::Entry;
+use crate::flights::{Entry, waiting};
 use crate::held::{NO_KEYS, told};
 use crate::icons::{self, icon, logo};
 use crate::list::{self, list, mark};
@@ -103,12 +103,15 @@ impl Tabs {
     /// Says why a flight waits, with the way to the key when there is none
     pub fn tell_waiting(self: &Rc<Self>, row: &FlightRow, name: &str) {
         let tabs = self.clone();
-        let more = match has_key() || cfg!(target_arch = "wasm32") {
-            true => More::Nothing,
-            false => More::Act(
-                "Add a key",
-                Rc::new(move || preferences::open(&tabs, Page::Dji)),
-            ),
+        let settings = |name| {
+            let open = move || preferences::open(&tabs, Page::Dji);
+            More::Act(name, Rc::new(open))
+        };
+        let more = match untracked(waiting) {
+            _ if cfg!(target_arch = "wasm32") => More::Nothing,
+            (_, true) => settings("Change the key"),
+            _ if has_key() => More::Nothing,
+            _ => settings("Add a key"),
         };
         self.opening.say(why_waiting(row, name), more);
     }
@@ -275,10 +278,20 @@ fn has_key() -> bool {
     false
 }
 
+fn has_trouble() -> Option<String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return untracked(crate::key::trouble).map(|trouble| trouble.to_string());
+    #[cfg(target_arch = "wasm32")]
+    None
+}
+
 /// Why an encrypted flight isn't read: what DJI said, when there is a key
 pub fn why_waiting(row: &FlightRow, name: &str) -> String {
     match &row.error {
-        Some(error) if has_key() => format!("{name}: {error}"),
+        Some(error) if has_key() => match has_trouble() {
+            Some(trouble) => format!("{name} is encrypted: {trouble}."),
+            None => format!("{name}: {error}"),
+        },
         _ => format!("{name} {NO_KEYS}"),
     }
 }
@@ -795,7 +808,7 @@ mod tests {
         drop(app);
 
         let mut app = start(Some(data.path()));
-        app.wait_for("Needs a DJI key").unwrap();
+        app.wait_for("DJI gave no key for it").unwrap();
         app.press("label:Library").unwrap();
         app.press("label:Settings").unwrap();
         app.press("label:DJI key").unwrap();
@@ -803,6 +816,33 @@ mod tests {
             .unwrap();
         app.press("label:Remove").unwrap();
         app.wait_for("label:Open DJI Developer").unwrap();
+    }
+
+    #[test]
+    fn a_flight_tells_what_its_key_became() {
+        for (key, told, act) in [
+            ("wrong", "DJI refused the key", Some("label:Change the key")),
+            ("offline", "DJI can't be reached", None),
+            ("abcdefghijklmnop", "DJI gave no key for it", None),
+        ] {
+            let data = tempfile::tempdir().unwrap();
+            // Taken by DJI once, and not any more
+            std::fs::write(data.path().join("dji-api-key.debug"), key).unwrap();
+            let mut app = start(Some(data.path()));
+            app.wait_for("Replay a flight").unwrap();
+            add(&mut app, &["v14_mini4pro.txt"]);
+            app.wait_for(told).unwrap();
+            let Some(act) = act else {
+                continue;
+            };
+            app.wait_for(act).unwrap();
+            app.press(act).unwrap();
+            app.wait_for("DJI refuses this key. Remove it, then save another.")
+                .unwrap();
+            // Without it, the flight needs one again
+            app.press("label:Remove").unwrap();
+            app.wait_for("Needs a DJI key").unwrap();
+        }
     }
 
     #[test]

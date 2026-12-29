@@ -35,6 +35,25 @@ pub struct Entry {
     pub row: FlightRow,
 }
 
+/// What an encrypted flight waits for, and whether only another key can help
+#[cfg(not(target_arch = "wasm32"))]
+pub fn waiting() -> (String, bool) {
+    use crate::key::{Trouble, is_set, trouble};
+
+    match trouble() {
+        Some(Trouble::Refused) => ("DJI refused the key".to_owned(), true),
+        Some(trouble) => (trouble.to_string(), false),
+        None if is_set() => ("DJI gave no key for it".to_owned(), false),
+        None => ("Needs a DJI key".to_owned(), false),
+    }
+}
+
+/// The server has the key
+#[cfg(target_arch = "wasm32")]
+pub fn waiting() -> (String, bool) {
+    ("Without its keys".to_owned(), false)
+}
+
 /// What a flight is called: its name, else where it was, else its file
 fn title(row: &FlightRow) -> String {
     let file = || {
@@ -59,7 +78,7 @@ impl Entry {
     pub fn subtitle(&self) -> String {
         match self.row.state {
             FlightState::Ready => {}
-            FlightState::Waiting => return "Needs a DJI key".to_owned(),
+            FlightState::Waiting => return waiting().0,
             FlightState::Failed => return "Can't be read".to_owned(),
         }
         [self.start("%-d %b"), self.row.aircraft.model.clone()]

@@ -8,9 +8,9 @@ use nsh_core::element::{ImageSrc, input, list as virtual_list};
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
-use crate::flights::{Entry, MARK};
-use crate::icons::{self, icon, markup};
-use crate::look::{self, ACCENT, SUNKEN, line, mono, small};
+use crate::flights::{Entry, MARK, waiting};
+use crate::icons::{self, icon, icon_of, markup};
+use crate::look::{self, ACCENT, ERROR, SUNKEN, WARNING, line, mono, small};
 use crate::menu::{Row, menu, menu_at};
 
 pub const WIDTH: f32 = 288.0;
@@ -214,13 +214,15 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, asked: Asked) -> View {
         SharedString::from(entry.with(|entry| entry.as_ref().map(|e| of(e)).unwrap_or_default()))
     };
     let title = move || of(|entry| entry.title.to_string());
-    let faint = move || {
+    let state = move || {
         entry.with(|entry| {
-            entry
-                .as_ref()
-                .is_some_and(|entry| entry.row.state != FlightState::Ready)
+            let ready = FlightState::Ready;
+            entry.as_ref().map_or(ready, |entry| entry.row.state)
         })
     };
+    let faint = move || state() != FlightState::Ready;
+    // Only another key opens it
+    let refused = move || state() == FlightState::Waiting && waiting().1;
     let picked = tabs.clone();
     let ask = move |at: Point<Points>| {
         if let Some(entry) = entry.get_untracked() {
@@ -256,22 +258,41 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, asked: Asked) -> View {
                 .bg(ACCENT)
                 .style_when(move || !open(), |s| s.hidden()),
         )
-        .child(marked(
-            move || entry.with(|entry| entry.as_ref()?.mark()),
-            42.0,
-        ))
+        .child(
+            marked(move || entry.with(|entry| entry.as_ref()?.mark()), 42.0).child(
+                view()
+                    .absolute()
+                    .inset_0()
+                    .items_center()
+                    .justify_center()
+                    .style_when(move || !faint(), |s| s.hidden())
+                    .child(
+                        icon_of(move || match state() {
+                            FlightState::Waiting => icons::KEY,
+                            _ => icons::WARNING,
+                        })
+                        .size(px(18.0))
+                        .text_color(WARNING)
+                        .style_when(refused, |s| s.text_color(ERROR)),
+                    ),
+            ),
+        )
         .child(
             view()
                 .flex_1()
                 .min_w(px(0.0))
-                .style_when(faint, |s| s.opacity(0.62))
                 .child(
                     text(title)
+                        .style_when(faint, |s| s.text_color(look::ink_2()))
                         .font_weight(FontWeight::MEDIUM)
                         .line_height(px(18.0))
                         .number_of_lines(1u32),
                 )
-                .child(small(move || of(Entry::subtitle))),
+                .child(
+                    small(move || of(Entry::subtitle))
+                        .style_when(faint, |s| s.text_color(WARNING))
+                        .style_when(refused, |s| s.text_color(ERROR)),
+                ),
         )
         .child(mono(move || of(|entry| entry.air_time().map_or(String::new(), clock))).flex_none())
 }

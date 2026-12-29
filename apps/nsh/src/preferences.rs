@@ -79,7 +79,8 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
         .child(item(Page::Map, icons::MAP, fixed("Map")));
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let waits = move || waiting.get() > 0 && !crate::key::is_set();
+        let waits =
+            move || waiting.get() > 0 && (!crate::key::is_set() || crate::key::trouble().is_some());
         let dot = view()
             .size(px(7.0))
             .rounded(px(3.5))
@@ -185,6 +186,15 @@ fn group(name: &'static str, rows: impl IntoIterator<Item = View>) -> View {
 
 /// What is set, what it does, and its control at the right
 fn row(name: impl IntoReactive<SharedString>, says: impl Fn() -> String + 'static) -> View {
+    row_of(name, says, || None)
+}
+
+/// The same, what it says in a color when something is wrong
+fn row_of(
+    name: impl IntoReactive<SharedString>,
+    says: impl Fn() -> String + 'static,
+    ink: impl Fn() -> Option<AdaptiveColor> + Clone + 'static,
+) -> View {
     let says = computed(says);
     view()
         .flex_row()
@@ -201,7 +211,18 @@ fn row(name: impl IntoReactive<SharedString>, says: impl Fn() -> String + 'stati
                 .child(text(name).font_weight(FontWeight::MEDIUM))
                 .child(when(
                     move || says.with(|says| !says.is_empty()),
-                    move || note(move || SharedString::from(says.get())),
+                    move || {
+                        let (warns, fails) = (ink.clone(), ink.clone());
+                        note(move || SharedString::from(says.get()))
+                            .style_when(
+                                move || warns() == Some(look::WARNING),
+                                |s| s.text_color(look::WARNING),
+                            )
+                            .style_when(
+                                move || fails() == Some(look::ERROR),
+                                |s| s.text_color(look::ERROR),
+                            )
+                    },
                 )),
         )
 }
@@ -379,7 +400,7 @@ const DEVELOPER: &str = "https://developer.dji.com/user";
 
 #[cfg(not(target_arch = "wasm32"))]
 fn dji(tabs: &Rc<Tabs>) -> View {
-    use crate::key::{self, Held, Place};
+    use crate::key::{self, Held, Place, Trouble};
 
     let held = global::<Held>();
     let shelf = tabs.shelf.clone();
@@ -395,14 +416,30 @@ fn dji(tabs: &Rc<Tabs>) -> View {
         SharedString::from(format!("{} {wait} for a key", count(n)))
     };
     let again = shelf.clone();
-    let progress = row(waits, move || match (reading.get(), refused.get()) {
+    let says = move || match (reading.get(), refused.get()) {
         (Some((at, of)), _) => format!("Opening {at} of {of}"),
+        (None, _) if key::trouble() == Some(Trouble::Refused) => {
+            "Another key is needed.".to_owned()
+        }
+        (None, _) if key::trouble().is_some() => {
+            let trouble = key::trouble().map(|trouble| trouble.to_string());
+            format!("{}. Try again later.", trouble.unwrap_or_default())
+        }
         (None, Some(why)) => why,
         (None, None) if key::is_set() => "Asks DJI for the keys.".to_owned(),
         (None, None) if waiting.get() == 1 => "It opens once an App Key is saved.".to_owned(),
         (None, None) => "They open once an App Key is saved.".to_owned(),
-    })
-    .child(when(
+    };
+    let ink = move || {
+        let wrong = match key::trouble() {
+            // Told above, beside the key
+            Some(Trouble::Refused) => false,
+            Some(_) => true,
+            None => refused.with(Option::is_some),
+        };
+        (wrong && reading.get().is_none()).then_some(look::WARNING)
+    };
+    let progress = row_of(waits, says, ink).child(when(
         move || key::is_set() && reading.get().is_none(),
         move || {
             let again = again.clone();
@@ -418,11 +455,23 @@ fn dji(tabs: &Rc<Tabs>) -> View {
                 Place::DebugFile => "kept in a file, as this is a debug build",
             };
             let says = format!("{}, {place}", key.ends());
+            let ours = key.place != Place::Environment;
             let failed = signal(String::new());
-            let row = row("App Key saved", move || match failed.get() {
-                why if why.is_empty() => says.clone(),
-                why => why,
-            });
+            let told = move || match (failed.get(), key::trouble()) {
+                (why, _) if !why.is_empty() => why,
+                (_, Some(Trouble::Refused)) if ours => {
+                    "DJI refuses this key. Remove it, then save another.".to_owned()
+                }
+                (_, Some(Trouble::Refused)) => {
+                    "DJI refuses this key, from the variable DJI_API_KEY.".to_owned()
+                }
+                _ => says.clone(),
+            };
+            let ink = move || {
+                let refused = key::trouble() == Some(Trouble::Refused);
+                (refused || !failed.with(String::is_empty)).then_some(look::ERROR)
+            };
+            let row = row_of("App Key saved", told, ink);
             match key.place {
                 Place::Environment => row,
                 _ => row.child(button("Remove", false, move || {

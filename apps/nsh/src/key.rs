@@ -66,13 +66,66 @@ pub enum Entry {
     Refused(String),
 }
 
+/// Why a key opens nothing
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trouble {
+    Refused,
+    Unreachable,
+    /// The status it answered with
+    Answered(u16),
+}
+
+impl fmt::Display for Trouble {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Trouble::Refused => f.write_str("DJI refuses this key"),
+            Trouble::Unreachable => f.write_str("DJI can't be reached"),
+            Trouble::Answered(status) => write!(f, "DJI answered {status}"),
+        }
+    }
+}
+
+/// What was wrong with the key the last time DJI was asked
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Last(Option<Trouble>);
+
+pub fn trouble() -> Option<Trouble> {
+    global::<Last>().get().0
+}
+
+/// Shows what DJI answered since, which another thread was told
+pub fn settle() {
+    let now = Last(provider().last());
+    let shown = global::<Last>();
+    if shown.get_untracked() != now {
+        shown.set(now);
+    }
+}
+
+/// A key, and what became of it: an answer about the one before says nothing of the next
+struct Asked {
+    api: DjiApi,
+    key: String,
+    last: Mutex<Option<Trouble>>,
+}
+
 /// Asks DJI with the key the user has at that moment. Its clones have the same one.
 #[derive(Clone, Default)]
-pub struct WithKey(Arc<Mutex<Option<Arc<DjiApi>>>>);
+pub struct WithKey(Arc<Mutex<Option<Arc<Asked>>>>);
 
 impl WithKey {
-    fn set(&self, api: Option<DjiApi>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = api.map(Arc::new);
+    fn set(&self, asked: Option<Asked>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = asked.map(Arc::new);
+    }
+
+    fn asked(&self) -> Option<Arc<Asked>> {
+        let lock = self.0.lock();
+        lock.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn last(&self) -> Option<Trouble> {
+        let asked = self.asked()?;
+        *asked.last.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -81,13 +134,19 @@ impl KeychainProvider for WithKey {
         &'a self,
         requests: &'a [KeychainsRequest],
     ) -> BoxFuture<'a, Result<Keychains, KeychainError>> {
-        let lock = self.0.lock();
-        let api = lock.unwrap_or_else(PoisonError::into_inner).clone();
+        let asked = self.asked();
         Box::pin(async move {
-            match api {
-                Some(api) => api.fetch(requests).await,
-                None => NoKeychains.fetch(requests).await,
-            }
+            let Some(asked) = asked else {
+                return NoKeychains.fetch(requests).await;
+            };
+            let fetched = asked.api.fetch(requests).await;
+            // Whether it is the key or this log
+            let trouble = match fetched {
+                Ok(_) => None,
+                Err(_) => check(&asked.key).err(),
+            };
+            *asked.last.lock().unwrap_or_else(PoisonError::into_inner) = trouble;
+            fetched
         })
     }
 }
@@ -102,15 +161,20 @@ pub fn is_set() -> bool {
 }
 
 fn hold(key: Option<Key>) {
-    let api = key.as_ref().map(|key| {
+    let asked = key.as_ref().map(|key| {
         let api = DjiApi::new(&key.value);
-        match cfg!(test) {
-            // Where nobody answers
-            true => api.with_endpoint("http://127.0.0.1:9"),
-            false => api,
+        Asked {
+            api: match cfg!(test) {
+                // Where nobody answers
+                true => api.with_endpoint("http://127.0.0.1:9"),
+                false => api,
+            },
+            key: key.value.clone(),
+            last: Mutex::default(),
         }
     });
-    provider().set(api);
+    provider().set(asked);
+    settle();
     global::<Held>().set(Held(key));
 }
 
@@ -151,7 +215,10 @@ pub async fn save(typed: String) -> Result<(), String> {
     };
     let data = data_dir().ok_or("There is no folder to keep it in.")?;
     let key = aside(move || {
-        check(&value)?;
+        check(&value).map_err(|trouble| match trouble {
+            Trouble::Refused => REFUSED.to_owned(),
+            other => format!("{other}. The key isn't saved, try again later."),
+        })?;
         let place = store::save(&data, &value)?;
         Ok(Key { value, place })
     });
@@ -179,7 +246,7 @@ pub const REFUSED: &str = "DJI refuses this key. Copy the App Key of an app of t
 /// Asks DJI for no keychains with a key: it looks at the key first, refuses a wrong one with a 403,
 /// and answers an empty request with an error about it
 #[cfg(not(test))]
-fn check(key: &str) -> Result<(), String> {
+fn check(key: &str) -> Result<(), Trouble> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(15)))
         .http_status_as_error(false)
@@ -190,32 +257,31 @@ fn check(key: &str) -> Result<(), String> {
         .header("Content-Type", "application/json")
         .header("Api-Key", key)
         .send("{}");
-    let unreachable = |_| "DJI can't be reached. The key isn't saved, try again later.".to_owned();
-    let mut answer = asked.map_err(unreachable)?;
+    let mut answer = asked.map_err(|_| Trouble::Unreachable)?;
     let status = answer.status().as_u16();
-    let body = answer.body_mut().read_to_vec().map_err(unreachable)?;
+    let body = answer.body_mut().read_to_vec();
+    let body = body.map_err(|_| Trouble::Unreachable)?;
     verdict(status, &body)
 }
 
 #[cfg(test)]
-fn check(key: &str) -> Result<(), String> {
+fn check(key: &str) -> Result<(), Trouble> {
     assert!(URL.starts_with("https://"));
     match key {
         "wrong" => verdict(403, br#"{"result":{"code":403}}"#),
+        "offline" => Err(Trouble::Unreachable),
         _ => verdict(200, br#"{"result":{"code":2}}"#),
     }
 }
 
 /// A 403 refuses the key only with DJI's own answer: an empty one came before it looked at it
-fn verdict(status: u16, body: &[u8]) -> Result<(), String> {
+fn verdict(status: u16, body: &[u8]) -> Result<(), Trouble> {
     let answer = serde_json::from_slice::<serde_json::Value>(body).ok();
     let code = answer.and_then(|answer| answer["result"]["code"].as_u64());
     match (status, code) {
         (200, Some(_)) => Ok(()),
-        (403, Some(403)) => Err(REFUSED.to_owned()),
-        _ => Err(format!(
-            "DJI answered {status}. The key isn't saved, try again later."
-        )),
+        (403, Some(403)) => Err(Trouble::Refused),
+        _ => Err(Trouble::Answered(status)),
     }
 }
 
@@ -345,11 +411,11 @@ mod tests {
     #[test]
     fn dji_refuses_a_wrong_key_with_its_own_answer() {
         let refused = br#"{"result":{"code":403,"msg":"invalid open_api app_key"}}"#;
-        assert_eq!(verdict(403, refused), Err(REFUSED.to_owned()));
+        assert_eq!(verdict(403, refused), Err(Trouble::Refused));
         assert_eq!(verdict(200, br#"{"result":{"code":2}}"#), Ok(()));
         // Turned away before DJI looked at the key
-        assert!(verdict(403, b"").unwrap_err().contains("403"));
-        assert!(verdict(502, b"Bad Gateway").unwrap_err().contains("502"));
+        assert_eq!(verdict(403, b""), Err(Trouble::Answered(403)));
+        assert_eq!(verdict(502, b"Bad Gateway"), Err(Trouble::Answered(502)));
     }
 
     #[test]

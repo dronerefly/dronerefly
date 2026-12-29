@@ -118,7 +118,9 @@ impl Held {
             #[cfg(not(target_arch = "wasm32"))]
             Held::Disk(library) => {
                 let library = library.library().clone();
-                work(async move { library.read_again(&id).await }).await
+                let read = work(async move { library.read_again(&id).await }).await;
+                crate::key::settle();
+                read
             }
         }
     }
@@ -187,6 +189,7 @@ impl Held {
             Held::Disk(library) => {
                 let library = library.library().clone();
                 let added = work(async move { library.add(new).await }).await;
+                crate::key::settle();
                 Ok((added.map_err(failed)?, None))
             }
         }

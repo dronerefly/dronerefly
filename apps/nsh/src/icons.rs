@@ -18,7 +18,6 @@ pub const FLIGHT: &str = "M13.500 2.500 2.500 6.800l4.500 2.200 2.200 4.500ZM7 9
 pub const FOLD: &str = "M2.500 3.500h11v9h-11ZM2.500 9.500h11M6 5.500 8 7.300l2-1.800";
 pub const FORWARD: &str = "M3.5 4.5L7 8l-3.5 3.5M8.5 4.5L12 8l-3.5 3.5";
 pub const INFO: &str = "M8 2.2a5.8 5.8 0 1 0 0 11.6a5.8 5.8 0 0 0 0-11.6M8 7.4v3.4M8 5.1v.01";
-#[cfg(not(target_arch = "wasm32"))]
 pub const KEY: &str = "M10.500 9a3.500 3.500 0 1 0-3.300-2.300L2.500 11.400v2.100h2.300v-1.700h1.700v-1.700l1.300-1.300A3.500 3.500 0 0 0 10.500 9M11.400 4.700v.01";
 pub const LANDING: &str = "M8 3v7.5M5 7.5l3 3l3-3M3.5 13.5h9";
 pub const LIBRARY: &str = "M2 8.670h12v4.670h-12ZM2 8.670 4.670 2.670h6.670L14 8.670M4.670 11h.01";
