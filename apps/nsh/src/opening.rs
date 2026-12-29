@@ -92,8 +92,8 @@ impl PartialEq for Notice {
 #[derive(Clone)]
 pub enum More {
     Nothing,
-    /// Shows why each file wasn't opened
-    Reasons(Vec<String>),
+    /// Shows what failed and why, under a title
+    Reasons(&'static str, Vec<String>),
     Act(&'static str, Rc<dyn Fn()>),
 }
 
@@ -157,7 +157,7 @@ impl Opening {
         if let Some(says) = summary(&tally, stopped) {
             let more = match tally.failed.is_empty() {
                 true => More::Nothing,
-                false => More::Reasons(tally.failed),
+                false => More::Reasons("Not opened", tally.failed),
             };
             self.say(says, more);
         }
@@ -421,12 +421,12 @@ pub fn layer(tabs: &Rc<Tabs>) -> View {
                         let gone = move || notices.update(|notices| notices.retain(|n| n.id != id));
                         let offer = match more {
                             More::Nothing => None,
-                            More::Reasons(reasons) => {
+                            More::Reasons(title, reasons) => {
                                 let show: Rc<dyn Fn()> = Rc::new(move || {
                                     let files = reasons.clone();
-                                    dialogs.show("Not opened", 460.0, move || why(&files));
+                                    dialogs.show(title, 460.0, move || why(&files));
                                 });
-                                Some(("Show", "Show the files not opened", show))
+                                Some(("Show", "Show why", show))
                             }
                             More::Act(name, act) => Some((name, name, act)),
                         };

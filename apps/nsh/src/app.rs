@@ -12,6 +12,7 @@ use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
 use nsh_core::element::desktop::{title_bar, window as app_window};
 use nsh_core::prelude::*;
 
+use crate::export::{self, Exporting};
 use crate::flight::{Opened, flight};
 use crate::flights::{Entry, waiting};
 use crate::held::{NO_KEYS, told};
@@ -45,6 +46,7 @@ pub struct Tabs {
     list: Signal<bool>,
     pub dialogs: Dialogs,
     pub opening: Opening,
+    pub exporting: Exporting,
     pub owner: Owner,
 }
 
@@ -325,6 +327,7 @@ pub fn App() -> impl IntoElement {
         list: signal(true),
         dialogs: Dialogs::new(),
         opening: Opening::new(),
+        exporting: Exporting::new(),
         owner: Owner::current(),
     });
     app_window()
@@ -515,6 +518,7 @@ fn bar(tabs: &Rc<Tabs>) -> View {
         )
         .child(text("Overview").text_color(look::ink_2()));
     let progress = opening::progress(tabs);
+    let exporting = export::progress(tabs);
     let about = told_about(tabs);
     let noted = move || {
         about.with(|about| {
@@ -541,6 +545,7 @@ fn bar(tabs: &Rc<Tabs>) -> View {
         ))
         .child(view().flex_1())
         .child(progress)
+        .child(exporting)
         .child(
             view()
                 .flex_none()
@@ -742,7 +747,7 @@ mod tests {
         );
         app.wait_for("2 flights added, 1 of 3 files not opened")
             .unwrap();
-        app.press("label:Show the files not opened").unwrap();
+        app.press("label:Show why").unwrap();
         app.wait_for("README.md is not a flight log DroneRefly reads.")
             .unwrap();
         app.wait_for("2 flights").unwrap();
@@ -952,6 +957,75 @@ mod tests {
         app.wait_for("Windy over the bay").unwrap();
         app.press("id:info >> label:Open").unwrap();
         app.wait_for("Flight states").unwrap();
+    }
+
+    #[test]
+    fn a_flight_is_exported_from_its_panel_and_from_the_list() {
+        let (data, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v11_spark.txt", "v14_mini4pro.txt"]);
+        app.wait_for("Needs a DJI key").unwrap();
+        app.press("label:Show the details").unwrap();
+        app.press("id:list >> label:v11_spark").unwrap();
+        app.press("id:info >> label:Export").unwrap();
+        let saved = out.path().join("saved.geojson");
+        app.on_save_dialog(Some(saved.clone())).unwrap();
+        app.press("label:GeoJSON").unwrap();
+        app.wait_for("saved.geojson exported").unwrap();
+        let track = std::fs::read_to_string(&saved).unwrap();
+        assert!(track.contains("LineString"), "{track}");
+        // Hidden on the screen, left out of the files
+        assert!(!track.contains("0C0A"));
+
+        // An encrypted one has only its log
+        app.press("label:Show the details").unwrap();
+        app.long_press("id:list >> label:v14_mini4pro").unwrap();
+        app.press("label:Export").unwrap();
+        app.wait_for("Export v14_mini4pro").unwrap();
+        app.wait_for_gone("label:GPX", WAIT).unwrap();
+        let log = out.path().join("log.txt");
+        app.on_save_dialog(Some(log.clone())).unwrap();
+        app.press("label:Original log").unwrap();
+        app.wait_for("log.txt exported").unwrap();
+        let original = std::fs::read(fixture("v14_mini4pro.txt")).unwrap();
+        assert_eq!(std::fs::read(log).unwrap(), original);
+    }
+
+    #[test]
+    fn all_the_flights_listed_are_exported_to_a_folder() {
+        let (data, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(out.path().join("v11_spark.gpx"), "mine").unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        let logs = ["v11_spark.txt", "v11_mavic2.txt", "v14_mini4pro.txt"];
+        add(&mut app, &logs);
+        app.wait_for("2 flights added, 1 of 3 files not opened")
+            .unwrap();
+        app.press("label:What is listed").unwrap();
+        app.press("label:Export these flights").unwrap();
+        app.wait_for("Export 3 flights").unwrap();
+        app.on_open_dialog(vec![out.path().to_owned()]).unwrap();
+        app.press("label:GPX").unwrap();
+        app.wait_for("2 flights exported, 1 not").unwrap();
+        let read = |name: &str| std::fs::read_to_string(out.path().join(name)).unwrap();
+        // What was there stays
+        assert_eq!(read("v11_spark.gpx"), "mine");
+        assert!(read("v11_spark 2.gpx").contains("<trkpt"));
+        assert!(read("v11_mavic2.gpx").contains("<gpx"));
+    }
+
+    #[test]
+    fn an_example_is_exported_too() {
+        let out = tempfile::tempdir().unwrap();
+        let mut app = open();
+        app.press("label:Show the details").unwrap();
+        app.press("id:info >> label:Export").unwrap();
+        let saved = out.path().join("example.refly");
+        app.on_save_dialog(Some(saved.clone())).unwrap();
+        app.press("label:Refly").unwrap();
+        app.wait_for("example.refly exported").unwrap();
+        dronerefly_format::read(&std::fs::read(saved).unwrap()).unwrap();
     }
 
     #[test]

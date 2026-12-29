@@ -286,6 +286,7 @@ fn switch(name: &'static str, on: impl Fn() -> bool + 'static, flip: impl Fn() +
 fn general() -> View {
     let (theme, units) = (settings().theme, settings().units);
     let (sticks, serials) = (settings().sticks, settings().hide_serials);
+    let no_images = settings().no_images;
     let themes = [
         (Theme::Light, "Light"),
         (Theme::Dark, "Dark"),
@@ -340,10 +341,23 @@ fn general() -> View {
         group(
             "Privacy",
             [
-                row("Hide serial numbers", || "Only their ends show.".to_owned()).child(switch(
+                row("Hide serial numbers", || {
+                    "Only their ends show, and exports leave them out, but for the original log."
+                        .to_owned()
+                })
+                .child(switch(
                     "Hide serial numbers",
                     move || serials.get().0,
                     move || serials.update(|hide| hide.0 = !hide.0),
+                )),
+                row("Images in exports", || {
+                    "Some logs hold pictures, which may show people. They go in the Refly files."
+                        .to_owned()
+                })
+                .child(switch(
+                    "Images in exports",
+                    move || !no_images.get(),
+                    move || no_images.update(|out| *out = !*out),
                 )),
             ],
         ),

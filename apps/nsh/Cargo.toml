@@ -58,6 +58,8 @@ web-sys = { workspace = true, features = [
     "BlobPropertyBag",
     "Document",
     "Element",
+    "HtmlAnchorElement",
+    "HtmlElement",
     "MessageEvent",
     "Navigator",
     "Response",

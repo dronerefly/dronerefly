@@ -327,6 +327,7 @@ impl Dialogs {
 pub fn button(name: &'static str, primary: bool, press: impl Fn() + 'static) -> View {
     let button = view()
         .h(px(30.0))
+        .items_center()
         .justify_center()
         .px(px(14.0))
         .rounded(px(RADIUS))

@@ -8,6 +8,7 @@ use nsh_core::element::{ImageSrc, input, list as virtual_list};
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
+use crate::export;
 use crate::flights::{Entry, MARK, waiting};
 use crate::icons::{self, icon, icon_of, markup};
 use crate::info::{color_of, colors, dot, paint};
@@ -122,6 +123,7 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
             false => number,
         }
     };
+    let exported = tabs.clone();
     let places = menu(number, "What is listed", false, move || {
         let (all, bin) = (shelf.clone(), shelf.clone());
         let mut rows = vec![Row::choice(
@@ -146,6 +148,13 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
             let says = format!("{name}, {}", counted.flights);
             Row::choice(says, on, move || shelf.show_tag(Some(name.clone())))
         }));
+        if !trash.get() && found.with(|found| !found.is_empty()) {
+            let tabs = exported.clone();
+            rows.push(Row::Heading("What is listed"));
+            rows.push(Row::choice("Export these flights", false, move || {
+                export::ask(&tabs, found.get_untracked().to_vec());
+            }));
+        }
         rows
     });
     // The flight whose menu is open, and where
@@ -371,7 +380,13 @@ pub fn actions(tabs: &Rc<Tabs>, entry: &Rc<Entry>) -> Vec<Row> {
             settings().info.set(true);
         }));
     }
-    rows.extend([choice("Rename", Tabs::rename), choice(remove, Tabs::remove)]);
+    rows.extend([
+        choice("Rename", Tabs::rename),
+        choice("Export", |tabs, entry| {
+            export::ask(tabs, vec![entry.clone()])
+        }),
+        choice(remove, Tabs::remove),
+    ]);
     rows
 }
 

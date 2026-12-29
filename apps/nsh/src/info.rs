@@ -13,6 +13,7 @@ use nsh_core::element::input;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
+use crate::export;
 use crate::flights::{Entry, distance, measure, waiting};
 use crate::icons::{self, icon};
 use crate::list::{actions, mark};
@@ -618,7 +619,6 @@ fn foot(tabs: &Rc<Tabs>, told: Told, ours: bool) -> View {
         }
     })
     .flex_1()
-    .items_center()
     .style_when(move || shown.get() == picked.get(), |s| s.hidden());
     let foot = view()
         .flex_row()
@@ -630,9 +630,16 @@ fn foot(tabs: &Rc<Tabs>, told: Told, ours: bool) -> View {
         .border_t_1()
         .border_color(line())
         .child(open);
+    let exported = tabs.clone();
+    let export = button("Export", false, move || {
+        if let Some(entry) = entry_of(told) {
+            export::ask(&exported, vec![entry]);
+        }
+    })
+    .style_when(move || shown.get() == picked.get(), |s| s.flex_1());
+    let foot = foot.child(export);
     if !ours {
-        // It shows only while it is open
-        return foot.style_when(move || shown.get() == picked.get(), |s| s.hidden());
+        return foot;
     }
     let asked = signal(None);
     let acted = tabs.clone();
