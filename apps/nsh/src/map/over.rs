@@ -11,7 +11,7 @@ use dronerefly_flight_display::{Hue, Shade, states};
 use dronerefly_model::{Angle, BatteryChannel, Channel, Link, Stick};
 use nsh_core::prelude::*;
 
-use super::shown::{Layer, battery, has, has_figure, shown};
+use super::shown::{Layer, battery, has, has_figure};
 use super::{Map, scene::Scene};
 use crate::icons::{self, icon};
 use crate::look::{Clicked, MONO, hint, line, on, small};
@@ -93,7 +93,7 @@ fn is_told(player: &Player, layer: Layer, t: f64) -> bool {
 /// All that lies over the map, of what the flight has
 pub fn over(map: &Rc<Map>) -> View {
     let player = &map.player;
-    let size = map.size;
+    let (size, display) = (map.size, map.display);
     let shown_over = Layer::OVER.into_iter().filter(|layer| layer.is_in(player));
     let layers: Vec<View> = shown_over
         .map(|layer| {
@@ -110,7 +110,7 @@ pub fn over(map: &Rc<Map>) -> View {
             let off = move || {
                 let ((w, h), (least_w, least_h)) = (size.get(), least(layer));
                 let has_room = w >= least_w && h >= least_h;
-                !has_room || !shown(|display| display.shows(layer)) || !is_told.get()
+                !has_room || !display.shown(|display| display.shows(layer)) || !is_told.get()
             };
             content.style_when(off, |s| s.hidden())
         })
@@ -392,7 +392,7 @@ fn buttons(map: &Rc<Map>) -> View {
 
 /// The figures chosen that the flight has: the first where there is no room for all
 fn figures(map: &Rc<Map>) -> View {
-    let (size, of) = (map.size, map.player.clone());
+    let (size, display, of) = (map.size, map.display, map.player.clone());
     let shown_now = computed(move || {
         // The height above the ground comes later
         of.grounded.get();
@@ -400,7 +400,7 @@ fn figures(map: &Rc<Map>) -> View {
         if w < FIGURES.0 || h < FIGURES.1 {
             return Vec::new();
         }
-        shown(|display| {
+        display.shown(|display| {
             // Between the attitude and the legend, where they are
             let beside = match w {
                 w if w >= LEGEND.0 && display.shows(Layer::Legend) => 170.0,
@@ -589,9 +589,9 @@ pub fn rainbow() -> View {
 
 /// What the colors of the track tell, and its value now
 fn legend(map: &Rc<Map>) -> View {
-    let (of, player) = (map.clone(), map.player.clone());
+    let (of, player, display) = (map.clone(), map.player.clone(), map.display);
     // The scene has the track of the new color before this is asked
-    let color_by = computed(|| shown(|display| display.color_by));
+    let color_by = computed(move || display.shown(|display| display.color_by));
     let told = computed(move || {
         let (asked, _) = (color_by.get(), of.player.grounded.get());
         let scene = of.scene.borrow();

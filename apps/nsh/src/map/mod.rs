@@ -8,6 +8,7 @@ mod shown;
 mod traffic;
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -19,8 +20,8 @@ use web_time::Instant;
 pub use self::display::modes;
 pub use self::over::home;
 use self::renderer::{MapRenderer, Shown};
-use self::scene::{Camera, Choices, Drawing, Scene};
-pub use self::shown::Display;
+use self::scene::{Camera, Choices, Drawing, Place, Scene};
+pub use self::shown::{Display, Displayed, OWN};
 use self::traffic::Spotted;
 use crate::player::Player;
 use crate::settings::settings;
@@ -36,10 +37,10 @@ const WHEEL_ZOOM: f32 = 0.002;
 /// Milliseconds between the two presses of a double click, at most
 const DOUBLE_CLICK: f64 = 300.0;
 
-fn choices(camera: Signal<Camera>) -> Choices {
+fn choices(camera: Signal<Camera>, display: Displayed) -> Choices {
     Choices {
         camera: camera.get(),
-        display: settings().display.get(),
+        display: display.shown(Display::clone),
         dark: dark(),
         look: settings().map.get(),
     }
@@ -53,6 +54,9 @@ pub struct Map {
     gestures: RefCell<Gestures>,
     viewport: Cell<Viewport>,
     camera: Signal<Camera>,
+    display: Displayed,
+    /// The camera of the views left, and where they were seen from
+    left: RefCell<BTreeMap<String, (Camera, Place)>>,
     /// The aircraft around the drone
     around: Signal<Vec<Spotted>>,
     /// The land is a map, by day
@@ -69,15 +73,17 @@ pub struct Map {
 }
 
 impl Map {
-    pub fn new(player: &Rc<Player>) -> Rc<Map> {
+    /// The map of the views, which starts in the one of this key
+    pub fn new(player: &Rc<Player>, view: String) -> Rc<Map> {
         let bell = Arc::new(Bell::default());
         let camera = signal(Camera::Free);
+        let display = Displayed { view: signal(view) };
         let host = Host::shared(bell.clone());
         let map = Rc::new(Map {
             scene: RefCell::new(Scene::new(
                 &player.flight,
                 host,
-                untracked(|| choices(camera)),
+                untracked(|| choices(camera, display)),
             )),
             shown: Arc::default(),
             gestures: RefCell::default(),
@@ -86,11 +92,13 @@ impl Map {
                 ..Viewport::default()
             }),
             camera,
+            display,
+            left: RefCell::default(),
             around: signal(Vec::new()),
             pale: signal(false),
             credits: signal(String::new()),
             heading: signal(0.0),
-            flat: signal(true),
+            flat: signal(untracked(|| display.shown(|display| !display.three_d))),
             size: signal((0.0, 0.0)),
             player: player.clone(),
             made: Instant::now(),
@@ -99,7 +107,7 @@ impl Map {
         player.draw(move |dt| drawn.draw(dt));
         let changed = map.clone();
         effect(move || {
-            let choices = choices(changed.camera);
+            let choices = choices(changed.camera, changed.display);
             changed.change(|scene| scene.choose(choices));
         });
         let (grounded, of) = (player.grounded, map.clone());
@@ -123,6 +131,27 @@ impl Map {
         map
     }
 
+    /// Goes to another view, as the user left it: its land stays, what it shows is its own
+    pub fn turn_to(&self, view: &str) {
+        let before = self.display.view.get_untracked();
+        if before == view {
+            return;
+        }
+        let place = self.scene.borrow().place();
+        let mut left = self.left.borrow_mut();
+        left.insert(before, (self.camera.get_untracked(), place));
+        let seen = left.get(view).copied();
+        drop(left);
+        self.display.view.set(view.to_owned());
+        let (camera, place) = seen.unwrap_or_else(|| {
+            let flat = untracked(|| self.display.shown(|display| !display.three_d));
+            (Camera::Free, Place::whole(flat))
+        });
+        self.flat.set(place.is_flat());
+        self.camera.set(camera);
+        self.change(|scene| scene.turn_to(place));
+    }
+
     /// Whether the map still moves by itself
     fn draw(&self, dt: f64) -> bool {
         let viewport = self.viewport.get();
@@ -140,8 +169,15 @@ impl Map {
             let scene = self.scene.borrow();
             self.credits.set(scene.credits());
             self.heading.set(scene.heading());
-            self.flat.set(scene.is_flat());
             self.pale.set(scene.is_pale());
+        }
+        // Kept once the user goes from the one to the other, not where someone's eyes look
+        let flat = self.scene.borrow().is_flat();
+        if flat != self.flat.get_untracked() {
+            self.flat.set(flat);
+            if matches!(self.camera.get_untracked(), Camera::Free | Camera::Follow) {
+                self.display.show(|display| display.three_d = !flat);
+            }
         }
         frame.is_some_and(|drawing| {
             let Drawing {

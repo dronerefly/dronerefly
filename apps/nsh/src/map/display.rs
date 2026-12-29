@@ -11,14 +11,13 @@ use dronerefly_map::{Light, TileServer, TimeOfDay};
 use dronerefly_model::Flight;
 use nsh_core::prelude::*;
 
-use super::Map;
 use super::over::rainbow;
 use super::scene::Camera;
-use super::shown::{Display, Layer, Lighting, PathShown, has_figure, show, shown, toggle};
+use super::shown::{Display, Layer, Lighting, PathShown, has_figure, toggle};
+use super::{Displayed, Map};
 use crate::icons::{self, icon};
 use crate::look::{self, ACCENT, CONTROL, Clicked, INK, PANEL, SUNKEN, hint, icon_button, small};
 use crate::menu::{check, floating};
-use crate::player::Player;
 use crate::reorder::{Reorder, take};
 
 const WIDTH: f32 = 312.0;
@@ -113,7 +112,7 @@ fn panel(map: &Rc<Map>) -> View {
     let content = dynamic(move || match page.get() {
         Page::Main => main(&of, page),
         Page::Colors => colors(&of, page),
-        Page::Figures => figures(&of.player, page),
+        Page::Figures => figures(&of, page),
     });
     floating(view())
         .test_id("display")
@@ -140,16 +139,16 @@ fn part(name: &'static str) -> View {
 }
 
 fn main(map: &Rc<Map>, page: Signal<Page>) -> View {
-    let player = &map.player;
+    let (player, at) = (&map.player, map.display);
     let path = segments(
         &PathShown::ALL,
         PathShown::name,
-        || shown(|display| display.path),
-        |path| show(|display| display.path = path),
+        move || at.shown(|display| display.path),
+        move |path| at.show(|display| display.path = path),
     );
     let of = map.clone();
     let by = move || {
-        let asked = shown(|display| display.color_by);
+        let asked = at.shown(|display| display.color_by);
         of.player.grounded.get();
         let scene = of.scene.borrow();
         // What the flight has in place of what is asked
@@ -164,7 +163,7 @@ fn main(map: &Rc<Map>, page: Signal<Page>) -> View {
     let of = player.clone();
     let count = move || {
         of.grounded.get();
-        match shown(|display| {
+        match at.shown(|display| {
             let figures = display.figures.iter();
             figures.filter(|figure| has_figure(&of, **figure)).count()
         }) {
@@ -173,8 +172,8 @@ fn main(map: &Rc<Map>, page: Signal<Page>) -> View {
         }
     };
     let lands = [("Satellite", false), ("Map", true)]
-        .map(|(name, drawn)| land(name, drawn, tile(&player.flight)));
-    let lights = Lighting::ALL.map(|lighting| light(lighting, &player.flight));
+        .map(|(name, drawn)| land(at, name, drawn, tile(&player.flight)));
+    let lights = Lighting::ALL.map(|lighting| light(at, lighting, &player.flight));
     view()
         .gap(px(12.0))
         .child(part("Path").child(path.h(px(28.0)).p(px(2.0))).child(leads(
@@ -189,10 +188,10 @@ fn main(map: &Rc<Map>, page: Signal<Page>) -> View {
                 .child(view().flex_row().gap(px(8.0)).children(lands))
                 .child(view().flex_row().gap(px(6.0)).mt(px(2.0)).children(lights)),
         )
-        .child(part("In the scene").children(tiles(&Layer::SCENE, player)))
+        .child(part("In the scene").children(tiles(&Layer::SCENE, map)))
         .child(
             part("Over the map")
-                .children(tiles(&Layer::OVER, player))
+                .children(tiles(&Layer::OVER, map))
                 .child(leads("Figures", None, count, page, Page::Figures)),
         )
 }
@@ -242,8 +241,8 @@ fn tile(flight: &Flight) -> Option<String> {
 }
 
 /// A background, as it looks there
-fn land(name: &'static str, drawn: bool, tile: Option<String>) -> View {
-    let on = move || shown(|display| display.drawn) == drawn;
+fn land(at: Displayed, name: &'static str, drawn: bool, tile: Option<String>) -> View {
+    let on = move || at.shown(|display| display.drawn) == drawn;
     let picture = tile.map(|url| {
         let picture = image(url)
             .absolute()
@@ -261,7 +260,7 @@ fn land(name: &'static str, drawn: bool, tile: Option<String>) -> View {
         .overflow_hidden()
         .bg(rgb(if drawn { 0xc9ccd1 } else { 0x4d5a3f }))
         .label(name)
-        .on_click(move || show(|display| display.drawn = drawn))
+        .on_click(move || at.show(|display| display.drawn = drawn))
         .children(picture)
         // Pale, as a map
         .when(drawn, |v| {
@@ -302,8 +301,8 @@ fn land(name: &'static str, drawn: bool, tile: Option<String>) -> View {
 }
 
 /// A light, as its sky
-fn light(lighting: Lighting, flight: &Flight) -> View {
-    let on = move || shown(|display| display.lighting) == lighting;
+fn light(at: Displayed, lighting: Lighting, flight: &Flight) -> View {
+    let on = move || at.shown(|display| display.lighting) == lighting;
     let sky = |time| {
         let (high, low) = match time {
             TimeOfDay::Dawn => (0x8fb0d8, 0xffd9bd),
@@ -357,7 +356,7 @@ fn light(lighting: Lighting, flight: &Flight) -> View {
         .gap(px(4.0))
         .label(lighting.name())
         .when_some(says, |v, says| v.tooltip(hint(says)))
-        .on_click(move || show(|display| display.lighting = lighting))
+        .on_click(move || at.show(|display| display.lighting = lighting))
         .child(
             view()
                 .h(px(26.0))
@@ -389,17 +388,17 @@ fn light(lighting: Lighting, flight: &Flight) -> View {
 }
 
 /// What can be shown or not, by rows of three
-fn tiles(layers: &[Layer], player: &Player) -> Vec<View> {
+fn tiles(layers: &[Layer], map: &Map) -> Vec<View> {
     let rows = layers.chunks(3).map(|layers| {
-        let tiles = layers.iter().map(|&layer| switch(layer, player));
+        let tiles = layers.iter().map(|&layer| switch(layer, map));
         view().flex_row().gap(px(6.0)).children(tiles)
     });
     rows.collect()
 }
 
-fn switch(layer: Layer, player: &Player) -> View {
-    let has = layer.is_in(player);
-    let on = move || has && shown(|display| display.shows(layer));
+fn switch(layer: Layer, map: &Map) -> View {
+    let (has, at) = (layer.is_in(&map.player), map.display);
+    let on = move || has && at.shown(|display| display.shows(layer));
     let tile = view()
         .flex_1()
         .flex_row()
@@ -422,7 +421,7 @@ fn switch(layer: Layer, player: &Player) -> View {
         )
         .child(small(layer.name()).style_when(on, |s| s.text_color(INK)));
     match has {
-        true => tile.on_click(move || show(|display| toggle(&mut display.hidden, layer))),
+        true => tile.on_click(move || at.show(|display| toggle(&mut display.hidden, layer))),
         false => tile.opacity(0.4).tooltip(hint("Not in this flight")),
     }
 }
@@ -447,18 +446,18 @@ fn missing() -> Text {
 }
 
 fn colors(map: &Rc<Map>, page: Signal<Page>) -> View {
-    let of = map.clone();
+    let (of, at) = (map.clone(), map.display);
     let offered = computed(move || {
         of.player.grounded.get();
         of.scene.borrow().track.offered.clone()
     });
     let rows = ColorBy::ALL.map(|by| {
         let has = move || offered.with(|offered| offered.contains(&by));
-        let on = move || has() && shown(|display| display.color_by) == by;
+        let on = move || has() && at.shown(|display| display.color_by) == by;
         row(by.label())
             .on_click(move || {
                 if untracked(has) {
-                    show(|display| display.color_by = by);
+                    at.show(|display| display.color_by = by);
                 }
             })
             .style_when(move || !has(), |s| s.opacity(0.5))
@@ -470,18 +469,19 @@ fn colors(map: &Rc<Map>, page: Signal<Page>) -> View {
 }
 
 /// The figures over the map: those shown first, in the order they are dragged to
-fn figures(player: &Rc<Player>, page: Signal<Page>) -> View {
+fn figures(map: &Rc<Map>, page: Signal<Page>) -> View {
+    let at = map.display;
     let order = Reorder::down(
-        || untracked(|| shown(|display| display.figures.clone())),
-        |which, before| {
-            show(|display| take(&mut display.figures, |f| *f, &which, before.as_ref()));
+        move || untracked(|| at.shown(|display| display.figures.clone())),
+        move |which, before| {
+            at.show(|display| take(&mut display.figures, |f| *f, &which, before.as_ref()));
         },
     );
     let mark = order.mark();
-    let player = player.clone();
+    let player = map.player.clone();
     let rows = each(
-        || {
-            shown(|display| {
+        move || {
+            at.shown(|display| {
                 let others = MapValue::ALL.into_iter();
                 let others = others.filter(|figure| !display.figures.contains(figure));
                 let all: Vec<_> = display.figures.iter().copied().chain(others).collect();
@@ -491,7 +491,7 @@ fn figures(player: &Rc<Player>, page: Signal<Page>) -> View {
         |figure| *figure,
         move |figure, _| {
             let figure = figure.get_untracked();
-            let on = move || shown(|display| display.figures.contains(&figure));
+            let on = move || at.shown(|display| display.figures.contains(&figure));
             let of = player.clone();
             let has = computed(move || {
                 of.grounded.get();
@@ -502,7 +502,7 @@ fn figures(player: &Rc<Player>, page: Signal<Page>) -> View {
                 .text_color(look::ink_3())
                 .style_when(move || !on(), |s| s.opacity(0.0));
             let row = row(figure.title())
-                .on_click(move || show(|display| toggle(&mut display.figures, figure)))
+                .on_click(move || at.show(|display| toggle(&mut display.figures, figure)))
                 .child(grip)
                 .child(
                     text(figure.title())
@@ -522,7 +522,7 @@ fn figures(player: &Rc<Player>, page: Signal<Page>) -> View {
         .rounded(px(look::RADIUS))
         .hover(|s| s.bg(look::hover()))
         .label("Reset")
-        .on_click(|| show(|display| display.figures = Display::default().figures))
+        .on_click(move || at.show(|display| display.figures = Display::default().figures))
         .child(small("Reset"));
     view()
         .child(back("Figures", page).child(reset))

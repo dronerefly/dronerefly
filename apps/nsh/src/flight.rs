@@ -14,7 +14,7 @@ use crate::icons::{self, icon};
 use crate::in_place::in_place;
 use crate::layout::{Along, Area, FOLDED, Handle, Node, Place, Side, TITLE, leaf, row};
 use crate::look::{self, ACCENT, CONTENT, Clicked, icon_button, line, pressed_icon, small};
-use crate::map::{Map, map, modes};
+use crate::map::{Displayed, Map, OWN, map, modes};
 use crate::menu::{Dialogs, Row, button, check, menu_at};
 use crate::panels::analyser::{Analyser, Slot};
 use crate::panels::attitude::attitude;
@@ -46,11 +46,17 @@ struct Kept {
     name: String,
     icon: &'static str,
     layout: Node,
+    /// What the display of its map is kept under
+    key: String,
     /// What a view ready goes back to
     original: Option<Node>,
 }
 
 impl Kept {
+    fn has_map(&self) -> bool {
+        self.layout.panels().contains(&Panel::Map)
+    }
+
     fn is_changed(&self) -> bool {
         self.original
             .as_ref()
@@ -105,10 +111,13 @@ impl Opened {
                 id,
                 name: view.name.to_owned(),
                 icon: view.icon,
+                key: view.name.to_owned(),
                 original: Some(view.layout.clone()),
                 layout: view.layout,
             })
             .collect();
+        let mapped = views.iter().find(|view| view.has_map());
+        let first = mapped.map_or(String::new(), |view| view.key.clone());
         let panels = catalog().into_iter().flat_map(|(_, panels)| panels);
         let panels: Vec<Panel> = panels.filter(|panel| panel.is_in(flight)).collect();
         let analysers = Slot::ALL
@@ -119,7 +128,7 @@ impl Opened {
         Rc::new(Opened {
             title: signal(entry.title.clone()),
             entry: entry.clone(),
-            map: Map::new(&player),
+            map: Map::new(&player, first),
             views: signal(views),
             view: signal(0),
             renaming: signal(None),
@@ -167,15 +176,21 @@ impl Opened {
         self.edit(self.view.get_untracked(), |view| change(&mut view.layout));
     }
 
-    /// Adds a view of the user's own, shows it and asks for its name
-    fn add(&self, name: &str, icon: &'static str, layout: Node) {
+    /// Adds a view of the user's own, shows it and asks for its name; its map shows what the one
+    /// of the view of the key `like` does
+    fn add(&self, name: &str, icon: &'static str, layout: Node, like: Option<&str>) {
         let (id, name) = self.views.with_untracked(|views| {
             let id = views.iter().map(|view| view.id + 1).max().unwrap_or(0);
             let names: Vec<&str> = views.iter().map(|view| view.name.as_str()).collect();
             (id, apart(name, &names))
         });
+        let key = format!("{OWN}{}/{id}", self.entry.id);
+        if let Some(like) = like {
+            Displayed::copy(like, &key);
+        }
         self.views.update(|views| {
             views.push(Kept {
+                key,
                 id,
                 name,
                 icon,
@@ -329,7 +344,7 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
                 .child(mark),
         )
         .child(icon_button(icons::ADD, "New view", move || {
-            new.add("New view", icons::OVERVIEW, row(1.0, []));
+            new.add("New view", icons::OVERVIEW, row(1.0, []), None);
         }))
         .child(menu_at(asked, move |_| view_rows(&acted, dialogs)))
 }
@@ -347,7 +362,7 @@ fn view_rows(tab: &Rc<Opened>, dialogs: Dialogs) -> Vec<Row> {
         Row::Line,
         Row::choice("Rename", false, move || renamed.renaming.set(Some(id))),
         Row::choice("Duplicate", false, move || {
-            copied.add(&copy.name, copy.icon, copy.layout.clone());
+            copied.add(&copy.name, copy.icon, copy.layout.clone(), Some(&copy.key));
         }),
     ];
     if shown.is_changed() {
@@ -434,6 +449,15 @@ fn add_panel(tab: &Rc<Opened>, dialogs: Dialogs) {
 
 /// The panels of the view shown, each at its place
 fn panels(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
+    // Each view has a map of its own to the eye: they share the land
+    let of = tab.clone();
+    let mapped = computed(move || of.shown().filter(Kept::has_map).map(|view| view.key));
+    let map = tab.map.clone();
+    effect(move || {
+        if let Some(view) = mapped.get() {
+            untracked(|| map.turn_to(&view));
+        }
+    });
     let size = signal((0.0_f32, 0.0_f32));
     // Where a panel being dragged would go
     let drop = signal(None::<Area>);

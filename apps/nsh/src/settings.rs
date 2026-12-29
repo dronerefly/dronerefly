@@ -2,6 +2,7 @@
 //! the next.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use dronerefly_flight_display::Units;
 use dronerefly_flight_display::sticks::StickMode;
@@ -10,7 +11,7 @@ use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
 use serde::{Deserialize, Serialize};
 
-use crate::map::Display;
+use crate::map::{Display, OWN};
 use crate::slide::Widths;
 
 const NAME: &str = "settings";
@@ -82,7 +83,7 @@ struct Kept {
     sticks: StickMode,
     hide_serials: HideSerials,
     map: MapLook,
-    display: Display,
+    displays: BTreeMap<String, Display>,
     info: bool,
     timeline: Timeline,
     widths: Widths,
@@ -97,8 +98,8 @@ pub struct Settings {
     pub sticks: Signal<StickMode>,
     pub hide_serials: Signal<HideSerials>,
     pub map: Signal<MapLook>,
-    /// What every map shows
-    pub display: Signal<Display>,
+    /// What the map of each view shows, once it was changed
+    pub displays: Signal<BTreeMap<String, Display>>,
     /// The panel of the flight picked shows
     pub info: Signal<bool>,
     pub timeline: Signal<Timeline>,
@@ -118,7 +119,7 @@ impl Default for Settings {
             sticks: signal(kept.sticks),
             hide_serials: signal(kept.hide_serials),
             map: signal(kept.map),
-            display: signal(kept.display),
+            displays: signal(kept.displays),
             info: signal(kept.info),
             timeline: signal(kept.timeline),
             widths: signal(kept.widths),
@@ -154,7 +155,7 @@ pub fn keep() {
         sticks,
         hide_serials,
         map,
-        display,
+        displays,
         info,
         timeline,
         widths,
@@ -175,7 +176,10 @@ pub fn keep() {
             sticks: sticks.get(),
             hide_serials: hide_serials.get(),
             map: map.get(),
-            display: display.get(),
+            displays: displays.with(|displays| {
+                let ready = displays.iter().filter(|(view, _)| !view.starts_with(OWN));
+                ready.map(|(view, of)| (view.clone(), of.clone())).collect()
+            }),
             info: info.get(),
             timeline: timeline.get(),
             widths: widths.get(),

@@ -16,8 +16,8 @@ use dronerefly_map::vector::style::Palette;
 use dronerefly_map::view::{NEAREST, SWITCH, ease_in_out};
 use dronerefly_map::{
     Drawn, Frame, Gestures, Light, Line, LineLayer, LineShown, LineStyle, ModelLayer, ModelLook,
-    ModelSize, PathPoint, Projection, Servers, Sky, Style, TileServer, TimeOfDay, View, Viewpoint,
-    Viewport,
+    ModelSize, OrbitCamera, PathPoint, Projection, Servers, Sky, Style, TileServer, TimeOfDay,
+    View, Viewpoint, Viewport,
 };
 use dronerefly_map_text::{Face, Typeface};
 use dronerefly_model::Flight;
@@ -48,8 +48,9 @@ const BLUE: u32 = 0x2f8cff;
 const GRAY: [u8; 4] = [0x9a, 0x9d, 0xa3, 0xff];
 
 /// Whose eyes the map is seen from
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Camera {
+    #[default]
     Free,
     Follow,
     /// The aircraft's own camera
@@ -99,6 +100,26 @@ fn projection(look: MapLook) -> Projection {
     }
 }
 
+/// Where a view sees the map from
+#[derive(Clone, Copy)]
+pub struct Place {
+    flat: bool,
+    /// None over the whole flight; else where on the world its target is too, as the frame it is
+    /// in follows it
+    camera: Option<(OrbitCamera, [f64; 2])>,
+}
+
+impl Place {
+    /// Over the whole flight
+    pub fn whole(flat: bool) -> Place {
+        Place { flat, camera: None }
+    }
+
+    pub fn is_flat(&self) -> bool {
+        self.flat
+    }
+}
+
 pub struct Scene {
     view: View,
     flight: Arc<Flight>,
@@ -115,6 +136,8 @@ pub struct Scene {
     pale: bool,
     /// Whether the camera is to go back to the whole flight
     fit: bool,
+    /// Where the next frame is seen from, at once
+    turned: Option<Place>,
     /// How far the view is out of the aircraft's place, from 0 in it to 1, and out of the
     /// pilot's
     outside: f32,
@@ -131,7 +154,7 @@ impl Scene {
         };
         let lettering = Typeface::new(vec![Face::new(INTER).axis(*b"wght", 400.0)]);
         let mut view = View::new(platform, lettering, servers);
-        view.set_flat(true);
+        view.set_flat(!choices.display.three_d);
         view.set_projection(projection(choices.look));
         Scene {
             view,
@@ -144,6 +167,7 @@ impl Scene {
             standing: Standing::default(),
             pale: false,
             fit: false,
+            turned: None,
             outside: 1.0,
             curtained: 1.0,
         }
@@ -173,6 +197,21 @@ impl Scene {
     pub fn toggle_flat(&mut self) {
         let flat = !self.view.is_flat();
         self.view.glide_flat(flat);
+    }
+
+    /// Where it is seen from, to come back to
+    pub fn place(&self) -> Place {
+        self.turned.unwrap_or_else(|| Place {
+            flat: self.view.is_flat(),
+            camera: self.view.camera().map(|camera| {
+                let [east, north, _] = camera.target;
+                (camera, self.view.local().to_world(east, north))
+            }),
+        })
+    }
+
+    pub fn turn_to(&mut self, place: Place) {
+        self.turned = Some(place);
     }
 
     pub fn fit(&mut self) {
@@ -264,6 +303,22 @@ impl Scene {
                 true => view.jump_to(whole),
                 false => view.fly_to(whole),
             }
+        }
+        if let Some(place) = self.turned.take() {
+            view.set_flat(place.flat);
+            match place.camera {
+                Some((mut seen, at)) => {
+                    let [east, north] = local.from_world(at);
+                    (seen.target[0], seen.target[1]) = (east, north);
+                    view.jump_to(seen);
+                    // Tilted as it was
+                    view.set_camera(seen);
+                }
+                None => view.jump_to(whole(flown, view.store(), &local, &line)),
+            }
+            // Nothing fades: it is another map to the eye
+            self.outside = if camera == Camera::Fpv { 0.0 } else { 1.0 };
+            self.curtained = if camera == Camera::Pilot { 0.0 } else { 1.0 };
         }
         let taken = [
             (Taken::Photo, Layer::Photos),

@@ -1250,21 +1250,72 @@ mod tests {
     }
 
     #[test]
+    fn space_plays_and_pauses_whatever_was_clicked_before() {
+        let mut app = open();
+        app.wait_for("label:Play").unwrap();
+        for (clicked, then) in [
+            ("label:Follow", "label:Pause"),
+            ("label:Piloting", "label:Play"),
+            ("label:Play", "label:Play"),
+        ] {
+            app.press(clicked).unwrap();
+            app.press_key("space").unwrap();
+            app.wait_for(then).unwrap();
+        }
+        // In a field it is typed
+        app.type_text("id:search", "a b").unwrap();
+        app.press_key("space").unwrap();
+        app.wait_for("label:Play").unwrap();
+    }
+
+    #[test]
     fn the_map_still_draws_once_its_camera_changed_on_the_way() {
         let mut app = open();
-        app.wait_for("label:2D or 3D >> 3D").unwrap();
+        app.wait_for("label:2D or 3D >> 2D").unwrap();
         for camera in ["Follow", "Free", "Follow", "Free"] {
             app.press(&format!("label:{camera}")).unwrap();
         }
         // Its button says what a frame of the map told
         app.press("label:2D or 3D").unwrap();
-        app.wait_for("label:2D or 3D >> 2D").unwrap();
+        app.wait_for("label:2D or 3D >> 3D").unwrap();
         // The view comes out of the aircraft's place tilted
         for camera in ["FPV", "Pilot", "FPV", "Free"] {
             app.press(&format!("label:{camera}")).unwrap();
         }
+        app.wait_for("label:2D or 3D >> 2D").unwrap();
         app.press("label:2D or 3D").unwrap();
         app.wait_for("label:2D or 3D >> 3D").unwrap();
+    }
+
+    #[test]
+    fn the_map_of_each_view_has_a_display_and_a_camera_of_its_own() {
+        let mut app = open();
+        // The whole flight is in 3D, the others in 2D until told otherwise
+        app.wait_for("label:2D or 3D >> 2D").unwrap();
+        app.press("label:Display").unwrap();
+        app.wait_for("id:display >> text:Speed").unwrap();
+        app.press("id:display >> label:Figures").unwrap();
+        app.press("id:display >> label:Height").unwrap();
+        app.press("id:display >> label:Back").unwrap();
+        app.wait_for("id:display >> 5 shown").unwrap();
+        app.press_key("escape").unwrap();
+
+        app.press("label:Path").unwrap();
+        app.wait_for("label:2D or 3D >> 3D").unwrap();
+        app.press("label:Display").unwrap();
+        app.wait_for("id:display >> text:Height").unwrap();
+        app.wait_for("id:display >> 6 shown").unwrap();
+        app.press_key("escape").unwrap();
+        app.press("label:Sensors").unwrap();
+        app.press("label:2D or 3D").unwrap();
+        app.wait_for("label:2D or 3D >> 2D").unwrap();
+        app.press("label:Path").unwrap();
+        app.wait_for("label:2D or 3D >> 3D").unwrap();
+
+        app.press("label:Flight").unwrap();
+        app.wait_for("label:2D or 3D >> 2D").unwrap();
+        app.press("label:Display").unwrap();
+        app.wait_for("id:display >> 5 shown").unwrap();
     }
 
     #[test]
