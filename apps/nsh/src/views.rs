@@ -99,7 +99,7 @@ fn motors() -> Ready {
         chart(Sticks),
     ];
     let beside = [
-        leaf(Panel::Attitude, 1.6),
+        leaf(Panel::Thrust, 1.6),
         chart(Voltage),
         chart(Current),
         chart(Cells(1)),

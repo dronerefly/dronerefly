@@ -12,6 +12,7 @@ pub mod snapshots;
 pub mod states;
 pub mod step;
 pub mod sticks;
+pub mod thrust;
 
 use dronerefly_flight_display::details::Part;
 use dronerefly_flight_display::{Chart, Units};
@@ -30,6 +31,7 @@ pub enum Panel {
     Details,
     Batteries,
     Attitude,
+    Thrust,
     Sticks,
     Proximity,
     Step,
@@ -48,6 +50,7 @@ impl Panel {
             Panel::Details => "Details",
             Panel::Batteries => "Battery details",
             Panel::Attitude => "Attitude",
+            Panel::Thrust => "Motor thrust",
             Panel::Sticks => "Sticks",
             Panel::Proximity => "Proximity",
             Panel::Step => "Step response",
@@ -66,6 +69,7 @@ impl Panel {
             Panel::Details => "details",
             Panel::Batteries => "batteries",
             Panel::Attitude => "aircraft",
+            Panel::Thrust => "thrust",
             Panel::Sticks => "remote",
             Panel::Proximity => "proximity",
             Panel::Step => "step",
@@ -97,6 +101,7 @@ impl Panel {
                 !shown.sections.is_empty()
             }
             Panel::Attitude => attitude::has_attitude(flight),
+            Panel::Thrust => thrust::has_thrust(flight),
             Panel::Sticks => dronerefly_flight_display::sticks::has_sticks(flight),
             Panel::Proximity => proximity::has_obstacles(flight),
             Panel::Step => dronerefly_flight_display::step::has_data(flight),
@@ -163,6 +168,7 @@ pub fn catalog() -> Vec<(&'static str, Vec<Panel>)> {
     let views = vec![
         Panel::Map,
         Panel::Attitude,
+        Panel::Thrust,
         Panel::Sticks,
         Panel::Proximity,
         Panel::Events,

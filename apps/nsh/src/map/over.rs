@@ -1,7 +1,7 @@
 //! What lies over the map: the battery, the status of the aircraft, its figures, its attitude,
 //! and the buttons that move the view. On glass, light or dark as the theme.
 
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 use std::rc::Rc;
 
 use dronerefly_flight_display::format::{clock, number};
@@ -9,14 +9,13 @@ use dronerefly_flight_display::map_value::MapValue;
 use dronerefly_flight_display::track::ramp;
 use dronerefly_flight_display::{Hue, Shade, states};
 use dronerefly_model::{Angle, BatteryChannel, Channel, Link};
-use nsh_core::canvas::LineCap;
-use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
 use nsh_core::prelude::*;
 
 use super::shown::{Layer, battery, has, has_figure, shown};
 use super::{Map, scene::Scene};
 use crate::icons::{self, icon};
 use crate::look::{Clicked, MONO, hint, line, on, small};
+use crate::panels::attitude::{DIAL, Stands, TILT, dial, home_mark, tilt};
 use crate::panels::{painted, rect, segment};
 use crate::player::Player;
 use crate::settings::{settings, units};
@@ -27,8 +26,6 @@ pub const AMBER: AdaptiveColor = AdaptiveColor::rgb(0xd08a10, 0xffb93d);
 const GREEN: AdaptiveColor = AdaptiveColor::rgb(0x1f9d60, 0x5ccf86);
 /// Around what is marked on a bar
 const RIM: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0x101216);
-/// Of the home point, as on the land
-const HOME: u32 = 0xffb93d;
 
 /// The least width and height of a map it leaves room on
 fn least(layer: Layer) -> (f32, f32) {
@@ -162,7 +159,7 @@ fn charge(player: &Rc<Player>) -> View {
                 .begin_path()
                 .arc(x(home), y, 8.5, 0.0, TAU)
                 .fill();
-            p = home_mark(p, x(home), y, 7.5);
+            p = home_mark(p, [x(home), y], 7.5);
         }
         knob(p, x(charge).clamp(3.0, w - 3.0), y, [4.0, 13.0], INK)
     });
@@ -209,19 +206,6 @@ fn figure(content: impl IntoReactive<SharedString>) -> Text {
         .text_size(px(12.0))
         .number_of_lines(1u32)
         .text_color(INK)
-}
-
-/// The home point, as the map marks it
-fn home_mark(p: Painter, x: f32, y: f32, radius: f32) -> Painter {
-    p.fill_color(rgb(HOME).to_hsla())
-        .begin_path()
-        .arc(x, y, radius, 0.0, TAU)
-        .fill()
-        .fill_color(rgb(0x16181d).to_hsla())
-        .font("700 9px Inter, sans-serif")
-        .text_align(CanvasTextAlign::Center)
-        .text_baseline(CanvasTextBaseline::Middle)
-        .fill_text("H", x, y + 0.5)
 }
 
 /// Bars of a signal, from 0 to 1
@@ -475,17 +459,12 @@ fn cells(player: &Rc<Player>, figures: &[MapValue]) -> Vec<View> {
 
 /// The horizon and the headings around it: the north and the way home on its edge
 fn attitude(player: &Rc<Player>) -> View {
-    const SIZE: f32 = 100.0;
-    /// Of the horizon, of the glass around it, and of the marks on its edge
-    const DISC: f32 = 32.0;
-    const RIM: f32 = 41.0;
-    const MARK: f32 = 7.0;
     let of = player.clone();
     view()
         .absolute()
         .left(px(6.0))
         .bottom(px(14.0))
-        .size(px(SIZE))
+        .size(px(2.0 * DIAL + 4.0))
         .pointer_events(PointerEvents::None)
         .child(painted(move |w, h| {
             let t = of.playhead.get();
@@ -493,80 +472,13 @@ fn attitude(player: &Rc<Player>) -> View {
                 let degrees = at(&of, Channel::Attitude(angle), t).unwrap_or(0.0);
                 degrees.to_radians() as f32
             };
-            let (roll, pitch, yaw) = (angle(Angle::Roll), angle(Angle::Pitch), angle(Angle::Yaw));
-            let lower = |angle: f32| angle / (PI / 4.0) * DISC;
-            let horizon = lower(pitch).clamp(-0.9 * DISC, 0.9 * DISC);
-            let white = rgb(0xffffff).to_hsla();
-            let mut p = Painter::new()
-                .translate(w / 2.0, h / 2.0)
-                .fill_color(color(pane()))
-                .begin_path()
-                .arc(0.0, 0.0, RIM, 0.0, TAU)
-                .fill()
-                .save()
-                .begin_path()
-                .arc(0.0, 0.0, DISC, 0.0, TAU)
-                .clip()
-                .rotate(Radians(-roll))
-                .fill_color(rgb(0x3f74b5).to_hsla())
-                .fill_rect(-60.0, -60.0, 120.0, 60.0 + horizon)
-                .fill_color(rgb(0x76583a).to_hsla())
-                .fill_rect(-60.0, horizon, 120.0, 60.0)
-                .stroke_color(white.opacity(0.95))
-                .line_width(1.5);
-            p = segment(p, [-60.0, horizon], [60.0, horizon])
-                .stroke_color(white.opacity(0.55))
-                .line_width(1.0);
-            // 15 degrees above it and under it
-            for y in [horizon - lower(PI / 12.0), horizon + lower(PI / 12.0)] {
-                p = segment(p, [-6.0, y], [6.0, y]);
-            }
-            // The aircraft, which stays level, and what is ahead of it
-            p = p
-                .restore()
-                .fill_color(white)
-                .begin_path()
-                .move_to(0.0, -DISC + 1.5)
-                .line_to(-4.0, -DISC + 8.0)
-                .line_to(4.0, -DISC + 8.0)
-                .close_path()
-                .fill()
-                .stroke_color(rgb(0xff6166).to_hsla())
-                .line_width(2.5)
-                .line_cap(LineCap::Round);
-            p = segment(p, [-17.0, 0.0], [-7.0, 0.0]);
-            p = segment(p, [7.0, 0.0], [17.0, 0.0])
-                .fill_color(rgb(0xff6166).to_hsla())
-                .begin_path()
-                .arc(0.0, 0.0, 2.0, 0.0, TAU)
-                .fill()
-                .stroke_color(color(ink(0.5)))
-                .line_width(1.0);
-            // Around, turning as it does: ahead is up
-            for index in 0..24 {
-                let (sin, cos) = (index as f32 * TAU / 24.0 - yaw).sin_cos();
-                let long = if index % 6 == 0 { 5.0 } else { 2.5 };
-                let (from, to) = (RIM - 1.5 - long, RIM - 1.5);
-                p = segment(p, [sin * from, -cos * from], [sin * to, -cos * to]);
-            }
-            let (sin, cos) = (-yaw).sin_cos();
-            p = p
-                .fill_color(color(INK))
-                .begin_path()
-                .arc(sin * RIM, -cos * RIM, MARK, 0.0, TAU)
-                .fill()
-                .fill_color(color(AdaptiveColor::rgb(0xffffff, 0x16181d)))
-                .font("700 9px Inter, sans-serif")
-                .text_align(CanvasTextAlign::Center)
-                .text_baseline(CanvasTextBaseline::Middle)
-                .fill_text("N", sin * RIM, -cos * RIM + 0.5);
-            match home(&of, t) {
-                Some(bearing) => {
-                    let (sin, cos) = (bearing - yaw).sin_cos();
-                    home_mark(p, sin * RIM, -cos * RIM, MARK)
-                }
-                None => p,
-            }
+            let stands = Stands {
+                roll: angle(Angle::Roll),
+                pitch: angle(Angle::Pitch),
+                yaw: Some(angle(Angle::Yaw)),
+                home: home(&of, t),
+            };
+            dial(Painter::new().translate(w / 2.0, h / 2.0), &stands, pane())
         }))
 }
 
@@ -638,35 +550,9 @@ fn gimbal(map: &Rc<Map>) -> View {
         .justify_center()
         .pointer_events(PointerEvents::None)
         .child(view().w(px(70.0)).h(px(150.0)).child(painted(move |w, h| {
-            let (top, bottom, x) = (10.0, h - 10.0, w - 12.0);
-            // From 30° up to straight down
-            let y = |degrees: f32| top + (bottom - top) * ((30.0 - degrees) / 120.0);
-            let bare = inked.ink();
-            let mut p = Painter::new()
-                .stroke_color(bare.opacity(0.8))
-                .line_width(1.5);
-            for index in 0..=12 {
-                let long = if index % 3 == 0 { 7.0 } else { 4.0 };
-                let at = y(30.0 - index as f32 * 10.0);
-                p = segment(p, [x - long, at], [x + long, at]);
-            }
-            let Some(pitch) = at(&of, Channel::Gimbal(Angle::Pitch), of.playhead.get()) else {
-                return p;
-            };
-            let at = y((pitch as f32).clamp(-90.0, 30.0));
-            p.fill_color(bare)
-                .begin_path()
-                .arc(x, at, 6.0, 0.0, TAU)
-                .fill()
-                .fill_color(color(pane()))
-                .begin_path()
-                .round_rect(rect(8.0, at - 9.0, 34.0, 18.0), px(5.0))
-                .fill()
-                .fill_color(color(INK))
-                .font("11px 'Geist Mono', monospace")
-                .text_align(CanvasTextAlign::Center)
-                .text_baseline(CanvasTextBaseline::Middle)
-                .fill_text(&format!("{pitch:.0}°"), 25.0, at + 0.5)
+            let pitch = at(&of, Channel::Gimbal(Angle::Pitch), of.playhead.get());
+            let place = [w - TILT - 2.0, 10.0];
+            tilt(Painter::new(), place, h - 20.0, pitch, inked.ink(), pane())
         })))
 }
 

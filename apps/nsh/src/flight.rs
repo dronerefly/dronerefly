@@ -27,6 +27,7 @@ use crate::panels::snapshots::Snapshots;
 use crate::panels::states::states;
 use crate::panels::step::Step;
 use crate::panels::sticks::sticks;
+use crate::panels::thrust::thrust;
 use crate::panels::{Panel, catalog, painted};
 use crate::player::Player;
 use crate::reorder::{self, DRAG, Reorder};
@@ -551,6 +552,7 @@ fn panel(
         Panel::Details => details(&shown, Part::All).into_element(),
         Panel::Batteries => details(&shown, Part::Batteries).into_element(),
         Panel::Attitude => attitude(&shown).into_element(),
+        Panel::Thrust => thrust(&shown).into_element(),
         Panel::Sticks => sticks(&shown).into_element(),
         Panel::Proximity => proximity(&shown).into_element(),
         Panel::Step => of.step.panel(&shown).into_element(),
