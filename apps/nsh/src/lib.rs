@@ -8,6 +8,7 @@ mod flight;
 mod flights;
 mod held;
 mod icons;
+mod in_place;
 mod info;
 #[cfg(not(target_arch = "wasm32"))]
 mod key;
@@ -28,6 +29,7 @@ mod player;
 mod preferences;
 mod reading;
 mod relief;
+mod reorder;
 mod settings;
 mod shelf;
 mod slide;

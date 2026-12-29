@@ -11,10 +11,11 @@ use nsh_core::prelude::*;
 
 use crate::flights::Entry;
 use crate::icons::{self, icon};
+use crate::in_place::in_place;
 use crate::layout::{Along, Area, FOLDED, Handle, Node, Place, Side, TITLE, leaf, row};
 use crate::look::{self, ACCENT, CONTENT, Clicked, icon_button, line, pressed_icon, small};
 use crate::map::{Map, map, modes};
-use crate::menu::{Dialogs, Row, check, menu};
+use crate::menu::{Dialogs, Row, button, check, menu_at};
 use crate::panels::analyser::{Analyser, Slot};
 use crate::panels::attitude::attitude;
 use crate::panels::chart::{Hidden, chart, names};
@@ -28,12 +29,12 @@ use crate::panels::step::Step;
 use crate::panels::sticks::sticks;
 use crate::panels::{Panel, catalog, painted};
 use crate::player::Player;
+use crate::reorder::{self, DRAG, Reorder};
 use crate::settings::{hides_serials, units};
 use crate::timebar::timebar;
 use crate::views::ready;
 
 /// How far a title is dragged before its panel moves: as far as a press may go and still be one
-const DRAG: f32 = nsh_core::input::PRESS_SLOP.0;
 /// What a line between two panels is grabbed by
 const GRIP: f32 = 9.0;
 
@@ -66,6 +67,8 @@ pub struct Opened {
     views: Signal<Vec<Kept>>,
     /// The id of the view shown
     view: Signal<usize>,
+    /// The view whose name is typed in its tab
+    renaming: Signal<Option<usize>>,
     /// The panel shown alone, over the others of its view
     alone: Signal<Option<Panel>>,
     hidden: Hidden,
@@ -118,6 +121,7 @@ impl Opened {
             map: Map::new(&player),
             views: signal(views),
             view: signal(0),
+            renaming: signal(None),
             alone: signal(None),
             hidden: signal(Vec::new()),
             step: Step::new(),
@@ -150,8 +154,7 @@ impl Opened {
             .with(|views| views.iter().find(|view| view.id == id).cloned())
     }
 
-    fn edit(&self, edit: impl FnOnce(&mut Kept)) {
-        let id = self.view.get_untracked();
+    fn edit(&self, id: usize, edit: impl FnOnce(&mut Kept)) {
         self.views.update(|views| {
             if let Some(view) = views.iter_mut().find(|view| view.id == id) {
                 edit(view);
@@ -160,14 +163,16 @@ impl Opened {
     }
 
     fn change(&self, change: impl FnOnce(&mut Node)) {
-        self.edit(|view| change(&mut view.layout));
+        self.edit(self.view.get_untracked(), |view| change(&mut view.layout));
     }
 
-    /// Adds a view of the user's own, and shows it
-    fn add(&self, name: String, icon: &'static str, layout: Node) {
-        let id = self
-            .views
-            .with_untracked(|views| views.iter().map(|view| view.id + 1).max().unwrap_or(0));
+    /// Adds a view of the user's own, shows it and asks for its name
+    fn add(&self, name: &str, icon: &'static str, layout: Node) {
+        let (id, name) = self.views.with_untracked(|views| {
+            let id = views.iter().map(|view| view.id + 1).max().unwrap_or(0);
+            let names: Vec<&str> = views.iter().map(|view| view.name.as_str()).collect();
+            (id, apart(name, &names))
+        });
         self.views.update(|views| {
             views.push(Kept {
                 id,
@@ -178,6 +183,7 @@ impl Opened {
             });
         });
         self.pick(id);
+        self.renaming.set(Some(id));
     }
 
     fn delete(&self) {
@@ -209,6 +215,15 @@ impl Opened {
     }
 }
 
+/// A name, with a number after it when it is taken
+fn apart(name: &str, taken: &[&str]) -> String {
+    let numbered = (2..).map(|n| format!("{name} {n}"));
+    let mut names = std::iter::once(name.to_owned()).chain(numbered);
+    names
+        .find(|name| !taken.contains(&name.as_str()))
+        .expect("one of them is free")
+}
+
 pub fn flight(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
     view()
         .flex_1()
@@ -220,19 +235,35 @@ pub fn flight(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
 
 fn views(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
     let (all, of) = (tab.views, tab.clone());
+    // The view whose menu is open, and where
+    let asked = signal(None::<(usize, Point<Points>)>);
+    let order = Reorder::new(
+        move || all.with_untracked(|all| all.iter().map(|view| view.id).collect()),
+        move |which, before| {
+            all.update(|all| reorder::take(all, |view| view.id, &which, before.as_ref()));
+        },
+    );
+    let mark = order.mark();
     let buttons = each(
         move || all.get(),
         |view| view.id,
         move |kept, _| {
             let (id, icon_of) = kept.with_untracked(|kept| (kept.id, kept.icon));
-            let (shown, tab) = (of.view, of.clone());
+            let (shown, tab, on) = (of.view, of.clone(), of.clone());
+            let (renaming, renamed) = (of.renaming, of.clone());
             let name = move || {
                 kept.with(|kept| match kept.is_changed() {
                     true => SharedString::from(format!("{} *", kept.name)),
                     false => SharedString::from(kept.name.clone()),
                 })
             };
-            view()
+            // What the menu does is seen: it is on the view shown
+            let ask = Rc::new(move |at| {
+                on.pick(id);
+                asked.set(Some((id, at)));
+            });
+            let held = ask.clone();
+            let button = view()
                 .flex_row()
                 .items_center()
                 .flex_none()
@@ -242,55 +273,41 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
                 .rounded(px(7.0))
                 .hover(|s| s.bg(look::hover()))
                 .style_when(move || shown.get() == id, |s| s.bg(look::on()))
+                .test_id("view")
                 .label(name)
-                .on_click(move || tab.pick(id))
+                .on_click(move |press: &PressEvent| match press.clicks {
+                    2 => renaming.set(Some(id)),
+                    _ => tab.pick(id),
+                })
+                .on_context_menu(move |event: &ContextMenuEvent| ask(event.page_position))
+                .on_long_press(move |press: &PressEvent| held(press.page_position))
                 .child(icon(icon_of).size(px(15.0)).text_color(look::ink_2()))
-                .child(
-                    text(name)
+                .child(dynamic(move || match renaming.get() {
+                    Some(which) if which == id => {
+                        let renamed = renamed.clone();
+                        let now = kept.with_untracked(|kept| kept.name.clone());
+                        in_place(&now, move |name| {
+                            // A name was typed, not taken off
+                            if let Some(name) = name.filter(|name| !name.is_empty()) {
+                                renamed.edit(id, |view| view.name = name);
+                            }
+                            if renaming.get_untracked() == Some(id) {
+                                renaming.set(None);
+                            }
+                        })
+                        .w(px(130.0))
+                        .h(px(22.0))
+                        .into_element()
+                    }
+                    _ => text(name)
                         .font_weight(FontWeight::MEDIUM)
-                        .number_of_lines(1u32),
-                )
-        },
-    );
-    let (new, of, adding) = (tab.clone(), tab.clone(), tab.clone());
-    let own = menu(
-        || "View".to_owned(),
-        "View",
-        false,
-        move || {
-            let Some(shown) = of.shown() else {
-                return Vec::new();
-            };
-            let (renamed, copied, reset, deleted) =
-                (of.clone(), of.clone(), of.clone(), of.clone());
-            let (name, copy) = (shown.name.clone(), shown.clone());
-            let mut rows = vec![
-                Row::choice("Rename", false, move || {
-                    rename(&renamed, &name, dialogs);
-                }),
-                Row::choice("Duplicate", false, move || {
-                    copied.add(
-                        format!("{} copy", copy.name),
-                        copy.icon,
-                        copy.layout.clone(),
-                    );
-                }),
-            ];
-            if shown.is_changed() {
-                rows.push(Row::choice("Reset to the original", false, move || {
-                    reset.edit(|view| {
-                        if let Some(original) = view.original.clone() {
-                            view.layout = original;
-                        }
-                    });
+                        .number_of_lines(1u32)
+                        .into_element(),
                 }));
-            }
-            if of.views.with(|views| views.len() > 1) {
-                rows.push(Row::choice("Delete", false, move || deleted.delete()));
-            }
-            rows
+            order.tab(id, button)
         },
     );
+    let (new, acted) = (tab.clone(), tab.clone());
     view()
         .flex_row()
         .items_center()
@@ -307,35 +324,44 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
                 .flex_shrink_1()
                 .overflow_hidden()
                 .gap(px(2.0))
-                .child(buttons),
+                .child(buttons)
+                .child(mark),
         )
         .child(icon_button(icons::ADD, "New view", move || {
-            new.add("New view".to_owned(), icons::OVERVIEW, row(1.0, []));
-            add_panel(&new, dialogs);
+            new.add("New view", icons::OVERVIEW, row(1.0, []));
         }))
-        .child(view().flex_1())
-        .child(own)
-        .child(
-            view()
-                .flex_none()
-                .h(px(26.0))
-                .justify_center()
-                .px(px(9.0))
-                .rounded(px(look::RADIUS))
-                .hover(|s| s.bg(look::hover()))
-                .label("Add a panel")
-                .on_click(move || add_panel(&adding, dialogs))
-                .child(small("Add a panel")),
-        )
+        .child(menu_at(asked, move |_| view_rows(&acted, dialogs)))
 }
 
-fn rename(tab: &Rc<Opened>, name: &str, dialogs: Dialogs) {
-    let tab = tab.clone();
-    dialogs.ask_name("Rename the view", name, move |name| {
-        if !name.is_empty() {
-            tab.edit(|view| view.name = name);
-        }
-    });
+/// What can be done with the view shown
+fn view_rows(tab: &Rc<Opened>, dialogs: Dialogs) -> Vec<Row> {
+    let Some(shown) = tab.shown() else {
+        return Vec::new();
+    };
+    let (adding, renamed, copied) = (tab.clone(), tab.clone(), tab.clone());
+    let (reset, deleted) = (tab.clone(), tab.clone());
+    let (id, copy) = (shown.id, shown.clone());
+    let mut rows = vec![
+        Row::choice("Add a panel", false, move || add_panel(&adding, dialogs)),
+        Row::Line,
+        Row::choice("Rename", false, move || renamed.renaming.set(Some(id))),
+        Row::choice("Duplicate", false, move || {
+            copied.add(&copy.name, copy.icon, copy.layout.clone());
+        }),
+    ];
+    if shown.is_changed() {
+        rows.push(Row::choice("Reset to the original", false, move || {
+            reset.edit(id, |view| {
+                if let Some(original) = view.original.clone() {
+                    view.layout = original;
+                }
+            });
+        }));
+    }
+    if tab.views.with(|views| views.len() > 1) {
+        rows.push(Row::choice("Delete", false, move || deleted.delete()));
+    }
+    rows
 }
 
 /// Every panel there is: those of the view checked, those without data in this flight faint
@@ -444,6 +470,16 @@ fn panels(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
     });
     let (shown, lined) = (tab.clone(), tab.clone());
     let zone = move || drop.get().unwrap_or_default();
+    let (of, adding) = (tab.clone(), tab.clone());
+    // Why there is nothing to see
+    let nothing = computed(move || {
+        let panels = of.shown()?.layout.panels();
+        match panels.iter().any(|panel| of.panels.contains(panel)) {
+            true => None,
+            false if panels.is_empty() => Some("This view is empty."),
+            false => Some("None of these panels has data in this flight."),
+        }
+    });
     view()
         .flex_1()
         .min_h(px(0.0))
@@ -459,6 +495,20 @@ fn panels(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
             |handle| (handle.path.clone(), handle.between),
             move |handle, _| splitter(&lined, handle),
         ))
+        .child(dynamic(move || {
+            let adding = adding.clone();
+            let add = button("Add a panel", true, move || add_panel(&adding, dialogs));
+            nothing.get().map(|says| {
+                view()
+                    .absolute()
+                    .inset_0()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(12.0))
+                    .child(text(says).text_color(look::ink_2()))
+                    .child(add)
+            })
+        }))
         .child(
             at(view(), zone)
                 .pointer_events(PointerEvents::None)

@@ -24,6 +24,7 @@ use crate::look::{self, CHROME, CONTENT, Clicked, FONT, INK, icon_button, line};
 use crate::menu::{Dialogs, Row, button, menu_of};
 use crate::opening::{self, More, Opening};
 use crate::preferences::{self, Page};
+use crate::reorder::{self, Reorder};
 use crate::settings;
 use crate::shelf::{Change, Shelf, State};
 use crate::slide::{Edge, slide, width};
@@ -621,6 +622,13 @@ fn strip(tabs: &Rc<Tabs>) -> View {
         .flex_row()
         .child(exporting)
         .child(upkeep::progress(tabs));
+    let order = Reorder::new(
+        move || open.with_untracked(|open| open.iter().map(|tab| tab.entry.id).collect()),
+        move |which, before| {
+            open.update(|open| reorder::take(open, |tab| tab.entry.id, &which, before.as_ref()));
+        },
+    );
+    let mark_of_order = order.mark();
     let tabs = tabs.clone();
     view()
         .flex_row()
@@ -632,8 +640,12 @@ fn strip(tabs: &Rc<Tabs>) -> View {
         .child(each(
             move || open.get(),
             |tab| tab.entry.id,
-            move |opened, _| tab(&tabs, &opened.get_untracked()),
+            move |opened, _| {
+                let opened = opened.get_untracked();
+                order.tab(opened.entry.id, tab(&tabs, &opened))
+            },
         ))
+        .child(mark_of_order)
         .child(view().flex_1())
         .child(progress)
         .child(exporting)
@@ -686,6 +698,7 @@ fn tab(tabs: &Rc<Tabs>, opened: &Rc<Opened>) -> View {
         .window_drag(false)
         .hover(|s| s.bg(look::hover()))
         .style_when(move || shown.get() == Some(id), |s| s.bg(CONTENT))
+        .test_id("tab")
         .on_click(move || picked.show(Some(id)))
         .child(mark(entry, 22.0))
         .child(
@@ -864,11 +877,12 @@ mod tests {
         let mut app = open();
         app.press("label:Path").unwrap();
         app.wait_for("label:Distance").unwrap();
+        app.right_click("label:Path").unwrap();
         app.press("label:Add a panel").unwrap();
         app.press("label:Voltage").unwrap();
         app.wait_for("Path *").unwrap();
         app.wait_for("id:voltage").unwrap();
-        app.press("label:View").unwrap();
+        app.right_click("label:Path *").unwrap();
         app.press("label:Reset to the original").unwrap();
         app.wait_for_gone("id:voltage", WAIT).unwrap();
     }
@@ -877,16 +891,45 @@ mod tests {
     fn a_view_of_ones_own_is_made_named_and_deleted() {
         let mut app = open();
         app.press("label:New view").unwrap();
+        // Its name is asked for in its tab
+        app.wait_for("This view is empty.").unwrap();
+        app.type_text("id:in-place", "Mine").unwrap();
+        app.press("label:Add a panel").unwrap();
         app.press("label:Sticks").unwrap();
         app.wait_for("id:remote").unwrap();
-        app.press("label:View").unwrap();
-        app.press("label:Rename").unwrap();
-        app.type_text("id:name", " two").unwrap();
-        app.press("label:Rename").unwrap();
-        app.wait_for("New view two").unwrap();
-        app.press("label:View").unwrap();
+        app.wait_for("label:Mine").unwrap();
+        app.wait_for_gone("This view is empty.", WAIT).unwrap();
+        app.right_click("label:Mine").unwrap();
         app.press("label:Delete").unwrap();
-        app.wait_for_gone("New view two", WAIT).unwrap();
+        app.wait_for_gone("label:Mine", WAIT).unwrap();
+    }
+
+    #[test]
+    fn a_view_dragged_changes_place_and_a_right_click_shows_it() {
+        let mut app = open();
+        app.wait_for("id:view >> nth=1 >> text:Path").unwrap();
+        app.drag(
+            "label:Path",
+            point(px(130.0), px(0.0)),
+            DragOptions::default(),
+        )
+        .unwrap();
+        app.wait_for("id:view >> nth=2 >> text:Path").unwrap();
+        // Dragged, it isn't pressed
+        app.wait_for("Flight states").unwrap();
+        app.right_click("label:Path").unwrap();
+        app.wait_for("label:Distance").unwrap();
+    }
+
+    #[test]
+    fn a_flight_dragged_by_its_tab_changes_place() {
+        let mut app = open();
+        add(&mut app, &["v11_spark.txt"]);
+        app.wait_for("id:tab >> nth=1 >> text:v11_spark").unwrap();
+        let by = point(px(-200.0), px(0.0));
+        app.drag("id:tab >> nth=1", by, DragOptions::default())
+            .unwrap();
+        app.wait_for("id:tab >> nth=0 >> text:v11_spark").unwrap();
     }
 
     #[test]
