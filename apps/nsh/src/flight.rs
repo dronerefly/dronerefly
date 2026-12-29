@@ -793,6 +793,9 @@ fn panel(
                 .font_weight(FontWeight::SEMIBOLD)
                 .pointer_events(PointerEvents::None),
         )
+        .when(which == Panel::Map, |v| {
+            v.child(view().flex_1().pointer_events(PointerEvents::None))
+        })
         .child(
             view()
                 .flex_row()
@@ -802,7 +805,8 @@ fn panel(
                 .style_when(move || folded.get(), |s| s.hidden())
                 .child(aside),
         )
-        .child(view().flex_1())
+        // The map's button is at the right, by the one that enlarges it
+        .when(which != Panel::Map, |v| v.child(view().flex_1()))
         .child(
             view()
                 .flex_row()

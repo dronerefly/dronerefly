@@ -115,7 +115,7 @@ impl Layer {
 
     pub fn name(self) -> &'static str {
         match self {
-            Layer::Camera => "Camera",
+            Layer::Camera => "Camera view",
             Layer::Photos => "Photos",
             Layer::Snapshots => "Snapshots",
             Layer::Obstacles => "Obstacles",

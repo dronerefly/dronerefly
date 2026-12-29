@@ -94,6 +94,7 @@ fn is_told(player: &Player, layer: Layer, t: f64) -> bool {
 pub fn over(map: &Rc<Map>) -> View {
     let player = &map.player;
     let (size, display) = (map.size, map.display);
+    let figures_shown = figures_of(map);
     let shown_over = Layer::OVER.into_iter().filter(|layer| layer.is_in(player));
     let layers: Vec<View> = shown_over
         .map(|layer| {
@@ -102,7 +103,7 @@ pub fn over(map: &Rc<Map>) -> View {
                 Layer::Battery => charge(player),
                 Layer::Attitude => attitude(player),
                 Layer::Gimbal => gimbal(map),
-                Layer::Sticks => sticks(player),
+                Layer::Sticks => sticks(player, figures_shown),
                 _ => legend(map),
             };
             let of = player.clone();
@@ -120,7 +121,7 @@ pub fn over(map: &Rc<Map>) -> View {
         .inset_0()
         .pointer_events(PointerEvents::BoxNone)
         .children(layers)
-        .child(figures(map))
+        .child(figures(map, figures_shown))
         .child(buttons(map))
 }
 
@@ -391,9 +392,9 @@ fn buttons(map: &Rc<Map>) -> View {
 }
 
 /// The figures chosen that the flight has: the first where there is no room for all
-fn figures(map: &Rc<Map>) -> View {
+fn figures_of(map: &Rc<Map>) -> Memo<Vec<MapValue>> {
     let (size, display, of) = (map.size, map.display, map.player.clone());
-    let shown_now = computed(move || {
+    computed(move || {
         // The height above the ground comes later
         of.grounded.get();
         let (w, h) = size.get();
@@ -412,7 +413,10 @@ fn figures(map: &Rc<Map>) -> View {
             let figures = figures.filter(|figure| has_figure(&of, *figure));
             figures.take(room).collect()
         })
-    });
+    })
+}
+
+fn figures(map: &Rc<Map>, shown_now: Memo<Vec<MapValue>>) -> View {
     let of = map.player.clone();
     let cells = dynamic(move || cells(&of, &shown_now.get()));
     view()
@@ -510,14 +514,17 @@ pub fn home(player: &Player, t: f64) -> Option<f32> {
     (north.hypot(east) > 3e-5).then(|| east.atan2(north) as f32)
 }
 
-/// The two sticks
-fn sticks(player: &Rc<Player>) -> View {
+/// The two sticks, over the figures or where they would be
+fn sticks(player: &Rc<Player>, figures: Memo<Vec<MapValue>>) -> View {
     let of = player.clone();
     view()
         .absolute()
         .left_0()
         .right_0()
-        .bottom(px(72.0))
+        .bottom(move || match figures.with(Vec::is_empty) {
+            true => px(20.0),
+            false => px(72.0),
+        })
         .items_center()
         .pointer_events(PointerEvents::None)
         .child(view().w(px(120.0)).h(px(54.0)).child(painted(move |w, h| {

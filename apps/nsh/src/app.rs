@@ -1547,15 +1547,19 @@ mod tests {
         app.wait_for("id:display >> 6 shown").unwrap();
         // The panel stays open while it is set
         app.press("id:display >> label:Map").unwrap();
-        app.press("id:display >> label:Dusk").unwrap();
         app.press("id:display >> label:Status").unwrap();
+        // Each menu opens beside it, in place of the one before
+        app.press("id:display >> label:Light").unwrap();
+        app.press("id:more >> label:Dusk").unwrap();
         app.press("id:display >> label:Color").unwrap();
-        app.press("id:display >> label:Height").unwrap();
-        app.press("id:display >> label:Back").unwrap();
-        app.wait_for("id:display >> text:Height").unwrap();
+        app.wait_for_gone("id:more >> label:Dusk", WAIT).unwrap();
+        app.press("id:more >> label:Height").unwrap();
         app.press("id:display >> label:Figures").unwrap();
-        app.press("id:display >> label:Height").unwrap();
-        app.press("id:display >> label:Back").unwrap();
+        app.press("id:more >> label:Height").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:more", WAIT).unwrap();
+        app.wait_for("id:display >> text:Dusk").unwrap();
+        app.wait_for("id:display >> text:Height").unwrap();
         app.wait_for("id:display >> 5 shown").unwrap();
         app.press_key("escape").unwrap();
         app.wait_for_gone("id:display", WAIT).unwrap();
@@ -1622,8 +1626,9 @@ mod tests {
         app.press("label:Display").unwrap();
         app.wait_for("id:display >> text:Speed").unwrap();
         app.press("id:display >> label:Figures").unwrap();
-        app.press("id:display >> label:Height").unwrap();
-        app.press("id:display >> label:Back").unwrap();
+        app.press("id:more >> label:Height").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:more", WAIT).unwrap();
         app.wait_for("id:display >> 5 shown").unwrap();
         app.press_key("escape").unwrap();
 

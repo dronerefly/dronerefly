@@ -16,21 +16,38 @@ use super::scene::Camera;
 use super::shown::{Display, Layer, Lighting, PathShown, has_figure, toggle};
 use super::{Displayed, Map};
 use crate::icons::{self, icon};
-use crate::look::{self, ACCENT, CONTROL, Clicked, INK, PANEL, SUNKEN, hint, icon_button, small};
+use crate::look::{self, ACCENT, CONTROL, Clicked, INK, PANEL, RAISED, SUNKEN, small};
 use crate::menu::{check, floating};
 use crate::reorder::{Reorder, take};
 
-const WIDTH: f32 = 312.0;
+const WIDTH: f32 = 328.0;
+/// Of a menu beside it
+const MORE: f32 = 290.0;
+/// Of the names at the left of what is chosen
+const NAMES: f32 = 82.0;
 /// Of the tile of the land shown for the backgrounds: some 600 m across
 const ZOOM: u8 = 16;
 /// The land under the skies
 const LAND: u32 = 0x6d6a50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Page {
-    Main,
+enum More {
     Colors,
+    Light,
     Figures,
+}
+
+/// The menu open beside its row, and what it is placed by
+#[derive(Clone, Copy)]
+struct Beside {
+    open: Signal<Option<More>>,
+    rows: [ElementRef; 3],
+}
+
+impl Beside {
+    fn row(&self, of: More) -> &ElementRef {
+        &self.rows[of as usize]
+    }
 }
 
 /// The button of the display's panel, in the map's title
@@ -44,22 +61,30 @@ pub fn button(map: &Rc<Map>) -> View {
                 .element_ref(&button)
                 .flex_row()
                 .items_center()
-                .gap(px(4.0))
+                .gap(px(6.0))
                 .h(px(24.0))
                 .px(px(8.0))
                 .rounded(px(look::RADIUS))
-                .hover(|s| s.bg(look::hover()))
+                .mr(px(10.0))
+                .bg(CONTROL)
+                .hover(|s| s.bg(RAISED))
+                .style_when(move || open.get(), |s| s.bg(RAISED))
                 .label("Display")
                 .on_click(move || open.update(|open| *open = !*open))
-                .child(small("Display"))
-                .child(icon(icons::DOWN).size(px(12.0)).text_color(look::ink_3())),
+                .child(icon(icons::LAYERS).size(px(14.0)).text_color(INK))
+                .child(
+                    small("Display")
+                        .text_color(INK)
+                        .font_weight(FontWeight::MEDIUM),
+                )
+                .child(icon(icons::DOWN).size(px(12.0)).text_color(look::ink_2())),
         )
         .child(when(open, move || {
             on_key("escape", move |_| open.set(false));
             overlay()
                 .anchor(&button)
                 .placement(Placement::Bottom)
-                .align(Align::Start)
+                .align(Align::End)
                 .offset(px(6.0))
                 .on_press_outside(move |_: &Point<Points>| open.set(false))
                 .child(panel(&map))
@@ -80,10 +105,10 @@ fn segments<T: Copy + PartialEq + 'static>(
             .h_full()
             .items_center()
             .justify_center()
-            .px(px(10.0))
+            .px(px(6.0))
             .rounded(px(look::RADIUS))
             .label(name(of))
-            .style_when(on, |s| s.bg(CONTROL))
+            .style_when(on, |s| s.bg(RAISED))
             .on_click(move || choose(of))
             .child(small(name(of)).style_when(on, |s| s.text_color(INK)))
     });
@@ -96,17 +121,43 @@ fn segments<T: Copy + PartialEq + 'static>(
 }
 
 fn panel(map: &Rc<Map>) -> View {
-    let page = signal(Page::Main);
+    let beside = Beside {
+        open: signal(None),
+        rows: std::array::from_fn(|_| element_ref()),
+    };
+    let edges = element_ref();
     let of = map.clone();
-    let content = dynamic(move || match page.get() {
-        Page::Main => main(&of, page),
-        Page::Colors => colors(&of, page),
-        Page::Figures => figures(&of, page),
+    let more = dynamic(move || {
+        beside.open.get().map(|which| {
+            on_key("escape", move |_| beside.open.set(None));
+            let content = match which {
+                More::Colors => colors(&of),
+                More::Light => lights(&of),
+                More::Figures => figures(&of),
+            };
+            overlay()
+                .anchor_beside(beside.row(which), &edges)
+                .placement(Placement::Right)
+                // The figures are many, and their row the last one: they go up from it
+                .align(match which {
+                    More::Figures => Align::End,
+                    _ => Align::Start,
+                })
+                .offset(px(4.0))
+                .on_press_outside(move |_: &Point<Points>| beside.open.set(None))
+                .child(scrolled(content).test_id("more").w(px(MORE)))
+        })
     });
-    floating(view())
+    scrolled(main(map, beside))
+        .element_ref(&edges)
         .test_id("display")
         .w(px(WIDTH))
-        // As much as the window has under the map's title
+        .child(more)
+}
+
+/// As high as the window has room for under the map's title
+fn scrolled(content: View) -> View {
+    floating(view())
         .max_h(move || px((window().height.0 - 180.0).max(200.0)))
         .child(
             scroll()
@@ -115,19 +166,24 @@ fn panel(map: &Rc<Map>) -> View {
         )
 }
 
-fn heading(name: &'static str) -> Text {
-    text(name)
-        .text_size(px(12.0))
-        .line_height(px(16.0))
-        .font_weight(FontWeight::SEMIBOLD)
-}
-
-/// A part of the panel under its name
+/// What there is to show, under a name fainter than what is in it
 fn part(name: &'static str) -> View {
-    view().gap(px(6.0)).child(heading(name))
+    let name = small(name)
+        .text_color(look::ink_3())
+        .font_weight(FontWeight::MEDIUM);
+    view().gap(px(2.0)).child(name.mb(px(2.0)))
 }
 
-fn main(map: &Rc<Map>, page: Signal<Page>) -> View {
+/// What is chosen in place, its name at the left
+fn setting(name: &'static str, control: View) -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .child(text(name).w(px(NAMES)).flex_none())
+        .child(control.flex_1())
+}
+
+fn main(map: &Rc<Map>, beside: Beside) -> View {
     let (player, at, camera) = (&map.player, map.display, map.camera);
     let cameras = segments(
         &Camera::ALL,
@@ -168,42 +224,73 @@ fn main(map: &Rc<Map>, page: Signal<Page>) -> View {
     };
     let lands = [("Satellite", false), ("Map", true)]
         .map(|(name, drawn)| land(at, name, drawn, tile(&player.flight)));
-    let lights = Lighting::ALL.map(|lighting| light(at, lighting, &player.flight));
+    let flight = player.flight.clone();
+    let now = move || at.shown(|display| display.lighting);
+    let light = view().absolute().inset_0().child(dynamic(move || {
+        let drawn = sky(now(), &flight);
+        view().absolute().inset_0().child(drawn)
+    }));
+    let light = view()
+        .h(px(16.0))
+        .rounded(px(4.0))
+        .overflow_hidden()
+        .child(light);
+    let line = || view().h(px(1.0)).bg(look::line());
     view()
         .gap(px(12.0))
-        .child(part("Camera").child(cameras.h(px(28.0)).p(px(2.0))))
-        .child(part("Path").child(path.h(px(28.0)).p(px(2.0))).child(leads(
-            "Color",
-            Some(rainbow()),
-            by,
-            page,
-            Page::Colors,
-        )))
+        .child(setting("Camera", cameras.h(px(28.0)).p(px(2.0))))
+        .child(line())
         .child(
-            part("Background")
-                .child(view().flex_row().gap(px(8.0)).children(lands))
-                .child(view().flex_row().gap(px(6.0)).mt(px(2.0)).children(lights)),
+            view()
+                .gap(px(6.0))
+                .child(setting("Path", path.h(px(28.0)).p(px(2.0))))
+                .child(leads(
+                    "Color",
+                    Some(view().h(px(5.0)).child(rainbow())),
+                    by,
+                    beside,
+                    More::Colors,
+                ))
+                .child(setting(
+                    "Background",
+                    view().flex_row().gap(px(8.0)).children(lands),
+                ))
+                .child(leads(
+                    "Light",
+                    Some(light),
+                    move || now().name().to_owned(),
+                    beside,
+                    More::Light,
+                )),
         )
-        .child(part("In the scene").children(tiles(&Layer::SCENE, map)))
+        .child(line())
+        .child(part("On the map").children(switches(&Layer::SCENE, map)))
         .child(
-            part("Over the map")
-                .children(tiles(&Layer::OVER, map))
-                .child(leads("Figures", None, count, page, Page::Figures)),
+            part("Overlays")
+                .children(switches(&Layer::OVER, map))
+                .child(leads("Figures", None, count, beside, More::Figures)),
         )
 }
 
-/// A row to another page, with what is chosen there
+/// A row that opens a menu beside it, with what is chosen there
 fn leads(
     name: &'static str,
     drawn: Option<View>,
     now: impl Fn() -> String + 'static,
-    page: Signal<Page>,
-    to: Page,
+    beside: Beside,
+    to: More,
 ) -> View {
+    let open = beside.open;
+    let is_open = move || open.get() == Some(to);
     row(name)
-        .on_click(move || page.set(to))
+        .element_ref(beside.row(to))
+        .style_when(is_open, |s| s.bg(look::hover()))
+        .on_click(move || {
+            let shut = open.get_untracked() == Some(to);
+            open.set((!shut).then_some(to));
+        })
         .child(text(name).flex_1())
-        .children(drawn.map(|drawn| view().w(px(44.0)).h(px(5.0)).child(drawn)))
+        .children(drawn.map(|drawn| drawn.w(px(44.0))))
         .child(small(now))
         .child(icon(icons::RIGHT).size(px(12.0)).text_color(look::ink_2()))
 }
@@ -251,7 +338,7 @@ fn land(at: Displayed, name: &'static str, drawn: bool, tile: Option<String>) ->
     });
     view()
         .flex_1()
-        .h(px(56.0))
+        .h(px(44.0))
         .rounded(px(6.0))
         .overflow_hidden()
         .bg(rgb(if drawn { 0xc9ccd1 } else { 0x4d5a3f }))
@@ -266,8 +353,8 @@ fn land(at: Displayed, name: &'static str, drawn: bool, tile: Option<String>) ->
         .child(
             view()
                 .absolute()
-                .left(px(6.0))
-                .bottom(px(6.0))
+                .left(px(5.0))
+                .bottom(px(5.0))
                 .px(px(6.0))
                 .rounded(px(4.0))
                 .bg(rgb(0x101216).to_hsla().opacity(0.74))
@@ -296,10 +383,9 @@ fn land(at: Displayed, name: &'static str, drawn: bool, tile: Option<String>) ->
         }))
 }
 
-/// A light, as its sky
-fn light(at: Displayed, lighting: Lighting, flight: &Flight) -> View {
-    let on = move || at.shown(|display| display.lighting) == lighting;
-    let sky = |time| {
+/// The sky of a light, over all of its parent
+fn sky(lighting: Lighting, flight: &Flight) -> View {
+    let of = |time| {
         let (high, low) = match time {
             TimeOfDay::Dawn => (0x8fb0d8, 0xffd9bd),
             TimeOfDay::Day => (0x5f9bdc, 0xd5e6f5),
@@ -315,125 +401,86 @@ fn light(at: Displayed, lighting: Lighting, flight: &Flight) -> View {
         )
     };
     let half = |ink| view().flex_1().bg(rgb(ink));
-    let (drawn, says) = match lighting {
-        Lighting::Auto => {
-            // As it was at the start
-            let time = sun(flight, 0.0).map_or(TimeOfDay::Day, |sun| {
-                Light::under(sun).time_of_day(sun.morning)
-            });
-            let clock = icon(icons::CLOCK).size(px(14.0)).text_color(rgb(0xffffff));
-            let clock = view()
-                .absolute()
-                .inset_0()
-                .items_center()
-                .justify_center()
-                .child(clock);
-            (
-                view().absolute().inset_0().child(sky(time)).child(clock),
-                Some("The light at the time of the flight"),
-            )
-        }
-        Lighting::Theme => (
-            view()
-                .absolute()
-                .inset_0()
-                .flex_row()
-                .child(half(0x5f9bdc))
-                .child(half(0x0b1020)),
-            Some("Day or night, as the app"),
-        ),
-        Lighting::Dawn => (sky(TimeOfDay::Dawn), None),
-        Lighting::Day => (sky(TimeOfDay::Day), None),
-        Lighting::Dusk => (sky(TimeOfDay::Dusk), None),
-        Lighting::Night => (sky(TimeOfDay::Night), None),
-    };
-    view()
-        .flex_1()
-        .gap(px(4.0))
-        .label(lighting.name())
-        .when_some(says, |v, says| v.tooltip(hint(says)))
-        .on_click(move || at.show(|display| display.lighting = lighting))
-        .child(
-            view()
-                .h(px(26.0))
-                .rounded(px(5.0))
-                .style_when(on, |s| {
-                    s.ring(px(2.0))
-                        .ring_color(ACCENT)
-                        .ring_offset(px(1.5))
-                        .ring_offset_color(PANEL)
-                })
-                .child(
-                    view()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(5.0))
-                        .overflow_hidden()
-                        .child(drawn),
-                ),
-        )
-        .child(
-            text(lighting.name())
-                .text_center()
-                .text_size(px(11.0))
-                .line_height(px(14.0))
-                .number_of_lines(1u32)
-                .text_color(look::ink_2())
-                .style_when(on, |s| s.text_color(INK).font_weight(FontWeight::MEDIUM)),
-        )
+    match lighting {
+        // As it was at the start
+        Lighting::Auto => of(sun(flight, 0.0).map_or(TimeOfDay::Day, |sun| {
+            Light::under(sun).time_of_day(sun.morning)
+        })),
+        Lighting::Theme => view()
+            .absolute()
+            .inset_0()
+            .flex_row()
+            .child(half(0x5f9bdc))
+            .child(half(0x0b1020)),
+        Lighting::Dawn => of(TimeOfDay::Dawn),
+        Lighting::Day => of(TimeOfDay::Day),
+        Lighting::Dusk => of(TimeOfDay::Dusk),
+        Lighting::Night => of(TimeOfDay::Night),
+    }
 }
 
-/// What can be shown or not, by rows of three
-fn tiles(layers: &[Layer], map: &Map) -> Vec<View> {
-    let rows = layers.chunks(3).map(|layers| {
-        let tiles = layers.iter().map(|&layer| switch(layer, map));
-        view().flex_row().gap(px(6.0)).children(tiles)
+fn lights(map: &Rc<Map>) -> View {
+    let at = map.display;
+    let rows = Lighting::ALL.map(|lighting| {
+        let on = move || at.shown(|display| display.lighting) == lighting;
+        let says = match lighting {
+            Lighting::Auto => "as at the time of the flight",
+            Lighting::Theme => "day or night, as the app",
+            _ => "",
+        };
+        let drawn = view()
+            .w(px(36.0))
+            .h(px(20.0))
+            .flex_none()
+            .rounded(px(4.0))
+            .overflow_hidden()
+            .child(sky(lighting, &map.player.flight));
+        row(lighting.name())
+            .on_click(move || at.show(|display| display.lighting = lighting))
+            .child(drawn)
+            .child(text(lighting.name()).flex_1())
+            .child(small(says).text_color(look::ink_3()))
+            .child(dynamic(move || check(on())))
+    });
+    view().children(rows)
+}
+
+/// What the flight has that can be shown or not, by rows of two
+fn switches(layers: &[Layer], map: &Map) -> Vec<View> {
+    let there: Vec<_> = layers
+        .iter()
+        .copied()
+        .filter(|layer| layer.is_in(&map.player))
+        .collect();
+    let rows = there.chunks(2).map(|layers| {
+        let row = view().flex_row().gap(px(20.0));
+        let row = row.children(layers.iter().map(|&layer| switch(layer, map)));
+        // One alone keeps to its column
+        row.when(layers.len() == 1, |row| row.child(view().flex_1()))
     });
     rows.collect()
 }
 
 fn switch(layer: Layer, map: &Map) -> View {
-    let (has, at) = (layer.is_in(&map.player), map.display);
-    let on = move || has && at.shown(|display| display.shows(layer));
-    let tile = view()
+    let at = map.display;
+    let on = move || at.shown(|display| display.shows(layer));
+    row(layer.name())
         .flex_1()
-        .flex_row()
-        .items_center()
-        .gap(px(6.0))
-        .h(px(30.0))
-        .px(px(8.0))
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(look::line())
-        .style_when(on, |s| {
-            s.bg(ACCENT.opacity(0.16)).border_color(ACCENT.opacity(0.0))
-        })
-        .label(layer.name())
+        .on_click(move || at.show(|display| toggle(&mut display.hidden, layer)))
         .child(
             icon(layer.icon())
-                .size(px(14.0))
-                .text_color(look::ink_2())
-                .style_when(on, |s| s.text_color(ACCENT)),
+                .size(px(15.0))
+                .text_color(look::ink_3())
+                .style_when(on, |s| s.text_color(look::ink_2())),
         )
-        .child(small(layer.name()).style_when(on, |s| s.text_color(INK)));
-    match has {
-        true => tile.on_click(move || at.show(|display| toggle(&mut display.hidden, layer))),
-        false => tile.opacity(0.4).tooltip(hint("Not in this flight")),
-    }
-}
-
-/// The title of a page, with the way back
-fn back(name: &'static str, page: Signal<Page>) -> View {
-    view()
-        .flex_row()
-        .items_center()
-        .gap(px(4.0))
-        .mx(px(-6.0))
-        .mb(px(4.0))
-        .child(icon_button(icons::LEFT, "Back", move || {
-            page.set(Page::Main)
-        }))
-        .child(heading(name).flex_1())
+        .child(
+            text(layer.name())
+                .flex_1()
+                .number_of_lines(1u32)
+                .text_color(look::ink_3())
+                .style_when(on, |s| s.text_color(INK)),
+        )
+        .child(dynamic(move || check(on())))
 }
 
 /// Beside what the flight doesn't have
@@ -441,7 +488,7 @@ fn missing() -> Text {
     small("not in this flight").text_color(look::ink_3())
 }
 
-fn colors(map: &Rc<Map>, page: Signal<Page>) -> View {
+fn colors(map: &Rc<Map>) -> View {
     let (of, at) = (map.clone(), map.display);
     let offered = computed(move || {
         of.player.grounded.get();
@@ -461,11 +508,11 @@ fn colors(map: &Rc<Map>, page: Signal<Page>) -> View {
             .child(when(move || !has(), missing))
             .child(dynamic(move || check(on())))
     });
-    view().child(back("Color of the path", page)).children(rows)
+    view().children(rows)
 }
 
 /// The figures over the map: those shown first, in the order they are dragged to
-fn figures(map: &Rc<Map>, page: Signal<Page>) -> View {
+fn figures(map: &Rc<Map>) -> View {
     let at = map.display;
     let order = Reorder::down(
         move || untracked(|| at.shown(|display| display.figures.clone())),
@@ -512,7 +559,9 @@ fn figures(map: &Rc<Map>, page: Signal<Page>) -> View {
         },
     );
     let reset = view()
-        .h(px(26.0))
+        .h(px(28.0))
+        .mt(px(4.0))
+        .mx(px(-6.0))
         .justify_center()
         .px(px(6.0))
         .rounded(px(look::RADIUS))
@@ -520,7 +569,5 @@ fn figures(map: &Rc<Map>, page: Signal<Page>) -> View {
         .label("Reset")
         .on_click(move || at.show(|display| display.figures = Display::default().figures))
         .child(small("Reset"));
-    view()
-        .child(back("Figures", page).child(reset))
-        .child(view().child(rows).child(mark))
+    view().child(view().child(rows).child(mark)).child(reset)
 }
