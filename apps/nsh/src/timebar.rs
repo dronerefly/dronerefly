@@ -22,6 +22,8 @@ const TALL: f32 = 92.0;
 const SHORT: f32 = 40.0;
 const CONTROLS: f32 = 248.0;
 const EDGE: f32 = 12.0;
+/// The room of the button that makes it small, before the others
+const FOLD: f32 = 28.0;
 /// How near an end of the time shown is grabbed
 const GRIP: f32 = 7.0;
 /// Points of the profile of the flight
@@ -120,29 +122,32 @@ fn controls(player: &Rc<Player>, short: Signal<bool>) -> View {
             icons::FOLD
         }
     });
+    // At the same place whether the timeline is small or not, by the corner that doesn't move
+    let fold = pressed_icon(folds, "Small timeline", move || {
+        short.update(|short| *short = !*short);
+    })
+    .absolute()
+    .left(px(8.0))
+    .bottom(px(5.0));
     let buttons = view()
         .flex_row()
         .items_center()
         .gap(px(2.0))
-        .child(pressed_icon(folds, "Small timeline", move || {
-            short.update(|short| *short = !*short);
-        }))
+        .style_when(move || !short.get(), |s| s.ml(px(FOLD)))
         .child(icon_button(
             icons::PREVIOUS,
             "Previous event",
             act(|p| p.step(Direction::Previous)),
         ))
-        .child(icon_button(
-            icons::BACK,
-            "10 s back",
-            act(|p| p.skip(-10.0)),
-        ))
+        .child(
+            icon_button(icons::BACK, "10 s back", act(|p| p.skip(-10.0)))
+                .style_when(move || short.get(), |s| s.hidden()),
+        )
         .child(play)
-        .child(icon_button(
-            icons::FORWARD,
-            "10 s on",
-            act(|p| p.skip(10.0)),
-        ))
+        .child(
+            icon_button(icons::FORWARD, "10 s on", act(|p| p.skip(10.0)))
+                .style_when(move || short.get(), |s| s.hidden()),
+        )
         .child(icon_button(
             icons::NEXT,
             "Next event",
@@ -156,12 +161,18 @@ fn controls(player: &Rc<Player>, short: Signal<bool>) -> View {
         .border_color(line())
         .style_when(
             move || short.get(),
-            |s| s.flex_row().items_center().justify_between(),
+            |s| {
+                s.flex_row()
+                    .items_center()
+                    .justify_between()
+                    .pl(px(12.0 + FOLD))
+            },
         )
         .style_when(
             move || !short.get(),
             |s| s.justify_between().pt(px(11.0)).pb(px(5.0)),
         )
+        .child(fold)
         .child(clocks)
         .child(buttons)
 }
