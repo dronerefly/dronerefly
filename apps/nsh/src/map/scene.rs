@@ -2,11 +2,13 @@
 
 use std::sync::Arc;
 
-use dronerefly_flight_display::track::{ColorBy, Track, ramp};
+use dronerefly_flight_display::track::{Track, ramp};
 use dronerefly_flight_map::{
-    AircraftColors, Colors, Flown, Look, Pose, flatness, obstacles_at, sink,
+    AircraftColors, Colors, Flown, Look, Photos, Pose, Standing, Taken, captures, flatness,
+    obstacles_at, sink, sun, traffic as around,
 };
 use dronerefly_map::geo::Local;
+use dronerefly_map::globe;
 use dronerefly_map::labels::Names;
 use dronerefly_map::platform::Platform;
 use dronerefly_map::store::Store;
@@ -14,12 +16,15 @@ use dronerefly_map::vector::style::Palette;
 use dronerefly_map::view::{NEAREST, SWITCH, ease_in_out};
 use dronerefly_map::{
     Drawn, Frame, Gestures, Light, Line, LineLayer, LineShown, LineStyle, ModelLayer, ModelLook,
-    ModelSize, PathPoint, Projection, Servers, Sky, Style, TileServer, View, Viewpoint, Viewport,
+    ModelSize, PathPoint, Projection, Servers, Sky, Style, TileServer, TimeOfDay, View, Viewpoint,
+    Viewport,
 };
 use dronerefly_map_text::{Face, Typeface};
 use dronerefly_model::Flight;
 
 use super::INTER;
+use super::shown::{Display, Layer, Lighting, PathShown};
+use super::traffic::{Spotted, spot};
 use crate::look::bytes;
 use crate::settings::MapLook;
 
@@ -66,44 +71,25 @@ impl Camera {
     }
 }
 
-/// How much of the track is drawn
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PathShown {
-    Whole,
-    Flown,
-    Trail,
-    None,
-}
-
-impl PathShown {
-    pub const ALL: [PathShown; 4] = [
-        PathShown::Whole,
-        PathShown::Flown,
-        PathShown::Trail,
-        PathShown::None,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            PathShown::Whole => "Whole",
-            PathShown::Flown => "Flown",
-            PathShown::Trail => "Trail",
-            PathShown::None => "None",
-        }
-    }
-}
-
 /// What the user chose of the map
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Choices {
     pub camera: Camera,
-    pub path: PathShown,
-    pub color_by: ColorBy,
-    /// A drawn map in place of the imagery, in one of its two palettes
-    pub map: Option<Palette>,
-    pub obstacles: bool,
+    pub display: Display,
+    /// The theme's
+    pub dark: bool,
     /// The same for every flight
     pub look: MapLook,
+}
+
+/// A frame of the scene
+pub struct Drawing {
+    pub frame: Frame,
+    pub names: Option<Names>,
+    /// The aircraft around, on the view
+    pub around: Vec<Spotted>,
+    /// Another is to follow by itself
+    pub again: bool,
 }
 
 fn projection(look: MapLook) -> Projection {
@@ -123,6 +109,10 @@ pub struct Scene {
     models: Look,
     pub track: Track,
     choices: Choices,
+    /// The photos and the snapshots, as high as the flight
+    standing: Standing,
+    /// The land is a map, by day
+    pale: bool,
     /// Whether the camera is to go back to the whole flight
     fit: bool,
     /// How far the view is out of the aircraft's place, from 0 in it to 1, and out of the
@@ -149,8 +139,10 @@ impl Scene {
             ground: None,
             flown: Flown::of(flight),
             models: Look::new(colors(), flight.airframe()),
-            track: Track::new(flight, None, choices.color_by),
+            track: Track::new(flight, None, choices.display.color_by),
             choices,
+            standing: Standing::default(),
+            pale: false,
             fit: false,
             outside: 1.0,
             curtained: 1.0,
@@ -158,11 +150,9 @@ impl Scene {
     }
 
     pub fn choose(&mut self, choices: Choices) {
-        if choices.color_by != self.choices.color_by {
-            self.track = Track::new(&self.flight, self.ground.as_deref(), choices.color_by);
-        }
-        if choices.map != self.choices.map {
-            self.view.paint(choices.map);
+        let color_by = choices.display.color_by;
+        if color_by != self.choices.display.color_by {
+            self.track = Track::new(&self.flight, self.ground.as_deref(), color_by);
         }
         if choices.look.globe != self.choices.look.globe {
             self.view.set_projection(projection(choices.look));
@@ -172,7 +162,7 @@ impl Scene {
 
     /// Takes the channels of the ground: more to color the track by
     pub fn set_ground(&mut self, ground: &Arc<Flight>) {
-        self.track = Track::new(&self.flight, Some(ground), self.choices.color_by);
+        self.track = Track::new(&self.flight, Some(ground), self.choices.display.color_by);
         self.ground = Some(ground.clone());
     }
 
@@ -209,17 +199,44 @@ impl Scene {
         credits.join(", ")
     }
 
-    /// The frame at `t` seconds, and whether another is to follow by itself; none without a
-    /// position to show
-    pub fn frame(
-        &mut self,
-        gestures: &Gestures,
-        viewport: &Viewport,
-        t: f64,
-    ) -> Option<(Frame, Option<Names>, bool)> {
+    /// The land is a map, by day: what is right on it is dark
+    pub fn is_pale(&self) -> bool {
+        self.pale
+    }
+
+    /// The light at `t` seconds
+    fn light(&self, t: f64) -> Light {
+        let sun = sun(&self.flight, t);
+        let time = match self.choices.display.lighting {
+            Lighting::Auto => return sun.map_or_else(Light::default, Light::under),
+            Lighting::Theme if self.choices.dark => TimeOfDay::Night,
+            Lighting::Theme | Lighting::Day => TimeOfDay::Day,
+            Lighting::Dawn => TimeOfDay::Dawn,
+            Lighting::Dusk => TimeOfDay::Dusk,
+            Lighting::Night => TimeOfDay::Night,
+        };
+        Light::of(time, sun)
+    }
+
+    /// The frame at `t` seconds; none without a position to show
+    pub fn frame(&mut self, gestures: &Gestures, viewport: &Viewport, t: f64) -> Option<Drawing> {
+        let light = self.light(t);
         let Choices {
-            camera, path, look, ..
+            camera,
+            ref display,
+            look,
+            ..
         } = self.choices;
+        let path = display.path;
+        let shows = |layer| display.shows(layer);
+        // A map is dark at night
+        let palette = match light.night >= 0.5 {
+            true => Palette::Dark,
+            false => Palette::Light,
+        };
+        self.pale = display.drawn && palette == Palette::Light;
+        self.view.paint(display.drawn.then_some(palette));
+        self.view.show_buildings(shows(Layer::Buildings));
         let Scene {
             view, flown, track, ..
         } = self;
@@ -248,6 +265,15 @@ impl Scene {
                 false => view.fly_to(whole),
             }
         }
+        let taken = [
+            (Taken::Photo, Layer::Photos),
+            (Taken::Snapshot, Layer::Snapshots),
+        ];
+        let taken = taken
+            .into_iter()
+            .filter(|(_, layer)| shows(*layer))
+            .map(|(taken, _)| (taken, flown.shots(view.store(), &line, taken)));
+        let taken: Vec<_> = taken.collect();
         let pose = flown
             .pose(view.store(), &line, t)
             .or_else(|| flown.waiting(view.store(), &line, t));
@@ -294,13 +320,15 @@ impl Scene {
 
         let scale = viewport.scale;
         let Drawn {
-            mut frame, names, ..
+            mut frame,
+            names,
+            projector,
         } = view.frame(Style {
             background: bytes(BEHIND),
             // Over the imagery only: a map has no sky
             sky: view.painted().is_none().then_some(Sky { stars: scale }),
             ground: bytes(GROUND),
-            light: Light::default(),
+            light,
             windows: look.windows,
             shadows: look.shadows,
             trees: false,
@@ -310,18 +338,19 @@ impl Scene {
             true => 1.0,
             false => 1.0 - flatness(frame.camera.pitch),
         };
+        let shown = match path {
+            _ if inside => LineShown::Hidden,
+            PathShown::Whole => LineShown::All,
+            PathShown::Flown => LineShown::Until(t),
+            PathShown::Trail => LineShown::Trail {
+                until: t,
+                span: TRAIL,
+            },
+            PathShown::None => LineShown::Hidden,
+        };
         frame.lines = vec![LineLayer {
             line: line.clone(),
-            shown: match path {
-                _ if inside => LineShown::Hidden,
-                PathShown::Whole => LineShown::All,
-                PathShown::Flown => LineShown::Until(t),
-                PathShown::Trail => LineShown::Trail {
-                    until: t,
-                    span: TRAIL,
-                },
-                PathShown::None => LineShown::Hidden,
-            },
+            shown,
             style: LineStyle {
                 width: 3.5 * scale,
                 casing: Some(bytes(EDGE)),
@@ -343,6 +372,43 @@ impl Scene {
             },
             _ => ModelSize::Pixels(pixels),
         };
+        // Near only, and far enough from each other
+        let scale_of = frame.camera.meters_per_point(height);
+        let mut photos = Vec::new();
+        for (taken, shots) in taken {
+            if inside || frame.globe > 0.0 {
+                break;
+            }
+            let shots = self.standing.at(taken, shots, stands);
+            // Without the path, all of them are what is left of it
+            let range = captures::shown(
+                &shots,
+                match path {
+                    PathShown::None => LineShown::All,
+                    _ => shown,
+                },
+            );
+            if !captures::pinholes(&shots, &range, scale_of) {
+                continue;
+            }
+            let photos_shown = Photos {
+                taken,
+                last: captures::last(&shots, &range, t),
+                shown: range,
+                shots,
+            };
+            photos.push(ModelLayer {
+                origin: line.origin,
+                models: self.models.photos(&photos_shown, size, outside),
+            });
+        }
+        let near = globe::zoom(&local, scale_of) >= around::FARTHEST;
+        let spotted = match flown.takeoff() {
+            Some(takeoff) if near && shows(Layer::Traffic) => {
+                spot(&projector, takeoff, &around::planes(&self.flight, t))
+            }
+            _ => Vec::new(),
+        };
         let home = flown.home(view.store(), &line, t);
         let home = home.map(|at| self.models.home(at, pixels));
         let aircraft = pose.filter(|_| !inside).map(|pose| {
@@ -359,18 +425,29 @@ impl Scene {
             }
             model
         });
-        frame.models = vec![ModelLayer {
+        // Under the home point and the aircraft
+        photos.push(ModelLayer {
             origin: line.origin,
             models: home.into_iter().chain(aircraft).collect(),
-        }];
-        Some((frame, names, again || self.view.is_moving()))
+        });
+        frame.models = photos;
+        Some(Drawing {
+            frame,
+            names,
+            around: spotted,
+            again: again || self.view.is_moving(),
+        })
     }
 
     /// The aircraft as it stands, with the obstacles around it and its camera
     fn around(&self, mut pose: Pose, stands: f32, t: f64) -> Pose {
         pose.position[2] = sink(pose.position[2], pose.floor, stands);
         pose.recording = self.flight.recording_at(t).is_some();
-        if self.choices.obstacles && self.choices.camera != Camera::Fpv {
+        let display = &self.choices.display;
+        if !display.shows(Layer::Camera) {
+            pose.gimbal = None;
+        }
+        if display.shows(Layer::Obstacles) && self.choices.camera != Camera::Fpv {
             pose.obstacles = obstacles_at(&self.flight, t)
                 .map(|side| Some(bytes(if side?.close { RED } else { AMBER })));
         }

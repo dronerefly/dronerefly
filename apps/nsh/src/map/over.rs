@@ -8,11 +8,12 @@ use dronerefly_flight_display::format::{clock, number};
 use dronerefly_flight_display::map_value::MapValue;
 use dronerefly_flight_display::track::ramp;
 use dronerefly_flight_display::{Hue, Shade, states};
-use dronerefly_model::{Angle, BatteryChannel, BatteryId, Channel, Link, Stick};
+use dronerefly_model::{Angle, BatteryChannel, Channel, Link};
 use nsh_core::canvas::LineCap;
 use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
 use nsh_core::prelude::*;
 
+use super::shown::{Layer, battery, has, has_figure, shown};
 use super::{Map, scene::Scene};
 use crate::icons::{self, icon};
 use crate::look::{Clicked, MONO, hint, line, on, small};
@@ -20,74 +21,38 @@ use crate::panels::{painted, rect, segment};
 use crate::player::Player;
 use crate::settings::{settings, units};
 
-const INK: AdaptiveColor = AdaptiveColor::rgb(0x16181d, 0xf4f5f7);
-const RED: AdaptiveColor = AdaptiveColor::rgb(0xd63a37, 0xff6166);
-const AMBER: AdaptiveColor = AdaptiveColor::rgb(0xd08a10, 0xffb93d);
+pub const INK: AdaptiveColor = AdaptiveColor::rgb(0x16181d, 0xf4f5f7);
+pub const RED: AdaptiveColor = AdaptiveColor::rgb(0xd63a37, 0xff6166);
+pub const AMBER: AdaptiveColor = AdaptiveColor::rgb(0xd08a10, 0xffb93d);
 const GREEN: AdaptiveColor = AdaptiveColor::rgb(0x1f9d60, 0x5ccf86);
 /// Around what is marked on a bar
 const RIM: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0x101216);
 /// Of the home point, as on the land
 const HOME: u32 = 0xffb93d;
 
-/// What can be shown over the map, or left out
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Over {
-    Battery,
-    Status,
-    Figures,
-    Attitude,
-    Sticks,
-    Gimbal,
-    Legend,
-    /// Around the aircraft, in the scene
-    Obstacles,
-}
-
-impl Over {
-    pub const ALL: [Over; 8] = [
-        Over::Battery,
-        Over::Status,
-        Over::Figures,
-        Over::Attitude,
-        Over::Sticks,
-        Over::Gimbal,
-        Over::Legend,
-        Over::Obstacles,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Over::Battery => "Battery",
-            Over::Status => "Status",
-            Over::Figures => "Figures",
-            Over::Attitude => "Attitude",
-            Over::Sticks => "Sticks",
-            Over::Gimbal => "Gimbal",
-            Over::Legend => "Color scale",
-            Over::Obstacles => "Obstacles",
-        }
-    }
-
-    /// The least width and height of a map it leaves room on
-    fn least(self) -> (f32, f32) {
-        match self {
-            Over::Battery | Over::Obstacles => (200.0, 60.0),
-            Over::Status => (320.0, 90.0),
-            Over::Figures => (430.0, 150.0),
-            Over::Attitude => (660.0, 230.0),
-            Over::Sticks => (440.0, 360.0),
-            Over::Gimbal => (600.0, 330.0),
-            Over::Legend => (760.0, 230.0),
-        }
+/// The least width and height of a map it leaves room on
+fn least(layer: Layer) -> (f32, f32) {
+    match layer {
+        Layer::Status => (320.0, 90.0),
+        Layer::Attitude => (660.0, 230.0),
+        Layer::Sticks => (440.0, 360.0),
+        Layer::Gimbal => (600.0, 330.0),
+        Layer::Legend => LEGEND,
+        _ => (200.0, 60.0),
     }
 }
+
+const LEGEND: (f32, f32) = (760.0, 230.0);
+/// Of a figure, and the least map they show on
+const FIGURE: f32 = 67.5;
+const FIGURES: (f32, f32) = (200.0, 150.0);
 
 fn ink(opacity: f32) -> AdaptiveColor {
     INK.opacity(opacity)
 }
 
 /// What the glass is made of
-fn pane() -> AdaptiveColor {
+pub fn pane() -> AdaptiveColor {
     AdaptiveColor::new(
         rgb(0xfbfbfc).to_hsla().opacity(0.82),
         rgb(0x101216).to_hsla().opacity(0.74),
@@ -109,17 +74,6 @@ fn glass() -> View {
         .text_color(INK)
 }
 
-const fn battery(channel: BatteryChannel) -> Channel {
-    Channel::Battery(BatteryId::Total, channel)
-}
-
-fn has(player: &Player, channel: Channel) -> bool {
-    player
-        .channels()
-        .values(channel)
-        .is_some_and(|v| v.has_values())
-}
-
 fn at(player: &Player, channel: Channel, t: f64) -> Option<f64> {
     player
         .channels()
@@ -130,32 +84,31 @@ fn at(player: &Player, channel: Channel, t: f64) -> Option<f64> {
 /// All that lies over the map, of what the flight has
 pub fn over(map: &Rc<Map>) -> View {
     let player = &map.player;
-    let stick = Channel::Stick(Stick::Roll);
-    let all: Vec<(Over, View)> = [
-        has(player, battery(BatteryChannel::ChargeLevel)).then(|| (Over::Battery, charge(player))),
-        Some((Over::Status, status(player))),
-        Some((Over::Figures, figures(player))),
-        has(player, Channel::Attitude(Angle::Roll)).then(|| (Over::Attitude, attitude(player))),
-        has(player, stick).then(|| (Over::Sticks, sticks(player))),
-        has(player, Channel::Gimbal(Angle::Pitch)).then(|| (Over::Gimbal, gimbal(map))),
-        Some((Over::Legend, legend(map))),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    let (size, chosen) = (map.size, map.chosen);
-    let shown = all.into_iter().map(move |(over, content)| {
-        let off = move || {
-            let ((w, h), (least_w, least_h)) = (size.get(), over.least());
-            !chosen.shows(over) || w < least_w || h < least_h
-        };
-        content.style_when(off, |s| s.hidden())
-    });
+    let size = map.size;
+    let shown_over = Layer::OVER.into_iter().filter(|layer| layer.is_in(player));
+    let layers: Vec<View> = shown_over
+        .map(|layer| {
+            let content = match layer {
+                Layer::Status => status(player),
+                Layer::Battery => charge(player),
+                Layer::Attitude => attitude(player),
+                Layer::Gimbal => gimbal(map),
+                Layer::Sticks => sticks(player),
+                _ => legend(map),
+            };
+            let off = move || {
+                let ((w, h), (least_w, least_h)) = (size.get(), least(layer));
+                !shown(|display| display.shows(layer)) || w < least_w || h < least_h
+            };
+            content.style_when(off, |s| s.hidden())
+        })
+        .collect();
     view()
         .absolute()
         .inset_0()
         .pointer_events(PointerEvents::BoxNone)
-        .children(shown)
+        .children(layers)
+        .child(figures(map))
         .child(buttons(map))
 }
 
@@ -438,14 +391,31 @@ fn buttons(map: &Rc<Map>) -> View {
         )
 }
 
-/// The figures that matter while it flies, the first the flight has
-fn figures(player: &Rc<Player>) -> View {
-    let of = player.clone();
-    // The height above the ground comes later
-    let cells = dynamic(move || {
+/// The figures chosen that the flight has: the first where there is no room for all
+fn figures(map: &Rc<Map>) -> View {
+    let (size, of) = (map.size, map.player.clone());
+    let shown_now = computed(move || {
+        // The height above the ground comes later
         of.grounded.get();
-        untracked(|| cells(&of))
+        let (w, h) = size.get();
+        if w < FIGURES.0 || h < FIGURES.1 {
+            return Vec::new();
+        }
+        shown(|display| {
+            // Between the attitude and the legend, where they are
+            let beside = match w {
+                w if w >= LEGEND.0 && display.shows(Layer::Legend) => 170.0,
+                w if w >= least(Layer::Attitude).0 && display.shows(Layer::Attitude) => 110.0,
+                _ => 10.0,
+            };
+            let room = ((w - 2.0 * beside - 10.0) / FIGURE) as usize;
+            let figures = display.figures.iter().copied();
+            let figures = figures.filter(|figure| has_figure(&of, *figure));
+            figures.take(room).collect()
+        })
     });
+    let of = map.player.clone();
+    let cells = dynamic(move || cells(&of, &shown_now.get()));
     view()
         .absolute()
         .left_0()
@@ -459,51 +429,47 @@ fn figures(player: &Rc<Player>) -> View {
                 .flex_row()
                 .py(px(6.0))
                 .px(px(4.0))
+                .style_when(move || shown_now.with(Vec::is_empty), |s| s.hidden())
                 .child(cells),
         )
 }
 
-fn cells(player: &Rc<Player>) -> Vec<View> {
-    let cells = MapValue::ALL
-        .into_iter()
-        .filter(|value| has(player, value.channel_of(player.channels())))
-        .take(6)
-        .enumerate()
-        .map(|(index, value)| {
-            let of = player.clone();
-            let channel = value.channel_of(player.channels());
-            let quantity = channel.info().quantity;
-            let now = computed(move || {
-                at(&of, channel, of.playhead.get()).map_or("–".to_owned(), |v| {
-                    number(units().convert(quantity, v), value.precision())
-                })
-            });
-            view()
-                .min_w(px(66.0))
-                .px(px(7.0))
-                .items_center()
-                .gap(px(1.0))
-                .when(index > 0, |v| v.border_l_1().border_color(ink(0.12)))
-                .child(
-                    text(value.name())
-                        .text_size(px(11.0))
-                        .line_height(px(14.0))
-                        .number_of_lines(1u32)
-                        .text_color(ink(0.68)),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_baseline()
-                        .gap(px(1.0))
-                        .child(figure(move || now.get()).text_size(px(14.0)))
-                        .child(
-                            text(move || SharedString::from(units().channel_unit(channel)))
-                                .text_size(px(10.5))
-                                .text_color(ink(0.6)),
-                        ),
-                )
+fn cells(player: &Rc<Player>, figures: &[MapValue]) -> Vec<View> {
+    let cells = figures.iter().copied().enumerate().map(|(index, value)| {
+        let of = player.clone();
+        let channel = value.channel_of(player.channels());
+        let quantity = channel.info().quantity;
+        let now = computed(move || {
+            at(&of, channel, of.playhead.get()).map_or("–".to_owned(), |v| {
+                number(units().convert(quantity, v), value.precision())
+            })
         });
+        view()
+            .min_w(px(66.0))
+            .px(px(7.0))
+            .items_center()
+            .gap(px(1.0))
+            .when(index > 0, |v| v.border_l_1().border_color(ink(0.12)))
+            .child(
+                text(value.name())
+                    .text_size(px(11.0))
+                    .line_height(px(14.0))
+                    .number_of_lines(1u32)
+                    .text_color(ink(0.68)),
+            )
+            .child(
+                view()
+                    .flex_row()
+                    .items_baseline()
+                    .gap(px(1.0))
+                    .child(figure(move || now.get()).text_size(px(14.0)))
+                    .child(
+                        text(move || SharedString::from(units().channel_unit(channel)))
+                            .text_size(px(10.5))
+                            .text_color(ink(0.6)),
+                    ),
+            )
+    });
     cells.collect()
 }
 
@@ -663,7 +629,7 @@ fn sticks(player: &Rc<Player>) -> View {
 
 /// How far the camera looks down, on a scale
 fn gimbal(map: &Rc<Map>) -> View {
-    let (of, chosen) = (map.player.clone(), map.chosen);
+    let (of, inked) = (map.player.clone(), map.clone());
     view()
         .absolute()
         .right(px(48.0))
@@ -675,7 +641,7 @@ fn gimbal(map: &Rc<Map>) -> View {
             let (top, bottom, x) = (10.0, h - 10.0, w - 12.0);
             // From 30° up to straight down
             let y = |degrees: f32| top + (bottom - top) * ((30.0 - degrees) / 120.0);
-            let bare = chosen.ink();
+            let bare = inked.ink();
             let mut p = Painter::new()
                 .stroke_color(bare.opacity(0.8))
                 .line_width(1.5);
@@ -716,11 +682,15 @@ fn colored(w: f32, y: f32) -> Painter {
     p.restore()
 }
 
+pub fn rainbow() -> View {
+    painted(|w, h| colored(w, h / 2.0))
+}
+
 /// What the colors of the track tell, and its value now
 fn legend(map: &Rc<Map>) -> View {
     let (of, player) = (map.clone(), map.player.clone());
     // The scene has the track of the new color before this is asked
-    let color_by = map.chosen.color_by;
+    let color_by = computed(|| shown(|display| display.color_by));
     let told = computed(move || {
         let (asked, _) = (color_by.get(), of.player.grounded.get());
         let scene = of.scene.borrow();

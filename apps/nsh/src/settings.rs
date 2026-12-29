@@ -1,7 +1,7 @@
 //! What the user sets for the whole app, each read where it is used, and kept from one start to
 //! the next.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 
 use dronerefly_flight_display::Units;
 use dronerefly_flight_display::sticks::StickMode;
@@ -10,6 +10,7 @@ use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
 use serde::{Deserialize, Serialize};
 
+use crate::map::Display;
 use crate::slide::Widths;
 
 const NAME: &str = "settings";
@@ -73,7 +74,7 @@ impl Default for Timeline {
 }
 
 /// As they are kept
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Kept {
     theme: Theme,
@@ -81,6 +82,7 @@ struct Kept {
     sticks: StickMode,
     hide_serials: HideSerials,
     map: MapLook,
+    display: Display,
     info: bool,
     timeline: Timeline,
     widths: Widths,
@@ -95,6 +97,8 @@ pub struct Settings {
     pub sticks: Signal<StickMode>,
     pub hide_serials: Signal<HideSerials>,
     pub map: Signal<MapLook>,
+    /// What every map shows
+    pub display: Signal<Display>,
     /// The panel of the flight picked shows
     pub info: Signal<bool>,
     pub timeline: Signal<Timeline>,
@@ -114,6 +118,7 @@ impl Default for Settings {
             sticks: signal(kept.sticks),
             hide_serials: signal(kept.hide_serials),
             map: signal(kept.map),
+            display: signal(kept.display),
             info: signal(kept.info),
             timeline: signal(kept.timeline),
             widths: signal(kept.widths),
@@ -149,6 +154,7 @@ pub fn keep() {
         sticks,
         hide_serials,
         map,
+        display,
         info,
         timeline,
         widths,
@@ -161,7 +167,7 @@ pub fn keep() {
             Theme::System => Appearance::System,
         });
     });
-    let kept = Cell::new(Kept::read());
+    let kept = RefCell::new(Kept::read());
     effect(move || {
         let now = Kept {
             theme: theme.get(),
@@ -169,15 +175,18 @@ pub fn keep() {
             sticks: sticks.get(),
             hide_serials: hide_serials.get(),
             map: map.get(),
+            display: display.get(),
             info: info.get(),
             timeline: timeline.get(),
             widths: widths.get(),
             no_images: no_images.get(),
         };
-        if kept.replace(now) != now {
+        let is_new = *kept.borrow() != now;
+        if is_new {
             let json = serde_json::to_string(&now).expect("settings are plain values");
             // Without room for it, a setting lasts as long as the app
             let _ = Storage::set_item(NAME, json);
+            kept.replace(now);
         }
     });
 }

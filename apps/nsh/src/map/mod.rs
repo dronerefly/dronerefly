@@ -4,23 +4,24 @@ mod display;
 mod over;
 mod renderer;
 mod scene;
+mod shown;
+mod traffic;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use dronerefly_flight_display::track::ColorBy;
-use dronerefly_map::vector::style::Palette;
 use dronerefly_map::{Drag, Gestures, Viewport};
 use nsh_core::prelude::*;
 use nsh_gpu::GpuViewExt;
 use web_time::Instant;
 
 pub use self::display::modes;
-use self::over::Over;
 pub use self::over::home;
 use self::renderer::{MapRenderer, Shown};
-use self::scene::{Camera, Choices, PathShown, Scene};
+use self::scene::{Camera, Choices, Drawing, Scene};
+pub use self::shown::Display;
+use self::traffic::Spotted;
 use crate::player::Player;
 use crate::settings::settings;
 use crate::tiles::{Bell, Host};
@@ -35,56 +36,12 @@ const WHEEL_ZOOM: f32 = 0.002;
 /// Milliseconds between the two presses of a double click, at most
 const DOUBLE_CLICK: f64 = 300.0;
 
-/// What the user chose of the map, each of its own
-#[derive(Clone, Copy)]
-struct Chosen {
-    camera: Signal<Camera>,
-    path: Signal<PathShown>,
-    color_by: Signal<ColorBy>,
-    drawn: Signal<bool>,
-    /// What lies over the map
-    over: Signal<Vec<Over>>,
-}
-
-impl Chosen {
-    fn get(&self) -> Choices {
-        Choices {
-            camera: self.camera.get(),
-            path: self.path.get(),
-            color_by: self.color_by.get(),
-            map: self.drawn.get().then(|| {
-                if dark() {
-                    Palette::Dark
-                } else {
-                    Palette::Light
-                }
-            }),
-            obstacles: self.shows(Over::Obstacles),
-            look: settings().map.get(),
-        }
-    }
-
-    /// Of what is right on the land, without glass: a photo is dark in both themes, the map drawn
-    /// is as the theme
-    fn ink(&self) -> Hsla {
-        match self.drawn.get() && !dark() {
-            true => rgb(0x16181d).to_hsla(),
-            false => rgb(0xffffff).to_hsla(),
-        }
-    }
-
-    fn shows(&self, over: Over) -> bool {
-        self.over.with(|shown| shown.contains(&over))
-    }
-
-    fn toggle(&self, over: Over) {
-        self.over
-            .update(|shown| match shown.iter().position(|o| *o == over) {
-                Some(at) => {
-                    shown.remove(at);
-                }
-                None => shown.push(over),
-            });
+fn choices(camera: Signal<Camera>) -> Choices {
+    Choices {
+        camera: camera.get(),
+        display: settings().display.get(),
+        dark: dark(),
+        look: settings().map.get(),
     }
 }
 
@@ -95,7 +52,11 @@ pub struct Map {
     /// The user's moves since the last frame
     gestures: RefCell<Gestures>,
     viewport: Cell<Viewport>,
-    chosen: Chosen,
+    camera: Signal<Camera>,
+    /// The aircraft around the drone
+    around: Signal<Vec<Spotted>>,
+    /// The land is a map, by day
+    pale: Signal<bool>,
     /// Whom the tiles shown are owed to: some only once they came
     credits: Signal<String>,
     /// Where the camera looks, in radians clockwise from the north
@@ -110,23 +71,23 @@ pub struct Map {
 impl Map {
     pub fn new(player: &Rc<Player>) -> Rc<Map> {
         let bell = Arc::new(Bell::default());
-        let chosen = Chosen {
-            camera: signal(Camera::Free),
-            path: signal(PathShown::Whole),
-            color_by: signal(ColorBy::default()),
-            drawn: signal(false),
-            over: signal(Over::ALL.to_vec()),
-        };
+        let camera = signal(Camera::Free);
         let host = Host::shared(bell.clone());
         let map = Rc::new(Map {
-            scene: RefCell::new(Scene::new(&player.flight, host, untracked(|| chosen.get()))),
+            scene: RefCell::new(Scene::new(
+                &player.flight,
+                host,
+                untracked(|| choices(camera)),
+            )),
             shown: Arc::default(),
             gestures: RefCell::default(),
             viewport: Cell::new(Viewport {
                 size: [0.0; 2],
                 ..Viewport::default()
             }),
-            chosen,
+            camera,
+            around: signal(Vec::new()),
+            pale: signal(false),
             credits: signal(String::new()),
             heading: signal(0.0),
             flat: signal(true),
@@ -138,7 +99,7 @@ impl Map {
         player.draw(move |dt| drawn.draw(dt));
         let changed = map.clone();
         effect(move || {
-            let choices = changed.chosen.get();
+            let choices = choices(changed.camera);
             changed.change(|scene| scene.choose(choices));
         });
         let (grounded, of) = (player.grounded, map.clone());
@@ -180,11 +141,27 @@ impl Map {
             self.credits.set(scene.credits());
             self.heading.set(scene.heading());
             self.flat.set(scene.is_flat());
+            self.pale.set(scene.is_pale());
         }
-        frame.is_some_and(|(frame, names, again)| {
+        frame.is_some_and(|drawing| {
+            let Drawing {
+                frame,
+                names,
+                around,
+                again,
+            } = drawing;
             self.shown.show(frame, names);
+            self.around.set(around);
             again
         })
+    }
+
+    /// Of what is right on the land, without glass: light over the imagery, which is dark
+    fn ink(&self) -> Hsla {
+        match self.pale.get() {
+            true => rgb(0x16181d).to_hsla(),
+            false => rgb(0xffffff).to_hsla(),
+        }
     }
 
     fn gesture(&self, change: impl FnOnce(&mut Gestures)) {
@@ -229,12 +206,13 @@ fn drag_with(keys: &nsh_core::keymap::Modifiers) -> Drag {
 }
 
 pub fn map(map: &Rc<Map>) -> View {
-    let (credits, chosen) = (map.credits, map.chosen);
+    let (credits, inked) = (map.credits, map.clone());
     view()
         .flex_1()
         .overflow_hidden()
         .bg(rgb(0x131417))
         .child(surface(map))
+        .child(traffic::traffic(map))
         .child(over::over(map))
         .child(
             text(move || credits.get())
@@ -244,7 +222,7 @@ pub fn map(map: &Rc<Map>) -> View {
                 .number_of_lines(1u32)
                 .text_size(px(10.0))
                 .line_height(px(13.0))
-                .text_color(move || chosen.ink().opacity(0.8)),
+                .text_color(move || inked.ink().opacity(0.8)),
         )
 }
 

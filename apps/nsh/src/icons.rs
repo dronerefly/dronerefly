@@ -5,9 +5,13 @@ use nsh_core::prelude::*;
 
 pub const ADD: &str = "M8 3v10M3 8h10";
 pub const AIRCRAFT: &str = "M4 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4M12 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4M4 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4M12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4M5.500 5.500l5 5M10.500 5.500l-5 5";
+pub const ATTITUDE: &str = "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12M4 9l2.500-1.500h3L12 9";
 pub const BACK: &str = "M12.5 4.5L9 8l3.5 3.5M7.5 4.5L4 8l3.5 3.5";
 pub const BATTERY: &str = "M2.5 5h9.5v6h-9.5zM13.5 7v2M4.5 7v2M6.5 7v2";
+pub const BUILDING: &str = "M3 13.500V6l4-3 4 3v7.500ZM11 8h2.500v5.500H11M6 9h2M6 11.500h2";
+pub const CAMERA: &str = "M2 5.500h2.500L6 3.500h4l1.500 2H14v7H2ZM8 11a2.200 2.200 0 1 0 0-4.400A2.200 2.200 0 0 0 8 11";
 pub const CHECK: &str = "M3.5 8.5L6.500 11.500L12.500 5";
+pub const CLOCK: &str = "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12M8 4.800V8l2.200 1.400";
 pub const CLOSE: &str = "M4.5 4.5l7 7M11.5 4.5l-7 7";
 pub const DOWN: &str = "M4.5 6.5L8 10l3.5-3.5";
 pub const ENLARGE: &str = "M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9 7M2.5 13.5L7 9";
@@ -22,31 +26,42 @@ pub const FORWARD: &str = "M3.5 4.5L7 8l-3.5 3.5M8.5 4.5L12 8l-3.5 3.5";
 #[cfg(target_arch = "wasm32")]
 pub const GLOBE: &str =
     "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12M2 8h12M8 2c-4 4-4 8 0 12M8 2c4 4 4 8 0 12";
+pub const GIMBAL: &str = "M8 2v12M6 2h4M6 14h4M6.500 6h3M6.500 10h3";
+pub const GRIP: &str = "M6 4v.01M10 4v.01M6 8v.01M10 8v.01M6 12v.01M10 12v.01";
 pub const INFO: &str = "M8 2.2a5.8 5.8 0 1 0 0 11.6a5.8 5.8 0 0 0 0-11.6M8 7.4v3.4M8 5.1v.01";
 pub const KEY: &str = "M10.500 9a3.500 3.500 0 1 0-3.300-2.300L2.500 11.400v2.100h2.300v-1.700h1.700v-1.700l1.300-1.300A3.500 3.500 0 0 0 10.500 9M11.400 4.700v.01";
 pub const LANDING: &str = "M8 3v7.5M5 7.5l3 3l3-3M3.5 13.5h9";
 #[cfg(not(target_arch = "wasm32"))]
 pub const LIBRARY: &str = "M2 8.670h12v4.670h-12ZM2 8.670 4.670 2.670h6.670L14 8.670M4.670 11h.01";
+pub const LEFT: &str = "M9.500 4.500 6 8l3.500 3.500";
+pub const LEGEND: &str = "M2 6h12v4H2ZM6 6v4M10 6v4";
 pub const LOG: &str = "M4 2.500h5l3 3v8H4ZM9 2.500v3h3M6 8.500h4M6 11h4";
 pub const MAP: &str = "M2.5 4L6 2.5L10 4l3.5-1.5V12L10 13.5L6 12l-3.5 1.5zM6 2.5V12M10 4v9.5";
 pub const MINUS: &str = "M3.5 8h9";
 pub const MODE: &str = "M2.5 5h8l3 3l-3 3h-8z";
 pub const NEXT: &str = "M4 4v8l5.5-4zM12 4v8";
+pub const OBSTACLES: &str = "M3 6.500a7 7 0 0 1 10 0M5 9a4.200 4.200 0 0 1 6 0M8 12h.01";
 pub const OVERVIEW: &str = "M2.5 2.5H7V7H2.5zM9 2.5h4.5V7H9zM2.5 9H7v4.5H2.5zM9 9h4.5v4.5H9z";
 pub const PATH: &str = "M4 13.500a1.700 1.700 0 1 0 0-3.400 1.700 1.700 0 0 0 0 3.400M12 5.900a1.700 1.700 0 1 0 0-3.400 1.700 1.700 0 0 0 0 3.400M5.700 11.800H10a2 2 0 0 0 0-4H6a1.800 1.800 0 0 1 0-3.600h4.300";
 pub const PAUSE: &str = "M5.5 3.5v9M10.5 3.5v9";
 pub const PHOTO: &str =
     "M2.5 5h2.5l1-1.500h4L11 5h2.5v7.5h-11zM8 6.8a1.9 1.9 0 1 0 0 3.8a1.9 1.9 0 0 0 0-3.8";
+pub const PICTURE: &str =
+    "M2.500 3h11v10h-11ZM2.500 10.500 6 7.500l3 3 1.500-1.500 3 2.500M10.500 6h.01";
+pub const PICTURES: &str = "M4.500 4.500V2.500h9v7h-2M2.500 5h9v8.500h-9Z";
 pub const PILOTING: &str = "M4.500 11.500a3 3 0 1 0 0-6 3 3 0 0 0 0 6M4.500 8.500l1-1.500M11.500 11.500a3 3 0 1 0 0-6 3 3 0 0 0 0 6M11.500 8.500V7";
+pub const PLANE: &str = "M8 1.500v13M2 9l6-3.500L14 9M5.500 14.500 8 13l2.500 1.500";
 pub const PLAY: &str = "M5 3.2v9.6L12.5 8z";
 pub const PLUS: &str = "M8 3.5v9M3.5 8h9";
 pub const PREVIOUS: &str = "M12 4v8L6.5 8zM4 4v8";
 pub const REDUCE: &str = "M13 7H9V3M3 9h4v4M9 7l4.5-4.5M7 9l-4.5 4.5";
+pub const RIGHT: &str = "M6.500 4.500 10 8l-3.500 3.500";
 pub const SEARCH: &str = "M7 2.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 0 0 0-9M10.3 10.3L13.5 13.5";
 pub const SENSORS: &str = "M8 12.500a4.500 4.500 0 1 0 0-9 4.500 4.500 0 0 0 0 9M8 1.500v4M8 10.500v4M1.500 8h4M10.500 8h4";
 pub const SETTINGS: &str = "M8 3.7a4.3 4.3 0 1 0 0 8.6a4.3 4.3 0 0 0 0-8.6M8 6.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3M8 1.7v2M8 12.3v2M1.7 8h2M12.3 8h2M3.55 3.55l1.4 1.4M11.05 11.05l1.4 1.4M3.55 12.45l1.4-1.4M11.05 4.95l1.4-1.4";
 pub const SIDE: &str = "M2.5 3.5h11v9h-11zM6.5 3.5v9";
 pub const SIDE_RIGHT: &str = "M2.5 3.5h11v9h-11zM9.5 3.5v9";
+pub const STATUS: &str = "M3 13v-2.500M6.300 13V8M9.700 13V5.500M13 13V3";
 pub const TABLE: &str = "M2.500 3h11v10h-11ZM2.500 6.300h11M2.500 9.700h11M6.500 3v10";
 pub const TAKEOFF: &str = "M8 11V3.5M5 6.5l3-3l3 3M3.5 13.5h9";
 pub const TUNING: &str = "M2 13h2.500C6 13 6 4 8 4s1.500 3 6 3";

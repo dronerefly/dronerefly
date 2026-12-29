@@ -1216,6 +1216,40 @@ mod tests {
     }
 
     #[test]
+    fn the_display_of_the_map_is_set_in_its_panel_and_kept() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v11_spark.txt"]);
+        app.wait_for("id:map").unwrap();
+        app.press("label:Display").unwrap();
+        app.wait_for("id:display >> 6 shown").unwrap();
+        // The panel stays open while it is set
+        app.press("id:display >> label:Map").unwrap();
+        app.press("id:display >> label:Dusk").unwrap();
+        app.press("id:display >> label:Status").unwrap();
+        app.press("id:display >> label:Color").unwrap();
+        app.press("id:display >> label:Height").unwrap();
+        app.press("id:display >> label:Back").unwrap();
+        app.wait_for("id:display >> text:Height").unwrap();
+        app.press("id:display >> label:Figures").unwrap();
+        app.press("id:display >> label:Height").unwrap();
+        app.press("id:display >> label:Back").unwrap();
+        app.wait_for("id:display >> 5 shown").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:display", WAIT).unwrap();
+        drop(app);
+
+        let mut app = start(Some(data.path()));
+        app.wait_for("1 flight").unwrap();
+        open_row(&mut app, "v11_spark");
+        app.wait_for("id:map").unwrap();
+        app.press("label:Display").unwrap();
+        app.wait_for("id:display >> text:Height").unwrap();
+        app.wait_for("id:display >> 5 shown").unwrap();
+    }
+
+    #[test]
     fn tags_are_typed_one_after_the_other() {
         let mut app = start(None);
         add(&mut app, &["v11_spark.txt"]);

@@ -1,4 +1,4 @@
-//! Tabs of a row dragged to another place in it: a line shows where they go.
+//! Tabs of a row, or rows of a list, dragged to another place in it: a line shows where they go.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -17,6 +17,8 @@ type Move<K> = Rc<dyn Fn(K, Option<K>)>;
 
 #[derive(Clone)]
 pub struct Reorder<K: 'static> {
+    /// The tabs are one under the other
+    down: bool,
     /// Where each tab starts in the row, and how wide it is
     spans: Rc<RefCell<HashMap<K, (f32, f32)>>>,
     line: Signal<Option<f32>>,
@@ -28,10 +30,19 @@ pub struct Reorder<K: 'static> {
 impl<K: Copy + Eq + Hash + 'static> Reorder<K> {
     pub fn new(order: impl Fn() -> Vec<K> + 'static, go: impl Fn(K, Option<K>) + 'static) -> Self {
         Self {
+            down: false,
             spans: Rc::default(),
             line: signal(None),
             order: Rc::new(order),
             go: Rc::new(go),
+        }
+    }
+
+    /// Of a list
+    pub fn down(order: impl Fn() -> Vec<K> + 'static, go: impl Fn(K, Option<K>) + 'static) -> Self {
+        Self {
+            down: true,
+            ..Self::new(order, go)
         }
     }
 
@@ -52,16 +63,20 @@ impl<K: Copy + Eq + Hash + 'static> Reorder<K> {
     /// Lets a tab, a direct child of the row, be dragged along it
     pub fn tab(&self, which: K, tab: View) -> View {
         let (laid, aimed, let_go) = (self.clone(), self.clone(), self.clone());
-        let line = self.line;
+        let (line, down) = (self.line, self.down);
         let target = Rc::new(Cell::new(None::<Option<K>>));
         let (aims, lost) = (target.clone(), target.clone());
         tab.on_layout(move |at: &Bounds<Points>| {
-            let span = (at.origin.x.0, at.size.width.0);
+            let span = match down {
+                true => (at.origin.y.0, at.size.height.0),
+                false => (at.origin.x.0, at.size.width.0),
+            };
             laid.spans.borrow_mut().insert(which, span);
         })
         .style_when(move || line.get().is_some(), |s| s.cursor(Cursor::Grabbing))
-        .claim_touches(TouchClaim::on_move().ask(|request: &ClaimRequest| {
-            if request.event.gesture.delta.x.0.abs() > DRAG {
+        .claim_touches(TouchClaim::on_move().ask(move |request: &ClaimRequest| {
+            let by = request.event.gesture.delta;
+            if (if down { by.y } else { by.x }).0.abs() > DRAG {
                 request.claim();
             }
         }))
@@ -69,7 +84,16 @@ impl<K: Copy + Eq + Hash + 'static> Reorder<K> {
             let Some((start, _)) = aimed.spans.borrow().get(&which).copied() else {
                 return;
             };
-            let (before, at) = aimed.aim(which, start + event.location.x.0);
+            let (before, at) = aimed.aim(
+                which,
+                start
+                    + if down {
+                        event.location.y
+                    } else {
+                        event.location.x
+                    }
+                    .0,
+            );
             aims.set(at.map(|_| before));
             line.set(at);
         })
@@ -88,13 +112,13 @@ impl<K: Copy + Eq + Hash + 'static> Reorder<K> {
     /// Where the tab dragged goes, to put in the row
     pub fn mark(&self) -> View {
         let line = self.line;
-        view()
-            .absolute()
-            .top(px(6.0))
-            .bottom(px(6.0))
-            .w(px(2.0))
-            .left(move || px((line.get().unwrap_or(0.0) - 1.0).max(0.0)))
-            .bg(ACCENT)
+        let at = move || px((line.get().unwrap_or(0.0) - 1.0).max(0.0));
+        let mark = view().absolute();
+        let mark = match self.down {
+            true => mark.left_0().right_0().h(px(2.0)).top(at),
+            false => mark.top(px(6.0)).bottom(px(6.0)).w(px(2.0)).left(at),
+        };
+        mark.bg(ACCENT)
             .pointer_events(PointerEvents::None)
             .style_when(move || line.get().is_none(), |s| s.hidden())
     }
