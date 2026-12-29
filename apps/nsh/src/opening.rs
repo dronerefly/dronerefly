@@ -12,8 +12,8 @@ use nsh_core::element::Spawned;
 use nsh_core::picker::{PickedFile, PickedStatus};
 use nsh_core::prelude::*;
 
-use crate::app::Tabs;
 use crate::app::why_waiting;
+use crate::app::{BAR, Tabs};
 use crate::held::Held;
 use crate::icons::{self, icon};
 use crate::list::count;
@@ -134,6 +134,11 @@ pub struct Opening {
 }
 
 impl Opening {
+    /// Its progress shows at the end of the tabs
+    fn is_shown(&self) -> bool {
+        self.job.with(Option::is_some) && self.slow.get()
+    }
+
     pub fn new() -> Self {
         Opening {
             waiting: RefCell::default(),
@@ -429,6 +434,13 @@ pub fn progress(tabs: &Rc<Tabs>) -> AnyElement {
 pub fn layer(tabs: &Rc<Tabs>) -> View {
     let (over, notices) = (tabs.opening.over, tabs.opening.notices);
     let dialogs = tabs.dialogs;
+    let of = tabs.clone();
+    let works = computed(move || {
+        let works = of.opening.is_shown() || of.exporting.is_shown();
+        #[cfg(not(target_arch = "wasm32"))]
+        let works = works || of.upkeep.is_shown();
+        works
+    });
     view()
         .absolute()
         .inset_0()
@@ -453,10 +465,13 @@ pub fn layer(tabs: &Rc<Tabs>) -> View {
         .child(
             view()
                 .absolute()
-                .left_0()
-                .right_0()
-                .bottom(px(108.0))
-                .items_center()
+                // Under the bar of the window, or under the progress of a work, which can be stopped
+                .top(move || match works.get() {
+                    true => px(BAR + 48.0),
+                    false => px(BAR + 8.0),
+                })
+                .right(px(12.0))
+                .items_end()
                 .gap(px(6.0))
                 .pointer_events(PointerEvents::BoxNone)
                 .child(each(

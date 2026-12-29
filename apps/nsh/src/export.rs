@@ -43,6 +43,11 @@ pub struct Exporting {
 }
 
 impl Exporting {
+    /// Its progress shows at the end of the tabs
+    pub fn is_shown(&self) -> bool {
+        self.job.with(Option::is_some) && self.slow.get()
+    }
+
     pub fn new() -> Exporting {
         Exporting {
             task: RefCell::default(),

@@ -102,6 +102,11 @@ pub struct Upkeep {
 }
 
 impl Upkeep {
+    /// Its progress shows at the end of the tabs
+    pub fn is_shown(&self) -> bool {
+        self.job.with(Option::is_some)
+    }
+
     pub fn new() -> Upkeep {
         Upkeep {
             job: signal(None),
