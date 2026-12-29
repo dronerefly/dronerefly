@@ -2,6 +2,7 @@
 //! lines, their scales and their zones. It knows no UI framework: it says what to draw, a host
 //! draws it.
 
+pub mod analysis;
 pub mod chart;
 pub mod curves;
 pub mod details;
@@ -11,6 +12,9 @@ pub mod hue;
 pub mod map_value;
 mod pyramid;
 pub mod states;
+pub mod step;
+pub mod sticks;
+pub mod table;
 pub mod track;
 pub mod units;
 pub mod window;

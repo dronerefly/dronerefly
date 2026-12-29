@@ -6,26 +6,23 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use dronerefly_model::tuning::{Signal, StepResponse};
-use dronerefly_model::{Angle, Channel, Flight};
+use dronerefly_flight_display::step::{
+    answer_at, sure, told, work, Worked, AXES, AXIS_HUES, AXIS_NAMES, OVERS, SLOW,
+};
+pub use dronerefly_flight_display::step::{has_data, Over};
+use dronerefly_model::tuning::StepResponse;
+use dronerefly_model::{Angle, Flight};
 use egui::{Color32, Ui, Vec2};
 use egui_plot::{AxisHints, FilledArea, HLine, Line, Plot, PlotPoint, PlotPoints};
 use serde::{Deserialize, Serialize};
 
 use super::{Pane, ViewId};
-use crate::theme::{self, Hue};
+use crate::theme;
 use crate::ui::icons::Icon;
 use crate::ui::widgets;
 
 /// The steps the time shown is cut in: it is worked out again past one of them
 const STEPS: f64 = 50.0;
-const AXES: [Angle; 3] = [Angle::Roll, Angle::Pitch, Angle::Yaw];
-/// The colors of the axes, as in the attitude's chart
-const AXIS_HUES: [Hue; 3] = [Hue::Teal, Hue::Orange, Hue::Purple];
-const AXIS_NAMES: [&str; 3] = ["Roll", "Pitch", "Yaw"];
-
-/// The answer of each axis, and the gyro's rate
-type Worked = (Vec<Option<StepResponse>>, Option<f64>);
 
 type Key = (usize, i64, i64);
 
@@ -42,25 +39,6 @@ pub struct StepOptions {
     pub over: Over,
     /// The axes hidden by a click on their name
     pub hidden: BTreeSet<Angle>,
-}
-
-/// What a step response is worked out over
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Over {
-    /// The gains rarely change in a flight, and the more it moves, the surer the answer
-    #[default]
-    Flight,
-    /// The time the charts show: a test of the sticks, a battery running low
-    Shown,
-}
-
-const OVERS: [(Over, &str); 2] = [(Over::Flight, "Whole flight"), (Over::Shown, "Time shown")];
-
-/// Whether the flight has a setpoint and a gyro on an axis
-pub(crate) fn has_data(flight: &Flight) -> bool {
-    AXES.iter()
-        .any(|&a| flight.has(Channel::RateSetpoint(a)) && flight.has(Channel::Rate(a)))
 }
 
 pub(crate) fn ui(
@@ -106,17 +84,6 @@ pub(crate) fn ui(
         }
     };
     step_response(ui, &steps, rate, options);
-}
-
-/// The step response of each axis
-fn work(flight: &Flight, from: f64, to: f64) -> Worked {
-    let rate = Signal::of(flight, Channel::Rate(Angle::Roll), from, to).map(|signal| signal.rate);
-    let slow = rate.is_some_and(|rate| rate < SLOW);
-    let steps = AXES
-        .iter()
-        .map(|&axis| (!slow).then(|| StepResponse::of(flight, axis, from, to))?)
-        .collect();
-    (steps, rate)
 }
 
 /// The line of values over a panel, in the mono font and the colors of what it shows, as the
@@ -179,24 +146,22 @@ impl Part {
     }
 }
 
-/// From quiet to loud: black, then red, yellow and white, as Blackbox Explorer and PIDtoolbox
+/// From quiet to loud: black, then red, yellow and white
 pub(super) fn heat(value: f64) -> Color32 {
-    let stops = [
-        Color32::BLACK,
-        Color32::from_rgb(0x8a, 0x0a, 0x0a),
-        Color32::from_rgb(0xe8, 0x2a, 0x10),
-        Color32::from_rgb(0xff, 0xc4, 0x30),
-        Color32::WHITE,
+    let stops: [[u8; 3]; 5] = [
+        [0x00, 0x00, 0x00],
+        [0x8a, 0x0a, 0x0a],
+        [0xe8, 0x2a, 0x10],
+        [0xff, 0xc4, 0x30],
+        [0xff, 0xff, 0xff],
     ];
     let at = value.clamp(0.0, 1.0) * (stops.len() - 1) as f64;
     let i = (at.floor() as usize).min(stops.len() - 2);
     let t = (at - i as f64) as f32;
-    let [a, b] = [stops[i], stops[i + 1]];
-    Color32::from_rgb(
-        (f32::from(a.r()) + (f32::from(b.r()) - f32::from(a.r())) * t) as u8,
-        (f32::from(a.g()) + (f32::from(b.g()) - f32::from(a.g())) * t) as u8,
-        (f32::from(a.b()) + (f32::from(b.b()) - f32::from(a.b())) * t) as u8,
-    )
+    let (a, b) = (stops[i], stops[i + 1]);
+    let [r, g, b] =
+        [0, 1, 2].map(|k| (f32::from(a[k]) + (f32::from(b[k]) - f32::from(a[k])) * t) as u8);
+    Color32::from_rgb(r, g, b)
 }
 
 /// The green of the filters' cutoffs over the maps, apart from their reds and the motors' blue
@@ -204,17 +169,6 @@ pub(super) const CUTOFF: Color32 = Color32::from_rgb(0x8c, 0xf0, 0x9c);
 
 /// The light blue of the motors' lines over the maps, apart from their reds
 pub(super) const MOTOR_LINE: Color32 = Color32::from_rgb(0x7f, 0xd8, 0xff);
-
-/// Under it, the gyro's records are too far apart to see an answer of a few milliseconds
-const SLOW: f64 = 100.0;
-
-/// Under it, the windows are too few for their answer to be told from chance: from there on, that
-/// of a few seconds is within a tenth or two of the whole flight's
-const ENOUGH: usize = 16;
-
-fn sure(step: &StepResponse) -> bool {
-    step.windows >= ENOUGH
-}
 
 fn step_response(
     ui: &mut Ui,
@@ -379,65 +333,4 @@ fn legend(ui: &mut Ui, steps: &[Option<StepResponse>], hidden: &mut BTreeSet<Ang
             }
         });
     });
-}
-
-/// The delay of an answer, and its overshoot if it has one
-fn told(step: &StepResponse) -> String {
-    if !sure(step) {
-        return "too few moves".into();
-    }
-    let Some(delay) = step.delay() else {
-        return "never reaches half".into();
-    };
-    let delay = format!("{:.0} ms", delay * 1000.0);
-    let over = ((step.peak().1 - 1.0) * 100.0).round();
-    match over > 0.0 {
-        true => format!("{delay}, {over:.0}% over"),
-        false => delay,
-    }
-}
-
-/// The answer `x` seconds after the step, between the two points around it
-fn answer_at(step: &StepResponse, x: f64) -> Option<f64> {
-    let after = step.t.partition_point(|t| *t < x);
-    let (t, answer) = (&step.t, &step.answer);
-    match after {
-        0 => answer.first().copied(),
-        _ if after >= t.len() => answer.last().copied(),
-        _ => {
-            let (t0, t1) = (t[after - 1], t[after]);
-            let k = ((x - t0) / (t1 - t0).max(f64::EPSILON)).clamp(0.0, 1.0);
-            Some(answer[after - 1] + (answer[after] - answer[after - 1]) * k)
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{answer_at, told, StepResponse, ENOUGH};
-
-    #[test]
-    fn the_answer_under_the_pointer_is_read_between_its_two_points() {
-        let step = StepResponse {
-            t: vec![0.0, 0.01, 0.02],
-            answer: vec![0.0, 1.0, 0.5],
-            spread: vec![(0.0, 0.0), (0.9, 1.1), (0.4, 0.6)],
-            windows: ENOUGH,
-        };
-        assert_eq!(told(&step), "10 ms");
-        let over = StepResponse {
-            answer: vec![0.0, 1.13, 0.5],
-            ..step.clone()
-        };
-        assert_eq!(told(&over), "10 ms, 13% over");
-        let few = StepResponse {
-            windows: ENOUGH - 1,
-            ..step.clone()
-        };
-        assert_eq!(told(&few), "too few moves");
-        assert_eq!(answer_at(&step, 0.005), Some(0.5));
-        assert_eq!(answer_at(&step, 0.015), Some(0.75));
-        assert_eq!(answer_at(&step, -1.0), Some(0.0));
-        assert_eq!(answer_at(&step, 1.0), Some(0.5));
-    }
 }

@@ -24,6 +24,10 @@ cargo add dronerefly-flight-display
 | `map_value` | The values that may be written over a map |
 | `track` | The track without the noise of the position, and its colors |
 | `states` | The states of a flight as lanes, and its flight modes |
+| `analysis` | The spectra, the heat maps and the errors of the analyzer |
+| `step` | How the gyro answers the sticks, on each axis |
+| `table` | The columns of the frames, their names and their values |
+| `sticks` | Where the sticks are, in the four modes of the remote controllers |
 | `window` | The time a chart shows, around the playhead and within the flight |
 | `format` | Times and numbers as text |
 
