@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::app::MOD_O;
-use crate::app::{BAR, FREE_BAR, Tabs, library_rows};
+use crate::app::{BAR, Tabs, library_rows};
 use crate::export;
 use crate::filter;
 use crate::flights::{Entry, MARK, distance, measure, waiting};
@@ -347,7 +347,7 @@ fn nothing(shelf: &Rc<Shelf>) -> View {
 }
 
 pub fn list(tabs: &Rc<Tabs>) -> View {
-    let head = FREE_BAR.then(|| head(tabs));
+    let head = head(tabs);
     let shelf = tabs.shelf.clone();
     let (found, trash, sort) = (shelf.found, shelf.trash, shelf.sort);
     let lines = computed(move || {
@@ -397,7 +397,7 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
         .min_h(px(0.0))
         .border_r_1()
         .border_color(line())
-        .children(head)
+        .child(head)
         .child(top)
         .child(when(empty, move || nothing(&shelf)))
         .child(

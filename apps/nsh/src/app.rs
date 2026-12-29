@@ -21,13 +21,13 @@ use crate::info::{info, told as told_about};
 use crate::libraries::{self, Libraries};
 use crate::list::{list, mark};
 use crate::look::{self, CHROME, CONTENT, Clicked, FONT, INK, icon_button, line};
-use crate::menu::{Dialogs, Row, button, menu_of};
+use crate::menu::{Dialogs, Row, button};
 use crate::opening::{self, More, Opening};
 use crate::preferences::{self, Page};
 use crate::reorder::{self, Reorder};
 use crate::settings;
-use crate::shelf::{Change, Shelf, State};
-use crate::slide::{Edge, slide, width};
+use crate::shelf::{Change, Shelf};
+use crate::slide::{Edge, slide};
 use crate::start::start;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::upkeep::{self, Upkeep};
@@ -384,7 +384,7 @@ fn content(tabs: &Rc<Tabs>) -> View {
                     view()
                         .flex_1()
                         .min_w(px(0.0))
-                        .children(FREE_BAR.then(|| tab_row(tabs)))
+                        .child(tab_row(tabs))
                         .child(
                             view()
                                 .flex_1()
@@ -483,14 +483,25 @@ fn keys(tabs: &Rc<Tabs>) {
     on_key("escape", move |_| dialogs.close());
 }
 
-/// Whether the bar of the window is left free, but for the buttons of the panels at its sides: the
-/// library is named over its flights, and the tabs are over what they show
-pub const FREE_BAR: bool = cfg!(target_os = "macos");
-
-/// How the keys of the settings and of the files to add are written
-const MOD_COMMA: &str = if FREE_BAR { "⌘," } else { "Ctrl+," };
+/// The keys of the files to add
 #[cfg(not(target_arch = "wasm32"))]
-pub const MOD_O: &str = if FREE_BAR { "⌘O" } else { "Ctrl+O" };
+pub const MOD_O: &str = if cfg!(target_os = "macos") {
+    "⌘O"
+} else {
+    "Ctrl+O"
+};
+
+/// The keys of the settings
+fn settings_keys() -> &'static str {
+    #[cfg(not(target_arch = "wasm32"))]
+    let mac = cfg!(target_os = "macos");
+    // The browser may run on any system
+    #[cfg(target_arch = "wasm32")]
+    let mac = web_sys::window()
+        .and_then(|window| window.navigator().platform().ok())
+        .is_some_and(|platform| platform.starts_with("Mac"));
+    if mac { "⌘," } else { "Ctrl+," }
+}
 
 /// The menu of the library: the others, and the settings
 pub fn library_rows(tabs: &Rc<Tabs>) -> Vec<Row> {
@@ -511,7 +522,7 @@ pub fn library_rows(tabs: &Rc<Tabs>) -> Vec<Row> {
     rows.push(Row::act(
         icons::SETTINGS,
         "Settings",
-        MOD_COMMA,
+        settings_keys(),
         move || {
             preferences::open(&set, Page::General);
         },
@@ -519,46 +530,43 @@ pub fn library_rows(tabs: &Rc<Tabs>) -> Vec<Row> {
     rows
 }
 
+/// The bar of the window, left free but for the buttons of the panels at its sides: the library is
+/// named over its flights, and the tabs are over what they show
 fn bar(tabs: &Rc<Tabs>) -> View {
     let listed = tabs.list;
     let side = icon_button(icons::SIDE, "Show the list", move || {
         listed.update(|shown| *shown = !*shown);
     });
-    let start = view()
-        .flex_row()
-        .items_center()
-        .flex_none()
-        .gap(px(8.0))
-        .pl(move || px(title_bar().left.0.max(14.0)));
-    let bar = view()
+    view()
         .flex_row()
         .items_center()
         .h(px(BAR))
         .flex_none()
+        .gap(px(8.0))
         .bg(CHROME)
+        .border_b_1()
+        .border_color(line())
+        .pl(move || px(title_bar().left.0.max(12.0)))
         .pr(move || px(title_bar().right.0))
-        .window_drag(true);
-    let bar = match FREE_BAR {
-        true => bar
-            .border_b_1()
-            .border_color(line())
-            .child(start.child(side))
-            .child(view().flex_1()),
-        false => bar
-            .child(
-                start
-                    .pr(px(8.0))
-                    .style_when(move || listed.get(), |s| s.w(px(width(Edge::Left))))
-                    .child(named(tabs))
-                    .child(view().flex_1())
-                    .child(side),
-            )
-            .child(strip(tabs)),
-    };
-    bar.child(details_button(tabs))
+        .window_drag(true)
+        // The system's buttons are there on a Mac
+        .children((!cfg!(target_os = "macos")).then(brand))
+        .child(side)
+        .child(view().flex_1())
+        .child(details_button(tabs))
 }
 
-/// The tabs, where the bar is left free of them
+fn brand() -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .gap(px(8.0))
+        .child(logo().size(px(20.0)))
+        .child(text("DroneRefly").font_weight(FontWeight::SEMIBOLD))
+}
+
+/// The tabs, over what they show
 fn tab_row(tabs: &Rc<Tabs>) -> View {
     view()
         .flex_row()
@@ -566,39 +574,6 @@ fn tab_row(tabs: &Rc<Tabs>) -> View {
         .flex_none()
         .bg(CHROME)
         .child(strip(tabs))
-}
-
-/// The library, which drops its menu
-fn named(tabs: &Rc<Tabs>) -> View {
-    let (name, state, of) = (tabs.shelf.name, tabs.shelf.state, tabs.clone());
-    view()
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .child(logo().size(px(20.0)))
-        .child(
-            menu_of(
-                text(move || SharedString::from(name.get()))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .number_of_lines(1u32),
-                "Library",
-                false,
-                move || library_rows(&of),
-            )
-            .window_drag(false),
-        )
-        // What happens is told in place of its flights
-        .child(
-            view()
-                .size(px(7.0))
-                .flex_none()
-                .rounded(px(3.5))
-                .bg(look::WARNING)
-                .style_when(
-                    move || !matches!(state.get(), State::Closed(_)),
-                    |s| s.hidden(),
-                ),
-        )
 }
 
 /// The overview and the flights open, then what goes on

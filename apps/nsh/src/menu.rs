@@ -94,7 +94,7 @@ pub fn menu(
 }
 
 /// The same, its name already drawn
-pub fn menu_of(
+fn menu_of(
     name: Text,
     label: &'static str,
     stays: bool,
