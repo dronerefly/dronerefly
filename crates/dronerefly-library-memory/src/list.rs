@@ -51,6 +51,10 @@ impl Filter<'_> {
                 || aircraft.is_some_and(|serial| any(&query.aircraft, serial)))
             && (query.batteries.is_empty()
                 || batteries.iter().any(|serial| any(&query.batteries, serial)))
+            && (query.colors.is_empty()
+                || row.color.as_ref().is_some_and(|color| {
+                    query.colors.iter().any(|one| one.eq_ignore_ascii_case(color))
+                }))
             // Nobody else adds here
             && query.people.is_empty()
             && (query.from)

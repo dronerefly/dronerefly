@@ -531,6 +531,12 @@ pub async fn only_what_is_edited_changes(library: &dyn Library) {
     assert_eq!((other.name, other.notes), (None, None));
     assert_eq!(other.color.as_deref(), Some("#ff0000"));
     assert_eq!(other.tags, ["boat", "sea"]);
+    let colored = |color: &str| Query {
+        colors: vec![color.into(), "#000000".into()],
+        ..Query::default()
+    };
+    assert_eq!(search(library, &colored("#FF0000")).await.len(), 2);
+    assert!(search(library, &colored("#ff0001")).await.is_empty());
 
     // An empty field is cleared, and no longer found
     library.edit(id, &name("")).await.unwrap();

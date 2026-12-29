@@ -200,6 +200,7 @@ impl Params {
             tags,
             aircraft,
             batteries,
+            colors,
             people,
             from,
             to,
@@ -213,6 +214,7 @@ impl Params {
             ("tag", tags),
             ("aircraft", aircraft),
             ("battery", batteries),
+            ("color", colors),
             ("added_by", people),
         ];
         for (name, values) in lists {
@@ -293,6 +295,7 @@ impl Asked {
             tags: self.all("tag"),
             aircraft: self.all("aircraft"),
             batteries: self.all("battery"),
+            colors: self.all("color"),
             people: self.all("added_by"),
             from: self.read("from", |at| at.parse().ok())?,
             to: self.read("to", |at| at.parse().ok())?,
@@ -482,6 +485,7 @@ mod tests {
             tags: vec!["client a".into(), "été,hiver".into()],
             aircraft: vec!["1581F".into(), "".into()],
             batteries: vec!["4ERPL".into()],
+            colors: vec!["#e5484d".into()],
             people: vec!["Chloé B.".into()],
             from: "2026-12-01T10:12:00.123Z".parse().ok(),
             to: "2026-12-02T00:00:00Z".parse().ok(),

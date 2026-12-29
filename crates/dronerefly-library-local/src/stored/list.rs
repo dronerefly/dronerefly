@@ -69,6 +69,15 @@ impl Condition {
                     WHERE serial IN (SELECT value FROM json_each({serials})))"
             ));
         }
+        if !query.colors.is_empty() {
+            let colors: Vec<_> = (query.colors.iter())
+                .map(|color| color.to_ascii_lowercase())
+                .collect();
+            let colors = c.bind(list(&colors));
+            c.and(&format!(
+                "f.color IN (SELECT value FROM json_each({colors}))"
+            ));
+        }
         if !query.people.is_empty() {
             let people = c.bind(list(&query.people));
             c.and(&format!(

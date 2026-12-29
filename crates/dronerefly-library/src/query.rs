@@ -14,6 +14,8 @@ pub struct Query {
     pub aircraft: Vec<String>,
     /// Any of them, by serial
     pub batteries: Vec<String>,
+    /// Any of them, as `#rrggbb`
+    pub colors: Vec<String>,
     /// Added by any of them, by name
     pub people: Vec<String>,
     /// Started at this time or later
