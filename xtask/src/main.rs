@@ -45,6 +45,7 @@ const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly", Layer::App),
     ("dronerefly-flight-views", Layer::Widget),
     ("dronerefly-app", Layer::App),
+    ("dronerefly-nsh", Layer::App),
     ("dronerefly-server", Layer::App),
     ("dronerefly-flight-log-js", Layer::App),
     ("dronerefly-flight-views-js", Layer::App),
@@ -71,11 +72,12 @@ const WASM: &[&str] = &[
     "dronerefly-map-wgpu",
     "dronerefly-flight-views",
     "dronerefly-app",
+    "dronerefly-nsh",
 ];
 
 /// UI frameworks, with their windows, their input and their widgets, matched by prefix: only
 /// the widgets and the apps may use them
-const FRAMEWORK: &[&str] = &["egui", "eframe", "winit", "walkers"];
+const FRAMEWORK: &[&str] = &["egui", "eframe", "nsh-", "winit", "walkers"];
 
 /// What a UI framework draws with, usable without it, matched by prefix: the renderers may use
 /// it too

@@ -1,0 +1,172 @@
+//! The map's platform in the app: its tiles from their servers, its work off the engine's thread
+//! where there are threads, and a frame when something came.
+
+use std::sync::{Arc, Mutex};
+use std::task::{Poll, Waker};
+use std::time::Duration;
+
+use dronerefly_map::platform::{Failure, Fetching, Platform, Work};
+
+/// Asks for a frame of the map: rung from any thread, heard on the engine's
+#[derive(Default)]
+pub struct Bell(Mutex<Rung>);
+
+#[derive(Default)]
+struct Rung {
+    /// The soonest frame asked for since the last one heard
+    after: Option<Duration>,
+    listener: Option<Waker>,
+}
+
+impl Bell {
+    pub fn ring(&self, after: Duration) {
+        let mut rung = self.0.lock().unwrap();
+        rung.after = Some(rung.after.map_or(after, |before| before.min(after)));
+        if let Some(listener) = rung.listener.take() {
+            listener.wake();
+        }
+    }
+
+    /// Waits until it is rung: how long to wait then before the frame
+    pub async fn heard(&self) -> Duration {
+        std::future::poll_fn(|cx| {
+            let mut rung = self.0.lock().unwrap();
+            match rung.after.take() {
+                Some(after) => Poll::Ready(after),
+                None => {
+                    rung.listener = Some(cx.waker().clone());
+                    Poll::Pending
+                }
+            }
+        })
+        .await
+    }
+}
+
+/// The app as the map's platform
+pub struct Host(Arc<Bell>);
+
+impl Host {
+    pub fn shared(bell: Arc<Bell>) -> Arc<dyn Platform> {
+        Arc::new(Host(bell))
+    }
+}
+
+impl Platform for Host {
+    fn fetch(&self, url: String) -> Fetching {
+        Box::pin(get(url))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn spawn(&self, work: Work) {
+        workers::run(work);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn spawn(&self, work: Work) {
+        wasm_bindgen_futures::spawn_local(work);
+    }
+
+    fn wake(&self, after: Duration) {
+        self.0.ring(after);
+    }
+}
+
+/// The threads of the map's work, each on one piece of it at a time
+#[cfg(not(target_arch = "wasm32"))]
+mod workers {
+    use std::sync::{Arc, LazyLock, Mutex, mpsc};
+
+    use dronerefly_map::platform::{PARALLEL, Work};
+
+    static QUEUE: LazyLock<mpsc::Sender<Work>> = LazyLock::new(|| {
+        let (sender, receiver) = mpsc::channel::<Work>();
+        let receiver = Arc::new(Mutex::new(receiver));
+        for _ in 0..PARALLEL {
+            let receiver = receiver.clone();
+            std::thread::spawn(move || {
+                loop {
+                    let work = receiver.lock().unwrap().recv();
+                    match work {
+                        Ok(work) => pollster::block_on(work),
+                        Err(_) => return,
+                    }
+                }
+            });
+        }
+        sender
+    });
+
+    pub fn run(work: Work) {
+        // The threads never end, so there is always one to take it
+        let _ = QUEUE.send(work);
+    }
+}
+
+/// What came of a request, by its status
+#[cfg_attr(test, allow(dead_code, reason = "the tests reach no server"))]
+fn outcome(status: u16, body: Vec<u8>) -> Result<Vec<u8>, Failure> {
+    match status {
+        204 | 404 | 410 => Err(Failure::Missing),
+        200..=299 => Ok(body),
+        _ => Err(Failure::Failed(format!("status {status}"))),
+    }
+}
+
+/// The tests reach no server
+#[cfg(test)]
+async fn get(_url: String) -> Result<Vec<u8>, Failure> {
+    Err(Failure::Missing)
+}
+
+#[cfg(all(target_arch = "wasm32", not(test)))]
+async fn get(url: String) -> Result<Vec<u8>, Failure> {
+    match ehttp::fetch_async(ehttp::Request::get(url)).await {
+        Ok(response) => outcome(response.status, response.bytes),
+        Err(error) => Err(Failure::Failed(error)),
+    }
+}
+
+/// Through one agent for all, which keeps its connections open
+#[cfg(all(not(target_arch = "wasm32"), not(test)))]
+async fn get(url: String) -> Result<Vec<u8>, Failure> {
+    static AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(30)))
+            .http_status_as_error(false)
+            .max_idle_connections_per_host(dronerefly_map::platform::PARALLEL)
+            .build()
+            .into()
+    });
+    let failed = |error: ureq::Error| Failure::Failed(error.to_string());
+    let mut response = AGENT.get(&url).call().map_err(failed)?;
+    let status = response.status().as_u16();
+    let body = response
+        .body_mut()
+        .with_config()
+        .limit(64 << 20)
+        .read_to_vec()
+        .map_err(failed)?;
+    outcome(status, body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bell_rung_twice_is_heard_once_for_the_soonest() {
+        let bell = Bell::default();
+        bell.ring(Duration::from_secs(2));
+        bell.ring(Duration::ZERO);
+        assert_eq!(pollster::block_on(bell.heard()), Duration::ZERO);
+        assert_eq!(bell.0.lock().unwrap().after, None);
+    }
+
+    #[test]
+    fn a_missing_tile_is_no_failure_to_try_again() {
+        assert_eq!(outcome(404, Vec::new()), Err(Failure::Missing));
+        assert_eq!(outcome(200, vec![1]), Ok(vec![1]));
+        assert!(matches!(outcome(500, Vec::new()), Err(Failure::Failed(_))));
+    }
+}

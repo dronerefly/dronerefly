@@ -1,0 +1,50 @@
+[package]
+name = "dronerefly-nsh"
+version = "0.1.0"
+description = "DroneRefly's next app, on NSH: native views on each platform, HTML in the browser"
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+# As NSH
+edition = "2024"
+rust-version = "1.97"
+publish = false
+
+[[bin]]
+name = "dronerefly-nsh"
+path = "src/main.rs"
+
+[dependencies]
+dronerefly-flight-map.workspace = true
+dronerefly-format = { workspace = true, features = ["read"] }
+dronerefly-map.workspace = true
+dronerefly-map-text.workspace = true
+dronerefly-map-wgpu.workspace = true
+dronerefly-model.workspace = true
+dronerefly-session.workspace = true
+# Every crate of NSH at one version: before its 1.0, any release may change what we use
+nsh-base = { version = "=0.11.1", default-features = false }
+nsh-core = "=0.11.1"
+nsh-gpu = "=0.11.1"
+web-time.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster.workspace = true
+ureq.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+ehttp.workspace = true
+wasm-bindgen-futures.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos = { version = "=0.11.1", default-features = false, features = ["svg"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nsh-platform-linux = { version = "=0.11.1", default-features = false, features = ["svg"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+nsh-platform-windows = { version = "=0.11.1", default-features = false, features = ["svg"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nsh-engine = { version = "=0.11.1", default-features = false }
+nsh-testing = "=0.11.1"
