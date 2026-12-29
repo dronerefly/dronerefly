@@ -3,6 +3,7 @@
 mod app;
 #[cfg(target_arch = "wasm32")]
 mod decoder;
+mod equipment;
 mod export;
 mod flight;
 mod flights;

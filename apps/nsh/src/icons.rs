@@ -31,7 +31,6 @@ pub const LOG: &str = "M4 2.500h5l3 3v8H4ZM9 2.500v3h3M6 8.500h4M6 11h4";
 pub const MAP: &str = "M2.5 4L6 2.5L10 4l3.5-1.5V12L10 13.5L6 12l-3.5 1.5zM6 2.5V12M10 4v9.5";
 pub const MINUS: &str = "M3.5 8h9";
 pub const MODE: &str = "M2.5 5h8l3 3l-3 3h-8z";
-pub const MORE: &str = "M3.5 8h.01M8 8h.01M12.5 8h.01";
 pub const NEXT: &str = "M4 4v8l5.5-4zM12 4v8";
 pub const OVERVIEW: &str = "M2.5 2.5H7V7H2.5zM9 2.5h4.5V7H9zM2.5 9H7v4.5H2.5zM9 9h4.5v4.5H9z";
 pub const PATH: &str = "M4 13.500a1.700 1.700 0 1 0 0-3.400 1.700 1.700 0 0 0 0 3.400M12 5.900a1.700 1.700 0 1 0 0-3.400 1.700 1.700 0 0 0 0 3.400M5.700 11.800H10a2 2 0 0 0 0-4H6a1.800 1.800 0 0 1 0-3.600h4.300";

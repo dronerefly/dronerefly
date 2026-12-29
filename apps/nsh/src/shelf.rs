@@ -11,7 +11,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use dronerefly_library::{
-    Edit, FlightRow, FlightState, Library, LibraryError, MAX_PAGE, Page, Query, Stats, TagCount,
+    Edit, Equipment, EquipmentKind, FlightRow, FlightState, Library, LibraryError, MAX_PAGE, Page,
+    Query, Stats, TagCount,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use dronerefly_library_local::LocalLibrary;
@@ -68,6 +69,10 @@ pub struct Shelf {
     pub tag: Signal<Option<String>>,
     /// Whether names, colors, tags and notes can be written
     pub edits: Signal<bool>,
+    /// The aircraft and the batteries of the flights
+    pub equipment: Signal<Rc<Vec<Equipment>>>,
+    /// Whether they can be named
+    pub names: Signal<bool>,
     /// Of all the flights
     pub stats: Signal<Rc<Stats>>,
     /// Flights in the trash
@@ -102,6 +107,8 @@ struct Looked {
     name: String,
     has_trash: bool,
     edits: bool,
+    names: bool,
+    equipment: Vec<Equipment>,
     tags: Vec<TagCount>,
     found: Vec<FlightRow>,
     stats: Stats,
@@ -135,7 +142,13 @@ async fn look(library: Arc<dyn Library>, query: Query) -> Result<Looked, Library
         true => library.tags().await?,
         false => Vec::new(),
     };
+    let equipment = match info.has.equipment {
+        true => library.equipment().await?,
+        false => Vec::new(),
+    };
     Ok(Looked {
+        names: info.can.edit && info.has.equipment,
+        equipment,
         name: info.name,
         edits: info.can.edit,
         tags,
@@ -165,6 +178,8 @@ impl Shelf {
             tags: signal(Rc::default()),
             tag: signal(None),
             edits: signal(false),
+            equipment: signal(Rc::default()),
+            names: signal(false),
             stats: signal(Rc::default()),
             trashed: signal(0),
             has_trash: signal(false),
@@ -213,6 +228,8 @@ impl Shelf {
             self.trashed.set(0);
             self.waiting.set(0);
             self.edits.set(false);
+            self.equipment.set(Rc::default());
+            self.names.set(false);
         });
         self.trash_asked.set(false);
     }
@@ -478,6 +495,8 @@ impl Shelf {
                     self.rows.set(Rc::new(rows));
                     self.tags.set(Rc::new(looked.tags));
                     self.edits.set(looked.edits);
+                    self.equipment.set(Rc::new(looked.equipment));
+                    self.names.set(looked.names);
                     self.stats.set(Rc::new(looked.stats));
                     self.trashed.set(looked.trashed);
                     self.has_trash.set(looked.has_trash);
@@ -506,6 +525,44 @@ impl Shelf {
     pub fn show_trash(self: &Rc<Self>, trash: bool) {
         self.trash_asked.set(trash);
         self.refresh();
+    }
+
+    /// Names an aircraft or a battery, for all its flights; an empty name takes it off
+    pub fn name_equipment(
+        self: &Rc<Self>,
+        held: &Held,
+        kind: EquipmentKind,
+        serial: String,
+        name: String,
+        failed: impl FnOnce(String) + 'static,
+    ) {
+        let (shelf, held) = (self.clone(), held.clone());
+        let name = Some(name).filter(|name| !name.is_empty());
+        if self.shows(&held) {
+            // Shown at once, and as it is kept after
+            self.equipment.update(|all| {
+                let mut all = Rc::make_mut(all).iter_mut();
+                if let Some(one) = all.find(|one| one.kind == kind && one.serial == serial) {
+                    one.name.clone_from(&name);
+                }
+            });
+        }
+        self.spawn(async move {
+            let named = match held.library() {
+                Ok(library) => {
+                    let name = async move {
+                        let named = library.name_equipment(kind, &serial, name.as_deref());
+                        named.await
+                    };
+                    work(name).await
+                }
+                Err(error) => Err(error),
+            };
+            if let Err(error) = named {
+                failed(told(&error));
+            }
+            shelf.refresh();
+        });
     }
 
     /// Changes a flight, then shows it so; `failed` is told why it wasn't

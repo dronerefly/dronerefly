@@ -5,24 +5,25 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use dronerefly_flight_display::details::shown_serial;
 use dronerefly_flight_display::format::clock;
-use dronerefly_library::{Edit, Fields, FlightState, TagEdit};
+use dronerefly_library::{Edit, Equipment, EquipmentKind, Fields, FlightState, TagEdit};
 use dronerefly_model::Quantity;
 use nsh_core::element::input;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
+use crate::equipment;
 use crate::export;
 use crate::flights::{Entry, distance, measure, waiting};
 use crate::icons::{self, icon};
-use crate::list::{actions, mark};
-use crate::look::{
-    self, Clicked, FONT, INK, RADIUS, SUNKEN, WARNING, icon_button, line, mono, small,
-};
-use crate::menu::{button, check, floating, menu_at};
+use crate::in_place::in_place;
+use crate::list::mark;
+use crate::look::{self, Clicked, FONT, INK, RADIUS, SUNKEN, WARNING, line, mono, small};
+use crate::menu::{button, check, floating};
+use crate::opening::More;
 use crate::settings::{hides_serials, units};
 use crate::shelf::Change;
+use crate::slide::{Edge, width};
 
 /// A note is kept once nothing was typed for that long, or when it is left
 const PAUSE: Duration = Duration::from_millis(800);
@@ -103,27 +104,41 @@ fn about(tabs: &Rc<Tabs>, told: Told, ours: bool) -> View {
             .unwrap_or_default()
     };
     let edits = ours && tabs.shelf.edits.get();
-    let title = text(move || SharedString::from(of(|entry| entry.title.to_string())))
-        .text_size(px(15.0))
-        .line_height(px(20.0))
-        .font_weight(FontWeight::SEMIBOLD);
-    let mut name = view()
-        .mx(px(-6.0))
-        .px(px(6.0))
-        .py(px(2.0))
-        .rounded(px(RADIUS))
-        .child(title);
-    if edits {
-        let renamed = tabs.clone();
-        name = name
-            .label("Rename this flight")
-            .hover(|s| s.bg(look::hover()))
-            .on_click(move || {
-                if let Some((entry, _)) = told.get_untracked() {
-                    renamed.rename(&entry);
+    let (equipment, names) = (tabs.shelf.equipment, tabs.shelf.names);
+    let title = move || {
+        text(move || SharedString::from(of(|entry| entry.title.to_string())))
+            .text_size(px(15.0))
+            .line_height(px(20.0))
+            .font_weight(FontWeight::SEMIBOLD)
+    };
+    let name = match edits {
+        false => title().into_element(),
+        true => {
+            let (tabs, typing) = (tabs.clone(), signal(false));
+            dynamic(move || {
+                if !typing.get() {
+                    return renamable("Rename this flight", typing)
+                        .mx(px(-6.0))
+                        .child(title())
+                        .into_element();
                 }
-            });
-    }
+                let tabs = tabs.clone();
+                let now = untracked(|| of(|entry| entry.title.to_string()));
+                in_place(&now, move |name| {
+                    if let (Some(name), Some(entry)) = (name, entry_of(told)) {
+                        tabs.name(&entry, name);
+                    }
+                    typing.set(false);
+                })
+                .mx(px(-6.0))
+                .h(px(24.0))
+                .text_size(px(15.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .into_element()
+            })
+            .into_element()
+        }
+    };
     let when = move || of(flown);
     let place = move || {
         of(|entry| {
@@ -161,7 +176,10 @@ fn about(tabs: &Rc<Tabs>, told: Told, ours: bool) -> View {
     let of = entry.clone();
     content = content
         .child(match entry.row.state {
-            FlightState::Ready => dynamic(move || figures(&of)).into_element(),
+            FlightState::Ready => {
+                let columns = computed(|| if width(Edge::Right) < 250.0 { 2 } else { 3 });
+                dynamic(move || figures(&of, columns.get())).into_element()
+            }
             state => dynamic(move || {
                 let says = match state {
                     FlightState::Waiting => format!("Encrypted by DJI. {}.", waiting().0),
@@ -172,15 +190,28 @@ fn about(tabs: &Rc<Tabs>, told: Told, ours: bool) -> View {
             .into_element(),
         })
         .child(dynamic({
-            let entry = entry.clone();
-            move || facts(&entry)
+            let (tabs, entry) = (tabs.clone(), entry.clone());
+            // The same after another look at the library: a name may be typed
+            let all = computed(move || equipment.get());
+            move || facts(&tabs, &entry, &all.get(), ours && names.get())
         }));
     view()
         .flex_1()
         .min_h(px(0.0))
         .child(picture(&entry))
         .child(scroll().flex_1().child(content))
-        .child(foot(tabs, told, ours))
+        .child(foot(tabs, told))
+}
+
+/// A name that a press lets the user change where it is
+fn renamable(label: &'static str, typing: Signal<bool>) -> View {
+    view()
+        .px(px(6.0))
+        .py(px(2.0))
+        .rounded(px(RADIUS))
+        .hover(|s| s.bg(look::hover()))
+        .label(label)
+        .on_click(move || typing.set(true))
 }
 
 fn entry_of(told: Told) -> Option<Rc<Entry>> {
@@ -371,7 +402,7 @@ fn tags(tabs: &Rc<Tabs>, told: Told, edits: bool) -> View {
             .align(Align::Start)
             .offset(px(4.0))
             .on_press_outside(move |_: &Point<Points>| adding.set(false))
-            .child(finder(&tabs, told, given))
+            .child(finder(&tabs, told, given, adding))
     }))
 }
 
@@ -392,7 +423,8 @@ fn fitting(typed: &str, known: &[String]) -> (Vec<String>, Option<String>) {
 }
 
 /// One field finds a tag or creates it
-fn finder(tabs: &Rc<Tabs>, told: Told, given: Memo<Vec<String>>) -> View {
+fn finder(tabs: &Rc<Tabs>, told: Told, given: Memo<Vec<String>>, adding: Signal<bool>) -> View {
+    on_key("escape", move |_| adding.set(false));
     let typed = signal(String::new());
     let all = tabs.shelf.tags;
     let known = computed(move || {
@@ -410,18 +442,30 @@ fn finder(tabs: &Rc<Tabs>, told: Told, given: Memo<Vec<String>>) -> View {
         tag(&of, told, name, !on);
         typed.set(String::new());
     });
-    let entered = toggle.clone();
+    let entered = tabs.clone();
     let field = input()
         .value(move || typed.get())
         .on_change(move |text: &str| typed.set(text.to_owned()))
         .on_submit(move |_: &str| {
             let (fit, new) = fit.get_untracked();
-            let typed = typed.with_untracked(|typed| !typed.trim().is_empty());
+            let is_typed = typed.with_untracked(|typed| !typed.trim().is_empty());
+            // Without a name, there is no other to give
+            if !is_typed {
+                return adding.set(false);
+            }
             // An exact name, else the new one that is typed
-            if let Some(tag) = new.or_else(|| fit.into_iter().next().filter(|_| typed)) {
-                entered(tag);
+            if let Some(name) = new.or_else(|| fit.into_iter().next()) {
+                tag(&entered, told, name, true);
+            }
+            typed.set(String::new());
+        })
+        .on_key_press(move |key: &str| {
+            if key == "Escape" {
+                adding.set(false);
             }
         })
+        // For the next one
+        .submit_behavior(SubmitBehavior::Submit)
         .auto_focus(true)
         .placeholder("Find or create a tag")
         .placeholder_color(move || color(look::ink_3()))
@@ -543,7 +587,7 @@ fn section() -> View {
         .border_color(line())
 }
 
-fn figures(entry: &Entry) -> View {
+fn figures(entry: &Entry, columns: usize) -> View {
     let (row, units) = (&entry.row, units());
     let far = |meters: Option<f64>| meters.map(|meters| distance(meters, units));
     let measured = |value: Option<f64>, of, precision| Some(measure(value?, of, precision, units));
@@ -557,61 +601,144 @@ fn figures(entry: &Entry) -> View {
         ("Photos", counted(row.photos)),
         ("Videos", counted(row.videos)),
     ];
-    let cells = figures.into_iter().filter_map(|(name, value)| {
+    let cells = figures.into_iter().filter_map(move |(name, value)| {
         let value = mono(value?)
             .text_size(px(14.0))
             .line_height(px(20.0))
             .font_weight(FontWeight::MEDIUM);
         Some(
             view()
-                .w(relative(1.0 / 3.0))
+                .flex_1()
+                .min_w(px(0.0))
                 .pb(px(10.0))
                 .child(value)
                 .child(small(name)),
         )
     });
-    section()
-        .pb(px(0.0))
-        .flex_row()
-        .flex_wrap()
-        .children(cells.collect::<Vec<_>>())
+    let mut cells = cells.peekable();
+    let mut rows = Vec::new();
+    // Rows of as many cells, which share the width to the point: none goes to the next line as
+    // the panel is pulled
+    while cells.peek().is_some() {
+        let mut row: Vec<View> = cells.by_ref().take(columns).collect();
+        row.resize_with(columns, || view().flex_1());
+        rows.push(view().flex_row().gap(px(8.0)).children(row));
+    }
+    section().children(rows)
 }
 
-fn facts(entry: &Entry) -> View {
-    let row = &entry.row;
-    let battery = row.batteries.first().and_then(|battery| {
-        let serial = shown_serial(battery.serial.as_deref(), hides_serials());
-        let cycles = battery.cycles.map(|cycles| format!("{cycles} cycles"));
-        let known: Vec<String> = serial.into_iter().chain(cycles).collect();
-        (!known.is_empty()).then(|| known.join(", "))
-    });
+/// A line of the panel: what it is about, then what is known
+fn fact(name: &'static str, value: impl IntoElement) -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(14.0))
+        .min_h(px(22.0))
+        .child(text(name).flex_none().text_color(look::ink_2()))
+        .child(value)
+}
+
+fn known(value: String) -> Text {
+    text(value).flex_1().text_right().number_of_lines(1u32)
+}
+
+fn facts(tabs: &Rc<Tabs>, entry: &Rc<Entry>, all: &[Equipment], names: bool) -> View {
+    let (row, hidden) = (&entry.row, hides_serials());
+    let mut lines = Vec::new();
+    let mut named = |what, kind, serial: Option<&String>, shown: Option<String>, more| {
+        let Some(shown) = [shown, more]
+            .into_iter()
+            .flatten()
+            .reduce(|name, more| format!("{name}, {more}"))
+        else {
+            return;
+        };
+        // Known by its serial, which some logs leave out
+        let line = match serial.filter(|_| names) {
+            Some(serial) => {
+                let own = equipment::find(all, kind, serial).and_then(|one| one.name.clone());
+                nameable(tabs, entry, kind, serial, shown, own.unwrap_or_default())
+            }
+            None => known(shown).into_element(),
+        };
+        lines.push(fact(what, line));
+    };
+    let (kind, model) = (EquipmentKind::Aircraft, row.aircraft.model.as_deref());
+    let serial = row.aircraft.serial.as_ref();
+    let name = equipment::called(all, kind, serial.map(String::as_str), model, hidden);
+    // Beside the name the user gave, the model
+    let more = model.filter(|model| name.as_ref().is_some_and(|name| !name.starts_with(model)));
+    let more = more.map(str::to_owned);
+    named("Aircraft", kind, serial, name, more);
+    for battery in &row.batteries {
+        let (kind, serial) = (EquipmentKind::Battery, battery.serial.as_ref());
+        let name = equipment::called(all, kind, serial.map(String::as_str), None, hidden);
+        let cycles = battery.cycles.map(|cycles| match cycles {
+            1 => "1 cycle".to_owned(),
+            cycles => format!("{cycles} cycles"),
+        });
+        named("Battery", kind, serial, name, cycles);
+    }
     let warnings = row.warnings.filter(|count| *count > 0);
-    let facts = [
-        ("Battery", battery),
+    let others = [
         ("Alerts", warnings.map(|count| count.to_string())),
         ("File", row.files.first().and_then(|file| file.name.clone())),
     ];
-    let lines: Vec<View> = facts
-        .into_iter()
-        .filter_map(|(name, value)| {
-            Some(
-                view()
-                    .flex_row()
-                    .gap(px(14.0))
-                    .py(px(2.0))
-                    .child(text(name).flex_none().text_color(look::ink_2()))
-                    .child(text(value?).flex_1().text_right().number_of_lines(1u32)),
-            )
-        })
-        .collect();
+    let others = others.into_iter();
+    lines.extend(others.filter_map(|(name, value)| Some(fact(name, known(value?)))));
     match lines.is_empty() {
         true => view(),
         false => section().mt(px(4.0)).children(lines),
     }
 }
 
+/// An aircraft or a battery, whose name a press changes for all its flights
+fn nameable(
+    tabs: &Rc<Tabs>,
+    entry: &Rc<Entry>,
+    kind: EquipmentKind,
+    serial: &str,
+    shown: String,
+    own: String,
+) -> AnyElement {
+    let (label, hint) = match kind {
+        EquipmentKind::Aircraft => ("Name this aircraft", "Aircraft name"),
+        EquipmentKind::Battery => ("Name this battery", "Battery name"),
+    };
+    let (tabs, entry, serial) = (tabs.clone(), entry.clone(), serial.to_owned());
+    let typing = signal(false);
+    dynamic(move || {
+        if !typing.get() {
+            return renamable(label, typing)
+                .flex_1()
+                .min_w(px(0.0))
+                .mr(px(-6.0))
+                .child(text(shown.clone()).text_right().number_of_lines(1u32))
+                .into_element();
+        }
+        let (tabs, entry, serial) = (tabs.clone(), entry.clone(), serial.clone());
+        in_place(&own, move |name| {
+            typing.set(false);
+            if let (Some(name), Some(home)) = (name, &entry.home) {
+                let told = tabs.clone();
+                let failed = move |why| told.opening.say(why, More::Nothing);
+                tabs.shelf
+                    .name_equipment(home, kind, serial.clone(), name, failed);
+            }
+        })
+        .placeholder(hint)
+        .placeholder_color(move || color(look::ink_3()))
+        .flex_1()
+        .min_w(px(0.0))
+        .mr(px(-6.0))
+        .h(px(22.0))
+        .into_element()
+    })
+    .into_element()
+}
+
 /// What can be done to it
-fn foot(tabs: &Rc<Tabs>, told: Told, ours: bool) -> View {
+fn foot(tabs: &Rc<Tabs>, told: Told) -> View {
     let (shown, picked) = (tabs.shown, tabs.picked);
     let opened = tabs.clone();
     let open = button("Open", true, move || {
@@ -638,22 +765,7 @@ fn foot(tabs: &Rc<Tabs>, told: Told, ours: bool) -> View {
         }
     })
     .style_when(move || shown.get() == picked.get(), |s| s.flex_1());
-    let foot = foot.child(export);
-    if !ours {
-        return foot;
-    }
-    let asked = signal(None);
-    let acted = tabs.clone();
-    foot.child(icon_button(
-        icons::MORE,
-        "More",
-        move |press: &PressEvent| {
-            if let Some(entry) = entry_of(told) {
-                asked.set(Some((entry, press.page_position)));
-            }
-        },
-    ))
-    .child(menu_at(asked, move |entry| actions(&acted, entry)))
+    foot.child(export)
 }
 
 #[cfg(test)]

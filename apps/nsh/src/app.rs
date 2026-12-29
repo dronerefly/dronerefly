@@ -145,37 +145,40 @@ impl Tabs {
             .with_untracked(|open| open.iter().any(|tab| tab.entry.id == id))
     }
 
-    /// Asks for the name of a flight. An empty one gives back that of its log.
+    /// Asks for the name of a flight
     pub fn rename(self: &Rc<Self>, entry: &Rc<Entry>) {
-        let (tabs, entry) = (self.clone(), entry.clone());
-        let title = entry.title.to_string();
+        let (tabs, of) = (self.clone(), entry.clone());
         self.dialogs
-            .ask_name("Rename the flight", &title, move |name| {
-                let renamed = Entry::new(
-                    entry.id,
-                    FlightRow {
-                        name: Some(name.clone()).filter(|name| !name.is_empty()),
-                        ..entry.row.clone()
-                    },
-                );
-                let (tabs, id) = (tabs.clone(), entry.id);
-                let change = Change::Edit(Edit {
-                    set: Fields {
-                        name: Some(name),
-                        ..Fields::default()
-                    },
-                    ..Edit::default()
-                });
-                tabs.shelf
-                    .clone()
-                    .change(&entry, change, move |changed| match changed {
-                        Ok(()) => tabs.open.with_untracked(|open| {
-                            if let Some(tab) = open.iter().find(|tab| tab.entry.id == id) {
-                                tab.title.set(renamed.title);
-                            }
-                        }),
-                        Err(why) => tabs.opening.say(why, More::Nothing),
-                    });
+            .ask_name("Rename the flight", &entry.title, move |name| {
+                tabs.name(&of, name);
+            });
+    }
+
+    /// Names a flight. An empty name gives back that of its log.
+    pub fn name(self: &Rc<Self>, entry: &Rc<Entry>, name: String) {
+        let renamed = Entry::new(
+            entry.id,
+            FlightRow {
+                name: Some(name.clone()).filter(|name| !name.is_empty()),
+                ..entry.row.clone()
+            },
+        );
+        let (tabs, id) = (self.clone(), entry.id);
+        let change = Change::Edit(Edit {
+            set: Fields {
+                name: Some(name),
+                ..Fields::default()
+            },
+            ..Edit::default()
+        });
+        self.shelf
+            .change(entry, change, move |changed| match changed {
+                Ok(()) => tabs.open.with_untracked(|open| {
+                    if let Some(tab) = open.iter().find(|tab| tab.entry.id == id) {
+                        tab.title.set(renamed.title);
+                    }
+                }),
+                Err(why) => tabs.opening.say(why, More::Nothing),
             });
     }
 
@@ -1176,6 +1179,59 @@ mod tests {
         app.wait_for("Windy over the bay").unwrap();
         app.press("id:info >> label:Open").unwrap();
         app.wait_for("Flight states").unwrap();
+    }
+
+    #[test]
+    fn a_flight_its_aircraft_and_its_battery_are_named_in_the_panel() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v11_spark.txt"]);
+        app.wait_for("text:v11_spark >> nth=1").unwrap();
+        app.press("label:Show the details").unwrap();
+        for (what, name, shown) in [
+            ("label:Rename this flight", "Over the bay", "Over the bay"),
+            ("label:Name this aircraft", "Old one", "Old one, Spark"),
+            ("label:Name this battery", "Third", "Third, 3 cycles"),
+        ] {
+            app.press(what).unwrap();
+            app.type_text("id:in-place", name).unwrap();
+            app.press_key("enter").unwrap();
+            app.wait_for_gone("id:in-place", WAIT).unwrap();
+            app.wait_for(&format!("id:info >> {shown}")).unwrap();
+        }
+        // Escape leaves it as it was
+        app.press("label:Name this aircraft").unwrap();
+        app.type_text("id:in-place", "Not this").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:in-place", WAIT).unwrap();
+        app.wait_for("id:info >> Old one, Spark").unwrap();
+        drop(app);
+
+        let mut app = start(Some(data.path()));
+        app.wait_for("1 flight").unwrap();
+        app.press("id:list >> label:Over the bay").unwrap();
+        app.wait_for("id:info >> Old one, Spark").unwrap();
+        app.wait_for("id:info >> Third, 3 cycles").unwrap();
+    }
+
+    #[test]
+    fn tags_are_typed_one_after_the_other() {
+        let mut app = start(None);
+        add(&mut app, &["v11_spark.txt"]);
+        app.wait_for("text:v11_spark >> nth=1").unwrap();
+        app.press("label:Show the details").unwrap();
+        app.press("label:Add a tag").unwrap();
+        app.wait_for("id:tag").unwrap();
+        // The field keeps the keyboard
+        for (typed, tag) in [("sea", "sea"), ("wind", "wind"), ("SEA", "sea")] {
+            app.type_text("id:tag", typed).unwrap();
+            app.press_key("enter").unwrap();
+            app.wait_for(&format!("label:Remove {tag}")).unwrap();
+        }
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:tag", WAIT).unwrap();
+        app.wait_for("label:Remove wind").unwrap();
     }
 
     #[test]
