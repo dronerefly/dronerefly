@@ -20,7 +20,7 @@ use crate::info::{info, told as told_about};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::libraries::{self, Libraries};
 use crate::list::{self, list, mark};
-use crate::look::{self, CHROME, CONTENT, FONT, INK, icon_button, line};
+use crate::look::{self, CHROME, CONTENT, Clicked, FONT, INK, icon_button, line};
 use crate::menu::{Dialogs, Row, button, menu_of};
 use crate::opening::{self, More, Opening};
 use crate::preferences::{self, Page};
@@ -543,7 +543,7 @@ fn bar(tabs: &Rc<Tabs>) -> View {
         .window_drag(false)
         .style_when(move || shown.get().is_none(), |s| s.bg(CONTENT))
         .hover(|s| s.bg(look::hover()))
-        .on_press(move || all.show(None))
+        .on_click(move || all.show(None))
         .child(
             icon(icons::OVERVIEW)
                 .size(px(16.0))
@@ -625,7 +625,7 @@ fn tab(tabs: &Rc<Tabs>, opened: &Rc<Opened>) -> View {
         .window_drag(false)
         .hover(|s| s.bg(look::hover()))
         .style_when(move || shown.get() == Some(id), |s| s.bg(CONTENT))
-        .on_press(move || picked.show(Some(id)))
+        .on_click(move || picked.show(Some(id)))
         .child(mark(entry, 22.0))
         .child(
             text(move || title.get())

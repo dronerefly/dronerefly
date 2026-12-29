@@ -6,7 +6,7 @@ use nsh_core::element::input;
 use nsh_core::prelude::*;
 
 use crate::icons::{self, icon};
-use crate::look::{self, ACCENT, FONT, INK, PANEL, RADIUS, icon_button, line, small};
+use crate::look::{self, ACCENT, Clicked, FONT, INK, PANEL, RADIUS, icon_button, line, small};
 
 /// What closes a menu
 pub type Close = Rc<dyn Fn()>;
@@ -96,7 +96,7 @@ pub fn menu_of(
                 .hover(|s| s.bg(look::hover()))
                 .style_when(move || open.get(), |s| s.bg(look::on()))
                 .label(label)
-                .on_press(move || open.update(|open| *open = !*open))
+                .on_click(move || open.update(|open| *open = !*open))
                 .child(name)
                 .child(icon(icons::DOWN).size(px(12.0)).text_color(look::ink_3())),
         )
@@ -175,7 +175,7 @@ fn shown(row: Row, open: Signal<bool>, stays: bool) -> View {
             .gap(px(8.0))
             .hover(|s| s.bg(look::hover()))
             .label(name.clone())
-            .on_press(move || {
+            .on_click(move || {
                 open.set(false);
                 pick();
             })
@@ -191,7 +191,7 @@ fn shown(row: Row, open: Signal<bool>, stays: bool) -> View {
             .gap(px(16.0))
             .hover(|s| s.bg(look::hover()))
             .label(name.clone())
-            .on_press(move || {
+            .on_click(move || {
                 if !stays {
                     open.set(false);
                 }
@@ -365,7 +365,7 @@ pub fn button(name: &'static str, primary: bool, press: impl Fn() + 'static) -> 
         .px(px(14.0))
         .rounded(px(RADIUS))
         .label(name)
-        .on_press(press);
+        .on_click(press);
     match primary {
         true => button
             .bg(ACCENT)

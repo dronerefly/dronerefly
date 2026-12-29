@@ -14,7 +14,7 @@ use crate::held::told;
 use crate::icons::{self, icon, logo};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::look::small;
-use crate::look::{self, line};
+use crate::look::{self, Clicked, line};
 use crate::menu::button;
 use crate::opening::{self, LogFile};
 use crate::overview::overview;
@@ -91,7 +91,7 @@ fn welcome(tabs: &Rc<Tabs>) -> View {
             .border_color(line())
             .hover(|s| s.bg(look::hover()))
             .label(title)
-            .on_press(move || opening::open(&tabs, vec![LogFile::Example(title, file)]))
+            .on_click(move || opening::open(&tabs, vec![LogFile::Example(title, file)]))
             .child(icon(icons::FLIGHT).size(px(16.0)).text_color(look::ink_3()))
             .child(text(title))
     });

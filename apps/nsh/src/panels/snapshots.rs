@@ -11,7 +11,7 @@ use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
 use crate::icons;
-use crate::look::{self, ACCENT, SUNKEN, icon_button, line, mono, small};
+use crate::look::{self, ACCENT, Clicked, SUNKEN, icon_button, line, mono, small};
 use crate::menu::Dialogs;
 use crate::player::Player;
 use crate::work::{Desk, Shared};
@@ -141,7 +141,7 @@ impl Snapshots {
                         .border_color(line())
                         .style_when(move || now.get() == Some(index), |s| s.border_color(ACCENT))
                         .label("Image")
-                        .on_press(move || {
+                        .on_click(move || {
                             if timed {
                                 player.go(t);
                             }

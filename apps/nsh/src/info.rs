@@ -17,7 +17,9 @@ use crate::export;
 use crate::flights::{Entry, distance, measure, waiting};
 use crate::icons::{self, icon};
 use crate::list::{actions, mark};
-use crate::look::{self, FONT, INK, RADIUS, SUNKEN, WARNING, icon_button, line, mono, small};
+use crate::look::{
+    self, Clicked, FONT, INK, RADIUS, SUNKEN, WARNING, icon_button, line, mono, small,
+};
 use crate::menu::{button, check, floating, menu_at};
 use crate::settings::{hides_serials, units};
 use crate::shelf::Change;
@@ -117,7 +119,7 @@ fn about(tabs: &Rc<Tabs>, told: Told, ours: bool) -> View {
         name = name
             .label("Rename this flight")
             .hover(|s| s.bg(look::hover()))
-            .on_press(move || {
+            .on_click(move || {
                 if let Some((entry, _)) = told.get_untracked() {
                     renamed.rename(&entry);
                 }
@@ -252,7 +254,7 @@ pub fn colors(
             .hover(|s| s.bg(look::on()))
             .style_when(move || now() == color, |s| s.border_color(INK))
             .label(name)
-            .on_press(move || pick(color))
+            .on_click(move || pick(color))
             .child(match color {
                 Some(color) => ring.bg(rgb(color)),
                 None => ring.border_1().border_color(look::ink_4()),
@@ -320,7 +322,7 @@ fn tags(tabs: &Rc<Tabs>, told: Told, edits: bool) -> View {
         .border_color(line())
         .hover(|s| s.bg(look::hover()))
         .label("Add a tag")
-        .on_press(move || adding.update(|adding| *adding = !*adding))
+        .on_click(move || adding.update(|adding| *adding = !*adding))
         .child(icon(icons::PLUS).size(px(12.0)).text_color(look::ink_2()))
         .child(small("Tag"));
     let list = each(
@@ -333,7 +335,7 @@ fn tags(tabs: &Rc<Tabs>, told: Told, edits: bool) -> View {
             let mut pill = pill().bg(look::on()).child(
                 view()
                     .label(format!("Show the flights with {name}"))
-                    .on_press(move || shelf.show_tag(Some(only.clone())))
+                    .on_click(move || shelf.show_tag(Some(only.clone())))
                     .child(small(name.clone()).text_color(INK)),
             );
             if edits {
@@ -345,7 +347,7 @@ fn tags(tabs: &Rc<Tabs>, told: Told, edits: bool) -> View {
                         .rounded(px(8.0))
                         .hover(|s| s.bg(look::on()))
                         .label(format!("Remove {name}"))
-                        .on_press(move || tag(&tabs, told, gone.clone(), false))
+                        .on_click(move || tag(&tabs, told, gone.clone(), false))
                         .child(icon(icons::CLOSE).size(px(11.0)).text_color(look::ink_2())),
                 );
             }
@@ -453,7 +455,7 @@ fn finder(tabs: &Rc<Tabs>, told: Told, given: Memo<Vec<String>>) -> View {
                 .label(says.clone())
                 // The field keeps the keyboard, for the next one
                 .focusable(false)
-                .on_press(move || toggle(tag.clone()))
+                .on_click(move || toggle(tag.clone()))
                 .child(text(says).flex_1().number_of_lines(1u32))
                 .child(check(on))
         });

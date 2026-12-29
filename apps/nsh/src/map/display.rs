@@ -9,7 +9,7 @@ use super::over::Over;
 use super::scene::{Camera, PathShown};
 use super::{Chosen, Map};
 use crate::icons::{self, icon};
-use crate::look::{self, ACCENT, CONTROL, FONT, INK, PANEL, SUNKEN, line, small};
+use crate::look::{self, ACCENT, CONTROL, Clicked, FONT, INK, PANEL, SUNKEN, line, small};
 
 /// The cameras, and the button of the display's panel, in the map's title
 pub fn modes(map: &Rc<Map>) -> View {
@@ -34,7 +34,7 @@ pub fn modes(map: &Rc<Map>) -> View {
                 .rounded(px(look::RADIUS))
                 .hover(|s| s.bg(look::hover()))
                 .label("Display")
-                .on_press(move || open.update(|open| *open = !*open))
+                .on_click(move || open.update(|open| *open = !*open))
                 .child(small("Display"))
                 .child(icon(icons::DOWN).size(px(12.0)).text_color(look::ink_3())),
         )
@@ -64,7 +64,7 @@ fn segments<T: Copy + PartialEq + 'static>(
             .rounded(px(look::RADIUS))
             .label(name(of))
             .style_when(on, |s| s.bg(CONTROL))
-            .on_press(move || chosen.set(of))
+            .on_click(move || chosen.set(of))
             .child(small(name(of)).style_when(on, |s| s.text_color(INK)))
     });
     view()
@@ -107,12 +107,12 @@ fn panel(chosen: Chosen, offered: &[ColorBy]) -> View {
         color_by, drawn, ..
     } = chosen;
     let colors = offered.iter().map(|&by| {
-        chip(by.label(), move || color_by.get() == by).on_press(move || color_by.set(by))
+        chip(by.label(), move || color_by.get() == by).on_click(move || color_by.set(by))
     });
     let lands = [("Satellite", false), ("Map", true)]
-        .map(|(name, map)| chip(name, move || drawn.get() == map).on_press(move || drawn.set(map)));
+        .map(|(name, map)| chip(name, move || drawn.get() == map).on_click(move || drawn.set(map)));
     let over = Over::ALL.map(|over| {
-        chip(over.name(), move || chosen.shows(over)).on_press(move || chosen.toggle(over))
+        chip(over.name(), move || chosen.shows(over)).on_click(move || chosen.toggle(over))
     });
     view()
         .w(px(312.0))

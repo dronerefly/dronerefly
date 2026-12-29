@@ -18,7 +18,7 @@ use crate::icons::{self, icon};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::libraries::{self, Libraries, Place};
 use crate::list::count;
-use crate::look::{self, ACCENT, CHROME, CONTENT, icon_button, line, small};
+use crate::look::{self, ACCENT, CHROME, CONTENT, Clicked, icon_button, line, small};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::menu::button;
 use crate::settings::{Theme, settings};
@@ -62,7 +62,7 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
             .hover(|s| s.bg(look::hover()))
             .style_when(move || page.with(|page| *page == on), |s| s.bg(look::on()))
             .label(move || SharedString::from(label()))
-            .on_press(move || page.set(to.clone()))
+            .on_click(move || page.set(to.clone()))
             .child(icon(path).size(px(16.0)).text_color(look::ink_2()))
             .child(
                 text(move || SharedString::from(name()))
@@ -305,7 +305,7 @@ fn choice<T: Copy + PartialEq + 'static>(
             .rounded(px(look::RADIUS))
             .style_when(move || now() == value, |s| s.bg(look::RAISED).shadow_sm())
             .label(name)
-            .on_press(move || pick(value))
+            .on_click(move || pick(value))
             .child(text(name).number_of_lines(1u32))
     });
     view()
@@ -328,7 +328,7 @@ fn switch(name: &'static str, on: impl Fn() -> bool + 'static, flip: impl Fn() +
         .bg(look::ink_4())
         .style_when(on, |s| s.bg(ACCENT).items_end())
         .label(name)
-        .on_press(flip)
+        .on_click(flip)
         .child(view().size(px(16.0)).rounded(px(8.0)).bg(rgb(0xffffff)))
 }
 

@@ -16,7 +16,7 @@ use crate::export::safe_name;
 use crate::held::{delete, told};
 use crate::icons::{self, icon};
 use crate::list::count;
-use crate::look::{self, FONT, INK, RADIUS, small};
+use crate::look::{self, Clicked, FONT, INK, RADIUS, small};
 use crate::menu::{Row, button};
 use crate::opening::{self, LogFile, More};
 use crate::shelf::{Shelf, State, Wanted};
@@ -410,7 +410,7 @@ fn ask_what(tabs: &Rc<Tabs>, folder: PathBuf) {
                     .rounded(px(RADIUS))
                     .hover(|s| s.bg(look::hover()))
                     .label(name.clone())
-                    .on_press(move || {
+                    .on_click(move || {
                         dialogs.close();
                         act();
                     })

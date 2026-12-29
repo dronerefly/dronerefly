@@ -12,7 +12,7 @@ use nsh_core::element::desktop::{MenuItem, popup_menu};
 use nsh_core::prelude::*;
 
 use crate::icons::{self, icon_of};
-use crate::look::{self, ACCENT, CONTENT, icon_button, line, pressed_icon};
+use crate::look::{self, ACCENT, CONTENT, Clicked, icon_button, line, pressed_icon};
 use crate::panels::events::alert;
 use crate::panels::states::strip;
 use crate::panels::{Across, painted, rect, segment};
@@ -77,7 +77,7 @@ fn controls(player: &Rc<Player>, short: Signal<bool>) -> View {
                 .hover(|s| s.bg(look::on()))
                 .label("Speed")
                 .style_when(move || short.get(), |s| s.hidden())
-                .on_press(move || {
+                .on_click(move || {
                     let items = SPEEDS.map(|speed| {
                         let player = chosen.clone();
                         MenuItem::new(speed_text(speed))
@@ -103,7 +103,7 @@ fn controls(player: &Rc<Player>, short: Signal<bool>) -> View {
         .hover(|s| s.opacity(0.9))
         .label(move || SharedString::from(if playing.get() { "Pause" } else { "Play" }))
         .test_id("play")
-        .on_press(act(Player::toggle))
+        .on_click(act(Player::toggle))
         .child(
             icon_of(move || {
                 if playing.get() {

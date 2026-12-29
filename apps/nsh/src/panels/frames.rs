@@ -15,7 +15,7 @@ use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
 use nsh_core::prelude::*;
 
 use super::segment;
-use crate::look::{self, ERROR, INK, WARNING, line, small};
+use crate::look::{self, Clicked, ERROR, INK, WARNING, line, small};
 use crate::menu::{Row, menu};
 use crate::player::Player;
 use crate::settings::units;
@@ -217,7 +217,7 @@ impl Frames {
                         move || current.get() == Some(at.index()),
                         |s| s.bg(look::picked()),
                     )
-                    .on_press(move || {
+                    .on_click(move || {
                         let row = at.index();
                         let t = kept.with(|kept| kept.times().get(row).copied());
                         if let Some(t) = t {

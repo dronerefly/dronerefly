@@ -153,12 +153,22 @@ pub fn pressed_icon<M>(
         .justify_center()
         .rounded(px(RADIUS))
         .hover(|s| s.bg(on()))
-        .cursor(Cursor::Default)
         .label(name)
         .tooltip(hint(name))
         .window_drag(false)
-        .on_press(press)
+        .on_click(press)
         .child(icon.size(px(16.0)).text_color(ink_2()))
+}
+
+/// What a click does something to: the pointer shows a hand over it
+pub trait Clicked {
+    fn on_click<M>(self, act: impl IntoListener<PressEvent, M>) -> Self;
+}
+
+impl Clicked for View {
+    fn on_click<M>(self, act: impl IntoListener<PressEvent, M>) -> Self {
+        self.cursor_pointer().on_press(act)
+    }
 }
 
 /// The name of what the pointer rests on

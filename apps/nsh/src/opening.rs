@@ -17,7 +17,7 @@ use crate::app::why_waiting;
 use crate::held::Held;
 use crate::icons::{self, icon};
 use crate::list::count;
-use crate::look::{self, ACCENT, FONT, INK, PANEL, icon_button, line, small};
+use crate::look::{self, ACCENT, Clicked, FONT, INK, PANEL, icon_button, line, small};
 use crate::shelf::State;
 
 /// A log read faster says nothing of it
@@ -494,7 +494,7 @@ pub fn layer(tabs: &Rc<Tabs>) -> View {
                                     .rounded(px(look::RADIUS))
                                     .hover(|s| s.bg(look::hover()))
                                     .label(label)
-                                    .on_press(move || {
+                                    .on_click(move || {
                                         gone();
                                         press();
                                     })

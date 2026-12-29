@@ -8,7 +8,7 @@ use dronerefly_model::{Event, EventKind, Severity};
 use nsh_core::prelude::*;
 
 use crate::icons::{self, icon};
-use crate::look::{self, ERROR, WARNING, mono};
+use crate::look::{self, Clicked, ERROR, WARNING, mono};
 use crate::player::Player;
 use crate::settings::units;
 
@@ -78,7 +78,7 @@ pub fn events(player: &Rc<Player>) -> Scroll {
                     move || current.get() == Some(index),
                     |s| s.bg(look::picked()),
                 )
-                .on_press(move || player.go(t))
+                .on_click(move || player.go(t))
                 .child(
                     mono(clock(t))
                         .w(px(42.0))

@@ -18,7 +18,7 @@ use crate::flights::Entry;
 use crate::held::{told, work};
 use crate::icons;
 use crate::list::count;
-use crate::look::{self, RADIUS, icon_button, small};
+use crate::look::{self, Clicked, RADIUS, icon_button, small};
 use crate::opening::More;
 use crate::relief;
 use crate::settings::settings;
@@ -98,7 +98,7 @@ pub fn ask(tabs: &Rc<Tabs>, entries: Vec<Rc<Entry>>) {
                 .rounded(px(RADIUS))
                 .hover(|s| s.bg(look::hover()))
                 .label(name)
-                .on_press(move || {
+                .on_click(move || {
                     dialogs.close();
                     start(&tabs, entries.clone(), what);
                 })

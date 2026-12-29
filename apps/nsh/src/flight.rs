@@ -12,7 +12,7 @@ use nsh_core::prelude::*;
 use crate::flights::Entry;
 use crate::icons::{self, icon};
 use crate::layout::{Along, Area, FOLDED, Handle, Node, Place, Side, TITLE, leaf, row};
-use crate::look::{self, ACCENT, CONTENT, icon_button, line, pressed_icon, small};
+use crate::look::{self, ACCENT, CONTENT, Clicked, icon_button, line, pressed_icon, small};
 use crate::map::{Map, map, modes};
 use crate::menu::{Dialogs, Row, check, menu};
 use crate::panels::analyser::{Analyser, Slot};
@@ -246,7 +246,7 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
                 .hover(|s| s.bg(look::hover()))
                 .style_when(move || shown.get() == id, |s| s.bg(look::on()))
                 .label(name)
-                .on_press(move || tab.pick(id))
+                .on_click(move || tab.pick(id))
                 .child(icon(icon_of).size(px(15.0)).text_color(look::ink_2()))
                 .child(
                     text(name)
@@ -327,7 +327,7 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
                 .rounded(px(look::RADIUS))
                 .hover(|s| s.bg(look::hover()))
                 .label("Add a panel")
-                .on_press(move || add_panel(&adding, dialogs))
+                .on_click(move || add_panel(&adding, dialogs))
                 .child(small("Add a panel")),
         )
 }
@@ -365,7 +365,7 @@ fn add_panel(tab: &Rc<Opened>, dialogs: Dialogs) {
                     true => row
                         .label(panel.title())
                         .hover(|s| s.bg(look::hover()))
-                        .on_press(move || {
+                        .on_click(move || {
                             dialogs.close();
                             tab.alone.set(None);
                             tab.change(|layout| *layout = layout.with(panel));
@@ -654,7 +654,7 @@ fn grip(tab: &Rc<Opened>, which: Panel, placed: Placed, drop: Signal<Option<Area
         .inset_0()
         .label(move || SharedString::from(name()))
         .hover(|s| s.bg(look::hover()))
-        .on_press(move || folded.change(|layout| layout.toggle_fold(which)))
+        .on_click(move || folded.change(|layout| layout.toggle_fold(which)))
         // Only past a few points: a drag takes the press away, and a hand moves a little as it presses
         .claim_touches(TouchClaim::on_move().ask(|request: &ClaimRequest| {
             let by = request.event.gesture.delta;

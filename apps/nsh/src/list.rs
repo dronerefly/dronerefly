@@ -12,7 +12,7 @@ use crate::export;
 use crate::flights::{Entry, MARK, waiting};
 use crate::icons::{self, icon, icon_of, markup};
 use crate::info::{color_of, colors, dot, paint};
-use crate::look::{self, ACCENT, ERROR, SUNKEN, WARNING, line, mono, small};
+use crate::look::{self, ACCENT, Clicked, ERROR, SUNKEN, WARNING, line, mono, small};
 use crate::menu::{Row, menu, menu_at};
 use crate::settings::settings;
 
@@ -271,7 +271,7 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, asked: Asked) -> View {
                 .style_when(move || !is_picked(), |s| s.hidden()),
         )
         .label(title)
-        .on_press(move |press: &PressEvent| match trash.get_untracked() {
+        .on_click(move |press: &PressEvent| match trash.get_untracked() {
             true => ask(press.page_position),
             // A press picks, two open, as a keyboard does at once
             false => {

@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 use crate::app::Tabs;
 use crate::flights::{distance, measure};
 use crate::list::{count, mark, time_flown};
-use crate::look::{self, ACCENT, line, rule, small};
+use crate::look::{self, ACCENT, Clicked, line, rule, small};
 use crate::panels::details::figure;
 use crate::settings::units;
 
@@ -97,7 +97,7 @@ fn record(
         .px(px(16.0))
         .py(px(13.0))
         .hover(|s| s.bg(look::hover()))
-        .on_press(move || tabs.open(&opened))
+        .on_click(move || tabs.open(&opened))
         .child(mark(&entry, 52.0))
         .child(
             view()

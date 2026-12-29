@@ -6,7 +6,7 @@ use nsh_core::prelude::*;
 
 use super::chart::round;
 use super::{rect, segment};
-use crate::look::{self, CANVAS_FONT, CANVAS_MONO, INK, PANEL, line};
+use crate::look::{self, CANVAS_FONT, CANVAS_MONO, Clicked, INK, PANEL, line};
 
 pub const LEFT: f32 = 46.0;
 pub const RIGHT: f32 = 10.0;
@@ -195,7 +195,7 @@ pub fn legend(
         .hover(|s| s.bg(look::hover()))
         .style_when(off, |s| s.opacity(0.45))
         .label(name.clone())
-        .on_press(press)
+        .on_click(press)
         .child(view().w(px(9.0)).h(px(2.0)).rounded(px(1.0)).bg(ink))
         .child(look::small(name))
         .child(look::mono(value))
