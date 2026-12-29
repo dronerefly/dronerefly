@@ -28,13 +28,12 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use dronerefly_flight_map::{Flown, Look, Photos, Pose, Shot, Taken};
-use dronerefly_map::camera::TOP;
+use dronerefly_flight_map::{flatness, sink, Flown, Look, Photos, Pose, Shot, Taken};
 use dronerefly_map::geo::Local;
 use dronerefly_map::globe;
 use dronerefly_map::store::Store;
 use dronerefly_map::vector::style::Palette;
-use dronerefly_map::view::{ease_in_out, FLAT, NEAREST, SWITCH};
+use dronerefly_map::view::{ease_in_out, NEAREST, SWITCH};
 use dronerefly_map::{
     Drawn, Frame, Gestures, Light, LineLayer, LineShown, Model, ModelLayer, ModelLook, OrbitCamera,
     PathPoint, Servers, View, Viewpoint, Viewport,
@@ -60,8 +59,6 @@ const PILOT_EYES: u32 = 1;
 /// The aircraft's width from the pilot's eyes, in meters: as wide as a folding DJI aircraft
 /// with its propellers, seen at its size
 const AIRCRAFT_WIDTH: f32 = 0.45;
-/// Radians under the top where the curtain starts to fade and the flight to sink onto the land
-const FLATTEN: f32 = 0.25;
 /// The farthest zoom the aircraft around are drawn at, in tiles of 512 points: a view of 1000
 /// points some 240 km across at 40° of latitude, the aircraft reported tens of kilometers from
 /// the drone still apart in it
@@ -69,17 +66,6 @@ const TRAFFIC_FARTHEST: f64 = 8.0;
 
 /// Photos sunk toward the land: the photos, how high they stand, from 0 to 1, and as drawn
 type Sunk = (Arc<[Shot]>, f32, Arc<[Shot]>);
-
-/// A height above the sea as drawn `risen` from the `floor` under it, from 0 on it to 1 at it
-fn sink(height: f32, floor: f32, risen: f32) -> f32 {
-    floor + (height - floor) * risen
-}
-
-/// How flat the scene is drawn for a tilt: 0 as it stands, 1 from the top, as a 2D map
-fn flatness(pitch: f32) -> f32 {
-    let t = ((pitch - (TOP - FLATTEN)) / (FLATTEN - FLAT)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
 
 /// Names an image in the renderer, which all the maps share
 fn next_id() -> u64 {
@@ -1038,7 +1024,6 @@ impl egui_wgpu::CallbackTrait for SceneCallback {
 
 #[cfg(test)]
 mod tests {
-    use dronerefly_map::view::TILT;
     use dronerefly_map::TimeOfDay;
 
     use super::*;
@@ -1073,25 +1058,6 @@ mod tests {
                 assert_eq!(light(&view), of(TimeOfDay::Day));
             }
         }
-    }
-
-    #[test]
-    fn the_scene_flattens_as_the_camera_nears_the_top() {
-        assert_eq!(flatness(TILT), 0.0);
-        assert_eq!(flatness(TOP - FLATTEN), 0.0);
-        assert_eq!(flatness(TOP), 1.0);
-        let half = flatness(TOP - FLATTEN / 2.0);
-        assert!(half > 0.3 && half < 0.7);
-    }
-
-    #[test]
-    fn the_flight_sinks_onto_the_land_under_it_from_the_top() {
-        // 100 meters over land at 500
-        let height = |pitch: f32| sink(600.0, 500.0, 1.0 - flatness(pitch));
-        assert_eq!(height(TILT), 600.0);
-        assert_eq!(height(TOP), 500.0);
-        let half = height(TOP - FLATTEN / 2.0);
-        assert!(half > 530.0 && half < 570.0);
     }
 
     #[test]
