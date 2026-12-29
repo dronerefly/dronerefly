@@ -30,6 +30,8 @@ pub enum LogFile {
     #[cfg(not(target_arch = "wasm32"))]
     Path(std::path::PathBuf),
     Picked(PickedFile),
+    /// A flight that comes with the app, and its name
+    Example(&'static str, &'static [u8]),
 }
 
 impl LogFile {
@@ -41,13 +43,21 @@ impl LogFile {
                 name.to_string_lossy().into_owned()
             }
             LogFile::Picked(file) => file.name.clone(),
+            LogFile::Example(name, _) => format!("{name}.refly"),
         }
     }
 
     async fn flight(self) -> Result<NewFlight, String> {
         let name = self.name();
+        let called = match &self {
+            LogFile::Example(name, _) => Some((*name).to_owned()),
+            _ => None,
+        };
         let bytes = self.bytes(&name).await?;
-        Ok(NewFlight::new(name, bytes))
+        Ok(NewFlight {
+            name: called,
+            ..NewFlight::new(name, bytes)
+        })
     }
 
     async fn bytes(self, name: &str) -> Result<Vec<u8>, String> {
@@ -65,6 +75,7 @@ impl LogFile {
                 Err(format!("{name} is too large to be opened here."))
             }
             LogFile::Picked(file) => Ok(file.data.bytes().to_vec()),
+            LogFile::Example(_, bytes) => Ok(bytes.to_vec()),
         }
     }
 }
@@ -238,6 +249,7 @@ async fn read_all(tabs: &Rc<Tabs>) {
             return;
         };
         let name = file.name();
+        let example = matches!(file, LogFile::Example(..));
         let (at, of) = {
             let mut tally = opening.tally.borrow_mut();
             tally.done += 1;
@@ -282,6 +294,10 @@ async fn read_all(tabs: &Rc<Tabs>) {
         match added.row().state {
             FlightState::Ready if tally.of == 1 => {
                 drop(tally);
+                if example && matches!(added, Added::New(_)) {
+                    let library = tabs.shelf.name.get_untracked();
+                    opening.say(format!("Example added to {library}"), More::Nothing);
+                }
                 let entry = tabs.shelf.entry(Some(&held), added.row().clone());
                 match flight {
                     Some(flight) => tabs.show_flight(&entry, &flight),

@@ -394,8 +394,7 @@ impl Shelf {
         self.held.borrow().as_ref() == Some(held)
     }
 
-    /// A flight of a library, or an example without one, with the number it keeps as long as the app
-    /// runs
+    /// A flight of a library, with the number it keeps as long as the app runs
     pub fn entry(&self, home: Option<&Held>, row: FlightRow) -> Rc<Entry> {
         let mut numbers = self.numbers.borrow_mut();
         let next = numbers.len();

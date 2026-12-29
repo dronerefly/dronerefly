@@ -16,7 +16,7 @@ use crate::icons::{self, icon, logo};
 use crate::look::small;
 use crate::look::{self, line};
 use crate::menu::button;
-use crate::opening;
+use crate::opening::{self, LogFile};
 use crate::overview::overview;
 use crate::shelf::State;
 
@@ -91,7 +91,7 @@ fn welcome(tabs: &Rc<Tabs>) -> View {
             .border_color(line())
             .hover(|s| s.bg(look::hover()))
             .label(title)
-            .on_press(move || tabs.try_example(title, file))
+            .on_press(move || opening::open(&tabs, vec![LogFile::Example(title, file)]))
             .child(icon(icons::FLIGHT).size(px(16.0)).text_color(look::ink_3()))
             .child(text(title))
     });

@@ -59,7 +59,7 @@ pub fn told(tabs: &Tabs) -> Told {
         if let Some(entry) = rows.with(|rows| rows.get(&id).cloned()) {
             return Some((entry, true));
         }
-        // An example, which joined no library
+        // Of another library, still in its tab
         open.with(|open| {
             let tab = open.iter().find(|tab| tab.entry.id == id)?;
             Some((tab.entry.clone(), false))

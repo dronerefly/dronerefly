@@ -4,8 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use dronerefly_library::making::{Hashes, Reading};
-use dronerefly_library::{Edit, Fields, FlightRow, FlightState, Form};
+use dronerefly_library::{Edit, Fields, FlightRow, FlightState};
 use dronerefly_model::Flight;
 use dronerefly_session::Direction;
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
@@ -137,19 +136,6 @@ impl Tabs {
             self.open.update(|open| open.push(tab));
         }
         self.show(Some(entry.id));
-    }
-
-    /// Shows one of the flights that come with the app, which joins no library
-    pub fn try_example(&self, title: &str, file: &[u8]) {
-        let flight = dronerefly_format::read(file).expect("an example is a flight file");
-        let row = FlightRow {
-            id: Hashes::of(file).id().to_owned(),
-            name: Some(title.to_owned()),
-            ..Reading::of_flight(Form::Refly, &flight, None).row()
-        };
-        let entry = self.shelf.entry(None, row);
-        self.asked.set(Some(entry.id));
-        self.show_flight(&entry, &Arc::new(flight));
     }
 
     fn is_open(&self, id: usize) -> bool {
@@ -720,7 +706,6 @@ mod tests {
     fn a_flight_opens_in_a_tab_of_its_own_and_closes() {
         let mut app = open();
         add(&mut app, &["v11_spark.txt", "v11_mavic2.txt"]);
-        // The example isn't one of the library
         app.wait_for("2 flights added").unwrap();
         open_row(&mut app, "v11_mavic2");
         // In the list, and on its tab
@@ -893,6 +878,7 @@ mod tests {
         app.wait_for("Replay a flight").unwrap();
         app.press("label:Front Range foothills").unwrap();
         app.wait_for("20.6 m/s").unwrap();
+        app.wait_for("Example added to My flights").unwrap();
         app.press("label:Library").unwrap();
         app.press("label:Settings").unwrap();
         app.press("label:km/h").unwrap();
@@ -903,8 +889,10 @@ mod tests {
         drop(app);
 
         let mut app = start(Some(data.path()));
-        app.wait_for("Replay a flight").unwrap();
-        app.press("label:Front Range foothills").unwrap();
+        // The example joined the library
+        app.wait_for("id:list >> label:Front Range foothills")
+            .unwrap();
+        open_row(&mut app, "Front Range foothills");
         app.wait_for("74.1 km/h").unwrap();
     }
 

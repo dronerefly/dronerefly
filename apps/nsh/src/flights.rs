@@ -35,7 +35,7 @@ pub struct Entry {
     pub id: usize,
     pub title: SharedString,
     pub row: FlightRow,
-    /// The library it is in; none for an example
+    /// The library it is in
     pub home: Option<Held>,
 }
 
