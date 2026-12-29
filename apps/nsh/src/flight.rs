@@ -667,7 +667,8 @@ fn panels(tab: &Rc<Opened>, dialogs: Dialogs, written: Written) -> View {
         ))
         .child(each(
             move || placed.get().1,
-            |handle| (handle.path.clone(), handle.between),
+            // Which way it lies too: another view has other lines at the same places
+            |handle| (handle.path.clone(), handle.between, handle.along),
             move |handle, _| splitter(&lined, handle),
         ))
         .child(dynamic(move || {
@@ -951,6 +952,7 @@ fn splitter(tab: &Rc<Opened>, handle: ReadSignal<Handle>) -> View {
         Along::Column => (ink.h(px(1.0)).w_full(), Cursor::RowResize),
     };
     at(view(), area)
+        .test_id("splitter")
         .group()
         .items_center()
         .justify_center()

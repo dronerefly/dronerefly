@@ -16,7 +16,7 @@ const LEAST: f32 = 40.0;
 /// Pulled under this, it folds
 const SNAP: f32 = 20.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Along {
     Row,
     Column,

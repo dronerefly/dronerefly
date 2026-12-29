@@ -950,6 +950,24 @@ mod tests {
     }
 
     #[test]
+    fn the_lines_of_a_view_are_pulled_after_another_view_was_shown() {
+        let mut app = open();
+        app.press("label:Data").unwrap();
+        app.wait_for("id:frames").unwrap();
+        app.wait_for("id:frames >> label:Columns").unwrap();
+        // Over the frames, where the view before has one that lies the other way: down until they
+        // fold
+        app.drag(
+            "id:splitter >> nth=1",
+            point(px(0.0), px(500.0)),
+            DragOptions::default(),
+        )
+        .unwrap();
+        app.wait_for_gone("id:frames >> label:Columns", WAIT)
+            .unwrap();
+    }
+
+    #[test]
     fn the_panels_of_a_view_ready_move_but_neither_come_nor_go() {
         let mut app = open();
         app.wait_for("Video started").unwrap();
