@@ -17,14 +17,26 @@ const TRAIL: f64 = 2.0;
 /// Their positions behind are read at the same times from a frame to the next, multiples of this,
 /// so that the line stays still as it goes
 const STEP: f64 = 0.02;
+/// Of a line of text under a stick
+const LINE: f32 = 18.0;
+/// The room of the longest text under a stick, on one line
+const READ: f32 = 156.0;
 
 pub fn sticks(player: &Rc<Player>) -> View {
     let player = player.clone();
     painted(move |w, h| {
         let t = player.read_at();
         let mode = settings().sticks.get();
-        let radius = ((h - 40.0) / 2.0).min(w / 4.0 - 16.0).clamp(12.0, 84.0);
-        let y = (h - 18.0) / 2.0 + 2.0;
+        let radius = |under: f32| {
+            let radius = ((h - under - 22.0) / 2.0).min(w / 4.0 - 16.0);
+            radius.clamp(12.0, 84.0)
+        };
+        // By the room and not by the values, which change as it plays
+        let apart = radius(LINE) + 16.0;
+        let in_one = apart * 2.0 >= READ && w / 2.0 - apart >= READ / 2.0;
+        let under = if in_one { LINE } else { 2.0 * LINE };
+        let radius = radius(under);
+        let y = (h - under) / 2.0 + 2.0;
         let mut p = Painter::new();
         for (side, x) in [w / 2.0 - radius - 16.0, w / 2.0 + radius + 16.0]
             .into_iter()
@@ -77,18 +89,27 @@ pub fn sticks(player: &Rc<Player>) -> View {
                 Some(axes) => format!("{}%", (axes[axis] * 100.0).round() as i32),
                 None => "–".to_owned(),
             };
-            let read = format!(
-                "{} {}, {} {}",
-                name(up),
-                percent(1),
-                name(right).to_lowercase(),
-                percent(0)
-            );
+            let (up, right) = ((name(up), percent(1)), (name(right), percent(0)));
+            let lines = match in_one {
+                true => vec![format!(
+                    "{} {}, {} {}",
+                    up.0,
+                    up.1,
+                    right.0.to_lowercase(),
+                    right.1
+                )],
+                false => vec![
+                    format!("{} {}", up.0, up.1),
+                    format!("{} {}", right.0, right.1),
+                ],
+            };
             p = p
                 .font(CANVAS_FONT)
                 .text_align(CanvasTextAlign::Center)
-                .fill_color(color(look::ink_2()))
-                .fill_text(&read, x, y + radius + 17.0);
+                .fill_color(color(look::ink_2()));
+            for (index, read) in lines.iter().enumerate() {
+                p = p.fill_text(read, x, y + radius + 17.0 + index as f32 * LINE);
+            }
         }
         p
     })
