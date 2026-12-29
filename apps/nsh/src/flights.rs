@@ -1,11 +1,9 @@
-//! The flights of the list: the examples and the logs opened, until libraries can be.
-
-use std::rc::Rc;
-use std::sync::Arc;
+//! The flights as they are listed, and the examples to try.
 
 use dronerefly_flight_display::Units;
 use dronerefly_flight_display::format::number;
-use dronerefly_model::{Flight, Quantity};
+use dronerefly_library::{FlightRow, FlightState, track};
+use dronerefly_model::{LogMeta, Quantity};
 use nsh_core::prelude::*;
 
 macro_rules! examples {
@@ -14,7 +12,7 @@ macro_rules! examples {
     };
 }
 
-const EXAMPLES: [(&str, &[u8]); 7] = examples![
+pub const EXAMPLES: [(&str, &[u8]); 7] = examples![
     "Front Range foothills": "foothills",
     "Rocky Mountains": "rockies",
     "High Plains": "plains",
@@ -30,88 +28,66 @@ pub const MARK: [f32; 2] = [44.0, 30.0];
 const MARK_POINTS: usize = 90;
 
 /// A flight of the list
+#[derive(PartialEq)]
 pub struct Entry {
     pub id: usize,
     pub title: SharedString,
-    pub flight: Arc<Flight>,
-    /// Its track as a drawing, from above, north up; none without a position
-    pub mark: Option<String>,
+    pub row: FlightRow,
 }
 
-impl PartialEq for Entry {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-    }
+/// What a flight is called: its name, else where it was, else its file
+fn title(row: &FlightRow) -> String {
+    let file = || {
+        let name = row.files.first()?.name.as_deref()?;
+        let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+        (!stem.is_empty()).then(|| stem.to_owned())
+    };
+    let known = row.name.clone().or_else(|| row.place.clone());
+    known.or_else(file).unwrap_or_else(|| "Flight".to_owned())
 }
 
 impl Entry {
-    pub fn new(id: usize, title: impl Into<SharedString>, flight: Arc<Flight>) -> Entry {
+    pub fn new(id: usize, row: FlightRow) -> Entry {
         Entry {
             id,
-            title: title.into(),
-            mark: mark(&flight),
-            flight,
+            title: title(&row).into(),
+            row,
         }
     }
 
-    /// Whether it is the flight of the same log
-    pub fn is_of(&self, flight: &Flight) -> bool {
-        let of = |flight: &Flight| flight.meta.source.sha256.clone();
-        of(&self.flight).is_some_and(|log| of(flight) == Some(log))
-    }
-
-    /// `18 Dec, Phantom 4 Pro`
+    /// `18 Dec, Phantom 4 Pro`, or why it can't be opened
     pub fn subtitle(&self) -> String {
-        [self.start("%-d %b"), self.aircraft()]
+        match self.row.state {
+            FlightState::Ready => {}
+            FlightState::Waiting => return "Needs a DJI key".to_owned(),
+            FlightState::Failed => return "Can't be read".to_owned(),
+        }
+        [self.start("%-d %b"), self.row.aircraft.model.clone()]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
             .join(", ")
     }
 
-    /// Its model, or else the name its pilot gave it
-    pub fn aircraft(&self) -> Option<String> {
-        let aircraft = &self.flight.meta.aircraft;
-        aircraft.model.clone().or(aircraft.name.clone())
-    }
-
+    /// In its own local time
     pub fn start(&self, format: &str) -> Option<String> {
-        let start = self.flight.summary.start?;
-        let local = self.flight.meta.local_time(start);
+        let meta = LogMeta {
+            utc_offset: self.row.utc_offset,
+            ..LogMeta::default()
+        };
+        let local = meta.local_time(self.row.start?);
         Some(local.strftime(format).to_string())
     }
 
+    /// Its track as a drawing, from above, north up; none without a position
+    pub fn mark(&self) -> Option<String> {
+        mark(&track::decode(self.row.track.as_deref()?)?)
+    }
+
     /// Seconds in the air, or of the log when it can't tell
-    pub fn air_time(&self) -> f64 {
-        let summary = &self.flight.summary;
-        summary.air_time.unwrap_or(summary.duration)
+    pub fn air_time(&self) -> Option<f64> {
+        self.row.air_time.or(self.row.duration)
     }
-
-    pub fn matches(&self, search: &str) -> bool {
-        let (search, of) = (search.trim().to_lowercase(), |text: &str| {
-            text.to_lowercase()
-        });
-        of(&self.title).contains(&search) || of(&self.subtitle()).contains(&search)
-    }
-}
-
-/// The flights, the last flown first
-pub fn all() -> Vec<Rc<Entry>> {
-    let mut flights: Vec<Rc<Entry>> = EXAMPLES
-        .iter()
-        .enumerate()
-        .map(|(id, (title, file))| {
-            let flight = dronerefly_format::read(file).expect("an example is a flight file");
-            Rc::new(Entry::new(id, *title, Arc::new(flight)))
-        })
-        .collect();
-    sort(&mut flights);
-    flights
-}
-
-/// The last flown first
-pub fn sort(flights: &mut [Rc<Entry>]) {
-    flights.sort_by_key(|entry| std::cmp::Reverse(entry.flight.summary.start));
 }
 
 /// `1.95 km`, `240 m`
@@ -127,21 +103,14 @@ pub fn measure(value: f64, quantity: Quantity, precision: usize, units: Units) -
     format!("{shown} {}", units.unit(quantity))
 }
 
-/// The SVG path of a track
-fn mark(flight: &Flight) -> Option<String> {
-    let track = flight.track();
-    let first = track.first()?;
-    let shrink = first.latitude.to_radians().cos();
+/// The SVG path of a track, of latitudes and longitudes
+fn mark(track: &[[f64; 2]]) -> Option<String> {
+    let &[north, west] = track.first()?;
+    let shrink = north.to_radians().cos();
     let step = track.len().div_ceil(MARK_POINTS);
-    let points: Vec<[f64; 2]> = track
-        .iter()
-        .step_by(step)
-        .map(|p| {
-            [
-                (p.longitude - first.longitude) * shrink,
-                first.latitude - p.latitude,
-            ]
-        })
+    let points = track.iter().step_by(step);
+    let points: Vec<[f64; 2]> = points
+        .map(|[lat, lon]| [(lon - west) * shrink, north - lat])
         .collect();
     let ends = |axis: usize| {
         let values = points.iter().map(|p| p[axis]);
@@ -166,23 +135,39 @@ fn mark(flight: &Flight) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use dronerefly_library::{FlightFile, Form};
+
     use super::*;
 
-    #[test]
-    fn every_example_opens_the_last_flown_first() {
-        let flights = all();
-        assert_eq!(flights.len(), EXAMPLES.len());
-        let starts: Vec<_> = flights.iter().map(|f| f.flight.summary.start).collect();
-        assert!(starts.is_sorted_by(|a, b| a >= b));
-        assert!(flights.iter().all(|f| !f.subtitle().is_empty()));
+    fn row(name: Option<&str>, place: Option<&str>, file: &str) -> FlightRow {
+        FlightRow {
+            name: name.map(str::to_owned),
+            place: place.map(str::to_owned),
+            files: vec![FlightFile {
+                form: Form::Log,
+                name: Some(file.to_owned()),
+                size: None,
+                url: None,
+            }],
+            ..FlightRow::default()
+        }
     }
 
     #[test]
-    fn a_search_finds_a_name_or_an_aircraft() {
-        let flights = all();
-        let found = |search: &str| flights.iter().filter(|f| f.matches(search)).count();
-        assert_eq!(found("ROCKY"), 1);
-        assert_eq!(found(""), flights.len());
-        assert_eq!(found("no such flight"), 0);
+    fn a_flight_is_called_by_its_name_its_place_or_its_file() {
+        let named = row(Some("Bridge"), Some("Lyon"), "a.b.txt");
+        assert_eq!(title(&named), "Bridge");
+        assert_eq!(title(&row(None, Some("Lyon"), "a.b.txt")), "Lyon");
+        assert_eq!(title(&row(None, None, "a.b.txt")), "a.b");
+        assert_eq!(title(&FlightRow::default()), "Flight");
+    }
+
+    #[test]
+    fn a_track_is_drawn_in_its_box() {
+        assert_eq!(mark(&[]), None);
+        // A point has no shape
+        assert_eq!(mark(&[[45.0, 5.0]]), None);
+        let path = mark(&[[45.0, 5.0], [45.001, 5.0]]).unwrap();
+        assert_eq!(path, "M22.0 28.0L22.0 2.0");
     }
 }

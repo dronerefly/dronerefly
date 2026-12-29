@@ -263,18 +263,19 @@ mod tests {
 
     #[test]
     fn every_view_of_every_example_has_panels_and_none_twice() {
-        for entry in crate::flights::all() {
-            let views = ready(&entry.flight);
-            assert!(views.len() >= 3, "{}", entry.title);
+        for (title, file) in crate::flights::EXAMPLES {
+            let flight = dronerefly_format::read(file).unwrap();
+            let views = ready(&flight);
+            assert!(views.len() >= 3, "{title}");
             for view in views {
                 let area = Area {
                     w: 1000.0,
                     h: 800.0,
                     ..Area::default()
                 };
-                let has = |panel: Panel| panel.is_in(&entry.flight);
+                let has = |panel: Panel| panel.is_in(&flight);
                 let (places, _) = view.layout.places(area, &has);
-                assert!(!places.is_empty(), "{}: {}", entry.title, view.name);
+                assert!(!places.is_empty(), "{title}: {}", view.name);
                 let mut ids: Vec<_> = places.iter().map(|p| p.panel.id()).collect();
                 ids.sort_unstable();
                 ids.dedup();

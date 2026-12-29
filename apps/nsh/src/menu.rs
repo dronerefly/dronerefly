@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use nsh_core::element::input;
 use nsh_core::prelude::*;
 
 use crate::icons::{self, icon};
@@ -91,6 +92,33 @@ pub fn menu(
         }))
 }
 
+/// A menu where the pointer asked for one, on what it asked it
+pub fn menu_at<T: Clone + 'static>(
+    asked: Signal<Option<(T, Point<Points>)>>,
+    rows: impl Fn(&T) -> Vec<Row> + 'static,
+) -> impl IntoElement {
+    dynamic(move || {
+        let (on, at) = asked.get()?;
+        let rows = rows(&on).into_iter().map(|row| match row {
+            Row::Choice { name, on, pick } => Row::choice(name, on, move || {
+                asked.set(None);
+                pick();
+            }),
+            heading => heading,
+        });
+        // Each choice closes it above
+        let rows = rows.map(|row| shown(row, signal(true), true));
+        let rows = view().py(px(5.0)).children(rows.collect::<Vec<_>>());
+        let menu = overlay()
+            .anchor_point(move || at)
+            .placement(Placement::Bottom)
+            .align(Align::Start)
+            .on_press_outside(move |_: &Point<Points>| asked.set(None))
+            .child(floating(view()).min_w(px(180.0)).child(rows));
+        Some(menu.into_element())
+    })
+}
+
 fn shown(row: Row, open: Signal<bool>, stays: bool) -> View {
     match row {
         Row::Heading(name) => view()
@@ -159,6 +187,47 @@ impl Dialogs {
             width,
             content: Rc::new(move || content().into_element()),
         }));
+    }
+
+    /// Asks for a name, which `named` takes, maybe empty
+    pub fn ask_name(&self, title: &str, name: &str, named: impl Fn(String) + 'static) {
+        let (dialogs, name) = (*self, name.to_owned());
+        let named = Rc::new(named);
+        self.show(title, 380.0, move || {
+            let typed = signal(name.clone());
+            let named = named.clone();
+            let save = Rc::new(move || {
+                dialogs.close();
+                named(typed.get_untracked().trim().to_owned());
+            });
+            let entered = save.clone();
+            let field = input()
+                .value(move || typed.get())
+                .on_change(move |text: &str| typed.set(text.to_owned()))
+                .on_submit(move |_: &str| entered())
+                .auto_focus(true)
+                .test_id("name")
+                .h(px(32.0))
+                .px(px(10.0))
+                .rounded(px(RADIUS))
+                .bg(look::SUNKEN)
+                .font_family(FONT)
+                .text_size(px(13.0))
+                .text_color(INK);
+            view()
+                .px(px(20.0))
+                .pb(px(18.0))
+                .gap(px(14.0))
+                .child(field)
+                .child(
+                    view()
+                        .flex_row()
+                        .justify_end()
+                        .gap(px(8.0))
+                        .child(button("Cancel", false, move || dialogs.close()))
+                        .child(button("Rename", true, move || save())),
+                )
+        });
     }
 
     pub fn close(&self) {

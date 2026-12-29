@@ -1,34 +1,38 @@
 //! The list of the flights, by month, which a search narrows.
 
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use dronerefly_flight_display::format::clock;
-use nsh_core::element::{ImageSrc, input};
+use dronerefly_library::FlightState;
+use nsh_core::element::{ImageSrc, input, list as virtual_list};
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
 use crate::flights::{Entry, MARK};
 use crate::icons::{self, icon, markup};
 use crate::look::{self, ACCENT, SUNKEN, line, mono, small};
+use crate::menu::{Row, menu, menu_at};
 
 pub const WIDTH: f32 = 288.0;
 
 /// The track of a flight, as large as asked
 pub fn mark(entry: &Entry, width: f32) -> View {
+    let path = entry.mark();
+    marked(move || path.clone(), width)
+}
+
+fn marked(path: impl Fn() -> Option<String> + 'static, width: f32) -> View {
     let [w, h] = MARK;
     let scale = width / w;
-    let drawing = entry.mark.as_ref().map(|path| {
-        let image = markup(&format!("0 0 {w} {h}"), path, 1.3 / scale.min(1.0));
-        svg(ImageSrc::svg_markup(&image))
-            .size_full()
-            .text_color(ACCENT)
+    let drawing = svg(move || {
+        let (path, view_box) = (path().unwrap_or_default(), format!("0 0 {w} {h}"));
+        ImageSrc::svg_markup(&markup(&view_box, &path, 1.3 / scale.min(1.0)))
     });
     view()
         .w(px(w * scale))
         .h(px(h * scale))
         .flex_none()
-        .children(drawing)
+        .child(drawing.size_full().text_color(ACCENT))
 }
 
 /// `1 h 21`, `48 min`
@@ -45,35 +49,39 @@ pub fn count(flights: usize) -> String {
     format!("{flights} flight{}", if flights == 1 { "" } else { "s" })
 }
 
-/// A month's flights, under its name
+/// A line of the list: a month over its flights, or one of them
 #[derive(Clone, PartialEq)]
-struct Month {
-    name: String,
-    entries: Vec<Rc<Entry>>,
+enum Line {
+    Month {
+        name: String,
+        flights: usize,
+        time: f64,
+    },
+    Flight(Rc<Entry>),
 }
 
-/// The months of the flights a search finds, the last first
-fn months(flights: &[Rc<Entry>], search: &str) -> Vec<Month> {
-    let mut by_month: BTreeMap<String, Month> = BTreeMap::new();
-    for entry in flights.iter().filter(|entry| entry.matches(search)) {
-        let key = entry.start("%Y-%m").unwrap_or_default();
-        let name = entry.start("%B %Y").unwrap_or("No date".to_owned());
-        by_month
-            .entry(key)
-            .or_insert(Month {
-                name,
-                entries: Vec::new(),
-            })
-            .entries
-            .push(entry.clone());
+/// The flights under their months, in the order they come, those without a date first
+fn lines(flights: &[Rc<Entry>]) -> Vec<Line> {
+    let mut lines = Vec::with_capacity(flights.len());
+    let mut flights = flights.to_vec();
+    flights.sort_by_key(|entry| entry.row.start.is_some());
+    let month = |entry: &Rc<Entry>| entry.start("%B %Y").unwrap_or("No date".to_owned());
+    for flights in flights.chunk_by(|a, b| month(a) == month(b)) {
+        lines.push(Line::Month {
+            name: month(&flights[0]),
+            flights: flights.len(),
+            time: flights.iter().filter_map(|entry| entry.air_time()).sum(),
+        });
+        lines.extend(flights.iter().cloned().map(Line::Flight));
     }
-    by_month.into_values().rev().collect()
+    lines
 }
 
 pub fn list(tabs: &Rc<Tabs>) -> View {
-    let search = signal(String::new());
-    let flights = tabs.flights;
-    let found = computed(move || flights.with(|flights| months(flights, &search.get())));
+    let shelf = tabs.shelf.clone();
+    let (search, found, trash) = (shelf.search, shelf.found, shelf.trash);
+    let lines = computed(move || Rc::new(lines(&found.get())));
+    let asked = shelf.clone();
     let field = view()
         .flex_row()
         .items_center()
@@ -89,7 +97,7 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
         .child(
             input()
                 .value(move || search.get())
-                .on_change(move |text: &str| search.set(text.to_owned()))
+                .on_change(move |text: &str| asked.find(text))
                 .placeholder("Search flights")
                 .placeholder_color(move || color(look::ink_3()))
                 .test_id("search")
@@ -98,16 +106,51 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
                 .text_size(px(13.0))
                 .text_color(look::INK),
         );
-    let number = computed(move || {
-        found.with(|months| {
-            months
-                .iter()
-                .map(|month| month.entries.len())
-                .sum::<usize>()
-        })
+    let (stats, trashed, has_trash) = (shelf.stats, shelf.trashed, shelf.has_trash);
+    let number = move || {
+        let number = count(found.with(|found| found.len()));
+        match trash.get() {
+            true => format!("Trash, {number}"),
+            false => number,
+        }
+    };
+    let places = menu(number, "What is listed", false, move || {
+        let (all, bin) = (shelf.clone(), shelf.clone());
+        let mut rows = vec![Row::choice(
+            format!("All flights, {}", stats.with(|stats| stats.total.flights)),
+            !trash.get(),
+            move || all.show_trash(false),
+        )];
+        if has_trash.get() {
+            rows.push(Row::choice(
+                format!("Trash, {}", trashed.get()),
+                trash.get(),
+                move || bin.show_trash(true),
+            ));
+        }
+        rows
     });
-    let tabs = tabs.clone();
+    // The flight whose menu is open, and where
+    let asked: Asked = signal(None);
+    let (acted, tabs) = (tabs.clone(), tabs.clone());
+    let acts = menu_at(asked, move |entry| actions(&acted, entry));
+    let rows = virtual_list(
+        move || lines.with(|lines| lines.len()),
+        move |at| {
+            let line = computed(move || lines.with(|lines| lines.get(at.index()).cloned()));
+            let is_month = move || line.with(|line| matches!(line, Some(Line::Month { .. })));
+            let tabs = tabs.clone();
+            when(is_month, move || heading(line)).otherwise(move || {
+                let entry = computed(move || match line.get() {
+                    Some(Line::Flight(entry)) => Some(entry),
+                    _ => None,
+                });
+                row(&tabs, entry, asked)
+            })
+        },
+    );
     view()
+        .test_id("list")
         .w(px(WIDTH))
         .flex_none()
         .border_r_1()
@@ -115,34 +158,39 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
         .child(field)
         .child(
             view()
+                .flex_row()
+                .items_center()
                 .h(px(34.0))
                 .flex_none()
-                .px(px(12.0))
-                .justify_center()
+                .px(px(6.0))
                 .border_b_1()
                 .border_color(line())
-                .child(small(move || count(number.get()))),
+                .child(places),
         )
-        .child(scroll().flex_1().child(each(
-            move || found.get(),
-            |month| month.name.clone(),
-            move |month, _| {
-                let tabs = tabs.clone();
-                view().child(heading(month)).child(each(
-                    move || month.get().entries,
-                    |entry| entry.id,
-                    move |entry, _| row(&tabs, &entry.get_untracked()),
-                ))
-            },
-        )))
+        .child(
+            rows.keys(move || {
+                lines.with(|lines| {
+                    let key = |line: &Line| match line {
+                        Line::Month { name, .. } => Err(name.clone()),
+                        Line::Flight(entry) => Ok(entry.id),
+                    };
+                    lines.iter().map(key).collect::<Vec<_>>()
+                })
+            })
+            .estimated_item_size(px(52.0))
+            .flex_1(),
+        )
+        .child(acts)
 }
 
-fn heading(month: ReadSignal<Month>) -> View {
-    let total = move || {
-        month.with(|month| {
-            let time: f64 = month.entries.iter().map(|entry| entry.air_time()).sum();
-            format!("{}, {}", count(month.entries.len()), time_flown(time))
-        })
+fn heading(month: Memo<Option<Line>>) -> View {
+    let of = move || match month.get() {
+        Some(Line::Month {
+            name,
+            flights,
+            time,
+        }) => (name, format!("{}, {}", count(flights), time_flown(time))),
+        _ => Default::default(),
     };
     view()
         .flex_row()
@@ -150,14 +198,35 @@ fn heading(month: ReadSignal<Month>) -> View {
         .justify_between()
         .h(px(34.0))
         .px(px(14.0))
-        .child(text(move || month.get().name).font_weight(FontWeight::SEMIBOLD))
-        .child(small(total))
+        .child(text(move || of().0).font_weight(FontWeight::SEMIBOLD))
+        .child(small(move || SharedString::from(of().1)))
 }
 
-fn row(tabs: &Rc<Tabs>, entry: &Rc<Entry>) -> View {
-    let (tabs, opened) = (tabs.clone(), entry.clone());
-    let (shown, id) = (tabs.shown, entry.id);
-    let open = move || shown.get() == Some(id);
+type Asked = Signal<Option<(Rc<Entry>, Point<Points>)>>;
+
+fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, asked: Asked) -> View {
+    let (shown, trash) = (tabs.shown, tabs.shelf.trash);
+    let open = move || {
+        let id = entry.with(|entry| entry.as_ref().map(|entry| entry.id));
+        id.is_some() && shown.get() == id
+    };
+    let of = move |of: fn(&Entry) -> String| {
+        SharedString::from(entry.with(|entry| entry.as_ref().map(|e| of(e)).unwrap_or_default()))
+    };
+    let title = move || of(|entry| entry.title.to_string());
+    let faint = move || {
+        entry.with(|entry| {
+            entry
+                .as_ref()
+                .is_some_and(|entry| entry.row.state != FlightState::Ready)
+        })
+    };
+    let picked = tabs.clone();
+    let ask = move |at: Point<Points>| {
+        if let Some(entry) = entry.get_untracked() {
+            asked.set(Some((entry, at)));
+        }
+    };
     view()
         .flex_row()
         .items_center()
@@ -166,8 +235,17 @@ fn row(tabs: &Rc<Tabs>, entry: &Rc<Entry>) -> View {
         .gap(px(10.0))
         .hover(|s| s.bg(look::hover()))
         .style_when(open, |s| s.bg(look::picked()))
-        .label(entry.title.clone())
-        .on_press(move || tabs.open(&opened))
+        .label(title)
+        .on_press(move |press: &PressEvent| match trash.get_untracked() {
+            true => ask(press.page_position),
+            false => {
+                if let Some(entry) = entry.get_untracked() {
+                    picked.open(&entry);
+                }
+            }
+        })
+        .on_context_menu(move |event: &ContextMenuEvent| ask(event.page_position))
+        .on_long_press(move |press: &PressEvent| ask(press.page_position))
         .child(
             view()
                 .absolute()
@@ -178,24 +256,53 @@ fn row(tabs: &Rc<Tabs>, entry: &Rc<Entry>) -> View {
                 .bg(ACCENT)
                 .style_when(move || !open(), |s| s.hidden()),
         )
-        .child(mark(entry, 42.0))
+        .child(marked(
+            move || entry.with(|entry| entry.as_ref()?.mark()),
+            42.0,
+        ))
         .child(
             view()
                 .flex_1()
                 .min_w(px(0.0))
+                .style_when(faint, |s| s.opacity(0.62))
                 .child(
-                    text(entry.title.clone())
+                    text(title)
                         .font_weight(FontWeight::MEDIUM)
                         .line_height(px(18.0))
                         .number_of_lines(1u32),
                 )
-                .child(small(entry.subtitle())),
+                .child(small(move || of(Entry::subtitle))),
         )
-        .child(mono(clock(entry.air_time())).flex_none())
+        .child(mono(move || of(|entry| entry.air_time().map_or(String::new(), clock))).flex_none())
+}
+
+/// What can be done to a flight, in the menu of its row
+fn actions(tabs: &Rc<Tabs>, entry: &Rc<Entry>) -> Vec<Row> {
+    let choice = |name: &str, act: fn(&Rc<Tabs>, &Rc<Entry>)| {
+        let (tabs, entry) = (tabs.clone(), entry.clone());
+        Row::choice(name, false, move || act(&tabs, &entry))
+    };
+    if tabs.shelf.trash.get_untracked() {
+        return vec![
+            choice("Restore", Tabs::restore),
+            choice("Erase for good", Tabs::erase),
+        ];
+    }
+    let remove = match tabs.shelf.has_trash.get_untracked() {
+        true => "Move to the trash",
+        false => "Remove",
+    };
+    vec![
+        choice("Open", Tabs::open),
+        choice("Rename", Tabs::rename),
+        choice(remove, Tabs::remove),
+    ]
 }
 
 #[cfg(test)]
 mod tests {
+    use dronerefly_library::FlightRow;
+
     use super::*;
 
     #[test]
@@ -206,11 +313,41 @@ mod tests {
     }
 
     #[test]
-    fn a_search_leaves_no_empty_month() {
-        let flights = crate::flights::all();
-        let all: usize = months(&flights, "").iter().map(|m| m.entries.len()).sum();
-        assert_eq!(all, flights.len());
-        assert_eq!(months(&flights, "rocky").len(), 1);
-        assert!(months(&flights, "no such flight").is_empty());
+    fn flights_come_under_their_month_and_those_without_a_date_first() {
+        let flight = |id: usize, start: Option<&str>| {
+            let row = FlightRow {
+                start: start.map(|start| start.parse().unwrap()),
+                air_time: Some(60.0),
+                ..FlightRow::default()
+            };
+            Rc::new(Entry::new(id, row))
+        };
+        let flights = [
+            flight(0, Some("2026-12-24T10:00:00Z")),
+            flight(1, Some("2026-12-02T10:00:00Z")),
+            flight(2, Some("2026-08-02T10:00:00Z")),
+            flight(3, None),
+        ];
+        let said: Vec<String> = lines(&flights)
+            .into_iter()
+            .map(|line| match line {
+                Line::Month {
+                    name,
+                    flights,
+                    time,
+                } => format!("{name}: {flights}, {time}"),
+                Line::Flight(entry) => entry.id.to_string(),
+            })
+            .collect();
+        let expected = [
+            "No date: 1, 60",
+            "3",
+            "December 2026: 2, 120",
+            "0",
+            "1",
+            "August 2026: 1, 60",
+            "2",
+        ];
+        assert_eq!(said, expected);
     }
 }

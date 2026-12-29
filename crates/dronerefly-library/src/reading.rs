@@ -148,6 +148,21 @@ impl Reading {
         })
     }
 
+    /// What is told of a flight that was already read of a file, its local time found
+    pub fn of_flight(form: Form, flight: &Flight, keychains: Option<Keychains>) -> Reading {
+        Reading {
+            form,
+            state: FlightState::Ready,
+            error: None,
+            keychains,
+            track: small_track(flight),
+            detail: Detail {
+                meta: flight.meta.clone(),
+                summary: flight.summary.clone(),
+            },
+        }
+    }
+
     pub fn is_ready(&self) -> bool {
         self.state == FlightState::Ready
     }
@@ -233,6 +248,17 @@ impl Hashes {
                 }),
         };
         Hashes { file, log }
+    }
+
+    /// Those of a file already read, without hashing again a log that was as it was read
+    pub fn of_read(bytes: &[u8], reading: &Reading) -> Hashes {
+        match (&reading.form, &reading.detail.meta.source.sha256) {
+            (Form::Log, Some(hash)) => Hashes {
+                file: hash.clone(),
+                log: Some(hash.clone()),
+            },
+            _ => Hashes::of(bytes),
+        }
     }
 
     /// The id of the flight

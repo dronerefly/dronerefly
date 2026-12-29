@@ -118,11 +118,18 @@ impl MemoryLibrary {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    async fn add_flight(&self, new: NewFlight) -> Result<Added> {
+    /// Adds a flight whose file was read elsewhere, as in a worker of the browser
+    pub async fn add_read(&self, new: NewFlight, reading: Reading) -> Result<Added> {
+        self.add_flight(new, Some(reading)).await
+    }
+
+    async fn add_flight(&self, new: NewFlight, mut reading: Option<Reading>) -> Result<Added> {
         let color = new.color.as_deref().map(making::color).transpose()?;
-        let hashes = Hashes::of(&new.file.bytes);
+        let hashes = match &reading {
+            Some(reading) => Hashes::of_read(&new.file.bytes, reading),
+            None => Hashes::of(&new.file.bytes),
+        };
         let form = form_of(&new.file.bytes);
-        let mut reading = None;
         loop {
             {
                 let mut held = self.held();
@@ -136,12 +143,12 @@ impl MemoryLibrary {
                     (Some(at), Some(reading)) => {
                         return Ok(held.complete(at, new.file, reading));
                     }
+                    (None, _) if self.limits.is_some_and(|most| held.is_over(most, &new)) => {
+                        return Err(LibraryError::Full);
+                    }
                     (None, Some(reading)) => {
                         let row = held.insert(new, color.flatten(), &hashes, reading);
                         return Ok(Added::New(row));
-                    }
-                    (None, None) if self.limits.is_some_and(|most| held.is_over(most, &new)) => {
-                        return Err(LibraryError::Full);
                     }
                     (_, None) => {}
                 }
@@ -577,7 +584,7 @@ impl Library for MemoryLibrary {
     }
 
     fn add(&self, flight: NewFlight) -> BoxFuture<'_, Result<Added>> {
-        Box::pin(self.add_flight(flight))
+        Box::pin(self.add_flight(flight, None))
     }
 
     fn edit<'a>(&'a self, ids: &'a [String], edit: &'a Edit) -> BoxFuture<'a, Result<()>> {

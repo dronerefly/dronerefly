@@ -10,6 +10,8 @@ use dronerefly_flight_log::{
 };
 use dronerefly_model::Flight;
 
+use crate::held::NO_KEYS;
+
 /// What came of a log
 pub enum Read {
     Flight(Arc<Flight>),
@@ -23,9 +25,20 @@ fn damaged(name: &str) -> String {
     format!("{name} can't be read: its data is damaged.")
 }
 
+pub fn unknown(name: &str) -> String {
+    format!("{name} is not a flight log DroneRefly reads.")
+}
+
+/// The user's key, until the settings keep it
+#[cfg(not(target_arch = "wasm32"))]
+pub fn dji_key() -> Option<String> {
+    let key = std::env::var("DJI_API_KEY").ok()?;
+    (!key.trim().is_empty()).then(|| key.trim().to_owned())
+}
+
 fn told(name: &str, error: Error) -> String {
     match error.code {
-        ErrorCode::UnknownFormat => format!("{name} is not a flight log DroneRefly reads."),
+        ErrorCode::UnknownFormat => unknown(name),
         _ => error.message,
     }
 }
@@ -43,14 +56,17 @@ fn flight(name: &str, bytes: Vec<u8>, keychains: Option<Keychains>) -> Result<Fl
     log.import(keychains).map_err(failed)
 }
 
-/// Reads a log, and asks DJI for its keychains when it is encrypted
-pub async fn read(name: &str, bytes: Arc<[u8]>) -> Result<Arc<Flight>, String> {
-    let mut keychains = None;
+/// Reads a log, and asks DJI for its keychains when it is encrypted and none are given: they come
+/// back with the flight
+pub async fn read(
+    name: &str,
+    bytes: Arc<[u8]>,
+    mut keychains: Option<Keychains>,
+) -> Result<(Arc<Flight>, Option<Keychains>), String> {
     loop {
-        let asked = keychains.is_some();
-        match here::read(name.to_owned(), bytes.clone(), keychains).await {
-            Read::Flight(flight) => return Ok(flight),
-            Read::Encrypted(requests) if !asked => {
+        match here::read(name.to_owned(), bytes.clone(), keychains.clone()).await {
+            Read::Flight(flight) => return Ok((flight, keychains)),
+            Read::Encrypted(requests) if keychains.is_none() => {
                 keychains = Some(here::keychains(name, requests).await?);
             }
             Read::Encrypted(_) => return Err(damaged(name)),
@@ -81,16 +97,12 @@ mod here {
         reading.await.unwrap_or(Read::Failed(broken))
     }
 
-    /// With the user's key, until the settings keep it
     pub async fn keychains(
         name: &str,
         requests: Vec<KeychainsRequest>,
     ) -> Result<Keychains, String> {
-        let Some(key) = std::env::var("DJI_API_KEY").ok().filter(|k| !k.is_empty()) else {
-            return Err(format!(
-                "{name} is encrypted: start DroneRefly with your DJI key in the variable \
-                 DJI_API_KEY to read it."
-            ));
+        let Some(key) = dji_key() else {
+            return Err(format!("{name} {NO_KEYS}"));
         };
         let fetch = move || pollster::block_on(DjiApi::new(key).fetch(&requests));
         let fetched = blocking(fetch).await;
@@ -273,7 +285,7 @@ mod here {
     ) -> Result<Keychains, String> {
         let api = DjiApi::new("").with_endpoint("/dji-api/keychains");
         let fetched = api.fetch(&requests).await;
-        fetched.map_err(|_| format!("{name} is encrypted, and its keys could not be had from DJI."))
+        fetched.map_err(|_| format!("{name} {NO_KEYS}"))
     }
 }
 

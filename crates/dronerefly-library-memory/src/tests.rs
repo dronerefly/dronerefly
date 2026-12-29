@@ -291,3 +291,22 @@ fn without_edits_nothing_is_written() {
     assert_eq!(block_on(named), refused);
     block_on(library.delete(&id)).unwrap();
 }
+
+#[test]
+fn a_flight_read_elsewhere_is_the_same_as_one_read_here() {
+    let (here, elsewhere) = (library(), library());
+    let new = || log("v11_spark.txt");
+    let bytes = new().file.bytes;
+    let options = dronerefly_flight_log::OpenOptions::default();
+    let flight = dronerefly_flight_log::open(bytes.clone(), options).unwrap();
+    let reading = Reading::of_flight(form_of(&bytes), &flight, None);
+    // Its hash comes with it
+    assert_eq!(
+        reading.detail.meta.source.sha256,
+        Some(Hashes::of(&bytes).file)
+    );
+    block_on(elsewhere.add_read(new(), reading)).unwrap();
+    block_on(here.add(new())).unwrap();
+    let answers = |library| answers(library, &Query::default());
+    assert_eq!(answers(&elsewhere), answers(&here));
+}

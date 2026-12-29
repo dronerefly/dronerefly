@@ -1,8 +1,11 @@
 //! The window: the flights, those open as tabs, and the one shown.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use dronerefly_library::making::{Hashes, Reading};
+use dronerefly_library::{FlightRow, FlightState, Form};
 use dronerefly_model::Flight;
 use dronerefly_session::Direction;
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
@@ -10,13 +13,15 @@ use nsh_core::element::desktop::{title_bar, window as app_window};
 use nsh_core::prelude::*;
 
 use crate::flight::{Opened, flight};
-use crate::flights::{self, Entry};
+use crate::flights::Entry;
+use crate::held::NO_KEYS;
 use crate::icons::{self, icon, logo};
 use crate::list::{self, list, mark};
 use crate::look::{self, CHROME, CONTENT, FONT, INK, icon_button, line};
-use crate::menu::Dialogs;
-use crate::opening::{self, Opening};
-use crate::overview::overview;
+use crate::menu::{Dialogs, button};
+use crate::opening::{self, More, Opening};
+use crate::shelf::{Change, Shelf};
+use crate::start::start;
 
 const BAR: f32 = 40.0;
 
@@ -24,9 +29,11 @@ const INTER: &[u8] = crate::map::INTER;
 const MONO: &[u8] =
     include_bytes!("../../../crates/dronerefly-flight-views/assets/fonts/GeistMono-Variable.ttf");
 
-/// The flights, and those open
+/// The flights open, of those of the library
 pub struct Tabs {
-    pub flights: Signal<Vec<Rc<Entry>>>,
+    pub shelf: Rc<Shelf>,
+    /// The flight asked for last, while it is read
+    asked: Cell<Option<usize>>,
     open: Signal<Vec<Rc<Opened>>>,
     /// The flight shown; none for the overview
     pub shown: Signal<Option<usize>>,
@@ -37,32 +44,162 @@ pub struct Tabs {
 }
 
 impl Tabs {
-    /// Puts the flight of a log in the list, unless it is there: whether it is new
-    pub fn add(&self, file: &str, flight: Arc<Flight>) -> (Rc<Entry>, bool) {
-        let flights = self.flights.get_untracked();
-        if let Some(known) = flights.iter().find(|entry| entry.is_of(&flight)) {
-            return (known.clone(), false);
+    /// Shows a flight, in its tab when it has one, else read from the library
+    pub fn open(self: &Rc<Self>, entry: &Rc<Entry>) {
+        self.asked.set(Some(entry.id));
+        if self.is_open(entry.id) {
+            return self.show(Some(entry.id));
         }
-        let id = flights.iter().map(|entry| entry.id + 1).max();
-        let name = file.rsplit_once('.').map_or(file, |(name, _)| name);
-        let name = if name.is_empty() { file } else { name };
-        let entry = Rc::new(Entry::new(id.unwrap_or(0), name.to_owned(), flight));
-        self.flights.update(|flights| {
-            flights.push(entry.clone());
-            flights::sort(flights);
+        match entry.row.state {
+            FlightState::Ready => {}
+            FlightState::Waiting => {
+                let says = format!("{} {NO_KEYS}", entry.title);
+                return self.opening.say(says, More::Nothing);
+            }
+            FlightState::Failed => {
+                let why = entry.row.error.clone();
+                let says = why.unwrap_or(format!("{} can't be read.", entry.title));
+                return self.opening.say(says, More::Nothing);
+            }
+        }
+        let Some(held) = self.shelf.held() else {
+            return;
+        };
+        let (tabs, entry) = (self.clone(), entry.clone());
+        self.owner.run(|| {
+            spawn(async move {
+                let read = held.flight(&entry.row).await;
+                // Another one was asked for since
+                if tabs.asked.get() != Some(entry.id) {
+                    return;
+                }
+                match read {
+                    Ok(flight) => tabs.show_flight(&entry, &flight),
+                    Err(why) => tabs.opening.say(why, More::Nothing),
+                }
+            })
         });
-        (entry, true)
     }
 
-    /// Shows a flight, in its tab when it has one
-    pub fn open(&self, entry: &Rc<Entry>) {
-        let known = |open: &Vec<Rc<Opened>>| open.iter().any(|tab| tab.entry.id == entry.id);
-        if !self.open.with_untracked(known) {
+    /// Shows a flight already read
+    pub fn show_flight(&self, entry: &Rc<Entry>, flight: &Arc<Flight>) {
+        if !self.is_open(entry.id) {
             // What a tab keeps lives as long as the window, not as the row that opened it
-            let tab = self.owner.run(|| Opened::new(entry));
+            let tab = self.owner.run(|| Opened::new(entry, flight));
             self.open.update(|open| open.push(tab));
         }
         self.show(Some(entry.id));
+    }
+
+    /// Shows one of the flights that come with the app, which joins no library
+    pub fn try_example(&self, title: &str, file: &[u8]) {
+        let flight = dronerefly_format::read(file).expect("an example is a flight file");
+        let row = FlightRow {
+            id: Hashes::of(file).id().to_owned(),
+            name: Some(title.to_owned()),
+            ..Reading::of_flight(Form::Refly, &flight, None).row()
+        };
+        let entry = self.shelf.entry(row);
+        self.asked.set(Some(entry.id));
+        self.show_flight(&entry, &Arc::new(flight));
+    }
+
+    fn is_open(&self, id: usize) -> bool {
+        self.open
+            .with_untracked(|open| open.iter().any(|tab| tab.entry.id == id))
+    }
+
+    /// Asks for the name of a flight. An empty one gives back that of its log.
+    pub fn rename(self: &Rc<Self>, entry: &Rc<Entry>) {
+        let (tabs, entry) = (self.clone(), entry.clone());
+        let title = entry.title.to_string();
+        self.dialogs
+            .ask_name("Rename the flight", &title, move |name| {
+                let renamed = Entry::new(
+                    entry.id,
+                    FlightRow {
+                        name: Some(name.clone()).filter(|name| !name.is_empty()),
+                        ..entry.row.clone()
+                    },
+                );
+                let (tabs, id) = (tabs.clone(), entry.id);
+                let change = Change::Name(name);
+                tabs.shelf
+                    .clone()
+                    .change(&entry.row.id, change, move |changed| match changed {
+                        Ok(()) => tabs.open.with_untracked(|open| {
+                            if let Some(tab) = open.iter().find(|tab| tab.entry.id == id) {
+                                tab.title.set(renamed.title);
+                            }
+                        }),
+                        Err(why) => tabs.opening.say(why, More::Nothing),
+                    });
+            });
+    }
+
+    /// Takes a flight off the library, to its trash when it has one
+    pub fn remove(self: &Rc<Self>, entry: &Rc<Entry>) {
+        let (tabs, entry) = (self.clone(), entry.clone());
+        let id = entry.row.id.clone();
+        self.shelf.change(&id, Change::Remove, move |removed| {
+            if let Err(why) = removed {
+                return tabs.opening.say(why, More::Nothing);
+            }
+            tabs.close(entry.id);
+            match tabs.shelf.has_trash.get_untracked() {
+                true => {
+                    let (back, row) = (tabs.clone(), entry.clone());
+                    let undo = Rc::new(move || back.restore(&row));
+                    let says = format!("{} moved to the trash", entry.title);
+                    tabs.opening.say(says, More::Undo(undo));
+                }
+                false => {
+                    let says = format!("{} removed", entry.title);
+                    tabs.opening.say(says, More::Nothing);
+                }
+            }
+        });
+    }
+
+    pub fn restore(self: &Rc<Self>, entry: &Rc<Entry>) {
+        self.change(entry, Change::Restore);
+    }
+
+    /// Erases a flight of the trash for good, once confirmed
+    pub fn erase(self: &Rc<Self>, entry: &Rc<Entry>) {
+        let (tabs, entry, dialogs) = (self.clone(), entry.clone(), self.dialogs);
+        dialogs.show("Erase this flight?", 420.0, move || {
+            let (tabs, entry) = (tabs.clone(), entry.clone());
+            let says = format!(
+                "{} and its log are erased from this computer. This can't be undone.",
+                entry.title
+            );
+            view()
+                .px(px(20.0))
+                .pb(px(18.0))
+                .gap(px(16.0))
+                .child(text(says).text_color(look::ink_2()))
+                .child(
+                    view()
+                        .flex_row()
+                        .justify_end()
+                        .gap(px(8.0))
+                        .child(button("Cancel", false, move || dialogs.close()))
+                        .child(button("Erase", true, move || {
+                            dialogs.close();
+                            tabs.change(&entry, Change::Erase);
+                        })),
+                )
+        });
+    }
+
+    fn change(self: &Rc<Self>, entry: &Rc<Entry>, change: Change) {
+        let tabs = self.clone();
+        self.shelf.change(&entry.row.id, change, move |changed| {
+            if let Err(why) = changed {
+                tabs.opening.say(why, More::Nothing);
+            }
+        });
     }
 
     fn show(&self, id: Option<usize>) {
@@ -107,7 +244,8 @@ pub fn App() -> impl IntoElement {
         drop(register_font(font));
     }
     let tabs = Rc::new(Tabs {
-        flights: signal(flights::all()),
+        shelf: Shelf::new(),
+        asked: Cell::new(None),
         open: signal(Vec::new()),
         shown: signal(None),
         list: signal(true),
@@ -115,12 +253,6 @@ pub fn App() -> impl IntoElement {
         opening: Opening::new(),
         owner: Owner::current(),
     });
-    if let Some(first) = tabs
-        .flights
-        .with_untracked(|flights| flights.first().cloned())
-    {
-        tabs.open(&first);
-    }
     app_window()
         .id("main")
         .title("DroneRefly")
@@ -165,7 +297,7 @@ fn content(tabs: &Rc<Tabs>) -> View {
                                 .flex_1()
                                 .min_h(px(0.0))
                                 .style_when(move || shown.get().is_some(), |s| s.hidden())
-                                .child(overview(tabs)),
+                                .child(start(tabs)),
                         )
                         // Each stays as it was while another one shows
                         .child(each(
@@ -235,6 +367,7 @@ fn keys(tabs: &Rc<Tabs>) {
 fn bar(tabs: &Rc<Tabs>) -> View {
     let (listed, shown, open) = (tabs.list, tabs.shown, tabs.open);
     let adding = tabs.clone();
+    let name = tabs.shelf.name;
     let library = view()
         .flex_row()
         .items_center()
@@ -245,7 +378,7 @@ fn bar(tabs: &Rc<Tabs>) -> View {
         .style_when(move || listed.get(), |s| s.w(px(list::WIDTH)))
         .child(logo().size(px(20.0)))
         .child(
-            text("This session")
+            text(move || SharedString::from(name.get()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .number_of_lines(1u32),
         )
@@ -289,13 +422,14 @@ fn bar(tabs: &Rc<Tabs>) -> View {
         .child(each(
             move || open.get(),
             |tab| tab.entry.id,
-            move |opened, _| tab(&tabs, &opened.get_untracked().entry),
+            move |opened, _| tab(&tabs, &opened.get_untracked()),
         ))
         .child(view().flex_1())
         .child(progress)
 }
 
-fn tab(tabs: &Rc<Tabs>, entry: &Rc<Entry>) -> View {
+fn tab(tabs: &Rc<Tabs>, opened: &Rc<Opened>) -> View {
+    let (entry, title) = (&opened.entry, opened.title);
     let id = entry.id;
     let (shown, picked, closed) = (tabs.shown, tabs.clone(), tabs.clone());
     view()
@@ -313,7 +447,7 @@ fn tab(tabs: &Rc<Tabs>, entry: &Rc<Entry>) -> View {
         .on_press(move || picked.show(Some(id)))
         .child(mark(entry, 22.0))
         .child(
-            text(entry.title.clone())
+            text(move || title.get())
                 .flex_shrink_1()
                 .number_of_lines(1u32)
                 .style_when(
@@ -330,6 +464,7 @@ fn tab(tabs: &Rc<Tabs>, entry: &Rc<Entry>) -> View {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    use std::path::{Path, PathBuf};
     use std::time::Duration;
 
     use nsh_engine::{EngineConfig, Root};
@@ -339,12 +474,27 @@ mod tests {
 
     const WAIT: Duration = Duration::from_secs(5);
 
-    fn open() -> Headless {
+    /// The app, which keeps its flights in memory without a folder
+    fn start(data: Option<&Path>) -> Headless {
         let mut config = EngineConfig::new(Root::of::<App>());
         config.viewport = size(px(1440.0), px(900.0));
-        let mut app = Headless::start(config).unwrap();
-        app.wait_for("Overview").unwrap();
+        config.data_dir = data.map(Path::to_owned);
+        Headless::start(config).unwrap()
+    }
+
+    /// The app with an example open
+    fn open() -> Headless {
+        let mut app = start(None);
+        app.wait_for("Replay a flight").unwrap();
+        app.press("label:Front Range foothills").unwrap();
+        app.wait_for("Flight states").unwrap();
         app
+    }
+
+    fn add(app: &mut Headless, logs: &[&str]) {
+        let logs = logs.iter().map(|name| fixture(name)).collect();
+        app.on_open_dialog(logs).unwrap();
+        app.press("label:Add logs").unwrap();
     }
 
     #[test]
@@ -368,11 +518,14 @@ mod tests {
     #[test]
     fn a_flight_opens_in_a_tab_of_its_own_and_closes() {
         let mut app = open();
-        app.press("Tip over").unwrap();
+        add(&mut app, &["v11_spark.txt", "v11_mavic2.txt"]);
+        // The example isn't one of the library
+        app.wait_for("2 flights").unwrap();
+        app.press("id:list >> label:v11_mavic2").unwrap();
         // In the list, and on its tab
-        app.wait_for("text:Tip over >> nth=1").unwrap();
+        app.wait_for("text:v11_mavic2 >> nth=1").unwrap();
         app.press("id:close >> nth=1").unwrap();
-        app.wait_for_gone("text:Tip over >> nth=1", WAIT).unwrap();
+        app.wait_for_gone("text:v11_mavic2 >> nth=1", WAIT).unwrap();
         app.wait_for("Flight states").unwrap();
     }
 
@@ -406,7 +559,7 @@ mod tests {
         app.wait_for("id:remote").unwrap();
         app.press("label:View").unwrap();
         app.press("label:Rename").unwrap();
-        app.type_text("id:view-name", " two").unwrap();
+        app.type_text("id:name", " two").unwrap();
         app.press("label:Rename").unwrap();
         app.wait_for("New view two").unwrap();
         app.press("label:View").unwrap();
@@ -424,44 +577,116 @@ mod tests {
         app.press("label:1 Hz").unwrap();
     }
 
-    fn fixture(name: &str) -> std::path::PathBuf {
-        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures");
-        std::path::Path::new(folder).join(name)
-    }
-
     #[test]
     fn a_log_opens_in_its_tab_once() {
-        let mut app = open();
-        app.on_open_dialog(vec![fixture("v11_spark.txt")]).unwrap();
-        app.press("label:Add logs").unwrap();
+        let mut app = start(None);
+        add(&mut app, &["v11_spark.txt"]);
         // In the list, and on its tab
         app.wait_for("text:v11_spark >> nth=1").unwrap();
-        app.wait_for("8 flights").unwrap();
-        app.press("label:Add logs").unwrap();
-        app.wait_for("8 flights").unwrap();
+        app.wait_for("1 flight").unwrap();
+        add(&mut app, &["v11_spark.txt"]);
+        app.wait_for("1 flight").unwrap();
         app.wait_for_gone("text:v11_spark >> nth=2", WAIT).unwrap();
     }
 
     #[test]
     fn several_logs_join_the_list_and_say_what_failed() {
-        let mut app = open();
-        let files = ["v8_phantom3.txt", "README.md", "v11_mavic2.txt"];
-        app.on_open_dialog(files.map(fixture).to_vec()).unwrap();
-        app.press("label:Add logs").unwrap();
+        let mut app = start(None);
+        add(
+            &mut app,
+            &["v8_phantom3.txt", "README.md", "v11_mavic2.txt"],
+        );
         app.wait_for("2 flights added, 1 of 3 files not opened")
             .unwrap();
         app.press("label:Show the files not opened").unwrap();
         app.wait_for("README.md is not a flight log DroneRefly reads.")
             .unwrap();
-        app.wait_for("9 flights").unwrap();
+        app.wait_for("2 flights").unwrap();
     }
 
     #[test]
     fn a_search_narrows_the_list() {
-        let mut app = open();
-        app.wait_for("Tip over").unwrap();
-        app.type_text("id:search", "rocky").unwrap();
+        let mut app = start(None);
+        add(&mut app, &["v8_phantom3.txt", "v11_mavic2.txt"]);
+        app.wait_for("2 flights").unwrap();
+        app.type_text("id:search", "mavic").unwrap();
         app.wait_for("1 flight").unwrap();
-        app.wait_for_gone("Tip over", WAIT).unwrap();
+        app.wait_for_gone("v8_phantom3", WAIT).unwrap();
+    }
+
+    #[test]
+    fn the_flights_are_there_at_the_next_start() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        app.wait_for("My flights").unwrap();
+        add(&mut app, &["v8_phantom3.txt", "v11_mavic2.txt"]);
+        app.wait_for("2 flights added").unwrap();
+        drop(app);
+
+        let mut app = start(Some(data.path()));
+        app.wait_for("2 flights").unwrap();
+        app.press("id:list >> label:v11_mavic2").unwrap();
+        app.wait_for("Flight states").unwrap();
+    }
+
+    #[test]
+    fn a_flight_is_renamed_put_in_the_trash_and_taken_back() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v11_spark.txt"]);
+        app.wait_for("text:v11_spark >> nth=1").unwrap();
+        app.long_press("id:list >> label:v11_spark").unwrap();
+        app.press("label:Rename").unwrap();
+        app.type_text("id:name", " again").unwrap();
+        app.press("label:Rename").unwrap();
+        app.wait_for("text:v11_spark again >> nth=1").unwrap();
+
+        app.long_press("id:list >> label:v11_spark again").unwrap();
+        app.press("label:Move to the trash").unwrap();
+        // Its tab goes with it
+        app.wait_for("Replay a flight").unwrap();
+        app.press("label:Undo").unwrap();
+        app.wait_for("id:list >> label:v11_spark again").unwrap();
+
+        app.long_press("id:list >> label:v11_spark again").unwrap();
+        app.press("label:Move to the trash").unwrap();
+        app.wait_for("Replay a flight").unwrap();
+        app.press("label:What is listed").unwrap();
+        app.press("label:Trash, 1").unwrap();
+        app.wait_for("Trash, 1 flight").unwrap();
+        app.press("id:list >> label:v11_spark again").unwrap();
+        app.press("label:Erase for good").unwrap();
+        app.press("label:Erase").unwrap();
+        app.wait_for("Trash, 0 flights").unwrap();
+    }
+
+    #[test]
+    fn a_library_that_is_open_elsewhere_says_where() {
+        let data = tempfile::tempdir().unwrap();
+        let mut first = start(Some(data.path()));
+        first.wait_for("Replay a flight").unwrap();
+        let mut second = start(Some(data.path()));
+        second.wait_for("label:Try again").unwrap();
+        // It is this computer: there is nothing to take
+        second.wait_for_gone("label:Open it here", WAIT).unwrap();
+        drop(first);
+        second.press("label:Try again").unwrap();
+        second.wait_for("Replay a flight").unwrap();
+    }
+
+    #[test]
+    fn an_encrypted_log_waits_in_the_list() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v14_mini4pro.txt"]);
+        app.wait_for("Needs a DJI key").unwrap();
+    }
+
+    fn fixture(name: &str) -> PathBuf {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures");
+        Path::new(folder).join(name)
     }
 }

@@ -2,10 +2,11 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use dronerefly_flight_display::details::Part;
+use dronerefly_model::Flight;
 use nsh_core::canvas::CanvasTextBaseline;
-use nsh_core::element::input;
 use nsh_core::prelude::*;
 
 use crate::flights::Entry;
@@ -13,7 +14,7 @@ use crate::icons::{self, icon};
 use crate::layout::{Along, Area, FOLDED, Handle, Node, Place, Side, TITLE, leaf, row};
 use crate::look::{self, ACCENT, CONTENT, icon_button, line, pressed_icon, small};
 use crate::map::{Map, map, modes};
-use crate::menu::{Dialogs, Row, button, check, menu};
+use crate::menu::{Dialogs, Row, check, menu};
 use crate::panels::analyser::{Analyser, Slot};
 use crate::panels::attitude::attitude;
 use crate::panels::chart::{Hidden, chart, names};
@@ -57,6 +58,8 @@ impl Kept {
 /// What an open flight keeps while another one shows
 pub struct Opened {
     pub entry: Rc<Entry>,
+    /// Its name, which may change while it is open
+    pub title: Signal<SharedString>,
     pub player: Rc<Player>,
     map: Rc<Map>,
     views: Signal<Vec<Kept>>,
@@ -77,13 +80,12 @@ pub struct Opened {
 
 impl PartialEq for Opened {
     fn eq(&self, other: &Self) -> bool {
-        self.entry == other.entry
+        self.entry.id == other.entry.id
     }
 }
 
 impl Opened {
-    pub fn new(entry: &Rc<Entry>) -> Rc<Opened> {
-        let flight = &entry.flight;
+    pub fn new(entry: &Rc<Entry>, flight: &Arc<Flight>) -> Rc<Opened> {
         let player = Player::new(flight.clone());
         let views: Vec<Kept> = ready(flight)
             .into_iter()
@@ -104,6 +106,7 @@ impl Opened {
             .map(|slot| (slot, Analyser::new(slot, flight)))
             .collect();
         Rc::new(Opened {
+            title: signal(entry.title.clone()),
             entry: entry.clone(),
             map: Map::new(&player),
             views: signal(views),
@@ -321,45 +324,11 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
 }
 
 fn rename(tab: &Rc<Opened>, name: &str, dialogs: Dialogs) {
-    let (tab, name) = (tab.clone(), name.to_owned());
-    dialogs.show("Rename the view", 380.0, move || {
-        let typed = signal(name.clone());
-        let tab = tab.clone();
-        let save = Rc::new(move || {
-            let name = typed.get_untracked().trim().to_owned();
-            if !name.is_empty() {
-                tab.edit(|view| view.name = name);
-            }
-            dialogs.close();
-        });
-        let entered = save.clone();
-        view()
-            .px(px(20.0))
-            .pb(px(18.0))
-            .gap(px(14.0))
-            .child(
-                input()
-                    .value(move || typed.get())
-                    .on_change(move |text: &str| typed.set(text.to_owned()))
-                    .on_submit(move |_: &str| entered())
-                    .auto_focus(true)
-                    .test_id("view-name")
-                    .h(px(32.0))
-                    .px(px(10.0))
-                    .rounded(px(look::RADIUS))
-                    .bg(look::SUNKEN)
-                    .font_family(look::FONT)
-                    .text_size(px(13.0))
-                    .text_color(look::INK),
-            )
-            .child(
-                view()
-                    .flex_row()
-                    .justify_end()
-                    .gap(px(8.0))
-                    .child(button("Cancel", false, move || dialogs.close()))
-                    .child(button("Rename", true, move || save())),
-            )
+    let tab = tab.clone();
+    dialogs.ask_name("Rename the view", name, move |name| {
+        if !name.is_empty() {
+            tab.edit(|view| view.name = name);
+        }
     });
 }
 

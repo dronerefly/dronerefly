@@ -4,19 +4,19 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
+use dronerefly_library::{Added, FlightState, NewFlight};
 use nsh_core::element::FileDropEvent;
 use nsh_core::element::Spawned;
 use nsh_core::picker::{PickedFile, PickedStatus};
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
+use crate::held::NO_KEYS;
 use crate::icons::{self, icon};
 use crate::list::count;
 use crate::look::{self, ACCENT, FONT, INK, PANEL, icon_button, line, small};
-use crate::reading;
 
 /// A log read faster says nothing of it
 const SLOW: Duration = Duration::from_millis(250);
@@ -42,14 +42,19 @@ impl LogFile {
         }
     }
 
-    async fn bytes(self) -> Result<Arc<[u8]>, String> {
+    async fn flight(self) -> Result<NewFlight, String> {
         let name = self.name();
+        let bytes = self.bytes(&name).await?;
+        Ok(NewFlight::new(name, bytes))
+    }
+
+    async fn bytes(self, name: &str) -> Result<Vec<u8>, String> {
         match self {
             #[cfg(not(target_arch = "wasm32"))]
             LogFile::Path(path) => {
                 let read = nsh_core::element::blocking(move || std::fs::read(path)).await;
                 match read {
-                    Ok(Ok(bytes)) => Ok(bytes.into()),
+                    Ok(Ok(bytes)) => Ok(bytes),
                     Ok(Err(error)) => Err(format!("{name} can't be opened: {error}.")),
                     Err(_) => Err(format!("{name} can't be opened.")),
                 }
@@ -57,7 +62,7 @@ impl LogFile {
             LogFile::Picked(file) if file.status == PickedStatus::TooLarge => {
                 Err(format!("{name} is too large to be opened here."))
             }
-            LogFile::Picked(file) => Ok(file.data.bytes().into()),
+            LogFile::Picked(file) => Ok(file.data.bytes().to_vec()),
         }
     }
 }
@@ -70,12 +75,26 @@ struct Job {
     of: usize,
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 struct Notice {
     id: usize,
     says: String,
-    /// What it shows when asked: each file that wasn't opened
-    more: Vec<String>,
+    more: More,
+}
+
+impl PartialEq for Notice {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+/// What a notice offers
+#[derive(Clone)]
+pub enum More {
+    Nothing,
+    /// Shows why each file wasn't opened
+    Reasons(Vec<String>),
+    Undo(Rc<dyn Fn()>),
 }
 
 /// What a batch gave so far
@@ -114,7 +133,8 @@ impl Opening {
         }
     }
 
-    fn say(&self, says: String, more: Vec<String>) {
+    pub fn say(&self, says: impl Into<String>, more: More) {
+        let says = says.into();
         let id = self.told.replace(self.told.get() + 1);
         let notices = self.notices;
         notices.update(|notices| notices.push(Notice { id, says, more }));
@@ -132,10 +152,14 @@ impl Opening {
         self.waiting.take();
         let mut tally = self.tally.take();
         if tally.failed.len() == 1 && tally.of == 1 {
-            return self.say(tally.failed.remove(0), Vec::new());
+            return self.say(tally.failed.remove(0), More::Nothing);
         }
         if let Some(says) = summary(&tally, stopped) {
-            self.say(says, tally.failed);
+            let more = match tally.failed.is_empty() {
+                true => More::Nothing,
+                false => More::Reasons(tally.failed),
+            };
+            self.say(says, more);
         }
     }
 }
@@ -214,24 +238,46 @@ async fn read_all(tabs: &Rc<Tabs>) {
             of,
         };
         opening.job.set(Some(job));
-        let read = match file.bytes().await {
-            Ok(bytes) => reading::read(&name, bytes).await,
+        let Some(held) = tabs.shelf.held() else {
+            return;
+        };
+        let added = match file.flight().await {
+            Ok(flight) => held.add(flight).await,
             Err(why) => Err(why),
         };
+        tabs.shelf.refresh();
         let mut tally = opening.tally.borrow_mut();
-        match read {
-            Ok(flight) => {
-                let (entry, new) = tabs.add(&name, flight);
-                match new {
-                    true => tally.added += 1,
-                    false => tally.known += 1,
-                }
-                if tally.of == 1 {
-                    drop(tally);
-                    tabs.open(&entry);
+        let (added, flight) = match added {
+            Ok(added) => added,
+            Err(why) => {
+                tally.failed.push(why);
+                continue;
+            }
+        };
+        if added.row().state == FlightState::Ready {
+            match &added {
+                Added::New(_) | Added::Restored(_) => tally.added += 1,
+                Added::AlreadyThere(_) => tally.known += 1,
+            }
+        }
+        match added.row().state {
+            FlightState::Ready if tally.of == 1 => {
+                drop(tally);
+                let entry = tabs.shelf.entry(added.row().clone());
+                match flight {
+                    Some(flight) => tabs.show_flight(&entry, &flight),
+                    None => tabs.open(&entry),
                 }
             }
-            Err(why) => tally.failed.push(why),
+            FlightState::Ready => {}
+            // In the list all the same, to be read later
+            FlightState::Waiting => tally.failed.push(format!("{name} {NO_KEYS}")),
+            FlightState::Failed => {
+                let why = added.row().error.clone();
+                tally
+                    .failed
+                    .push(why.unwrap_or(format!("{name} can't be read.")));
+            }
         }
     }
 }
@@ -252,7 +298,7 @@ pub fn pick(tabs: &Rc<Tabs>) {
         let picked = file_dialog().title("Add logs").open_files().await;
         match picked {
             Ok(paths) => open(&opened, paths.into_iter().map(LogFile::Path).collect()),
-            Err(why) => opened.opening.say(why, Vec::new()),
+            Err(why) => opened.opening.say(why, More::Nothing),
         }
     };
     #[cfg(target_arch = "wasm32")]
@@ -369,7 +415,17 @@ pub fn layer(tabs: &Rc<Tabs>) -> View {
                     move |notice, _| {
                         let Notice { id, says, more } = notice.get_untracked();
                         let gone = move || notices.update(|notices| notices.retain(|n| n.id != id));
-                        let failed = !more.is_empty();
+                        let offer = match more {
+                            More::Nothing => None,
+                            More::Reasons(reasons) => {
+                                let show: Rc<dyn Fn()> = Rc::new(move || {
+                                    let files = reasons.clone();
+                                    dialogs.show("Not opened", 460.0, move || why(&files));
+                                });
+                                Some(("Show", "Show the files not opened", show))
+                            }
+                            More::Undo(undo) => Some(("Undo", "Undo", undo)),
+                        };
                         card()
                             .flex_row()
                             .items_center()
@@ -380,21 +436,19 @@ pub fn layer(tabs: &Rc<Tabs>) -> View {
                             .gap(px(10.0))
                             .test_id("notice")
                             .child(text(says).flex_shrink_1())
-                            .children(failed.then(|| {
-                                let more = more.clone();
+                            .children(offer.map(|(name, label, press)| {
                                 view()
                                     .flex_none()
                                     .px(px(8.0))
                                     .py(px(4.0))
                                     .rounded(px(look::RADIUS))
                                     .hover(|s| s.bg(look::hover()))
-                                    .label("Show the files not opened")
+                                    .label(label)
                                     .on_press(move || {
                                         gone();
-                                        let more = more.clone();
-                                        dialogs.show("Not opened", 460.0, move || reasons(&more));
+                                        press();
                                     })
-                                    .child(text("Show").text_color(ACCENT))
+                                    .child(text(name).text_color(ACCENT))
                             }))
                             .child(icon_button(icons::CLOSE, "Dismiss", gone))
                     },
@@ -415,7 +469,7 @@ fn card() -> View {
         .text_color(INK)
 }
 
-fn reasons(files: &[String]) -> View {
+fn why(files: &[String]) -> View {
     let rows = files.iter().map(|why| {
         view()
             .flex_row()

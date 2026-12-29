@@ -2,7 +2,9 @@
 
 The next app of DroneRefly, on [NSH](https://github.com/longbridge/nsh): native views on macOS, Windows and Linux, HTML in the browser. In the making beside `apps/app`, which stays the app until this one does all it does.
 
-It lists the example flights and the logs opened, by the button, by a drop on the window or from the system, and shows each in a tab: its views, with the map, the charts, the table of the log, the analyses and the others in panels to pull, fold, move, enlarge, add and remove, and its timeline. The user's own views go beside those ready for the kind of flight. No library can be opened yet, and nothing is kept from one start to the next. An encrypted DJI log needs the user's key in `DJI_API_KEY`, until there are settings.
+It keeps the logs opened, by the button, by a drop on the window or from the system, in a library: a folder of its own, `libraries/My flights` in the app's data folder, with a copy of each log. The list shows them by month, which a search narrows; a right click renames a flight or puts it in the trash. In the browser the flights stay in memory, until the page closes. An empty library offers example flights to try, which don't join it.
+
+Each flight shows in a tab: its views, with the map, the charts, the table of the log, the analyses and the others in panels to pull, fold, move, enlarge, add and remove, and its timeline. The user's own views go beside those ready for the kind of flight, until the app quits. An encrypted DJI log needs the user's key in `DJI_API_KEY`, until there are settings: without it, it waits in the library, and is read at a start that has one.
 
 ```sh
 cargo run -p dronerefly-nsh --release
