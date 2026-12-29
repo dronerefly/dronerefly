@@ -18,3 +18,4 @@ dronerefly-flight-map.workspace = true
 dronerefly-model.workspace = true
 dronerefly-session.workspace = true
 serde.workspace = true
+serde_json.workspace = true

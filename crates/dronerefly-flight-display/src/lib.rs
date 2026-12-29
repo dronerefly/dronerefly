@@ -4,10 +4,14 @@
 
 pub mod chart;
 pub mod curves;
+pub mod details;
+pub mod events;
 pub mod format;
 pub mod hue;
+pub mod map_value;
 mod pyramid;
 pub mod states;
+pub mod track;
 pub mod units;
 pub mod window;
 

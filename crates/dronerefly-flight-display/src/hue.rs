@@ -1,5 +1,6 @@
 //! The colors of what is drawn, by name: a host has its own reds and greens.
 
+use dronerefly_model::alerts::Alert;
 use dronerefly_model::{Channel, Flag, StateCategory, StateValue};
 
 /// The colors of the lines of the charts, readable on the panels of both themes
@@ -66,6 +67,15 @@ pub enum Shade {
     Success,
     Warning,
     Error,
+}
+
+impl Shade {
+    pub fn of_alert(alert: Alert) -> Shade {
+        match alert {
+            Alert::Caution => Shade::Warning,
+            Alert::Danger => Shade::Error,
+        }
+    }
 }
 
 /// The shade of a state's value, None for a value that isn't drawn (off, standby)

@@ -1615,6 +1615,7 @@ dependencies = [
  "dronerefly-model",
  "dronerefly-session",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

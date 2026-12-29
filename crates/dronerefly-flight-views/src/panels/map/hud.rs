@@ -13,11 +13,11 @@ use dronerefly_model::{
 use dronerefly_session::Channels;
 use egui::{vec2, Color32, CornerRadius, Galley, Painter, Pos2, Rect, Stroke, Ui, Vec2};
 
-use super::values::{Extremes, MapValue};
 use crate::theme;
 use crate::ui::hint::{self, Hint, Outline, Side};
 use crate::ui::widgets;
 use crate::units::Units;
+use dronerefly_flight_display::map_value::{Extremes, MapValue};
 
 /// Between two parts of a line
 const PART_GAP: f32 = 14.0;

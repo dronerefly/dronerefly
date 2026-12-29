@@ -10,9 +10,9 @@ use egui::{
     vec2, Color32, CornerRadius, CursorIcon, Margin, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2,
 };
 
-use super::values::{self, MapValue};
 use super::TileServer;
 use super::{hud, ramp, Basemap, ColorBy, Lighting, MapCamera, MapControls, MapView, Shown};
+use super::{values, MapValue};
 use crate::panels::sticks;
 use crate::theme;
 use crate::ui::icons::{self, Icon};
@@ -1756,6 +1756,8 @@ fn escaped(ui: &Ui) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use dronerefly_flight_display::track::Track;
+
     use super::*;
     use crate::panels::map::{MapSources, MapView};
 
@@ -1881,7 +1883,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut view = MapView::new(&ctx, &MapSources::none());
         // Asked for the radio link, which this flight has nothing of: by the speed
-        view.track = Some(super::super::Track::new(&flight, None, ColorBy::Signal));
+        view.track = Some(Track::new(&flight, None, ColorBy::Signal));
         let map = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0));
         let frame = |view: &mut MapView, click: Option<Pos2>, wider: &[(Rect, Vec<Rect>)]| {
             let mut input = egui::RawInput {
@@ -1965,7 +1967,7 @@ mod tests {
         )));
         let ctx = egui::Context::default();
         let mut view = MapView::new(&ctx, &MapSources::none());
-        view.track = Some(super::super::Track::new(&flight, None, ColorBy::Speed));
+        view.track = Some(Track::new(&flight, None, ColorBy::Speed));
         let channels = dronerefly_session::Channels {
             flight: &flight,
             ground: None,
@@ -2048,7 +2050,7 @@ mod tests {
         )));
         let ctx = egui::Context::default();
         let mut view = MapView::new(&ctx, &MapSources::none());
-        view.track = Some(super::super::Track::new(&flight, None, ColorBy::Speed));
+        view.track = Some(Track::new(&flight, None, ColorBy::Speed));
         let channels = dronerefly_session::Channels {
             flight: &flight,
             ground: None,

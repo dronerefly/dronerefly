@@ -1,7 +1,8 @@
 //! The small drawings of the details, each as wide as the panel and a legend under it: the charge
 //! of a battery and the flight modes along the flight.
 
-use dronerefly_model::{Channel, Flight};
+use dronerefly_flight_display::details::{Charge, Modes, Visual};
+use dronerefly_flight_display::Shade;
 use egui::{vec2, Color32, CornerRadius, Pos2, Rect, Sense, Ui, Vec2};
 
 use crate::theme;
@@ -15,27 +16,11 @@ const LEGEND_GAP: f32 = 14.0;
 /// Most flight modes in the legend: the longest ones
 const MOST_MODES: usize = 5;
 
-pub(super) enum Visual {
-    Charge(Charge),
-    Modes(Modes),
-}
-
-impl Visual {
-    pub(super) fn ui(&self, ui: &mut Ui) {
-        match self {
-            Visual::Charge(charge) => charge_bar(ui, *charge),
-            Visual::Modes(modes) => modes_strip(ui, modes),
-        }
+pub(super) fn ui(ui: &mut Ui, visual: &Visual) {
+    match visual {
+        Visual::Charge(charge) => charge_bar(ui, *charge),
+        Visual::Modes(modes) => modes_strip(ui, modes),
     }
-}
-
-/// The charge of a battery at the start and at the end of the log, in percent, and the color of
-/// what is left: amber under the low warning, red under the critical one
-#[derive(Clone, Copy)]
-pub(super) struct Charge {
-    pub start: f64,
-    pub end: f64,
-    pub color: Color32,
 }
 
 /// What was empty at the start, the charge used during the flight and the charge left, across
@@ -47,7 +32,8 @@ fn charge_bar(ui: &mut Ui, charge: Charge) {
     let (bar, response) = ui.allocate_exact_size(vec2(ui.available_width(), BAR), Sense::hover());
     let spoken = format!("Charge: {start:.0} % at the start, {used:.0} % used, {end:.0} % left");
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &spoken));
-    let (empty_color, used_color, left_color) = (theme::ink_3(), theme::accent(), charge.color);
+    let (empty_color, used_color, left_color) =
+        (theme::ink_3(), theme::accent(), theme::shade(charge.shade));
     let painter = ui.painter();
     track(painter, bar, empty_color);
     // Each part from where it starts to the right end, the next over it
@@ -63,33 +49,8 @@ fn charge_bar(ui: &mut Ui, charge: Charge) {
     );
 }
 
-/// The flight modes along the flight: where each ran, as shares of the log's duration, and the
-/// time spent in each
-pub(super) struct Modes {
-    runs: Vec<(f64, f64, Color32)>,
-    /// The longest first
-    totals: Vec<(String, f64, Color32)>,
-}
-
-pub(super) fn modes(flight: &Flight) -> Option<Modes> {
-    let states = flight.states(Channel::FlightMode)?;
-    let (first, last) = (0.0, flight.end());
-    let span = last - first;
-    if span <= 0.0 {
-        return None;
-    }
-    let mut runs = Vec::new();
-    let mut totals: Vec<(String, f64, Color32)> = Vec::new();
-    for (from, to, value) in states.runs(last) {
-        let color = theme::state_color(Channel::FlightMode, value).unwrap_or(theme::line());
-        runs.push(((from - first) / span, (to - first) / span, color));
-        match totals.iter_mut().find(|(label, ..)| *label == value.label) {
-            Some(total) => total.1 += to - from,
-            None => totals.push((value.label.clone(), to - from, color)),
-        }
-    }
-    totals.sort_by(|a, b| b.1.total_cmp(&a.1));
-    Some(Modes { runs, totals })
+fn mode_color(shade: Option<Shade>) -> Color32 {
+    shade.map_or(theme::line(), theme::shade)
 }
 
 fn modes_strip(ui: &mut Ui, modes: &Modes) {
@@ -105,7 +66,8 @@ fn modes_strip(ui: &mut Ui, modes: &Modes) {
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &spoken));
     let painter = ui.painter();
     track(painter, strip, theme::line());
-    for &(from, to, color) in &modes.runs {
+    for &(from, to, shade) in &modes.runs {
+        let color = mode_color(shade);
         let rect = Rect::from_x_y_ranges(
             strip.left() + strip.width() * from as f32..=strip.left() + strip.width() * to as f32,
             strip.y_range(),
@@ -123,7 +85,10 @@ fn modes_strip(ui: &mut Ui, modes: &Modes) {
         .totals
         .iter()
         .take(MOST_MODES)
-        .map(|(label, time, color)| (*color, theme::ink_3(), format!("{label} {}", clock(*time))))
+        .map(|(label, time, shade)| {
+            let text = format!("{label} {}", clock(*time));
+            (mode_color(*shade), theme::ink_3(), text)
+        })
         .collect();
     legend(ui, &parts);
 }
