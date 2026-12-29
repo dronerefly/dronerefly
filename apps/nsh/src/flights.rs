@@ -6,6 +6,8 @@ use dronerefly_library::{FlightRow, FlightState, track};
 use dronerefly_model::{LogMeta, Quantity};
 use nsh_core::prelude::*;
 
+use crate::held::Held;
+
 macro_rules! examples {
     ($($title:literal: $file:literal),* $(,)?) => {
         [$(($title, include_bytes!(concat!("../../app/assets/examples/", $file, ".refly")) as &[u8])),*]
@@ -33,6 +35,8 @@ pub struct Entry {
     pub id: usize,
     pub title: SharedString,
     pub row: FlightRow,
+    /// The library it is in; none for an example
+    pub home: Option<Held>,
 }
 
 /// What an encrypted flight waits for, and whether only another key can help
@@ -71,6 +75,7 @@ impl Entry {
             id,
             title: title(&row).into(),
             row,
+            home: None,
         }
     }
 

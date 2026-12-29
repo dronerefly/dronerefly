@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -20,15 +21,34 @@ use crate::held::{Held, told, work};
 const REFUSALS: usize = 3;
 
 /// Whether there is a library to show
-#[derive(Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum State {
     Opening,
     Open,
     Closed(LibraryError),
 }
 
+/// A library to open
+#[cfg(not(target_arch = "wasm32"))]
+pub struct Wanted {
+    /// Its folder
+    pub root: PathBuf,
+    pub name: String,
+    /// It is made first
+    pub create: bool,
+    /// Though another computer has it
+    pub take: bool,
+}
+
 pub struct Shelf {
     held: RefCell<Option<Held>>,
+    /// Every library shown since the app started, open or not
+    #[cfg(not(target_arch = "wasm32"))]
+    known: RefCell<Vec<Held>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    wanted: RefCell<Option<Wanted>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    opening: Cell<bool>,
     pub state: Signal<State>,
     pub name: Signal<String>,
     pub search: Signal<String>,
@@ -59,9 +79,10 @@ pub struct Shelf {
     /// Why the last of them still waits
     pub refused: Signal<Option<String>>,
     /// Why the library couldn't be renamed, empty once it is
+    #[cfg(not(target_arch = "wasm32"))]
     pub not_renamed: Signal<String>,
-    /// The number of each flight in the app, by its id
-    numbers: RefCell<HashMap<String, usize>>,
+    /// The number of each flight in the app, by its library and its id
+    numbers: RefCell<HashMap<(PathBuf, String), usize>>,
     /// Asked again while it was looking
     again: Cell<bool>,
     reading_again: Cell<bool>,
@@ -127,6 +148,12 @@ impl Shelf {
     pub fn new() -> Rc<Shelf> {
         let shelf = Rc::new(Shelf {
             held: RefCell::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            known: RefCell::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            wanted: RefCell::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            opening: Cell::new(false),
             state: signal(State::Opening),
             name: signal(String::new()),
             search: signal(String::new()),
@@ -143,6 +170,7 @@ impl Shelf {
             waiting: signal(0),
             reading: signal(None),
             refused: signal(None),
+            #[cfg(not(target_arch = "wasm32"))]
             not_renamed: signal(String::new()),
             numbers: RefCell::default(),
             again: Cell::new(false),
@@ -152,7 +180,6 @@ impl Shelf {
             changing: Cell::new(false),
             owner: Owner::current(),
         });
-        shelf.open(false);
         #[cfg(not(target_arch = "wasm32"))]
         {
             let keyed = shelf.clone();
@@ -168,23 +195,94 @@ impl Shelf {
         shelf
     }
 
-    /// Opens the library of the app, `take` though another computer has it
-    pub fn open(self: &Rc<Self>, take: bool) {
-        self.state.set(State::Opening);
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(data) = data_dir() {
-            let shelf = self.clone();
-            self.owner.run(|| {
-                spawn(async move {
-                    match Held::on_disk(data, take).await {
-                        Ok(held) => shelf.hold(held),
-                        Err(error) => shelf.state.set(State::Closed(error)),
-                    }
-                })
-            });
+    /// Shows another library, or the same opened anew
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open(self: &Rc<Self>, wanted: Wanted) {
+        self.held.take();
+        batch(|| {
+            self.state.set(State::Opening);
+            self.name.set(wanted.name.clone());
+            self.not_renamed.set(String::new());
+            self.search.set(String::new());
+            self.tag.set(None);
+            self.tags.set(Rc::default());
+            self.trash.set(false);
+            self.found.set(Rc::default());
+            self.rows.set(Rc::default());
+            self.stats.set(Rc::default());
+            self.trashed.set(0);
+            self.waiting.set(0);
+            self.edits.set(false);
+        });
+        self.trash_asked.set(false);
+        self.wanted.replace(Some(wanted));
+        // One at a time: the same folder isn't opened twice
+        if self.opening.replace(true) {
             return;
         }
-        let _ = take;
+        let shelf = self.clone();
+        self.spawn(async move {
+            while let Some(wanted) = shelf.wanted.take() {
+                let held = shelf.known_at(&wanted.root);
+                let opened = match held.is_open() {
+                    true => Ok(()),
+                    false => {
+                        let name = wanted.create.then_some(wanted.name);
+                        held.open(name, wanted.take).await
+                    }
+                };
+                // Another one was asked for meanwhile
+                if shelf.wanted.borrow().is_some() {
+                    continue;
+                }
+                match opened {
+                    Ok(()) => shelf.hold(held),
+                    Err(error) => shelf.state.set(State::Closed(error)),
+                }
+            }
+            shelf.opening.set(false);
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn known_at(&self, root: &std::path::Path) -> Held {
+        let mut known = self.known.borrow_mut();
+        if let Some(held) = known.iter().find(|held| held.root() == Some(root)) {
+            return held.clone();
+        }
+        let held = Held::at(root.to_owned());
+        known.push(held.clone());
+        held
+    }
+
+    /// Closes the libraries that nothing shows any more, but those `used` tells
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn close_unused(&self, used: impl Fn(&Held) -> bool) {
+        for held in self.known.borrow().iter() {
+            if !self.shows(held) && !used(held) {
+                held.close();
+            }
+        }
+    }
+
+    /// Nothing is being opened nor changed
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn is_quiet(&self) -> bool {
+        !self.opening.get() && !self.changing.get()
+    }
+
+    /// Lets go of the library of a folder, whatever shows it
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn close(&self, root: &std::path::Path) {
+        let held = self.known_at(root);
+        if self.shows(&held) {
+            self.held.take();
+        }
+        held.close();
+    }
+
+    /// Flights that last as long as the app
+    pub fn open_in_memory(self: &Rc<Self>) {
         self.hold(Held::in_memory());
     }
 
@@ -210,10 +308,13 @@ impl Shelf {
         self.reading.set(Some((0, 0)));
         let shelf = self.clone();
         self.spawn(async move {
+            let mut held = held;
             loop {
                 shelf.reading_again.set(false);
                 shelf.refused.set(None);
                 shelf.read_all(&held).await;
+                // Another library may be shown since
+                held = shelf.held().unwrap_or(held);
                 if !shelf.reading_again.get() {
                     break;
                 }
@@ -227,6 +328,9 @@ impl Shelf {
         let ids = held.to_read_again().await;
         let (of, mut refusals) = (ids.len(), 0);
         for (index, id) in ids.iter().enumerate() {
+            if !self.shows(held) {
+                break;
+            }
             self.reading.set(Some((index + 1, of)));
             let Ok(row) = held.read_again(id).await else {
                 continue;
@@ -247,10 +351,8 @@ impl Shelf {
         }
     }
 
-    pub fn rename(self: &Rc<Self>, name: String) {
-        let Some(held) = self.held() else {
-            return;
-        };
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn rename(self: &Rc<Self>, held: Held, name: String) {
         let shelf = self.clone();
         self.spawn(async move {
             let renamed = held.rename(name).await;
@@ -264,12 +366,25 @@ impl Shelf {
         self.held.borrow().clone()
     }
 
-    /// A flight, with the number it keeps as long as the app runs
-    pub fn entry(&self, row: FlightRow) -> Rc<Entry> {
+    /// Whether the flights listed are those of this library
+    pub fn shows(&self, held: &Held) -> bool {
+        self.held.borrow().as_ref() == Some(held)
+    }
+
+    /// A flight of a library, or an example without one, with the number it keeps as long as the app
+    /// runs
+    pub fn entry(&self, home: Option<&Held>, row: FlightRow) -> Rc<Entry> {
         let mut numbers = self.numbers.borrow_mut();
         let next = numbers.len();
-        let id = *numbers.entry(row.id.clone()).or_insert(next);
-        Rc::new(Entry::new(id, row))
+        #[cfg(not(target_arch = "wasm32"))]
+        let root = home.and_then(Held::root).unwrap_or("".as_ref()).to_owned();
+        #[cfg(target_arch = "wasm32")]
+        let root = PathBuf::new();
+        let id = *numbers.entry((root, row.id.clone())).or_insert(next);
+        Rc::new(Entry {
+            home: home.cloned(),
+            ..Entry::new(id, row)
+        })
     }
 
     /// Asks the library again, for a change or another search. What is asked meanwhile is asked
@@ -303,11 +418,22 @@ impl Shelf {
         };
         // All of them are there to count
         let all = !trash && query.text.is_empty() && query.tags.is_empty();
-        match work(look(held.library(), query)).await {
+        let looked = match held.library() {
+            Ok(library) => work(look(library, query)).await,
+            Err(error) => Err(error),
+        };
+        // Another library was asked for meanwhile
+        if !self.shows(&held) {
+            return;
+        }
+        match looked {
             Ok(looked) => {
                 let waits = |row: &&FlightRow| row.state == FlightState::Waiting;
                 let waiting = looked.found.iter().filter(waits).count();
-                let entries = looked.found.into_iter().map(|row| self.entry(row));
+                let entries = looked
+                    .found
+                    .into_iter()
+                    .map(|row| self.entry(Some(&held), row));
                 let entries: Vec<_> = entries.collect();
                 let seen = entries.iter().map(|entry| (entry.id, entry.clone()));
                 let rows: HashMap<_, _> = match all {
@@ -337,7 +463,10 @@ impl Shelf {
                     self.state.set(State::Open);
                 });
             }
-            Err(error) => self.state.set(State::Closed(error)),
+            Err(error) => {
+                self.held.take();
+                self.state.set(State::Closed(error));
+            }
         }
     }
 
@@ -360,16 +489,20 @@ impl Shelf {
     /// Changes a flight, then shows it so; `failed` is told why it wasn't
     pub fn change(
         self: &Rc<Self>,
-        id: &str,
+        entry: &Entry,
         change: Change,
         done: impl FnOnce(Result<(), String>) + 'static,
     ) {
-        let Some(held) = self.held() else {
+        // Of its own library, which may not be the one listed any more
+        let Some(held) = entry.home.clone() else {
             return;
         };
-        let (shelf, id) = (self.clone(), id.to_owned());
+        let (shelf, number, id) = (self.clone(), entry.id, entry.row.id.clone());
         let change = async move {
-            let library = held.library();
+            let library = match held.library() {
+                Ok(library) => library,
+                Err(error) => return done(Err(told(&error))),
+            };
             let ids = [id.clone()];
             let changed = work(async move {
                 match change {
@@ -385,14 +518,15 @@ impl Shelf {
                 Ok(None)
             });
             let changed = changed.await.map(|row| {
-                let number = shelf.numbers.borrow().get(&id).copied();
-                let entry = row.map(|row| shelf.entry(row));
+                if !shelf.shows(&held) {
+                    return;
+                }
+                let entry = row.map(|row| shelf.entry(Some(&held), row));
                 shelf.rows.update(|rows| {
                     let rows = Rc::make_mut(rows);
-                    match (number, entry) {
-                        (Some(number), Some(entry)) => drop(rows.insert(number, entry)),
-                        (Some(number), None) => drop(rows.remove(&number)),
-                        _ => {}
+                    match entry {
+                        Some(entry) => drop(rows.insert(number, entry)),
+                        None => drop(rows.remove(&number)),
                     }
                 });
             });

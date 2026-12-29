@@ -15,7 +15,7 @@ use nsh_core::prelude::*;
 
 use crate::app::Tabs;
 use crate::flights::Entry;
-use crate::held::{Held, told, work};
+use crate::held::{told, work};
 use crate::icons;
 use crate::list::count;
 use crate::look::{self, RADIUS, icon_button, small};
@@ -49,6 +49,11 @@ impl Exporting {
             slow: signal(false),
             done: Cell::new(0),
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn is_busy(&self) -> bool {
+        self.task.borrow().is_some()
     }
 
     fn end(&self) {
@@ -206,14 +211,15 @@ fn stop(tabs: &Tabs) {
 fn file_name(entry: &Entry, what: What) -> String {
     let log = log(entry).and_then(|file| file.name.clone());
     let name = log.unwrap_or_else(|| format!("{}.log", entry.title));
-    safe_name(&match what {
+    let name = match what {
         What::Log => name,
         What::Format(format) => format.file_name(&name),
-    })
+    };
+    safe_name(&name, "flight")
 }
 
 /// A name a file can have on every system
-fn safe_name(name: &str) -> String {
+pub fn safe_name(name: &str, without: &str) -> String {
     let safe = |c: char| match c {
         '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
         c if c.is_control() => '-',
@@ -221,7 +227,7 @@ fn safe_name(name: &str) -> String {
     };
     let name: String = name.chars().map(safe).collect();
     match name.trim().trim_matches('.') {
-        "" => "flight".to_owned(),
+        "" => without.to_owned(),
         name => name.to_owned(),
     }
 }
@@ -232,16 +238,19 @@ async fn make(tabs: &Rc<Tabs>, entry: &Rc<Entry>, what: What) -> Result<Vec<u8>,
     let format = match what {
         What::Format(format) => format,
         What::Log => {
-            let held = tabs.shelf.held().filter(|_| log(entry).is_some());
+            let held = entry.home.as_ref().filter(|_| log(entry).is_some());
             let held = held.ok_or_else(|| format!("{title} has no log here."))?;
-            let (library, id) = (held.library(), entry.row.id.clone());
+            let library = held
+                .library()
+                .map_err(|error| format!("{title}: {}", told(&error)))?;
+            let id = entry.row.id.clone();
             let file = work(async move { library.content(&id, Form::Log).await }).await;
             let file = file.map_err(|error| format!("{title}: {}", told(&error)))?;
             return Ok(file.bytes);
         }
     };
     let flight = match entry.row.state {
-        FlightState::Ready => flight(tabs.shelf.held(), tabs, entry).await?,
+        FlightState::Ready => flight(tabs, entry).await?,
         FlightState::Waiting => return Err(format!("{title} is encrypted.")),
         FlightState::Failed => return Err(format!("{title} can't be read.")),
     };
@@ -291,12 +300,12 @@ async fn ground(tabs: &Tabs, entry: &Rc<Entry>, flight: &Arc<Flight>) -> Option<
 }
 
 /// The flight of its tab if it is open, else read again
-async fn flight(held: Option<Held>, tabs: &Tabs, entry: &Rc<Entry>) -> Result<Arc<Flight>, String> {
+async fn flight(tabs: &Tabs, entry: &Rc<Entry>) -> Result<Arc<Flight>, String> {
     let open = tabs.open.with_untracked(|open| {
         let tab = open.iter().find(|tab| tab.entry.id == entry.id)?;
         Some(tab.player.flight.clone())
     });
-    match (open, held) {
+    match (open, &entry.home) {
         (Some(flight), _) => Ok(flight),
         (None, Some(held)) => held.flight(&entry.row).await,
         (None, None) => Err(format!("{} is not here any more.", entry.title)),
@@ -518,6 +527,6 @@ mod tests {
         let entry = Entry::new(1, row);
         assert_eq!(file_name(&entry, gpx), "DJI_1.gpx");
         assert_eq!(file_name(&entry, What::Log), "DJI_1.txt");
-        assert_eq!(safe_name(" .. "), "flight");
+        assert_eq!(safe_name(" .. ", "flight"), "flight");
     }
 }

@@ -8,13 +8,21 @@ use nsh_core::prelude::*;
 
 use crate::app::Tabs;
 use crate::flights::EXAMPLES;
-use crate::held::{is_here, told};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::held::is_here;
+use crate::held::told;
 use crate::icons::{self, icon, logo};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::look::small;
 use crate::look::{self, line};
 use crate::menu::button;
 use crate::opening;
 use crate::overview::overview;
 use crate::shelf::State;
+
+/// How often the folder of a library that isn't there is looked for
+#[cfg(not(target_arch = "wasm32"))]
+const BACK: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub fn start(tabs: &Rc<Tabs>) -> AnyElement {
     let tabs = tabs.clone();
@@ -112,24 +120,81 @@ fn welcome(tabs: &Rc<Tabs>) -> View {
 }
 
 /// What happens, that nothing is lost, and what to do
+#[cfg(target_arch = "wasm32")]
+fn closed(_: &Rc<Tabs>, error: &LibraryError) -> View {
+    centered(middle(told(error), "Reload this page to begin again."))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn closed(tabs: &Rc<Tabs>, error: &LibraryError) -> View {
+    use crate::libraries::{again, locate};
+
+    let name = tabs.shelf.name.get_untracked();
     let elsewhere = matches!(error, LibraryError::InUse(computer) if !is_here(computer));
+    let away = matches!(error, LibraryError::Unavailable(_));
+    let title = match error {
+        LibraryError::Unavailable(_) => format!("{name} can't be found"),
+        LibraryError::InUse(_) if !elsewhere => format!("{name} is open in another window"),
+        LibraryError::InUse(computer) => format!("{name} is open on {computer}"),
+        LibraryError::Newer => format!("{name} was made by a newer version"),
+        LibraryError::Damaged(_) => format!("The database of {name} is damaged"),
+        _ => format!("{name} doesn't open"),
+    };
     let says = match error {
+        LibraryError::Unavailable(_) => {
+            "Its folder isn't there. If it is on a disk, plug it in and the library opens by \
+             itself. If it was moved, tell where it is now."
+                .to_owned()
+        }
         LibraryError::InUse(_) if !elsewhere => {
-            "Another DroneRefly has it open on this computer. Close it, then try again."
+            "Another DroneRefly has it open on this computer. Close it, then try again.".to_owned()
         }
         LibraryError::InUse(_) => {
             "One program at a time writes in a library. Close it there first. If it isn't open \
              there any more, open it here."
+                .to_owned()
         }
-        LibraryError::Newer => "Your flights are safe: this version only can't read them.",
-        _ => "Your logs are left as they are.",
+        LibraryError::Newer => {
+            "Update DroneRefly to open it. The library isn't changed.".to_owned()
+        }
+        LibraryError::Damaged(_) => {
+            "Its logs are separate files, and they are left as they are.".to_owned()
+        }
+        error => told(error),
     };
-    let (again, take) = (tabs.shelf.clone(), tabs.shelf.clone());
+    let retried = tabs.clone();
     let mut buttons = view().flex_row().gap(px(8.0)).mt(px(10.0));
-    buttons = buttons.child(button("Try again", true, move || again.open(false)));
-    if elsewhere {
-        buttons = buttons.child(button("Open it here", false, move || take.open(true)));
+    if away {
+        let of = tabs.clone();
+        buttons = buttons.child(button("Locate the folder", true, move || locate(&of)));
     }
-    centered(middle(told(error), says).child(buttons))
+    buttons = buttons.child(button("Try again", !away, move || again(&retried, false)));
+    if elsewhere {
+        let of = tabs.clone();
+        buttons = buttons.child(button("Open it here", false, move || again(&of, true)));
+    }
+    let mut content = middle(title, says).child(buttons);
+    if away {
+        let path = tabs.libraries.current.get_untracked();
+        content = content.child(
+            small(path.display().to_string())
+                .mt(px(10.0))
+                .text_color(look::ink_3()),
+        );
+        // Until this screen goes
+        let of = tabs.clone();
+        let waits = spawn(async move {
+            loop {
+                timer(BACK).await;
+                let path = path.clone();
+                let back = move || dronerefly_library_local::is_library(&path);
+                if nsh_core::element::blocking(back).await.unwrap_or(false) {
+                    break;
+                }
+            }
+            again(&of, false);
+        });
+        cleanup(move || waits.cancel());
+    }
+    centered(content)
 }

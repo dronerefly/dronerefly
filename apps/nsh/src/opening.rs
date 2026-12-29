@@ -14,9 +14,11 @@ use nsh_core::prelude::*;
 
 use crate::app::Tabs;
 use crate::app::why_waiting;
+use crate::held::Held;
 use crate::icons::{self, icon};
 use crate::list::count;
 use crate::look::{self, ACCENT, FONT, INK, PANEL, icon_button, line, small};
+use crate::shelf::State;
 
 /// A log read faster says nothing of it
 const SLOW: Duration = Duration::from_millis(250);
@@ -108,7 +110,8 @@ struct Tally {
 }
 
 pub struct Opening {
-    waiting: RefCell<VecDeque<LogFile>>,
+    /// With the library each goes to; none when it wasn't open yet
+    waiting: RefCell<VecDeque<(Option<Held>, LogFile)>>,
     tally: RefCell<Tally>,
     task: RefCell<Option<Spawned<()>>>,
     job: Signal<Option<Job>>,
@@ -142,6 +145,11 @@ impl Opening {
             timer(STAYS).await;
             notices.update(|notices| notices.retain(|notice| notice.id != id));
         });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn is_busy(&self) -> bool {
+        self.task.borrow().is_some()
     }
 
     /// Says what the batch gave, when its flights don't
@@ -191,6 +199,9 @@ pub fn open(tabs: &Rc<Tabs>, files: Vec<LogFile>) {
     }
     let opening = &tabs.opening;
     opening.tally.borrow_mut().of += files.len();
+    // Another library may be shown before they are read
+    let home = tabs.shelf.held();
+    let files = files.into_iter().map(|file| (home.clone(), file));
     opening.waiting.borrow_mut().extend(files);
     let of = opening.tally.borrow().of;
     opening.job.update(|job| {
@@ -223,7 +234,7 @@ async fn read_all(tabs: &Rc<Tabs>) {
     loop {
         // Not kept borrowed while the file is read
         let next = opening.waiting.borrow_mut().pop_front();
-        let Some(file) = next else {
+        let Some((home, file)) = next else {
             return;
         };
         let name = file.name();
@@ -238,7 +249,15 @@ async fn read_all(tabs: &Rc<Tabs>) {
             of,
         };
         opening.job.set(Some(job));
-        let Some(held) = tabs.shelf.held() else {
+        let Some(held) = home_of(tabs, home).await else {
+            let name = tabs.shelf.name.get_untracked();
+            let why = format!("{name} isn't open: nothing can be added to it.");
+            opening.waiting.take();
+            opening.tally.replace(Tally {
+                of: 1,
+                failed: vec![why],
+                ..Tally::default()
+            });
             return;
         };
         let added = match file.flight().await {
@@ -263,7 +282,7 @@ async fn read_all(tabs: &Rc<Tabs>) {
         match added.row().state {
             FlightState::Ready if tally.of == 1 => {
                 drop(tally);
-                let entry = tabs.shelf.entry(added.row().clone());
+                let entry = tabs.shelf.entry(Some(&held), added.row().clone());
                 match flight {
                     Some(flight) => tabs.show_flight(&entry, &flight),
                     None => tabs.open(&entry),
@@ -284,6 +303,17 @@ async fn read_all(tabs: &Rc<Tabs>) {
             }
         }
     }
+}
+
+/// The library logs go to, once it is open: the system may give logs as the app starts
+async fn home_of(tabs: &Tabs, home: Option<Held>) -> Option<Held> {
+    if home.is_some() {
+        return home;
+    }
+    while tabs.shelf.state.get_untracked() == State::Opening && tabs.shelf.held().is_none() {
+        timer(Duration::from_millis(50)).await;
+    }
+    tabs.shelf.held()
 }
 
 fn stop(tabs: &Tabs) {

@@ -18,13 +18,15 @@ use crate::flights::{Entry, waiting};
 use crate::held::{NO_KEYS, told};
 use crate::icons::{self, icon, logo};
 use crate::info::{info, told as told_about};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::libraries::{self, Libraries};
 use crate::list::{self, list, mark};
 use crate::look::{self, CHROME, CONTENT, FONT, INK, icon_button, line};
 use crate::menu::{Dialogs, Row, button, menu_of};
 use crate::opening::{self, More, Opening};
 use crate::preferences::{self, Page};
 use crate::settings;
-use crate::shelf::{Change, Shelf};
+use crate::shelf::{Change, Shelf, State};
 use crate::start::start;
 
 const BAR: f32 = 40.0;
@@ -36,6 +38,8 @@ const MONO: &[u8] =
 /// The flights open, of those of the library
 pub struct Tabs {
     pub shelf: Rc<Shelf>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub libraries: Libraries,
     /// The flight asked for last, while it is read
     asked: Cell<Option<usize>>,
     pub open: Signal<Vec<Rc<Opened>>>,
@@ -66,7 +70,7 @@ impl Tabs {
                 return self.opening.say(says, More::Nothing);
             }
         }
-        let Some(held) = self.shelf.held() else {
+        let Some(held) = entry.home.clone() else {
             return;
         };
         let (tabs, entry) = (self.clone(), entry.clone());
@@ -88,7 +92,7 @@ impl Tabs {
     /// Asks for the keys of an encrypted flight, then shows it, or tells why it still waits
     fn open_waiting(self: &Rc<Self>, entry: &Rc<Entry>) {
         let has_key = !cfg!(target_arch = "wasm32") && has_key();
-        let Some(held) = self.shelf.held().filter(|_| has_key) else {
+        let Some(held) = entry.home.clone().filter(|_| has_key) else {
             return self.tell_waiting(&entry.row, &entry.title);
         };
         let (tabs, entry) = (self.clone(), entry.clone());
@@ -100,7 +104,7 @@ impl Tabs {
             tabs.shelf.refresh();
             match row.state {
                 FlightState::Waiting => tabs.tell_waiting(&row, &entry.title),
-                _ => tabs.open(&tabs.shelf.entry(row)),
+                _ => tabs.open(&tabs.shelf.entry(Some(&held), row)),
             }
         });
     }
@@ -139,7 +143,7 @@ impl Tabs {
             name: Some(title.to_owned()),
             ..Reading::of_flight(Form::Refly, &flight, None).row()
         };
-        let entry = self.shelf.entry(row);
+        let entry = self.shelf.entry(None, row);
         self.asked.set(Some(entry.id));
         self.show_flight(&entry, &Arc::new(flight));
     }
@@ -172,7 +176,7 @@ impl Tabs {
                 });
                 tabs.shelf
                     .clone()
-                    .change(&entry.row.id, change, move |changed| match changed {
+                    .change(&entry, change, move |changed| match changed {
                         Ok(()) => tabs.open.with_untracked(|open| {
                             if let Some(tab) = open.iter().find(|tab| tab.entry.id == id) {
                                 tab.title.set(renamed.title);
@@ -185,9 +189,9 @@ impl Tabs {
 
     /// Takes a flight off the library, to its trash when it has one
     pub fn remove(self: &Rc<Self>, entry: &Rc<Entry>) {
-        let (tabs, entry) = (self.clone(), entry.clone());
-        let id = entry.row.id.clone();
-        self.shelf.change(&id, Change::Remove, move |removed| {
+        let (tabs, of) = (self.clone(), entry.clone());
+        self.shelf.change(entry, Change::Remove, move |removed| {
+            let entry = &of;
             if let Err(why) = removed {
                 return tabs.opening.say(why, More::Nothing);
             }
@@ -241,14 +245,14 @@ impl Tabs {
 
     pub fn change(self: &Rc<Self>, entry: &Entry, change: Change) {
         let tabs = self.clone();
-        self.shelf.change(&entry.row.id, change, move |changed| {
+        self.shelf.change(entry, change, move |changed| {
             if let Err(why) = changed {
                 tabs.opening.say(why, More::Nothing);
             }
         });
     }
 
-    fn show(&self, id: Option<usize>) {
+    pub fn show(&self, id: Option<usize>) {
         if let Some(before) = self.current().filter(|tab| Some(tab.entry.id) != id) {
             before.player.pause();
         }
@@ -258,7 +262,14 @@ impl Tabs {
         }
     }
 
-    fn close(&self, id: usize) {
+    /// Closes a tab, and its library if nothing else shows it
+    fn close_tab(self: &Rc<Self>, id: usize) {
+        self.close(id);
+        #[cfg(not(target_arch = "wasm32"))]
+        libraries::close_unused(self);
+    }
+
+    pub fn close(&self, id: usize) {
         let Some(at) = self
             .open
             .with_untracked(|open| open.iter().position(|tab| tab.entry.id == id))
@@ -320,6 +331,8 @@ pub fn App() -> impl IntoElement {
     settings::keep();
     let tabs = Rc::new(Tabs {
         shelf: Shelf::new(),
+        #[cfg(not(target_arch = "wasm32"))]
+        libraries: Libraries::new(),
         asked: Cell::new(None),
         open: signal(Vec::new()),
         shown: signal(None),
@@ -330,6 +343,10 @@ pub fn App() -> impl IntoElement {
         exporting: Exporting::new(),
         owner: Owner::current(),
     });
+    #[cfg(not(target_arch = "wasm32"))]
+    libraries::start(&tabs);
+    #[cfg(target_arch = "wasm32")]
+    tabs.shelf.open_in_memory();
     app_window()
         .id("main")
         .title("DroneRefly")
@@ -398,7 +415,7 @@ fn content(tabs: &Rc<Tabs>) -> View {
 }
 
 fn keys(tabs: &Rc<Tabs>) {
-    let on = |key: &str, act: fn(&Tabs)| {
+    let on = |key: &str, act: fn(&Rc<Tabs>)| {
         let tabs = tabs.clone();
         on_key(key, move |_| {
             // Not to the flight under it
@@ -446,7 +463,7 @@ fn keys(tabs: &Rc<Tabs>) {
     on("mod+b", |tabs| tabs.list.update(|shown| *shown = !*shown));
     on("w", |tabs| {
         if let Some(id) = tabs.shown.get_untracked() {
-            tabs.close(id);
+            tabs.close_tab(id);
         }
     });
     for index in 0..9 {
@@ -464,7 +481,7 @@ fn keys(tabs: &Rc<Tabs>) {
 fn bar(tabs: &Rc<Tabs>) -> View {
     let (listed, shown, open) = (tabs.list, tabs.shown, tabs.open);
     let adding = tabs.clone();
-    let (name, of) = (tabs.shelf.name, tabs.clone());
+    let (name, state, of) = (tabs.shelf.name, tabs.shelf.state, tabs.clone());
     let library = view()
         .flex_row()
         .items_center()
@@ -482,16 +499,39 @@ fn bar(tabs: &Rc<Tabs>) -> View {
                 "Library",
                 false,
                 move || {
-                    let (add, set) = (of.clone(), of.clone());
-                    vec![
-                        Row::choice("Add logs", false, move || opening::pick(&add)),
-                        Row::choice("Settings", false, move || {
-                            preferences::open(&set, Page::General);
-                        }),
-                    ]
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let mut rows = libraries::rows(&of);
+                    #[cfg(target_arch = "wasm32")]
+                    let mut rows = vec![
+                        Row::Place {
+                            icon: icons::GLOBE,
+                            name: name.get(),
+                            says: "",
+                            on: true,
+                            pick: Rc::new(|| {}),
+                        },
+                        Row::Line,
+                    ];
+                    let set = of.clone();
+                    rows.push(Row::choice("Settings", false, move || {
+                        preferences::open(&set, Page::General);
+                    }));
+                    rows
                 },
             )
             .window_drag(false),
+        )
+        // What happens is told in place of its flights
+        .child(
+            view()
+                .size(px(7.0))
+                .flex_none()
+                .rounded(px(3.5))
+                .bg(look::WARNING)
+                .style_when(
+                    move || !matches!(state.get(), State::Closed(_)),
+                    |s| s.hidden(),
+                ),
         )
         .child(view().flex_1())
         .child(icon_button(icons::PLUS, "Add logs", move || {
@@ -599,7 +639,7 @@ fn tab(tabs: &Rc<Tabs>, opened: &Rc<Opened>) -> View {
                 ),
         )
         .child(
-            icon_button(icons::CLOSE, "Close", move || closed.close(id))
+            icon_button(icons::CLOSE, "Close", move || closed.close_tab(id))
                 .size(px(20.0))
                 .test_id("close"),
         )
@@ -1038,6 +1078,171 @@ mod tests {
         app.wait_for("label:AGL").unwrap();
     }
 
+    /// Another library, made from the menu
+    fn new_library(app: &mut Headless, name: &str) {
+        app.press("label:Library").unwrap();
+        app.press("label:New library").unwrap();
+        app.type_text("id:new-library", name).unwrap();
+        app.press("label:Create").unwrap();
+        app.wait_for("Replay a flight").unwrap();
+    }
+
+    fn settings_of(app: &mut Headless, name: &str) {
+        app.press("label:Library").unwrap();
+        app.press("label:Settings").unwrap();
+        app.press(&format!("label:{name}")).unwrap();
+    }
+
+    #[test]
+    fn each_library_has_its_flights_and_the_last_one_shown_comes_back() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v11_spark.txt"]);
+        app.wait_for("Flight states").unwrap();
+        new_library(&mut app, "Work");
+        assert!(data.path().join("libraries/Work/library.db").exists());
+        app.wait_for_gone("id:list >> label:v11_spark", WAIT)
+            .unwrap();
+        add(&mut app, &["v11_mavic2.txt"]);
+        app.wait_for("id:list >> label:v11_mavic2").unwrap();
+        // The flight of the first one is still in its tab, and may be exported there
+        app.press("text:v11_spark").unwrap();
+        app.wait_for("Flight states").unwrap();
+        drop(app);
+
+        let mut app = start(Some(data.path()));
+        app.wait_for("id:list >> label:v11_mavic2").unwrap();
+        app.press("label:Library").unwrap();
+        app.press("label:My flights").unwrap();
+        app.wait_for("id:list >> label:v11_spark").unwrap();
+        app.wait_for_gone("id:list >> label:v11_mavic2", WAIT)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_note_goes_to_the_library_of_its_flight() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v11_spark.txt", "v11_mavic2.txt"]);
+        app.wait_for("2 flights added").unwrap();
+        app.press("id:list >> label:v11_spark").unwrap();
+        app.press("label:Show the details").unwrap();
+        app.type_text("id:note", "Windy").unwrap();
+        // Before it is kept, the same flight is in another library
+        new_library(&mut app, "Work");
+        add(&mut app, &["v11_spark.txt", "v11_mavic2.txt"]);
+        app.wait_for("2 flights").unwrap();
+        app.press("id:list >> label:v11_spark").unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        app.wait_for_gone("Windy", WAIT).unwrap();
+        app.press("label:Library").unwrap();
+        app.press("label:My flights").unwrap();
+        app.wait_for("id:list >> label:v11_spark").unwrap();
+        app.press("id:list >> label:v11_spark").unwrap();
+        app.wait_for("Windy").unwrap();
+    }
+
+    #[test]
+    fn a_folder_is_opened_or_its_logs_are_added() {
+        let (data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let logs = folder.path().join("Logs");
+        std::fs::create_dir_all(logs.join("2019")).unwrap();
+        std::fs::copy(fixture("v11_spark.txt"), logs.join("2019/a.txt")).unwrap();
+        std::fs::write(logs.join("photo.jpg"), "").unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        app.on_open_dialog(vec![logs.clone()]).unwrap();
+        app.press("label:Library").unwrap();
+        app.press("label:Open a folder").unwrap();
+        app.wait_for("There is no library in Logs").unwrap();
+        app.press("label:Add its log to My flights").unwrap();
+        app.wait_for("Flight states").unwrap();
+        // One is made there, then found again
+        app.press("label:Library").unwrap();
+        app.press("label:Open a folder").unwrap();
+        app.press("label:Make a library there").unwrap();
+        app.type_text("id:new-library", "Club").unwrap();
+        app.press("label:Create").unwrap();
+        app.wait_for("Replay a flight").unwrap();
+        settings_of(&mut app, "Club");
+        app.press("label:Unlink").unwrap();
+        app.press("label:Unlink").unwrap();
+        app.press("label:Close the settings").unwrap();
+        app.wait_for("Club unlinked").unwrap();
+        app.wait_for("id:list >> label:a").unwrap();
+        app.on_open_dialog(vec![logs.join("Club")]).unwrap();
+        app.press("label:Library").unwrap();
+        app.press("label:Open a folder").unwrap();
+        app.wait_for("Replay a flight").unwrap();
+        app.wait_for("text:Club").unwrap();
+    }
+
+    #[test]
+    fn an_unlinked_library_comes_back_and_a_deleted_one_does_not() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        settings_of(&mut app, "My flights");
+        app.wait_for("The only library can't be removed").unwrap();
+        app.press("label:Close the settings").unwrap();
+        new_library(&mut app, "Work");
+        add(&mut app, &["v11_spark.txt"]);
+        app.wait_for("Flight states").unwrap();
+        settings_of(&mut app, "Work");
+        app.press("label:Unlink").unwrap();
+        app.press("label:Unlink").unwrap();
+        app.wait_for("The only library can't be removed").unwrap();
+        app.press("label:Close the settings").unwrap();
+        // Its flight closed with it
+        app.wait_for("Replay a flight").unwrap();
+        app.press("label:Undo").unwrap();
+        app.wait_for("id:list >> label:v11_spark").unwrap();
+        open_row(&mut app, "v11_spark");
+        app.wait_for("Flight states").unwrap();
+        let folder = data.path().join("libraries/Work");
+        assert!(folder.exists());
+        settings_of(&mut app, "Work");
+        app.press("label:Delete").unwrap();
+        app.wait_for(
+            "Its flight and the log of it are erased from the disk. This can't be undone.",
+        )
+        .unwrap();
+        app.press("label:Delete for good").unwrap();
+        app.wait_for("Work deleted").unwrap();
+        assert!(!folder.exists());
+        app.wait_for("Replay a flight").unwrap();
+    }
+
+    #[test]
+    fn a_library_whose_disk_is_away_opens_when_it_is_back() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        new_library(&mut app, "Work");
+        add(&mut app, &["v11_spark.txt"]);
+        app.wait_for("Flight states").unwrap();
+        drop(app);
+        let folder = data.path().join("libraries/Work");
+        let away = data.path().join("Away");
+        std::fs::rename(&folder, &away).unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Work can't be found").unwrap();
+        // Nothing is made in its place
+        assert!(!folder.exists());
+        std::fs::rename(&away, &folder).unwrap();
+        app.wait_for("id:list >> label:v11_spark").unwrap();
+        drop(app);
+        // Moved for good
+        std::fs::rename(&folder, &away).unwrap();
+        let mut app = start(Some(data.path()));
+        app.on_open_dialog(vec![away]).unwrap();
+        app.wait_for("Work can't be found").unwrap();
+        app.press("label:Locate the folder").unwrap();
+        app.wait_for("id:list >> label:v11_spark").unwrap();
+    }
+
     #[test]
     fn an_example_is_exported_too() {
         let out = tempfile::tempdir().unwrap();
@@ -1059,6 +1264,7 @@ mod tests {
         app.press("label:Library").unwrap();
         app.press("label:Settings").unwrap();
         app.press("label:My flights").unwrap();
+        app.wait_for("id:library-name").unwrap();
         app.type_text("id:library-name", " too").unwrap();
         app.press("label:General").unwrap();
         app.wait_for("label:My flights too").unwrap();

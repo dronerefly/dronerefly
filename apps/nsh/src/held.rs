@@ -1,24 +1,29 @@
 //! The library the app has open: a folder of this computer, or one in memory where there are none,
 //! as in the browser. What takes long is done away from what is drawn.
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::cell::RefCell;
 use std::future::Future;
-use std::path::PathBuf;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::rc::Rc;
 use std::sync::Arc;
 
 use dronerefly_flight_log::Keychains;
 use dronerefly_library::making::{Reading, form_of};
 use dronerefly_library::{Added, FlightRow, Form, Library, LibraryError, NewFlight, Readers};
 #[cfg(not(target_arch = "wasm32"))]
-use dronerefly_library_local::{LocalLibrary, Opening, is_library};
+use dronerefly_library_local::{LocalLibrary, Opening, delete_library};
 use dronerefly_library_memory::MemoryLibrary;
 use dronerefly_model::Flight;
 
 use crate::reading;
 
 /// A library on a disk, for its settings
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, PartialEq)]
 pub struct About {
-    pub root: PathBuf,
     /// Of its files, in bytes
     pub size: u64,
     pub backup: Option<jiff::civil::Date>,
@@ -28,7 +33,35 @@ pub struct About {
 pub enum Held {
     Memory(MemoryLibrary),
     #[cfg(not(target_arch = "wasm32"))]
-    Disk(Arc<LocalLibrary>),
+    Disk(Rc<OnDisk>),
+}
+
+/// A library in a folder. It closes when neither the list nor a tab shows its flights, which find it
+/// again here once it is open anew.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct OnDisk {
+    root: PathBuf,
+    open: RefCell<Option<Arc<LocalLibrary>>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl OnDisk {
+    fn get(&self) -> Result<Arc<LocalLibrary>, LibraryError> {
+        let open = self.open.borrow().clone();
+        open.ok_or_else(|| LibraryError::Unavailable("it isn't open any more".to_owned()))
+    }
+}
+
+impl PartialEq for Held {
+    fn eq(&self, other: &Held) -> bool {
+        match (self, other) {
+            (Held::Memory(_), Held::Memory(_)) => true,
+            #[cfg(not(target_arch = "wasm32"))]
+            (Held::Disk(one), Held::Disk(other)) => Rc::ptr_eq(one, other),
+            #[cfg(not(target_arch = "wasm32"))]
+            _ => false,
+        }
+    }
 }
 
 /// Awaits what a library answers, which on a disk blocks its thread
@@ -62,40 +95,98 @@ pub const NO_KEYS: &str = if cfg!(target_arch = "wasm32") {
     "is encrypted: it opens with a DJI key, which goes in the settings."
 };
 
-/// The library made at the first start
+/// How the library of a folder is opened. `take` opens it even if another computer has it open.
 #[cfg(not(target_arch = "wasm32"))]
-const FIRST: &str = "My flights";
+fn opening(take: bool) -> impl FnOnce() -> Opening + Send + 'static {
+    use dronerefly_flight_log::TimeZones;
+    use dronerefly_library::Zones;
+
+    let keychains = Arc::new(crate::key::provider());
+    move || Opening {
+        computer: computer(),
+        take,
+        readers: Readers {
+            keychains,
+            time_zones: Zones::Here(TimeZones::bundled()),
+        },
+    }
+}
+
+/// Erases the library of a folder for good. What was asked of it before may still have it open, for
+/// a moment.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn delete(root: PathBuf) -> Result<(), LibraryError> {
+    let opening = opening(false);
+    let deleted = work(async move {
+        let opening = opening();
+        for _ in 0..30 {
+            match delete_library(&root, &opening) {
+                Err(LibraryError::InUse(by)) if by == opening.computer => {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                deleted => return deleted,
+            }
+        }
+        delete_library(&root, &opening)
+    });
+    deleted.await
+}
 
 impl Held {
     pub fn in_memory() -> Held {
         Held::Memory(MemoryLibrary::new("This session", Readers::default()))
     }
 
-    /// The library of the app in its folder, made at the first start. `take` opens it even if
-    /// another computer has it open.
+    /// The library of a folder, not open yet
     #[cfg(not(target_arch = "wasm32"))]
-    pub async fn on_disk(data: PathBuf, take: bool) -> Result<Held, LibraryError> {
-        use dronerefly_flight_log::TimeZones;
-        use dronerefly_library::Zones;
+    pub fn at(root: PathBuf) -> Held {
+        Held::Disk(Rc::new(OnDisk {
+            root,
+            open: RefCell::default(),
+        }))
+    }
 
-        let keychains = Arc::new(crate::key::provider());
+    /// Its folder
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn root(&self) -> Option<&Path> {
+        match self {
+            Held::Memory(_) => None,
+            Held::Disk(library) => Some(&library.root),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn is_open(&self) -> bool {
+        match self {
+            Held::Memory(_) => true,
+            Held::Disk(library) => library.open.borrow().is_some(),
+        }
+    }
+
+    /// Opens it, made first when it is given a name
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn open(&self, create: Option<String>, take: bool) -> Result<(), LibraryError> {
+        let Held::Disk(library) = self else {
+            return Ok(());
+        };
+        let (root, opening) = (library.root.clone(), opening(take));
         let opened = work(async move {
-            let opening = Opening {
-                computer: computer(),
-                take,
-                readers: Readers {
-                    keychains,
-                    time_zones: Zones::Here(TimeZones::bundled()),
-                },
-            };
-            let root = data.join("libraries").join(FIRST);
-            // A folder without its library is told, never written over
-            match is_library(&root) || root.exists() {
-                true => LocalLibrary::open(&root, &opening),
-                false => LocalLibrary::create(&root, FIRST, &opening),
+            match create {
+                Some(name) => LocalLibrary::create(&root, &name, &opening()),
+                None => LocalLibrary::open(&root, &opening()),
             }
         });
-        Ok(Held::Disk(Arc::new(opened.await?)))
+        let opened = Arc::new(opened.await?);
+        library.open.replace(Some(opened));
+        Ok(())
+    }
+
+    /// Closes it, once what was asked of it is done
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn close(&self) {
+        if let Held::Disk(library) = self {
+            library.open.take();
+        }
     }
 
     /// The flights to read again, for a key set since or by a newer app
@@ -104,8 +195,10 @@ impl Held {
             Held::Memory(_) => Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             Held::Disk(library) => {
-                let library = library.library().clone();
-                let ids = work(async move { library.to_read_again() }).await;
+                let Ok(library) = library.get() else {
+                    return Vec::new();
+                };
+                let ids = work(async move { library.library().to_read_again() }).await;
                 ids.unwrap_or_default()
             }
         }
@@ -117,7 +210,7 @@ impl Held {
             Held::Memory(_) => Err(LibraryError::NotFound(id)),
             #[cfg(not(target_arch = "wasm32"))]
             Held::Disk(library) => {
-                let library = library.library().clone();
+                let library = library.get()?.library().clone();
                 let read = work(async move { library.read_again(&id).await }).await;
                 crate::key::settle();
                 read
@@ -125,31 +218,25 @@ impl Held {
         }
     }
 
-    /// Whether it outlives the app
-    pub fn is_kept(&self) -> bool {
-        !matches!(self, Held::Memory(_))
-    }
-
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn rename(&self, name: String) -> Result<(), LibraryError> {
         match self {
             Held::Memory(_) => Err(LibraryError::Other(format!("{name} can't be kept"))),
-            #[cfg(not(target_arch = "wasm32"))]
             Held::Disk(library) => {
-                let library = library.library().clone();
+                let library = library.get()?.library().clone();
                 work(async move { library.rename(&name) }).await
             }
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn about(&self) -> Result<About, LibraryError> {
         match self {
             Held::Memory(_) => Err(LibraryError::Unsupported),
-            #[cfg(not(target_arch = "wasm32"))]
             Held::Disk(library) => {
-                let library = library.clone();
+                let library = library.get()?;
                 work(async move {
                     Ok(About {
-                        root: library.root().to_owned(),
                         size: library.size()?,
                         backup: library.backups()?.into_iter().max(),
                     })
@@ -161,12 +248,12 @@ impl Held {
 
     // The trait asks for an `Arc`, which the browser's one thread makes no use of
     #[cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
-    pub fn library(&self) -> Arc<dyn Library> {
-        match self {
+    pub fn library(&self) -> Result<Arc<dyn Library>, LibraryError> {
+        Ok(match self {
             Held::Memory(library) => Arc::new(library.clone()),
             #[cfg(not(target_arch = "wasm32"))]
-            Held::Disk(library) => Arc::new(library.library().clone()),
-        }
+            Held::Disk(library) => Arc::new(library.get()?.library().clone()),
+        })
     }
 
     /// Adds a log, and gives its flight when it had to be read here
@@ -187,7 +274,7 @@ impl Held {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Held::Disk(library) => {
-                let library = library.library().clone();
+                let library = library.get().map_err(failed)?.library().clone();
                 let added = work(async move { library.add(new).await }).await;
                 crate::key::settle();
                 Ok((added.map_err(failed)?, None))
@@ -199,13 +286,14 @@ impl Held {
         match self {
             Held::Memory(library) => library.keychains(id).ok()?,
             #[cfg(not(target_arch = "wasm32"))]
-            Held::Disk(library) => library.library().keychains(id).ok()?,
+            Held::Disk(library) => library.get().ok()?.library().keychains(id).ok()?,
         }
     }
 
     /// Reads a flight from its log
     pub async fn flight(&self, row: &FlightRow) -> Result<Arc<Flight>, String> {
-        let (library, id) = (self.library(), row.id.clone());
+        let library = self.library().map_err(|error| told(&error))?;
+        let id = row.id.clone();
         let has_log = row.files.iter().any(|file| file.form == Form::Log);
         let form = if has_log { Form::Log } else { Form::Refly };
         let file = work(async move { library.content(&id, form).await }).await;
@@ -216,11 +304,9 @@ impl Held {
 }
 
 /// Whether it is another program of this computer that has the library
+#[cfg(not(target_arch = "wasm32"))]
 pub fn is_here(computer_name: &str) -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    return computer_name == computer();
-    #[cfg(target_arch = "wasm32")]
-    return computer_name.is_empty();
+    computer_name == computer()
 }
 
 /// How this computer is named to another one that would open the same folder

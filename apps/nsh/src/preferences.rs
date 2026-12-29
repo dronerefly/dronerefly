@@ -1,43 +1,54 @@
 //! The window of the settings: its pages at the left. Each setting acts at once.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use dronerefly_flight_display::sticks::{StickMode, name as axis};
 use dronerefly_flight_display::{Length, Speed};
+#[cfg(not(target_arch = "wasm32"))]
 use nsh_core::element::input;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
-use crate::held::About;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::held::{About, told};
 use crate::icons::{self, icon};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::libraries::{self, Libraries, Place};
 use crate::list::count;
 use crate::look::{self, ACCENT, CHROME, CONTENT, icon_button, line, small};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::menu::button;
 use crate::settings::{Theme, settings};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::shelf::State;
 
 const HEIGHT: f32 = 660.0;
 const NAV: f32 = 212.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Page {
     General,
     Map,
     Dji,
-    Library,
+    /// By its folder
+    Library(PathBuf),
 }
 
 pub fn open(tabs: &Rc<Tabs>, page: Page) {
     let of = tabs.clone();
     tabs.dialogs
-        .show_bare(860.0, move || window(&of, signal(page)));
+        .show_bare(860.0, move || window(&of, signal(page.clone())));
 }
 
 fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
     let shelf = &tabs.shelf;
     let (library, waiting) = (shelf.name, shelf.waiting);
-    let item = |to: Page, path: &'static str, name: Rc<dyn Fn() -> String>| {
+    let item = move |to: Page, path: &'static str, name: Rc<dyn Fn() -> String>| {
         let label = name.clone();
+        let on = to.clone();
         view()
             .flex_row()
             .items_center()
@@ -47,9 +58,9 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
             .gap(px(10.0))
             .rounded(px(6.0))
             .hover(|s| s.bg(look::hover()))
-            .style_when(move || page.get() == to, |s| s.bg(look::on()))
+            .style_when(move || page.with(|page| *page == on), |s| s.bg(look::on()))
             .label(move || SharedString::from(label()))
-            .on_press(move || page.set(to))
+            .on_press(move || page.set(to.clone()))
             .child(icon(path).size(px(16.0)).text_color(look::ink_2()))
             .child(
                 text(move || SharedString::from(name()))
@@ -89,36 +100,72 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
         nav = nav.child(item(Page::Dji, icons::KEY, fixed("DJI key")).child(dot));
     }
     let _ = waiting;
-    nav = nav
-        .child(
-            small("Libraries")
-                .px(px(8.0))
-                .mt(px(16.0))
-                .mb(px(4.0))
-                .font_weight(FontWeight::MEDIUM),
-        )
-        .child(item(
-            Page::Library,
-            icons::LIBRARY,
-            Rc::new(move || library.get()),
-        ));
+    nav = nav.child(
+        small("Libraries")
+            .px(px(8.0))
+            .mt(px(16.0))
+            .mb(px(4.0))
+            .font_weight(FontWeight::MEDIUM),
+    );
+    #[cfg(target_arch = "wasm32")]
+    {
+        let name = Rc::new(move || library.get());
+        nav = nav.child(item(Page::Library(PathBuf::new()), icons::GLOBE, name));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let names = {
+        let Libraries { places, current } = tabs.libraries;
+        let name = move |path: &Path| {
+            if current.with(|current| current == path) {
+                return library.get();
+            }
+            let place = |places: &Vec<Place>| {
+                let place = places.iter().find(|place| place.path == path)?;
+                Some(place.name.clone())
+            };
+            places.with(place).unwrap_or_else(|| library.get())
+        };
+        nav = nav.child(dynamic(move || {
+            let mut paths: Vec<_> = places.with(|places| {
+                let paths = places.iter().map(|place| place.path.clone());
+                paths.collect()
+            });
+            // Those in memory
+            if paths.is_empty() {
+                paths.push(PathBuf::new());
+            }
+            let items = paths.into_iter().map(|path| {
+                let of = path.clone();
+                item(
+                    Page::Library(path),
+                    icons::LIBRARY,
+                    Rc::new(move || name(&of)),
+                )
+            });
+            view().gap(px(2.0)).children(items.collect::<Vec<_>>())
+        }));
+        name
+    };
     let title = move || match page.get() {
         Page::General => "General".to_owned(),
         Page::Map => "Map".to_owned(),
         Page::Dji => "DJI key".to_owned(),
-        Page::Library => library.get(),
+        #[cfg(not(target_arch = "wasm32"))]
+        Page::Library(path) => names(&path),
+        #[cfg(target_arch = "wasm32")]
+        Page::Library(_) => library.get(),
     };
     let (of, dialogs) = (tabs.clone(), tabs.dialogs);
     let shown = dynamic(move || {
-        let page = page.get();
-        untracked(|| match page {
+        let shown = page.get();
+        untracked(|| match shown {
             Page::General => general(),
             Page::Map => map(),
             #[cfg(not(target_arch = "wasm32"))]
             Page::Dji => dji(&of),
             #[cfg(target_arch = "wasm32")]
             Page::Dji => view(),
-            Page::Library => a_library(&of),
+            Page::Library(path) => a_library(&of, &path, page),
         })
     });
     let bar = view()
@@ -395,6 +442,7 @@ fn map() -> View {
 }
 
 /// A field to type in, with what is typed
+#[cfg(not(target_arch = "wasm32"))]
 fn field(typed: Signal<String>, name: &'static str) -> Input {
     input()
         .value(move || typed.get())
@@ -583,44 +631,115 @@ fn new_key(shelf: &Rc<crate::shelf::Shelf>) -> View {
         }))
 }
 
-fn a_library(tabs: &Rc<Tabs>) -> View {
+/// The only library, whose flights go with the page
+#[cfg(target_arch = "wasm32")]
+fn a_library(tabs: &Rc<Tabs>, _: &Path, _: Signal<Page>) -> View {
+    in_memory(tabs)
+}
+
+fn in_memory(tabs: &Rc<Tabs>) -> View {
+    let stats = tabs.shelf.stats;
+    let flights = move || SharedString::from(count(stats.with(|s| s.total.flights as usize)));
+    page([group(
+        "",
+        [row(flights, || {
+            "Nothing is saved. They go when you close or reload this page.".to_owned()
+        })],
+    )])
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn a_library(tabs: &Rc<Tabs>, path: &Path, page_shown: Signal<Page>) -> View {
+    let Some(place) = tabs.libraries.place(path) else {
+        return in_memory(tabs);
+    };
+    let (tabs, current, state) = (tabs.clone(), tabs.libraries.current, tabs.shelf.state);
+    let path = place.path.clone();
+    // Drawn again once it is the one shown, or doesn't open
+    let how = computed(move || {
+        let on = current.with(|current| *current == path);
+        on.then(|| {
+            matches!(state.get(), State::Open)
+                .then_some(())
+                .ok_or(state.get())
+        })
+    });
+    view().child(dynamic(move || {
+        let how = how.get();
+        untracked(|| {
+            let about = match &how {
+                Some(Ok(())) => open_library(&tabs),
+                Some(Err(State::Closed(error))) => vec![group(
+                    "Library",
+                    [row(place.name.clone(), {
+                        let says = told(error);
+                        move || says.clone()
+                    })],
+                )],
+                Some(Err(_)) => vec![group("Library", [row(place.name.clone(), plain)])],
+                None => {
+                    let (of, path) = (tabs.clone(), place.path.clone());
+                    let open = button("Open it", false, move || libraries::switch(&of, &path));
+                    let says = || "Another library is shown for now.".to_owned();
+                    vec![group(
+                        "Library",
+                        [row(place.name.clone(), says).child(open)],
+                    )]
+                }
+            };
+            let shown = place.path.clone();
+            let show = button(SHOW, false, move || drop(reveal_path(shown.clone())));
+            let path = place.path.display().to_string();
+            let mut groups = about;
+            groups.push(group("Place", [row(path, plain).child(show)]));
+            groups.push(removal(
+                &tabs,
+                &place,
+                page_shown,
+                matches!(how, Some(Ok(()))),
+            ));
+            page(groups)
+        })
+    }))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const SHOW: &str = if cfg!(target_os = "macos") {
+    "Show in Finder"
+} else {
+    "Show the folder"
+};
+
+/// The name and what is kept of the library shown
+#[cfg(not(target_arch = "wasm32"))]
+fn open_library(tabs: &Rc<Tabs>) -> Vec<View> {
     let shelf = tabs.shelf.clone();
     let Some(held) = shelf.held() else {
-        return page([group(
-            "",
-            [row("This library isn't open", || {
-                "What happens is told in place of its flights.".to_owned()
-            })],
-        )]);
+        return Vec::new();
     };
     let stats = shelf.stats;
     let flights =
         move || SharedString::from(count(stats.with(|stats| stats.total.flights as usize)));
     let about: Signal<Option<About>> = signal(None);
-    if held.is_kept() {
-        drop(spawn(async move {
-            if let Ok(told) = held.about().await {
-                about.set(Some(told));
-            }
-        }));
-    } else {
-        return page([group(
-            "",
-            [row(flights, || {
-                "Nothing is saved. They go when you close or reload this page.".to_owned()
-            })],
-        )]);
-    }
+    let asked = held.clone();
+    drop(spawn(async move {
+        if let Ok(told) = asked.about().await {
+            about.set(Some(told));
+        }
+    }));
     let name = shelf.name.get_untracked();
     // Apart from the field, whose signal goes with the page
     let last = Rc::new(RefCell::new(name.clone()));
+    let kept_name = RefCell::new(name.clone());
     let typed = signal(name);
     let (failed, of, typing) = (shelf.not_renamed, shelf.clone(), last.clone());
     let rename = Rc::new(move || {
         let name = last.borrow().trim().to_owned();
         // It needs one
-        if !name.is_empty() && name != of.name.get_untracked() {
-            of.rename(name);
+        if !name.is_empty() && name != *kept_name.borrow() {
+            kept_name.replace(name.clone());
+            // This library, though another one may be shown by now
+            of.rename(held.clone(), name);
         }
     });
     let (entered, left) = (rename.clone(), rename.clone());
@@ -631,7 +750,7 @@ fn a_library(tabs: &Rc<Tabs>) -> View {
         why => why,
     };
     let kept = move || {
-        let Some(About { size, backup, .. }) = about.get() else {
+        let Some(About { size, backup }) = about.get() else {
             return String::new();
         };
         let last = backup.map(|day| format!(" Last backup on {}.", day.strftime("%-d %B %Y")));
@@ -641,43 +760,96 @@ fn a_library(tabs: &Rc<Tabs>) -> View {
             last.unwrap_or(" No backup yet.".to_owned())
         )
     };
-    let path = move || {
-        let about = about.get();
-        SharedString::from(about.map_or(String::new(), |about| about.root.display().to_string()))
-    };
-    let show = if cfg!(target_os = "macos") {
-        "Show in Finder"
-    } else {
-        "Show the folder"
-    };
-    page([
-        group(
-            "Library",
-            [
-                row("Name", says).child(
-                    field(typed, "library-name")
-                        .on_change(move |text: &str| {
-                            typed.set(text.to_owned());
-                            text.clone_into(&mut typing.borrow_mut());
-                        })
-                        .on_submit(move |_: &str| entered())
-                        .on_blur(move || rename())
-                        .w(px(220.0)),
-                ),
-                row(flights, kept),
-            ],
-        ),
-        group(
-            "Place",
-            [row(path, plain).child(button(show, false, move || {
-                if let Some(about) = about.get_untracked() {
-                    drop(reveal_path(about.root));
-                }
-            }))],
-        ),
-    ])
+    vec![group(
+        "Library",
+        [
+            row("Name", says).child(
+                field(typed, "library-name")
+                    .on_change(move |text: &str| {
+                        typed.set(text.to_owned());
+                        text.clone_into(&mut typing.borrow_mut());
+                    })
+                    .on_submit(move |_: &str| entered())
+                    .on_blur(move || rename())
+                    .w(px(220.0)),
+            ),
+            row(flights, kept),
+        ],
+    )]
 }
 
+/// Off the list, or off the disk: each is confirmed in its place
+#[cfg(not(target_arch = "wasm32"))]
+fn removal(tabs: &Rc<Tabs>, place: &Place, shown: Signal<Page>, is_open: bool) -> View {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Sure {
+        Unlink,
+        Delete,
+    }
+
+    let sure: Signal<Option<Sure>> = signal(None);
+    let (tabs, place) = (tabs.clone(), place.clone());
+    group(
+        "Remove",
+        [view().child(dynamic(move || {
+            if !tabs.libraries.can_remove() {
+                let says = || "Another one has to be made or opened first.".to_owned();
+                return row("The only library can't be removed", says);
+            }
+            let (of, path) = (tabs.clone(), place.path.clone());
+            let name = match is_open {
+                true => tabs.shelf.name.get(),
+                false => place.name.clone(),
+            };
+            let no = button("Cancel", false, move || sure.set(None));
+            match sure.get() {
+                Some(Sure::Unlink) => {
+                    let says = || {
+                        "It leaves the list. Its folder stays where it is, and can be opened again."
+                            .to_owned()
+                    };
+                    let yes = button("Unlink", true, move || {
+                        libraries::unlink(&of, &path);
+                        shown.set(Page::Library(of.libraries.current.get_untracked()));
+                    });
+                    row(format!("Unlink {name}?"), says).child(no).child(yes)
+                }
+                Some(Sure::Delete) => {
+                    let what = libraries::holds(&tabs.shelf);
+                    let says =
+                        move || format!("{what} erased from the disk. This can't be undone.");
+                    let yes = button("Delete for good", true, move || {
+                        of.dialogs.close();
+                        libraries::erase(&of, &path);
+                    });
+                    row(format!("Delete {name}?"), says)
+                        .child(no)
+                        .child(yes.bg(look::ERROR))
+                }
+                None => {
+                    let unlink = row("Unlink", || {
+                        "Leaves the list, the folder stays on the disk.".to_owned()
+                    })
+                    .child(button("Unlink", false, move || {
+                        sure.set(Some(Sure::Unlink))
+                    }));
+                    let delete = row("Delete", || {
+                        "Erases its flights and all its logs.".to_owned()
+                    })
+                    .border_t_1()
+                    .border_color(line())
+                    .child(button("Delete", false, move || {
+                        sure.set(Some(Sure::Delete))
+                    }));
+                    // Only what is seen can be erased
+                    view().child(unlink).children(is_open.then_some(delete))
+                }
+            }
+        }))],
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 /// `2.4 GB`
 fn weight(bytes: u64) -> String {
     match bytes as f64 / 1e6 {
@@ -687,7 +859,7 @@ fn weight(bytes: u64) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::weight;
 

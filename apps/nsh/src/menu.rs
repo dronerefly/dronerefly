@@ -20,6 +20,15 @@ pub enum Row {
         on: bool,
         pick: Rc<dyn Fn()>,
     },
+    /// A library, with where it lives and what is out of the ordinary
+    Place {
+        icon: &'static str,
+        name: String,
+        says: &'static str,
+        on: bool,
+        pick: Rc<dyn Fn()>,
+    },
+    Line,
     /// Drawn by whoever asks, with what closes the menu
     Drawn(Rc<dyn Fn(Close) -> View>),
 }
@@ -150,6 +159,30 @@ fn shown(row: Row, open: Signal<bool>, stays: bool) -> View {
             .pt(px(7.0))
             .pb(px(3.0))
             .child(small(name).text_color(look::ink_3())),
+        Row::Line => view().h(px(1.0)).my(px(5.0)).bg(line()),
+        Row::Place {
+            icon: path,
+            name,
+            says,
+            on,
+            pick,
+        } => view()
+            .flex_row()
+            .items_center()
+            .h(px(28.0))
+            .max_w(px(320.0))
+            .px(px(12.0))
+            .gap(px(8.0))
+            .hover(|s| s.bg(look::hover()))
+            .label(name.clone())
+            .on_press(move || {
+                open.set(false);
+                pick();
+            })
+            .child(icon(path).size(px(15.0)).text_color(look::ink_2()))
+            .child(text(name).flex_1().number_of_lines(1u32))
+            .child(small(says).text_color(look::WARNING))
+            .child(check(on)),
         Row::Choice { name, on, pick } => view()
             .flex_row()
             .items_center()

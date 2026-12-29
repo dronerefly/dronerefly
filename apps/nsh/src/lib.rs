@@ -12,6 +12,8 @@ mod info;
 #[cfg(not(target_arch = "wasm32"))]
 mod key;
 mod layout;
+#[cfg(not(target_arch = "wasm32"))]
+mod libraries;
 mod list;
 mod look;
 mod map;

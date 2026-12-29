@@ -85,7 +85,7 @@ fn record(
     of: &Option<FlightRow>,
     written: fn(&FlightRow) -> Option<String>,
 ) -> Option<View> {
-    let entry = tabs.shelf.entry(of.clone()?);
+    let entry = tabs.shelf.entry(tabs.shelf.held().as_ref(), of.clone()?);
     let value = written(&entry.row)?;
     let (tabs, opened) = (tabs.clone(), entry.clone());
     let shown = card()
