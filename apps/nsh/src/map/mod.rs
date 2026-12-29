@@ -1,6 +1,8 @@
 //! The map of the flight: its GPU view, the user's moves on it, and what lies over it.
 
 mod display;
+#[cfg(target_arch = "wasm32")]
+mod missing;
 mod over;
 mod renderer;
 mod scene;
@@ -243,7 +245,7 @@ fn drag_with(keys: &nsh_core::keymap::Modifiers) -> Drag {
 
 pub fn map(map: &Rc<Map>) -> View {
     let (credits, inked) = (map.credits, map.clone());
-    view()
+    let drawn = view()
         .flex_1()
         .overflow_hidden()
         .bg(rgb(0x131417))
@@ -259,7 +261,10 @@ pub fn map(map: &Rc<Map>) -> View {
                 .text_size(px(10.0))
                 .line_height(px(13.0))
                 .text_color(move || inked.ink().opacity(0.8)),
-        )
+        );
+    #[cfg(target_arch = "wasm32")]
+    let drawn = drawn.child(missing::missing());
+    drawn
 }
 
 /// The GPU view, and the user's moves on it

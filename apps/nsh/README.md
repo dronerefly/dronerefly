@@ -24,7 +24,7 @@ nsh run --target web
 
 The build needs a clang and an `llvm-ar` that know WebAssembly, for zstd: those of Xcode do not. Name others with `CC_wasm32_unknown_unknown` and `AR_wasm32_unknown_unknown`.
 
-The browser must have WebGPU: without it the map stays empty.
+The browser must have WebGPU, which it only gives to a page in `https` or at `localhost`: without it, a message stands in place of the map.
 
 The logs are read, and the tiles of the map decoded, in workers made from a `blob:` address. Where a Content-Security-Policy refuses it (`worker-src`), the page does it, and stops while it does.
 
