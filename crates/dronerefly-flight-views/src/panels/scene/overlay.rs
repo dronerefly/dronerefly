@@ -204,7 +204,7 @@ pub(super) fn recording(
     let part = |color| egui::TextFormat::simple(theme::mono(10.0), color);
     text.append("REC", 0.0, part(theme::error()));
     if recording.started {
-        let elapsed = crate::timeline::clock(playhead - recording.span.start);
+        let elapsed = dronerefly_flight_display::format::clock(playhead - recording.span.start);
         text.append(&format!(" {elapsed}"), 0.0, part(theme::ink()));
     }
     let galley = painter.layout_job(text);

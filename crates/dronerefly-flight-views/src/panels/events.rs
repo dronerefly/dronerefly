@@ -104,7 +104,7 @@ fn row(ui: &mut Ui, event: &Event, since_start: f64, current: bool, units: Units
     painter.text(
         egui::pos2(rect.left() + 16.0, y),
         Align2::LEFT_CENTER,
-        crate::timeline::clock(since_start),
+        dronerefly_flight_display::format::clock(since_start),
         theme::mono(12.0),
         theme::ink_3(),
     );
@@ -246,7 +246,7 @@ mod tests {
             (clocks, calls.len())
         };
         let y_of = |shown: &[(String, f32)], t: f64| {
-            let clock = crate::timeline::clock(t);
+            let clock = dronerefly_flight_display::format::clock(t);
             shown.iter().find(|(text, _)| *text == clock).map(|s| s.1)
         };
 

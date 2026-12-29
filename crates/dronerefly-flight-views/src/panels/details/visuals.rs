@@ -5,7 +5,7 @@ use dronerefly_model::{Channel, Flight};
 use egui::{vec2, Color32, CornerRadius, Pos2, Rect, Sense, Ui, Vec2};
 
 use crate::theme;
-use crate::timeline::clock;
+use dronerefly_flight_display::format::clock;
 
 const BAR: f32 = 6.0;
 const LEGEND_LINE: f32 = 18.0;

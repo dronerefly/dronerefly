@@ -423,7 +423,7 @@ fn status_parts(ui: &Ui, flight: &Flight, t: f64, style: BarStyle) -> (Vec<Line>
     if let Some(recording) = flight.recording_at(t) {
         let elapsed = recording
             .started
-            .then(|| crate::timeline::clock(t - recording.span.start));
+            .then(|| dronerefly_flight_display::format::clock(t - recording.span.start));
         hints.push(Hint {
             title: "Recording",
             values: elapsed.iter().map(|e| ("Video", e.clone())).collect(),

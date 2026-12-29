@@ -135,7 +135,7 @@ impl ColorBy {
             }
             ColorBy::Battery | ColorBy::Signal => format!("{}%", number(value, 0)),
             ColorBy::Satellites => number(value, 0),
-            ColorBy::Time => crate::timeline::clock(value),
+            ColorBy::Time => dronerefly_flight_display::format::clock(value),
         }
     }
 

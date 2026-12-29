@@ -15,9 +15,9 @@ use serde_json::json;
 
 use crate::jobs::Jobs;
 use crate::theme;
-use crate::timeline::clock;
 use crate::ui::icons::{self, Icon};
 use crate::ui::widgets;
+use dronerefly_flight_display::format::clock;
 
 /// The width of an image in the grid, in points: the least in a narrow panel and in a large one,
 /// and the most

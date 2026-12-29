@@ -1,6 +1,7 @@
 //! The timeline at the bottom of the viewer: the playback controls, the clock, the time bar with
 //! its playhead, and the playback speed
 
+use dronerefly_flight_display::format::clock;
 use dronerefly_model::Flight;
 use dronerefly_session::{Call, Session};
 use egui::{Align, CornerRadius, Layout, Rect, Sense, Stroke, Ui, Vec2};
@@ -276,33 +277,14 @@ fn elapsed(at: f64, duration: f64) -> String {
     format!("{:>width$} / {total}", clock(at), width = total.len())
 }
 
-/// `m:ss`, or `h:mm:ss` past an hour
-pub fn clock(seconds: f64) -> String {
-    let total = seconds.max(0.0).round() as u64;
-    let (h, m, s) = (total / 3600, total / 60 % 60, total % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{clock, elapsed};
+    use super::elapsed;
     #[test]
     fn the_clock_keeps_its_width_as_the_minutes_gain_a_digit() {
         assert_eq!(elapsed(599.0, 951.0), " 9:59 / 15:51");
         assert_eq!(elapsed(600.0, 951.0), "10:00 / 15:51");
         assert_eq!(elapsed(5.0, 3725.0), "   0:05 / 1:02:05");
         assert_eq!(elapsed(5.0, 65.0), "0:05 / 1:05");
-    }
-
-    #[test]
-    fn clock_reads_minutes_then_hours() {
-        assert_eq!(clock(0.0), "0:00");
-        assert_eq!(clock(65.4), "1:05");
-        assert_eq!(clock(3725.0), "1:02:05");
-        assert_eq!(clock(-3.0), "0:00");
     }
 }

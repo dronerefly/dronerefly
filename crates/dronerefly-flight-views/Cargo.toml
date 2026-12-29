@@ -29,6 +29,7 @@ profiling = "1"
 egui_plot.workspace = true
 dronerefly-session.workspace = true
 dronerefly-model.workspace = true
+dronerefly-flight-display.workspace = true
 dronerefly-flight-map.workspace = true
 dronerefly-map.workspace = true
 dronerefly-map-text.workspace = true

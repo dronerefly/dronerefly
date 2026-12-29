@@ -16,10 +16,10 @@ use dronerefly_session::Channels;
 use egui::{vec2, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 
 use crate::theme;
-use crate::timeline::clock;
 use crate::ui::icons::{self, Icon};
 use crate::ui::widgets;
 use crate::units::Units;
+use dronerefly_flight_display::format::clock;
 
 mod visuals;
 

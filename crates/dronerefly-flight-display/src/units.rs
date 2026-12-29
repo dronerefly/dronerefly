@@ -1,5 +1,5 @@
-//! The units values are shown in, chosen in the settings: the model keeps SI units, the viewer
-//! converts them when it shows them, and shows a ratio in percent. The choices are those of the DJI apps.
+//! The units values are shown in, chosen in the settings: the model keeps SI units, converted
+//! when they are shown, and shows a ratio in percent. The choices are those of the DJI apps.
 
 use dronerefly_model::{Channel, Quantity};
 use serde::{Deserialize, Serialize};

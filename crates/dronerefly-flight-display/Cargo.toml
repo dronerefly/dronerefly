@@ -1,0 +1,20 @@
+[package]
+name = "dronerefly-flight-display"
+version = "0.1.0"
+description = "How a drone flight is shown, whatever draws it: the units, the values as text, the charts with their lines, scales and zones"
+authors.workspace = true
+homepage = "https://dronerefly.com"
+repository.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+keywords = ["drone", "uav", "flight-log", "charts", "units"]
+categories = ["aerospace::drones", "visualization"]
+
+[dependencies]
+# The channels of the ground, among the lines of the height
+dronerefly-flight-map.workspace = true
+dronerefly-model.workspace = true
+dronerefly-session.workspace = true
+serde.workspace = true

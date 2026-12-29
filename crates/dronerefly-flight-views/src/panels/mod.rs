@@ -16,7 +16,6 @@ pub(crate) mod events;
 pub mod frames;
 pub mod map;
 pub(crate) mod proximity;
-mod pyramid;
 pub(crate) mod scene;
 pub(crate) mod snapshots;
 mod states;

@@ -4,8 +4,11 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
+use dronerefly_flight_display::chart::LineColor;
+use dronerefly_flight_display::hue::{of_state, Shade};
+pub use dronerefly_flight_display::Hue;
 use dronerefly_map_text::Face;
-use dronerefly_model::{Channel, Flag, StateCategory, StateValue};
+use dronerefly_model::{Channel, StateValue};
 use egui::epaint::text::VariationCoords;
 use egui::epaint::Shadow;
 use egui::{
@@ -463,58 +466,19 @@ fn install_fonts(ctx: &egui::Context) {
     }
 }
 
-/// The colors of the lines of the charts, readable on the panels of both themes
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Hue {
-    Blue,
-    Green,
-    Pink,
-    Amber,
-    Purple,
-    Orange,
-    Teal,
-    Gray,
-}
-
-#[cfg(test)]
-impl Hue {
-    pub const ALL: [Hue; 8] = [
-        Hue::Blue,
-        Hue::Green,
-        Hue::Pink,
-        Hue::Amber,
-        Hue::Purple,
-        Hue::Orange,
-        Hue::Teal,
-        Hue::Gray,
-    ];
-}
-
 /// A series' color, a line's. Its name and values stay in the ink, keyed to it by a swatch
 /// (`widgets::keyed`)
 pub fn hue(hue: Hue) -> Color32 {
-    // Grafana's palettes, proven on dashboards: on the dark its dark theme's main colors, its
-    // semi-dark yellow as its series take it; on the light its light theme's, the same shades of
-    // each name; and a cyan for the teal, which it has none of, as far from the dark's
-    let [r, g, b] = match (hue, palette().dark) {
-        (Hue::Blue, true) => [0x57, 0x94, 0xf2],
-        (Hue::Blue, false) => [0x32, 0x74, 0xd9],
-        (Hue::Green, true) => [0x73, 0xbf, 0x69],
-        (Hue::Green, false) => [0x56, 0xa6, 0x4b],
-        (Hue::Pink, true) => [0xf2, 0x49, 0x5c],
-        (Hue::Pink, false) => [0xe0, 0x2f, 0x44],
-        (Hue::Amber, true) => [0xf2, 0xcc, 0x0c],
-        (Hue::Amber, false) => [0xe0, 0xb4, 0x00],
-        (Hue::Purple, true) => [0xb8, 0x77, 0xd9],
-        (Hue::Purple, false) => [0xa3, 0x52, 0xcc],
-        (Hue::Orange, true) => [0xff, 0x98, 0x30],
-        (Hue::Orange, false) => [0xff, 0x78, 0x0a],
-        (Hue::Teal, true) => [0x6e, 0xd0, 0xe0],
-        (Hue::Teal, false) => [0x44, 0xb4, 0xc8],
-        (Hue::Gray, true) => [0x8e, 0x8e, 0x8e],
-        (Hue::Gray, false) => [0x75, 0x75, 0x75],
-    };
+    let [r, g, b] = hue.rgb(palette().dark);
     Color32::from_rgb(r, g, b)
+}
+
+/// The color of a line of a chart: its hue, or the one its host gave
+pub fn line_color(color: LineColor) -> Color32 {
+    match color {
+        LineColor::Hue(of) => hue(of),
+        LineColor::Given([r, g, b, a]) => Color32::from_rgba_unmultiplied(r, g, b, a),
+    }
 }
 
 /// The colors of the states, each with one meaning, as in the Rerun export: blue the normal
@@ -531,32 +495,19 @@ pub mod states {
 
 /// The color of a state's value, None for a value that isn't drawn (off, standby)
 pub fn state_color(channel: Channel, value: &StateValue) -> Option<Color32> {
-    use StateCategory as C;
-    let on = value.category == C::On;
-    match channel {
-        Channel::OnGround => Some(if on { states::NEUTRAL } else { states::NORMAL }),
-        Channel::MotorsOn => on.then_some(success()),
-        // Red as the camera on the map while it records
-        Channel::CameraRecording => on.then_some(error()),
-        Channel::ReturnHomeStatus => on.then_some(states::AUTOMATIC),
-        Channel::Flag(
-            Flag::CriticalBattery
-            | Flag::MotorBlocked
-            | Flag::PropellerFellOff
-            | Flag::BarometerFailure
-            | Flag::AccelerometerOverRange,
-        ) => on.then_some(error()),
-        Channel::MotorStartFailure | Channel::MotorFailure => on.then_some(error()),
-        Channel::GnssUnused | Channel::CameraStorageState => on.then_some(warning()),
-        Channel::Flag(_) => on.then_some(warning()),
-        _ => match value.category {
-            C::Off => None,
-            C::Positioning => Some(states::NORMAL),
-            C::Sport | C::Attitude | C::Manual => Some(warning()),
-            C::Automatic => Some(states::ASSISTED),
-            C::Takeoff | C::Landing | C::ReturnHome => Some(states::AUTOMATIC),
-            C::On | C::Other => Some(states::NEUTRAL),
-        },
+    of_state(channel, value).map(shade)
+}
+
+/// The color of a state
+pub fn shade(shade: Shade) -> Color32 {
+    match shade {
+        Shade::Normal => states::NORMAL,
+        Shade::Automatic => states::AUTOMATIC,
+        Shade::Assisted => states::ASSISTED,
+        Shade::Neutral => states::NEUTRAL,
+        Shade::Success => success(),
+        Shade::Warning => warning(),
+        Shade::Error => error(),
     }
 }
 

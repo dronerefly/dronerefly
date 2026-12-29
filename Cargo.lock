@@ -1608,6 +1608,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dronerefly-flight-display"
+version = "0.1.0"
+dependencies = [
+ "dronerefly-flight-map",
+ "dronerefly-model",
+ "dronerefly-session",
+ "serde",
+]
+
+[[package]]
 name = "dronerefly-flight-log"
 version = "0.1.0"
 dependencies = [
@@ -1646,6 +1656,7 @@ dependencies = [
 name = "dronerefly-flight-views"
 version = "0.1.0"
 dependencies = [
+ "dronerefly-flight-display",
  "dronerefly-flight-log",
  "dronerefly-flight-map",
  "dronerefly-import",
@@ -1839,6 +1850,7 @@ dependencies = [
 name = "dronerefly-nsh"
 version = "0.1.0"
 dependencies = [
+ "dronerefly-flight-display",
  "dronerefly-flight-map",
  "dronerefly-format",
  "dronerefly-map",

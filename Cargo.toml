@@ -12,6 +12,7 @@ members = [
     "crates/dronerefly-library-memory",
     "crates/dronerefly-library-remote",
     "crates/dronerefly-flight-map",
+    "crates/dronerefly-flight-display",
     "crates/dronerefly-map",
     "crates/dronerefly-map-text",
     "crates/dronerefly-map-wgpu",
@@ -66,6 +67,7 @@ dronerefly-library-local = { version = "0.1.0", path = "crates/dronerefly-librar
 dronerefly-library-memory = { version = "0.1.0", path = "crates/dronerefly-library-memory" }
 dronerefly-library-remote = { version = "0.1.0", path = "crates/dronerefly-library-remote" }
 dronerefly-flight-map = { version = "0.1.0", path = "crates/dronerefly-flight-map" }
+dronerefly-flight-display = { version = "0.1.0", path = "crates/dronerefly-flight-display" }
 dronerefly-map = { version = "0.1.0", path = "crates/dronerefly-map" }
 dronerefly-map-text = { version = "0.1.0", path = "crates/dronerefly-map-text" }
 dronerefly-map-wgpu = { version = "0.1.0", path = "crates/dronerefly-map-wgpu" }

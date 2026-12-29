@@ -7,6 +7,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use dronerefly_flight_display::Units;
+use dronerefly_flight_display::format::number;
 use dronerefly_map::{Drag, Gestures, Viewport};
 use dronerefly_model::Channel;
 use nsh_core::prelude::*;
@@ -276,12 +278,15 @@ fn figures(player: &Rc<Player>) -> View {
 
 fn figure(player: &Rc<Player>, name: &'static str, channel: Channel) -> View {
     let (flight, playhead) = (player.flight.clone(), player.playhead);
-    let info = channel.info();
+    let (info, units) = (channel.info(), Units::default());
     // The text changes only with what it shows
     let value = computed(move || {
         let value = flight.value_at(channel, playhead.get());
         match value.filter(|value| value.is_finite()) {
-            Some(value) => format!("{value:.*}", usize::from(info.precision)),
+            Some(value) => number(
+                units.convert(info.quantity, value),
+                usize::from(info.precision),
+            ),
             None => "–".to_owned(),
         }
     });
@@ -299,6 +304,10 @@ fn figure(player: &Rc<Player>, name: &'static str, channel: Channel) -> View {
                         .tabular_nums()
                         .text_color(rgb(look::INK)),
                 )
-                .child(text(info.unit).text_xs().text_color(rgb(look::INK_FAINT))),
+                .child(
+                    text(units.channel_unit(channel))
+                        .text_xs()
+                        .text_color(rgb(look::INK_FAINT)),
+                ),
         )
 }

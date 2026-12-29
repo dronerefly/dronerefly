@@ -15,6 +15,7 @@ name = "dronerefly-nsh"
 path = "src/main.rs"
 
 [dependencies]
+dronerefly-flight-display.workspace = true
 dronerefly-flight-map.workspace = true
 dronerefly-format = { workspace = true, features = ["read"] }
 dronerefly-map.workspace = true

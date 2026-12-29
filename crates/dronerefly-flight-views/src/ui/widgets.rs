@@ -946,14 +946,7 @@ pub fn placeholder(ui: &mut Ui, icon: Icon, title: &str, detail: &str) {
     ui.allocate_rect(rect, Sense::hover());
 }
 
-/// `v` with `precision` decimals, never "-0.0"
-pub fn number(v: f64, precision: usize) -> String {
-    let text = format!("{v:.precision$}");
-    match text.strip_prefix('-') {
-        Some(rest) if rest.chars().all(|c| c == '0' || c == '.') => rest.to_owned(),
-        _ => text,
-    }
-}
+pub use dronerefly_flight_display::format::number;
 
 fn faded(color: Color32, enabled: bool) -> Color32 {
     if enabled {
@@ -965,8 +958,6 @@ fn faded(color: Color32, enabled: bool) -> Color32 {
 
 #[cfg(test)]
 mod tests {
-    use super::number;
-
     #[test]
     fn a_click_menu_opens_on_a_click_and_stays_open_through_its_rows() {
         use egui::{Pos2, Rect, Vec2};
@@ -1065,13 +1056,5 @@ mod tests {
             shown.bottom() <= window.bottom(),
             "in the window: {shown:?}"
         );
-    }
-
-    #[test]
-    fn numbers_have_no_negative_zero() {
-        assert_eq!(number(-0.04, 1), "0.0");
-        assert_eq!(number(-0.0, 0), "0");
-        assert_eq!(number(-0.06, 1), "-0.1");
-        assert_eq!(number(12.345, 2), "12.35");
     }
 }

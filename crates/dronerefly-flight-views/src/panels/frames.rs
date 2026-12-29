@@ -910,7 +910,7 @@ fn value(table: &Table, channel: Channel, frame: usize, units: Units) -> Option<
         return Some(format!("From {}", compass(value)));
     }
     Some(match info.quantity {
-        Quantity::Duration => crate::timeline::clock(value),
+        Quantity::Duration => dronerefly_flight_display::format::clock(value),
         quantity => widgets::number(units.convert(quantity, value), usize::from(info.precision)),
     })
 }
@@ -925,7 +925,10 @@ fn compass(degrees: f64) -> &'static str {
 fn time(seconds: f64) -> String {
     let tenths = (seconds.max(0.0) * 10.0).round() as u64;
     let (whole, tenth) = (tenths / 10, tenths % 10);
-    format!("{}.{tenth}", crate::timeline::clock(whole as f64))
+    format!(
+        "{}.{tenth}",
+        dronerefly_flight_display::format::clock(whole as f64)
+    )
 }
 
 /// The name of a stream for people: "gps" is GPS, "ekf_tests" EKF tests, "battery2" Battery 2

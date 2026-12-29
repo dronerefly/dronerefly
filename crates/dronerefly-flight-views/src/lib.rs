@@ -12,12 +12,14 @@ mod shortcuts;
 mod theme;
 mod timeline;
 mod ui;
-mod units;
 mod viewer;
+
+use dronerefly_flight_display::units;
 
 pub use dronerefly_model as model;
 pub use dronerefly_session::{self as session, Direction, Stop};
 
+pub use dronerefly_flight_display::Units;
 pub use panels::analyser::{
     AnalyserOptions, Drawn as AnalyserPair, Kind as AnalyserKind, Overlay as AnalyserOverlay,
 };
@@ -32,7 +34,6 @@ pub use panels::tuning::{Over as StepOver, StepOptions};
 pub use panels::{Pane, View, ViewId};
 pub use theme::{Choice as Theme, Palette, Palettes, DARK, LIGHT};
 pub use timeline::SPEEDS;
-pub use units::Units;
 pub use viewer::{Event, Settings, Viewer, ViewerOptions};
 
 /// What DroneRefly's own app shares with the views, to look like them: no part of the API of this
@@ -44,7 +45,7 @@ pub mod internal {
     pub use crate::panels::scene::platform::{decode_tile, decoder_of, set_tile_decoder, Decoder};
     pub use crate::panels::{bar_color, NO_DATA};
     pub use crate::shortcuts::{shortcut_keys, shortcut_tip};
-    pub use crate::timeline::clock;
+    pub use dronerefly_flight_display::format::clock;
 
     /// The flights of a library on a map of the world
     pub mod flights_map {
