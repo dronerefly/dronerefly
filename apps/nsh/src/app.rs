@@ -1526,7 +1526,7 @@ mod tests {
         let mut app = open();
         app.wait_for("label:Play").unwrap();
         for (clicked, then) in [
-            ("label:Follow", "label:Pause"),
+            ("label:2D or 3D", "label:Pause"),
             ("label:Piloting", "label:Play"),
             ("label:Play", "label:Play"),
         ] {
@@ -1544,16 +1544,22 @@ mod tests {
     fn the_map_still_draws_once_its_camera_changed_on_the_way() {
         let mut app = open();
         app.wait_for("label:2D or 3D >> 2D").unwrap();
+        app.press("label:Display").unwrap();
         for camera in ["Follow", "Free", "Follow", "Free"] {
-            app.press(&format!("label:{camera}")).unwrap();
+            app.press(&format!("id:display >> label:{camera}")).unwrap();
         }
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:display", WAIT).unwrap();
         // Its button says what a frame of the map told
         app.press("label:2D or 3D").unwrap();
         app.wait_for("label:2D or 3D >> 3D").unwrap();
         // The view comes out of the aircraft's place tilted
+        app.press("label:Display").unwrap();
         for camera in ["FPV", "Pilot", "FPV", "Free"] {
-            app.press(&format!("label:{camera}")).unwrap();
+            app.press(&format!("id:display >> label:{camera}")).unwrap();
         }
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:display", WAIT).unwrap();
         app.wait_for("label:2D or 3D >> 2D").unwrap();
         app.press("label:2D or 3D").unwrap();
         app.wait_for("label:2D or 3D >> 3D").unwrap();

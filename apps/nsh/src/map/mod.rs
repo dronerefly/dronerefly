@@ -19,7 +19,7 @@ use nsh_core::prelude::*;
 use nsh_gpu::GpuViewExt;
 use web_time::Instant;
 
-pub use self::display::modes;
+pub use self::display::button as display_button;
 pub use self::over::home;
 use self::renderer::{MapRenderer, Shown};
 use self::scene::{Camera, Choices, Drawing, Place, Scene};

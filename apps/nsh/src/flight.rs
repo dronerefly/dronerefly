@@ -15,7 +15,7 @@ use crate::in_place::in_place;
 use crate::info::Written;
 use crate::layout::{Along, Area, FOLDED, Handle, Node, Place, Side, TITLE, leaf, row};
 use crate::look::{self, ACCENT, CONTENT, Clicked, icon_button, line, pressed_icon, small};
-use crate::map::{Displayed, Map, OWN, map, modes};
+use crate::map::{Displayed, Map, OWN, display_button, map};
 use crate::menu::{Dialogs, Row, button, check, menu_at};
 use crate::panels::analyser::{Analyser, Slot};
 use crate::panels::attitude::attitude;
@@ -646,7 +646,7 @@ fn panel(
     };
     let (of, shown) = (tab.clone(), player.clone());
     let aside = move || match which {
-        Panel::Map => vec![modes(&of.map)],
+        Panel::Map => vec![display_button(&of.map)],
         Panel::Step => of.step.names(),
         Panel::Frames => of.frames.menus(&shown),
         Panel::Analyser(slot) => of

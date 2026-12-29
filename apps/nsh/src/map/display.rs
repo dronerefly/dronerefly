@@ -1,5 +1,5 @@
-//! What shows the map otherwise: whose eyes it is seen from, and the panel of its display, which
-//! stays open while it is set.
+//! The panel of the map's display, whose eyes it is seen from included, which stays open while it
+//! is set.
 
 use std::rc::Rc;
 
@@ -33,23 +33,12 @@ enum Page {
     Figures,
 }
 
-/// The cameras, and the button of the display's panel, in the map's title
-pub fn modes(map: &Rc<Map>) -> View {
-    let camera = map.camera;
+/// The button of the display's panel, in the map's title
+pub fn button(map: &Rc<Map>) -> View {
     let open = signal(false);
     let button = element_ref();
     let map = map.clone();
-    let cameras = segments(
-        &Camera::ALL,
-        Camera::name,
-        move || camera.get(),
-        move |of| camera.set(of),
-    );
     view()
-        .flex_row()
-        .items_center()
-        .gap(px(8.0))
-        .child(cameras.h(px(22.0)))
         .child(
             view()
                 .element_ref(&button)
@@ -139,7 +128,13 @@ fn part(name: &'static str) -> View {
 }
 
 fn main(map: &Rc<Map>, page: Signal<Page>) -> View {
-    let (player, at) = (&map.player, map.display);
+    let (player, at, camera) = (&map.player, map.display, map.camera);
+    let cameras = segments(
+        &Camera::ALL,
+        Camera::name,
+        move || camera.get(),
+        move |of| camera.set(of),
+    );
     let path = segments(
         &PathShown::ALL,
         PathShown::name,
@@ -176,6 +171,7 @@ fn main(map: &Rc<Map>, page: Signal<Page>) -> View {
     let lights = Lighting::ALL.map(|lighting| light(at, lighting, &player.flight));
     view()
         .gap(px(12.0))
+        .child(part("Camera").child(cameras.h(px(28.0)).p(px(2.0))))
         .child(part("Path").child(path.h(px(28.0)).p(px(2.0))).child(leads(
             "Color",
             Some(rainbow()),
