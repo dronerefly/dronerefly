@@ -39,6 +39,9 @@ pub struct Player {
     session: RefCell<Session>,
     views: RefCell<Vec<Draw>>,
     asked: Cell<bool>,
+    /// Of the frames asked for: one asked for by an effect would be lost when it runs again, and
+    /// none would follow
+    owner: Owner,
     last: Cell<Option<Instant>>,
 }
 
@@ -60,6 +63,7 @@ impl Player {
             session: RefCell::new(session),
             views: RefCell::default(),
             asked: Cell::new(false),
+            owner: Owner::current(),
             last: Cell::new(None),
             flight,
         })
@@ -103,7 +107,8 @@ impl Player {
     pub fn request_frame(self: &Rc<Self>) {
         if !self.asked.replace(true) {
             let player = self.clone();
-            request_animation_frame(move |_| player.frame());
+            self.owner
+                .run(|| request_animation_frame(move |_| player.frame()));
         }
     }
 

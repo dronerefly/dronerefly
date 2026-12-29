@@ -1250,6 +1250,24 @@ mod tests {
     }
 
     #[test]
+    fn the_map_still_draws_once_its_camera_changed_on_the_way() {
+        let mut app = open();
+        app.wait_for("label:2D or 3D >> 3D").unwrap();
+        for camera in ["Follow", "Free", "Follow", "Free"] {
+            app.press(&format!("label:{camera}")).unwrap();
+        }
+        // Its button says what a frame of the map told
+        app.press("label:2D or 3D").unwrap();
+        app.wait_for("label:2D or 3D >> 2D").unwrap();
+        // The view comes out of the aircraft's place tilted
+        for camera in ["FPV", "Pilot", "FPV", "Free"] {
+            app.press(&format!("label:{camera}")).unwrap();
+        }
+        app.press("label:2D or 3D").unwrap();
+        app.wait_for("label:2D or 3D >> 3D").unwrap();
+    }
+
+    #[test]
     fn tags_are_typed_one_after_the_other() {
         let mut app = start(None);
         add(&mut app, &["v11_spark.txt"]);
