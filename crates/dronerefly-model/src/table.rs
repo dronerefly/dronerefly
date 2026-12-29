@@ -2,6 +2,7 @@
 //! one stream as it was recorded. Records channels stay out: several at a time don't fit in a row.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -41,9 +42,36 @@ pub struct Table<'a> {
     flight: &'a Flight,
     rows: Rows,
     /// The time of each row
-    t: Vec<f64>,
+    t: Arc<[f64]>,
     /// The stream of the rows, for rows of a stream
     stream: Option<&'a Timeline>,
+}
+
+/// The rows of a table without its flight, to keep them and make the table again at no cost
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeptRows {
+    rows: Rows,
+    t: Arc<[f64]>,
+}
+
+impl KeptRows {
+    pub fn len(&self) -> usize {
+        self.t.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.t.is_empty()
+    }
+
+    /// The time of each row
+    pub fn times(&self) -> &[f64] {
+        &self.t
+    }
+
+    /// The row a time is in: the last that starts at or before it
+    pub fn row_at(&self, t: f64) -> Option<usize> {
+        self.t.partition_point(|&row| row <= t).checked_sub(1)
+    }
 }
 
 impl<'a> Table<'a> {
@@ -79,7 +107,7 @@ impl<'a> Table<'a> {
                 return Table {
                     flight,
                     rows: rows.clone(),
-                    t: timeline.t.clone(),
+                    t: timeline.t.as_slice().into(),
                     stream: Some(timeline),
                 };
             }
@@ -103,6 +131,28 @@ impl<'a> Table<'a> {
             rows: Rows::Rate(hz),
             t: (0..count).map(|i| i as f64 / hz).collect(),
             stream: None,
+        }
+    }
+
+    /// Its rows, for [`Table::again`]
+    pub fn keep(&self) -> KeptRows {
+        KeptRows {
+            rows: self.rows.clone(),
+            t: self.t.clone(),
+        }
+    }
+
+    /// The table whose rows were kept, of the same flight
+    pub fn again(flight: &'a Flight, kept: &KeptRows) -> Self {
+        let stream = match &kept.rows {
+            Rows::Stream(name) => flight.streams().iter().find(|s| s.name == *name),
+            Rows::Rate(_) => None,
+        };
+        Table {
+            flight,
+            rows: kept.rows.clone(),
+            t: kept.t.clone(),
+            stream: stream.and_then(|stream| stream.timeline()),
         }
     }
 
