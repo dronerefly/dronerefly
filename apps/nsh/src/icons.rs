@@ -1,0 +1,67 @@
+//! The icons, drawn as lines in a square of 16 points.
+
+use nsh_core::element::ImageSrc;
+use nsh_core::prelude::*;
+
+pub const AIRCRAFT: &str = "M4 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4M12 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4M4 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4M12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4M5.500 5.500l5 5M10.500 5.500l-5 5";
+pub const BACK: &str = "M12.5 4.5L9 8l3.5 3.5M7.5 4.5L4 8l3.5 3.5";
+pub const BATTERY: &str = "M2.5 5h9.5v6h-9.5zM13.5 7v2M4.5 7v2M6.5 7v2";
+pub const CLOSE: &str = "M4.5 4.5l7 7M11.5 4.5l-7 7";
+pub const DOWN: &str = "M4.5 6.5L8 10l3.5-3.5";
+pub const FARTHEST: &str = "M4 13.5V3h7.5l-2 2.500l2 2.500H4";
+pub const FIT: &str = "M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10";
+pub const FLIGHT: &str = "M13.500 2.500 2.500 6.800l4.500 2.200 2.200 4.500ZM7 9l3-3";
+pub const FOLD: &str = "M2.500 3.500h11v9h-11ZM2.500 9.500h11M6 5.500 8 7.300l2-1.800";
+pub const FORWARD: &str = "M3.5 4.5L7 8l-3.5 3.5M8.5 4.5L12 8l-3.5 3.5";
+pub const INFO: &str = "M8 2.2a5.8 5.8 0 1 0 0 11.6a5.8 5.8 0 0 0 0-11.6M8 7.4v3.4M8 5.1v.01";
+pub const LANDING: &str = "M8 3v7.5M5 7.5l3 3l3-3M3.5 13.5h9";
+pub const LOG: &str = "M4 2.500h5l3 3v8H4ZM9 2.500v3h3M6 8.500h4M6 11h4";
+pub const MINUS: &str = "M3.5 8h9";
+pub const MODE: &str = "M2.5 5h8l3 3l-3 3h-8z";
+pub const NEXT: &str = "M4 4v8l5.5-4zM12 4v8";
+pub const OVERVIEW: &str = "M2.5 2.5H7V7H2.5zM9 2.5h4.5V7H9zM2.5 9H7v4.5H2.5zM9 9h4.5v4.5H9z";
+pub const PATH: &str = "M4 13.500a1.700 1.700 0 1 0 0-3.400 1.700 1.700 0 0 0 0 3.400M12 5.900a1.700 1.700 0 1 0 0-3.400 1.700 1.700 0 0 0 0 3.400M5.700 11.800H10a2 2 0 0 0 0-4H6a1.800 1.800 0 0 1 0-3.600h4.300";
+pub const PAUSE: &str = "M5.5 3.5v9M10.5 3.5v9";
+pub const PHOTO: &str =
+    "M2.5 5h2.5l1-1.500h4L11 5h2.5v7.5h-11zM8 6.8a1.9 1.9 0 1 0 0 3.8a1.9 1.9 0 0 0 0-3.8";
+pub const PILOTING: &str = "M4.500 11.500a3 3 0 1 0 0-6 3 3 0 0 0 0 6M4.500 8.500l1-1.500M11.500 11.500a3 3 0 1 0 0-6 3 3 0 0 0 0 6M11.500 8.500V7";
+pub const PLAY: &str = "M5 3.2v9.6L12.5 8z";
+pub const PLUS: &str = "M8 3.5v9M3.5 8h9";
+pub const PREVIOUS: &str = "M12 4v8L6.5 8zM4 4v8";
+pub const SEARCH: &str = "M7 2.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 0 0 0-9M10.3 10.3L13.5 13.5";
+pub const SENSORS: &str = "M8 12.500a4.500 4.500 0 1 0 0-9 4.500 4.500 0 0 0 0 9M8 1.500v4M8 10.500v4M1.500 8h4M10.500 8h4";
+pub const SIDE: &str = "M2.5 3.5h11v9h-11zM6.5 3.5v9";
+pub const TAKEOFF: &str = "M8 11V3.5M5 6.5l3-3l3 3M3.5 13.5h9";
+pub const TUNING: &str = "M2 13h2.500C6 13 6 4 8 4s1.500 3 6 3";
+pub const MOTORS: &str = "M8 9.200a1.200 1.200 0 1 0 0-2.400 1.200 1.200 0 0 0 0 2.400M8 6.800C5.500 5.500 6 2.500 8 2s3 2 0 4.800M9 8.600c2.400-1.500 4.700.500 4.100 2.500s-3.200 1.200-4.100-2.500M7 8.600c-.9 3.700-3.500 4.500-4.100 2.500S4.600 7.100 7 8.600";
+pub const UNFOLD: &str = "M2.500 3.500h11v9h-11ZM2.500 10.500h11M6 8 8 6.200 10 8";
+pub const VIDEO: &str = "M2.5 4.5h7.5v7h-7.5zM10 7l3.5-2v6L10 9";
+pub const WARNING: &str = "M8 2.8L14 13H2zM8 6.8v3M8 11.4v.01";
+
+/// The mark of DroneRefly, in the color of the text around it
+pub fn logo() -> Svg {
+    svg(ImageSrc::svg_markup(LOGO))
+}
+
+const LOGO: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M24.87 38.95A13 13 0 1 1 38.95 24.87M61.05 24.87A13 13 0 1 1 75.13 38.95M38.95 75.13A13 13 0 1 1 24.87 61.05M75.13 61.05A13 13 0 1 1 61.05 75.13" fill="none" stroke="currentColor" stroke-width="5"/><path d="M28.88 28.88Q50 43.66 71.12 28.88Q56.34 50 71.12 71.12Q50 56.34 28.88 71.12Q43.66 50 28.88 28.88ZM43 41.5L59.5 50L43 58.5Z" fill-rule="evenodd" fill="currentColor"/></svg>"#;
+
+/// Colored through `currentColor`, by the color of the text around it
+pub fn icon(path: &'static str) -> Svg {
+    svg(move || drawn(path))
+}
+
+/// An icon that changes with what it reads
+pub fn icon_of(path: impl Fn() -> &'static str + 'static) -> Svg {
+    svg(move || drawn(path()))
+}
+
+fn drawn(path: &str) -> ImageSrc {
+    ImageSrc::svg_markup(&markup("0 0 16 16", path, 1.4))
+}
+
+/// The drawing of one line
+pub fn markup(view_box: &str, path: &str, width: f32) -> String {
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="{view_box}" fill="none" stroke="currentColor" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round"><path d="{path}"/></svg>"#
+    )
+}

@@ -1,10 +1,19 @@
-//! DroneRefly on NSH: a flight on the map, played.
+//! DroneRefly on NSH: the flights, and each on the map and in its charts, played.
 
 mod app;
+mod flight;
+mod flights;
+mod icons;
+mod layout;
+mod list;
 mod look;
 mod map;
+mod overview;
+mod panels;
 mod player;
 mod tiles;
+mod timebar;
+mod views;
 
 use nsh_core::prelude::*;
 

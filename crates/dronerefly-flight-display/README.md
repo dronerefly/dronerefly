@@ -19,6 +19,10 @@ cargo add dronerefly-flight-display
 | `Units` | Metric or imperial: values converted from SI, and the names of the units |
 | `Chart`, `ChartOptions` | Every chart: its title, its lines, its scale, its zones and its limits |
 | `Curves` | The points of a flight's lines, ready to draw at any zoom |
+| `details` | What the log tells about the flight, in sections of names and values |
+| `events` | What each event says |
+| `map_value` | The values that may be written over a map |
+| `track` | The track without the noise of the position, and its colors |
 | `states` | The states of a flight as lanes, and its flight modes |
 | `window` | The time a chart shows, around the playhead and within the flight |
 | `format` | Times and numbers as text |

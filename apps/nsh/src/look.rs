@@ -1,20 +1,104 @@
-//! The colors of the app, and the controls drawn with them.
+//! The colors and the shapes of the app, in light and in dark, and the small elements drawn with
+//! them.
 
+use dronerefly_flight_display::{Hue, Shade};
 use nsh_core::prelude::*;
 
-pub const ACCENT: u32 = 0x2f8cff;
-pub const BACKGROUND: u32 = 0x131417;
-pub const PANEL: u32 = 0x18191d;
-pub const CONTROL: u32 = 0x1f2125;
-pub const CONTROL_OVER: u32 = 0x2a2d33;
-pub const SUNKEN: u32 = 0x08090b;
-pub const INK: u32 = 0xeceef1;
-pub const INK_FAINT: u32 = 0x9a9da3;
-pub const LINE: u32 = 0x26282c;
-/// Around a control, seen on the dark map too
-pub const BORDER: u32 = 0x3a3d44;
-pub const WARNING: u32 = 0xf0b43c;
-pub const ERROR: u32 = 0xf25f5c;
+use crate::icons::icon;
+
+pub const FONT: &str = "Inter, sans-serif";
+pub const MONO: &str = "Geist Mono, monospace";
+/// The same, in a canvas
+pub const CANVAS_FONT: &str = "11px Inter, sans-serif";
+pub const CANVAS_MONO: &str = "11px 'Geist Mono', monospace";
+
+/// The only accent: the primary action, what is selected, the playhead
+pub const ACCENT: AdaptiveColor = AdaptiveColor::rgb(0x2f8cff, 0x2f8cff);
+/// Behind the content: the bar of the window
+pub const CHROME: AdaptiveColor = AdaptiveColor::rgb(0xeceef1, 0x0b0c0e);
+pub const CONTENT: AdaptiveColor = AdaptiveColor::rgb(0xfbfbfc, 0x131417);
+/// What floats
+pub const PANEL: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0x18191d);
+pub const CONTROL: AdaptiveColor = AdaptiveColor::rgb(0xe8eaee, 0x1f2125);
+/// Inputs and wells
+pub const SUNKEN: AdaptiveColor = AdaptiveColor::rgb(0xdfe2e7, 0x08090b);
+pub const INK: AdaptiveColor = AdaptiveColor::rgb(0x16181d, 0xeceef1);
+pub const WARNING: AdaptiveColor = AdaptiveColor::rgb(0xb87a0b, 0xf0b43c);
+pub const ERROR: AdaptiveColor = AdaptiveColor::rgb(0xd63a37, 0xf25f5c);
+pub const SUCCESS: AdaptiveColor = AdaptiveColor::rgb(0x1f9d60, 0x4cc78a);
+
+/// Radius of what is pressed
+pub const RADIUS: f32 = 3.0;
+
+/// `INK` seen through, by its opacity in light and in dark
+fn faded(light: f32, dark: f32) -> AdaptiveColor {
+    AdaptiveColor::new(INK.light.opacity(light), INK.dark.opacity(dark))
+}
+
+/// Black in light and white in dark, laid over any surface
+fn wash(light: f32, dark: f32) -> AdaptiveColor {
+    AdaptiveColor::new(
+        rgb(0x000000).to_hsla().opacity(light),
+        rgb(0xffffff).to_hsla().opacity(dark),
+    )
+}
+
+pub fn ink_2() -> AdaptiveColor {
+    faded(0.78, 0.72)
+}
+
+pub fn ink_3() -> AdaptiveColor {
+    faded(0.64, 0.56)
+}
+
+pub fn line() -> AdaptiveColor {
+    wash(0.10, 0.09)
+}
+
+pub fn hover() -> AdaptiveColor {
+    wash(0.04, 0.05)
+}
+
+/// Of what is on, among others that are not
+pub fn on() -> AdaptiveColor {
+    wash(0.08, 0.10)
+}
+
+/// Under the row picked in a list
+pub fn picked() -> AdaptiveColor {
+    ACCENT.opacity(0.16)
+}
+
+pub fn hue(hue: Hue) -> AdaptiveColor {
+    let of = |dark| {
+        let [r, g, b] = hue.rgb(dark);
+        u32::from_be_bytes([0, r, g, b])
+    };
+    AdaptiveColor::rgb(of(false), of(true))
+}
+
+pub fn shade(shade: Shade) -> AdaptiveColor {
+    match shade {
+        Shade::Normal => hue(Hue::Blue),
+        Shade::Automatic => hue(Hue::Teal),
+        Shade::Assisted => hue(Hue::Purple),
+        Shade::Neutral => hue(Hue::Gray),
+        Shade::Success => SUCCESS,
+        Shade::Warning => WARNING,
+        Shade::Error => ERROR,
+    }
+}
+
+/// The color of a state in its lane, gray where nothing happens
+pub fn state(state: Shade, label: &str) -> AdaptiveColor {
+    match state {
+        Shade::Neutral if label == "On ground" => hue(Hue::Gray),
+        Shade::Neutral => hue(Hue::Blue),
+        Shade::Success => hue(Hue::Green),
+        Shade::Warning => hue(Hue::Orange),
+        other => shade(other),
+    }
+}
 
 /// A color as the map takes it: sRGB, opaque
 pub fn bytes(color: u32) -> [u8; 4] {
@@ -22,30 +106,71 @@ pub fn bytes(color: u32) -> [u8; 4] {
     [r, g, b, 0xff]
 }
 
-/// A button with a word on it
-pub fn button<M>(
-    id: &'static str,
-    label: impl IntoReactive<SharedString>,
+/// Numbers, and their units
+pub fn mono(content: impl IntoReactive<SharedString>) -> Text {
+    text(content)
+        .font_family(MONO)
+        .text_size(px(12.0))
+        .letter_spacing(px(-0.1))
+        .number_of_lines(1u32)
+}
+
+/// Text beside the main one
+pub fn small(content: impl IntoReactive<SharedString>) -> Text {
+    text(content)
+        .text_size(px(12.0))
+        .line_height(px(16.0))
+        .text_color(ink_2())
+        .number_of_lines(1u32)
+}
+
+/// A button of one icon
+pub fn icon_button<M>(
+    path: &'static str,
+    name: &'static str,
+    press: impl IntoListener<PressEvent, M>,
+) -> View {
+    pressed_icon(icon(path), name, press)
+}
+
+/// A button of one icon, already drawn
+pub fn pressed_icon<M>(
+    icon: Svg,
+    name: &'static str,
     press: impl IntoListener<PressEvent, M>,
 ) -> View {
     view()
-        .test_id(id)
-        .px_3()
-        .py_1()
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(rgb(BORDER))
-        .bg(rgb(CONTROL))
-        .hover(|s| s.bg(rgb(CONTROL_OVER)))
-        .active(|s| s.opacity(0.7))
+        .size(px(28.0))
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS))
+        .hover(|s| s.bg(on()))
+        .cursor(Cursor::Default)
+        .label(name)
+        .tooltip(hint(name))
+        .window_drag(false)
         .on_press(press)
-        .child(text(label).text_sm().text_color(rgb(INK)))
+        .child(icon.size(px(16.0)).text_color(ink_2()))
 }
 
-/// Minutes and seconds, with the tenths
-pub fn clock(t: f64) -> String {
-    let tenths = (t.max(0.0) * 10.0).floor() as u64;
-    format!("{}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10)
+/// The name of what the pointer rests on
+pub fn hint(name: &'static str) -> AnyElement {
+    view()
+        .px(px(8.0))
+        .py(px(4.0))
+        .rounded(px(5.0))
+        .bg(PANEL)
+        .border_1()
+        .border_color(line())
+        .shadow_md()
+        .child(small(name).font_family(FONT).text_color(INK))
+        .into_element()
+}
+
+/// A line between two rows
+pub fn rule() -> View {
+    view().h(px(1.0)).flex_none().bg(line())
 }
 
 #[cfg(test)]
@@ -53,15 +178,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_clock_never_shows_sixty_seconds() {
-        assert_eq!(clock(0.0), "0:00.0");
-        assert_eq!(clock(59.99), "0:59.9");
-        assert_eq!(clock(60.0), "1:00.0");
-        assert_eq!(clock(483.25), "8:03.2");
-    }
-
-    #[test]
     fn a_color_keeps_its_channels() {
-        assert_eq!(bytes(ACCENT), [0x2f, 0x8c, 0xff, 0xff]);
+        assert_eq!(bytes(0x2f8cff), [0x2f, 0x8c, 0xff, 0xff]);
     }
 }

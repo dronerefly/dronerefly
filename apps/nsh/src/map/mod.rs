@@ -1,5 +1,7 @@
 //! The map of the flight: its GPU view, the user's moves on it, and what lies over it.
 
+mod display;
+mod over;
 mod renderer;
 mod scene;
 
@@ -7,19 +9,22 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use dronerefly_flight_display::Units;
-use dronerefly_flight_display::format::number;
+use dronerefly_flight_display::track::ColorBy;
+use dronerefly_map::vector::style::Palette;
 use dronerefly_map::{Drag, Gestures, Viewport};
-use dronerefly_model::Channel;
 use nsh_core::prelude::*;
 use nsh_gpu::GpuViewExt;
 use web_time::Instant;
 
+pub use self::display::modes;
+use self::over::Over;
 use self::renderer::{MapRenderer, Shown};
-use self::scene::Scene;
-use crate::look::{self, button};
+use self::scene::{Camera, Choices, PathShown, Scene};
 use crate::player::Player;
 use crate::tiles::{Bell, Host};
+
+pub const INTER: &[u8] =
+    include_bytes!("../../../../crates/dronerefly-flight-views/assets/fonts/Inter-Variable.ttf");
 
 /// Points of a line of a wheel that turns by lines
 const WHEEL_LINE: f32 = 20.0;
@@ -28,36 +33,102 @@ const WHEEL_ZOOM: f32 = 0.002;
 /// Milliseconds between the two presses of a double click, at most
 const DOUBLE_CLICK: f64 = 300.0;
 
+/// What the user chose of the map, each of its own
+#[derive(Clone, Copy)]
+struct Chosen {
+    camera: Signal<Camera>,
+    path: Signal<PathShown>,
+    color_by: Signal<ColorBy>,
+    drawn: Signal<bool>,
+    /// What lies over the map
+    over: Signal<Vec<Over>>,
+}
+
+impl Chosen {
+    fn get(&self) -> Choices {
+        Choices {
+            camera: self.camera.get(),
+            path: self.path.get(),
+            color_by: self.color_by.get(),
+            map: self.drawn.get().then(|| {
+                if dark() {
+                    Palette::Dark
+                } else {
+                    Palette::Light
+                }
+            }),
+            obstacles: self.shows(Over::Obstacles),
+        }
+    }
+
+    fn shows(&self, over: Over) -> bool {
+        self.over.with(|shown| shown.contains(&over))
+    }
+
+    fn toggle(&self, over: Over) {
+        self.over
+            .update(|shown| match shown.iter().position(|o| *o == over) {
+                Some(at) => {
+                    shown.remove(at);
+                }
+                None => shown.push(over),
+            });
+    }
+}
+
 /// What the map keeps between its frames
-struct Map {
+pub struct Map {
     scene: RefCell<Scene>,
     shown: Arc<Shown>,
     /// The user's moves since the last frame
     gestures: RefCell<Gestures>,
     viewport: Cell<Viewport>,
+    chosen: Chosen,
     /// Whom the tiles shown are owed to: some only once they came
     credits: Signal<String>,
+    /// Where the camera looks, in radians clockwise from the north
+    heading: Signal<f32>,
+    flat: Signal<bool>,
+    /// The room it has, in points
+    size: Signal<(f32, f32)>,
     player: Rc<Player>,
     made: Instant,
 }
 
 impl Map {
-    fn new(player: &Rc<Player>) -> Rc<Map> {
+    pub fn new(player: &Rc<Player>) -> Rc<Map> {
         let bell = Arc::new(Bell::default());
+        let chosen = Chosen {
+            camera: signal(Camera::Free),
+            path: signal(PathShown::Whole),
+            color_by: signal(ColorBy::default()),
+            drawn: signal(false),
+            over: signal(Over::ALL.to_vec()),
+        };
+        let host = Host::shared(bell.clone());
         let map = Rc::new(Map {
-            scene: RefCell::new(Scene::new(&player.flight, Host::shared(bell.clone()))),
+            scene: RefCell::new(Scene::new(&player.flight, host, untracked(|| chosen.get()))),
             shown: Arc::default(),
             gestures: RefCell::default(),
             viewport: Cell::new(Viewport {
                 size: [0.0; 2],
                 ..Viewport::default()
             }),
+            chosen,
             credits: signal(String::new()),
+            heading: signal(0.0),
+            flat: signal(true),
+            size: signal((0.0, 0.0)),
             player: player.clone(),
             made: Instant::now(),
         });
         let drawn = map.clone();
         player.draw(move |dt| drawn.draw(dt));
+        let changed = map.clone();
+        effect(move || {
+            let choices = changed.chosen.get();
+            changed.change(|scene| scene.choose(choices));
+        });
         let player = player.clone();
         spawn(async move {
             loop {
@@ -84,9 +155,11 @@ impl Map {
         self.gestures.borrow_mut().pointer = gestures.pointer;
         let t = self.player.playhead.get_untracked();
         let frame = self.scene.borrow_mut().frame(&gestures, &viewport, t);
-        let credits = self.scene.borrow().credits();
-        if self.credits.with_untracked(|shown| *shown != credits) {
-            self.credits.set(credits);
+        {
+            let scene = self.scene.borrow();
+            self.credits.set(scene.credits());
+            self.heading.set(scene.heading());
+            self.flat.set(scene.is_flat());
         }
         frame.is_some_and(|(frame, names, again)| {
             self.shown.show(frame, names);
@@ -135,58 +208,23 @@ fn drag_with(keys: &nsh_core::keymap::Modifiers) -> Drag {
     }
 }
 
-pub fn map(player: &Rc<Player>) -> View {
-    let map = Map::new(player);
-    let as_map = signal(false);
-    let following = signal(false);
+pub fn map(map: &Rc<Map>) -> View {
     let credits = map.credits;
-    let (land, flat, follow, fit) = (map.clone(), map.clone(), map.clone(), map.clone());
-    let buttons = view()
-        .absolute()
-        .top(px(12.0))
-        .right(px(12.0))
-        .flex_row()
-        .gap_2()
-        .child(button(
-            "land",
-            move || SharedString::from(if as_map.get() { "Satellite" } else { "Map" }),
-            move || {
-                as_map.update(|on| *on = !*on);
-                land.change(|scene| scene.show_map(as_map.get_untracked()));
-            },
-        ))
-        .child(button("flat", "2D / 3D", move || {
-            flat.change(Scene::toggle_flat);
-        }))
-        .child(button(
-            "follow",
-            move || {
-                SharedString::from(if following.get() {
-                    "Free camera"
-                } else {
-                    "Follow"
-                })
-            },
-            move || {
-                following.update(|on| *on = !*on);
-                follow.change(|scene| scene.follow(following.get_untracked()));
-            },
-        ))
-        .child(button("fit", "Fit", move || fit.change(Scene::fit)));
     view()
         .flex_1()
         .overflow_hidden()
-        .bg(rgb(look::BACKGROUND))
-        .child(surface(&map))
-        .child(figures(player))
-        .child(buttons)
+        .bg(rgb(0x131417))
+        .child(surface(map))
+        .child(over::over(map))
         .child(
             text(move || credits.get())
                 .absolute()
                 .right(px(8.0))
-                .bottom(px(4.0))
-                .text_xs()
-                .text_color(rgb(look::INK).opacity(0.65)),
+                .bottom(px(3.0))
+                .number_of_lines(1u32)
+                .text_size(px(10.0))
+                .line_height(px(13.0))
+                .text_color(rgb(0xffffff).opacity(0.8)),
         )
 }
 
@@ -211,6 +249,7 @@ fn surface(map: &Rc<Map>) -> View {
                 size: [bounds.size.width.0, bounds.size.height.0],
                 scale: pixel_ratio(),
             });
+            sized.size.set((bounds.size.width.0, bounds.size.height.0));
             sized.player.request_frame();
         })
         .on_wheel(move |event: &WheelEvent| {
@@ -253,61 +292,5 @@ fn surface(map: &Rc<Map>) -> View {
             gpu_view()
                 .renderer(move || MapRenderer::new(shown.clone()))
                 .size_full(),
-        )
-}
-
-/// The flight's figures at the playhead
-fn figures(player: &Rc<Player>) -> View {
-    let shown = [
-        ("Height", Channel::HeightAboveTakeoff),
-        ("Speed", Channel::HorizontalSpeed),
-        ("Distance", Channel::DistanceToHome),
-    ];
-    view()
-        .absolute()
-        .left(px(12.0))
-        .bottom(px(12.0))
-        .flex_row()
-        .gap(px(20.0))
-        .px_4()
-        .py_2()
-        .rounded(px(10.0))
-        .bg(rgb(look::PANEL).opacity(0.85))
-        .children(shown.map(|(name, channel)| figure(player, name, channel)))
-}
-
-fn figure(player: &Rc<Player>, name: &'static str, channel: Channel) -> View {
-    let (flight, playhead) = (player.flight.clone(), player.playhead);
-    let (info, units) = (channel.info(), Units::default());
-    // The text changes only with what it shows
-    let value = computed(move || {
-        let value = flight.value_at(channel, playhead.get());
-        match value.filter(|value| value.is_finite()) {
-            Some(value) => number(
-                units.convert(info.quantity, value),
-                usize::from(info.precision),
-            ),
-            None => "–".to_owned(),
-        }
-    });
-    view()
-        .gap(px(2.0))
-        .child(text(name).text_xs().text_color(rgb(look::INK_FAINT)))
-        .child(
-            view()
-                .flex_row()
-                .items_baseline()
-                .gap(px(4.0))
-                .child(
-                    text(move || value.get())
-                        .text_size(px(22.0))
-                        .tabular_nums()
-                        .text_color(rgb(look::INK)),
-                )
-                .child(
-                    text(units.channel_unit(channel))
-                        .text_xs()
-                        .text_color(rgb(look::INK_FAINT)),
-                ),
         )
 }

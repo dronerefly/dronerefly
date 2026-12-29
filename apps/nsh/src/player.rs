@@ -4,22 +4,34 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use dronerefly_flight_display::Curves;
+use dronerefly_flight_display::window::{following, within};
 use dronerefly_model::Flight;
-use dronerefly_session::Session;
+use dronerefly_session::{Channels, Direction, Session, Stop};
 use nsh_core::prelude::*;
 use web_time::Instant;
 
 /// The longest step of the clock, so that nothing jumps after a wait
 const LONGEST_STEP: f64 = 0.1;
+/// Seconds the charts show at the least
+const SHORTEST: f64 = 2.0;
+
+pub const SPEEDS: [f64; 6] = [0.25, 0.5, 1.0, 2.0, 5.0, 10.0];
 
 /// Draws a view in a frame, `dt` seconds after the last one: whether it still moves by itself
 type Draw = Box<dyn Fn(f64) -> bool>;
 
-/// One session for all the views of the window, its state in signals
+/// One session for all the views of a flight, its state in signals
 pub struct Player {
     pub flight: Arc<Flight>,
+    pub curves: Curves,
     pub playhead: Signal<f64>,
     pub playing: Signal<bool>,
+    pub speed: Signal<f64>,
+    /// The time the charts show, from one second to another
+    pub range: Signal<(f64, f64)>,
+    /// The time under the pointer in a chart, which all of them show
+    pub pointed: Signal<Option<f64>>,
     session: RefCell<Session>,
     views: RefCell<Vec<Draw>>,
     asked: Cell<bool>,
@@ -30,15 +42,33 @@ impl Player {
     pub fn new(flight: Arc<Flight>) -> Rc<Player> {
         let mut session = Session::new();
         session.set_flight(flight.clone());
+        let mut curves = Curves::default();
+        curves.prepare(&flight, None);
         Rc::new(Player {
-            flight,
+            curves,
             playhead: signal(0.0),
             playing: signal(false),
+            speed: signal(1.0),
+            range: signal((0.0, flight.end())),
+            pointed: signal(None),
             session: RefCell::new(session),
             views: RefCell::default(),
             asked: Cell::new(false),
             last: Cell::new(None),
+            flight,
         })
+    }
+
+    pub fn channels(&self) -> Channels<'_> {
+        Channels {
+            flight: &self.flight,
+            ground: None,
+        }
+    }
+
+    /// The time whose values are written: under the pointer, or else the playhead
+    pub fn read_at(&self) -> f64 {
+        self.pointed.get().unwrap_or_else(|| self.playhead.get())
     }
 
     /// Has a view drawn in every frame
@@ -61,6 +91,67 @@ impl Player {
         });
     }
 
+    pub fn pause(self: &Rc<Self>) {
+        if self.playing.get_untracked() {
+            self.toggle();
+        }
+    }
+
+    pub fn set_speed(self: &Rc<Self>, speed: f64) {
+        self.change(|session| {
+            session.set_speed(speed);
+        });
+    }
+
+    /// Goes to a time, the charts staying where they are
+    pub fn seek(self: &Rc<Self>, t: f64) {
+        self.pointed.set(None);
+        self.change(|session| {
+            session.seek(t);
+        });
+    }
+
+    /// Goes to a time, the charts with it
+    pub fn go(self: &Rc<Self>, t: f64) {
+        self.seek(t);
+        self.follow();
+    }
+
+    pub fn skip(self: &Rc<Self>, seconds: f64) {
+        self.go(self.playhead.get_untracked() + seconds);
+    }
+
+    pub fn step(self: &Rc<Self>, direction: Direction) {
+        self.change(|session| {
+            session.step(direction, Stop::Event);
+        });
+        self.follow();
+    }
+
+    pub fn is_zoomed(&self) -> bool {
+        let (from, to) = self.range.get();
+        to - from < self.flight.end() - 0.5
+    }
+
+    pub fn show(&self, from: f64, to: f64) {
+        let end = self.flight.end();
+        let span = (to - from).clamp(SHORTEST.min(end), end);
+        self.range.set(within(from, from + span, 0.0, end));
+    }
+
+    /// Shows less time or more, `at` staying where it is
+    pub fn zoom(&self, factor: f64, at: f64) {
+        let (from, to) = self.range.get_untracked();
+        self.show(at - (at - from) * factor, at + (to - at) * factor);
+    }
+
+    /// Zoomed in, the playhead stays in the middle
+    fn follow(&self) {
+        let ((from, to), t) = (self.range.get_untracked(), self.playhead.get_untracked());
+        self.range
+            .set(following(t, to - from, 0.0, self.flight.end()));
+    }
+
     /// Changes the session, then says to the views what changed
     fn change(self: &Rc<Self>, change: impl FnOnce(&mut Session)) {
         change(&mut self.session.borrow_mut());
@@ -69,15 +160,23 @@ impl Player {
     }
 
     fn tell(&self) {
-        let (changes, playhead, playing) = {
+        let (changes, playhead, playing, speed) = {
             let mut session = self.session.borrow_mut();
-            (session.changes(), session.playhead(), session.is_playing())
+            (
+                session.changes(),
+                session.playhead(),
+                session.is_playing(),
+                session.speed(),
+            )
         };
         if changes.playhead {
             self.playhead.set(playhead);
         }
         if changes.playing {
             self.playing.set(playing);
+        }
+        if changes.speed {
+            self.speed.set(speed);
         }
     }
 
@@ -91,6 +190,9 @@ impl Player {
         self.session.borrow_mut().tick(dt);
         self.tell();
         let mut again = self.session.borrow().is_playing();
+        if again {
+            self.follow();
+        }
         for view in self.views.borrow().iter() {
             again |= view(dt);
         }
