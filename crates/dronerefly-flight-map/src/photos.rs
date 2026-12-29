@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use dronerefly_map::math::Vec3;
 
+use crate::sink;
+
 /// What an image taken in flight is
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Taken {
@@ -52,6 +54,43 @@ impl Photos {
     pub fn of_pinhole(&self, pinhole: usize) -> Option<usize> {
         self.shots.get(self.shown.clone())?;
         self.shown.clone().nth(pinhole)
+    }
+}
+
+/// The photos, or the snapshots, sunk toward the land under them as the flight is, kept from
+/// frame to frame
+#[derive(Debug, Default)]
+pub struct Standing([Option<Sunk>; 2]);
+
+/// The photos, how high they stand, from 0 to 1, and as they stand
+type Sunk = (Arc<[Shot]>, f32, Arc<[Shot]>);
+
+impl Standing {
+    /// Those at `risen` from 0 on the land to 1 at their heights: the same ones while they stand
+    /// as high, so that the scene is drawn again only as they move
+    pub fn at(&mut self, taken: Taken, shots: Arc<[Shot]>, risen: f32) -> Arc<[Shot]> {
+        let kept = &mut self.0[taken as usize];
+        if risen >= 1.0 {
+            *kept = None;
+            return shots;
+        }
+        if let Some((of, at, sunk)) = kept {
+            if Arc::ptr_eq(of, &shots) && *at == risen {
+                return sunk.clone();
+            }
+        }
+        let sunk: Arc<[Shot]> = shots
+            .iter()
+            .map(|shot| {
+                let [x, y, height] = shot.position;
+                Shot {
+                    position: [x, y, sink(height, shot.floor, risen)],
+                    ..*shot
+                }
+            })
+            .collect();
+        *kept = Some((shots, risen, sunk.clone()));
+        sunk
     }
 }
 

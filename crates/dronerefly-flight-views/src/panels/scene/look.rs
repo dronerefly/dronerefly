@@ -1,7 +1,7 @@
 //! How a flight looks in the scene: the scene's colors and the obstacles' in the theme.
 
-use dronerefly_flight_map::Colors;
-use dronerefly_map::{Light, LineStyle, ModelSize, Sky, Style, Sun, TimeOfDay};
+use dronerefly_flight_map::{sun, Colors};
+use dronerefly_map::{Light, LineStyle, ModelSize, Sky, Style, TimeOfDay};
 use dronerefly_model::Flight;
 use egui::Color32;
 
@@ -28,16 +28,6 @@ pub(super) fn sky(pixels_per_point: f32) -> Sky {
     Sky {
         stars: pixels_per_point,
     }
-}
-
-/// Where the sun was over the flight at `playhead` seconds into it: at its takeoff, or its
-/// home; none without its date or place
-pub(super) fn sun(flight: &Flight, playhead: f64) -> Option<Sun> {
-    let start = flight.start?;
-    let summary = &flight.summary;
-    let [lat, lon] = summary.takeoff_position.or(summary.home_position)?;
-    let unix = start.as_millisecond() as f64 / 1000.0 + playhead;
-    Some(Sun::at(unix, lat, lon))
 }
 
 /// The light of the scene: as the sun was at the playhead, or of the hour chosen from the side

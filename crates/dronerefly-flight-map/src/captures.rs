@@ -3,8 +3,9 @@
 
 use std::ops::Range;
 
-use dronerefly_flight_map::{Photos, Shot};
 use dronerefly_map::{LineShown, ModelLayer, Projector};
+
+use crate::{Photos, Shot};
 
 /// The points on the screen between photos from which they show: nearer each other, their
 /// pinholes would pile up
@@ -16,7 +17,7 @@ const SAME_PLACE: f32 = 1.0;
 const PICK_DISTANCE: f32 = 8.0;
 
 /// The photos the track shows, as it is drawn: their indices
-pub(super) fn shown(shots: &[Shot], shown: LineShown) -> Range<usize> {
+pub fn shown(shots: &[Shot], shown: LineShown) -> Range<usize> {
     let until = |t: f64| shots.partition_point(|shot| shot.t <= t);
     match shown {
         LineShown::All => 0..shots.len(),
@@ -30,7 +31,7 @@ pub(super) fn shown(shots: &[Shot], shown: LineShown) -> Range<usize> {
 
 /// Whether the photos are drawn at a scale, in meters per point: when they are far
 /// enough apart on the screen, by the median of the ways between one and the next
-pub(super) fn pinholes(shots: &[Shot], range: &Range<usize>, meters_per_point: f32) -> bool {
+pub fn pinholes(shots: &[Shot], range: &Range<usize>, meters_per_point: f32) -> bool {
     let shown = shots.get(range.clone()).unwrap_or_default();
     let mut ways: Vec<f32> = shown
         .windows(2)
@@ -51,14 +52,14 @@ pub(super) fn pinholes(shots: &[Shot], range: &Range<usize>, meters_per_point: f
 }
 
 /// The last photo taken at a time, among those shown
-pub(super) fn last(shots: &[Shot], range: &Range<usize>, t: f64) -> Option<usize> {
+pub fn last(shots: &[Shot], range: &Range<usize>, t: f64) -> Option<usize> {
     let taken = shots.partition_point(|shot| shot.t <= t);
     taken.checked_sub(1).filter(|index| range.contains(index))
 }
 
 /// The photo nearest a point of the view, within reach of a click, by their pinholes
 /// as the scene draws them. Its time.
-pub(super) fn pick(
+pub fn pick(
     projector: &Projector,
     photos: &Photos,
     pinholes: &ModelLayer,
@@ -116,7 +117,7 @@ mod tests {
 
     #[test]
     fn a_click_picks_the_photo_of_the_pinhole_it_is_on() {
-        use dronerefly_flight_map::Taken;
+        use crate::Taken;
         use dronerefly_map::camera::OrbitCamera;
         use dronerefly_map::geo::Local;
         use dronerefly_map::globe::Globe;

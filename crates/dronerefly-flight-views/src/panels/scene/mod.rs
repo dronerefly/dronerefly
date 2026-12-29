@@ -28,7 +28,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use dronerefly_flight_map::{flatness, sink, Flown, Look, Photos, Pose, Shot, Taken};
+use dronerefly_flight_map::{captures, traffic as around};
+use dronerefly_flight_map::{flatness, sink, Flown, Look, Photos, Pose, Shot, Standing, Taken};
 use dronerefly_map::geo::Local;
 use dronerefly_map::globe;
 use dronerefly_map::store::Store;
@@ -44,7 +45,6 @@ use egui::{CursorIcon, Pos2, Rect, Sense, Ui};
 
 use super::map::{Basemap, Lighting, MapCamera, Projection, TileServer};
 
-mod captures;
 pub(crate) mod flights;
 mod gestures;
 mod labels;
@@ -59,13 +59,6 @@ const PILOT_EYES: u32 = 1;
 /// The aircraft's width from the pilot's eyes, in meters: as wide as a folding DJI aircraft
 /// with its propellers, seen at its size
 const AIRCRAFT_WIDTH: f32 = 0.45;
-/// The farthest zoom the aircraft around are drawn at, in tiles of 512 points: a view of 1000
-/// points some 240 km across at 40° of latitude, the aircraft reported tens of kilometers from
-/// the drone still apart in it
-const TRAFFIC_FARTHEST: f64 = 8.0;
-
-/// Photos sunk toward the land: the photos, how high they stand, from 0 to 1, and as drawn
-type Sunk = (Arc<[Shot]>, f32, Arc<[Shot]>);
 
 /// Names an image in the renderer, which all the maps share
 fn next_id() -> u64 {
@@ -105,7 +98,7 @@ pub struct SceneView {
     /// the pilot's place, where it would stand between the pilot and the aircraft
     curtained: f32,
     /// The photos and the snapshots as last drawn sunk toward the land
-    sunk_shots: [Option<Sunk>; 2],
+    standing: Standing,
     /// The flight's models, in the theme's colors they were made in
     models: Look,
     /// The light the user chose
@@ -150,7 +143,7 @@ impl SceneView {
             fit: false,
             zoomed: 1.0,
             outside: 1.0,
-            sunk_shots: [None, None],
+            standing: Standing::default(),
             models: Look::new(look::colors(), Airframe::Quad),
             curtained: 1.0,
             lighting: Lighting::default(),
@@ -276,35 +269,6 @@ impl SceneView {
     /// Shows the buildings, rising from the ground, or hides them, sinking into it
     pub(super) fn show_buildings(&mut self, shown: bool) {
         self.map.show_buildings(shown);
-    }
-
-    /// The photos, or the snapshots, sunk toward the land under them as the flight is, `risen` from 0 on it to 1
-    /// at their heights: the same ones while they stand as high, so that the scene is drawn
-    /// again only as they move
-    fn sunk_shots(&mut self, taken: Taken, shots: Arc<[Shot]>, risen: f32) -> Arc<[Shot]> {
-        let kept = &mut self.sunk_shots[taken as usize];
-        if risen >= 1.0 {
-            *kept = None;
-            return shots;
-        }
-        if let Some((of, at, sunk)) = kept {
-            if Arc::ptr_eq(of, &shots) && *at == risen {
-                return sunk.clone();
-            }
-        }
-        let sunk: Arc<[Shot]> = shots
-            .iter()
-            .map(|shot| Shot {
-                position: [
-                    shot.position[0],
-                    shot.position[1],
-                    sink(shot.position[2], shot.floor, risen),
-                ],
-                ..*shot
-            })
-            .collect();
-        *kept = Some((shots, risen, sunk.clone()));
-        sunk
     }
 
     /// Whether the camera looks straight down, as a 2D map, or is going there
@@ -786,7 +750,7 @@ fn draw(
         .into_iter()
         .filter(|_| !inside && on_globe <= 0.0)
         .map(|(taken, shots)| {
-            let shots = view.sunk_shots(taken, shots, stands);
+            let shots = view.standing.at(taken, shots, stands);
             let range = captures::shown(&shots, shown);
             Photos {
                 taken,
@@ -930,9 +894,9 @@ fn draw(
     // The aircraft around: near the flight only, as the photos and the obstacles, though from
     // farther, as they are reported tens of kilometers away; in Mercator too
     let placed = flight.and_then(|flight| Some((flight, flight.takeoff()?)));
-    let near = globe::zoom(&local, camera.meters_per_point(size.y)) >= TRAFFIC_FARTHEST;
+    let near = globe::zoom(&local, camera.meters_per_point(size.y)) >= around::FARTHEST;
     if let (Some(units), Some((flight, height)), true) = (input.traffic, placed, near) {
-        let planes = traffic::planes(&flight.log, input.playhead);
+        let planes = around::planes(&flight.log, input.playhead);
         traffic::draw(ui, painter, rect, &projector, height, &planes, units);
     }
 
@@ -1073,17 +1037,17 @@ mod tests {
             photos: 1,
         }]);
         assert!(Arc::ptr_eq(
-            &view.sunk_shots(Taken::Photo, shots.clone(), 1.0),
+            &view.standing.at(Taken::Photo, shots.clone(), 1.0),
             &shots
         ));
-        let flat = view.sunk_shots(Taken::Photo, shots.clone(), 0.0);
+        let flat = view.standing.at(Taken::Photo, shots.clone(), 0.0);
         assert_eq!(flat[0].position, [1.0, 2.0, 500.0]);
         assert!(Arc::ptr_eq(
-            &view.sunk_shots(Taken::Photo, shots.clone(), 0.0),
+            &view.standing.at(Taken::Photo, shots.clone(), 0.0),
             &flat
         ));
         assert_eq!(
-            view.sunk_shots(Taken::Photo, shots, 0.5)[0].position[2],
+            view.standing.at(Taken::Photo, shots, 0.5)[0].position[2],
             550.0
         );
     }
