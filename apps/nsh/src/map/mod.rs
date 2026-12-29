@@ -253,6 +253,9 @@ fn surface(map: &Rc<Map>) -> View {
     let shown = map.shown.clone();
     let (sized, wheel, pinch, hovered) = (map.clone(), map.clone(), map.clone(), map.clone());
     let (grabbed, dragged, released) = (map.clone(), map.clone(), map.clone());
+    // Whether the first button is followed as the responder
+    let held = Rc::new(Cell::new(false));
+    let (taken, left, lost) = (held.clone(), held.clone(), held.clone());
     // Where the pointer was at the last event of a drag, with another button than the first
     let turned = Cell::new(None::<[f32; 2]>);
     // How far a drag with the first button went at its last event, and when the last one began
@@ -282,10 +285,16 @@ fn surface(map: &Rc<Map>) -> View {
         .on_mouse_move(move |event: &MouseEvent| {
             let at = xy(event.position);
             hovered.gestures.borrow_mut().pointer = Some(at);
-            let turns = matches!(
-                event.pressed_button,
-                Some(MouseButton::Right | MouseButton::Middle)
-            );
+            let turning = turned.get();
+            let turns = match event.pressed_button {
+                Some(MouseButton::Right | MouseButton::Middle) => true,
+                // On macOS a press with Control is one of the second button, which no responder
+                // hears, but its drag is told as one of the first
+                Some(MouseButton::Left) => {
+                    !held.get() && (event.modifiers.ctrl || turning.is_some())
+                }
+                _ => false,
+            };
             let last = turned.replace(turns.then_some(at));
             if let (true, Some(last)) = (turns, last) {
                 hovered.drag(Drag::Turn, moved(last, at));
@@ -294,6 +303,7 @@ fn surface(map: &Rc<Map>) -> View {
         // As the responder it hears the drag to its end, out of the view too
         .claim_touches(TouchClaim::on_start())
         .on_responder_grant(move |event: &ResponderEvent| {
+            taken.set(true);
             went.set([0.0; 2]);
             let last = pressed.replace(event.timestamp);
             if event.timestamp - last < DOUBLE_CLICK {
@@ -305,7 +315,9 @@ fn surface(map: &Rc<Map>) -> View {
             let last = before.replace(by);
             dragged.drag(drag_with(&event.modifiers), moved(last, by));
         })
+        .on_responder_terminate(move |_: &ResponderEvent| lost.set(false))
         .on_responder_release(move |_: &ResponderEvent| {
+            left.set(false);
             released.gesture(|gestures| gestures.released = true);
         })
         .child(

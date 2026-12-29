@@ -14,7 +14,9 @@ use crate::settings::settings;
 
 /// Seconds behind the sticks
 const TRAIL: f64 = 2.0;
-const STEPS: u32 = 16;
+/// Their positions behind are read at the same times from a frame to the next, multiples of this,
+/// so that the line stays still as it goes
+const STEP: f64 = 0.02;
 
 pub fn sticks(player: &Rc<Player>) -> View {
     let player = player.clone();
@@ -43,9 +45,12 @@ pub fn sticks(player: &Rc<Player>) -> View {
                 let by = radius * 0.86 / right.hypot(up).max(1.0);
                 (x + right * by, y - up * by)
             };
-            let trail: Vec<_> = (0..=STEPS)
-                .rev()
-                .filter_map(|k| value(t - TRAIL * f64::from(k) / f64::from(STEPS)))
+            let from = (t - TRAIL).max(0.0);
+            let (first, last) = ((from / STEP).ceil() as u32, (t / STEP).floor() as u32);
+            let trail: Vec<_> = std::iter::once(from)
+                .chain((first..=last).map(|k| f64::from(k) * STEP))
+                .chain([t])
+                .filter_map(value)
                 .map(at)
                 .collect();
             if let Some((first, rest)) = trail.split_first() {

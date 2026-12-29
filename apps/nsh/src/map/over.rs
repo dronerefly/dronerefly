@@ -24,6 +24,8 @@ const INK: AdaptiveColor = AdaptiveColor::rgb(0x16181d, 0xf4f5f7);
 const RED: AdaptiveColor = AdaptiveColor::rgb(0xd63a37, 0xff6166);
 const AMBER: AdaptiveColor = AdaptiveColor::rgb(0xd08a10, 0xffb93d);
 const GREEN: AdaptiveColor = AdaptiveColor::rgb(0x1f9d60, 0x5ccf86);
+/// Around what is marked on a bar
+const RIM: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0x101216);
 /// Of the home point, as on the land
 const HOME: u32 = 0xffb93d;
 
@@ -172,9 +174,13 @@ fn charge(player: &Rc<Player>) -> View {
     let bar = painted(move |w, h| {
         let x = |v: f64| w * (v / 100.0).clamp(0.0, 1.0) as f32;
         let y = h / 2.0;
-        let mut p = Painter::new().line_width(5.0).stroke_color(color(ink(0.2)));
+        let mut p = rail(Painter::new().save(), w, y)
+            .line_width(5.0)
+            .stroke_color(color(ink(0.2)));
         p = segment(p, [0.0, y], [w, y]);
-        let Some(charge) = now(level) else { return p };
+        let Some(charge) = now(level) else {
+            return p.restore();
+        };
         let set = |channel| now(battery(channel)).filter(|v| *v > 0.0);
         let critical = set(BatteryChannel::CriticalThreshold).unwrap_or(0.0);
         let low = set(BatteryChannel::LowThreshold)
@@ -191,18 +197,21 @@ fn charge(player: &Rc<Player>) -> View {
                 p = segment(p, [x(from), y], [x(to), y]);
             }
         }
+        p = p.restore();
         for (at, ink) in [(critical, RED), (low, AMBER)] {
             if at > 0.0 {
-                p = p
-                    .fill_color(color(ink))
-                    .fill_rect(x(at) - 1.0, y - 6.0, 2.0, 12.0);
+                p = knob(p, x(at), y, [2.0, 12.0], ink);
             }
         }
         if let Some(home) = set(BatteryChannel::ReturnCharge) {
+            p = p
+                .fill_color(color(RIM))
+                .begin_path()
+                .arc(x(home), y, 8.5, 0.0, TAU)
+                .fill();
             p = home_mark(p, x(home), y, 7.5);
         }
-        p.fill_color(color(INK))
-            .fill_rect(x(charge) - 1.5, y - 7.0, 3.0, 14.0)
+        knob(p, x(charge).clamp(3.0, w - 3.0), y, [4.0, 13.0], INK)
     });
     view()
         .absolute()
@@ -220,6 +229,25 @@ fn charge(player: &Rc<Player>) -> View {
         .child(view().flex_1().h_full().child(bar))
         .child(figure(text_of))
         .child(figure(left).text_color(ink(0.7)))
+}
+
+/// Keeps what is drawn next within a bar with round ends
+fn rail(p: Painter, w: f32, y: f32) -> Painter {
+    p.begin_path()
+        .round_rect(rect(0.0, y - 2.5, w, 5.0), px(2.0))
+        .clip()
+}
+
+/// A mark across a bar, round and apart from it
+fn knob(p: Painter, x: f32, y: f32, [w, h]: [f32; 2], ink: AdaptiveColor) -> Painter {
+    let shape = |p: Painter, more: f32| {
+        let (w, h) = (w + 2.0 * more, h + 2.0 * more);
+        p.begin_path()
+            .round_rect(rect(x - w / 2.0, y - h / 2.0, w, h), px((w / 2.0).min(2.5)))
+            .fill()
+    };
+    let p = shape(p.fill_color(color(RIM)), 1.0);
+    shape(p.fill_color(color(ink)), 0.0)
 }
 
 fn figure(content: impl IntoReactive<SharedString>) -> Text {
@@ -479,14 +507,18 @@ fn cells(player: &Rc<Player>) -> Vec<View> {
     cells.collect()
 }
 
-/// The horizon and the headings around it: the north, and the way home
+/// The horizon and the headings around it: the north and the way home on its edge
 fn attitude(player: &Rc<Player>) -> View {
-    const SIZE: f32 = 84.0;
+    const SIZE: f32 = 100.0;
+    /// Of the horizon, of the glass around it, and of the marks on its edge
+    const DISC: f32 = 32.0;
+    const RIM: f32 = 41.0;
+    const MARK: f32 = 7.0;
     let of = player.clone();
     view()
         .absolute()
-        .left(px(10.0))
-        .bottom(px(18.0))
+        .left(px(6.0))
+        .bottom(px(14.0))
         .size(px(SIZE))
         .pointer_events(PointerEvents::None)
         .child(painted(move |w, h| {
@@ -496,57 +528,76 @@ fn attitude(player: &Rc<Player>) -> View {
                 degrees.to_radians() as f32
             };
             let (roll, pitch, yaw) = (angle(Angle::Roll), angle(Angle::Pitch), angle(Angle::Yaw));
-            let (disc, ring) = (28.0, 34.0);
+            let lower = |angle: f32| angle / (PI / 4.0) * DISC;
+            let horizon = lower(pitch).clamp(-0.9 * DISC, 0.9 * DISC);
+            let white = rgb(0xffffff).to_hsla();
             let mut p = Painter::new()
                 .translate(w / 2.0, h / 2.0)
                 .fill_color(color(pane()))
                 .begin_path()
-                .arc(0.0, 0.0, 40.0, 0.0, TAU)
+                .arc(0.0, 0.0, RIM, 0.0, TAU)
                 .fill()
                 .save()
                 .begin_path()
-                .arc(0.0, 0.0, disc, 0.0, TAU)
+                .arc(0.0, 0.0, DISC, 0.0, TAU)
                 .clip()
-                .rotate(Radians(-roll));
-            let horizon = (pitch / (PI / 4.0)).clamp(-0.9, 0.9) * disc;
-            p = p
-                .fill_color(rgb(0x3f6fa8).to_hsla().opacity(0.55))
+                .rotate(Radians(-roll))
+                .fill_color(rgb(0x3f74b5).to_hsla())
                 .fill_rect(-60.0, -60.0, 120.0, 60.0 + horizon)
-                .fill_color(rgb(0x6d5236).to_hsla().opacity(0.55))
+                .fill_color(rgb(0x76583a).to_hsla())
                 .fill_rect(-60.0, horizon, 120.0, 60.0)
-                .stroke_color(color(ink(0.9)))
-                .line_width(1.0);
+                .stroke_color(white.opacity(0.95))
+                .line_width(1.5);
             p = segment(p, [-60.0, horizon], [60.0, horizon])
+                .stroke_color(white.opacity(0.55))
+                .line_width(1.0);
+            // 15 degrees above it and under it
+            for y in [horizon - lower(PI / 12.0), horizon + lower(PI / 12.0)] {
+                p = segment(p, [-6.0, y], [6.0, y]);
+            }
+            // The aircraft, which stays level, and what is ahead of it
+            p = p
                 .restore()
-                .stroke_color(color(RED))
-                .line_width(2.0)
+                .fill_color(white)
+                .begin_path()
+                .move_to(0.0, -DISC + 1.5)
+                .line_to(-4.0, -DISC + 8.0)
+                .line_to(4.0, -DISC + 8.0)
+                .close_path()
+                .fill()
+                .stroke_color(rgb(0xff6166).to_hsla())
+                .line_width(2.5)
                 .line_cap(LineCap::Round);
-            p = segment(p, [-13.0, 0.0], [-4.0, 0.0]);
-            p = segment(p, [4.0, 0.0], [13.0, 0.0])
-                .stroke_color(color(ink(0.45)))
+            p = segment(p, [-17.0, 0.0], [-7.0, 0.0]);
+            p = segment(p, [7.0, 0.0], [17.0, 0.0])
+                .fill_color(rgb(0xff6166).to_hsla())
+                .begin_path()
+                .arc(0.0, 0.0, 2.0, 0.0, TAU)
+                .fill()
+                .stroke_color(color(ink(0.5)))
                 .line_width(1.0);
             // Around, turning as it does: ahead is up
-            for index in 0..12 {
-                let (sin, cos) = (index as f32 * TAU / 12.0 - yaw).sin_cos();
-                p = segment(p, [sin * 36.0, -cos * 36.0], [sin * 39.0, -cos * 39.0]);
+            for index in 0..24 {
+                let (sin, cos) = (index as f32 * TAU / 24.0 - yaw).sin_cos();
+                let long = if index % 6 == 0 { 5.0 } else { 2.5 };
+                let (from, to) = (RIM - 1.5 - long, RIM - 1.5);
+                p = segment(p, [sin * from, -cos * from], [sin * to, -cos * to]);
             }
             let (sin, cos) = (-yaw).sin_cos();
             p = p
                 .fill_color(color(INK))
-                .font("600 10px Inter, sans-serif")
+                .begin_path()
+                .arc(sin * RIM, -cos * RIM, MARK, 0.0, TAU)
+                .fill()
+                .fill_color(color(AdaptiveColor::rgb(0xffffff, 0x16181d)))
+                .font("700 9px Inter, sans-serif")
                 .text_align(CanvasTextAlign::Center)
                 .text_baseline(CanvasTextBaseline::Middle)
-                .fill_text("N", sin * ring, -cos * ring)
-                .begin_path()
-                .move_to(-3.5, -41.0)
-                .line_to(3.5, -41.0)
-                .line_to(0.0, -36.0)
-                .close_path()
-                .fill();
+                .fill_text("N", sin * RIM, -cos * RIM + 0.5);
             match home(&of, t) {
                 Some(bearing) => {
                     let (sin, cos) = (bearing - yaw).sin_cos();
-                    home_mark(p, sin * ring, -cos * ring, 6.5)
+                    home_mark(p, sin * RIM, -cos * RIM, MARK)
                 }
                 None => p,
             }
@@ -586,17 +637,21 @@ fn sticks(player: &Rc<Player>) -> View {
             ];
             sides.into_iter().fold(Painter::new(), |p, (x, right, up)| {
                 let y = h / 2.0;
-                let to = [
-                    x + right.clamp(-1.0, 1.0) * 19.0,
-                    y - up.clamp(-1.0, 1.0) * 19.0,
-                ];
+                // The gate is round here: a corner is on its edge
+                let by = 18.0 / right.hypot(up).max(1.0);
+                let to = [x + right * by, y - up * by];
                 let p = p
                     .fill_color(color(pane()))
                     .begin_path()
                     .arc(x, y, 26.0, 0.0, TAU)
                     .fill()
+                    .stroke_color(color(ink(0.25)))
+                    .line_width(1.0)
+                    .stroke();
+                let p = segment(p, [x - 19.0, y], [x + 19.0, y]);
+                let p = segment(p, [x, y - 19.0], [x, y + 19.0])
                     .stroke_color(color(ink(0.8)))
-                    .line_width(1.5);
+                    .line_width(2.0);
                 segment(p, [x, y], to)
                     .fill_color(color(INK))
                     .begin_path()
@@ -649,6 +704,18 @@ fn gimbal(map: &Rc<Map>) -> View {
         })))
 }
 
+/// The colors of the track, from the first to the last
+fn colored(w: f32, y: f32) -> Painter {
+    const PARTS: usize = 40;
+    let part = w / PARTS as f32;
+    let p = (0..PARTS).fold(rail(Painter::new().save(), w, y), |p, index| {
+        let ink = hsla(ramp(index as f32 / (PARTS - 1) as f32));
+        p.fill_color(ink)
+            .fill_rect(index as f32 * part, y - 2.5, part + 0.5, 5.0)
+    });
+    p.restore()
+}
+
 /// What the colors of the track tell, and its value now
 fn legend(map: &Rc<Map>) -> View {
     let (of, player) = (map.clone(), map.player.clone());
@@ -678,17 +745,10 @@ fn legend(map: &Rc<Map>) -> View {
         }
     };
     let bar = painted(move |w, h| {
-        const PARTS: usize = 40;
-        let part = w / PARTS as f32;
-        let p = (0..PARTS).fold(Painter::new(), |p, index| {
-            let ink = hsla(ramp(index as f32 / (PARTS - 1) as f32));
-            p.fill_color(ink)
-                .fill_rect(index as f32 * part, h / 2.0 - 2.5, part + 0.5, 5.0)
-        });
+        let y = h / 2.0;
+        let p = colored(w, y);
         match level.get() {
-            Some(level) => p
-                .fill_color(color(INK))
-                .fill_rect(w * level - 1.0, 0.0, 2.5, h),
+            Some(level) => knob(p, (w * level).clamp(3.0, w - 3.0), y, [4.0, h - 2.0], INK),
             None => p,
         }
     });
@@ -714,7 +774,7 @@ fn legend(map: &Rc<Map>) -> View {
                 .items_center()
                 .gap(px(6.0))
                 .child(figure(end(false)).text_size(px(10.0)))
-                .child(view().flex_1().h(px(11.0)).child(bar))
+                .child(view().flex_1().h(px(15.0)).child(bar))
                 .child(figure(end(true)).text_size(px(10.0))),
         )
 }
