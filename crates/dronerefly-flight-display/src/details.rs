@@ -1,7 +1,7 @@
 //! Everything the log tells about the flight: its main figures as tiles, then where it was, the
 //! aircraft, its batteries and the app, in sections of rows of a name and a value. The batteries'
 //! sections are whole in a panel of their own, beside the battery's charts; among the others they
-//! are short, the charge and what calls for attention.
+//! are short: the charge, what calls for attention and the serial.
 
 use dronerefly_model::cells::cell_health;
 use dronerefly_model::performance::{efficiency, yaw_response, Turns};
@@ -45,6 +45,8 @@ pub struct Details {
 pub struct Section {
     pub topic: Topic,
     pub title: String,
+    /// Whole, of the aircraft or the battery it is about
+    pub serial: Option<String>,
     /// Drawings above the rows
     pub visuals: Vec<Visual>,
     /// A name, a value, and what the value's color says when not the ink's
@@ -301,10 +303,12 @@ fn sections(flight: &Flight, units: Units, hide_serials: bool) -> Vec<Section> {
     flight_section
         .visuals
         .extend(modes(flight).map(Visual::Modes));
+    let mut aircraft_section = section(Topic::Aircraft, "Aircraft", aircraft_rows);
+    aircraft_section.serial = meta.aircraft.serial.clone();
     let mut sections = vec![
         flight_section,
         section(Topic::Position, "Position", position_rows),
-        section(Topic::Aircraft, "Aircraft", aircraft_rows),
+        aircraft_section,
     ];
 
     // One section per battery, the first with the totals of the flight where its pack has none
@@ -314,14 +318,16 @@ fn sections(flight: &Flight, units: Units, hide_serials: bool) -> Vec<Section> {
             (true, BatteryId::Pack(pack)) => format!("Battery {pack}"),
             _ => "Battery".to_owned(),
         };
-        sections.push(battery_section(
+        let mut section = battery_section(
             flight,
             &title,
             Some(battery),
             index == 0,
             units,
             hide_serials,
-        ));
+        );
+        section.serial = battery.serial.clone();
+        sections.push(section);
     }
     if meta.batteries.is_empty() {
         sections.push(battery_section(
@@ -540,10 +546,12 @@ fn battery_section(
 }
 
 /// A battery's section among the others: its charge, as a bar and a row, and the rows in the
-/// color of an alert, which call for attention. A sound battery is its charge alone; the rest is
-/// in the batteries' own panel.
+/// color of an alert, which call for attention, then its serial, to know which one flew. The rest
+/// is in the batteries' own panel.
 fn short(mut section: Section) -> Section {
-    section.rows.retain(|(_, _, color)| color.is_some());
+    section
+        .rows
+        .retain(|(name, _, color)| color.is_some() || *name == "Serial");
     section
 }
 
@@ -595,6 +603,7 @@ fn section<const N: usize>(
     Section {
         topic,
         title: title.to_owned(),
+        serial: None,
         visuals: Vec::new(),
         rows: rows
             .into_iter()
