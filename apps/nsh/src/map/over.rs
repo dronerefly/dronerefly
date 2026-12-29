@@ -8,7 +8,7 @@ use dronerefly_flight_display::format::{clock, number};
 use dronerefly_flight_display::map_value::MapValue;
 use dronerefly_flight_display::track::ramp;
 use dronerefly_flight_display::{Hue, Shade, states};
-use dronerefly_model::{Angle, BatteryChannel, Channel, Link};
+use dronerefly_model::{Angle, BatteryChannel, Channel, Link, Stick};
 use nsh_core::prelude::*;
 
 use super::shown::{Layer, battery, has, has_figure, shown};
@@ -78,6 +78,18 @@ fn at(player: &Player, channel: Channel, t: f64) -> Option<f64> {
         .filter(|v| v.is_finite())
 }
 
+/// Whether the log has at a time what a layer shows: often not yet when it starts
+fn is_told(player: &Player, layer: Layer, t: f64) -> bool {
+    let has = |channel| at(player, channel, t).is_some();
+    match layer {
+        Layer::Battery => has(battery(BatteryChannel::ChargeLevel)),
+        Layer::Attitude => has(Channel::Attitude(Angle::Roll)),
+        Layer::Gimbal => has(Channel::Gimbal(Angle::Pitch)),
+        Layer::Sticks => has(Channel::Stick(Stick::Roll)),
+        _ => true,
+    }
+}
+
 /// All that lies over the map, of what the flight has
 pub fn over(map: &Rc<Map>) -> View {
     let player = &map.player;
@@ -93,9 +105,12 @@ pub fn over(map: &Rc<Map>) -> View {
                 Layer::Sticks => sticks(player),
                 _ => legend(map),
             };
+            let of = player.clone();
+            let is_told = computed(move || is_told(&of, layer, of.playhead.get()));
             let off = move || {
                 let ((w, h), (least_w, least_h)) = (size.get(), least(layer));
-                !shown(|display| display.shows(layer)) || w < least_w || h < least_h
+                let has_room = w >= least_w && h >= least_h;
+                !has_room || !shown(|display| display.shows(layer)) || !is_told.get()
             };
             content.style_when(off, |s| s.hidden())
         })
@@ -617,6 +632,7 @@ fn legend(map: &Rc<Map>) -> View {
         .gap(px(3.0))
         .items_center()
         .pointer_events(PointerEvents::None)
+        .style_when(move || told.with(Option::is_none), |s| s.hidden())
         .child(
             text(move || told.get().map_or("", |(by, _)| by.label()).to_owned())
                 .text_size(px(11.0))
