@@ -25,6 +25,7 @@ mod panels;
 mod player;
 mod preferences;
 mod reading;
+mod relief;
 mod settings;
 mod shelf;
 mod start;

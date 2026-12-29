@@ -120,10 +120,17 @@ fn outcome(status: u16, body: Vec<u8>) -> Result<Vec<u8>, Failure> {
     }
 }
 
-/// The tests reach no server
+/// The tests reach no server: the land is flat, and nothing is on it
 #[cfg(test)]
-async fn get(_url: String) -> Result<Vec<u8>, Failure> {
-    Err(Failure::Missing)
+async fn get(url: String) -> Result<Vec<u8>, Failure> {
+    if !url.contains("mapterhorn") {
+        return Err(Failure::Missing);
+    }
+    let flat = image::RgbImage::from_pixel(8, 8, image::Rgb([128, 100, 0]));
+    let mut tile = std::io::Cursor::new(Vec::new());
+    let written = flat.write_to(&mut tile, image::ImageFormat::WebP);
+    written.map_err(|error| Failure::Failed(error.to_string()))?;
+    Ok(tile.into_inner())
 }
 
 #[cfg(all(target_arch = "wasm32", not(test)))]

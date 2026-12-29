@@ -132,6 +132,14 @@ impl Map {
             let choices = changed.chosen.get();
             changed.change(|scene| scene.choose(choices));
         });
+        let (grounded, of) = (player.grounded, map.clone());
+        effect(move || {
+            if grounded.get()
+                && let Some(ground) = of.player.ground()
+            {
+                of.change(|scene| scene.set_ground(ground));
+            }
+        });
         let player = player.clone();
         spawn(async move {
             loop {

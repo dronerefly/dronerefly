@@ -9,6 +9,7 @@ use std::time::Duration;
 use dronerefly_flight_log::{Export, ExportFlight, Format};
 use dronerefly_library::{FlightFile, FlightState, Form};
 use dronerefly_model::Flight;
+use dronerefly_session::Channels;
 use nsh_core::element::Spawned;
 use nsh_core::prelude::*;
 
@@ -19,6 +20,7 @@ use crate::icons;
 use crate::list::count;
 use crate::look::{self, RADIUS, icon_button, small};
 use crate::opening::More;
+use crate::relief;
 use crate::settings::settings;
 
 /// One made faster says nothing of it before its end
@@ -250,7 +252,22 @@ async fn make(tabs: &Rc<Tabs>, entry: &Rc<Entry>, what: What) -> Result<Vec<u8>,
         images: !settings.no_images.get_untracked(),
         ..Export::new(format)
     };
-    let make = move || flight.export(export).map_err(|error| error.message);
+    // The heights over the ground, in the format that has every channel
+    let ground = match format {
+        Format::Csv => ground(tabs, entry, &flight).await,
+        _ => None,
+    };
+    let make = move || {
+        let channels = Channels {
+            flight: &flight,
+            ground: ground.as_deref(),
+        };
+        match channels.ground {
+            Some(_) => channels.merged().export(export),
+            None => flight.export(export),
+        }
+        .map_err(|error| error.message)
+    };
     // The rows of a long flight take a while
     #[cfg(not(target_arch = "wasm32"))]
     let made = {
@@ -260,6 +277,17 @@ async fn make(tabs: &Rc<Tabs>, entry: &Rc<Entry>, what: What) -> Result<Vec<u8>,
     #[cfg(target_arch = "wasm32")]
     let made = make();
     made.map_err(|why| format!("{title}: {why}"))
+}
+
+async fn ground(tabs: &Tabs, entry: &Rc<Entry>, flight: &Arc<Flight>) -> Option<Arc<Flight>> {
+    let known = tabs.open.with_untracked(|open| {
+        let tab = open.iter().find(|tab| tab.entry.id == entry.id)?;
+        tab.player.ground().cloned()
+    });
+    match known {
+        Some(ground) => Some(ground),
+        None => relief::under(flight).await,
+    }
 }
 
 /// The flight of its tab if it is open, else read again

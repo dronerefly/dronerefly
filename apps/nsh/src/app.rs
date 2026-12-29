@@ -1016,6 +1016,29 @@ mod tests {
     }
 
     #[test]
+    fn the_height_above_the_ground_is_in_the_table_and_on_the_screen() {
+        let (data, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v11_spark.txt", "v11_mavic2.txt"]);
+        app.wait_for("2 flights added").unwrap();
+        // Whether its tab is open or not
+        app.long_press("id:list >> label:v11_spark").unwrap();
+        app.press("label:Export").unwrap();
+        let saved = out.path().join("spark.csv");
+        app.on_save_dialog(Some(saved.clone())).unwrap();
+        app.press("label:CSV").unwrap();
+        app.wait_for("spark.csv exported").unwrap();
+        let table = std::fs::read_to_string(saved).unwrap();
+        let names = table.lines().next().unwrap();
+        assert!(names.contains("height_above_ground_m,"), "{names}");
+        open_row(&mut app, "v11_spark");
+        app.wait_for("Flight states").unwrap();
+        app.press("Path").unwrap();
+        app.wait_for("label:AGL").unwrap();
+    }
+
+    #[test]
     fn an_example_is_exported_too() {
         let out = tempfile::tempdir().unwrap();
         let mut app = open();

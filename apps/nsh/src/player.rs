@@ -1,6 +1,6 @@
 //! The flight being played, as the views read it, and the frames they are drawn in.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -24,7 +24,11 @@ type Draw = Box<dyn Fn(f64) -> bool>;
 /// One session for all the views of a flight, its state in signals
 pub struct Player {
     pub flight: Arc<Flight>,
-    pub curves: Curves,
+    curves: Curves,
+    /// The channels of the ground under it, which come later, and the curves with them
+    ground: OnceCell<(Arc<Flight>, Curves)>,
+    /// Whether they came, for what shows them to be made again
+    pub grounded: Signal<bool>,
     pub playhead: Signal<f64>,
     pub playing: Signal<bool>,
     pub speed: Signal<f64>,
@@ -46,6 +50,8 @@ impl Player {
         curves.prepare(&flight, None);
         Rc::new(Player {
             curves,
+            ground: OnceCell::new(),
+            grounded: signal(false),
             playhead: signal(0.0),
             playing: signal(false),
             speed: signal(1.0),
@@ -62,7 +68,24 @@ impl Player {
     pub fn channels(&self) -> Channels<'_> {
         Channels {
             flight: &self.flight,
-            ground: None,
+            ground: self.ground().map(|ground| &**ground),
+        }
+    }
+
+    pub fn ground(&self) -> Option<&Arc<Flight>> {
+        self.ground.get().map(|(ground, _)| ground)
+    }
+
+    pub fn curves(&self) -> &Curves {
+        self.ground.get().map_or(&self.curves, |(_, curves)| curves)
+    }
+
+    /// Takes the channels of the ground, once
+    pub fn set_ground(&self, ground: Arc<Flight>) {
+        let mut curves = self.curves.clone();
+        curves.prepare(&self.flight, Some(&ground));
+        if self.ground.set((ground, curves)).is_ok() {
+            self.grounded.set(true);
         }
     }
 

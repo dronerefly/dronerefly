@@ -103,13 +103,16 @@ const fn battery(channel: BatteryChannel) -> Channel {
 
 fn has(player: &Player, channel: Channel) -> bool {
     player
-        .flight
+        .channels()
         .values(channel)
         .is_some_and(|v| v.has_values())
 }
 
 fn at(player: &Player, channel: Channel, t: f64) -> Option<f64> {
-    player.flight.value_at(channel, t).filter(|v| v.is_finite())
+    player
+        .channels()
+        .value_at(channel, t)
+        .filter(|v| v.is_finite())
 }
 
 /// All that lies over the map, of what the flight has
@@ -249,10 +252,10 @@ fn status(player: &Rc<Player>) -> View {
     let mut parts: Vec<View> = Vec::new();
     let part = || view().flex_row().items_center().gap(px(7.0)).px(px(12.0));
     let name = |name: &'static str| small(name).text_color(ink(0.68));
-    if !player.curves.modes.is_empty() {
+    if !player.curves().modes.is_empty() {
         let of = player.clone();
         let mode = computed(move || {
-            let mode = states::mode_at(&of.curves.modes, of.playhead.get());
+            let mode = states::mode_at(&of.curves().modes, of.playhead.get());
             mode.map(|mode| (mode.label.clone(), mode.shade))
         });
         let dot = move || {
@@ -401,6 +404,30 @@ fn buttons(map: &Rc<Map>) -> View {
 
 /// The figures that matter while it flies, the first the flight has
 fn figures(player: &Rc<Player>) -> View {
+    let of = player.clone();
+    // The height above the ground comes later
+    let cells = dynamic(move || {
+        of.grounded.get();
+        untracked(|| cells(&of))
+    });
+    view()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom(px(20.0))
+        .items_center()
+        .pointer_events(PointerEvents::None)
+        .child(
+            glass()
+                .relative()
+                .flex_row()
+                .py(px(6.0))
+                .px(px(4.0))
+                .child(cells),
+        )
+}
+
+fn cells(player: &Rc<Player>) -> Vec<View> {
     let cells = MapValue::ALL
         .into_iter()
         .filter(|value| has(player, value.channel_of(player.channels())))
@@ -441,21 +468,7 @@ fn figures(player: &Rc<Player>) -> View {
                         ),
                 )
         });
-    view()
-        .absolute()
-        .left_0()
-        .right_0()
-        .bottom(px(20.0))
-        .items_center()
-        .pointer_events(PointerEvents::None)
-        .child(
-            glass()
-                .relative()
-                .flex_row()
-                .py(px(6.0))
-                .px(px(4.0))
-                .children(cells),
-        )
+    cells.collect()
 }
 
 /// The horizon and the headings around it: the north, and the way home
@@ -631,7 +644,7 @@ fn legend(map: &Rc<Map>) -> View {
     // The scene has the track of the new color before this is asked
     let color_by = map.chosen.color_by;
     let told = computed(move || {
-        let asked = color_by.get();
+        let (asked, _) = (color_by.get(), of.player.grounded.get());
         let scene = of.scene.borrow();
         let track = &scene.track;
         let range = track.range.filter(|_| track.color_by == asked)?;

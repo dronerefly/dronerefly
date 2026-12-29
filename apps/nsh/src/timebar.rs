@@ -232,12 +232,12 @@ fn track(player: &Rc<Player>, short: Signal<bool>) -> View {
 fn profile(player: &Player) -> Vec<[f64; 2]> {
     let channel = [Channel::HeightAboveTakeoff, Channel::AltitudeMsl]
         .into_iter()
-        .find(|channel| player.curves.has(*channel));
+        .find(|channel| player.curves().has(*channel));
     let Some(channel) = channel else {
         return Vec::new();
     };
     let points: Vec<[f64; 2]> = player
-        .curves
+        .curves()
         .runs(channel, 0.0, player.flight.end(), PROFILE)
         .flatten()
         .collect();
@@ -276,7 +276,7 @@ fn still(player: &Player, profile: &[[f64; 2]], across: Across, h: f32, short: b
     let mut p = Painter::new().text_baseline(CanvasTextBaseline::Middle);
     let (top, bottom) = rows(h, short);
     if !short {
-        for mode in &player.curves.modes {
+        for mode in &player.curves().modes {
             let (from, to) = (across.x(mode.from), across.x(mode.to));
             let shade = mode.shade.unwrap_or(Shade::Normal);
             let ink = look::state(shade, &mode.label);

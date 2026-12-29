@@ -88,6 +88,14 @@ impl PartialEq for Opened {
 impl Opened {
     pub fn new(entry: &Rc<Entry>, flight: &Arc<Flight>) -> Rc<Opened> {
         let player = Player::new(flight.clone());
+        let (of, read) = (Rc::downgrade(&player), flight.clone());
+        spawn(async move {
+            let ground = crate::relief::under(&read).await;
+            // Its tab may be closed since
+            if let (Some(player), Some(ground)) = (of.upgrade(), ground) {
+                player.set_ground(ground);
+            }
+        });
         let views: Vec<Kept> = ready(flight)
             .into_iter()
             .enumerate()
@@ -510,11 +518,17 @@ fn panel(
             chart(which, &shown, of.hidden, times).into_element()
         }
     };
+    let grounded = player.grounded;
+    // With more to show once the ground came
+    let of_ground = matches!(which, Panel::Map | Panel::Details | Panel::Chart(_));
     // Its units and what it hides are set for the whole app: it is made again with others
     let content = match which {
         Panel::Map => content(),
         _ => dynamic(move || {
             let _ = (units(), hides_serials());
+            if of_ground {
+                grounded.get();
+            }
             untracked(&content)
         })
         .into_element(),
@@ -532,6 +546,9 @@ fn panel(
     };
     let aside = dynamic(move || {
         let _ = units();
+        if of_ground {
+            grounded.get();
+        }
         untracked(&aside)
     });
     let name = tab.title(which);

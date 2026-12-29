@@ -55,7 +55,7 @@ pub fn states(player: &Rc<Player>) -> View {
 
 fn lanes(player: &Player, w: f32, h: f32) -> Painter {
     let across = across(player, w);
-    let lanes = &player.curves.lanes;
+    let lanes = &player.curves().lanes;
     let height = ((h - TIMES) / lanes.len().max(1) as f32).clamp(16.0, 38.0);
     let mut p = Painter::new()
         .text_baseline(CanvasTextBaseline::Middle)

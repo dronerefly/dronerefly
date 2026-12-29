@@ -116,6 +116,8 @@ fn projection(look: MapLook) -> Projection {
 pub struct Scene {
     view: View,
     flight: Arc<Flight>,
+    /// The channels of the ground under it, once they came
+    ground: Option<Arc<Flight>>,
     /// None for a flight without a position
     flown: Option<Flown>,
     models: Look,
@@ -144,6 +146,7 @@ impl Scene {
         Scene {
             view,
             flight: flight.clone(),
+            ground: None,
             flown: Flown::of(flight),
             models: Look::new(colors(), flight.airframe()),
             track: Track::new(flight, None, choices.color_by),
@@ -156,7 +159,7 @@ impl Scene {
 
     pub fn choose(&mut self, choices: Choices) {
         if choices.color_by != self.choices.color_by {
-            self.track = Track::new(&self.flight, None, choices.color_by);
+            self.track = Track::new(&self.flight, self.ground.as_deref(), choices.color_by);
         }
         if choices.map != self.choices.map {
             self.view.paint(choices.map);
@@ -165,6 +168,12 @@ impl Scene {
             self.view.set_projection(projection(choices.look));
         }
         self.choices = choices;
+    }
+
+    /// Takes the channels of the ground: more to color the track by
+    pub fn set_ground(&mut self, ground: &Arc<Flight>) {
+        self.track = Track::new(&self.flight, Some(ground), self.choices.color_by);
+        self.ground = Some(ground.clone());
     }
 
     pub fn is_flat(&self) -> bool {

@@ -14,13 +14,13 @@ use crate::states::{self, Lane, Mode};
 use crate::units::Units;
 
 /// What the charts of a flight are drawn from, worked out once per flight
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Curves {
     flight: Option<Arc<Flight>>,
     /// The ground's channels whose levels are among them, once known
     ground: Option<Arc<Flight>>,
     /// The levels of each drawn channel
-    pyramids: Vec<(Channel, Pyramid)>,
+    pyramids: Vec<(Channel, Arc<Pyramid>)>,
     /// The lanes of the states
     pub lanes: Vec<Lane>,
     /// The flight modes behind the lines
@@ -60,7 +60,7 @@ impl Curves {
         self.pyramids
             .iter()
             .find(|(c, _)| *c == channel)
-            .map(|(_, p)| p)
+            .map(|(_, p)| &**p)
     }
 
     /// The levels of a channel none of the charts has, as a host's line: once it has values
@@ -70,7 +70,7 @@ impl Curves {
         }
         let log = channels.log(channel);
         if let Some((timeline, series)) = log.sampled(channel).filter(|(_, s)| s.has_values()) {
-            let pyramid = Pyramid::new(timeline, series);
+            let pyramid = Arc::new(Pyramid::new(timeline, series));
             self.pyramids.push((channel, pyramid));
         }
     }
@@ -100,7 +100,7 @@ impl Curves {
                 }
                 let sampled = ground.sampled(channel).filter(|(_, s)| s.has_values());
                 if let Some((timeline, series)) = sampled {
-                    let pyramid = Pyramid::new(timeline, series);
+                    let pyramid = Arc::new(Pyramid::new(timeline, series));
                     self.pyramids.push((channel, pyramid));
                 }
             }
@@ -126,7 +126,7 @@ impl Curves {
             .into_iter()
             .filter_map(|channel| {
                 let (timeline, series) = flight.sampled(channel).filter(|(_, s)| s.has_values())?;
-                Some((channel, Pyramid::new(timeline, series)))
+                Some((channel, Arc::new(Pyramid::new(timeline, series))))
             })
             .collect();
         self.lanes = states::lanes(flight);

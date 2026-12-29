@@ -43,7 +43,7 @@ impl Drawn {
         let options = ChartOptions::default();
         let packs = two_packs(&player.flight);
         let lines = traces(chart, &options, packs, player.channels(), units());
-        let known = lines.into_iter().filter(|l| player.curves.has(l.channel));
+        let known = lines.into_iter().filter(|l| player.curves().has(l.channel));
         Drawn {
             chart,
             lines: Rc::new(known.collect()),
@@ -67,13 +67,13 @@ impl Drawn {
             &player.flight,
             &self.lines,
             units(),
-            player.curves.yaw_shown,
+            player.curves().yaw_shown,
         );
         held.or_else(|| {
             let shown = self.shown();
             let range = player.range.get();
             player
-                .curves
+                .curves()
                 .extent(shown.into_iter(), range, width as usize, units())
         })
         .unwrap_or((0.0, 1.0))
@@ -246,7 +246,7 @@ fn lines(of: &Drawn, w: f32, h: f32, foot: f32, times: bool) -> Painter {
         };
         p = p.stroke_color(ink.opacity(opacity)).line_width(width);
         let runs = player
-            .curves
+            .curves()
             .runs(line.channel, across.from, across.to, most);
         for run in runs {
             let at =

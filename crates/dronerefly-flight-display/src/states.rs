@@ -21,11 +21,13 @@ const CHANNELS: [Channel; 13] = [
     Channel::CameraStorageState,
 ];
 
+#[derive(Clone)]
 pub struct Lane {
     pub name: &'static str,
     pub spans: Vec<Span>,
 }
 
+#[derive(Clone)]
 pub struct Span {
     pub from: f64,
     pub to: f64,
@@ -64,6 +66,7 @@ pub fn lanes(flight: &Flight) -> Vec<Lane> {
 }
 
 /// A flight mode behind the lines of a chart
+#[derive(Clone)]
 pub struct Mode {
     pub from: f64,
     pub to: f64,
