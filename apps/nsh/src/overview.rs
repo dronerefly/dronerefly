@@ -108,7 +108,7 @@ fn record(
         .px(px(16.0))
         .py(px(13.0))
         .hover(|s| s.bg(look::hover()))
-        .on_click(move || tabs.open(&opened))
+        .on_click(move || tabs.open(&opened, false))
         .child(mark(&entry, 52.0))
         .child(
             view()

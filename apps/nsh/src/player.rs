@@ -103,6 +103,11 @@ impl Player {
         self.views.borrow_mut().push(Box::new(view));
     }
 
+    /// Lets go of the views drawn, which hold it as it holds them
+    pub fn let_go(&self) {
+        self.views.take();
+    }
+
     /// Asks for a frame at the next one of the display, one however many ask
     pub fn request_frame(self: &Rc<Self>) {
         if !self.asked.replace(true) {

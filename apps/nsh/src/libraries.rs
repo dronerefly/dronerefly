@@ -236,7 +236,7 @@ fn go_to(tabs: &Rc<Tabs>, path: &Path, create: bool) {
         let (before, name) = (current.get_untracked(), tabs.shelf.name.get_untracked());
         places.update(|places| rename_in(places, &before, name));
     }
-    tabs.picked.set(None);
+    tabs.picked.clear();
     current.set(path.to_owned());
     show(tabs, create, false);
     close_unused(tabs);
@@ -587,7 +587,7 @@ pub fn rows(tabs: &Rc<Tabs>) -> Vec<Row> {
     let (places, current) = (places.get(), current.get());
     let shelf = &tabs.shelf;
     let trouble = trouble(shelf);
-    let mut rows = vec![Row::Heading("This computer")];
+    let mut rows = vec![Row::Heading("This computer".into())];
     for place in places {
         let on = place.path == current;
         let name = match on {

@@ -99,14 +99,14 @@ impl Frames {
         let flight = player.flight.clone();
         let of_rows = menu(shown, "Rows", false, move || {
             let now = kept.with(|kept| Table::again(&flight, kept).rows().clone());
-            let mut list = vec![Row::Heading("Every column, between its records")];
+            let mut list = vec![Row::Heading("Every column, between its records".into())];
             for hz in Table::rates(&flight) {
                 let new = Rows::Rate(f64::from(hz));
                 list.push(Row::choice(format!("{hz} Hz"), now == new, move || {
                     rows.set(new.clone());
                 }));
             }
-            list.push(Row::Heading("One row per record"));
+            list.push(Row::Heading("One row per record".into()));
             for name in Table::streams(&flight) {
                 let new = Rows::Stream(name.to_owned());
                 let stream = flight.streams().iter().find(|s| s.name == name);
@@ -143,7 +143,7 @@ impl Frames {
                 for channel in all {
                     let group = group(channel);
                     if last.replace(group) != Some(group) {
-                        list.push(Row::Heading(group));
+                        list.push(Row::Heading(group.into()));
                     }
                     let on = shown.contains(&channel);
                     let shown = shown.clone();

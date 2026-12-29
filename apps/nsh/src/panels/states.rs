@@ -6,13 +6,23 @@ use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
 use nsh_core::prelude::*;
 
 use super::chart::write_times;
-use super::{Across, moves_time, painted, rect, segment};
+use super::{Across, moves_time_or, painted, rect, segment};
 use crate::look::{self, ACCENT, CANVAS_FONT, INK};
 use crate::player::Player;
 
 const LEFT: f32 = 92.0;
 const RIGHT: f32 = 12.0;
 const TIMES: f32 = 18.0;
+/// Of a lane: under the least, its names can't be read, and the lanes scroll instead
+const LEAST: f32 = 24.0;
+const MOST: f32 = 38.0;
+
+/// The height of each lane, and how far down they scroll, in a panel of this height
+fn heights(count: usize, h: f32) -> (f32, f32) {
+    let room = (h - TIMES).max(0.0);
+    let height = (room / count.max(1) as f32).clamp(LEAST, MOST);
+    (height, (height * count as f32 - room).max(0.0))
+}
 
 fn across(player: &Player, width: f32) -> Across {
     let (from, to) = player.range.get();
@@ -26,12 +36,19 @@ fn across(player: &Player, width: f32) -> Across {
 
 pub fn states(player: &Rc<Player>) -> View {
     let (base, over, of) = (player.clone(), player.clone(), player.clone());
-    let width = signal(0.0_f32);
+    let (width, tall) = (signal(0.0_f32), signal(0.0_f32));
+    // How far the lanes are scrolled
+    let down = signal(0.0_f32);
+    let count = player.curves().lanes.len();
     let area = view()
         .flex_1()
+        .test_id("lanes")
         .overflow_hidden()
-        .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
-        .child(painted(move |w, h| lanes(&base, w, h)))
+        .on_layout(move |b: &Bounds<Points>| {
+            width.set(b.size.width.0);
+            tall.set(b.size.height.0);
+        })
+        .child(painted(move |w, h| lanes(&base, w, h, down.get())))
         .child(
             painted(move |w, h| {
                 let across = across(&over, w);
@@ -50,13 +67,26 @@ pub fn states(player: &Rc<Player>) -> View {
             })
             .pointer_events(PointerEvents::None),
         );
-    moves_time(area, player, move || across(&of, width.get_untracked()))
+    let across = move || across(&of, width.get_untracked());
+    moves_time_or(area, player, across, move |event| {
+        let (_, most) = heights(count, tall.get_untracked());
+        let by = event.delta.points(px(20.0));
+        let zooms = event.modifiers.ctrl || event.modifiers.cmd;
+        if most == 0.0 || zooms || by.x.0.abs() > by.y.0.abs() {
+            return false;
+        }
+        // From where it is drawn: the panel may be higher since
+        let now = down.get_untracked().min(most);
+        down.set((now + by.y.0).clamp(0.0, most));
+        true
+    })
 }
 
-fn lanes(player: &Player, w: f32, h: f32) -> Painter {
+fn lanes(player: &Player, w: f32, h: f32, down: f32) -> Painter {
     let across = across(player, w);
     let lanes = &player.curves().lanes;
-    let height = ((h - TIMES) / lanes.len().max(1) as f32).clamp(16.0, 38.0);
+    let (height, most) = heights(lanes.len(), h);
+    let down = down.min(most);
     let mut p = Painter::new()
         .text_baseline(CanvasTextBaseline::Middle)
         .save()
@@ -64,7 +94,10 @@ fn lanes(player: &Player, w: f32, h: f32) -> Painter {
         .rect(rect(0.0, 0.0, w, h - TIMES))
         .clip();
     for (index, lane) in lanes.iter().enumerate() {
-        let (top, tall) = (index as f32 * height + 2.0, height - 4.0);
+        let (top, tall) = (index as f32 * height + 2.0 - down, height - 4.0);
+        if top + tall < 0.0 || top > h - TIMES {
+            continue;
+        }
         let middle = top + tall / 2.0;
         p = p
             .font(CANVAS_FONT)
@@ -85,7 +118,19 @@ fn lanes(player: &Player, w: f32, h: f32) -> Painter {
             );
         }
     }
-    write_times(p.restore(), across, h - 7.0)
+    p = p.restore();
+    if most > 0.0 {
+        // Where the lanes are, among all of them
+        let room = h - TIMES;
+        let shown = room / (room + most);
+        p = p.fill_color(color(look::ink_4())).fill_rect(
+            w - 6.0,
+            down / (room + most) * room,
+            3.0,
+            shown * room,
+        );
+    }
+    write_times(p, across, h - 7.0)
 }
 
 /// A state from its start to its end, named where there is room
@@ -108,4 +153,17 @@ pub fn strip(p: Painter, [x, y, w, h]: [f32; 4], ink: Hsla, label: &str) -> Pain
         .fill_color(color(INK))
         .fill_text(label, x + 6.0, y + h / 2.0 - 0.5)
         .restore()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_lanes_scroll_rather_than_get_too_thin() {
+        assert_eq!(heights(4, 418.0), (MOST, 0.0));
+        assert_eq!(heights(10, 318.0), (30.0, 0.0));
+        assert_eq!(heights(10, 118.0), (LEAST, 140.0));
+        assert_eq!(heights(0, 118.0), (MOST, 0.0));
+    }
 }

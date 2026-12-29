@@ -897,13 +897,13 @@ fn removal(tabs: &Rc<Tabs>, place: &Place, shown: Signal<Page>, is_open: bool) -
     )
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 /// `2.4 GB`
-fn weight(bytes: u64) -> String {
+pub fn weight(bytes: u64) -> String {
     match bytes as f64 / 1e6 {
         mega if mega >= 1000.0 => format!("{:.1} GB", mega / 1000.0),
         mega if mega >= 10.0 => format!("{mega:.0} MB"),
-        mega => format!("{mega:.1} MB"),
+        mega if mega >= 1.0 => format!("{mega:.1} MB"),
+        mega => format!("{:.0} kB", (mega * 1000.0).ceil()),
     }
 }
 
@@ -916,5 +916,7 @@ mod tests {
         assert_eq!(weight(2_400_000_000), "2.4 GB");
         assert_eq!(weight(184_300_000), "184 MB");
         assert_eq!(weight(1_250_000), "1.2 MB");
+        assert_eq!(weight(495_411), "496 kB");
+        assert_eq!(weight(0), "0 kB");
     }
 }

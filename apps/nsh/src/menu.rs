@@ -14,7 +14,7 @@ pub type Close = Rc<dyn Fn()>;
 /// A row of a menu
 #[derive(Clone)]
 pub enum Row {
-    Heading(&'static str),
+    Heading(SharedString),
     Choice {
         name: String,
         on: bool,
@@ -173,6 +173,8 @@ pub fn dropped(
                 .on_click(move || open.update(|open| *open = !*open)),
         )
         .child(when(open, move || {
+            // Before what is in it, which may have a use for the key first
+            on_key("escape", move |_| open.set(false));
             overlay()
                 .anchor(&button)
                 .placement(side)
@@ -190,8 +192,18 @@ pub fn menu_at<T: Clone + 'static>(
 ) -> impl IntoElement {
     dynamic(move || {
         let (on, at) = asked.get()?;
+        on_key("escape", move |_| asked.set(None));
         let rows = rows(&on).into_iter().map(|row| match row {
             Row::Choice { name, on, pick } => Row::choice(name, on, move || {
+                asked.set(None);
+                pick();
+            }),
+            Row::Act {
+                icon,
+                name,
+                keys,
+                pick,
+            } => Row::act(icon, name, keys, move || {
                 asked.set(None);
                 pick();
             }),
@@ -282,6 +294,14 @@ fn shown(row: Row, open: Signal<bool>, stays: bool) -> View {
             .child(text(name).flex_1().number_of_lines(1u32))
             .child(check(on)),
     }
+}
+
+/// The check of what only some of them have
+pub fn check_some() -> View {
+    view()
+        .size(px(14.0))
+        .flex_none()
+        .child(icon(icons::MINUS).size(px(14.0)).text_color(look::ink_2()))
 }
 
 /// A check, or its room

@@ -1,5 +1,6 @@
 //! DroneRefly on NSH: the flights, and each on the map and in its charts, played.
 
+mod acts;
 mod app;
 #[cfg(target_arch = "wasm32")]
 mod decoder;
@@ -32,6 +33,7 @@ mod preferences;
 mod reading;
 mod relief;
 mod reorder;
+mod selection;
 mod settings;
 mod shelf;
 mod slide;

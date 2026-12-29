@@ -22,6 +22,7 @@ use crate::look::{self, Clicked, RADIUS, icon_button, small};
 use crate::opening::More;
 use crate::relief;
 use crate::settings::settings;
+use crate::work::off_thread;
 
 /// One made faster says nothing of it before its end
 const SLOW: Duration = Duration::from_millis(250);
@@ -232,6 +233,23 @@ pub fn safe_name(name: &str, without: &str) -> String {
     }
 }
 
+fn options(entry: &Entry, format: Format) -> Export {
+    let settings = settings();
+    Export {
+        name: entry.row.name.clone(),
+        serials: !settings.hide_serials.get_untracked().0,
+        images: !settings.no_images.get_untracked(),
+        ..Export::new(format)
+    }
+}
+
+/// Bytes of our own file of a flight, as it would be exported now
+pub async fn refly_size(entry: &Entry, flight: Arc<Flight>) -> Option<u64> {
+    let export = options(entry, Format::Refly);
+    let made = off_thread(move || flight.export(export).map(|file| file.len() as u64));
+    made.await?.ok()
+}
+
 /// What the file of a flight holds
 async fn make(tabs: &Rc<Tabs>, entry: &Rc<Entry>, what: What) -> Result<Vec<u8>, String> {
     let title = &entry.title;
@@ -254,13 +272,7 @@ async fn make(tabs: &Rc<Tabs>, entry: &Rc<Entry>, what: What) -> Result<Vec<u8>,
         FlightState::Waiting => return Err(format!("{title} is encrypted.")),
         FlightState::Failed => return Err(format!("{title} can't be read.")),
     };
-    let settings = settings();
-    let export = Export {
-        name: entry.row.name.clone(),
-        serials: !settings.hide_serials.get_untracked().0,
-        images: !settings.no_images.get_untracked(),
-        ..Export::new(format)
-    };
+    let export = options(entry, format);
     // The heights over the ground, in the format that has every channel
     let ground = match format {
         Format::Csv => ground(tabs, entry, &flight).await,

@@ -12,7 +12,16 @@ use nsh_core::storage::Storage;
 use serde::{Deserialize, Serialize};
 
 use crate::map::{Display, OWN};
-use crate::slide::Widths;
+use crate::slide::WIDTH;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListWidth(pub u16);
+
+impl Default for ListWidth {
+    fn default() -> ListWidth {
+        ListWidth(WIDTH)
+    }
+}
 
 const NAME: &str = "settings";
 
@@ -84,9 +93,8 @@ struct Kept {
     hide_serials: HideSerials,
     map: MapLook,
     displays: BTreeMap<String, Display>,
-    info: bool,
     timeline: Timeline,
-    widths: Widths,
+    list_width: ListWidth,
     no_images: bool,
 }
 
@@ -100,11 +108,9 @@ pub struct Settings {
     pub map: Signal<MapLook>,
     /// What the map of each view shows, once it was changed
     pub displays: Signal<BTreeMap<String, Display>>,
-    /// The panel of the flight picked shows
-    pub info: Signal<bool>,
     pub timeline: Signal<Timeline>,
-    /// Of the panels at the sides
-    pub widths: Signal<Widths>,
+    /// How wide the list is, in points
+    pub list_width: Signal<ListWidth>,
     /// The images of the logs are left out of the files exported
     pub no_images: Signal<bool>,
 }
@@ -120,9 +126,8 @@ impl Default for Settings {
             hide_serials: signal(kept.hide_serials),
             map: signal(kept.map),
             displays: signal(kept.displays),
-            info: signal(kept.info),
             timeline: signal(kept.timeline),
-            widths: signal(kept.widths),
+            list_width: signal(kept.list_width),
             no_images: signal(kept.no_images),
         }
     }
@@ -156,9 +161,8 @@ pub fn keep() {
         hide_serials,
         map,
         displays,
-        info,
         timeline,
-        widths,
+        list_width,
         no_images,
     } = settings();
     effect(move || {
@@ -180,9 +184,8 @@ pub fn keep() {
                 let ready = displays.iter().filter(|(view, _)| !view.starts_with(OWN));
                 ready.map(|(view, of)| (view.clone(), of.clone())).collect()
             }),
-            info: info.get(),
             timeline: timeline.get(),
-            widths: widths.get(),
+            list_width: list_width.get(),
             no_images: no_images.get(),
         };
         let is_new = *kept.borrow() != now;

@@ -186,7 +186,7 @@ impl Analyser {
                         && before_after(&of.flight, key.channel, &analyser.available).is_some()
                 });
                 if has_both {
-                    rows.push(Row::Heading("Maps"));
+                    rows.push(Row::Heading("Maps".into()));
                     rows.push(Row::choice(
                         "Before and after the filters",
                         pair.get(),

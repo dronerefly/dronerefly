@@ -14,6 +14,10 @@ pub const CANVAS_MONO: &str = "11px 'Geist Mono', monospace";
 
 /// The only accent: the primary action, what is selected, the playhead
 pub const ACCENT: AdaptiveColor = AdaptiveColor::rgb(0x2f8cff, 0x2f8cff);
+/// Over the accent
+pub const ON_ACCENT: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0xffffff);
+/// The names of the tags, over `tag()`
+pub const TAG: AdaptiveColor = AdaptiveColor::rgb(0x1257b5, 0x9ccaff);
 /// Behind the content: the bar of the window
 pub const CHROME: AdaptiveColor = AdaptiveColor::rgb(0xeceef1, 0x0b0c0e);
 pub const CONTENT: AdaptiveColor = AdaptiveColor::rgb(0xfbfbfc, 0x131417);
@@ -74,6 +78,11 @@ pub fn on() -> AdaptiveColor {
 /// Under the row picked in a list
 pub fn picked() -> AdaptiveColor {
     ACCENT.opacity(0.16)
+}
+
+/// Under the name of a tag
+pub fn tag() -> AdaptiveColor {
+    ACCENT.opacity(0.24)
 }
 
 pub fn hue(hue: Hue) -> AdaptiveColor {

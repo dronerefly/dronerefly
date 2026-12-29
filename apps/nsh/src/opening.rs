@@ -300,8 +300,8 @@ async fn read_all(tabs: &Rc<Tabs>) {
                 }
                 let entry = tabs.shelf.entry(Some(&held), added.row().clone());
                 match flight {
-                    Some(flight) => tabs.show_flight(&entry, &flight),
-                    None => tabs.open(&entry),
+                    Some(flight) => tabs.show_flight(&entry, &flight, true),
+                    None => tabs.open(&entry, true),
                 }
             }
             FlightState::Ready => {}

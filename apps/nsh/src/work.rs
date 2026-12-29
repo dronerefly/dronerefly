@@ -88,13 +88,13 @@ impl<K: Clone + PartialEq + 'static, T: Send + 'static> Desk<K, T> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-async fn off_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub async fn off_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     nsh_core::element::blocking(work).await.ok()
 }
 
 /// The browser has one thread for us: the page is drawn before it is taken
 #[cfg(target_arch = "wasm32")]
-async fn off_thread<T: 'static>(work: impl FnOnce() -> T) -> Option<T> {
+pub async fn off_thread<T: 'static>(work: impl FnOnce() -> T) -> Option<T> {
     timer(std::time::Duration::from_millis(30)).await;
     Some(work())
 }

@@ -381,7 +381,7 @@ pub fn ask_move(tabs: &Rc<Tabs>) {
         // Its flights go from the screen, where what is done shows
         tabs.dialogs.close();
         tabs.show(None);
-        tabs.picked.set(None);
+        tabs.picked.clear();
         tabs.libraries.set_moving(&path, Some(to.clone()));
         let (from, target) = (path.clone(), to.clone());
         let working = |told: Arc<Told>| {

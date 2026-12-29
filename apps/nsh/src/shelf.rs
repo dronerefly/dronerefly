@@ -641,48 +641,53 @@ impl Shelf {
         });
     }
 
-    /// Changes a flight, then shows it so; `failed` is told why it wasn't
+    /// Changes flights of one library, then shows them so; `failed` is told why it wasn't
     pub fn change(
         self: &Rc<Self>,
-        entry: &Entry,
+        entries: &[Rc<Entry>],
         change: Change,
         done: impl FnOnce(Result<(), String>) + 'static,
     ) {
         // Of its own library, which may not be the one listed any more
-        let Some(held) = entry.home.clone() else {
+        let Some(held) = entries.first().and_then(|entry| entry.home.clone()) else {
             return;
         };
-        let (shelf, number, id) = (self.clone(), entry.id, entry.row.id.clone());
+        let shelf = self.clone();
+        let numbers: Vec<usize> = entries.iter().map(|entry| entry.id).collect();
+        let ids: Vec<String> = entries.iter().map(|entry| entry.row.id.clone()).collect();
         let change = async move {
             let library = match held.library() {
                 Ok(library) => library,
                 Err(error) => return done(Err(told(&error))),
             };
-            let ids = [id.clone()];
             let changed = work(async move {
                 match change {
                     Change::Edit(edit) => {
                         library.edit(&ids, &edit).await?;
-                        // It may not be among those found any more
-                        return Ok(Some(library.detail(&ids[0]).await?.row));
+                        // They may not be among those found any more
+                        let mut rows = Vec::with_capacity(ids.len());
+                        for id in &ids {
+                            rows.push(library.detail(id).await?.row);
+                        }
+                        return Ok(rows);
                     }
                     Change::Remove => library.delete(&ids).await?,
                     Change::Restore => library.restore(&ids).await?,
                     Change::Erase => library.purge(&ids).await?,
                 }
-                Ok(None)
+                Ok(Vec::new())
             });
-            let changed = changed.await.map(|row| {
+            let changed = changed.await.map(|changed| {
                 if !shelf.shows(&held) {
                     return;
                 }
-                let entry = row.map(|row| shelf.entry(Some(&held), row));
+                let changed = changed.into_iter();
+                let changed: Vec<_> = changed.map(|row| shelf.entry(Some(&held), row)).collect();
                 shelf.rows.update(|rows| {
                     let rows = Rc::make_mut(rows);
-                    match entry {
-                        Some(entry) => drop(rows.insert(number, entry)),
-                        None => drop(rows.remove(&number)),
-                    }
+                    // Those taken off have no row any more
+                    rows.retain(|number, _| !numbers.contains(number));
+                    rows.extend(changed.into_iter().map(|entry| (entry.id, entry)));
                 });
             });
             shelf.refresh();
@@ -706,9 +711,9 @@ impl Shelf {
     }
 }
 
-/// What is done to a flight
+/// What is done to flights
 pub enum Change {
-    /// Its name, color, tags or notes
+    /// Their name, color, tags or notes
     Edit(Edit),
     /// To the trash, or for good without one
     Remove,

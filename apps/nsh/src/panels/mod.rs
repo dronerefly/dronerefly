@@ -270,6 +270,16 @@ pub fn moves_time(
     player: &std::rc::Rc<crate::player::Player>,
     across: impl Fn() -> Across + Clone + 'static,
 ) -> View {
+    moves_time_or(view, player, across, |_| false)
+}
+
+/// The same, for a view that may have another use for the wheel, told by `takes`
+pub fn moves_time_or(
+    view: View,
+    player: &std::rc::Rc<crate::player::Player>,
+    across: impl Fn() -> Across + Clone + 'static,
+    takes: impl Fn(&WheelEvent) -> bool + 'static,
+) -> View {
     /// Milliseconds between the two presses of a double click, at most
     const DOUBLE: f64 = 300.0;
     /// From the playhead, to be on it
@@ -307,6 +317,9 @@ pub fn moves_time(
         dragged.seek(at_drag().t(event.location.x.0));
     })
     .on_wheel(move |event: &WheelEvent| {
+        if takes(event) {
+            return;
+        }
         let by = event.delta.points(px(20.0));
         let across = at_wheel();
         if by.x.0.abs() > by.y.0.abs() {

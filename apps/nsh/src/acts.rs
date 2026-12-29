@@ -1,0 +1,167 @@
+//! What a right click offers on flights, of the list or in their tab, and what the user writes
+//! about them where they were pressed.
+
+use std::rc::Rc;
+
+use nsh_core::prelude::*;
+
+use crate::app::Tabs;
+use crate::export;
+use crate::flights::Entry;
+use crate::icons;
+use crate::info::{card, color_in_common, colors, finder, paint, told};
+use crate::menu::{Row, floating, menu_at};
+
+/// What is written in place of the menu
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Writing {
+    /// Of all the flights asked about
+    Tags,
+    /// Of the only one: its note, and what flew
+    Note,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Asked {
+    of: Vec<Rc<Entry>>,
+    /// They are in the trash
+    trash: bool,
+}
+
+#[derive(Clone, Copy)]
+pub struct Acts {
+    asked: Signal<Option<(Asked, Point<Points>)>>,
+    writing: Signal<Option<Writing>>,
+    /// The flights asked about last, and where
+    ids: Signal<Rc<Vec<usize>>>,
+    at: Signal<Point<Points>>,
+}
+
+impl Acts {
+    pub fn new() -> Acts {
+        Acts {
+            asked: signal(None),
+            writing: signal(None),
+            ids: signal(Rc::default()),
+            at: signal(Point::default()),
+        }
+    }
+
+    /// Drops the menu of these flights
+    pub fn ask(&self, of: Vec<Rc<Entry>>, trash: bool, at: Point<Points>) {
+        batch(|| {
+            self.writing.set(None);
+            self.ids
+                .set(Rc::new(of.iter().map(|entry| entry.id).collect()));
+            self.at.set(at);
+            self.asked.set(Some((Asked { of, trash }, at)));
+        });
+    }
+}
+
+/// The menu and what is written, over the window
+pub fn layer(tabs: &Rc<Tabs>) -> View {
+    let Acts {
+        asked,
+        writing,
+        ids,
+        at,
+    } = tabs.acts;
+    let acted = tabs.clone();
+    let menu = menu_at(asked, move |asked: &Asked| actions(&acted, asked, writing));
+    let rows = tabs.shelf.rows;
+    let of = computed(move || {
+        let ids = ids.get();
+        rows.with(|rows| ids.iter().filter_map(|id| rows.get(id).cloned()).collect())
+    });
+    let one = told(tabs, move || ids.with(|ids| ids.first().copied()));
+    let tabs = tabs.clone();
+    view().child(menu).child(dynamic(move || {
+        let which = writing.get()?;
+        let tabs = tabs.clone();
+        let open = signal(true);
+        effect(move || {
+            if !open.get() {
+                writing.set(None);
+            }
+        });
+        let content = untracked(|| match which {
+            Writing::Tags => finder(&tabs, of, open),
+            Writing::Note => card(&tabs, one, open),
+        });
+        let written = overlay()
+            .anchor_point(move || at.get())
+            .placement(Placement::Bottom)
+            .align(Align::Start)
+            .on_press_outside(move |_: &Point<Points>| open.set(false))
+            .child(floating(content));
+        Some(written.into_element())
+    }))
+}
+
+fn actions(tabs: &Rc<Tabs>, asked: &Asked, writing: Signal<Option<Writing>>) -> Vec<Row> {
+    let of = &asked.of;
+    let choice = |icon: &'static str, name: &'static str, act: fn(&Rc<Tabs>, &[Rc<Entry>])| {
+        let (tabs, of) = (tabs.clone(), of.clone());
+        Row::act(icon, name, "", move || act(&tabs, &of))
+    };
+    if asked.trash {
+        return vec![
+            choice(icons::RESET, "Restore", |tabs, of| tabs.restore(&of[0])),
+            choice(icons::TRASH, "Erase for good", |tabs, of| {
+                tabs.erase(&of[0])
+            }),
+        ];
+    }
+    // A tab may show a flight of another library than the one listed
+    let ours = tabs
+        .shelf
+        .rows
+        .with_untracked(|rows| of.iter().all(|entry| rows.contains_key(&entry.id)));
+    let (alone, edits) = (of.len() == 1, ours && tabs.shelf.edits.get_untracked());
+    let mut rows = Vec::new();
+    if !alone {
+        rows.push(Row::Heading(format!("{} flights", of.len()).into()));
+    }
+    if edits {
+        let (tabs, of) = (tabs.clone(), of.clone());
+        rows.push(Row::Drawn(Rc::new(move |close| {
+            let (tabs, of) = (tabs.clone(), of.clone());
+            let now = color_in_common(&of);
+            let pick = move |color| {
+                close();
+                paint(&tabs, &of, color);
+            };
+            colors(move || now, Rc::new(pick)).px(px(8.0)).pb(px(4.0))
+        })));
+    }
+    if alone {
+        rows.push(choice(icons::OPEN, "Open", |tabs, of| {
+            tabs.open(&of[0], true)
+        }));
+    }
+    if edits {
+        rows.push(Row::act(icons::TAG, "Tags", "", move || {
+            writing.set(Some(Writing::Tags));
+        }));
+    }
+    if edits && alone {
+        rows.push(Row::act(icons::NOTE, "Note", "", move || {
+            writing.set(Some(Writing::Note));
+        }));
+        rows.push(choice(icons::PENCIL, "Rename", |tabs, of| {
+            tabs.rename(&of[0])
+        }));
+    }
+    rows.push(choice(icons::EXPORT, "Export", |tabs, of| {
+        export::ask(tabs, of.to_vec())
+    }));
+    if ours {
+        let remove = match tabs.shelf.has_trash.get_untracked() {
+            true => "Move to the trash",
+            false => "Remove",
+        };
+        rows.push(choice(icons::TRASH, remove, |tabs, of| tabs.remove(of)));
+    }
+    rows
+}

@@ -5,9 +5,11 @@ use std::rc::Rc;
 use dronerefly_flight_display::Shade;
 use dronerefly_flight_display::details::{Part, Section, Topic, Visual, details as details_of};
 use dronerefly_flight_display::format::clock;
+use dronerefly_library::EquipmentKind;
 use nsh_core::prelude::*;
 
 use crate::icons::{self, icon};
+use crate::info::{Own, Written};
 use crate::look::{self, ACCENT, line, rule, small};
 use crate::player::Player;
 use crate::settings::{hides_serials, units};
@@ -16,7 +18,32 @@ use crate::settings::{hides_serials, units};
 const MOST_MODES: usize = 5;
 const TILES: usize = 3;
 
-pub fn details(player: &Rc<Player>, part: Part) -> Scroll {
+/// What the log tells, and what the user writes in the sections it is about
+pub fn details(player: &Rc<Player>, part: Part, written: &Written) -> Scroll {
+    let all = part == Part::All;
+    let (of, grounded) = (player.clone(), player.grounded);
+    // With more to show once the ground came. The sections don't need it, and the user may write
+    // there.
+    let tiles = dynamic(move || {
+        grounded.get();
+        tiles(&of, part)
+    });
+    let (of, own) = (player.clone(), written.clone());
+    let sections = dynamic(move || {
+        let shown = details_of(of.channels(), units(), hides_serials(), part);
+        untracked(|| view().children(shown.sections.into_iter().map(|of| section(of, &own))))
+    });
+    scroll().flex_1().child(
+        view()
+            .test_id("info")
+            .child(tiles)
+            .children(all.then(|| written(Own::Tags)))
+            .children(all.then(|| written(Own::Note)))
+            .child(sections),
+    )
+}
+
+fn tiles(player: &Rc<Player>, part: Part) -> Option<View> {
     let shown = details_of(player.channels(), units(), hides_serials(), part);
     let rows = shown.tiles.chunks(TILES).enumerate().map(|(index, tiles)| {
         let tiles = tiles.iter().enumerate().map(|(index, (name, value))| {
@@ -34,7 +61,7 @@ pub fn details(player: &Rc<Player>, part: Part) -> Scroll {
             .when(index > 0, |v| v.border_t_1().border_color(line()))
             .children(tiles)
     });
-    let tiles = (!shown.tiles.is_empty()).then(|| {
+    (!shown.tiles.is_empty()).then(|| {
         view()
             .mx(px(14.0))
             .mt(px(4.0))
@@ -43,11 +70,7 @@ pub fn details(player: &Rc<Player>, part: Part) -> Scroll {
             .border_color(line())
             .rounded(px(7.0))
             .children(rows)
-    });
-    scroll()
-        .flex_1()
-        .children(tiles)
-        .children(shown.sections.into_iter().map(section))
+    })
 }
 
 /// A number that matters
@@ -58,7 +81,25 @@ pub fn figure(value: String, size: f32) -> Text {
         .number_of_lines(1u32)
 }
 
-fn section(section: Section) -> View {
+/// A section, with only its heading and what is at the end of it
+pub fn titled(sign: &'static str, title: impl Into<SharedString>, aside: Option<View>) -> View {
+    view().px(px(14.0)).pt(px(10.0)).pb(px(16.0)).child(
+        view()
+            .flex_row()
+            .items_center()
+            .gap(px(7.0))
+            .h(px(26.0))
+            .child(icon(sign).size(px(14.0)).text_color(look::ink_2()))
+            .child(
+                text(title.into())
+                    .flex_1()
+                    .font_weight(FontWeight::SEMIBOLD),
+            )
+            .children(aside),
+    )
+}
+
+fn section(section: Section, written: &Written) -> View {
     let sign = match section.topic {
         Topic::Flight => icons::INFO,
         Topic::Position => icons::SENSORS,
@@ -66,8 +107,20 @@ fn section(section: Section) -> View {
         Topic::Battery => icons::BATTERY,
         Topic::Log => icons::LOG,
     };
-    let rows = section
-        .rows
+    let mut rows = section.rows;
+    let (mut first, mut last) = (None, None);
+    match section.topic {
+        Topic::Aircraft => {
+            // The one the user gave comes before it
+            let logged = rows.iter().position(|(name, ..)| *name == "Name");
+            let logged = logged.map(|at| rows.remove(at).1);
+            first = Some(Own::Name(EquipmentKind::Aircraft, section.serial, logged));
+        }
+        Topic::Battery => first = Some(Own::Name(EquipmentKind::Battery, section.serial, None)),
+        Topic::Log => last = Some(Own::File),
+        Topic::Flight | Topic::Position => {}
+    }
+    let rows = rows
         .into_iter()
         .enumerate()
         .map(|(index, (name, value, shade))| {
@@ -82,21 +135,11 @@ fn section(section: Section) -> View {
                     .child(text(value).flex_shrink_1().text_right().text_color(ink)),
             )
         });
-    view()
-        .px(px(14.0))
-        .pt(px(10.0))
-        .pb(px(16.0))
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(7.0))
-                .h(px(26.0))
-                .child(icon(sign).size(px(14.0)).text_color(look::ink_2()))
-                .child(text(section.title).font_weight(FontWeight::SEMIBOLD)),
-        )
+    titled(sign, section.title, None)
         .children(section.visuals.into_iter().map(visual))
+        .children(first.map(|own| written(own)))
         .children(rows)
+        .children(last.map(|own| written(own)))
 }
 
 /// A strip in parts, and its legend

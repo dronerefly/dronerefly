@@ -12,6 +12,7 @@ use nsh_core::prelude::*;
 use crate::flights::Entry;
 use crate::icons::{self, icon};
 use crate::in_place::in_place;
+use crate::info::Written;
 use crate::layout::{Along, Area, FOLDED, Handle, Node, Place, Side, TITLE, leaf, row};
 use crate::look::{self, ACCENT, CONTENT, Clicked, icon_button, line, pressed_icon, small};
 use crate::map::{Displayed, Map, OWN, map, modes};
@@ -85,6 +86,8 @@ pub struct Opened {
     analysers: Vec<(Slot, Rc<Analyser>)>,
     /// The panels the flight has something for
     panels: Vec<Panel>,
+    /// Of all the above
+    owner: Owner,
 }
 
 impl PartialEq for Opened {
@@ -140,7 +143,28 @@ impl Opened {
             analysers,
             panels,
             player,
+            owner: Owner::current(),
         })
+    }
+
+    /// Lets go of what the flight took, once nothing draws it any more
+    pub fn let_go(&self) {
+        self.owner.dispose();
+        self.player.let_go();
+    }
+
+    /// Shows the view of the same name as another flight does, if there is one
+    pub fn show_as(&self, other: &Opened) {
+        let Some(shown) = untracked(|| other.shown()) else {
+            return;
+        };
+        let same = self.views.with_untracked(|views| {
+            let same = views.iter().find(|view| view.key == shown.key);
+            same.map(|view| view.id)
+        });
+        if let Some(id) = same {
+            self.pick(id);
+        }
     }
 
     /// Shows one of the views, by its place in their bar
@@ -240,12 +264,13 @@ fn apart(name: &str, taken: &[&str]) -> String {
         .expect("one of them is free")
 }
 
-pub fn flight(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
+/// An open flight, with what is written about it in its details
+pub fn flight(tab: &Rc<Opened>, dialogs: Dialogs, written: Written) -> View {
     view()
         .flex_1()
         .min_h(px(0.0))
         .child(views(tab, dialogs))
-        .child(panels(tab, dialogs))
+        .child(panels(tab, dialogs, written))
         .child(timebar(&tab.player))
 }
 
@@ -358,24 +383,35 @@ fn view_rows(tab: &Rc<Opened>, dialogs: Dialogs) -> Vec<Row> {
     let (reset, deleted) = (tab.clone(), tab.clone());
     let (id, copy) = (shown.id, shown.clone());
     let mut rows = vec![
-        Row::choice("Add a panel", false, move || add_panel(&adding, dialogs)),
+        Row::act(icons::ADD, "Add a panel", "", move || {
+            add_panel(&adding, dialogs)
+        }),
         Row::Line,
-        Row::choice("Rename", false, move || renamed.renaming.set(Some(id))),
-        Row::choice("Duplicate", false, move || {
+        Row::act(icons::PENCIL, "Rename", "", move || {
+            renamed.renaming.set(Some(id))
+        }),
+        Row::act(icons::COPY, "Duplicate", "", move || {
             copied.add(&copy.name, copy.icon, copy.layout.clone(), Some(&copy.key));
         }),
     ];
     if shown.is_changed() {
-        rows.push(Row::choice("Reset to the original", false, move || {
-            reset.edit(id, |view| {
-                if let Some(original) = view.original.clone() {
-                    view.layout = original;
-                }
-            });
-        }));
+        rows.push(Row::act(
+            icons::RESET,
+            "Reset to the original",
+            "",
+            move || {
+                reset.edit(id, |view| {
+                    if let Some(original) = view.original.clone() {
+                        view.layout = original;
+                    }
+                });
+            },
+        ));
     }
     if tab.views.with(|views| views.len() > 1) {
-        rows.push(Row::choice("Delete", false, move || deleted.delete()));
+        rows.push(Row::act(icons::TRASH, "Delete", "", move || {
+            deleted.delete()
+        }));
     }
     rows
 }
@@ -448,7 +484,7 @@ fn add_panel(tab: &Rc<Opened>, dialogs: Dialogs) {
 }
 
 /// The panels of the view shown, each at its place
-fn panels(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
+fn panels(tab: &Rc<Opened>, dialogs: Dialogs, written: Written) -> View {
     // Each view has a map of its own to the eye: they share the land
     let of = tab.clone();
     let mapped = computed(move || of.shown().filter(Kept::has_map).map(|view| view.key));
@@ -513,7 +549,7 @@ fn panels(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
         .child(each(
             move || placed.get().0,
             |place| place.panel,
-            move |place, _| panel(&shown, place, placed, drop, dialogs),
+            move |place, _| panel(&shown, place, placed, drop, dialogs, &written),
         ))
         .child(each(
             move || placed.get().1,
@@ -561,6 +597,7 @@ fn panel(
     placed: Placed,
     drop: Signal<Option<Area>>,
     dialogs: Dialogs,
+    written: &Written,
 ) -> View {
     let which = place.get_untracked().panel;
     let (folded, upright) = (
@@ -568,13 +605,13 @@ fn panel(
         computed(move || place.get().upright),
     );
     let player = &tab.player;
-    let (of, shown) = (tab.clone(), player.clone());
+    let (of, shown, own) = (tab.clone(), player.clone(), written.clone());
     let content = move || match which {
         Panel::Map => map(&of.map).into_element(),
         Panel::States => states(&shown).into_element(),
         Panel::Events => events(&shown).into_element(),
-        Panel::Details => details(&shown, Part::All).into_element(),
-        Panel::Batteries => details(&shown, Part::Batteries).into_element(),
+        Panel::Details => details(&shown, Part::All, &own).into_element(),
+        Panel::Batteries => details(&shown, Part::Batteries, &own).into_element(),
         Panel::Attitude => attitude(&shown).into_element(),
         Panel::Thrust => thrust(&shown).into_element(),
         Panel::Sticks => sticks(&shown).into_element(),
@@ -593,10 +630,11 @@ fn panel(
     };
     let grounded = player.grounded;
     // With more to show once the ground came
-    let of_ground = matches!(which, Panel::Map | Panel::Details | Panel::Chart(_));
+    let of_ground = matches!(which, Panel::Map | Panel::Chart(_));
     // Its units and what it hides are set for the whole app: it is made again with others
     let content = match which {
-        Panel::Map => content(),
+        // Apart from the rest, not to be made again while the user writes
+        Panel::Map | Panel::Details | Panel::Batteries => content(),
         _ => dynamic(move || {
             let _ = (units(), hides_serials());
             if of_ground {

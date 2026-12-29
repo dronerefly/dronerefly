@@ -1,33 +1,39 @@
 //! The window: the flights, those open as tabs, and the one shown.
 
 use std::cell::Cell;
+use std::mem;
 use std::rc::Rc;
+use std::slice;
 use std::sync::Arc;
+use std::time::Duration;
 
 use dronerefly_library::{Edit, Fields, FlightRow, FlightState};
 use dronerefly_model::Flight;
 use dronerefly_session::Direction;
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
+use nsh_core::element::create_root;
 use nsh_core::element::desktop::{title_bar, window as app_window};
 use nsh_core::prelude::*;
 
+use crate::acts::{self, Acts};
 use crate::export::{self, Exporting};
 use crate::flight::{Opened, flight};
 use crate::flights::{Entry, waiting};
 use crate::held::{NO_KEYS, told};
 use crate::icons::{self, icon, logo};
-use crate::info::{info, told as told_about};
+use crate::info::{color_of, dot, written};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::libraries::{self, Libraries};
-use crate::list::{list, mark};
+use crate::list::{count, list, mark};
 use crate::look::{self, CHROME, CONTENT, Clicked, FONT, INK, icon_button, line};
 use crate::menu::{Dialogs, Row, button};
 use crate::opening::{self, More, Opening};
 use crate::preferences::{self, Page};
 use crate::reorder::{self, Reorder};
+use crate::selection::{Selection, chosen};
 use crate::settings;
 use crate::shelf::{Change, Shelf};
-use crate::slide::{Edge, slide};
+use crate::slide::slide;
 use crate::start::start;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::upkeep::{self, Upkeep};
@@ -38,6 +44,12 @@ const INTER: &[u8] = crate::map::INTER;
 const MONO: &[u8] =
     include_bytes!("../../../crates/dronerefly-flight-views/assets/fonts/GeistMono-Variable.ttf");
 
+/// How long what a closed tab took outlives it
+const LEFT: Duration = Duration::from_secs(1);
+
+/// How far the name of a flight only looked at leans
+const LEAN: Radians = Radians(-0.2);
+
 /// The flights open, of those of the library
 pub struct Tabs {
     pub shelf: Rc<Shelf>,
@@ -45,14 +57,18 @@ pub struct Tabs {
     pub libraries: Libraries,
     #[cfg(not(target_arch = "wasm32"))]
     pub upkeep: Upkeep,
-    /// The flight asked for last, while it is read
-    asked: Cell<Option<usize>>,
+    /// The flight asked for last, while it is read, and whether its tab is to stay
+    asked: Cell<Option<(usize, bool)>>,
     pub open: Signal<Vec<Rc<Opened>>>,
+    /// The flight whose tab the next one takes, as it was only looked at
+    passing: Signal<Option<usize>>,
     /// The flight shown; none for the overview
     pub shown: Signal<Option<usize>>,
-    /// The flight told about at the right
-    pub picked: Signal<Option<usize>>,
+    /// The flights selected in the list
+    pub picked: Selection,
     list: Signal<bool>,
+    /// What a right click offers
+    pub acts: Acts,
     pub dialogs: Dialogs,
     pub opening: Opening,
     pub exporting: Exporting,
@@ -60,14 +76,24 @@ pub struct Tabs {
 }
 
 impl Tabs {
-    /// Shows a flight, in its tab when it has one, else read from the library
-    pub fn open(self: &Rc<Self>, entry: &Rc<Entry>) {
-        self.asked.set(Some(entry.id));
+    /// Shows a flight, in its tab when it has one, else read from the library. Its tab stays when
+    /// it is to be kept, else the next flight takes it.
+    pub fn open(self: &Rc<Self>, entry: &Rc<Entry>, keep: bool) {
+        // Already being read, as by the first press of two
+        if let Some((id, kept)) = self.asked.get().filter(|(id, _)| *id == entry.id) {
+            return self.asked.set(Some((id, kept || keep)));
+        }
+        self.asked.set(None);
         if self.is_open(entry.id) {
+            if keep {
+                self.keep(entry.id);
+            }
             return self.show(Some(entry.id));
         }
         match entry.row.state {
             FlightState::Ready => {}
+            // DJI isn't asked each time one is looked at
+            FlightState::Waiting if !keep => return self.tell_waiting(&entry.row, &entry.title),
             FlightState::Waiting => return self.open_waiting(entry),
             FlightState::Failed => {
                 let why = entry.row.error.clone();
@@ -78,16 +104,18 @@ impl Tabs {
         let Some(held) = entry.home.clone() else {
             return;
         };
+        self.asked.set(Some((entry.id, keep)));
         let (tabs, entry) = (self.clone(), entry.clone());
         self.owner.run(|| {
             spawn(async move {
                 let read = held.flight(&entry.row).await;
                 // Another one was asked for since
-                if tabs.asked.get() != Some(entry.id) {
+                let Some((_, keep)) = tabs.asked.get().filter(|(id, _)| *id == entry.id) else {
                     return;
-                }
+                };
+                tabs.asked.set(None);
                 match read {
-                    Ok(flight) => tabs.show_flight(&entry, &flight),
+                    Ok(flight) => tabs.show_flight(&entry, &flight, keep),
                     Err(why) => tabs.opening.say(why, More::Nothing),
                 }
             })
@@ -109,7 +137,7 @@ impl Tabs {
             tabs.shelf.refresh();
             match row.state {
                 FlightState::Waiting => tabs.tell_waiting(&row, &entry.title),
-                _ => tabs.open(&tabs.shelf.entry(Some(&held), row)),
+                _ => tabs.open(&tabs.shelf.entry(Some(&held), row), true),
             }
         });
     }
@@ -131,13 +159,63 @@ impl Tabs {
     }
 
     /// Shows a flight already read
-    pub fn show_flight(&self, entry: &Rc<Entry>, flight: &Arc<Flight>) {
-        if !self.is_open(entry.id) {
-            // What a tab keeps lives as long as the window, not as the row that opened it
-            let tab = self.owner.run(|| Opened::new(entry, flight));
-            self.open.update(|open| open.push(tab));
+    pub fn show_flight(self: &Rc<Self>, entry: &Rc<Entry>, flight: &Arc<Flight>, keep: bool) {
+        if self.is_open(entry.id) {
+            if keep {
+                self.keep(entry.id);
+            }
+            return self.show(Some(entry.id));
         }
-        self.show(Some(entry.id));
+        // What a tab keeps lives as long as it is open, not as the row that opened it
+        let (_, tab) = self
+            .owner
+            .run(|| create_root(|| Opened::new(entry, flight)));
+        let passing = self.passing.get_untracked().filter(|_| !keep);
+        let left = batch(|| {
+            let mut left = None;
+            self.open.update(|open| {
+                let at = open.iter().position(|tab| Some(tab.entry.id) == passing);
+                match at {
+                    Some(at) => {
+                        open[at].player.pause();
+                        tab.show_as(&open[at]);
+                        left = Some(mem::replace(&mut open[at], tab));
+                    }
+                    None => open.push(tab),
+                }
+            });
+            if !keep {
+                self.passing.set(Some(entry.id));
+            }
+            self.show(Some(entry.id));
+            left
+        });
+        if let Some(left) = left {
+            self.let_go(left);
+            #[cfg(not(target_arch = "wasm32"))]
+            libraries::close_unused(self);
+        }
+    }
+
+    /// The tab of a flight stays, whatever is looked at next
+    fn keep(&self, id: usize) {
+        if self.passing.get_untracked() == Some(id) {
+            self.passing.set(None);
+        }
+    }
+
+    fn let_go(&self, tab: Rc<Opened>) {
+        self.shelf.spawn(async move {
+            // What drew it ends first
+            timer(LEFT).await;
+            tab.let_go();
+        });
+    }
+
+    /// Back to the flight shown as the only one selected
+    pub fn unselect(&self) {
+        self.picked.clear();
+        self.picked.follow(self.shown.get_untracked());
     }
 
     fn is_open(&self, id: usize) -> bool {
@@ -171,35 +249,44 @@ impl Tabs {
             },
             ..Edit::default()
         });
-        self.shelf
-            .change(entry, change, move |changed| match changed {
+        self.shelf.change(
+            slice::from_ref(entry),
+            change,
+            move |changed| match changed {
                 Ok(()) => tabs.open.with_untracked(|open| {
                     if let Some(tab) = open.iter().find(|tab| tab.entry.id == id) {
                         tab.title.set(renamed.title);
                     }
                 }),
                 Err(why) => tabs.opening.say(why, More::Nothing),
-            });
+            },
+        );
     }
 
-    /// Takes a flight off the library, to its trash when it has one
-    pub fn remove(self: &Rc<Self>, entry: &Rc<Entry>) {
-        let (tabs, of) = (self.clone(), entry.clone());
-        self.shelf.change(entry, Change::Remove, move |removed| {
-            let entry = &of;
+    /// Takes flights off the library, to its trash when it has one
+    pub fn remove(self: &Rc<Self>, entries: &[Rc<Entry>]) {
+        let (tabs, of) = (self.clone(), entries.to_vec());
+        self.shelf.change(entries, Change::Remove, move |removed| {
             if let Err(why) = removed {
                 return tabs.opening.say(why, More::Nothing);
             }
-            tabs.close(entry.id);
+            tabs.picked.clear();
+            for entry in &of {
+                tabs.close(entry.id);
+            }
+            let what = match of.as_slice() {
+                [entry] => entry.title.to_string(),
+                of => count(of.len()),
+            };
             match tabs.shelf.has_trash.get_untracked() {
                 true => {
-                    let (back, row) = (tabs.clone(), entry.clone());
-                    let undo = Rc::new(move || back.restore(&row));
-                    let says = format!("{} moved to the trash", entry.title);
+                    let back = tabs.clone();
+                    let undo = Rc::new(move || back.change(&of, Change::Restore));
+                    let says = format!("{what} moved to the trash");
                     tabs.opening.say(says, More::Act("Undo", undo));
                 }
                 false => {
-                    let says = format!("{} removed", entry.title);
+                    let says = format!("{what} removed");
                     tabs.opening.say(says, More::Nothing);
                 }
             }
@@ -207,7 +294,7 @@ impl Tabs {
     }
 
     pub fn restore(self: &Rc<Self>, entry: &Rc<Entry>) {
-        self.change(entry, Change::Restore);
+        self.change(slice::from_ref(entry), Change::Restore);
     }
 
     /// Erases a flight of the trash for good, once confirmed
@@ -232,15 +319,15 @@ impl Tabs {
                         .child(button("Cancel", false, move || dialogs.close()))
                         .child(button("Erase", true, move || {
                             dialogs.close();
-                            tabs.change(&entry, Change::Erase);
+                            tabs.change(slice::from_ref(&entry), Change::Erase);
                         })),
                 )
         });
     }
 
-    pub fn change(self: &Rc<Self>, entry: &Entry, change: Change) {
+    pub fn change(self: &Rc<Self>, entries: &[Rc<Entry>], change: Change) {
         let tabs = self.clone();
-        self.shelf.change(entry, change, move |changed| {
+        self.shelf.change(entries, change, move |changed| {
             if let Err(why) = changed {
                 tabs.opening.say(why, More::Nothing);
             }
@@ -251,10 +338,10 @@ impl Tabs {
         if let Some(before) = self.current().filter(|tab| Some(tab.entry.id) != id) {
             before.player.pause();
         }
+        // One still being read would take its place
+        self.asked.set(None);
         self.shown.set(id);
-        if id.is_some() {
-            self.picked.set(id);
-        }
+        self.picked.follow(id);
     }
 
     /// Closes a tab, and its library if nothing else shows it
@@ -279,9 +366,12 @@ impl Tabs {
             });
             self.show(next);
         }
-        self.open.update(|open| {
-            open.remove(at);
-        });
+        self.keep(id);
+        let mut left = None;
+        self.open.update(|open| left = Some(open.remove(at)));
+        if let Some(left) = left {
+            self.let_go(left);
+        }
     }
 
     fn current(&self) -> Option<Rc<Opened>> {
@@ -332,9 +422,11 @@ pub fn App() -> impl IntoElement {
         upkeep: Upkeep::new(),
         asked: Cell::new(None),
         open: signal(Vec::new()),
+        passing: signal(None),
         shown: signal(None),
-        picked: signal(None),
+        picked: Selection::new(),
         list: signal(true),
+        acts: Acts::new(),
         dialogs: Dialogs::new(),
         opening: Opening::new(),
         exporting: Exporting::new(),
@@ -363,9 +455,9 @@ fn attributes() -> WindowAttributes {
 
 fn content(tabs: &Rc<Tabs>) -> View {
     keys(tabs);
+    let noted = tabs.clone();
     let open = tabs.open;
     let (shown, listed, dialogs) = (tabs.shown, tabs.list, tabs.dialogs);
-    let (informs, trash) = (settings::settings().info, tabs.shelf.trash);
     opening::receive(view(), tabs)
         .flex_1()
         .bg(CONTENT)
@@ -379,7 +471,7 @@ fn content(tabs: &Rc<Tabs>) -> View {
                 .flex_1()
                 .min_h(px(0.0))
                 .flex_row()
-                .child(slide(Edge::Left, listed, || true, list(tabs)))
+                .child(slide(listed, list(tabs)))
                 .child(
                     view()
                         .flex_1()
@@ -399,18 +491,16 @@ fn content(tabs: &Rc<Tabs>) -> View {
                             move |tab, _| {
                                 let tab = tab.get_untracked();
                                 let id = tab.entry.id;
-                                flight(&tab, dialogs)
-                                    .style_when(move || shown.get() != Some(id), |s| s.hidden())
+                                {
+                                    let written = written(&noted, id);
+                                    flight(&tab, dialogs, written)
+                                }
+                                .style_when(move || shown.get() != Some(id), |s| s.hidden())
                             },
                         )),
-                )
-                .child(slide(
-                    Edge::Right,
-                    informs,
-                    move || !trash.get(),
-                    info(tabs),
-                )),
+                ),
         )
+        .child(acts::layer(tabs))
         .child(dialogs.layer())
         // What is told is seen over the settings too
         .child(opening::layer(tabs))
@@ -428,19 +518,19 @@ fn keys(tabs: &Rc<Tabs>) {
     };
     let set = tabs.clone();
     on_key("mod+,", move |_| preferences::open(&set, Page::General));
-    let picked = tabs.clone();
+    let (picked, chosen) = (tabs.clone(), chosen(tabs));
     on_key("enter", move |_| {
-        let id = picked.picked.get_untracked();
-        if picked.dialogs.is_open() || picked.shown.get_untracked() == id {
+        if picked.dialogs.is_open() {
             return;
         }
-        let rows = picked.shelf.rows.get_untracked();
-        if let Some(entry) = id.and_then(|id| rows.get(&id)) {
-            picked.open(entry);
+        if let [entry] = chosen.get_untracked().as_slice() {
+            picked.open(entry, true);
         }
     });
-    on("mod+i", |_| {
-        settings::settings().info.update(|shown| *shown = !*shown);
+    on("mod+a", |tabs| {
+        let found = tabs.shelf.found.get_untracked();
+        tabs.picked
+            .all(found.iter().map(|entry| entry.id).collect());
     });
     let opened = tabs.clone();
     on_key("mod+o", move |_| opening::pick(&opened));
@@ -479,8 +569,11 @@ fn keys(tabs: &Rc<Tabs>) {
             }
         });
     }
-    let dialogs = tabs.dialogs;
-    on_key("escape", move |_| dialogs.close());
+    let left = tabs.clone();
+    on_key("escape", move |_| match left.dialogs.is_open() {
+        true => left.dialogs.close(),
+        false => left.unselect(),
+    });
 }
 
 /// The keys of the files to add
@@ -530,8 +623,8 @@ pub fn library_rows(tabs: &Rc<Tabs>) -> Vec<Row> {
     rows
 }
 
-/// The bar of the window, left free but for the buttons of the panels at its sides: the library is
-/// named over its flights, and the tabs are over what they show
+/// The bar of the window, left free but for the button of the list: the library is named over its
+/// flights, and the tabs are over what they show
 fn bar(tabs: &Rc<Tabs>) -> View {
     let listed = tabs.list;
     let side = icon_button(icons::SIDE, "Show the list", move || {
@@ -553,7 +646,6 @@ fn bar(tabs: &Rc<Tabs>) -> View {
         .children((!cfg!(target_os = "macos")).then(brand))
         .child(side)
         .child(view().flex_1())
-        .child(details_button(tabs))
 }
 
 fn brand() -> View {
@@ -604,9 +696,12 @@ fn strip(tabs: &Rc<Tabs>) -> View {
         .flex_row()
         .child(exporting)
         .child(upkeep::progress(tabs));
+    let ordered = tabs.clone();
     let order = Reorder::new(
         move || open.with_untracked(|open| open.iter().map(|tab| tab.entry.id).collect()),
         move |which, before| {
+            // Put in its place, it is there to stay
+            ordered.keep(which);
             open.update(|open| reorder::take(open, |tab| tab.entry.id, &which, before.as_ref()));
         },
     );
@@ -633,41 +728,22 @@ fn strip(tabs: &Rc<Tabs>) -> View {
         .child(exporting)
 }
 
-fn details_button(tabs: &Rc<Tabs>) -> View {
-    let about = told_about(tabs);
-    let noted = move || {
-        about.with(|about| {
-            let entry = about.as_ref().map(|(entry, _)| entry);
-            entry.is_some_and(|entry| entry.row.notes.is_some())
-        })
-    };
-    view()
-        .flex_none()
-        .mx(px(6.0))
-        .child(icon_button(
-            icons::SIDE_RIGHT,
-            "Show the details",
-            move || {
-                settings::settings().info.update(|shown| *shown = !*shown);
-            },
-        ))
-        // Notes aren't seen without the panel
-        .child(
-            view()
-                .absolute()
-                .top(px(4.0))
-                .right(px(3.0))
-                .size(px(6.0))
-                .rounded(px(3.0))
-                .bg(look::ACCENT)
-                .style_when(move || !noted(), |s| s.hidden()),
-        )
-}
-
 fn tab(tabs: &Rc<Tabs>, opened: &Rc<Opened>) -> View {
     let (entry, title) = (&opened.entry, opened.title);
     let id = entry.id;
-    let (shown, picked, closed) = (tabs.shown, tabs.clone(), tabs.clone());
+    let (shown, passing) = (tabs.shown, tabs.passing);
+    let (picked, closed) = (tabs.clone(), tabs.clone());
+    let (acts, rows, first) = (tabs.acts, tabs.shelf.rows, entry.clone());
+    let asked = Rc::new(move |at| {
+        let now = rows.with_untracked(|rows| rows.get(&id).cloned());
+        acts.ask(vec![now.unwrap_or(first.clone())], false, at);
+    });
+    let held = asked.clone();
+    let as_opened = color_of(entry);
+    let color = computed(move || {
+        // Of another library, as it was when it was opened
+        rows.with(|rows| rows.get(&id).map_or(as_opened, |entry| color_of(entry)))
+    });
     view()
         .flex_row()
         .items_center()
@@ -681,12 +757,22 @@ fn tab(tabs: &Rc<Tabs>, opened: &Rc<Opened>) -> View {
         .hover(|s| s.bg(look::hover()))
         .style_when(move || shown.get() == Some(id), |s| s.bg(CONTENT))
         .test_id("tab")
-        .on_click(move || picked.show(Some(id)))
+        .on_click(move |press: &PressEvent| {
+            picked.show(Some(id));
+            if press.clicks > 1 {
+                picked.keep(id);
+            }
+        })
+        .on_context_menu(move |event: &ContextMenuEvent| asked(event.page_position))
+        .on_long_press(move |press: &PressEvent| held(press.page_position))
         .child(mark(entry, 22.0))
+        .child(dynamic(move || color.get().map(dot)))
         .child(
             text(move || title.get())
                 .flex_shrink_1()
                 .number_of_lines(1u32)
+                // Leaning, as italics do: the font has none, and not every platform makes them
+                .style_when(move || passing.get() == Some(id), |s| s.skew_x(LEAN))
                 .style_when(
                     move || shown.get() != Some(id),
                     |s| s.text_color(look::ink_2()),
@@ -735,6 +821,18 @@ mod tests {
         let row = format!("id:list >> label:{name}");
         app.press(&row).unwrap();
         app.press(&row).unwrap();
+    }
+
+    /// Waits for these flights in the list, which comes a little after what is told of them
+    fn listed(app: &mut Headless, names: &[&str]) {
+        for name in names {
+            app.wait_for(&format!("id:list >> label:{name}")).unwrap();
+        }
+    }
+
+    /// Waits for what is written about the flight shown, among its details
+    fn card(app: &mut Headless) {
+        app.wait_for("id:info").unwrap();
     }
 
     fn add(app: &mut Headless, logs: &[&str]) {
@@ -827,11 +925,6 @@ mod tests {
         app.wait_for_gone("Search flights", WAIT).unwrap();
         app.press("label:Show the list").unwrap();
         app.wait_for("Search flights").unwrap();
-
-        app.press("label:Show the details").unwrap();
-        app.wait_for("id:info >> label:Export").unwrap();
-        pull(&mut app, "id:info-edge", 300.0);
-        app.wait_for_gone("id:info >> label:Export", WAIT).unwrap();
     }
 
     #[test]
@@ -1173,53 +1266,204 @@ mod tests {
         app.wait_for("Replay a flight").unwrap();
         add(&mut app, &["v11_spark.txt", "v11_mavic2.txt"]);
         app.wait_for("2 flights added").unwrap();
-        app.press("label:Show the details").unwrap();
-        app.wait_for("Select a flight to see its details.").unwrap();
-        // One press tells about it, and opens nothing
-        app.press("id:list >> label:v11_spark").unwrap();
-        app.wait_for("id:info >> text:v11_spark").unwrap();
-        app.press("id:info >> label:Green").unwrap();
+        app.wait_for("id:list >> label:v11_mavic2").unwrap();
+        open_row(&mut app, "v11_spark");
+        card(&mut app);
         app.press("label:Add a tag").unwrap();
         app.type_text("id:tag", "sea").unwrap();
         app.press("label:Create sea").unwrap();
         app.wait_for("label:Remove sea").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:tag", WAIT).unwrap();
+        app.press("label:Edit the note").unwrap();
         app.type_text("id:note", "Windy over the bay").unwrap();
-        // Before it was kept, another one is picked
-        app.press("id:list >> label:v11_mavic2").unwrap();
-        app.wait_for("id:info >> text:v11_mavic2").unwrap();
-        app.press("id:list >> label:v11_spark").unwrap();
+        // Before it was kept, another one is shown
+        open_row(&mut app, "v11_mavic2");
+        app.wait_for("id:info >> text:v11_mavic2.txt").unwrap();
+        open_row(&mut app, "v11_spark");
+        card(&mut app);
         app.wait_for("Windy over the bay").unwrap();
-        app.press("label:Show the flights with sea").unwrap();
+        app.press("id:info >> label:Show the flights with sea")
+            .unwrap();
         app.wait_for("label:Remove the filter sea").unwrap();
         app.wait_for_gone("id:list >> label:v11_mavic2", WAIT)
             .unwrap();
         // Out of what is listed, it is still told about
         app.press("label:Remove sea").unwrap();
         app.wait_for("0 of 2 flights").unwrap();
-        app.wait_for("id:info >> text:v11_spark").unwrap();
-        app.wait_for_gone("Flight states", WAIT).unwrap();
+        app.wait_for("Windy over the bay").unwrap();
         drop(app);
 
         let mut app = start(Some(data.path()));
         app.wait_for("2 flights").unwrap();
-        app.press("id:list >> label:v11_spark").unwrap();
+        // Without opening it
+        app.right_click("id:list >> label:v11_spark").unwrap();
+        app.press("label:Note").unwrap();
         app.wait_for("Windy over the bay").unwrap();
-        app.press("id:info >> label:Open").unwrap();
-        app.wait_for("Flight states").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:info", WAIT).unwrap();
     }
 
     #[test]
-    fn a_flight_its_aircraft_and_its_battery_are_named_in_the_panel() {
+    fn the_tags_of_the_flight_shown_are_among_its_details() {
+        let mut app = open();
+        app.right_click("id:tab").unwrap();
+        app.wait_for("label:Tags").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("label:Tags", WAIT).unwrap();
+        app.right_click("id:tab").unwrap();
+        app.press("label:Tags").unwrap();
+        for tag in ["sea", "wind"] {
+            app.type_text("id:tag", tag).unwrap();
+            app.press_key("enter").unwrap();
+            app.wait_for(&format!("label:Show the flights with {tag}"))
+                .unwrap();
+        }
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:tag", WAIT).unwrap();
+        app.press("label:Show the flights with wind").unwrap();
+        app.wait_for("label:Remove the filter wind").unwrap();
+    }
+
+    #[test]
+    fn a_flight_looked_at_leaves_its_tab_to_the_next_until_kept() {
+        let mut app = start(None);
+        let logs = ["v11_spark.txt", "v11_mavic2.txt", "v8_phantom3.txt"];
+        add(&mut app, &logs);
+        app.wait_for("3 flights added").unwrap();
+        listed(&mut app, &["v11_spark", "v11_mavic2", "Humacao, PR"]);
+        app.press("id:list >> label:v11_spark").unwrap();
+        app.wait_for("id:tab >> text:v11_spark").unwrap();
+        app.press("label:Battery").unwrap();
+        app.wait_for_gone("Flight states", WAIT).unwrap();
+        // The next one takes its tab, on the same view
+        app.press("id:list >> label:v11_mavic2").unwrap();
+        app.wait_for("id:tab >> text:v11_mavic2").unwrap();
+        app.wait_for_gone("id:tab >> text:v11_spark", WAIT).unwrap();
+        app.wait_for_gone("Flight states", WAIT).unwrap();
+        // Kept, it leaves it to none
+        app.press("id:tab").unwrap();
+        app.press("id:tab").unwrap();
+        app.press("id:list >> label:Humacao, PR").unwrap();
+        app.wait_for("id:tab >> nth=1 >> text:Humacao, PR").unwrap();
+        app.wait_for("id:tab >> nth=0 >> text:v11_mavic2").unwrap();
+        open_row(&mut app, "v11_spark");
+        app.wait_for("id:tab >> nth=1 >> text:v11_spark").unwrap();
+        app.press("id:list >> label:Humacao, PR").unwrap();
+        app.wait_for("id:tab >> nth=2 >> text:Humacao, PR").unwrap();
+    }
+
+    #[test]
+    fn several_flights_are_changed_at_once() {
+        let mut app = start(None);
+        add(
+            &mut app,
+            &["v11_spark.txt", "v11_mavic2.txt", "v8_phantom3.txt"],
+        );
+        app.wait_for("3 flights added").unwrap();
+        listed(&mut app, &["v11_spark", "v11_mavic2", "Humacao, PR"]);
+        let pressed = |app: &mut Headless, name: &str, key: &str| {
+            app.hold_keys(key, true).unwrap();
+            app.press(&format!("id:list >> label:{name}")).unwrap();
+            app.hold_keys(key, false).unwrap();
+        };
+        // The menu of one of those selected is about them all
+        let asked = |app: &mut Headless, what: &str| {
+            app.right_click("id:list >> label:v11_mavic2").unwrap();
+            app.wait_for(what).unwrap();
+        };
+        app.press("id:list >> label:v11_spark").unwrap();
+        pressed(&mut app, "v11_mavic2", "mod");
+        asked(&mut app, "label:Tags");
+        app.wait_for_gone("label:Rename", WAIT).unwrap();
+        app.press("label:Tags").unwrap();
+        app.type_text("id:tag", "sea").unwrap();
+        app.press_key("enter").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:tag", WAIT).unwrap();
+        // It closed the tags, not the selection
+        asked(&mut app, "label:Green");
+        app.wait_for_gone("label:Rename", WAIT).unwrap();
+        app.press("label:Green").unwrap();
+        // The one they have is taken off, then given again
+        asked(&mut app, "label:Remove Green");
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("label:Remove Green", WAIT).unwrap();
+        asked(&mut app, "label:Remove Green");
+        app.press("label:Remove Green").unwrap();
+        app.wait_for_gone("label:Remove Green", WAIT).unwrap();
+        asked(&mut app, "label:Green");
+        app.press("label:Green").unwrap();
+        app.press("label:Filter").unwrap();
+        app.press("id:filters >> label:Green").unwrap();
+        app.wait_for("id:filters >> label:sea").unwrap();
+        app.wait_for_gone("id:list >> label:Humacao, PR", WAIT)
+            .unwrap();
+        app.press("id:filters >> label:Clear all").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for("id:list >> label:Humacao, PR").unwrap();
+        app.wait_for_gone("id:filters", WAIT).unwrap();
+
+        // From the menu of another one, which is then the only one selected
+        app.right_click("id:list >> label:Humacao, PR").unwrap();
+        app.wait_for("label:Rename").unwrap();
+        app.press("label:Tags").unwrap();
+        app.type_text("id:tag", "land").unwrap();
+        app.press("label:Create land").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:tag", WAIT).unwrap();
+
+        app.press_key("mod+a").unwrap();
+        asked(&mut app, "label:Tags");
+        app.wait_for_gone("label:Rename", WAIT).unwrap();
+        // Once for the menu, once for the selection
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("label:Tags", WAIT).unwrap();
+        app.press_key("escape").unwrap();
+        asked(&mut app, "label:Rename");
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("label:Rename", WAIT).unwrap();
+        app.press_key("mod+a").unwrap();
+        asked(&mut app, "label:Remove");
+        app.press("label:Remove").unwrap();
+        app.wait_for("3 flights removed").unwrap();
+        app.wait_for("0 flights").unwrap();
+    }
+
+    #[test]
+    fn a_range_is_selected_then_taken_off_and_put_back() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        let logs = ["v11_spark.txt", "v11_mavic2.txt", "v8_phantom3.txt"];
+        add(&mut app, &logs);
+        app.wait_for("3 flights added").unwrap();
+        listed(&mut app, &["v11_spark", "v11_mavic2", "Humacao, PR"]);
+        // The first and the last of the list
+        app.press("id:list >> label:v11_mavic2").unwrap();
+        app.hold_keys("shift", true).unwrap();
+        app.press("id:list >> label:Humacao, PR").unwrap();
+        app.hold_keys("shift", false).unwrap();
+        app.right_click("id:list >> label:v11_mavic2").unwrap();
+        app.press("label:Move to the trash").unwrap();
+        app.wait_for("3 flights moved to the trash").unwrap();
+        app.wait_for("label:Trash, 3").unwrap();
+        app.press("label:Undo").unwrap();
+        app.wait_for("id:list >> label:v11_spark").unwrap();
+        app.wait_for_gone("label:Trash, 3", WAIT).unwrap();
+    }
+
+    #[test]
+    fn a_flight_its_aircraft_and_its_battery_are_named() {
         let data = tempfile::tempdir().unwrap();
         let mut app = start(Some(data.path()));
         app.wait_for("Replay a flight").unwrap();
         add(&mut app, &["v11_spark.txt"]);
         app.wait_for("text:v11_spark >> nth=1").unwrap();
-        app.press("label:Show the details").unwrap();
+        card(&mut app);
         for (what, name, shown) in [
-            ("label:Rename this flight", "Over the bay", "Over the bay"),
-            ("label:Name this aircraft", "Old one", "Old one, Spark"),
-            ("label:Name this battery", "Third", "Third, 3 cycles"),
+            ("label:Name this aircraft", "Old one", "Old one"),
+            ("label:Name this battery", "Third", "Third"),
         ] {
             app.press(what).unwrap();
             app.type_text("id:in-place", name).unwrap();
@@ -1232,14 +1476,15 @@ mod tests {
         app.type_text("id:in-place", "Not this").unwrap();
         app.press_key("escape").unwrap();
         app.wait_for_gone("id:in-place", WAIT).unwrap();
-        app.wait_for("id:info >> Old one, Spark").unwrap();
+        app.wait_for("id:info >> Old one").unwrap();
         drop(app);
 
         let mut app = start(Some(data.path()));
         app.wait_for("1 flight").unwrap();
-        app.press("id:list >> label:Over the bay").unwrap();
-        app.wait_for("id:info >> Old one, Spark").unwrap();
-        app.wait_for("id:info >> Third, 3 cycles").unwrap();
+        open_row(&mut app, "v11_spark");
+        card(&mut app);
+        app.wait_for("id:info >> Old one").unwrap();
+        app.wait_for("id:info >> Third").unwrap();
     }
 
     #[test]
@@ -1350,7 +1595,7 @@ mod tests {
         let mut app = start(None);
         add(&mut app, &["v11_spark.txt"]);
         app.wait_for("text:v11_spark >> nth=1").unwrap();
-        app.press("label:Show the details").unwrap();
+        card(&mut app);
         app.press("label:Add a tag").unwrap();
         app.wait_for("id:tag").unwrap();
         // The field keeps the keyboard
@@ -1365,15 +1610,16 @@ mod tests {
     }
 
     #[test]
-    fn a_flight_is_exported_from_its_panel_and_from_the_list() {
+    fn a_flight_is_exported_from_its_tab_and_from_the_list() {
         let (data, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let mut app = start(Some(data.path()));
         app.wait_for("Replay a flight").unwrap();
         add(&mut app, &["v11_spark.txt", "v14_mini4pro.txt"]);
         app.wait_for("Needs a DJI key").unwrap();
-        app.press("label:Show the details").unwrap();
-        app.press("id:list >> label:v11_spark").unwrap();
-        app.press("id:info >> label:Export").unwrap();
+        open_row(&mut app, "v11_spark");
+        app.wait_for("id:tab").unwrap();
+        app.right_click("id:tab").unwrap();
+        app.press("label:Export").unwrap();
         let saved = out.path().join("saved.geojson");
         app.on_save_dialog(Some(saved.clone())).unwrap();
         app.press("label:GeoJSON").unwrap();
@@ -1384,7 +1630,6 @@ mod tests {
         assert!(!track.contains("0C0A"));
 
         // An encrypted one has only its log
-        app.press("label:Show the details").unwrap();
         app.long_press("id:list >> label:v14_mini4pro").unwrap();
         app.press("label:Export").unwrap();
         app.wait_for("Export v14_mini4pro").unwrap();
@@ -1407,6 +1652,7 @@ mod tests {
         add(&mut app, &logs);
         app.wait_for("2 flights added, 1 of 3 files not opened")
             .unwrap();
+        listed(&mut app, &["v11_spark", "v11_mavic2", "v14_mini4pro"]);
         app.press("label:What is listed").unwrap();
         app.press("label:Export these flights").unwrap();
         app.wait_for("Export 3 flights").unwrap();
@@ -1492,20 +1738,25 @@ mod tests {
         app.wait_for("Replay a flight").unwrap();
         add(&mut app, &["v11_spark.txt", "v11_mavic2.txt"]);
         app.wait_for("2 flights added").unwrap();
-        app.press("id:list >> label:v11_spark").unwrap();
-        app.press("label:Show the details").unwrap();
+        app.wait_for("id:list >> label:v11_mavic2").unwrap();
+        open_row(&mut app, "v11_spark");
+        card(&mut app);
+        app.press("label:Edit the note").unwrap();
         app.type_text("id:note", "Windy").unwrap();
         // Before it is kept, the same flight is in another library
         new_library(&mut app, "Work");
         add(&mut app, &["v11_spark.txt", "v11_mavic2.txt"]);
         app.wait_for("2 flights").unwrap();
-        app.press("id:list >> label:v11_spark").unwrap();
+        app.wait_for("id:list >> label:v11_mavic2").unwrap();
+        open_row(&mut app, "v11_spark");
+        card(&mut app);
         std::thread::sleep(Duration::from_millis(1500));
         app.wait_for_gone("Windy", WAIT).unwrap();
         app.press("label:Library").unwrap();
         app.press("label:My flights").unwrap();
         app.wait_for("id:list >> label:v11_spark").unwrap();
-        app.press("id:list >> label:v11_spark").unwrap();
+        open_row(&mut app, "v11_spark");
+        card(&mut app);
         app.wait_for("Windy").unwrap();
     }
 
@@ -1724,8 +1975,8 @@ mod tests {
     fn an_example_is_exported_too() {
         let out = tempfile::tempdir().unwrap();
         let mut app = open();
-        app.press("label:Show the details").unwrap();
-        app.press("id:info >> label:Export").unwrap();
+        app.right_click("id:tab").unwrap();
+        app.press("label:Export").unwrap();
         let saved = out.path().join("example.refly");
         app.on_save_dialog(Some(saved.clone())).unwrap();
         app.press("label:Refly").unwrap();
