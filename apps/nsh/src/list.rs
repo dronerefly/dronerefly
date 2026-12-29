@@ -10,8 +10,10 @@ use nsh_core::prelude::*;
 use crate::app::Tabs;
 use crate::flights::{Entry, MARK, waiting};
 use crate::icons::{self, icon, icon_of, markup};
+use crate::info::{color_of, colors, dot, paint};
 use crate::look::{self, ACCENT, ERROR, SUNKEN, WARNING, line, mono, small};
 use crate::menu::{Row, menu, menu_at};
+use crate::settings::settings;
 
 pub const WIDTH: f32 = 288.0;
 
@@ -24,9 +26,11 @@ pub fn mark(entry: &Entry, width: f32) -> View {
 fn marked(path: impl Fn() -> Option<String> + 'static, width: f32) -> View {
     let [w, h] = MARK;
     let scale = width / w;
+    // As wide on the screen however small it is, and hardly wider when large
+    let line = (1.3 * scale.max(1.0)).min(2.2) / scale;
     let drawing = svg(move || {
         let (path, view_box) = (path().unwrap_or_default(), format!("0 0 {w} {h}"));
-        ImageSrc::svg_markup(&markup(&view_box, &path, 1.3 / scale.min(1.0)))
+        ImageSrc::svg_markup(&markup(&view_box, &path, line))
     });
     view()
         .w(px(w * scale))
@@ -107,8 +111,12 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
                 .text_color(look::INK),
         );
     let (stats, trashed, has_trash) = (shelf.stats, shelf.trashed, shelf.has_trash);
+    let (tag, tags) = (shelf.tag, shelf.tags);
     let number = move || {
         let number = count(found.with(|found| found.len()));
+        if let Some(tag) = tag.get().filter(|_| !trash.get()) {
+            return format!("{tag}, {number}");
+        }
         match trash.get() {
             true => format!("Trash, {number}"),
             false => number,
@@ -118,8 +126,8 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
         let (all, bin) = (shelf.clone(), shelf.clone());
         let mut rows = vec![Row::choice(
             format!("All flights, {}", stats.with(|stats| stats.total.flights)),
-            !trash.get(),
-            move || all.show_trash(false),
+            !trash.get() && tag.with(Option::is_none),
+            move || all.show_tag(None),
         )];
         if has_trash.get() {
             rows.push(Row::choice(
@@ -128,6 +136,16 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
                 move || bin.show_trash(true),
             ));
         }
+        let tags = tags.get();
+        if !tags.is_empty() {
+            rows.push(Row::Heading("Tags"));
+        }
+        rows.extend(tags.iter().map(|counted| {
+            let (shelf, name) = (shelf.clone(), counted.tag.clone());
+            let on = !trash.get() && tag.with(|tag| tag.as_ref() == Some(&name));
+            let says = format!("{name}, {}", counted.flights);
+            Row::choice(says, on, move || shelf.show_tag(Some(name.clone())))
+        }));
         rows
     });
     // The flight whose menu is open, and where
@@ -205,11 +223,10 @@ fn heading(month: Memo<Option<Line>>) -> View {
 type Asked = Signal<Option<(Rc<Entry>, Point<Points>)>>;
 
 fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, asked: Asked) -> View {
-    let (shown, trash) = (tabs.shown, tabs.shelf.trash);
-    let open = move || {
-        let id = entry.with(|entry| entry.as_ref().map(|entry| entry.id));
-        id.is_some() && shown.get() == id
-    };
+    let (shown, chosen, trash) = (tabs.shown, tabs.picked, tabs.shelf.trash);
+    let id = move || entry.with(|entry| entry.as_ref().map(|entry| entry.id));
+    let open = move || id().is_some() && shown.get() == id();
+    let is_picked = move || id().is_some() && chosen.get() == id();
     let of = move |of: fn(&Entry) -> String| {
         SharedString::from(entry.with(|entry| entry.as_ref().map(|e| of(e)).unwrap_or_default()))
     };
@@ -236,13 +253,24 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, asked: Asked) -> View {
         .px(px(14.0))
         .gap(px(10.0))
         .hover(|s| s.bg(look::hover()))
-        .style_when(open, |s| s.bg(look::picked()))
+        // Apart, for it to show under the pointer too
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .bg(look::picked())
+                .style_when(move || !is_picked(), |s| s.hidden()),
+        )
         .label(title)
         .on_press(move |press: &PressEvent| match trash.get_untracked() {
             true => ask(press.page_position),
+            // A press picks, two open, as a keyboard does at once
             false => {
                 if let Some(entry) = entry.get_untracked() {
-                    picked.open(&entry);
+                    chosen.set(Some(entry.id));
+                    if press.clicks != 1 {
+                        picked.open(&entry);
+                    }
                 }
             }
         })
@@ -282,11 +310,21 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, asked: Asked) -> View {
                 .flex_1()
                 .min_w(px(0.0))
                 .child(
-                    text(title)
-                        .style_when(faint, |s| s.text_color(look::ink_2()))
-                        .font_weight(FontWeight::MEDIUM)
-                        .line_height(px(18.0))
-                        .number_of_lines(1u32),
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(dynamic(move || {
+                            entry.with(|entry| entry.as_ref().and_then(|e| color_of(e)).map(dot))
+                        }))
+                        .child(
+                            text(title)
+                                .style_when(faint, |s| s.text_color(look::ink_2()))
+                                .font_weight(FontWeight::MEDIUM)
+                                .line_height(px(18.0))
+                                .flex_shrink_1()
+                                .number_of_lines(1u32),
+                        ),
                 )
                 .child(
                     small(move || of(Entry::subtitle))
@@ -298,7 +336,7 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, asked: Asked) -> View {
 }
 
 /// What can be done to a flight, in the menu of its row
-fn actions(tabs: &Rc<Tabs>, entry: &Rc<Entry>) -> Vec<Row> {
+pub fn actions(tabs: &Rc<Tabs>, entry: &Rc<Entry>) -> Vec<Row> {
     let choice = |name: &str, act: fn(&Rc<Tabs>, &Rc<Entry>)| {
         let (tabs, entry) = (tabs.clone(), entry.clone());
         Row::choice(name, false, move || act(&tabs, &entry))
@@ -313,11 +351,28 @@ fn actions(tabs: &Rc<Tabs>, entry: &Rc<Entry>) -> Vec<Row> {
         true => "Move to the trash",
         false => "Remove",
     };
-    vec![
-        choice("Open", Tabs::open),
-        choice("Rename", Tabs::rename),
-        choice(remove, Tabs::remove),
-    ]
+    let mut rows = Vec::new();
+    if tabs.shelf.edits.get_untracked() {
+        let (tabs, entry) = (tabs.clone(), entry.clone());
+        rows.push(Row::Drawn(Rc::new(move |close| {
+            let (tabs, entry) = (tabs.clone(), entry.clone());
+            let now = color_of(&entry);
+            let pick = move |color| {
+                close();
+                paint(&tabs, &Some(entry.clone()), color);
+            };
+            colors(move || now, Rc::new(pick)).px(px(8.0)).pb(px(4.0))
+        })));
+    }
+    rows.push(choice("Open", Tabs::open));
+    if !settings().info.get_untracked() {
+        rows.push(choice("Tags and note", |tabs, entry| {
+            tabs.picked.set(Some(entry.id));
+            settings().info.set(true);
+        }));
+    }
+    rows.extend([choice("Rename", Tabs::rename), choice(remove, Tabs::remove)]);
+    rows
 }
 
 #[cfg(test)]

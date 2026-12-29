@@ -60,6 +60,7 @@ struct Kept {
     sticks: StickMode,
     hide_serials: HideSerials,
     map: MapLook,
+    info: bool,
 }
 
 /// Each setting, as a signal of its own: what reads one isn't made again for the others
@@ -70,6 +71,8 @@ pub struct Settings {
     pub sticks: Signal<StickMode>,
     pub hide_serials: Signal<HideSerials>,
     pub map: Signal<MapLook>,
+    /// The panel of the flight picked shows
+    pub info: Signal<bool>,
 }
 
 impl Default for Settings {
@@ -82,6 +85,7 @@ impl Default for Settings {
             sticks: signal(kept.sticks),
             hide_serials: signal(kept.hide_serials),
             map: signal(kept.map),
+            info: signal(kept.info),
         }
     }
 }
@@ -113,6 +117,7 @@ pub fn keep() {
         sticks,
         hide_serials,
         map,
+        info,
     } = settings();
     effect(move || {
         set_color_scheme(match theme.get() {
@@ -129,6 +134,7 @@ pub fn keep() {
             sticks: sticks.get(),
             hide_serials: hide_serials.get(),
             map: map.get(),
+            info: info.get(),
         };
         if kept.replace(now) != now {
             let json = serde_json::to_string(&now).expect("settings are plain values");

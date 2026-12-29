@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use dronerefly_library::making::{Hashes, Reading};
-use dronerefly_library::{FlightRow, FlightState, Form};
+use dronerefly_library::{Edit, Fields, FlightRow, FlightState, Form};
 use dronerefly_model::Flight;
 use dronerefly_session::Direction;
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
@@ -16,6 +16,7 @@ use crate::flight::{Opened, flight};
 use crate::flights::{Entry, waiting};
 use crate::held::{NO_KEYS, told};
 use crate::icons::{self, icon, logo};
+use crate::info::{info, told as told_about};
 use crate::list::{self, list, mark};
 use crate::look::{self, CHROME, CONTENT, FONT, INK, icon_button, line};
 use crate::menu::{Dialogs, Row, button, menu_of};
@@ -36,9 +37,11 @@ pub struct Tabs {
     pub shelf: Rc<Shelf>,
     /// The flight asked for last, while it is read
     asked: Cell<Option<usize>>,
-    open: Signal<Vec<Rc<Opened>>>,
+    pub open: Signal<Vec<Rc<Opened>>>,
     /// The flight shown; none for the overview
     pub shown: Signal<Option<usize>>,
+    /// The flight told about at the right
+    pub picked: Signal<Option<usize>>,
     list: Signal<bool>,
     pub dialogs: Dialogs,
     pub opening: Opening,
@@ -158,7 +161,13 @@ impl Tabs {
                     },
                 );
                 let (tabs, id) = (tabs.clone(), entry.id);
-                let change = Change::Name(name);
+                let change = Change::Edit(Edit {
+                    set: Fields {
+                        name: Some(name),
+                        ..Fields::default()
+                    },
+                    ..Edit::default()
+                });
                 tabs.shelf
                     .clone()
                     .change(&entry.row.id, change, move |changed| match changed {
@@ -228,7 +237,7 @@ impl Tabs {
         });
     }
 
-    fn change(self: &Rc<Self>, entry: &Rc<Entry>, change: Change) {
+    pub fn change(self: &Rc<Self>, entry: &Entry, change: Change) {
         let tabs = self.clone();
         self.shelf.change(&entry.row.id, change, move |changed| {
             if let Err(why) = changed {
@@ -242,6 +251,9 @@ impl Tabs {
             before.player.pause();
         }
         self.shown.set(id);
+        if id.is_some() {
+            self.picked.set(id);
+        }
     }
 
     fn close(&self, id: usize) {
@@ -309,6 +321,7 @@ pub fn App() -> impl IntoElement {
         asked: Cell::new(None),
         open: signal(Vec::new()),
         shown: signal(None),
+        picked: signal(None),
         list: signal(true),
         dialogs: Dialogs::new(),
         opening: Opening::new(),
@@ -335,6 +348,7 @@ fn content(tabs: &Rc<Tabs>) -> View {
     keys(tabs);
     let open = tabs.open;
     let (shown, listed, dialogs) = (tabs.shown, tabs.list, tabs.dialogs);
+    let (informs, trash) = (settings::settings().info, tabs.shelf.trash);
     opening::receive(view(), tabs)
         .flex_1()
         .bg(CONTENT)
@@ -371,6 +385,9 @@ fn content(tabs: &Rc<Tabs>) -> View {
                                     .style_when(move || shown.get() != Some(id), |s| s.hidden())
                             },
                         )),
+                )
+                .child(
+                    info(tabs).style_when(move || !informs.get() || trash.get(), |s| s.hidden()),
                 ),
         )
         .child(opening::layer(tabs))
@@ -389,6 +406,20 @@ fn keys(tabs: &Rc<Tabs>) {
     };
     let set = tabs.clone();
     on_key("mod+,", move |_| preferences::open(&set, Page::General));
+    let picked = tabs.clone();
+    on_key("enter", move |_| {
+        let id = picked.picked.get_untracked();
+        if picked.dialogs.is_open() || picked.shown.get_untracked() == id {
+            return;
+        }
+        let rows = picked.shelf.rows.get_untracked();
+        if let Some(entry) = id.and_then(|id| rows.get(&id)) {
+            picked.open(entry);
+        }
+    });
+    on("mod+i", |_| {
+        settings::settings().info.update(|shown| *shown = !*shown);
+    });
     let opened = tabs.clone();
     on_key("mod+o", move |_| opening::pick(&opened));
     fn with(tabs: &Tabs, act: impl Fn(&Rc<Opened>)) {
@@ -484,6 +515,13 @@ fn bar(tabs: &Rc<Tabs>) -> View {
         )
         .child(text("Overview").text_color(look::ink_2()));
     let progress = opening::progress(tabs);
+    let about = told_about(tabs);
+    let noted = move || {
+        about.with(|about| {
+            let entry = about.as_ref().map(|(entry, _)| entry);
+            entry.is_some_and(|entry| entry.row.notes.is_some())
+        })
+    };
     let tabs = tabs.clone();
     view()
         .flex_row()
@@ -503,6 +541,29 @@ fn bar(tabs: &Rc<Tabs>) -> View {
         ))
         .child(view().flex_1())
         .child(progress)
+        .child(
+            view()
+                .flex_none()
+                .mx(px(6.0))
+                .child(icon_button(
+                    icons::SIDE_RIGHT,
+                    "Show the details",
+                    move || {
+                        settings::settings().info.update(|shown| *shown = !*shown);
+                    },
+                ))
+                // Notes aren't seen without the panel
+                .child(
+                    view()
+                        .absolute()
+                        .top(px(4.0))
+                        .right(px(3.0))
+                        .size(px(6.0))
+                        .rounded(px(3.0))
+                        .bg(look::ACCENT)
+                        .style_when(move || !noted(), |s| s.hidden()),
+                ),
+        )
 }
 
 fn tab(tabs: &Rc<Tabs>, opened: &Rc<Opened>) -> View {
@@ -568,6 +629,12 @@ mod tests {
         app
     }
 
+    fn open_row(app: &mut Headless, name: &str) {
+        let row = format!("id:list >> label:{name}");
+        app.press(&row).unwrap();
+        app.press(&row).unwrap();
+    }
+
     fn add(app: &mut Headless, logs: &[&str]) {
         let logs = logs.iter().map(|name| fixture(name)).collect();
         app.on_open_dialog(logs).unwrap();
@@ -597,8 +664,8 @@ mod tests {
         let mut app = open();
         add(&mut app, &["v11_spark.txt", "v11_mavic2.txt"]);
         // The example isn't one of the library
-        app.wait_for("2 flights").unwrap();
-        app.press("id:list >> label:v11_mavic2").unwrap();
+        app.wait_for("2 flights added").unwrap();
+        open_row(&mut app, "v11_mavic2");
         // In the list, and on its tab
         app.wait_for("text:v11_mavic2 >> nth=1").unwrap();
         app.press("id:close >> nth=1").unwrap();
@@ -703,7 +770,7 @@ mod tests {
 
         let mut app = start(Some(data.path()));
         app.wait_for("2 flights").unwrap();
-        app.press("id:list >> label:v11_mavic2").unwrap();
+        open_row(&mut app, "v11_mavic2");
         app.wait_for("Flight states").unwrap();
     }
 
@@ -843,6 +910,48 @@ mod tests {
             app.press("label:Remove").unwrap();
             app.wait_for("Needs a DJI key").unwrap();
         }
+    }
+
+    #[test]
+    fn what_is_written_about_a_flight_is_kept() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v11_spark.txt", "v11_mavic2.txt"]);
+        app.wait_for("2 flights added").unwrap();
+        app.press("label:Show the details").unwrap();
+        app.wait_for("Select a flight to see its details.").unwrap();
+        // One press tells about it, and opens nothing
+        app.press("id:list >> label:v11_spark").unwrap();
+        app.wait_for("id:info >> text:v11_spark").unwrap();
+        app.press("id:info >> label:Green").unwrap();
+        app.press("label:Add a tag").unwrap();
+        app.type_text("id:tag", "sea").unwrap();
+        app.press("label:Create sea").unwrap();
+        app.wait_for("label:Remove sea").unwrap();
+        app.type_text("id:note", "Windy over the bay").unwrap();
+        // Before it was kept, another one is picked
+        app.press("id:list >> label:v11_mavic2").unwrap();
+        app.wait_for("id:info >> text:v11_mavic2").unwrap();
+        app.press("id:list >> label:v11_spark").unwrap();
+        app.wait_for("Windy over the bay").unwrap();
+        app.press("label:Show the flights with sea").unwrap();
+        app.wait_for("sea, 1 flight").unwrap();
+        app.wait_for_gone("id:list >> label:v11_mavic2", WAIT)
+            .unwrap();
+        // Out of what is listed, it is still told about
+        app.press("label:Remove sea").unwrap();
+        app.wait_for("sea, 0 flights").unwrap();
+        app.wait_for("id:info >> text:v11_spark").unwrap();
+        app.wait_for_gone("Flight states", WAIT).unwrap();
+        drop(app);
+
+        let mut app = start(Some(data.path()));
+        app.wait_for("2 flights").unwrap();
+        app.press("id:list >> label:v11_spark").unwrap();
+        app.wait_for("Windy over the bay").unwrap();
+        app.press("id:info >> label:Open").unwrap();
+        app.wait_for("Flight states").unwrap();
     }
 
     #[test]

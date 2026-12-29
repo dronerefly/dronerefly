@@ -87,7 +87,7 @@ pub struct Charge {
 
 /// A serial number as shown: when hidden, its first four and last two characters only, enough
 /// to tell two apart without giving it away
-fn shown_serial(serial: Option<&str>, hidden: bool) -> Option<String> {
+pub fn shown_serial(serial: Option<&str>, hidden: bool) -> Option<String> {
     let serial = serial?;
     if !hidden {
         return Some(serial.to_owned());

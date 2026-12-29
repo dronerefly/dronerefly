@@ -26,6 +26,7 @@ pub fn overview(tabs: &Rc<Tabs>, stats: &Stats) -> Scroll {
     let cards = figures.map(|(name, value)| {
         card()
             .flex_1()
+            .min_w(px(124.0))
             .px(px(16.0))
             .py(px(13.0))
             .gap(px(3.0))
@@ -58,15 +59,15 @@ pub fn overview(tabs: &Rc<Tabs>, stats: &Stats) -> Scroll {
                     .line_height(px(26.0))
                     .font_weight(FontWeight::SEMIBOLD),
             )
-            .child(view().flex_row().gap(px(12.0)).children(cards))
-            .child(
-                view()
-                    .flex_row()
-                    .gap(px(12.0))
-                    .children(records.into_iter().flatten()),
-            )
+            .child(cards_in_rows().children(cards))
+            .child(cards_in_rows().children(records.into_iter().flatten()))
             .child(aircraft(&stats.aircraft)),
     )
+}
+
+/// On more rows where there is less room, as between the two side panels
+fn cards_in_rows() -> View {
+    view().flex_row().flex_wrap().gap(px(12.0))
 }
 
 fn card() -> View {
@@ -89,6 +90,7 @@ fn record(
     let (tabs, opened) = (tabs.clone(), entry.clone());
     let shown = card()
         .flex_1()
+        .min_w(px(176.0))
         .flex_row()
         .items_center()
         .gap(px(12.0))
@@ -124,8 +126,14 @@ fn aircraft(flown: &[EquipmentTotal]) -> View {
                 .gap(px(14.0))
                 .h(px(38.0))
                 .px(px(16.0))
-                .child(text(name).w(px(220.0)).number_of_lines(1u32))
-                .child(small(count(flights)).w(px(70.0)))
+                .child(
+                    text(name)
+                        .w(px(220.0))
+                        .min_w(px(0.0))
+                        .flex_shrink_1()
+                        .number_of_lines(1u32),
+                )
+                .child(small(count(flights)).w(px(70.0)).flex_none())
                 .child(
                     view().flex_1().h(px(6.0)).child(
                         view()
@@ -135,7 +143,12 @@ fn aircraft(flown: &[EquipmentTotal]) -> View {
                             .bg(ACCENT),
                     ),
                 )
-                .child(look::mono(time_flown(time)).w(px(74.0)).text_right()),
+                .child(
+                    look::mono(time_flown(time))
+                        .w(px(74.0))
+                        .flex_none()
+                        .text_right(),
+                ),
         )
     });
     card()

@@ -8,6 +8,9 @@ use nsh_core::prelude::*;
 use crate::icons::{self, icon};
 use crate::look::{self, ACCENT, FONT, INK, PANEL, RADIUS, icon_button, line, small};
 
+/// What closes a menu
+pub type Close = Rc<dyn Fn()>;
+
 /// A row of a menu
 #[derive(Clone)]
 pub enum Row {
@@ -17,6 +20,8 @@ pub enum Row {
         on: bool,
         pick: Rc<dyn Fn()>,
     },
+    /// Drawn by whoever asks, with what closes the menu
+    Drawn(Rc<dyn Fn(Close) -> View>),
 }
 
 impl Row {
@@ -30,7 +35,7 @@ impl Row {
 }
 
 /// What floats has none of the text's looks of the window
-fn floating(content: View) -> View {
+pub fn floating(content: View) -> View {
     content
         .rounded(px(8.0))
         .bg(PANEL)
@@ -119,6 +124,9 @@ pub fn menu_at<T: Clone + 'static>(
                 asked.set(None);
                 pick();
             }),
+            Row::Drawn(draw) => {
+                Row::Drawn(Rc::new(move |_| draw(Rc::new(move || asked.set(None)))))
+            }
             heading => heading,
         });
         // Each choice closes it above
@@ -136,6 +144,7 @@ pub fn menu_at<T: Clone + 'static>(
 
 fn shown(row: Row, open: Signal<bool>, stays: bool) -> View {
     match row {
+        Row::Drawn(draw) => draw(Rc::new(move || open.set(false))),
         Row::Heading(name) => view()
             .px(px(12.0))
             .pt(px(7.0))

@@ -2,7 +2,7 @@
 
 The next app of DroneRefly, on [NSH](https://github.com/longbridge/nsh): native views on macOS, Windows and Linux, HTML in the browser. In the making beside `apps/app`, which stays the app until this one does all it does.
 
-It keeps the logs opened, by the button, by a drop on the window or from the system, in a library: a folder of its own, `libraries/My flights` in the app's data folder, with a copy of each log. The list shows them by month, which a search narrows; a right click renames a flight or puts it in the trash. In the browser the flights stay in memory, until the page closes. An empty library offers example flights to try, which don't join it.
+It keeps the logs opened, by the button, by a drop on the window or from the system, in a library: a folder of its own, `libraries/My flights` in the app's data folder, with a copy of each log. The list shows them by month, which a search narrows; a press picks a flight, two open it, and a right click colors it, renames it or puts it in the trash. The panel at the right (`mod+i`) tells about the flight picked, and keeps its color, its tags and a note in the library; a tag pressed lists the flights that have it. In the browser the flights stay in memory, until the page closes. An empty library offers example flights to try, which don't join it.
 
 Each flight shows in a tab: its views, with the map, the charts, the table of the log, the analyses and the others in panels to pull, fold, move, enlarge, add and remove, and its timeline. The user's own views go beside those ready for the kind of flight, until the app quits.
 

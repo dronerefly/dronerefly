@@ -7,6 +7,7 @@ mod flight;
 mod flights;
 mod held;
 mod icons;
+mod info;
 #[cfg(not(target_arch = "wasm32"))]
 mod key;
 mod layout;
