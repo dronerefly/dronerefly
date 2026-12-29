@@ -313,6 +313,59 @@ impl Node {
         }
     }
 
+    /// The panels in it, in the order of the tree
+    pub fn panels(&self) -> Vec<Panel> {
+        match self {
+            Node::Leaf { panel, .. } => vec![*panel],
+            Node::Split { nodes, .. } => nodes.iter().flat_map(Node::panels).collect(),
+        }
+    }
+
+    /// With one more panel, under those of the last column
+    #[must_use]
+    pub fn with(&self, panel: Panel) -> Node {
+        let under = |node: Node| {
+            let whole = node.weight();
+            let mut nodes = match node {
+                Node::Split {
+                    along: Along::Column,
+                    nodes,
+                    ..
+                } => nodes,
+                mut node => {
+                    *node.weight_mut() = 1.0;
+                    vec![node]
+                }
+            };
+            let open = nodes.iter().filter(|node| !node.is_folded());
+            let (sum, count) = open.fold((0.0, 0), |(sum, n), node| (sum + node.weight(), n + 1));
+            // As much room as the others have on average
+            let weight = if count > 0 { sum / count as f32 } else { 1.0 };
+            nodes.push(leaf(panel, weight));
+            column(whole, nodes)
+        };
+        match self.clone() {
+            Node::Split { nodes, .. } if nodes.is_empty() => leaf(panel, 1.0),
+            Node::Split {
+                along: Along::Row,
+                weight,
+                mut nodes,
+            } => {
+                let last = nodes.pop().expect("a node");
+                nodes.push(under(last));
+                row(weight, nodes)
+            }
+            node => under(node),
+        }
+    }
+
+    /// Without one of its panels
+    #[must_use]
+    pub fn removed(&self, panel: Panel) -> Node {
+        let left = self.clone().without(panel, &mut None);
+        left.map_or(row(1.0, []), Node::flattened)
+    }
+
     /// Takes a panel to a side of another
     #[must_use]
     pub fn moved(&self, panel: Panel, to: Panel, side: Side) -> Node {
@@ -529,5 +582,27 @@ mod tests {
         assert_eq!(area.side([15.0, 60.0]), Side::Left);
         assert_eq!(area.side([60.0, 105.0]), Side::Bottom);
         assert_eq!(area.half(Side::Bottom).y, 60.0);
+    }
+
+    #[test]
+    fn a_panel_added_goes_under_the_last_column_and_can_be_removed() {
+        let empty = row(1.0, []);
+        let one = empty.with(Panel::Map);
+        assert_eq!(one, leaf(Panel::Map, 1.0));
+        let two = one.with(Panel::Events);
+        assert_eq!(two.panels(), [Panel::Map, Panel::Events]);
+        let wide = row(1.0, [leaf(Panel::Map, 2.0), leaf(Panel::Details, 1.0)]);
+        let three = wide.with(Panel::Events);
+        let whole = Area {
+            w: 301.0,
+            h: 201.0,
+            ..Area::default()
+        };
+        let (places, _) = three.places(whole, &|_| true);
+        assert_eq!(places[2].panel, Panel::Events);
+        assert_eq!((places[2].area.x, places[2].area.h), (201.0, 100.0));
+        assert_eq!(three.removed(Panel::Events), wide);
+        assert_eq!(one.removed(Panel::Map), empty);
+        assert!(empty.places(whole, &|_| true).0.is_empty());
     }
 }

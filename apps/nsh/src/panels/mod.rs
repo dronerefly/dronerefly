@@ -1,15 +1,26 @@
 //! The panels of the views, and what they share: their drawings, their place in time.
 
+pub mod analyser;
+pub mod attitude;
 pub mod chart;
 pub mod details;
 pub mod events;
+pub mod frames;
+pub mod plot;
+pub mod proximity;
+pub mod snapshots;
 pub mod states;
+pub mod step;
+pub mod sticks;
 
 use dronerefly_flight_display::details::Part;
 use dronerefly_flight_display::{Chart, Units};
+use dronerefly_model::Angle;
 use dronerefly_model::Flight;
 use dronerefly_session::Channels;
 use nsh_core::prelude::*;
+
+use self::analyser::Slot;
 
 /// Until they can be chosen
 pub const UNITS: Units = Units::Metric;
@@ -21,6 +32,13 @@ pub enum Panel {
     Events,
     Details,
     Batteries,
+    Attitude,
+    Sticks,
+    Proximity,
+    Step,
+    Snapshots,
+    Frames,
+    Analyser(Slot),
     Chart(Chart),
 }
 
@@ -32,6 +50,13 @@ impl Panel {
             Panel::Events => "Events",
             Panel::Details => "Details",
             Panel::Batteries => "Battery details",
+            Panel::Attitude => "Attitude",
+            Panel::Sticks => "Sticks",
+            Panel::Proximity => "Proximity",
+            Panel::Step => "Step response",
+            Panel::Snapshots => "Snapshots",
+            Panel::Frames => "Frames",
+            Panel::Analyser(slot) => slot.kind().label(),
             Panel::Chart(chart) => chart.title(),
         }
     }
@@ -43,6 +68,13 @@ impl Panel {
             Panel::Events => "events",
             Panel::Details => "details",
             Panel::Batteries => "batteries",
+            Panel::Attitude => "aircraft",
+            Panel::Sticks => "remote",
+            Panel::Proximity => "proximity",
+            Panel::Step => "step",
+            Panel::Snapshots => "snapshots",
+            Panel::Frames => "frames",
+            Panel::Analyser(slot) => slot.id(),
             Panel::Chart(chart) => chart.id(),
         }
     }
@@ -67,9 +99,88 @@ impl Panel {
                 );
                 !shown.sections.is_empty()
             }
+            Panel::Attitude => attitude::has_attitude(flight),
+            Panel::Sticks => dronerefly_flight_display::sticks::has_sticks(flight),
+            Panel::Proximity => proximity::has_obstacles(flight),
+            Panel::Step => dronerefly_flight_display::step::has_data(flight),
+            Panel::Snapshots => !flight.media().is_empty(),
+            Panel::Frames => flight.channels().any(|c| flight.sampled(c).is_some()),
+            Panel::Analyser(slot) => slot.is_in(flight),
             Panel::Chart(chart) => chart.has_data(flight),
         }
     }
+}
+
+/// Every panel there is, by what it is about
+pub fn catalog() -> Vec<(&'static str, Vec<Panel>)> {
+    use Chart::*;
+    const AXES: [Angle; 3] = [Angle::Roll, Angle::Pitch, Angle::Yaw];
+    let charts = |charts: &[Chart]| charts.iter().map(|c| Panel::Chart(*c)).collect::<Vec<_>>();
+    let mut flight = charts(&[
+        Height,
+        Speed,
+        DistanceToHome,
+        PositionError,
+        Attitude,
+        Gimbal,
+    ]);
+    flight.push(Panel::States);
+    let mut battery = charts(&[
+        Battery,
+        FlightTime,
+        Voltage,
+        Current,
+        Temperature,
+        Cells(1),
+        CellImbalance,
+    ]);
+    battery.push(Panel::Batteries);
+    let mut piloting = charts(&AXES.map(AttitudeTracking));
+    piloting.extend(charts(&[Sticks, YawResponse]));
+    let mut sensors = charts(&[
+        Signal,
+        Gps,
+        GpsAccuracy,
+        GpsJamming,
+        Rtk,
+        Obstacles,
+        VibrationLevel,
+        Vibration,
+        EkfTests,
+        Compass,
+    ]);
+    sensors.push(Panel::Analyser(Slot::Vibration));
+    let mut tuning = charts(&AXES.map(Tracking));
+    tuning.extend(charts(&AXES.map(Pid)));
+    tuning.extend(charts(&AXES.map(Filtering)));
+    tuning.extend(charts(&[
+        DTerm,
+        Motors,
+        MotorSpeed,
+        Throttle,
+        HeightTracking,
+        ClimbTracking,
+    ]));
+    tuning.extend([Slot::Spectrum, Slot::Heat, Slot::Error].map(Panel::Analyser));
+    tuning.push(Panel::Step);
+    let views = vec![
+        Panel::Map,
+        Panel::Attitude,
+        Panel::Sticks,
+        Panel::Proximity,
+        Panel::Events,
+        Panel::Snapshots,
+        Panel::Details,
+        Panel::Frames,
+    ];
+    vec![
+        ("Views", views),
+        ("Flight", flight),
+        ("Battery", battery),
+        ("Piloting", piloting),
+        ("Sensors", sensors),
+        ("Tuning", tuning),
+    ]
 }
 
 /// A canvas as large as the room it has, painted for its width and its height
@@ -204,5 +315,18 @@ mod tests {
         };
         assert_eq!(across.ticks(), [60.0, 120.0, 180.0]);
         assert_eq!(across.x(across.t(130.0)).round(), 130.0);
+    }
+
+    #[test]
+    fn no_panel_is_twice_in_the_catalog_nor_shares_its_id() {
+        let mut ids: Vec<_> = catalog()
+            .into_iter()
+            .flat_map(|(_, panels)| panels)
+            .map(Panel::id)
+            .collect();
+        let count = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), count);
     }
 }

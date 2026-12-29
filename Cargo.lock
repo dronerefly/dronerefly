@@ -1860,6 +1860,8 @@ dependencies = [
  "dronerefly-model",
  "dronerefly-session",
  "ehttp",
+ "image",
+ "js-sys",
  "nsh-base",
  "nsh-core",
  "nsh-engine",
@@ -1870,7 +1872,9 @@ dependencies = [
  "nsh-testing",
  "pollster 0.4.0",
  "ureq",
+ "wasm-bindgen",
  "wasm-bindgen-futures",
+ "web-sys",
  "web-time",
 ]
 

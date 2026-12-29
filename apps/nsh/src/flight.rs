@@ -5,37 +5,70 @@ use std::rc::Rc;
 
 use dronerefly_flight_display::details::Part;
 use nsh_core::canvas::CanvasTextBaseline;
+use nsh_core::element::input;
 use nsh_core::prelude::*;
 
 use crate::flights::Entry;
-use crate::icons::icon;
-use crate::layout::{Along, Area, FOLDED, Handle, Node, Place, Side, TITLE};
-use crate::look::{self, ACCENT, CONTENT, line};
+use crate::icons::{self, icon};
+use crate::layout::{Along, Area, FOLDED, Handle, Node, Place, Side, TITLE, leaf, row};
+use crate::look::{self, ACCENT, CONTENT, icon_button, line, pressed_icon, small};
 use crate::map::{Map, map, modes};
+use crate::menu::{Dialogs, Row, button, check, menu};
+use crate::panels::analyser::{Analyser, Slot};
+use crate::panels::attitude::attitude;
 use crate::panels::chart::{Hidden, chart, names};
 use crate::panels::details::details;
 use crate::panels::events::events;
+use crate::panels::frames::Frames;
+use crate::panels::proximity::proximity;
+use crate::panels::snapshots::Snapshots;
 use crate::panels::states::states;
-use crate::panels::{Panel, painted};
+use crate::panels::step::Step;
+use crate::panels::sticks::sticks;
+use crate::panels::{Panel, catalog, painted};
 use crate::player::Player;
 use crate::timebar::timebar;
-use crate::views::{Ready, ready};
+use crate::views::ready;
 
 /// How far a title goes before it is a drag, not a press
 const DRAG: f32 = 5.0;
 /// What a line between two panels is grabbed by
 const GRIP: f32 = 9.0;
 
+/// A view of the flight: ready, or the user's own
+#[derive(Clone, PartialEq)]
+struct Kept {
+    id: usize,
+    name: String,
+    icon: &'static str,
+    layout: Node,
+    /// What a view ready goes back to
+    original: Option<Node>,
+}
+
+impl Kept {
+    fn is_changed(&self) -> bool {
+        self.original
+            .as_ref()
+            .is_some_and(|ready| *ready != self.layout)
+    }
+}
+
 /// What an open flight keeps while another one shows
 pub struct Opened {
     pub entry: Rc<Entry>,
     pub player: Rc<Player>,
     map: Rc<Map>,
-    views: Vec<Ready>,
-    /// The panels of each view, as the user left them
-    layouts: Signal<Vec<Node>>,
+    views: Signal<Vec<Kept>>,
+    /// The id of the view shown
     view: Signal<usize>,
+    /// The panel shown alone, over the others of its view
+    alone: Signal<Option<Panel>>,
     hidden: Hidden,
+    step: Step,
+    snapshots: Snapshots,
+    frames: Frames,
+    analysers: Vec<(Slot, Rc<Analyser>)>,
     /// Whether the timeline is the small one
     pub short: Signal<bool>,
     /// The panels the flight has something for
@@ -50,26 +83,37 @@ impl PartialEq for Opened {
 
 impl Opened {
     pub fn new(entry: &Rc<Entry>) -> Rc<Opened> {
-        let player = Player::new(entry.flight.clone());
-        let views = ready(&entry.flight);
-        let all = Area {
-            w: 1000.0,
-            h: 1000.0,
-            ..Area::default()
-        };
-        let mut panels = vec![Panel::Map];
-        for view in &views {
-            let (places, _) = view.layout.places(all, &|_| true);
-            panels.extend(places.iter().map(|place| place.panel));
-        }
-        panels.retain(|panel| panel.is_in(&entry.flight));
+        let flight = &entry.flight;
+        let player = Player::new(flight.clone());
+        let views: Vec<Kept> = ready(flight)
+            .into_iter()
+            .enumerate()
+            .map(|(id, view)| Kept {
+                id,
+                name: view.name.to_owned(),
+                icon: view.icon,
+                original: Some(view.layout.clone()),
+                layout: view.layout,
+            })
+            .collect();
+        let panels = catalog().into_iter().flat_map(|(_, panels)| panels);
+        let panels: Vec<Panel> = panels.filter(|panel| panel.is_in(flight)).collect();
+        let analysers = Slot::ALL
+            .into_iter()
+            .filter(|slot| panels.contains(&Panel::Analyser(*slot)))
+            .map(|slot| (slot, Analyser::new(slot, flight)))
+            .collect();
         Rc::new(Opened {
             entry: entry.clone(),
             map: Map::new(&player),
-            layouts: signal(views.iter().map(|view| view.layout.clone()).collect()),
-            views,
+            views: signal(views),
             view: signal(0),
+            alone: signal(None),
             hidden: signal(Vec::new()),
+            step: Step::new(),
+            snapshots: Snapshots::new(),
+            frames: Frames::new(&player),
+            analysers,
             short: signal(false),
             panels,
             player,
@@ -78,43 +122,166 @@ impl Opened {
 
     /// Shows one of the views, by its place in their bar
     pub fn show(&self, index: usize) {
-        if index < self.views.len() {
-            self.view.set(index);
+        let id = self
+            .views
+            .with_untracked(|views| views.get(index).map(|view| view.id));
+        if let Some(id) = id {
+            self.pick(id);
         }
     }
 
+    fn pick(&self, id: usize) {
+        self.alone.set(None);
+        self.view.set(id);
+    }
+
+    fn shown(&self) -> Option<Kept> {
+        let id = self.view.get();
+        self.views
+            .with(|views| views.iter().find(|view| view.id == id).cloned())
+    }
+
+    fn edit(&self, edit: impl FnOnce(&mut Kept)) {
+        let id = self.view.get_untracked();
+        self.views.update(|views| {
+            if let Some(view) = views.iter_mut().find(|view| view.id == id) {
+                edit(view);
+            }
+        });
+    }
+
     fn change(&self, change: impl FnOnce(&mut Node)) {
-        let view = self.view.get_untracked();
-        self.layouts.update(|layouts| change(&mut layouts[view]));
+        self.edit(|view| change(&mut view.layout));
+    }
+
+    /// Adds a view of the user's own, and shows it
+    fn add(&self, name: String, icon: &'static str, layout: Node) {
+        let id = self
+            .views
+            .with_untracked(|views| views.iter().map(|view| view.id + 1).max().unwrap_or(0));
+        self.views.update(|views| {
+            views.push(Kept {
+                id,
+                name,
+                icon,
+                layout,
+                original: None,
+            });
+        });
+        self.pick(id);
+    }
+
+    fn delete(&self) {
+        let id = self.view.get_untracked();
+        let next = self.views.with_untracked(|views| {
+            let at = views.iter().position(|view| view.id == id)?;
+            let beside = at.checked_sub(1).unwrap_or(at + 1);
+            Some(views.get(beside)?.id)
+        });
+        // The last one stays
+        let Some(next) = next else { return };
+        self.pick(next);
+        self.views
+            .update(|views| views.retain(|view| view.id != id));
+    }
+
+    fn analyser(&self, slot: Slot) -> Option<&Rc<Analyser>> {
+        let known = self.analysers.iter().find(|(other, _)| *other == slot);
+        known.map(|(_, analyser)| analyser)
+    }
+
+    /// The name of a panel, which an analyser changes with its analysis
+    fn title(&self, panel: Panel) -> impl Fn() -> &'static str + Clone + 'static + use<> {
+        let kind = match panel {
+            Panel::Analyser(slot) => self.analyser(slot).map(|analyser| analyser.kind),
+            _ => None,
+        };
+        move || kind.map_or(panel.title(), |kind| kind.get().label())
     }
 }
 
-pub fn flight(tab: &Rc<Opened>) -> View {
+pub fn flight(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
     view()
         .flex_1()
         .min_h(px(0.0))
-        .child(views(tab))
-        .child(panels(tab))
+        .child(views(tab, dialogs))
+        .child(panels(tab, dialogs))
         .child(timebar(&tab.player, tab.short))
 }
 
-fn views(tab: &Rc<Opened>) -> View {
-    let buttons = tab.views.iter().enumerate().map(|(index, ready)| {
-        let (shown, tab) = (tab.view, tab.clone());
-        view()
-            .flex_row()
-            .items_center()
-            .h(px(30.0))
-            .px(px(11.0))
-            .gap(px(7.0))
-            .rounded(px(7.0))
-            .hover(|s| s.bg(look::hover()))
-            .style_when(move || shown.get() == index, |s| s.bg(look::on()))
-            .label(ready.name)
-            .on_press(move || tab.show(index))
-            .child(icon(ready.icon).size(px(15.0)).text_color(look::ink_2()))
-            .child(text(ready.name).font_weight(FontWeight::MEDIUM))
-    });
+fn views(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
+    let (all, of) = (tab.views, tab.clone());
+    let buttons = each(
+        move || all.get(),
+        |view| view.id,
+        move |kept, _| {
+            let (id, icon_of) = kept.with_untracked(|kept| (kept.id, kept.icon));
+            let (shown, tab) = (of.view, of.clone());
+            let name = move || {
+                kept.with(|kept| match kept.is_changed() {
+                    true => SharedString::from(format!("{} *", kept.name)),
+                    false => SharedString::from(kept.name.clone()),
+                })
+            };
+            view()
+                .flex_row()
+                .items_center()
+                .flex_none()
+                .h(px(30.0))
+                .px(px(11.0))
+                .gap(px(7.0))
+                .rounded(px(7.0))
+                .hover(|s| s.bg(look::hover()))
+                .style_when(move || shown.get() == id, |s| s.bg(look::on()))
+                .label(name)
+                .on_press(move || tab.pick(id))
+                .child(icon(icon_of).size(px(15.0)).text_color(look::ink_2()))
+                .child(
+                    text(name)
+                        .font_weight(FontWeight::MEDIUM)
+                        .number_of_lines(1u32),
+                )
+        },
+    );
+    let (new, of, adding) = (tab.clone(), tab.clone(), tab.clone());
+    let own = menu(
+        || "View".to_owned(),
+        "View",
+        false,
+        move || {
+            let Some(shown) = of.shown() else {
+                return Vec::new();
+            };
+            let (renamed, copied, reset, deleted) =
+                (of.clone(), of.clone(), of.clone(), of.clone());
+            let (name, copy) = (shown.name.clone(), shown.clone());
+            let mut rows = vec![
+                Row::choice("Rename", false, move || {
+                    rename(&renamed, &name, dialogs);
+                }),
+                Row::choice("Duplicate", false, move || {
+                    copied.add(
+                        format!("{} copy", copy.name),
+                        copy.icon,
+                        copy.layout.clone(),
+                    );
+                }),
+            ];
+            if shown.is_changed() {
+                rows.push(Row::choice("Reset to the original", false, move || {
+                    reset.edit(|view| {
+                        if let Some(original) = view.original.clone() {
+                            view.layout = original;
+                        }
+                    });
+                }));
+            }
+            if of.views.with(|views| views.len() > 1) {
+                rows.push(Row::choice("Delete", false, move || deleted.delete()));
+            }
+            rows
+        },
+    );
     view()
         .flex_row()
         .items_center()
@@ -124,11 +291,147 @@ fn views(tab: &Rc<Opened>) -> View {
         .gap(px(2.0))
         .border_b_1()
         .border_color(line())
-        .children(buttons)
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .flex_shrink_1()
+                .overflow_hidden()
+                .gap(px(2.0))
+                .child(buttons),
+        )
+        .child(icon_button(icons::ADD, "New view", move || {
+            new.add("New view".to_owned(), icons::OVERVIEW, row(1.0, []));
+            add_panel(&new, dialogs);
+        }))
+        .child(view().flex_1())
+        .child(own)
+        .child(
+            view()
+                .flex_none()
+                .h(px(26.0))
+                .justify_center()
+                .px(px(9.0))
+                .rounded(px(look::RADIUS))
+                .hover(|s| s.bg(look::hover()))
+                .label("Add a panel")
+                .on_press(move || add_panel(&adding, dialogs))
+                .child(small("Add a panel")),
+        )
+}
+
+fn rename(tab: &Rc<Opened>, name: &str, dialogs: Dialogs) {
+    let (tab, name) = (tab.clone(), name.to_owned());
+    dialogs.show("Rename the view", 380.0, move || {
+        let typed = signal(name.clone());
+        let tab = tab.clone();
+        let save = Rc::new(move || {
+            let name = typed.get_untracked().trim().to_owned();
+            if !name.is_empty() {
+                tab.edit(|view| view.name = name);
+            }
+            dialogs.close();
+        });
+        let entered = save.clone();
+        view()
+            .px(px(20.0))
+            .pb(px(18.0))
+            .gap(px(14.0))
+            .child(
+                input()
+                    .value(move || typed.get())
+                    .on_change(move |text: &str| typed.set(text.to_owned()))
+                    .on_submit(move |_: &str| entered())
+                    .auto_focus(true)
+                    .test_id("view-name")
+                    .h(px(32.0))
+                    .px(px(10.0))
+                    .rounded(px(look::RADIUS))
+                    .bg(look::SUNKEN)
+                    .font_family(look::FONT)
+                    .text_size(px(13.0))
+                    .text_color(look::INK),
+            )
+            .child(
+                view()
+                    .flex_row()
+                    .justify_end()
+                    .gap(px(8.0))
+                    .child(button("Cancel", false, move || dialogs.close()))
+                    .child(button("Rename", true, move || save())),
+            )
+    });
+}
+
+/// Every panel there is: those of the view checked, those without data in this flight faint
+fn add_panel(tab: &Rc<Opened>, dialogs: Dialogs) {
+    let tab = tab.clone();
+    dialogs.show("Add a panel", 860.0, move || {
+        let there = tab.shown().map_or(Vec::new(), |view| view.layout.panels());
+        let mut without = 0;
+        let mut columns: [Vec<View>; 3] = Default::default();
+        for (index, (group, panels)) in catalog().into_iter().enumerate() {
+            let rows = panels.into_iter().map(|panel| {
+                let (has, on) = (tab.panels.contains(&panel), there.contains(&panel));
+                without += usize::from(!has);
+                let tab = tab.clone();
+                let row = view()
+                    .flex_row()
+                    .items_center()
+                    .h(px(28.0))
+                    .px(px(10.0))
+                    .rounded(px(look::RADIUS))
+                    .child(text(panel.title()).flex_1().number_of_lines(1u32))
+                    .child(check(on));
+                match has && !on {
+                    true => row
+                        .label(panel.title())
+                        .hover(|s| s.bg(look::hover()))
+                        .on_press(move || {
+                            dialogs.close();
+                            tab.alone.set(None);
+                            tab.change(|layout| *layout = layout.with(panel));
+                        }),
+                    false if has => row,
+                    false => row.opacity(0.42),
+                }
+            });
+            let group = view()
+                .pb(px(12.0))
+                .child(
+                    small(group)
+                        .px(px(10.0))
+                        .py(px(5.0))
+                        .text_color(look::ink_3()),
+                )
+                .children(rows.collect::<Vec<_>>());
+            // Two short ones over each other, then the long ones
+            let column = [0, 1, 1, 0, 2, 2][index];
+            columns[column].push(group);
+        }
+        let foot = match without {
+            0 => String::new(),
+            1 => "1 panel without data in this flight".to_owned(),
+            n => format!("{n} panels without data in this flight"),
+        };
+        view()
+            .flex_shrink_1()
+            .child(scroll().flex_shrink_1().child(
+                view().flex_row().px(px(10.0)).gap(px(8.0)).children(
+                    columns.map(|groups| view().flex_1().min_w(px(0.0)).children(groups)),
+                ),
+            ))
+            .child(
+                small(foot)
+                    .px(px(20.0))
+                    .py(px(10.0))
+                    .text_color(look::ink_3()),
+            )
+    });
 }
 
 /// The panels of the view shown, each at its place
-fn panels(tab: &Rc<Opened>) -> View {
+fn panels(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
     let size = signal((0.0_f32, 0.0_f32));
     // Where a panel being dragged would go
     let drop = signal(None::<Area>);
@@ -140,9 +443,16 @@ fn panels(tab: &Rc<Opened>) -> View {
             h,
             ..Area::default()
         };
-        let layouts = of.layouts.get();
         let has = |panel: Panel| of.panels.contains(&panel);
-        let (mut places, handles) = layouts[of.view.get()].places(whole, &has);
+        let layout = of.shown().map_or(row(1.0, []), |view| view.layout);
+        let alone = of
+            .alone
+            .get()
+            .filter(|panel| layout.panels().contains(panel));
+        let (mut places, handles) = match alone {
+            Some(panel) => leaf(panel, 1.0).places(whole, &has),
+            None => layout.places(whole, &has),
+        };
         // The map stays, without room, in the views without it: it keeps its land and its camera
         if has(Panel::Map) && !places.iter().any(|place| place.panel == Panel::Map) {
             places.push(Place {
@@ -167,7 +477,7 @@ fn panels(tab: &Rc<Opened>) -> View {
         .child(each(
             move || placed.get().0,
             |place| place.panel,
-            move |place, _| panel(&shown, place, placed, drop),
+            move |place, _| panel(&shown, place, placed, drop, dialogs),
         ))
         .child(each(
             move || placed.get().1,
@@ -200,6 +510,7 @@ fn panel(
     place: ReadSignal<Place>,
     placed: Placed,
     drop: Signal<Option<Area>>,
+    dialogs: Dialogs,
 ) -> View {
     let which = place.get_untracked().panel;
     let (folded, upright) = (
@@ -213,6 +524,16 @@ fn panel(
         Panel::Events => events(player).into_element(),
         Panel::Details => details(player, Part::All).into_element(),
         Panel::Batteries => details(player, Part::Batteries).into_element(),
+        Panel::Attitude => attitude(player).into_element(),
+        Panel::Sticks => sticks(player).into_element(),
+        Panel::Proximity => proximity(player).into_element(),
+        Panel::Step => tab.step.panel(player).into_element(),
+        Panel::Snapshots => tab.snapshots.panel(player, dialogs).into_element(),
+        Panel::Frames => tab.frames.panel(player).into_element(),
+        Panel::Analyser(slot) => match tab.analyser(slot) {
+            Some(analyser) => analyser.panel(player).into_element(),
+            None => view().into_element(),
+        },
         Panel::Chart(of) => {
             let times = computed(move || place.get().last);
             chart(of, player, tab.hidden, times).into_element()
@@ -220,9 +541,15 @@ fn panel(
     };
     let aside: Vec<View> = match which {
         Panel::Map => vec![modes(&tab.map)],
+        Panel::Step => tab.step.names(),
+        Panel::Frames => tab.frames.menus(player),
+        Panel::Analyser(slot) => tab
+            .analyser(slot)
+            .map_or(Vec::new(), |analyser| analyser.menus(player)),
         Panel::Chart(of) => names(of, player, tab.hidden),
         _ => Vec::new(),
     };
+    let name = tab.title(which);
     let title = view()
         .flex_row()
         .items_center()
@@ -232,7 +559,7 @@ fn panel(
         .style_when(move || upright.get(), |s| s.hidden())
         .child(grip(tab, which, placed, drop))
         .child(
-            text(which.title())
+            text(move || SharedString::from(name()))
                 .ml(px(14.0))
                 .mr(px(8.0))
                 .flex_none()
@@ -247,6 +574,15 @@ fn panel(
                 .overflow_hidden()
                 .style_when(move || folded.get(), |s| s.hidden())
                 .children(aside),
+        )
+        .child(view().flex_1())
+        .child(
+            view()
+                .flex_row()
+                .flex_none()
+                .pr(px(6.0))
+                .style_when(move || folded.get(), |s| s.hidden())
+                .children(tools(tab, which)),
         );
     let side = view()
         .absolute()
@@ -277,16 +613,45 @@ fn panel(
         .child(side)
 }
 
+/// Shows a panel alone, or takes it out of its view
+fn tools(tab: &Rc<Opened>, which: Panel) -> [AnyElement; 2] {
+    let alone = tab.alone;
+    let is_alone = computed(move || alone.get() == Some(which));
+    let small = |path, name, press: Rc<dyn Fn()>| {
+        pressed_icon(icon(path), name, move || press())
+            .size(px(22.0))
+            .opacity(0.7)
+    };
+    let resize = dynamic(move || {
+        let (path, name) = match is_alone.get() {
+            true => (icons::REDUCE, "Back to the view"),
+            false => (icons::ENLARGE, "Enlarge"),
+        };
+        let to = (!is_alone.get()).then_some(which);
+        small(path, name, Rc::new(move || alone.set(to)))
+    });
+    let tab = tab.clone();
+    let remove = small(
+        icons::CLOSE,
+        "Remove from the view",
+        Rc::new(move || {
+            alone.set(None);
+            tab.change(|layout| *layout = layout.removed(which));
+        }),
+    );
+    [resize, remove.into_element()]
+}
+
 /// Under a title: a press folds the panel, a drag takes it beside another
 fn grip(tab: &Rc<Opened>, which: Panel, placed: Placed, drop: Signal<Option<Area>>) -> View {
     let target = Rc::new(Cell::new(None::<(Panel, Side)>));
     let dragged = Rc::new(Cell::new(false));
     let (aimed, moved, let_go) = (target.clone(), dragged.clone(), tab.clone());
-    let folded = tab.clone();
+    let (folded, name) = (tab.clone(), tab.title(which));
     view()
         .absolute()
         .inset_0()
-        .label(which.title())
+        .label(move || SharedString::from(name()))
         .hover(|s| s.bg(look::hover()))
         .on_press(move || folded.change(|layout| layout.toggle_fold(which)))
         .claim_touches(TouchClaim::on_move())

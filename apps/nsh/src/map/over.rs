@@ -532,7 +532,7 @@ fn attitude(player: &Rc<Player>) -> View {
 }
 
 /// Where home is from the aircraft, in radians clockwise from the north; none too near to tell
-fn home(player: &Player, t: f64) -> Option<f32> {
+pub fn home(player: &Player, t: f64) -> Option<f32> {
     let summary = &player.flight.summary;
     let [lat, lon] = summary.home_position.or(summary.takeoff_position)?;
     let (from_lat, from_lon) = (

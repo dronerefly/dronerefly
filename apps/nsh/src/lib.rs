@@ -1,6 +1,8 @@
 //! DroneRefly on NSH: the flights, and each on the map and in its charts, played.
 
 mod app;
+#[cfg(target_arch = "wasm32")]
+mod decoder;
 mod flight;
 mod flights;
 mod icons;
@@ -8,12 +10,14 @@ mod layout;
 mod list;
 mod look;
 mod map;
+mod menu;
 mod overview;
 mod panels;
 mod player;
 mod tiles;
 mod timebar;
 mod views;
+mod work;
 
 use nsh_core::prelude::*;
 

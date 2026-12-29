@@ -6,6 +6,8 @@ use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use dronerefly_map::platform::{Failure, Fetching, Platform, Work};
+#[cfg(target_arch = "wasm32")]
+use dronerefly_map::{geo::TileId, platform::Decoding, raster::Raster};
 
 /// Asks for a frame of the map: rung from any thread, heard on the engine's
 #[derive(Default)]
@@ -69,6 +71,11 @@ impl Platform for Host {
 
     fn wake(&self, after: Duration) {
         self.0.ring(after);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn decode(&self, raster: Raster, id: TileId, bytes: Vec<u8>) -> Decoding {
+        Box::pin(crate::decoder::decoded(raster, id, bytes))
     }
 }
 

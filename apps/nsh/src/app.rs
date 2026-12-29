@@ -12,6 +12,7 @@ use crate::flights::{self, Entry};
 use crate::icons::{self, icon, logo};
 use crate::list::{self, list, mark};
 use crate::look::{self, CHROME, CONTENT, FONT, INK, icon_button, line};
+use crate::menu::Dialogs;
 use crate::overview::overview;
 
 const BAR: f32 = 40.0;
@@ -27,6 +28,7 @@ pub struct Tabs {
     /// The flight shown; none for the overview
     pub shown: Signal<Option<usize>>,
     list: Signal<bool>,
+    dialogs: Dialogs,
     owner: Owner,
 }
 
@@ -88,6 +90,7 @@ pub fn App() -> impl IntoElement {
         open: signal(Vec::new()),
         shown: signal(None),
         list: signal(true),
+        dialogs: Dialogs::new(),
         owner: Owner::current(),
     });
     if let Some(first) = tabs.flights.first().cloned() {
@@ -113,7 +116,7 @@ fn attributes() -> WindowAttributes {
 fn content(tabs: &Rc<Tabs>) -> View {
     keys(tabs);
     let open = tabs.open;
-    let (shown, listed) = (tabs.shown, tabs.list);
+    let (shown, listed, dialogs) = (tabs.shown, tabs.list, tabs.dialogs);
     view()
         .flex_1()
         .bg(CONTENT)
@@ -146,18 +149,24 @@ fn content(tabs: &Rc<Tabs>) -> View {
                             move |tab, _| {
                                 let tab = tab.get_untracked();
                                 let id = tab.entry.id;
-                                flight(&tab)
+                                flight(&tab, dialogs)
                                     .style_when(move || shown.get() != Some(id), |s| s.hidden())
                             },
                         )),
                 ),
         )
+        .child(dialogs.layer())
 }
 
 fn keys(tabs: &Rc<Tabs>) {
     let on = |key: &str, act: fn(&Tabs)| {
         let tabs = tabs.clone();
-        on_key(key, move |_| act(&tabs));
+        on_key(key, move |_| {
+            // Not to the flight under it
+            if !tabs.dialogs.is_open() {
+                act(&tabs);
+            }
+        });
     };
     fn with(tabs: &Tabs, act: impl Fn(&Rc<Opened>)) {
         if let Some(tab) = tabs.current() {
@@ -186,9 +195,13 @@ fn keys(tabs: &Rc<Tabs>) {
     for index in 0..9 {
         let tabs = tabs.clone();
         on_key(&(index + 1).to_string(), move |_| {
-            with(&tabs, |tab| tab.show(index));
+            if !tabs.dialogs.is_open() {
+                with(&tabs, |tab| tab.show(index));
+            }
         });
     }
+    let dialogs = tabs.dialogs;
+    on_key("escape", move |_| dialogs.close());
 }
 
 fn bar(tabs: &Rc<Tabs>) -> View {
@@ -334,6 +347,46 @@ mod tests {
         app.wait_for("Video started").unwrap();
         app.press("Events").unwrap();
         app.wait_for_gone("Video started", WAIT).unwrap();
+    }
+
+    #[test]
+    fn a_panel_is_added_to_a_view_and_removed() {
+        let mut app = open();
+        app.press("label:Path").unwrap();
+        app.wait_for("label:Distance").unwrap();
+        app.press("label:Add a panel").unwrap();
+        app.press("label:Voltage").unwrap();
+        app.wait_for("Path *").unwrap();
+        app.wait_for("id:voltage").unwrap();
+        app.press("label:View").unwrap();
+        app.press("label:Reset to the original").unwrap();
+        app.wait_for_gone("id:voltage", WAIT).unwrap();
+    }
+
+    #[test]
+    fn a_view_of_ones_own_is_made_named_and_deleted() {
+        let mut app = open();
+        app.press("label:New view").unwrap();
+        app.press("label:Sticks").unwrap();
+        app.wait_for("id:remote").unwrap();
+        app.press("label:View").unwrap();
+        app.press("label:Rename").unwrap();
+        app.type_text("id:view-name", " two").unwrap();
+        app.press("label:Rename").unwrap();
+        app.wait_for("New view two").unwrap();
+        app.press("label:View").unwrap();
+        app.press("label:Delete").unwrap();
+        app.wait_for_gone("New view two", WAIT).unwrap();
+    }
+
+    #[test]
+    fn the_table_shows_the_records() {
+        let mut app = open();
+        app.press("label:Data").unwrap();
+        app.wait_for("id:frames").unwrap();
+        app.wait_for("Time").unwrap();
+        app.press("label:Rows").unwrap();
+        app.press("label:1 Hz").unwrap();
     }
 
     #[test]

@@ -12,6 +12,7 @@ use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
 use nsh_core::canvas::{LineCap, LineJoin};
 use nsh_core::prelude::*;
 
+use super::plot::legend;
 use super::{Across, UNITS, moves_time, painted, rect, segment};
 use crate::look::{self, ACCENT, CANVAS_MONO, CONTENT, ERROR, WARNING, line};
 use crate::player::Player;
@@ -108,34 +109,20 @@ pub fn names(chart: Chart, player: &Rc<Player>, hidden: Hidden) -> Vec<View> {
                 value_text(of.chart, &of.lines[index], channels, UNITS, t)
             });
             let off = move || hidden.with(|hidden| hidden.contains(&key));
-            view()
-                .flex_row()
-                .flex_none()
-                .items_center()
-                .gap(px(5.0))
-                .h(px(22.0))
-                .px(px(5.0))
-                .rounded(px(look::RADIUS))
-                .hover(|s| s.bg(look::hover()))
-                .style_when(off, |s| s.opacity(0.45))
-                .label(line.name.clone())
-                .on_press(move || {
+            legend(
+                line.name.clone(),
+                Drawn::color(&line),
+                move || SharedString::from(value.get()),
+                off,
+                move || {
                     hidden.update(|hidden| match hidden.iter().position(|k| *k == key) {
                         Some(at) => {
                             hidden.remove(at);
                         }
                         None => hidden.push(key),
                     });
-                })
-                .child(
-                    view()
-                        .w(px(9.0))
-                        .h(px(2.0))
-                        .rounded(px(1.0))
-                        .bg(Drawn::color(&line)),
-                )
-                .child(look::small(line.name.clone()))
-                .child(look::mono(move || value.get()))
+                },
+            )
         })
         .collect()
 }
@@ -158,7 +145,7 @@ pub fn chart(chart: Chart, player: &Rc<Player>, hidden: Hidden, times: Memo<bool
 }
 
 /// Round values between two, about `most` of them
-fn round(low: f64, high: f64, most: f64) -> Vec<f64> {
+pub fn round(low: f64, high: f64, most: f64) -> Vec<f64> {
     let rough = (high - low) / most.max(1.0);
     if !(rough.is_finite() && rough > 0.0) {
         return Vec::new();

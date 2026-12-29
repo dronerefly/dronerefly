@@ -18,6 +18,7 @@ use web_time::Instant;
 
 pub use self::display::modes;
 use self::over::Over;
+pub use self::over::home;
 use self::renderer::{MapRenderer, Shown};
 use self::scene::{Camera, Choices, PathShown, Scene};
 use crate::player::Player;
