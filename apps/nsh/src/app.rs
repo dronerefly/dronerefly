@@ -17,7 +17,7 @@ use nsh_core::prelude::*;
 
 use crate::acts::{self, Acts};
 use crate::export::{self, Exporting};
-use crate::flight::{Opened, flight};
+use crate::flight::{Opened, Say, flight};
 use crate::flights::{Entry, waiting};
 use crate::held::{NO_KEYS, told};
 use crate::icons::{self, icon, logo};
@@ -456,6 +456,8 @@ fn attributes() -> WindowAttributes {
 fn content(tabs: &Rc<Tabs>) -> View {
     keys(tabs);
     let noted = tabs.clone();
+    let of = tabs.clone();
+    let say: Say = Rc::new(move |says, more| of.opening.say(says, more));
     let open = tabs.open;
     let (shown, listed, dialogs) = (tabs.shown, tabs.list, tabs.dialogs);
     opening::receive(view(), tabs)
@@ -491,11 +493,8 @@ fn content(tabs: &Rc<Tabs>) -> View {
                             move |tab, _| {
                                 let tab = tab.get_untracked();
                                 let id = tab.entry.id;
-                                {
-                                    let written = written(&noted, id);
-                                    flight(&tab, dialogs, written)
-                                }
-                                .style_when(move || shown.get() != Some(id), |s| s.hidden())
+                                flight(&tab, dialogs, written(&noted, id), say.clone())
+                                    .style_when(move || shown.get() != Some(id), |s| s.hidden())
                             },
                         )),
                 ),
@@ -944,23 +943,29 @@ mod tests {
         let title = "id:events >> label:Events >> nth=0";
         app.drag(title, point(px(-300.0), px(60.0)), DragOptions::default())
             .unwrap();
-        app.wait_for("Flight *").unwrap();
+        app.right_click("id:view >> nth=0").unwrap();
+        app.wait_for("label:Reset to the original").unwrap();
+        app.press_key("escape").unwrap();
         app.wait_for("Video started").unwrap();
     }
 
     #[test]
-    fn a_panel_is_added_to_a_view_and_removed() {
+    fn the_panels_of_a_view_ready_move_but_neither_come_nor_go() {
         let mut app = open();
-        app.press("label:Path").unwrap();
-        app.wait_for("label:Distance").unwrap();
-        app.right_click("label:Path").unwrap();
-        app.press("label:Add a panel").unwrap();
-        app.press("label:Voltage").unwrap();
-        app.wait_for("Path *").unwrap();
-        app.wait_for("id:voltage").unwrap();
-        app.right_click("label:Path *").unwrap();
+        app.wait_for("Video started").unwrap();
+        app.wait_for_gone("label:Remove from the view", WAIT)
+            .unwrap();
+        app.right_click("id:view >> nth=0").unwrap();
+        app.wait_for("label:Duplicate to customize").unwrap();
+        for not in ["Add a panel", "Rename", "Delete", "Reset to the original"] {
+            app.wait_for_gone(&format!("label:{not}"), WAIT).unwrap();
+        }
+        app.press_key("escape").unwrap();
+        app.press("id:events >> label:Events >> nth=0").unwrap();
+        app.wait_for_gone("Video started", WAIT).unwrap();
+        app.right_click("id:view >> nth=0").unwrap();
         app.press("label:Reset to the original").unwrap();
-        app.wait_for_gone("id:voltage", WAIT).unwrap();
+        app.wait_for("Video started").unwrap();
     }
 
     #[test]
@@ -975,26 +980,70 @@ mod tests {
         app.wait_for("id:remote").unwrap();
         app.wait_for("label:Mine").unwrap();
         app.wait_for_gone("This view is empty.", WAIT).unwrap();
+        app.press("label:Remove from the view").unwrap();
+        app.wait_for("This view is empty.").unwrap();
         app.right_click("label:Mine").unwrap();
         app.press("label:Delete").unwrap();
         app.wait_for_gone("label:Mine", WAIT).unwrap();
+        app.press("label:Undo").unwrap();
+        app.wait_for("label:Mine").unwrap();
+        app.wait_for("This view is empty.").unwrap();
     }
 
     #[test]
-    fn a_view_dragged_changes_place_and_a_right_click_shows_it() {
+    fn only_the_views_of_ones_own_change_place_after_those_ready() {
         let mut app = open();
+        app.wait_for("id:view >> nth=5 >> text:Data").unwrap();
+        for name in ["One", "Two"] {
+            app.press("label:New view").unwrap();
+            app.type_text("id:in-place", name).unwrap();
+            app.press_key("enter").unwrap();
+            app.wait_for(&format!("label:{name}")).unwrap();
+        }
+        app.wait_for("id:view >> nth=7 >> text:Two").unwrap();
+        let far = |app: &mut Headless, name: &str, by: f32| {
+            let by = point(px(by), px(0.0));
+            app.drag(&format!("label:{name}"), by, DragOptions::default())
+                .unwrap();
+        };
+        far(&mut app, "Two", -600.0);
+        app.wait_for("id:view >> nth=6 >> text:Two").unwrap();
+        far(&mut app, "Path", 300.0);
         app.wait_for("id:view >> nth=1 >> text:Path").unwrap();
-        app.drag(
-            "label:Path",
-            point(px(130.0), px(0.0)),
-            DragOptions::default(),
-        )
-        .unwrap();
-        app.wait_for("id:view >> nth=2 >> text:Path").unwrap();
-        // Dragged, it isn't pressed
-        app.wait_for("Flight states").unwrap();
+        // A right click shows the view it is on
         app.right_click("label:Path").unwrap();
         app.wait_for("label:Distance").unwrap();
+    }
+
+    #[test]
+    fn the_views_are_kept_for_every_flight_of_the_kind() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v11_spark.txt", "v11_mavic2.txt"]);
+        app.wait_for("2 flights added").unwrap();
+        open_row(&mut app, "v11_spark");
+        app.wait_for("id:events").unwrap();
+        app.press("id:events >> label:Events >> nth=0").unwrap();
+        app.right_click("id:view >> nth=0").unwrap();
+        app.press("label:Duplicate to customize").unwrap();
+        app.type_text("id:in-place", "Mine").unwrap();
+        app.press_key("enter").unwrap();
+        app.wait_for("label:Mine").unwrap();
+        app.press("id:map >> label:Remove from the view").unwrap();
+        drop(app);
+
+        let mut app = start(Some(data.path()));
+        app.wait_for("2 flights").unwrap();
+        open_row(&mut app, "v11_mavic2");
+        app.wait_for("id:map").unwrap();
+        app.right_click("id:view >> nth=0").unwrap();
+        app.wait_for("label:Reset to the original").unwrap();
+        app.press_key("escape").unwrap();
+        app.press("label:Mine").unwrap();
+        app.wait_for("id:events").unwrap();
+        app.right_click("label:Mine").unwrap();
+        app.wait_for("label:Rename").unwrap();
     }
 
     #[test]

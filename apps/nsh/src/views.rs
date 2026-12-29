@@ -1,12 +1,86 @@
-//! The views ready for a flight, each a question about it: its panels, side by side.
+//! The views of a flight: those ready, each a question about it, then the user's own. Each kind of
+//! flight has a set of its own, the same for all its flights.
+
+use std::collections::BTreeMap;
 
 use dronerefly_flight_display::Chart;
 use dronerefly_model::{Angle, Flight, LogKind};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::icons;
 use crate::layout::{Node, column, folded, leaf, row};
 use crate::panels::Panel::{self, Batteries, Details, Events, Map};
 use crate::panels::analyser::Slot;
+
+/// What tells a view from the others
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Which {
+    Ready(&'static str),
+    Own(u32),
+}
+
+impl Which {
+    pub fn is_own(self) -> bool {
+        matches!(self, Which::Own(_))
+    }
+
+    /// What the display of its map is kept under
+    pub fn key(self) -> String {
+        match self {
+            Which::Ready(name) => name.to_owned(),
+            Which::Own(id) => format!("own/{id}"),
+        }
+    }
+}
+
+/// A view of the user's own
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Own {
+    /// No other view has it, whatever its kind of flight
+    pub id: u32,
+    pub name: String,
+    pub layout: Node,
+}
+
+/// What the user made of the views of a kind of flight
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Arranged {
+    /// The views ready whose panels were pulled or moved, by name
+    ready: BTreeMap<String, Node>,
+    pub own: Vec<Own>,
+}
+
+impl Arranged {
+    /// The panels of a view ready, where the user put them
+    pub fn layout(&self, ready: &Ready) -> Node {
+        let ids = |layout: &Node| {
+            let mut ids: Vec<_> = layout.panels().into_iter().map(Panel::id).collect();
+            ids.sort_unstable();
+            ids
+        };
+        // Kept by a version where it had other panels, it starts again
+        let arranged = self.ready.get(ready.name);
+        let arranged = arranged.filter(|layout| ids(layout) == ids(&ready.layout));
+        arranged.unwrap_or(&ready.layout).clone()
+    }
+
+    pub fn arrange(&mut self, ready: &Ready, layout: Node) {
+        if layout == ready.layout {
+            self.ready.remove(ready.name);
+        } else {
+            self.ready.insert(ready.name.to_owned(), layout);
+        }
+    }
+}
+
+pub type Arrangements = BTreeMap<LogKind, Arranged>;
+
+/// Those kept, or none when they can't be read: the other settings are still good
+pub fn read_arrangements<'de, D: Deserializer<'de>>(from: D) -> Result<Arrangements, D::Error> {
+    let kept = serde_json::Value::deserialize(from)?;
+    Ok(serde_json::from_value(kept).unwrap_or_default())
+}
 
 #[derive(Clone, PartialEq)]
 pub struct Ready {
@@ -260,6 +334,33 @@ fn about(name: &str, flight: &Flight) -> bool {
 mod tests {
     use super::*;
     use crate::layout::Area;
+
+    #[test]
+    fn a_view_ready_is_kept_as_arranged_while_it_has_the_same_panels() {
+        let view = main();
+        let mut arranged = Arranged::default();
+        let moved = view.layout.moved(Events, Map, crate::layout::Side::Left);
+        arranged.arrange(&view, moved.clone());
+        let json = serde_json::to_string(&arranged).unwrap();
+        let mut arranged: Arranged = serde_json::from_str(&json).unwrap();
+        assert!(arranged.layout(&view) == moved);
+
+        let mut newer = main();
+        newer.layout = newer.layout.with(Batteries);
+        assert!(arranged.layout(&newer) == newer.layout);
+
+        arranged.arrange(&view, view.layout.clone());
+        assert!(arranged == Arranged::default());
+    }
+
+    #[test]
+    fn the_panels_of_every_view_are_found_by_their_ids() {
+        for view in [camera(), autopilot(), fpv(), other()].concat() {
+            for panel in view.layout.panels() {
+                assert_eq!(Panel::from_id(panel.id()), Some(panel), "{}", view.name);
+            }
+        }
+    }
 
     #[test]
     fn every_view_of_every_example_has_panels_and_none_twice() {

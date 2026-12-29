@@ -253,9 +253,6 @@ impl Display {
     }
 }
 
-/// What starts the key of a view of the user's own, which lasts as long as the app
-pub const OWN: &str = "own/";
-
 /// What the map of the view shown has, apart from those of the other views
 #[derive(Clone, Copy)]
 pub struct Displayed {

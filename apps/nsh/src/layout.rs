@@ -1,6 +1,8 @@
 //! How the panels of a view share its room: a tree of rows and columns, which the user pulls and
 //! rearranges.
 
+use serde::{Deserialize, Serialize};
+
 use crate::panels::Panel;
 
 /// Between two panels
@@ -20,7 +22,8 @@ pub enum Along {
     Column,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Written", into = "Written")]
 pub enum Node {
     Leaf {
         panel: Panel,
@@ -32,6 +35,89 @@ pub enum Node {
         weight: f32,
         nodes: Vec<Node>,
     },
+}
+
+/// A node as it is kept: its panels by their ids
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Written {
+    Panel {
+        panel: String,
+        weight: f32,
+        #[serde(default)]
+        folded: bool,
+    },
+    Row {
+        row: Vec<Written>,
+        weight: f32,
+    },
+    Column {
+        column: Vec<Written>,
+        weight: f32,
+    },
+}
+
+impl From<Node> for Written {
+    fn from(node: Node) -> Written {
+        match node {
+            Node::Leaf {
+                panel,
+                weight,
+                folded,
+            } => Written::Panel {
+                panel: panel.id().to_owned(),
+                weight,
+                folded,
+            },
+            Node::Split {
+                along,
+                weight,
+                nodes,
+            } => {
+                let nodes = nodes.into_iter().map(Written::from).collect();
+                match along {
+                    Along::Row => Written::Row { row: nodes, weight },
+                    Along::Column => Written::Column {
+                        column: nodes,
+                        weight,
+                    },
+                }
+            }
+        }
+    }
+}
+
+impl Written {
+    /// None without a panel this version knows
+    fn read(self) -> Option<Node> {
+        let (along, weight, nodes) = match self {
+            Written::Panel {
+                panel,
+                weight,
+                folded,
+            } => {
+                return Some(Node::Leaf {
+                    panel: Panel::from_id(&panel)?,
+                    weight,
+                    folded,
+                });
+            }
+            Written::Row { row, weight } => (Along::Row, weight, row),
+            Written::Column { column, weight } => (Along::Column, weight, column),
+        };
+        let nodes: Vec<Node> = nodes.into_iter().filter_map(Written::read).collect();
+        (!nodes.is_empty()).then_some(Node::Split {
+            along,
+            weight,
+            nodes,
+        })
+    }
+}
+
+impl From<Written> for Node {
+    fn from(written: Written) -> Node {
+        written.read().unwrap_or_else(|| row(1.0, []))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -508,6 +594,21 @@ fn cut(area: Area, along: Along, at: f32, size: f32) -> Area {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_layout_is_kept_without_the_panels_unknown() {
+        let mut layout = flight();
+        layout.toggle_fold(Panel::Events);
+        let json = serde_json::to_string(&layout).unwrap();
+        assert_eq!(serde_json::from_str::<Node>(&json).unwrap(), layout);
+        let without: Node = serde_json::from_str(&json.replace("events", "to come")).unwrap();
+        assert_eq!(
+            without.panels(),
+            [Panel::Map, Panel::States, Panel::Details]
+        );
+        let nothing: Node = serde_json::from_str(r#"{"panel":"to come","weight":1}"#).unwrap();
+        assert!(nothing.panels().is_empty());
+    }
 
     const WHOLE: Area = Area {
         x: 0.0,

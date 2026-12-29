@@ -77,6 +77,7 @@ pub const MOTORS: &str = "M8 9.200a1.200 1.200 0 1 0 0-2.400 1.200 1.200 0 0 0 0
 pub const UNFOLD: &str = "M2.500 3.500h11v9h-11ZM2.500 10.500h11M6 8 8 6.200 10 8";
 pub const UP: &str = "M4.5 9.5L8 6l3.5 3.5";
 pub const VIDEO: &str = "M2.5 4.5h7.5v7h-7.5zM10 7l3.5-2v6L10 9";
+pub const VIEW: &str = "M2.500 3h11v10h-11ZM8.500 3v10M8.500 8h5";
 pub const WARNING: &str = "M8 2.8L14 13H2zM8 6.8v3M8 11.4v.01";
 
 /// The mark of DroneRefly, in the color of the text around it

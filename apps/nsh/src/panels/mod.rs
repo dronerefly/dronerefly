@@ -80,6 +80,11 @@ impl Panel {
         }
     }
 
+    pub fn from_id(id: &str) -> Option<Panel> {
+        let mut panels = catalog().into_iter().flat_map(|(_, panels)| panels);
+        panels.find(|panel| panel.id() == id)
+    }
+
     /// Whether the flight has something to show in it
     pub fn is_in(self, flight: &Flight) -> bool {
         match self {

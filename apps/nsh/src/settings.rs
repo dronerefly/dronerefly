@@ -11,8 +11,9 @@ use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
 use serde::{Deserialize, Serialize};
 
-use crate::map::{Display, OWN};
+use crate::map::Display;
 use crate::slide::WIDTH;
+use crate::views::{Arrangements, read_arrangements};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListWidth(pub u16);
@@ -93,6 +94,8 @@ struct Kept {
     hide_serials: HideSerials,
     map: MapLook,
     displays: BTreeMap<String, Display>,
+    #[serde(deserialize_with = "read_arrangements")]
+    views: Arrangements,
     timeline: Timeline,
     list_width: ListWidth,
     no_images: bool,
@@ -108,6 +111,8 @@ pub struct Settings {
     pub map: Signal<MapLook>,
     /// What the map of each view shows, once it was changed
     pub displays: Signal<BTreeMap<String, Display>>,
+    /// What the user made of the views
+    pub views: Signal<Arrangements>,
     pub timeline: Signal<Timeline>,
     /// How wide the list is, in points
     pub list_width: Signal<ListWidth>,
@@ -126,6 +131,7 @@ impl Default for Settings {
             hide_serials: signal(kept.hide_serials),
             map: signal(kept.map),
             displays: signal(kept.displays),
+            views: signal(kept.views),
             timeline: signal(kept.timeline),
             list_width: signal(kept.list_width),
             no_images: signal(kept.no_images),
@@ -161,6 +167,7 @@ pub fn keep() {
         hide_serials,
         map,
         displays,
+        views,
         timeline,
         list_width,
         no_images,
@@ -180,10 +187,8 @@ pub fn keep() {
             sticks: sticks.get(),
             hide_serials: hide_serials.get(),
             map: map.get(),
-            displays: displays.with(|displays| {
-                let ready = displays.iter().filter(|(view, _)| !view.starts_with(OWN));
-                ready.map(|(view, of)| (view.clone(), of.clone())).collect()
-            }),
+            displays: displays.get(),
+            views: views.get(),
             timeline: timeline.get(),
             list_width: list_width.get(),
             no_images: no_images.get(),
@@ -210,5 +215,9 @@ mod tests {
         assert!(!kept.map.globe && kept.map.shadows && kept.hide_serials.0);
         let json = serde_json::to_string(&kept).unwrap();
         assert_eq!(serde_json::from_str::<Kept>(&json).unwrap(), kept);
+        // Nor do views that can't be read take the rest with them
+        let kept: Kept =
+            serde_json::from_str(r#"{"units":"ft-kmh","views":{"balloon":3}}"#).unwrap();
+        assert!(kept.units.name() == "ft-kmh" && kept.views.is_empty());
     }
 }

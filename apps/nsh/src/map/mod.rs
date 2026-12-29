@@ -23,7 +23,7 @@ pub use self::display::button as display_button;
 pub use self::over::home;
 use self::renderer::{MapRenderer, Shown};
 use self::scene::{Camera, Choices, Drawing, Place, Scene};
-pub use self::shown::{Display, Displayed, OWN};
+pub use self::shown::{Display, Displayed};
 use self::traffic::Spotted;
 use crate::player::Player;
 use crate::settings::settings;

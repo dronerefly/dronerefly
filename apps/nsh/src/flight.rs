@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use dronerefly_flight_display::details::Part;
-use dronerefly_model::Flight;
+use dronerefly_model::{Flight, LogKind};
 use nsh_core::canvas::CanvasTextBaseline;
 use nsh_core::prelude::*;
 
@@ -15,8 +15,9 @@ use crate::in_place::in_place;
 use crate::info::Written;
 use crate::layout::{Along, Area, FOLDED, Handle, Node, Place, Side, TITLE, leaf, row};
 use crate::look::{self, ACCENT, CONTENT, Clicked, icon_button, line, pressed_icon, small};
-use crate::map::{Displayed, Map, OWN, display_button, map};
+use crate::map::{Displayed, Map, display_button, map};
 use crate::menu::{Dialogs, Row, button, check, menu_at};
+use crate::opening::More;
 use crate::panels::analyser::{Analyser, Slot};
 use crate::panels::attitude::attitude;
 use crate::panels::chart::{Hidden, chart, names};
@@ -32,38 +33,33 @@ use crate::panels::thrust::thrust;
 use crate::panels::{Panel, catalog, painted};
 use crate::player::Player;
 use crate::reorder::{self, DRAG, Reorder};
-use crate::settings::{hides_serials, units};
+use crate::settings::{hides_serials, settings, units};
 use crate::timebar::timebar;
-use crate::views::ready;
+use crate::views::{Arranged, Own, Ready, Which, ready};
 
 /// How far a title is dragged before its panel moves: as far as a press may go and still be one
 /// What a line between two panels is grabbed by
 const GRIP: f32 = 9.0;
 
-/// A view of the flight: ready, or the user's own
+/// A view of the flight, as the user arranged it
 #[derive(Clone, PartialEq)]
 struct Kept {
-    id: usize,
+    id: Which,
     name: String,
     icon: &'static str,
     layout: Node,
-    /// What the display of its map is kept under
-    key: String,
-    /// What a view ready goes back to
-    original: Option<Node>,
+    /// A view ready whose panels were moved
+    is_changed: bool,
 }
 
 impl Kept {
     fn has_map(&self) -> bool {
         self.layout.panels().contains(&Panel::Map)
     }
-
-    fn is_changed(&self) -> bool {
-        self.original
-            .as_ref()
-            .is_some_and(|ready| *ready != self.layout)
-    }
 }
+
+/// Tells the user something, in a notice
+pub type Say = Rc<dyn Fn(String, More)>;
 
 /// What an open flight keeps while another one shows
 pub struct Opened {
@@ -72,11 +68,15 @@ pub struct Opened {
     pub title: Signal<SharedString>,
     pub player: Rc<Player>,
     map: Rc<Map>,
-    views: Signal<Vec<Kept>>,
-    /// The id of the view shown
-    view: Signal<usize>,
+    /// Its views are those of its kind
+    kind: LogKind,
+    ready: Rc<Vec<Ready>>,
+    /// Those ready, then the user's own
+    views: Memo<Vec<Kept>>,
+    /// The view shown
+    view: Signal<Which>,
     /// The view whose name is typed in its tab
-    renaming: Signal<Option<usize>>,
+    renaming: Signal<Option<Which>>,
     /// The panel shown alone, over the others of its view
     alone: Signal<Option<Panel>>,
     hidden: Hidden,
@@ -107,20 +107,19 @@ impl Opened {
                 player.set_ground(ground);
             }
         });
-        let views: Vec<Kept> = ready(flight)
-            .into_iter()
-            .enumerate()
-            .map(|(id, view)| Kept {
-                id,
-                name: view.name.to_owned(),
-                icon: view.icon,
-                key: view.name.to_owned(),
-                original: Some(view.layout.clone()),
-                layout: view.layout,
+        let kind = LogKind::of(&flight.meta);
+        let ready = Rc::new(ready(flight));
+        let (all, of) = (settings().views, ready.clone());
+        let views = computed(move || {
+            all.with(|all| match all.get(&kind) {
+                Some(arranged) => views_of(&of, arranged),
+                None => views_of(&of, &Arranged::default()),
             })
-            .collect();
-        let mapped = views.iter().find(|view| view.has_map());
-        let first = mapped.map_or(String::new(), |view| view.key.clone());
+        });
+        let first = views.with_untracked(|views| {
+            let mapped = views.iter().find(|view| view.has_map());
+            mapped.map_or(String::new(), |view| view.id.key())
+        });
         let panels = catalog().into_iter().flat_map(|(_, panels)| panels);
         let panels: Vec<Panel> = panels.filter(|panel| panel.is_in(flight)).collect();
         let analysers = Slot::ALL
@@ -132,8 +131,10 @@ impl Opened {
             title: signal(entry.title.clone()),
             entry: entry.clone(),
             map: Map::new(&player, first),
-            views: signal(views),
-            view: signal(0),
+            view: signal(Which::Ready(ready.first().map_or("", |view| view.name))),
+            kind,
+            ready,
+            views,
             renaming: signal(None),
             alone: signal(None),
             hidden: signal(Vec::new()),
@@ -153,13 +154,13 @@ impl Opened {
         self.player.let_go();
     }
 
-    /// Shows the view of the same name as another flight does, if there is one
+    /// Shows the same view as another flight does, if there is one
     pub fn show_as(&self, other: &Opened) {
         let Some(shown) = untracked(|| other.shown()) else {
             return;
         };
         let same = self.views.with_untracked(|views| {
-            let same = views.iter().find(|view| view.key == shown.key);
+            let same = views.iter().find(|view| view.id == shown.id);
             same.map(|view| view.id)
         });
         if let Some(id) = same {
@@ -177,67 +178,127 @@ impl Opened {
         }
     }
 
-    fn pick(&self, id: usize) {
+    fn pick(&self, id: Which) {
         self.alone.set(None);
         self.view.set(id);
     }
 
+    /// The first one when it was deleted from another flight
     fn shown(&self) -> Option<Kept> {
         let id = self.view.get();
-        self.views
-            .with(|views| views.iter().find(|view| view.id == id).cloned())
+        self.views.with(|views| {
+            let shown = views.iter().find(|view| view.id == id);
+            shown.or(views.first()).cloned()
+        })
     }
 
-    fn edit(&self, id: usize, edit: impl FnOnce(&mut Kept)) {
-        self.views.update(|views| {
-            if let Some(view) = views.iter_mut().find(|view| view.id == id) {
-                edit(view);
+    fn arrange(&self, change: impl FnOnce(&mut Arranged)) {
+        let kind = self.kind;
+        settings()
+            .views
+            .update(|all| change(all.entry(kind).or_default()));
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Node)) {
+        let Some(shown) = untracked(|| self.shown()) else {
+            return;
+        };
+        let mut layout = shown.layout.clone();
+        change(&mut layout);
+        if layout == shown.layout {
+            return;
+        }
+        self.arrange(|arranged| match shown.id {
+            Which::Ready(name) => {
+                if let Some(ready) = self.ready.iter().find(|ready| ready.name == name) {
+                    arranged.arrange(ready, layout);
+                }
+            }
+            Which::Own(id) => {
+                if let Some(own) = arranged.own.iter_mut().find(|own| own.id == id) {
+                    own.layout = layout;
+                }
             }
         });
     }
 
-    fn change(&self, change: impl FnOnce(&mut Node)) {
-        self.edit(self.view.get_untracked(), |view| change(&mut view.layout));
+    /// Puts the panels of a view ready back where they were
+    fn reset(&self, name: &str) {
+        if let Some(ready) = self.ready.iter().find(|ready| ready.name == name) {
+            self.arrange(|arranged| arranged.arrange(ready, ready.layout.clone()));
+        }
     }
 
     /// Adds a view of the user's own, shows it and asks for its name; its map shows what the one
-    /// of the view of the key `like` does
-    fn add(&self, name: &str, icon: &'static str, layout: Node, like: Option<&str>) {
-        let (id, name) = self.views.with_untracked(|views| {
-            let id = views.iter().map(|view| view.id + 1).max().unwrap_or(0);
+    /// of the view `like` does
+    fn add(&self, name: &str, layout: Node, like: Option<Which>) {
+        let name = self.views.with_untracked(|views| {
             let names: Vec<&str> = views.iter().map(|view| view.name.as_str()).collect();
-            (id, apart(name, &names))
+            apart(name, &names)
         });
-        let key = format!("{OWN}{}/{id}", self.entry.id);
+        let id = settings().views.with_untracked(|all| {
+            let own = all.values().flat_map(|arranged| &arranged.own);
+            own.map(|own| own.id + 1).max().unwrap_or(0)
+        });
+        let which = Which::Own(id);
         if let Some(like) = like {
-            Displayed::copy(like, &key);
+            Displayed::copy(&like.key(), &which.key());
         }
-        self.views.update(|views| {
-            views.push(Kept {
-                key,
-                id,
-                name,
-                icon,
-                layout,
-                original: None,
-            });
-        });
-        self.pick(id);
-        self.renaming.set(Some(id));
+        self.arrange(|arranged| arranged.own.push(Own { id, name, layout }));
+        self.pick(which);
+        self.renaming.set(Some(which));
     }
 
-    fn delete(&self) {
-        let id = self.view.get_untracked();
-        let next = self.views.with_untracked(|views| {
-            let at = views.iter().position(|view| view.id == id)?;
-            let beside = at.checked_sub(1).unwrap_or(at + 1);
-            Some(views.get(beside)?.id)
+    fn rename(&self, id: Which, name: String) {
+        self.arrange(|arranged| {
+            let own = arranged.own.iter_mut();
+            if let Some(own) = own.into_iter().find(|own| Which::Own(own.id) == id) {
+                own.name = name;
+            }
         });
-        // The last one stays
-        let Some(next) = next else { return };
-        self.pick(next);
-        self.views
-            .update(|views| views.retain(|view| view.id != id));
+    }
+
+    /// Deletes a view of the user's own, and gives what takes it back
+    fn delete(self: &Rc<Self>, id: u32) -> Option<(String, Rc<dyn Fn()>)> {
+        let which = Which::Own(id);
+        let beside = self.views.with_untracked(|views| {
+            let at = views.iter().position(|view| view.id == which)?;
+            Some(views.get(at.checked_sub(1)?)?.id)
+        });
+        let mut taken = None;
+        self.arrange(|arranged| {
+            if let Some(at) = arranged.own.iter().position(|own| own.id == id) {
+                taken = Some((at, arranged.own.remove(at)));
+            }
+        });
+        let (at, own) = taken?;
+        let mut display = None;
+        settings()
+            .displays
+            .update(|displays| display = displays.remove(&which.key()));
+        if let Some(beside) = beside {
+            self.pick(beside);
+        }
+        let (name, tab) = (own.name.clone(), Rc::downgrade(self));
+        let kind = self.kind;
+        let back = move || {
+            settings().views.update(|all| {
+                let all = &mut all.entry(kind).or_default().own;
+                if all.iter().all(|other| other.id != id) {
+                    all.insert(at.min(all.len()), own.clone());
+                }
+            });
+            if let Some(display) = display.clone() {
+                settings()
+                    .displays
+                    .update(|displays| _ = displays.insert(which.key(), display));
+            }
+            // Unless its flight is closed
+            if let Some(tab) = tab.upgrade() {
+                tab.pick(which);
+            }
+        };
+        Some((name, Rc::new(back)))
     }
 
     fn analyser(&self, slot: Slot) -> Option<&Rc<Analyser>> {
@@ -255,6 +316,28 @@ impl Opened {
     }
 }
 
+/// The views of a flight that has these ready
+fn views_of(ready: &[Ready], arranged: &Arranged) -> Vec<Kept> {
+    let ready = ready.iter().map(|ready| {
+        let layout = arranged.layout(ready);
+        Kept {
+            id: Which::Ready(ready.name),
+            name: ready.name.to_owned(),
+            icon: ready.icon,
+            is_changed: layout != ready.layout,
+            layout,
+        }
+    });
+    let own = arranged.own.iter().map(|own| Kept {
+        id: Which::Own(own.id),
+        name: own.name.clone(),
+        icon: icons::VIEW,
+        layout: own.layout.clone(),
+        is_changed: false,
+    });
+    ready.chain(own).collect()
+}
+
 /// A name, with a number after it when it is taken
 fn apart(name: &str, taken: &[&str]) -> String {
     let numbered = (2..).map(|n| format!("{name} {n}"));
@@ -265,89 +348,118 @@ fn apart(name: &str, taken: &[&str]) -> String {
 }
 
 /// An open flight, with what is written about it in its details
-pub fn flight(tab: &Rc<Opened>, dialogs: Dialogs, written: Written) -> View {
+pub fn flight(tab: &Rc<Opened>, dialogs: Dialogs, written: Written, say: Say) -> View {
     view()
         .flex_1()
         .min_h(px(0.0))
-        .child(views(tab, dialogs))
+        .child(views(tab, dialogs, say))
         .child(panels(tab, dialogs, written))
         .child(timebar(&tab.player))
 }
 
-fn views(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
-    let (all, of) = (tab.views, tab.clone());
+fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
+    let (all, of, moved) = (tab.views, tab.clone(), tab.clone());
+    let own = move |own: bool| {
+        let some = |all: &Vec<Kept>| {
+            all.iter()
+                .filter(|view| view.id.is_own() == own)
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        all.with(some)
+    };
     // The view whose menu is open, and where
-    let asked = signal(None::<(usize, Point<Points>)>);
+    let asked = signal(None::<(Which, Point<Points>)>);
     let order = Reorder::new(
-        move || all.with_untracked(|all| all.iter().map(|view| view.id).collect()),
+        move || untracked(|| own(true).iter().map(|view| view.id).collect()),
         move |which, before| {
-            all.update(|all| reorder::take(all, |view| view.id, &which, before.as_ref()));
+            moved.arrange(|arranged| {
+                let id = |own: &Own| Which::Own(own.id);
+                reorder::take(&mut arranged.own, id, &which, before.as_ref());
+            });
         },
     );
     let mark = order.mark();
-    let buttons = each(
-        move || all.get(),
+    let on = tab.clone();
+    let shown = computed(move || on.shown().map(|view| view.id));
+    let button = Rc::new(move |kept: ReadSignal<Kept>| {
+        let (id, icon_of) = kept.with_untracked(|kept| (kept.id, kept.icon));
+        let (tab, on) = (of.clone(), of.clone());
+        let (renaming, renamed) = (of.renaming, of.clone());
+        let name = move || kept.with(|kept| SharedString::from(kept.name.clone()));
+        // What the menu does is seen: it is on the view shown
+        let ask = Rc::new(move |at| {
+            on.pick(id);
+            asked.set(Some((id, at)));
+        });
+        let held = ask.clone();
+        let button = view()
+            .flex_row()
+            .items_center()
+            .flex_none()
+            .h(px(30.0))
+            .px(px(11.0))
+            .gap(px(7.0))
+            .rounded(px(7.0))
+            .hover(|s| s.bg(look::hover()))
+            .style_when(move || shown.get() == Some(id), |s| s.bg(look::on()))
+            .test_id("view")
+            .label(name)
+            .on_click(move |press: &PressEvent| match press.clicks {
+                2 if id.is_own() => renaming.set(Some(id)),
+                _ => tab.pick(id),
+            })
+            .on_context_menu(move |event: &ContextMenuEvent| ask(event.page_position))
+            .on_long_press(move |press: &PressEvent| held(press.page_position))
+            .child(icon(icon_of).size(px(15.0)).text_color(look::ink_2()))
+            .child(dynamic(move || match renaming.get() {
+                Some(which) if which == id => {
+                    let renamed = renamed.clone();
+                    let now = kept.with_untracked(|kept| kept.name.clone());
+                    in_place(&now, move |name| {
+                        // A name was typed, not taken off
+                        if let Some(name) = name.filter(|name| !name.is_empty()) {
+                            renamed.rename(id, name);
+                        }
+                        if renaming.get_untracked() == Some(id) {
+                            renaming.set(None);
+                        }
+                    })
+                    .w(px(130.0))
+                    .h(px(22.0))
+                    .into_element()
+                }
+                _ => text(name)
+                    .font_weight(FontWeight::MEDIUM)
+                    .number_of_lines(1u32)
+                    .into_element(),
+            }));
+        match id {
+            Which::Ready(_) => button,
+            Which::Own(_) => order.tab(id, button),
+        }
+    });
+    let drawn = button.clone();
+    let ready = each(
+        move || own(false),
         |view| view.id,
-        move |kept, _| {
-            let (id, icon_of) = kept.with_untracked(|kept| (kept.id, kept.icon));
-            let (shown, tab, on) = (of.view, of.clone(), of.clone());
-            let (renaming, renamed) = (of.renaming, of.clone());
-            let name = move || {
-                kept.with(|kept| match kept.is_changed() {
-                    true => SharedString::from(format!("{} *", kept.name)),
-                    false => SharedString::from(kept.name.clone()),
-                })
-            };
-            // What the menu does is seen: it is on the view shown
-            let ask = Rc::new(move |at| {
-                on.pick(id);
-                asked.set(Some((id, at)));
-            });
-            let held = ask.clone();
-            let button = view()
-                .flex_row()
-                .items_center()
-                .flex_none()
-                .h(px(30.0))
-                .px(px(11.0))
-                .gap(px(7.0))
-                .rounded(px(7.0))
-                .hover(|s| s.bg(look::hover()))
-                .style_when(move || shown.get() == id, |s| s.bg(look::on()))
-                .test_id("view")
-                .label(name)
-                .on_click(move |press: &PressEvent| match press.clicks {
-                    2 => renaming.set(Some(id)),
-                    _ => tab.pick(id),
-                })
-                .on_context_menu(move |event: &ContextMenuEvent| ask(event.page_position))
-                .on_long_press(move |press: &PressEvent| held(press.page_position))
-                .child(icon(icon_of).size(px(15.0)).text_color(look::ink_2()))
-                .child(dynamic(move || match renaming.get() {
-                    Some(which) if which == id => {
-                        let renamed = renamed.clone();
-                        let now = kept.with_untracked(|kept| kept.name.clone());
-                        in_place(&now, move |name| {
-                            // A name was typed, not taken off
-                            if let Some(name) = name.filter(|name| !name.is_empty()) {
-                                renamed.edit(id, |view| view.name = name);
-                            }
-                            if renaming.get_untracked() == Some(id) {
-                                renaming.set(None);
-                            }
-                        })
-                        .w(px(130.0))
-                        .h(px(22.0))
-                        .into_element()
-                    }
-                    _ => text(name)
-                        .font_weight(FontWeight::MEDIUM)
-                        .number_of_lines(1u32)
-                        .into_element(),
-                }));
-            order.tab(id, button)
-        },
+        move |kept, _| drawn(kept),
     );
+    let owned = each(
+        move || own(true),
+        |view| view.id,
+        move |kept, _| button(kept),
+    );
+    let has_own = computed(move || !own(true).is_empty());
+    // Between the views ready and the user's own
+    let between = when(has_own, || {
+        view()
+            .flex_none()
+            .w(px(1.0))
+            .h(px(18.0))
+            .mx(px(8.0))
+            .bg(look::line())
+    });
     let (new, acted) = (tab.clone(), tab.clone());
     view()
         .flex_row()
@@ -365,55 +477,55 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs) -> View {
                 .flex_shrink_1()
                 .overflow_hidden()
                 .gap(px(2.0))
-                .child(buttons)
+                .child(ready)
+                .child(between)
+                .child(owned)
                 .child(mark),
         )
         .child(icon_button(icons::ADD, "New view", move || {
-            new.add("New view", icons::OVERVIEW, row(1.0, []), None);
+            new.add("New view", row(1.0, []), None);
         }))
-        .child(menu_at(asked, move |_| view_rows(&acted, dialogs)))
+        .child(menu_at(asked, move |_| view_rows(&acted, dialogs, &say)))
 }
 
 /// What can be done with the view shown
-fn view_rows(tab: &Rc<Opened>, dialogs: Dialogs) -> Vec<Row> {
+fn view_rows(tab: &Rc<Opened>, dialogs: Dialogs, say: &Say) -> Vec<Row> {
     let Some(shown) = tab.shown() else {
         return Vec::new();
     };
-    let (adding, renamed, copied) = (tab.clone(), tab.clone(), tab.clone());
-    let (reset, deleted) = (tab.clone(), tab.clone());
-    let (id, copy) = (shown.id, shown.clone());
-    let mut rows = vec![
-        Row::act(icons::ADD, "Add a panel", "", move || {
-            add_panel(&adding, dialogs)
-        }),
-        Row::Line,
-        Row::act(icons::PENCIL, "Rename", "", move || {
-            renamed.renaming.set(Some(id))
-        }),
-        Row::act(icons::COPY, "Duplicate", "", move || {
-            copied.add(&copy.name, copy.icon, copy.layout.clone(), Some(&copy.key));
-        }),
-    ];
-    if shown.is_changed() {
-        rows.push(Row::act(
-            icons::RESET,
-            "Reset to the original",
-            "",
-            move || {
-                reset.edit(id, |view| {
-                    if let Some(original) = view.original.clone() {
-                        view.layout = original;
+    let (of, id) = (tab.clone(), shown.id);
+    let copy = move || of.add(&shown.name, shown.layout.clone(), Some(id));
+    let of = tab.clone();
+    match id {
+        Which::Ready(name) => {
+            let mut rows = vec![Row::act(icons::COPY, "Duplicate to customize", "", copy)];
+            if shown.is_changed {
+                rows.push(Row::act(
+                    icons::RESET,
+                    "Reset to the original",
+                    "",
+                    move || of.reset(name),
+                ));
+            }
+            rows
+        }
+        Which::Own(own) => {
+            let (adding, renaming, say) = (tab.clone(), tab.renaming, say.clone());
+            vec![
+                Row::act(icons::ADD, "Add a panel", "", move || {
+                    add_panel(&adding, dialogs)
+                }),
+                Row::Line,
+                Row::act(icons::PENCIL, "Rename", "", move || renaming.set(Some(id))),
+                Row::act(icons::COPY, "Duplicate", "", copy),
+                Row::act(icons::TRASH, "Delete", "", move || {
+                    if let Some((name, back)) = of.delete(own) {
+                        say(format!("{name} deleted"), More::Act("Undo", back));
                     }
-                });
-            },
-        ));
+                }),
+            ]
+        }
     }
-    if tab.views.with(|views| views.len() > 1) {
-        rows.push(Row::act(icons::TRASH, "Delete", "", move || {
-            deleted.delete()
-        }));
-    }
-    rows
 }
 
 /// Every panel there is: those of the view checked, those without data in this flight faint
@@ -487,7 +599,7 @@ fn add_panel(tab: &Rc<Opened>, dialogs: Dialogs) {
 fn panels(tab: &Rc<Opened>, dialogs: Dialogs, written: Written) -> View {
     // Each view has a map of its own to the eye: they share the land
     let of = tab.clone();
-    let mapped = computed(move || of.shown().filter(Kept::has_map).map(|view| view.key));
+    let mapped = computed(move || of.shown().filter(Kept::has_map).map(|view| view.id.key()));
     let map = tab.map.clone();
     effect(move || {
         if let Some(view) = mapped.get() {
@@ -534,12 +646,14 @@ fn panels(tab: &Rc<Opened>, dialogs: Dialogs, written: Written) -> View {
     let (of, adding) = (tab.clone(), tab.clone());
     // Why there is nothing to see
     let nothing = computed(move || {
-        let panels = of.shown()?.layout.panels();
-        match panels.iter().any(|panel| of.panels.contains(panel)) {
+        let shown = of.shown()?;
+        let panels = shown.layout.panels();
+        let says = match panels.iter().any(|panel| of.panels.contains(panel)) {
             true => None,
             false if panels.is_empty() => Some("This view is empty."),
             false => Some("None of these panels has data in this flight."),
-        }
+        };
+        says.map(|says| (says, shown.id.is_own()))
     });
     view()
         .flex_1()
@@ -559,7 +673,7 @@ fn panels(tab: &Rc<Opened>, dialogs: Dialogs, written: Written) -> View {
         .child(dynamic(move || {
             let adding = adding.clone();
             let add = button("Add a panel", true, move || add_panel(&adding, dialogs));
-            nothing.get().map(|says| {
+            nothing.get().map(|(says, own)| {
                 view()
                     .absolute()
                     .inset_0()
@@ -567,7 +681,7 @@ fn panels(tab: &Rc<Opened>, dialogs: Dialogs, written: Written) -> View {
                     .justify_center()
                     .gap(px(12.0))
                     .child(text(says).text_color(look::ink_2()))
-                    .child(add)
+                    .when(own, |v| v.child(add))
             })
         }))
         .child(
@@ -744,14 +858,20 @@ fn tools(tab: &Rc<Opened>, which: Panel) -> [AnyElement; 2] {
         small(path, name, Rc::new(move || alone.set(to)))
     });
     let tab = tab.clone();
-    let remove = small(
-        icons::CLOSE,
-        "Remove from the view",
-        Rc::new(move || {
-            alone.set(None);
-            tab.change(|layout| *layout = layout.removed(which));
-        }),
-    );
+    let of = tab.clone();
+    let own = computed(move || of.shown().is_some_and(|view| view.id.is_own()));
+    // The views ready keep their panels
+    let remove = when(own, move || {
+        let tab = tab.clone();
+        small(
+            icons::CLOSE,
+            "Remove from the view",
+            Rc::new(move || {
+                alone.set(None);
+                tab.change(|layout| *layout = layout.removed(which));
+            }),
+        )
+    });
     [resize, remove.into_element()]
 }
 
