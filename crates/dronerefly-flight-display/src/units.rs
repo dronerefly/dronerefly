@@ -9,52 +9,108 @@ const MPH_PER_METER_PER_SECOND: f64 = 2.236_94;
 const KMH_PER_METER_PER_SECOND: f64 = 3.6;
 const METERS_PER_MILE: f64 = 1_609.344;
 
-/// Named as in the commands; the names of the first saved states are read too
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum Units {
-    /// Meters, meters per second
+/// What heights and distances are shown in, with the temperatures of who uses it
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Length {
     #[default]
-    #[serde(rename = "metric", alias = "Metric")]
-    Metric,
-    /// Meters, kilometers per hour
-    #[serde(rename = "kmh", alias = "MetricKmh")]
-    MetricKmh,
-    /// Feet, miles per hour, degrees Fahrenheit
-    #[serde(rename = "imperial", alias = "Imperial")]
-    Imperial,
+    Meters,
+    /// And degrees Fahrenheit
+    Feet,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Speed {
+    #[default]
+    MetersPerSecond,
+    KilometersPerHour,
+    MilesPerHour,
+}
+
+/// Kept by their name: see [`Units::name`]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "&'static str")]
+pub struct Units {
+    pub length: Length,
+    pub speed: Speed,
 }
 
 impl Units {
-    pub const ALL: [Units; 3] = [Units::Metric, Units::MetricKmh, Units::Imperial];
+    /// Meters, meters per second
+    pub const METRIC: Units = Units {
+        length: Length::Meters,
+        speed: Speed::MetersPerSecond,
+    };
+    /// Meters, kilometers per hour
+    pub const METRIC_KMH: Units = Units {
+        length: Length::Meters,
+        speed: Speed::KilometersPerHour,
+    };
+    /// Feet, miles per hour, degrees Fahrenheit
+    pub const IMPERIAL: Units = Units {
+        length: Length::Feet,
+        speed: Speed::MilesPerHour,
+    };
+
+    /// Those that go together
+    pub const ALL: [Units; 3] = [Units::METRIC, Units::METRIC_KMH, Units::IMPERIAL];
 
     pub fn label(self) -> &'static str {
-        match self {
-            Units::Metric => "Metric, m/s",
-            Units::MetricKmh => "Metric, km/h",
-            Units::Imperial => "Imperial",
+        match (self.length, self.speed) {
+            (Length::Meters, Speed::MetersPerSecond) => "Metric, m/s",
+            (Length::Meters, Speed::KilometersPerHour) => "Metric, km/h",
+            (Length::Meters, Speed::MilesPerHour) => "Metric, mph",
+            (Length::Feet, Speed::MetersPerSecond) => "Imperial, m/s",
+            (Length::Feet, Speed::KilometersPerHour) => "Imperial, km/h",
+            (Length::Feet, Speed::MilesPerHour) => "Imperial",
         }
+    }
+
+    /// As in the commands and in what is kept
+    pub fn name(self) -> &'static str {
+        match (self.length, self.speed) {
+            (Length::Meters, Speed::MetersPerSecond) => "metric",
+            (Length::Meters, Speed::KilometersPerHour) => "kmh",
+            (Length::Meters, Speed::MilesPerHour) => "m-mph",
+            (Length::Feet, Speed::MetersPerSecond) => "ft-ms",
+            (Length::Feet, Speed::KilometersPerHour) => "ft-kmh",
+            (Length::Feet, Speed::MilesPerHour) => "imperial",
+        }
+    }
+
+    /// From [`Units::name`]
+    pub fn from_name(name: &str) -> Option<Units> {
+        let lengths = [Length::Meters, Length::Feet];
+        let speeds = [
+            Speed::MetersPerSecond,
+            Speed::KilometersPerHour,
+            Speed::MilesPerHour,
+        ];
+        let mut all = lengths
+            .into_iter()
+            .flat_map(|length| speeds.map(|speed| Units { length, speed }));
+        all.find(|units| units.name() == name)
     }
 
     /// A value stored in its SI unit, in the unit shown
     pub fn convert(self, quantity: Quantity, value: f64) -> f64 {
-        match (self, quantity) {
-            (Units::Imperial, Quantity::Length) => value * FEET_PER_METER,
-            (Units::Imperial, Quantity::Speed) => value * MPH_PER_METER_PER_SECOND,
-            (Units::Imperial, Quantity::Temperature) => value * 9.0 / 5.0 + 32.0,
-            (Units::MetricKmh, Quantity::Speed) => value * KMH_PER_METER_PER_SECOND,
-            (_, Quantity::Ratio) => value * 100.0,
+        match (quantity, self.length, self.speed) {
+            (Quantity::Length, Length::Feet, _) => value * FEET_PER_METER,
+            (Quantity::Temperature, Length::Feet, _) => value * 9.0 / 5.0 + 32.0,
+            (Quantity::Speed, _, Speed::KilometersPerHour) => value * KMH_PER_METER_PER_SECOND,
+            (Quantity::Speed, _, Speed::MilesPerHour) => value * MPH_PER_METER_PER_SECOND,
+            (Quantity::Ratio, ..) => value * 100.0,
             _ => value,
         }
     }
 
     /// The unit a quantity is shown in
     pub fn unit(self, quantity: Quantity) -> &'static str {
-        match (self, quantity) {
-            (Units::Imperial, Quantity::Length) => "ft",
-            (Units::Imperial, Quantity::Speed) => "mph",
-            (Units::Imperial, Quantity::Temperature) => "°F",
-            (Units::MetricKmh, Quantity::Speed) => "km/h",
-            (_, Quantity::Ratio) => Quantity::Percent.unit(),
+        match (quantity, self.length, self.speed) {
+            (Quantity::Length, Length::Feet, _) => "ft",
+            (Quantity::Temperature, Length::Feet, _) => "°F",
+            (Quantity::Speed, _, Speed::KilometersPerHour) => "km/h",
+            (Quantity::Speed, _, Speed::MilesPerHour) => "mph",
+            (Quantity::Ratio, ..) => Quantity::Percent.unit(),
             _ => quantity.unit(),
         }
     }
@@ -71,20 +127,31 @@ impl Units {
 
     /// A long distance, in kilometers or miles, and its unit
     pub fn distance(self, meters: f64) -> (f64, &'static str) {
-        match self {
-            Units::Imperial => (meters / METERS_PER_MILE, "mi"),
-            Units::Metric | Units::MetricKmh => (meters / 1000.0, "km"),
+        match self.length {
+            Length::Feet => (meters / METERS_PER_MILE, "mi"),
+            Length::Meters => (meters / 1000.0, "km"),
         }
     }
+}
 
-    /// From the name given at launch, for screenshots: metric, kmh or imperial
-    pub fn from_name(name: &str) -> Option<Units> {
-        match name {
-            "metric" => Some(Units::Metric),
-            "kmh" => Some(Units::MetricKmh),
-            "imperial" => Some(Units::Imperial),
-            _ => None,
-        }
+impl From<Units> for &'static str {
+    fn from(units: Units) -> &'static str {
+        units.name()
+    }
+}
+
+impl TryFrom<String> for Units {
+    type Error = String;
+
+    fn try_from(name: String) -> Result<Units, String> {
+        // Those of the first saved states
+        let name = match name.as_str() {
+            "Metric" => "metric",
+            "MetricKmh" => "kmh",
+            "Imperial" => "imperial",
+            name => name,
+        };
+        Units::from_name(name).ok_or_else(|| format!("unknown units: {name}"))
     }
 }
 
@@ -94,15 +161,32 @@ mod tests {
 
     #[test]
     fn values_are_converted_from_si() {
-        let feet = Units::Imperial.convert(Quantity::Length, 100.0);
+        let feet = Units::IMPERIAL.convert(Quantity::Length, 100.0);
         assert!((feet - 328.084).abs() < 1e-6);
-        let kmh = Units::MetricKmh.convert(Quantity::Speed, 10.0);
+        let kmh = Units::METRIC_KMH.convert(Quantity::Speed, 10.0);
         assert!((kmh - 36.0).abs() < 1e-9);
-        assert_eq!(Units::Imperial.convert(Quantity::Temperature, 100.0), 212.0);
-        assert_eq!(Units::Imperial.convert(Quantity::Percent, 50.0), 50.0);
-        assert_eq!(Units::Metric.convert(Quantity::Ratio, -0.5), -50.0);
-        assert_eq!(Units::Metric.unit(Quantity::Ratio), "%");
-        assert_eq!(Units::Metric.unit(Quantity::Speed), "m/s");
-        assert_eq!(Units::Imperial.distance(1609.344), (1.0, "mi"));
+        assert_eq!(Units::IMPERIAL.convert(Quantity::Temperature, 100.0), 212.0);
+        assert_eq!(Units::IMPERIAL.convert(Quantity::Percent, 50.0), 50.0);
+        assert_eq!(Units::METRIC.convert(Quantity::Ratio, -0.5), -50.0);
+        assert_eq!(Units::METRIC.unit(Quantity::Ratio), "%");
+        assert_eq!(Units::METRIC.unit(Quantity::Speed), "m/s");
+        assert_eq!(Units::IMPERIAL.distance(1609.344), (1.0, "mi"));
+    }
+
+    #[test]
+    fn a_speed_goes_with_any_length_and_is_kept_by_its_name() {
+        let units = Units {
+            length: Length::Feet,
+            speed: Speed::KilometersPerHour,
+        };
+        assert_eq!(units.unit(Quantity::Length), "ft");
+        assert_eq!(units.unit(Quantity::Speed), "km/h");
+        let kept = serde_json::to_string(&units).unwrap();
+        assert_eq!(kept, r#""ft-kmh""#);
+        assert_eq!(serde_json::from_str::<Units>(&kept).unwrap(), units);
+        for units in Units::ALL {
+            assert_eq!(Units::from_name(units.name()), Some(units));
+        }
+        assert!(serde_json::from_str::<Units>(r#""furlongs""#).is_err());
     }
 }

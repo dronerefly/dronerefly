@@ -480,14 +480,14 @@ mod tests {
 
     #[test]
     fn the_legend_writes_a_value_in_the_units_shown() {
-        assert_eq!(ColorBy::Height.text(72.4, Units::Metric), "72 m");
-        assert_eq!(ColorBy::Height.text(72.4, Units::Imperial), "238 ft");
-        assert_eq!(ColorBy::Speed.text(10.0, Units::MetricKmh), "36 km/h");
-        assert_eq!(ColorBy::Distance.text(0.0, Units::Metric), "0 km");
-        assert_eq!(ColorBy::Distance.text(3980.0, Units::Metric), "4.0 km");
-        assert_eq!(ColorBy::Signal.text(86.0, Units::Metric), "86%");
-        assert_eq!(ColorBy::Satellites.text(15.0, Units::Metric), "15");
-        assert_eq!(ColorBy::Time.text(760.0, Units::Metric), "12:40");
+        assert_eq!(ColorBy::Height.text(72.4, Units::METRIC), "72 m");
+        assert_eq!(ColorBy::Height.text(72.4, Units::IMPERIAL), "238 ft");
+        assert_eq!(ColorBy::Speed.text(10.0, Units::METRIC_KMH), "36 km/h");
+        assert_eq!(ColorBy::Distance.text(0.0, Units::METRIC), "0 km");
+        assert_eq!(ColorBy::Distance.text(3980.0, Units::METRIC), "4.0 km");
+        assert_eq!(ColorBy::Signal.text(86.0, Units::METRIC), "86%");
+        assert_eq!(ColorBy::Satellites.text(15.0, Units::METRIC), "15");
+        assert_eq!(ColorBy::Time.text(760.0, Units::METRIC), "12:40");
     }
 
     #[test]

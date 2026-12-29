@@ -23,7 +23,7 @@ use nsh_core::prelude::*;
 use self::analyser::Slot;
 
 /// Until they can be chosen
-pub const UNITS: Units = Units::Metric;
+pub const UNITS: Units = Units::METRIC;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Panel {

@@ -424,7 +424,7 @@ mod tests {
     fn what_was_chosen_comes_back() {
         let state = State {
             theme: Theme::Light,
-            units: Units::Imperial,
+            units: Units::IMPERIAL,
             map_camera: MapCamera::Follow,
             map_buildings: false,
             map_basemap: Basemap::Map,
@@ -449,7 +449,7 @@ mod tests {
         assert_eq!(json(&content(state.clone()).state()), json(&state));
         // What is missing is the default
         let state: State = serde_json::from_str(r#"{"units": "imperial"}"#).unwrap();
-        assert_eq!(state.units, Units::Imperial);
+        assert_eq!(state.units, Units::IMPERIAL);
         assert!(state.workspaces.is_none() && state.hints);
     }
 

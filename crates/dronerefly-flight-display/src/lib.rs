@@ -22,4 +22,4 @@ pub mod window;
 pub use chart::{Chart, ChartOptions, LineSpec, LineStyle, Tone, ValueRange, Zone};
 pub use curves::Curves;
 pub use hue::{Hue, Shade};
-pub use units::Units;
+pub use units::{Length, Speed, Units};

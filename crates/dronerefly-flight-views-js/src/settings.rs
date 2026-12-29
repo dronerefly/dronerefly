@@ -187,7 +187,7 @@ pub fn defaults() -> Value {
     let settings = Settings {
         theme: Theme::System,
         colors: Colors::default(),
-        units: Units::Metric,
+        units: Units::METRIC,
         tiles: Tiles {
             imagery: tiles.imagery.as_ref().map(Server::of),
             vector: tiles.vector.as_ref().map(Server::of),

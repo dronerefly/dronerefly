@@ -1203,7 +1203,7 @@ mod tests {
             ]),
             ..ChartOptions::default()
         };
-        let lines = traces(Chart::Lines, &options, false, channels, Units::Metric);
+        let lines = traces(Chart::Lines, &options, false, channels, Units::METRIC);
         let scales: Vec<(bool, bool)> = lines.iter().map(|t| (t.drawn, t.right)).collect();
         // Meters on the left, percent on the right, the speed only named, the other height on
         // the left: a channel this flight hasn't is left out
@@ -1218,7 +1218,7 @@ mod tests {
             &ChartOptions::default(),
             false,
             channels,
-            Units::Metric,
+            Units::METRIC,
         );
         assert_eq!(own.len(), SPEED.len());
     }
@@ -1302,16 +1302,16 @@ mod tests {
             let lines = traces(chart, &ChartOptions::default(), false, channels, units);
             chart.scale(&flight, &lines, units, 150.0)
         };
-        assert_eq!(scale(Chart::FlightTime, Units::Metric), Some((0.0, 660.0)));
-        let (low, high) = scale(Chart::CellImbalance, Units::Metric).unwrap();
+        assert_eq!(scale(Chart::FlightTime, Units::METRIC), Some((0.0, 660.0)));
+        let (low, high) = scale(Chart::CellImbalance, Units::METRIC).unwrap();
         assert!(low == 0.0 && (0.31..0.34).contains(&high), "{high}");
         assert_eq!(
-            scale(Chart::YawResponse, Units::Metric),
+            scale(Chart::YawResponse, Units::METRIC),
             Some((-150.0, 150.0))
         );
-        let feet = scale(Chart::Obstacles, Units::Imperial).unwrap().1;
+        let feet = scale(Chart::Obstacles, Units::IMPERIAL).unwrap().1;
         assert!((feet - 49.2126).abs() < 1e-3);
-        assert_eq!(scale(Chart::Height, Units::Metric), None);
+        assert_eq!(scale(Chart::Height, Units::METRIC), None);
     }
 
     #[test]
@@ -1321,7 +1321,7 @@ mod tests {
             (battery(BatteryChannel::CriticalThreshold), [10.0; 3]),
         ]);
         let zones = |chart: Chart, highest: f64| {
-            let zones = chart.zones(&flight, Units::Metric, || highest, 9.0);
+            let zones = chart.zones(&flight, Units::METRIC, || highest, 9.0);
             let told = zones.iter().map(|zone| (zone.from, zone.to, zone.tone));
             told.collect::<Vec<_>>()
         };

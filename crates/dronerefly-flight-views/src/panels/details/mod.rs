@@ -38,7 +38,7 @@ pub fn ui(ui: &mut Ui, channels: Channels, units: Units, hide_serials: bool, par
         std::ptr::from_ref(flight) as usize,
         flight.streams().len(),
         channels.ground.is_some(),
-        std::mem::discriminant(&units),
+        units.name(),
         ui.visuals().dark_mode,
         hide_serials,
     ));

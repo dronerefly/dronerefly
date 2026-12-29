@@ -64,7 +64,7 @@ pub fn draw(
         ..Default::default()
     };
     let look = Look {
-        units: Units::Metric,
+        units: Units::METRIC,
         hide_serials: false,
     };
     let mut actions = Vec::new();
@@ -770,7 +770,7 @@ fn the_player_has_the_flights_of_the_library_and_a_way_back() {
     settle(&mut libraries);
 
     let look = Look {
-        units: Units::Metric,
+        units: Units::METRIC,
         hide_serials: false,
     };
     let frame = |libraries: &mut Libraries, events| {
@@ -923,7 +923,7 @@ fn the_ways_to_add_a_library_are_in_a_menu_of_the_menu() {
             ..Default::default()
         };
         let look = Look {
-            units: Units::Metric,
+            units: Units::METRIC,
             hide_serials: false,
         };
         let mut actions = Vec::new();
@@ -1188,7 +1188,7 @@ fn the_list_stays_where_it_is_when_it_folds() {
     let logs = ["v8_mavicpro.txt", "v11_spark.txt", "v8_phantom3.txt"];
     let (_folder, mut libraries) = with(&ctx, &logs);
     let look = Look {
-        units: Units::Metric,
+        units: Units::METRIC,
         hide_serials: false,
     };
     // Too low for them all
