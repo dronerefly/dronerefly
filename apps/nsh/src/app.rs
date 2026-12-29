@@ -649,7 +649,7 @@ mod tests {
     use std::time::Duration;
 
     use nsh_engine::{EngineConfig, Root};
-    use nsh_testing::Headless;
+    use nsh_testing::{DragOptions, Headless};
 
     use super::*;
 
@@ -721,6 +721,27 @@ mod tests {
         app.wait_for("Video started").unwrap();
         app.press("Events").unwrap();
         app.wait_for_gone("Video started", WAIT).unwrap();
+    }
+
+    #[test]
+    fn a_title_pressed_by_a_hand_that_moves_folds_its_panel() {
+        let mut app = open();
+        app.wait_for("Video started").unwrap();
+        let title = "id:events >> label:Events >> nth=0";
+        app.drag(title, point(px(3.0), px(2.0)), DragOptions::default())
+            .unwrap();
+        app.wait_for_gone("Video started", WAIT).unwrap();
+    }
+
+    #[test]
+    fn a_title_dragged_moves_its_panel_and_leaves_it_open() {
+        let mut app = open();
+        app.wait_for("Video started").unwrap();
+        let title = "id:events >> label:Events >> nth=0";
+        app.drag(title, point(px(-300.0), px(60.0)), DragOptions::default())
+            .unwrap();
+        app.wait_for("Flight *").unwrap();
+        app.wait_for("Video started").unwrap();
     }
 
     #[test]

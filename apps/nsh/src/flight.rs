@@ -32,8 +32,8 @@ use crate::settings::{hides_serials, units};
 use crate::timebar::timebar;
 use crate::views::ready;
 
-/// How far a title goes before it is a drag, not a press
-const DRAG: f32 = 5.0;
+/// How far a title is dragged before its panel moves: as far as a press may go and still be one
+const DRAG: f32 = nsh_core::input::PRESS_SLOP.0;
 /// What a line between two panels is grabbed by
 const GRIP: f32 = 9.0;
 
@@ -647,8 +647,7 @@ fn tools(tab: &Rc<Opened>, which: Panel) -> [AnyElement; 2] {
 /// Under a title: a press folds the panel, a drag takes it beside another
 fn grip(tab: &Rc<Opened>, which: Panel, placed: Placed, drop: Signal<Option<Area>>) -> View {
     let target = Rc::new(Cell::new(None::<(Panel, Side)>));
-    let dragged = Rc::new(Cell::new(false));
-    let (aimed, moved, let_go) = (target.clone(), dragged.clone(), tab.clone());
+    let (aimed, lost, let_go) = (target.clone(), target.clone(), tab.clone());
     let (folded, name) = (tab.clone(), tab.title(which));
     view()
         .absolute()
@@ -656,15 +655,14 @@ fn grip(tab: &Rc<Opened>, which: Panel, placed: Placed, drop: Signal<Option<Area
         .label(move || SharedString::from(name()))
         .hover(|s| s.bg(look::hover()))
         .on_press(move || folded.change(|layout| layout.toggle_fold(which)))
-        .claim_touches(TouchClaim::on_move())
-        .on_responder_move(move |event: &ResponderEvent| {
-            let by = event.gesture.delta;
+        // Only past a few points: a drag takes the press away, and a hand moves a little as it presses
+        .claim_touches(TouchClaim::on_move().ask(|request: &ClaimRequest| {
+            let by = request.event.gesture.delta;
             if by.x.0.abs().max(by.y.0.abs()) > DRAG {
-                moved.set(true);
+                request.claim();
             }
-            if !moved.get() {
-                return;
-            }
+        }))
+        .on_responder_move(move |event: &ResponderEvent| {
             let over = placed.with_untracked(|(places, _)| {
                 let own = places.iter().find(|place| place.panel == which)?.area;
                 let pointer = [own.x + event.location.x.0, own.y + event.location.y.0];
@@ -677,10 +675,13 @@ fn grip(tab: &Rc<Opened>, which: Panel, placed: Placed, drop: Signal<Option<Area
         })
         .on_responder_release(move |_: &ResponderEvent| {
             drop.set(None);
-            dragged.set(false);
             if let Some((to, side)) = target.take() {
                 let_go.change(|layout| *layout = layout.moved(which, to, side));
             }
+        })
+        .on_responder_terminate(move |_: &ResponderEvent| {
+            drop.set(None);
+            lost.set(None);
         })
 }
 
