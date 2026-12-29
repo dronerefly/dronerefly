@@ -12,12 +12,13 @@ use std::sync::Arc;
 
 use dronerefly_library::{
     Edit, Equipment, EquipmentKind, FlightRow, FlightState, Library, LibraryError, MAX_PAGE, Page,
-    Query, Stats, TagCount,
+    Query, Sort, Stats, TagCount,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use dronerefly_library_local::LocalLibrary;
 use nsh_core::prelude::*;
 
+use crate::filter::{Counts, Facet, Filters};
 use crate::flights::Entry;
 use crate::held::{Held, told, work};
 
@@ -65,8 +66,12 @@ pub struct Shelf {
     pub rows: Signal<Rc<HashMap<usize, Rc<Entry>>>>,
     /// All the tags, with their count of flights
     pub tags: Signal<Rc<Vec<TagCount>>>,
-    /// The tag of the flights listed
-    pub tag: Signal<Option<String>>,
+    /// What narrows the list, beside the search
+    pub filters: Signal<Filters>,
+    /// The flights each filter would leave
+    pub counts: Signal<Rc<Counts>>,
+    /// What the list is in the order of, and whether from the most to the least
+    pub sort: Signal<(Sort, bool)>,
     /// Whether names, colors, tags and notes can be written
     pub edits: Signal<bool>,
     /// The aircraft and the batteries of the flights
@@ -75,6 +80,8 @@ pub struct Shelf {
     pub names: Signal<bool>,
     /// Of all the flights
     pub stats: Signal<Rc<Stats>>,
+    /// Of those found
+    pub totals: Signal<Rc<Stats>>,
     /// Flights in the trash
     pub trashed: Signal<usize>,
     /// Whether what is taken off can be put back
@@ -111,15 +118,45 @@ struct Looked {
     equipment: Vec<Equipment>,
     tags: Vec<TagCount>,
     found: Vec<FlightRow>,
+    counts: Counts,
     stats: Stats,
+    totals: Stats,
     trashed: usize,
 }
 
-async fn look(library: Arc<dyn Library>, query: Query) -> Result<Looked, LibraryError> {
+/// What it is asked
+struct Asked {
+    text: String,
+    filters: Filters,
+    sort: (Sort, bool),
+    trash: bool,
+}
+
+impl Asked {
+    fn query(&self, filters: &Filters) -> Query {
+        match self.trash {
+            true => Query {
+                trash: true,
+                ..Query::default()
+            },
+            false => filters.query(self.text.clone()),
+        }
+    }
+
+    /// Nothing is left out
+    fn is_all(&self) -> bool {
+        !self.trash && self.text.is_empty() && self.filters == Filters::default()
+    }
+}
+
+async fn look(library: Arc<dyn Library>, asked: Asked) -> Result<Looked, LibraryError> {
+    let query = asked.query(&asked.filters);
     let info = library.info().await?;
     let mut page = Page {
         limit: MAX_PAGE,
-        ..Page::default()
+        sort: asked.sort.0,
+        descending: asked.sort.1,
+        after: None,
     };
     let mut found = Vec::new();
     loop {
@@ -146,7 +183,28 @@ async fn look(library: Arc<dyn Library>, query: Query) -> Result<Looked, Library
         true => library.equipment().await?,
         false => Vec::new(),
     };
+    let stats = library.stats(&Query::default()).await?;
+    let totals = match asked.is_all() || asked.trash {
+        true => stats.clone(),
+        false => library.stats(&query).await?,
+    };
+    // Another aircraft may be chosen beside the first, but tags only narrow
+    let others = async |facet: Facet| match asked.filters.without(facet) {
+        filters if filters == asked.filters => Ok(totals.clone()),
+        filters => library.stats(&asked.query(&filters)).await,
+    };
+    let count = |tag: &TagCount| {
+        let flights = found.iter().filter(|row| row.tags.contains(&tag.tag));
+        (tag.tag.clone(), flights.count())
+    };
+    let counts = Counts {
+        tags: tags.iter().map(count).collect(),
+        aircraft: others(Facet::Aircraft).await?.aircraft,
+        batteries: others(Facet::Battery).await?.batteries,
+    };
     Ok(Looked {
+        counts,
+        totals,
         names: info.can.edit && info.has.equipment,
         equipment,
         name: info.name,
@@ -154,7 +212,7 @@ async fn look(library: Arc<dyn Library>, query: Query) -> Result<Looked, Library
         tags,
         has_trash: info.has.trash,
         found,
-        stats: library.stats(&Query::default()).await?,
+        stats,
         trashed,
     })
 }
@@ -176,11 +234,14 @@ impl Shelf {
             found: signal(Rc::default()),
             rows: signal(Rc::default()),
             tags: signal(Rc::default()),
-            tag: signal(None),
+            filters: signal(Filters::default()),
+            counts: signal(Rc::default()),
+            sort: signal((Sort::Start, true)),
             edits: signal(false),
             equipment: signal(Rc::default()),
             names: signal(false),
             stats: signal(Rc::default()),
+            totals: signal(Rc::default()),
             trashed: signal(0),
             has_trash: signal(false),
             waiting: signal(0),
@@ -219,12 +280,14 @@ impl Shelf {
             self.state.set(State::Opening);
             self.not_renamed.set(String::new());
             self.search.set(String::new());
-            self.tag.set(None);
+            self.filters.set(Filters::default());
+            self.counts.set(Rc::default());
             self.tags.set(Rc::default());
             self.trash.set(false);
             self.found.set(Rc::default());
             self.rows.set(Rc::default());
             self.stats.set(Rc::default());
+            self.totals.set(Rc::default());
             self.trashed.set(0);
             self.waiting.set(0);
             self.edits.set(false);
@@ -449,16 +512,16 @@ impl Shelf {
             return;
         };
         let trash = self.trash_asked.get();
-        let query = Query {
+        let asked = Asked {
             text: self.search.get_untracked(),
+            filters: self.filters.get_untracked(),
+            sort: self.sort.get_untracked(),
             trash,
-            tags: self.tag.get_untracked().into_iter().collect(),
-            ..Query::default()
         };
         // All of them are there to count
-        let all = !trash && query.text.is_empty() && query.tags.is_empty();
+        let all = asked.is_all();
         let looked = match held.library() {
-            Ok(library) => work(look(library, query)).await,
+            Ok(library) => work(look(library, asked)).await,
             Err(error) => Err(error),
         };
         // Another library was asked for meanwhile
@@ -497,7 +560,9 @@ impl Shelf {
                     self.edits.set(looked.edits);
                     self.equipment.set(Rc::new(looked.equipment));
                     self.names.set(looked.names);
+                    self.counts.set(Rc::new(looked.counts));
                     self.stats.set(Rc::new(looked.stats));
+                    self.totals.set(Rc::new(looked.totals));
                     self.trashed.set(looked.trashed);
                     self.has_trash.set(looked.has_trash);
                     self.name.set(looked.name);
@@ -516,10 +581,21 @@ impl Shelf {
         self.refresh();
     }
 
-    /// Lists the flights with a tag, or all of them
-    pub fn show_tag(self: &Rc<Self>, tag: Option<String>) {
-        self.tag.set(tag);
+    /// Lists the flights that fit these filters
+    pub fn filter(self: &Rc<Self>, filters: Filters) {
+        self.filters.set(filters);
         self.show_trash(false);
+    }
+
+    /// Lists all the flights
+    pub fn show_all(self: &Rc<Self>) {
+        self.search.set(String::new());
+        self.filter(Filters::default());
+    }
+
+    pub fn sort_by(self: &Rc<Self>, sort: Sort, descending: bool) {
+        self.sort.set((sort, descending));
+        self.refresh();
     }
 
     pub fn show_trash(self: &Rc<Self>, trash: bool) {

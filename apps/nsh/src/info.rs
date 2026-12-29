@@ -14,6 +14,7 @@ use nsh_core::prelude::*;
 use crate::app::Tabs;
 use crate::equipment;
 use crate::export;
+use crate::filter::Filters;
 use crate::flights::{Entry, distance, measure, waiting};
 use crate::icons::{self, icon};
 use crate::in_place::in_place;
@@ -29,7 +30,7 @@ use crate::slide::{Edge, width};
 const PAUSE: Duration = Duration::from_millis(800);
 
 /// The colors to tell flights apart
-const COLORS: [(u32, &str); 5] = [
+pub const COLORS: [(u32, &str); 5] = [
     (0xe5484d, "Red"),
     (0xf5a524, "Orange"),
     (0x30a46c, "Green"),
@@ -365,7 +366,7 @@ fn tags(tabs: &Rc<Tabs>, told: Told, edits: bool) -> View {
             let mut pill = pill().bg(look::on()).child(
                 view()
                     .label(format!("Show the flights with {name}"))
-                    .on_click(move || shelf.show_tag(Some(only.clone())))
+                    .on_click(move || shelf.filter(Filters::tagged(only.clone())))
                     .child(small(name.clone()).text_color(INK)),
             );
             if edits {

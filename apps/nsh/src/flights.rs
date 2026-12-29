@@ -80,13 +80,17 @@ impl Entry {
     }
 
     /// `18 Dec, Phantom 4 Pro`, or why it can't be opened
-    pub fn subtitle(&self) -> String {
+    pub fn subtitle(&self, with_year: bool) -> String {
         match self.row.state {
             FlightState::Ready => {}
             FlightState::Waiting => return waiting().0,
             FlightState::Failed => return "Can't be read".to_owned(),
         }
-        [self.start("%-d %b"), self.row.aircraft.model.clone()]
+        let date = match with_year {
+            true => "%-d %b %Y",
+            false => "%-d %b",
+        };
+        [self.start(date), self.row.aircraft.model.clone()]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()

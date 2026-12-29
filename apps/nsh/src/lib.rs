@@ -5,6 +5,7 @@ mod app;
 mod decoder;
 mod equipment;
 mod export;
+mod filter;
 mod flight;
 mod flights;
 mod held;

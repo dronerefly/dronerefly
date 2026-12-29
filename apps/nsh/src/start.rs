@@ -26,7 +26,7 @@ const BACK: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub fn start(tabs: &Rc<Tabs>) -> AnyElement {
     let tabs = tabs.clone();
-    let (state, stats) = (tabs.shelf.state, tabs.shelf.stats);
+    let (state, stats, totals) = (tabs.shelf.state, tabs.shelf.stats, tabs.shelf.totals);
     dynamic(move || match state.get() {
         #[cfg(not(target_arch = "wasm32"))]
         State::Opening => working(&tabs).into_element(),
@@ -35,7 +35,7 @@ pub fn start(tabs: &Rc<Tabs>) -> AnyElement {
         State::Closed(error) => closed(&tabs, &error).into_element(),
         State::Open => stats.with(|stats| match stats.total.flights {
             0 => welcome(&tabs).into_element(),
-            _ => overview(&tabs, stats).into_element(),
+            all => totals.with(|totals| overview(&tabs, totals, all).into_element()),
         }),
     })
     .into_element()

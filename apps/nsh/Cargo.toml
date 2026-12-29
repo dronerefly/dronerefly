@@ -27,7 +27,7 @@ dronerefly-map-wgpu.workspace = true
 dronerefly-model.workspace = true
 dronerefly-session.workspace = true
 image.workspace = true
-jiff.workspace = true
+jiff = { workspace = true, features = ["tz-system"] }
 # Every crate of NSH at one version: before its 1.0, any release may change what we use
 nsh-base = { version = "=0.11.1", default-features = false }
 nsh-core = "=0.11.1"

@@ -32,7 +32,7 @@ use crate::start::start;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::upkeep::{self, Upkeep};
 
-const BAR: f32 = 40.0;
+pub const BAR: f32 = 40.0;
 
 const INTER: &[u8] = crate::map::INTER;
 const MONO: &[u8] =
@@ -487,6 +487,11 @@ fn keys(tabs: &Rc<Tabs>) {
 /// library is named over its flights, and the tabs are over what they show
 pub const FREE_BAR: bool = cfg!(target_os = "macos");
 
+/// How the keys of the settings and of the files to add are written
+const MOD_COMMA: &str = if FREE_BAR { "⌘," } else { "Ctrl+," };
+#[cfg(not(target_arch = "wasm32"))]
+pub const MOD_O: &str = if FREE_BAR { "⌘O" } else { "Ctrl+O" };
+
 /// The menu of the library: the others, and the settings
 pub fn library_rows(tabs: &Rc<Tabs>) -> Vec<Row> {
     #[cfg(not(target_arch = "wasm32"))]
@@ -503,9 +508,14 @@ pub fn library_rows(tabs: &Rc<Tabs>) -> Vec<Row> {
         Row::Line,
     ];
     let set = tabs.clone();
-    rows.push(Row::choice("Settings", false, move || {
-        preferences::open(&set, Page::General);
-    }));
+    rows.push(Row::act(
+        icons::SETTINGS,
+        "Settings",
+        MOD_COMMA,
+        move || {
+            preferences::open(&set, Page::General);
+        },
+    ));
     rows
 }
 
@@ -541,7 +551,6 @@ fn bar(tabs: &Rc<Tabs>) -> View {
                     .style_when(move || listed.get(), |s| s.w(px(width(Edge::Left))))
                     .child(named(tabs))
                     .child(view().flex_1())
-                    .child(adds(tabs))
                     .child(side),
             )
             .child(strip(tabs)),
@@ -557,11 +566,6 @@ fn tab_row(tabs: &Rc<Tabs>) -> View {
         .flex_none()
         .bg(CHROME)
         .child(strip(tabs))
-}
-
-pub fn adds(tabs: &Rc<Tabs>) -> View {
-    let tabs = tabs.clone();
-    icon_button(icons::PLUS, "Add logs", move || opening::pick(&tabs))
 }
 
 /// The library, which drops its menu
@@ -761,7 +765,8 @@ mod tests {
     fn add(app: &mut Headless, logs: &[&str]) {
         let logs = logs.iter().map(|name| fixture(name)).collect();
         app.on_open_dialog(logs).unwrap();
-        app.press("label:Add logs").unwrap();
+        app.press("label:Add flights").unwrap();
+        app.press("label:Add files").unwrap();
     }
 
     #[test]
@@ -978,8 +983,56 @@ mod tests {
         add(&mut app, &["v8_phantom3.txt", "v11_mavic2.txt"]);
         app.wait_for("2 flights").unwrap();
         app.type_text("id:search", "mavic").unwrap();
-        app.wait_for("1 flight").unwrap();
+        app.wait_for("1 of 2 flights").unwrap();
         app.wait_for_gone("v8_phantom3", WAIT).unwrap();
+    }
+
+    #[test]
+    fn filters_narrow_the_list_and_the_totals_until_taken_off() {
+        let mut app = start(None);
+        add(&mut app, &["v8_phantom3.txt", "v11_mavic2.txt"]);
+        app.wait_for("2 flights added").unwrap();
+        app.wait_for("id:list >> label:v11_mavic2").unwrap();
+        app.right_click("id:list >> label:v11_mavic2").unwrap();
+        app.press("label:Red").unwrap();
+        app.press("label:Filter").unwrap();
+        app.press("id:filters >> label:Red").unwrap();
+        app.wait_for("1 of 2 flights").unwrap();
+        app.wait_for("of 2, with your filters").unwrap();
+        app.wait_for_gone("id:list >> label:Humacao, PR", WAIT)
+            .unwrap();
+        // Both at once leave none
+        app.press("id:filters >> label:7 days").unwrap();
+        app.wait_for("Nothing matches").unwrap();
+        app.press("id:filters >> label:Clear all").unwrap();
+        app.wait_for("id:list >> label:Humacao, PR").unwrap();
+        app.wait_for_gone("id:chips", WAIT).unwrap();
+    }
+
+    #[test]
+    fn the_flights_are_listed_in_another_order() {
+        let mut app = start(None);
+        add(&mut app, &["v8_phantom3.txt", "v11_mavic2.txt"]);
+        app.wait_for("2 flights added").unwrap();
+        app.press("label:Sort").unwrap();
+        app.press("label:Height").unwrap();
+        // The months go with the dates
+        app.wait_for_gone("text:1 flight, 1 min", WAIT).unwrap();
+        app.wait_for("text:Height").unwrap();
+    }
+
+    #[test]
+    fn the_logs_of_a_folder_are_added() {
+        let (data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        for name in ["v11_spark.txt", "v11_mavic2.txt"] {
+            std::fs::copy(fixture(name), folder.path().join(name)).unwrap();
+        }
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        app.on_open_dialog(vec![folder.path().to_owned()]).unwrap();
+        app.press("label:Add flights").unwrap();
+        app.press("label:Add a folder").unwrap();
+        app.wait_for("2 flights added").unwrap();
     }
 
     #[test]
@@ -1021,7 +1074,6 @@ mod tests {
         app.long_press("id:list >> label:v11_spark again").unwrap();
         app.press("label:Move to the trash").unwrap();
         app.wait_for("Replay a flight").unwrap();
-        app.press("label:What is listed").unwrap();
         app.press("label:Trash, 1").unwrap();
         app.wait_for("Trash, 1 flight").unwrap();
         app.press("id:list >> label:v11_spark again").unwrap();
@@ -1163,12 +1215,12 @@ mod tests {
         app.press("id:list >> label:v11_spark").unwrap();
         app.wait_for("Windy over the bay").unwrap();
         app.press("label:Show the flights with sea").unwrap();
-        app.wait_for("sea, 1 flight").unwrap();
+        app.wait_for("label:Remove the filter sea").unwrap();
         app.wait_for_gone("id:list >> label:v11_mavic2", WAIT)
             .unwrap();
         // Out of what is listed, it is still told about
         app.press("label:Remove sea").unwrap();
-        app.wait_for("sea, 0 flights").unwrap();
+        app.wait_for("0 of 2 flights").unwrap();
         app.wait_for("id:info >> text:v11_spark").unwrap();
         app.wait_for_gone("Flight states", WAIT).unwrap();
         drop(app);
@@ -1493,13 +1545,13 @@ mod tests {
         app.wait_for("Replay a flight").unwrap();
         app.on_open_dialog(vec![logs.clone()]).unwrap();
         app.press("label:Library").unwrap();
-        app.press("label:Open a folder").unwrap();
+        app.press("label:Open a library").unwrap();
         app.wait_for("There is no library in Logs").unwrap();
         app.press("label:Add its log to My flights").unwrap();
         app.wait_for("Flight states").unwrap();
         // One is made there, then found again
         app.press("label:Library").unwrap();
-        app.press("label:Open a folder").unwrap();
+        app.press("label:Open a library").unwrap();
         app.press("label:Make a library there").unwrap();
         app.type_text("id:new-library", "Club").unwrap();
         app.press("label:Create").unwrap();
@@ -1512,7 +1564,7 @@ mod tests {
         app.wait_for("id:list >> label:a").unwrap();
         app.on_open_dialog(vec![logs.join("Club")]).unwrap();
         app.press("label:Library").unwrap();
-        app.press("label:Open a folder").unwrap();
+        app.press("label:Open a library").unwrap();
         app.wait_for("Replay a flight").unwrap();
         app.wait_for("text:Club").unwrap();
     }

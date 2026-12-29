@@ -28,6 +28,13 @@ pub enum Row {
         on: bool,
         pick: Rc<dyn Fn()>,
     },
+    /// Something to do, with its icon and its keys
+    Act {
+        icon: &'static str,
+        name: &'static str,
+        keys: &'static str,
+        pick: Rc<dyn Fn()>,
+    },
     Line,
     /// Drawn by whoever asks, with what closes the menu
     Drawn(Rc<dyn Fn(Close) -> View>),
@@ -38,6 +45,20 @@ impl Row {
         Row::Choice {
             name: name.into(),
             on,
+            pick: Rc::new(pick),
+        }
+    }
+
+    pub fn act(
+        icon: &'static str,
+        name: &'static str,
+        keys: &'static str,
+        pick: impl Fn() + 'static,
+    ) -> Row {
+        Row::Act {
+            icon,
+            name,
+            keys,
             pick: Rc::new(pick),
         }
     }
@@ -102,9 +123,44 @@ pub fn menu_under(
     stays: bool,
     rows: impl Fn() -> Vec<Row> + 'static,
 ) -> View {
+    menu_at_side(drawn, label, stays, Placement::Bottom, rows)
+}
+
+/// The same, on the side asked for when there is room
+pub fn menu_at_side(
+    drawn: View,
+    label: &'static str,
+    stays: bool,
+    side: Placement,
+    rows: impl Fn() -> Vec<Row> + 'static,
+) -> View {
+    let rows = Rc::new(rows);
+    dropped(drawn, label, side, move |open| {
+        let rows = rows.clone();
+        view()
+            .min_w(px(180.0))
+            .max_h(px(380.0))
+            .child(
+                scroll()
+                    .flex_shrink_1()
+                    .child(view().py(px(5.0)).child(dynamic(move || {
+                        let rows = rows().into_iter();
+                        rows.map(|row| shown(row, open, stays)).collect::<Vec<_>>()
+                    }))),
+            )
+    })
+}
+
+/// A button that drops what floats beside it, until a press elsewhere
+pub fn dropped(
+    drawn: View,
+    label: &'static str,
+    side: Placement,
+    content: impl Fn(Signal<bool>) -> View + 'static,
+) -> View {
     let open = signal(false);
     let button = element_ref();
-    let rows = Rc::new(rows);
+    let content = Rc::new(content);
     view()
         .flex_none()
         .child(
@@ -117,23 +173,13 @@ pub fn menu_under(
                 .on_click(move || open.update(|open| *open = !*open)),
         )
         .child(when(open, move || {
-            let rows = rows.clone();
             overlay()
                 .anchor(&button)
-                .placement(Placement::Bottom)
+                .placement(side)
                 .align(Align::Start)
                 .offset(px(4.0))
                 .on_press_outside(move |_: &Point<Points>| open.set(false))
-                .child(
-                    floating(view()).min_w(px(180.0)).max_h(px(380.0)).child(
-                        scroll()
-                            .flex_shrink_1()
-                            .child(view().py(px(5.0)).child(dynamic(move || {
-                                let rows = rows().into_iter();
-                                rows.map(|row| shown(row, open, stays)).collect::<Vec<_>>()
-                            }))),
-                    ),
-                )
+                .child(floating(content(open)))
         }))
 }
 
@@ -199,6 +245,26 @@ fn shown(row: Row, open: Signal<bool>, stays: bool) -> View {
             .child(text(name).flex_1().number_of_lines(1u32))
             .child(small(says).text_color(look::WARNING))
             .child(check(on)),
+        Row::Act {
+            icon: path,
+            name,
+            keys,
+            pick,
+        } => view()
+            .flex_row()
+            .items_center()
+            .h(px(28.0))
+            .px(px(12.0))
+            .gap(px(8.0))
+            .hover(|s| s.bg(look::hover()))
+            .label(name)
+            .on_click(move || {
+                open.set(false);
+                pick();
+            })
+            .child(icon(path).size(px(15.0)).text_color(look::ink_2()))
+            .child(text(name).flex_1().number_of_lines(1u32))
+            .child(small(keys).text_color(look::ink_3())),
         Row::Choice { name, on, pick } => view()
             .flex_row()
             .items_center()

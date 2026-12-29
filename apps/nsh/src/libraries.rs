@@ -485,6 +485,27 @@ fn may_be_a_log(name: &str) -> bool {
     name.starts_with("autel_") || ENDS.iter().any(|end| name.ends_with(end))
 }
 
+/// Adds the logs of a folder that is asked for
+pub fn add_folder(tabs: &Rc<Tabs>) {
+    let of = tabs.clone();
+    tabs.shelf.spawn(async move {
+        let dialog = file_dialog().title("Add a folder").button_label("Add");
+        let folder = match dialog.open_folder().await {
+            Ok(Some(folder)) => folder,
+            Ok(None) => return,
+            Err(why) => return of.opening.say(why, More::Nothing),
+        };
+        let name = name_of(&folder);
+        let logs = blocking(move || logs_in(folder)).await.unwrap_or_default();
+        match logs.is_empty() {
+            true => of
+                .opening
+                .say(format!("There is no log in {name}"), More::Nothing),
+            false => opening::open(&of, logs.into_iter().map(LogFile::Path).collect()),
+        }
+    });
+}
+
 /// Takes a library off the list. Its folder stays as it is.
 pub fn unlink(tabs: &Rc<Tabs>, path: &Path) {
     let Libraries { places, current } = tabs.libraries;
@@ -566,7 +587,7 @@ pub fn rows(tabs: &Rc<Tabs>) -> Vec<Row> {
     let (places, current) = (places.get(), current.get());
     let shelf = &tabs.shelf;
     let trouble = trouble(shelf);
-    let mut rows: Vec<Row> = Vec::new();
+    let mut rows = vec![Row::Heading("This computer")];
     for place in places {
         let on = place.path == current;
         let name = match on {
@@ -583,14 +604,14 @@ pub fn rows(tabs: &Rc<Tabs>) -> Vec<Row> {
             pick: Rc::new(move || switch(&of, &place.path)),
         });
     }
-    if !rows.is_empty() {
-        rows.push(Row::Line);
-    }
+    rows.push(Row::Line);
     if own_folder().is_some() {
         let (new, folder) = (tabs.clone(), tabs.clone());
         rows.extend([
-            Row::choice("New library", false, move || ask_new(&new, None)),
-            Row::choice("Open a folder", false, move || ask_folder(&folder)),
+            Row::act(icons::PLUS, "New library", "", move || ask_new(&new, None)),
+            Row::act(icons::FOLDER, "Open a library", "", move || {
+                ask_folder(&folder);
+            }),
             Row::Line,
         ]);
     }

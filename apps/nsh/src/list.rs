@@ -3,18 +3,28 @@
 use std::rc::Rc;
 
 use dronerefly_flight_display::format::clock;
-use dronerefly_library::FlightState;
+use dronerefly_library::{FlightState, Sort};
+use dronerefly_model::Quantity;
 use nsh_core::element::{ImageSrc, input, list as virtual_list};
 use nsh_core::prelude::*;
 
-use crate::app::{FREE_BAR, Tabs, adds, library_rows};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::app::MOD_O;
+use crate::app::{BAR, FREE_BAR, Tabs, library_rows};
 use crate::export;
-use crate::flights::{Entry, MARK, waiting};
-use crate::icons::{self, icon, icon_of, logo, markup};
+use crate::filter;
+use crate::flights::{Entry, MARK, distance, measure, waiting};
+use crate::icons::{self, icon, icon_of, markup};
 use crate::info::{color_of, colors, dot, paint};
-use crate::look::{self, ACCENT, Clicked, ERROR, SUNKEN, WARNING, line, mono, small};
-use crate::menu::{Row, drops, menu, menu_at, menu_under};
-use crate::settings::settings;
+use crate::look::{
+    self, ACCENT, CHROME, Clicked, ERROR, SUNKEN, WARNING, hint, icon_button, line, mono, small,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::menu::menu_at_side;
+use crate::menu::{Row, button, drops, menu, menu_at, menu_under};
+use crate::opening;
+use crate::settings::{settings, units};
+use crate::shelf::{Shelf, State};
 use crate::slide::{Edge, width};
 
 /// The track of a flight, as large as asked
@@ -96,77 +106,71 @@ fn head(tabs: &Rc<Tabs>) -> View {
     };
     #[cfg(target_arch = "wasm32")]
     let trouble = computed(|| None::<&'static str>);
-    let names = view()
-        .flex_1()
-        .min_w(px(0.0))
-        .child(
-            text(move || SharedString::from(name.get()))
-                .text_size(px(14.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .number_of_lines(1u32),
-        )
-        .child(
-            small(move || SharedString::from(trouble.get().unwrap_or("This computer")))
-                .number_of_lines(1u32)
-                .style_when(move || trouble.get().is_some(), |s| s.text_color(WARNING)),
-        );
     let button = view()
         .flex_row()
         .items_center()
-        .gap(px(10.0))
-        .h(px(46.0))
-        .pl(px(6.0))
-        .pr(px(8.0))
+        .gap(px(8.0))
+        .h(px(30.0))
+        .px(px(8.0))
         .child(
-            view()
-                .size(px(32.0))
+            icon(PLACE)
+                .size(px(16.0))
                 .flex_none()
-                .items_center()
-                .justify_center()
-                .rounded(px(look::RADIUS))
-                .bg(look::CONTROL)
-                .style_when(is_narrow, |s| s.hidden())
-                .child(logo().size(px(20.0))),
+                .text_color(look::ink_2())
+                .style_when(move || trouble.get().is_some(), |s| s.text_color(WARNING)),
         )
-        .child(names)
-        .child(drops());
+        .child(
+            text(move || SharedString::from(name.get()))
+                .flex_shrink_1()
+                .font_weight(FontWeight::SEMIBOLD)
+                .number_of_lines(1u32),
+        )
+        .child(drops().flex_none());
     view()
         .flex_row()
         .items_center()
         .flex_none()
-        .gap(px(4.0))
-        .p(px(6.0))
-        .border_b_1()
-        .border_color(line())
+        .gap(px(6.0))
+        .h(px(BAR))
+        .px(px(6.0))
+        .bg(CHROME)
         .child(
             menu_under(button, "Library", false, move || library_rows(&of))
-                .flex_1()
+                .flex_shrink_1()
                 .min_w(px(0.0)),
         )
-        .child(adds(tabs))
+        .child(
+            small(move || SharedString::from(trouble.get().unwrap_or_default()))
+                .flex_shrink_1()
+                .text_color(WARNING)
+                .style_when(is_narrow, |s| s.hidden()),
+        )
 }
 
-pub fn list(tabs: &Rc<Tabs>) -> View {
-    let head = FREE_BAR.then(|| head(tabs));
-    let shelf = tabs.shelf.clone();
-    let (search, found, trash) = (shelf.search, shelf.found, shelf.trash);
-    let lines = computed(move || Rc::new(lines(&found.get())));
-    let asked = shelf.clone();
+/// Where the library lives, as in its menu
+#[cfg(not(target_arch = "wasm32"))]
+const PLACE: &str = icons::LIBRARY;
+#[cfg(target_arch = "wasm32")]
+const PLACE: &str = icons::GLOBE;
+
+/// The search, and the filters beside it
+fn search(shelf: &Rc<Shelf>) -> View {
+    let (typed, asked, cleared) = (shelf.search, shelf.clone(), shelf.clone());
     let field = view()
         .flex_row()
         .items_center()
-        .flex_none()
-        .mx(px(10.0))
-        .mt(px(10.0))
+        .flex_1()
+        .min_w(px(0.0))
         .h(px(30.0))
-        .px(px(9.0))
+        .pl(px(9.0))
+        .pr(px(3.0))
         .gap(px(8.0))
         .rounded(px(look::RADIUS))
         .bg(SUNKEN)
         .child(icon(icons::SEARCH).size(px(14.0)).text_color(look::ink_3()))
         .child(
             input()
-                .value(move || search.get())
+                .value(move || typed.get())
                 .on_change(move |text: &str| asked.find(text))
                 .placeholder("Search flights")
                 .placeholder_color(move || color(look::ink_3()))
@@ -175,53 +179,199 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
                 .font_family(look::FONT)
                 .text_size(px(13.0))
                 .text_color(look::INK),
+        )
+        .child(
+            icon_button(icons::CLOSE, "Clear the search", move || cleared.find(""))
+                .size(px(24.0))
+                .style_when(move || typed.with(String::is_empty), |s| s.hidden()),
         );
-    let (stats, trashed, has_trash) = (shelf.stats, shelf.trashed, shelf.has_trash);
-    let (tag, tags) = (shelf.tag, shelf.tags);
+    view()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .gap(px(4.0))
+        .pl(px(10.0))
+        .pr(px(8.0))
+        .pt(px(10.0))
+        .child(field)
+        .child(filter::button(shelf))
+}
+
+/// How many flights are listed, and in what order
+fn counted(tabs: &Rc<Tabs>) -> View {
+    let shelf = &tabs.shelf;
+    let (found, stats) = (shelf.found, shelf.stats);
     let number = move || {
-        let number = count(found.with(|found| found.len()));
-        if let Some(tag) = tag.get().filter(|_| !trash.get()) {
-            return format!("{tag}, {number}");
-        }
-        match trash.get() {
-            true => format!("Trash, {number}"),
-            false => number,
+        let listed = found.with(|found| found.len());
+        match stats.with(|stats| stats.total.flights as usize) {
+            all if listed < all => format!("{listed} of {}", count(all)),
+            _ => count(listed),
         }
     };
-    let exported = tabs.clone();
-    let places = menu(number, "What is listed", false, move || {
-        let (all, bin) = (shelf.clone(), shelf.clone());
-        let mut rows = vec![Row::choice(
-            format!("All flights, {}", stats.with(|stats| stats.total.flights)),
-            !trash.get() && tag.with(Option::is_none),
-            move || all.show_tag(None),
-        )];
-        if has_trash.get() {
-            rows.push(Row::choice(
-                format!("Trash, {}", trashed.get()),
-                trash.get(),
-                move || bin.show_trash(true),
-            ));
-        }
-        let tags = tags.get();
-        if !tags.is_empty() {
-            rows.push(Row::Heading("Tags"));
-        }
-        rows.extend(tags.iter().map(|counted| {
-            let (shelf, name) = (shelf.clone(), counted.tag.clone());
-            let on = !trash.get() && tag.with(|tag| tag.as_ref() == Some(&name));
-            let says = format!("{name}, {}", counted.flights);
-            Row::choice(says, on, move || shelf.show_tag(Some(name.clone())))
-        }));
-        if !trash.get() && found.with(|found| !found.is_empty()) {
-            let tabs = exported.clone();
-            rows.push(Row::Heading("What is listed"));
-            rows.push(Row::choice("Export these flights", false, move || {
-                export::ask(&tabs, found.get_untracked().to_vec());
-            }));
-        }
-        rows
+    let tabs = tabs.clone();
+    let listed = menu(number, "What is listed", false, move || {
+        let tabs = tabs.clone();
+        vec![Row::choice("Export these flights", false, move || {
+            let flights = found.get_untracked().to_vec();
+            if !flights.is_empty() {
+                export::ask(&tabs, flights);
+            }
+        })]
     });
+    under_search()
+        .justify_between()
+        .child(listed)
+        .child(filter::sorts(shelf))
+}
+
+fn under_search() -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .h(px(36.0))
+        .flex_none()
+        .px(px(6.0))
+        .border_b_1()
+        .border_color(line())
+}
+
+/// In place of the search, over the flights of the trash
+fn trash_head(shelf: &Rc<Shelf>) -> View {
+    let (found, shelf) = (shelf.found, shelf.clone());
+    under_search()
+        .gap(px(4.0))
+        .child(icon_button(icons::LEFT, "Back to the flights", move || {
+            shelf.show_trash(false);
+        }))
+        .child(
+            text(move || format!("Trash, {}", count(found.with(|found| found.len()))))
+                .font_weight(FontWeight::SEMIBOLD)
+                .number_of_lines(1u32),
+        )
+}
+
+/// Under the flights, always there: how to add some, and those taken off
+fn foot(tabs: &Rc<Tabs>) -> View {
+    let shelf = tabs.shelf.clone();
+    let (trash, trashed, has_trash) = (shelf.trash, shelf.trashed, shelf.has_trash);
+    let thrown = move || has_trash.get() && trashed.get() > 0 && !trash.get();
+    view()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .flex_none()
+        .h(px(40.0))
+        .px(px(6.0))
+        .gap(px(4.0))
+        .border_t_1()
+        .border_color(line())
+        .child(adds(tabs))
+        .child(when(thrown, move || {
+            let shelf = shelf.clone();
+            view()
+                .flex_row()
+                .items_center()
+                .flex_none()
+                .h(px(28.0))
+                .px(px(8.0))
+                .gap(px(6.0))
+                .rounded(px(look::RADIUS))
+                .hover(|s| s.bg(look::hover()))
+                .label(format!("Trash, {}", trashed.get()))
+                .tooltip(hint("Trash"))
+                .on_click(move || shelf.show_trash(true))
+                .child(icon(icons::TRASH).size(px(15.0)).text_color(look::ink_2()))
+                .child(mono(move || trashed.get().to_string()).text_color(look::ink_2()))
+        }))
+}
+
+/// Adds flights: files, or all the logs of a folder where the app reads folders
+fn adds(tabs: &Rc<Tabs>) -> View {
+    let button = view()
+        .flex_row()
+        .items_center()
+        .h(px(28.0))
+        .px(px(8.0))
+        .gap(px(8.0))
+        .rounded(px(look::RADIUS))
+        .child(icon(icons::PLUS).size(px(16.0)).text_color(ACCENT))
+        .child(
+            text("Add flights")
+                .font_weight(FontWeight::MEDIUM)
+                .number_of_lines(1u32),
+        );
+    let tabs = tabs.clone();
+    #[cfg(target_arch = "wasm32")]
+    let button = button
+        .hover(|s| s.bg(look::hover()))
+        .label("Add flights")
+        .on_click(move || opening::pick(&tabs));
+    #[cfg(not(target_arch = "wasm32"))]
+    let button = menu_at_side(button, "Add flights", false, Placement::Top, move || {
+        let (files, folder) = (tabs.clone(), tabs.clone());
+        vec![
+            Row::act(icons::LOG, "Add files", MOD_O, move || {
+                opening::pick(&files);
+            }),
+            Row::act(icons::FOLDER, "Add a folder", "", move || {
+                crate::libraries::add_folder(&folder);
+            }),
+        ]
+    });
+    button
+}
+
+/// Why no flight is listed
+fn nothing(shelf: &Rc<Shelf>) -> View {
+    let (stats, trash, shelf) = (shelf.stats, shelf.trash, shelf.clone());
+    let narrowed = move || !trash.get() && stats.with(|stats| stats.total.flights > 0);
+    view()
+        .flex_1()
+        .items_center()
+        .gap(px(12.0))
+        .px(px(16.0))
+        .pt(px(36.0))
+        .child(
+            text(move || match (trash.get(), narrowed()) {
+                (true, _) => "The trash is empty",
+                (_, true) => "Nothing matches",
+                _ => "Your flights will be listed here",
+            })
+            .text_center()
+            .text_color(look::ink_3()),
+        )
+        .child(when(narrowed, move || {
+            let shelf = shelf.clone();
+            button("Show all flights", false, move || shelf.show_all())
+        }))
+}
+
+pub fn list(tabs: &Rc<Tabs>) -> View {
+    let head = FREE_BAR.then(|| head(tabs));
+    let shelf = tabs.shelf.clone();
+    let (found, trash, sort) = (shelf.found, shelf.trash, shelf.sort);
+    let lines = computed(move || {
+        let by_date = trash.get() || sort.get().0 == Sort::Start;
+        Rc::new(found.with(|found| match by_date {
+            true => lines(found),
+            false => found.iter().cloned().map(Line::Flight).collect(),
+        }))
+    });
+    let is_open = shelf.state;
+    let empty = move || lines.with(|lines| lines.is_empty()) && is_open.get() == State::Open;
+    let (searched, listed) = (shelf.clone(), tabs.clone());
+    let top = when(trash, {
+        let shelf = shelf.clone();
+        move || trash_head(&shelf)
+    })
+    .otherwise(move || {
+        view()
+            .flex_none()
+            .child(search(&searched))
+            .child(filter::chips(&searched))
+            .child(counted(&listed))
+    });
+    let foot = foot(tabs);
     // The flight whose menu is open, and where
     let asked: Asked = signal(None);
     let (acted, tabs) = (tabs.clone(), tabs.clone());
@@ -248,18 +398,8 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
         .border_r_1()
         .border_color(line())
         .children(head)
-        .child(field)
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .h(px(34.0))
-                .flex_none()
-                .px(px(6.0))
-                .border_b_1()
-                .border_color(line())
-                .child(places),
-        )
+        .child(top)
+        .child(when(empty, move || nothing(&shelf)))
         .child(
             rows.keys(move || {
                 lines.with(|lines| {
@@ -271,8 +411,10 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
                 })
             })
             .estimated_item_size(px(52.0))
-            .flex_1(),
+            .flex_1()
+            .style_when(empty, |s| s.hidden()),
         )
+        .child(foot)
         .child(acts)
 }
 
@@ -299,6 +441,15 @@ fn heading(month: Memo<Option<Line>>) -> View {
         .child(small(move || SharedString::from(of().1)).style_when(is_narrow, |s| s.hidden()))
 }
 
+/// What a line says at its end: what the flights are in the order of, else their time
+fn told(entry: &Entry, sort: Sort) -> Option<String> {
+    match sort {
+        Sort::Distance => Some(distance(entry.row.distance?, units())),
+        Sort::MaxHeight => Some(measure(entry.row.max_height?, Quantity::Length, 0, units())),
+        _ => entry.air_time().map(clock),
+    }
+}
+
 type Asked = Signal<Option<(Rc<Entry>, Point<Points>)>>;
 
 fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, asked: Asked) -> View {
@@ -306,10 +457,13 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, asked: Asked) -> View {
     let id = move || entry.with(|entry| entry.as_ref().map(|entry| entry.id));
     let open = move || id().is_some() && shown.get() == id();
     let is_picked = move || id().is_some() && chosen.get() == id();
-    let of = move |of: fn(&Entry) -> String| {
+    let of = move |of: &dyn Fn(&Entry) -> String| {
         SharedString::from(entry.with(|entry| entry.as_ref().map(|e| of(e)).unwrap_or_default()))
     };
-    let title = move || of(|entry| entry.title.to_string());
+    let sort = tabs.shelf.sort;
+    // The months over the flights tell the year
+    let with_year = move || sort.get().0 != Sort::Start;
+    let title = move || of(&|entry| entry.title.to_string());
     let state = move || {
         entry.with(|entry| {
             let ready = FlightState::Ready;
@@ -406,13 +560,13 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, asked: Asked) -> View {
                         ),
                 )
                 .child(
-                    small(move || of(Entry::subtitle))
+                    small(move || of(&|entry| entry.subtitle(with_year())))
                         .style_when(faint, |s| s.text_color(WARNING))
                         .style_when(refused, |s| s.text_color(ERROR)),
                 ),
         )
         .child(
-            mono(move || of(|entry| entry.air_time().map_or(String::new(), clock)))
+            mono(move || of(&|entry| told(entry, sort.get().0).unwrap_or_default()))
                 .flex_none()
                 .style_when(is_narrow, |s| s.hidden()),
         )

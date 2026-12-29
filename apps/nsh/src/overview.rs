@@ -14,7 +14,8 @@ use crate::look::{self, ACCENT, Clicked, line, rule, small};
 use crate::panels::details::figure;
 use crate::settings::units;
 
-pub fn overview(tabs: &Rc<Tabs>, stats: &Stats) -> Scroll {
+/// `all`: the flights of the library, of which filters may leave some out
+pub fn overview(tabs: &Rc<Tabs>, stats: &Stats, all: u64) -> Scroll {
     let total = &stats.total;
     let figures = [
         ("In the air", time_flown(total.time)),
@@ -54,14 +55,24 @@ pub fn overview(tabs: &Rc<Tabs>, stats: &Stats) -> Scroll {
             .py(px(24.0))
             .gap(px(14.0))
             .child(
-                text(count(total.flights as usize))
-                    .text_size(px(19.0))
-                    .line_height(px(26.0))
-                    .font_weight(FontWeight::SEMIBOLD),
+                view()
+                    .flex_row()
+                    .items_baseline()
+                    .gap(px(10.0))
+                    .child(
+                        text(count(total.flights as usize))
+                            .text_size(px(19.0))
+                            .line_height(px(26.0))
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                    .children(
+                        (total.flights < all)
+                            .then(|| small(format!("of {all}, with your filters"))),
+                    ),
             )
             .child(cards_in_rows().children(cards))
             .child(cards_in_rows().children(records.into_iter().flatten()))
-            .child(aircraft(&stats.aircraft)),
+            .children((total.flights > 0).then(|| aircraft(&stats.aircraft))),
     )
 }
 
