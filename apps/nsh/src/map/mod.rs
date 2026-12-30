@@ -124,10 +124,7 @@ impl Map {
         let player = player.clone();
         spawn(async move {
             loop {
-                let after = bell.heard().await;
-                if !after.is_zero() {
-                    timer(after).await;
-                }
+                bell.due(timer).await;
                 player.request_frame();
             }
         });

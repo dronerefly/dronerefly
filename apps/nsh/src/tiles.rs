@@ -1,6 +1,7 @@
 //! The map's platform in the app: its tiles from their servers, its work off the engine's thread
 //! where there are threads, and a frame when something came.
 
+use std::pin::pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 use std::time::Duration;
@@ -42,6 +43,20 @@ impl Bell {
             }
         })
         .await
+    }
+
+    /// Waits until a frame is due. One asked for later doesn't hold back what comes before it: a
+    /// tile that failed is asked for again after seconds, and the others come meanwhile.
+    pub async fn due<T: Future>(&self, timer: impl Fn(Duration) -> T) {
+        let mut after = self.heard().await;
+        while !after.is_zero() {
+            let (mut waited, mut heard) = (pin!(timer(after)), pin!(self.heard()));
+            after = std::future::poll_fn(|cx| match waited.as_mut().poll(cx) {
+                Poll::Ready(_) => Poll::Ready(Duration::ZERO),
+                Poll::Pending => heard.as_mut().poll(cx),
+            })
+            .await;
+        }
     }
 }
 
@@ -175,6 +190,24 @@ mod tests {
         bell.ring(Duration::ZERO);
         assert_eq!(pollster::block_on(bell.heard()), Duration::ZERO);
         assert_eq!(bell.0.lock().unwrap().after, None);
+    }
+
+    #[test]
+    fn a_tile_that_comes_is_not_held_back_by_one_to_ask_for_again() {
+        let bell = Bell::default();
+        let mut cx = std::task::Context::from_waker(Waker::noop());
+        let mut due = pin!(bell.due(|_| std::future::pending::<()>()));
+        bell.ring(Duration::from_secs(4));
+        assert!(due.as_mut().poll(&mut cx).is_pending());
+        bell.ring(Duration::ZERO);
+        assert!(due.as_mut().poll(&mut cx).is_ready());
+
+        // Alone, it is waited for
+        bell.ring(Duration::from_secs(4));
+        pollster::block_on(bell.due(|after| {
+            assert_eq!(after, Duration::from_secs(4));
+            std::future::ready(())
+        }));
     }
 
     #[test]
