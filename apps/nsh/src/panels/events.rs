@@ -5,9 +5,10 @@ use std::rc::Rc;
 use dronerefly_flight_display::events::text as text_of;
 use dronerefly_flight_display::format::clock;
 use dronerefly_model::{Event, EventKind, Severity};
+use nsh_core::element::{List, list as virtual_list};
 use nsh_core::prelude::*;
 
-use crate::icons::{self, icon};
+use crate::icons;
 use crate::look::{self, Clicked, ERROR, WARNING, mono};
 use crate::player::Player;
 use crate::settings::units;
@@ -39,7 +40,7 @@ fn icon_of(event: &Event) -> &'static str {
     }
 }
 
-pub fn events(player: &Rc<Player>) -> Scroll {
+pub fn events(player: &Rc<Player>) -> List {
     let height = signal(0.0_f32);
     let of = player.clone();
     // The last one there was at the playhead
@@ -51,21 +52,27 @@ pub fn events(player: &Rc<Player>) -> Scroll {
             .checked_sub(1)
     });
     let list = element_ref();
-    let scrolled = list;
     effect(move || {
-        let Some(current) = current.get() else { return };
-        let middle = (height.get() - ROW) / 2.0;
-        let top = (current as f32 * ROW - middle).max(0.0);
-        scrolled.scroll_to(point(px(0.0), px(top)), false);
+        // In the middle again once it has another height
+        height.get();
+        if let Some(current) = current.get() {
+            list.scroll_to_index(current as u32, percentage(0.5), px(0.0), false);
+        }
     });
-    let rows = player
-        .flight
-        .events()
-        .iter()
-        .enumerate()
-        .map(|(index, event)| {
-            let (player, t) = (player.clone(), event.t);
-            let ink = alert(event).unwrap_or(look::ink_3());
+    let player = player.clone();
+    let count = player.flight.events().len();
+    // Some logs repeat their warnings thousands of times: only the rows in sight are made
+    virtual_list(
+        move || count,
+        move |at| {
+            let of = player.clone();
+            let shown = computed(move || of.flight.events().get(at.index()).cloned());
+            let time = move || shown.with(|event| event.as_ref().map(|event| event.t));
+            let ink = move || shown.with(|event| event.as_ref().and_then(alert));
+            let sign = move || shown.with(|event| event.as_ref().map_or(icons::INFO, icon_of));
+            let told =
+                move || shown.with(|event| event.as_ref().map(|event| text_of(event, units())));
+            let pressed = player.clone();
             view()
                 .flex_row()
                 .items_center()
@@ -75,32 +82,36 @@ pub fn events(player: &Rc<Player>) -> Scroll {
                 .gap(px(8.0))
                 .hover(|s| s.bg(look::hover()))
                 .style_when(
-                    move || current.get() == Some(index),
+                    move || current.get() == Some(at.index()),
                     |s| s.bg(look::picked()),
                 )
-                .on_click(move || player.go(t))
+                .on_click(move || {
+                    if let Some(t) = untracked(time) {
+                        pressed.go(t);
+                    }
+                })
                 .child(
-                    mono(clock(t))
+                    mono(move || SharedString::from(time().map(clock).unwrap_or_default()))
                         .w(px(42.0))
                         .flex_none()
                         .text_color(look::ink_3()),
                 )
                 .child(
-                    icon(icon_of(event))
+                    icons::icon_of(sign)
                         .size(px(14.0))
                         .flex_none()
-                        .text_color(ink),
+                        .text_color(move || color(ink().unwrap_or(look::ink_3()))),
                 )
                 .child(
-                    text(text_of(event, units()))
+                    text(move || SharedString::from(told().unwrap_or_default()))
                         .flex_1()
                         .number_of_lines(1u32)
                         .truncate(),
                 )
-        });
-    scroll()
-        .element_ref(&list)
-        .flex_1()
-        .on_layout(move |b: &Bounds<Points>| height.set(b.size.height.0))
-        .children(rows)
+        },
+    )
+    .element_ref(&list)
+    .estimated_item_size(px(ROW))
+    .flex_1()
+    .on_layout(move |b: &Bounds<Points>| height.set(b.size.height.0))
 }
