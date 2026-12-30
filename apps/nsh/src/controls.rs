@@ -2,7 +2,6 @@
 //! our look.
 
 use nsh_base::{ButtonElement, CheckboxElement, RadioElement, SwitchElement, checkbox, radio};
-#[cfg(not(target_arch = "wasm32"))]
 use nsh_base::{ProgressElement, progress};
 use nsh_core::prelude::*;
 
@@ -103,7 +102,6 @@ pub fn ticked(
 }
 
 /// How much is done, from 0 to 1
-#[cfg(not(target_arch = "wasm32"))]
 pub fn done(part: impl Fn() -> f32 + 'static) -> ProgressElement {
     progress()
         .value(move || part() * 100.0)

@@ -1,6 +1,7 @@
 //! What the app tells in a corner of the window for a while, and what each offers to do.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -11,6 +12,7 @@ use nsh_base::{
 use nsh_core::prelude::*;
 use nsh_core::time::now;
 
+use crate::controls;
 use crate::icons::{self, icon};
 use crate::look::{self, ACCENT, Clicked, ON_ACCENT, icon_button};
 use crate::menu::{Dialogs, floating};
@@ -83,30 +85,43 @@ impl<T: Into<String>, D: Into<String>> From<(T, D)> for Says {
     }
 }
 
+/// Work that goes on: how much is done, from 0 to 1, and what stops it
+#[derive(Clone)]
+struct Work {
+    part: f32,
+    stop: Rc<dyn Fn()>,
+}
+
 #[derive(Clone)]
 struct Notice {
     says: Says,
     more: More,
+    work: Option<Work>,
+}
+
+/// Whether they say the same
+impl PartialEq for Notice {
+    fn eq(&self, other: &Self) -> bool {
+        let part = |notice: &Notice| notice.work.as_ref().map(|work| work.part);
+        self.says == other.says && part(self) == part(other)
+    }
 }
 
 /// A notice in the window, by its number, and whether it comes, stays or goes
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Shown {
     id: usize,
     status: ToastTransitionStatus,
-    notice: Notice,
-}
-
-impl PartialEq for Shown {
-    fn eq(&self, other: &Self) -> bool {
-        (self.id, self.status) == (other.id, other.status)
-    }
 }
 
 #[derive(Clone)]
 pub struct Notices {
-    kept: Rc<RefCell<ToastManager<usize, Notice>>>,
+    kept: Rc<RefCell<ToastManager<usize, ()>>>,
     shown: Signal<Vec<Shown>>,
+    /// What each says now: that of a work changes where it is
+    says: Signal<HashMap<usize, Notice>>,
+    /// The time left to those whose work ended, which had none before
+    left: Rc<RefCell<HashMap<usize, Duration>>>,
     told: Rc<Cell<usize>>,
 }
 
@@ -116,36 +131,105 @@ impl Notices {
         Notices {
             kept: Rc::new(RefCell::new(ToastManager::new(motion))),
             shown: signal(Vec::new()),
+            says: signal(HashMap::new()),
+            left: Rc::default(),
             told: Rc::default(),
         }
     }
 
     pub fn say(&self, says: Says, more: More) {
-        sounds::play(match (says.tone, &more) {
-            // Some of it was not
-            (Tone::Done, More::Reasons(..)) => Tone::Warning,
-            (tone, _) => tone,
+        sound(&says, &more);
+        let work = None;
+        self.push(Notice { says, more, work }, Some(STAYS));
+    }
+
+    /// One that stays as long as the work it tells of, by its number
+    pub fn work(&self, says: Says, part: f32, stop: Rc<dyn Fn()>) -> usize {
+        let work = Some(Work { part, stop });
+        let more = More::Nothing;
+        self.push(Notice { says, more, work }, None)
+    }
+
+    /// How far the work is now
+    pub fn goes_on(&self, id: usize, says: Says, part: f32) {
+        self.says.update(|all| {
+            let Some(notice) = all.get_mut(&id) else {
+                return;
+            };
+            if let Some(work) = &mut notice.work {
+                work.part = part;
+                notice.says = says;
+            }
         });
+    }
+
+    /// The work ended: its notice tells what came of it, in its place if it is still there
+    pub fn ends(&self, id: usize, says: Says, more: More) {
+        let is_there = self.kept.borrow().iter().any(|(kept, _, status)| {
+            *kept == id && !matches!(status, ToastTransitionStatus::Ending)
+        });
+        if !is_there {
+            return self.say(says, more);
+        }
+        sound(&says, &more);
+        let work = None;
+        self.left.borrow_mut().insert(id, STAYS);
+        self.says.update(|all| {
+            all.insert(id, Notice { says, more, work });
+        });
+    }
+
+    fn push(&self, notice: Notice, stays: Option<Duration>) -> usize {
         let id = self.told.replace(self.told.get() + 1);
-        let stays = ToastOptions::timeout(Some(STAYS));
-        let notice = Notice { says, more };
-        self.kept.borrow_mut().push(id, notice, stays, now());
+        self.says.update(|all| {
+            all.insert(id, notice);
+        });
+        let stays = ToastOptions::timeout(stays);
+        self.kept.borrow_mut().push(id, (), stays, now());
+        self.show();
+        id
+    }
+
+    pub fn dismiss(&self, id: usize) {
+        self.kept.borrow_mut().dismiss(&id, now());
         self.show();
     }
 
-    fn dismiss(&self, id: usize) {
-        self.kept.borrow_mut().dismiss(&id, now());
-        self.show();
+    /// A while went by, or not for those being read
+    fn advance(&self, is_read: bool) {
+        if !is_read {
+            let mut over = Vec::new();
+            self.left.borrow_mut().retain(|id, left| {
+                *left = left.saturating_sub(TICK);
+                if left.is_zero() {
+                    over.push(*id);
+                }
+                !left.is_zero()
+            });
+            for id in over {
+                self.dismiss(id);
+            }
+        }
+        let went = self.kept.borrow_mut().advance(now(), is_read);
+        if went.changed {
+            self.show();
+        }
+        if !went.removed.is_empty() {
+            self.says.update(|all| {
+                for (id, ()) in &went.removed {
+                    all.remove(id);
+                    self.left.borrow_mut().remove(id);
+                }
+            });
+        }
     }
 
     fn show(&self) {
         let shown = {
             let kept = self.kept.borrow();
-            let shown = kept.visible(MOST).map(|(id, notice, status)| Shown {
-                id: *id,
-                status,
-                notice: notice.clone(),
-            });
+            let shown = kept
+                .visible(MOST)
+                .map(|(id, _, status)| Shown { id: *id, status });
             shown.collect()
         };
         self.shown.set(shown);
@@ -162,11 +246,7 @@ impl Notices {
             move || {
                 let counted = counted.clone();
                 set_interval(TICK, move || {
-                    let is_read = untracked(|| state.is_expanded());
-                    let went = counted.kept.borrow_mut().advance(now(), is_read);
-                    if went.changed {
-                        counted.show();
-                    }
+                    counted.advance(untracked(|| state.is_expanded()));
                 });
                 view().hidden()
             },
@@ -196,14 +276,106 @@ impl Notices {
     }
 }
 
+/// What it sounds like, but for a work that begins, which is silent
+fn sound(says: &Says, more: &More) {
+    sounds::play(match (says.tone, more) {
+        // Some of it was not
+        (Tone::Done, More::Reasons(..)) => Tone::Warning,
+        (tone, _) => tone,
+    });
+}
+
 fn card<U: Fn() -> bool + 'static>(
     notices: &Notices,
     dialogs: Dialogs,
     shown: ReadSignal<Shown>,
     is_under: U,
 ) -> impl IntoElement + use<U> {
-    let Shown { id, notice, .. } = shown.get_untracked();
-    let Notice { says, more } = notice;
+    let (id, says) = (shown.with_untracked(|shown| shown.id), notices.says);
+    let works =
+        computed(move || says.with(|all| all.get(&id).is_some_and(|notice| notice.work.is_some())));
+    let (swiped, of) = (notices.clone(), notices.clone());
+    let content = view()
+        .child(when(works, move || working(says, id)))
+        .child(when(move || !works.get(), move || told(&of, dialogs, id)))
+        .transition_opacity()
+        .duration(MOVES)
+        .style_when(is_under, |s| s.opacity(0.0));
+    let whole = move || {
+        let whole = says.with(|all| all.get(&id).map(|notice| notice.says.whole()));
+        Some(SharedString::from(whole.unwrap_or_default()))
+    };
+    toast()
+        .transition_status(move || shown.get().status)
+        .accessibility_label(whole)
+        .on_dismiss_request(move || {
+            swiped.dismiss(id);
+            stop(swiped.says, id);
+        })
+        .test_id("notice")
+        .transition()
+        .duration(MOVES)
+        .starting_class("opacity-0 translate-y-4")
+        .ending_class("opacity-0 scale-95")
+        .swiping_class("transition-none")
+        .child(floating(view()).rounded(px(12.0)).child(content))
+}
+
+/// Stops the work told of, if it still goes on
+fn stop(says: Signal<HashMap<usize, Notice>>, id: usize) {
+    let work = says.with_untracked(|all| all.get(&id).and_then(|notice| notice.work.clone()));
+    if let Some(work) = work {
+        (work.stop)();
+    }
+}
+
+fn row() -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .pl(px(16.0))
+        .pr(px(10.0))
+        .py(px(11.0))
+        .gap(px(10.0))
+}
+
+/// A work that goes on: how far it is, and the way to stop it
+fn working(all: Signal<HashMap<usize, Notice>>, id: usize) -> View {
+    let title = move || {
+        let title = all.with(|all| all.get(&id).map(|notice| notice.says.title.clone()));
+        SharedString::from(title.unwrap_or_default())
+    };
+    let detail = move || {
+        let detail = all.with(|all| all.get(&id).and_then(|notice| notice.says.detail.clone()));
+        SharedString::from(detail.unwrap_or_default())
+    };
+    let part = move || {
+        let part = |notice: &Notice| Some(notice.work.as_ref()?.part);
+        all.with(|all| all.get(&id).and_then(part)).unwrap_or(1.0)
+    };
+    row()
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(text(title).font_weight(FontWeight::SEMIBOLD))
+                .child(text(detail).text_color(look::ink_2()).number_of_lines(1u32))
+                .child(
+                    view()
+                        .pt(px(8.0))
+                        .pb(px(3.0))
+                        .child(controls::done(part).accessibility_label("Progress")),
+                ),
+        )
+        .child(icon_button(icons::CLOSE, "Stop", move || stop(all, id)))
+}
+
+/// What is told once and for all
+fn told(notices: &Notices, dialogs: Dialogs, id: usize) -> View {
+    let notice = notices.says.with_untracked(|all| all.get(&id).cloned());
+    let Some(Notice { says, more, .. }) = notice else {
+        return view();
+    };
     let gone = {
         let notices = notices.clone();
         Rc::new(move || notices.dismiss(id))
@@ -219,7 +391,7 @@ fn card<U: Fn() -> bool + 'static>(
         }
         More::Act(name, act) => Some((name, name, act)),
     };
-    let (swiped, pressed, closed) = (gone.clone(), gone.clone(), gone);
+    let (pressed, closed) = (gone.clone(), gone);
     let offer = offer.map(|(name, label, press)| {
         view()
             .flex_none()
@@ -239,39 +411,19 @@ fn card<U: Fn() -> bool + 'static>(
                     .font_weight(FontWeight::MEDIUM),
             )
     });
-    let content = view()
-        .flex_row()
-        .items_center()
-        .pl(px(16.0))
-        .pr(px(10.0))
-        .py(px(11.0))
-        .gap(px(10.0))
+    row()
         .child(
             view()
                 .flex_1()
                 .min_w(px(0.0))
-                .child(text(says.title.clone()).font_weight(FontWeight::SEMIBOLD))
-                .children(says.detail.clone().map(|detail| {
+                .child(text(says.title).font_weight(FontWeight::SEMIBOLD))
+                .children(says.detail.map(|detail| {
                     // Three lines hold the path of a folder
                     text(detail).text_color(look::ink_2()).number_of_lines(3u32)
                 })),
         )
         .children(offer)
         .child(icon_button(icons::CLOSE, "Dismiss", move || closed()))
-        .transition_opacity()
-        .duration(MOVES)
-        .style_when(is_under, |s| s.opacity(0.0));
-    toast()
-        .transition_status(move || shown.get().status)
-        .accessibility_label(Some(SharedString::from(says.whole())))
-        .on_dismiss_request(move || swiped())
-        .test_id("notice")
-        .transition()
-        .duration(MOVES)
-        .starting_class("opacity-0 translate-y-4")
-        .ending_class("opacity-0 scale-95")
-        .swiping_class("transition-none")
-        .child(floating(view()).rounded(px(12.0)).child(content))
 }
 
 fn why(files: &[String]) -> View {
@@ -292,4 +444,79 @@ fn why(files: &[String]) -> View {
             .max_h(px(420.0))
             .child(view().children(rows.collect::<Vec<_>>())),
     )
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use nsh_engine::EngineConfig;
+    use nsh_testing::{Headless, windowed_root};
+
+    use super::*;
+
+    #[component]
+    fn Working() -> impl IntoElement {
+        let notices = Notices::new();
+        let (told, stopped) = (Rc::new(Cell::new(0)), signal(false));
+        let button = |name: &'static str, act: Rc<dyn Fn()>| {
+            view().label(name).on_click(move || act()).child(text(name))
+        };
+        let (starts, goes, ends) = (notices.clone(), notices.clone(), notices.clone());
+        let (first, second, last) = (told.clone(), told.clone(), told);
+        let stop: Rc<dyn Fn()> = Rc::new(move || stopped.set(true));
+        view()
+            .size_full()
+            .child(button(
+                "Start",
+                Rc::new(move || {
+                    let says = ("Adding 4 files", "1 of 4, a.txt").into();
+                    first.set(starts.work(says, 0.0, stop.clone()));
+                }),
+            ))
+            .child(button(
+                "Go on",
+                Rc::new(move || {
+                    let says = ("Adding 4 files", "3 of 4, c.txt").into();
+                    goes.goes_on(second.get(), says, 0.5);
+                }),
+            ))
+            .child(button(
+                "End",
+                Rc::new(move || ends.ends(last.get(), "4 flights added".into(), More::Nothing)),
+            ))
+            .child(text(move || format!("Stopped: {}", stopped.get())))
+            .child(
+                view()
+                    .absolute()
+                    .bottom(px(12.0))
+                    .right(px(12.0))
+                    .child(notices.stack(Dialogs::new())),
+            )
+    }
+
+    fn start() -> Headless {
+        let mut app = Headless::start(EngineConfig::new(windowed_root::<Working>())).unwrap();
+        app.wait_for("Start").unwrap();
+        app.press("label:Start").unwrap();
+        app.wait_for("1 of 4, a.txt").unwrap();
+        app
+    }
+
+    #[test]
+    fn a_work_tells_how_far_it_is_then_what_came_of_it() {
+        let mut app = start();
+        app.press("label:Go on").unwrap();
+        app.wait_for("3 of 4, c.txt").unwrap();
+        app.press("label:End").unwrap();
+        app.wait_for("4 flights added").unwrap();
+        assert!(!app.shows("Adding 4 files"));
+        app.wait(STAYS + Duration::from_secs(1)).unwrap();
+        assert!(!app.shows("4 flights added"));
+    }
+
+    #[test]
+    fn a_work_is_stopped_from_its_notice() {
+        let mut app = start();
+        app.press("label:Stop").unwrap();
+        app.wait_for("Stopped: true").unwrap();
+    }
 }

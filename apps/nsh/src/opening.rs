@@ -1,7 +1,7 @@
 //! Logs opened in the app: picked, dropped on the window or sent by the system, read one after the
 //! other, with what came of them said over the window.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
@@ -106,6 +106,8 @@ pub struct Opening {
     task: RefCell<Option<Spawned<()>>>,
     job: Signal<Option<Job>>,
     slow: Signal<bool>,
+    /// The notice of a batch, by its number
+    told: Cell<Option<usize>>,
     /// Files are dragged over the window
     over: Signal<bool>,
     notices: Notices,
@@ -119,6 +121,7 @@ impl Opening {
             task: RefCell::default(),
             job: signal(None),
             slow: signal(false),
+            told: Cell::default(),
             over: signal(false),
             notices: Notices::new(),
         }
@@ -139,6 +142,27 @@ impl Opening {
         self.task.borrow().is_some()
     }
 
+    /// Tells how far a batch is; one log alone has its name in the bar of the window
+    fn goes_on(&self, tabs: &Rc<Tabs>) {
+        let job = self.job.get_untracked().filter(|job| job.of > 1);
+        let Some(job) = job.filter(|_| self.slow.get_untracked()) else {
+            return;
+        };
+        let part = (job.at - 1) as f32 / job.of as f32;
+        let says = Says::from((
+            format!("Adding {} files", job.of),
+            format!("{} of {}, {}", job.at, job.of, job.name),
+        ));
+        match self.told.get() {
+            Some(told) => self.notices.goes_on(told, says, part),
+            None => {
+                let of = Rc::downgrade(tabs);
+                let stops = Rc::new(move || of.upgrade().iter().for_each(|tabs| stop(tabs)));
+                self.told.set(Some(self.notices.work(says, part, stops)));
+            }
+        }
+    }
+
     /// Says what the batch gave, when its flights don't
     fn end(&self, stopped: bool) {
         self.task.take();
@@ -146,15 +170,21 @@ impl Opening {
         self.slow.set(false);
         self.waiting.take();
         let mut tally = self.tally.take();
-        if tally.failed.len() == 1 && tally.of == 1 {
-            return self.fail(tally.failed.remove(0));
-        }
-        if let Some(says) = summary(&tally, stopped) {
+        let (says, more) = if tally.failed.len() == 1 && tally.of == 1 {
+            let says = Says::from(tally.failed.remove(0)).tone(Tone::Failed);
+            (Some(says), More::Nothing)
+        } else {
             let more = match tally.failed.is_empty() {
                 true => More::Nothing,
-                false => More::Reasons("Not opened", tally.failed),
+                false => More::Reasons("Not opened", tally.failed.clone()),
             };
-            self.say(says, more);
+            (summary(&tally, stopped), more)
+        };
+        match (self.told.take(), says) {
+            (Some(told), Some(says)) => self.notices.ends(told, says, more),
+            (Some(told), None) => self.notices.dismiss(told),
+            (None, Some(says)) => self.notices.say(says, more),
+            (None, None) => {}
         }
     }
 }
@@ -209,17 +239,19 @@ pub fn open(tabs: &Rc<Tabs>, files: Vec<LogFile>) {
             job.of = of;
         }
     });
+    opening.goes_on(tabs);
     if opening.task.borrow().is_some() {
         return;
     }
     // Of the window, not of the button pressed
     let task = tabs.owner.run(|| {
         let tabs = tabs.clone();
-        let slow = opening.slow;
         spawn(async move {
+            let of = tabs.clone();
             let late = spawn(async move {
                 timer(SLOW).await;
-                slow.set(true);
+                of.opening.slow.set(true);
+                of.opening.goes_on(&of);
             });
             read_all(&tabs).await;
             late.cancel();
@@ -250,6 +282,7 @@ async fn read_all(tabs: &Rc<Tabs>) {
             of,
         };
         opening.job.set(Some(job));
+        opening.goes_on(tabs);
         let Some(held) = home_of(tabs, home).await else {
             let name = tabs.shelf.name.get_untracked();
             let why = format!("{name} isn't open: nothing can be added to it.");
@@ -388,17 +421,16 @@ fn local(_: &FileDropEvent) -> Vec<LogFile> {
     Vec::new()
 }
 
-/// In the bar of the window: what is being read, and the way to stop it
+/// In the bar of the window: the log being read, and the way to stop it. Several have a notice
 pub fn progress(tabs: &Rc<Tabs>) -> AnyElement {
     let (job, slow) = (tabs.opening.job, tabs.opening.slow);
     let tabs = tabs.clone();
-    let shown = computed(move || job.with(Option::is_some) && slow.get());
+    let is_one = move || job.with(|job| job.as_ref().is_some_and(|job| job.of == 1));
+    let shown = computed(move || is_one() && slow.get());
     when(shown, move || {
         let says = move || {
-            job.get().map_or(String::new(), |job| match job.of {
-                1 => format!("Reading {}", job.name),
-                of => format!("Reading {} of {of}", job.at),
-            })
+            job.with(|job| job.as_ref().map(|job| format!("Reading {}", job.name)))
+                .unwrap_or_default()
         };
         let tabs = tabs.clone();
         view()
