@@ -724,6 +724,7 @@ fn strip(tabs: &Rc<Tabs>) -> View {
     let colored = move |tab: View, is_shown: Box<dyn Fn() -> bool>| {
         tab.style_when(move || is_held() && is_shown(), |s| s.bg(CONTENT))
     };
+    let overview = look::as_tab(overview, move || shown.get().is_none());
     let overview = current.tab(overview, move || shown.get().is_none());
     let overview = colored(overview, Box::new(move || shown.get().is_none()));
     let mark = current.mark().top_0().bottom_0().bg(CONTENT);
@@ -735,6 +736,8 @@ fn strip(tabs: &Rc<Tabs>) -> View {
         .min_w(px(0.0))
         .h_full()
         .test_id("tabs")
+        .role(AccessibilityRole::Tablist)
+        .label("Open flights")
         .child(mark)
         .child(overview)
         .child(each(
@@ -809,6 +812,7 @@ fn tab(tabs: &Rc<Tabs>, opened: &Rc<Opened>) -> View {
                 .size(px(20.0))
                 .test_id("close"),
         );
+    let drawn = look::as_tab(drawn, move || shown.get() == Some(id)).label(move || title.get());
     let menu = acts.menu(tabs, drawn, signal(false), asked).h_full();
     view().h_full().max_w(px(178.0)).flex_shrink_1().child(menu)
 }
@@ -1705,6 +1709,30 @@ mod tests {
         app.press_key("escape").unwrap();
         app.wait_for_gone("role:dialog[Settings]", WAIT).unwrap();
         app.wait_for("2 flights added").unwrap();
+    }
+
+    #[test]
+    fn the_keyboard_stays_in_a_dialog_and_presses_what_it_is_on() {
+        let mut app = open();
+        app.wait_for("role:tab[Overview]").unwrap();
+        app.wait_for("role:tab[Path]").unwrap();
+        app.press_key("mod+,").unwrap();
+        // The first page has it, then the next one
+        app.wait_for("role:tab[General]").unwrap();
+        app.press_key("tab").unwrap();
+        app.press_key("enter").unwrap();
+        app.wait_for("role:tab[Map] >> text:Map").unwrap();
+        app.wait_for_gone("label:Metres", WAIT).unwrap();
+        app.press_key("shift+tab").unwrap();
+        app.press_key("space").unwrap();
+        app.wait_for("label:Metres").unwrap();
+        // All around it, without a press of what is under
+        for _ in 0..60 {
+            app.press_key("tab").unwrap();
+        }
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("role:dialog[Settings]", WAIT).unwrap();
+        app.wait_for("label:Play").unwrap();
     }
 
     #[test]

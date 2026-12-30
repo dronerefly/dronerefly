@@ -4,15 +4,9 @@
 use nsh_base::{ButtonElement, CheckboxElement, RadioElement, SwitchElement, checkbox, radio};
 #[cfg(not(target_arch = "wasm32"))]
 use nsh_base::{ProgressElement, progress};
-use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
-use crate::look::{self, ACCENT, CONTROL, INK, ON_ACCENT, RADIUS};
-
-/// The ring of what the keyboard is on
-fn ring(style: StyleRefinement) -> StyleRefinement {
-    style.border_color(ACCENT)
-}
+use crate::look::{self, ACCENT, CONTROL, INK, ON_ACCENT, RADIUS, ring};
 
 /// A button with its name
 pub fn button(name: &'static str, primary: bool, press: impl Fn() + 'static) -> ButtonElement {
@@ -27,10 +21,17 @@ pub fn button(name: &'static str, primary: bool, press: impl Fn() + 'static) -> 
         .rounded(px(RADIUS))
         .disabled_style(|s| s.opacity(0.45));
     match primary {
-        true => button.bg(ACCENT).child(text(name).text_color(ON_ACCENT)),
+        true => button
+            .bg(ACCENT)
+            .focus_visible(|s| {
+                let inside = px(-4.0);
+                ring(s).outline_color(ON_ACCENT).outline_offset(inside)
+            })
+            .child(text(name).text_color(ON_ACCENT)),
         false => button
             .bg(CONTROL)
             .hover(|s| s.bg(look::on()))
+            .focus_visible(ring)
             .child(text(name)),
     }
 }
@@ -51,7 +52,8 @@ pub fn switch(
         .border_2()
         .border_color(rgb(0x000000).to_hsla().opacity(0.0))
         .rounded(px(12.0))
-        .focus_visible(ring)
+        // Around its track, whose color is the same
+        .focus_visible(|s| s.border_color(ACCENT))
         .track_class("w-[34px] h-[20px] p-[2px] rounded-full transition-colors duration-150")
         .track_style(|s| s.bg(color))
         .thumb_class(
@@ -75,6 +77,7 @@ pub fn option(
         .items_center()
         .justify_center()
         .rounded(px(RADIUS))
+        .focus_visible(ring)
         .child(text(name).number_of_lines(1u32).text_color(INK))
 }
 
@@ -91,6 +94,7 @@ pub fn ticked(
         .checked(on)
         .on_change(move |_: &bool| turn())
         .cursor_pointer()
+        .focus_visible(ring)
         // The mark comes first in it, and shows last
         .flex_row_reverse()
         .items_center()

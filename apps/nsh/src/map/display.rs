@@ -51,6 +51,7 @@ pub fn button(map: &Rc<Map>) -> View {
         .bg(CONTROL)
         .cursor_pointer()
         .hover(|s| s.bg(RAISED))
+        .focus_visible(look::ring)
         .style_when(move || open.get(), |s| s.bg(RAISED))
         .label("Display")
         .child(icon(icons::LAYERS).size(px(14.0)).text_color(INK))
@@ -227,6 +228,7 @@ fn lead(
 ) -> View {
     row(name)
         .cursor_pointer()
+        .focus_visible(look::ring)
         .style_when(move || open.get(), |s| s.bg(look::hover()))
         .child(text(name).flex_1())
         .children(drawn.map(|drawn| drawn.w(px(44.0))))

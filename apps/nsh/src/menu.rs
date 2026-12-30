@@ -176,6 +176,7 @@ fn drops_from(drawn: View, label: &'static str, open: Signal<bool>) -> View {
         .rounded(px(RADIUS))
         .cursor_pointer()
         .hover(|s| s.bg(look::hover()))
+        .focus_visible(look::ring)
         .style_when(move || open.get(), |s| s.bg(look::on()))
         .label(label)
 }

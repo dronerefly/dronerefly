@@ -477,7 +477,15 @@ fn tags(tabs: &Rc<Tabs>, told: Told, edits: bool) -> View {
     });
     let place = (Placement::Bottom, Align::Start, 4.0);
     let find = move || floating(finder(&tabs, of, adding));
-    row.child(panel_of(add.cursor_pointer(), adding, place, find).anchor(under))
+    row.child(
+        panel_of(
+            add.cursor_pointer().focus_visible(look::ring),
+            adding,
+            place,
+            find,
+        )
+        .anchor(under),
+    )
 }
 
 /// The tags that fit what is typed, and whether it is one to create

@@ -3,6 +3,7 @@
 
 use dronerefly_flight_display::{Hue, Shade};
 use nsh_base::button;
+use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
 use crate::icons::icon;
@@ -162,6 +163,7 @@ pub fn pressed_icon(icon: Svg, name: &'static str, press: impl Fn() + 'static) -
         .justify_center()
         .rounded(px(RADIUS))
         .hover(|s| s.bg(on()))
+        .focus_visible(ring)
         .tooltip(hint(name))
         .child(icon.size(px(16.0)).text_color(ink_2()));
     view()
@@ -178,8 +180,25 @@ pub trait Clicked {
 
 impl Clicked for View {
     fn on_click<M>(self, act: impl IntoListener<PressEvent, M>) -> Self {
-        self.cursor_pointer().on_press(act)
+        self.cursor_pointer().focus_visible(ring).on_press(act)
     }
+}
+
+/// Around what the keyboard is on, in it: what is around may cut what goes out of it
+pub fn ring(style: StyleRefinement) -> StyleRefinement {
+    style
+        .outline(px(2.0))
+        .outline_color(ACCENT)
+        .outline_offset(px(-2.0))
+}
+
+/// One of several tabs, for the screen readers
+pub fn as_tab(tab: View, is_shown: impl Fn() -> bool + 'static) -> View {
+    tab.role(AccessibilityRole::Tab)
+        .accessibility_state(move || AccessibilityState {
+            selected: is_shown(),
+            ..AccessibilityState::default()
+        })
 }
 
 /// The name of what the pointer rests on

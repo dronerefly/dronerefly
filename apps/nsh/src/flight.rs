@@ -441,6 +441,7 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
                     .into_element(),
             }));
         let (acted, say) = (acted.clone(), say.clone());
+        let drawn = look::as_tab(drawn, move || shown.get() == Some(id));
         let menu = menu_on(drawn, signal(false), ask, move || {
             view_rows(&acted, dialogs, &say)
         });
@@ -499,6 +500,8 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
                 .overflow_hidden()
                 .gap(px(2.0))
                 .test_id("views")
+                .role(AccessibilityRole::Tablist)
+                .label("Views")
                 .child(current)
                 .child(ready)
                 .child(between)

@@ -77,10 +77,12 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
                     .font_weight(FontWeight::MEDIUM)
                     .number_of_lines(1u32),
             );
-        pages.tab(item, on)
+        pages.tab(look::as_tab(item, on.clone()), on)
     };
     let fixed = |name: &'static str| Rc::new(move || name.to_owned()) as Rc<dyn Fn() -> String>;
     let mut nav = view()
+        .role(AccessibilityRole::Tablist)
+        .label("Pages")
         .w(px(NAV))
         .flex_none()
         .px(px(10.0))
