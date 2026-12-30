@@ -11,7 +11,7 @@ use jiff::Timestamp;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, TransactionBehavior};
 
-use dronerefly_library::making::fold;
+use dronerefly_library::making::{fold, stem};
 use dronerefly_library::{
     Added, Edit, Equipment, EquipmentKind, Features, FlightDetail, FlightPage, FlightState, Form,
     Library, LibraryError, LibraryInfo, MapFlights, MapView, NewFlight, Page, PersonCount, Query,
@@ -472,6 +472,13 @@ fn prepare(db: &Connection) -> Result<()> {
     db.create_scalar_function("fold", 1, flags, |call| {
         let text: Option<String> = call.get(0)?;
         Ok(text.map(|text| fold(&text)))
+    })
+    .map_err(sql)?;
+    // The name of a file, from its path in the library
+    db.create_scalar_function("stem", 1, flags, |call| {
+        let path: String = call.get(0)?;
+        let name = path.rsplit('/').next();
+        Ok(name.and_then(stem).map(str::to_owned))
     })
     .map_err(sql)
 }

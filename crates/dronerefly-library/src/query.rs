@@ -108,6 +108,7 @@ pub enum Sort {
     #[default]
     Start,
     Added,
+    /// The title shown: see [`crate::FlightRow::title`]
     Name,
     AirTime,
     Distance,

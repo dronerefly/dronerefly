@@ -114,7 +114,7 @@ impl Held {
 fn value(row: &FlightRow, sort: Sort) -> Option<Value> {
     let date = |at: jiff::Timestamp| at.as_millisecond() as f64;
     let number = match sort {
-        Sort::Name => return row.name.as_deref().map(|name| Value::Text(fold(name))),
+        Sort::Name => return row.title().map(|title| Value::Text(fold(title))),
         Sort::Start => row.start.map(date),
         Sort::Added => row.added_at.map(date),
         Sort::AirTime => row.air_time.or(row.duration),

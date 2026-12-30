@@ -109,17 +109,9 @@ pub struct Row {
     pub track: Vec<Vec2>,
 }
 
-/// What the flight is called: its name, else where it was, else its file
+/// What a flight is called, in any case
 pub fn title(flight: &FlightRow) -> String {
-    let file = || {
-        let name = flight.files.first()?.name.as_deref()?;
-        let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-        (!stem.is_empty()).then(|| stem.to_owned())
-    };
-    (flight.name.clone())
-        .or_else(|| flight.place.clone())
-        .or_else(file)
-        .unwrap_or_else(|| "Flight".to_owned())
+    flight.title().unwrap_or("Flight").to_owned()
 }
 
 impl From<FlightRow> for Row {

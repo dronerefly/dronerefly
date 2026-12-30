@@ -9,6 +9,7 @@ use dronerefly_flight_log::{open, Export, ExportFlight, Format, Keychains, OpenO
 use dronerefly_model::LogMeta;
 use jiff::Timestamp;
 
+use crate::making::fold;
 use crate::track::{decode, MAX_POINTS};
 use crate::{
     Added, Bounds, Edit, Equipment, EquipmentKind, Fields, FlightRow, FlightState, Form, Library,
@@ -424,11 +425,12 @@ pub async fn pages_follow_one_another(library: &dyn Library) {
             let value = |flight: &FlightRow| match sort {
                 Sort::Start => flight.start.map(|at| at.as_millisecond() as f64),
                 Sort::Added => flight.added_at.map(|at| at.as_millisecond() as f64),
+                // Named, or called after its file
                 Sort::Name => {
-                    let order = ["a", "b", "e", "É"];
-                    let name = flight.name.as_deref()?;
-                    let at = order.iter().position(|known| *known == name)?;
-                    Some(at.min(2) as f64)
+                    let title = |flight: &FlightRow| flight.title().map(fold);
+                    let own = title(flight)?;
+                    let before = seen.iter().filter_map(title).filter(|one| *one < own);
+                    Some(before.count() as f64)
                 }
                 Sort::AirTime => flight.air_time.or(flight.duration),
                 Sort::Distance => flight.distance,

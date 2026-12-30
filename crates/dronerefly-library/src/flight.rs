@@ -55,6 +55,22 @@ pub struct FlightRow {
     pub files: Vec<FlightFile>,
 }
 
+impl FlightRow {
+    /// What the flight is called: its name, else where it was, else its file.
+    /// [`crate::Sort::Name`] is by it.
+    pub fn title(&self) -> Option<&str> {
+        let file = || self.files.first()?.name.as_deref().and_then(stem);
+        let known = self.name.as_deref().or(self.place.as_deref());
+        known.or_else(file)
+    }
+}
+
+/// The name of a file without its extension
+pub fn stem(file: &str) -> Option<&str> {
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    (!stem.is_empty()).then_some(stem)
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FlightState {

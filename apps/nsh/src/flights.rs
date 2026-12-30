@@ -58,15 +58,9 @@ pub fn waiting() -> (String, bool) {
     ("Without its keys".to_owned(), false)
 }
 
-/// What a flight is called: its name, else where it was, else its file
+/// What a flight is called, in any case
 fn title(row: &FlightRow) -> String {
-    let file = || {
-        let name = row.files.first()?.name.as_deref()?;
-        let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-        (!stem.is_empty()).then(|| stem.to_owned())
-    };
-    let known = row.name.clone().or_else(|| row.place.clone());
-    known.or_else(file).unwrap_or_else(|| "Flight".to_owned())
+    row.title().unwrap_or("Flight").to_owned()
 }
 
 impl Entry {

@@ -14,6 +14,10 @@ use dronerefly_library::{
 /// The flights and what was read of them, as the conditions name them
 pub(super) const FROM: &str = "flights f JOIN readings r ON r.flight = f.key";
 
+/// What the flight is called, as [`FlightRow::title`]
+const TITLE: &str = "fold(coalesce(f.name, r.place, (SELECT stem(path) FROM files
+    WHERE flight = f.key ORDER BY form LIMIT 1)))";
+
 /// Seconds in the air, or of the log when it can't tell
 pub(super) const TIME: &str = "coalesce(r.air_time, r.duration)";
 
@@ -133,7 +137,7 @@ pub fn page(db: &Connection, query: &Query, page: &Page, user: Option<&str>) -> 
     let by = match page.sort {
         Sort::Start => "r.start",
         Sort::Added => "f.added_at",
-        Sort::Name => "fold(f.name)",
+        Sort::Name => TITLE,
         Sort::AirTime => TIME,
         Sort::Distance => "r.distance",
         Sort::MaxHeight => "r.max_height",
