@@ -66,7 +66,7 @@ pub struct Tabs {
     pub shown: Signal<Option<usize>>,
     /// The flights selected in the list
     pub picked: Selection,
-    list: Signal<bool>,
+    pub list: Signal<bool>,
     /// What a right click offers
     pub acts: Acts,
     pub dialogs: Dialogs,
@@ -467,7 +467,7 @@ fn content(tabs: &Rc<Tabs>) -> View {
         .text_size(px(13.0))
         .line_height(px(18.0))
         .text_color(INK)
-        .child(bar(tabs))
+        .child(bar())
         .child(
             view()
                 .flex_1()
@@ -622,13 +622,9 @@ pub fn library_rows(tabs: &Rc<Tabs>) -> Vec<Row> {
     rows
 }
 
-/// The bar of the window, left free but for the button of the list: the library is named over its
-/// flights, and the tabs are over what they show
-fn bar(tabs: &Rc<Tabs>) -> View {
-    let listed = tabs.list;
-    let side = icon_button(icons::SIDE, "Show the list", move || {
-        listed.update(|shown| *shown = !*shown);
-    });
+/// The bar of the window, left free: the library is named over its flights, and the tabs are over
+/// what they show
+fn bar() -> View {
     view()
         .flex_row()
         .items_center()
@@ -643,7 +639,6 @@ fn bar(tabs: &Rc<Tabs>) -> View {
         .window_drag(true)
         // The system's buttons are there on a Mac
         .children((!cfg!(target_os = "macos")).then(brand))
-        .child(side)
         .child(view().flex_1())
 }
 
@@ -659,11 +654,25 @@ fn brand() -> View {
 
 /// The tabs, over what they show
 fn tab_row(tabs: &Rc<Tabs>) -> View {
+    let listed = tabs.list;
     view()
         .flex_row()
         .h(px(BAR))
         .flex_none()
         .bg(CHROME)
+        // Over the list while it is there
+        .child(when(
+            move || !listed.get(),
+            move || {
+                let show = icon_button(icons::SIDE, "Show the list", move || listed.set(true));
+                view()
+                    .flex_none()
+                    .h_full()
+                    .justify_center()
+                    .px(px(6.0))
+                    .child(show)
+            },
+        ))
         .child(strip(tabs))
 }
 
@@ -924,6 +933,10 @@ mod tests {
         app.wait_for_gone("Search flights", WAIT).unwrap();
         app.press("label:Show the list").unwrap();
         app.wait_for("Search flights").unwrap();
+        app.wait_for_gone("label:Show the list", WAIT).unwrap();
+        app.press("label:Hide the list").unwrap();
+        app.wait_for_gone("Search flights", WAIT).unwrap();
+        app.wait_for("label:Show the list").unwrap();
     }
 
     #[test]

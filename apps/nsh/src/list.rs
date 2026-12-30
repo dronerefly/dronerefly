@@ -99,7 +99,7 @@ fn is_narrow() -> bool {
 
 /// The library whose flights are listed, which drops its menu
 fn head(tabs: &Rc<Tabs>) -> View {
-    let (name, of) = (tabs.shelf.name, tabs.clone());
+    let (name, of, listed) = (tabs.shelf.name, tabs.clone(), tabs.list);
     #[cfg(not(target_arch = "wasm32"))]
     let trouble = {
         let shelf = tabs.shelf.clone();
@@ -145,6 +145,10 @@ fn head(tabs: &Rc<Tabs>) -> View {
                 .text_color(WARNING)
                 .style_when(is_narrow, |s| s.hidden()),
         )
+        .child(view().flex_1())
+        .child(icon_button(icons::SIDE, "Hide the list", move || {
+            listed.set(false);
+        }))
 }
 
 /// Where the library lives, as in its menu
