@@ -11,7 +11,7 @@ use nsh_core::prelude::*;
 use crate::equipment::called;
 use crate::icons::{self, icon};
 use crate::info::{COLORS, dot};
-use crate::look::{self, ACCENT, Clicked, INK, hint, line, mono, small};
+use crate::look::{self, ACCENT, CONTROL, Clicked, INK, hint, line, mono, small};
 use crate::menu::{Row, check, dropped, menu_under};
 use crate::settings::settings;
 use crate::shelf::Shelf;
@@ -192,11 +192,11 @@ pub fn sorts(shelf: &Rc<Shelf>) -> View {
         .flex_row()
         .items_center()
         .gap(px(3.0))
-        .h(px(22.0))
-        .px(px(6.0))
-        .child(small(name))
+        .h(px(24.0))
+        .px(px(8.0))
+        .child(small(name).text_color(INK))
         .child(arrow.size(px(12.0)).text_color(look::ink_3()));
-    menu_under(button, "Sort", false, move || {
+    let dropped = menu_under(button, "Sort", false, move || {
         let (now, descending) = sort.get();
         let row = |&(by, name): &(Sort, &'static str)| {
             let shelf = shelf.clone();
@@ -210,7 +210,9 @@ pub fn sorts(shelf: &Rc<Shelf>) -> View {
             })
         };
         SORTS.iter().map(row).collect()
-    })
+    });
+    // Under the button, whose own color is the one of the pointer
+    dropped.rounded(px(look::RADIUS)).bg(CONTROL)
 }
 
 /// What a value of a filter is called

@@ -11,7 +11,6 @@ use nsh_core::prelude::*;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::app::MOD_O;
 use crate::app::{BAR, Tabs, library_rows};
-use crate::export;
 use crate::filter;
 use crate::flights::{Entry, MARK, distance, measure, waiting};
 use crate::icons::{self, icon, icon_of, markup};
@@ -20,8 +19,10 @@ use crate::look::{
     self, ACCENT, Clicked, ERROR, SUNKEN, WARNING, hint, icon_button, line, mono, small,
 };
 #[cfg(not(target_arch = "wasm32"))]
+use crate::menu::Row;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::menu::menu_at_side;
-use crate::menu::{Row, button, drops, menu, menu_under};
+use crate::menu::{button, drops, menu_under};
 use crate::opening;
 use crate::selection::{Chosen, chosen};
 use crate::settings::units;
@@ -196,7 +197,7 @@ fn search(shelf: &Rc<Shelf>) -> View {
         .gap(px(4.0))
         .pl(px(10.0))
         .pr(px(8.0))
-        .pt(px(10.0))
+        .pt(px(4.0))
         .child(field)
         .child(filter::button(shelf))
 }
@@ -212,20 +213,24 @@ fn counted(tabs: &Rc<Tabs>) -> View {
             _ => count(listed),
         }
     };
-    let tabs = tabs.clone();
-    let listed = menu(number, "What is listed", false, move || {
-        let tabs = tabs.clone();
-        vec![Row::choice("Export these flights", false, move || {
-            let flights = found.get_untracked().to_vec();
-            if !flights.is_empty() {
-                export::ask(&tabs, flights);
-            }
-        })]
-    });
+    let by = view()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .gap(px(6.0))
+        .child(small("Sort by").style_when(|| width() < 250.0, |s| s.hidden()))
+        .child(filter::sorts(shelf));
     under_search()
         .justify_between()
-        .child(listed)
-        .child(filter::sorts(shelf))
+        .gap(px(8.0))
+        .pl(px(14.0))
+        .pr(px(10.0))
+        .child(
+            small(move || SharedString::from(number()))
+                .flex_shrink_1()
+                .number_of_lines(1u32),
+        )
+        .child(by)
 }
 
 fn under_search() -> View {

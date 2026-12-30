@@ -1744,8 +1744,13 @@ mod tests {
         app.wait_for("2 flights added, 1 of 3 files not opened")
             .unwrap();
         listed(&mut app, &["v11_spark", "v11_mavic2", "v14_mini4pro"]);
-        app.press("label:What is listed").unwrap();
-        app.press("label:Export these flights").unwrap();
+        // From the first to the last
+        app.press("id:list >> label:v14_mini4pro").unwrap();
+        app.hold_keys("shift", true).unwrap();
+        app.press("id:list >> label:v11_spark").unwrap();
+        app.hold_keys("shift", false).unwrap();
+        app.right_click("id:list >> label:v11_mavic2").unwrap();
+        app.press("label:Export").unwrap();
         app.wait_for("Export 3 flights").unwrap();
         app.on_open_dialog(vec![out.path().to_owned()]).unwrap();
         app.press("label:GPX").unwrap();
