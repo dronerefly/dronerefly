@@ -794,13 +794,18 @@ fn panel(
         Panel::Chart(which) => names(which, &shown, of.hidden),
         _ => Vec::new(),
     };
-    let aside = dynamic(move || {
-        let _ = units();
-        if of_ground {
-            grounded.get();
-        }
-        untracked(&aside)
-    });
+    let aside = match which {
+        // It follows them itself: made again, its panel would close
+        Panel::Map => view().children(aside()).into_element(),
+        _ => dynamic(move || {
+            let _ = units();
+            if of_ground {
+                grounded.get();
+            }
+            untracked(&aside)
+        })
+        .into_element(),
+    };
     let name = tab.title(which);
     let title = view()
         .flex_row()
