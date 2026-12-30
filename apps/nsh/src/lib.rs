@@ -38,8 +38,6 @@ mod panels;
 mod player;
 mod preferences;
 mod profile;
-#[cfg(all(target_arch = "wasm32", getrandom_backend = "custom"))]
-mod random;
 mod reading;
 mod relief;
 mod reorder;

@@ -26,7 +26,7 @@ On Linux, install `libgtk-4-dev` and `clang` first.
 In the browser, from this folder, with NSH's command line of the same version as in `Cargo.toml`:
 
 ```sh
-cargo install nsh-cli --version 0.11.1 --locked
+cargo install nsh-cli --version 0.12.0 --locked
 nsh run --target web
 ```
 
