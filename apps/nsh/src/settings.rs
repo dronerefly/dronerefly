@@ -109,6 +109,16 @@ impl Default for Timeline {
     }
 }
 
+/// What the overview shows of all the flights
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Overview {
+    /// Where they are, rather than what they add up to
+    pub map: bool,
+    /// On a drawn map, rather than on imagery
+    pub drawn: bool,
+}
+
 /// As they are kept
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -132,6 +142,7 @@ struct Kept {
     columns: BTreeMap<LogKind, Columns>,
     no_images: bool,
     silent: bool,
+    overview: Overview,
 }
 
 /// What is kept, or none when it can't be read: the other settings are still good
@@ -169,6 +180,7 @@ pub struct Settings {
     pub no_images: Signal<bool>,
     /// The app makes no sound
     pub silent: Signal<bool>,
+    pub overview: Signal<Overview>,
 }
 
 impl Default for Settings {
@@ -191,6 +203,7 @@ impl Default for Settings {
             columns: signal(kept.columns),
             no_images: signal(kept.no_images),
             silent: signal(kept.silent),
+            overview: signal(kept.overview),
         }
     }
 }
@@ -232,6 +245,7 @@ pub fn keep() {
         columns,
         no_images,
         silent,
+        overview,
     } = settings();
     effect(move || {
         set_color_scheme(match theme.get() {
@@ -258,6 +272,7 @@ pub fn keep() {
             columns: columns.get(),
             no_images: no_images.get(),
             silent: silent.get(),
+            overview: overview.get(),
         };
         let is_new = *kept.borrow() != now;
         if is_new {

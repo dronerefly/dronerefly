@@ -9,21 +9,16 @@ use dronerefly_flight_map::sun;
 use dronerefly_map::geo::{TileId, mercator};
 use dronerefly_map::{Light, TileServer, TimeOfDay};
 use dronerefly_model::Flight;
-use nsh_base::{
-    CheckboxElement, MenuElement, MenuEvent, MenuItemElement, PopoverElement, RadioGroupElement,
-    menu, radio_group,
-};
-use nsh_core::geometry::Axis;
+use nsh_base::{CheckboxElement, MenuElement, MenuEvent, MenuItemElement, PopoverElement, menu};
 use nsh_core::prelude::*;
 
 use super::over::rainbow;
 use super::scene::Camera;
 use super::shown::{Display, Layer, Lighting, PathShown, has_figure, toggle};
 use super::{Displayed, Map};
-use crate::controls::{option, ticked};
-use crate::current::Current;
+use crate::controls::{segments, ticked};
 use crate::icons::{self, icon};
-use crate::look::{self, ACCENT, CONTROL, Clicked, INK, PANEL, RAISED, SUNKEN, small};
+use crate::look::{self, ACCENT, CONTROL, Clicked, INK, PANEL, RAISED, small};
 use crate::menu::{check, floating, item, panel_of};
 use crate::reorder::{Reorder, take};
 
@@ -67,36 +62,6 @@ pub fn button(map: &Rc<Map>) -> View {
         .child(panel_of(button, open, place, move || panel(&map)))
 }
 
-/// One of a few, side by side
-fn segments<T: Copy + PartialEq + 'static>(
-    says: &'static str,
-    all: &[T],
-    name: fn(T) -> &'static str,
-    chosen: impl Fn() -> T + Copy + 'static,
-    choose: impl Fn(T) + Copy + 'static,
-) -> RadioGroupElement {
-    let tabs = Current::new();
-    let parts = all.iter().map(|&of| {
-        let on = move || chosen() == of;
-        let part = option(name(of), on, move || choose(of))
-            .flex_1()
-            .px(px(6.0));
-        let part = view().flex_grow(1.0).h_full().child(part);
-        tabs.tab(part, on)
-    });
-    let parts: Vec<View> = parts.collect();
-    let current = tabs.mark().top(px(2.0)).bottom(px(2.0));
-    radio_group()
-        .axis(Axis::Horizontal)
-        .accessibility_label(says)
-        .flex_row()
-        .flex_none()
-        .rounded(px(look::RADIUS))
-        .bg(SUNKEN)
-        .child(current.rounded(px(look::RADIUS)).bg(RAISED))
-        .children(parts)
-}
-
 fn panel(map: &Rc<Map>) -> View {
     scrolled(main(map)).test_id("display").w(px(WIDTH))
 }
@@ -136,6 +101,7 @@ fn main(map: &Rc<Map>) -> View {
         "Camera",
         &Camera::ALL,
         Camera::name,
+        None,
         move || camera.get(),
         move |of| camera.set(of),
     );
@@ -143,6 +109,7 @@ fn main(map: &Rc<Map>) -> View {
         "Path",
         &PathShown::ALL,
         PathShown::name,
+        None,
         move || at.shown(|display| display.path),
         move |path| at.show(|display| display.path = path),
     );

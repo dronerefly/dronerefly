@@ -1,5 +1,7 @@
-//! All the flights at once: what they add up to, the longest and the farthest, the aircraft.
+//! All the flights at once: what they add up to, the longest and the farthest, the aircraft, or
+//! where they are on a map.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use dronerefly_flight_display::format::clock;
@@ -8,14 +10,91 @@ use dronerefly_model::Quantity;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
+use crate::controls::segments;
 use crate::flights::{distance, measure};
+use crate::icons;
 use crate::list::{count, mark, time_flown};
 use crate::look::{self, ACCENT, Clicked, line, rule, small};
+use crate::map::{Atlas, atlas};
 use crate::panels::details::figure;
-use crate::settings::units;
+use crate::settings::{settings, units};
 
-/// `all`: the flights of the library, of which filters may leave some out
-pub fn overview(tabs: &Rc<Tabs>, stats: &Stats, all: u64) -> Scroll {
+/// What is shown of the flights, in the order of the switch
+const VIEWS: [bool; 2] = [false, true];
+
+/// Shows the totals of the flights, or their map
+pub fn show(tabs: &Tabs, map: bool) {
+    settings().overview.update(|overview| overview.map = map);
+    tabs.show(None);
+}
+
+/// Of the flights that are listed
+pub fn overview(tabs: &Rc<Tabs>) -> View {
+    let on = settings().overview;
+    let is_map = computed(move || on.with(|on| on.map));
+    let (stats, totals) = (tabs.shelf.stats, tabs.shelf.totals);
+    let flights = computed(move || totals.with(|totals| totals.total.flights));
+    let all = computed(move || stats.with(|stats| stats.total.flights));
+    let left_out = move || (flights.get() < all.get()).then(|| all.get());
+    let header = view()
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .h(px(56.0))
+        .flex_none()
+        .px(px(28.0))
+        .child(
+            text(move || count(flights.get() as usize))
+                .text_size(px(19.0))
+                .line_height(px(26.0))
+                .font_weight(FontWeight::SEMIBOLD),
+        )
+        .child(dynamic(move || {
+            left_out().map(|all| small(format!("of {all}, with your filters")))
+        }))
+        .child(view().flex_1())
+        .child(
+            segments(
+                "Overview",
+                &VIEWS,
+                |map| if map { "Map" } else { "Totals" },
+                Some(|map| if map { icons::MAP } else { icons::STATUS }),
+                move || is_map.get(),
+                move |map| on.update(|on| on.map = map),
+            )
+            .w(px(190.0))
+            .h(px(30.0)),
+        );
+    let of = tabs.clone();
+    let shown = view()
+        .flex_1()
+        .min_h(px(0.0))
+        .style_when(move || is_map.get(), |s| s.hidden())
+        .child(dynamic(move || totals.with(|totals| summed(&of, totals))));
+    // Made the first time it shows, then it stays where the user left it
+    let was = Cell::new(false);
+    let wanted = computed(move || {
+        was.set(was.get() || is_map.get());
+        was.get()
+    });
+    let of = tabs.clone();
+    let on_map = view()
+        .flex_1()
+        .min_h(px(0.0))
+        .border_t_1()
+        .border_color(line())
+        .style_when(move || !is_map.get(), |s| s.hidden())
+        .child(when(wanted, move || atlas(&Atlas::new(&of), &of)));
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .test_id("overview")
+        .child(header)
+        .child(shown)
+        .child(on_map)
+}
+
+fn summed(tabs: &Rc<Tabs>, stats: &Stats) -> Scroll {
     let total = &stats.total;
     let figures = [
         ("In the air", time_flown(total.time)),
@@ -52,24 +131,9 @@ pub fn overview(tabs: &Rc<Tabs>, stats: &Stats, all: u64) -> Scroll {
     scroll().flex_1().child(
         view()
             .px(px(28.0))
-            .py(px(24.0))
+            .pt(px(4.0))
+            .pb(px(24.0))
             .gap(px(14.0))
-            .child(
-                view()
-                    .flex_row()
-                    .items_baseline()
-                    .gap(px(10.0))
-                    .child(
-                        text(count(total.flights as usize))
-                            .text_size(px(19.0))
-                            .line_height(px(26.0))
-                            .font_weight(FontWeight::SEMIBOLD),
-                    )
-                    .children(
-                        (total.flights < all)
-                            .then(|| small(format!("of {all}, with your filters"))),
-                    ),
-            )
             .child(cards_in_rows().children(cards))
             .child(cards_in_rows().children(records.into_iter().flatten()))
             .children((total.flights > 0).then(|| aircraft(&stats.aircraft))),

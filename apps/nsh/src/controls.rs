@@ -2,10 +2,13 @@
 //! our look.
 
 use nsh_base::{ButtonElement, CheckboxElement, RadioElement, SwitchElement, checkbox, radio};
-use nsh_base::{ProgressElement, progress};
+use nsh_base::{ProgressElement, RadioGroupElement, progress, radio_group};
+use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
-use crate::look::{self, ACCENT, CONTROL, INK, ON_ACCENT, RADIUS, ring};
+use crate::current::Current;
+use crate::icons::icon;
+use crate::look::{self, ACCENT, CONTROL, INK, ON_ACCENT, RADIUS, RAISED, SUNKEN, ring};
 
 /// A button with its name
 pub fn button(name: &'static str, primary: bool, press: impl Fn() + 'static) -> ButtonElement {
@@ -68,8 +71,19 @@ pub fn option(
     pick: impl Fn() + 'static,
 ) -> RadioElement {
     let name = name.into();
+    let written = text(name.clone()).number_of_lines(1u32).text_color(INK);
+    option_of(name, on, pick, written)
+}
+
+/// The same, whatever it shows of its name
+fn option_of(
+    name: SharedString,
+    on: impl Fn() -> bool + 'static,
+    pick: impl Fn() + 'static,
+    content: impl IntoElement,
+) -> RadioElement {
     radio()
-        .accessibility_label(name.clone())
+        .accessibility_label(name)
         .checked(on)
         .on_change(move |_: &bool| pick())
         .cursor_pointer()
@@ -77,7 +91,48 @@ pub fn option(
         .justify_center()
         .rounded(px(RADIUS))
         .focus_visible(ring)
-        .child(text(name).number_of_lines(1u32).text_color(INK))
+        .child(content)
+}
+
+/// One of a few, side by side, `sign` before each name if there is one
+pub fn segments<T: Copy + PartialEq + 'static>(
+    says: &'static str,
+    all: &[T],
+    name: fn(T) -> &'static str,
+    sign: Option<fn(T) -> &'static str>,
+    chosen: impl Fn() -> T + Copy + 'static,
+    choose: impl Fn(T) + Copy + 'static,
+) -> RadioGroupElement {
+    let tabs = Current::new();
+    let parts = all.iter().map(|&of| {
+        let on = move || chosen() == of;
+        let sign = sign.map(|sign| {
+            let sign = icon(sign(of)).size(px(15.0));
+            sign.text_color(look::ink_2())
+        });
+        let content = view()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .children(sign)
+            .child(text(name(of)).number_of_lines(1u32).text_color(INK));
+        let part = option_of(name(of).into(), on, move || choose(of), content)
+            .flex_1()
+            .px(px(6.0));
+        let part = view().flex_grow(1.0).h_full().child(part);
+        tabs.tab(part, on)
+    });
+    let parts: Vec<View> = parts.collect();
+    let current = tabs.mark().top(px(2.0)).bottom(px(2.0));
+    radio_group()
+        .axis(Axis::Horizontal)
+        .accessibility_label(says)
+        .flex_row()
+        .flex_none()
+        .rounded(px(look::RADIUS))
+        .bg(SUNKEN)
+        .child(current.rounded(px(look::RADIUS)).bg(RAISED))
+        .children(parts)
 }
 
 /// A row that is ticked or not, `mark` at its end

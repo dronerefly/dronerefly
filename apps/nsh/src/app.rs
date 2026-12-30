@@ -1592,6 +1592,34 @@ pub mod tests {
     }
 
     #[test]
+    fn the_overview_shows_the_flights_on_a_map_and_keeps_it() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v11_spark.txt", "v11_mavic2.txt"]);
+        app.press("id:tab-overview").unwrap();
+        app.wait_for("In the air").unwrap();
+        app.press("id:overview >> label:Map").unwrap();
+        app.wait_for("id:atlas").unwrap();
+        app.wait_for("label:All the flights").unwrap();
+        // Alone in the middle of the map, a press opens it
+        app.type_text("id:search", "spark").unwrap();
+        app.wait_for("of 2, with your filters").unwrap();
+        app.drag("id:land", point(px(1.0), px(1.0)), DragOptions::default())
+            .unwrap();
+        app.wait_for("Flight states").unwrap();
+        app.press("id:tab-overview").unwrap();
+        app.wait_for("id:atlas").unwrap();
+        drop(app);
+
+        let mut app = start(Some(data.path()));
+        app.wait_for("id:atlas").unwrap();
+        app.press("id:overview >> label:Totals").unwrap();
+        app.wait_for_gone("id:atlas", WAIT).unwrap();
+        app.wait_for("In the air").unwrap();
+    }
+
+    #[test]
     fn the_units_change_what_is_open_and_are_kept() {
         let data = tempfile::tempdir().unwrap();
         let mut app = start(Some(data.path()));

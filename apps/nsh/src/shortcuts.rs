@@ -17,6 +17,8 @@ use crate::look::{self, line, rule, small};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::opening;
 #[cfg(not(target_arch = "wasm32"))]
+use crate::overview;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::palette;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::player::{Player, SPEEDS};
@@ -222,8 +224,18 @@ fn views(tabs: &Rc<Tabs>, chosen: Chosen) -> Vec<MenuItem> {
             act(tabs, name, move |_| flight.show(index)).checked(on)
         }));
     }
-    let timeline = settings().timeline;
+    let (timeline, on_map) = (settings().timeline, settings().overview.get().map);
+    let is_map = |map: bool| tabs.shown.get().is_none() && on_map == map;
     items.extend([
+        MenuItem::separator(),
+        act(tabs, "Totals of the Flights", |tabs| {
+            overview::show(tabs, false)
+        })
+        .checked(is_map(false)),
+        act(tabs, "Map of the Flights", |tabs| {
+            overview::show(tabs, true)
+        })
+        .checked(is_map(true)),
         MenuItem::separator(),
         act(tabs, "Go to…", move |tabs| palette::turn(tabs, chosen)).shortcut("mod+k"),
         act(tabs, "Flight List", |tabs| tabs.turn_list())

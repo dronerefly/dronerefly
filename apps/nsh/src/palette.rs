@@ -16,6 +16,7 @@ use crate::list::mark;
 use crate::look::{self, Clicked, FONT, INK, SUNKEN, line, small};
 use crate::menu::check;
 use crate::opening;
+use crate::overview;
 use crate::player::SPEEDS;
 use crate::preferences::{self, Page};
 use crate::selection::Chosen;
@@ -295,8 +296,20 @@ impl Choice {
 
 fn views(tabs: &Rc<Tabs>) -> Vec<Choice> {
     const VIEWS: &str = "Views";
+    let on_map = settings().overview.get().map;
+    let is_map = |map: bool| tabs.shown.get().is_none() && on_map == map;
+    let map = choice(VIEWS, icons::MAP, "Map of the flights", |tabs| {
+        overview::show(tabs, true);
+    })
+    .words("overview world")
+    .checked(is_map(true));
+    let totals = choice(VIEWS, icons::STATUS, "Totals of the flights", |tabs| {
+        overview::show(tabs, false);
+    })
+    .words("overview statistics")
+    .checked(is_map(false));
     let Some(flight) = tabs.shown_now() else {
-        return Vec::new();
+        return vec![totals, map];
     };
     let names = flight.names().into_iter().enumerate();
     let views = names.map(|(index, (name, on))| {
@@ -304,7 +317,7 @@ fn views(tabs: &Rc<Tabs>) -> Vec<Choice> {
         choice(VIEWS, icons::VIEW, name, move |_| flight.show(index)).checked(on)
     });
     let overview = choice(VIEWS, icons::OVERVIEW, "Overview", |tabs| tabs.show(None)).keys("0");
-    views.chain([overview]).collect()
+    views.chain([overview, totals, map]).collect()
 }
 
 fn actions(tabs: &Rc<Tabs>, chosen: Chosen) -> Vec<Choice> {

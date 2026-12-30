@@ -60,7 +60,7 @@ fn hsla([r, g, b]: [u8; 3]) -> Hsla {
     rgb(u32::from_be_bytes([0, r, g, b])).to_hsla()
 }
 
-fn glass() -> View {
+pub fn glass() -> View {
     view()
         .absolute()
         .rounded(px(7.0))
@@ -326,23 +326,29 @@ fn status(player: &Rc<Player>) -> View {
 }
 
 /// The view's buttons: closer, farther, the whole flight, 3D and the north
+/// A button on the glass, over a map
+pub fn glass_button(name: &'static str) -> View {
+    view()
+        .size(px(30.0))
+        .items_center()
+        .justify_center()
+        .hover(|s| s.bg(on()))
+        .label(name)
+        .tooltip(hint(name))
+}
+
+pub fn sign(path: &'static str) -> Svg {
+    icon(path).size(px(15.0)).text_color(INK)
+}
+
 fn buttons(map: &Rc<Map>) -> View {
     let (flat, heading) = (map.flat, map.heading);
     let act = |act: fn(&mut Scene)| {
         let map = map.clone();
         move || map.change(act)
     };
-    let button = |name: &'static str| {
-        view()
-            .size(px(30.0))
-            .items_center()
-            .justify_center()
-            .hover(|s| s.bg(on()))
-            .label(name)
-            .tooltip(hint(name))
-    };
+    let button = glass_button;
     let single = || glass().relative().overflow_hidden();
-    let sign = |path| icon(path).size(px(15.0)).text_color(INK);
     let compass = painted(move |w, h| {
         let half = |p: Painter, ink: AdaptiveColor, up: f32| {
             p.fill_color(color(ink))

@@ -28,7 +28,7 @@ pub use change::{Added, Edit, Equipment, EquipmentKind, Fields, NewFlight, TagEd
 pub use error::LibraryError;
 pub use flight::{AircraftRef, BatteryRef, FlightDetail, FlightFile, FlightRow, FlightState, Form};
 pub use info::{Features, LibraryInfo, Rights};
-pub use map::{MapCluster, MapFlight, MapFlights, MapView, MAX_TRACKS};
+pub use map::{somewhere, MapCluster, MapFlight, MapFlights, MapView, MAX_TRACKS};
 pub use query::{Bounds, FlightPage, Page, PersonCount, Query, Sort, TagCount, MAX_PAGE};
 pub use reading::{Readers, Zones};
 pub use stats::{EquipmentTotal, MonthTotal, Records, Stats, Total};

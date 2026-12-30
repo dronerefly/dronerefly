@@ -55,6 +55,12 @@ pub struct MapFlight {
     pub color: Option<String>,
 }
 
+/// Whether a takeoff is a place: some logs tell 0° north and 0° east when they have no position, and
+/// nobody takes off there
+pub fn somewhere([lat, lon]: [f64; 2]) -> bool {
+    lat.abs() >= 1e-3 || lon.abs() >= 1e-3
+}
+
 /// The takeoffs of all the flights that fit, to be seen on a map. The clusters are those of all of
 /// them, then those in view: they stay where they are as the view moves.
 pub struct Placed {
@@ -67,11 +73,9 @@ pub struct Placed {
 impl Placed {
     /// Always in the same order: the same flights make the same clusters
     pub fn of(takeoffs: impl Iterator<Item = Option<[f64; 2]>>, view: MapView) -> Placed {
-        // Some logs tell 0° north and 0° east when they have no position: nobody takes off there
-        let nowhere = |[lat, lon]: &[f64; 2]| lat.abs() < 1e-3 && lon.abs() < 1e-3;
         let (mut places, mut without_position) = (Vec::new(), 0);
         for (flight, takeoff) in takeoffs.enumerate() {
-            match takeoff.filter(|takeoff| !nowhere(takeoff)) {
+            match takeoff.filter(|takeoff| somewhere(*takeoff)) {
                 Some(takeoff) => places.push((flight, takeoff)),
                 None => without_position += 1,
             }

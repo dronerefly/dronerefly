@@ -39,8 +39,8 @@ const COVERED: [f32; 2] = [34.0, 84.0];
 const TALL: f32 = 360.0;
 const WHITE: [u8; 4] = [0xf4, 0xf5, 0xf7, 0xff];
 // Over the imagery, dark in both themes, the colors of the dark one
-const BEHIND: u32 = 0x131417;
-const GROUND: u32 = 0x18191d;
+pub const BEHIND: u32 = 0x131417;
+pub const GROUND: u32 = 0x18191d;
 const EDGE: u32 = 0x08090b;
 const RED: u32 = 0xf25f5c;
 const AMBER: u32 = 0xf0b43c;

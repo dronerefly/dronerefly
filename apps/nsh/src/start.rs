@@ -30,14 +30,14 @@ const LATE: std::time::Duration = std::time::Duration::from_millis(400);
 
 pub fn start(tabs: &Rc<Tabs>) -> AnyElement {
     let tabs = tabs.clone();
-    let (state, stats, totals) = (tabs.shelf.state, tabs.shelf.stats, tabs.shelf.totals);
+    let (state, stats) = (tabs.shelf.state, tabs.shelf.stats);
+    // What shows the flights stays as they change
+    let empty = computed(move || stats.with(|stats| stats.total.flights == 0));
     dynamic(move || match state.get() {
         State::Opening => working(&tabs).into_element(),
         State::Closed(error) => closed(&tabs, &error).into_element(),
-        State::Open => stats.with(|stats| match stats.total.flights {
-            0 => welcome(&tabs).into_element(),
-            all => totals.with(|totals| overview(&tabs, totals, all).into_element()),
-        }),
+        State::Open if empty.get() => welcome(&tabs).into_element(),
+        State::Open => overview(&tabs).into_element(),
     })
     .into_element()
 }
