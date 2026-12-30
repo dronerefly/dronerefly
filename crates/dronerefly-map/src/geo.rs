@@ -15,9 +15,18 @@ pub struct TileId {
 }
 
 impl TileId {
-    /// Its address on a server: `{z}`, `{x}` and `{y}` replaced
+    /// Its address on a server: `{z}`, `{x}` and `{y}` replaced, and `{a|b}`, the names of a
+    /// server that has several, by one of them, always the same for a tile
     pub fn url(&self, template: &str) -> String {
-        template
+        let named = template.split_once('{').and_then(|(before, rest)| {
+            let (names, after) = rest.split_once('}')?;
+            let names: Vec<&str> = names.contains('|').then(|| names.split('|').collect())?;
+            let name = names[(self.x as usize + self.y as usize) % names.len()];
+            Some(format!("{before}{name}{after}"))
+        });
+        named
+            .as_deref()
+            .unwrap_or(template)
             .replace("{z}", &self.z.to_string())
             .replace("{x}", &self.x.to_string())
             .replace("{y}", &self.y.to_string())
@@ -335,6 +344,15 @@ impl Placement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tile_is_asked_for_under_one_of_the_names_of_its_server() {
+        let url = |x| TileId { z: 3, x, y: 2 }.url("https://{a|b}.org/{z}/{x}/{y}");
+        assert_eq!(url(4), "https://a.org/3/4/2");
+        assert_eq!(url(5), "https://b.org/3/5/2");
+        let plain = TileId { z: 3, x: 5, y: 2 }.url("https://a.org/{z}/{x}/{y}");
+        assert_eq!(plain, "https://a.org/3/5/2");
+    }
 
     #[test]
     fn across_the_antimeridian_the_world_is_on_its_nearest_copy() {

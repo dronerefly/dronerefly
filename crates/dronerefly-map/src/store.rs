@@ -37,7 +37,7 @@ const TERRAINS_KEPT: usize = 384;
 /// The lowest and highest points of a tile, and the elevation tile they are from
 #[derive(Debug, Clone, Copy)]
 struct Range {
-    heights: (f32, f32),
+    heights: tiles::Heights,
     from: TileId,
 }
 
@@ -52,7 +52,8 @@ fn within(id: TileId, above: TileId) -> bool {
 
 /// The steps of the height of the flat land drawn where no elevation has come, in meters
 const FLAT_STEP: f32 = 10.0;
-/// Meters a coarse elevation tile may be off the land, up or down, where it smooths it away
+/// The most meters an elevation tile may be off the land, up or down, where it smooths it away:
+/// about as many as one of its pixels is wide, none to speak of for a sharp one
 const SMOOTHED: f32 = 150.0;
 const BUILDINGS_KEPT: usize = 256;
 /// Zooms the map goes past the last of its vector tiles: drawn from them, it stays sharp
@@ -402,31 +403,15 @@ impl Store {
             |id| {
                 self.terrains
                     .get(&id)
-                    .map(|(terrain, _)| terrain.heights)
+                    .map(|(terrain, _)| terrain.heights.into())
                     .or_else(|| self.heights_from_above(id))
             },
         );
 
-        // What the tiles wanted need, in their order, while requests are left
-        for &id in &chosen.want {
-            if self.pending.len() >= PARALLEL {
-                break;
-            }
-            if let Heights::Want(dem) = self.heights(id, sources.elevation, cells) {
-                if let Some(server) = sources.elevation {
-                    self.request(Kind::Elevation, dem, server, now);
-                }
-            }
-            match sources.skin {
-                Skin::Imagery(server) => {
-                    let had = self.nearest_had(Kind::Imagery, id);
-                    self.request(Kind::Imagery, had, server, now);
-                }
-                Skin::Map(server, ..) => {
-                    self.request(Kind::Vector, source(id, server), server, now)
-                }
-                Skin::Bare => {}
-            }
+        let coarse = self.ask(&chosen.coarse, sources, cells, now);
+        let seen = self.ask(&chosen.want, sources, cells, now);
+        if !coarse && !seen {
+            self.ask(&chosen.later, sources, cells, now);
         }
         self.retry_later(now);
 
@@ -565,6 +550,32 @@ impl Store {
         land
     }
 
+    /// Asks for what tiles need, in their order, while requests are left; whether some of it is
+    /// still to come
+    fn ask(&mut self, tiles: &[TileId], sources: &Sources, cells: usize, now: f64) -> bool {
+        let mut waits = false;
+        for &id in tiles {
+            if self.pending.len() >= PARALLEL {
+                return true;
+            }
+            let heights = self.heights(id, sources.elevation, cells);
+            if let (Heights::Want(dem), Some(server)) = (&heights, sources.elevation) {
+                waits |= self.request(Kind::Elevation, *dem, server, now);
+            }
+            waits |= match sources.skin {
+                Skin::Imagery(server) => {
+                    let had = self.nearest_had(Kind::Imagery, id);
+                    self.request(Kind::Imagery, had, server, now)
+                }
+                Skin::Map(server, ..) => {
+                    self.request(Kind::Vector, source(id, server), server, now)
+                }
+                Skin::Bare => false,
+            };
+        }
+        waits
+    }
+
     /// Whether what a tile is painted with is there
     fn skin_ready(&self, id: TileId, sources: &Sources) -> bool {
         match sources.skin {
@@ -623,7 +634,7 @@ impl Store {
     /// The lowest and highest points of a tile from the sharpest elevation tile come above it,
     /// with room for what a coarse one smooths away: rather than the camera's target's height,
     /// which may be far from the land, and the tiles seen taken for out of the view
-    fn heights_from_above(&self, id: TileId) -> Option<(f32, f32)> {
+    fn heights_from_above(&self, id: TileId) -> Option<tiles::Heights> {
         if let Some(range) = self.ranges.borrow().get(&id) {
             return Some(range.heights);
         }
@@ -638,7 +649,10 @@ impl Store {
                     f64::from(id.y + 1) / n,
                 ];
                 let (low, high) = dem.range(area);
-                let range = (low - SMOOTHED, high + SMOOTHED);
+                let middle = [(area[0] + area[2]) / 2.0, (area[1] + area[3]) / 2.0];
+                let side = Local::at_world(middle).meters() / f64::from(1u32 << tile.z);
+                let off = ((side / f64::from(dem.size)) as f32).min(SMOOTHED);
+                let range = tiles::Heights { low, high, off };
                 let mut ranges = self.ranges.borrow_mut();
                 if ranges.len() >= RANGES_KEPT {
                     ranges.clear();
@@ -1240,8 +1254,9 @@ impl Store {
         at
     }
 
-    /// Asks for a tile unless it is there, on its way, missing or waiting to be asked again
-    fn request(&mut self, kind: Kind, id: TileId, server: &TileServer, now: f64) {
+    /// Asks for a tile unless it is there, on its way, missing or waiting to be asked again;
+    /// whether it is on its way
+    fn request(&mut self, kind: Kind, id: TileId, server: &TileServer, now: f64) -> bool {
         let key = (kind, id);
         let there = match kind {
             Kind::Imagery => self.images.contains_key(&id),
@@ -1252,12 +1267,14 @@ impl Store {
         if there
             || self.missing.contains(&key)
             || self.failed.get(&key).is_some_and(|retry| retry.at > now)
-            || self.pending.contains(&key)
         {
-            return;
+            return false;
+        }
+        if self.pending.contains(&key) {
+            return true;
         }
         let Some(url) = self.address(kind, server, now).map(|tiles| id.url(tiles)) else {
-            return;
+            return false;
         };
         self.pending.insert(key);
         let zooms = building_zooms(server);
@@ -1317,6 +1334,7 @@ impl Store {
             }
         };
         self.fetching.spawn_or(fetched, failed);
+        true
     }
 
     /// The address of the tiles of a server. Where only a description tells it, it is asked for

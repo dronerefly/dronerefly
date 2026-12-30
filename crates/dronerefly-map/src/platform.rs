@@ -14,7 +14,7 @@ use crate::geo::TileId;
 use crate::raster::{self, Raster, RasterTile};
 
 /// Requests at once to a tile server
-pub const PARALLEL: usize = 12;
+pub const PARALLEL: usize = 16;
 
 /// Why a tile didn't come
 #[derive(Debug, Clone, PartialEq, Eq)]

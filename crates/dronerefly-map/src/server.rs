@@ -11,7 +11,7 @@ const MAPBOX_TREES: &str = "mapbox.mapbox-models-v1";
 /// A server of map tiles, and the credit its terms ask for
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TileServer {
-    /// With `{z}`, `{x}` and `{y}` in it. For vector tiles, it can be the address of their
+    /// With `{z}`, `{x}` and `{y}` in it, and `{a|b}` where it has several names. For vector tiles, it can be the address of their
     /// TileJSON instead, without any of these: it says where the tiles are, read before the first
     pub url: String,
     pub credit: String,
@@ -118,9 +118,10 @@ impl TileServer {
     /// Esri's World Imagery, free to use with its credit
     pub fn esri_world_imagery() -> Self {
         TileServer {
-            // Rows before columns. Where it has no image, a 404 rather than its grey tile that
+            // Under two names: a browser asks a server like this one, on HTTP/1.1, for six tiles
+            // at once at most. Rows before columns. Where it has no image, a 404 rather than its grey tile that
             // says "Map data not yet available": the tile of a lower zoom is drawn there instead
-            url: "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false".into(),
+            url: "https://{services|server}.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false".into(),
             credit: "Esri, Maxar, Earthstar Geographics, and the GIS User Community".into(),
             credit_url: "https://www.esri.com/en-us/legal/terms/full-master-agreement".into(),
             tile_size: 256,

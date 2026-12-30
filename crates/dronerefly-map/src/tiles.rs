@@ -195,26 +195,51 @@ impl Piece {
     }
 }
 
-/// The tiles a view chooses: the parts it draws, the tiles it wants that aren't there, the
-/// first to fetch first, and those with nothing there to draw them yet, not even an ancestor,
-/// each with the copy of the world it is on, as [`Piece::copy`]
+/// The tiles a view chooses: the parts it draws, and the tiles it wants that aren't there, the
+/// first to fetch first
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Chosen {
     pub draw: Vec<Piece>,
+    /// The few coarse tiles over all the land seen, for something to show soon
+    pub coarse: Vec<TileId>,
+    /// The tiles seen, the nearest first
     pub want: Vec<TileId>,
+    /// Their parents, to stand for them as the view moves: of use once those seen are there
+    pub later: Vec<TileId>,
+    /// Those with nothing there to draw them yet, not even an ancestor, each with the copy of
+    /// the world it is on, as [`Piece::copy`]
     pub bare: Vec<(TileId, Option<i32>)>,
+}
+
+/// The lowest and highest points of a tile, in meters, and how far off they may be: the land may
+/// show that much over or under them, but is taken to be as near as they are
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Heights {
+    pub low: f32,
+    pub high: f32,
+    pub off: f32,
+}
+
+impl From<(f32, f32)> for Heights {
+    fn from((low, high): (f32, f32)) -> Heights {
+        Heights {
+            low,
+            high,
+            off: 0.0,
+        }
+    }
 }
 
 /// The tiles a view draws, of `tile_size` pixels up to `max_zoom`: `ready` tells those whose
 /// terrain and texture are there, and `heights` the lowest and highest points of those whose
 /// heights are known. The few coarse tiles the quadtree starts from are wanted first, so that
 /// the land shows soon, then the tiles it ends with, the nearest first.
-pub fn choose(
+pub fn choose<H: Into<Heights>>(
     sight: &Sight,
     tile_size: u32,
     max_zoom: u8,
     ready: impl Fn(TileId) -> bool,
-    heights: impl Fn(TileId) -> Option<(f32, f32)>,
+    heights: impl Fn(TileId) -> Option<H>,
 ) -> Chosen {
     let camera = sight.camera;
     let target = camera.target;
@@ -267,15 +292,19 @@ pub fn choose(
     // Meters a pixel of the screen covers at a meter from the eye
     let per_meter = 2.0 * (FOV_Y / 2.0).tan() / sight.size[1].max(1) as f32;
     // The heights of a tile, or of its nearest ancestor that has them
-    let bounds = |id: TileId| -> (f32, f32) {
+    let bounds = |id: TileId| -> Heights {
         let mut at = Some(id);
         while let Some(tile) = at {
             if let Some(known) = heights(tile) {
-                return known;
+                return known.into();
             }
             at = tile.parent();
         }
-        (target[2] as f32 - UNKNOWN, target[2] as f32 + UNKNOWN)
+        Heights {
+            low: target[2] as f32,
+            high: target[2] as f32,
+            off: UNKNOWN,
+        }
     };
     // How a tile looks: none out of the view or beyond the land's reach, else the pixels of
     // the screen one of its pixels covers, and its distance
@@ -288,7 +317,8 @@ pub fn choose(
         if near[0].hypot(near[1]) > f64::from(sight.reach) {
             return None;
         }
-        let (lo, hi) = bounds(id);
+        let Heights { low, high, off } = bounds(id);
+        let (lo, hi) = (low - off, high + off);
         // Its corners, the middle of its sides, and its points nearest the eye and the target,
         // on the globe as far as the view is: from the eye, as the view projection takes them.
         // On the globe, a tile wider than the land seen to the horizon has all its corners
@@ -359,15 +389,16 @@ pub fn choose(
         if !wide && !in_view(&view_proj, &seen) {
             return None;
         }
-        // From the eye to the nearest point of the tile's box; on the globe, to the nearest of
-        // its points
+        // From the eye to the nearest point of the tile's box, as far as it is known: taken for
+        // nearer, the land was asked for much sharper than it is drawn until its heights came.
+        // On the globe, to the nearest of its points.
         let nearest = [
             eye[0].clamp(west, east),
             eye[1].clamp(south, north),
-            eye[2].clamp(f64::from(lo), f64::from(hi)),
+            eye[2].clamp(f64::from(low), f64::from(high)),
         ];
-        let distance = corners
-            .iter()
+        let bent = corners.iter().filter(|_| globe.transition > 0.0);
+        let distance = bent
             .map(|&c| math::length(c))
             .fold(
                 math::length(math::between(eye, globe.bend(nearest))),
@@ -432,17 +463,16 @@ pub fn choose(
     };
     let drawn = || leaves.iter().map(|&(id, ..)| id);
     let mut chosen = Chosen::default();
-    for id in base
-        .iter()
-        .map(|&(id, _)| id)
-        .chain(drawn().map(|id| ancestor(id, COARSE)))
-        .chain(drawn())
-        .chain(drawn().filter_map(|id| id.parent()))
-    {
-        if !ready(id) && !chosen.want.contains(&id) {
-            chosen.want.push(id);
-        }
-    }
+    let mut listed = HashSet::new();
+    let mut absent = |id: &TileId| !ready(*id) && listed.insert(*id);
+    let starts = base.iter().map(|&(id, _)| id);
+    let coarse = starts.chain(drawn().map(|id| ancestor(id, COARSE)));
+    chosen.coarse = coarse.filter(&mut absent).collect();
+    chosen.want = drawn().filter(&mut absent).collect();
+    chosen.later = drawn()
+        .filter_map(|id| id.parent())
+        .filter(&mut absent)
+        .collect();
     // Each tile as itself; else as its sharper tiles there, as the view zooms out from them;
     // else as the part of its nearest ancestor there over it
     let mut pieces: HashSet<Piece> = HashSet::new();
@@ -752,6 +782,22 @@ mod tests {
     }
 
     #[test]
+    fn the_tiles_wanted_are_as_sharp_before_the_heights_are_known_as_after() {
+        let local = local();
+        let camera = OrbitCamera::fit([0.0, 0.0, 0.0], 250.0);
+        // Small, for the most tiles a view draws to be out of reach
+        let sight = Sight {
+            size: [800, 500],
+            ..sight(&camera, &local)
+        };
+        let sharpest = |heights: Option<(f32, f32)>| {
+            let chosen = choose(&sight, 256, 19, |_| false, |_| heights);
+            chosen.want.iter().map(|id| id.z).max()
+        };
+        assert_eq!(sharpest(None), sharpest(Some((0.0, 0.0))));
+    }
+
+    #[test]
     fn the_land_goes_on_to_its_reach_coarser_with_the_distance() {
         let local = local();
         // Low over the land, looking toward the horizon
@@ -788,7 +834,7 @@ mod tests {
             256,
             19,
             |_| true,
-            |_| None,
+            |_| None::<Heights>,
         );
         assert!(!far.draw.is_empty());
     }
@@ -836,24 +882,19 @@ mod tests {
         // Nothing there: nothing drawn, the coarse tiles wanted first, then all of those seen
         let none = choose(&sight, 256, 19, |_| false, heights);
         assert!(none.draw.is_empty());
-        assert!(none.want[0].z < z - 2);
+        assert!(none.coarse[0].z < z - 2);
         for piece in &all.draw {
             assert!(none.want.contains(&piece.clip));
         }
-        // A coarse ancestor of each wanted before any of them, and its parent with it
-        let first_seen = none
-            .want
-            .iter()
-            .position(|&id| all.draw.iter().any(|p| p.clip == id))
-            .unwrap();
+        // A coarse ancestor of each wanted before them, and its parent after
         for piece in &all.draw {
             let mut coarse = piece.clip;
             while coarse.z > COARSE {
                 coarse = coarse.parent().unwrap();
             }
-            let at = none.want.iter().position(|&id| id == coarse).unwrap();
-            assert!(at < first_seen);
-            assert!(none.want.contains(&piece.clip.parent().unwrap()));
+            assert!(none.coarse.contains(&coarse));
+            let parent = piece.clip.parent().unwrap();
+            assert!(none.later.contains(&parent) || none.want.contains(&parent));
         }
         // Only the tiles two zooms up: each drawn over its tiles seen, in fewer parts where
         // they are side by side
