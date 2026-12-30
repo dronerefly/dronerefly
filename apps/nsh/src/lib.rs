@@ -2,6 +2,7 @@
 
 mod acts;
 mod app;
+mod current;
 mod dates;
 #[cfg(target_arch = "wasm32")]
 mod decoder;

@@ -12,6 +12,7 @@ use nsh_core::element::input;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
+use crate::current::Current;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::held::{About, told};
 use crate::icons::{self, icon};
@@ -48,10 +49,13 @@ pub fn open(tabs: &Rc<Tabs>, page: Page) {
 fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
     let shelf = &tabs.shelf;
     let (library, waiting) = (shelf.name, shelf.waiting);
+    let pages = Current::new();
+    let current = pages.mark().left(px(10.0)).right(px(10.0));
     let item = move |to: Page, path: &'static str, name: Rc<dyn Fn() -> String>| {
         let label = name.clone();
-        let on = to.clone();
-        view()
+        let of = to.clone();
+        let on = move || page.with(|page| *page == of);
+        let item = view()
             .flex_row()
             .items_center()
             .flex_none()
@@ -59,8 +63,7 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
             .px(px(8.0))
             .gap(px(10.0))
             .rounded(px(6.0))
-            .hover(|s| s.bg(look::hover()))
-            .style_when(move || page.with(|page| *page == on), |s| s.bg(look::on()))
+            .hover(|s| s.bg(look::hover_unless(on.clone())))
             .label(move || SharedString::from(label()))
             .on_click(move || page.set(to.clone()))
             .child(icon(path).size(px(16.0)).text_color(look::ink_2()))
@@ -69,7 +72,8 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
                     .flex_1()
                     .font_weight(FontWeight::MEDIUM)
                     .number_of_lines(1u32),
-            )
+            );
+        pages.tab(item, on)
     };
     let fixed = |name: &'static str| Rc::new(move || name.to_owned()) as Rc<dyn Fn() -> String>;
     let mut nav = view()
@@ -81,6 +85,7 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
         .bg(CHROME)
         .border_r_1()
         .border_color(line())
+        .child(current.rounded(px(6.0)).bg(look::on()))
         .child(
             text("Settings")
                 .px(px(8.0))
@@ -294,20 +299,23 @@ fn choice<T: Copy + PartialEq + 'static>(
     of: impl IntoIterator<Item = (T, &'static str)>,
     pick: impl Fn(T) + Clone + 'static,
 ) -> View {
+    let tabs = Current::new();
     let buttons = of.into_iter().map(|(value, name)| {
         let (now, pick) = (now.clone(), pick.clone());
-        view()
+        let button = view()
             .h(px(24.0))
             .min_w(px(30.0))
             .px(px(10.0))
             .items_center()
             .justify_center()
             .rounded(px(look::RADIUS))
-            .style_when(move || now() == value, |s| s.bg(look::RAISED).shadow_sm())
             .label(name)
             .on_click(move || pick(value))
-            .child(text(name).number_of_lines(1u32))
+            .child(text(name).number_of_lines(1u32));
+        tabs.tab(button, move || now() == value)
     });
+    let buttons: Vec<View> = buttons.collect();
+    let current = tabs.mark().top(px(2.0)).bottom(px(2.0));
     view()
         .flex_row()
         .flex_none()
@@ -315,7 +323,13 @@ fn choice<T: Copy + PartialEq + 'static>(
         .gap(px(2.0))
         .rounded(px(5.0))
         .bg(look::CONTROL)
-        .children(buttons.collect::<Vec<_>>())
+        .child(
+            current
+                .rounded(px(look::RADIUS))
+                .bg(look::RAISED)
+                .shadow_sm(),
+        )
+        .children(buttons)
 }
 
 fn switch(name: &'static str, on: impl Fn() -> bool + 'static, flip: impl Fn() + 'static) -> View {

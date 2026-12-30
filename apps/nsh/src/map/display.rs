@@ -15,6 +15,7 @@ use super::over::rainbow;
 use super::scene::Camera;
 use super::shown::{Display, Layer, Lighting, PathShown, has_figure, toggle};
 use super::{Displayed, Map};
+use crate::current::Current;
 use crate::icons::{self, icon};
 use crate::look::{self, ACCENT, CONTROL, Clicked, INK, PANEL, RAISED, SUNKEN, small};
 use crate::menu::{check, floating};
@@ -98,9 +99,10 @@ fn segments<T: Copy + PartialEq + 'static>(
     chosen: impl Fn() -> T + Copy + 'static,
     choose: impl Fn(T) + Copy + 'static,
 ) -> View {
+    let tabs = Current::new();
     let parts = all.iter().map(|&of| {
         let on = move || chosen() == of;
-        view()
+        let part = view()
             .flex_grow(1.0)
             .h_full()
             .items_center()
@@ -108,15 +110,18 @@ fn segments<T: Copy + PartialEq + 'static>(
             .px(px(6.0))
             .rounded(px(look::RADIUS))
             .label(name(of))
-            .style_when(on, |s| s.bg(RAISED))
             .on_click(move || choose(of))
-            .child(small(name(of)).style_when(on, |s| s.text_color(INK)))
+            .child(small(name(of)).style_when(on, |s| s.text_color(INK)));
+        tabs.tab(part, on)
     });
+    let parts: Vec<View> = parts.collect();
+    let current = tabs.mark().top(px(2.0)).bottom(px(2.0));
     view()
         .flex_row()
         .flex_none()
         .rounded(px(look::RADIUS))
         .bg(SUNKEN)
+        .child(current.rounded(px(look::RADIUS)).bg(RAISED))
         .children(parts)
 }
 

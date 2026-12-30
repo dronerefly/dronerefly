@@ -8,6 +8,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use nsh_core::prelude::*;
 
+use crate::current::Current;
 use crate::equipment::called;
 use crate::icons::{self, icon};
 use crate::info::{COLORS, dot};
@@ -295,23 +296,26 @@ fn panel(shelf: &Rc<Shelf>) -> View {
             link("Clear all", move || cleared.filter(Filters::default()))
                 .style_when(move || filters.with(Filters::count) == 0, |s| s.hidden()),
         );
+    let tabs = Current::new();
     let periods = Period::ALL.map(|period| {
         let shelf = shelf.clone();
         let on = move || filters.with(|filters| filters.period == period);
-        view()
+        let name = view()
             .h(px(26.0))
             .px(px(9.0))
             .justify_center()
             .rounded(px(look::RADIUS))
-            .hover(|s| s.bg(look::hover()))
-            .style_when(on, |s| s.bg(look::on()))
+            .hover(|s| s.bg(look::hover_unless(on)))
             .label(period.name())
             .on_click(move || {
                 let filters = shelf.filters.get_untracked();
                 shelf.filter(Filters { period, ..filters });
             })
-            .child(small(period.name()).style_when(on, |s| s.text_color(INK)))
+            .child(small(period.name()).style_when(on, |s| s.text_color(INK)));
+        tabs.tab(name, on)
     });
+    let current = tabs.mark().top_0().bottom_0();
+    let current = current.rounded(px(look::RADIUS)).bg(look::on());
     let colors = COLORS.map(|(color, name)| {
         let (shelf, value) = (shelf.clone(), written(color));
         let of = value.clone();
@@ -338,7 +342,7 @@ fn panel(shelf: &Rc<Shelf>) -> View {
         .gap(px(6.0))
         .px(px(8.0))
         .pb(px(10.0))
-        .child(view().flex_row().children(periods))
+        .child(view().flex_row().child(current).children(periods))
         .child(view().flex_row().gap(px(2.0)).pr(px(4.0)).children(colors));
     // Each search tells them again, most often the same
     let (tags, equipment) = (shelf.tags, shelf.equipment);

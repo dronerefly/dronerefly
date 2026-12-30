@@ -9,6 +9,7 @@ use dronerefly_model::{Flight, LogKind};
 use nsh_core::canvas::CanvasTextBaseline;
 use nsh_core::prelude::*;
 
+use crate::current::Current;
 use crate::flights::Entry;
 use crate::icons::{self, icon};
 use crate::in_place::in_place;
@@ -382,6 +383,13 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
     let mark = order.mark();
     let on = tab.clone();
     let shown = computed(move || on.shown().map(|view| view.id));
+    let tabs = Current::new();
+    let current = tabs
+        .mark()
+        .top_0()
+        .bottom_0()
+        .rounded(px(7.0))
+        .bg(look::on());
     let button = Rc::new(move |kept: ReadSignal<Kept>| {
         let (id, icon_of) = kept.with_untracked(|kept| (kept.id, kept.icon));
         let (tab, on) = (of.clone(), of.clone());
@@ -401,13 +409,7 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
             .px(px(11.0))
             .gap(px(7.0))
             .rounded(px(7.0))
-            .hover(|s| {
-                s.bg(look::hover_unless(
-                    move || shown.get() == Some(id),
-                    look::on(),
-                ))
-            })
-            .style_when(move || shown.get() == Some(id), |s| s.bg(look::on()))
+            .hover(|s| s.bg(look::hover_unless(move || shown.get() == Some(id))))
             .test_id("view")
             .label(name)
             .on_click(move |press: &PressEvent| match press.clicks {
@@ -439,6 +441,7 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
                     .number_of_lines(1u32)
                     .into_element(),
             }));
+        let button = tabs.tab(button, move || shown.get() == Some(id));
         match id {
             Which::Ready(_) => button,
             Which::Own(_) => order.tab(id, button),
@@ -482,6 +485,8 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
                 .flex_shrink_1()
                 .overflow_hidden()
                 .gap(px(2.0))
+                .test_id("views")
+                .child(current)
                 .child(ready)
                 .child(between)
                 .child(owned)

@@ -70,12 +70,9 @@ pub fn hover() -> AdaptiveColor {
     wash(0.04, 0.05)
 }
 
-/// Under the pointer: the one shown keeps its own color
-pub fn hover_unless(
-    shown: impl Fn() -> bool + 'static,
-    own: AdaptiveColor,
-) -> impl Fn() -> AdaptiveColor + 'static {
-    move || if shown() { own } else { hover() }
+/// Under the pointer: the one shown has its mark under it already
+pub fn hover_unless(shown: impl Fn() -> bool + 'static) -> impl Fn() -> AdaptiveColor + 'static {
+    move || if shown() { wash(0.0, 0.0) } else { hover() }
 }
 
 /// Of what is on, among others that are not

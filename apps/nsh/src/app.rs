@@ -16,6 +16,7 @@ use nsh_core::element::desktop::{title_bar, window as app_window};
 use nsh_core::prelude::*;
 
 use crate::acts::{self, Acts};
+use crate::current::Current;
 use crate::export::{self, Exporting};
 use crate::flight::{Opened, Say, flight};
 use crate::flights::{Entry, waiting};
@@ -687,8 +688,7 @@ fn strip(tabs: &Rc<Tabs>) -> View {
         .h_full()
         .px(px(13.0))
         .window_drag(false)
-        .style_when(move || shown.get().is_none(), |s| s.bg(CONTENT))
-        .hover(|s| s.bg(look::hover_unless(move || shown.get().is_none(), CONTENT)))
+        .hover(|s| s.bg(look::hover_unless(move || shown.get().is_none())))
         .test_id("tab-overview")
         .on_click(move || all.show(None))
         .child(
@@ -715,19 +715,26 @@ fn strip(tabs: &Rc<Tabs>) -> View {
     );
     let mark_of_order = order.mark();
     let tabs = tabs.clone();
+    let current = Current::new();
+    let overview = current.tab(overview, move || shown.get().is_none());
+    let mark = current.mark().top_0().bottom_0().bg(CONTENT);
     view()
         .flex_row()
         .items_center()
         .flex_1()
         .min_w(px(0.0))
         .h_full()
+        .test_id("tabs")
+        .child(mark)
         .child(overview)
         .child(each(
             move || open.get(),
             |tab| tab.entry.id,
             move |opened, _| {
                 let opened = opened.get_untracked();
-                order.tab(opened.entry.id, tab(&tabs, &opened))
+                let id = opened.entry.id;
+                let tab = current.tab(tab(&tabs, &opened), move || shown.get() == Some(id));
+                order.tab(id, tab)
             },
         ))
         .child(mark_of_order)
@@ -762,8 +769,7 @@ fn tab(tabs: &Rc<Tabs>, opened: &Rc<Opened>) -> View {
         .pr(px(8.0))
         .gap(px(8.0))
         .window_drag(false)
-        .hover(|s| s.bg(look::hover_unless(move || shown.get() == Some(id), CONTENT)))
-        .style_when(move || shown.get() == Some(id), |s| s.bg(CONTENT))
+        .hover(|s| s.bg(look::hover_unless(move || shown.get() == Some(id))))
         .test_id("tab")
         .on_click(move |press: &PressEvent| {
             picked.show(Some(id));
@@ -888,6 +894,30 @@ mod tests {
         app.wait_for("Video started").unwrap();
         app.press("Events").unwrap();
         app.wait_for_gone("Video started", WAIT).unwrap();
+    }
+
+    #[test]
+    fn what_is_under_the_tab_shown_follows_it() {
+        let mut app = open();
+        app.wait_for("Video started").unwrap();
+        // Its tab, then its view
+        for (tabs, shown, other) in [
+            ("id:tabs", "id:tab", "id:tab-overview"),
+            ("id:views", "label:Flight", "label:Battery"),
+        ] {
+            let span = |app: &Headless, at: &str| {
+                let at = app
+                    .screen()
+                    .layout(&format!("{tabs} >> {at}"))
+                    .unwrap()
+                    .unwrap();
+                (at.bounds.origin.x.0, at.bounds.size.width.0)
+            };
+            assert_eq!(span(&app, "id:current"), span(&app, shown));
+            app.press(&format!("{tabs} >> {other}")).unwrap();
+            assert_eq!(span(&app, "id:current"), span(&app, other));
+            app.press(&format!("{tabs} >> {shown}")).unwrap();
+        }
     }
 
     #[test]
