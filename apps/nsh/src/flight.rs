@@ -80,7 +80,7 @@ pub struct Opened {
     view: Signal<Which>,
     /// The view whose name is typed in its tab
     renaming: Signal<Option<Which>>,
-    /// The panel shown alone, over the others of its view
+    /// The panel shown alone, over the whole window
     alone: Signal<Option<Panel>>,
     hidden: Hidden,
     step: Step,
@@ -190,6 +190,18 @@ impl Opened {
                 .map(|view| (view.name.clone(), shown == Some(view.id)))
                 .collect()
         })
+    }
+
+    /// The panel that has the whole window, followed
+    pub fn enlarged(&self) -> Option<Panel> {
+        let alone = self.alone.get()?;
+        let is_there = self.shown()?.layout.panels().contains(&alone);
+        is_there.then_some(alone)
+    }
+
+    /// Back to the view, if a panel had the whole window
+    pub fn reduce(&self) {
+        self.alone.set(None);
     }
 
     fn pick(&self, id: Which) {
@@ -363,10 +375,12 @@ fn apart(name: &str, taken: &[&str]) -> String {
 
 /// An open flight, with what is written about it in its details
 pub fn flight(tab: &Rc<Opened>, dialogs: Dialogs, written: Written, say: Say) -> View {
+    let of = tab.clone();
+    let views = views(tab, dialogs, say);
     view()
         .flex_1()
         .min_h(px(0.0))
-        .child(views(tab, dialogs, say))
+        .child(views.style_when(move || of.enlarged().is_some(), |s| s.hidden()))
         .child(panels(tab, dialogs, written))
         .child(timebar(&tab.player))
 }
@@ -656,11 +670,7 @@ fn panels(tab: &Rc<Opened>, dialogs: Dialogs, written: Written) -> View {
         };
         let has = |panel: Panel| of.panels.contains(&panel);
         let layout = of.shown().map_or(row(1.0, []), |view| view.layout);
-        let alone = of
-            .alone
-            .get()
-            .filter(|panel| layout.panels().contains(panel));
-        let (mut places, handles) = match alone {
+        let (mut places, handles) = match of.enlarged() {
             Some(panel) => leaf(panel, 1.0).places(whole, &has),
             None => layout.places(whole, &has),
         };
@@ -887,7 +897,7 @@ fn panel(
         .child(side)
 }
 
-/// Shows a panel alone, or takes it out of its view
+/// Gives a panel the whole window, or takes it out of its view
 fn tools(tab: &Rc<Opened>, which: Panel) -> [AnyElement; 2] {
     let alone = tab.alone;
     let is_alone = computed(move || alone.get() == Some(which));
@@ -927,9 +937,12 @@ fn grip(tab: &Rc<Opened>, which: Panel, placed: Placed, drop: Signal<Option<Area
     let target = Rc::new(Cell::new(None::<(Panel, Side)>));
     let (aimed, lost, let_go) = (target.clone(), target.clone(), tab.clone());
     let (folded, name) = (tab.clone(), tab.title(which));
+    let alone = tab.alone;
     view()
         .absolute()
         .inset_0()
+        // Nothing to fold it for, nor to put it beside
+        .style_when(move || alone.get() == Some(which), |s| s.hidden())
         .label(move || SharedString::from(name()))
         .hover(|s| s.bg(look::hover()))
         .on_click(move || folded.change(|layout| layout.toggle_fold(which)))

@@ -78,6 +78,7 @@ fn all() -> [(&'static str, Vec<(&'static str, String)>); 3] {
             vec![
                 ("Overview", key("0")),
                 ("Views of the flight", key("1 to 9")),
+                ("Leave an enlarged panel", key("Esc")),
                 ("Close the tab", key("W")),
             ],
         ),
@@ -225,11 +226,9 @@ fn views(tabs: &Rc<Tabs>, chosen: Chosen) -> Vec<MenuItem> {
     items.extend([
         MenuItem::separator(),
         act(tabs, "Go to…", move |tabs| palette::turn(tabs, chosen)).shortcut("mod+k"),
-        act(tabs, "Flight List", |tabs| {
-            tabs.list.update(|shown| *shown = !*shown);
-        })
-        .shortcut("mod+b")
-        .checked(tabs.list.get()),
+        act(tabs, "Flight List", |tabs| tabs.turn_list())
+            .shortcut("mod+b")
+            .checked(tabs.list.get() && !tabs.is_enlarged()),
         act(tabs, "Small Timeline", move |_| {
             timeline.update(|timeline| timeline.short = !timeline.short);
         })

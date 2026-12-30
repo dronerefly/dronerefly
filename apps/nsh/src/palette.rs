@@ -329,7 +329,7 @@ fn actions(tabs: &Rc<Tabs>, chosen: Chosen) -> Vec<Choice> {
     }
     all.extend([
         choice(ACTIONS, icons::SIDE, "Show or hide the list", |tabs| {
-            tabs.list.update(|shown| *shown = !*shown);
+            tabs.turn_list();
         })
         .keys("mod+b"),
         choice(ACTIONS, icons::SETTINGS, "Settings", |tabs| {

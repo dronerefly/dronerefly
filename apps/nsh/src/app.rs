@@ -390,6 +390,7 @@ impl Tabs {
     pub fn show(&self, id: Option<usize>) {
         if let Some(before) = self.current().filter(|tab| Some(tab.entry.id) != id) {
             before.player.pause();
+            before.reduce();
         }
         // One still being read would take its place
         self.asked.set(None);
@@ -459,6 +460,27 @@ impl Tabs {
         let id = self.shown.get()?;
         self.open
             .with(|open| open.iter().find(|tab| tab.entry.id == id).cloned())
+    }
+
+    /// Whether a panel has the whole window, followed: the list and the tabs leave it their room
+    pub fn is_enlarged(&self) -> bool {
+        self.shown_now().is_some_and(|tab| tab.enlarged().is_some())
+    }
+
+    /// Shows the list or hides it: over an enlarged panel, it comes back with the rest
+    pub fn turn_list(&self) {
+        if untracked(|| self.is_enlarged()) {
+            self.reduce();
+            self.list.set(true);
+        } else {
+            self.list.update(|shown| *shown = !*shown);
+        }
+    }
+
+    fn reduce(&self) {
+        if let Some(tab) = self.current() {
+            tab.reduce();
+        }
     }
 
     fn current(&self) -> Option<Rc<Opened>> {
@@ -556,6 +578,14 @@ fn content(tabs: &Rc<Tabs>) -> View {
     let say: Say = Rc::new(move |says, more| of.opening.say(says, more));
     let open = tabs.open;
     let (shown, listed, dialogs) = (tabs.shown, tabs.list, tabs.dialogs);
+    let of = tabs.clone();
+    let enlarged = computed(move || of.is_enlarged());
+    let list = view()
+        .flex_row()
+        .flex_none()
+        .style_when(move || enlarged.get(), |s| s.hidden())
+        .child(slide(listed, list(tabs)));
+    let row = tab_row(tabs).style_when(move || enlarged.get(), |s| s.hidden());
     opening::receive(view(), tabs)
         .flex_1()
         .bg(CONTENT)
@@ -565,35 +595,30 @@ fn content(tabs: &Rc<Tabs>) -> View {
         .text_color(INK)
         .child(bar(tabs))
         .child(
-            view()
-                .flex_1()
-                .min_h(px(0.0))
-                .flex_row()
-                .child(slide(listed, list(tabs)))
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .child(tab_row(tabs))
-                        .child(
-                            view()
-                                .flex_1()
-                                .min_h(px(0.0))
-                                .style_when(move || shown.get().is_some(), |s| s.hidden())
-                                .child(start(tabs)),
-                        )
-                        // Each stays as it was while another one shows
-                        .child(each(
-                            move || open.get(),
-                            |tab| tab.entry.id,
-                            move |tab, _| {
-                                let tab = tab.get_untracked();
-                                let id = tab.entry.id;
-                                flight(&tab, dialogs, written(&noted, id), say.clone())
-                                    .style_when(move || shown.get() != Some(id), |s| s.hidden())
-                            },
-                        )),
-                ),
+            view().flex_1().min_h(px(0.0)).flex_row().child(list).child(
+                view()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(row)
+                    .child(
+                        view()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .style_when(move || shown.get().is_some(), |s| s.hidden())
+                            .child(start(tabs)),
+                    )
+                    // Each stays as it was while another one shows
+                    .child(each(
+                        move || open.get(),
+                        |tab| tab.entry.id,
+                        move |tab, _| {
+                            let tab = tab.get_untracked();
+                            let id = tab.entry.id;
+                            flight(&tab, dialogs, written(&noted, id), say.clone())
+                                .style_when(move || shown.get() != Some(id), |s| s.hidden())
+                        },
+                    )),
+            ),
         )
         .child(acts::layer(tabs))
         // What is told is seen over the settings too
@@ -651,7 +676,7 @@ fn keys(tabs: &Rc<Tabs>) {
         });
     });
     on("0", |tabs| tabs.show(None));
-    on("mod+b", |tabs| tabs.list.update(|shown| *shown = !*shown));
+    on("mod+b", |tabs| tabs.turn_list());
     on("w", Tabs::close_shown);
     on("mod+/", shortcuts::show);
     let found = tabs.clone();
@@ -673,6 +698,7 @@ fn keys(tabs: &Rc<Tabs>) {
     let left = tabs.clone();
     on_key("escape", move |_| match left.dialogs.is_open() {
         true => left.dialogs.close(),
+        false if untracked(|| left.is_enlarged()) => left.reduce(),
         false => left.unselect(),
     });
 }
@@ -1021,6 +1047,73 @@ pub mod tests {
         app.wait_for("Video started").unwrap();
         app.press("Events").unwrap();
         app.wait_for_gone("Video started", WAIT).unwrap();
+    }
+
+    #[test]
+    fn an_enlarged_panel_has_the_whole_window_until_escape() {
+        let mut app = open();
+        let width = |app: &Headless, which: &str| {
+            let panel = app.screen().layout(which).unwrap().unwrap();
+            panel.bounds.size.width.0
+        };
+        let before = width(&app, "id:details");
+        let enlarge = |app: &mut Headless| {
+            app.press("id:details >> label:Enlarge").unwrap();
+            app.wait_for_gone("id:tabs", WAIT).unwrap();
+        };
+        enlarge(&mut app);
+        app.wait_for_gone("id:list", WAIT).unwrap();
+        app.wait_for_gone("id:view", WAIT).unwrap();
+        assert!((width(&app, "id:details") - 1440.0).abs() < 1.0);
+        // The flight is still played
+        app.wait_for("label:Play").unwrap();
+
+        // What is open over it is left first, or what is typed in it
+        app.press("label:Add a tag").unwrap();
+        app.wait_for("id:tag").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:tag", WAIT).unwrap();
+        app.press("label:Edit the note").unwrap();
+        app.wait_for("id:note").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:note", WAIT).unwrap();
+        app.press_key("mod+/").unwrap();
+        app.wait_for("Leave an enlarged panel").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("Leave an enlarged panel", WAIT).unwrap();
+        assert!((width(&app, "id:details") - 1440.0).abs() < 1.0);
+
+        app.press_key("escape").unwrap();
+        app.wait_for("id:tabs").unwrap();
+        app.wait_for("id:list").unwrap();
+        assert_eq!(width(&app, "id:details"), before);
+
+        // Its button takes it back too, and so does the key of the list
+        enlarge(&mut app);
+        app.press("label:Back to the view").unwrap();
+        app.wait_for("id:tabs").unwrap();
+        enlarge(&mut app);
+        app.press_key("mod+b").unwrap();
+        app.wait_for("id:list").unwrap();
+        assert_eq!(width(&app, "id:details"), before);
+    }
+
+    #[test]
+    fn the_menus_of_an_enlarged_map_are_left_before_it() {
+        let mut app = open();
+        app.press("id:map >> label:Enlarge").unwrap();
+        app.wait_for_gone("id:tabs", WAIT).unwrap();
+        app.press("label:Display").unwrap();
+        app.wait_for("id:display").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:display", WAIT).unwrap();
+        app.wait_for_gone("id:tabs", WAIT).unwrap();
+        // Another flight is shown in its view
+        app.press_key("0").unwrap();
+        app.wait_for("id:tabs").unwrap();
+        app.press("id:tab").unwrap();
+        app.wait_for("label:Enlarge").unwrap();
+        app.wait_for("id:tabs").unwrap();
     }
 
     #[test]
