@@ -716,8 +716,15 @@ fn strip(tabs: &Rc<Tabs>) -> View {
     let mark_of_order = order.mark();
     let tabs = tabs.clone();
     let current = Current::new();
+    let is_held = order.is_held();
+    // While one is dragged they aren't where they are laid out: each has its own color
+    let colored = move |tab: View, is_shown: Box<dyn Fn() -> bool>| {
+        tab.style_when(move || is_held() && is_shown(), |s| s.bg(CONTENT))
+    };
     let overview = current.tab(overview, move || shown.get().is_none());
+    let overview = colored(overview, Box::new(move || shown.get().is_none()));
     let mark = current.mark().top_0().bottom_0().bg(CONTENT);
+    let mark = mark.style_when(is_held, |s| s.hidden());
     view()
         .flex_row()
         .items_center()
@@ -733,8 +740,12 @@ fn strip(tabs: &Rc<Tabs>) -> View {
             move |opened, _| {
                 let opened = opened.get_untracked();
                 let id = opened.entry.id;
-                let tab = current.tab(tab(&tabs, &opened), move || shown.get() == Some(id));
-                order.tab(id, tab)
+                let is_shown = move || shown.get() == Some(id);
+                let drawn = current.tab(tab(&tabs, &opened), is_shown);
+                let tabs = tabs.clone();
+                order.tab(id, colored(drawn, Box::new(is_shown)), move || {
+                    tab(&tabs, &opened)
+                })
             },
         ))
         .child(mark_of_order)
@@ -1146,8 +1157,25 @@ mod tests {
         add(&mut app, &["v11_spark.txt"]);
         app.wait_for("id:tab >> nth=1 >> text:v11_spark").unwrap();
         let by = point(px(-200.0), px(0.0));
-        app.drag("id:tab >> nth=1", by, DragOptions::default())
-            .unwrap();
+        let hold = |app: &mut Headless| {
+            app.drag_and_hold("id:tab >> nth=1", by, DragOptions::default())
+                .unwrap();
+            // Its copy, and where it goes: the place of the first one
+            app.wait_for("id:dragged >> text:v11_spark").unwrap();
+            let start = |at: &str| {
+                let at = app.screen().layout(at).unwrap().unwrap();
+                at.bounds.origin.x.0
+            };
+            assert_eq!(start("id:drop-place"), start("id:tab >> nth=0") + 2.0);
+        };
+        hold(&mut app);
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:dragged", WAIT).unwrap();
+        app.drop_held().unwrap();
+        app.wait_for("id:tab >> nth=1 >> text:v11_spark").unwrap();
+        hold(&mut app);
+        app.drop_held().unwrap();
+        app.wait_for_gone("id:dragged", WAIT).unwrap();
         app.wait_for("id:tab >> nth=0 >> text:v11_spark").unwrap();
     }
 

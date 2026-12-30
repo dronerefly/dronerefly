@@ -390,7 +390,9 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
         .bottom_0()
         .rounded(px(7.0))
         .bg(look::on());
-    let button = Rc::new(move |kept: ReadSignal<Kept>| {
+    let is_held = order.is_held();
+    let current = current.style_when(is_held, |s| s.hidden());
+    let draw = Rc::new(move |kept: ReadSignal<Kept>| {
         let (id, icon_of) = kept.with_untracked(|kept| (kept.id, kept.icon));
         let (tab, on) = (of.clone(), of.clone());
         let (renaming, renamed) = (of.renaming, of.clone());
@@ -401,7 +403,7 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
             asked.set(Some((id, at)));
         });
         let held = ask.clone();
-        let button = view()
+        view()
             .flex_row()
             .items_center()
             .flex_none()
@@ -440,11 +442,20 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
                     .font_weight(FontWeight::MEDIUM)
                     .number_of_lines(1u32)
                     .into_element(),
-            }));
-        let button = tabs.tab(button, move || shown.get() == Some(id));
+            }))
+    });
+    let button = Rc::new(move |kept: ReadSignal<Kept>| {
+        let id = kept.with_untracked(|kept| kept.id);
+        let is_shown = move || shown.get() == Some(id);
+        let button = tabs
+            .tab(draw(kept), is_shown)
+            .style_when(move || is_held() && is_shown(), |s| s.bg(look::on()));
         match id {
             Which::Ready(_) => button,
-            Which::Own(_) => order.tab(id, button),
+            Which::Own(_) => {
+                let draw = draw.clone();
+                order.tab(id, button, move || draw(kept))
+            }
         }
     });
     let drawn = button.clone();

@@ -527,6 +527,29 @@ fn figures(map: &Rc<Map>) -> View {
     );
     let mark = order.mark();
     let player = map.player.clone();
+    let drawn = Rc::new(move |figure: MapValue| {
+        let on = move || at.shown(|display| display.figures.contains(&figure));
+        let of = player.clone();
+        let has = computed(move || {
+            of.grounded.get();
+            has_figure(&of, figure)
+        });
+        let grip = icon(icons::GRIP)
+            .size(px(14.0))
+            .text_color(look::ink_3())
+            .style_when(move || !on(), |s| s.opacity(0.0));
+        row(figure.title())
+            .on_click(move || at.show(|display| toggle(&mut display.figures, figure)))
+            .child(grip)
+            .child(
+                text(figure.title())
+                    .flex_1()
+                    .text_color(look::ink_2())
+                    .style_when(on, |s| s.text_color(INK)),
+            )
+            .child(when(move || !has.get(), missing))
+            .child(dynamic(move || check(on())))
+    });
     let rows = each(
         move || {
             at.shown(|display| {
@@ -539,28 +562,8 @@ fn figures(map: &Rc<Map>) -> View {
         |figure| *figure,
         move |figure, _| {
             let figure = figure.get_untracked();
-            let on = move || at.shown(|display| display.figures.contains(&figure));
-            let of = player.clone();
-            let has = computed(move || {
-                of.grounded.get();
-                has_figure(&of, figure)
-            });
-            let grip = icon(icons::GRIP)
-                .size(px(14.0))
-                .text_color(look::ink_3())
-                .style_when(move || !on(), |s| s.opacity(0.0));
-            let row = row(figure.title())
-                .on_click(move || at.show(|display| toggle(&mut display.figures, figure)))
-                .child(grip)
-                .child(
-                    text(figure.title())
-                        .flex_1()
-                        .text_color(look::ink_2())
-                        .style_when(on, |s| s.text_color(INK)),
-                )
-                .child(when(move || !has.get(), missing))
-                .child(dynamic(move || check(on())));
-            order.tab(figure, row)
+            let draw = drawn.clone();
+            order.tab(figure, drawn(figure), move || draw(figure))
         },
     );
     let reset = view()
