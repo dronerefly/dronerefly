@@ -133,6 +133,17 @@ impl Area {
         (self.x..self.x + self.w).contains(&x) && (self.y..self.y + self.h).contains(&y)
     }
 
+    /// Between it and another, whose share is given
+    pub fn towards(self, to: Area, share: f32) -> Area {
+        let between = |from: f32, to: f32| (from + (to - from) * share).round();
+        Area {
+            x: between(self.x, to.x),
+            y: between(self.y, to.y),
+            w: between(self.w, to.w),
+            h: between(self.h, to.h),
+        }
+    }
+
     /// The half of it on a side
     pub fn half(self, side: Side) -> Area {
         let Area { x, y, w, h } = self;

@@ -43,14 +43,13 @@ pub fn width() -> f32 {
     ))
 }
 
-/// Slides `panel` behind the edge of the window when it isn't `open`.
-/// What is beside takes the room as it is left: it is laid out at each frame, never stretched.
-pub fn slide(open: Signal<bool>, panel: impl IntoElement) -> View {
-    let share = |shown: bool| if shown { 1.0_f32 } else { 0.0 };
-    let shown = signal(untracked(|| share(open.get())));
+/// Goes to 1 while `is` holds and back to 0, at the pace of all that slides
+pub fn share(is: impl Fn() -> bool + 'static) -> Signal<f32> {
+    let end = move || if is() { 1.0_f32 } else { 0.0 };
+    let gone = signal(untracked(&end));
     effect(move || {
-        let to = share(open.get());
-        let from = shown.get_untracked();
+        let to = end();
+        let from = gone.get_untracked();
         if from == to {
             return;
         }
@@ -60,17 +59,25 @@ pub fn slide(open: Signal<bool>, panel: impl IntoElement) -> View {
             if !still {
                 let start = next_frame().await;
                 loop {
-                    let gone = next_frame().await.duration_since(start).as_secs_f32();
-                    let t = gone * 1000.0 / TIME;
+                    let spent = next_frame().await.duration_since(start).as_secs_f32();
+                    let t = spent * 1000.0 / TIME;
                     if t >= 1.0 {
                         break;
                     }
-                    shown.set(from + (to - from) * eased(t));
+                    gone.set(from + (to - from) * eased(t));
                 }
             }
-            shown.set(to);
+            gone.set(to);
         });
     });
+    gone
+}
+
+/// Slides `panel` behind the edge of the window when it isn't `open`, or as much as `left` tells.
+/// What is beside takes the room as it is left: it is laid out at each frame, never stretched.
+pub fn slide(open: Signal<bool>, left: Memo<f32>, panel: impl IntoElement) -> View {
+    let opened = share(move || open.get());
+    let shown = computed(move || opened.get() * (1.0 - left.get()));
     let inner = view()
         .absolute()
         .top_0()
@@ -88,7 +95,18 @@ pub fn slide(open: Signal<bool>, panel: impl IntoElement) -> View {
         .flex_none()
         .w(move || px((width() * shown.get()).round()))
         .child(clip)
-        .child(grip(open))
+        .child(grip(open).style_when(move || left.get() > 0.0, |s| s.hidden()))
+}
+
+/// Slides a row of that height up behind what is over it, as much as `left` tells
+pub fn slide_up(height: f32, left: impl Fn() -> f32 + Clone + 'static, row: View) -> View {
+    let gone = left.clone();
+    view()
+        .flex_none()
+        .h(move || px((height * (1.0 - left())).round()))
+        .overflow_hidden()
+        .style_when(move || gone() == 1.0, |s| s.hidden())
+        .child(view().absolute().left_0().right_0().bottom_0().child(row))
 }
 
 /// Fast at first, slow at its end

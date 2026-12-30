@@ -15,7 +15,7 @@ use crate::flights::Entry;
 use crate::icons::{self, icon};
 use crate::in_place::in_place;
 use crate::info::Written;
-use crate::layout::{Along, Area, FOLDED, Handle, Node, Place, Side, TITLE, leaf, row};
+use crate::layout::{Along, Area, FOLDED, Handle, Node, Place, Side, TITLE, row};
 use crate::look::{self, ACCENT, CONTENT, Clicked, icon_button, line, pressed_icon, small};
 use crate::map::{Displayed, Map, display_button, map};
 use crate::menu::{Dialogs, Row, check, menu_on};
@@ -36,6 +36,7 @@ use crate::panels::{Panel, catalog, painted};
 use crate::player::Player;
 use crate::reorder::{self, DRAG, Reorder};
 use crate::settings::{hides_serials, settings, units};
+use crate::slide::{share, slide_up};
 use crate::sounds::Tone;
 use crate::timebar::timebar;
 use crate::views::{Arranged, Own, Ready, Which, ready};
@@ -82,6 +83,10 @@ pub struct Opened {
     renaming: Signal<Option<Which>>,
     /// The panel shown alone, over the whole window
     alone: Signal<Option<Panel>>,
+    /// The one enlarged last, while it goes back to its place too
+    over: Signal<Option<Panel>>,
+    /// How far it is to the whole window, from 0 to 1
+    grown: Signal<f32>,
     hidden: Hidden,
     step: Step,
     snapshots: Snapshots,
@@ -130,6 +135,7 @@ impl Opened {
             .filter(|slot| panels.contains(&Panel::Analyser(*slot)))
             .map(|slot| (slot, Analyser::new(slot, flight)))
             .collect();
+        let alone = signal(None);
         Rc::new(Opened {
             title: signal(entry.title.clone()),
             entry: entry.clone(),
@@ -139,7 +145,9 @@ impl Opened {
             ready,
             views,
             renaming: signal(None),
-            alone: signal(None),
+            alone,
+            over: signal(None),
+            grown: share(move || alone.get().is_some()),
             hidden: signal(Vec::new()),
             step: Step::new(),
             snapshots: Snapshots::new(),
@@ -197,6 +205,16 @@ impl Opened {
         let alone = self.alone.get()?;
         let is_there = self.shown()?.layout.panels().contains(&alone);
         is_there.then_some(alone)
+    }
+
+    /// How much of the window a panel took from what is around it, followed: from 0 to 1
+    pub fn grown(&self) -> f32 {
+        self.grown.get()
+    }
+
+    fn enlarge(&self, which: Panel) {
+        self.over.set(Some(which));
+        self.alone.set(Some(which));
     }
 
     /// Back to the view, if a panel had the whole window
@@ -373,6 +391,9 @@ fn apart(name: &str, taken: &[&str]) -> String {
         .expect("one of them is free")
 }
 
+/// The height of the row of the views
+const VIEWS: f32 = 44.0;
+
 /// An open flight, with what is written about it in its details
 pub fn flight(tab: &Rc<Opened>, dialogs: Dialogs, written: Written, say: Say) -> View {
     let of = tab.clone();
@@ -380,7 +401,7 @@ pub fn flight(tab: &Rc<Opened>, dialogs: Dialogs, written: Written, say: Say) ->
     view()
         .flex_1()
         .min_h(px(0.0))
-        .child(views.style_when(move || of.enlarged().is_some(), |s| s.hidden()))
+        .child(slide_up(VIEWS, move || of.grown(), views))
         .child(panels(tab, dialogs, written))
         .child(timebar(&tab.player))
 }
@@ -512,7 +533,7 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
         .flex_row()
         .items_center()
         .flex_none()
-        .h(px(44.0))
+        .h(px(VIEWS))
         .px(px(8.0))
         .gap(px(2.0))
         .border_b_1()
@@ -670,10 +691,21 @@ fn panels(tab: &Rc<Opened>, dialogs: Dialogs, written: Written) -> View {
         };
         let has = |panel: Panel| of.panels.contains(&panel);
         let layout = of.shown().map_or(row(1.0, []), |view| view.layout);
-        let (mut places, handles) = match of.enlarged() {
-            Some(panel) => leaf(panel, 1.0).places(whole, &has),
-            None => layout.places(whole, &has),
-        };
+        let grown = of.grown();
+        let (mut places, mut handles) = layout.places(whole, &has);
+        // Over the others, which stay where they are: made again when it goes back, they would
+        // hold it up
+        if grown > 0.0
+            && let Some(over) = of.over.get()
+            && let Some(place) = places.iter_mut().find(|place| place.panel == over)
+        {
+            place.area = place.area.towards(whole, grown);
+            // It has no other under it to tell the times
+            place.last |= of.enlarged().is_some();
+            if grown == 1.0 {
+                handles.clear();
+            }
+        }
         // The map stays, without room, in the views without it: it keeps its land and its camera
         if has(Panel::Map) && !places.iter().any(|place| place.panel == Panel::Map) {
             places.push(Place {
@@ -882,7 +914,16 @@ fn panel(
                 .fill_text(which.title(), 0.0, 0.0)
         }))
         .child(grip(tab, which, placed, drop));
+    let (over, grown) = (tab.over, tab.grown);
     at(view(), move || place.get().area)
+        .style_when(
+            move || grown.get() > 0.0 && over.get() == Some(which),
+            |s| s.z_index(1),
+        )
+        .style_when(
+            move || grown.get() == 1.0 && over.get() != Some(which),
+            |s| s.hidden(),
+        )
         .test_id(which.id())
         .overflow_hidden()
         .bg(CONTENT)
@@ -899,7 +940,7 @@ fn panel(
 
 /// Gives a panel the whole window, or takes it out of its view
 fn tools(tab: &Rc<Opened>, which: Panel) -> [AnyElement; 2] {
-    let alone = tab.alone;
+    let (alone, of) = (tab.alone, tab.clone());
     let is_alone = computed(move || alone.get() == Some(which));
     let small = |path, name, press: Rc<dyn Fn()>| {
         pressed_icon(icon(path), name, move || press())
@@ -911,8 +952,12 @@ fn tools(tab: &Rc<Opened>, which: Panel) -> [AnyElement; 2] {
             true => (icons::REDUCE, "Back to the view"),
             false => (icons::ENLARGE, "Enlarge"),
         };
-        let to = (!is_alone.get()).then_some(which);
-        small(path, name, Rc::new(move || alone.set(to)))
+        let of = of.clone();
+        let press = move || match untracked(|| is_alone.get()) {
+            true => of.reduce(),
+            false => of.enlarge(which),
+        };
+        small(path, name, Rc::new(press))
     });
     let tab = tab.clone();
     let of = tab.clone();

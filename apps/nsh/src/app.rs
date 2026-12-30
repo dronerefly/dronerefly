@@ -39,7 +39,7 @@ use crate::session;
 use crate::settings;
 use crate::shelf::{Change, Shelf};
 use crate::shortcuts::{self, mac};
-use crate::slide::slide;
+use crate::slide::{slide, slide_up};
 use crate::sounds::{self, Tone};
 use crate::start::start;
 #[cfg(not(target_arch = "wasm32"))]
@@ -579,13 +579,10 @@ fn content(tabs: &Rc<Tabs>) -> View {
     let open = tabs.open;
     let (shown, listed, dialogs) = (tabs.shown, tabs.list, tabs.dialogs);
     let of = tabs.clone();
-    let enlarged = computed(move || of.is_enlarged());
-    let list = view()
-        .flex_row()
-        .flex_none()
-        .style_when(move || enlarged.get(), |s| s.hidden())
-        .child(slide(listed, list(tabs)));
-    let row = tab_row(tabs).style_when(move || enlarged.get(), |s| s.hidden());
+    // What an enlarged panel took of the room of the list and of the tabs
+    let taken = computed(move || of.shown_now().map_or(0.0, |tab| tab.grown()));
+    let list = slide(listed, taken, list(tabs));
+    let row = slide_up(BAR, move || taken.get(), tab_row(tabs));
     opening::receive(view(), tabs)
         .flex_1()
         .bg(CONTENT)
@@ -1052,11 +1049,19 @@ pub mod tests {
     #[test]
     fn an_enlarged_panel_has_the_whole_window_until_escape() {
         let mut app = open();
-        let width = |app: &Headless, which: &str| {
-            let panel = app.screen().layout(which).unwrap().unwrap();
+        let width = |app: &Headless| {
+            let panel = app.screen().layout("id:details").unwrap().unwrap();
             panel.bounds.size.width.0
         };
-        let before = width(&app, "id:details");
+        // It takes a while to be there
+        let goes_to = |app: &Headless, to: f32| {
+            let end = std::time::Instant::now() + WAIT;
+            while (width(app) - to).abs() >= 1.0 {
+                assert!(std::time::Instant::now() < end, "{} for {to}", width(app));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let before = width(&app);
         let enlarge = |app: &mut Headless| {
             app.press("id:details >> label:Enlarge").unwrap();
             app.wait_for_gone("id:tabs", WAIT).unwrap();
@@ -1064,7 +1069,7 @@ pub mod tests {
         enlarge(&mut app);
         app.wait_for_gone("id:list", WAIT).unwrap();
         app.wait_for_gone("id:view", WAIT).unwrap();
-        assert!((width(&app, "id:details") - 1440.0).abs() < 1.0);
+        goes_to(&app, 1440.0);
         // The flight is still played
         app.wait_for("label:Play").unwrap();
 
@@ -1081,12 +1086,12 @@ pub mod tests {
         app.wait_for("Leave an enlarged panel").unwrap();
         app.press_key("escape").unwrap();
         app.wait_for_gone("Leave an enlarged panel", WAIT).unwrap();
-        assert!((width(&app, "id:details") - 1440.0).abs() < 1.0);
+        goes_to(&app, 1440.0);
 
         app.press_key("escape").unwrap();
         app.wait_for("id:tabs").unwrap();
         app.wait_for("id:list").unwrap();
-        assert_eq!(width(&app, "id:details"), before);
+        goes_to(&app, before);
 
         // Its button takes it back too, and so does the key of the list
         enlarge(&mut app);
@@ -1095,7 +1100,7 @@ pub mod tests {
         enlarge(&mut app);
         app.press_key("mod+b").unwrap();
         app.wait_for("id:list").unwrap();
-        assert_eq!(width(&app, "id:details"), before);
+        goes_to(&app, before);
     }
 
     #[test]
