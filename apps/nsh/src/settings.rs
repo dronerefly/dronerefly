@@ -117,6 +117,8 @@ pub struct Overview {
     pub map: bool,
     /// On a drawn map, rather than on imagery
     pub drawn: bool,
+    /// The months by their count of flights, rather than by their hours
+    pub by_flights: bool,
 }
 
 /// As they are kept

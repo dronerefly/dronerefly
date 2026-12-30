@@ -1,11 +1,11 @@
-//! All the flights at once: what they add up to, the longest and the farthest, the aircraft, or
-//! where they are on a map.
+//! All the flights at once: what they add up to, the longest and the farthest, what each
+//! aircraft and battery did, or where they are on a map.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use dronerefly_flight_display::format::clock;
-use dronerefly_library::{EquipmentTotal, FlightRow, Stats};
+use dronerefly_library::{FlightRow, Stats};
 use dronerefly_model::Quantity;
 use nsh_core::prelude::*;
 
@@ -14,10 +14,11 @@ use crate::controls::segments;
 use crate::flights::{distance, measure};
 use crate::icons;
 use crate::list::{count, mark, time_flown};
-use crate::look::{self, ACCENT, Clicked, line, rule, small};
+use crate::look::{self, Clicked, line, small};
 use crate::map::{Atlas, atlas};
 use crate::panels::details::figure;
 use crate::settings::{settings, units};
+use crate::totals::{months, tables};
 
 /// What is shown of the flights, in the order of the switch
 const VIEWS: [bool; 2] = [false, true];
@@ -70,7 +71,18 @@ pub fn overview(tabs: &Rc<Tabs>) -> View {
         .flex_1()
         .min_h(px(0.0))
         .style_when(move || is_map.get(), |s| s.hidden())
-        .child(dynamic(move || totals.with(|totals| summed(&of, totals))));
+        .child(
+            scroll().flex_1().child(
+                view()
+                    .px(px(28.0))
+                    .pt(px(4.0))
+                    .pb(px(24.0))
+                    .gap(px(22.0))
+                    .child(dynamic(move || totals.with(|totals| summed(&of, totals))))
+                    .child(tables(tabs)),
+            ),
+        )
+        .child(months(tabs));
     // Made the first time it shows, then it stays where the user left it
     let was = Cell::new(false);
     let wanted = computed(move || {
@@ -94,23 +106,20 @@ pub fn overview(tabs: &Rc<Tabs>) -> View {
         .child(on_map)
 }
 
-fn summed(tabs: &Rc<Tabs>, stats: &Stats) -> Scroll {
+fn summed(tabs: &Rc<Tabs>, stats: &Stats) -> View {
     let total = &stats.total;
+    if total.flights == 0 {
+        return view().child(small("Nothing to add up with these filters."));
+    }
     let figures = [
-        ("In the air", time_flown(total.time)),
-        ("Flights", total.flights.to_string()),
-        ("Flown", distance(total.distance, units())),
-        ("Photos", stats.photos.to_string()),
-        ("Videos", stats.videos.to_string()),
+        ("in the air", time_flown(total.time)),
+        ("flown", distance(total.distance, units())),
+        ("photos", stats.photos.to_string()),
+        ("videos", stats.videos.to_string()),
     ];
-    let cards = figures.map(|(name, value)| {
-        card()
-            .flex_1()
-            .min_w(px(124.0))
-            .px(px(16.0))
-            .py(px(13.0))
-            .gap(px(3.0))
-            .child(figure(value, 21.0))
+    let figures = figures.map(|(name, value)| {
+        view()
+            .child(figure(value, 25.0).line_height(px(32.0)))
             .child(small(name))
     });
     let best = &stats.records;
@@ -128,29 +137,26 @@ fn summed(tabs: &Rc<Tabs>, stats: &Stats) -> Scroll {
             Some(measure(row.max_speed?, Quantity::Speed, 1, units()))
         }),
     ];
-    scroll().flex_1().child(
+    let mut records = records.into_iter().flatten().peekable();
+    let records = records.peek().is_some().then(|| {
         view()
-            .px(px(28.0))
-            .pt(px(4.0))
-            .pb(px(24.0))
-            .gap(px(14.0))
-            .child(cards_in_rows().children(cards))
-            .child(cards_in_rows().children(records.into_iter().flatten()))
-            .children((total.flights > 0).then(|| aircraft(&stats.aircraft))),
-    )
-}
-
-/// On more rows where there is less room, as between the two side panels
-fn cards_in_rows() -> View {
-    view().flex_row().flex_wrap().gap(px(12.0))
-}
-
-fn card() -> View {
+            .flex_row()
+            .flex_wrap()
+            .border_t_1()
+            .border_b_1()
+            .border_color(line())
+            .children(records)
+    });
     view()
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(line())
-        .bg(look::PANEL)
+        .gap(px(18.0))
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(44.0))
+                .children(figures),
+        )
+        .children(records)
 }
 
 /// The flight with the most of something, which it opens
@@ -163,14 +169,14 @@ fn record(
     let entry = tabs.shelf.entry(tabs.shelf.held().as_ref(), of.clone()?);
     let value = written(&entry.row)?;
     let (tabs, opened) = (tabs.clone(), entry.clone());
-    let shown = card()
+    let shown = view()
         .flex_1()
         .min_w(px(176.0))
         .flex_row()
         .items_center()
         .gap(px(12.0))
-        .px(px(16.0))
-        .py(px(13.0))
+        .px(px(12.0))
+        .py(px(10.0))
         .hover(|s| s.bg(look::hover()))
         .on_click(move || tabs.open(&opened, false))
         .child(mark(&entry, 52.0))
@@ -183,55 +189,4 @@ fn record(
                 .child(small(entry.title.clone()).text_color(look::ink_3())),
         );
     Some(shown)
-}
-
-/// The time each aircraft flew, the most first
-fn aircraft(flown: &[EquipmentTotal]) -> View {
-    let most = flown.first().map_or(1.0, |first| first.total.time.max(1.0));
-    // A log not read yet tells none
-    let known = |aircraft: &&EquipmentTotal| aircraft.model.is_some() || aircraft.total.time > 0.0;
-    let rows = flown.iter().filter(known).map(|aircraft| {
-        let name = aircraft.name.clone().or_else(|| aircraft.model.clone());
-        let name = name.unwrap_or("Unknown aircraft".to_owned());
-        let (flights, time) = (aircraft.total.flights as usize, aircraft.total.time);
-        view().child(rule()).child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(px(14.0))
-                .h(px(38.0))
-                .px(px(16.0))
-                .child(
-                    text(name)
-                        .w(px(220.0))
-                        .min_w(px(0.0))
-                        .flex_shrink_1()
-                        .number_of_lines(1u32),
-                )
-                .child(small(count(flights)).w(px(70.0)).flex_none())
-                .child(
-                    view().flex_1().h(px(6.0)).child(
-                        view()
-                            .h_full()
-                            .w(relative((time / most) as f32))
-                            .rounded(px(2.0))
-                            .bg(ACCENT),
-                    ),
-                )
-                .child(
-                    look::mono(time_flown(time))
-                        .w(px(74.0))
-                        .flex_none()
-                        .text_right(),
-                ),
-        )
-    });
-    card()
-        .child(
-            text("Aircraft")
-                .px(px(16.0))
-                .py(px(11.0))
-                .font_weight(FontWeight::SEMIBOLD),
-        )
-        .children(rows.collect::<Vec<_>>())
 }

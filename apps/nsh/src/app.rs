@@ -1604,7 +1604,7 @@ pub mod tests {
         app.wait_for("Replay a flight").unwrap();
         add(&mut app, &["v11_spark.txt", "v11_mavic2.txt"]);
         app.press("id:tab-overview").unwrap();
-        app.wait_for("In the air").unwrap();
+        app.wait_for("in the air").unwrap();
         app.press("id:overview >> label:Map").unwrap();
         app.wait_for("id:atlas").unwrap();
         app.wait_for("label:All the flights").unwrap();
@@ -1624,7 +1624,7 @@ pub mod tests {
         app.wait_for("id:atlas").unwrap();
         app.press("id:overview >> label:Totals").unwrap();
         app.wait_for_gone("id:atlas", WAIT).unwrap();
-        app.wait_for("In the air").unwrap();
+        app.wait_for("in the air").unwrap();
     }
 
     #[test]
@@ -1649,7 +1649,7 @@ pub mod tests {
         app.wait_for_gone("Show only this flight", WAIT).unwrap();
         // The totals are of those too
         app.press("id:overview >> label:Totals").unwrap();
-        app.wait_for("In the air").unwrap();
+        app.wait_for("in the air").unwrap();
         app.press("label:Remove the filter In this area").unwrap();
         listed(&mut app, &["v11_spark", "v11_mavic2enterprise"]);
     }
@@ -1994,6 +1994,39 @@ pub mod tests {
         card(&mut app);
         app.wait_for("id:info >> Old one").unwrap();
         app.wait_for("id:info >> Third").unwrap();
+    }
+
+    #[test]
+    fn the_totals_name_the_equipment_and_list_its_flights() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v11_spark.txt", "v11_mavic2.txt"]);
+        app.wait_for("2 flights added").unwrap();
+        app.press("id:tab-overview").unwrap();
+        app.type_text("id:search", "spark").unwrap();
+        app.wait_for("of 2, with your filters").unwrap();
+        for (what, name, place) in [
+            ("label:Rename this aircraft", "Old one", "id:aircraft"),
+            ("label:Rename this battery", "Third", "id:batteries"),
+        ] {
+            app.press(what).unwrap();
+            app.type_text("id:in-place", name).unwrap();
+            app.press_key("enter").unwrap();
+            app.wait_for_gone("id:in-place", WAIT).unwrap();
+            app.wait_for(&format!("{place} >> text:{name}")).unwrap();
+        }
+        // The battery tells what it flew on
+        app.wait_for("id:batteries >> text:Old one").unwrap();
+        app.wait_for("id:months >> text:By month").unwrap();
+        app.press("label:Clear the search").unwrap();
+        app.wait_for_gone("of 2, with your filters", WAIT).unwrap();
+        // Its name lists its flights alone, then all of them again
+        app.press("id:aircraft >> text:Old one").unwrap();
+        app.wait_for("of 2, with your filters").unwrap();
+        listed(&mut app, &["v11_spark"]);
+        app.press("id:aircraft >> text:Old one").unwrap();
+        listed(&mut app, &["v11_spark", "v11_mavic2"]);
     }
 
     #[test]

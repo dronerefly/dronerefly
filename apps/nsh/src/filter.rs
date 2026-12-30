@@ -269,6 +269,16 @@ fn turn(shelf: &Rc<Shelf>, facet: Facet, value: &str) {
     shelf.filter(filters);
 }
 
+/// Lists the flights of this one alone among its kind, or of all again
+pub fn only(shelf: &Rc<Shelf>, facet: Facet, value: &str) {
+    let now = shelf.filters.get_untracked();
+    let mut filters = now.without(facet);
+    if now.of(facet).as_slice() != [value] {
+        filters.turn(facet, value);
+    }
+    shelf.filter(filters);
+}
+
 /// The button that drops the panel of the filters, with how many are set
 pub fn button(shelf: &Rc<Shelf>) -> View {
     let filters = shelf.filters;

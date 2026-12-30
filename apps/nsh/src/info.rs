@@ -237,7 +237,7 @@ fn size_of(entry: &Entry, form: Form) -> Option<u64> {
 }
 
 /// Whether the library knows this flight by this serial, which it names for all its flights
-fn has(entry: &Entry, kind: EquipmentKind, serial: &String) -> bool {
+pub fn has(entry: &Entry, kind: EquipmentKind, serial: &String) -> bool {
     match kind {
         EquipmentKind::Aircraft => entry.row.aircraft.serial.as_ref() == Some(serial),
         EquipmentKind::Battery => {
@@ -301,7 +301,7 @@ fn noted(tabs: &Rc<Tabs>, told: Told, edits: Memo<bool>) -> View {
 }
 
 /// Beside what a press lets the user change
-fn pencil() -> Svg {
+pub fn pencil() -> Svg {
     icon(icons::PENCIL)
         .size(px(13.0))
         .flex_none()
