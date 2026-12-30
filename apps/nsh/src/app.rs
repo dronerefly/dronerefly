@@ -924,6 +924,7 @@ fn tab(tabs: &Rc<Tabs>, opened: &Rc<Opened>) -> View {
         .pr(px(8.0))
         .gap(px(8.0))
         .window_drag(false)
+        .group()
         .hover(|s| s.bg(look::hover_unless(move || shown.get() == Some(id))))
         .test_id("tab")
         .on_click(move |press: &PressEvent| {
@@ -948,6 +949,11 @@ fn tab(tabs: &Rc<Tabs>, opened: &Rc<Opened>) -> View {
         .child(
             icon_button(icons::CLOSE, "Close", move || closed.close_tab(id))
                 .size(px(20.0))
+                // It keeps its place, so that no title moves under the pointer
+                .opacity(0.0)
+                .group_hover(|s| s.opacity(1.0))
+                .group_focus_visible(|s| s.opacity(1.0))
+                .group_focus_within(|s| s.opacity(1.0))
                 .test_id("close"),
         );
     let drawn = look::as_tab(drawn, move || shown.get() == Some(id)).label(move || title.get());
