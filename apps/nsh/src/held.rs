@@ -426,20 +426,22 @@ impl Held {
         matches!(self, Held::Remote(_))
     }
 
-    /// Reads a flight from its log
+    /// Reads a flight from its log, or from the flight file a server makes of it
     pub async fn flight(&self, row: &FlightRow) -> Result<Arc<Flight>, String> {
         let library = self.library().map_err(|error| told(&error))?;
-        let id = row.id.clone();
-        let has_log = row.files.iter().any(|file| file.form == Form::Log);
-        let has_ours = row.files.iter().any(|file| file.form == Form::Refly);
-        let first = if has_log { Form::Log } else { Form::Refly };
-        match self.read(&library, &id, first).await {
-            // A server gives what it could decrypt as a flight file
-            Err(_) if self.is_on_server() && has_log && has_ours => {
-                self.read(&library, &id, Form::Refly).await
-            }
-            read => read,
-        }
+        let form = to_read(row, self.is_on_server());
+        self.read(&library, &row.id, form).await
+    }
+}
+
+/// The file a flight is read from. A server gives its flight file, much smaller than the log and
+/// never encrypted: the log is only for the export of the originals, or of a service that has
+/// nothing else.
+fn to_read(row: &FlightRow, is_on_server: bool) -> Form {
+    let has = |form| row.files.iter().any(|file| file.form == form);
+    match has(Form::Log) && !(is_on_server && has(Form::Refly)) {
+        true => Form::Log,
+        false => Form::Refly,
     }
 }
 
@@ -460,7 +462,28 @@ pub fn computer() -> String {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    use dronerefly_library::FlightFile;
+
     use super::*;
+
+    #[test]
+    fn a_server_is_asked_for_its_flight_file_not_for_the_log() {
+        let file = |form| FlightFile {
+            form,
+            name: None,
+            size: None,
+            url: None,
+        };
+        let mut row = FlightRow {
+            files: vec![file(Form::Log)],
+            ..FlightRow::default()
+        };
+        // The only one a service may have
+        assert_eq!(to_read(&row, true), Form::Log);
+        row.files.push(file(Form::Refly));
+        assert_eq!(to_read(&row, true), Form::Refly);
+        assert_eq!(to_read(&row, false), Form::Log);
+    }
 
     #[test]
     fn an_error_is_a_sentence() {
