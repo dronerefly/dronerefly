@@ -23,6 +23,7 @@ dronerefly-flight-map.workspace = true
 dronerefly-format = { workspace = true, features = ["read"] }
 dronerefly-library.workspace = true
 dronerefly-library-memory.workspace = true
+dronerefly-library-remote.workspace = true
 dronerefly-map.workspace = true
 dronerefly-map-text.workspace = true
 dronerefly-map-wgpu.workspace = true
@@ -43,7 +44,6 @@ web-time.workspace = true
 # The map of the time zones in the program; on the web, a file beside the app
 dronerefly-flight-log = { workspace = true, features = ["time-zones-bundled"] }
 dronerefly-library-local.workspace = true
-dronerefly-library-remote.workspace = true
 keyring.workspace = true
 pollster.workspace = true
 ureq.workspace = true
@@ -51,6 +51,8 @@ url.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 ehttp.workspace = true
+# For signing in: see `src/random.rs`
+getrandom.workspace = true
 # The current time
 jiff = { workspace = true, features = ["js"] }
 js-sys.workspace = true
@@ -59,13 +61,16 @@ wasm-bindgen-futures.workspace = true
 web-sys = { workspace = true, features = [
     "Blob",
     "BlobPropertyBag",
+    "BroadcastChannel",
     "Document",
     "Element",
     "HtmlAnchorElement",
     "HtmlElement",
+    "Location",
     "MessageEvent",
     "Navigator",
     "Response",
+    "Storage",
     "Url",
     "Window",
     "Worker",
@@ -90,3 +95,6 @@ nsh-engine = { version = "=0.11.1", default-features = false }
 nsh-testing = "=0.11.1"
 tempfile = "3"
 tokio.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(getrandom_backend, values("custom"))'] }

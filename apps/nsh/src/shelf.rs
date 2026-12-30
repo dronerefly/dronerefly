@@ -4,7 +4,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
-#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
@@ -16,14 +15,12 @@ use dronerefly_library::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use dronerefly_library_local::LocalLibrary;
-#[cfg(not(target_arch = "wasm32"))]
 use dronerefly_library_remote::Away;
 use nsh_core::prelude::*;
 
 use crate::filter::{Counts, Facet, Filters};
 use crate::flights::Entry;
 use crate::held::{Held, told, work};
-#[cfg(not(target_arch = "wasm32"))]
 use crate::servers::{self, OnServer};
 use crate::settings::{Order, settings};
 
@@ -39,7 +36,7 @@ pub enum State {
 }
 
 /// A library to open
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub struct Wanted {
     /// Its folder
     pub root: PathBuf,
@@ -64,9 +61,7 @@ pub struct Shelf {
     held: RefCell<Option<Held>>,
     /// Every library shown since the app started, open or not
     known: RefCell<Vec<Held>>,
-    #[cfg(not(target_arch = "wasm32"))]
     wanted: RefCell<Option<Wanted>>,
-    #[cfg(not(target_arch = "wasm32"))]
     opening: Cell<bool>,
     pub state: Signal<State>,
     pub name: Signal<String>,
@@ -99,10 +94,8 @@ pub struct Shelf {
     /// What the library last said of itself
     info: RefCell<Option<LibraryInfo>>,
     /// The server can't be reached: what is shown was seen before
-    #[cfg(not(target_arch = "wasm32"))]
     pub away: Signal<Option<Away>>,
     /// It is asked whether something changed
-    #[cfg(not(target_arch = "wasm32"))]
     pub trying: Signal<bool>,
     /// What is searched can't be found without the server
     pub unanswered: Signal<bool>,
@@ -258,9 +251,7 @@ impl Shelf {
         let shelf = Rc::new(Shelf {
             held: RefCell::default(),
             known: RefCell::default(),
-            #[cfg(not(target_arch = "wasm32"))]
             wanted: RefCell::default(),
-            #[cfg(not(target_arch = "wasm32"))]
             opening: Cell::new(false),
             state: signal(State::Opening),
             name: signal(String::new()),
@@ -279,9 +270,7 @@ impl Shelf {
             has_equipment: signal(false),
             people: signal(Rc::default()),
             info: RefCell::default(),
-            #[cfg(not(target_arch = "wasm32"))]
             away: signal(None),
-            #[cfg(not(target_arch = "wasm32"))]
             trying: signal(false),
             unanswered: signal(false),
             clash: signal(None),
@@ -319,11 +308,11 @@ impl Shelf {
     }
 
     /// Shows no library, while the one it showed is worked on
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn leave(&self) {
         self.held.take();
         batch(|| {
             self.state.set(State::Opening);
+            #[cfg(not(target_arch = "wasm32"))]
             self.not_renamed.set(String::new());
             self.search.set(String::new());
             self.filters.set(Filters::default());
@@ -362,7 +351,6 @@ impl Shelf {
     }
 
     /// Shows another library, or the same opened anew
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn open(self: &Rc<Self>, wanted: Wanted) {
         self.leave();
         self.name.set(wanted.name.clone());
@@ -379,6 +367,9 @@ impl Shelf {
                     // Anew: one may have signed in again
                     (Some(on), _) => held.join(on).await,
                     (None, true) => Ok(()),
+                    #[cfg(target_arch = "wasm32")]
+                    (None, false) => Ok(()),
+                    #[cfg(not(target_arch = "wasm32"))]
                     (None, false) => {
                         let name = wanted.create.then_some(wanted.name);
                         held.open(name, wanted.take).await
@@ -397,7 +388,6 @@ impl Shelf {
         });
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn known_at(&self, root: &Path, on_server: bool) -> Held {
         if let Some(held) = self.seen_at(root) {
             return held;
@@ -411,7 +401,6 @@ impl Shelf {
     }
 
     /// The library of a folder, if it was shown since the app started
-    #[cfg(not(target_arch = "wasm32"))]
     fn seen_at(&self, root: &Path) -> Option<Held> {
         let known = self.known.borrow();
         let mut known = known.iter();
@@ -421,7 +410,6 @@ impl Shelf {
     }
 
     /// Asks nothing more of the library of a server, kept in this folder
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn sign_out(&self, root: &Path) {
         let Some(held) = self.seen_at(root) else {
             return;
@@ -460,6 +448,7 @@ impl Shelf {
     }
 
     /// Flights that last as long as the app
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn open_in_memory(self: &Rc<Self>) {
         self.hold(Held::in_memory());
     }
@@ -595,7 +584,6 @@ impl Shelf {
         };
         // All of them are there to count
         let all = asked.is_all();
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(joined) = held.joined()
             && self.state.get_untracked() == State::Opening
         {
@@ -625,7 +613,6 @@ impl Shelf {
 
     /// What was asked wasn't answered
     fn lose(&self, held: &Held, error: LibraryError, all: bool) {
-        #[cfg(not(target_arch = "wasm32"))]
         if held.is_on_server() {
             let over = matches!(error, LibraryError::SignedOut | LibraryError::NoAccess);
             if !over && self.state.get_untracked() == State::Open {
@@ -645,7 +632,6 @@ impl Shelf {
                 servers::forget(&root);
             }
         }
-        let _ = (held, all);
         self.held.take();
         self.state.set(State::Closed(error));
     }
@@ -671,10 +657,7 @@ impl Shelf {
             }
         };
         let info = looked.info;
-        #[cfg(not(target_arch = "wasm32"))]
         let away = held.away();
-        #[cfg(target_arch = "wasm32")]
-        let away = None::<()>;
         self.info.replace(Some(info.clone()));
         batch(|| {
             if all {
@@ -700,7 +683,6 @@ impl Shelf {
             self.trashed.set(looked.trashed);
             self.has_trash.set(info.has.trash);
             self.unanswered.set(false);
-            #[cfg(not(target_arch = "wasm32"))]
             self.away.set(away);
             self.name.set(info.name);
             self.state.set(State::Open);
@@ -727,7 +709,6 @@ impl Shelf {
     }
 
     /// Asks a server whether the library changed, or whether it can be reached again
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn watch(self: &Rc<Self>) {
         let Some(held) = self.held() else {
             return;

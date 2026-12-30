@@ -132,24 +132,18 @@ fn is_narrow() -> bool {
 /// The library whose flights are listed, which drops its menu
 fn head(tabs: &Rc<Tabs>) -> View {
     let (name, of, listed) = (tabs.shelf.name, tabs.clone(), tabs.list);
-    #[cfg(not(target_arch = "wasm32"))]
     let trouble = {
         let of = tabs.clone();
         computed(move || crate::libraries::trouble(&of))
     };
-    #[cfg(target_arch = "wasm32")]
-    let trouble = computed(|| None::<&'static str>);
-    #[cfg(not(target_arch = "wasm32"))]
     let place = {
         let libraries = tabs.libraries;
         move || match (libraries.is_on_server(), trouble.get().is_some()) {
-            (false, _) => icons::LIBRARY,
+            (false, _) => icons::HERE,
             (true, false) => icons::CLOUD,
             (true, true) => icons::CLOUD_OFF,
         }
     };
-    #[cfg(target_arch = "wasm32")]
-    let place = || icons::GLOBE;
     let button = view()
         .flex_row()
         .items_center()
@@ -300,22 +294,16 @@ fn foot(tabs: &Rc<Tabs>) -> View {
     let shelf = tabs.shelf.clone();
     let (trash, trashed, has_trash) = (shelf.trash, shelf.trashed, shelf.has_trash);
     let (can, state) = (shelf.can, shelf.state);
-    #[cfg(not(target_arch = "wasm32"))]
     let is_away = {
         let away = shelf.away;
         move || away.with(Option::is_some)
     };
-    #[cfg(target_arch = "wasm32")]
-    let is_away = || false;
     let only_read = move || state.get() == State::Open && !can.with(|can| can.add) && !is_away();
     // One on this computer takes flights from the start: they wait until it is open
-    #[cfg(not(target_arch = "wasm32"))]
     let is_local = {
         let libraries = tabs.libraries;
         move || !libraries.is_on_server()
     };
-    #[cfg(target_arch = "wasm32")]
-    let is_local = || true;
     let takes = move || can.with(|can| can.add) || state.get() == State::Opening && is_local();
     // Not while a library opens: it would come and go
     let has_none = move || {
@@ -389,7 +377,7 @@ fn adds(tabs: &Rc<Tabs>) -> View {
                 opening::pick(&files);
             }),
             Row::act(icons::FOLDER, "Add a folder", "", move || {
-                crate::libraries::add_folder(&folder);
+                crate::folders::add_folder(&folder);
             }),
         ]
     });
@@ -450,7 +438,6 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
             .child(counted(&listed))
     });
     let foot = foot(tabs);
-    #[cfg(not(target_arch = "wasm32"))]
     let foot = view()
         .flex_none()
         .child(crate::server_pages::offline(tabs))

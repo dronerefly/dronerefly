@@ -13,6 +13,8 @@ mod export;
 mod filter;
 mod flight;
 mod flights;
+#[cfg(not(target_arch = "wasm32"))]
+mod folders;
 mod held;
 mod icons;
 mod in_place;
@@ -20,7 +22,6 @@ mod info;
 #[cfg(not(target_arch = "wasm32"))]
 mod key;
 mod layout;
-#[cfg(not(target_arch = "wasm32"))]
 mod libraries;
 mod list;
 mod look;
@@ -37,19 +38,18 @@ mod panels;
 mod player;
 mod preferences;
 mod profile;
+#[cfg(all(target_arch = "wasm32", getrandom_backend = "custom"))]
+mod random;
 mod reading;
 mod relief;
 mod reorder;
 #[cfg(not(target_arch = "wasm32"))]
 mod secret;
 mod selection;
-#[cfg(not(target_arch = "wasm32"))]
 mod server_pages;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod server_tests;
-#[cfg(not(target_arch = "wasm32"))]
 mod servers;
-#[cfg(not(target_arch = "wasm32"))]
 mod session;
 mod settings;
 mod shelf;

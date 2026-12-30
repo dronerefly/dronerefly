@@ -1868,6 +1868,7 @@ dependencies = [
  "dronerefly-server",
  "dronerefly-session",
  "ehttp",
+ "getrandom 0.4.3",
  "image",
  "jiff",
  "js-sys",

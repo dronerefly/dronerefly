@@ -18,7 +18,6 @@ use crate::look::small;
 use crate::look::{self, Clicked, line};
 use crate::opening::{self, LogFile};
 use crate::overview::overview;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::server_pages;
 use crate::shelf::State;
 
@@ -27,17 +26,13 @@ use crate::shelf::State;
 const BACK: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// A library that opens before says nothing of it
-#[cfg(not(target_arch = "wasm32"))]
 const LATE: std::time::Duration = std::time::Duration::from_millis(400);
 
 pub fn start(tabs: &Rc<Tabs>) -> AnyElement {
     let tabs = tabs.clone();
     let (state, stats, totals) = (tabs.shelf.state, tabs.shelf.stats, tabs.shelf.totals);
     dynamic(move || match state.get() {
-        #[cfg(not(target_arch = "wasm32"))]
         State::Opening => working(&tabs).into_element(),
-        #[cfg(target_arch = "wasm32")]
-        State::Opening => view().into_element(),
         State::Closed(error) => closed(&tabs, &error).into_element(),
         State::Open => stats.with(|stats| match stats.total.flights {
             0 => welcome(&tabs).into_element(),
@@ -82,7 +77,6 @@ fn centered(content: View) -> View {
 
 /// An empty library
 fn welcome(tabs: &Rc<Tabs>) -> View {
-    #[cfg(not(target_arch = "wasm32"))]
     if let Some(on) = tabs.libraries.shown_on() {
         let host = untracked(|| tabs.libraries.called(&on.server));
         if !tabs.shelf.can.with_untracked(|can| can.add) {
@@ -148,10 +142,7 @@ fn welcome(tabs: &Rc<Tabs>) -> View {
 }
 
 /// What is done to the library, which opens after
-#[cfg(not(target_arch = "wasm32"))]
 fn working(tabs: &Rc<Tabs>) -> View {
-    use crate::upkeep::{Kind, bar, on};
-
     if let Some(on) = tabs.libraries.shown_on() {
         let host = untracked(|| tabs.libraries.called(&on.server));
         // Most answer at once
@@ -164,6 +155,16 @@ fn working(tabs: &Rc<Tabs>) -> View {
         let asking = when(late, move || centered(server_pages::asking(&host)));
         return view().flex_1().child(asking);
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    return upkeep(tabs);
+    #[cfg(target_arch = "wasm32")]
+    view()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn upkeep(tabs: &Rc<Tabs>) -> View {
+    use crate::upkeep::{Kind, bar, on};
+
     let current = tabs.libraries.current;
     let tabs = tabs.clone();
     view().flex_1().child(dynamic(move || {
@@ -174,17 +175,13 @@ fn working(tabs: &Rc<Tabs>) -> View {
 }
 
 /// What happens, that nothing is lost, and what to do
-#[cfg(target_arch = "wasm32")]
-fn closed(_: &Rc<Tabs>, error: &LibraryError) -> View {
-    centered(middle(told(error), "Reload this page to begin again."))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 fn closed(tabs: &Rc<Tabs>, error: &LibraryError) -> View {
-    use crate::libraries::{again, locate};
-
-    if let Some(on) = tabs.libraries.shown_on() {
-        let (mark, title, says, buttons) = server_pages::closed(tabs, &on, error);
+    let told = match tabs.libraries.shown_on() {
+        Some(on) => Some(server_pages::closed(tabs, &on, error)),
+        None if tabs.libraries.served => Some(server_pages::nothing(tabs, error)),
+        None => None,
+    };
+    if let Some((mark, title, says, buttons)) = told {
         let mark = icon(mark).size(px(44.0)).text_color(look::WARNING);
         let buttons = view()
             .flex_row()
@@ -193,6 +190,20 @@ fn closed(tabs: &Rc<Tabs>, error: &LibraryError) -> View {
             .children(buttons);
         return centered(middle_under(mark, title, says).child(buttons));
     }
+    not_open(tabs, error)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn not_open(_: &Rc<Tabs>, error: &LibraryError) -> View {
+    centered(middle(told(error), "Reload this page to begin again."))
+}
+
+/// The library of a folder doesn't open
+#[cfg(not(target_arch = "wasm32"))]
+fn not_open(tabs: &Rc<Tabs>, error: &LibraryError) -> View {
+    use crate::folders::locate;
+    use crate::libraries::again;
+
     let name = tabs.shelf.name.get_untracked();
     let elsewhere = matches!(error, LibraryError::InUse(computer) if !is_here(computer));
     let away = matches!(error, LibraryError::Unavailable(_));

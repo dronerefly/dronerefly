@@ -14,14 +14,14 @@ use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::controls::button;
 use crate::controls::{option, switch};
 use crate::current::Current;
 #[cfg(not(target_arch = "wasm32"))]
+use crate::folders;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::held::{About, told};
 use crate::icons::{self, icon};
-#[cfg(not(target_arch = "wasm32"))]
 use crate::libraries::{self, Libraries, Place};
 use crate::list::count;
 use crate::look::{self, CHROME, CONTENT, Clicked, icon_button, line, small};
@@ -31,7 +31,6 @@ use crate::shelf::State;
 use crate::sounds::{self, Tone};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::upkeep::{self, Kind};
-#[cfg(not(target_arch = "wasm32"))]
 use crate::{server_pages, servers};
 
 const HEIGHT: f32 = 660.0;
@@ -45,7 +44,6 @@ pub enum Page {
     /// By its folder
     Library(PathBuf),
     /// One that offers no library yet, by its address
-    #[cfg(not(target_arch = "wasm32"))]
     Server(String),
 }
 
@@ -128,17 +126,12 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
             .number_of_lines(1u32)
     };
     nav = nav.child(heading("Libraries".to_owned()));
-    #[cfg(target_arch = "wasm32")]
-    {
-        let name = Rc::new(move || library.get());
-        nav = nav.child(item(Page::Library(PathBuf::new()), icons::GLOBE, name));
-    }
-    #[cfg(not(target_arch = "wasm32"))]
     let names = {
         let Libraries {
             places,
             current,
             servers,
+            served,
         } = tabs.libraries;
         let name = move |path: &Path| {
             if current.with(|current| current == path) {
@@ -165,10 +158,10 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
             };
             let mut items: Vec<_> = here.iter().map(named).collect();
             // Those in memory
-            if items.is_empty() {
+            if items.is_empty() && !served {
                 let path = PathBuf::new();
                 let only = Rc::new(move || name(Path::new("")));
-                items.push(item(Page::Library(path), icons::LIBRARY, only));
+                items.push(item(Page::Library(path), icons::HERE, only));
             }
             let mut nav = view().gap(px(2.0)).children(items);
             for server in servers.get() {
@@ -186,6 +179,9 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
                     .child(heading(of.libraries.called(&server.address)))
                     .children(theirs);
             }
+            if served {
+                return nav;
+            }
             let of = of.clone();
             nav.child(view().mt(px(14.0)).px(px(8.0)).items_start().child(button(
                 "Connect to a server",
@@ -195,18 +191,13 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
         }));
         name
     };
-    #[cfg(not(target_arch = "wasm32"))]
     let libraries = tabs.libraries;
     let title = move || match page.get() {
         Page::General => "General".to_owned(),
         Page::Map => "Map".to_owned(),
         Page::Dji => "DJI key".to_owned(),
-        #[cfg(not(target_arch = "wasm32"))]
         Page::Library(path) => names(&path),
-        #[cfg(not(target_arch = "wasm32"))]
         Page::Server(address) => libraries.called(&address),
-        #[cfg(target_arch = "wasm32")]
-        Page::Library(_) => library.get(),
     };
     let (of, dialogs) = (tabs.clone(), tabs.dialogs);
     let shown = dynamic(move || {
@@ -219,7 +210,6 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
             #[cfg(target_arch = "wasm32")]
             Page::Dji => view(),
             Page::Library(path) => a_library(&of, &path, page),
-            #[cfg(not(target_arch = "wasm32"))]
             Page::Server(address) => server_pages::empty(&of, &address, page),
         })
     });
@@ -699,12 +689,7 @@ fn new_key(shelf: &Rc<crate::shelf::Shelf>) -> View {
         }))
 }
 
-/// The only library, whose flights go with the page
-#[cfg(target_arch = "wasm32")]
-fn a_library(tabs: &Rc<Tabs>, _: &Path, _: Signal<Page>) -> View {
-    in_memory(tabs)
-}
-
+/// The flights that go with the page
 fn in_memory(tabs: &Rc<Tabs>) -> View {
     let stats = tabs.shelf.stats;
     let flights = move || SharedString::from(count(stats.with(|s| s.total.flights as usize)));
@@ -716,7 +701,6 @@ fn in_memory(tabs: &Rc<Tabs>) -> View {
     )])
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn a_library(tabs: &Rc<Tabs>, path: &Path, page_shown: Signal<Page>) -> View {
     let Some(place) = tabs.libraries.place(path) else {
         return in_memory(tabs);
@@ -729,6 +713,15 @@ fn a_library(tabs: &Rc<Tabs>, path: &Path, page_shown: Signal<Page>) -> View {
             untracked(|| server_pages::a_library(&tabs, &place, &on, page_shown))
         }));
     }
+    #[cfg(target_arch = "wasm32")]
+    return in_memory(tabs);
+    #[cfg(not(target_arch = "wasm32"))]
+    a_folder(tabs, place, page_shown)
+}
+
+/// The library of a folder
+#[cfg(not(target_arch = "wasm32"))]
+fn a_folder(tabs: &Rc<Tabs>, place: Place, page_shown: Signal<Page>) -> View {
     let (tabs, current, state) = (tabs.clone(), tabs.libraries.current, tabs.shelf.state);
     let path = place.path.clone();
     // Drawn again once it is the one shown, or doesn't open
@@ -931,18 +924,18 @@ fn removal(tabs: &Rc<Tabs>, place: &Place, shown: Signal<Page>, is_open: bool) -
                             .to_owned()
                     };
                     let yes = button("Unlink", true, move || {
-                        libraries::unlink(&of, &path);
+                        folders::unlink(&of, &path);
                         shown.set(Page::Library(of.libraries.current.get_untracked()));
                     });
                     row(format!("Unlink {name}?"), says).child(no).child(yes)
                 }
                 Some(Sure::Delete) => {
-                    let what = libraries::holds(&tabs.shelf);
+                    let what = folders::holds(&tabs.shelf);
                     let says =
                         move || format!("{what} erased from the disk. This can't be undone.");
                     let yes = button("Delete for good", true, move || {
                         of.dialogs.close();
-                        libraries::erase(&of, &path);
+                        folders::erase(&of, &path);
                     });
                     row(format!("Delete {name}?"), says)
                         .child(no)

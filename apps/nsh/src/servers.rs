@@ -12,20 +12,30 @@ use std::time::Duration;
 use dronerefly_flight_log::sha256;
 use dronerefly_library::LibraryError;
 use dronerefly_library_remote::{Offered, Remote, SigningIn, cache};
-use nsh_core::element::desktop::window_state;
-use nsh_core::element::{blocking, input};
+use nsh_core::element::input;
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::app::Tabs;
 use crate::controls::button;
-use crate::held::{computer, told, work};
+use crate::held::{told, work};
 use crate::libraries::{self, Libraries, Place};
 use crate::look::{self, FONT, INK, RADIUS, small};
 use crate::notices::{More, Says};
-use crate::secret;
 use crate::shelf::State;
 use crate::sounds::Tone;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod computer;
+#[cfg(target_arch = "wasm32")]
+mod page;
+
+#[cfg(not(target_arch = "wasm32"))]
+use computer as here;
+#[cfg(target_arch = "wasm32")]
+use page as here;
+
+use here::{Tokens, aside, folder};
 
 /// How often the library shown is asked whether others changed it
 const WATCH: Duration = match cfg!(test) {
@@ -115,25 +125,13 @@ fn short(text: &str) -> String {
     sha256(text.as_bytes())[..16].to_owned()
 }
 
-/// Where what is seen of the libraries is kept
-fn folder() -> Option<PathBuf> {
-    Some(nsh_core::cache_dir().or_else(data_dir)?.join("servers"))
-}
-
-async fn aside<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    let done = blocking(work).await;
-    done.unwrap_or_else(|_| Err("It stopped before the end.".to_owned()))
-}
-
 /// A server, with the token kept for it
 pub async fn remote(address: &str) -> Result<Remote, LibraryError> {
     if let Some(remote) = known().get(address) {
         return Ok(remote);
     }
-    let (data, of) = (data_dir(), name(address));
-    let token = aside(move || data.map_or(Ok(None), |data| secret::load(&data, &of))).await;
+    let (tokens, of) = (Tokens::here(), name(address));
+    let token = aside(move || tokens.load(&of)).await;
     let token = token.map_err(LibraryError::Other)?;
     let remote = Remote::new(address, Some(token.ok_or(LibraryError::SignedOut)?))?;
     known().insert(&remote);
@@ -155,14 +153,12 @@ fn folder_of(address: &str) -> Option<PathBuf> {
 
 /// Where the libraries of servers are asked about, as long as the app runs
 pub fn start(tabs: &Rc<Tabs>) {
-    if let Some(folder) = folder()
-        && tabs
-            .libraries
-            .servers
-            .with_untracked(|servers| !servers.is_empty())
+    if tabs
+        .libraries
+        .servers
+        .with_untracked(|servers| !servers.is_empty())
     {
-        // Makes room for what will be seen
-        drop(blocking(move || cache::trim(&folder, cache::MAX_KEPT)));
+        here::trim();
     }
     let of = tabs.clone();
     tabs.shelf.spawn(async move {
@@ -175,12 +171,7 @@ pub fn start(tabs: &Rc<Tabs>) {
     });
     // Coming back to the app is when one wants to know
     let of = tabs.clone();
-    let focused = computed(|| window_state().is_some_and(|window| window.focused));
-    effect(move || {
-        if focused.get() {
-            untracked(|| of.shelf.watch());
-        }
-    });
+    here::on_return(Rc::new(move || of.shelf.watch()));
 }
 
 async fn look(tabs: &Rc<Tabs>) {
@@ -217,14 +208,58 @@ async fn look(tabs: &Rc<Tabs>) {
 /// Asks a server what it offers now
 pub async fn offers(tabs: &Rc<Tabs>, remote: Remote) {
     let of = remote.clone();
-    // An error is told by the library itself
-    let asked = work(async move { Ok((name_of(&of).await, of.libraries().await?)) });
-    if let Ok((name, offered)) = asked.await
-        // Signed out meanwhile
-        && known().get(remote.address()).is_some()
-    {
-        take(tabs, &remote, name, offered);
+    let asked = work(async move { Ok((name_of(&of).await, of.libraries().await?)) }).await;
+    // Signed out meanwhile
+    if known().get(remote.address()).is_none() {
+        return;
     }
+    let is_empty = || tabs.libraries.served && tabs.libraries.is_empty();
+    match asked {
+        Ok((name, offered)) => {
+            let waits = is_empty();
+            match take(tabs, &remote, name, offered) {
+                Some(first) if waits => libraries::switch(tabs, &first),
+                None if is_empty() => {
+                    let none = LibraryError::NotFound("a library".to_owned());
+                    tabs.shelf.state.set(State::Closed(none));
+                }
+                _ => {}
+            }
+        }
+        // Otherwise the library that is open tells it
+        Err(error) if is_empty() => tabs.shelf.state.set(State::Closed(error)),
+        Err(_) => {}
+    }
+}
+
+/// Asks the server of the page for its libraries, one of which then opens
+pub fn enter(tabs: &Rc<Tabs>) {
+    let servers = tabs.libraries.servers.get_untracked();
+    let Some(server) = servers.into_iter().next() else {
+        return;
+    };
+    tabs.shelf.state.set(State::Opening);
+    tabs.shelf.name.set(server.title().to_owned());
+    let of = tabs.clone();
+    tabs.shelf.spawn(async move {
+        match remote(&server.address).await {
+            Ok(remote) => offers(&of, remote).await,
+            Err(error) => of.shelf.state.set(State::Closed(error)),
+        }
+    });
+}
+
+/// The server that gave the page of the app, as it is known at the start
+#[cfg(target_arch = "wasm32")]
+pub fn of_the_page() -> Option<Server> {
+    let (remote, name) = here::of_the_page()?;
+    known().insert(&remote);
+    Some(Server {
+        address: remote.address().to_owned(),
+        host: remote.host(),
+        name,
+        ..Server::default()
+    })
 }
 
 /// What a server calls itself, if it tells
@@ -295,16 +330,6 @@ fn take(
     new.or(first)
 }
 
-/// What came of an address: its page to sign in, or why there is none
-async fn find(typed: String) -> Result<SigningIn, LibraryError> {
-    work(async move {
-        let (remote, invitation) = Remote::find(&typed)?;
-        let device = format!("DroneRefly on {}", computer());
-        remote.sign_in(&device, invitation.as_deref()).await
-    })
-    .await
-}
-
 /// Why a server couldn't be signed in to
 fn not_found(error: &LibraryError) -> String {
     match error {
@@ -337,6 +362,10 @@ pub fn ask(tabs: &Rc<Tabs>) {
 
 /// Signs in again to a server, whose page opens at once
 pub fn sign_in(tabs: &Rc<Tabs>, address: &str) {
+    #[cfg(target_arch = "wasm32")]
+    if tabs.libraries.served {
+        return here::load_again();
+    }
     ask_again(tabs, address.to_owned(), Some(address.to_owned()));
 }
 
@@ -371,7 +400,7 @@ fn show_address(tabs: &Rc<Tabs>, was: String, wrong: Option<String>, at_once: bo
             });
             let (tabs, wanted) = (of.clone(), wanted.clone());
             of.shelf.spawn(async move {
-                let page = find(address.clone()).await;
+                let page = here::find(address.clone()).await;
                 if !wanted.get() {
                     return;
                 }
@@ -443,11 +472,25 @@ fn show_address(tabs: &Rc<Tabs>, was: String, wrong: Option<String>, at_once: bo
     });
 }
 
+const PAGE_IS_OPEN: &str = if cfg!(target_arch = "wasm32") {
+    "The page of {host} is open in another tab. Sign in there and come back, your libraries open by \
+     themselves."
+} else {
+    "The page of {host} is open in your browser. Sign in there and come back, your libraries open by \
+     themselves."
+};
+
 /// The page of the server is open in the browser, whose answer is waited for
 fn show_wait(tabs: &Rc<Tabs>, signing_in: SigningIn, typed: String) {
     let (host, page) = (signing_in.host(), signing_in.page().to_owned());
     let title = format!("Sign in to {host}");
-    open_page(&page);
+    // A browser may refuse to open it
+    let opened = signal(true);
+    let open = move |page: &str| {
+        let answer = open_url(page.to_owned());
+        drop(spawn(async move { opened.set(answer.await) }));
+    };
+    open(&page);
     let signing_in = Rc::new(RefCell::new(Some(signing_in)));
     let (tabs, dialogs) = (tabs.clone(), tabs.dialogs);
     dialogs.show(title, 460.0, move || {
@@ -465,23 +508,18 @@ fn show_wait(tabs: &Rc<Tabs>, signing_in: SigningIn, typed: String) {
             .px(px(20.0))
             .pb(px(18.0))
             .gap(px(12.0))
-            .child(
-                text(format!(
-                    "The page of {host} is open in your browser. Sign in there and come back, \
-                     your libraries open by themselves."
-                ))
-                .text_color(look::ink_2()),
-            )
-            .child(small("Waiting for the browser…"))
+            .child(text(PAGE_IS_OPEN.replace("{host}", &host)).text_color(look::ink_2()))
+            .child(small(move || match opened.get() {
+                true => "Waiting for the browser…",
+                false => "The page didn't open by itself: use the button.",
+            }))
             .child(
                 view()
                     .flex_row()
                     .justify_end()
                     .gap(px(8.0))
                     .child(button("Cancel", false, move || dialogs.close()))
-                    .child(button("Open the page again", false, move || {
-                        open_page(&page);
-                    })),
+                    .child(button("Open the page again", false, move || open(&page))),
             )
     });
 }
@@ -492,9 +530,9 @@ pub fn open_page(page: &str) {
 
 async fn wait(tabs: &Rc<Tabs>, signing_in: SigningIn, waits: Arc<AtomicBool>, typed: String) {
     let go_on = waits.clone();
-    let data = data_dir();
+    let tokens = Tokens::here();
     let signed_in = work(async move {
-        let remote = signing_in.wait(|| go_on.load(Ordering::Relaxed)).await?;
+        let remote = here::answer(signing_in, || go_on.load(Ordering::Relaxed)).await?;
         if !go_on.load(Ordering::Relaxed) {
             // Given up meanwhile: this device isn't let in for nothing
             let _ = remote.sign_out().await;
@@ -503,8 +541,7 @@ async fn wait(tabs: &Rc<Tabs>, signing_in: SigningIn, waits: Arc<AtomicBool>, ty
         let offered = remote.libraries().await?;
         let called = name_of(&remote).await;
         let token = remote.token().unwrap_or_default();
-        let kept = data.ok_or("this computer has no folder for the app".to_owned());
-        let kept = kept.and_then(|data| secret::save(&data, &name(remote.address()), token));
+        let kept = tokens.save(&name(remote.address()), token);
         Ok((remote, called, offered, kept.err()))
     });
     let signed_in = signed_in.await;
@@ -578,14 +615,18 @@ async fn signed(tabs: &Rc<Tabs>, remote: Remote, called: Option<String>, offered
 }
 
 async fn give_back(remote: Remote) -> Result<(), LibraryError> {
-    let (data, of) = (data_dir(), name(remote.address()));
-    let _ = aside(move || data.map_or(Ok(()), |data| secret::remove(&data, &of))).await;
+    let (tokens, of) = (Tokens::here(), name(remote.address()));
+    let _ = aside(move || tokens.remove(&of)).await;
     work(async move { remote.sign_out().await }).await
 }
 
 /// Signs this computer out of a server, and erases what was kept of it. Its libraries stay in the
 /// list, unless the server is removed.
 pub fn sign_out(tabs: &Rc<Tabs>, address: &str, remove: bool) {
+    #[cfg(target_arch = "wasm32")]
+    if tabs.libraries.served {
+        return leave(tabs);
+    }
     let known = known().remove(address);
     let paths = tabs.libraries.of_server(address);
     for path in &paths {
@@ -629,6 +670,18 @@ pub fn sign_out(tabs: &Rc<Tabs>, address: &str, remove: bool) {
     });
 }
 
+/// Signs the browser out of the server that gave the page, which then asks who comes in
+#[cfg(target_arch = "wasm32")]
+fn leave(tabs: &Rc<Tabs>) {
+    let of = tabs.clone();
+    tabs.shelf.spawn(async move {
+        match here::leave().await {
+            Ok(()) => here::load_again(),
+            Err(why) => of.opening.fail(("You are still signed in", why)),
+        }
+    });
+}
+
 /// Erases what is kept of the libraries of a server
 async fn erase(address: &str) -> Result<(), String> {
     match folder_of(address) {
@@ -650,7 +703,8 @@ pub async fn clear(folder: PathBuf) -> Result<(), String> {
 }
 
 /// The bytes kept of a library
+#[cfg(not(target_arch = "wasm32"))]
 pub async fn size(path: PathBuf) -> u64 {
-    let size = blocking(move || cache::size(&path)).await;
+    let size = aside(move || Ok(cache::size(&path))).await;
     size.unwrap_or_default()
 }

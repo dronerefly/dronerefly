@@ -1,6 +1,7 @@
 //! What is shown about a server: its libraries in the settings, one that doesn't open, the bar of
 //! what is seen without a network, and two notes written at the same time.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 use std::rc::Rc;
 
@@ -17,7 +18,9 @@ use crate::icons::{self, icon};
 use crate::libraries::{self, Place};
 use crate::list::count;
 use crate::look::{self, SUNKEN, line, small};
-use crate::preferences::{Page, group, page, row, weight};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::preferences::weight;
+use crate::preferences::{Page, group, page, row};
 use crate::servers::{self, OnServer, Server, open_page};
 use crate::shelf::{Change, Clash, State};
 
@@ -85,12 +88,11 @@ fn try_again(trying: Signal<bool>, act: impl Fn() + 'static) -> View {
     }))
 }
 
+/// An icon, a title, a few words and what to do
+pub type Closed = (&'static str, String, String, Vec<ButtonElement>);
+
 /// A library of a server that doesn't open: its icon, why, and what to do
-pub fn closed(
-    tabs: &Rc<Tabs>,
-    on: &OnServer,
-    error: &LibraryError,
-) -> (&'static str, String, String, Vec<ButtonElement>) {
+pub fn closed(tabs: &Rc<Tabs>, on: &OnServer, error: &LibraryError) -> Closed {
     let name = tabs.shelf.name.get_untracked();
     let host = untracked(|| tabs.libraries.called(&on.server));
     let of = tabs.clone();
@@ -124,9 +126,14 @@ pub fn closed(
         LibraryError::Unavailable(_) => (
             icons::CLOUD_OFF,
             format!("Can't reach {host}"),
-            "Check your network. Nothing of this library is kept on this computer yet, it opens \
-             as soon as the server answers."
-                .to_owned(),
+            match cfg!(target_arch = "wasm32") {
+                true => "Check your network. It opens as soon as the server answers.",
+                false => {
+                    "Check your network. Nothing of this library is kept on this computer yet, it \
+                     opens as soon as the server answers."
+                }
+            }
+            .to_owned(),
             vec![again(true)],
         ),
         error => (
@@ -135,6 +142,67 @@ pub fn closed(
             told(error),
             vec![again(true)],
         ),
+    }
+}
+
+/// The server that gave the page, without a library to open: why, and what to do
+pub fn nothing(tabs: &Rc<Tabs>, error: &LibraryError) -> Closed {
+    let server = tabs
+        .libraries
+        .servers
+        .with_untracked(|all| all.first().cloned());
+    let server = server.unwrap_or_default();
+    let host = server.title().to_owned();
+    let page =
+        |name, main, to: Option<String>| to.map(|to| button(name, main, move || open_page(&to)));
+    match error {
+        LibraryError::SignedOut => {
+            let (of, address) = (tabs.clone(), server.address);
+            let sign_in = button("Sign in", true, move || servers::sign_in(&of, &address));
+            let says = "Sign in to open your libraries there.".to_owned();
+            (
+                icons::CLOUD,
+                format!("You are signed out of {host}"),
+                says,
+                vec![sign_in],
+            )
+        }
+        LibraryError::NotFound(_) => {
+            let make = page("Make a library", true, server.manage);
+            let (title, says) = match make.is_some() {
+                true => (
+                    format!("{host} has no library yet"),
+                    "Make the first one on its pages. It then opens here by itself.".to_owned(),
+                ),
+                false => (
+                    "No library is shared with you yet".to_owned(),
+                    format!(
+                        "Someone who manages {host} can let you in one. It then opens here by \
+                         itself."
+                    ),
+                ),
+            };
+            let account = page("Your account", false, server.page);
+            let buttons = make.into_iter().chain(account).collect();
+            (icons::CLOUD, title, says, buttons)
+        }
+        error => {
+            let of = tabs.clone();
+            let says = match error {
+                LibraryError::Unavailable(_) => {
+                    "Check your network. Your libraries open as soon as the server answers."
+                        .to_owned()
+                }
+                error => told(error),
+            };
+            let again = button("Try again", true, move || servers::enter(&of));
+            (
+                icons::CLOUD_OFF,
+                format!("Can't reach {host}"),
+                says,
+                vec![again],
+            )
+        }
     }
 }
 
@@ -185,15 +253,28 @@ pub fn a_library(tabs: &Rc<Tabs>, place: &Place, on: &OnServer, shown: Signal<Pa
         let says = || "On the page of the server, in your browser.".to_owned();
         about.push(row("Its name and its members", says).child(manage));
     }
+    // What is kept goes with the page
+    #[cfg(not(target_arch = "wasm32"))]
     about.push(kept(&place.path));
-    page([
-        group("Library", about),
-        a_server(tabs, &server),
-        removal(tabs, &server, shown),
-    ])
+    page(
+        [group("Library", about)]
+            .into_iter()
+            .chain(about_server(tabs, &server, shown)),
+    )
+}
+
+/// The server that gave the page can't be taken off
+fn about_server(
+    tabs: &Rc<Tabs>,
+    server: &Server,
+    shown: Signal<Page>,
+) -> impl Iterator<Item = View> + use<> {
+    let removal = (!tabs.libraries.served).then(|| removal(tabs, server, shown));
+    [a_server(tabs, server)].into_iter().chain(removal)
 }
 
 /// What is kept of a library on this computer
+#[cfg(not(target_arch = "wasm32"))]
 fn kept(path: &Path) -> View {
     let (size, path) = (signal(None::<u64>), path.to_owned());
     let weigh = {
@@ -271,11 +352,11 @@ pub fn empty(tabs: &Rc<Tabs>, address: &str, shown: Signal<Page>) -> View {
     let manage = server.manage.clone();
     let none =
         none.children(manage.map(|to| button("Make one there", false, move || open_page(&to))));
-    page([
-        group("Libraries", [none]),
-        a_server(tabs, &server),
-        removal(tabs, &server, shown),
-    ])
+    page(
+        [group("Libraries", [none])]
+            .into_iter()
+            .chain(about_server(tabs, &server, shown)),
+    )
 }
 
 fn removal(tabs: &Rc<Tabs>, server: &Server, shown: Signal<Page>) -> View {

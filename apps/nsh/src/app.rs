@@ -25,7 +25,6 @@ use crate::flights::{Entry, waiting};
 use crate::held::{NO_KEYS, sentence, told};
 use crate::icons::{self, icon, logo};
 use crate::info::{color_of, dot, written};
-#[cfg(not(target_arch = "wasm32"))]
 use crate::libraries::{self, Libraries};
 use crate::list::{count, list, mark};
 use crate::look::{self, CHROME, CONTENT, Clicked, FONT, INK, icon_button, line, pressed_icon};
@@ -36,7 +35,6 @@ use crate::palette;
 use crate::preferences::{self, Page};
 use crate::reorder::{self, Reorder};
 use crate::selection::{Chosen, Selection, chosen};
-#[cfg(not(target_arch = "wasm32"))]
 use crate::session;
 use crate::settings;
 use crate::shelf::{Change, Shelf};
@@ -62,7 +60,6 @@ const LEAN: Radians = Radians(-0.2);
 /// The flights open, of those of the library
 pub struct Tabs {
     pub shelf: Rc<Shelf>,
-    #[cfg(not(target_arch = "wasm32"))]
     pub libraries: Libraries,
     #[cfg(not(target_arch = "wasm32"))]
     pub upkeep: Upkeep,
@@ -206,13 +203,12 @@ impl Tabs {
         if let Some(left) = left {
             self.let_go(left);
             #[cfg(not(target_arch = "wasm32"))]
-            libraries::close_unused(self);
+            crate::folders::close_unused(self);
         }
     }
 
     /// Opens the tab a flight had when the app was left, at its place among `places`, the flights
     /// that were open. It isn't shown if the user went to another one meanwhile.
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn bring_back(
         &self,
         entry: &Rc<Entry>,
@@ -246,7 +242,6 @@ impl Tabs {
     }
 
     /// The flight only looked at, followed
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn passing(&self) -> Option<usize> {
         self.passing.get()
     }
@@ -412,7 +407,7 @@ impl Tabs {
     fn close_tab(self: &Rc<Self>, id: usize) {
         self.close(id);
         #[cfg(not(target_arch = "wasm32"))]
-        libraries::close_unused(self);
+        crate::folders::close_unused(self);
     }
 
     pub fn close(&self, id: usize) {
@@ -510,7 +505,6 @@ pub fn App() -> impl IntoElement {
     sounds::load();
     let tabs = Rc::new(Tabs {
         shelf: Shelf::new(),
-        #[cfg(not(target_arch = "wasm32"))]
         libraries: Libraries::new(),
         #[cfg(not(target_arch = "wasm32"))]
         upkeep: Upkeep::new(),
@@ -528,13 +522,11 @@ pub fn App() -> impl IntoElement {
         owner: Owner::current(),
     });
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        libraries::start(&tabs);
-        session::start(&tabs);
-        crate::server_pages::settle_clashes(&tabs);
-    }
+    crate::folders::start(&tabs);
     #[cfg(target_arch = "wasm32")]
-    tabs.shelf.open_in_memory();
+    libraries::start(&tabs);
+    session::start(&tabs);
+    crate::server_pages::settle_clashes(&tabs);
     #[cfg(not(target_arch = "wasm32"))]
     shortcuts::menus(&tabs, chosen(&tabs));
     let named = tabs.clone();
@@ -695,19 +687,7 @@ pub const MOD_O: &str = if cfg!(target_os = "macos") {
 
 /// The menu of the library: the others, and the settings
 pub fn library_rows(tabs: &Rc<Tabs>) -> Vec<Row> {
-    #[cfg(not(target_arch = "wasm32"))]
     let mut rows = libraries::rows(tabs);
-    #[cfg(target_arch = "wasm32")]
-    let mut rows = vec![
-        Row::Place {
-            icon: icons::GLOBE,
-            name: tabs.shelf.name.get(),
-            says: "",
-            on: true,
-            pick: Rc::new(|| {}),
-        },
-        Row::Line,
-    ];
     let set = tabs.clone();
     rows.push(Row::act(
         icons::SETTINGS,

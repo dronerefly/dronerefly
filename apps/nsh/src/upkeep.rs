@@ -18,9 +18,9 @@ use nsh_core::prelude::*;
 use crate::app::Tabs;
 use crate::controls::{self, button};
 use crate::export::safe_name;
+use crate::folders::{pick_folder, reopen};
 use crate::held::{opening, told, when_free, work};
 use crate::icons;
-use crate::libraries::{self, pick_folder};
 use crate::list::count;
 use crate::look::{self, icon_button, small};
 use crate::notices::{More, Says};
@@ -419,7 +419,7 @@ pub fn ask_move(tabs: &Rc<Tabs>) {
                         tabs.libraries.moved(&was, &to);
                         let says = ("Library moved", to.display().to_string());
                         tabs.opening.say(says, show(to.clone()));
-                        libraries::reopen(tabs, &to);
+                        reopen(tabs, &to);
                     }
                     Err(error) => {
                         failed(tabs, &error);
@@ -428,7 +428,7 @@ pub fn ask_move(tabs: &Rc<Tabs>) {
                         if gone {
                             tabs.libraries.moved(&was, &to);
                         }
-                        libraries::reopen(tabs, if gone { &to } else { &was });
+                        reopen(tabs, if gone { &to } else { &was });
                     }
                 }
             },
@@ -482,7 +482,7 @@ pub fn repair(tabs: &Rc<Tabs>) {
                 }
                 Err(error) => failed(tabs, &error),
             }
-            libraries::reopen(tabs, &of);
+            reopen(tabs, &of);
         },
     );
     tabs.shelf.leave();

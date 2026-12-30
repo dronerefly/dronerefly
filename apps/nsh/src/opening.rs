@@ -191,7 +191,9 @@ pub fn open(tabs: &Rc<Tabs>, files: Vec<LogFile>) {
     if files.is_empty() {
         return;
     }
-    #[cfg(not(target_arch = "wasm32"))]
+    if tabs.libraries.served && tabs.libraries.is_empty() {
+        return tabs.opening.fail("No library is shared with you yet.");
+    }
     if tabs.shelf.state.get_untracked() == State::Open && !untracked(|| tabs.shelf.can.get().add) {
         return crate::libraries::ask_where(tabs, files);
     }

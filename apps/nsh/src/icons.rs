@@ -13,9 +13,7 @@ pub const CALENDAR: &str = "M2.500 3.500h11v10h-11ZM2.500 6.500h11M5.500 2v3M10.
 pub const CAMERA: &str = "M2 5.500h2.500L6 3.500h4l1.500 2H14v7H2ZM8 11a2.200 2.200 0 1 0 0-4.400A2.200 2.200 0 0 0 8 11";
 pub const CHECK: &str = "M3.5 8.5L6.500 11.500L12.500 5";
 pub const CLOSE: &str = "M4.5 4.5l7 7M11.5 4.5l-7 7";
-#[cfg(not(target_arch = "wasm32"))]
 pub const CLOUD: &str = "M4.330 12.670 2.600 11.870 1.870 10.130 2.400 8.330 4.130 7.330 4.600 5.470 6 4.070 8 3.600 10 4.200 11.270 5.730 11.600 7.330 13.330 7.870 14.200 9.600 13.730 11.600 12.400 12.670Z";
-#[cfg(not(target_arch = "wasm32"))]
 pub const CLOUD_OFF: &str = "M4.330 12.670 2.600 11.870 1.870 10.130 2.400 8.330 4.130 7.330 4.600 5.470 6 4.070 8 3.600 10 4.200 11.270 5.730 11.600 7.330 13.330 7.870 14.200 9.600 13.730 11.600 12.400 12.670ZM2.670 2.330 13.330 14.330";
 pub const COPY: &str = "M5.500 5.500h8v8h-8ZM10.500 5.500v-3h-8v8h3";
 pub const DOWN: &str = "M4.5 6.5L8 10l3.5-3.5";
@@ -30,7 +28,6 @@ pub const FOLD: &str = "M2.500 3.500h11v9h-11ZM2.500 9.500h11M6 5.500 8 7.300l2-
 #[cfg(not(target_arch = "wasm32"))]
 pub const FOLDER: &str = "M2 12.500v-9h4l1.500 2h6.500v7Z";
 pub const FORWARD: &str = "M3.5 4.5L7 8l-3.5 3.5M8.5 4.5L12 8l-3.5 3.5";
-#[cfg(target_arch = "wasm32")]
 pub const GLOBE: &str =
     "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12M2 8h12M8 2c-4 4-4 8 0 12M8 2c4 4 4 8 0 12";
 pub const GIMBAL: &str = "M8 2v12M6 2h4M6 14h4M6.500 6h3M6.500 10h3";
@@ -40,18 +37,23 @@ pub const KEY: &str = "M10.500 9a3.500 3.500 0 1 0-3.300-2.300L2.500 11.400v2.10
 pub const KEYBOARD: &str =
     "M2 4.500h12v7h-12ZM4.500 7v.01M7 7v.01M9.500 7v.01M11.800 7v.01M5.500 9.500h5";
 pub const LANDING: &str = "M8 3v7.5M5 7.5l3 3l3-3M3.5 13.5h9";
-#[cfg(not(target_arch = "wasm32"))]
 pub const LIBRARY: &str = "M2 8.670h12v4.670h-12ZM2 8.670 4.670 2.670h6.670L14 8.670M4.670 11h.01";
 pub const LAYERS: &str = "M8 2.500 14 5.700 8 8.900 2 5.700ZM2.500 8.900 8 11.800l5.500-2.900M2.500 11.600 8 14.500l5.500-2.900";
 pub const LEFT: &str = "M9.500 4.500 6 8l3.500 3.500";
 pub const LEGEND: &str = "M2 6h12v4H2ZM6 6v4M10 6v4";
-#[cfg(not(target_arch = "wasm32"))]
 pub const LOCK: &str = "M4 7.500h8v6H4ZM5.500 7.500V5a2.500 2.500 0 0 1 5 0v2.500";
 pub const LOG: &str = "M4 2.500h5l3 3v8H4ZM9 2.500v3h3M6 8.500h4M6 11h4";
 pub const MAP: &str = "M2.5 4L6 2.5L10 4l3.5-1.5V12L10 13.5L6 12l-3.5 1.5zM6 2.5V12M10 4v9.5";
 pub const MINUS: &str = "M3.5 8h9";
 pub const MODE: &str = "M2.5 5h8l3 3l-3 3h-8z";
 pub const NEXT: &str = "M4 4v8l5.5-4zM12 4v8";
+/// Of the libraries that aren't on a server
+pub const HERE: &str = if cfg!(target_arch = "wasm32") {
+    GLOBE
+} else {
+    LIBRARY
+};
+pub const OUT: &str = "M6.500 2.500h-4v11h4M6.500 8h7M10.500 5l3 3-3 3";
 pub const PENCIL: &str = "M3 13l.700-3L10.500 3.200l2.300 2.300L6 12.300ZM9 4.700 11.300 7";
 pub const NOTE: &str = "M3.500 2.500h9v7l-4 4h-5zM12.500 9.500h-4v4M5.500 5.500h5M5.500 8h2.500";
 pub const OBSTACLES: &str = "M3 6.500a7 7 0 0 1 10 0M5 9a4.200 4.200 0 0 1 6 0M8 12h.01";
@@ -66,6 +68,7 @@ pub const PICTURE: &str =
 pub const PICTURES: &str = "M4.500 4.500V2.500h9v7h-2M2.500 5h9v8.500h-9Z";
 pub const PILOTING: &str = "M4.500 11.500a3 3 0 1 0 0-6 3 3 0 0 0 0 6M4.500 8.500l1-1.500M11.500 11.500a3 3 0 1 0 0-6 3 3 0 0 0 0 6M11.500 8.500V7";
 pub const PLANE: &str = "M8 1.500v13M2 9l6-3.500L14 9M5.500 14.500 8 13l2.500 1.500";
+pub const USER: &str = "M8 7.500a2.700 2.700 0 1 0 0-5.400 2.700 2.700 0 0 0 0 5.400M2.800 14c.4-2.700 2.300-4.300 5.200-4.300s4.800 1.600 5.200 4.300";
 pub const PLAY: &str = "M5 3.2v9.6L12.5 8z";
 pub const PLUS: &str = "M8 3.5v9M3.5 8h9";
 pub const PREVIOUS: &str = "M12 4v8L6.5 8zM4 4v8";
