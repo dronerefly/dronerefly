@@ -82,6 +82,12 @@ pub trait Platform: MaybeSend + MaybeSync {
     /// between the frames
     fn spawn(&self, work: Work);
 
+    /// Awaited here and there in long work given to [`Platform::spawn`]: lets the frames through
+    /// where that work holds them up, as on the web, and does nothing where it is on a thread
+    fn pause(&self) -> Work {
+        Box::pin(std::future::ready(()))
+    }
+
     /// Asks for a frame after a while, at once for none: something came, or is to be asked
     /// for again
     fn wake(&self, after: Duration);

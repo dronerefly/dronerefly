@@ -67,6 +67,8 @@ const WALLS: [u8; 4] = [0xe2, 0xde, 0xd6, 0xff];
 const BUILDINGS_REACH: (f32, f32, f32) = (3.0, 800.0, 8000.0);
 const BUILDING_TILES: usize = 192;
 const BUILDING_JOBS: usize = 4;
+/// Buildings raised before the frames are let through: a few milliseconds of work
+const RAISED_AT_ONCE: usize = 300;
 /// The zoom of the imagery the trees take their colors from: a pixel or two of their crowns
 const TINT_ZOOM: u8 = 15;
 /// The zoom of the tiles of land kept along the track, whatever the view, and the cells of their
@@ -1077,22 +1079,28 @@ impl Store {
             images.sort_by_key(|image| std::cmp::Reverse(image.id.z));
             self.being_raised.insert(id);
             let sources = self.sources[Kind::Vector as usize];
+            let platform = self.platform.clone();
             self.raising.spawn(async move {
                 let height =
                     |lat: f64, lon: f64| dem.as_ref().map_or(0.0, |dem| dem.height_at(lat, lon));
                 let color =
                     |lat: f64, lon: f64| images.iter().find_map(|image| image.color_at(lat, lon));
-                let site = Site {
-                    height: &height,
-                    color: &color,
-                    shade: lowest == 0.0,
-                };
                 let standing: Vec<Footprint> = footprints
                     .iter()
                     .filter(|footprint| footprint.height >= lowest)
                     .cloned()
                     .collect();
-                let mut buildings = Buildings::new(&site, &standing, WALLS);
+                let mut buildings = Buildings::around(&standing);
+                // A city has thousands in a tile
+                for few in standing.chunks(RAISED_AT_ONCE) {
+                    platform.pause().await;
+                    let site = Site {
+                        height: &height,
+                        color: &color,
+                        shade: lowest == 0.0,
+                    };
+                    buildings.raise(&site, few, WALLS);
+                }
                 if standing.is_empty() {
                     let n = f64::from(1u32 << id.z);
                     buildings.origin =
@@ -1308,9 +1316,9 @@ impl Store {
                 (Ok(bytes), None) if kind == Kind::Trees => {
                     alone(&bytes).map(Decoded::Trees).ok_or_else(undecoded)
                 }
-                (Ok(bytes), None) => schema
-                    .drawing(&bytes, &language)
-                    .map(|drawing| {
+                (Ok(bytes), None) => match schema.drawing(&bytes, &language) {
+                    Some(drawing) => {
+                        platform.pause().await;
                         let footprints =
                             buildings.then(|| Arc::new(schema.footprints(id, &bytes, 0.0)));
                         let trees = if buildings && planted {
@@ -1318,13 +1326,14 @@ impl Store {
                         } else {
                             Vec::new()
                         };
-                        Decoded::Vector(VectorTile {
+                        Ok(Decoded::Vector(VectorTile {
                             drawing: Arc::new(drawing),
                             footprints,
                             trees: Arc::new(trees),
-                        })
-                    })
-                    .ok_or_else(undecoded),
+                        }))
+                    }
+                    None => Err(undecoded()),
+                },
             };
             Arrived {
                 kind,

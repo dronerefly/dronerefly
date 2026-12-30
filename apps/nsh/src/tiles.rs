@@ -88,6 +88,21 @@ impl Platform for Host {
         self.0.ring(after);
     }
 
+    /// The browser draws and answers the user before the next timer
+    #[cfg(target_arch = "wasm32")]
+    fn pause(&self) -> Work {
+        use js_sys::{Function, Promise};
+        let next = Promise::new(&mut |resolve: Function, _| {
+            let later = web_sys::window().map(|w| w.set_timeout_with_callback(&resolve));
+            if !matches!(later, Some(Ok(_))) {
+                drop(resolve.call0(&wasm_bindgen::JsValue::NULL));
+            }
+        });
+        Box::pin(async {
+            drop(wasm_bindgen_futures::JsFuture::from(next).await);
+        })
+    }
+
     #[cfg(target_arch = "wasm32")]
     fn decode(&self, raster: Raster, id: TileId, bytes: Vec<u8>) -> Decoding {
         Box::pin(crate::decoder::decoded(raster, id, bytes))

@@ -87,17 +87,27 @@ impl Buildings {
     /// The footprints on the land, each standing on its lowest point under it, in the colors
     /// of the land seen from above under them; in `color` where they aren't known
     pub fn new(site: &Site, footprints: &[Footprint], color: [u8; 4]) -> Buildings {
+        let mut buildings = Buildings::around(footprints);
+        buildings.raise(site, footprints, color);
+        buildings
+    }
+
+    /// None yet, in the frame of these footprints, to [raise](Buildings::raise) a few at a time
+    pub fn around(footprints: &[Footprint]) -> Buildings {
         let first = footprints
             .iter()
             .find_map(|footprint| footprint.outline.first());
-        let mut buildings = Buildings {
+        Buildings {
             origin: first.map_or_else(Local::default, |&(lat, lon)| Local::new(lat, lon)),
             ..Buildings::default()
-        };
-        for footprint in footprints {
-            buildings.add(site, footprint, color);
         }
-        buildings
+    }
+
+    /// Adds buildings, as [`Buildings::new`] makes them
+    pub fn raise(&mut self, site: &Site, footprints: &[Footprint], color: [u8; 4]) {
+        for footprint in footprints {
+            self.add(site, footprint, color);
+        }
     }
 
     /// Whether nothing stands there
