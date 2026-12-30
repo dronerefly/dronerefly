@@ -688,7 +688,7 @@ fn strip(tabs: &Rc<Tabs>) -> View {
         .px(px(13.0))
         .window_drag(false)
         .style_when(move || shown.get().is_none(), |s| s.bg(CONTENT))
-        .hover(|s| s.bg(look::hover()))
+        .hover(|s| s.bg(look::hover_unless(move || shown.get().is_none(), CONTENT)))
         .test_id("tab-overview")
         .on_click(move || all.show(None))
         .child(
@@ -762,7 +762,7 @@ fn tab(tabs: &Rc<Tabs>, opened: &Rc<Opened>) -> View {
         .pr(px(8.0))
         .gap(px(8.0))
         .window_drag(false)
-        .hover(|s| s.bg(look::hover()))
+        .hover(|s| s.bg(look::hover_unless(move || shown.get() == Some(id), CONTENT)))
         .style_when(move || shown.get() == Some(id), |s| s.bg(CONTENT))
         .test_id("tab")
         .on_click(move |press: &PressEvent| {

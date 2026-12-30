@@ -401,7 +401,12 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
             .px(px(11.0))
             .gap(px(7.0))
             .rounded(px(7.0))
-            .hover(|s| s.bg(look::hover()))
+            .hover(|s| {
+                s.bg(look::hover_unless(
+                    move || shown.get() == Some(id),
+                    look::on(),
+                ))
+            })
             .style_when(move || shown.get() == Some(id), |s| s.bg(look::on()))
             .test_id("view")
             .label(name)
