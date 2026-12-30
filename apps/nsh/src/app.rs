@@ -36,6 +36,8 @@ use crate::palette;
 use crate::preferences::{self, Page};
 use crate::reorder::{self, Reorder};
 use crate::selection::{Chosen, Selection, chosen};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::session;
 use crate::settings;
 use crate::shelf::{Change, Shelf};
 use crate::shortcuts::{self, mac};
@@ -205,6 +207,47 @@ impl Tabs {
             #[cfg(not(target_arch = "wasm32"))]
             libraries::close_unused(self);
         }
+    }
+
+    /// Opens the tab a flight had when the app was left, at its place among `places`, the flights
+    /// that were open. It isn't shown if the user went to another one meanwhile.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn bring_back(
+        &self,
+        entry: &Rc<Entry>,
+        flight: &Arc<Flight>,
+        places: &[usize],
+        passes: bool,
+        is_shown: bool,
+    ) {
+        if self.is_open(entry.id) {
+            return;
+        }
+        let (_, tab) = self
+            .owner
+            .run(|| create_root(|| Opened::new(entry, flight)));
+        let place = |id: usize| places.iter().position(|other| *other == id);
+        let own = place(entry.id);
+        batch(|| {
+            self.open.update(|open| {
+                let after = open.iter().position(|tab| place(tab.entry.id) > own);
+                // Those opened meanwhile come after all of them
+                let new = open.iter().position(|tab| place(tab.entry.id).is_none());
+                open.insert(after.or(new).unwrap_or(open.len()), tab);
+            });
+            if passes && self.passing.get_untracked().is_none() {
+                self.passing.set(Some(entry.id));
+            }
+            if is_shown && self.shown.get_untracked().is_none() && self.asked.get().is_none() {
+                self.show(Some(entry.id));
+            }
+        });
+    }
+
+    /// The flight only looked at, followed
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn passing(&self) -> Option<usize> {
+        self.passing.get()
     }
 
     /// The tab of a flight stays, whatever is looked at next
@@ -477,7 +520,10 @@ pub fn App() -> impl IntoElement {
         owner: Owner::current(),
     });
     #[cfg(not(target_arch = "wasm32"))]
-    libraries::start(&tabs);
+    {
+        libraries::start(&tabs);
+        session::start(&tabs);
+    }
     #[cfg(target_arch = "wasm32")]
     tabs.shelf.open_in_memory();
     #[cfg(not(target_arch = "wasm32"))]
@@ -1316,7 +1362,7 @@ mod tests {
         let mut app = start(None);
         add(&mut app, &["v11_spark.txt"]);
         // In the list, and on its tab
-        app.wait_for("text:v11_spark >> nth=1").unwrap();
+        app.wait_for("id:list >> label:v11_spark").unwrap();
         app.wait_for("1 flight").unwrap();
         add(&mut app, &["v11_spark.txt"]);
         app.wait_for("1 flight").unwrap();
@@ -1417,12 +1463,12 @@ mod tests {
         let mut app = start(Some(data.path()));
         app.wait_for("Replay a flight").unwrap();
         add(&mut app, &["v11_spark.txt"]);
-        app.wait_for("text:v11_spark >> nth=1").unwrap();
+        app.wait_for("id:list >> label:v11_spark").unwrap();
         app.long_press("id:list >> label:v11_spark").unwrap();
         app.press("label:Rename").unwrap();
         app.type_text("id:name", " again").unwrap();
         app.press("label:Rename").unwrap();
-        app.wait_for("text:v11_spark again >> nth=1").unwrap();
+        app.wait_for("id:list >> label:v11_spark again").unwrap();
 
         app.long_press("id:list >> label:v11_spark again").unwrap();
         app.press("label:Move to the trash").unwrap();
@@ -1584,6 +1630,10 @@ mod tests {
         app.press("label:Remove sea").unwrap();
         app.wait_for("0 of 2 flights").unwrap();
         app.wait_for("Windy over the bay").unwrap();
+        // Those open would be again
+        app.press_key("w").unwrap();
+        app.press_key("w").unwrap();
+        app.wait_for_gone("id:tab", WAIT).unwrap();
         drop(app);
 
         let mut app = start(Some(data.path()));
@@ -1751,7 +1801,7 @@ mod tests {
         let mut app = start(Some(data.path()));
         app.wait_for("Replay a flight").unwrap();
         add(&mut app, &["v11_spark.txt"]);
-        app.wait_for("text:v11_spark >> nth=1").unwrap();
+        app.wait_for("id:list >> label:v11_spark").unwrap();
         card(&mut app);
         for (what, name, shown) in [
             ("label:Name this aircraft", "Old one", "Old one"),
@@ -1844,6 +1894,39 @@ mod tests {
         app.wait_for("role:dialog[Go to]").unwrap();
         app.press_key("mod+k").unwrap();
         app.wait_for_gone("role:dialog[Go to]", WAIT).unwrap();
+    }
+
+    #[test]
+    fn the_flights_open_and_the_sort_are_there_at_the_next_start() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v11_spark.txt", "v8_phantom3.txt"]);
+        listed(&mut app, &["v11_spark", "Humacao, PR"]);
+        open_row(&mut app, "v11_spark");
+        app.wait_for("id:tab >> text:v11_spark").unwrap();
+        open_row(&mut app, "Humacao, PR");
+        app.wait_for("id:tab >> text:Humacao, PR").unwrap();
+        app.press("id:tab >> text:v11_spark").unwrap();
+        app.wait_for("id:title >> text:v11_spark").unwrap();
+        app.press("label:Sort").unwrap();
+        app.press("label:Name").unwrap();
+        app.wait_for("label:Sort >> text:Name").unwrap();
+        drop(app);
+
+        let mut app = start(Some(data.path()));
+        app.wait_for("id:title >> text:v11_spark").unwrap();
+        app.wait_for("id:tab >> text:Humacao, PR").unwrap();
+        app.wait_for("label:Sort >> text:Name").unwrap();
+        let left = |of: &str| app.screen().layout(of).unwrap().unwrap().bounds.origin.x;
+        assert!(left("id:tab >> text:v11_spark") < left("id:tab >> text:Humacao, PR"));
+        // Those closed stay closed
+        app.press_key("w").unwrap();
+        app.wait_for_gone("id:tab >> text:v11_spark", WAIT).unwrap();
+        drop(app);
+        let mut app = start(Some(data.path()));
+        app.wait_for("id:title >> text:Humacao, PR").unwrap();
+        assert_eq!(app.screen().count("id:tab >> text:v11_spark"), Ok(0));
     }
 
     #[test]
@@ -2034,7 +2117,7 @@ mod tests {
     fn tags_are_typed_one_after_the_other() {
         let mut app = start(None);
         add(&mut app, &["v11_spark.txt"]);
-        app.wait_for("text:v11_spark >> nth=1").unwrap();
+        app.wait_for("id:list >> label:v11_spark").unwrap();
         card(&mut app);
         app.press("label:Add a tag").unwrap();
         app.wait_for("id:tag").unwrap();

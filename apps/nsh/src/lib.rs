@@ -41,6 +41,8 @@ mod reading;
 mod relief;
 mod reorder;
 mod selection;
+#[cfg(not(target_arch = "wasm32"))]
+mod session;
 mod settings;
 mod shelf;
 mod shortcuts;

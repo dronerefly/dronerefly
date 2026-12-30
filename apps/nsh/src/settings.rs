@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use dronerefly_flight_display::Units;
 use dronerefly_flight_display::sticks::StickMode;
+use dronerefly_library::Sort;
 use nsh_core::platform::Appearance;
 use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
@@ -23,6 +24,16 @@ pub struct ListWidth(pub u16);
 impl Default for ListWidth {
     fn default() -> ListWidth {
         ListWidth(WIDTH)
+    }
+}
+
+/// What the flights are sorted by, and whether the last comes first
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Order(pub (Sort, bool));
+
+impl Default for Order {
+    fn default() -> Order {
+        Order((Sort::Start, true))
     }
 }
 
@@ -103,6 +114,8 @@ struct Kept {
     strips: Strips,
     timeline: Timeline,
     list_width: ListWidth,
+    #[serde(deserialize_with = "read_or_none")]
+    order: Order,
     no_images: bool,
     silent: bool,
 }
@@ -134,6 +147,8 @@ pub struct Settings {
     pub timeline: Signal<Timeline>,
     /// How wide the list is, in points
     pub list_width: Signal<ListWidth>,
+    /// The sort of the list
+    pub order: Signal<Order>,
     /// The images of the logs are left out of the files exported
     pub no_images: Signal<bool>,
     /// The app makes no sound
@@ -156,6 +171,7 @@ impl Default for Settings {
             strips: signal(kept.strips),
             timeline: signal(kept.timeline),
             list_width: signal(kept.list_width),
+            order: signal(kept.order),
             no_images: signal(kept.no_images),
             silent: signal(kept.silent),
         }
@@ -195,6 +211,7 @@ pub fn keep() {
         strips,
         timeline,
         list_width,
+        order,
         no_images,
         silent,
     } = settings();
@@ -219,6 +236,7 @@ pub fn keep() {
             strips: strips.get(),
             timeline: timeline.get(),
             list_width: list_width.get(),
+            order: order.get(),
             no_images: no_images.get(),
             silent: silent.get(),
         };

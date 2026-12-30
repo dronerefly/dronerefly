@@ -21,6 +21,7 @@ use nsh_core::prelude::*;
 use crate::filter::{Counts, Facet, Filters};
 use crate::flights::Entry;
 use crate::held::{Held, told, work};
+use crate::settings::{Order, settings};
 
 /// Logs DJI refuses in a row before the others are left for later
 const REFUSALS: usize = 3;
@@ -240,7 +241,7 @@ impl Shelf {
             tags: signal(Rc::default()),
             filters: signal(Filters::default()),
             counts: signal(Rc::default()),
-            sort: signal((Sort::Start, true)),
+            sort: signal(settings().order.get_untracked().0),
             edits: signal(false),
             dates: signal(false),
             equipment: signal(Rc::default()),
@@ -602,6 +603,7 @@ impl Shelf {
 
     pub fn sort_by(self: &Rc<Self>, sort: Sort, descending: bool) {
         self.sort.set((sort, descending));
+        settings().order.set(Order((sort, descending)));
         self.refresh();
     }
 
