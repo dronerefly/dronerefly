@@ -18,6 +18,7 @@ const LEVELS: usize = 10;
 /// A point of a chart: seconds and value, NaN where the value is missing
 pub type Point = [f64; 2];
 
+#[derive(Default)]
 pub struct Pyramid {
     /// From the full series up, each sorted by time
     levels: Vec<Vec<Point>>,
@@ -69,7 +70,7 @@ fn level(below: &[Point]) -> Vec<Point> {
             Some((last, known)) if last[1].is_nan() => (known, Some(*last)),
             _ => (run, None),
         };
-        level.extend(known.chunks(FACTOR).flat_map(min_max));
+        level.extend(known.chunks(FACTOR).flat_map(min_max).flatten());
         let after_missing = level.last().is_some_and(|p: &Point| p[1].is_nan());
         if let Some(missing) = missing.filter(|_| !after_missing) {
             level.push(missing);
@@ -80,15 +81,15 @@ fn level(below: &[Point]) -> Vec<Point> {
 
 /// The lowest and highest values of a chunk, in the order they come; one missing value when all
 /// are missing, so that the line breaks there
-fn min_max(chunk: &[Point]) -> Vec<Point> {
+fn min_max(chunk: &[Point]) -> [Option<Point>; 2] {
     let known = chunk.iter().filter(|p| !p[1].is_nan());
     let low = known.clone().min_by(|a, b| a[1].total_cmp(&b[1]));
     let high = known.max_by(|a, b| a[1].total_cmp(&b[1]));
     match (low, high) {
-        (Some(low), Some(high)) if low[0] == high[0] => vec![*low],
-        (Some(low), Some(high)) if low[0] < high[0] => vec![*low, *high],
-        (Some(low), Some(high)) => vec![*high, *low],
-        _ => vec![[chunk[0][0], f64::NAN]],
+        (Some(low), Some(high)) if low[0] == high[0] => [Some(*low), None],
+        (Some(low), Some(high)) if low[0] < high[0] => [Some(*low), Some(*high)],
+        (Some(low), Some(high)) => [Some(*high), Some(*low)],
+        _ => [Some([chunk[0][0], f64::NAN]), None],
     }
 }
 

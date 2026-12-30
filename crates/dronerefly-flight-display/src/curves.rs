@@ -1,7 +1,7 @@
 //! The points of the lines of a flight, ready to draw at any zoom.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use dronerefly_flight_map::ground;
 use dronerefly_model::performance::{yaw_response, Turn};
@@ -19,8 +19,7 @@ pub struct Curves {
     flight: Option<Arc<Flight>>,
     /// The ground's channels whose levels are among them, once known
     ground: Option<Arc<Flight>>,
-    /// The levels of each drawn channel
-    pyramids: Vec<(Channel, Arc<Pyramid>)>,
+    lines: Vec<Line>,
     /// The lanes of the states
     pub lanes: Vec<Lane>,
     /// The flight modes behind the lines
@@ -28,6 +27,32 @@ pub struct Curves {
     /// The turns of the yaw response, and how far each side of 0 its chart shows
     pub yaw_turns: Vec<Turn>,
     pub yaw_shown: f64,
+}
+
+/// A channel that has values to draw
+#[derive(Clone)]
+struct Line {
+    channel: Channel,
+    /// Built the first time it is drawn: a flight has many more channels than the charts one looks
+    /// at, and millions of values in some
+    pyramid: OnceLock<Arc<Pyramid>>,
+}
+
+impl Line {
+    fn of(channel: Channel, log: &Flight) -> Option<Line> {
+        log.sampled(channel)
+            .is_some_and(|(_, series)| series.has_values())
+            .then(|| Line {
+                channel,
+                pyramid: OnceLock::new(),
+            })
+    }
+
+    fn build(&self, log: &Flight) -> Arc<Pyramid> {
+        let sampled = log.sampled(self.channel);
+        let pyramid = sampled.map(|(timeline, series)| Pyramid::new(timeline, series));
+        Arc::new(pyramid.unwrap_or_default())
+    }
 }
 
 impl Curves {
@@ -38,7 +63,7 @@ impl Curves {
 
     /// Whether a channel has a line
     pub fn has(&self, channel: Channel) -> bool {
-        self.pyramid(channel).is_some()
+        self.lines.iter().any(|line| line.channel == channel)
     }
 
     /// The points of a channel between two times, `max` of them about at most, in its SI unit:
@@ -57,26 +82,30 @@ impl Curves {
     }
 
     fn pyramid(&self, channel: Channel) -> Option<&Pyramid> {
-        self.pyramids
-            .iter()
-            .find(|(c, _)| *c == channel)
-            .map(|(_, p)| &**p)
+        let line = self.lines.iter().find(|line| line.channel == channel)?;
+        let logs = [&self.flight, &self.ground].into_iter().flatten();
+        // The log's own before the ground's
+        let log = logs.into_iter().find(|log| log.has(channel));
+        match log {
+            Some(log) => Some(line.pyramid.get_or_init(|| line.build(log))),
+            None => line.pyramid.get().map(|pyramid| &**pyramid),
+        }
     }
 
     /// The levels of a channel none of the charts has, as a host's line: once it has values
     pub fn ensure(&mut self, channel: Channel, channels: Channels) {
-        if self.pyramid(channel).is_some() {
+        if self.has(channel) {
             return;
         }
         let log = channels.log(channel);
-        if let Some((timeline, series)) = log.sampled(channel).filter(|(_, s)| s.has_values()) {
-            let pyramid = Arc::new(Pyramid::new(timeline, series));
-            self.pyramids.push((channel, pyramid));
+        if let Some(line) = Line::of(channel, log) {
+            let _ = line.pyramid.set(line.build(log));
+            self.lines.push(line);
         }
     }
 
-    /// The levels of the flight's channels, built once per flight, and of its ground's once
-    /// they come: whether the flight is another one
+    /// Takes the channels of the flight, once per flight, and those of its ground once they come:
+    /// whether the flight is another one
     pub fn prepare(&mut self, flight: &Arc<Flight>, ground: Option<&Arc<Flight>>) -> bool {
         let another = self.prepare_flight(flight);
         let same = match (ground, &self.ground) {
@@ -87,7 +116,7 @@ impl Curves {
         if same {
             return another;
         }
-        self.pyramids.retain(|(channel, _)| flight.has(*channel));
+        self.lines.retain(|line| flight.has(line.channel));
         if let Some(ground) = ground {
             // Those the log recorded stay
             let only_ground = |channel: &Channel| !flight.has(*channel);
@@ -95,13 +124,8 @@ impl Curves {
                 .into_iter()
                 .filter(only_ground)
             {
-                if self.pyramid(channel).is_some() {
-                    continue;
-                }
-                let sampled = ground.sampled(channel).filter(|(_, s)| s.has_values());
-                if let Some((timeline, series)) = sampled {
-                    let pyramid = Arc::new(Pyramid::new(timeline, series));
-                    self.pyramids.push((channel, pyramid));
+                if !self.has(channel) {
+                    self.lines.extend(Line::of(channel, ground));
                 }
             }
         }
@@ -122,12 +146,9 @@ impl Curves {
             .flat_map(|chart| chart.series(two))
             .map(|s| s.channel)
             .collect();
-        self.pyramids = channels
-            .into_iter()
-            .filter_map(|channel| {
-                let (timeline, series) = flight.sampled(channel).filter(|(_, s)| s.has_values())?;
-                Some((channel, Arc::new(Pyramid::new(timeline, series))))
-            })
+        let lines = channels.into_iter();
+        self.lines = lines
+            .filter_map(|channel| Line::of(channel, flight))
             .collect();
         self.lanes = states::lanes(flight);
         self.modes = states::modes(flight);
