@@ -88,6 +88,13 @@ pub fn logo() -> Svg {
     svg(ImageSrc::svg_markup(LOGO))
 }
 
+/// Where the code is, drawn finer than the others
+pub fn github() -> Svg {
+    svg(ImageSrc::svg_markup(&markup("0 0 24 24", GITHUB, 2.0)))
+}
+
+const GITHUB: &str = "M9 19c-5 1.500-5-2.500-7-3m14 6v-3.870a3.370 3.370 0 0 0-.940-2.610c3.140-.350 6.440-1.540 6.440-7A5.440 5.440 0 0 0 20 4.770 5.070 5.070 0 0 0 19.910 1S18.730.650 16 2.480a13.380 13.380 0 0 0-7 0C6.270.650 5.090 1 5.090 1A5.070 5.070 0 0 0 5 4.770a5.440 5.440 0 0 0-1.500 3.780c0 5.420 3.300 6.610 6.440 7A3.370 3.370 0 0 0 9 18.130V22";
+
 const LOGO: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M24.87 38.95A13 13 0 1 1 38.95 24.87M61.05 24.87A13 13 0 1 1 75.13 38.95M38.95 75.13A13 13 0 1 1 24.87 61.05M75.13 61.05A13 13 0 1 1 61.05 75.13" fill="none" stroke="currentColor" stroke-width="5"/><path d="M28.88 28.88Q50 43.66 71.12 28.88Q56.34 50 71.12 71.12Q50 56.34 28.88 71.12Q43.66 50 28.88 28.88ZM43 41.5L59.5 50L43 58.5Z" fill-rule="evenodd" fill="currentColor"/></svg>"#;
 
 /// Colored through `currentColor`, by the color of the text around it

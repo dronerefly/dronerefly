@@ -8,12 +8,16 @@ use nsh_core::desktop::MenuRole;
 use nsh_core::element::desktop::{MenuItem, set_application_menu};
 use nsh_core::prelude::*;
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::about;
 use crate::app::Tabs;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::export;
 use crate::look::{self, line, rule, small};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::opening;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::palette;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::player::{Player, SPEEDS};
 #[cfg(not(target_arch = "wasm32"))]
@@ -48,6 +52,7 @@ fn all() -> [(&'static str, Vec<(&'static str, String)>); 3] {
         (
             "Flights",
             vec![
+                ("Go to a flight or an action", with_main("K")),
                 ("Add flights", with_main("O")),
                 ("Export", with_main("E")),
                 ("Open the selected flight", key("Enter")),
@@ -138,7 +143,7 @@ pub fn menus(tabs: &Rc<Tabs>, chosen: Chosen) {
                     MenuItem::role(MenuRole::SelectAll),
                 ],
             ),
-            MenuItem::submenu("View", views(&tabs)),
+            MenuItem::submenu("View", views(&tabs, chosen)),
             MenuItem::submenu("Playback", playback(&tabs)),
             MenuItem::submenu(
                 "Window",
@@ -151,7 +156,10 @@ pub fn menus(tabs: &Rc<Tabs>, chosen: Chosen) {
             ),
             MenuItem::submenu(
                 "Help",
-                [act(&tabs, "Keyboard Shortcuts", show).shortcut("mod+/")],
+                [
+                    act(&tabs, "Keyboard Shortcuts", show).shortcut("mod+/"),
+                    MenuItem::new("DroneRefly on GitHub").on_select(about::source),
+                ],
             ),
         ];
         set_application_menu(menus);
@@ -170,7 +178,7 @@ fn act(tabs: &Rc<Tabs>, name: impl Into<String>, act: impl Fn(&Rc<Tabs>) + 'stat
 #[cfg(not(target_arch = "wasm32"))]
 fn ours(tabs: &Rc<Tabs>) -> Vec<MenuItem> {
     vec![
-        MenuItem::role(MenuRole::About),
+        act(tabs, "About DroneRefly", about::show),
         MenuItem::separator(),
         act(tabs, "Settings…", |tabs| {
             preferences::open(tabs, Page::General);
@@ -203,7 +211,7 @@ fn file(tabs: &Rc<Tabs>, chosen: Chosen) -> Vec<MenuItem> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn views(tabs: &Rc<Tabs>) -> Vec<MenuItem> {
+fn views(tabs: &Rc<Tabs>, chosen: Chosen) -> Vec<MenuItem> {
     let shown = tabs.shown_now();
     let mut items = vec![act(tabs, "Overview", |tabs| tabs.show(None)).checked(shown.is_none())];
     if let Some(flight) = shown {
@@ -216,6 +224,7 @@ fn views(tabs: &Rc<Tabs>) -> Vec<MenuItem> {
     let timeline = settings().timeline;
     items.extend([
         MenuItem::separator(),
+        act(tabs, "Go to…", move |tabs| palette::turn(tabs, chosen)).shortcut("mod+k"),
         act(tabs, "Flight List", |tabs| {
             tabs.list.update(|shown| *shown = !*shown);
         })

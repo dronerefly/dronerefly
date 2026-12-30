@@ -46,8 +46,9 @@ pub enum Page {
 
 pub fn open(tabs: &Rc<Tabs>, page: Page) {
     let of = tabs.clone();
-    tabs.dialogs
-        .show_bare(860.0, move || window(&of, signal(page.clone())));
+    tabs.dialogs.show_bare("Settings", false, 860.0, move || {
+        window(&of, signal(page.clone()))
+    });
 }
 
 fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {

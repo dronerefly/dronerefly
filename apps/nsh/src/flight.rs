@@ -182,7 +182,6 @@ impl Opened {
     }
 
     /// The names of the views, in their order, and which one is shown
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn names(&self) -> Vec<(String, bool)> {
         let shown = self.shown().map(|view| view.id);
         self.views.with(|views| {

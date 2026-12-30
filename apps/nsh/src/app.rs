@@ -15,6 +15,7 @@ use nsh_core::element::create_root;
 use nsh_core::element::desktop::{title_bar, window as app_window, window_state};
 use nsh_core::prelude::*;
 
+use crate::about;
 use crate::acts::{self, Acts, Asked};
 use crate::controls::button;
 use crate::current::Current;
@@ -27,10 +28,11 @@ use crate::info::{color_of, dot, written};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::libraries::{self, Libraries};
 use crate::list::{count, list, mark};
-use crate::look::{self, CHROME, CONTENT, Clicked, FONT, INK, icon_button, line};
+use crate::look::{self, CHROME, CONTENT, Clicked, FONT, INK, icon_button, line, pressed_icon};
 use crate::menu::{Dialogs, Row};
 use crate::notices::{More, Says};
 use crate::opening::{self, Opening};
+use crate::palette;
 use crate::preferences::{self, Page};
 use crate::reorder::{self, Reorder};
 use crate::selection::{Chosen, Selection, chosen};
@@ -71,6 +73,8 @@ pub struct Tabs {
     pub shown: Signal<Option<usize>>,
     /// The flights selected in the list
     pub picked: Selection,
+    /// Those shown, the last one first
+    pub recent: Signal<Vec<usize>>,
     pub list: Signal<bool>,
     /// What a right click offers
     pub acts: Acts,
@@ -348,6 +352,12 @@ impl Tabs {
         self.asked.set(None);
         self.shown.set(id);
         self.picked.follow(id);
+        if let Some(id) = id {
+            self.recent.update(|recent| {
+                recent.retain(|seen| *seen != id);
+                recent.insert(0, id);
+            });
+        }
     }
 
     /// Closes a tab, and its library if nothing else shows it
@@ -395,8 +405,13 @@ impl Tabs {
         }
     }
 
+    /// What the tab shown is named, followed
+    fn title(&self) -> SharedString {
+        self.shown_now()
+            .map_or("Overview".into(), |tab| tab.title.get())
+    }
+
     /// The flight shown, followed
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn shown_now(&self) -> Option<Rc<Opened>> {
         let id = self.shown.get()?;
         self.open
@@ -453,6 +468,7 @@ pub fn App() -> impl IntoElement {
         passing: signal(None),
         shown: signal(None),
         picked: Selection::new(),
+        recent: signal(Vec::new()),
         list: signal(true),
         acts: Acts::new(),
         dialogs: Dialogs::new(),
@@ -466,9 +482,10 @@ pub fn App() -> impl IntoElement {
     tabs.shelf.open_in_memory();
     #[cfg(not(target_arch = "wasm32"))]
     shortcuts::menus(&tabs, chosen(&tabs));
+    let named = tabs.clone();
     app_window()
         .id("main")
-        .title("DroneRefly")
+        .title(move || format!("{} - DroneRefly", named.title()))
         // Where the user left it
         .restore_bounds(true)
         .attributes(attributes())
@@ -499,7 +516,7 @@ fn content(tabs: &Rc<Tabs>) -> View {
         .text_size(px(13.0))
         .line_height(px(18.0))
         .text_color(INK)
-        .child(bar())
+        .child(bar(tabs))
         .child(
             view()
                 .flex_1()
@@ -590,6 +607,8 @@ fn keys(tabs: &Rc<Tabs>) {
     on("mod+b", |tabs| tabs.list.update(|shown| *shown = !*shown));
     on("w", Tabs::close_shown);
     on("mod+/", shortcuts::show);
+    let found = tabs.clone();
+    on_key("mod+k", move |_| palette::turn(&found, chosen));
     let exported = tabs.clone();
     on_key("mod+e", move |_| {
         if !exported.dialogs.is_open() {
@@ -653,10 +672,11 @@ pub fn library_rows(tabs: &Rc<Tabs>) -> Vec<Row> {
     rows
 }
 
-/// The bar of the window, left free: the library is named over its flights, and the tabs are over
-/// what they show. In full screen it goes, but while a Mac shows the buttons of the window, with
-/// the pointer at the top: it is then under them, over the rest.
-fn bar() -> View {
+/// The bar of the window, with what it shows: the library is named over its flights, and the tabs
+/// are over what they show. In full screen it goes, but while a Mac shows the buttons of the
+/// window, with the pointer at the top: it is then under them, over the rest.
+fn bar(tabs: &Rc<Tabs>) -> View {
+    let told = tabs.clone();
     let is_full = || window_state().is_some_and(|window| window.mode == WindowMode::FullScreen);
     view()
         .flex_row()
@@ -680,6 +700,31 @@ fn bar() -> View {
         // The system's buttons are there on a Mac
         .children((!cfg!(target_os = "macos")).then(brand))
         .child(view().flex_1())
+        .child(
+            view()
+                .flex_row()
+                .flex_none()
+                .gap(px(2.0))
+                .mr(px(6.0))
+                .child(pressed_icon(
+                    icons::github(),
+                    "View on GitHub",
+                    about::source,
+                ))
+                .child(icon_button(icons::INFO, "About DroneRefly", move || {
+                    about::show(&told);
+                })),
+        )
+        // In the middle of the window, whatever is at the ends of the bar
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .items_center()
+                .justify_center()
+                .pointer_events(PointerEvents::BoxNone)
+                .child(palette::field(tabs, chosen(tabs))),
+        )
 }
 
 fn brand() -> View {
@@ -1275,7 +1320,7 @@ mod tests {
         app.wait_for("1 flight").unwrap();
         add(&mut app, &["v11_spark.txt"]);
         app.wait_for("1 flight").unwrap();
-        app.wait_for_gone("text:v11_spark >> nth=2", WAIT).unwrap();
+        app.wait_for_gone("text:v11_spark >> nth=3", WAIT).unwrap();
     }
 
     #[test]
@@ -1745,6 +1790,60 @@ mod tests {
         app.press_key("escape").unwrap();
         app.wait_for_gone("role:dialog[Settings]", WAIT).unwrap();
         app.wait_for("2 flights added").unwrap();
+    }
+
+    #[test]
+    fn the_bar_names_the_tab_shown_and_leads_to_what_the_app_is() {
+        let mut app = open();
+        app.wait_for("id:title >> text:Front Range foothills")
+            .unwrap();
+        app.press("id:tab-overview").unwrap();
+        app.wait_for("id:title >> text:Search flights and actions")
+            .unwrap();
+        app.press("label:About DroneRefly").unwrap();
+        app.wait_for("role:dialog[About DroneRefly] >> text:MIT")
+            .unwrap();
+    }
+
+    #[test]
+    fn what_is_typed_finds_a_flight_a_view_or_an_action() {
+        let mut app = open();
+        add(&mut app, &["v11_spark.txt"]);
+        app.wait_for("id:title >> text:v11_spark").unwrap();
+        // The last one shown before this one comes first
+        app.press("label:Search flights and actions").unwrap();
+        app.wait_for("role:dialog[Go to] >> text:Recent flights")
+            .unwrap();
+        app.press_key("enter").unwrap();
+        app.wait_for("id:title >> text:Front Range foothills")
+            .unwrap();
+        app.wait_for_gone("role:dialog[Go to]", WAIT).unwrap();
+        // By what it flew with
+        app.press_key("mod+k").unwrap();
+        let field = "label:Find a flight or an action";
+        app.wait_for("role:dialog[Go to]").unwrap();
+        app.type_text(field, "spark").unwrap();
+        app.wait_for("role:dialog[Go to] >> text:Flights").unwrap();
+        app.press_key("enter").unwrap();
+        app.wait_for("id:title >> text:v11_spark").unwrap();
+        // A view, then an action, which opens its own dialog
+        app.press_key("mod+k").unwrap();
+        app.wait_for("role:dialog[Go to]").unwrap();
+        app.type_text(field, "batt").unwrap();
+        app.press_key("enter").unwrap();
+        app.wait_for_gone("role:dialog[Go to]", WAIT).unwrap();
+        app.press_key("mod+k").unwrap();
+        app.wait_for("role:dialog[Go to]").unwrap();
+        app.type_text(field, "preferences").unwrap();
+        app.press_key("enter").unwrap();
+        app.wait_for("role:dialog[Settings]").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("role:dialog[Settings]", WAIT).unwrap();
+        // Its keys close it too
+        app.press_key("mod+k").unwrap();
+        app.wait_for("role:dialog[Go to]").unwrap();
+        app.press_key("mod+k").unwrap();
+        app.wait_for_gone("role:dialog[Go to]", WAIT).unwrap();
     }
 
     #[test]
@@ -2290,7 +2389,7 @@ mod tests {
         // Its tab is still that of the flight listed
         open_row(&mut app, "v11_spark");
         app.wait_for("Flight states").unwrap();
-        app.wait_for_gone("text:v11_spark >> nth=2", WAIT).unwrap();
+        app.wait_for_gone("text:v11_spark >> nth=3", WAIT).unwrap();
         drop(app);
         let mut app = start(Some(data.path()));
         app.wait_for("id:list >> label:v11_spark").unwrap();

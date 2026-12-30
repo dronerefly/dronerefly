@@ -1,5 +1,6 @@
 //! DroneRefly on NSH: the flights, and each on the map and in its charts, played.
 
+mod about;
 mod acts;
 mod app;
 mod controls;
@@ -31,6 +32,7 @@ mod overview;
 // The browser's, tested everywhere
 #[cfg(any(target_arch = "wasm32", test))]
 mod packed;
+mod palette;
 mod panels;
 mod player;
 mod preferences;

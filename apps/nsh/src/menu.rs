@@ -10,6 +10,7 @@ use nsh_core::element::input;
 use nsh_core::prelude::*;
 use nsh_core::{ModalAnimation, TouchEvent, TouchPhase};
 
+use crate::app::BAR;
 use crate::controls::button;
 use crate::icons::{self, icon};
 use crate::look::{self, ACCENT, FONT, INK, PANEL, RADIUS, icon_button, line, small};
@@ -396,8 +397,11 @@ pub fn check(on: bool) -> View {
 
 #[derive(Clone)]
 struct Shown {
-    /// None for a content that has its own bar
-    title: Option<String>,
+    name: String,
+    /// Whether it is named in a bar, not where the content has its own
+    is_titled: bool,
+    /// At the top of the window rather than in its middle
+    is_high: bool,
     width: f32,
     content: Rc<dyn Fn() -> AnyElement>,
 }
@@ -424,19 +428,34 @@ impl Dialogs {
         content: impl Fn() -> E + 'static,
     ) {
         self.0.set(Some(Shown {
-            title: Some(title.into()),
+            name: title.into(),
+            is_titled: true,
+            is_high: false,
             width,
             content: Rc::new(move || content().into_element()),
         }));
     }
 
-    /// Shows a content with its own bar
-    pub fn show_bare<E: IntoElement>(&self, width: f32, content: impl Fn() -> E + 'static) {
+    /// Shows a content with its own bar, at the top of the window or in its middle
+    pub fn show_bare<E: IntoElement>(
+        &self,
+        name: &str,
+        is_high: bool,
+        width: f32,
+        content: impl Fn() -> E + 'static,
+    ) {
         self.0.set(Some(Shown {
-            title: None,
+            name: name.to_owned(),
+            is_titled: false,
+            is_high,
             width,
             content: Rc::new(move || content().into_element()),
         }));
+    }
+
+    pub fn is_named(&self, name: &str) -> bool {
+        self.0
+            .with_untracked(|shown| shown.as_ref().is_some_and(|shown| shown.name == name))
     }
 
     /// Asks for a name, which `named` takes, maybe empty
@@ -498,8 +517,8 @@ impl Dialogs {
     pub fn layer(self, over: impl Fn() -> View + 'static) -> AnyElement {
         dynamic(move || {
             self.0.get().map(|shown| {
-                let name = shown.title.clone().unwrap_or("Settings".to_owned());
-                let bar = shown.title.clone().map(|title| {
+                let name = shown.name.clone();
+                let bar = shown.is_titled.then(|| {
                     view()
                         .flex_row()
                         .items_center()
@@ -509,7 +528,7 @@ impl Dialogs {
                         .pt(px(12.0))
                         .pb(px(6.0))
                         .child(
-                            text(title)
+                            text(shown.name.clone())
                                 .flex_1()
                                 .text_size(px(15.0))
                                 .font_weight(FontWeight::SEMIBOLD),
@@ -539,7 +558,8 @@ impl Dialogs {
                         view()
                             .flex_1()
                             .items_center()
-                            .justify_center()
+                            .when(!shown.is_high, |v| v.justify_center())
+                            .when(shown.is_high, |v| v.pt(px(BAR + 6.0)))
                             .child(behind)
                             .child(panel)
                             .child(over()),
