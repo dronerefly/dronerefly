@@ -78,11 +78,11 @@ fn at(player: &Player, channel: Channel, t: f64) -> Option<f64> {
         .filter(|v| v.is_finite())
 }
 
-/// Whether the log has at a time what a layer shows: often not yet when it starts
+/// Whether the log has at a time what a layer shows: often not yet when it starts. The bar of the
+/// battery stays, empty: it is as wide as the map, and would leave a hole.
 fn is_told(player: &Player, layer: Layer, t: f64) -> bool {
     let has = |channel| at(player, channel, t).is_some();
     match layer {
-        Layer::Battery => has(battery(BatteryChannel::ChargeLevel)),
         Layer::Attitude => has(Channel::Attitude(Angle::Roll)),
         Layer::Gimbal => has(Channel::Gimbal(Angle::Pitch)),
         Layer::Sticks => has(Channel::Stick(Stick::Roll)),
@@ -131,11 +131,11 @@ fn charge(player: &Rc<Player>) -> View {
     let level = battery(BatteryChannel::ChargeLevel);
     let now = move |channel| at(&of, channel, of.playhead.get());
     let read = now.clone();
-    let text_of = move || read(level).map_or(String::new(), |v| format!("{v:.0}%"));
+    let text_of = move || read(level).map_or("–".to_owned(), |v| format!("{v:.0}%"));
     let read = now.clone();
     let left = move || {
         let left = read(battery(BatteryChannel::RemainingFlightTime));
-        left.map_or(String::new(), clock)
+        left.map_or("–:––".to_owned(), clock)
     };
     let bar = painted(move |w, h| {
         let x = |v: f64| w * (v / 100.0).clamp(0.0, 1.0) as f32;
@@ -193,8 +193,19 @@ fn charge(player: &Rc<Player>) -> View {
         .backdrop_blur(px(12.0))
         .text_color(INK)
         .child(view().flex_1().h_full().child(bar))
-        .child(figure(text_of))
-        .child(figure(left).text_color(ink(0.7)))
+        // The bar keeps its length whatever they tell
+        .child(figure(text_of).min_w(px(30.0)).text_right())
+        .when(
+            has(player, battery(BatteryChannel::RemainingFlightTime)),
+            |v| {
+                v.child(
+                    figure(left)
+                        .min_w(px(37.0))
+                        .text_right()
+                        .text_color(ink(0.7)),
+                )
+            },
+        )
 }
 
 /// Keeps what is drawn next within a bar with round ends
