@@ -13,7 +13,7 @@ use crate::app::MOD_O;
 use crate::app::{BAR, Tabs, library_rows};
 use crate::filter;
 use crate::flights::{Entry, MARK, distance, measure, waiting};
-use crate::icons::{self, icon, icon_of, markup};
+use crate::icons::{self, icon, markup};
 use crate::info::{color_of, dot};
 use crate::look::{
     self, ACCENT, Clicked, ERROR, SUNKEN, WARNING, hint, icon_button, line, mono, small,
@@ -31,24 +31,52 @@ use crate::slide::width;
 
 /// The track of a flight, as large as asked
 pub fn mark(entry: &Entry, width: f32) -> View {
-    let path = entry.mark();
-    marked(move || path.clone(), width)
+    let (path, state) = (entry.mark(), entry.row.state);
+    marked(move || path.clone(), move || Some(state), width)
 }
 
-fn marked(path: impl Fn() -> Option<String> + 'static, width: f32) -> View {
+/// The track, or in its place why there is none
+fn marked(
+    path: impl Fn() -> Option<String> + 'static,
+    state: impl Fn() -> Option<FlightState> + 'static,
+    width: f32,
+) -> View {
     let [w, h] = MARK;
     let scale = width / w;
     // As wide on the screen however small it is, and hardly wider when large
     let line = (1.3 * scale.max(1.0)).min(2.2) / scale;
+    let path = computed(path);
     let drawing = svg(move || {
-        let (path, view_box) = (path().unwrap_or_default(), format!("0 0 {w} {h}"));
+        let (path, view_box) = (path.get().unwrap_or_default(), format!("0 0 {w} {h}"));
         ImageSrc::svg_markup(&markup(&view_box, &path, line))
+    });
+    let sign = computed(move || match state()? {
+        // Only another key opens it
+        FlightState::Waiting if waiting().1 => Some((icons::KEY, ERROR)),
+        FlightState::Waiting => Some((icons::KEY, WARNING)),
+        FlightState::Failed => Some((icons::WARNING, WARNING)),
+        // Flown without a position
+        FlightState::Ready if path.with(Option::is_none) => Some((icons::AIRCRAFT, look::ink_2())),
+        FlightState::Ready => None,
+    });
+    let sign = dynamic(move || {
+        let (path, ink) = sign.get()?;
+        let size = px((h * scale).min(18.0));
+        Some(icon(path).size(size).text_color(ink))
     });
     view()
         .w(px(w * scale))
         .h(px(h * scale))
         .flex_none()
         .child(drawing.size_full().text_color(ACCENT))
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .items_center()
+                .justify_center()
+                .child(sign),
+        )
 }
 
 /// `1 h 21`, `48 min`
@@ -565,25 +593,11 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, listed: Listed) -> View 
                 .bg(ACCENT)
                 .style_when(move || !open(), |s| s.hidden()),
         )
-        .child(
-            marked(move || entry.with(|entry| entry.as_ref()?.mark()), 42.0).child(
-                view()
-                    .absolute()
-                    .inset_0()
-                    .items_center()
-                    .justify_center()
-                    .style_when(move || !faint(), |s| s.hidden())
-                    .child(
-                        icon_of(move || match state() {
-                            FlightState::Waiting => icons::KEY,
-                            _ => icons::WARNING,
-                        })
-                        .size(px(18.0))
-                        .text_color(WARNING)
-                        .style_when(refused, |s| s.text_color(ERROR)),
-                    ),
-            ),
-        )
+        .child(marked(
+            move || entry.with(|entry| entry.as_ref()?.mark()),
+            move || entry.with(|entry| Some(entry.as_ref()?.row.state)),
+            42.0,
+        ))
         .child(
             view()
                 .flex_1()
