@@ -9,6 +9,7 @@ use nsh_core::element::input;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
+use crate::dates;
 use crate::equipment;
 use crate::export;
 use crate::filter::Filters;
@@ -98,6 +99,8 @@ pub enum Own {
     /// The name of an aircraft or a battery, by its serial, and the one the log has
     Name(EquipmentKind, Option<String>, Option<String>),
     File,
+    /// When it was, if its log tells nothing
+    Start,
 }
 
 pub type Written = Rc<dyn Fn(Own) -> View>;
@@ -107,6 +110,8 @@ pub fn written(tabs: &Rc<Tabs>, id: usize) -> Written {
     let shelf_edits = tabs.shelf.edits;
     let is_ours = move || told.with(|told| told.as_ref().is_some_and(|(_, ours)| *ours));
     let edits = computed(move || is_ours() && shelf_edits.get());
+    let shelf_dates = tabs.shelf.dates;
+    let dates = computed(move || is_ours() && shelf_dates.get());
     let shelf_names = tabs.shelf.names;
     let names = computed(move || is_ours() && shelf_names.get());
     let equipment = tabs.shelf.equipment;
@@ -140,6 +145,24 @@ pub fn written(tabs: &Rc<Tabs>, id: usize) -> Written {
                 Some(view().child(line).child(rule()))
             })),
             Own::File => file(&tabs, told),
+            Own::Start => view().child(dynamic(move || {
+                let entry = told.with(|told| Some(told.as_ref()?.0.clone()))?;
+                let start = entry.start(dates::FORMAT);
+                if !dates::is_open(&entry) || (start.is_none() && !dates.get()) {
+                    return None;
+                }
+                let value = match dates.get() {
+                    true => {
+                        let (acts, id) = (tabs.acts, entry.id);
+                        changeable("Set the date", start, "Add a date")
+                            .on_click(move |press: &PressEvent| acts.date(id, press.page_position))
+                            .into_element()
+                    }
+                    false => known(start?).into_element(),
+                };
+                let line = fact("Start", value).py(px(3.0)).min_h(px(28.0));
+                Some(view().child(line).child(rule()))
+            })),
         }
     })
 }
@@ -271,15 +294,26 @@ fn pencil() -> Svg {
         .text_color(look::ACCENT)
 }
 
-/// A name that a press lets the user change where it is
-fn renamable(label: &'static str, typing: Signal<bool>) -> View {
+/// The value of a line that a press lets the user change, or what it asks for without one
+fn changeable(label: &'static str, shown: Option<String>, asks: &'static str) -> View {
     view()
+        .flex_1()
+        .min_w(px(0.0))
+        .mr(px(-6.0))
         .px(px(6.0))
         .py(px(2.0))
         .rounded(px(RADIUS))
         .hover(|s| s.bg(look::hover()))
         .label(label)
-        .on_click(move || typing.set(true))
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .gap(px(6.0))
+        .child(match shown {
+            Some(shown) => text(shown).flex_shrink_1().number_of_lines(1u32),
+            None => text(asks).text_color(look::ink_3()),
+        })
+        .child(pencil())
 }
 
 fn entry_of(told: Told) -> Option<Rc<Entry>> {
@@ -689,19 +723,8 @@ fn nameable(
     let typing = signal(false);
     dynamic(move || {
         if !typing.get() {
-            return renamable(label, typing)
-                .flex_1()
-                .min_w(px(0.0))
-                .mr(px(-6.0))
-                .flex_row()
-                .items_center()
-                .justify_end()
-                .gap(px(6.0))
-                .child(match &shown {
-                    Some(shown) => text(shown.clone()).flex_shrink_1().number_of_lines(1u32),
-                    None => text("Add a name").text_color(look::ink_3()),
-                })
-                .child(pencil())
+            return changeable(label, shown.clone(), "Add a name")
+                .on_click(move || typing.set(true))
                 .into_element();
         }
         let (tabs, entry, serial) = (tabs.clone(), entry.clone(), serial.clone());

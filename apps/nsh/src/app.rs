@@ -798,6 +798,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
+    use dronerefly_flight_log::{ExportFlight, Format, open as open_log};
     use nsh_core::platform::{Idiom, Os};
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::{DragOptions, Headless};
@@ -1825,6 +1826,66 @@ mod tests {
         app.wait_for("id:list >> label:v11_spark").unwrap();
         app.wait_for_gone("id:list >> label:v11_mavic2", WAIT)
             .unwrap();
+    }
+
+    #[test]
+    fn a_date_is_written_where_the_log_tells_none() {
+        let data = tempfile::tempdir().unwrap();
+        let log = std::fs::read(fixture("v8_phantom3.txt")).unwrap();
+        let mut flight = open_log(log, Default::default()).unwrap();
+        flight.start = None;
+        let undated = data.path().join("undated.refly");
+        std::fs::write(&undated, flight.export(Format::Refly).unwrap()).unwrap();
+        let mut app = start(Some(&data.path().join("app")));
+        app.wait_for("Replay a flight").unwrap();
+        let others = ["v11_spark.txt", "v14_mini4pro.txt"].map(fixture);
+        app.on_open_dialog([vec![undated], others.to_vec()].concat())
+            .unwrap();
+        app.press("label:Add flights").unwrap();
+        app.press("label:Add files").unwrap();
+        app.wait_for("2 flights added, 1 of 3 files not opened")
+            .unwrap();
+        app.wait_for("text:No date").unwrap();
+
+        // In the details, by hand
+        let name = "Humacao, PR";
+        open_row(&mut app, name);
+        card(&mut app);
+        app.press("label:Set the date").unwrap();
+        app.type_text("id:date", "yesterday").unwrap();
+        app.press("label:Save").unwrap();
+        app.wait_for("text:A past date, as 2024-04-13 16:03 or 2024-04-13")
+            .unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:dating", WAIT).unwrap();
+        app.press("label:Set the date").unwrap();
+        app.type_text("id:date", "2019-06-05 16:03").unwrap();
+        app.press("label:Save").unwrap();
+        app.wait_for_gone("id:dating", WAIT).unwrap();
+        app.wait_for("text:June 2019").unwrap();
+        app.wait_for("id:info >> 2019-06-05 16:03").unwrap();
+
+        // By the menu, with another day: the time stays
+        app.right_click(&format!("id:list >> label:{name}"))
+            .unwrap();
+        app.press("label:Date").unwrap();
+        app.press("label:The month before").unwrap();
+        app.press("label:May 7, 2019").unwrap();
+        app.press("label:Save").unwrap();
+        app.wait_for("id:info >> 2019-05-07 16:03").unwrap();
+        app.press("label:Set the date").unwrap();
+        app.press("label:Remove").unwrap();
+        app.wait_for("id:info >> Add a date").unwrap();
+
+        // The log of one tells it, and the other may once it has its key
+        for name in ["v11_spark", "v14_mini4pro"] {
+            app.right_click(&format!("id:list >> label:{name}"))
+                .unwrap();
+            app.wait_for("label:Note").unwrap();
+            app.wait_for_gone("label:Date", WAIT).unwrap();
+            app.press_key("escape").unwrap();
+            app.wait_for_gone("label:Note", WAIT).unwrap();
+        }
     }
 
     #[test]

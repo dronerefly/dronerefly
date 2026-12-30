@@ -74,6 +74,8 @@ pub struct Shelf {
     pub sort: Signal<(Sort, bool)>,
     /// Whether names, colors, tags and notes can be written
     pub edits: Signal<bool>,
+    /// Whether a date can, of those whose log tells none
+    pub dates: Signal<bool>,
     /// The aircraft and the batteries of the flights
     pub equipment: Signal<Rc<Vec<Equipment>>>,
     /// Whether they can be named
@@ -114,6 +116,7 @@ struct Looked {
     name: String,
     has_trash: bool,
     edits: bool,
+    dates: bool,
     names: bool,
     equipment: Vec<Equipment>,
     tags: Vec<TagCount>,
@@ -209,6 +212,7 @@ async fn look(library: Arc<dyn Library>, asked: Asked) -> Result<Looked, Library
         equipment,
         name: info.name,
         edits: info.can.edit,
+        dates: info.can.edit && info.has.dates,
         tags,
         has_trash: info.has.trash,
         found,
@@ -238,6 +242,7 @@ impl Shelf {
             counts: signal(Rc::default()),
             sort: signal((Sort::Start, true)),
             edits: signal(false),
+            dates: signal(false),
             equipment: signal(Rc::default()),
             names: signal(false),
             stats: signal(Rc::default()),
@@ -291,6 +296,7 @@ impl Shelf {
             self.trashed.set(0);
             self.waiting.set(0);
             self.edits.set(false);
+            self.dates.set(false);
             self.equipment.set(Rc::default());
             self.names.set(false);
         });
@@ -558,6 +564,7 @@ impl Shelf {
                     self.rows.set(Rc::new(rows));
                     self.tags.set(Rc::new(looked.tags));
                     self.edits.set(looked.edits);
+                    self.dates.set(looked.dates);
                     self.equipment.set(Rc::new(looked.equipment));
                     self.names.set(looked.names);
                     self.counts.set(Rc::new(looked.counts));

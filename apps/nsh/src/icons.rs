@@ -9,6 +9,7 @@ pub const ATTITUDE: &str = "M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12M4 9l2.500-1.500h3
 pub const BACK: &str = "M12.5 4.5L9 8l3.5 3.5M7.5 4.5L4 8l3.5 3.5";
 pub const BATTERY: &str = "M2.5 5h9.5v6h-9.5zM13.5 7v2M4.5 7v2M6.5 7v2";
 pub const BUILDING: &str = "M3 13.500V6l4-3 4 3v7.500ZM11 8h2.500v5.500H11M6 9h2M6 11.500h2";
+pub const CALENDAR: &str = "M2.500 3.500h11v10h-11ZM2.500 6.500h11M5.500 2v3M10.500 2v3";
 pub const CAMERA: &str = "M2 5.500h2.500L6 3.500h4l1.500 2H14v7H2ZM8 11a2.200 2.200 0 1 0 0-4.400A2.200 2.200 0 0 0 8 11";
 pub const CHECK: &str = "M3.5 8.5L6.500 11.500L12.500 5";
 pub const CLOSE: &str = "M4.5 4.5l7 7M11.5 4.5l-7 7";

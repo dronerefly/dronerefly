@@ -6,6 +6,7 @@ use std::rc::Rc;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
+use crate::dates;
 use crate::export;
 use crate::flights::Entry;
 use crate::icons;
@@ -17,8 +18,9 @@ use crate::menu::{Row, floating, menu_at};
 enum Writing {
     /// Of all the flights asked about
     Tags,
-    /// Of the only one: its note, and what flew
+    /// Of the only one
     Note,
+    Date,
 }
 
 #[derive(Clone, PartialEq)]
@@ -57,6 +59,15 @@ impl Acts {
             self.asked.set(Some((Asked { of, trash }, at)));
         });
     }
+
+    /// Has the date of this flight written, where it was pressed
+    pub fn date(&self, id: usize, at: Point<Points>) {
+        batch(|| {
+            self.ids.set(Rc::new(vec![id]));
+            self.at.set(at);
+            self.writing.set(Some(Writing::Date));
+        });
+    }
 }
 
 /// The menu and what is written, over the window
@@ -88,11 +99,16 @@ pub fn layer(tabs: &Rc<Tabs>) -> View {
         let content = untracked(|| match which {
             Writing::Tags => finder(&tabs, of, open),
             Writing::Note => note_card(&tabs, one, open),
+            Writing::Date => dates::card(&tabs, one, open),
         });
+        let side = move || match which {
+            Writing::Date => dates::side(at.get()),
+            Writing::Tags | Writing::Note => (Placement::Bottom, Align::Start),
+        };
         let written = overlay()
             .anchor_point(move || at.get())
-            .placement(Placement::Bottom)
-            .align(Align::Start)
+            .placement(move || side().0)
+            .align(move || side().1)
             .on_press_outside(move |_: &Point<Points>| open.set(false))
             .child(floating(content));
         Some(written.into_element())
@@ -149,6 +165,11 @@ fn actions(tabs: &Rc<Tabs>, asked: &Asked, writing: Signal<Option<Writing>>) -> 
         rows.push(Row::act(icons::NOTE, "Note", "", move || {
             writing.set(Some(Writing::Note));
         }));
+        if tabs.shelf.dates.get_untracked() && dates::is_open(&of[0]) {
+            rows.push(Row::act(icons::CALENDAR, "Date", "", move || {
+                writing.set(Some(Writing::Date));
+            }));
+        }
         rows.push(choice(icons::PENCIL, "Rename", |tabs, of| {
             tabs.rename(&of[0])
         }));

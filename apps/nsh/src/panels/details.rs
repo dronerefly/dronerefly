@@ -118,7 +118,8 @@ fn section(section: Section, written: &Written) -> View {
         }
         Topic::Battery => first = Some(Own::Name(EquipmentKind::Battery, section.serial, None)),
         Topic::Log => last = Some(Own::File),
-        Topic::Flight | Topic::Position => {}
+        Topic::Flight => first = Some(Own::Start),
+        Topic::Position => {}
     }
     let rows = rows
         .into_iter()
