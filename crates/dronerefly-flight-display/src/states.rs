@@ -23,6 +23,7 @@ const CHANNELS: [Channel; 13] = [
 
 #[derive(Clone)]
 pub struct Lane {
+    pub channel: Channel,
     pub name: &'static str,
     pub spans: Vec<Span>,
 }
@@ -58,6 +59,7 @@ pub fn lanes(flight: &Flight) -> Vec<Lane> {
                 })
                 .collect();
             (!spans.is_empty()).then(|| Lane {
+                channel,
                 name: name(channel),
                 spans,
             })

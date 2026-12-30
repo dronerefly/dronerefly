@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::map::Display;
-use crate::profile::Profiles;
+use crate::profile::{Profiles, Strips};
 use crate::slide::WIDTH;
 use crate::views::Arrangements;
 
@@ -100,6 +100,7 @@ struct Kept {
     views: Arrangements,
     #[serde(deserialize_with = "read_or_none")]
     profiles: Profiles,
+    strips: Strips,
     timeline: Timeline,
     list_width: ListWidth,
     no_images: bool,
@@ -125,8 +126,10 @@ pub struct Settings {
     pub displays: Signal<BTreeMap<String, Display>>,
     /// What the user made of the views
     pub views: Signal<Arrangements>,
-    /// What the timeline draws
+    /// The graph of the timeline
     pub profiles: Signal<Profiles>,
+    /// The state over it
+    pub strips: Signal<Strips>,
     pub timeline: Signal<Timeline>,
     /// How wide the list is, in points
     pub list_width: Signal<ListWidth>,
@@ -147,6 +150,7 @@ impl Default for Settings {
             displays: signal(kept.displays),
             views: signal(kept.views),
             profiles: signal(kept.profiles),
+            strips: signal(kept.strips),
             timeline: signal(kept.timeline),
             list_width: signal(kept.list_width),
             no_images: signal(kept.no_images),
@@ -184,6 +188,7 @@ pub fn keep() {
         displays,
         views,
         profiles,
+        strips,
         timeline,
         list_width,
         no_images,
@@ -206,6 +211,7 @@ pub fn keep() {
             displays: displays.get(),
             views: views.get(),
             profiles: profiles.get(),
+            strips: strips.get(),
             timeline: timeline.get(),
             list_width: list_width.get(),
             no_images: no_images.get(),

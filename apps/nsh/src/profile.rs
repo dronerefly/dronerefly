@@ -1,7 +1,9 @@
-//! What the timeline draws along the flight: one figure of it, which the user picks.
+//! What the timeline draws along the flight, which the user picks: one of its states as a strip, and
+//! one of its figures as a graph.
 
 use std::collections::BTreeMap;
 
+use dronerefly_flight_display::states::Lane;
 use dronerefly_model::{BatteryChannel, BatteryId, Channel, Derived, Link, LogKind, Stick};
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +27,18 @@ pub enum Profile {
 
 /// The one picked for each kind of flight
 pub type Profiles = BTreeMap<LogKind, Profile>;
+
+/// The state picked for each kind of flight, by the id of its channel
+pub type Strips = BTreeMap<LogKind, String>;
+
+/// The state to draw: the one picked for this kind of flight when this one has it, else its modes,
+/// the first of the lanes
+pub fn lane<'a>(player: &'a Player, picked: &Strips) -> Option<&'a Lane> {
+    let lanes = &player.curves().lanes;
+    let wanted = picked.get(&LogKind::of(&player.flight.meta));
+    let wanted = wanted.and_then(|id| lanes.iter().find(|lane| lane.channel.id() == *id));
+    wanted.or(lanes.first())
+}
 
 /// Where a value stands between the bottom and the top
 #[derive(Clone, Copy)]

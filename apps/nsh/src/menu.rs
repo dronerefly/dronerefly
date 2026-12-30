@@ -185,6 +185,76 @@ pub fn dropped(
         }))
 }
 
+/// A row that opens a menu beside it, with what is chosen there
+pub struct Lead {
+    pub name: &'static str,
+    pub now: Rc<dyn Fn() -> String>,
+    pub rows: Rc<dyn Fn() -> Vec<Row>>,
+}
+
+/// Rows that each open a menu, in what a button drops: it all stays while choices are made
+pub fn leads(leads: &Rc<[Lead]>, open: Signal<bool>) -> View {
+    let beside = signal(None::<usize>);
+    let edges = element_ref();
+    let places: Rc<[ElementRef]> = leads.iter().map(|_| element_ref()).collect();
+    let rows = leads.iter().zip(places.iter()).enumerate();
+    let rows = rows.map(|(index, (lead, place))| {
+        let now = lead.now.clone();
+        view()
+            .element_ref(place)
+            .flex_row()
+            .items_center()
+            .h(px(28.0))
+            .px(px(12.0))
+            .gap(px(8.0))
+            .hover(|s| s.bg(look::hover()))
+            .style_when(move || beside.get() == Some(index), |s| s.bg(look::hover()))
+            .label(lead.name)
+            .on_click(move || {
+                let shut = beside.get_untracked() == Some(index);
+                beside.set((!shut).then_some(index));
+            })
+            .child(text(lead.name).flex_1())
+            .child(small(move || SharedString::from(now())))
+            .child(icon(icons::RIGHT).size(px(12.0)).text_color(look::ink_2()))
+    });
+    let rows: Vec<View> = rows.collect();
+    let of = leads.clone();
+    let more = dynamic(move || {
+        beside.get().map(|index| {
+            on_key("escape", move |_| beside.set(None));
+            let rows = of[index].rows.clone();
+            let rows = dynamic(move || {
+                let rows = rows().into_iter();
+                rows.map(|row| shown(row, open, true)).collect::<Vec<_>>()
+            });
+            let rows = scroll()
+                .flex_shrink_1()
+                .child(view().py(px(5.0)).child(rows));
+            overlay()
+                .anchor_beside(&places[index], &edges)
+                .placement(Placement::Right)
+                // They go up from their row: what drops these is at the bottom of the window
+                .align(Align::End)
+                .offset(px(4.0))
+                .on_press_outside(move |_: &Point<Points>| beside.set(None))
+                .child(
+                    floating(view())
+                        .test_id("more")
+                        .min_w(px(180.0))
+                        .max_h(px(380.0))
+                        .child(rows),
+                )
+        })
+    });
+    view()
+        .element_ref(&edges)
+        .min_w(px(210.0))
+        .py(px(5.0))
+        .children(rows)
+        .child(more)
+}
+
 /// A menu where the pointer asked for one, on what it asked it
 pub fn menu_at<T: Clone + 'static>(
     asked: Signal<Option<(T, Point<Points>)>>,

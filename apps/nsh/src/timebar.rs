@@ -4,24 +4,22 @@ use std::cell::Cell;
 use std::f32::consts::TAU;
 use std::rc::Rc;
 
+use dronerefly_flight_display::Hue;
 use dronerefly_flight_display::format::clock;
-use dronerefly_flight_display::{Hue, Shade};
 use dronerefly_model::LogKind;
 use dronerefly_session::Direction;
 use nsh_core::canvas::CanvasTextBaseline;
 use nsh_core::element::desktop::{MenuItem, popup_menu};
 use nsh_core::prelude::*;
 
-use crate::icons::{self, icon_of};
-use crate::look::{
-    self, ACCENT, CONTENT, CONTROL, Clicked, icon_button, line, pressed_icon, small,
-};
-use crate::menu::{Row, drops, menu_at_side};
+use crate::icons::{self, icon, icon_of};
+use crate::look::{self, ACCENT, CONTENT, CONTROL, Clicked, icon_button, line, pressed_icon};
+use crate::menu::{self, Lead, Row, dropped};
 use crate::panels::events::alert;
 use crate::panels::states::strip;
 use crate::panels::{Across, painted, pinched, rect, segment, wheeled};
 use crate::player::{Player, SPEEDS};
-use crate::profile::Profile;
+use crate::profile::{self, Profile};
 use crate::settings::{Timeline, settings};
 
 /// The least it has when it isn't the small one
@@ -172,41 +170,71 @@ fn rate(player: &Rc<Player>) -> View {
         .child(look::mono(move || speed_sign(speed.get())).text_size(px(11.5)))
 }
 
-/// What is drawn along the flight, among what this one has
+/// What is drawn along the flight, among what this one has: a state, and a graph under it
 fn picks(player: &Rc<Player>) -> View {
-    let profiles = settings().profiles;
-    let (of, player) = (player.clone(), player.clone());
-    let shown = computed(move || profiles.with(|picked| Profile::shown(&of, picked)));
+    let (profiles, strips) = (settings().profiles, settings().strips);
     let kind = LogKind::of(&player.flight.meta);
-    let name = move || {
-        shown
-            .get()
-            .map_or(String::new(), |shown| shown.name().to_owned())
-    };
-    let button = view()
-        .flex_row()
-        .items_center()
-        .gap(px(3.0))
-        .h(px(22.0))
-        .px(px(7.0))
-        .child(small(move || SharedString::from(name())).text_color(look::INK))
-        .child(drops());
-    // Over it: the window ends under the timeline
-    let rows = move || {
-        let has = Profile::of(&player).into_iter();
-        let rows = has.map(|profile| {
-            Row::choice(profile.name(), shown.get() == Some(profile), move || {
-                profiles.update(|picked| {
-                    picked.insert(kind, profile);
+    let mut leads = Vec::new();
+    if !player.curves().lanes.is_empty() {
+        let (of, player) = (player.clone(), player.clone());
+        leads.push(Lead {
+            name: "State",
+            now: Rc::new(move || {
+                let lane = strips.with(|picked| profile::lane(&of, picked).map(|lane| lane.name));
+                lane.unwrap_or_default().to_owned()
+            }),
+            rows: Rc::new(move || {
+                let shown =
+                    strips.with(|picked| profile::lane(&player, picked).map(|lane| lane.channel));
+                let lanes = player.curves().lanes.iter();
+                let rows = lanes.map(|lane| {
+                    let channel = lane.channel;
+                    Row::choice(lane.name, shown == Some(channel), move || {
+                        strips.update(|picked| {
+                            picked.insert(kind, channel.id());
+                        });
+                    })
                 });
-            })
+                rows.collect()
+            }),
         });
-        rows.collect()
-    };
-    menu_at_side(button, "Shown on the timeline", false, Placement::Top, rows)
-        .rounded(px(look::RADIUS))
-        .bg(CONTROL)
-        .style_when(move || shown.get().is_none(), |s| s.hidden())
+    }
+    if !Profile::of(player).is_empty() {
+        let (of, player) = (player.clone(), player.clone());
+        leads.push(Lead {
+            name: "Graph",
+            now: Rc::new(move || {
+                let shown = profiles.with(|picked| Profile::shown(&of, picked));
+                shown.map_or("", Profile::name).to_owned()
+            }),
+            rows: Rc::new(move || {
+                let shown = profiles.with(|picked| Profile::shown(&player, picked));
+                let has = Profile::of(&player).into_iter();
+                let rows = has.map(|profile| {
+                    Row::choice(profile.name(), shown == Some(profile), move || {
+                        profiles.update(|picked| {
+                            picked.insert(kind, profile);
+                        });
+                    })
+                });
+                rows.collect()
+            }),
+        });
+    }
+    let none = leads.is_empty();
+    let button = view()
+        .size(px(24.0))
+        .items_center()
+        .justify_center()
+        .child(icon(icons::SETTINGS).size(px(14.0)).text_color(look::INK));
+    let rows: Rc<[Lead]> = leads.into();
+    // Over it: the window ends under the timeline
+    dropped(button, "Timeline settings", Placement::Top, move |open| {
+        menu::leads(&rows, open)
+    })
+    .rounded(px(look::RADIUS))
+    .bg(CONTROL)
+    .when(none, |v| v.hidden())
 }
 
 fn controls(player: &Rc<Player>, short: Memo<bool>) -> View {
@@ -216,22 +244,24 @@ fn controls(player: &Rc<Player>, short: Memo<bool>) -> View {
     let playing = player.playing;
     // The small one leaves the time the room it takes at the end: the bar beside stays still
     let widest = end.len() as f32 * 8.5;
-    // Hours leave less room beside them
-    let large = if end.len() > 5 { 15.0 } else { 21.0 };
     let clocks = view()
         .flex_row()
         .items_baseline()
         .gap(px(6.0))
-        .style_when(move || !short.get(), |s| s.w_full())
         .child(
             text(move || time.get())
                 .font_family(look::MONO)
                 .number_of_lines(1u32)
-                .text_size(move || px(if short.get() { 14.0 } else { large }))
+                .text_size(move || px(if short.get() { 14.0 } else { 21.0 }))
                 .style_when(move || short.get(), move |s| s.min_w(px(widest))),
         )
-        .child(look::mono(end).text_color(look::ink_3()))
-        .child(view().flex_1())
+        .child(look::mono(end).text_color(look::ink_3()));
+    let clocks = view()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .style_when(move || !short.get(), |s| s.w_full())
+        .child(clocks)
         .child(picks(player).style_when(move || short.get(), |s| s.hidden()));
     let act = |act: fn(&Rc<Player>)| {
         let player = player.clone();
@@ -345,7 +375,7 @@ enum Grabbed {
     To,
 }
 
-/// The modes, the height and the events of the flight from its start to its end
+/// A state, a graph and the events of the flight from its start to its end
 fn track(player: &Rc<Player>, short: Memo<bool>) -> View {
     let width = signal(0.0_f32);
     let end = player.flight.end();
@@ -438,7 +468,7 @@ fn track(player: &Rc<Player>, short: Memo<bool>) -> View {
         )
 }
 
-/// Where the profile stands: under the modes, over the events
+/// Where the profile stands: under the state, over the events
 fn rows(h: f32) -> (f32, f32) {
     (26.0, h - 18.0)
 }
@@ -488,11 +518,12 @@ fn shape(
 fn still(player: &Player, profile: &[[f64; 2]], across: Across, h: f32) -> Painter {
     let mut p = Painter::new().text_baseline(CanvasTextBaseline::Middle);
     let (top, bottom) = rows(h);
-    for mode in &player.curves().modes {
-        let (from, to) = (across.x(mode.from), across.x(mode.to));
-        let shade = mode.shade.unwrap_or(Shade::Normal);
-        let ink = look::state(shade, &mode.label);
-        p = strip(p, [from, 6.0, to - from, 14.0], color(ink), &mode.label);
+    let picked = settings().strips;
+    let lane = picked.with(|picked| profile::lane(player, picked));
+    for span in lane.into_iter().flat_map(|lane| &lane.spans) {
+        let (from, to) = (across.x(span.from), across.x(span.to));
+        let ink = look::state(span.shade, &span.label);
+        p = strip(p, [from, 6.0, to - from, 14.0], color(ink), &span.label);
     }
     let gray = color(look::hue(Hue::Gray));
     p = shape(

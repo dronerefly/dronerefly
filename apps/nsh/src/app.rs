@@ -896,20 +896,30 @@ mod tests {
         let mut app = start(Some(data.path()));
         app.wait_for("Replay a flight").unwrap();
         app.press("label:Front Range foothills").unwrap();
-        app.wait_for("label:Shown on the timeline >> text:Height")
-            .unwrap();
-        app.press("label:Shown on the timeline").unwrap();
-        app.press("label:Throttle").unwrap();
-        app.wait_for("label:Shown on the timeline >> text:Throttle")
-            .unwrap();
+        app.wait_for("label:Timeline settings").unwrap();
+        app.press("label:Timeline settings").unwrap();
+        app.wait_for("label:State >> text:Flight mode").unwrap();
+        app.press("label:Graph >> text:Height").unwrap();
+        app.press("id:more >> label:Throttle").unwrap();
+        app.wait_for("label:Graph >> text:Throttle").unwrap();
+        app.press("label:State").unwrap();
+        app.press("id:more >> label:Motors").unwrap();
+        app.wait_for("label:State >> text:Motors").unwrap();
+        // One menu at a time
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:more", WAIT).unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("label:State", WAIT).unwrap();
         drop(app);
 
         let mut app = start(Some(data.path()));
         app.wait_for("id:list >> label:Front Range foothills")
             .unwrap();
         open_row(&mut app, "Front Range foothills");
-        app.wait_for("label:Shown on the timeline >> text:Throttle")
-            .unwrap();
+        app.wait_for("label:Timeline settings").unwrap();
+        app.press("label:Timeline settings").unwrap();
+        app.wait_for("label:State >> text:Motors").unwrap();
+        app.wait_for("label:Graph >> text:Throttle").unwrap();
     }
 
     #[test]
