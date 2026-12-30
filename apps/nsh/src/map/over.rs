@@ -99,7 +99,7 @@ pub fn over(map: &Rc<Map>) -> View {
     let layers: Vec<View> = shown_over
         .map(|layer| {
             let content = match layer {
-                Layer::Status => status(player),
+                Layer::Status => status(map),
                 Layer::Battery => charge(player),
                 Layer::Attitude => attitude(player),
                 Layer::Gimbal => gimbal(map),
@@ -247,8 +247,23 @@ fn bars(level: impl Fn() -> f64 + 'static) -> View {
     }))
 }
 
+/// The top of what is under the bar of the battery, at the top of the map without it
+fn under_charge(map: &Rc<Map>) -> impl Fn() -> Points + 'static {
+    let (size, display) = (map.size, map.display);
+    let has_charge = Layer::Battery.is_in(&map.player);
+    move || {
+        let ((w, h), (least_w, least_h)) = (size.get(), least(Layer::Battery));
+        let is_shown = has_charge
+            && w >= least_w
+            && h >= least_h
+            && display.shown(|display| display.shows(Layer::Battery));
+        px(if is_shown { 34.0 } else { 10.0 })
+    }
+}
+
 /// The mode, the recording, the satellites and the links
-fn status(player: &Rc<Player>) -> View {
+fn status(map: &Rc<Map>) -> View {
+    let player = &map.player;
     let mut parts: Vec<View> = Vec::new();
     let part = || view().flex_row().items_center().gap(px(7.0)).px(px(12.0));
     let name = |name: &'static str| small(name).text_color(ink(0.68));
@@ -317,7 +332,7 @@ fn status(player: &Rc<Player>) -> View {
         .map(|(index, part)| part.when(index > 0, |v| v.border_l_1().border_color(ink(0.12))));
     glass()
         .left(px(10.0))
-        .top(px(34.0))
+        .top(under_charge(map))
         .h(px(30.0))
         .flex_row()
         .items_center()
@@ -367,7 +382,7 @@ fn buttons(map: &Rc<Map>) -> View {
     view()
         .absolute()
         .right(px(10.0))
-        .top(px(34.0))
+        .top(under_charge(map))
         .gap(px(6.0))
         .child(
             single()
