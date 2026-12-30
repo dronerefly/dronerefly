@@ -469,9 +469,19 @@ fn series(frames: &[Frame]) -> BTreeMap<Channel, Values> {
 /// Meters per second past which the device can't have moved from one fix to the next
 const PILOT_SPEED: f64 = 50.0;
 
+/// Meters past which the device isn't where the aircraft flies: with a simulator, the flight is
+/// anywhere in the world
+const PILOT_REACH: f64 = 100_000.0;
+
 /// The positions of the app's device at each frame, the fixes it can't have reached left out:
 /// the device writes now and then a coarse one, a kilometer away, or an old one at the start
 fn pilot_positions(frames: &[Frame]) -> Vec<Option<(f64, f64)>> {
+    let aircraft = frames.iter().find(|frame| has_position(frame));
+    let aircraft = aircraft.map(|frame| (frame.osd.latitude, frame.osd.longitude));
+    let pilot_position = |frame: &Frame| {
+        pilot_position(frame)
+            .filter(|at| aircraft.is_none_or(|there| meters_apart(there, *at) <= PILOT_REACH))
+    };
     // The fixes, at the frames where the position changes
     let mut fixes: Vec<(usize, (f64, f64))> = Vec::new();
     for (index, frame) in frames.iter().enumerate() {
@@ -519,10 +529,12 @@ fn pilot_positions(frames: &[Frame]) -> Vec<Option<(f64, f64)>> {
     positions
 }
 
-/// Meters between two latitudes and longitudes close to each other
+/// Meters between two latitudes and longitudes close to each other, too many between far ones
 fn meters_apart((lat1, lon1): (f64, f64), (lat2, lon2): (f64, f64)) -> f64 {
     const EARTH_RADIUS: f64 = 6_371_000.0;
-    let x = (lon2 - lon1).to_radians() * ((lat1 + lat2) / 2.0).to_radians().cos();
+    // The short way, across the antimeridian too
+    let east = (lon2 - lon1 + 180.0).rem_euclid(360.0) - 180.0;
+    let x = east.to_radians() * ((lat1 + lat2) / 2.0).to_radians().cos();
     let y = (lat2 - lat1).to_radians();
     x.hypot(y) * EARTH_RADIUS
 }
@@ -1656,6 +1668,16 @@ mod tests {
             pilot_positions(&frames),
             [None, here, near, None, here, None]
         );
+        // Of a flight simulated on another continent, but not of one across the antimeridian
+        let pilot_of = |latitude: f64, longitude: f64, pilot: (f64, f64)| {
+            let mut first = at(0.0, Some(pilot));
+            first.osd.latitude = latitude;
+            first.osd.longitude = longitude;
+            pilot_positions(&[at(0.0, Some(pilot)), first])[1]
+        };
+        assert_eq!(pilot_of(39.4325, -98.5904, (22.5402, 113.9476)), None);
+        let taveuni = (-16.8, 179.999);
+        assert_eq!(pilot_of(-16.8, -179.999, taveuni), Some(taveuni));
     }
 
     #[test]
