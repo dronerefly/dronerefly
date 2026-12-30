@@ -256,6 +256,9 @@ fn an_encrypted_flight_opens_without_a_key() {
     let flight = dronerefly_flight_log::open(file.bytes, Default::default()).unwrap();
     assert_eq!(flight.meta.aircraft.model.as_deref(), Some("Mini 4 Pro"));
     assert_eq!(flight.meta.source.sha256, ready.sha256);
+    // Its log doesn't tell its local time, the library found it
+    assert!(ready.utc_offset.is_some());
+    assert_eq!(flight.meta.utc_offset, ready.utc_offset);
 }
 
 #[test]

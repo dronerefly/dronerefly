@@ -234,9 +234,14 @@ fn flight_file(library: &StoredLibrary, id: &str) -> Result<Source, LibraryError
         Some((name, _)) => format!("{name}.refly"),
         None => format!("{}.refly", log.name),
     };
+    // Found when it was added: who opens the flight has no need of the map of the time zones
+    let utc_offset = pollster::block_on(library.detail(id))?.meta.utc_offset;
     let made = Log::new(&log.name, log.bytes)
         .and_then(|log| log.import(keychains))
-        .and_then(|flight| flight.export(Export::new(Format::Refly)));
+        .and_then(|mut flight| {
+            flight.meta.utc_offset = flight.meta.utc_offset.or(utc_offset);
+            flight.export(Export::new(Format::Refly))
+        });
     match made {
         Ok(bytes) => Ok(Source { name, bytes }),
         // It waits for keychains, or is damaged

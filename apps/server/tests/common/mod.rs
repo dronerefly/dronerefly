@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use dronerefly_library::Readers;
+use dronerefly_flight_log::TimeZones;
+use dronerefly_library::{Readers, Zones};
 use dronerefly_library_local::Opening;
 use dronerefly_library_remote::{Remote, RemoteLibrary};
 use dronerefly_server::accounts::{Account, Guest, NewAccount, Role};
@@ -44,7 +45,10 @@ pub fn new(settings: Settings) -> Running {
     let opening = Opening {
         computer: "test".into(),
         take: false,
-        readers: Readers::default(),
+        readers: Readers {
+            time_zones: Zones::Here(TimeZones::bundled()),
+            ..Readers::default()
+        },
     };
     let server = Server::open(folder.path(), opening, settings).unwrap();
     let runtime = Runtime::new().unwrap();
