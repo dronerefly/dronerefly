@@ -5,11 +5,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use dronerefly_library::{Edit, EquipmentKind, Fields, FlightRow, Form, TagEdit, Was};
+use nsh_base::{CommandEntry, CommandItem, command};
 use nsh_core::element::input;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
-use crate::controls::ticked;
 use crate::dates;
 use crate::equipment;
 use crate::export;
@@ -27,6 +27,9 @@ use crate::shelf::{Change, Shelf};
 
 /// A note is kept once nothing was typed for that long, or when it is left
 const PAUSE: Duration = Duration::from_millis(800);
+/// A tag to choose
+const ROW: &str = "flex-row items-center h-[28px] mx-[6px] px-[6px] rounded-[3px] cursor-pointer \
+                   focus:bg-black/[0.07] dark:focus:bg-white/[0.1]";
 
 /// The colors to tell flights apart
 pub const COLORS: [(u32, &str); 5] = [
@@ -417,16 +420,6 @@ fn tag(tabs: &Rc<Tabs>, entries: &[Rc<Entry>], tag: String, on: bool) {
     edit(tabs, entries, Fields::default(), tags);
 }
 
-fn pill() -> View {
-    view()
-        .flex_row()
-        .items_center()
-        .h(px(22.0))
-        .px(px(9.0))
-        .gap(px(3.0))
-        .rounded(px(11.0))
-}
-
 fn tags(tabs: &Rc<Tabs>, told: Told, edits: bool) -> View {
     let given = computed(move || {
         told.with(|told| told.as_ref().map(|(entry, _)| entry.row.tags.clone()))
@@ -435,7 +428,7 @@ fn tags(tabs: &Rc<Tabs>, told: Told, edits: bool) -> View {
     let (of, adding) = (tabs.clone(), signal(false));
     // Under all of them, as the last one may be at the edge of the window
     let under = element_ref();
-    let add = pill()
+    let add = look::chip()
         .pl(px(6.0))
         .border_1()
         .border_color(line())
@@ -450,7 +443,7 @@ fn tags(tabs: &Rc<Tabs>, told: Told, edits: bool) -> View {
             let name = tag_.get_untracked();
             let (shelf, tabs) = (of.shelf.clone(), of.clone());
             let (only, gone) = (name.clone(), name.clone());
-            let mut pill = pill().bg(look::tag()).child(
+            let mut pill = look::chip().bg(look::tag()).child(
                 view()
                     .label(format!("Show the flights with {name}"))
                     .on_click(move || shelf.filter(Filters::tagged(only.clone())))
@@ -462,7 +455,7 @@ fn tags(tabs: &Rc<Tabs>, told: Told, edits: bool) -> View {
                         .size(px(16.0))
                         .items_center()
                         .justify_center()
-                        .rounded(px(8.0))
+                        .rounded(px(RADIUS))
                         .hover(|s| s.bg(look::on()))
                         .label(format!("Remove {name}"))
                         .on_click(move || tag(&tabs, &entries_of(told), gone.clone(), false))
@@ -530,8 +523,7 @@ pub fn finder(tabs: &Rc<Tabs>, of: Chosen, adding: Signal<bool>) -> View {
             given
         })
     });
-    on_key("escape", move |_| adding.set(false));
-    let typed = signal(String::new());
+    let typed = signal(SharedString::default());
     let all = tabs.shelf.tags;
     let known = computed(move || {
         let mut known = all.with(|all| all.iter().map(|tag| tag.tag.clone()).collect::<Vec<_>>());
@@ -542,80 +534,81 @@ pub fn finder(tabs: &Rc<Tabs>, of: Chosen, adding: Signal<bool>) -> View {
         known
     });
     let fit = computed(move || known.with(|known| fitting(&typed.get(), known)));
-    let tagged = tabs.clone();
-    let toggle = Rc::new(move |name: String| {
-        let on = given.with_untracked(|given| given.contains(&(name.clone(), true)));
-        tag(&tagged, &of.get_untracked(), name, !on);
-        typed.set(String::new());
-    });
-    let entered = tabs.clone();
-    let field = input()
-        .value(move || typed.get())
-        .on_change(move |text: &str| typed.set(text.to_owned()))
-        .on_submit(move |_: &str| {
-            let (fit, new) = fit.get_untracked();
-            let is_typed = typed.with_untracked(|typed| !typed.trim().is_empty());
-            // Without a name, there is no other to give
-            if !is_typed {
-                return adding.set(false);
-            }
-            // An exact name, else the new one that is typed
-            if let Some(name) = new.or_else(|| fit.into_iter().next()) {
-                tag(&entered, &of.get_untracked(), name, true);
-            }
-            typed.set(String::new());
+    let on = move |name: &str| {
+        given.with(|given| {
+            let of = given.iter().find(|(given, _)| given == name);
+            of.map(|(_, all)| *all)
         })
-        .on_key_press(move |key: &str| {
-            if key == "Escape" {
-                adding.set(false);
-            }
+    };
+    let items = move || {
+        let (fit, new) = fit.get();
+        // First, as return after a name gives this very name
+        let new = new.map(|tag| CommandItem::new(tag.clone(), format!("Create {tag}")));
+        let old = fit.into_iter().map(|tag| {
+            let is_on = on(&tag) == Some(true);
+            CommandItem::new(tag.clone(), tag).checked(is_on)
+        });
+        new.into_iter().chain(old).collect::<Vec<_>>()
+    };
+    let tabs = tabs.clone();
+    let found = command()
+        .items(items)
+        .filterable(false)
+        .query(move || Some(typed.get()))
+        .on_query_change(move |text: &SharedString| typed.set(text.clone()))
+        .on_select(move |name: &SharedString| {
+            // Typed again, it stays: only one chosen in the list is taken off
+            let is_typed = typed.with_untracked(|typed| {
+                let words = typed.split_whitespace().collect::<Vec<_>>().join(" ");
+                words.to_lowercase() == name.to_lowercase()
+            });
+            let is_on = !is_typed && untracked(|| on(name)) == Some(true);
+            tag(&tabs, &of.get_untracked(), name.to_string(), !is_on);
+            // For the next one
+            typed.set(SharedString::default());
         })
-        // For the next one
-        .submit_behavior(SubmitBehavior::Submit)
+        .on_cancel(move || adding.set(false))
         .auto_focus(true)
         .placeholder("Find or create a tag")
-        .placeholder_color(move || color(look::ink_3()))
-        .test_id("tag")
-        .m(px(6.0))
-        .h(px(30.0))
-        .px(px(10.0))
-        .rounded(px(RADIUS))
-        .bg(SUNKEN)
-        .font_family(FONT)
-        .text_size(px(13.0))
-        .text_color(INK);
-    let rows = dynamic(move || {
-        let (fit, new) = fit.get();
-        let given = given.get();
-        let old = fit.into_iter().map(|tag| {
-            let on = given.iter().find(|(name, _)| *name == tag);
-            (tag.clone(), tag, on.map(|(_, all)| *all))
-        });
-        let new = new.map(|tag| (format!("Create {tag}"), tag, None));
-        let rows = old.chain(new).map(|(says, tag, on)| {
-            let toggle = toggle.clone();
-            let mark = match on {
+        .accessibility_label("Tags")
+        .search_accessibility_label("Find or create a tag")
+        .search_bar_style(|s| {
+            s.flex_row()
+                .items_center()
+                .m(px(6.0))
+                .h(px(30.0))
+                .px(px(10.0))
+                .rounded(px(RADIUS))
+                .bg(SUNKEN)
+        })
+        .search_style(|s| {
+            s.flex_1()
+                .font_family(FONT)
+                .text_size(px(13.0))
+                .text_color(INK)
+        })
+        .list_style(|s| s.max_h(px(270.0)).pb(px(5.0)))
+        .item_class(ROW)
+        .render_item(move |entry: &CommandEntry| {
+            let name = entry.id.clone();
+            let mark = dynamic(move || match on(&name) {
                 Some(false) => check_some(),
                 on => check(on.is_some()),
-            };
-            let drawn = view().child(text(says.clone()).number_of_lines(1u32));
-            let turn = move || toggle(tag.clone());
-            ticked(says, move || on == Some(true), turn, drawn, mark)
-                .indeterminate(on == Some(false))
-                .h(px(28.0))
-                .px(px(12.0))
+            });
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex_row()
+                .items_center()
                 .gap(px(12.0))
-                .hover(|s| s.bg(look::hover()))
-                // The field keeps the keyboard, for the next one
-                .focusable(false)
+                .child(mark)
+                .child(
+                    text(entry.label.clone())
+                        .flex_shrink_1()
+                        .number_of_lines(1u32),
+                )
         });
-        rows.collect::<Vec<_>>()
-    });
-    view().w(px(230.0)).max_h(px(320.0)).child(field).child(
-        scroll()
-            .flex_shrink_1()
-            .child(view().pb(px(5.0)).child(rows)),
-    )
+    view().w(px(230.0)).test_id("tag").child(found)
 }
 
 /// What the user writes about it, kept as it is typed. `done` is told what it is once left, and

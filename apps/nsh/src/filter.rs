@@ -15,7 +15,7 @@ use crate::current::Current;
 use crate::equipment::called;
 use crate::icons::{self, icon};
 use crate::info::{COLORS, dot};
-use crate::look::{self, ACCENT, CONTROL, Clicked, INK, hint, line, mono, small};
+use crate::look::{self, ACCENT, CONTROL, Clicked, INK, TAG, hint, line, mono, small};
 use crate::menu::{Row, check, dropped, menu_under};
 use crate::settings::settings;
 use crate::shelf::Shelf;
@@ -567,26 +567,20 @@ pub fn chips(shelf: &Rc<Shelf>) -> AnyElement {
 }
 
 fn chip(name: String, color: Option<u32>, off: impl Fn() + 'static) -> View {
-    view()
-        .flex_row()
-        .items_center()
+    look::chip()
         .max_w_full()
-        .h(px(22.0))
-        .pl(px(8.0))
         .pr(px(5.0))
-        .gap(px(5.0))
-        .rounded(px(look::RADIUS))
-        .bg(look::on())
-        .hover(|s| s.bg(look::picked()))
+        .bg(look::tag())
+        .hover(|s| s.bg(ACCENT.opacity(0.34)))
         .label(format!("Remove the filter {name}"))
         .on_click(off)
         .children(color.map(dot))
-        .child(small(name).flex_shrink_1().text_color(INK))
+        .child(small(name).flex_shrink_1().text_color(TAG))
         .child(
             icon(icons::CLOSE)
                 .size(px(12.0))
                 .flex_none()
-                .text_color(look::ink_3()),
+                .text_color(TAG),
         )
 }
 

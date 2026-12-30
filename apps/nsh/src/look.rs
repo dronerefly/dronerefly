@@ -88,6 +88,17 @@ pub fn picked() -> AdaptiveColor {
     ACCENT.opacity(0.16)
 }
 
+/// A tag, or what the list is filtered by
+pub fn chip() -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .h(px(22.0))
+        .px(px(8.0))
+        .gap(px(4.0))
+        .rounded(px(RADIUS))
+}
+
 /// Under the name of a tag
 pub fn tag() -> AdaptiveColor {
     ACCENT.opacity(0.24)

@@ -1590,7 +1590,7 @@ pub mod tests {
         open_row(&mut app, "v11_spark");
         card(&mut app);
         app.press("label:Add a tag").unwrap();
-        app.type_text("id:tag", "sea").unwrap();
+        app.type_text("label:Find or create a tag", "sea").unwrap();
         app.press("label:Create sea").unwrap();
         app.wait_for("label:Remove sea").unwrap();
         app.press_key("escape").unwrap();
@@ -1638,7 +1638,7 @@ pub mod tests {
         app.right_click("id:tab").unwrap();
         app.press("label:Tags").unwrap();
         for tag in ["sea", "wind"] {
-            app.type_text("id:tag", tag).unwrap();
+            app.type_text("label:Find or create a tag", tag).unwrap();
             app.press_key("enter").unwrap();
             app.wait_for(&format!("label:Show the flights with {tag}"))
                 .unwrap();
@@ -1701,7 +1701,7 @@ pub mod tests {
         asked(&mut app, "label:Tags");
         app.wait_for_gone("label:Rename", WAIT).unwrap();
         app.press("label:Tags").unwrap();
-        app.type_text("id:tag", "sea").unwrap();
+        app.type_text("label:Find or create a tag", "sea").unwrap();
         app.press_key("enter").unwrap();
         app.press_key("escape").unwrap();
         app.wait_for_gone("id:tag", WAIT).unwrap();
@@ -1732,7 +1732,7 @@ pub mod tests {
         app.right_click("id:list >> label:Humacao, PR").unwrap();
         app.wait_for("label:Rename").unwrap();
         app.press("label:Tags").unwrap();
-        app.type_text("id:tag", "land").unwrap();
+        app.type_text("label:Find or create a tag", "land").unwrap();
         app.press("label:Create land").unwrap();
         app.press_key("escape").unwrap();
         app.wait_for_gone("id:tag", WAIT).unwrap();
@@ -2161,13 +2161,19 @@ pub mod tests {
         app.wait_for("id:tag").unwrap();
         // The field keeps the keyboard
         for (typed, tag) in [("sea", "sea"), ("wind", "wind"), ("SEA", "sea")] {
-            app.type_text("id:tag", typed).unwrap();
+            app.type_text("label:Find or create a tag", typed).unwrap();
             app.press_key("enter").unwrap();
             app.wait_for(&format!("label:Remove {tag}")).unwrap();
         }
+        // One there is found by a part of its name, under the one to create
+        app.type_text("label:Find or create a tag", "win").unwrap();
+        app.wait_for("Create win").unwrap();
+        app.press_key("down").unwrap();
+        app.press_key("enter").unwrap();
+        app.wait_for_gone("label:Remove wind", WAIT).unwrap();
         app.press_key("escape").unwrap();
         app.wait_for_gone("id:tag", WAIT).unwrap();
-        app.wait_for("label:Remove wind").unwrap();
+        app.wait_for("label:Remove sea").unwrap();
     }
 
     #[test]
