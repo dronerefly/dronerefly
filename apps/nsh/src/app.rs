@@ -460,7 +460,7 @@ fn attributes() -> WindowAttributes {
 fn content(tabs: &Rc<Tabs>) -> View {
     keys(tabs);
     let noted = tabs.clone();
-    let of = tabs.clone();
+    let (of, told) = (tabs.clone(), tabs.clone());
     let say: Say = Rc::new(move |says, more| of.opening.say(says, more));
     let open = tabs.open;
     let (shown, listed, dialogs) = (tabs.shown, tabs.list, tabs.dialogs);
@@ -504,8 +504,8 @@ fn content(tabs: &Rc<Tabs>) -> View {
                 ),
         )
         .child(acts::layer(tabs))
-        .child(dialogs.layer())
         // What is told is seen over the settings too
+        .child(dialogs.layer(move || opening::notices(&told)))
         .child(opening::layer(tabs))
 }
 
@@ -1692,6 +1692,19 @@ mod tests {
         card(&mut app);
         app.wait_for("id:info >> Old one").unwrap();
         app.wait_for("id:info >> Third").unwrap();
+    }
+
+    #[test]
+    fn a_dialog_has_the_notices_over_it_and_escape_closes_it() {
+        let mut app = open();
+        add(&mut app, &["v11_spark.txt", "v11_mavic2.txt"]);
+        app.wait_for("2 flights added").unwrap();
+        app.press_key("mod+,").unwrap();
+        app.wait_for("role:dialog[Settings] >> 2 flights added")
+            .unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("role:dialog[Settings]", WAIT).unwrap();
+        app.wait_for("2 flights added").unwrap();
     }
 
     #[test]

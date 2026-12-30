@@ -410,14 +410,7 @@ pub fn progress(tabs: &Rc<Tabs>) -> AnyElement {
 
 /// Over the window: where files are dropped, and what came of them
 pub fn layer(tabs: &Rc<Tabs>) -> View {
-    let over = tabs.opening.over;
-    let notices = tabs.opening.notices.stack(tabs.dialogs);
-    let of = tabs.clone();
-    // Over the timeline of the flight shown, which stays in reach
-    let under = move || match of.shown.get() {
-        Some(_) => timebar::height(),
-        None => 0.0,
-    };
+    let (over, dialogs, of) = (tabs.opening.over, tabs.dialogs, tabs.clone());
     view()
         .absolute()
         .inset_0()
@@ -439,13 +432,23 @@ pub fn layer(tabs: &Rc<Tabs>) -> View {
                         .child(text("Drop to open").font_weight(FontWeight::SEMIBOLD)),
                 )
         }))
-        .child(
-            view()
-                .absolute()
-                .bottom(move || px(under() + 12.0))
-                .right(px(12.0))
-                .child(notices),
-        )
+        // A dialog, which is over all of this, has them in it
+        .child(when(move || !dialogs.shows(), move || notices(&of)))
+}
+
+/// What is told, at the bottom right
+pub fn notices(tabs: &Rc<Tabs>) -> View {
+    let of = tabs.clone();
+    // Over the timeline of the flight shown, which stays in reach
+    let under = move || match of.shown.get() {
+        Some(_) => timebar::height(),
+        None => 0.0,
+    };
+    view()
+        .absolute()
+        .bottom(move || px(under() + 12.0))
+        .right(px(12.0))
+        .child(tabs.opening.notices.stack(tabs.dialogs))
 }
 
 #[cfg(test)]

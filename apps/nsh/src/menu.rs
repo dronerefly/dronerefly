@@ -4,11 +4,11 @@ use std::rc::Rc;
 
 use nsh_base::{
     ContextMenuElement, ContextMenuEvents, MenuEvent, MenuItemElement, PopoverElement,
-    PopoverEvent, context_menu, menu as drop_menu, menu_item, popover, submenu,
+    PopoverEvent, context_menu, dialog, menu as drop_menu, menu_item, popover, submenu,
 };
 use nsh_core::element::input;
 use nsh_core::prelude::*;
-use nsh_core::{TouchEvent, TouchPhase};
+use nsh_core::{ModalAnimation, TouchEvent, TouchPhase};
 
 use crate::controls::button;
 use crate::icons::{self, icon};
@@ -488,52 +488,63 @@ impl Dialogs {
         self.0.with_untracked(Option::is_some)
     }
 
-    /// Over everything else of the window
-    pub fn layer(self) -> AnyElement {
+    /// The same, followed
+    pub fn shows(&self) -> bool {
+        self.0.with(Option::is_some)
+    }
+
+    /// Over everything else of the window, whose keys it takes. What is `over` is seen in it too.
+    pub fn layer(self, over: impl Fn() -> View + 'static) -> AnyElement {
         dynamic(move || {
             self.0.get().map(|shown| {
-                view()
+                let name = shown.title.clone().unwrap_or("Settings".to_owned());
+                let bar = shown.title.clone().map(|title| {
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .flex_none()
+                        .pl(px(20.0))
+                        .pr(px(12.0))
+                        .pt(px(12.0))
+                        .pb(px(6.0))
+                        .child(
+                            text(title)
+                                .flex_1()
+                                .text_size(px(15.0))
+                                .font_weight(FontWeight::SEMIBOLD),
+                        )
+                        .child(icon_button(icons::CLOSE, "Close", move || self.close()))
+                });
+                let behind = view()
                     .absolute()
                     .inset_0()
-                    .items_center()
-                    .justify_center()
+                    .bg(rgb(0x000000).to_hsla().opacity(0.45))
+                    .window_drag(false)
+                    .focusable(false)
+                    .label("Close the dialog")
+                    .on_press(move || self.close());
+                let panel = floating(view())
+                    .w(px(shown.width))
+                    .max_w(percentage(0.94))
+                    .max_h(percentage(0.9))
+                    .overflow_hidden()
+                    .children(bar)
+                    .child((shown.content)());
+                dialog()
+                    .label(name)
+                    .animation(ModalAnimation::Fade)
+                    .on_cancel(move || self.close())
                     .child(
                         view()
-                            .absolute()
-                            .inset_0()
-                            .bg(rgb(0x000000).to_hsla().opacity(0.45))
-                            .window_drag(false)
-                            .label("Close the dialog")
-                            .on_press(move || self.close()),
-                    )
-                    .child(
-                        floating(view())
-                            .w(px(shown.width))
-                            .max_w(percentage(0.94))
-                            .max_h(percentage(0.9))
-                            .overflow_hidden()
-                            .children(shown.title.clone().map(|title| {
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .flex_none()
-                                    .pl(px(20.0))
-                                    .pr(px(12.0))
-                                    .pt(px(12.0))
-                                    .pb(px(6.0))
-                                    .child(
-                                        text(title)
-                                            .flex_1()
-                                            .text_size(px(15.0))
-                                            .font_weight(FontWeight::SEMIBOLD),
-                                    )
-                                    .child(icon_button(icons::CLOSE, "Close", move || {
-                                        self.close();
-                                    }))
-                            }))
-                            .child((shown.content)()),
+                            .flex_1()
+                            .items_center()
+                            .justify_center()
+                            .child(behind)
+                            .child(panel)
+                            .child(over()),
                     )
             })
         })
+        .into_element()
     }
 }
