@@ -33,14 +33,19 @@ pub fn details(player: &Rc<Player>, part: Part, written: &Written) -> Scroll {
         let shown = details_of(of.channels(), units(), hides_serials(), part);
         untracked(|| view().children(shown.sections.into_iter().map(|of| section(of, &own))))
     });
-    scroll().fading_edge_length(look::fade).flex_1().child(
-        view()
-            .test_id("info")
-            .child(tiles)
-            .children(all.then(|| written(Own::Tags)))
-            .children(all.then(|| written(Own::Note)))
-            .child(sections),
-    )
+    let width = signal(0.0);
+    scroll()
+        .fading_edge_length(look::fade_across(width))
+        .flex_1()
+        .child(
+            view()
+                .test_id("info")
+                .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
+                .child(tiles)
+                .children(all.then(|| written(Own::Tags)))
+                .children(all.then(|| written(Own::Note)))
+                .child(sections),
+        )
 }
 
 fn tiles(player: &Rc<Player>, part: Part) -> Option<View> {
