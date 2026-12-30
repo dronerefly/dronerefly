@@ -24,6 +24,8 @@ pub struct Gestures {
     pub released: bool,
     /// A step of the wheel or of a pinch: how many times farther the view goes, nearer under 1
     pub zoom: Option<f32>,
+    /// How much two fingers turned the land since the last frame, in radians clockwise
+    pub turn: Option<f32>,
     /// Where the pointer is over the view, in points from its top left corner
     pub pointer: Option<[f32; 2]>,
     /// Whether the view was clicked twice

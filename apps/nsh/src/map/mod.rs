@@ -8,6 +8,7 @@ mod renderer;
 mod scene;
 mod shown;
 mod traffic;
+mod twist;
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -219,6 +220,15 @@ impl Map {
         });
     }
 
+    /// Turns the land by degrees clockwise
+    fn turn(&self, by: f32) {
+        if by != 0.0 {
+            self.gesture(|gestures| {
+                gestures.turn = Some(gestures.turn.unwrap_or(0.0) + by.to_radians());
+            });
+        }
+    }
+
     fn drag(&self, kind: Drag, by: [f32; 2]) {
         self.gesture(|gestures| {
             let before = gestures.drag.map_or([0.0; 2], |(_, by)| by);
@@ -281,7 +291,7 @@ fn surface(map: &Rc<Map>) -> View {
     let went = Rc::new(Cell::new([0.0_f32; 2]));
     let before = went.clone();
     let pressed = Cell::new(f64::NEG_INFINITY);
-    view()
+    twist::turned_by(view(), map)
         .test_id("map")
         .absolute()
         .inset_0()

@@ -216,6 +216,18 @@ impl OrbitCamera {
         self.pitch = (self.pitch + dy * per_point).clamp(PITCH.0, PITCH.1);
     }
 
+    /// Turns the land seen by an angle in radians clockwise, around a place of it that stays
+    /// where it is on the view, or around the target
+    pub fn turn(&mut self, angle: f32, around: Option<DVec3>) {
+        self.yaw = (self.yaw - angle).rem_euclid(std::f32::consts::TAU);
+        if let Some(around) = around {
+            let (sin, cos) = f64::from(angle).sin_cos();
+            let [east, north] = [0, 1].map(|k| self.target[k] - around[k]);
+            self.target[0] = around[0] + east * cos - north * sin;
+            self.target[1] = around[1] + east * sin + north * cos;
+        }
+    }
+
     /// Moves the target along the ground, by points dragged on a view `height` points high: the
     /// ground follows the pointer
     pub fn pan(&mut self, dx: f32, dy: f32, height: f32) {

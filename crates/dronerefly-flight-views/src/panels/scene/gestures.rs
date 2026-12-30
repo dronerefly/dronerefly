@@ -145,6 +145,7 @@ pub fn read(ui: &Ui, response: &Response, rect: Rect) -> Gestures {
         drag: drag.map(|(drag, delta)| (drag, [delta.x, delta.y])),
         released: response.drag_stopped(),
         zoom: (response.hovered() && factor != 1.0).then_some(factor),
+        turn: None,
         pointer: pointer.map(|at| at - rect.min).map(|at| [at.x, at.y]),
         double_click: response.double_clicked(),
     }

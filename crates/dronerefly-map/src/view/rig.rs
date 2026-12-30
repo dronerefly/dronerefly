@@ -854,7 +854,8 @@ impl Rig {
         if !matches!(gestures.drag, Some((Drag::Pan, _))) || !free || eyes || still {
             self.grabbed = None;
         }
-        let touched = (gestures.drag.is_some() || gestures.zoom.is_some()) && !still;
+        let moved = gestures.drag.is_some() || gestures.zoom.is_some() || gestures.turn.is_some();
+        let touched = moved && !still;
         if touched {
             self.fly = None;
             self.coast = None;
@@ -968,6 +969,22 @@ impl Rig {
             } else {
                 self.again = true;
             }
+        }
+        if let (Some(angle), false, false) = (gestures.turn, still, eyes) {
+            // Around the land under the pointer, which stays there; around the target where it
+            // is held, on the globe, and where the pointer is on the far land or the sky
+            let shown = seen(&camera);
+            let level = camera.target[2] as f32;
+            let ground = |point: [f32; 3]| {
+                land_under(f64::from(point[0]), f64::from(point[1])).unwrap_or(level)
+            };
+            let flat = projection.transition(&local, shown.meters_per_point(height)) <= 0.0;
+            let around = gestures
+                .pointer
+                .filter(|_| free && flat)
+                .and_then(|at| shown.hit(shown.ray(at, size), ground))
+                .filter(|&at| math::length(math::between(shown.target, at)) < shown.distance);
+            camera.turn(angle, around);
         }
         if let (Some(factor), false, false) = (gestures.zoom, still, eyes) {
             // Toward the land under the pointer, as web maps zoom; held on its target, toward
@@ -1412,6 +1429,43 @@ mod tests {
         assert!(touched);
         assert_eq!(view.camera.unwrap(), before);
         assert_eq!(shown, before);
+    }
+
+    #[test]
+    fn two_fingers_turn_the_view_around_the_land_under_them() {
+        let turn = Gestures {
+            turn: Some(0.3),
+            pointer: Some([500.0, 700.0]),
+            ..Gestures::default()
+        };
+        let under = |camera: &OrbitCamera| {
+            let ray = camera.ray([500.0, 700.0], [1600.0, 1000.0]);
+            camera.hit(ray, |_| 100.0).unwrap()
+        };
+        let mut view = tilted();
+        let before = view.camera.unwrap();
+        let (touched, _) = frame(&mut view, 0.0, Viewpoint::Free, turn);
+        let after = view.camera.unwrap();
+        assert!(touched);
+        // The land goes clockwise: the camera looks further counterclockwise
+        assert!((after.yaw - (std::f32::consts::TAU - 0.3)).abs() < 1e-4);
+        assert_eq!(
+            (after.pitch, after.distance),
+            (before.pitch, before.distance)
+        );
+        let (was, is) = (under(&before), under(&after));
+        assert!(math::length(math::between(was, is)) < 1.0, "{was:?} {is:?}");
+        assert_ne!(world(&view, &after), world(&tilted(), &before));
+        // Held on its target, around it
+        let mut view = tilted();
+        frame(&mut view, 0.0, HELD, turn);
+        let after = view.camera.unwrap();
+        assert_ne!(after.yaw, before.yaw);
+        assert_eq!(world(&view, &after), world(&tilted(), &before));
+        // Someone's eyes stay where they are
+        let mut view = tilted();
+        frame(&mut view, 0.0, EYES, turn);
+        assert_eq!(view.camera.unwrap(), before);
     }
 
     #[test]
