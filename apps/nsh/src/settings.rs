@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use dronerefly_flight_display::Units;
 use dronerefly_flight_display::sticks::StickMode;
 use dronerefly_library::Sort;
+use dronerefly_model::LogKind;
 use nsh_core::platform::Appearance;
 use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
@@ -35,6 +36,17 @@ impl Default for Order {
     fn default() -> Order {
         Order((Sort::Start, true))
     }
+}
+
+/// What the user made of the columns of the frames
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Columns {
+    /// Those picked, in their order, by the ids of their channels: for the rows of each stream, and
+    /// under no name for the rows of any rate
+    pub picked: BTreeMap<String, Vec<String>>,
+    /// Those made wider or narrower, in points
+    pub widths: BTreeMap<String, u16>,
 }
 
 const NAME: &str = "settings";
@@ -116,6 +128,8 @@ struct Kept {
     list_width: ListWidth,
     #[serde(deserialize_with = "read_or_none")]
     order: Order,
+    #[serde(deserialize_with = "read_or_none")]
+    columns: BTreeMap<LogKind, Columns>,
     no_images: bool,
     silent: bool,
 }
@@ -149,6 +163,8 @@ pub struct Settings {
     pub list_width: Signal<ListWidth>,
     /// The sort of the list
     pub order: Signal<Order>,
+    /// The columns of the frames, for each kind of flight
+    pub columns: Signal<BTreeMap<LogKind, Columns>>,
     /// The images of the logs are left out of the files exported
     pub no_images: Signal<bool>,
     /// The app makes no sound
@@ -172,6 +188,7 @@ impl Default for Settings {
             timeline: signal(kept.timeline),
             list_width: signal(kept.list_width),
             order: signal(kept.order),
+            columns: signal(kept.columns),
             no_images: signal(kept.no_images),
             silent: signal(kept.silent),
         }
@@ -212,6 +229,7 @@ pub fn keep() {
         timeline,
         list_width,
         order,
+        columns,
         no_images,
         silent,
     } = settings();
@@ -237,6 +255,7 @@ pub fn keep() {
             timeline: timeline.get(),
             list_width: list_width.get(),
             order: order.get(),
+            columns: columns.get(),
             no_images: no_images.get(),
             silent: silent.get(),
         };

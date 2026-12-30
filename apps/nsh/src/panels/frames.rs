@@ -1,8 +1,10 @@
 //! The log as a table: a row per step of time, or per record of one stream, and a column per
-//! channel picked. The row at the playhead is lit; a press on one goes to its time.
+//! channel picked, which are pulled wider or moved by their titles. The row at the playhead is lit;
+//! a press on one goes to its time.
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use dronerefly_flight_display::table::{
     default_columns, fpv_columns, group, has_values, header, lowest_cells, rate, raw, stream_label,
@@ -10,15 +12,18 @@ use dronerefly_flight_display::table::{
 };
 use dronerefly_model::alerts::{self, Alert};
 use dronerefly_model::table::{KeptRows, Rows, Table};
-use dronerefly_model::{Channel, Flight, LogKind};
-use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
+use dronerefly_model::{BatteryChannel, Channel, Flight, LogKind};
+use nsh_base::data_table::ColumnFixed;
+use nsh_base::{
+    DataTable, DataTableAlign, DataTableApi, DataTableCell, DataTableClasses, DataTableColumn,
+    DataTableColumnMove, DataTableEvent, DataTablePress, DataTableSelection, data_table,
+};
 use nsh_core::prelude::*;
 
-use super::segment;
-use crate::look::{self, Clicked, ERROR, INK, WARNING, line, small};
+use crate::look::{self, ERROR, INK, WARNING, mono, small};
 use crate::menu::{Row, menu};
 use crate::player::Player;
-use crate::settings::units;
+use crate::settings::{Columns, settings, units};
 
 const HEADER: f32 = 26.0;
 const ROW: f32 = 22.0;
@@ -26,16 +31,22 @@ const TIME: f32 = 88.0;
 const LEAST: f32 = 88.0;
 const MOST: f32 = 190.0;
 const PAD: f32 = 10.0;
-const FONT: &str = "12px 'Geist Mono', monospace";
-/// Points for a character of the values, about
-const CHARACTER: f32 = 7.2;
+/// How far a column can be pulled
+const NARROWEST: f32 = 48.0;
+const WIDEST: f32 = 600.0;
+/// The column of the times, which is no channel
+const TIME_KEY: &str = "time";
 
+#[derive(Clone, Copy)]
 pub struct Frames {
     rows: Signal<Rows>,
-    /// The columns picked, in their order; the usual ones until then
-    picked: Signal<Option<Vec<Channel>>>,
+    kind: LogKind,
+    /// The name the columns of these rows are kept under
+    of: Memo<String>,
     kept: Memo<KeptRows>,
     columns: Memo<Vec<Channel>>,
+    /// Changes when the usual columns are back, with their widths
+    reset: Signal<u32>,
 }
 
 fn usual(flight: &Flight) -> Vec<Channel> {
@@ -45,29 +56,38 @@ fn usual(flight: &Flight) -> Vec<Channel> {
     }
 }
 
+/// No name for the rows of any rate, which have the same columns
+fn name_of(rows: &Rows) -> &str {
+    match rows {
+        Rows::Rate(_) => "",
+        Rows::Stream(name) => name,
+    }
+}
+
 fn width(channel: Channel) -> f32 {
     let name = header(channel, units()).chars().count() as f32;
     (name * 7.0 + 2.0 * PAD).clamp(LEAST, MOST)
 }
 
-/// As much of a text as a width has room for
-fn cut(text: String, width: f32) -> String {
-    let most = ((width - 2.0 * PAD) / CHARACTER).max(1.0) as usize;
-    if text.chars().count() <= most {
-        return text;
-    }
-    text.chars().take(most - 1).chain(['…']).collect()
-}
-
 impl Frames {
     pub fn new(player: &Rc<Player>) -> Frames {
-        let (rows, picked) = (signal(Rows::default()), signal(None::<Vec<Channel>>));
+        let rows = signal(Rows::default());
+        let kind = LogKind::of(&player.flight.meta);
         let flight = player.flight.clone();
         let kept = computed(move || Table::new(&flight, &rows.get()).keep());
         let flight = player.flight.clone();
+        let of = computed(move || {
+            kept.with(|kept| name_of(Table::again(&flight, kept).rows()).to_owned())
+        });
+        let flight = player.flight.clone();
         let columns = computed(move || {
             let table = kept.with(|kept| Table::again(&flight, kept));
-            let mut columns = picked.get().unwrap_or_else(|| usual(&flight));
+            let picked = settings().columns.with(|kinds| {
+                let picked = kinds.get(&kind)?.picked.get(name_of(table.rows()))?;
+                let channels = picked.iter().filter_map(|id| flight.channel(id));
+                Some(channels.collect::<Vec<_>>())
+            });
+            let mut columns = picked.unwrap_or_else(|| usual(&flight));
             columns.retain(|channel| table.has(*channel));
             // A stream may have none of them
             if columns.is_empty() && matches!(table.rows(), Rows::Stream(_)) {
@@ -77,14 +97,16 @@ impl Frames {
         });
         Frames {
             rows,
-            picked,
+            kind,
+            of,
             kept,
             columns,
+            reset: signal(0),
         }
     }
 
     pub fn menus(&self, player: &Rc<Player>) -> Vec<View> {
-        let (rows, picked, kept, columns) = (self.rows, self.picked, self.kept, self.columns);
+        let (rows, kind, kept, columns) = (self.rows, self.kind, self.kept, self.columns);
         let flight = player.flight.clone();
         let named = move |rows: &Rows| match rows {
             Rows::Rate(hz) => format!("{hz:.0} Hz"),
@@ -118,7 +140,7 @@ impl Frames {
             }
             list
         });
-        let flight = player.flight.clone();
+        let (flight, of, reset) = (player.flight.clone(), self.of, self.reset);
         let of_columns = menu(
             || "Columns".to_owned(),
             "Columns",
@@ -134,9 +156,15 @@ impl Frames {
                 });
                 all.sort();
                 let mut list = Vec::new();
-                if picked.with(Option::is_some) {
+                let is_own = settings().columns.with(|kinds| kinds.contains_key(&kind));
+                if is_own {
                     list.push(Row::choice("The usual columns", false, move || {
-                        picked.set(None)
+                        batch(|| {
+                            settings().columns.update(|kinds| {
+                                kinds.remove(&kind);
+                            });
+                            reset.update(|times| *times += 1);
+                        });
                     }));
                 }
                 let mut last = None;
@@ -148,12 +176,18 @@ impl Frames {
                     let on = shown.contains(&channel);
                     let shown = shown.clone();
                     list.push(Row::choice(channel.label(), on, move || {
-                        let mut columns = shown.clone();
-                        match on {
-                            true => columns.retain(|other| *other != channel),
-                            false => columns.push(channel),
-                        }
-                        picked.set(Some(columns));
+                        change(kind, |columns| {
+                            let shown = || shown.iter().map(|c| c.id().to_string()).collect();
+                            let picked = columns
+                                .picked
+                                .entry(of.get_untracked())
+                                .or_insert_with(shown);
+                            let id = channel.id().to_string();
+                            picked.retain(|other| *other != id);
+                            if !on {
+                                picked.push(id);
+                            }
+                        });
                     }));
                 }
                 list
@@ -169,11 +203,20 @@ impl Frames {
         vec![of_rows, of_columns, view().flex_none().child(count)]
     }
 
-    pub fn panel(&self, player: &Rc<Player>) -> Scroll {
-        let (kept, columns) = (self.kept, self.columns);
+    pub fn panel(&self, player: &Rc<Player>) -> View {
+        let (frames, player) = (*self, player.clone());
+        let table = dynamic(move || {
+            frames.reset.get();
+            frames.table(&player)
+        });
+        view().flex_1().min_h(px(0.0)).child(table)
+    }
+
+    fn table(self, player: &Rc<Player>) -> AnyElement {
+        let (of, kept, columns, kind) = (self.of, self.kept, self.columns, self.kind);
         let playhead = player.playhead;
         let current = computed(move || kept.with(|kept| kept.row_at(playhead.get() + 1e-6)));
-        let rows = element_ref();
+        let table = component_ref::<DataTable>();
         // The row just pressed is in sight: the others stay where they are
         let pressed = Rc::new(Cell::new(None::<usize>));
         let own = pressed.clone();
@@ -183,138 +226,222 @@ impl Frames {
             let Some(row) = current.get().filter(|_| height.get() > 0.0) else {
                 return;
             };
-            if own.take() != Some(row) {
-                rows.scroll_to_index(row as u32, percentage(0.5), px(0.0), false);
+            if own.take() == Some(row) {
+                return;
+            }
+            if let Some(table) = table.api::<DataTableApi>() {
+                let y = (row as f32 + 0.5) * ROW - height.get_untracked() / 2.0;
+                let x = table.scroll_offset().x;
+                table.scroll_to_offset(point(x, px(y.max(0.0))), None);
             }
         });
-        let whole = computed(move || TIME + columns.get().iter().map(|c| width(*c)).sum::<f32>());
-        let names = dynamic(move || {
-            let columns = columns.get();
-            let name = |name: String, wide: f32| {
-                small(name)
-                    .w(px(wide))
-                    .flex_none()
-                    .px(px(PAD))
-                    .font_weight(FontWeight::MEDIUM)
-            };
-            let time = name("Time".to_owned(), TIME);
-            let others = columns
-                .iter()
-                .map(|c| name(header(*c, units()), width(*c)).text_right());
-            std::iter::once(time).chain(others).collect::<Vec<_>>()
-        });
-        let player = player.clone();
-        let list = list(
-            move || kept.with(|kept| kept.len()),
-            move |at: Position| {
-                let (flight, player, pressed) =
-                    (player.flight.clone(), player.clone(), pressed.clone());
-                view()
-                    .h(px(ROW))
-                    .w_full()
-                    .hover(|s| s.bg(look::hover()))
-                    .style_when(
-                        move || current.get() == Some(at.index()),
-                        |s| s.bg(look::picked()),
-                    )
-                    .on_click(move || {
-                        let row = at.index();
-                        let t = kept.with(|kept| kept.times().get(row).copied());
-                        if let Some(t) = t {
-                            pressed.set((current.get_untracked() != Some(row)).then_some(row));
-                            player.go(t);
-                        }
-                    })
-                    .child(
-                        canvas(move || {
-                            let row = at.index();
-                            kept.with(|kept| {
-                                let table = Table::again(&flight, kept);
-                                columns.with(|columns| cells(&flight, &table, columns, row))
-                            })
-                        })
-                        .size_full(),
-                    )
-            },
-        )
-        .element_ref(&rows)
-        .on_layout(move |b: &Bounds<Points>| height.set(b.size.height.0))
-        .flex_1();
-        scroll().horizontal().flex_1().child(
-            view()
-                .h_full()
-                .w(move || px(whole.get()))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .flex_none()
-                        .h(px(HEADER))
-                        .border_b_1()
-                        .border_color(line())
-                        .child(names),
-                )
-                .child(list),
-        )
+        let (flight, player) = (player.flight.clone(), player.clone());
+        let named = player.flight.clone();
+        data_table()
+            .columns(move || {
+                let mut time = column(TIME_KEY.into(), "Time".into(), TIME);
+                time.fixed = ColumnFixed::Left;
+                time.resizable = Some(false);
+                time.movable = Some(false);
+                // Those pulled are followed by the table itself: given back, they would stop the pull
+                let widths = settings().columns.with_untracked(|kinds| {
+                    let kind = kinds.get(&kind);
+                    kind.map(|kind| kind.widths.clone()).unwrap_or_default()
+                });
+                let others = columns.with(|columns| {
+                    let others = columns.iter().map(|&channel| {
+                        let id = channel.id();
+                        let wide = widths.get(&*id).map_or(width(channel), |w| f32::from(*w));
+                        let title = header(channel, units());
+                        let mut column = column(id.to_string().into(), title.into(), wide);
+                        column.align = DataTableAlign::End;
+                        column
+                    });
+                    others.collect::<Vec<_>>()
+                });
+                std::iter::once(time).chain(others).collect::<Vec<_>>()
+            })
+            .row_count(move || Some(kept.with(|kept| kept.len()) as u32))
+            .row_height(px(ROW))
+            .header_height(Some(px(HEADER)))
+            .column_selectable(false)
+            .selection(move || {
+                let mut selection = DataTableSelection::default();
+                selection.row = current.get().map(|row| row as u32);
+                Some(selection)
+            })
+            .bounces(false)
+            .accessibility_label("Frames")
+            .classes(classes())
+            .render_cell(move |cell: &DataTableCell| {
+                let (flight, row) = (flight.clone(), cell.row as usize);
+                match named.channel(&cell.key) {
+                    Some(channel) => value_of(flight, kept, columns, channel, row),
+                    None => time_of(kept, row),
+                }
+            })
+            .on_row_press(move |press: &DataTablePress| {
+                let row = press.row as usize;
+                if let Some(t) = kept.with_untracked(|kept| kept.times().get(row).copied()) {
+                    pressed.set((current.get_untracked() != Some(row)).then_some(row));
+                    player.go(t);
+                }
+                // The keys stay those of the player
+                if let Some(table) = table.api::<DataTableApi>() {
+                    table.blur();
+                }
+            })
+            .on_column_resize(move |event: &DataTableEvent| {
+                if let DataTableEvent::ColumnResize(key, wide) = event {
+                    let (key, wide) = (key.to_string(), wide.0.round() as u16);
+                    change(kind, |columns| {
+                        columns.widths.insert(key, wide);
+                    });
+                }
+            })
+            .on_column_move(move |moved: &DataTableColumnMove| {
+                let order = moved.order.iter().map(ToString::to_string);
+                let order = order.filter(|key| key != TIME_KEY).collect();
+                change(kind, |columns| {
+                    let picked = columns.picked.entry(of.get_untracked()).or_default();
+                    *picked = reordered(picked, order);
+                });
+            })
+            .on_scroll(move |event: &DataTableEvent| {
+                if let DataTableEvent::Scroll(_, _, room) = event {
+                    height.set(room.height.0);
+                }
+            })
+            .component_ref(&table)
+            .flex_1()
+            .into_element()
     }
 }
 
-fn cells(flight: &Flight, table: &Table, columns: &[Channel], row: usize) -> Painter {
-    let middle = ROW / 2.0;
-    let Some(&t) = table.times().get(row) else {
-        return Painter::new();
+fn column(key: SharedString, title: SharedString, wide: f32) -> DataTableColumn {
+    let mut column = DataTableColumn::default();
+    column.key = key;
+    column.title = Some(title);
+    column.width = Some(px(wide));
+    column.min_width = Some(px(NARROWEST));
+    column.max_width = Some(px(WIDEST));
+    column
+}
+
+fn classes() -> DataTableClasses {
+    let mut classes = DataTableClasses::default();
+    let mut set = |part: fn(&mut DataTableClasses) -> &mut Option<SharedString>,
+                   class: &'static str| {
+        *part(&mut classes) = Some(class.into());
     };
-    let mut p = Painter::new()
-        .font(FONT)
-        .text_baseline(CanvasTextBaseline::Middle)
-        .fill_color(color(look::ink_3()))
-        .fill_text(&time(t), PAD, middle)
-        .text_align(CanvasTextAlign::Right);
-    let lowest = lowest_cells(table, columns, row);
-    let mut right = TIME;
-    for &channel in columns {
-        let wide = width(channel);
-        right += wide;
-        let alert = alerts::alert(flight, channel, t, raw(table, channel, row));
-        let ink = match alert {
-            Some(Alert::Danger) => color(ERROR),
-            Some(Alert::Caution) => color(WARNING),
-            None => color(INK),
-        };
-        if alert.is_some() {
-            p = p.fill_color(ink.opacity(0.16)).fill_rect(
-                right - wide + 1.0,
-                2.0,
-                wide - 2.0,
-                ROW - 4.0,
-            );
-        }
-        // Fainter when it is worked out between two records
-        let ink = match (table.computed(channel, row), alert) {
-            (true, Some(_)) => ink.opacity(0.6),
-            (true, None) => color(look::ink_3()),
-            _ => ink,
-        };
-        let Some(read) = value(table, channel, row, units()) else {
-            p = p
-                .fill_color(color(look::ink_3()))
-                .fill_text("–", right - PAD, middle);
-            continue;
-        };
-        let read = cut(read, wide);
-        p = p.fill_color(ink).fill_text(&read, right - PAD, middle);
-        // Which cell of its battery lags
-        if lowest.contains(&channel) {
-            let long = read.chars().count() as f32 * CHARACTER;
-            p = p.stroke_color(ink.opacity(0.7)).line_width(1.0);
-            p = segment(
-                p,
-                [right - PAD - long, middle + 7.5],
-                [right - PAD, middle + 7.5],
-            );
-        }
-    }
-    p
+    set(
+        |c| &mut c.header,
+        "border-b border-black/10 dark:border-white/[0.09]",
+    );
+    set(
+        |c| &mut c.header_cell,
+        "px-[10px] text-[12px] font-medium text-[#16181d]/[0.78] dark:text-[#eceef1]/[0.72]",
+    );
+    set(|c| &mut c.header_cell_dragging, "opacity-50");
+    set(|c| &mut c.resize_handle, "bg-black/10 dark:bg-white/[0.09]");
+    set(|c| &mut c.move_indicator, "bg-[#2f8cff]");
+    set(|c| &mut c.fixed_edge, "bg-black/10 dark:bg-white/[0.09]");
+    set(|c| &mut c.row, "cursor-pointer");
+    set(|c| &mut c.row_hover, "bg-black/[0.04] dark:bg-white/[0.05]");
+    set(|c| &mut c.row_selected, "bg-[#2f8cff]/[0.16]");
+    classes
+}
+
+/// Changes the columns of a kind of flight, which are kept
+fn change(kind: LogKind, with: impl FnOnce(&mut Columns)) {
+    settings()
+        .columns
+        .update(|kinds| with(kinds.entry(kind).or_default()));
+}
+
+/// The columns picked, once those that show are in another order: the others, which this flight
+/// doesn't have, keep their places
+fn reordered(before: &[String], order: Vec<String>) -> Vec<String> {
+    let mut left = order.clone().into_iter();
+    let moved = before.iter().filter_map(|id| match order.contains(id) {
+        true => left.next(),
+        false => Some(id.clone()),
+    });
+    let mut moved: Vec<String> = moved.collect();
+    moved.extend(left);
+    moved
+}
+
+fn time_of(kept: Memo<KeptRows>, row: usize) -> View {
+    let at = move || kept.with(|kept| kept.times().get(row).map(|t| time(*t)));
+    let at = move || SharedString::from(at().unwrap_or_default());
+    view().px(px(PAD)).child(mono(at).text_color(look::ink_3()))
+}
+
+/// What is told of a value beside it
+#[derive(Clone, PartialEq)]
+struct Told {
+    value: Option<String>,
+    alert: Option<Alert>,
+    /// Worked out between two records
+    is_computed: bool,
+    /// The cell of its battery that lags
+    is_lowest: bool,
+}
+
+fn value_of(
+    flight: Arc<Flight>,
+    kept: Memo<KeptRows>,
+    columns: Memo<Vec<Channel>>,
+    channel: Channel,
+    row: usize,
+) -> View {
+    let told = computed(move || {
+        kept.with(|kept| {
+            let table = Table::again(&flight, kept);
+            // The rows may be others already, fewer
+            let t = table.times().get(row).copied();
+            let is_cell = matches!(channel, Channel::Battery(_, BatteryChannel::CellVoltage(_)));
+            Told {
+                value: t.and_then(|_| value(&table, channel, row, units())),
+                alert: t
+                    .and_then(|t| alerts::alert(&flight, channel, t, raw(&table, channel, row))),
+                is_computed: t.is_some() && table.computed(channel, row),
+                is_lowest: is_cell
+                    && t.is_some()
+                    && columns.with(|all| lowest_cells(&table, all, row).contains(&channel)),
+            }
+        })
+    });
+    let ink = move || {
+        told.with(|told| {
+            let alert = told.alert.as_ref().map(|alert| match alert {
+                Alert::Danger => ERROR,
+                Alert::Caution => WARNING,
+            });
+            match alert {
+                Some(ink) if told.is_computed => ink.opacity(0.6),
+                Some(ink) => ink,
+                None if told.is_computed || told.value.is_none() => look::ink_3(),
+                None => INK,
+            }
+        })
+    };
+    let read = move || told.with(|told| told.value.clone().unwrap_or("–".to_owned()));
+    let wash = move |alert: Alert| move || told.with(|told| told.alert == Some(alert));
+    view()
+        .h_full()
+        .justify_center()
+        .items_end()
+        .px(px(PAD))
+        .style_when(wash(Alert::Danger), |s| s.bg(ERROR.opacity(0.16)))
+        .style_when(wash(Alert::Caution), |s| s.bg(WARNING.opacity(0.16)))
+        .child(
+            mono(move || SharedString::from(read()))
+                .max_w_full()
+                .text_color(ink)
+                .style_when(move || told.with(|told| told.is_lowest), |s| s.underline()),
+        )
 }
 
 #[cfg(test)]
@@ -322,8 +449,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_long_state_is_cut_to_its_column() {
-        assert_eq!(cut("P-GPS".to_owned(), 88.0), "P-GPS");
-        assert_eq!(cut("Automatic landing".to_owned(), 88.0), "Automati…");
+    fn a_column_moved_leaves_those_the_flight_lacks_in_place() {
+        let ids = |ids: &[&str]| ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let moved = reordered(&ids(&["a", "x", "b", "c"]), ids(&["c", "a", "b"]));
+        assert_eq!(moved, ids(&["c", "x", "a", "b"]));
+        // None was picked yet
+        assert_eq!(reordered(&[], ids(&["b", "a"])), ids(&["b", "a"]));
     }
 }

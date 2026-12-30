@@ -1930,6 +1930,62 @@ mod tests {
     }
 
     #[test]
+    fn the_columns_of_the_frames_are_pulled_and_moved_for_good() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        app.press("label:Front Range foothills").unwrap();
+        app.wait_for("Flight states").unwrap();
+        app.press("label:Data").unwrap();
+        app.wait_for("id:frames >> text:Time").unwrap();
+        let left = |app: &Headless, name: &str| {
+            let title = format!("id:frames >> text:{name}");
+            app.screen()
+                .layout(&title)
+                .unwrap()
+                .unwrap()
+                .bounds
+                .origin
+                .x
+                .0
+        };
+        let (sats, height) = (left(&app, "Sats"), left(&app, "Height (m)"));
+        assert!(sats < height);
+        // What comes after it goes along
+        let by = |x: f32| point(px(x), px(0.0));
+        app.drag(
+            "id:resize:gnss_satellites",
+            by(60.0),
+            DragOptions::default(),
+        )
+        .unwrap();
+        let now = left(&app, "Height (m)");
+        assert!((now - height - 60.0).abs() < 2.0, "{height} {now}");
+        // By its title, over the next one
+        app.drag("id:frames >> text:Sats", by(140.0), DragOptions::default())
+            .unwrap();
+        assert!(left(&app, "Sats") > left(&app, "Height (m)"));
+        let sats = left(&app, "Sats");
+        drop(app);
+
+        let mut app = start(Some(data.path()));
+        app.wait_for("id:tab").unwrap();
+        app.press("label:Data").unwrap();
+        app.wait_for("id:frames >> text:Time").unwrap();
+        assert!((left(&app, "Sats") - sats).abs() < 2.0);
+        // The keys stay those of the player, once a row was pressed
+        app.press("id:frames >> text:0:00.5").unwrap();
+        app.press_key("space").unwrap();
+        app.wait_for("label:Pause").unwrap();
+        app.press_key("space").unwrap();
+        // The usual ones again
+        app.press("id:frames >> label:Columns").unwrap();
+        app.press("The usual columns").unwrap();
+        app.settle();
+        assert!((left(&app, "Height (m)") - height).abs() < 2.0);
+    }
+
+    #[test]
     fn the_keys_are_told_and_export_what_is_at_hand() {
         let mut app = open();
         app.press_key("mod+/").unwrap();
