@@ -42,7 +42,7 @@ const FOLD: f32 = 26.0;
 const GRIP: f32 = 7.0;
 
 /// `1×`, `0.25×`
-fn speed_text(speed: f64) -> String {
+pub fn speed_text(speed: f64) -> String {
     format!("{speed}×")
 }
 

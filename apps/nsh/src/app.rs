@@ -10,9 +10,9 @@ use std::time::Duration;
 use dronerefly_library::{Edit, Fields, FlightRow, FlightState};
 use dronerefly_model::Flight;
 use dronerefly_session::Direction;
-use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
+use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes, WindowMode};
 use nsh_core::element::create_root;
-use nsh_core::element::desktop::{title_bar, window as app_window};
+use nsh_core::element::desktop::{title_bar, window as app_window, window_state};
 use nsh_core::prelude::*;
 
 use crate::acts::{self, Acts, Asked};
@@ -33,9 +33,10 @@ use crate::notices::{More, Says};
 use crate::opening::{self, Opening};
 use crate::preferences::{self, Page};
 use crate::reorder::{self, Reorder};
-use crate::selection::{Selection, chosen};
+use crate::selection::{Chosen, Selection, chosen};
 use crate::settings;
 use crate::shelf::{Change, Shelf};
+use crate::shortcuts::{self, mac};
 use crate::slide::slide;
 use crate::sounds::{self, Tone};
 use crate::start::start;
@@ -379,6 +380,29 @@ impl Tabs {
         }
     }
 
+    pub fn close_shown(self: &Rc<Self>) {
+        if let Some(id) = self.shown.get_untracked() {
+            self.close_tab(id);
+        }
+    }
+
+    /// The flights selected in the list, else the one shown
+    pub fn at_hand(&self, chosen: Chosen) -> Vec<Rc<Entry>> {
+        let chosen = chosen.get_untracked();
+        match self.current() {
+            Some(tab) if chosen.is_empty() => vec![tab.entry.clone()],
+            _ => chosen,
+        }
+    }
+
+    /// The flight shown, followed
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn shown_now(&self) -> Option<Rc<Opened>> {
+        let id = self.shown.get()?;
+        self.open
+            .with(|open| open.iter().find(|tab| tab.entry.id == id).cloned())
+    }
+
     fn current(&self) -> Option<Rc<Opened>> {
         let id = self.shown.get_untracked()?;
         self.open
@@ -440,9 +464,13 @@ pub fn App() -> impl IntoElement {
     libraries::start(&tabs);
     #[cfg(target_arch = "wasm32")]
     tabs.shelf.open_in_memory();
+    #[cfg(not(target_arch = "wasm32"))]
+    shortcuts::menus(&tabs, chosen(&tabs));
     app_window()
         .id("main")
         .title("DroneRefly")
+        // Where the user left it
+        .restore_bounds(true)
         .attributes(attributes())
         .content(move || content(&tabs))
 }
@@ -521,7 +549,8 @@ fn keys(tabs: &Rc<Tabs>) {
     };
     let set = tabs.clone();
     on_key("mod+,", move |_| preferences::open(&set, Page::General));
-    let (picked, chosen) = (tabs.clone(), chosen(tabs));
+    let chosen = chosen(tabs);
+    let picked = tabs.clone();
     on_key("enter", move |_| {
         if picked.dialogs.is_open() {
             return;
@@ -559,9 +588,12 @@ fn keys(tabs: &Rc<Tabs>) {
     });
     on("0", |tabs| tabs.show(None));
     on("mod+b", |tabs| tabs.list.update(|shown| *shown = !*shown));
-    on("w", |tabs| {
-        if let Some(id) = tabs.shown.get_untracked() {
-            tabs.close_tab(id);
+    on("w", Tabs::close_shown);
+    on("mod+/", shortcuts::show);
+    let exported = tabs.clone();
+    on_key("mod+e", move |_| {
+        if !exported.dialogs.is_open() {
+            export::ask(&exported, exported.at_hand(chosen));
         }
     });
     for index in 0..9 {
@@ -587,18 +619,6 @@ pub const MOD_O: &str = if cfg!(target_os = "macos") {
     "Ctrl+O"
 };
 
-/// The keys of the settings
-fn settings_keys() -> &'static str {
-    #[cfg(not(target_arch = "wasm32"))]
-    let mac = cfg!(target_os = "macos");
-    // The browser may run on any system
-    #[cfg(target_arch = "wasm32")]
-    let mac = web_sys::window()
-        .and_then(|window| window.navigator().platform().ok())
-        .is_some_and(|platform| platform.starts_with("Mac"));
-    if mac { "⌘," } else { "Ctrl+," }
-}
-
 /// The menu of the library: the others, and the settings
 pub fn library_rows(tabs: &Rc<Tabs>) -> Vec<Row> {
     #[cfg(not(target_arch = "wasm32"))]
@@ -618,17 +638,26 @@ pub fn library_rows(tabs: &Rc<Tabs>) -> Vec<Row> {
     rows.push(Row::act(
         icons::SETTINGS,
         "Settings",
-        settings_keys(),
+        if mac() { "⌘," } else { "Ctrl+," },
         move || {
             preferences::open(&set, Page::General);
         },
+    ));
+    let told = tabs.clone();
+    rows.push(Row::act(
+        icons::KEYBOARD,
+        "Keyboard shortcuts",
+        if mac() { "⌘/" } else { "Ctrl+/" },
+        move || shortcuts::show(&told),
     ));
     rows
 }
 
 /// The bar of the window, left free: the library is named over its flights, and the tabs are over
-/// what they show
+/// what they show. In full screen it goes, but while a Mac shows the buttons of the window, with
+/// the pointer at the top: it is then under them, over the rest.
 fn bar() -> View {
+    let is_full = || window_state().is_some_and(|window| window.mode == WindowMode::FullScreen);
     view()
         .flex_row()
         .items_center()
@@ -641,6 +670,13 @@ fn bar() -> View {
         .pl(move || px(title_bar().left.0.max(12.0)))
         .pr(move || px(title_bar().right.0))
         .window_drag(true)
+        .style_when(is_full, |s| {
+            s.absolute().top_0().left_0().right_0().z_index(1)
+        })
+        .style_when(
+            move || is_full() && title_bar().left.0 <= 0.0,
+            |s| s.hidden(),
+        )
         // The system's buttons are there on a Mac
         .children((!cfg!(target_os = "macos")).then(brand))
         .child(view().flex_1())
@@ -1709,6 +1745,28 @@ mod tests {
         app.press_key("escape").unwrap();
         app.wait_for_gone("role:dialog[Settings]", WAIT).unwrap();
         app.wait_for("2 flights added").unwrap();
+    }
+
+    #[test]
+    fn the_keys_are_told_and_export_what_is_at_hand() {
+        let mut app = open();
+        app.press_key("mod+/").unwrap();
+        app.wait_for("role:dialog[Keyboard shortcuts] >> text:Play or pause")
+            .unwrap();
+        // Not under it
+        app.press_key("mod+e").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("role:dialog[Keyboard shortcuts]", WAIT)
+            .unwrap();
+        assert_eq!(app.screen().count("role:dialog"), Ok(0));
+        app.press_key("mod+e").unwrap();
+        app.wait_for("role:dialog[Export Front Range foothills]")
+            .unwrap();
+        app.press_key("escape").unwrap();
+        // What is known of the flight can be copied, not what it is about
+        let is_copied = |of: &str| app.screen().in_selectable_view(of);
+        assert_eq!(is_copied("id:info >> text:2.00 km"), Ok(true));
+        assert_eq!(is_copied("id:info >> text:Air time"), Ok(false));
     }
 
     #[test]

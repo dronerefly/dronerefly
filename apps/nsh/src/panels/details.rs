@@ -33,7 +33,7 @@ pub fn details(player: &Rc<Player>, part: Part, written: &Written) -> Scroll {
         let shown = details_of(of.channels(), units(), hides_serials(), part);
         untracked(|| view().children(shown.sections.into_iter().map(|of| section(of, &own))))
     });
-    scroll().flex_1().child(
+    scroll().fading_edge_length(look::fade).flex_1().child(
         view()
             .test_id("info")
             .child(tiles)
@@ -53,7 +53,7 @@ fn tiles(player: &Rc<Player>, part: Part) -> Option<View> {
                 .py(px(9.0))
                 .gap(px(2.0))
                 .when(index > 0, |v| v.border_l_1().border_color(line()))
-                .child(figure(value.clone(), 15.0))
+                .child(figure(value.clone(), 15.0).selectable(true))
                 .child(small(*name))
         });
         view()
@@ -133,7 +133,13 @@ fn section(section: Section, written: &Written) -> View {
                     .gap(px(12.0))
                     .py(px(5.0))
                     .child(text(name).flex_none().text_color(look::ink_2()))
-                    .child(text(value).flex_shrink_1().text_right().text_color(ink)),
+                    .child(
+                        text(value)
+                            .selectable(true)
+                            .flex_shrink_1()
+                            .text_right()
+                            .text_color(ink),
+                    ),
             )
         });
     titled(sign, section.title, None)

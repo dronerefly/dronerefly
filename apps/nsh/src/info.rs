@@ -702,7 +702,11 @@ fn fact(name: &'static str, value: impl IntoElement) -> View {
 }
 
 fn known(value: String) -> Text {
-    text(value).flex_1().text_right().number_of_lines(1u32)
+    text(value)
+        .selectable(true)
+        .flex_1()
+        .text_right()
+        .number_of_lines(1u32)
 }
 
 /// An aircraft or a battery, whose name a press changes for all its flights

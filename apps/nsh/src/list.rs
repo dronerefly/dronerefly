@@ -462,6 +462,7 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
         .on_scroll(move |event: &ScrollEvent| moved.set(event.offset.y))
         .element_ref(&list)
         .estimated_item_size(px(52.0))
+        .fading_edge_length(look::fade)
         .flex_1()
         .style_when(empty, |s| s.hidden())
     });

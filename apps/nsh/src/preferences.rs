@@ -205,7 +205,7 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
         .child(nav)
         .child(
             view().flex_1().min_w(px(0.0)).child(bar).child(
-                scroll().flex_1().child(
+                scroll().fading_edge_length(look::fade).flex_1().child(
                     view()
                         .px(px(24.0))
                         .pt(px(4.0))

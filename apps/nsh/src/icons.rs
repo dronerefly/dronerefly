@@ -33,6 +33,8 @@ pub const GIMBAL: &str = "M8 2v12M6 2h4M6 14h4M6.500 6h3M6.500 10h3";
 pub const GRIP: &str = "M6 4v.01M10 4v.01M6 8v.01M10 8v.01M6 12v.01M10 12v.01";
 pub const INFO: &str = "M8 2.2a5.8 5.8 0 1 0 0 11.6a5.8 5.8 0 0 0 0-11.6M8 7.4v3.4M8 5.1v.01";
 pub const KEY: &str = "M10.500 9a3.500 3.500 0 1 0-3.300-2.300L2.500 11.400v2.100h2.300v-1.700h1.700v-1.700l1.300-1.300A3.500 3.500 0 0 0 10.500 9M11.400 4.700v.01";
+pub const KEYBOARD: &str =
+    "M2 4.500h12v7h-12ZM4.500 7v.01M7 7v.01M9.500 7v.01M11.800 7v.01M5.500 9.500h5";
 pub const LANDING: &str = "M8 3v7.5M5 7.5l3 3l3-3M3.5 13.5h9";
 #[cfg(not(target_arch = "wasm32"))]
 pub const LIBRARY: &str = "M2 8.670h12v4.670h-12ZM2 8.670 4.670 2.670h6.670L14 8.670M4.670 11h.01";

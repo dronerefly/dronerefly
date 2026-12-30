@@ -41,6 +41,7 @@ mod reorder;
 mod selection;
 mod settings;
 mod shelf;
+mod shortcuts;
 mod slide;
 mod sounds;
 mod start;

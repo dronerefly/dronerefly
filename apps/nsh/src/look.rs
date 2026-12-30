@@ -3,6 +3,7 @@
 
 use dronerefly_flight_display::{Hue, Shade};
 use nsh_base::button;
+use nsh_core::FadingEdge;
 use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
@@ -190,6 +191,14 @@ pub fn ring(style: StyleRefinement) -> StyleRefinement {
         .outline(px(2.0))
         .outline_color(ACCENT)
         .outline_offset(px(-2.0))
+}
+
+/// How a long content ends where there is more of it under what shows: over its last points
+pub fn fade() -> FadingEdge {
+    FadingEdge {
+        end: px(24.0),
+        ..FadingEdge::default()
+    }
 }
 
 /// One of several tabs, for the screen readers
