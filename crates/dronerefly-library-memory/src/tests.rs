@@ -298,7 +298,9 @@ fn a_flight_read_elsewhere_is_the_same_as_one_read_here() {
     let new = || log("v11_spark.txt");
     let bytes = new().file.bytes;
     let options = dronerefly_flight_log::OpenOptions::default();
-    let flight = dronerefly_flight_log::open(bytes.clone(), options).unwrap();
+    let mut flight = dronerefly_flight_log::open(bytes.clone(), options).unwrap();
+    // Found only where the map of the time zones is built in, as with the server
+    flight.meta.utc_offset = None;
     let reading = Reading::of_flight(form_of(&bytes), &flight, None);
     // Its hash comes with it
     assert_eq!(

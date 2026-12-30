@@ -379,6 +379,17 @@ pub async fn flights_are_searched(library: &dyn Library) {
     assert!(found(around(at, 0.01, -0.01)).await.is_empty());
     let sides = found(around(at, -0.01, -0.02)).await;
     assert_eq!(sides, [phantom.id.as_str()]);
+
+    // One that tells nothing is called by its file, and found by it
+    let waiting = add(library, ENCRYPTED).await;
+    let text = |text: &str| Query {
+        text: text.into(),
+        ..Query::default()
+    };
+    assert_eq!(found(text("Mini4")).await, [waiting.id.as_str()]);
+    // Not by its folder nor its extension
+    assert!(found(text("logs")).await.is_empty());
+    assert!(found(text("txt")).await.is_empty());
 }
 
 pub async fn pages_follow_one_another(library: &dyn Library) {

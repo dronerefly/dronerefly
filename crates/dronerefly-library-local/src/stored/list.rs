@@ -44,6 +44,8 @@ impl Condition {
             let word = c.bind(word.to_owned());
             c.and(&format!(
                 "(instr(r.text, {word}) > 0
+                  OR EXISTS (SELECT 1 FROM files
+                      WHERE flight = f.key AND instr(fold(stem(path)), {word}) > 0)
                   OR r.serial IN (SELECT serial FROM equipment
                       WHERE kind = 'aircraft' AND instr(text, {word}) > 0)
                   OR f.key IN (SELECT b.flight FROM equipment e

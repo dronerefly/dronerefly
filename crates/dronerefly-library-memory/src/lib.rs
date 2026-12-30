@@ -9,7 +9,7 @@ use dronerefly_import::{BoxFuture, Source};
 use jiff::Timestamp;
 
 use dronerefly_library::making::{
-    self, file_name, fold, form_of, Detail, Hashes, Placed, Reading, Start,
+    self, file_name, fold, form_of, stem, Detail, Hashes, Placed, Reading, Start,
 };
 use dronerefly_library::{
     Added, Edit, Equipment, EquipmentKind, Features, FlightDetail, FlightFile, FlightPage,
@@ -453,6 +453,7 @@ impl HeldFlight {
             url: None,
         });
         self.row.files = files.collect();
+        self.write_text();
     }
 
     /// None when the log doesn't tell both: nothing is concluded
@@ -486,7 +487,8 @@ impl HeldFlight {
         let row = &self.row;
         let texts = [&row.name, &row.notes, &row.place, &row.aircraft.model];
         let texts = texts.into_iter().flatten().chain(&row.tags);
-        let texts: Vec<&str> = texts.map(String::as_str).collect();
+        let files = self.files.iter().filter_map(|(_, file)| stem(&file.name));
+        let texts: Vec<&str> = texts.map(String::as_str).chain(files).collect();
         self.text = fold(&texts.join("\n"));
     }
 }

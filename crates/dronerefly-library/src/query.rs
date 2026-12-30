@@ -6,7 +6,7 @@ use crate::FlightRow;
 /// The filters, the same for the list, the totals and the map. Empty: all the flights.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Query {
-    /// Each word is in the names, notes, tags, places, models or names of equipment
+    /// Each word is in the names, notes, tags, places, models, names of equipment or of files
     pub text: String,
     /// All of them
     pub tags: Vec<String>,
