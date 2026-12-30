@@ -72,6 +72,8 @@ pub enum Facet {
     Battery,
     /// As `#rrggbb`
     Color,
+    /// Who added them, by name
+    Person,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -81,6 +83,7 @@ pub struct Filters {
     pub aircraft: Vec<String>,
     pub batteries: Vec<String>,
     pub colors: Vec<String>,
+    pub people: Vec<String>,
 }
 
 impl Filters {
@@ -97,6 +100,7 @@ impl Filters {
             Facet::Aircraft => &self.aircraft,
             Facet::Battery => &self.batteries,
             Facet::Color => &self.colors,
+            Facet::Person => &self.people,
         }
     }
 
@@ -113,6 +117,7 @@ impl Filters {
             Facet::Aircraft => &mut self.aircraft,
             Facet::Battery => &mut self.batteries,
             Facet::Color => &mut self.colors,
+            Facet::Person => &mut self.people,
         }
     }
 
@@ -126,7 +131,13 @@ impl Filters {
     }
 
     pub fn count(&self) -> usize {
-        let facets = [&self.tags, &self.aircraft, &self.batteries, &self.colors];
+        let facets = [
+            &self.tags,
+            &self.aircraft,
+            &self.batteries,
+            &self.colors,
+            &self.people,
+        ];
         let values: usize = facets.iter().map(|values| values.len()).sum();
         values + usize::from(self.period != Period::All)
     }
@@ -138,6 +149,7 @@ impl Filters {
             aircraft: self.aircraft.clone(),
             batteries: self.batteries.clone(),
             colors: self.colors.clone(),
+            people: self.people.clone(),
             from: self.period.from(Timestamp::now(), TimeZone::system()),
             ..Query::default()
         }
@@ -150,6 +162,8 @@ pub struct Counts {
     pub tags: Vec<(String, usize)>,
     pub aircraft: Vec<EquipmentTotal>,
     pub batteries: Vec<EquipmentTotal>,
+    /// Of all the flights, whatever the filters
+    pub people: Vec<(String, usize)>,
 }
 
 impl Counts {
@@ -165,6 +179,10 @@ impl Counts {
             }
             Facet::Aircraft => equipment(&self.aircraft),
             Facet::Battery => equipment(&self.batteries),
+            Facet::Person => {
+                let person = self.people.iter().find(|(name, _)| name == value);
+                person.map_or(0, |(_, flights)| *flights)
+            }
             Facet::Color => 0,
         }
     }
@@ -222,7 +240,7 @@ pub fn sorts(shelf: &Rc<Shelf>) -> View {
 /// What a value of a filter is called
 fn name_of(shelf: &Shelf, facet: Facet, value: &str) -> String {
     let kind = match facet {
-        Facet::Tag => return value.to_owned(),
+        Facet::Tag | Facet::Person => return value.to_owned(),
         Facet::Color => {
             let known = COLORS.iter().find(|(color, _)| written(*color) == value);
             return known.map_or(value, |(_, name)| name).to_owned();
@@ -352,11 +370,16 @@ fn panel(shelf: &Rc<Shelf>) -> View {
         )
         .child(view().flex_row().gap(px(2.0)).pr(px(4.0)).children(colors));
     // Each search tells them again, most often the same
-    let (tags, equipment) = (shelf.tags, shelf.equipment);
+    let (tags, equipment, people) = (shelf.tags, shelf.equipment, shelf.people);
     let (tags, equipment) = (
         computed(move || tags.get()),
         computed(move || equipment.get()),
     );
+    let people = computed(move || {
+        let names = people.with(|people| people.iter().map(|one| one.name.clone()).collect());
+        // One's own flights only aren't told apart
+        Some(names).filter(|names: &Vec<String>| names.len() > 1)
+    });
     let of = shelf.clone();
     view()
         .test_id("filters")
@@ -365,12 +388,17 @@ fn panel(shelf: &Rc<Shelf>) -> View {
         .child(when)
         .child(look::rule())
         .child(dynamic(move || {
-            tags.with(|tags| equipment.with(|all| columns(&of, tags, all)))
+            tags.with(|tags| equipment.with(|all| columns(&of, tags, all, people.get())))
         }))
 }
 
-/// The tags, the aircraft and the batteries there are, side by side
-fn columns(shelf: &Rc<Shelf>, tags: &[TagCount], equipment: &[Equipment]) -> View {
+/// The tags, the aircraft, the batteries and the people there are, side by side
+fn columns(
+    shelf: &Rc<Shelf>,
+    tags: &[TagCount],
+    equipment: &[Equipment],
+    people: Option<Vec<String>>,
+) -> View {
     let tags: Vec<_> = tags.iter().map(|counted| counted.tag.clone()).collect();
     let serials = |kind| {
         let some = equipment
@@ -378,6 +406,7 @@ fn columns(shelf: &Rc<Shelf>, tags: &[TagCount], equipment: &[Equipment]) -> Vie
             .filter(|one| one.kind == kind && one.flights > 0);
         some.map(|one| one.serial.clone()).collect::<Vec<_>>()
     };
+    let people = people.map(|names| ("Added by", Facet::Person, names));
     let columns = [
         ("Tags", Facet::Tag, tags),
         (
@@ -387,7 +416,7 @@ fn columns(shelf: &Rc<Shelf>, tags: &[TagCount], equipment: &[Equipment]) -> Vie
         ),
         ("Batteries", Facet::Battery, serials(EquipmentKind::Battery)),
     ];
-    let columns = columns.into_iter().enumerate();
+    let columns = columns.into_iter().chain(people).enumerate();
     view()
         .flex_row()
         .children(columns.map(|(at, (name, facet, values))| {
@@ -499,7 +528,13 @@ pub fn chips(shelf: &Rc<Shelf>) -> AnyElement {
                 shelf.filter(Filters { period, ..filters });
             }));
         }
-        for facet in [Facet::Color, Facet::Tag, Facet::Aircraft, Facet::Battery] {
+        for facet in [
+            Facet::Color,
+            Facet::Tag,
+            Facet::Aircraft,
+            Facet::Battery,
+            Facet::Person,
+        ] {
             for value in filters.of(facet) {
                 let color = match facet {
                     Facet::Color => u32::from_str_radix(value.trim_start_matches('#'), 16).ok(),

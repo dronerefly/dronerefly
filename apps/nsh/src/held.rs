@@ -1,5 +1,5 @@
-//! The library the app has open: a folder of this computer, or one in memory where there are none,
-//! as in the browser. What takes long is done away from what is drawn.
+//! The library the app has open: a folder of this computer, one of a server, or one in memory where
+//! there are none, as in the browser. What takes long is done away from what is drawn.
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::cell::RefCell;
@@ -16,9 +16,13 @@ use dronerefly_library::{Added, FlightRow, Form, Library, LibraryError, NewFligh
 #[cfg(not(target_arch = "wasm32"))]
 use dronerefly_library_local::{LocalLibrary, Opening, delete_library};
 use dronerefly_library_memory::MemoryLibrary;
+#[cfg(not(target_arch = "wasm32"))]
+use dronerefly_library_remote::{Away, KeptLibrary};
 use dronerefly_model::Flight;
 
 use crate::reading;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::servers::{self, OnServer};
 
 /// A library on a disk, for its settings
 #[cfg(not(target_arch = "wasm32"))]
@@ -34,6 +38,24 @@ pub enum Held {
     Memory(MemoryLibrary),
     #[cfg(not(target_arch = "wasm32"))]
     Disk(Rc<OnDisk>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Remote(Rc<Joined>),
+}
+
+/// A library of a server
+#[cfg(not(target_arch = "wasm32"))]
+pub struct Joined {
+    /// Where what is seen of it is kept on this computer, which it is known by
+    root: PathBuf,
+    /// None once it is signed out
+    open: RefCell<Option<KeptLibrary>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Joined {
+    fn get(&self) -> Result<KeptLibrary, LibraryError> {
+        self.open.borrow().clone().ok_or(LibraryError::SignedOut)
+    }
 }
 
 /// A library in a folder. It closes when neither the list nor a tab shows its flights, which find it
@@ -59,6 +81,8 @@ impl PartialEq for Held {
             (Held::Memory(_), Held::Memory(_)) => true,
             #[cfg(not(target_arch = "wasm32"))]
             (Held::Disk(one), Held::Disk(other)) => Rc::ptr_eq(one, other),
+            #[cfg(not(target_arch = "wasm32"))]
+            (Held::Remote(one), Held::Remote(other)) => Rc::ptr_eq(one, other),
             #[cfg(not(target_arch = "wasm32"))]
             _ => false,
         }
@@ -160,12 +184,48 @@ impl Held {
         }))
     }
 
+    /// The library of a server, not signed in to yet
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn on_server(root: PathBuf) -> Held {
+        Held::Remote(Rc::new(Joined {
+            root,
+            open: RefCell::default(),
+        }))
+    }
+
+    /// Opens the library of a server, which isn't asked for it: what it answers tells the rest
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn join(&self, on: &OnServer) -> Result<(), LibraryError> {
+        if let Held::Remote(library) = self {
+            let remote = servers::remote(&on.server).await?;
+            let joined = KeptLibrary::new(remote.library(&on.id, &on.url)?, library.root.clone());
+            library.open.replace(Some(joined));
+        }
+        Ok(())
+    }
+
+    /// The library of a server, while it is signed in to
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn joined(&self) -> Option<KeptLibrary> {
+        match self {
+            Held::Remote(library) => library.get().ok(),
+            _ => None,
+        }
+    }
+
+    /// Its server can't be reached
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn away(&self) -> Option<Away> {
+        self.joined()?.away()
+    }
+
     /// Its folder
     #[cfg(not(target_arch = "wasm32"))]
     pub fn root(&self) -> Option<PathBuf> {
         match self {
             Held::Memory(_) => None,
             Held::Disk(library) => Some(library.root.borrow().clone()),
+            Held::Remote(library) => Some(library.root.clone()),
         }
     }
 
@@ -173,8 +233,8 @@ impl Held {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn on_disk(&self) -> Option<Arc<LocalLibrary>> {
         match self {
-            Held::Memory(_) => None,
             Held::Disk(library) => library.get().ok(),
+            _ => None,
         }
     }
 
@@ -192,6 +252,7 @@ impl Held {
         match self {
             Held::Memory(_) => true,
             Held::Disk(library) => library.open.borrow().is_some(),
+            Held::Remote(library) => library.open.borrow().is_some(),
         }
     }
 
@@ -222,9 +283,18 @@ impl Held {
         }
     }
 
+    /// Its server is asked for nothing more
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn sign_out(&self) {
+        if let Held::Remote(library) = self {
+            library.open.take();
+        }
+    }
+
     /// Closes it, once what was asked of it is done
     #[cfg(not(target_arch = "wasm32"))]
     pub fn close(&self) {
+        // That of a server is open for everyone
         if let Held::Disk(library) = self {
             library.open.take();
         }
@@ -234,6 +304,9 @@ impl Held {
     pub async fn to_read_again(&self) -> Vec<String> {
         match self {
             Held::Memory(_) => Vec::new(),
+            // It reads them again itself
+            #[cfg(not(target_arch = "wasm32"))]
+            Held::Remote(_) => Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             Held::Disk(library) => {
                 let Ok(library) = library.get() else {
@@ -250,6 +323,8 @@ impl Held {
         match self {
             Held::Memory(_) => Err(LibraryError::NotFound(id)),
             #[cfg(not(target_arch = "wasm32"))]
+            Held::Remote(_) => Err(LibraryError::NotFound(id)),
+            #[cfg(not(target_arch = "wasm32"))]
             Held::Disk(library) => {
                 let library = library.get()?.library().clone();
                 let read = work(async move { library.read_again(&id).await }).await;
@@ -263,6 +338,7 @@ impl Held {
     pub async fn rename(&self, name: String) -> Result<(), LibraryError> {
         match self {
             Held::Memory(_) => Err(LibraryError::Other(format!("{name} can't be kept"))),
+            Held::Remote(_) => Err(LibraryError::Unsupported),
             Held::Disk(library) => {
                 let library = library.get()?.library().clone();
                 work(async move { library.rename(&name) }).await
@@ -273,7 +349,7 @@ impl Held {
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn about(&self) -> Result<About, LibraryError> {
         match self {
-            Held::Memory(_) => Err(LibraryError::Unsupported),
+            Held::Memory(_) | Held::Remote(_) => Err(LibraryError::Unsupported),
             Held::Disk(library) => {
                 let library = library.get()?;
                 work(async move {
@@ -294,6 +370,8 @@ impl Held {
             Held::Memory(library) => Arc::new(library.clone()),
             #[cfg(not(target_arch = "wasm32"))]
             Held::Disk(library) => Arc::new(library.get()?.library().clone()),
+            #[cfg(not(target_arch = "wasm32"))]
+            Held::Remote(library) => Arc::new(library.get()?),
         })
     }
 
@@ -320,6 +398,12 @@ impl Held {
                 crate::key::settle();
                 Ok((added.map_err(failed)?, None))
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Held::Remote(library) => {
+                let library = library.get().map_err(failed)?;
+                let added = work(async move { library.add(new).await }).await;
+                Ok((added.map_err(failed)?, None))
+            }
         }
     }
 
@@ -328,7 +412,30 @@ impl Held {
             Held::Memory(library) => library.keychains(id).ok()?,
             #[cfg(not(target_arch = "wasm32"))]
             Held::Disk(library) => library.get().ok()?.library().keychains(id).ok()?,
+            // The server gives what it could read
+            #[cfg(not(target_arch = "wasm32"))]
+            Held::Remote(_) => None,
         }
+    }
+
+    async fn read(
+        &self,
+        library: &Arc<dyn Library>,
+        id: &str,
+        form: Form,
+    ) -> Result<Arc<Flight>, String> {
+        let (library, of) = (library.clone(), id.to_owned());
+        let file = work(async move { library.content(&of, form).await }).await;
+        let file = file.map_err(|error| told(&error))?;
+        let read = reading::read(&file.name, file.bytes.into(), self.keychains(id));
+        Ok(read.await?.0)
+    }
+
+    pub fn is_on_server(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return matches!(self, Held::Remote(_));
+        #[cfg(target_arch = "wasm32")]
+        false
     }
 
     /// Reads a flight from its log
@@ -336,11 +443,15 @@ impl Held {
         let library = self.library().map_err(|error| told(&error))?;
         let id = row.id.clone();
         let has_log = row.files.iter().any(|file| file.form == Form::Log);
-        let form = if has_log { Form::Log } else { Form::Refly };
-        let file = work(async move { library.content(&id, form).await }).await;
-        let file = file.map_err(|error| told(&error))?;
-        let read = reading::read(&file.name, file.bytes.into(), self.keychains(&row.id));
-        Ok(read.await?.0)
+        let has_ours = row.files.iter().any(|file| file.form == Form::Refly);
+        let first = if has_log { Form::Log } else { Form::Refly };
+        match self.read(&library, &id, first).await {
+            // A server gives what it could decrypt as a flight file
+            Err(_) if self.is_on_server() && has_log && has_ours => {
+                self.read(&library, &id, Form::Refly).await
+            }
+            read => read,
+        }
     }
 }
 
@@ -352,7 +463,7 @@ pub fn is_here(computer_name: &str) -> bool {
 
 /// How this computer is named to another one that would open the same folder
 #[cfg(not(target_arch = "wasm32"))]
-fn computer() -> String {
+pub fn computer() -> String {
     let said = std::process::Command::new("hostname").output().ok();
     let name = said.map(|said| String::from_utf8_lossy(&said.stdout).trim().to_owned());
     let name = name.filter(|name| !name.is_empty());

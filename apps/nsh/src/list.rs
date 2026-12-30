@@ -134,11 +134,22 @@ fn head(tabs: &Rc<Tabs>) -> View {
     let (name, of, listed) = (tabs.shelf.name, tabs.clone(), tabs.list);
     #[cfg(not(target_arch = "wasm32"))]
     let trouble = {
-        let shelf = tabs.shelf.clone();
-        computed(move || crate::libraries::trouble(&shelf))
+        let of = tabs.clone();
+        computed(move || crate::libraries::trouble(&of))
     };
     #[cfg(target_arch = "wasm32")]
     let trouble = computed(|| None::<&'static str>);
+    #[cfg(not(target_arch = "wasm32"))]
+    let place = {
+        let libraries = tabs.libraries;
+        move || match (libraries.is_on_server(), trouble.get().is_some()) {
+            (false, _) => icons::LIBRARY,
+            (true, false) => icons::CLOUD,
+            (true, true) => icons::CLOUD_OFF,
+        }
+    };
+    #[cfg(target_arch = "wasm32")]
+    let place = || icons::GLOBE;
     let button = view()
         .flex_row()
         .items_center()
@@ -146,7 +157,7 @@ fn head(tabs: &Rc<Tabs>) -> View {
         .h(px(30.0))
         .px(px(8.0))
         .child(
-            icon(PLACE)
+            icons::icon_of(place)
                 .size(px(16.0))
                 .flex_none()
                 .text_color(look::ink_2())
@@ -182,12 +193,6 @@ fn head(tabs: &Rc<Tabs>) -> View {
             listed.set(false);
         }))
 }
-
-/// Where the library lives, as in its menu
-#[cfg(not(target_arch = "wasm32"))]
-const PLACE: &str = icons::LIBRARY;
-#[cfg(target_arch = "wasm32")]
-const PLACE: &str = icons::GLOBE;
 
 /// The search, and the filters beside it
 fn search(shelf: &Rc<Shelf>) -> View {
@@ -294,6 +299,29 @@ fn trash_head(shelf: &Rc<Shelf>) -> View {
 fn foot(tabs: &Rc<Tabs>) -> View {
     let shelf = tabs.shelf.clone();
     let (trash, trashed, has_trash) = (shelf.trash, shelf.trashed, shelf.has_trash);
+    let (can, state) = (shelf.can, shelf.state);
+    #[cfg(not(target_arch = "wasm32"))]
+    let is_away = {
+        let away = shelf.away;
+        move || away.with(Option::is_some)
+    };
+    #[cfg(target_arch = "wasm32")]
+    let is_away = || false;
+    let only_read = move || state.get() == State::Open && !can.with(|can| can.add) && !is_away();
+    // One on this computer takes flights from the start: they wait until it is open
+    #[cfg(not(target_arch = "wasm32"))]
+    let is_local = {
+        let libraries = tabs.libraries;
+        move || !libraries.is_on_server()
+    };
+    #[cfg(target_arch = "wasm32")]
+    let is_local = || true;
+    let takes = move || can.with(|can| can.add) || state.get() == State::Opening && is_local();
+    // Not while a library opens: it would come and go
+    let has_none = move || {
+        let is_over = is_away() || matches!(state.get(), State::Closed(_));
+        is_over && !can.with(|can| can.add) && (!has_trash.get() || trashed.get() == 0)
+    };
     let thrown = move || has_trash.get() && trashed.get() > 0 && !trash.get();
     view()
         .flex_row()
@@ -305,7 +333,14 @@ fn foot(tabs: &Rc<Tabs>) -> View {
         .gap(px(4.0))
         .border_t_1()
         .border_color(line())
-        .child(adds(tabs))
+        .style_when(has_none, |s| s.hidden())
+        .child(when(takes, {
+            let tabs = tabs.clone();
+            move || adds(&tabs)
+        }))
+        .child(when(only_read, || {
+            small("You can look, not change").px(px(8.0))
+        }))
         .child(when(thrown, move || {
             let shelf = shelf.clone();
             view()
@@ -363,7 +398,8 @@ fn adds(tabs: &Rc<Tabs>) -> View {
 
 /// Why no flight is listed
 fn nothing(shelf: &Rc<Shelf>) -> View {
-    let (stats, trash, shelf) = (shelf.stats, shelf.trash, shelf.clone());
+    let (stats, trash, unanswered) = (shelf.stats, shelf.trash, shelf.unanswered);
+    let shelf = shelf.clone();
     let narrowed = move || !trash.get() && stats.with(|stats| stats.total.flights > 0);
     view()
         .flex_1()
@@ -373,6 +409,7 @@ fn nothing(shelf: &Rc<Shelf>) -> View {
         .pt(px(36.0))
         .child(
             text(move || match (trash.get(), narrowed()) {
+                _ if unanswered.get() => "Searching needs the server",
                 (true, _) => "The trash is empty",
                 (_, true) => "Nothing matches",
                 _ => "Your flights will be listed here",
@@ -413,6 +450,11 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
             .child(counted(&listed))
     });
     let foot = foot(tabs);
+    #[cfg(not(target_arch = "wasm32"))]
+    let foot = view()
+        .flex_none()
+        .child(crate::server_pages::offline(tabs))
+        .child(foot);
     let context = Listed { lines, chosen };
     let tabs = tabs.clone();
     // The one of the flights shown stays at the top
@@ -558,7 +600,7 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, listed: Listed) -> View 
     };
     let faint = move || state() != FlightState::Ready;
     // Only another key opens it
-    let refused = move || state() == FlightState::Waiting && waiting().1;
+    let refused = move || entry.with(|entry| entry.as_ref().is_some_and(|e| e.is_refused()));
     let (opens, acts) = (tabs.clone(), tabs.acts);
     let asked = move || {
         let entry = entry.get_untracked()?;

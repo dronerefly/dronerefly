@@ -73,10 +73,23 @@ impl Entry {
         }
     }
 
+    /// Its library is on a server, which reads the logs with a key of its own
+    pub fn is_on_server(&self) -> bool {
+        self.home.as_ref().is_some_and(Held::is_on_server)
+    }
+
+    /// Only another key can open it
+    pub fn is_refused(&self) -> bool {
+        self.row.state == FlightState::Waiting && !self.is_on_server() && waiting().1
+    }
+
     /// `18 Dec, Phantom 4 Pro`, or why it can't be opened
     pub fn subtitle(&self, with_year: bool) -> String {
         match self.row.state {
             FlightState::Ready => {}
+            FlightState::Waiting if self.is_on_server() => {
+                return "Its server can't open it".to_owned();
+            }
             FlightState::Waiting => return waiting().0,
             FlightState::Failed => return "Can't be read".to_owned(),
         }

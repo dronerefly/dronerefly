@@ -316,6 +316,16 @@ fn actions(tabs: &Rc<Tabs>, chosen: Chosen) -> Vec<Choice> {
         let export = move |tabs: &Rc<Tabs>| export::ask(tabs, tabs.at_hand(chosen));
         all.push(choice(ACTIONS, icons::EXPORT, "Export", export).keys("mod+e"));
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    all.push(
+        choice(
+            ACTIONS,
+            icons::CLOUD,
+            "Connect to a server",
+            crate::servers::ask,
+        )
+        .words("sign in account library"),
+    );
     all.extend([
         choice(ACTIONS, icons::SIDE, "Show or hide the list", |tabs| {
             tabs.list.update(|shown| *shown = !*shown);

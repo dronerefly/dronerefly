@@ -43,6 +43,7 @@ web-time.workspace = true
 # The map of the time zones in the program; on the web, a file beside the app
 dronerefly-flight-log = { workspace = true, features = ["time-zones-bundled"] }
 dronerefly-library-local.workspace = true
+dronerefly-library-remote.workspace = true
 keyring.workspace = true
 pollster.workspace = true
 ureq.workspace = true
@@ -82,6 +83,10 @@ nsh-platform-linux = { version = "=0.11.1", default-features = false, features =
 nsh-platform-windows = { version = "=0.11.1", default-features = false, features = ["shader", "svg"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# A server to sign in to
+axum.workspace = true
+dronerefly-server = { path = "../server" }
 nsh-engine = { version = "=0.11.1", default-features = false }
 nsh-testing = "=0.11.1"
 tempfile = "3"
+tokio.workspace = true

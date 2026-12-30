@@ -1851,6 +1851,7 @@ dependencies = [
 name = "dronerefly-nsh"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "chrono",
  "dronerefly-flight-display",
  "dronerefly-flight-log",
@@ -1859,10 +1860,12 @@ dependencies = [
  "dronerefly-library",
  "dronerefly-library-local",
  "dronerefly-library-memory",
+ "dronerefly-library-remote",
  "dronerefly-map",
  "dronerefly-map-text",
  "dronerefly-map-wgpu",
  "dronerefly-model",
+ "dronerefly-server",
  "dronerefly-session",
  "ehttp",
  "image",
@@ -1881,6 +1884,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
  "ureq",
  "url",
  "wasm-bindgen",

@@ -18,11 +18,17 @@ use crate::look::small;
 use crate::look::{self, Clicked, line};
 use crate::opening::{self, LogFile};
 use crate::overview::overview;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::server_pages;
 use crate::shelf::State;
 
 /// How often the folder of a library that isn't there is looked for
 #[cfg(not(target_arch = "wasm32"))]
 const BACK: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A library that opens before says nothing of it
+#[cfg(not(target_arch = "wasm32"))]
+const LATE: std::time::Duration = std::time::Duration::from_millis(400);
 
 pub fn start(tabs: &Rc<Tabs>) -> AnyElement {
     let tabs = tabs.clone();
@@ -42,12 +48,16 @@ pub fn start(tabs: &Rc<Tabs>) -> AnyElement {
 }
 
 fn middle(title: impl Into<String>, says: impl Into<String>) -> View {
+    middle_under(logo().size(px(44.0)), title, says)
+}
+
+fn middle_under(mark: Svg, title: impl Into<String>, says: impl Into<String>) -> View {
     view()
         .w(px(460.0))
         .max_w(percentage(0.9))
         .items_center()
         .gap(px(8.0))
-        .child(logo().size(px(44.0)).mb(px(8.0)))
+        .child(mark.mb(px(8.0)))
         .child(
             text(title.into())
                 .text_size(px(19.0))
@@ -72,6 +82,21 @@ fn centered(content: View) -> View {
 
 /// An empty library
 fn welcome(tabs: &Rc<Tabs>) -> View {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(on) = tabs.libraries.shown_on() {
+        let host = untracked(|| tabs.libraries.called(&on.server));
+        if !tabs.shelf.can.with_untracked(|can| can.add) {
+            let says = "Its flights show up here once someone adds some.";
+            return centered(middle("No flight here yet", says));
+        }
+        let pick = tabs.clone();
+        let says = format!(
+            "Drop its log anywhere in this window. It goes to {host}, for all the members of this \
+             library."
+        );
+        let choose = button("Choose files", true, move || opening::pick(&pick));
+        return centered(middle("Add a flight", says).child(view().mt(px(10.0)).child(choose)));
+    }
     let says = if cfg!(target_arch = "wasm32") {
         "Drop its log anywhere in this page. It is read here, in your browser, and sent nowhere."
     } else {
@@ -127,6 +152,18 @@ fn welcome(tabs: &Rc<Tabs>) -> View {
 fn working(tabs: &Rc<Tabs>) -> View {
     use crate::upkeep::{Kind, bar, on};
 
+    if let Some(on) = tabs.libraries.shown_on() {
+        let host = untracked(|| tabs.libraries.called(&on.server));
+        // Most answer at once
+        let late = signal(false);
+        let waits = spawn(async move {
+            timer(LATE).await;
+            late.set(true);
+        });
+        cleanup(move || waits.cancel());
+        let asking = when(late, move || centered(server_pages::asking(&host)));
+        return view().flex_1().child(asking);
+    }
     let current = tabs.libraries.current;
     let tabs = tabs.clone();
     view().flex_1().child(dynamic(move || {
@@ -146,6 +183,16 @@ fn closed(_: &Rc<Tabs>, error: &LibraryError) -> View {
 fn closed(tabs: &Rc<Tabs>, error: &LibraryError) -> View {
     use crate::libraries::{again, locate};
 
+    if let Some(on) = tabs.libraries.shown_on() {
+        let (mark, title, says, buttons) = server_pages::closed(tabs, &on, error);
+        let mark = icon(mark).size(px(44.0)).text_color(look::WARNING);
+        let buttons = view()
+            .flex_row()
+            .gap(px(8.0))
+            .mt(px(10.0))
+            .children(buttons);
+        return centered(middle_under(mark, title, says).child(buttons));
+    }
     let name = tabs.shelf.name.get_untracked();
     let elsewhere = matches!(error, LibraryError::InUse(computer) if !is_here(computer));
     let away = matches!(error, LibraryError::Unavailable(_));

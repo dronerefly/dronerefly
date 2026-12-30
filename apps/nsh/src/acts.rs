@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use dronerefly_library::FlightRow;
 use nsh_base::ContextMenuElement;
 use nsh_core::prelude::*;
 
@@ -13,6 +14,7 @@ use crate::flights::Entry;
 use crate::icons;
 use crate::info::{color_in_common, colors, finder, note_card, paint, told};
 use crate::menu::{Row, floating, menu_on};
+use crate::shelf::Shelf;
 
 /// What is written in place of the menu
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -130,19 +132,28 @@ fn actions(tabs: &Rc<Tabs>, asked: &Asked, writing: Signal<Option<Writing>>) -> 
         Row::act(icon, name, "", move || act(&tabs, &of))
     };
     if asked.trash {
-        return vec![
-            choice(icons::RESET, "Restore", |tabs, of| tabs.restore(&of[0])),
-            choice(icons::TRASH, "Erase for good", |tabs, of| {
-                tabs.erase(&of[0])
-            }),
-        ];
+        let mut rows = Vec::new();
+        if untracked(|| tabs.shelf.deletes(&of[0].row)) {
+            rows.push(choice(icons::RESET, "Restore", |tabs, of| {
+                tabs.restore(&of[0])
+            }));
+        }
+        if tabs.shelf.can.with_untracked(|can| can.purge) {
+            rows.push(choice(icons::TRASH, "Erase for good", |tabs, of| {
+                tabs.erase(&of[0]);
+            }));
+        }
+        return rows;
     }
     // A tab may show a flight of another library than the one listed
     let ours = tabs
         .shelf
         .rows
         .with_untracked(|rows| of.iter().all(|entry| rows.contains_key(&entry.id)));
-    let (alone, edits) = (of.len() == 1, ours && tabs.shelf.edits.get_untracked());
+    let all = |may: fn(&Shelf, &FlightRow) -> bool| {
+        ours && untracked(|| of.iter().all(|entry| may(&tabs.shelf, &entry.row)))
+    };
+    let (alone, edits) = (of.len() == 1, all(Shelf::edits));
     let mut rows = Vec::new();
     if !alone {
         rows.push(Row::Heading(format!("{} flights", of.len()).into()));
@@ -173,7 +184,7 @@ fn actions(tabs: &Rc<Tabs>, asked: &Asked, writing: Signal<Option<Writing>>) -> 
         rows.push(Row::act(icons::NOTE, "Note", "", move || {
             writing.set(Some(Writing::Note));
         }));
-        if tabs.shelf.dates.get_untracked() && dates::is_open(&of[0]) {
+        if all(Shelf::dates) && dates::is_open(&of[0]) {
             rows.push(Row::act(icons::CALENDAR, "Date", "", move || {
                 writing.set(Some(Writing::Date));
             }));
@@ -185,7 +196,7 @@ fn actions(tabs: &Rc<Tabs>, asked: &Asked, writing: Signal<Option<Writing>>) -> 
     rows.push(choice(icons::EXPORT, "Export", |tabs, of| {
         export::ask(tabs, of.to_vec())
     }));
-    if ours {
+    if all(Shelf::deletes) {
         let remove = match tabs.shelf.has_trash.get_untracked() {
             true => "Move to the trash",
             false => "Remove",

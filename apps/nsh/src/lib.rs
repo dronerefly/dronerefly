@@ -40,7 +40,15 @@ mod profile;
 mod reading;
 mod relief;
 mod reorder;
+#[cfg(not(target_arch = "wasm32"))]
+mod secret;
 mod selection;
+#[cfg(not(target_arch = "wasm32"))]
+mod server_pages;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod server_tests;
+#[cfg(not(target_arch = "wasm32"))]
+mod servers;
 #[cfg(not(target_arch = "wasm32"))]
 mod session;
 mod settings;

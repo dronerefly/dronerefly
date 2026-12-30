@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use dronerefly_library::{Edit, EquipmentKind, Fields, Form, TagEdit};
+use dronerefly_library::{Edit, EquipmentKind, Fields, FlightRow, Form, TagEdit, Was};
 use nsh_core::element::input;
 use nsh_core::prelude::*;
 
@@ -23,7 +23,7 @@ use crate::panels::details::titled;
 use crate::preferences::weight;
 use crate::selection::Chosen;
 use crate::settings::settings;
-use crate::shelf::Change;
+use crate::shelf::{Change, Shelf};
 
 /// A note is kept once nothing was typed for that long, or when it is left
 const PAUSE: Duration = Duration::from_millis(800);
@@ -107,13 +107,19 @@ pub type Written = Rc<dyn Fn(Own) -> View>;
 
 pub fn written(tabs: &Rc<Tabs>, id: usize) -> Written {
     let told = told(tabs, move || Some(id));
-    let shelf_edits = tabs.shelf.edits;
     let is_ours = move || told.with(|told| told.as_ref().is_some_and(|(_, ours)| *ours));
-    let edits = computed(move || is_ours() && shelf_edits.get());
-    let shelf_dates = tabs.shelf.dates;
-    let dates = computed(move || is_ours() && shelf_dates.get());
-    let shelf_names = tabs.shelf.names;
-    let names = computed(move || is_ours() && shelf_names.get());
+    let may = |may: fn(&Shelf, &FlightRow) -> bool| {
+        let shelf = tabs.shelf.clone();
+        computed(move || {
+            told.with(|told| {
+                let ours = told.as_ref().filter(|(_, ours)| *ours);
+                ours.is_some_and(|(entry, _)| may(&shelf, &entry.row))
+            })
+        })
+    };
+    let (edits, dates) = (may(Shelf::edits), may(Shelf::dates));
+    let shelf = tabs.shelf.clone();
+    let names = computed(move || is_ours() && shelf.names());
     let equipment = tabs.shelf.equipment;
     // The same after another look at the library: a name may be typed
     let all = computed(move || equipment.get());
@@ -173,6 +179,7 @@ fn file(tabs: &Rc<Tabs>, told: Told) -> View {
     let made = signal(None::<u64>);
     let open = tabs.open;
     let no_images = settings().no_images;
+    let people = tabs.shelf.people;
     effect(move || {
         no_images.get();
         let Some(entry) = entry_of(told).filter(|entry| size_of(entry, Form::Refly).is_none())
@@ -196,7 +203,11 @@ fn file(tabs: &Rc<Tabs>, told: Told) -> View {
         let refly = size_of(&entry, Form::Refly).or(made.get());
         let gain = refly.zip(original);
         let gain = gain.and_then(|(refly, original)| self::gain(refly, original));
+        // Where several people add flights
+        let by = entry.row.added_by.clone();
+        let by = by.filter(|_| people.with(|people| !people.is_empty()));
         let lines = [
+            ("Added by", by),
             ("File", name),
             ("Original size", original.map(weight)),
             ("Refly size", refly.map(weight)),
@@ -619,7 +630,7 @@ fn note(
     let typed = signal(written.clone());
     // Apart from the field, whose signal goes with it
     let last = Rc::new(RefCell::new(written.clone()));
-    let kept = RefCell::new(written);
+    let kept = Rc::new(RefCell::new(written));
     let touched = signal(false);
     // Left and picked again, its note may be kept only now. What is typed here is never replaced.
     let read = move || told.with(|told| told.as_ref()?.0.row.notes.clone());
@@ -629,17 +640,29 @@ fn note(
     };
     let (tabs, of, now) = (tabs.clone(), [entry.clone()], last.clone());
     let shelf = tabs.shelf.clone();
+    let kept_too = kept.clone();
+    // Once two notes are settled, the one of the library shows again
+    let settled = shelf.settled;
+    effect(move || {
+        settled.get();
+        touched.set(false);
+    });
     let keep = Rc::new(move || {
         let now = now.borrow().trim_end().to_owned();
-        if *kept.borrow() == now {
+        if *kept_too.borrow() == now {
             return;
         }
-        kept.replace(now.clone());
+        let was = kept_too.replace(now.clone());
         let set = Fields {
             notes: Some(now),
             ..Fields::default()
         };
-        edit(&tabs, &of, set, TagEdit::default());
+        let edit = Edit {
+            set,
+            was: Some(Was { notes: was }),
+            ..Edit::default()
+        };
+        tabs.change(&of, Change::Edit(edit));
     });
     let (paused, left, gone) = (keep.clone(), keep.clone(), keep);
     cleanup(move || gone());
@@ -650,6 +673,10 @@ fn note(
         .multiline(true)
         .value(shown)
         .on_change(move |text: &str| {
+            if !touched.get_untracked() {
+                // Written over what is read, which others may have changed since
+                kept.replace(untracked(read).unwrap_or_default());
+            }
             typed.set(text.to_owned());
             touched.set(true);
             text.clone_into(&mut last.borrow_mut());

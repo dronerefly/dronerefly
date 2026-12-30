@@ -1,6 +1,7 @@
-//! The libraries of this computer: the list of them, the one shown, and those made, opened, taken
-//! off the list or erased.
+//! The libraries, of this computer and of servers: the list of them, the one shown, and those made,
+//! opened, taken off the list or erased.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -21,6 +22,8 @@ use crate::look::{self, Clicked, FONT, INK, RADIUS, small};
 use crate::menu::Row;
 use crate::notices::{More, Says};
 use crate::opening::{self, LogFile};
+use crate::preferences::{self, Page};
+use crate::servers::{self, OnServer, Server};
 use crate::shelf::{Shelf, State, Wanted};
 use crate::sounds::Tone;
 
@@ -38,6 +41,9 @@ pub struct Place {
     /// Where it was being moved when the app stopped: it is whole in one or the other
     #[serde(default)]
     moving_to: Option<PathBuf>,
+    /// The library of a server, whose folder is what is kept of it here
+    #[serde(default)]
+    pub on: Option<OnServer>,
 }
 
 impl Place {
@@ -46,6 +52,14 @@ impl Place {
             name,
             path,
             moving_to: None,
+            on: None,
+        }
+    }
+
+    pub fn on_server(name: String, path: PathBuf, on: OnServer) -> Place {
+        Place {
+            on: Some(on),
+            ..Place::new(name, path)
         }
     }
 
@@ -65,12 +79,15 @@ impl Place {
 #[serde(default)]
 struct Kept {
     places: Vec<Place>,
+    servers: Vec<Server>,
     current: PathBuf,
 }
 
 #[derive(Clone, Copy)]
 pub struct Libraries {
     pub places: Signal<Vec<Place>>,
+    /// Those signed in to, or signed out of
+    pub servers: Signal<Vec<Server>>,
     /// The folder of the one shown
     pub current: Signal<PathBuf>,
 }
@@ -88,6 +105,7 @@ impl Libraries {
         }
         Libraries {
             places: signal(kept.places),
+            servers: signal(kept.servers),
             current: signal(kept.current),
         }
     }
@@ -122,9 +140,58 @@ impl Libraries {
         self.place(path).is_some()
     }
 
-    /// The last one stays: there is always one to add flights to
+    /// The last one of this computer stays: there is always one to add flights to
     pub fn can_remove(&self) -> bool {
-        self.places.with(|places| places.len() > 1)
+        self.places
+            .with(|places| places.iter().filter(|place| place.on.is_none()).count() > 1)
+    }
+
+    /// Where the one shown is, on a server
+    pub fn shown_on(&self) -> Option<OnServer> {
+        self.place(&self.current.get_untracked())?.on
+    }
+
+    pub fn is_on_server(&self) -> bool {
+        let Libraries {
+            places, current, ..
+        } = *self;
+        current.with(|current| {
+            places.with(|places| {
+                let place = places.iter().find(|place| place.path == *current);
+                place.is_some_and(|place| place.on.is_some())
+            })
+        })
+    }
+
+    pub fn server(&self, address: &str) -> Option<Server> {
+        self.servers.with(|servers| {
+            let server = servers.iter().find(|server| server.address == address);
+            server.cloned()
+        })
+    }
+
+    /// What a server is called, told apart from another one of the same name
+    pub fn called(&self, address: &str) -> String {
+        self.servers.with(|servers| {
+            let Some(server) = servers.iter().find(|server| server.address == address) else {
+                return address.to_owned();
+            };
+            let same = |other: &&Server| other.title() == server.title();
+            match servers.iter().filter(same).count() {
+                0 | 1 => server.title().to_owned(),
+                _ => format!("{} ({})", server.title(), server.host),
+            }
+        })
+    }
+
+    /// The folders of the libraries of a server
+    pub fn of_server(&self, address: &str) -> Vec<PathBuf> {
+        self.places.with_untracked(|places| {
+            let is_there =
+                |place: &&Place| place.on.as_ref().is_some_and(|on| on.server == address);
+            let paths = places.iter().filter(is_there);
+            paths.map(|place| place.path.clone()).collect()
+        })
     }
 }
 
@@ -138,13 +205,18 @@ pub fn start(tabs: &Rc<Tabs>) {
     let Some(own) = own_folder() else {
         return tabs.shelf.open_in_memory();
     };
-    let Libraries { places, current } = tabs.libraries;
-    if places.with_untracked(Vec::is_empty) {
+    let Libraries {
+        places, current, ..
+    } = tabs.libraries;
+    let none = || places.with_untracked(|places| places.iter().all(|place| place.on.is_some()));
+    if none() {
         // None at the first start, or when the list was lost: those made here are still there
-        places.set(found_in(&own));
+        let found = found_in(&own);
+        places.update(|places| drop(places.splice(..0, found)));
     }
-    if places.with_untracked(Vec::is_empty) {
-        places.set(vec![Place::new(FIRST.to_owned(), own.join(FIRST))]);
+    if none() {
+        let first = Place::new(FIRST.to_owned(), own.join(FIRST));
+        places.update(|places| places.insert(0, first));
     }
     if !tabs.libraries.has(&current.get_untracked()) {
         current.set(places.with_untracked(|places| places[0].path.clone()));
@@ -152,14 +224,19 @@ pub fn start(tabs: &Rc<Tabs>) {
     keep(tabs);
     let first = current.get_untracked();
     show(tabs, first == own.join(FIRST) && !first.exists(), false);
+    servers::start(tabs);
 }
 
 /// Keeps the list from now on, each library under the name it has now
 fn keep(tabs: &Tabs) {
-    let Libraries { places, current } = tabs.libraries;
+    let Libraries {
+        places, current, ..
+    } = tabs.libraries;
     let (name, state) = (tabs.shelf.name, tabs.shelf.state);
+    let servers = tabs.libraries.servers;
     effect(move || {
         let mut kept = Kept {
+            servers: servers.get(),
             places: places.get(),
             current: current.get(),
         };
@@ -196,9 +273,10 @@ fn name_of(folder: &Path) -> String {
 /// Opens the current library
 fn show(tabs: &Rc<Tabs>, create: bool, take: bool) {
     let path = tabs.libraries.current.get_untracked();
-    let Some(Place { name, path, .. }) = tabs.libraries.place(&path) else {
+    let Some(Place { name, path, on, .. }) = tabs.libraries.place(&path) else {
         return;
     };
+    let server = on.as_ref().map(|on| on.server.clone());
     // It opens at the end of what is done to it
     if tabs.upkeep.holds(&path) {
         tabs.shelf.leave();
@@ -209,7 +287,17 @@ fn show(tabs: &Rc<Tabs>, create: bool, take: bool) {
         name,
         create,
         take,
+        on,
     });
+    // What the server offers may have changed since
+    if let Some(address) = server {
+        let of = tabs.clone();
+        tabs.shelf.spawn(async move {
+            if let Ok(remote) = servers::remote(&address).await {
+                servers::offers(&of, remote).await;
+            }
+        });
+    }
 }
 
 /// Tries again to open the current library, `take` though another computer has it
@@ -230,7 +318,9 @@ pub fn switch(tabs: &Rc<Tabs>, path: &Path) {
 }
 
 fn go_to(tabs: &Rc<Tabs>, path: &Path, create: bool) {
-    let Libraries { places, current } = tabs.libraries;
+    let Libraries {
+        places, current, ..
+    } = tabs.libraries;
     tabs.show(None);
     if current.get_untracked() == path && !create {
         return;
@@ -403,21 +493,10 @@ fn ask_what(tabs: &Rc<Tabs>, folder: PathBuf) {
         let title = format!("There is no library in {}", name_of(&folder));
         dialogs.show(title, 440.0, move || {
             let choice = |path: &'static str, name: String, act: Rc<dyn Fn()>| {
-                view()
-                    .flex_row()
-                    .items_center()
-                    .min_h(px(40.0))
-                    .px(px(12.0))
-                    .gap(px(10.0))
-                    .rounded(px(RADIUS))
-                    .hover(|s| s.bg(look::hover()))
-                    .label(name.clone())
-                    .on_click(move || {
-                        dialogs.close();
-                        act();
-                    })
-                    .child(icon(path).size(px(16.0)).text_color(look::ink_2()))
-                    .child(text(name).flex_1().number_of_lines(1u32))
+                choice(path, name, move || {
+                    dialogs.close();
+                    act();
+                })
             };
             let mut choices = Vec::new();
             if !logs.is_empty() && tabs.shelf.state.get_untracked() == State::Open {
@@ -458,6 +537,22 @@ fn ask_what(tabs: &Rc<Tabs>, folder: PathBuf) {
                 .children(choices)
         });
     });
+}
+
+/// One of a few things to do, in a dialog
+fn choice(path: &'static str, name: String, act: impl Fn() + 'static) -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .min_h(px(40.0))
+        .px(px(12.0))
+        .gap(px(10.0))
+        .rounded(px(RADIUS))
+        .hover(|s| s.bg(look::hover()))
+        .label(name.clone())
+        .on_click(act)
+        .child(icon(path).size(px(16.0)).text_color(look::ink_2()))
+        .child(text(name).flex_1().number_of_lines(1u32))
 }
 
 /// The files of a folder and of those inside that may be logs, by their name: photos and videos
@@ -508,7 +603,9 @@ pub fn add_folder(tabs: &Rc<Tabs>) {
 
 /// Takes a library off the list. Its folder stays as it is.
 pub fn unlink(tabs: &Rc<Tabs>, path: &Path) {
-    let Libraries { places, current } = tabs.libraries;
+    let Libraries {
+        places, current, ..
+    } = tabs.libraries;
     let at = places.with_untracked(|places| places.iter().position(|place| place.path == path));
     let Some(at) = at.filter(|_| untracked(|| tabs.libraries.can_remove())) else {
         return;
@@ -532,8 +629,8 @@ pub fn unlink(tabs: &Rc<Tabs>, path: &Path) {
     tabs.opening.say(says, More::Act("Undo", undo));
 }
 
-/// Closes the tabs of a library, and shows another one if it was the one shown
-fn leave(tabs: &Rc<Tabs>, path: &Path) {
+/// Closes the tabs of a library
+pub fn close_tabs(tabs: &Rc<Tabs>, path: &Path) {
     let open = tabs.open.get_untracked();
     for tab in open {
         let home = tab.entry.home.as_ref().and_then(|home| home.root());
@@ -541,16 +638,44 @@ fn leave(tabs: &Rc<Tabs>, path: &Path) {
             tabs.close(tab.entry.id);
         }
     }
-    let Libraries { places, current } = tabs.libraries;
-    if current.get_untracked() == path {
+}
+
+/// Closes the tabs of a library, and shows another one if it was the one shown
+fn leave(tabs: &Rc<Tabs>, path: &Path) {
+    leave_all(tabs, &[path.to_owned()]);
+}
+
+fn leave_all(tabs: &Rc<Tabs>, paths: &[PathBuf]) {
+    for path in paths {
+        close_tabs(tabs, path);
+    }
+    let Libraries {
+        places, current, ..
+    } = tabs.libraries;
+    if paths.contains(&current.get_untracked()) {
         let other = |places: &Vec<Place>| {
-            let mut others = places.iter().filter(|place| place.path != path);
-            others.next().map(|place| place.path.clone())
+            let mut others: Vec<_> = places
+                .iter()
+                .filter(|place| !paths.contains(&place.path))
+                .collect();
+            // Those of this computer open without a network
+            others.sort_by_key(|place| place.on.is_some());
+            others.first().map(|place| place.path.clone())
         };
         if let Some(other) = places.with_untracked(other) {
             switch(tabs, &other);
         }
     }
+}
+
+/// Takes libraries of a server off the list
+pub fn take_off(tabs: &Rc<Tabs>, paths: &[PathBuf]) {
+    if paths.is_empty() {
+        return;
+    }
+    leave_all(tabs, paths);
+    let places = tabs.libraries.places;
+    places.update(|places| places.retain(|place| !paths.contains(&place.path)));
 }
 
 /// Erases a library and its logs for good. It is confirmed already.
@@ -587,12 +712,13 @@ pub fn erase(tabs: &Rc<Tabs>, path: &Path) {
 
 /// The rows of the menu under the name of the library
 pub fn rows(tabs: &Rc<Tabs>) -> Vec<Row> {
-    let Libraries { places, current } = tabs.libraries;
+    let Libraries {
+        places, current, ..
+    } = tabs.libraries;
     let (places, current) = (places.get(), current.get());
     let shelf = &tabs.shelf;
-    let trouble = trouble(shelf);
-    let mut rows = vec![Row::Heading("This computer".into())];
-    for place in places {
+    let trouble = trouble(tabs);
+    let row = |place: Place| {
         let on = place.path == current;
         let name = match on {
             true => shelf.name.get(),
@@ -600,21 +726,44 @@ pub fn rows(tabs: &Rc<Tabs>) -> Vec<Row> {
         };
         let of = tabs.clone();
         let says = trouble.filter(|_| on).unwrap_or_default();
-        rows.push(Row::Place {
-            icon: icons::LIBRARY,
+        Row::Place {
+            icon: icon_of(&place, !says.is_empty()),
             name,
             says,
             on,
             pick: Rc::new(move || switch(&of, &place.path)),
-        });
+        }
+    };
+    let mut rows = vec![Row::Heading("This computer".into())];
+    let here = places.iter().filter(|place| place.on.is_none());
+    rows.extend(here.cloned().map(row));
+    for server in tabs.libraries.servers.get() {
+        let is_there = |place: &&Place| {
+            let on = place.on.as_ref();
+            on.is_some_and(|on| on.server == server.address)
+        };
+        let there: Vec<_> = places.iter().filter(is_there).cloned().collect();
+        rows.push(Row::Heading(tabs.libraries.called(&server.address).into()));
+        if there.is_empty() {
+            let of = tabs.clone();
+            let page = Page::Server(server.address);
+            rows.push(Row::act(icons::CLOUD, "No library yet", "", move || {
+                preferences::open(&of, page.clone());
+            }));
+        }
+        rows.extend(there.into_iter().map(row));
     }
     rows.push(Row::Line);
     if own_folder().is_some() {
-        let (new, folder) = (tabs.clone(), tabs.clone());
+        let (new, folder, server) = (tabs.clone(), tabs.clone(), tabs.clone());
         rows.extend([
             Row::act(icons::PLUS, "New library", "", move || ask_new(&new, None)),
             Row::act(icons::FOLDER, "Open a library", "", move || {
                 ask_folder(&folder);
+            }),
+            Row::Line,
+            Row::act(icons::CLOUD, "Connect to a server", "", move || {
+                servers::ask(&server);
             }),
             Row::Line,
         ]);
@@ -622,20 +771,68 @@ pub fn rows(tabs: &Rc<Tabs>) -> Vec<Row> {
     rows
 }
 
+/// The icon of where a library is
+pub fn icon_of(place: &Place, is_in_trouble: bool) -> &'static str {
+    match (&place.on, is_in_trouble) {
+        (None, _) => icons::LIBRARY,
+        (Some(_), false) => icons::CLOUD,
+        (Some(_), true) => icons::CLOUD_OFF,
+    }
+}
+
 /// What is out of the ordinary with the library shown, in two or three words
-pub fn trouble(shelf: &Shelf) -> Option<&'static str> {
+pub fn trouble(tabs: &Tabs) -> Option<&'static str> {
     use dronerefly_library::LibraryError;
 
+    let shelf = &tabs.shelf;
     match shelf.state.get() {
         State::Closed(error) => Some(match error {
+            LibraryError::Unavailable(_) if tabs.libraries.is_on_server() => "Not reachable",
             LibraryError::Unavailable(_) => "Not found",
+            LibraryError::SignedOut => "Signed out",
+            LibraryError::NoAccess => "No access",
             LibraryError::InUse(_) => "Open elsewhere",
             LibraryError::Newer => "Needs an update",
             LibraryError::Damaged(_) => "Damaged",
             _ => "Not open",
         }),
+        State::Open if shelf.away.get().is_some() => Some("Offline"),
         _ => None,
     }
+}
+
+/// Adds logs to another library than the one shown, which takes none
+pub fn ask_where(tabs: &Rc<Tabs>, files: Vec<LogFile>) {
+    let name = tabs.shelf.name.get_untracked();
+    let why = match untracked(|| tabs.shelf.away.get()).is_some() {
+        true => format!("{name} is offline."),
+        false => format!("You can look at the flights of {name}, not add any."),
+    };
+    let title = match files.len() {
+        1 => "Add this log to which library?",
+        _ => "Add these logs to which library?",
+    };
+    let current = tabs.libraries.current.get_untracked();
+    let mut places = tabs.libraries.places.get_untracked();
+    places.retain(|place| place.path != current && place.on.as_ref().is_none_or(|on| on.adds));
+    places.sort_by_key(|place| place.on.is_some());
+    let files = Rc::new(RefCell::new(files));
+    let (tabs, dialogs) = (tabs.clone(), tabs.dialogs);
+    dialogs.show(title, 440.0, move || {
+        let choices = places.iter().cloned().map(|place| {
+            let (tabs, files) = (tabs.clone(), files.clone());
+            choice(icon_of(&place, false), place.name.clone(), move || {
+                dialogs.close();
+                switch(&tabs, &place.path);
+                opening::open(&tabs, files.take());
+            })
+        });
+        view()
+            .px(px(8.0))
+            .pb(px(10.0))
+            .child(small(why.clone()).px(px(12.0)).pb(px(8.0)))
+            .children(choices.collect::<Vec<_>>())
+    });
 }
 
 /// What goes with a library, those in the trash too, for the words that ask to confirm

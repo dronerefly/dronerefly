@@ -11,16 +11,20 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use dronerefly_library::{
-    Edit, Equipment, EquipmentKind, FlightRow, FlightState, Library, LibraryError, MAX_PAGE, Page,
-    Query, Sort, Stats, TagCount,
+    Edit, Equipment, EquipmentKind, FlightRow, FlightState, Library, LibraryError, LibraryInfo,
+    MAX_PAGE, Page, PersonCount, Query, Rights, Sort, Stats, TagCount,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use dronerefly_library_local::LocalLibrary;
+#[cfg(not(target_arch = "wasm32"))]
+use dronerefly_library_remote::Away;
 use nsh_core::prelude::*;
 
 use crate::filter::{Counts, Facet, Filters};
 use crate::flights::Entry;
 use crate::held::{Held, told, work};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::servers::{self, OnServer};
 use crate::settings::{Order, settings};
 
 /// Logs DJI refuses in a row before the others are left for later
@@ -44,6 +48,16 @@ pub struct Wanted {
     pub create: bool,
     /// Though another computer has it
     pub take: bool,
+    /// The library of a server, whose folder is what is kept of it
+    pub on: Option<OnServer>,
+}
+
+/// Notes that someone else changed since they were read here
+#[derive(Clone, PartialEq)]
+pub struct Clash {
+    pub entry: Rc<Entry>,
+    pub theirs: String,
+    pub mine: String,
 }
 
 pub struct Shelf {
@@ -73,14 +87,28 @@ pub struct Shelf {
     pub counts: Signal<Rc<Counts>>,
     /// What the list is in the order of, and whether from the most to the least
     pub sort: Signal<(Sort, bool)>,
-    /// Whether names, colors, tags and notes can be written
-    pub edits: Signal<bool>,
-    /// Whether a date can, of those whose log tells none
-    pub dates: Signal<bool>,
+    /// What the user may do for now
+    pub can: Signal<Rights>,
+    /// Whether a date can be written, of those whose log tells none
+    has_dates: Signal<bool>,
     /// The aircraft and the batteries of the flights
     pub equipment: Signal<Rc<Vec<Equipment>>>,
-    /// Whether they can be named
-    pub names: Signal<bool>,
+    has_equipment: Signal<bool>,
+    /// Those who added the flights, where several do
+    pub people: Signal<Rc<Vec<PersonCount>>>,
+    /// What the library last said of itself
+    info: RefCell<Option<LibraryInfo>>,
+    /// The server can't be reached: what is shown was seen before
+    #[cfg(not(target_arch = "wasm32"))]
+    pub away: Signal<Option<Away>>,
+    /// It is asked whether something changed
+    #[cfg(not(target_arch = "wasm32"))]
+    pub trying: Signal<bool>,
+    /// What is searched can't be found without the server
+    pub unanswered: Signal<bool>,
+    pub clash: Signal<Option<Clash>>,
+    /// Counts the notes settled after a clash
+    pub settled: Signal<u32>,
     /// Of all the flights
     pub stats: Signal<Rc<Stats>>,
     /// Of those found
@@ -114,11 +142,8 @@ type Job = Pin<Box<dyn Future<Output = ()>>>;
 
 /// What a library was asked at once
 struct Looked {
-    name: String,
-    has_trash: bool,
-    edits: bool,
-    dates: bool,
-    names: bool,
+    info: LibraryInfo,
+    people: Vec<PersonCount>,
     equipment: Vec<Equipment>,
     tags: Vec<TagCount>,
     found: Vec<FlightRow>,
@@ -129,6 +154,7 @@ struct Looked {
 }
 
 /// What it is asked
+#[derive(Clone)]
 struct Asked {
     text: String,
     filters: Filters,
@@ -187,6 +213,10 @@ async fn look(library: Arc<dyn Library>, asked: Asked) -> Result<Looked, Library
         true => library.equipment().await?,
         false => Vec::new(),
     };
+    let people = match info.has.people {
+        true => library.people().await?,
+        false => Vec::new(),
+    };
     let stats = library.stats(&Query::default()).await?;
     let totals = match asked.is_all() || asked.trash {
         true => stats.clone(),
@@ -205,17 +235,18 @@ async fn look(library: Arc<dyn Library>, asked: Asked) -> Result<Looked, Library
         tags: tags.iter().map(count).collect(),
         aircraft: others(Facet::Aircraft).await?.aircraft,
         batteries: others(Facet::Battery).await?.batteries,
+        people: people
+            .iter()
+            .map(|one| (one.name.clone(), one.flights as usize))
+            .collect(),
     };
     Ok(Looked {
         counts,
         totals,
-        names: info.can.edit && info.has.equipment,
         equipment,
-        name: info.name,
-        edits: info.can.edit,
-        dates: info.can.edit && info.has.dates,
+        people,
+        info,
         tags,
-        has_trash: info.has.trash,
         found,
         stats,
         trashed,
@@ -242,10 +273,19 @@ impl Shelf {
             filters: signal(Filters::default()),
             counts: signal(Rc::default()),
             sort: signal(settings().order.get_untracked().0),
-            edits: signal(false),
-            dates: signal(false),
+            can: signal(Rights::default()),
+            has_dates: signal(false),
             equipment: signal(Rc::default()),
-            names: signal(false),
+            has_equipment: signal(false),
+            people: signal(Rc::default()),
+            info: RefCell::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            away: signal(None),
+            #[cfg(not(target_arch = "wasm32"))]
+            trying: signal(false),
+            unanswered: signal(false),
+            clash: signal(None),
+            settled: signal(0),
             stats: signal(Rc::default()),
             totals: signal(Rc::default()),
             trashed: signal(0),
@@ -296,18 +336,22 @@ impl Shelf {
             self.totals.set(Rc::default());
             self.trashed.set(0);
             self.waiting.set(0);
-            self.edits.set(false);
-            self.dates.set(false);
+            self.can.set(Rights::default());
+            self.has_dates.set(false);
             self.equipment.set(Rc::default());
-            self.names.set(false);
+            self.has_equipment.set(false);
+            self.people.set(Rc::default());
+            self.away.set(None);
+            self.unanswered.set(false);
         });
+        self.info.take();
         self.trash_asked.set(false);
     }
 
     /// Takes the library of a folder, opened anew by what moved or repaired it
     #[cfg(not(target_arch = "wasm32"))]
     pub fn moved(&self, from: &Path, to: &Path, opened: LocalLibrary) {
-        let held = self.known_at(from);
+        let held = self.known_at(from, false);
         // One that was there before is no more
         for other in self.known.borrow().iter() {
             if *other != held && other.root().as_deref() == Some(to) {
@@ -330,10 +374,12 @@ impl Shelf {
         let shelf = self.clone();
         self.spawn(async move {
             while let Some(wanted) = shelf.wanted.take() {
-                let held = shelf.known_at(&wanted.root);
-                let opened = match held.is_open() {
-                    true => Ok(()),
-                    false => {
+                let held = shelf.known_at(&wanted.root, wanted.on.is_some());
+                let opened = match (&wanted.on, held.is_open()) {
+                    // Anew: one may have signed in again
+                    (Some(on), _) => held.join(on).await,
+                    (None, true) => Ok(()),
+                    (None, false) => {
                         let name = wanted.create.then_some(wanted.name);
                         held.open(name, wanted.take).await
                     }
@@ -352,17 +398,39 @@ impl Shelf {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn known_at(&self, root: &Path) -> Held {
-        let mut known = self.known.borrow_mut();
-        if let Some(held) = known
-            .iter()
-            .find(|held| held.root().as_deref() == Some(root))
-        {
-            return held.clone();
+    fn known_at(&self, root: &Path, on_server: bool) -> Held {
+        if let Some(held) = self.seen_at(root) {
+            return held;
         }
-        let held = Held::at(root.to_owned());
-        known.push(held.clone());
+        let held = match on_server {
+            true => Held::on_server(root.to_owned()),
+            false => Held::at(root.to_owned()),
+        };
+        self.known.borrow_mut().push(held.clone());
         held
+    }
+
+    /// The library of a folder, if it was shown since the app started
+    #[cfg(not(target_arch = "wasm32"))]
+    fn seen_at(&self, root: &Path) -> Option<Held> {
+        let known = self.known.borrow();
+        let mut known = known.iter();
+        known
+            .find(|held| held.root().as_deref() == Some(root))
+            .cloned()
+    }
+
+    /// Asks nothing more of the library of a server, kept in this folder
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn sign_out(&self, root: &Path) {
+        let Some(held) = self.seen_at(root) else {
+            return;
+        };
+        if self.shows(&held) {
+            self.leave();
+            self.state.set(State::Closed(LibraryError::SignedOut));
+        }
+        held.sign_out();
     }
 
     /// Closes the libraries that nothing shows any more, but those `used` tells
@@ -384,7 +452,7 @@ impl Shelf {
     /// Lets go of the library of a folder, whatever shows it
     #[cfg(not(target_arch = "wasm32"))]
     pub fn close(&self, root: &Path) {
-        let held = self.known_at(root);
+        let held = self.known_at(root, false);
         if self.shows(&held) {
             self.held.take();
         }
@@ -527,6 +595,20 @@ impl Shelf {
         };
         // All of them are there to count
         let all = asked.is_all();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(joined) = held.joined()
+            && self.state.get_untracked() == State::Opening
+        {
+            // As it was last seen, until the server answers
+            let kept = Arc::new(joined.as_kept());
+            let looked = work(look(kept, asked.clone())).await;
+            if !self.shows(&held) {
+                return;
+            }
+            if let Ok(looked) = looked {
+                self.show(&held, looked, all, trash);
+            }
+        }
         let looked = match held.library() {
             Ok(library) => work(look(library, asked)).await,
             Err(error) => Err(error),
@@ -536,52 +618,150 @@ impl Shelf {
             return;
         }
         match looked {
-            Ok(looked) => {
-                let waits = |row: &&FlightRow| row.state == FlightState::Waiting;
-                let waiting = looked.found.iter().filter(waits).count();
-                let entries = looked
-                    .found
-                    .into_iter()
-                    .map(|row| self.entry(Some(&held), row));
-                let entries: Vec<_> = entries.collect();
-                let seen = entries.iter().map(|entry| (entry.id, entry.clone()));
-                let rows: HashMap<_, _> = match all {
-                    true => seen.collect(),
-                    false => {
-                        let known = self.rows.get_untracked();
-                        let known = known.iter().map(|(id, entry)| (*id, entry.clone()));
-                        match trash {
-                            true => known.collect(),
-                            false => known.chain(seen).collect(),
-                        }
+            Ok(looked) => self.show(&held, looked, all, trash),
+            Err(error) => self.lose(&held, error, all),
+        }
+    }
+
+    /// What was asked wasn't answered
+    fn lose(&self, held: &Held, error: LibraryError, all: bool) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if held.is_on_server() {
+            let over = matches!(error, LibraryError::SignedOut | LibraryError::NoAccess);
+            if !over && self.state.get_untracked() == State::Open {
+                // What was seen stays, but for a search that only the server can make
+                return batch(|| {
+                    self.away.set(held.away().or(Some(Away::default())));
+                    self.can.set(Rights::default());
+                    if !all {
+                        self.unanswered.set(true);
+                        self.found.set(Rc::default());
                     }
-                };
-                batch(|| {
-                    if all {
-                        self.waiting.set(waiting);
-                    }
-                    self.trash.set(trash);
-                    self.found.set(Rc::new(entries));
-                    self.rows.set(Rc::new(rows));
-                    self.tags.set(Rc::new(looked.tags));
-                    self.edits.set(looked.edits);
-                    self.dates.set(looked.dates);
-                    self.equipment.set(Rc::new(looked.equipment));
-                    self.names.set(looked.names);
-                    self.counts.set(Rc::new(looked.counts));
-                    self.stats.set(Rc::new(looked.stats));
-                    self.totals.set(Rc::new(looked.totals));
-                    self.trashed.set(looked.trashed);
-                    self.has_trash.set(looked.has_trash);
-                    self.name.set(looked.name);
-                    self.state.set(State::Open);
                 });
             }
-            Err(error) => {
-                self.held.take();
-                self.state.set(State::Closed(error));
+            if error == LibraryError::SignedOut
+                && let Some(root) = held.root()
+            {
+                servers::forget(&root);
             }
         }
+        let _ = (held, all);
+        self.held.take();
+        self.state.set(State::Closed(error));
+    }
+
+    fn show(&self, held: &Held, looked: Looked, all: bool, trash: bool) {
+        let waits = |row: &&FlightRow| row.state == FlightState::Waiting;
+        let waiting = looked.found.iter().filter(waits).count();
+        let entries = looked
+            .found
+            .into_iter()
+            .map(|row| self.entry(Some(held), row));
+        let entries: Vec<_> = entries.collect();
+        let seen = entries.iter().map(|entry| (entry.id, entry.clone()));
+        let rows: HashMap<_, _> = match all {
+            true => seen.collect(),
+            false => {
+                let known = self.rows.get_untracked();
+                let known = known.iter().map(|(id, entry)| (*id, entry.clone()));
+                match trash {
+                    true => known.collect(),
+                    false => known.chain(seen).collect(),
+                }
+            }
+        };
+        let info = looked.info;
+        #[cfg(not(target_arch = "wasm32"))]
+        let away = held.away();
+        #[cfg(target_arch = "wasm32")]
+        let away = None::<()>;
+        self.info.replace(Some(info.clone()));
+        batch(|| {
+            if all {
+                // A server reads its logs with its own key
+                self.waiting
+                    .set(if held.is_on_server() { 0 } else { waiting });
+            }
+            self.trash.set(trash);
+            self.found.set(Rc::new(entries));
+            self.rows.set(Rc::new(rows));
+            self.tags.set(Rc::new(looked.tags));
+            self.can.set(match away {
+                Some(_) => Rights::default(),
+                None => info.can,
+            });
+            self.has_dates.set(info.has.dates);
+            self.equipment.set(Rc::new(looked.equipment));
+            self.has_equipment.set(info.has.equipment);
+            self.people.set(Rc::new(looked.people));
+            self.counts.set(Rc::new(looked.counts));
+            self.stats.set(Rc::new(looked.stats));
+            self.totals.set(Rc::new(looked.totals));
+            self.trashed.set(looked.trashed);
+            self.has_trash.set(info.has.trash);
+            self.unanswered.set(false);
+            #[cfg(not(target_arch = "wasm32"))]
+            self.away.set(away);
+            self.name.set(info.name);
+            self.state.set(State::Open);
+        });
+    }
+
+    /// Whether the name, the color, the tags and the note of a flight can be written
+    pub fn edits(&self, row: &FlightRow) -> bool {
+        self.can.with(|can| can.edit || can.edit_own && row.own)
+    }
+
+    /// Whether its date can, when its log tells none
+    pub fn dates(&self, row: &FlightRow) -> bool {
+        self.has_dates.get() && self.edits(row)
+    }
+
+    /// Whether the aircraft and the batteries can be named
+    pub fn names(&self) -> bool {
+        self.has_equipment.get() && self.can.with(|can| can.edit)
+    }
+
+    pub fn deletes(&self, row: &FlightRow) -> bool {
+        self.can.with(|can| can.delete || can.delete_own && row.own)
+    }
+
+    /// Asks a server whether the library changed, or whether it can be reached again
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn watch(self: &Rc<Self>) {
+        let Some(held) = self.held() else {
+            return;
+        };
+        let Some(library) = held.joined() else {
+            return;
+        };
+        if self.trying.get_untracked() {
+            return;
+        }
+        self.trying.set(true);
+        let shelf = self.clone();
+        self.spawn(async move {
+            library.try_again();
+            let asked = library.clone();
+            let info = work(async move { asked.info().await }).await;
+            shelf.trying.set(false);
+            if !shelf.shows(&held) {
+                return;
+            }
+            match info {
+                Ok(_) if library.away().is_some() => batch(|| {
+                    shelf.away.set(library.away());
+                    shelf.can.set(Rights::default());
+                }),
+                Ok(info) => {
+                    let same = shelf.info.borrow().as_ref() == Some(&info);
+                    if !same || shelf.away.get_untracked().is_some() {
+                        shelf.refresh();
+                    }
+                }
+                Err(error) => shelf.lose(&held, error, true),
+            }
+        });
     }
 
     pub fn find(self: &Rc<Self>, text: &str) {
@@ -658,7 +838,10 @@ impl Shelf {
         done: impl FnOnce(Result<(), String>) + 'static,
     ) {
         // Of its own library, which may not be the one listed any more
-        let Some(held) = entries.first().and_then(|entry| entry.home.clone()) else {
+        let Some(first) = entries.first().cloned() else {
+            return;
+        };
+        let Some(held) = first.home.clone() else {
             return;
         };
         let shelf = self.clone();
@@ -668,6 +851,10 @@ impl Shelf {
             let library = match held.library() {
                 Ok(library) => library,
                 Err(error) => return done(Err(told(&error))),
+            };
+            let mine = match &change {
+                Change::Edit(edit) => edit.set.notes.clone(),
+                _ => None,
             };
             let changed = work(async move {
                 match change {
@@ -700,6 +887,14 @@ impl Shelf {
                 });
             });
             shelf.refresh();
+            if let (Err(LibraryError::Conflict { notes }), Some(mine)) = (&changed, mine) {
+                shelf.clash.set(Some(Clash {
+                    entry: first,
+                    theirs: notes.clone(),
+                    mine,
+                }));
+                return done(Ok(()));
+            }
             done(changed.map_err(|error| told(&error)));
         };
         self.changes.borrow_mut().push_back(Box::pin(change));

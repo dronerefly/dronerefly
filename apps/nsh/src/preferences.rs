@@ -31,6 +31,8 @@ use crate::shelf::State;
 use crate::sounds::{self, Tone};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::upkeep::{self, Kind};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{server_pages, servers};
 
 const HEIGHT: f32 = 660.0;
 const NAV: f32 = 212.0;
@@ -42,6 +44,9 @@ pub enum Page {
     Dji,
     /// By its folder
     Library(PathBuf),
+    /// One that offers no library yet, by its address
+    #[cfg(not(target_arch = "wasm32"))]
+    Server(String),
 }
 
 pub fn open(tabs: &Rc<Tabs>, page: Page) {
@@ -114,13 +119,15 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
         nav = nav.child(item(Page::Dji, icons::KEY, fixed("DJI key")).child(dot));
     }
     let _ = waiting;
-    nav = nav.child(
-        small("Libraries")
+    let heading = |name: String| {
+        small(name)
             .px(px(8.0))
             .mt(px(16.0))
             .mb(px(4.0))
-            .font_weight(FontWeight::MEDIUM),
-    );
+            .font_weight(FontWeight::MEDIUM)
+            .number_of_lines(1u32)
+    };
+    nav = nav.child(heading("Libraries".to_owned()));
     #[cfg(target_arch = "wasm32")]
     {
         let name = Rc::new(move || library.get());
@@ -128,7 +135,11 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
     }
     #[cfg(not(target_arch = "wasm32"))]
     let names = {
-        let Libraries { places, current } = tabs.libraries;
+        let Libraries {
+            places,
+            current,
+            servers,
+        } = tabs.libraries;
         let name = move |path: &Path| {
             if current.with(|current| current == path) {
                 return library.get();
@@ -139,33 +150,61 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
             };
             places.with(place).unwrap_or_else(|| library.get())
         };
+        let of = tabs.clone();
         nav = nav.child(dynamic(move || {
-            let mut paths: Vec<_> = places.with(|places| {
-                let paths = places.iter().map(|place| place.path.clone());
-                paths.collect()
-            });
-            // Those in memory
-            if paths.is_empty() {
-                paths.push(PathBuf::new());
-            }
-            let items = paths.into_iter().map(|path| {
-                let of = path.clone();
+            let all = places.get();
+            let (there, here): (Vec<_>, Vec<_>) =
+                all.into_iter().partition(|place| place.on.is_some());
+            let named = |place: &Place| {
+                let path = place.path.clone();
                 item(
-                    Page::Library(path),
-                    icons::LIBRARY,
-                    Rc::new(move || name(&of)),
+                    Page::Library(place.path.clone()),
+                    libraries::icon_of(place, false),
+                    Rc::new(move || name(&path)),
                 )
-            });
-            view().gap(px(2.0)).children(items.collect::<Vec<_>>())
+            };
+            let mut items: Vec<_> = here.iter().map(named).collect();
+            // Those in memory
+            if items.is_empty() {
+                let path = PathBuf::new();
+                let only = Rc::new(move || name(Path::new("")));
+                items.push(item(Page::Library(path), icons::LIBRARY, only));
+            }
+            let mut nav = view().gap(px(2.0)).children(items);
+            for server in servers.get() {
+                let is_there = |place: &&Place| {
+                    let on = place.on.as_ref();
+                    on.is_some_and(|on| on.server == server.address)
+                };
+                let mut theirs: Vec<_> = there.iter().filter(is_there).map(named).collect();
+                if theirs.is_empty() {
+                    let none = Rc::new(|| "No library yet".to_owned());
+                    let page = Page::Server(server.address.clone());
+                    theirs.push(item(page, icons::CLOUD, none));
+                }
+                nav = nav
+                    .child(heading(of.libraries.called(&server.address)))
+                    .children(theirs);
+            }
+            let of = of.clone();
+            nav.child(view().mt(px(14.0)).px(px(8.0)).items_start().child(button(
+                "Connect to a server",
+                false,
+                move || servers::ask(&of),
+            )))
         }));
         name
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    let libraries = tabs.libraries;
     let title = move || match page.get() {
         Page::General => "General".to_owned(),
         Page::Map => "Map".to_owned(),
         Page::Dji => "DJI key".to_owned(),
         #[cfg(not(target_arch = "wasm32"))]
         Page::Library(path) => names(&path),
+        #[cfg(not(target_arch = "wasm32"))]
+        Page::Server(address) => libraries.called(&address),
         #[cfg(target_arch = "wasm32")]
         Page::Library(_) => library.get(),
     };
@@ -180,6 +219,8 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
             #[cfg(target_arch = "wasm32")]
             Page::Dji => view(),
             Page::Library(path) => a_library(&of, &path, page),
+            #[cfg(not(target_arch = "wasm32"))]
+            Page::Server(address) => server_pages::empty(&of, &address, page),
         })
     });
     let bar = view()
@@ -219,13 +260,13 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
 }
 
 /// The groups of a page, one under the other
-fn page(groups: impl IntoIterator<Item = View>) -> View {
+pub fn page(groups: impl IntoIterator<Item = View>) -> View {
     view()
         .gap(px(22.0))
         .children(groups.into_iter().collect::<Vec<_>>())
 }
 
-fn group(name: &'static str, rows: impl IntoIterator<Item = View>) -> View {
+pub fn group(name: &'static str, rows: impl IntoIterator<Item = View>) -> View {
     let rows = rows
         .into_iter()
         .enumerate()
@@ -246,7 +287,7 @@ fn group(name: &'static str, rows: impl IntoIterator<Item = View>) -> View {
 }
 
 /// What is set, what it does, and its control at the right
-fn row(name: impl IntoReactive<SharedString>, says: impl Fn() -> String + 'static) -> View {
+pub fn row(name: impl IntoReactive<SharedString>, says: impl Fn() -> String + 'static) -> View {
     row_of(name, says, || None)
 }
 
@@ -296,7 +337,7 @@ fn note(content: impl IntoReactive<SharedString>) -> Text {
         .text_color(look::ink_2())
 }
 
-fn plain() -> String {
+pub fn plain() -> String {
     String::new()
 }
 
@@ -680,6 +721,14 @@ fn a_library(tabs: &Rc<Tabs>, path: &Path, page_shown: Signal<Page>) -> View {
     let Some(place) = tabs.libraries.place(path) else {
         return in_memory(tabs);
     };
+    if let Some(on) = place.on.clone() {
+        let (tabs, state, current) = (tabs.clone(), tabs.shelf.state, tabs.libraries.current);
+        return view().child(dynamic(move || {
+            state.get();
+            current.get();
+            untracked(|| server_pages::a_library(&tabs, &place, &on, page_shown))
+        }));
+    }
     let (tabs, current, state) = (tabs.clone(), tabs.libraries.current, tabs.shelf.state);
     let path = place.path.clone();
     // Drawn again once it is the one shown, or doesn't open

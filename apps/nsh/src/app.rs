@@ -104,7 +104,7 @@ impl Tabs {
         match entry.row.state {
             FlightState::Ready => {}
             // DJI isn't asked each time one is looked at
-            FlightState::Waiting if !keep => return self.tell_waiting(&entry.row, &entry.title),
+            FlightState::Waiting if !keep => return self.tell_waiting(entry),
             FlightState::Waiting => return self.open_waiting(entry),
             FlightState::Failed => {
                 let why = entry.row.error.clone();
@@ -136,8 +136,9 @@ impl Tabs {
     /// Asks for the keys of an encrypted flight, then shows it, or tells why it still waits
     fn open_waiting(self: &Rc<Self>, entry: &Rc<Entry>) {
         let has_key = !cfg!(target_arch = "wasm32") && has_key();
+        let has_key = has_key && !entry.is_on_server();
         let Some(held) = entry.home.clone().filter(|_| has_key) else {
-            return self.tell_waiting(&entry.row, &entry.title);
+            return self.tell_waiting(entry);
         };
         let (tabs, entry) = (self.clone(), entry.clone());
         self.shelf.spawn(async move {
@@ -147,26 +148,26 @@ impl Tabs {
             };
             tabs.shelf.refresh();
             match row.state {
-                FlightState::Waiting => tabs.tell_waiting(&row, &entry.title),
+                FlightState::Waiting => tabs.tell_waiting(&tabs.shelf.entry(Some(&held), row)),
                 _ => tabs.open(&tabs.shelf.entry(Some(&held), row), true),
             }
         });
     }
 
     /// Says why a flight waits, with the way to the key when there is none
-    pub fn tell_waiting(self: &Rc<Self>, row: &FlightRow, name: &str) {
+    pub fn tell_waiting(self: &Rc<Self>, entry: &Entry) {
         let tabs = self.clone();
         let settings = |name| {
             let open = move || preferences::open(&tabs, Page::Dji);
             More::Act(name, Rc::new(open))
         };
         let more = match untracked(waiting) {
-            _ if cfg!(target_arch = "wasm32") => More::Nothing,
+            _ if cfg!(target_arch = "wasm32") || entry.is_on_server() => More::Nothing,
             (_, true) => settings("Change the key"),
             _ if has_key() => More::Nothing,
             _ => settings("Add a key"),
         };
-        let says = why_waiting(row, name).tone(Tone::Warning);
+        let says = why_waiting(entry, &entry.title).tone(Tone::Warning);
         self.opening.say(says, more);
     }
 
@@ -355,8 +356,12 @@ impl Tabs {
         let (tabs, entry, dialogs) = (self.clone(), entry.clone(), self.dialogs);
         dialogs.show("Erase this flight?", 420.0, move || {
             let (tabs, entry) = (tabs.clone(), entry.clone());
+            let from = match entry.is_on_server() {
+                true => "the server, for everyone",
+                false => "this computer",
+            };
             let says = format!(
-                "{} and its log are erased from this computer. This can't be undone.",
+                "{} and its log are erased from {from}. This can't be undone.",
                 entry.title
             );
             view()
@@ -483,8 +488,11 @@ fn has_trouble() -> Option<String> {
 }
 
 /// Why an encrypted flight isn't read: what DJI said, when there is a key
-pub fn why_waiting(row: &FlightRow, name: &str) -> Says {
-    let why = match &row.error {
+pub fn why_waiting(entry: &Entry, name: &str) -> Says {
+    let why = match &entry.row.error {
+        _ if entry.is_on_server() => "Its server has no key for it. Whoever runs the server can \
+                                      give it one."
+            .to_owned(),
         Some(error) if has_key() => sentence(&has_trouble().unwrap_or(error.clone())),
         _ => NO_KEYS.to_owned(),
     };
@@ -523,6 +531,7 @@ pub fn App() -> impl IntoElement {
     {
         libraries::start(&tabs);
         session::start(&tabs);
+        crate::server_pages::settle_clashes(&tabs);
     }
     #[cfg(target_arch = "wasm32")]
     tabs.shelf.open_in_memory();
@@ -707,13 +716,6 @@ pub fn library_rows(tabs: &Rc<Tabs>) -> Vec<Row> {
         move || {
             preferences::open(&set, Page::General);
         },
-    ));
-    let told = tabs.clone();
-    rows.push(Row::act(
-        icons::KEYBOARD,
-        "Keyboard shortcuts",
-        if mac() { "⌘/" } else { "Ctrl+/" },
-        move || shortcuts::show(&told),
     ));
     rows
 }
@@ -945,7 +947,7 @@ fn tab(tabs: &Rc<Tabs>, opened: &Rc<Opened>) -> View {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
+pub mod tests {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
@@ -956,10 +958,10 @@ mod tests {
 
     use super::*;
 
-    const WAIT: Duration = Duration::from_secs(5);
+    pub const WAIT: Duration = Duration::from_secs(5);
 
     /// The app, which keeps its flights in memory without a folder
-    fn start(data: Option<&Path>) -> Headless {
+    pub fn start(data: Option<&Path>) -> Headless {
         let mut config = EngineConfig::new(Root::of::<App>());
         config.viewport = size(px(1440.0), px(900.0));
         config.data_dir = data.map(Path::to_owned);
@@ -977,25 +979,25 @@ mod tests {
         app
     }
 
-    fn open_row(app: &mut Headless, name: &str) {
+    pub fn open_row(app: &mut Headless, name: &str) {
         let row = format!("id:list >> label:{name}");
         app.press(&row).unwrap();
         app.press(&row).unwrap();
     }
 
     /// Waits for these flights in the list, which comes a little after what is told of them
-    fn listed(app: &mut Headless, names: &[&str]) {
+    pub fn listed(app: &mut Headless, names: &[&str]) {
         for name in names {
             app.wait_for(&format!("id:list >> label:{name}")).unwrap();
         }
     }
 
     /// Waits for what is written about the flight shown, among its details
-    fn card(app: &mut Headless) {
+    pub fn card(app: &mut Headless) {
         app.wait_for("id:info").unwrap();
     }
 
-    fn add(app: &mut Headless, logs: &[&str]) {
+    pub fn add(app: &mut Headless, logs: &[&str]) {
         let logs = logs.iter().map(|name| fixture(name)).collect();
         app.on_open_dialog(logs).unwrap();
         app.press("label:Add flights").unwrap();
@@ -2641,7 +2643,7 @@ mod tests {
         app.wait_for("text:My flights too").unwrap();
     }
 
-    fn fixture(name: &str) -> PathBuf {
+    pub fn fixture(name: &str) -> PathBuf {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures");
         Path::new(folder).join(name)
     }

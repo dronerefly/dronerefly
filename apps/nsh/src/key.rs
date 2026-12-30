@@ -1,13 +1,10 @@
 //! The user's DJI App Key, which opens the encrypted logs: in the keychain of the system, else the
 //! one of `DJI_API_KEY`, as for the command line.
 //!
-//! A debug build keeps it in a file of the app's folder that only the user can read: each build is
-//! a new program, which macOS would ask the user to allow again.
-//!
 //! The key goes to DJI and nowhere else: never in a log nor in a message.
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use dronerefly_flight_log::{
@@ -16,7 +13,8 @@ use dronerefly_flight_log::{
 use nsh_core::element::blocking;
 use nsh_core::prelude::*;
 
-const SERVICE: &str = "com.dronerefly.next";
+use crate::secret;
+
 const NAME: &str = "dji-api-key";
 const URL: &str = "https://dev.dji.com/openapi/v1/flight-records/keychains";
 
@@ -195,7 +193,7 @@ fn from_environment() -> Option<Key> {
 /// Takes the key kept. A locked keychain asks the user, and this waits.
 pub async fn load() -> Result<(), String> {
     let kept = match data_dir() {
-        Some(data) => aside(move || store::load(&data)).await,
+        Some(data) => aside(move || kept(&data)).await,
         None => Ok(None),
     };
     let (key, failed) = match kept {
@@ -219,8 +217,8 @@ pub async fn save(typed: String) -> Result<(), String> {
             Trouble::Refused => REFUSED.to_owned(),
             other => format!("{other}. The key isn't saved, try again later."),
         })?;
-        let place = store::save(&data, &value)?;
-        Ok(Key { value, place })
+        secret::save(&data, NAME, &value)?;
+        Ok(Key { value, place: KEPT })
     });
     hold(Some(key.await?));
     Ok(())
@@ -228,7 +226,7 @@ pub async fn save(typed: String) -> Result<(), String> {
 
 pub async fn remove() -> Result<(), String> {
     if let Some(data) = data_dir() {
-        aside(move || store::remove(&data)).await?;
+        aside(move || secret::remove(&data, NAME)).await?;
     }
     hold(from_environment());
     Ok(())
@@ -285,109 +283,16 @@ fn verdict(status: u16, body: &[u8]) -> Result<(), Trouble> {
     }
 }
 
-/// Where the key is kept, by the kind of build
-mod store {
-    use super::*;
+/// Where a key that was typed is kept
+const KEPT: Place = match secret::IN_KEYCHAIN {
+    true => Place::Keychain,
+    false => Place::DebugFile,
+};
 
-    pub fn load(data: &Path) -> Result<Option<Key>, String> {
-        match cfg!(debug_assertions) {
-            true => debug_file::load(data),
-            false => keychain::load(),
-        }
-    }
-
-    pub fn save(data: &Path, value: &str) -> Result<Place, String> {
-        match cfg!(debug_assertions) {
-            true => debug_file::save(data, value).map(|()| Place::DebugFile),
-            false => keychain::save(value).map(|()| Place::Keychain),
-        }
-    }
-
-    pub fn remove(data: &Path) -> Result<(), String> {
-        match cfg!(debug_assertions) {
-            true => debug_file::remove(data),
-            false => keychain::remove(),
-        }
-    }
-}
-
-/// The file of a debug build
-fn file(data: &Path) -> PathBuf {
-    data.join(format!("{NAME}.debug"))
-}
-
-mod debug_file {
-    use std::io::{ErrorKind, Write};
-
-    use super::*;
-
-    pub fn load(data: &Path) -> Result<Option<Key>, String> {
-        match std::fs::read_to_string(file(data)) {
-            Ok(value) => Ok(clean(&value).map(|value| Key {
-                value,
-                place: Place::DebugFile,
-            })),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(format!("The key can't be read: {error}.")),
-        }
-    }
-
-    pub fn save(data: &Path, value: &str) -> Result<(), String> {
-        let failed = |error| format!("The key can't be kept: {error}.");
-        std::fs::create_dir_all(data).map_err(failed)?;
-        // Anew, for the rights of the file to be ours
-        remove(data)?;
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let made = options.open(file(data));
-        made.and_then(|mut file| file.write_all(value.as_bytes()))
-            .map_err(failed)
-    }
-
-    pub fn remove(data: &Path) -> Result<(), String> {
-        match std::fs::remove_file(file(data)) {
-            Err(error) if error.kind() != ErrorKind::NotFound => {
-                Err(format!("The key can't be removed: {error}."))
-            }
-            _ => Ok(()),
-        }
-    }
-}
-
-mod keychain {
-    use super::*;
-
-    fn entry() -> Result<keyring::Entry, String> {
-        keyring::Entry::new(SERVICE, NAME).map_err(told)
-    }
-
-    fn told(error: keyring::Error) -> String {
-        format!("The keychain of this computer can't be used: {error}.")
-    }
-
-    pub fn load() -> Result<Option<Key>, String> {
-        match entry()?.get_password() {
-            Ok(value) => Ok(clean(&value).map(|value| Key {
-                value,
-                place: Place::Keychain,
-            })),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(error) => Err(told(error)),
-        }
-    }
-
-    pub fn save(value: &str) -> Result<(), String> {
-        entry()?.set_password(value).map_err(told)
-    }
-
-    pub fn remove() -> Result<(), String> {
-        match entry()?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(error) => Err(told(error)),
-        }
-    }
+fn kept(data: &Path) -> Result<Option<Key>, String> {
+    let value = secret::load(data, NAME)?;
+    let value = value.and_then(|value| clean(&value));
+    Ok(value.map(|value| Key { value, place: KEPT }))
 }
 
 #[cfg(test)]
@@ -416,22 +321,5 @@ mod tests {
         // Turned away before DJI looked at the key
         assert_eq!(verdict(403, b""), Err(Trouble::Answered(403)));
         assert_eq!(verdict(502, b"Bad Gateway"), Err(Trouble::Answered(502)));
-    }
-
-    #[test]
-    fn a_kept_key_is_found_again_and_only_the_user_reads_it() {
-        let data = tempfile::tempdir().unwrap();
-        assert_eq!(debug_file::load(data.path()), Ok(None));
-        debug_file::save(data.path(), "one").unwrap();
-        debug_file::save(data.path(), "two").unwrap();
-        assert_eq!(debug_file::load(data.path()).unwrap().unwrap().value, "two");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(file(data.path())).unwrap();
-            assert_eq!(mode.permissions().mode() & 0o777, 0o600);
-        }
-        debug_file::remove(data.path()).unwrap();
-        assert_eq!(debug_file::load(data.path()), Ok(None));
     }
 }

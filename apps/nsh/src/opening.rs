@@ -191,6 +191,10 @@ pub fn open(tabs: &Rc<Tabs>, files: Vec<LogFile>) {
     if files.is_empty() {
         return;
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if tabs.shelf.state.get_untracked() == State::Open && !untracked(|| tabs.shelf.can.get().add) {
+        return crate::libraries::ask_where(tabs, files);
+    }
     let opening = &tabs.opening;
     opening.tally.borrow_mut().of += files.len();
     // Another library may be shown before they are read
@@ -274,6 +278,7 @@ async fn read_all(tabs: &Rc<Tabs>) {
                 Added::AlreadyThere(_) => tally.known += 1,
             }
         }
+        let entry = tabs.shelf.entry(Some(&held), added.row().clone());
         match added.row().state {
             FlightState::Ready if tally.of == 1 => {
                 drop(tally);
@@ -281,7 +286,6 @@ async fn read_all(tabs: &Rc<Tabs>) {
                     let library = tabs.shelf.name.get_untracked();
                     opening.say(("Example added", library), More::Nothing);
                 }
-                let entry = tabs.shelf.entry(Some(&held), added.row().clone());
                 match flight {
                     Some(flight) => tabs.show_flight(&entry, &flight, true),
                     None => tabs.open(&entry, true),
@@ -291,9 +295,9 @@ async fn read_all(tabs: &Rc<Tabs>) {
             // In the list all the same, to be read later
             FlightState::Waiting if tally.of == 1 => {
                 drop(tally);
-                tabs.tell_waiting(added.row(), &name);
+                tabs.tell_waiting(&entry);
             }
-            FlightState::Waiting => tally.failed.push(why_waiting(added.row(), &name).whole()),
+            FlightState::Waiting => tally.failed.push(why_waiting(&entry, &name).whole()),
             FlightState::Failed => {
                 let why = added.row().error.clone();
                 tally
