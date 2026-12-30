@@ -168,7 +168,7 @@ pub fn delete_library(root: &Path, opening: &Opening) -> Result<()> {
     drop(LocalLibrary::open(root, opening)?);
     // The database first: stopped, what is left can be repaired, or deleted by hand
     remove_database(&root.join(DATABASE))?;
-    for folder in ["logs", "backups"] {
+    for folder in ["logs", "backups", "flights"] {
         let folder = root.join(folder);
         match fs::remove_dir_all(&folder) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {

@@ -218,12 +218,34 @@ async fn content(
     };
     match kept {
         Err(Failure(LibraryError::Unsupported)) if form == Form::Refly => {
-            let _reading = server.readings.wait(library.log_size(&id)?).await?;
-            let made = blocking(move || flight_file(&library, &id));
-            Ok(file(made.await?))
+            Ok(file(made(&server, library, id).await?))
         }
         kept => Ok(file(kept?)),
     }
+}
+
+/// The flight file made from the log of a flight: the one that is kept, else made and kept
+async fn made(server: &Server, library: StoredLibrary, id: String) -> Result<Source, Failure> {
+    let (of, at) = (library.clone(), id.clone());
+    if let Some(made) = blocking(move || pollster::block_on(of.made(&at))).await? {
+        return Ok(made);
+    }
+    let reading = server.readings.wait(library.log_size(&id)?).await?;
+    blocking(move || {
+        let _reading = reading;
+        // Someone else asked for it meanwhile
+        if let Some(made) = pollster::block_on(library.made(&id))? {
+            return Ok(made);
+        }
+        let path = library.made_path(&id)?;
+        let made = flight_file(&library, &id)?;
+        // It is only slower the next time
+        if let Err(error) = pollster::block_on(library.keep_made(&id, &path, &made.bytes)) {
+            eprintln!("the flight file of {id} isn't kept: {error}");
+        }
+        Ok(made)
+    })
+    .await
 }
 
 /// The flight file of a log
@@ -331,6 +353,7 @@ async fn add(
 ) -> Answer {
     let (said, name, log) = received(form, server.now().max_file, &server.incoming).await?;
     let reading = server.readings.wait(log.size).await?;
+    let to_make = library.clone();
     let added = blocking(move || {
         // Held to the end of the reading, even if the one who asked is gone
         let _reading = reading;
@@ -344,6 +367,18 @@ async fn add(
         _ => StatusCode::OK,
     };
     let mut added = wire::AddedFlight::from(added);
+    let is_ready = added.flight.state == FlightState::Ready;
+    if is_ready
+        && !added
+            .flight
+            .files
+            .iter()
+            .any(|file| file.form == Form::Refly)
+    {
+        // For who opens it first, without having the one who adds it wait
+        let id = added.flight.id.clone();
+        tokio::spawn(async move { made(&server, to_make, id).await.map(|_| ()) });
+    }
     tell_files(&mut added.flight);
     Ok(json(status, &added))
 }

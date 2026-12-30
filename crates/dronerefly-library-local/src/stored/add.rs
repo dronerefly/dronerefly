@@ -13,8 +13,9 @@ use super::{
 use dronerefly_library::making::{self, form_of, Hashes, Reading};
 use dronerefly_library::{Added, FlightRow, FlightState, Form, LibraryError, NewFlight};
 
-/// Raised when more, or better, is read of the logs: those read before are to be read again
-const REVISION: i64 = 1;
+/// Raised when more, or better, is read of the logs: those read before are to be read again, and
+/// the flight files made from them made again
+pub(super) const REVISION: i64 = 1;
 
 /// A flight already in the library
 struct Known {

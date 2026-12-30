@@ -4,6 +4,7 @@
 //! My flights/
 //! ├─ library.db     names, tags, notes, equipment, and all that is shown of the flights
 //! ├─ backups/       library.db, one a day, the last 7
+//! ├─ flights/       flight files made from the logs, to open them faster: made again if erased
 //! └─ logs/          the original files, by year
 //! ```
 //!

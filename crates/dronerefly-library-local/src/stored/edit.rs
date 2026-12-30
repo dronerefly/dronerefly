@@ -110,7 +110,7 @@ impl StoredLibrary {
                 let flight = "SELECT key, deleted_at IS NOT NULL FROM flights WHERE id = ?1";
                 let flight = db.query_row(flight, [id], |row| Ok((row.get(0)?, row.get(1)?)));
                 match flight.optional().map_err(sql)? {
-                    Some((key, true)) => trash.push((key, super::list::files(&db, key)?)),
+                    Some((key, true)) => trash.push((id, key, super::list::files(&db, key)?)),
                     // Someone took it out of the trash
                     Some((_, false)) => return Err(LibraryError::NotFound(id.clone())),
                     None => {}
@@ -119,7 +119,8 @@ impl StoredLibrary {
         }
         // The files first: should it stop between the two, the flight is still there to be erased
         // again, where a log left alone would be seen by nobody
-        for (key, files) in trash {
+        for (id, key, files) in trash {
+            self.forget_made(id, None).await?;
             for file in files {
                 self.folder().remove(&file.path).await?;
             }

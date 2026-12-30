@@ -262,6 +262,38 @@ fn an_encrypted_flight_opens_without_a_key() {
 }
 
 #[test]
+fn the_flight_file_of_a_log_is_made_once() {
+    let running = start(&[("anna", one(Role::Owner))], Settings::default());
+    let anna = running.library("anna");
+    let flight = add(&anna, "v11_mavic2.txt");
+    let refly = || block_on(anna.content(&flight.id, Form::Refly)).unwrap();
+    let folder = running.folder().join("libraries/one/flights");
+    let files = || -> Vec<_> {
+        let files = std::fs::read_dir(&folder).unwrap();
+        files.map(|file| file.unwrap().path()).collect()
+    };
+    let first = refly();
+    let kept = files();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(std::fs::read(&kept[0]).unwrap(), first.bytes);
+
+    // It is that one which is given
+    std::fs::write(&kept[0], b"the one kept").unwrap();
+    let again = refly();
+    assert_eq!(again.bytes, b"the one kept");
+    assert_eq!(again.name, first.name);
+
+    // Made again once erased, and gone with its flight
+    std::fs::remove_file(&kept[0]).unwrap();
+    assert_eq!(refly().bytes, first.bytes);
+    assert_eq!(files(), kept);
+    let ids = [flight.id.clone()];
+    block_on(anna.delete(&ids)).unwrap();
+    block_on(anna.purge(&ids)).unwrap();
+    assert!(files().is_empty());
+}
+
+#[test]
 fn a_file_too_large_is_refused_and_a_strange_name_kept() {
     let settings = Settings {
         max_file: Some(2 << 20),

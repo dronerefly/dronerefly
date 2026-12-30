@@ -532,3 +532,41 @@ fn real_logs() {
         block_on(library.info()).unwrap().count.unwrap()
     );
 }
+
+#[test]
+fn a_flight_file_made_from_a_log_is_kept_until_something_changes_it() {
+    let folder = MemoryFolder::default();
+    let library = stored(folder.clone(), Readers::default());
+    let id = add(&library, log("v11_spark.txt")).id;
+    let made = || block_on(library.made(&id)).unwrap();
+    assert!(made().is_none());
+    let path = library.made_path(&id).unwrap();
+    block_on(library.keep_made(&id, &path, b"made")).unwrap();
+    let kept = made().unwrap();
+    assert_eq!(
+        (&*kept.name, &*kept.bytes),
+        ("v11_spark.refly", &b"made"[..])
+    );
+    // Neither a file of the flight, nor one that no flight has
+    assert_eq!(library.files().unwrap().len(), 1);
+    assert!(block_on(library.unknown_files()).unwrap().is_empty());
+
+    // Its local time is in it
+    let change = |tx: &Transaction| {
+        tx.execute("UPDATE readings SET utc_offset = 7200", [])
+            .map_err(sql)
+    };
+    library.change(change).unwrap();
+    assert!(made().is_none());
+    // Made of what it was before
+    block_on(library.keep_made(&id, &path, b"late")).unwrap();
+    assert!(made().is_none());
+    let next = library.made_path(&id).unwrap();
+    block_on(library.keep_made(&id, &next, b"again")).unwrap();
+    assert_eq!(made().unwrap().bytes, b"again");
+    assert!(!paths(&folder).contains(&path));
+
+    block_on(library.delete(std::slice::from_ref(&id))).unwrap();
+    block_on(library.purge(std::slice::from_ref(&id))).unwrap();
+    assert!(paths(&folder).is_empty());
+}

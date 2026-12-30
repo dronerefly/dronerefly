@@ -24,6 +24,7 @@ mod add;
 mod check;
 mod edit;
 mod list;
+mod made;
 mod map;
 mod same;
 mod stats;
