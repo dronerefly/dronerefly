@@ -41,6 +41,7 @@ mod selection;
 mod settings;
 mod shelf;
 mod slide;
+mod sounds;
 mod start;
 mod tiles;
 mod timebar;

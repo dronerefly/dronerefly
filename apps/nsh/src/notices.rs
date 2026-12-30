@@ -14,6 +14,7 @@ use nsh_core::time::now;
 use crate::icons::{self, icon};
 use crate::look::{self, ACCENT, Clicked, ON_ACCENT, icon_button};
 use crate::menu::{Dialogs, floating};
+use crate::sounds::{self, Tone};
 
 /// How long one stays, but for the time the pointer is over them
 const STAYS: Duration = Duration::from_secs(8);
@@ -39,9 +40,14 @@ pub enum More {
 pub struct Says {
     pub title: String,
     pub detail: Option<String>,
+    pub tone: Tone,
 }
 
 impl Says {
+    pub fn tone(self, tone: Tone) -> Says {
+        Says { tone, ..self }
+    }
+
     /// All of it in one text
     pub fn whole(&self) -> String {
         match &self.detail {
@@ -56,6 +62,7 @@ impl From<String> for Says {
         Says {
             title,
             detail: None,
+            tone: Tone::Done,
         }
     }
 }
@@ -71,6 +78,7 @@ impl<T: Into<String>, D: Into<String>> From<(T, D)> for Says {
         Says {
             title: title.into(),
             detail: Some(detail.into()),
+            tone: Tone::Done,
         }
     }
 }
@@ -113,6 +121,11 @@ impl Notices {
     }
 
     pub fn say(&self, says: Says, more: More) {
+        sounds::play(match (says.tone, &more) {
+            // Some of it was not
+            (Tone::Done, More::Reasons(..)) => Tone::Warning,
+            (tone, _) => tone,
+        });
         let id = self.told.replace(self.told.get() + 1);
         let stays = ToastOptions::timeout(Some(STAYS));
         let notice = Notice { says, more };

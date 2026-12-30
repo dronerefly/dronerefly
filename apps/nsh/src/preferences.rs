@@ -25,6 +25,7 @@ use crate::menu::button;
 use crate::settings::{Theme, settings};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::shelf::State;
+use crate::sounds::{self, Tone};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::upkeep::{self, Kind};
 
@@ -349,7 +350,7 @@ fn switch(name: &'static str, on: impl Fn() -> bool + 'static, flip: impl Fn() +
 fn general() -> View {
     let (theme, units) = (settings().theme, settings().units);
     let (sticks, serials) = (settings().sticks, settings().hide_serials);
-    let no_images = settings().no_images;
+    let (no_images, silent) = (settings().no_images, settings().silent);
     let themes = [
         (Theme::Light, "Light"),
         (Theme::Dark, "Dark"),
@@ -399,6 +400,21 @@ fn general() -> View {
                 move || sticks.get(),
                 modes,
                 move |mode| sticks.set(mode),
+            ))],
+        ),
+        group(
+            "Sound",
+            [row("Notices", || {
+                "A short sound when something is done, or fails.".to_owned()
+            })
+            .child(switch(
+                "Sound of the notices",
+                move || !silent.get(),
+                move || {
+                    silent.update(|silent| *silent = !*silent);
+                    // What was just asked for
+                    sounds::play(Tone::Done);
+                },
             ))],
         ),
         group(

@@ -36,6 +36,7 @@ use crate::selection::{Selection, chosen};
 use crate::settings;
 use crate::shelf::{Change, Shelf};
 use crate::slide::slide;
+use crate::sounds::{self, Tone};
 use crate::start::start;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::upkeep::{self, Upkeep};
@@ -100,7 +101,7 @@ impl Tabs {
             FlightState::Failed => {
                 let why = entry.row.error.clone();
                 let says = why.unwrap_or(format!("{} can't be read.", entry.title));
-                return self.opening.say(says, More::Nothing);
+                return self.opening.fail(says);
             }
         }
         let Some(held) = entry.home.clone() else {
@@ -118,7 +119,7 @@ impl Tabs {
                 tabs.asked.set(None);
                 match read {
                     Ok(flight) => tabs.show_flight(&entry, &flight, keep),
-                    Err(why) => tabs.opening.say(why, More::Nothing),
+                    Err(why) => tabs.opening.fail(why),
                 }
             })
         });
@@ -134,7 +135,7 @@ impl Tabs {
         self.shelf.spawn(async move {
             let row = match held.read_again(&entry.row.id).await {
                 Ok(row) => row,
-                Err(error) => return tabs.opening.say(told(&error), More::Nothing),
+                Err(error) => return tabs.opening.fail(told(&error)),
             };
             tabs.shelf.refresh();
             match row.state {
@@ -157,7 +158,8 @@ impl Tabs {
             _ if has_key() => More::Nothing,
             _ => settings("Add a key"),
         };
-        self.opening.say(why_waiting(row, name), more);
+        let says = why_waiting(row, name).tone(Tone::Warning);
+        self.opening.say(says, more);
     }
 
     /// Shows a flight already read
@@ -260,7 +262,7 @@ impl Tabs {
                         tab.title.set(renamed.title);
                     }
                 }),
-                Err(why) => tabs.opening.say(why, More::Nothing),
+                Err(why) => tabs.opening.fail(why),
             },
         );
     }
@@ -270,7 +272,7 @@ impl Tabs {
         let (tabs, of) = (self.clone(), entries.to_vec());
         self.shelf.change(entries, Change::Remove, move |removed| {
             if let Err(why) = removed {
-                return tabs.opening.say(why, More::Nothing);
+                return tabs.opening.fail(why);
             }
             tabs.picked.clear();
             for entry in &of {
@@ -284,11 +286,12 @@ impl Tabs {
                 true => {
                     let back = tabs.clone();
                     let undo = Rc::new(move || back.change(&of, Change::Restore));
-                    let says = ("Moved to the trash", what);
+                    let says = Says::from(("Moved to the trash", what)).tone(Tone::Gone);
                     tabs.opening.say(says, More::Act("Undo", undo));
                 }
                 false => {
-                    tabs.opening.say(("Removed", what), More::Nothing);
+                    let says = Says::from(("Removed", what)).tone(Tone::Gone);
+                    tabs.opening.say(says, More::Nothing);
                 }
             }
         });
@@ -330,7 +333,7 @@ impl Tabs {
         let tabs = self.clone();
         self.shelf.change(entries, change, move |changed| {
             if let Err(why) = changed {
-                tabs.opening.say(why, More::Nothing);
+                tabs.opening.fail(why);
             }
         });
     }
@@ -413,6 +416,7 @@ pub fn App() -> impl IntoElement {
         drop(register_font(font));
     }
     settings::keep();
+    sounds::load();
     let tabs = Rc::new(Tabs {
         shelf: Shelf::new(),
         #[cfg(not(target_arch = "wasm32"))]
@@ -912,8 +916,13 @@ mod tests {
         let logs = ["v8_phantom3.txt", "v11_mavic2.txt", "v14_mini4pro.txt"];
         add(&mut app, &logs);
         app.wait_for("text:3 flights").unwrap();
+        let played = |app: &Headless| {
+            let calls = app.audio_calls().into_iter();
+            calls.filter(|call| call.command == "play").count()
+        };
         app.wait_for("id:notice >> nth=1 >> label:Show why")
             .unwrap();
+        assert_eq!(played(&app), 2);
         // One over the other, then both to be read
         let height = |app: &Headless| {
             let stack = app.screen().layout("id:notices").unwrap().unwrap();
@@ -925,6 +934,13 @@ mod tests {
         app.press("label:Show why").unwrap();
         app.wait_for("id:notice >> text:Example added").unwrap();
         app.wait_for_gone("label:Show why", WAIT).unwrap();
+        // Not a sound once they are turned off
+        app.press_key("mod+,").unwrap();
+        app.press("label:Sound of the notices").unwrap();
+        app.press("label:Close the settings").unwrap();
+        add(&mut app, &["v11_spark.txt", "v14_mini4pro.txt"]);
+        app.wait_for("text:1 of 2 files not opened").unwrap();
+        assert_eq!(played(&app), 2);
     }
 
     #[test]

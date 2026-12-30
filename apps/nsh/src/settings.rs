@@ -104,6 +104,7 @@ struct Kept {
     timeline: Timeline,
     list_width: ListWidth,
     no_images: bool,
+    silent: bool,
 }
 
 /// What is kept, or none when it can't be read: the other settings are still good
@@ -135,6 +136,8 @@ pub struct Settings {
     pub list_width: Signal<ListWidth>,
     /// The images of the logs are left out of the files exported
     pub no_images: Signal<bool>,
+    /// The app makes no sound
+    pub silent: Signal<bool>,
 }
 
 impl Default for Settings {
@@ -154,6 +157,7 @@ impl Default for Settings {
             timeline: signal(kept.timeline),
             list_width: signal(kept.list_width),
             no_images: signal(kept.no_images),
+            silent: signal(kept.silent),
         }
     }
 }
@@ -192,6 +196,7 @@ pub fn keep() {
         timeline,
         list_width,
         no_images,
+        silent,
     } = settings();
     effect(move || {
         set_color_scheme(match theme.get() {
@@ -215,6 +220,7 @@ pub fn keep() {
             timeline: timeline.get(),
             list_width: list_width.get(),
             no_images: no_images.get(),
+            silent: silent.get(),
         };
         let is_new = *kept.borrow() != now;
         if is_new {

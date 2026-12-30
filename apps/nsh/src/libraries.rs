@@ -18,9 +18,10 @@ use crate::icons::{self, icon};
 use crate::list::count;
 use crate::look::{self, Clicked, FONT, INK, RADIUS, small};
 use crate::menu::{Row, button};
-use crate::notices::More;
+use crate::notices::{More, Says};
 use crate::opening::{self, LogFile};
 use crate::shelf::{Shelf, State, Wanted};
+use crate::sounds::Tone;
 
 const NAME: &str = "libraries";
 /// The library made at the first start
@@ -274,7 +275,7 @@ pub fn ask_new(tabs: &Rc<Tabs>, inside: Option<PathBuf>) {
     let Some(inside) = inside.or_else(own_folder) else {
         return tabs
             .opening
-            .say("This computer has no folder for the app.", More::Nothing);
+            .fail("This computer has no folder for the app.");
     };
     let (tabs, dialogs) = (tabs.clone(), tabs.dialogs);
     dialogs.show("New library", 460.0, move || {
@@ -372,7 +373,7 @@ pub fn locate(tabs: &Rc<Tabs>) {
         }
         if !is_library(&folder) {
             let says = format!("There is no library in {}.", name_of(&folder));
-            return tabs.opening.say(says, More::Nothing);
+            return tabs.opening.fail(says);
         }
         let before = tabs.libraries.current.get_untracked();
         tabs.libraries.moved(&before, &folder);
@@ -387,7 +388,7 @@ pub fn pick_folder(tabs: &Rc<Tabs>, title: &'static str, then: fn(&Rc<Tabs>, Pat
         match dialog.open_folder().await {
             Ok(Some(folder)) => then(&of, folder),
             Ok(None) => {}
-            Err(why) => of.opening.say(why, More::Nothing),
+            Err(why) => of.opening.fail(why),
         }
     });
 }
@@ -494,12 +495,12 @@ pub fn add_folder(tabs: &Rc<Tabs>) {
         let folder = match dialog.open_folder().await {
             Ok(Some(folder)) => folder,
             Ok(None) => return,
-            Err(why) => return of.opening.say(why, More::Nothing),
+            Err(why) => return of.opening.fail(why),
         };
         let name = name_of(&folder);
         let logs = blocking(move || logs_in(folder)).await.unwrap_or_default();
         match logs.is_empty() {
-            true => of.opening.say(("No log found", name), More::Nothing),
+            true => of.opening.fail(("No log found", name)),
             false => opening::open(&of, logs.into_iter().map(LogFile::Path).collect()),
         }
     });
@@ -527,6 +528,7 @@ pub fn unlink(tabs: &Rc<Tabs>, path: &Path) {
             switch(&back, &place.path);
         }
     });
+    let says = Says::from(says).tone(Tone::Gone);
     tabs.opening.say(says, More::Act("Undo", undo));
 }
 
@@ -561,7 +563,7 @@ pub fn erase(tabs: &Rc<Tabs>, path: &Path) {
             "Something is under way",
             "Wait for its end, then delete the library.",
         );
-        return tabs.opening.say(says, More::Nothing);
+        return tabs.opening.fail(says);
     }
     leave(tabs, path);
     let place = tabs.libraries.place(path).expect("it was found above");
@@ -572,12 +574,12 @@ pub fn erase(tabs: &Rc<Tabs>, path: &Path) {
             Ok(()) => {
                 let places = of.libraries.places;
                 places.update(|places| places.retain(|other| other.path != place.path));
-                of.opening
-                    .say(("Library deleted", place.name), More::Nothing);
+                let says = Says::from(("Library deleted", place.name)).tone(Tone::Gone);
+                of.opening.say(says, More::Nothing);
             }
             Err(why) => {
                 let says = (format!("{} isn't deleted", place.name), told(&why));
-                of.opening.say(says, More::Nothing);
+                of.opening.fail(says);
             }
         }
     });

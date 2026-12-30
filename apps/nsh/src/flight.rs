@@ -35,6 +35,7 @@ use crate::panels::{Panel, catalog, painted};
 use crate::player::Player;
 use crate::reorder::{self, DRAG, Reorder};
 use crate::settings::{hides_serials, settings, units};
+use crate::sounds::Tone;
 use crate::timebar::timebar;
 use crate::views::{Arranged, Own, Ready, Which, ready};
 
@@ -541,7 +542,8 @@ fn view_rows(tab: &Rc<Opened>, dialogs: Dialogs, say: &Say) -> Vec<Row> {
                 Row::act(icons::COPY, "Duplicate", "", copy),
                 Row::act(icons::TRASH, "Delete", "", move || {
                     if let Some((name, back)) = of.delete(own) {
-                        say(("View deleted", name).into(), More::Act("Undo", back));
+                        let says = Says::from(("View deleted", name)).tone(Tone::Gone);
+                        say(says, More::Act("Undo", back));
                     }
                 }),
             ]

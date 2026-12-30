@@ -18,7 +18,6 @@ use crate::icons::{self, icon};
 use crate::in_place::in_place;
 use crate::look::{self, Clicked, FONT, INK, RADIUS, SUNKEN, TAG, line, rule, small};
 use crate::menu::{check, check_some, floating};
-use crate::notices::More;
 use crate::panels::details::titled;
 use crate::preferences::weight;
 use crate::selection::Chosen;
@@ -732,7 +731,7 @@ fn nameable(
             typing.set(false);
             if let (Some(name), Some(home)) = (name, &entry.home) {
                 let told = tabs.clone();
-                let failed = move |why| told.opening.say(why, More::Nothing);
+                let failed = move |why| told.opening.fail(why);
                 tabs.shelf
                     .name_equipment(home, kind, serial.clone(), name, failed);
             }

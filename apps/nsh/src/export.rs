@@ -22,6 +22,7 @@ use crate::look::{self, Clicked, RADIUS, icon_button, small};
 use crate::notices::{More, Says};
 use crate::relief;
 use crate::settings::settings;
+use crate::sounds::Tone;
 use crate::work::off_thread;
 
 /// One made faster says nothing of it before its end
@@ -119,7 +120,7 @@ fn start(tabs: &Rc<Tabs>, entries: Vec<Rc<Entry>>, what: What) {
             "Another export is under way",
             "Wait for its end, or stop it.",
         );
-        return tabs.opening.say(says, More::Nothing);
+        return tabs.opening.fail(says);
     }
     // Of the window, not of the dialog, which closes
     let task = tabs.owner.run(|| {
@@ -129,7 +130,7 @@ fn start(tabs: &Rc<Tabs>, entries: Vec<Rc<Entry>>, what: What) {
                 [entry] => one(&tabs, entry, what).await,
                 entries => several(&tabs, entries, what).await,
             }
-            .unwrap_or_else(|why| Some((why.into(), More::Nothing)));
+            .unwrap_or_else(|why| Some((Says::from(why).tone(Tone::Failed), More::Nothing)));
             tabs.exporting.end();
             // Nothing when no place was chosen
             if let Some((says, more)) = said {
@@ -209,7 +210,8 @@ fn stop(tabs: &Tabs) {
             0 => "Export stopped".into(),
             done => ("Export stopped", format!("{} exported", count(done))).into(),
         };
-        tabs.owner.run(|| tabs.opening.say(done, More::Nothing));
+        tabs.owner
+            .run(|| tabs.opening.say(done.tone(Tone::Gone), More::Nothing));
     }
 }
 

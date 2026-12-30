@@ -21,6 +21,7 @@ use crate::look::{ACCENT, icon_button, small};
 use crate::menu::floating;
 use crate::notices::{More, Notices, Says};
 use crate::shelf::State;
+use crate::sounds::Tone;
 use crate::timebar;
 
 /// A log read faster says nothing of it
@@ -127,6 +128,12 @@ impl Opening {
         self.notices.say(says.into(), more);
     }
 
+    /// Tells what went wrong, or is refused
+    pub fn fail(&self, says: impl Into<Says>) {
+        let says = says.into().tone(Tone::Failed);
+        self.notices.say(says, More::Nothing);
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub fn is_busy(&self) -> bool {
         self.task.borrow().is_some()
@@ -140,7 +147,7 @@ impl Opening {
         self.waiting.take();
         let mut tally = self.tally.take();
         if tally.failed.len() == 1 && tally.of == 1 {
-            return self.say(tally.failed.remove(0), More::Nothing);
+            return self.fail(tally.failed.remove(0));
         }
         if let Some(says) = summary(&tally, stopped) {
             let more = match tally.failed.is_empty() {
@@ -165,7 +172,8 @@ fn summary(tally: &Tally, stopped: bool) -> Option<Says> {
         parts.push(format!("{failed} of {} files not opened", tally.of));
     }
     if stopped {
-        return Some(("Stopped", parts.join(", ")).into());
+        let says = Says::from(("Stopped", parts.join(", ")));
+        return Some(says.tone(Tone::Gone));
     }
     // One log just shows its flight
     if tally.of < 2 {
@@ -323,7 +331,7 @@ pub fn pick(tabs: &Rc<Tabs>) {
         let picked = file_dialog().title("Add logs").open_files().await;
         match picked {
             Ok(paths) => open(&opened, paths.into_iter().map(LogFile::Path).collect()),
-            Err(why) => opened.opening.say(why, More::Nothing),
+            Err(why) => opened.opening.fail(why),
         }
     };
     #[cfg(target_arch = "wasm32")]
@@ -462,6 +470,7 @@ mod tests {
         let mixed = ("1 flight added", "1 already here, 2 of 4 files not opened");
         assert_eq!(said(&tally(4, 1, 1, 2)).unwrap(), mixed.into());
         let stopped = summary(&tally(9, 2, 0, 0), true).unwrap();
-        assert_eq!(stopped, ("Stopped", "2 flights added").into());
+        let said = Says::from(("Stopped", "2 flights added"));
+        assert_eq!(stopped, said.tone(Tone::Gone));
     }
 }

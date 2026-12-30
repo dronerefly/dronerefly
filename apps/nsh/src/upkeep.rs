@@ -25,6 +25,7 @@ use crate::look::{self, ACCENT, icon_button, small};
 use crate::menu::button;
 use crate::notices::{More, Says};
 use crate::preferences::{self, Page};
+use crate::sounds::Tone;
 
 /// How often what is done is told
 const TOLD: Duration = Duration::from_millis(100);
@@ -141,7 +142,7 @@ fn is_free(tabs: &Rc<Tabs>, kind: Kind) -> bool {
         ),
         None => return true,
     };
-    tabs.opening.say(says, More::Nothing);
+    tabs.opening.fail(says);
     false
 }
 
@@ -192,7 +193,8 @@ fn run<T: Send + 'static, W>(
         telling.cancel();
         tabs.upkeep.job.set(None);
         if let Err(LibraryError::Stopped) = &worked {
-            tabs.opening.say(kind.stopped(), More::Nothing);
+            tabs.opening
+                .say(kind.stopped().tone(Tone::Gone), More::Nothing);
         }
         end(&tabs, worked);
     });
@@ -201,7 +203,7 @@ fn run<T: Send + 'static, W>(
 fn failed(tabs: &Tabs, error: &LibraryError) {
     // That it was stopped is said already
     if *error != LibraryError::Stopped {
-        tabs.opening.say(told(error), More::Nothing);
+        tabs.opening.fail(told(error));
     }
 }
 
@@ -236,7 +238,13 @@ pub fn check(tabs: &Rc<Tabs>) {
                 Ok(check) => check,
                 Err(error) => return failed(tabs, &error),
             };
-            let says = match check.missing.len() + check.damaged.len() {
+            let wrong = check.missing.len() + check.damaged.len();
+            let tone = if wrong == 0 {
+                Tone::Done
+            } else {
+                Tone::Warning
+            };
+            let says = match wrong {
                 0 => (name, "All its files are whole".to_owned()),
                 1 => (name, "1 file is missing or damaged".to_owned()),
                 files => (name, format!("{files} files are missing or damaged")),
@@ -246,7 +254,8 @@ pub fn check(tabs: &Rc<Tabs>) {
             if !tabs.dialogs.is_open() {
                 let tabs_of = tabs.clone();
                 let see = Rc::new(move || preferences::open(&tabs_of, Page::Library(of.clone())));
-                tabs.opening.say(says, More::Act("See", see));
+                tabs.opening
+                    .say(Says::from(says).tone(tone), More::Act("See", see));
             }
         },
     );
@@ -320,7 +329,7 @@ pub fn ask_copy(tabs: &Rc<Tabs>) {
         };
         if folder.starts_with(&path) {
             let says = "A library can't be copied inside itself.";
-            return tabs.opening.say(says, More::Nothing);
+            return tabs.opening.fail(says);
         }
         let to = free_in(&folder, &name);
         let copy = to.clone();
@@ -374,7 +383,7 @@ pub fn ask_move(tabs: &Rc<Tabs>) {
             _ => None,
         };
         if let Some(says) = refused {
-            return tabs.opening.say(says, More::Nothing);
+            return tabs.opening.fail(says);
         }
         let to = free_in(&folder, &name);
         // Its flights go from the screen, where what is done shows
