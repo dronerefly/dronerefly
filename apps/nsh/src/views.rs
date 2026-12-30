@@ -60,16 +60,16 @@ impl Arranged {
             ids
         };
         // Kept by a version where it had other panels, it starts again
-        let arranged = self.ready.get(ready.name);
+        let arranged = self.ready.get(ready.kept_as());
         let arranged = arranged.filter(|layout| ids(layout) == ids(&ready.layout));
         arranged.unwrap_or(&ready.layout).clone()
     }
 
     pub fn arrange(&mut self, ready: &Ready, layout: Node) {
         if layout == ready.layout {
-            self.ready.remove(ready.name);
+            self.ready.remove(ready.kept_as());
         } else {
-            self.ready.insert(ready.name.to_owned(), layout);
+            self.ready.insert(ready.kept_as().to_owned(), layout);
         }
     }
 }
@@ -81,6 +81,17 @@ pub struct Ready {
     pub name: &'static str,
     pub icon: &'static str,
     pub layout: Node,
+}
+
+impl Ready {
+    /// Under what its panels are kept as the user put them. An FPV flight has another first view
+    /// without a position than with one: arranging one leaves the other.
+    fn kept_as(&self) -> &'static str {
+        match self.name == "Flight" && !self.layout.panels().contains(&Map) {
+            true => "Flight without a map",
+            false => self.name,
+        }
+    }
 }
 
 /// A chart in its share of the room
@@ -111,7 +122,7 @@ pub fn ready(flight: &Flight) -> Vec<Ready> {
     let mut views = match LogKind::of(&flight.meta) {
         LogKind::CameraDrone => camera(),
         LogKind::Autopilot => autopilot(),
-        LogKind::Fpv => fpv(),
+        LogKind::Fpv => fpv(Map.is_in(flight)),
         LogKind::Other => other(),
     };
     views.retain(|view| about(view.name, flight));
@@ -259,14 +270,13 @@ fn autopilot() -> Vec<Ready> {
     ]
 }
 
-fn fpv() -> Vec<Ready> {
+fn fpv(is_placed: bool) -> Vec<Ready> {
     use Chart::*;
     // Often without a position: what it did in place of where
     let below = row(1.3, [leaf(Panel::States, 1.3), leaf(Events, 1.0)]);
     let did = column(
         2.3,
         [
-            leaf(Map, 1.6),
             wide(Tracking(Angle::Roll), 1.3),
             chart(Motors),
             chart(Throttle),
@@ -285,7 +295,10 @@ fn fpv() -> Vec<Ready> {
     let filters = row(1.0, [spectra, column(1.6, charts(lines))]);
     let data_of = column(1.0, [leaf(Events, 1.0), leaf(Panel::Frames, 1.8)]);
     vec![
-        view("Flight", icons::FLIGHT, row(1.0, [did, beside])),
+        match is_placed {
+            true => main(),
+            false => view("Flight", icons::FLIGHT, row(1.0, [did, beside])),
+        },
         piloting(),
         view("Filters", icons::FILTERS, filters),
         pids(),
@@ -348,8 +361,26 @@ mod tests {
     }
 
     #[test]
+    fn an_fpv_flight_with_a_position_starts_with_its_map() {
+        let first = |is_placed| fpv(is_placed).swap_remove(0);
+        let (placed, not) = (first(true), first(false));
+        assert!(placed.layout == main().layout);
+        assert!(!not.layout.panels().contains(&Map));
+        // Each keeps its own arrangement
+        let mut arranged = Arranged::default();
+        let moved = |view: &Ready| {
+            let side = crate::layout::Side::Left;
+            view.layout.moved(Events, Panel::States, side)
+        };
+        arranged.arrange(&placed, moved(&placed));
+        arranged.arrange(&not, moved(&not));
+        assert!(arranged.layout(&placed) == moved(&placed));
+        assert!(arranged.layout(&not) == moved(&not));
+    }
+
+    #[test]
     fn the_panels_of_every_view_are_found_by_their_ids() {
-        for view in [camera(), autopilot(), fpv(), other()].concat() {
+        for view in [camera(), autopilot(), fpv(true), fpv(false), other()].concat() {
             for panel in view.layout.panels() {
                 assert_eq!(Panel::from_id(panel.id()), Some(panel), "{}", view.name);
             }
