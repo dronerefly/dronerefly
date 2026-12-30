@@ -260,7 +260,20 @@ impl Across {
 
 /// How much more time is shown after a turn of the wheel
 pub fn wheeled(event: &WheelEvent) -> f64 {
-    (f64::from(event.delta.points(px(20.0)).y.0) * 0.0022).exp()
+    let by = event.delta.points(px(20.0)).y.0;
+    match pinch_in(by, event.modifiers.ctrl) {
+        Some(scale) => 1.0 / f64::from(scale),
+        None => (f64::from(by) * 0.0022).exp(),
+    }
+}
+
+/// How much bigger a pinch on a touchpad makes things, when it comes as a wheel turned `by` points:
+/// most browsers tell it so, with Control and by small steps. None for a wheel.
+pub fn pinch_in(by: f32, ctrl: bool) -> Option<f32> {
+    /// Points of the least notch of a wheel
+    const NOTCH: f32 = 50.0;
+    let is_pinch = cfg!(any(target_arch = "wasm32", test)) && ctrl && by.abs() < NOTCH;
+    is_pinch.then(|| (-by * 0.01).exp())
 }
 
 /// How much more time is shown after a step of a pinch
@@ -371,6 +384,15 @@ mod tests {
         assert!((by(0.0) - 1.0).abs() < 1e-9);
         // Never to nothing nor the other way
         assert!(by(-2.0) > 0.0 && by(-2.0).is_finite());
+    }
+
+    #[test]
+    fn a_pinch_that_comes_as_a_wheel_is_told_from_one() {
+        assert_eq!(pinch_in(5.0, false), None);
+        // A notch of a wheel, with Control held
+        assert_eq!(pinch_in(100.0, true), None);
+        assert!(pinch_in(-5.0, true).unwrap() > 1.0);
+        assert!(pinch_in(5.0, true).unwrap() < 1.0);
     }
 
     #[test]

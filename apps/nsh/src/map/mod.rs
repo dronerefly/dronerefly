@@ -26,6 +26,7 @@ use self::renderer::{MapRenderer, Shown};
 use self::scene::{Camera, Choices, Drawing, Place, Scene};
 pub use self::shown::{Display, Displayed};
 use self::traffic::Spotted;
+use crate::panels::pinch_in;
 use crate::player::Player;
 use crate::settings::settings;
 use crate::tiles::{Bell, Host};
@@ -37,6 +38,9 @@ pub const INTER: &[u8] =
 const WHEEL_LINE: f32 = 20.0;
 /// How much farther the view goes for a point of the wheel, as a power of e
 const WHEEL_ZOOM: f32 = 0.002;
+/// How much more than the fingers on a touchpad the view goes, as a power: they have little room
+/// there, and no momentum as the wheel has
+const PINCH_ZOOM: f32 = 2.0;
 /// Milliseconds between the two presses of a double click, at most
 const DOUBLE_CLICK: f64 = 300.0;
 
@@ -234,6 +238,20 @@ impl Map {
     }
 }
 
+/// How much farther the view goes for a turn of the wheel, nearer under 1
+fn wheeled(event: &WheelEvent) -> f32 {
+    let by = event.delta.points(px(WHEEL_LINE)).y.0;
+    match pinch_in(by, event.modifiers.ctrl) {
+        Some(scale) => pinched(scale - 1.0),
+        None => (by * WHEEL_ZOOM).exp(),
+    }
+}
+
+/// How much farther the view goes for a step of a pinch on a touchpad, nearer under 1
+fn pinched(delta: f32) -> f32 {
+    (1.0 + delta).max(0.1).powf(-PINCH_ZOOM)
+}
+
 fn xy(point: Point<Points>) -> [f32; 2] {
     [point.x.0, point.y.0]
 }
@@ -302,11 +320,10 @@ fn surface(map: &Rc<Map>) -> View {
             sized.player.request_frame();
         })
         .on_wheel(move |event: &WheelEvent| {
-            let by = event.delta.points(px(WHEEL_LINE)).y.0;
-            wheel.zoom((by * WHEEL_ZOOM).exp(), event.position);
+            wheel.zoom(wheeled(event), event.position);
         })
         .on_pinch(move |event: &PinchEvent| {
-            pinch.zoom(1.0 / (1.0 + event.delta.0).max(0.1), event.position);
+            pinch.zoom(pinched(event.delta.0), event.position);
         })
         .on_mouse_move(move |event: &MouseEvent| {
             let at = xy(event.position);
