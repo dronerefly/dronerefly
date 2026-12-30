@@ -30,7 +30,7 @@ use super::{DOUBLE_CLICK, INTER, moved, pinched, wheeled, xy};
 use crate::acts::Asked;
 use crate::app::Tabs;
 use crate::controls::button;
-use crate::filter::Filters;
+use crate::filter::{Filters, Lack, turn_lack};
 use crate::flights::Entry;
 use crate::held::Held;
 use crate::icons;
@@ -319,7 +319,9 @@ impl Atlas {
     fn list_these(&self, tabs: &Tabs) {
         let area = Some(self.bounds.get());
         self.offer.set(None);
-        let filters = tabs.shelf.filters.get_untracked();
+        let mut filters = tabs.shelf.filters.get_untracked();
+        // Those in sight have one
+        filters.lacking.retain(|lack| *lack != Lack::Position);
         tabs.shelf.filter(Filters { area, ..filters });
     }
 
@@ -765,15 +767,16 @@ pub fn atlas(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
         true => rgb(DARK).to_hsla(),
         false => rgb(WHITE).to_hsla(),
     };
-    let (counts, filters) = (atlas.counts, tabs.shelf.filters);
+    let (counts, filters, shelf) = (atlas.counts, tabs.shelf.filters, tabs.shelf.clone());
     let told = selected(tabs);
     let in_area = move || filters.with(|filters| filters.area.is_some());
     let without = move || match counts.get() {
         // Those listed in an area all have one
         _ if in_area() || told.with(Option::is_some) => None,
         (_, 0) => None,
-        (0, _) => Some("None of these flights has a position".to_owned()),
-        (_, n) => Some(format!("{} without a position", count(n))),
+        // They are all listed already
+        (0, _) => Some(("None of these flights has a position".to_owned(), false)),
+        (_, n) => Some((format!("{} without a position", count(n)), true)),
     };
     let over = atlas.over;
     let of = move || {
@@ -794,14 +797,25 @@ pub fn atlas(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
         .child(buttons(atlas))
         .child(only_these(atlas, tabs))
         .child(dynamic(move || {
-            without().map(|says| {
-                glass()
-                    .left(px(10.0))
-                    .bottom(px(10.0))
-                    .px(px(10.0))
-                    .py(px(5.0))
-                    .child(small(says))
-            })
+            let (says, lists_them) = without()?;
+            let shelf = shelf.clone();
+            let told = view()
+                .flex_row()
+                .items_center()
+                .gap(px(7.0))
+                .h(px(28.0))
+                .px(px(10.0));
+            let told = match lists_them {
+                true => told
+                    .hover(|s| s.bg(hover()))
+                    .label(format!("List the {says}"))
+                    .on_click(move || turn_lack(&shelf, Lack::Position))
+                    .child(sign(icons::FILTER))
+                    .child(small(says).text_color(INK)),
+                false => told.child(small(says)),
+            };
+            let place = glass().left(px(10.0)).bottom(px(10.0));
+            Some(place.overflow_hidden().child(told))
         }))
         .child(
             text(move || credits.get())

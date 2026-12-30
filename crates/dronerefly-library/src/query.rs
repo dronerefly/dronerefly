@@ -24,6 +24,10 @@ pub struct Query {
     pub to: Option<Timestamp>,
     /// Took off there
     pub bounds: Option<Bounds>,
+    /// Those that don't tell where they took off, and no other
+    pub unplaced: bool,
+    /// Those that don't tell when they were, and no other
+    pub undated: bool,
     /// Those of the trash, and no other
     pub trash: bool,
 }

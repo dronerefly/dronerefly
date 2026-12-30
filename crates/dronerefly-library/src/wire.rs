@@ -205,6 +205,8 @@ impl Params {
             from,
             to,
             bounds,
+            unplaced,
+            undated,
             trash,
         } = query;
         if !text.is_empty() {
@@ -226,8 +228,14 @@ impl Params {
         }
         self.0
             .extend(bounds.map(|bounds| ("bounds", write_bounds(&bounds))));
-        if *trash {
-            self.0.push(("trash", "true".into()));
+        for (name, on) in [
+            ("unplaced", unplaced),
+            ("undated", undated),
+            ("trash", trash),
+        ] {
+            if *on {
+                self.0.push((name, "true".into()));
+            }
         }
         self
     }
@@ -290,6 +298,7 @@ impl Asked {
     }
 
     pub fn query(&self) -> Result<Query, LibraryError> {
+        let is_on = |name| Ok(self.read(name, |on| on.parse().ok())?.unwrap_or(false));
         Ok(Query {
             text: self.get("text").unwrap_or_default().to_owned(),
             tags: self.all("tag"),
@@ -300,7 +309,9 @@ impl Asked {
             from: self.read("from", |at| at.parse().ok())?,
             to: self.read("to", |at| at.parse().ok())?,
             bounds: self.read("bounds", read_bounds)?,
-            trash: self.read("trash", |on| on.parse().ok())?.unwrap_or(false),
+            unplaced: is_on("unplaced")?,
+            undated: is_on("undated")?,
+            trash: is_on("trash")?,
         })
     }
 
@@ -490,6 +501,8 @@ mod tests {
             from: "2026-12-01T10:12:00.123Z".parse().ok(),
             to: "2026-12-02T00:00:00Z".parse().ok(),
             bounds: Some(bounds),
+            unplaced: true,
+            undated: true,
             trash: true,
         };
         let page = Page {

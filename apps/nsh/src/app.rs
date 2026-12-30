@@ -1009,6 +1009,8 @@ pub mod tests {
     pub fn add(app: &mut Headless, logs: &[&str]) {
         let logs = logs.iter().map(|name| fixture(name)).collect();
         app.on_open_dialog(logs).unwrap();
+        // A server tells first what may be done there
+        app.wait_for("label:Add flights").unwrap();
         app.press("label:Add flights").unwrap();
         app.press("label:Add files").unwrap();
     }
@@ -1652,6 +1654,37 @@ pub mod tests {
         app.wait_for("in the air").unwrap();
         app.press("label:Remove the filter In this area").unwrap();
         listed(&mut app, &["v11_spark", "v11_mavic2enterprise"]);
+    }
+
+    #[test]
+    fn the_flights_without_a_position_are_listed_from_the_map() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v11_spark.txt", "v14_mini4pro.txt"]);
+        app.wait_for("id:list >> label:v14_mini4pro").unwrap();
+        app.press("id:tab-overview").unwrap();
+        app.press("id:overview >> label:Map").unwrap();
+        app.press("label:List the 1 flight without a position")
+            .unwrap();
+        app.wait_for_gone("id:list >> label:v11_spark", WAIT)
+            .unwrap();
+        listed(&mut app, &["v14_mini4pro"]);
+        app.press("label:Remove the filter Without a position")
+            .unwrap();
+        listed(&mut app, &["v11_spark", "v14_mini4pro"]);
+        // From the panel too, by its date
+        app.press("label:Filter").unwrap();
+        app.press("id:filters >> label:Without a date").unwrap();
+        app.wait_for_gone("id:list >> label:v11_spark", WAIT)
+            .unwrap();
+        app.press("id:filters >> label:Without a date").unwrap();
+        app.press_key("escape").unwrap();
+        // Called by its file, it is found by it
+        app.type_text("id:search", "v14").unwrap();
+        app.wait_for_gone("id:list >> label:v11_spark", WAIT)
+            .unwrap();
+        listed(&mut app, &["v14_mini4pro"]);
     }
 
     #[test]

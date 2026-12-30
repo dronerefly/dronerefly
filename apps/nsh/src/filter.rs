@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use dronerefly_library::{
-    Bounds as Area, Equipment, EquipmentKind, EquipmentTotal, Query, Sort, TagCount,
+    Bounds as Area, Equipment, EquipmentKind, EquipmentTotal, FlightRow, Query, Sort, TagCount,
 };
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -88,6 +88,32 @@ pub struct Filters {
     pub people: Vec<String>,
     /// Where they took off, as it was on the map
     pub area: Option<Area>,
+    pub lacking: Vec<Lack>,
+}
+
+/// What a log may not tell, by which its flight is found to be completed
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lack {
+    Position,
+    Date,
+}
+
+impl Lack {
+    const ALL: [Lack; 2] = [Lack::Position, Lack::Date];
+
+    fn name(self) -> &'static str {
+        match self {
+            Lack::Position => "Without a position",
+            Lack::Date => "Without a date",
+        }
+    }
+
+    pub fn is_of(self, row: &FlightRow) -> bool {
+        match self {
+            Lack::Position => row.takeoff.is_none(),
+            Lack::Date => row.start.is_none(),
+        }
+    }
 }
 
 impl Filters {
@@ -134,6 +160,17 @@ impl Filters {
         }
     }
 
+    fn turn_lack(&mut self, lack: Lack) {
+        match self.lacking.contains(&lack) {
+            true => self.lacking.retain(|one| *one != lack),
+            false => self.lacking.push(lack),
+        }
+        // None of an area is without a position
+        if self.lacking.contains(&Lack::Position) {
+            self.area = None;
+        }
+    }
+
     pub fn count(&self) -> usize {
         let facets = [
             &self.tags,
@@ -143,6 +180,7 @@ impl Filters {
             &self.people,
         ];
         let values: usize = facets.iter().map(|values| values.len()).sum();
+        let values = values + self.lacking.len();
         values + usize::from(self.period != Period::All) + usize::from(self.area.is_some())
     }
 
@@ -155,6 +193,8 @@ impl Filters {
             colors: self.colors.clone(),
             people: self.people.clone(),
             bounds: self.area,
+            unplaced: self.lacking.contains(&Lack::Position),
+            undated: self.lacking.contains(&Lack::Date),
             from: self.period.from(Timestamp::now(), TimeZone::system()),
             ..Query::default()
         }
@@ -169,9 +209,15 @@ pub struct Counts {
     pub batteries: Vec<EquipmentTotal>,
     /// Of all the flights, whatever the filters
     pub people: Vec<(String, usize)>,
+    /// In the order of [`Lack::ALL`], those listed as the other filters are now
+    pub lacking: [usize; 2],
 }
 
 impl Counts {
+    pub fn lacking(rows: &[FlightRow]) -> [usize; 2] {
+        Lack::ALL.map(|lack| rows.iter().filter(|row| lack.is_of(row)).count())
+    }
+
     fn of(&self, facet: Facet, value: &str) -> usize {
         let equipment = |all: &[EquipmentTotal]| {
             let one = all.iter().find(|one| one.serial.as_deref() == Some(value));
@@ -276,6 +322,13 @@ pub fn only(shelf: &Rc<Shelf>, facet: Facet, value: &str) {
     if now.of(facet).as_slice() != [value] {
         filters.turn(facet, value);
     }
+    shelf.filter(filters);
+}
+
+/// Lists the flights that lack something alone, or the others too again
+pub fn turn_lack(shelf: &Rc<Shelf>, lack: Lack) {
+    let mut filters = shelf.filters.get_untracked();
+    filters.turn_lack(lack);
     shelf.filter(filters);
 }
 
@@ -401,6 +454,22 @@ fn panel(shelf: &Rc<Shelf>) -> View {
         .w(px(600.0))
         .child(head)
         .child(when)
+        .child(
+            view()
+                .flex_row()
+                .gap(px(6.0))
+                .px(px(6.0))
+                .pb(px(8.0))
+                .children(Lack::ALL.into_iter().enumerate().map(|(at, lack)| {
+                    let on = move || filters.with(|filters| filters.lacking.contains(&lack));
+                    let shelf = shelf.clone();
+                    let counts = shelf.counts;
+                    let flights = move || counts.with(|counts| counts.lacking[at]);
+                    let turn = move || turn_lack(&shelf, lack);
+                    let ticked = chosen(lack.name().to_owned(), on, flights, turn);
+                    view().w(px(190.0)).child(ticked)
+                })),
+        )
         .child(look::rule())
         .child(dynamic(move || {
             tags.with(|tags| equipment.with(|all| columns(&of, tags, all, people.get())))
@@ -490,24 +559,34 @@ fn choice(shelf: &Rc<Shelf>, facet: Facet, value: String) -> CheckboxElement {
     let on = computed(move || filters.with(|filters| filters.of(facet).contains(&of)));
     let flights = computed(move || counts.with(|counts| counts.of(facet, &counted)));
     let shelf = shelf.clone();
+    let turn = move || turn(&shelf, facet, &value);
+    chosen(name, move || on.get(), move || flights.get(), turn)
+}
+
+/// A choice with how many flights it leaves, or its check
+fn chosen(
+    name: String,
+    on: impl Fn() -> bool + Copy + 'static,
+    flights: impl Fn() -> usize + Copy + 'static,
+    turn: impl Fn() + 'static,
+) -> CheckboxElement {
     let drawn = view().child(text(name.clone()).number_of_lines(1u32).style_when(
-        move || flights.get() == 0 && !on.get(),
+        move || flights() == 0 && !on(),
         |s| s.text_color(look::ink_3()),
     ));
-    let mark = dynamic(move || match on.get() {
+    let mark = dynamic(move || match on() {
         true => check(true).into_element(),
-        false => mono(flights.get().to_string())
+        false => mono(flights().to_string())
             .text_color(look::ink_3())
             .into_element(),
     });
-    let turn = move || turn(&shelf, facet, &value);
-    ticked(name, move || on.get(), turn, drawn, mark)
+    ticked(name, on, turn, drawn, mark)
         .h(px(26.0))
         .px(px(8.0))
         .gap(px(8.0))
         .rounded(px(look::RADIUS))
         .hover(|s| s.bg(look::hover()))
-        .style_when(move || on.get(), |s| s.bg(look::picked()))
+        .style_when(on, |s| s.bg(look::picked()))
 }
 
 fn link(name: &'static str, act: impl Fn() + 'static) -> View {
@@ -568,6 +647,12 @@ pub fn chips(shelf: &Rc<Shelf>) -> AnyElement {
                     area: None,
                     ..filters
                 });
+            }));
+        }
+        for &lack in &filters.lacking {
+            let of = shelf.clone();
+            chips.push(chip(lack.name().to_owned(), None, move || {
+                turn_lack(&of, lack);
             }));
         }
         let cleared = shelf.clone();
@@ -638,5 +723,11 @@ mod tests {
         filters.area = Some(Area::WORLD);
         assert_eq!(filters.count(), 2);
         assert_eq!(filters.query(String::new()).bounds, filters.area);
+        // None in the area is without a position
+        filters.turn_lack(Lack::Position);
+        assert_eq!((filters.count(), filters.area), (2, None));
+        assert!(filters.query(String::new()).unplaced);
+        filters.turn_lack(Lack::Position);
+        assert_eq!(filters.count(), 1);
     }
 }

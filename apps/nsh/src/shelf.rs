@@ -247,6 +247,7 @@ async fn look(library: Arc<dyn Library>, asked: Asked) -> Result<Looked, Library
             .iter()
             .map(|one| (one.name.clone(), one.flights as usize))
             .collect(),
+        lacking: Counts::lacking(&around),
     };
     Ok(Looked {
         counts,

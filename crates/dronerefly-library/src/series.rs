@@ -390,6 +390,26 @@ pub async fn flights_are_searched(library: &dyn Library) {
     // Not by its folder nor its extension
     assert!(found(text("logs")).await.is_empty());
     assert!(found(text("txt")).await.is_empty());
+    let unplaced = Query {
+        unplaced: true,
+        ..Query::default()
+    };
+    assert_eq!(found(unplaced).await, [waiting.id.as_str()]);
+    let undated = Query {
+        undated: true,
+        ..Query::default()
+    };
+    assert_eq!(found(undated.clone()).await, [waiting.id.as_str()]);
+    let dated = Edit {
+        set: Fields {
+            start: Some("2031-04-13T16:03:00+02:00".into()),
+            ..Fields::default()
+        },
+        ..Edit::default()
+    };
+    let id = std::slice::from_ref(&waiting.id);
+    library.edit(id, &dated).await.unwrap();
+    assert!(found(undated).await.is_empty());
 }
 
 pub async fn pages_follow_one_another(library: &dyn Library) {

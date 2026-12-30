@@ -62,6 +62,8 @@ impl Filter<'_> {
             && (query.to).is_none_or(|to| start.is_some_and(|start| start < to.as_millisecond()))
             && (query.bounds)
                 .is_none_or(|bounds| row.takeoff.is_some_and(|at| bounds.contains(at)))
+            && !(query.unplaced && row.takeoff.is_some())
+            && !(query.undated && row.start.is_some())
     }
 }
 

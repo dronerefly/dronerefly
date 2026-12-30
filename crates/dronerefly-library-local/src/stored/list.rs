@@ -109,6 +109,12 @@ impl Condition {
                 false => format!("(r.longitude >= {west} OR r.longitude <= {east})"),
             });
         }
+        if query.unplaced {
+            c.and("r.latitude IS NULL");
+        }
+        if query.undated {
+            c.and("r.start IS NULL");
+        }
         c
     }
 
