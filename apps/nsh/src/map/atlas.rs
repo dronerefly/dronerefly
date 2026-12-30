@@ -8,6 +8,7 @@ use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use dronerefly_flight_display::format::clock;
 use dronerefly_library::{Bounds as Around, somewhere, track};
 use dronerefly_map::cluster::{clusters, radius};
 use dronerefly_map::geo::{Local, mercator, mercator_inverse};
@@ -25,18 +26,20 @@ use web_time::Instant;
 use super::over::{glass, glass_button, sign};
 use super::renderer::{MapRenderer, Shown};
 use super::scene::{BEHIND, GROUND};
-use super::{INTER, moved, pinched, wheeled, xy};
+use super::{DOUBLE_CLICK, INTER, moved, pinched, wheeled, xy};
 use crate::acts::Asked;
 use crate::app::Tabs;
+use crate::controls::button;
 use crate::filter::Filters;
 use crate::flights::Entry;
 use crate::held::Held;
 use crate::icons;
 use crate::info::color_of;
-use crate::list::{count, mark, time_flown};
-use crate::look::{ACCENT, Clicked, INK, bytes, hover, small};
+use crate::list::{adds_one, count, mark, time_flown};
+use crate::look::{ACCENT, Clicked, INK, bytes, hover, mono, small};
 use crate::menu::floating;
 use crate::panels::{painted, rect};
+use crate::selection::Selection;
 use crate::settings::settings;
 use crate::tiles::{Bell, Host};
 
@@ -61,6 +64,9 @@ const PLACE: f64 = 200.0;
 const CLOSE: f64 = 6.0;
 /// The longest step of the clock, so that nothing jumps after a wait
 const LONGEST_STEP: f32 = 0.1;
+
+/// How much the other flights show around one shown apart
+const FAINT: f32 = 0.4;
 
 const WHITE: u32 = 0xffffff;
 const DARK: u32 = 0x16181d;
@@ -133,6 +139,13 @@ struct Seen {
     pale: bool,
 }
 
+impl Seen {
+    fn has(&self, id: usize) -> bool {
+        let has = |mark: &Mark| mark.group.of.iter().any(|entry| entry.id == id);
+        self.marks.iter().any(has) || self.lines.iter().any(|line| line.entry.id == id)
+    }
+}
+
 /// The flights of a place, listed over the map
 #[derive(Clone, PartialEq)]
 struct Here {
@@ -172,6 +185,10 @@ pub struct Atlas {
     credits: Signal<String>,
     /// Meters a point covers
     scale: Cell<f64>,
+    /// The flight a press picked, and when in milliseconds: another press at once opens it
+    pressed: Cell<Option<(usize, f64)>>,
+    /// The one selected, of those at the same point
+    picked: Selection,
     /// Whether it is seen: it stays as it was meanwhile
     shows: Memo<bool>,
     asked: Cell<bool>,
@@ -200,6 +217,8 @@ impl Atlas {
         let shows = computed(move || tab.get().is_none() && overview.with(|on| on.map));
         let atlas = Rc::new(Atlas {
             shows,
+            pressed: Cell::new(None),
+            picked: tabs.picked,
             view: RefCell::new(view),
             shown: Arc::default(),
             gestures: RefCell::default(),
@@ -525,20 +544,57 @@ impl Atlas {
         Seen { marks, lines, pale }
     }
 
-    /// The flights at a point of the view, and where to tell them
-    fn at(&self, at: [f32; 2]) -> Option<(Flights, [f32; 2])> {
+    /// What is at a point of the view, the nearest first, and where to tell it: flights, or
+    /// several of a mark
+    fn all_at(&self, at: [f32; 2]) -> Vec<(Flights, [f32; 2])> {
         let seen = self.seen.get_untracked();
-        let mut marks = seen.marks.iter().rev();
-        if let Some(mark) = marks.find(|mark| far(mark.at, at) <= mark.radius + NEAR) {
-            let [x, y] = mark.at;
-            return Some((mark.group.of.clone(), [x, y - mark.radius]));
+        let marks = seen.marks.iter().rev();
+        let marks = marks.filter(|mark| far(mark.at, at) <= mark.radius + NEAR);
+        let mut all: Vec<_> = marks
+            .map(|mark| {
+                (
+                    mark.group.of.clone(),
+                    [mark.at[0], mark.at[1] - mark.radius],
+                )
+            })
+            .collect();
+        let mut lines: Vec<_> = (seen.lines.iter())
+            .map(|line| (line, line.far(at)))
+            .filter(|(_, far)| *far <= NEAR)
+            .collect();
+        lines.sort_by(|(_, a), (_, b)| a.total_cmp(b));
+        for (line, _) in lines {
+            // Its mark may be there too
+            let is_there = |(of, _): &(Flights, _)| of.len() == 1 && of[0].id == line.entry.id;
+            if !all.iter().any(is_there) {
+                all.push((Rc::new(vec![line.entry.clone()]), at));
+            }
         }
-        let mut lines = seen.lines.iter().rev();
-        let line = lines.find(|line| {
-            let mut parts = line.points.windows(2);
-            parts.any(|part| from_segment(at, part[0], part[1]) <= NEAR)
-        })?;
-        Some((Rc::new(vec![line.entry.clone()]), at))
+        all
+    }
+
+    /// Whether a card at the bottom would hide a flight, or some of it
+    fn is_low(&self, id: usize) -> bool {
+        const CARD: [f32; 2] = [200.0, 96.0];
+        let [w, h] = self.viewport.get().size;
+        let is_under = |[x, y]: [f32; 2]| (x - w / 2.0).abs() < CARD[0] && y > h - CARD[1];
+        self.seen.with(|seen| {
+            let is_it = |mark: &&Mark| mark.group.of.iter().any(|entry| entry.id == id);
+            let line = seen.lines.iter().find(|line| line.entry.id == id);
+            seen.marks
+                .iter()
+                .filter(is_it)
+                .any(|mark| is_under(mark.at))
+                || line.is_some_and(|line| line.points.iter().any(|point| is_under(*point)))
+        })
+    }
+
+    /// The one selected stays the one told among those at a point, else the nearest is
+    fn at(&self, at: [f32; 2]) -> Option<(Flights, [f32; 2])> {
+        let mut all = self.all_at(at);
+        let ids = untracked(|| self.picked.ids());
+        let picked = all.iter().position(|(of, _)| is_one_of(of, &ids));
+        (!all.is_empty()).then(|| all.swap_remove(picked.unwrap_or(0)))
     }
 
     /// Looks again at what is under the pointer
@@ -561,24 +617,59 @@ impl Atlas {
         }
     }
 
-    /// A press on the map: it opens a flight, and goes nearer to several until they are told apart
-    fn press(self: &Rc<Self>, tabs: &Rc<Tabs>, at: [f32; 2], in_window: Point<Points>) {
+    /// A press on the map: it selects a flight, the next one of those there if it already was, and
+    /// goes nearer to several until they are told apart. Two presses open the flight.
+    fn press(self: &Rc<Self>, tabs: &Rc<Tabs>, event: &ResponderEvent) {
         self.here.set(None);
-        let Some((of, _)) = self.at(at) else {
-            return;
-        };
+        let mut all = self.all_at(xy(event.location));
+        let before = self.pressed.take();
+        if let Some((id, when)) = before
+            && event.timestamp - when < DOUBLE_CLICK
+            && let Some((of, _)) = all.iter().find(|(of, _)| is_one_of(of, &[id]))
+        {
+            return tabs.open(&of[0], true);
+        }
+        if all.is_empty() {
+            return tabs.picked.clear();
+        }
+        let ids = untracked(|| tabs.picked.ids());
+        let picked = all.iter().position(|(of, _)| is_one_of(of, &ids));
+        let next = picked.map_or(0, |at| (at + 1) % all.len());
+        let (of, _) = all.swap_remove(next);
         if let [entry] = of.as_slice() {
-            return tabs.open(entry, false);
+            if adds_one(event.modifiers) {
+                return tabs.picked.toggle(entry.id);
+            }
+            self.pressed.set(Some((entry.id, event.timestamp)));
+            tabs.picked.only(entry.id);
+            tabs.sought.set(Some(entry.id));
+            return self.point();
         }
         let places: Vec<_> = of.iter().filter_map(|entry| entry.row.takeoff).collect();
         if is_place(&places) && self.scale.get() < CLOSE {
-            return self.here.set(Some(Here { of, at: in_window }));
+            let at = event.page;
+            return self.here.set(Some(Here { of, at }));
         }
         let places = places.iter().map(|[lat, lon]| mercator(*lat, *lon).into());
         self.fit.replace(Some(places.collect()));
         self.away.set(true);
         self.request_frame();
     }
+}
+
+impl Line {
+    /// How far a point is from it
+    fn far(&self, at: [f32; 2]) -> f32 {
+        let parts = self.points.windows(2);
+        parts.fold(f32::INFINITY, |least, part| {
+            least.min(from_segment(at, part[0], part[1]))
+        })
+    }
+}
+
+/// Whether it is a flight alone, among these
+fn is_one_of(of: &[Rc<Entry>], ids: &[usize]) -> bool {
+    matches!(of, [entry] if ids.contains(&entry.id))
 }
 
 /// The part of the world within `half` of a center, both on its square
@@ -675,10 +766,11 @@ pub fn atlas(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
         false => rgb(WHITE).to_hsla(),
     };
     let (counts, filters) = (atlas.counts, tabs.shelf.filters);
+    let told = selected(tabs);
     let in_area = move || filters.with(|filters| filters.area.is_some());
     let without = move || match counts.get() {
         // Those listed in an area all have one
-        _ if in_area() => None,
+        _ if in_area() || told.with(Option::is_some) => None,
         (_, 0) => None,
         (0, _) => Some("None of these flights has a position".to_owned()),
         (_, n) => Some(format!("{} without a position", count(n))),
@@ -721,10 +813,88 @@ pub fn atlas(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
                 .line_height(px(13.0))
                 .text_color(move || ink().opacity(0.8)),
         )
+        .child(card(atlas, tabs, told))
         .child(listed(atlas, tabs));
     #[cfg(target_arch = "wasm32")]
     let drawn = drawn.child(super::missing::missing());
     drawn
+}
+
+/// The flight selected, when it is alone and has a place on the map
+fn selected(tabs: &Tabs) -> Memo<Option<Rc<Entry>>> {
+    let (picked, rows) = (tabs.picked, tabs.shelf.rows);
+    computed(move || {
+        let ids = picked.ids();
+        let [id] = ids.as_slice() else {
+            return None;
+        };
+        let entry = rows.with(|rows| rows.get(id).cloned())?;
+        entry.row.takeoff.is_some_and(somewhere).then_some(entry)
+    })
+}
+
+/// What the flight selected is, at the bottom of the map: beside its track, it would hide it
+fn card(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>, told: Memo<Option<Rc<Entry>>>) -> View {
+    let (shows, picked, dialogs) = (atlas.shows, tabs.picked, tabs.dialogs);
+    let any = computed(move || shows.get() && !dialogs.shows() && !picked.ids().is_empty());
+    // Whether one is selected or several
+    effect(move || {
+        if any.get() {
+            on_key("escape", move |_| picked.clear());
+        }
+    });
+    let (tabs, atlas) = (tabs.clone(), atlas.clone());
+    // Where it was when it was selected: the card doesn't move with the map
+    let on_top = computed(move || {
+        told.with(|told| {
+            told.as_ref()
+                .is_some_and(|told| untracked(|| atlas.is_low(told.id)))
+        })
+    });
+    view()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left_0()
+        .right_0()
+        // Under the button that lists the flights in sight
+        .pt(px(50.0))
+        .pb(px(24.0))
+        .items_center()
+        .justify_end()
+        .style_when(move || on_top.get(), |s| s.justify_start())
+        .pointer_events(PointerEvents::BoxNone)
+        .child(dynamic(move || {
+            let entry = told.get()?;
+            let (opened, tabs) = (entry.clone(), tabs.clone());
+            let time = entry.air_time().map(clock);
+            let card = glass()
+                .relative()
+                .test_id("picked")
+                .flex_row()
+                .items_center()
+                .gap(px(12.0))
+                .w(px(380.0))
+                .max_w(percentage(0.94))
+                .pl(px(14.0))
+                .pr(px(10.0))
+                .py(px(9.0))
+                .child(mark(&entry, 40.0))
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(
+                            text(entry.title.clone())
+                                .font_weight(FontWeight::MEDIUM)
+                                .number_of_lines(1u32),
+                        )
+                        .child(small(entry.subtitle(true)).number_of_lines(1u32)),
+                )
+                .children(time.map(|time| mono(time).flex_none()))
+                .child(button("Open", true, move || tabs.open(&opened, false)));
+            Some(card)
+        }))
 }
 
 /// The GPU view, and the user's moves on it
@@ -768,7 +938,11 @@ fn surface(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
             left.point();
         })
         .claim_touches(TouchClaim::on_start())
-        .on_responder_grant(move |_: &ResponderEvent| start.set(None))
+        .on_responder_grant(move |_: &ResponderEvent| {
+            start.set(None);
+            // The keys are no more for the search
+            dismiss_keyboard();
+        })
         .on_responder_move(move |event: &ResponderEvent| {
             let by = xy(event.gesture.delta);
             let last = went.get();
@@ -784,7 +958,7 @@ fn surface(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
         })
         .on_responder_release(move |event: &ResponderEvent| match end.take() {
             Some(_) => released.gesture(|gestures| gestures.released = true),
-            None => released.press(&tabs, xy(event.location), event.page),
+            None => released.press(&tabs, event),
         })
         .child(
             gpu_view()
@@ -796,26 +970,50 @@ fn surface(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
 /// The marks and the tracks of the flights, and what is under the pointer
 fn marks(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
     let (seen, over, picked) = (atlas.seen, atlas.over, tabs.picked);
+    let pointed = tabs.pointed;
     painted(move |w, _| {
         let seen = seen.get();
         let edge = match seen.pale {
             true => rgb(WHITE).to_hsla(),
             false => rgb(DARK).to_hsla().opacity(0.6),
         };
+        // Those shown apart from the others: the one under the pointer, else those selected
+        let apart = match over.with(|over| over.as_ref().map(|(of, _)| of.clone())) {
+            Some(of) if of.len() == 1 => vec![of[0].id],
+            _ => match pointed.get().filter(|id| seen.has(*id)) {
+                Some(id) => vec![id],
+                None => picked.ids().to_vec(),
+            },
+        };
+        let is_any = apart.iter().any(|id| seen.has(*id));
+        let is_apart = |entry: &Entry| is_any && apart.contains(&entry.id);
+        let alpha = |is_left_out: bool| match (is_any, is_left_out) {
+            (true, _) => FAINT,
+            (false, true) => 0.45,
+            (false, false) => 1.0,
+        };
         let mut p = Painter::new();
-        for line in &seen.lines {
-            let is_picked = picked.has(line.entry.id);
-            let (width, edge) = match is_picked {
-                true => (3.5, rgb(WHITE).to_hsla()),
-                false => (2.4, edge),
-            };
-            p = p.global_alpha(shown(line.is_left_out));
-            p = path(p.stroke_color(color(edge)).line_width(width + 3.0), line);
-            p = path(p.stroke_color(ink_of(&line.entry)).line_width(width), line);
+        let (over_all, under): (Vec<_>, Vec<_>) =
+            seen.lines.iter().partition(|line| is_apart(&line.entry));
+        for line in under {
+            p = p.global_alpha(alpha(line.is_left_out) * 0.85);
+            p = path(p.stroke_color(color(edge)).line_width(3.6), line);
+            p = path(p.stroke_color(ink_of(&line.entry)).line_width(1.8), line);
         }
-        for mark in &seen.marks {
-            p = p.global_alpha(shown(mark.is_left_out));
-            p = marked(p, mark, mark.group.of.iter().any(|one| picked.has(one.id)));
+        for line in over_all {
+            p = p.global_alpha(1.0);
+            p = path(p.stroke_color(color(rgb(WHITE))).line_width(5.6), line);
+            p = path(p.stroke_color(ink_of(&line.entry)).line_width(3.0), line);
+        }
+        let (over_all, under): (Vec<_>, Vec<_>) =
+            (seen.marks.iter()).partition(|mark| mark.group.of.iter().any(|entry| is_apart(entry)));
+        for mark in under {
+            // They are small beside the tracks
+            p = p.global_alpha(alpha(mark.is_left_out).max(0.45));
+            p = marked(p, mark, false);
+        }
+        for mark in over_all {
+            p = marked(p.global_alpha(1.0), mark, true);
         }
         p = named(p.global_alpha(1.0), &seen.marks, seen.pale);
         over.with(|over| match over {
@@ -824,11 +1022,6 @@ fn marks(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
         })
     })
     .pointer_events(PointerEvents::None)
-}
-
-/// How much what isn't listed shows, around what is
-fn shown(is_left_out: bool) -> f32 {
-    if is_left_out { 0.45 } else { 1.0 }
 }
 
 fn ink_of(entry: &Entry) -> Hsla {
@@ -1005,12 +1198,14 @@ fn buttons(atlas: &Rc<Atlas>) -> View {
 
 /// The flights that took off at the place pressed, to open one of them
 fn listed(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> AnyElement {
-    let (here, tabs) = (atlas.here, tabs.clone());
+    let (here, pointed, tabs) = (atlas.here, tabs.pointed, tabs.clone());
     dynamic(move || {
         let Here { of, at } = here.get()?;
         on_key("escape", move |_| here.set(None));
+        cleanup(move || pointed.set(None));
         let rows = of.iter().map(|entry| {
             let (opened, tabs) = (entry.clone(), tabs.clone());
+            let (id, pointed) = (entry.id, tabs.pointed);
             view()
                 .flex_row()
                 .items_center()
@@ -1019,6 +1214,8 @@ fn listed(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> AnyElement {
                 .px(px(12.0))
                 .label(entry.title.clone())
                 .hover(|s| s.bg(hover()))
+                .on_mouse_enter(move |_: &MouseEvent| pointed.set(Some(id)))
+                .on_mouse_leave(move |_: &MouseEvent| pointed.set(None))
                 .on_click(move || {
                     here.set(None);
                     tabs.open(&opened, false);

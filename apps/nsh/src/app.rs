@@ -72,6 +72,10 @@ pub struct Tabs {
     pub shown: Signal<Option<usize>>,
     /// The flights selected in the list
     pub picked: Selection,
+    /// The one under the pointer in the list, which the map of the flights shows apart
+    pub pointed: Signal<Option<usize>>,
+    /// The one picked last on that map, which the list goes to
+    pub sought: Signal<Option<usize>>,
     /// Those shown, the last one first
     pub recent: Signal<Vec<usize>>,
     pub list: Signal<bool>,
@@ -535,6 +539,8 @@ pub fn App() -> impl IntoElement {
         passing: signal(None),
         shown: signal(None),
         picked: Selection::new(),
+        pointed: signal(None),
+        sought: signal(None),
         recent: signal(Vec::new()),
         list: signal(true),
         acts: Acts::new(),
@@ -1602,11 +1608,13 @@ pub mod tests {
         app.press("id:overview >> label:Map").unwrap();
         app.wait_for("id:atlas").unwrap();
         app.wait_for("label:All the flights").unwrap();
-        // Alone in the middle of the map, a press opens it
         app.type_text("id:search", "spark").unwrap();
         app.wait_for("of 2, with your filters").unwrap();
-        app.drag("id:land", point(px(1.0), px(1.0)), DragOptions::default())
-            .unwrap();
+        // Alone in the middle of the map, two presses open it
+        for _ in 0..2 {
+            let by = point(px(1.0), px(1.0));
+            app.drag("id:land", by, DragOptions::default()).unwrap();
+        }
         app.wait_for("Flight states").unwrap();
         app.press("id:tab-overview").unwrap();
         app.wait_for("id:atlas").unwrap();
@@ -1644,6 +1652,30 @@ pub mod tests {
         app.wait_for("In the air").unwrap();
         app.press("label:Remove the filter In this area").unwrap();
         listed(&mut app, &["v11_spark", "v11_mavic2enterprise"]);
+    }
+
+    #[test]
+    fn a_flight_pressed_on_the_map_is_told_before_it_opens() {
+        let mut app = start(None);
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v11_spark.txt", "v11_mavic2enterprise.txt"]);
+        app.wait_for("text:2 flights added").unwrap();
+        app.press("id:tab-overview").unwrap();
+        app.press("id:overview >> label:Map").unwrap();
+        app.type_text("id:search", "spark").unwrap();
+        app.wait_for("of 2, with your filters").unwrap();
+        let press = |app: &mut Headless| {
+            let by = point(px(1.0), px(1.0));
+            app.drag("id:land", by, DragOptions::default()).unwrap();
+        };
+        press(&mut app);
+        app.wait_for("id:picked >> v11_spark").unwrap();
+        // The search has the keys no more
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:picked", WAIT).unwrap();
+        press(&mut app);
+        app.press("id:picked >> label:Open").unwrap();
+        app.wait_for("Flight states").unwrap();
     }
 
     #[test]

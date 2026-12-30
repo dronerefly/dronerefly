@@ -7,6 +7,7 @@ use dronerefly_flight_display::format::clock;
 use dronerefly_library::{FlightState, Sort};
 use dronerefly_model::Quantity;
 use nsh_core::element::{ImageSrc, after_render, input, list as virtual_list};
+use nsh_core::keymap::Modifiers;
 use nsh_core::prelude::*;
 
 use crate::acts::Asked;
@@ -95,6 +96,10 @@ pub fn time_flown(seconds: f64) -> String {
 pub fn count(flights: usize) -> String {
     format!("{flights} flight{}", if flights == 1 { "" } else { "s" })
 }
+
+/// How high they are, in points
+const MONTH: f32 = 34.0;
+const ROW: f32 = 52.0;
 
 /// A line of the list: a month over its flights, or one of them
 #[derive(Clone, PartialEq)]
@@ -453,12 +458,26 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
         })
     });
     let scrolled = Rc::new(Cell::new(Points::ZERO));
-    let width = signal(0.0);
+    let (width, height) = (signal(0.0), Rc::new(Cell::new(0.0)));
+    let laid = height.clone();
     // The list takes its months once: it is made again, where it was, when they move
     let rows = dynamic(move || {
         let months = months.get();
         let (tabs, moved, at) = (tabs.clone(), scrolled.clone(), scrolled.get());
         let list = element_ref();
+        let (sought, place, height) = (tabs.sought, scrolled.clone(), height.clone());
+        effect(move || {
+            let Some(id) = sought.get() else {
+                return;
+            };
+            let found = lines.with_untracked(|lines| place_of(lines, id));
+            // It doesn't move for one that is seen
+            if let Some((index, top)) = found
+                && !(place.get().0..place.get().0 + height.get() - ROW).contains(&(top - MONTH))
+            {
+                list.scroll_to_index(index as u32, percentage(0.5), px(0.0), true);
+            }
+        });
         after_render(move || {
             if at > Points::ZERO {
                 list.scroll_to_offset(at, false);
@@ -491,11 +510,17 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
         .sticky_header_indices(months)
         .on_scroll(move |event: &ScrollEvent| moved.set(event.offset.y))
         .element_ref(&list)
-        .estimated_item_size(px(52.0))
+        .estimated_item_size(px(ROW))
         .fading_edge_length(look::fade_across(width))
         .flex_1()
         .style_when(empty, |s| s.hidden())
     });
+    let rows = view()
+        .flex_1()
+        .min_h(px(0.0))
+        .style_when(empty, |s| s.hidden())
+        .on_layout(move |b: &Bounds<Points>| laid.set(b.size.height.0))
+        .child(rows);
     view()
         .test_id("list")
         .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
@@ -508,6 +533,19 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
         .child(when(empty, move || nothing(&shelf)))
         .child(rows)
         .child(foot)
+}
+
+/// Where a flight is among the lines, and how far under the first
+fn place_of(lines: &[Line], id: usize) -> Option<(usize, f32)> {
+    let mut top = 0.0;
+    for (index, line) in lines.iter().enumerate() {
+        top += match line {
+            Line::Month { .. } => MONTH,
+            Line::Flight(entry) if entry.id == id => return Some((index, top)),
+            Line::Flight(_) => ROW,
+        };
+    }
+    None
 }
 
 fn heading(month: Memo<Option<Line>>) -> View {
@@ -525,7 +563,7 @@ fn heading(month: Memo<Option<Line>>) -> View {
         .justify_between()
         // Over the flights that go under it
         .bg(CONTENT)
-        .h(px(34.0))
+        .h(px(MONTH))
         .px(px(14.0))
         .child(
             text(move || of().0)
@@ -563,14 +601,14 @@ impl Listed {
 }
 
 /// Whether the key that adds one to the selection was held
-fn adds_one(press: &PressEvent) -> bool {
-    let keys = press.modifiers;
+pub fn adds_one(keys: Modifiers) -> bool {
     // A browser may run on a Mac or not
     keys.cmd || keys.ctrl && !cfg!(target_os = "macos")
 }
 
 fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, listed: Listed) -> View {
     let (shown, picked, trash) = (tabs.shown, tabs.picked, tabs.shelf.trash);
+    let pointed = tabs.pointed;
     let id = move || entry.with(|entry| entry.as_ref().map(|entry| entry.id));
     let open = move || id().is_some() && shown.get() == id();
     let is_picked = move || !trash.get() && id().is_some_and(|id| picked.has(id));
@@ -610,10 +648,17 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, listed: Listed) -> View 
     let drawn = view()
         .flex_row()
         .items_center()
-        .h(px(52.0))
+        .h(px(ROW))
         .px(px(14.0))
         .gap(px(10.0))
         .hover(|s| s.bg(look::hover()))
+        .on_mouse_enter(move |_: &MouseEvent| pointed.set(id()))
+        .on_mouse_leave(move |_: &MouseEvent| {
+            // Another one may have been entered already
+            if pointed.get_untracked() == id() {
+                pointed.set(None);
+            }
+        })
         // Apart, for it to show under the pointer too
         .child(
             view()
@@ -632,7 +677,7 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, listed: Listed) -> View 
                 };
                 if press.modifiers.shift {
                     picked.reach(entry.id, &listed.ids());
-                } else if adds_one(press) {
+                } else if adds_one(press.modifiers) {
                     picked.toggle(entry.id);
                 } else {
                     picked.only(entry.id);
