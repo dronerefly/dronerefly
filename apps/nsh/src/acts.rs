@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use nsh_base::ContextMenuElement;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
@@ -11,7 +12,7 @@ use crate::export;
 use crate::flights::Entry;
 use crate::icons;
 use crate::info::{color_in_common, colors, finder, note_card, paint, told};
-use crate::menu::{Row, floating, menu_at};
+use crate::menu::{Row, floating, menu_on};
 
 /// What is written in place of the menu
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -25,14 +26,13 @@ enum Writing {
 
 #[derive(Clone, PartialEq)]
 pub struct Asked {
-    of: Vec<Rc<Entry>>,
+    pub of: Vec<Rc<Entry>>,
     /// They are in the trash
-    trash: bool,
+    pub trash: bool,
 }
 
 #[derive(Clone, Copy)]
 pub struct Acts {
-    asked: Signal<Option<(Asked, Point<Points>)>>,
     writing: Signal<Option<Writing>>,
     /// The flights asked about last, and where
     ids: Signal<Rc<Vec<usize>>>,
@@ -42,22 +42,37 @@ pub struct Acts {
 impl Acts {
     pub fn new() -> Acts {
         Acts {
-            asked: signal(None),
             writing: signal(None),
             ids: signal(Rc::default()),
             at: signal(Point::default()),
         }
     }
 
-    /// Drops the menu of these flights
-    pub fn ask(&self, of: Vec<Rc<Entry>>, trash: bool, at: Point<Points>) {
-        batch(|| {
-            self.writing.set(None);
-            self.ids
-                .set(Rc::new(of.iter().map(|entry| entry.id).collect()));
-            self.at.set(at);
-            self.asked.set(Some((Asked { of, trash }, at)));
-        });
+    /// Puts on what shows flights the menu of those that `asked` tells
+    pub fn menu(
+        &self,
+        tabs: &Rc<Tabs>,
+        on: View,
+        open: Signal<bool>,
+        asked: impl Fn() -> Option<Asked> + 'static,
+    ) -> ContextMenuElement {
+        let (acts, tabs, asked) = (*self, tabs.clone(), Rc::new(asked));
+        let of = asked.clone();
+        let ask = move |at| {
+            let Some(asked) = asked() else {
+                return false;
+            };
+            let ids = asked.of.iter().map(|entry| entry.id).collect();
+            batch(|| {
+                acts.writing.set(None);
+                acts.ids.set(Rc::new(ids));
+                acts.at.set(at);
+            });
+            true
+        };
+        menu_on(on, open, ask, move || {
+            of().map_or(Vec::new(), |asked| actions(&tabs, &asked, acts.writing))
+        })
     }
 
     /// Has the date of this flight written, where it was pressed
@@ -70,16 +85,9 @@ impl Acts {
     }
 }
 
-/// The menu and what is written, over the window
+/// What is written, over the window
 pub fn layer(tabs: &Rc<Tabs>) -> View {
-    let Acts {
-        asked,
-        writing,
-        ids,
-        at,
-    } = tabs.acts;
-    let acted = tabs.clone();
-    let menu = menu_at(asked, move |asked: &Asked| actions(&acted, asked, writing));
+    let Acts { writing, ids, at } = tabs.acts;
     let rows = tabs.shelf.rows;
     let of = computed(move || {
         let ids = ids.get();
@@ -87,7 +95,7 @@ pub fn layer(tabs: &Rc<Tabs>) -> View {
     });
     let one = told(tabs, move || ids.with(|ids| ids.first().copied()));
     let tabs = tabs.clone();
-    view().child(menu).child(dynamic(move || {
+    view().child(dynamic(move || {
         let which = writing.get()?;
         let tabs = tabs.clone();
         let open = signal(true);

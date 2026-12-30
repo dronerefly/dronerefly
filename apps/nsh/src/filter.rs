@@ -281,7 +281,7 @@ pub fn button(shelf: &Rc<Shelf>) -> View {
                 ),
         );
     let shelf = shelf.clone();
-    dropped(drawn, "Filter", Placement::Bottom, move |_| panel(&shelf))
+    dropped(drawn, "Filter", Placement::Bottom, move || panel(&shelf))
 }
 
 /// It stays while the filters are set, and the list changes beside it

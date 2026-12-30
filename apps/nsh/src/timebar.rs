@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 
 use crate::icons::{self, icon, icon_of};
 use crate::look::{self, ACCENT, CONTENT, CONTROL, Clicked, icon_button, line, pressed_icon};
-use crate::menu::{self, Lead, Row, dropped};
+use crate::menu::{self, Lead, Row};
 use crate::panels::events::alert;
 use crate::panels::states::strip;
 use crate::panels::{Across, painted, pinched, rect, segment, wheeled};
@@ -240,14 +240,11 @@ fn picks(player: &Rc<Player>) -> View {
         .items_center()
         .justify_center()
         .child(icon(icons::SETTINGS).size(px(14.0)).text_color(look::INK));
-    let rows: Rc<[Lead]> = leads.into();
     // Over it: the window ends under the timeline
-    dropped(button, "Timeline settings", Placement::Top, move |open| {
-        menu::leads(&rows, open)
-    })
-    .rounded(px(look::RADIUS))
-    .bg(CONTROL)
-    .when(none, |v| v.hidden())
+    menu::leads(button, "Timeline settings", Placement::Top, leads)
+        .rounded(px(look::RADIUS))
+        .bg(CONTROL)
+        .when(none, |v| v.hidden())
 }
 
 fn controls(player: &Rc<Player>, short: Memo<bool>) -> View {

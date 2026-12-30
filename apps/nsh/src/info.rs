@@ -18,7 +18,7 @@ use crate::flights::Entry;
 use crate::icons::{self, icon};
 use crate::in_place::in_place;
 use crate::look::{self, Clicked, FONT, INK, RADIUS, SUNKEN, TAG, line, rule, small};
-use crate::menu::{check, check_some, floating};
+use crate::menu::{check, check_some, floating, panel_of};
 use crate::panels::details::titled;
 use crate::preferences::weight;
 use crate::selection::Chosen;
@@ -430,7 +430,6 @@ fn tags(tabs: &Rc<Tabs>, told: Told, edits: bool) -> View {
         .border_color(line())
         .hover(|s| s.bg(look::hover()))
         .label("Add a tag")
-        .on_click(move || adding.update(|adding| *adding = !*adding))
         .child(icon(icons::PLUS).size(px(12.0)).text_color(look::ink_2()))
         .child(small("Tag"));
     let list = each(
@@ -476,15 +475,9 @@ fn tags(tabs: &Rc<Tabs>, told: Told, edits: bool) -> View {
         let of = told.with(|told| told.as_ref().map(|(entry, _)| entry.clone()));
         of.into_iter().collect()
     });
-    row.child(add).child(when(adding, move || {
-        overlay()
-            .anchor(&under)
-            .placement(Placement::Bottom)
-            .align(Align::Start)
-            .offset(px(4.0))
-            .on_press_outside(move |_: &Point<Points>| adding.set(false))
-            .child(floating(finder(&tabs, of, adding)))
-    }))
+    let place = (Placement::Bottom, Align::Start, 4.0);
+    let find = move || floating(finder(&tabs, of, adding));
+    row.child(panel_of(add.cursor_pointer(), adding, place, find).anchor(under))
 }
 
 /// The tags that fit what is typed, and whether it is one to create

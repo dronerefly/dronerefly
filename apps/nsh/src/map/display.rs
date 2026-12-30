@@ -9,7 +9,10 @@ use dronerefly_flight_map::sun;
 use dronerefly_map::geo::{TileId, mercator};
 use dronerefly_map::{Light, TileServer, TimeOfDay};
 use dronerefly_model::Flight;
-use nsh_base::{CheckboxElement, RadioGroupElement, radio_group};
+use nsh_base::{
+    CheckboxElement, MenuElement, MenuEvent, MenuItemElement, PopoverElement, RadioGroupElement,
+    menu, radio_group,
+};
 use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
@@ -21,7 +24,7 @@ use crate::controls::{option, ticked};
 use crate::current::Current;
 use crate::icons::{self, icon};
 use crate::look::{self, ACCENT, CONTROL, Clicked, INK, PANEL, RAISED, SUNKEN, small};
-use crate::menu::{check, floating};
+use crate::menu::{check, floating, item, panel_of};
 use crate::reorder::{Reorder, take};
 
 const WIDTH: f32 = 328.0;
@@ -34,65 +37,33 @@ const ZOOM: u8 = 16;
 /// The land under the skies
 const LAND: u32 = 0x6d6a50;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum More {
-    Colors,
-    Light,
-    Figures,
-}
-
-/// The menu open beside its row, and what it is placed by
-#[derive(Clone, Copy)]
-struct Beside {
-    open: Signal<Option<More>>,
-    rows: [ElementRef; 3],
-}
-
-impl Beside {
-    fn row(&self, of: More) -> &ElementRef {
-        &self.rows[of as usize]
-    }
-}
-
 /// The button of the display's panel, in the map's title
 pub fn button(map: &Rc<Map>) -> View {
     let open = signal(false);
-    let button = element_ref();
     let map = map.clone();
-    view()
+    let button = view()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .h(px(24.0))
+        .px(px(8.0))
+        .rounded(px(look::RADIUS))
+        .bg(CONTROL)
+        .cursor_pointer()
+        .hover(|s| s.bg(RAISED))
+        .style_when(move || open.get(), |s| s.bg(RAISED))
+        .label("Display")
+        .child(icon(icons::LAYERS).size(px(14.0)).text_color(INK))
         .child(
-            view()
-                .element_ref(&button)
-                .flex_row()
-                .items_center()
-                .gap(px(6.0))
-                .h(px(24.0))
-                .px(px(8.0))
-                .rounded(px(look::RADIUS))
-                .mr(px(10.0))
-                .bg(CONTROL)
-                .hover(|s| s.bg(RAISED))
-                .style_when(move || open.get(), |s| s.bg(RAISED))
-                .label("Display")
-                .on_click(move || open.update(|open| *open = !*open))
-                .child(icon(icons::LAYERS).size(px(14.0)).text_color(INK))
-                .child(
-                    small("Display")
-                        .text_color(INK)
-                        .font_weight(FontWeight::MEDIUM),
-                )
-                .child(icon(icons::DOWN).size(px(12.0)).text_color(look::ink_2())),
+            small("Display")
+                .text_color(INK)
+                .font_weight(FontWeight::MEDIUM),
         )
-        .child(when(open, move || {
-            on_key("escape", move |_| open.set(false));
-            overlay()
-                .anchor(&button)
-                .placement(Placement::Bottom)
-                .align(Align::End)
-                .offset(px(6.0))
-                .on_press_outside(move |_: &Point<Points>| open.set(false))
-                .child(panel(&map))
-        }))
+        .child(icon(icons::DOWN).size(px(12.0)).text_color(look::ink_2()));
+    let place = (Placement::Bottom, Align::End, 6.0);
+    view()
+        .mr(px(10.0))
+        .child(panel_of(button, open, place, move || panel(&map)))
 }
 
 /// One of a few, side by side
@@ -126,38 +97,7 @@ fn segments<T: Copy + PartialEq + 'static>(
 }
 
 fn panel(map: &Rc<Map>) -> View {
-    let beside = Beside {
-        open: signal(None),
-        rows: std::array::from_fn(|_| element_ref()),
-    };
-    let edges = element_ref();
-    let of = map.clone();
-    let more = dynamic(move || {
-        beside.open.get().map(|which| {
-            on_key("escape", move |_| beside.open.set(None));
-            let content = match which {
-                More::Colors => colors(&of),
-                More::Light => lights(&of),
-                More::Figures => figures(&of),
-            };
-            overlay()
-                .anchor_beside(beside.row(which), &edges)
-                .placement(Placement::Right)
-                // The figures are many, and their row the last one: they go up from it
-                .align(match which {
-                    More::Figures => Align::End,
-                    _ => Align::Start,
-                })
-                .offset(px(4.0))
-                .on_press_outside(move |_: &Point<Points>| beside.open.set(None))
-                .child(scrolled(content).test_id("more").w(px(MORE)))
-        })
-    });
-    scrolled(main(map, beside))
-        .element_ref(&edges)
-        .test_id("display")
-        .w(px(WIDTH))
-        .child(more)
+    scrolled(main(map)).test_id("display").w(px(WIDTH))
 }
 
 /// As high as the window has room for under the map's title
@@ -188,7 +128,8 @@ fn setting(name: &'static str, control: impl IntoElement + Styled) -> View {
         .child(control.flex_1())
 }
 
-fn main(map: &Rc<Map>, beside: Beside) -> View {
+fn main(map: &Rc<Map>) -> View {
+    let (colored, lit) = (map.clone(), map.clone());
     let (player, at, camera) = (&map.player, map.display, map.camera);
     let cameras = segments(
         "Camera",
@@ -253,10 +194,9 @@ fn main(map: &Rc<Map>, beside: Beside) -> View {
                 .child(setting("Path", path.h(px(28.0)).p(px(2.0))))
                 .child(leads(
                     "Color",
-                    Some(view().h(px(5.0)).child(rainbow())),
+                    view().h(px(5.0)).child(rainbow()),
                     by,
-                    beside,
-                    More::Colors,
+                    move || colors(&colored),
                 ))
                 .child(setting(
                     "Background",
@@ -264,10 +204,9 @@ fn main(map: &Rc<Map>, beside: Beside) -> View {
                 ))
                 .child(leads(
                     "Light",
-                    Some(light),
+                    light,
                     move || now().name().to_owned(),
-                    beside,
-                    More::Light,
+                    move || lights(&lit),
                 )),
         )
         .child(line())
@@ -275,31 +214,60 @@ fn main(map: &Rc<Map>, beside: Beside) -> View {
         .child(
             part("Overlays")
                 .children(switches(&Layer::OVER, map))
-                .child(leads("Figures", None, count, beside, More::Figures)),
+                .child(figures_row(map, count)),
         )
 }
 
-/// A row that opens a menu beside it, with what is chosen there
-fn leads(
+/// What a row that opens something beside it shows, with what is chosen there
+fn lead(
     name: &'static str,
     drawn: Option<View>,
     now: impl Fn() -> String + 'static,
-    beside: Beside,
-    to: More,
+    open: Signal<bool>,
 ) -> View {
-    let open = beside.open;
-    let is_open = move || open.get() == Some(to);
     row(name)
-        .element_ref(beside.row(to))
-        .style_when(is_open, |s| s.bg(look::hover()))
-        .on_click(move || {
-            let shut = open.get_untracked() == Some(to);
-            open.set((!shut).then_some(to));
-        })
+        .cursor_pointer()
+        .style_when(move || open.get(), |s| s.bg(look::hover()))
         .child(text(name).flex_1())
         .children(drawn.map(|drawn| drawn.w(px(44.0))))
         .child(small(now))
         .child(icon(icons::RIGHT).size(px(12.0)).text_color(look::ink_2()))
+}
+
+/// How far what a row opens is, for it to be out of the panel
+const BESIDE: f32 = 11.0;
+
+/// A row with a menu beside it, which stays while choices are made
+fn leads(
+    name: &'static str,
+    drawn: View,
+    now: impl Fn() -> String + 'static,
+    items: impl Fn() -> Vec<MenuItemElement> + 'static,
+) -> MenuElement {
+    let open = signal(false);
+    menu()
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &MenuEvent| {
+            if let MenuEvent::OpenChange(on, _) = event {
+                open.set(*on);
+            }
+        })
+        .placement(Placement::Right)
+        .align(Align::Start)
+        .offset(px(BESIDE))
+        .popup_style(|s| floating(s).w(px(MORE)).py(px(5.0)))
+        .trigger(lead(name, Some(drawn), now, open))
+        .child(dynamic(move || view().test_id("more").children(items())))
+}
+
+/// The row of the figures: they are dragged, which no menu has
+fn figures_row(map: &Rc<Map>, count: impl Fn() -> String + 'static) -> PopoverElement {
+    let (open, map) = (signal(false), map.clone());
+    // They are many, and their row the last one: they go up from it
+    let place = (Placement::Right, Align::End, BESIDE);
+    panel_of(lead("Figures", None, count, open), open, place, move || {
+        scrolled(figures(&map)).test_id("more").w(px(MORE))
+    })
 }
 
 /// What the rows of the panel share
@@ -429,9 +397,17 @@ fn sky(lighting: Lighting, flight: &Flight) -> View {
     }
 }
 
-fn lights(map: &Rc<Map>) -> View {
+/// One of a menu of the panel
+fn choice(name: &'static str, on: impl Fn() -> bool + 'static) -> MenuItemElement {
+    item(name)
+        .role(AccessibilityRole::MenuItemRadio)
+        .checked(move || Some(on()))
+        .close_on_select(false)
+}
+
+fn lights(map: &Rc<Map>) -> Vec<MenuItemElement> {
     let at = map.display;
-    let rows = Lighting::ALL.map(|lighting| {
+    let rows = Lighting::ALL.into_iter().map(|lighting| {
         let on = move || at.shown(|display| display.lighting) == lighting;
         let says = match lighting {
             Lighting::Auto => "as at the time of the flight",
@@ -445,14 +421,14 @@ fn lights(map: &Rc<Map>) -> View {
             .rounded(px(4.0))
             .overflow_hidden()
             .child(sky(lighting, &map.player.flight));
-        row(lighting.name())
-            .on_click(move || at.show(|display| display.lighting = lighting))
+        choice(lighting.name(), on)
+            .on_select(move || at.show(|display| display.lighting = lighting))
             .child(drawn)
             .child(text(lighting.name()).flex_1())
             .child(small(says).text_color(look::ink_3()))
             .child(dynamic(move || check(on())))
     });
-    view().children(rows)
+    rows.collect()
 }
 
 /// What the flight has that can be shown or not, by rows of two
@@ -503,27 +479,24 @@ fn missing() -> Text {
     small("not in this flight").text_color(look::ink_3())
 }
 
-fn colors(map: &Rc<Map>) -> View {
+fn colors(map: &Rc<Map>) -> Vec<MenuItemElement> {
     let (of, at) = (map.clone(), map.display);
     let offered = computed(move || {
         of.player.grounded.get();
         of.scene.borrow().track.offered.clone()
     });
-    let rows = ColorBy::ALL.map(|by| {
+    let rows = ColorBy::ALL.into_iter().map(|by| {
         let has = move || offered.with(|offered| offered.contains(&by));
         let on = move || has() && at.shown(|display| display.color_by) == by;
-        row(by.label())
-            .on_click(move || {
-                if untracked(has) {
-                    at.show(|display| display.color_by = by);
-                }
-            })
-            .style_when(move || !has(), |s| s.opacity(0.5))
+        choice(by.label(), on)
+            .disabled(move || !has())
+            .disabled_style(|s| s.opacity(0.5))
+            .on_select(move || at.show(|display| display.color_by = by))
             .child(text(by.label()).flex_1())
             .child(when(move || !has(), missing))
             .child(dynamic(move || check(on())))
     });
-    view().children(rows)
+    rows.collect()
 }
 
 /// The figures over the map: those shown first, in the order they are dragged to

@@ -15,7 +15,7 @@ use nsh_core::element::create_root;
 use nsh_core::element::desktop::{title_bar, window as app_window};
 use nsh_core::prelude::*;
 
-use crate::acts::{self, Acts};
+use crate::acts::{self, Acts, Asked};
 use crate::controls::button;
 use crate::current::Current;
 use crate::export::{self, Exporting};
@@ -763,22 +763,22 @@ fn tab(tabs: &Rc<Tabs>, opened: &Rc<Opened>) -> View {
     let (shown, passing) = (tabs.shown, tabs.passing);
     let (picked, closed) = (tabs.clone(), tabs.clone());
     let (acts, rows, first) = (tabs.acts, tabs.shelf.rows, entry.clone());
-    let asked = Rc::new(move |at| {
+    let asked = move || {
         let now = rows.with_untracked(|rows| rows.get(&id).cloned());
-        acts.ask(vec![now.unwrap_or(first.clone())], false, at);
-    });
-    let held = asked.clone();
+        Some(Asked {
+            of: vec![now.unwrap_or(first.clone())],
+            trash: false,
+        })
+    };
     let as_opened = color_of(entry);
     let color = computed(move || {
         // Of another library, as it was when it was opened
         rows.with(|rows| rows.get(&id).map_or(as_opened, |entry| color_of(entry)))
     });
-    view()
+    let drawn = view()
         .flex_row()
         .items_center()
         .h_full()
-        .max_w(px(178.0))
-        .flex_shrink_1()
         .pl(px(13.0))
         .pr(px(8.0))
         .gap(px(8.0))
@@ -791,8 +791,6 @@ fn tab(tabs: &Rc<Tabs>, opened: &Rc<Opened>) -> View {
                 picked.keep(id);
             }
         })
-        .on_context_menu(move |event: &ContextMenuEvent| asked(event.page_position))
-        .on_long_press(move |press: &PressEvent| held(press.page_position))
         .child(mark(entry, 22.0))
         .child(dynamic(move || color.get().map(dot)))
         .child(
@@ -810,7 +808,9 @@ fn tab(tabs: &Rc<Tabs>, opened: &Rc<Opened>) -> View {
             icon_button(icons::CLOSE, "Close", move || closed.close_tab(id))
                 .size(px(20.0))
                 .test_id("close"),
-        )
+        );
+    let menu = acts.menu(tabs, drawn, signal(false), asked).h_full();
+    view().h_full().max_w(px(178.0)).flex_shrink_1().child(menu)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -1692,6 +1692,30 @@ mod tests {
         card(&mut app);
         app.wait_for("id:info >> Old one").unwrap();
         app.wait_for("id:info >> Third").unwrap();
+    }
+
+    #[test]
+    fn the_keyboard_goes_through_a_menu_and_leaves_the_playback() {
+        let mut app = open();
+        app.press("label:Timeline settings").unwrap();
+        app.wait_for("role:menuitem[Graph]").unwrap();
+        // To the state, into its menu, back, then to the graph's
+        for key in ["down", "right"] {
+            app.press_key(key).unwrap();
+        }
+        app.wait_for("role:menuitemcheckbox[Motors]").unwrap();
+        app.press_key("left").unwrap();
+        app.wait_for_gone("id:more", WAIT).unwrap();
+        for key in ["down", "right"] {
+            app.press_key(key).unwrap();
+        }
+        app.wait_for("id:more >> label:Speed").unwrap();
+        for key in ["escape", "escape"] {
+            app.press_key(key).unwrap();
+        }
+        app.wait_for_gone("role:menuitem[Graph]", WAIT).unwrap();
+        // The arrows would have moved the playhead
+        app.wait_for("text:0:00").unwrap();
     }
 
     #[test]

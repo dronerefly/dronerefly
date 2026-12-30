@@ -8,6 +8,7 @@ use dronerefly_model::Quantity;
 use nsh_core::element::{ImageSrc, input, list as virtual_list};
 use nsh_core::prelude::*;
 
+use crate::acts::Asked;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::app::MOD_O;
 use crate::app::{BAR, Tabs, library_rows};
@@ -533,10 +534,8 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, listed: Listed) -> View 
     // Only another key opens it
     let refused = move || state() == FlightState::Waiting && waiting().1;
     let (opens, acts) = (tabs.clone(), tabs.acts);
-    let ask = move |at: Point<Points>| {
-        let Some(entry) = entry.get_untracked() else {
-            return;
-        };
+    let asked = move || {
+        let entry = entry.get_untracked()?;
         let of = match trash.get_untracked() {
             true => vec![entry],
             false => {
@@ -547,9 +546,11 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, listed: Listed) -> View 
                 listed.chosen.get_untracked()
             }
         };
-        acts.ask(of, trash.get_untracked(), at);
+        let trash = trash.get_untracked();
+        Some(Asked { of, trash })
     };
-    view()
+    let dropped = signal(false);
+    let drawn = view()
         .flex_row()
         .items_center()
         .h(px(52.0))
@@ -566,7 +567,7 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, listed: Listed) -> View 
         )
         .label(title)
         .on_click(move |press: &PressEvent| match trash.get_untracked() {
-            true => ask(press.page_position),
+            true => dropped.set(true),
             // A press shows it until the next one, two keep it open, as a keyboard does at once
             false => {
                 let Some(entry) = entry.get_untracked() else {
@@ -582,8 +583,6 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, listed: Listed) -> View 
                 }
             }
         })
-        .on_context_menu(move |event: &ContextMenuEvent| ask(event.page_position))
-        .on_long_press(move |press: &PressEvent| ask(press.page_position))
         .child(
             view()
                 .absolute()
@@ -630,7 +629,8 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, listed: Listed) -> View 
             mono(move || of(&|entry| told(entry, sort.get().0).unwrap_or_default()))
                 .flex_none()
                 .style_when(is_narrow, |s| s.hidden()),
-        )
+        );
+    view().child(acts.menu(tabs, drawn, dropped, asked))
 }
 
 #[cfg(test)]

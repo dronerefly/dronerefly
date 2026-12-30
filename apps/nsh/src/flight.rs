@@ -18,7 +18,7 @@ use crate::info::Written;
 use crate::layout::{Along, Area, FOLDED, Handle, Node, Place, Side, TITLE, leaf, row};
 use crate::look::{self, ACCENT, CONTENT, Clicked, icon_button, line, pressed_icon, small};
 use crate::map::{Displayed, Map, display_button, map};
-use crate::menu::{Dialogs, Row, check, menu_at};
+use crate::menu::{Dialogs, Row, check, menu_on};
 use crate::notices::{More, Says};
 use crate::panels::analyser::{Analyser, Slot};
 use crate::panels::attitude::attitude;
@@ -371,8 +371,6 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
         };
         all.with(some)
     };
-    // The view whose menu is open, and where
-    let asked = signal(None::<(Which, Point<Points>)>);
     let order = Reorder::new(
         move || untracked(|| own(true).iter().map(|view| view.id).collect()),
         move |which, before| {
@@ -394,21 +392,20 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
         .bg(look::on());
     let is_held = order.is_held();
     let current = current.style_when(is_held, |s| s.hidden());
+    let acted = tab.clone();
     let draw = Rc::new(move |kept: ReadSignal<Kept>| {
         let (id, icon_of) = kept.with_untracked(|kept| (kept.id, kept.icon));
         let (tab, on) = (of.clone(), of.clone());
         let (renaming, renamed) = (of.renaming, of.clone());
         let name = move || kept.with(|kept| SharedString::from(kept.name.clone()));
         // What the menu does is seen: it is on the view shown
-        let ask = Rc::new(move |at| {
+        let ask = move |_| {
             on.pick(id);
-            asked.set(Some((id, at)));
-        });
-        let held = ask.clone();
-        view()
+            true
+        };
+        let drawn = view()
             .flex_row()
             .items_center()
-            .flex_none()
             .h(px(30.0))
             .px(px(11.0))
             .gap(px(7.0))
@@ -420,8 +417,6 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
                 2 if id.is_own() => renaming.set(Some(id)),
                 _ => tab.pick(id),
             })
-            .on_context_menu(move |event: &ContextMenuEvent| ask(event.page_position))
-            .on_long_press(move |press: &PressEvent| held(press.page_position))
             .child(icon(icon_of).size(px(15.0)).text_color(look::ink_2()))
             .child(dynamic(move || match renaming.get() {
                 Some(which) if which == id => {
@@ -444,7 +439,12 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
                     .font_weight(FontWeight::MEDIUM)
                     .number_of_lines(1u32)
                     .into_element(),
-            }))
+            }));
+        let (acted, say) = (acted.clone(), say.clone());
+        let menu = menu_on(drawn, signal(false), ask, move || {
+            view_rows(&acted, dialogs, &say)
+        });
+        view().flex_none().child(menu)
     });
     let button = Rc::new(move |kept: ReadSignal<Kept>| {
         let id = kept.with_untracked(|kept| kept.id);
@@ -481,7 +481,7 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
             .mx(px(8.0))
             .bg(look::line())
     });
-    let (new, acted) = (tab.clone(), tab.clone());
+    let new = tab.clone();
     view()
         .flex_row()
         .items_center()
@@ -508,7 +508,6 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
         .child(icon_button(icons::ADD, "New view", move || {
             new.add("New view", row(1.0, []), None);
         }))
-        .child(menu_at(asked, move |_| view_rows(&acted, dialogs, &say)))
 }
 
 /// What can be done with the view shown

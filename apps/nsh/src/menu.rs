@@ -2,12 +2,17 @@
 
 use std::rc::Rc;
 
+use nsh_base::{
+    ContextMenuElement, ContextMenuEvents, MenuEvent, MenuItemElement, PopoverElement,
+    PopoverEvent, context_menu, menu as drop_menu, menu_item, popover, submenu,
+};
 use nsh_core::element::input;
 use nsh_core::prelude::*;
+use nsh_core::{TouchEvent, TouchPhase};
 
 use crate::controls::button;
 use crate::icons::{self, icon};
-use crate::look::{self, ACCENT, Clicked, FONT, INK, PANEL, RADIUS, icon_button, line, small};
+use crate::look::{self, ACCENT, FONT, INK, PANEL, RADIUS, icon_button, line, small};
 
 /// What closes a menu
 pub type Close = Rc<dyn Fn()>;
@@ -66,7 +71,7 @@ impl Row {
 }
 
 /// What floats has none of the text's looks of the window
-pub fn floating(content: View) -> View {
+pub fn floating<T: Styled>(content: T) -> T {
     content
         .rounded(px(8.0))
         .bg(PANEL)
@@ -136,54 +141,80 @@ pub fn menu_at_side(
     rows: impl Fn() -> Vec<Row> + 'static,
 ) -> View {
     let rows = Rc::new(rows);
-    dropped(drawn, label, side, move |open| {
-        let rows = rows.clone();
-        view()
-            .min_w(px(180.0))
-            .max_h(px(380.0))
-            .child(
-                scroll()
-                    .flex_shrink_1()
-                    .child(view().py(px(5.0)).child(dynamic(move || {
-                        let rows = rows().into_iter();
-                        rows.map(|row| shown(row, open, stays)).collect::<Vec<_>>()
-                    }))),
-            )
+    menu_with(drawn, label, side, move |open| {
+        listed(rows.clone(), open, stays)
     })
 }
 
-/// A button that drops what floats beside it, until a press elsewhere
+/// The menu a button drops, of any items
+fn menu_with(
+    drawn: View,
+    label: &'static str,
+    side: Placement,
+    items: impl Fn(Signal<bool>) -> AnyElement + 'static,
+) -> View {
+    let open = signal(false);
+    let menu = drop_menu()
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &MenuEvent| {
+            if let MenuEvent::OpenChange(on, _) = event {
+                open.set(*on);
+            }
+        })
+        .placement(side)
+        .align(Align::Start)
+        .offset(px(4.0))
+        .popup_style(|s| floating(s).min_w(px(180.0)).py(px(5.0)))
+        .trigger(drops_from(drawn, label, open))
+        .child(dynamic(move || items(open)));
+    view().flex_none().child(menu)
+}
+
+/// The looks of a button that drops something
+fn drops_from(drawn: View, label: &'static str, open: Signal<bool>) -> View {
+    drawn
+        .rounded(px(RADIUS))
+        .cursor_pointer()
+        .hover(|s| s.bg(look::hover()))
+        .style_when(move || open.get(), |s| s.bg(look::on()))
+        .label(label)
+}
+
+/// A button that drops a panel beside it, until a press elsewhere
 pub fn dropped(
     drawn: View,
     label: &'static str,
     side: Placement,
-    content: impl Fn(Signal<bool>) -> View + 'static,
+    content: impl Fn() -> View + 'static,
 ) -> View {
     let open = signal(false);
-    let button = element_ref();
-    let content = Rc::new(content);
-    view()
-        .flex_none()
-        .child(
-            drawn
-                .element_ref(&button)
-                .rounded(px(RADIUS))
-                .hover(|s| s.bg(look::hover()))
-                .style_when(move || open.get(), |s| s.bg(look::on()))
-                .label(label)
-                .on_click(move || open.update(|open| *open = !*open)),
-        )
-        .child(when(open, move || {
-            // Before what is in it, which may have a use for the key first
-            on_key("escape", move |_| open.set(false));
-            overlay()
-                .anchor(&button)
-                .placement(side)
-                .align(Align::Start)
-                .offset(px(4.0))
-                .on_press_outside(move |_: &Point<Points>| open.set(false))
-                .child(floating(content(open)))
-        }))
+    view().flex_none().child(panel_of(
+        drops_from(drawn, label, open),
+        open,
+        (side, Align::Start, 4.0),
+        move || floating(content()),
+    ))
+}
+
+/// The panel of a trigger that is all drawn, where it is placed and how far
+pub fn panel_of(
+    trigger: View,
+    open: Signal<bool>,
+    (side, align, away): (Placement, Align, f32),
+    content: impl Fn() -> View + 'static,
+) -> PopoverElement {
+    popover()
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &PopoverEvent| {
+            if let PopoverEvent::OpenChange(on, _) = event {
+                open.set(*on);
+            }
+        })
+        .placement(side)
+        .align(align)
+        .offset(px(away))
+        .trigger(trigger)
+        .child(dynamic(content))
 }
 
 /// A row that opens a menu beside it, with what is chosen there
@@ -193,177 +224,155 @@ pub struct Lead {
     pub rows: Rc<dyn Fn() -> Vec<Row>>,
 }
 
-/// Rows that each open a menu, in what a button drops: it all stays while choices are made
-pub fn leads(leads: &Rc<[Lead]>, open: Signal<bool>) -> View {
-    let beside = signal(None::<usize>);
-    let edges = element_ref();
-    let places: Rc<[ElementRef]> = leads.iter().map(|_| element_ref()).collect();
-    let rows = leads.iter().zip(places.iter()).enumerate();
-    let rows = rows.map(|(index, (lead, place))| {
-        let now = lead.now.clone();
-        view()
-            .element_ref(place)
-            .flex_row()
-            .items_center()
-            .h(px(28.0))
-            .px(px(12.0))
-            .gap(px(8.0))
-            .hover(|s| s.bg(look::hover()))
-            .style_when(move || beside.get() == Some(index), |s| s.bg(look::hover()))
-            .label(lead.name)
-            .on_click(move || {
-                let shut = beside.get_untracked() == Some(index);
-                beside.set((!shut).then_some(index));
-            })
-            .child(text(lead.name).flex_1())
-            .child(small(move || SharedString::from(now())))
-            .child(icon(icons::RIGHT).size(px(12.0)).text_color(look::ink_2()))
-    });
-    let rows: Vec<View> = rows.collect();
-    let of = leads.clone();
-    let more = dynamic(move || {
-        beside.get().map(|index| {
-            on_key("escape", move |_| beside.set(None));
-            let rows = of[index].rows.clone();
-            let rows = dynamic(move || {
-                let rows = rows().into_iter();
-                rows.map(|row| shown(row, open, true)).collect::<Vec<_>>()
-            });
-            let rows = scroll()
-                .flex_shrink_1()
-                .child(view().py(px(5.0)).child(rows));
-            overlay()
-                .anchor_beside(&places[index], &edges)
-                .placement(Placement::Right)
-                // They go up from their row: what drops these is at the bottom of the window
-                .align(Align::End)
+/// A button that drops rows, each with a menu of its own: it all stays while choices are made
+pub fn leads(
+    drawn: View,
+    label: &'static str,
+    side: Placement,
+    leads: impl Into<Rc<[Lead]>>,
+) -> View {
+    let leads = leads.into();
+    menu_with(drawn, label, side, move |open| {
+        let rows = leads.iter().map(|lead| {
+            let (now, rows) = (lead.now.clone(), lead.rows.clone());
+            let row = item(lead.name)
+                .child(text(lead.name).flex_1())
+                .child(small(move || SharedString::from(now())))
+                .child(icon(icons::RIGHT).size(px(12.0)).text_color(look::ink_2()));
+            submenu()
                 .offset(px(4.0))
-                .on_press_outside(move |_: &Point<Points>| beside.set(None))
-                .child(
-                    floating(view())
+                .trigger(row)
+                .child(dynamic(move || {
+                    view()
                         .test_id("more")
-                        .min_w(px(180.0))
-                        .max_h(px(380.0))
-                        .child(rows),
-                )
-        })
-    });
-    view()
-        .element_ref(&edges)
-        .min_w(px(210.0))
-        .py(px(5.0))
-        .children(rows)
-        .child(more)
-}
-
-/// A menu where the pointer asked for one, on what it asked it
-pub fn menu_at<T: Clone + 'static>(
-    asked: Signal<Option<(T, Point<Points>)>>,
-    rows: impl Fn(&T) -> Vec<Row> + 'static,
-) -> impl IntoElement {
-    dynamic(move || {
-        let (on, at) = asked.get()?;
-        on_key("escape", move |_| asked.set(None));
-        let rows = rows(&on).into_iter().map(|row| match row {
-            Row::Choice { name, on, pick } => Row::choice(name, on, move || {
-                asked.set(None);
-                pick();
-            }),
-            Row::Act {
-                icon,
-                name,
-                keys,
-                pick,
-            } => Row::act(icon, name, keys, move || {
-                asked.set(None);
-                pick();
-            }),
-            Row::Drawn(draw) => {
-                Row::Drawn(Rc::new(move |_| draw(Rc::new(move || asked.set(None)))))
-            }
-            heading => heading,
+                        .child(listed(rows.clone(), open, true))
+                }))
         });
-        // Each choice closes it above
-        let rows = rows.map(|row| shown(row, signal(true), true));
-        let rows = view().py(px(5.0)).children(rows.collect::<Vec<_>>());
-        let menu = overlay()
-            .anchor_point(move || at)
-            .placement(Placement::Bottom)
-            .align(Align::Start)
-            .on_press_outside(move |_: &Point<Points>| asked.set(None))
-            .child(floating(view()).min_w(px(180.0)).child(rows));
-        Some(menu.into_element())
+        view().children(rows.collect::<Vec<_>>()).into_element()
     })
 }
 
-fn shown(row: Row, open: Signal<bool>, stays: bool) -> View {
+/// The menu of a right click on something, or of a finger held on it. Before it opens, `ask` is
+/// told where, and says whether there is one.
+pub fn menu_on(
+    on: View,
+    open: Signal<bool>,
+    ask: impl Fn(Point<Points>) -> bool + 'static,
+    rows: impl Fn() -> Vec<Row> + 'static,
+) -> ContextMenuElement {
+    let at = signal(Point::default());
+    let on = on
+        .on_context_menu(move |event: &ContextMenuEvent| at.set(event.page_position))
+        .on_touch(move |event: &TouchEvent| {
+            if let (TouchPhase::Start, Some(point)) = (event.phase, event.points.first()) {
+                at.set(point.page);
+            }
+        });
+    let rows = Rc::new(rows);
+    context_menu()
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &ContextMenuEvents| {
+            if let ContextMenuEvents::OpenChange(on, _) = event {
+                open.set(*on && ask(at.get_untracked()));
+            }
+        })
+        .popup_style(|s| floating(s).min_w(px(180.0)).py(px(5.0)))
+        .trigger(on)
+        .child(dynamic(move || {
+            let rows = rows.clone();
+            // About what it was asked on, whatever changes meanwhile
+            untracked(|| {
+                view().children(rows().into_iter().map(|row| shown(row, open, false, None)))
+            })
+        }))
+}
+
+/// The rows of a menu. Those of one that stays are made once, for the keyboard to stay on its
+/// item: only the checks change.
+fn listed(rows: Rc<dyn Fn() -> Vec<Row>>, open: Signal<bool>, stays: bool) -> AnyElement {
+    if !stays {
+        return dynamic(move || {
+            let rows = rows().into_iter();
+            rows.map(|row| shown(row, open, false, None))
+                .collect::<Vec<_>>()
+        })
+        .into_element();
+    }
+    let made = untracked(|| rows());
+    let on = computed(move || {
+        let rows = rows().into_iter();
+        rows.map(|row| matches!(row, Row::Choice { on: true, .. }))
+            .collect::<Vec<_>>()
+    });
+    let made = made.into_iter().enumerate().map(|(index, row)| {
+        let on = computed(move || on.with(|on| on.get(index) == Some(&true)));
+        shown(row, open, true, Some(on))
+    });
+    view().children(made.collect::<Vec<_>>()).into_element()
+}
+
+/// An item of a menu, which the keyboard shows as the pointer does
+pub fn item(name: impl Into<SharedString>) -> MenuItemElement {
+    menu_item()
+        .accessibility_label(name.into())
+        .flex_row()
+        .items_center()
+        .h(px(28.0))
+        .px(px(12.0))
+        .gap(px(8.0))
+        .cursor_pointer()
+        .hover(|s| s.bg(look::hover()))
+        .focus_visible(|s| s.bg(look::hover()))
+}
+
+fn shown(row: Row, open: Signal<bool>, stays: bool, now: Option<Memo<bool>>) -> AnyElement {
     match row {
-        Row::Drawn(draw) => draw(Rc::new(move || open.set(false))),
+        Row::Drawn(draw) => draw(Rc::new(move || open.set(false))).into_element(),
         Row::Heading(name) => view()
             .px(px(12.0))
             .pt(px(7.0))
             .pb(px(3.0))
-            .child(small(name).text_color(look::ink_3())),
-        Row::Line => view().h(px(1.0)).my(px(5.0)).bg(line()),
+            .child(small(name).text_color(look::ink_3()))
+            .into_element(),
+        Row::Line => view().h(px(1.0)).my(px(5.0)).bg(line()).into_element(),
         Row::Place {
             icon: path,
             name,
             says,
             on,
             pick,
-        } => view()
-            .flex_row()
-            .items_center()
-            .h(px(28.0))
+        } => item(name.clone())
             .max_w(px(320.0))
-            .px(px(12.0))
-            .gap(px(8.0))
-            .hover(|s| s.bg(look::hover()))
-            .label(name.clone())
-            .on_click(move || {
-                open.set(false);
-                pick();
-            })
+            .role(AccessibilityRole::MenuItemRadio)
+            .checked(Some(on))
+            .on_select(move || pick())
             .child(icon(path).size(px(15.0)).text_color(look::ink_2()))
             .child(text(name).flex_1().number_of_lines(1u32))
             .child(small(says).text_color(look::WARNING))
-            .child(check(on)),
+            .child(check(on))
+            .into_element(),
         Row::Act {
             icon: path,
             name,
             keys,
             pick,
-        } => view()
-            .flex_row()
-            .items_center()
-            .h(px(28.0))
-            .px(px(12.0))
-            .gap(px(8.0))
-            .hover(|s| s.bg(look::hover()))
-            .label(name)
-            .on_click(move || {
-                open.set(false);
-                pick();
-            })
+        } => item(name)
+            .on_select(move || pick())
             .child(icon(path).size(px(15.0)).text_color(look::ink_2()))
             .child(text(name).flex_1().number_of_lines(1u32))
-            .child(small(keys).text_color(look::ink_3())),
-        Row::Choice { name, on, pick } => view()
-            .flex_row()
-            .items_center()
-            .h(px(28.0))
-            .px(px(12.0))
-            .gap(px(16.0))
-            .hover(|s| s.bg(look::hover()))
-            .label(name.clone())
-            .on_click(move || {
-                if !stays {
-                    open.set(false);
-                }
-                pick();
-            })
-            .child(text(name).flex_1().number_of_lines(1u32))
-            .child(check(on)),
+            .child(small(keys).text_color(look::ink_3()))
+            .into_element(),
+        Row::Choice { name, on, pick } => {
+            let on = move || now.map_or(on, |now| now.get());
+            item(name.clone())
+                .gap(px(16.0))
+                .checked(move || Some(on()))
+                .close_on_select(!stays)
+                .on_select(move || pick())
+                .child(text(name).flex_1().number_of_lines(1u32))
+                .child(dynamic(move || check(on())))
+                .into_element()
+        }
     }
 }
 
