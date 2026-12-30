@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use dronerefly_flight_display::Chart;
 use dronerefly_model::{Angle, Flight, LogKind};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 use crate::icons;
 use crate::layout::{Node, column, folded, leaf, row};
@@ -75,12 +75,6 @@ impl Arranged {
 }
 
 pub type Arrangements = BTreeMap<LogKind, Arranged>;
-
-/// Those kept, or none when they can't be read: the other settings are still good
-pub fn read_arrangements<'de, D: Deserializer<'de>>(from: D) -> Result<Arrangements, D::Error> {
-    let kept = serde_json::Value::deserialize(from)?;
-    Ok(serde_json::from_value(kept).unwrap_or_default())
-}
 
 #[derive(Clone, PartialEq)]
 pub struct Ready {

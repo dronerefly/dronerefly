@@ -31,6 +31,7 @@ mod packed;
 mod panels;
 mod player;
 mod preferences;
+mod profile;
 mod reading;
 mod relief;
 mod reorder;

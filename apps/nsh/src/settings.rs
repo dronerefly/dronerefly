@@ -9,11 +9,13 @@ use dronerefly_flight_display::sticks::StickMode;
 use nsh_core::platform::Appearance;
 use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::map::Display;
+use crate::profile::Profiles;
 use crate::slide::WIDTH;
-use crate::views::{Arrangements, read_arrangements};
+use crate::views::Arrangements;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListWidth(pub u16);
@@ -94,11 +96,21 @@ struct Kept {
     hide_serials: HideSerials,
     map: MapLook,
     displays: BTreeMap<String, Display>,
-    #[serde(deserialize_with = "read_arrangements")]
+    #[serde(deserialize_with = "read_or_none")]
     views: Arrangements,
+    #[serde(deserialize_with = "read_or_none")]
+    profiles: Profiles,
     timeline: Timeline,
     list_width: ListWidth,
     no_images: bool,
+}
+
+/// What is kept, or none when it can't be read: the other settings are still good
+fn read_or_none<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
+    from: D,
+) -> Result<T, D::Error> {
+    let kept = serde_json::Value::deserialize(from)?;
+    Ok(serde_json::from_value(kept).unwrap_or_default())
 }
 
 /// Each setting, as a signal of its own: what reads one isn't made again for the others
@@ -113,6 +125,8 @@ pub struct Settings {
     pub displays: Signal<BTreeMap<String, Display>>,
     /// What the user made of the views
     pub views: Signal<Arrangements>,
+    /// What the timeline draws
+    pub profiles: Signal<Profiles>,
     pub timeline: Signal<Timeline>,
     /// How wide the list is, in points
     pub list_width: Signal<ListWidth>,
@@ -132,6 +146,7 @@ impl Default for Settings {
             map: signal(kept.map),
             displays: signal(kept.displays),
             views: signal(kept.views),
+            profiles: signal(kept.profiles),
             timeline: signal(kept.timeline),
             list_width: signal(kept.list_width),
             no_images: signal(kept.no_images),
@@ -168,6 +183,7 @@ pub fn keep() {
         map,
         displays,
         views,
+        profiles,
         timeline,
         list_width,
         no_images,
@@ -189,6 +205,7 @@ pub fn keep() {
             map: map.get(),
             displays: displays.get(),
             views: views.get(),
+            profiles: profiles.get(),
             timeline: timeline.get(),
             list_width: list_width.get(),
             no_images: no_images.get(),

@@ -6,18 +6,22 @@ use std::rc::Rc;
 
 use dronerefly_flight_display::format::clock;
 use dronerefly_flight_display::{Hue, Shade};
-use dronerefly_model::Channel;
+use dronerefly_model::LogKind;
 use dronerefly_session::Direction;
 use nsh_core::canvas::CanvasTextBaseline;
 use nsh_core::element::desktop::{MenuItem, popup_menu};
 use nsh_core::prelude::*;
 
 use crate::icons::{self, icon_of};
-use crate::look::{self, ACCENT, CONTENT, Clicked, icon_button, line, pressed_icon};
+use crate::look::{
+    self, ACCENT, CONTENT, CONTROL, Clicked, icon_button, line, pressed_icon, small,
+};
+use crate::menu::{Row, drops, menu_at_side};
 use crate::panels::events::alert;
 use crate::panels::states::strip;
 use crate::panels::{Across, painted, pinched, rect, segment, wheeled};
 use crate::player::{Player, SPEEDS};
+use crate::profile::Profile;
 use crate::settings::{Timeline, settings};
 
 /// The least it has when it isn't the small one
@@ -31,18 +35,22 @@ const REST: f32 = 320.0;
 const PULL: f32 = 9.0;
 /// Milliseconds between the two presses of a double click, at most
 const DOUBLE_CLICK: f64 = 300.0;
-const CONTROLS: f32 = 248.0;
+/// Just what the buttons take
+const CONTROLS: f32 = 237.0;
 const EDGE: f32 = 12.0;
 /// The room of the button that makes it small, before the others
-const FOLD: f32 = 28.0;
+const FOLD: f32 = 26.0;
 /// How near an end of the time shown is grabbed
 const GRIP: f32 = 7.0;
-/// Points of the profile of the flight
-const PROFILE: usize = 400;
 
 /// `1×`, `0.25×`
 fn speed_text(speed: f64) -> String {
     format!("{speed}×")
+}
+
+/// The same, short enough for a button: `.25×`
+fn speed_sign(speed: f64) -> String {
+    speed_text(speed).trim_start_matches('0').to_owned()
 }
 
 pub fn timebar(player: &Rc<Player>) -> View {
@@ -145,8 +153,9 @@ fn edge(pulled: Signal<Option<Timeline>>, height: impl Fn() -> f32 + 'static) ->
 fn rate(player: &Rc<Player>) -> View {
     let (speed, chosen) = (player.speed, player.clone());
     view()
-        .h(px(24.0))
-        .px(px(7.0))
+        .size(px(28.0))
+        .flex_none()
+        .items_center()
         .justify_center()
         .rounded(px(look::RADIUS))
         .hover(|s| s.bg(look::on()))
@@ -160,7 +169,44 @@ fn rate(player: &Rc<Player>) -> View {
             });
             drop(popup_menu(items.into()));
         })
-        .child(look::mono(move || speed_text(speed.get())))
+        .child(look::mono(move || speed_sign(speed.get())).text_size(px(11.5)))
+}
+
+/// What is drawn along the flight, among what this one has
+fn picks(player: &Rc<Player>) -> View {
+    let profiles = settings().profiles;
+    let (of, player) = (player.clone(), player.clone());
+    let shown = computed(move || profiles.with(|picked| Profile::shown(&of, picked)));
+    let kind = LogKind::of(&player.flight.meta);
+    let name = move || {
+        shown
+            .get()
+            .map_or(String::new(), |shown| shown.name().to_owned())
+    };
+    let button = view()
+        .flex_row()
+        .items_center()
+        .gap(px(3.0))
+        .h(px(22.0))
+        .px(px(7.0))
+        .child(small(move || SharedString::from(name())).text_color(look::INK))
+        .child(drops());
+    // Over it: the window ends under the timeline
+    let rows = move || {
+        let has = Profile::of(&player).into_iter();
+        let rows = has.map(|profile| {
+            Row::choice(profile.name(), shown.get() == Some(profile), move || {
+                profiles.update(|picked| {
+                    picked.insert(kind, profile);
+                });
+            })
+        });
+        rows.collect()
+    };
+    menu_at_side(button, "Shown on the timeline", false, Placement::Top, rows)
+        .rounded(px(look::RADIUS))
+        .bg(CONTROL)
+        .style_when(move || shown.get().is_none(), |s| s.hidden())
 }
 
 fn controls(player: &Rc<Player>, short: Memo<bool>) -> View {
@@ -170,6 +216,8 @@ fn controls(player: &Rc<Player>, short: Memo<bool>) -> View {
     let playing = player.playing;
     // The small one leaves the time the room it takes at the end: the bar beside stays still
     let widest = end.len() as f32 * 8.5;
+    // Hours leave less room beside them
+    let large = if end.len() > 5 { 15.0 } else { 21.0 };
     let clocks = view()
         .flex_row()
         .items_baseline()
@@ -179,12 +227,12 @@ fn controls(player: &Rc<Player>, short: Memo<bool>) -> View {
             text(move || time.get())
                 .font_family(look::MONO)
                 .number_of_lines(1u32)
-                .text_size(move || px(if short.get() { 14.0 } else { 21.0 }))
+                .text_size(move || px(if short.get() { 14.0 } else { large }))
                 .style_when(move || short.get(), move |s| s.min_w(px(widest))),
         )
         .child(look::mono(end).text_color(look::ink_3()))
         .child(view().flex_1())
-        .child(rate(player).style_when(move || short.get(), |s| s.hidden()));
+        .child(picks(player).style_when(move || short.get(), |s| s.hidden()));
     let act = |act: fn(&Rc<Player>)| {
         let player = player.clone();
         move || act(&player)
@@ -256,7 +304,8 @@ fn controls(player: &Rc<Player>, short: Memo<bool>) -> View {
             icons::NEXT,
             "Next event",
             act(|p| p.step(Direction::Next)),
-        ));
+        ))
+        .child(rate(player).style_when(move || short.get(), |s| s.hidden()));
     view()
         .flex_none()
         .px(px(12.0))
@@ -277,6 +326,7 @@ fn controls(player: &Rc<Player>, short: Memo<bool>) -> View {
             move || !short.get(),
             |s| {
                 s.w(px(CONTROLS))
+                    .pr(px(8.0))
                     .border_r_1()
                     .justify_between()
                     .pt(px(11.0))
@@ -305,8 +355,14 @@ fn track(player: &Rc<Player>, short: Memo<bool>) -> View {
         from: 0.0,
         to: end,
     };
-    let profile: Rc<Vec<[f64; 2]>> = Rc::new(profile(player));
-    let (base, shaped) = (player.clone(), profile.clone());
+    let of = player.clone();
+    let shown = computed(move || {
+        let shown = settings()
+            .profiles
+            .with(|picked| Profile::shown(&of, picked));
+        shown.map_or(Vec::new(), |shown| shown.points(&of))
+    });
+    let base = player.clone();
     let over = player.clone();
     let (grab, drag) = (player.clone(), player.clone());
     let (wheel, pinch, hovered) = (player.clone(), player.clone(), player.clone());
@@ -371,35 +427,15 @@ fn track(player: &Rc<Player>, short: Memo<bool>) -> View {
         })
         .child(painted(move |w, h| match short.get() {
             true => Painter::new(),
-            false => still(&base, &shaped, whole(w), h),
+            false => shown.with(|shown| still(&base, shown, whole(w), h)),
         }))
         .child(
             painted(move |w, h| match short.get() {
                 true => bar(&over, whole(w), h),
-                false => moving(&over, &profile, whole(w), h),
+                false => shown.with(|shown| moving(&over, shown, whole(w), h)),
             })
             .pointer_events(PointerEvents::None),
         )
-}
-
-/// The height along the flight, from 0 to 1 of the highest
-fn profile(player: &Player) -> Vec<[f64; 2]> {
-    let channel = [Channel::HeightAboveTakeoff, Channel::AltitudeMsl]
-        .into_iter()
-        .find(|channel| player.curves().has(*channel));
-    let Some(channel) = channel else {
-        return Vec::new();
-    };
-    let points: Vec<[f64; 2]> = player
-        .curves()
-        .runs(channel, 0.0, player.flight.end(), PROFILE)
-        .flatten()
-        .collect();
-    let heights = points.iter().map(|point| point[1]);
-    let low = heights.clone().fold(f64::INFINITY, f64::min);
-    let high = heights.fold(f64::NEG_INFINITY, f64::max);
-    let share = |v: f64| (v - low) / (high - low).max(1.0);
-    points.iter().map(|[t, v]| [*t, share(*v)]).collect()
 }
 
 /// Where the profile stands: under the modes, over the events

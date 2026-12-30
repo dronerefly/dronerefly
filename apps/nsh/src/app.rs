@@ -891,6 +891,28 @@ mod tests {
     }
 
     #[test]
+    fn the_timeline_shows_what_is_picked_and_keeps_it() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        app.press("label:Front Range foothills").unwrap();
+        app.wait_for("label:Shown on the timeline >> text:Height")
+            .unwrap();
+        app.press("label:Shown on the timeline").unwrap();
+        app.press("label:Throttle").unwrap();
+        app.wait_for("label:Shown on the timeline >> text:Throttle")
+            .unwrap();
+        drop(app);
+
+        let mut app = start(Some(data.path()));
+        app.wait_for("id:list >> label:Front Range foothills")
+            .unwrap();
+        open_row(&mut app, "Front Range foothills");
+        app.wait_for("label:Shown on the timeline >> text:Throttle")
+            .unwrap();
+    }
+
+    #[test]
     fn the_timeline_pulled_down_becomes_small_and_stays_so() {
         let data = tempfile::tempdir().unwrap();
         let mut app = start(Some(data.path()));
