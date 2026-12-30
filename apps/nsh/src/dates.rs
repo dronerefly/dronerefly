@@ -11,13 +11,13 @@ use nsh_core::element::input;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
+use crate::controls::button;
 use crate::flights::Entry;
 use crate::icons;
 use crate::info::Told;
 use crate::look::{
     self, ACCENT, Clicked, ERROR, INK, MONO, RADIUS, SUNKEN, icon_button, rule, small,
 };
-use crate::menu::button;
 use crate::shelf::Change;
 
 /// As it is typed, in the time of the clocks here

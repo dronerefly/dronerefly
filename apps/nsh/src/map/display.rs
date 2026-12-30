@@ -9,12 +9,15 @@ use dronerefly_flight_map::sun;
 use dronerefly_map::geo::{TileId, mercator};
 use dronerefly_map::{Light, TileServer, TimeOfDay};
 use dronerefly_model::Flight;
+use nsh_base::{CheckboxElement, RadioGroupElement, radio_group};
+use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
 use super::over::rainbow;
 use super::scene::Camera;
 use super::shown::{Display, Layer, Lighting, PathShown, has_figure, toggle};
 use super::{Displayed, Map};
+use crate::controls::{option, ticked};
 use crate::current::Current;
 use crate::icons::{self, icon};
 use crate::look::{self, ACCENT, CONTROL, Clicked, INK, PANEL, RAISED, SUNKEN, small};
@@ -94,29 +97,26 @@ pub fn button(map: &Rc<Map>) -> View {
 
 /// One of a few, side by side
 fn segments<T: Copy + PartialEq + 'static>(
+    says: &'static str,
     all: &[T],
     name: fn(T) -> &'static str,
     chosen: impl Fn() -> T + Copy + 'static,
     choose: impl Fn(T) + Copy + 'static,
-) -> View {
+) -> RadioGroupElement {
     let tabs = Current::new();
     let parts = all.iter().map(|&of| {
         let on = move || chosen() == of;
-        let part = view()
-            .flex_grow(1.0)
-            .h_full()
-            .items_center()
-            .justify_center()
-            .px(px(6.0))
-            .rounded(px(look::RADIUS))
-            .label(name(of))
-            .on_click(move || choose(of))
-            .child(small(name(of)).style_when(on, |s| s.text_color(INK)));
+        let part = option(name(of), on, move || choose(of))
+            .flex_1()
+            .px(px(6.0));
+        let part = view().flex_grow(1.0).h_full().child(part);
         tabs.tab(part, on)
     });
     let parts: Vec<View> = parts.collect();
     let current = tabs.mark().top(px(2.0)).bottom(px(2.0));
-    view()
+    radio_group()
+        .axis(Axis::Horizontal)
+        .accessibility_label(says)
         .flex_row()
         .flex_none()
         .rounded(px(look::RADIUS))
@@ -180,7 +180,7 @@ fn part(name: &'static str) -> View {
 }
 
 /// What is chosen in place, its name at the left
-fn setting(name: &'static str, control: View) -> View {
+fn setting(name: &'static str, control: impl IntoElement + Styled) -> View {
     view()
         .flex_row()
         .items_center()
@@ -191,12 +191,14 @@ fn setting(name: &'static str, control: View) -> View {
 fn main(map: &Rc<Map>, beside: Beside) -> View {
     let (player, at, camera) = (&map.player, map.display, map.camera);
     let cameras = segments(
+        "Camera",
         &Camera::ALL,
         Camera::name,
         move || camera.get(),
         move |of| camera.set(of),
     );
     let path = segments(
+        "Path",
         &PathShown::ALL,
         PathShown::name,
         move || at.shown(|display| display.path),
@@ -300,15 +302,18 @@ fn leads(
         .child(icon(icons::RIGHT).size(px(12.0)).text_color(look::ink_2()))
 }
 
-fn row(name: &'static str) -> View {
-    view()
-        .flex_row()
-        .items_center()
+/// What the rows of the panel share
+fn lined<T: Styled>(row: T) -> T {
+    row.items_center()
         .gap(px(8.0))
         .h(px(28.0))
         .mx(px(-6.0))
         .px(px(6.0))
         .rounded(px(look::RADIUS))
+}
+
+fn row(name: &'static str) -> View {
+    lined(view().flex_row())
         .hover(|s| s.bg(look::hover()))
         .label(name)
 }
@@ -466,12 +471,13 @@ fn switches(layers: &[Layer], map: &Map) -> Vec<View> {
     rows.collect()
 }
 
-fn switch(layer: Layer, map: &Map) -> View {
+fn switch(layer: Layer, map: &Map) -> CheckboxElement {
     let at = map.display;
     let on = move || at.shown(|display| display.shows(layer));
-    row(layer.name())
-        .flex_1()
-        .on_click(move || at.show(|display| toggle(&mut display.hidden, layer)))
+    let drawn = view()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
         .child(
             icon(layer.icon())
                 .size(px(15.0))
@@ -484,8 +490,12 @@ fn switch(layer: Layer, map: &Map) -> View {
                 .number_of_lines(1u32)
                 .text_color(look::ink_3())
                 .style_when(on, |s| s.text_color(INK)),
-        )
-        .child(dynamic(move || check(on())))
+        );
+    let turn = move || at.show(|display| toggle(&mut display.hidden, layer));
+    let mark = dynamic(move || check(on()));
+    lined(ticked(layer.name(), on, turn, drawn, mark))
+        .hover(|s| s.bg(look::hover()))
+        .flex_1()
 }
 
 /// Beside what the flight doesn't have
@@ -538,8 +548,10 @@ fn figures(map: &Rc<Map>) -> View {
             .size(px(14.0))
             .text_color(look::ink_3())
             .style_when(move || !on(), |s| s.opacity(0.0));
-        row(figure.title())
-            .on_click(move || at.show(|display| toggle(&mut display.figures, figure)))
+        let drawn = view()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
             .child(grip)
             .child(
                 text(figure.title())
@@ -547,8 +559,11 @@ fn figures(map: &Rc<Map>) -> View {
                     .text_color(look::ink_2())
                     .style_when(on, |s| s.text_color(INK)),
             )
-            .child(when(move || !has.get(), missing))
-            .child(dynamic(move || check(on())))
+            .child(when(move || !has.get(), missing));
+        let turn = move || at.show(|display| toggle(&mut display.figures, figure));
+        let mark = dynamic(move || check(on()));
+        let drawn = lined(ticked(figure.title(), on, turn, drawn, mark));
+        view().child(drawn.hover(|s| s.bg(look::hover())))
     });
     let rows = each(
         move || {

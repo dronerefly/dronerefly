@@ -9,6 +9,7 @@ use nsh_core::element::input;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
+use crate::controls::ticked;
 use crate::dates;
 use crate::equipment;
 use crate::export;
@@ -581,22 +582,20 @@ pub fn finder(tabs: &Rc<Tabs>, of: Chosen, adding: Signal<bool>) -> View {
         let new = new.map(|tag| (format!("Create {tag}"), tag, None));
         let rows = old.chain(new).map(|(says, tag, on)| {
             let toggle = toggle.clone();
-            view()
-                .flex_row()
-                .items_center()
+            let mark = match on {
+                Some(false) => check_some(),
+                on => check(on.is_some()),
+            };
+            let drawn = view().child(text(says.clone()).number_of_lines(1u32));
+            let turn = move || toggle(tag.clone());
+            ticked(says, move || on == Some(true), turn, drawn, mark)
+                .indeterminate(on == Some(false))
                 .h(px(28.0))
                 .px(px(12.0))
                 .gap(px(12.0))
                 .hover(|s| s.bg(look::hover()))
-                .label(says.clone())
                 // The field keeps the keyboard, for the next one
                 .focusable(false)
-                .on_click(move || toggle(tag.clone()))
-                .child(text(says).flex_1().number_of_lines(1u32))
-                .child(match on {
-                    Some(false) => check_some(),
-                    on => check(on.is_some()),
-                })
         });
         rows.collect::<Vec<_>>()
     });

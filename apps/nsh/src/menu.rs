@@ -5,6 +5,7 @@ use std::rc::Rc;
 use nsh_core::element::input;
 use nsh_core::prelude::*;
 
+use crate::controls::button;
 use crate::icons::{self, icon};
 use crate::look::{self, ACCENT, Clicked, FONT, INK, PANEL, RADIUS, icon_button, line, small};
 
@@ -525,26 +526,5 @@ impl Dialogs {
                     )
             })
         })
-    }
-}
-
-/// A button with its name
-pub fn button(name: &'static str, primary: bool, press: impl Fn() + 'static) -> View {
-    let button = view()
-        .h(px(30.0))
-        .items_center()
-        .justify_center()
-        .px(px(14.0))
-        .rounded(px(RADIUS))
-        .label(name)
-        .on_click(press);
-    match primary {
-        true => button
-            .bg(ACCENT)
-            .child(text(name).text_color(rgb(0xffffff))),
-        false => button
-            .bg(look::CONTROL)
-            .hover(|s| s.bg(look::on()))
-            .child(text(name)),
     }
 }

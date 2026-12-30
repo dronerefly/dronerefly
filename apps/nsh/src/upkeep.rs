@@ -16,13 +16,13 @@ use dronerefly_library_local::{
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
+use crate::controls::{self, button};
 use crate::export::safe_name;
 use crate::held::{opening, told, when_free, work};
 use crate::icons;
 use crate::libraries::{self, pick_folder};
 use crate::list::count;
-use crate::look::{self, ACCENT, icon_button, small};
-use crate::menu::button;
+use crate::look::{self, icon_button, small};
 use crate::notices::{More, Says};
 use crate::preferences::{self, Page};
 use crate::sounds::Tone;
@@ -563,20 +563,7 @@ pub fn bar(tabs: &Rc<Tabs>) -> View {
                 .child(small(move || SharedString::from(done_said(done.get()))))
                 .child(button("Stop", false, move || stop(&tabs))),
         )
-        .child(
-            view()
-                .h(px(4.0))
-                .rounded(px(2.0))
-                .bg(look::CONTROL)
-                .overflow_hidden()
-                .child(
-                    view()
-                        .h_full()
-                        .rounded(px(2.0))
-                        .bg(ACCENT)
-                        .w(move || percentage(part())),
-                ),
-        )
+        .child(controls::done(part).accessibility_label("Progress"))
 }
 
 /// What the last check of the library of this folder found

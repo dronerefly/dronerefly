@@ -2,6 +2,7 @@
 //! them.
 
 use dronerefly_flight_display::{Hue, Shade};
+use nsh_base::button;
 use nsh_core::prelude::*;
 
 use crate::icons::icon;
@@ -146,32 +147,28 @@ pub fn small(content: impl IntoReactive<SharedString>) -> Text {
 }
 
 /// A button of one icon
-pub fn icon_button<M>(
-    path: &'static str,
-    name: &'static str,
-    press: impl IntoListener<PressEvent, M>,
-) -> View {
+pub fn icon_button(path: &'static str, name: &'static str, press: impl Fn() + 'static) -> View {
     pressed_icon(icon(path), name, press)
 }
 
-/// A button of one icon, already drawn
-pub fn pressed_icon<M>(
-    icon: Svg,
-    name: &'static str,
-    press: impl IntoListener<PressEvent, M>,
-) -> View {
-    view()
-        .size(px(28.0))
-        .flex_none()
+/// A button of one icon, already drawn. What holds it takes its size and its place.
+pub fn pressed_icon(icon: Svg, name: &'static str, press: impl Fn() + 'static) -> View {
+    let button = button()
+        .accessibility_label(name)
+        .on_press(press)
+        .cursor_pointer()
+        .size_full()
         .items_center()
         .justify_center()
         .rounded(px(RADIUS))
         .hover(|s| s.bg(on()))
-        .label(name)
         .tooltip(hint(name))
+        .child(icon.size(px(16.0)).text_color(ink_2()));
+    view()
+        .size(px(28.0))
+        .flex_none()
         .window_drag(false)
-        .on_click(press)
-        .child(icon.size(px(16.0)).text_color(ink_2()))
+        .child(button)
 }
 
 /// What a click does something to: the pointer shows a hand over it

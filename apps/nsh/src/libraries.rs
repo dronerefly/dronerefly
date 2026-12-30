@@ -12,12 +12,13 @@ use nsh_core::storage::Storage;
 use serde::{Deserialize, Serialize};
 
 use crate::app::Tabs;
+use crate::controls::button;
 use crate::export::safe_name;
 use crate::held::{delete, told};
 use crate::icons::{self, icon};
 use crate::list::count;
 use crate::look::{self, Clicked, FONT, INK, RADIUS, small};
-use crate::menu::{Row, button};
+use crate::menu::Row;
 use crate::notices::{More, Says};
 use crate::opening::{self, LogFile};
 use crate::shelf::{Shelf, State, Wanted};
@@ -342,10 +343,9 @@ pub fn ask_new(tabs: &Rc<Tabs>, inside: Option<PathBuf>) {
                     .justify_end()
                     .gap(px(8.0))
                     .child(button("Cancel", false, move || dialogs.close()))
-                    .child(button("Create", true, move || make()).style_when(
-                        move || taken.get() || typed.with(|name| name.trim().is_empty()),
-                        |s| s.opacity(0.45),
-                    )),
+                    .child(button("Create", true, move || make()).disabled(move || {
+                        taken.get() || typed.with(|name| name.trim().is_empty())
+                    })),
             )
     });
 }

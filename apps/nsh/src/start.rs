@@ -7,6 +7,7 @@ use dronerefly_library::LibraryError;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
+use crate::controls::button;
 use crate::flights::EXAMPLES;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::held::is_here;
@@ -15,7 +16,6 @@ use crate::icons::{self, icon, logo};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::look::small;
 use crate::look::{self, Clicked, line};
-use crate::menu::button;
 use crate::opening::{self, LogFile};
 use crate::overview::overview;
 use crate::shelf::State;

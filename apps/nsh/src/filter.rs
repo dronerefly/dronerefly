@@ -6,8 +6,11 @@ use std::rc::Rc;
 use dronerefly_library::{Equipment, EquipmentKind, EquipmentTotal, Query, Sort, TagCount};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
+use nsh_base::{CheckboxElement, radio_group};
+use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
+use crate::controls::{option, ticked};
 use crate::current::Current;
 use crate::equipment::called;
 use crate::icons::{self, icon};
@@ -300,18 +303,15 @@ fn panel(shelf: &Rc<Shelf>) -> View {
     let periods = Period::ALL.map(|period| {
         let shelf = shelf.clone();
         let on = move || filters.with(|filters| filters.period == period);
-        let name = view()
+        let pick = move || {
+            let filters = shelf.filters.get_untracked();
+            shelf.filter(Filters { period, ..filters });
+        };
+        let name = option(period.name(), on, pick)
             .h(px(26.0))
             .px(px(9.0))
-            .justify_center()
-            .rounded(px(look::RADIUS))
-            .hover(|s| s.bg(look::hover_unless(on)))
-            .label(period.name())
-            .on_click(move || {
-                let filters = shelf.filters.get_untracked();
-                shelf.filter(Filters { period, ..filters });
-            })
-            .child(small(period.name()).style_when(on, |s| s.text_color(INK)));
+            .hover(|s| s.bg(look::hover_unless(on)));
+        let name = view().child(name);
         tabs.tab(name, on)
     });
     let current = tabs.mark().top_0().bottom_0();
@@ -342,7 +342,14 @@ fn panel(shelf: &Rc<Shelf>) -> View {
         .gap(px(6.0))
         .px(px(8.0))
         .pb(px(10.0))
-        .child(view().flex_row().child(current).children(periods))
+        .child(
+            radio_group()
+                .axis(Axis::Horizontal)
+                .accessibility_label("Period")
+                .flex_row()
+                .child(current)
+                .children(periods),
+        )
         .child(view().flex_row().gap(px(2.0)).pr(px(4.0)).children(colors));
     // Each search tells them again, most often the same
     let (tags, equipment) = (shelf.tags, shelf.equipment);
@@ -432,40 +439,31 @@ fn heading(shelf: &Rc<Shelf>, name: &'static str, facet: Facet) -> View {
         )
 }
 
-fn choice(shelf: &Rc<Shelf>, facet: Facet, value: String) -> View {
+fn choice(shelf: &Rc<Shelf>, facet: Facet, value: String) -> CheckboxElement {
     let (filters, counts) = (shelf.filters, shelf.counts);
     let name = name_of(shelf, facet, &value);
     let (of, counted) = (value.clone(), value.clone());
     let on = computed(move || filters.with(|filters| filters.of(facet).contains(&of)));
     let flights = computed(move || counts.with(|counts| counts.of(facet, &counted)));
     let shelf = shelf.clone();
-    view()
-        .flex_row()
-        .items_center()
+    let drawn = view().child(text(name.clone()).number_of_lines(1u32).style_when(
+        move || flights.get() == 0 && !on.get(),
+        |s| s.text_color(look::ink_3()),
+    ));
+    let mark = dynamic(move || match on.get() {
+        true => check(true).into_element(),
+        false => mono(flights.get().to_string())
+            .text_color(look::ink_3())
+            .into_element(),
+    });
+    let turn = move || turn(&shelf, facet, &value);
+    ticked(name, move || on.get(), turn, drawn, mark)
         .h(px(26.0))
         .px(px(8.0))
         .gap(px(8.0))
         .rounded(px(look::RADIUS))
         .hover(|s| s.bg(look::hover()))
         .style_when(move || on.get(), |s| s.bg(look::picked()))
-        .label(name.clone())
-        .on_click(move || turn(&shelf, facet, &value))
-        .child(
-            text(name)
-                .flex_1()
-                .min_w(px(0.0))
-                .number_of_lines(1u32)
-                .style_when(
-                    move || flights.get() == 0 && !on.get(),
-                    |s| s.text_color(look::ink_3()),
-                ),
-        )
-        .child(dynamic(move || match on.get() {
-            true => check(true).into_element(),
-            false => mono(flights.get().to_string())
-                .text_color(look::ink_3())
-                .into_element(),
-        }))
 }
 
 fn link(name: &'static str, act: impl Fn() + 'static) -> View {

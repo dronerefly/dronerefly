@@ -7,11 +7,16 @@ use std::rc::Rc;
 
 use dronerefly_flight_display::sticks::{StickMode, name as axis};
 use dronerefly_flight_display::{Length, Speed};
+use nsh_base::{RadioGroupElement, radio_group};
 #[cfg(not(target_arch = "wasm32"))]
 use nsh_core::element::input;
+use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::controls::button;
+use crate::controls::{option, switch};
 use crate::current::Current;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::held::{About, told};
@@ -19,9 +24,7 @@ use crate::icons::{self, icon};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::libraries::{self, Libraries, Place};
 use crate::list::count;
-use crate::look::{self, ACCENT, CHROME, CONTENT, Clicked, icon_button, line, small};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::menu::button;
+use crate::look::{self, CHROME, CONTENT, Clicked, icon_button, line, small};
 use crate::settings::{Theme, settings};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::shelf::State;
@@ -296,28 +299,26 @@ fn plain() -> String {
 
 /// One of a few
 fn choice<T: Copy + PartialEq + 'static>(
+    says: &'static str,
     now: impl Fn() -> T + Clone + 'static,
     of: impl IntoIterator<Item = (T, &'static str)>,
     pick: impl Fn(T) + Clone + 'static,
-) -> View {
+) -> RadioGroupElement {
     let tabs = Current::new();
-    let buttons = of.into_iter().map(|(value, name)| {
+    let options = of.into_iter().map(|(value, name)| {
         let (now, pick) = (now.clone(), pick.clone());
-        let button = view()
+        let on = move || now() == value;
+        let option = option(name, on.clone(), move || pick(value))
             .h(px(24.0))
             .min_w(px(30.0))
-            .px(px(10.0))
-            .items_center()
-            .justify_center()
-            .rounded(px(look::RADIUS))
-            .label(name)
-            .on_click(move || pick(value))
-            .child(text(name).number_of_lines(1u32));
-        tabs.tab(button, move || now() == value)
+            .px(px(10.0));
+        tabs.tab(view().child(option), on)
     });
-    let buttons: Vec<View> = buttons.collect();
+    let options: Vec<View> = options.collect();
     let current = tabs.mark().top(px(2.0)).bottom(px(2.0));
-    view()
+    radio_group()
+        .axis(Axis::Horizontal)
+        .accessibility_label(says)
         .flex_row()
         .flex_none()
         .p(px(2.0))
@@ -330,21 +331,7 @@ fn choice<T: Copy + PartialEq + 'static>(
                 .bg(look::RAISED)
                 .shadow_sm(),
         )
-        .children(buttons)
-}
-
-fn switch(name: &'static str, on: impl Fn() -> bool + 'static, flip: impl Fn() + 'static) -> View {
-    view()
-        .w(px(34.0))
-        .h(px(20.0))
-        .flex_none()
-        .p(px(2.0))
-        .rounded(px(10.0))
-        .bg(look::ink_4())
-        .style_when(on, |s| s.bg(ACCENT).items_end())
-        .label(name)
-        .on_click(flip)
-        .child(view().size(px(16.0)).rounded(px(8.0)).bg(rgb(0xffffff)))
+        .children(options)
 }
 
 fn general() -> View {
@@ -374,6 +361,7 @@ fn general() -> View {
         group(
             "Appearance",
             [row("Theme", plain).child(choice(
+                "Theme",
                 move || theme.get(),
                 themes,
                 move |to| theme.set(to),
@@ -383,11 +371,13 @@ fn general() -> View {
             "Units",
             [
                 row("Speed", plain).child(choice(
+                    "Speed",
                     move || units.get().speed,
                     speeds,
                     move |speed| units.update(|units| units.speed = speed),
                 )),
                 row("Height and distance", plain).child(choice(
+                    "Height and distance",
                     move || units.get().length,
                     lengths,
                     move |length| units.update(|units| units.length = length),
@@ -397,6 +387,7 @@ fn general() -> View {
         group(
             "Remote",
             [row("Stick mode", says).child(choice(
+                "Stick mode",
                 move || sticks.get(),
                 modes,
                 move |mode| sticks.set(mode),
@@ -450,6 +441,7 @@ fn map() -> View {
         group(
             "World",
             [row("Seen from afar", plain).child(choice(
+                "Seen from afar",
                 move || look.get().globe,
                 globes,
                 move |globe| look.update(|look| look.globe = globe),
@@ -650,7 +642,7 @@ fn new_key(shelf: &Rc<crate::shelf::Shelf>) -> View {
                 )
                 .child(
                     button("Save", true, move || save())
-                        .style_when(move || entry.get() == Entry::Asking, |s| s.opacity(0.5)),
+                        .disabled(move || entry.get() == Entry::Asking),
                 ),
         )
         .child(dynamic(move || {

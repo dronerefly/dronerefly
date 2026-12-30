@@ -11,6 +11,7 @@ use nsh_core::prelude::*;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::app::MOD_O;
 use crate::app::{BAR, Tabs, library_rows};
+use crate::controls::button;
 use crate::filter;
 use crate::flights::{Entry, MARK, distance, measure, waiting};
 use crate::icons::{self, icon, markup};
@@ -22,7 +23,7 @@ use crate::look::{
 use crate::menu::Row;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::menu::menu_at_side;
-use crate::menu::{button, drops, menu_under};
+use crate::menu::{drops, menu_under};
 use crate::opening;
 use crate::selection::{Chosen, chosen};
 use crate::settings::units;

@@ -9,6 +9,7 @@ use dronerefly_model::{Flight, LogKind};
 use nsh_core::canvas::CanvasTextBaseline;
 use nsh_core::prelude::*;
 
+use crate::controls::button;
 use crate::current::Current;
 use crate::flights::Entry;
 use crate::icons::{self, icon};
@@ -17,7 +18,7 @@ use crate::info::Written;
 use crate::layout::{Along, Area, FOLDED, Handle, Node, Place, Side, TITLE, leaf, row};
 use crate::look::{self, ACCENT, CONTENT, Clicked, icon_button, line, pressed_icon, small};
 use crate::map::{Displayed, Map, display_button, map};
-use crate::menu::{Dialogs, Row, button, check, menu_at};
+use crate::menu::{Dialogs, Row, check, menu_at};
 use crate::notices::{More, Says};
 use crate::panels::analyser::{Analyser, Slot};
 use crate::panels::attitude::attitude;

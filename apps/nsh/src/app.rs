@@ -16,6 +16,7 @@ use nsh_core::element::desktop::{title_bar, window as app_window};
 use nsh_core::prelude::*;
 
 use crate::acts::{self, Acts};
+use crate::controls::button;
 use crate::current::Current;
 use crate::export::{self, Exporting};
 use crate::flight::{Opened, Say, flight};
@@ -27,7 +28,7 @@ use crate::info::{color_of, dot, written};
 use crate::libraries::{self, Libraries};
 use crate::list::{count, list, mark};
 use crate::look::{self, CHROME, CONTENT, Clicked, FONT, INK, icon_button, line};
-use crate::menu::{Dialogs, Row, button};
+use crate::menu::{Dialogs, Row};
 use crate::notices::{More, Says};
 use crate::opening::{self, Opening};
 use crate::preferences::{self, Page};
@@ -896,7 +897,7 @@ mod tests {
         open_row(&mut app, "v11_mavic2");
         // In the list, and on its tab
         app.wait_for("text:v11_mavic2 >> nth=1").unwrap();
-        app.press("id:close >> nth=1").unwrap();
+        app.press("label:Close >> nth=1").unwrap();
         app.wait_for_gone("text:v11_mavic2 >> nth=1", WAIT).unwrap();
         app.wait_for("Flight states").unwrap();
     }

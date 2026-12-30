@@ -1,0 +1,158 @@
+//! The controls of the app: they are NSH's, which knows the keyboard and the screen readers, with
+//! our look.
+
+use nsh_base::{ButtonElement, CheckboxElement, RadioElement, SwitchElement, checkbox, radio};
+#[cfg(not(target_arch = "wasm32"))]
+use nsh_base::{ProgressElement, progress};
+use nsh_core::element::StyleRefinement;
+use nsh_core::prelude::*;
+
+use crate::look::{self, ACCENT, CONTROL, INK, ON_ACCENT, RADIUS};
+
+/// The ring of what the keyboard is on
+fn ring(style: StyleRefinement) -> StyleRefinement {
+    style.border_color(ACCENT)
+}
+
+/// A button with its name
+pub fn button(name: &'static str, primary: bool, press: impl Fn() + 'static) -> ButtonElement {
+    let button = nsh_base::button()
+        .accessibility_label(name)
+        .on_press(press)
+        .cursor_pointer()
+        .h(px(30.0))
+        .items_center()
+        .justify_center()
+        .px(px(14.0))
+        .rounded(px(RADIUS))
+        .disabled_style(|s| s.opacity(0.45));
+    match primary {
+        true => button.bg(ACCENT).child(text(name).text_color(ON_ACCENT)),
+        false => button
+            .bg(CONTROL)
+            .hover(|s| s.bg(look::on()))
+            .child(text(name)),
+    }
+}
+
+pub fn switch(
+    name: &'static str,
+    on: impl Fn() -> bool + Clone + 'static,
+    flip: impl Fn() + 'static,
+) -> SwitchElement {
+    let lit = on.clone();
+    let color = move || if lit() { ACCENT } else { look::ink_4() };
+    nsh_base::switch()
+        .accessibility_label(name)
+        .checked(on)
+        .on_change(move |_: &bool| flip())
+        .cursor_pointer()
+        .flex_none()
+        .border_2()
+        .border_color(rgb(0x000000).to_hsla().opacity(0.0))
+        .rounded(px(12.0))
+        .focus_visible(ring)
+        .track_class("w-[34px] h-[20px] p-[2px] rounded-full transition-colors duration-150")
+        .track_style(|s| s.bg(color))
+        .thumb_class(
+            "w-[16px] h-[16px] rounded-full bg-white transition-transform duration-150 \
+             checked:translate-x-[14px]",
+        )
+}
+
+/// One of a `radio_group`, which moves from one to the next by the arrow keys
+pub fn option(
+    name: impl Into<SharedString>,
+    on: impl Fn() -> bool + 'static,
+    pick: impl Fn() + 'static,
+) -> RadioElement {
+    let name = name.into();
+    radio()
+        .accessibility_label(name.clone())
+        .checked(on)
+        .on_change(move |_: &bool| pick())
+        .cursor_pointer()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS))
+        .child(text(name).number_of_lines(1u32).text_color(INK))
+}
+
+/// A row that is ticked or not, `mark` at its end
+pub fn ticked(
+    name: impl Into<SharedString>,
+    on: impl Fn() -> bool + 'static,
+    turn: impl Fn() + 'static,
+    content: View,
+    mark: impl IntoElement,
+) -> CheckboxElement {
+    checkbox()
+        .accessibility_label(name.into())
+        .checked(on)
+        .on_change(move |_: &bool| turn())
+        .cursor_pointer()
+        // The mark comes first in it, and shows last
+        .flex_row_reverse()
+        .items_center()
+        .indicator(mark)
+        .child(content.flex_1().min_w(px(0.0)))
+}
+
+/// How much is done, from 0 to 1
+#[cfg(not(target_arch = "wasm32"))]
+pub fn done(part: impl Fn() -> f32 + 'static) -> ProgressElement {
+    progress()
+        .value(move || part() * 100.0)
+        .track_class("h-[4px] rounded-full overflow-hidden")
+        .track_style(|s| s.bg(CONTROL))
+        .indicator_class("h-full rounded-full")
+        .indicator_style(|s| s.bg(ACCENT))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use nsh_base::radio_group;
+    use nsh_engine::EngineConfig;
+    use nsh_testing::{Headless, windowed_root};
+
+    use super::*;
+
+    #[component]
+    fn Shown() -> impl IntoElement {
+        let (unit, is_on, ticks) = (signal("Metres"), signal(false), signal(0));
+        let units = ["Metres", "Feet"]
+            .map(|name| option(name, move || unit.get() == name, move || unit.set(name)));
+        view()
+            .child(radio_group().children(units))
+            .child(switch(
+                "Sound",
+                move || is_on.get(),
+                move || is_on.update(|on| *on = !*on),
+            ))
+            .child(ticked(
+                "Home",
+                move || ticks.get() == 1,
+                move || ticks.update(|ticks| *ticks += 1),
+                view().child(text("Home")),
+                view(),
+            ))
+            .child(button("Save", true, || ()).disabled(true))
+            .child(text(move || {
+                format!("{}, {}, {}", unit.get(), is_on.get(), ticks.get())
+            }))
+    }
+
+    #[test]
+    fn the_keyboard_reaches_them() {
+        let mut config = EngineConfig::new(windowed_root::<Shown>());
+        config.environment.os = nsh_core::platform::Os::MacOs;
+        let mut app = Headless::start(config).unwrap();
+        app.wait_for("Metres, false, 0").unwrap();
+        for key in ["tab", "right", "tab", "space", "tab", "space"] {
+            app.press_key(key).unwrap();
+        }
+        app.wait_for("Feet, true, 1").unwrap();
+        app.wait_for("role:switch[Sound]").unwrap();
+        app.wait_for("role:checkbox[Home]").unwrap();
+    }
+}
