@@ -1,11 +1,12 @@
 //! The list of the flights, by month, which a search narrows.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use dronerefly_flight_display::format::clock;
 use dronerefly_library::{FlightState, Sort};
 use dronerefly_model::Quantity;
-use nsh_core::element::{ImageSrc, input, list as virtual_list};
+use nsh_core::element::{ImageSrc, after_render, input, list as virtual_list};
 use nsh_core::prelude::*;
 
 use crate::acts::Asked;
@@ -18,7 +19,7 @@ use crate::flights::{Entry, MARK, distance, measure, waiting};
 use crate::icons::{self, icon, markup};
 use crate::info::{color_of, dot};
 use crate::look::{
-    self, ACCENT, Clicked, ERROR, SUNKEN, WARNING, hint, icon_button, line, mono, small,
+    self, ACCENT, CONTENT, Clicked, ERROR, SUNKEN, WARNING, hint, icon_button, line, mono, small,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::menu::Row;
@@ -414,21 +415,56 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
     let foot = foot(tabs);
     let context = Listed { lines, chosen };
     let tabs = tabs.clone();
-    let rows = virtual_list(
-        move || lines.with(|lines| lines.len()),
-        move |at| {
-            let line = computed(move || lines.with(|lines| lines.get(at.index()).cloned()));
-            let is_month = move || line.with(|line| matches!(line, Some(Line::Month { .. })));
-            let tabs = tabs.clone();
-            when(is_month, move || heading(line)).otherwise(move || {
-                let entry = computed(move || match line.get() {
-                    Some(Line::Flight(entry)) => Some(entry),
-                    _ => None,
-                });
-                row(&tabs, entry, context)
+    // The one of the flights shown stays at the top
+    let months = computed(move || {
+        lines.with(|lines| {
+            let lines = lines.iter().enumerate();
+            let months = lines.filter(|(_, line)| matches!(line, Line::Month { .. }));
+            months.map(|(index, _)| index).collect::<Vec<_>>()
+        })
+    });
+    let scrolled = Rc::new(Cell::new(Points::ZERO));
+    // The list takes its months once: it is made again, where it was, when they move
+    let rows = dynamic(move || {
+        let months = months.get();
+        let (tabs, moved, at) = (tabs.clone(), scrolled.clone(), scrolled.get());
+        let list = element_ref();
+        after_render(move || {
+            if at > Points::ZERO {
+                list.scroll_to_offset(at, false);
+            }
+        });
+        virtual_list(
+            move || lines.with(|lines| lines.len()),
+            move |at| {
+                let line = computed(move || lines.with(|lines| lines.get(at.index()).cloned()));
+                let is_month = move || line.with(|line| matches!(line, Some(Line::Month { .. })));
+                let tabs = tabs.clone();
+                when(is_month, move || heading(line)).otherwise(move || {
+                    let entry = computed(move || match line.get() {
+                        Some(Line::Flight(entry)) => Some(entry),
+                        _ => None,
+                    });
+                    row(&tabs, entry, context)
+                })
+            },
+        )
+        .keys(move || {
+            lines.with(|lines| {
+                let key = |line: &Line| match line {
+                    Line::Month { name, .. } => Err(name.clone()),
+                    Line::Flight(entry) => Ok(entry.id),
+                };
+                lines.iter().map(key).collect::<Vec<_>>()
             })
-        },
-    );
+        })
+        .sticky_header_indices(months)
+        .on_scroll(move |event: &ScrollEvent| moved.set(event.offset.y))
+        .element_ref(&list)
+        .estimated_item_size(px(52.0))
+        .flex_1()
+        .style_when(empty, |s| s.hidden())
+    });
     view()
         .test_id("list")
         .flex_1()
@@ -438,20 +474,7 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
         .child(head)
         .child(top)
         .child(when(empty, move || nothing(&shelf)))
-        .child(
-            rows.keys(move || {
-                lines.with(|lines| {
-                    let key = |line: &Line| match line {
-                        Line::Month { name, .. } => Err(name.clone()),
-                        Line::Flight(entry) => Ok(entry.id),
-                    };
-                    lines.iter().map(key).collect::<Vec<_>>()
-                })
-            })
-            .estimated_item_size(px(52.0))
-            .flex_1()
-            .style_when(empty, |s| s.hidden()),
-        )
+        .child(rows)
         .child(foot)
 }
 
@@ -468,6 +491,8 @@ fn heading(month: Memo<Option<Line>>) -> View {
         .flex_row()
         .items_center()
         .justify_between()
+        // Over the flights that go under it
+        .bg(CONTENT)
         .h(px(34.0))
         .px(px(14.0))
         .child(
