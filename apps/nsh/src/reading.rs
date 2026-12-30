@@ -108,13 +108,13 @@ mod here {
 
 #[cfg(target_arch = "wasm32")]
 mod here {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     use dronerefly_flight_log::{DjiApi, TimeZones};
     use js_sys::{Array, Function, Promise, Reflect, Uint8Array};
     use wasm_bindgen::prelude::*;
-    use wasm_bindgen_futures::JsFuture;
+    use wasm_bindgen_futures::{JsFuture, future_to_promise};
     use web_sys::{MessageEvent, Response, Worker};
 
     use crate::packed::{pack, unpack};
@@ -129,19 +129,11 @@ mod here {
 
     /// In a worker: reads a log, for the page to take with [`taken`]
     #[wasm_bindgen(js_name = readLog)]
-    pub async fn read_log(
-        name: String,
-        bytes: Vec<u8>,
-        keychains: Option<String>,
-        zones: Option<String>,
-    ) -> Vec<u8> {
+    pub fn read_log(name: String, bytes: Vec<u8>, keychains: Option<String>) -> Vec<u8> {
         let keychains = keychains.and_then(|json| serde_json::from_str(&json).ok());
         let answer = |kind: u8, rest: Vec<u8>| [vec![kind], rest].concat();
         match flight(&name, bytes, keychains) {
-            Ok(mut flight) => {
-                with_local_time(&mut flight, zones).await;
-                answer(FLIGHT, pack(&flight.data()))
-            }
+            Ok(flight) => answer(FLIGHT, pack(&flight.data())),
             Err(Read::Encrypted(_)) => answer(ENCRYPTED, Vec::new()),
             Err(Read::Failed(why)) => answer(FAILED, why.into_bytes()),
             Err(Read::Flight(_)) => Vec::new(),
@@ -158,21 +150,64 @@ mod here {
         })
     }
 
-    /// The map of the time zones is a file beside the app: without it, the dates stay in UTC
-    async fn with_local_time(flight: &mut Flight, zones: Option<String>) {
-        if !needs_local_time(flight) {
-            return;
-        }
-        if let Some(zones) = zones
-            && let Ok(bytes) = fetched(&zones).await
-            && let Ok(zones) = TimeZones::from_bytes(bytes)
-        {
-            find_local_time(flight, &zones);
+    /// The map of the time zones, a file beside the app
+    enum Zones {
+        /// Its bytes, asked for by the first flight that needs them
+        Asked(Promise),
+        Here(Rc<TimeZones>),
+    }
+
+    thread_local! {
+        /// Had once, for all the flights: a worker would ask for it at each log
+        static ZONES: RefCell<Option<Zones>> = const { RefCell::new(None) };
+    }
+
+    async fn zones() -> Option<Rc<TimeZones>> {
+        let asked = ZONES.with_borrow_mut(|zones| match zones {
+            Some(Zones::Here(zones)) => Err(zones.clone()),
+            Some(Zones::Asked(bytes)) => Ok(bytes.clone()),
+            None => {
+                let bytes = future_to_promise(async {
+                    let url = worker::beside("timezones.tzb").ok_or(JsValue::UNDEFINED)?;
+                    fetched(&url).await
+                });
+                *zones = Some(Zones::Asked(bytes.clone()));
+                Ok(bytes)
+            }
+        });
+        let bytes = match asked {
+            Ok(bytes) => JsFuture::from(bytes).await,
+            Err(zones) => return Some(zones),
+        };
+        ZONES.with_borrow_mut(|zones| {
+            // Another flight waited for it too
+            if let Some(Zones::Here(zones)) = zones {
+                return Some(zones.clone());
+            }
+            let read = bytes.ok().and_then(|bytes| {
+                let bytes = Uint8Array::new(&bytes).to_vec();
+                TimeZones::from_bytes(bytes).ok().map(Rc::new)
+            });
+            // Asked for again by the next flight if it couldn't be had
+            *zones = read.clone().map(Zones::Here);
+            read
+        })
+    }
+
+    /// Without the map of the time zones, the dates stay in UTC
+    async fn with_local_time(read: Read) -> Read {
+        match read {
+            Read::Flight(mut flight) if needs_local_time(&flight) => {
+                if let Some(zones) = zones().await {
+                    find_local_time(Arc::make_mut(&mut flight), &zones);
+                }
+                Read::Flight(flight)
+            }
+            read => read,
         }
     }
 
-    /// In a page as in a worker, which has no window
-    async fn fetched(url: &str) -> Result<Vec<u8>, JsValue> {
+    async fn fetched(url: &str) -> Result<JsValue, JsValue> {
         let global = js_sys::global();
         let fetch: Function = Reflect::get(&global, &"fetch".into())?.dyn_into()?;
         let response = Promise::from(fetch.call1(&global, &url.into())?);
@@ -180,8 +215,7 @@ mod here {
         if !response.ok() {
             return Err(JsValue::UNDEFINED);
         }
-        let bytes = JsFuture::from(response.array_buffer()?).await?;
-        Ok(Uint8Array::new(&bytes).to_vec())
+        JsFuture::from(response.array_buffer()?).await
     }
 
     /// Ends with what waits for its answer
@@ -237,8 +271,7 @@ mod here {
         let log = Uint8Array::from(bytes);
         let text = |text: Option<String>| text.map_or(JsValue::UNDEFINED, JsValue::from);
         let keychains = keychains.and_then(|kept| serde_json::to_string(kept).ok());
-        let zones = worker::beside("timezones.tzb");
-        let args = Array::of4(&name.into(), &log, &text(keychains), &text(zones));
+        let args = Array::of3(&name.into(), &log, &text(keychains));
         let message = object(&[
             ("n", &0.into()),
             ("call", &"readLog".into()),
@@ -258,17 +291,15 @@ mod here {
     }
 
     pub async fn read(name: String, bytes: Arc<[u8]>, keychains: Option<Keychains>) -> Read {
-        match in_a_worker(&name, &bytes, keychains.as_ref()).await {
+        let read = match in_a_worker(&name, &bytes, keychains.as_ref()).await {
             Ok(Answer::Read(read)) => read,
             Ok(Answer::Stopped) => Read::Failed(damaged(&name)),
             Ok(Answer::NoWorker) | Err(_) => match flight(&name, bytes.to_vec(), keychains) {
-                Ok(mut flight) => {
-                    with_local_time(&mut flight, worker::beside("timezones.tzb")).await;
-                    Read::Flight(flight.into())
-                }
+                Ok(flight) => Read::Flight(flight.into()),
                 Err(read) => read,
             },
-        }
+        };
+        with_local_time(read).await
     }
 
     /// DJI refuses the pages of other sites: the app's own server asks, with its key. Why it
