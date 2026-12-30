@@ -10,8 +10,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use dronerefly_library::{
-    Edit, Equipment, EquipmentKind, FlightRow, FlightState, Library, LibraryError, LibraryInfo,
-    MAX_PAGE, Page, PersonCount, Query, Rights, Sort, Stats, TagCount,
+    Bounds, Edit, Equipment, EquipmentKind, FlightRow, FlightState, Library, LibraryError,
+    LibraryInfo, MAX_PAGE, Page, PersonCount, Query, Rights, Sort, Stats, TagCount,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use dronerefly_library_local::LocalLibrary;
@@ -72,6 +72,8 @@ pub struct Shelf {
     trash_asked: Cell<bool>,
     /// What the search finds, the last flown first
     pub found: Signal<Rc<Vec<Rc<Entry>>>>,
+    /// The same, out of the area of the filters too: the map shows what is around it
+    pub around: Signal<Rc<Vec<Rc<Entry>>>>,
     /// Every flight seen of the library, as it is now, by its number in the app
     pub rows: Signal<Rc<HashMap<usize, Rc<Entry>>>>,
     /// All the tags, with their count of flights
@@ -139,7 +141,9 @@ struct Looked {
     people: Vec<PersonCount>,
     equipment: Vec<Equipment>,
     tags: Vec<TagCount>,
-    found: Vec<FlightRow>,
+    /// Out of the area of the filters too
+    around: Vec<FlightRow>,
+    area: Option<Bounds>,
     counts: Counts,
     stats: Stats,
     totals: Stats,
@@ -172,8 +176,18 @@ impl Asked {
     }
 }
 
+/// Whether a flight took off in the area of the filters, if there is one
+fn is_in(area: Option<Bounds>, row: &FlightRow) -> bool {
+    area.is_none_or(|area| row.takeoff.is_some_and(|at| area.contains(at)))
+}
+
 async fn look(library: Arc<dyn Library>, asked: Asked) -> Result<Looked, LibraryError> {
     let query = asked.query(&asked.filters);
+    let area = query.bounds;
+    let anywhere = Query {
+        bounds: None,
+        ..query.clone()
+    };
     let info = library.info().await?;
     let mut page = Page {
         limit: MAX_PAGE,
@@ -181,10 +195,10 @@ async fn look(library: Arc<dyn Library>, asked: Asked) -> Result<Looked, Library
         descending: asked.sort.1,
         after: None,
     };
-    let mut found = Vec::new();
+    let mut around = Vec::new();
     loop {
-        let more = library.flights(&query, &page).await?;
-        found.extend(more.flights);
+        let more = library.flights(&anywhere, &page).await?;
+        around.extend(more.flights);
         page.after = more.next;
         if page.after.is_none() {
             break;
@@ -221,7 +235,8 @@ async fn look(library: Arc<dyn Library>, asked: Asked) -> Result<Looked, Library
         filters => library.stats(&asked.query(&filters)).await,
     };
     let count = |tag: &TagCount| {
-        let flights = found.iter().filter(|row| row.tags.contains(&tag.tag));
+        let found = around.iter().filter(|row| is_in(area, row));
+        let flights = found.filter(|row| row.tags.contains(&tag.tag));
         (tag.tag.clone(), flights.count())
     };
     let counts = Counts {
@@ -240,7 +255,8 @@ async fn look(library: Arc<dyn Library>, asked: Asked) -> Result<Looked, Library
         people,
         info,
         tags,
-        found,
+        around,
+        area,
         stats,
         trashed,
     })
@@ -259,6 +275,7 @@ impl Shelf {
             trash: signal(false),
             trash_asked: Cell::new(false),
             found: signal(Rc::default()),
+            around: signal(Rc::default()),
             rows: signal(Rc::default()),
             tags: signal(Rc::default()),
             filters: signal(Filters::default()),
@@ -320,6 +337,7 @@ impl Shelf {
             self.tags.set(Rc::default());
             self.trash.set(false);
             self.found.set(Rc::default());
+            self.around.set(Rc::default());
             self.rows.set(Rc::default());
             self.stats.set(Rc::default());
             self.totals.set(Rc::default());
@@ -623,6 +641,7 @@ impl Shelf {
                     if !all {
                         self.unanswered.set(true);
                         self.found.set(Rc::default());
+                        self.around.set(Rc::default());
                     }
                 });
             }
@@ -638,13 +657,21 @@ impl Shelf {
 
     fn show(&self, held: &Held, looked: Looked, all: bool, trash: bool) {
         let waits = |row: &&FlightRow| row.state == FlightState::Waiting;
-        let waiting = looked.found.iter().filter(waits).count();
+        let waiting = looked.around.iter().filter(waits).count();
         let entries = looked
-            .found
+            .around
             .into_iter()
             .map(|row| self.entry(Some(held), row));
         let entries: Vec<_> = entries.collect();
-        let seen = entries.iter().map(|entry| (entry.id, entry.clone()));
+        let around = Rc::new(entries);
+        let found = match looked.area {
+            None => around.clone(),
+            area => {
+                let found = around.iter().filter(|entry| is_in(area, &entry.row));
+                Rc::new(found.cloned().collect())
+            }
+        };
+        let seen = around.iter().map(|entry| (entry.id, entry.clone()));
         let rows: HashMap<_, _> = match all {
             true => seen.collect(),
             false => {
@@ -666,7 +693,8 @@ impl Shelf {
                     .set(if held.is_on_server() { 0 } else { waiting });
             }
             self.trash.set(trash);
-            self.found.set(Rc::new(entries));
+            self.found.set(found);
+            self.around.set(around.clone());
             self.rows.set(Rc::new(rows));
             self.tags.set(Rc::new(looked.tags));
             self.can.set(match away {

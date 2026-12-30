@@ -34,7 +34,7 @@ use crate::held::Held;
 use crate::icons;
 use crate::info::color_of;
 use crate::list::{count, mark, time_flown};
-use crate::look::{ACCENT, Clicked, bytes, hover, small};
+use crate::look::{ACCENT, Clicked, INK, bytes, hover, small};
 use crate::menu::floating;
 use crate::panels::{painted, rect};
 use crate::settings::settings;
@@ -112,12 +112,15 @@ struct Mark {
     group: Group,
     at: [f32; 2],
     radius: f32,
+    /// None of its flights is in the area they are listed in
+    is_left_out: bool,
 }
 
 /// The track of a flight on the view
 #[derive(Clone, PartialEq)]
 struct Line {
     entry: Rc<Entry>,
+    is_left_out: bool,
     points: Vec<[f32; 2]>,
 }
 
@@ -158,6 +161,12 @@ pub struct Atlas {
     /// The flights under the pointer, and where they are on the view
     over: Signal<Option<(Flights, [f32; 2])>>,
     here: Signal<Option<Here>>,
+    /// What the view shows of the world
+    bounds: Cell<Around>,
+    /// The flights are only listed where they took off there
+    area: Cell<Option<Around>>,
+    /// How many flights are in sight, when others aren't: they may be listed alone
+    offer: Signal<Option<usize>>,
     /// Flights with a position, and those without
     counts: Signal<(usize, usize)>,
     credits: Signal<String>,
@@ -206,6 +215,9 @@ impl Atlas {
             seen: signal(Rc::default()),
             over: signal(None),
             here: signal(None),
+            bounds: Cell::new(Around::WORLD),
+            area: Cell::new(None),
+            offer: signal(None),
             counts: signal((0, 0)),
             credits: signal(String::new()),
             scale: Cell::new(f64::INFINITY),
@@ -214,13 +226,22 @@ impl Atlas {
             made: Instant::now(),
             last: Cell::new(None),
         });
+        let (narrowed, filters) = (atlas.clone(), tabs.shelf.filters);
+        effect(move || {
+            narrowed.area.set(filters.with(|filters| filters.area));
+            untracked(|| narrowed.request_frame());
+        });
         let (of, shelf) = (atlas.clone(), tabs.shelf.clone());
         effect(move || {
-            let found = shelf.found.get();
+            let found = shelf.around.get();
             untracked(|| {
                 // Those of the trash have no place on it
                 if !shelf.trash.get() {
-                    let filters = shelf.filters.get();
+                    // Not from under the user who chose what is in sight
+                    let filters = Filters {
+                        area: None,
+                        ..shelf.filters.get()
+                    };
                     of.take(&found, (shelf.held(), shelf.search.get(), filters));
                 }
             });
@@ -260,13 +281,46 @@ impl Atlas {
         // Not from under the user who looks at some of them, for one more
         if others || (went && !self.away.get()) {
             self.fit();
+            let flights = self.flights.borrow();
+            let listed = flights.iter().filter(|one| self.lists(one.at));
+            let places: Vec<_> = listed.map(Placed::world).collect();
+            if !places.is_empty() {
+                self.fit.replace(Some(places));
+            }
         }
         self.request_frame();
+    }
+
+    /// Whether the flights that took off there are listed
+    fn lists(&self, takeoff: [f64; 2]) -> bool {
+        self.area.get().is_none_or(|area| area.contains(takeoff))
+    }
+
+    /// Lists only the flights in sight
+    fn list_these(&self, tabs: &Tabs) {
+        let area = Some(self.bounds.get());
+        self.offer.set(None);
+        let filters = tabs.shelf.filters.get_untracked();
+        tabs.shelf.filter(Filters { area, ..filters });
+    }
+
+    /// Whether some flights are in sight and others not, unless those are the ones listed
+    fn offered(&self) -> Option<usize> {
+        let (flights, bounds) = (self.flights.borrow(), self.bounds.get());
+        let is_seen = |one: &&Placed| bounds.contains(one.at);
+        let seen = flights.iter().filter(is_seen).count();
+        let is_listed = || {
+            let mut flights = flights.iter();
+            flights.all(|one| self.lists(one.at) == bounds.contains(one.at))
+        };
+        let some = self.away.get() && seen > 0 && seen < flights.len();
+        (some && !is_listed()).then_some(seen)
     }
 
     /// Goes over all the flights
     fn fit(self: &Rc<Self>) {
         self.away.set(false);
+        self.offer.set(None);
         let flights = self.flights.borrow();
         let places: Vec<_> = flights.iter().map(Placed::world).collect();
         self.fit
@@ -372,6 +426,13 @@ impl Atlas {
         let credits: Vec<&str> = view.servers().iter().map(|one| &*one.credit).collect();
         self.credits.set(credits.join(", "));
         let again = view.is_moving();
+        if let Some(camera) = view.camera() {
+            let local = view.local();
+            let center = local.to_world(camera.target[0], camera.target[1]);
+            let across = f64::from(camera.meters_per_point(size[1])) / local.meters();
+            let half = size.map(|side| f64::from(side) * across / 2.0);
+            self.bounds.set(around(center, half));
+        }
         drop(view);
         if let Some(Drawn {
             frame,
@@ -386,7 +447,10 @@ impl Atlas {
         }
         match again {
             true => self.request_frame(),
-            false => self.last.set(None),
+            false => {
+                self.last.set(None);
+                self.offer.set(self.offered());
+            }
         }
     }
 
@@ -428,7 +492,13 @@ impl Atlas {
         let marks = marks.filter_map(|group| {
             let radius = size_of(group.of.len());
             let at = place(group.at).filter(|at| within(*at, radius + 20.0))?;
-            Some(Mark { group, at, radius })
+            let mut takeoffs = group.of.iter().filter_map(|one| one.row.takeoff);
+            Some(Mark {
+                is_left_out: !takeoffs.any(|at| self.lists(at)),
+                group,
+                at,
+                radius,
+            })
         });
         let mut marks: Vec<Mark> = marks.collect();
         // The largest are drawn last, over the others
@@ -447,6 +517,7 @@ impl Atlas {
                 let points = points.filter(|points| points.len() > 1)?;
                 (across(&points) >= TRACK_FROM).then(|| Line {
                     entry: flight.entry.clone(),
+                    is_left_out: !self.lists(flight.at),
                     points,
                 })
             }));
@@ -507,6 +578,22 @@ impl Atlas {
         self.fit.replace(Some(places.collect()));
         self.away.set(true);
         self.request_frame();
+    }
+}
+
+/// The part of the world within `half` of a center, both on its square
+fn around([x, y]: [f64; 2], [wide, high]: [f64; 2]) -> Around {
+    let edge = |y: f64| mercator_inverse(0.0, y.clamp(0.0, 1.0)).0;
+    let side = |x: f64| x.rem_euclid(1.0) * 360.0 - 180.0;
+    let (west, east) = match wide < 0.5 {
+        true => (side(x - wide), side(x + wide)),
+        false => (-180.0, 180.0),
+    };
+    Around {
+        south: edge(y + high),
+        west,
+        north: edge(y - high),
+        east,
     }
 }
 
@@ -587,8 +674,11 @@ pub fn atlas(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
         true => rgb(DARK).to_hsla(),
         false => rgb(WHITE).to_hsla(),
     };
-    let counts = atlas.counts;
+    let (counts, filters) = (atlas.counts, tabs.shelf.filters);
+    let in_area = move || filters.with(|filters| filters.area.is_some());
     let without = move || match counts.get() {
+        // Those listed in an area all have one
+        _ if in_area() => None,
         (_, 0) => None,
         (0, _) => Some("None of these flights has a position".to_owned()),
         (_, n) => Some(format!("{} without a position", count(n))),
@@ -610,6 +700,7 @@ pub fn atlas(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
         .child(acted.size_full())
         .child(marks(atlas, tabs))
         .child(buttons(atlas))
+        .child(only_these(atlas, tabs))
         .child(dynamic(move || {
             without().map(|says| {
                 glass()
@@ -718,19 +809,26 @@ fn marks(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
                 true => (3.5, rgb(WHITE).to_hsla()),
                 false => (2.4, edge),
             };
+            p = p.global_alpha(shown(line.is_left_out));
             p = path(p.stroke_color(color(edge)).line_width(width + 3.0), line);
             p = path(p.stroke_color(ink_of(&line.entry)).line_width(width), line);
         }
         for mark in &seen.marks {
+            p = p.global_alpha(shown(mark.is_left_out));
             p = marked(p, mark, mark.group.of.iter().any(|one| picked.has(one.id)));
         }
-        p = named(p, &seen.marks, seen.pale);
+        p = named(p.global_alpha(1.0), &seen.marks, seen.pale);
         over.with(|over| match over {
             Some((of, at)) => tip(p, &told(of), *at, w),
             None => p,
         })
     })
     .pointer_events(PointerEvents::None)
+}
+
+/// How much what isn't listed shows, around what is
+fn shown(is_left_out: bool) -> f32 {
+    if is_left_out { 0.45 } else { 1.0 }
 }
 
 fn ink_of(entry: &Entry) -> Hsla {
@@ -784,7 +882,12 @@ fn named(p: Painter, marks: &[Mark], pale: bool) -> Painter {
         .text_align(CanvasTextAlign::Center)
         .text_baseline(CanvasTextBaseline::Middle);
     marks.iter().rev().fold(p, |p, mark| {
-        let Some(name) = mark.group.name.as_ref().filter(|_| mark.group.of.len() > 1) else {
+        let Some(name) = mark
+            .group
+            .name
+            .as_ref()
+            .filter(|_| mark.group.of.len() > 1 && !mark.is_left_out)
+        else {
             return p;
         };
         let (x, y) = (mark.at[0], mark.at[1] + mark.radius + 11.0);
@@ -824,6 +927,37 @@ fn tip(p: Painter, told: &str, [x, y]: [f32; 2], w: f32) -> Painter {
         .text_align(CanvasTextAlign::Center)
         .text_baseline(CanvasTextBaseline::Middle)
         .fill_text(told, left + wide / 2.0, top + 12.5)
+}
+
+/// Lists the flights in sight alone, once some aren't
+fn only_these(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
+    let (atlas, tabs) = (atlas.clone(), tabs.clone());
+    view()
+        .absolute()
+        .top(px(10.0))
+        .left_0()
+        .right_0()
+        .items_center()
+        .pointer_events(PointerEvents::BoxNone)
+        .child(dynamic(move || {
+            let name = match atlas.offer.get()? {
+                1 => "Show only this flight".to_owned(),
+                n => format!("Show only these {n} flights"),
+            };
+            let (atlas, tabs) = (atlas.clone(), tabs.clone());
+            let button = view()
+                .flex_row()
+                .items_center()
+                .gap(px(7.0))
+                .h(px(30.0))
+                .px(px(12.0))
+                .hover(|s| s.bg(hover()))
+                .label(name.clone())
+                .on_click(move || atlas.list_these(&tabs))
+                .child(sign(icons::FILTER))
+                .child(small(name).text_color(INK).font_weight(FontWeight::MEDIUM));
+            Some(glass().relative().overflow_hidden().child(button))
+        }))
 }
 
 fn buttons(atlas: &Rc<Atlas>) -> View {
@@ -959,6 +1093,19 @@ mod tests {
         // On both sides of the antimeridian
         assert!(is_place(&[[10.0, 179.9999], [10.0, -179.9999]]));
         assert!(!is_place(&[]));
+    }
+
+    #[test]
+    fn what_is_in_sight_goes_across_the_antimeridian() {
+        // The whole world, however wide the view
+        let world = around([0.5, 0.5], [0.8, 0.8]);
+        assert_eq!((world.west, world.east), (-180.0, 180.0));
+        assert!(world.contains([80.0, 179.0]) && world.contains([-80.0, -179.0]));
+        // Over Fiji
+        let fiji = around([0.999, 0.55], [0.01, 0.01]);
+        assert!(fiji.west > fiji.east);
+        assert!(fiji.contains([-17.7, 178.0]) && fiji.contains([-17.7, -179.0]));
+        assert!(!fiji.contains([-17.7, 170.0]) && !fiji.contains([17.7, 178.0]));
     }
 
     #[test]

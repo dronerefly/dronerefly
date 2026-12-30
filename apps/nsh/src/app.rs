@@ -1620,6 +1620,33 @@ pub mod tests {
     }
 
     #[test]
+    fn the_flights_in_sight_on_the_map_are_listed_alone() {
+        let mut app = start(None);
+        app.wait_for("Replay a flight").unwrap();
+        add(&mut app, &["v11_spark.txt", "v11_mavic2enterprise.txt"]);
+        app.wait_for("text:2 flights added").unwrap();
+        app.press("id:tab-overview").unwrap();
+        app.press("id:overview >> label:Map").unwrap();
+        app.wait_for("label:All the flights").unwrap();
+        app.wait_for_gone("Show only this flight", WAIT).unwrap();
+        // One flight comes to the middle, and the other goes out of the view
+        let by = point(px(500.0), px(300.0));
+        app.drag("id:land", by, DragOptions::default()).unwrap();
+        app.wait_for("Show only this flight").unwrap();
+        app.press("label:Show only this flight").unwrap();
+        app.wait_for("of 2, with your filters").unwrap();
+        app.wait_for_gone("id:list >> label:v11_spark", WAIT)
+            .unwrap();
+        listed(&mut app, &["v11_mavic2enterprise"]);
+        app.wait_for_gone("Show only this flight", WAIT).unwrap();
+        // The totals are of those too
+        app.press("id:overview >> label:Totals").unwrap();
+        app.wait_for("In the air").unwrap();
+        app.press("label:Remove the filter In this area").unwrap();
+        listed(&mut app, &["v11_spark", "v11_mavic2enterprise"]);
+    }
+
+    #[test]
     fn the_units_change_what_is_open_and_are_kept() {
         let data = tempfile::tempdir().unwrap();
         let mut app = start(Some(data.path()));

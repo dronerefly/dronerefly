@@ -3,7 +3,9 @@
 
 use std::rc::Rc;
 
-use dronerefly_library::{Equipment, EquipmentKind, EquipmentTotal, Query, Sort, TagCount};
+use dronerefly_library::{
+    Bounds as Area, Equipment, EquipmentKind, EquipmentTotal, Query, Sort, TagCount,
+};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use nsh_base::{CheckboxElement, radio_group};
@@ -84,6 +86,8 @@ pub struct Filters {
     pub batteries: Vec<String>,
     pub colors: Vec<String>,
     pub people: Vec<String>,
+    /// Where they took off, as it was on the map
+    pub area: Option<Area>,
 }
 
 impl Filters {
@@ -139,7 +143,7 @@ impl Filters {
             &self.people,
         ];
         let values: usize = facets.iter().map(|values| values.len()).sum();
-        values + usize::from(self.period != Period::All)
+        values + usize::from(self.period != Period::All) + usize::from(self.area.is_some())
     }
 
     pub fn query(&self, text: String) -> Query {
@@ -150,6 +154,7 @@ impl Filters {
             batteries: self.batteries.clone(),
             colors: self.colors.clone(),
             people: self.people.clone(),
+            bounds: self.area,
             from: self.period.from(Timestamp::now(), TimeZone::system()),
             ..Query::default()
         }
@@ -545,6 +550,16 @@ pub fn chips(shelf: &Rc<Shelf>) -> AnyElement {
                 chips.push(chip(name, color, move || turn(&of, facet, &value)));
             }
         }
+        if filters.area.is_some() {
+            let of = shelf.clone();
+            chips.push(chip("In this area".to_owned(), None, move || {
+                let filters = of.filters.get_untracked();
+                of.filter(Filters {
+                    area: None,
+                    ..filters
+                });
+            }));
+        }
         let cleared = shelf.clone();
         Some(
             view()
@@ -610,5 +625,8 @@ mod tests {
         filters.turn(Facet::Battery, "B1");
         filters.turn(Facet::Tag, "sea");
         assert_eq!(filters.count(), 1);
+        filters.area = Some(Area::WORLD);
+        assert_eq!(filters.count(), 2);
+        assert_eq!(filters.query(String::new()).bounds, filters.area);
     }
 }
