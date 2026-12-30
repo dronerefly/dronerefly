@@ -1,26 +1,22 @@
-//! What each aircraft and each battery did, where they are named too, and the flights month by
-//! month.
+//! What each aircraft and each battery did, where they are named too.
 
 use std::rc::Rc;
 
 use dronerefly_flight_display::format::clock;
-use dronerefly_library::{EquipmentKind, EquipmentTotal, MonthTotal, Total};
+use dronerefly_library::{EquipmentKind, EquipmentTotal, Total};
 use nsh_base::{table, table_body, table_cell, table_head, table_header, table_row};
-use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
-use crate::controls::segments;
 use crate::equipment::{self, called};
 use crate::filter::{Facet, only};
 use crate::flights::{Entry, distance};
 use crate::icons;
 use crate::in_place::in_place;
 use crate::info::{has, pencil};
-use crate::list::{count, time_flown};
-use crate::look::{self, ACCENT, Clicked, INK, RADIUS, line, small};
+use crate::list::time_flown;
+use crate::look::{self, ACCENT, Clicked, RADIUS, line, small};
 use crate::menu::{Row, menu_on};
-use crate::panels::{painted, rect};
 use crate::settings::{settings, units};
 
 /// Under this width, in points, only what matters most is kept of the tables
@@ -395,208 +391,9 @@ fn named(
     }))
 }
 
-/// A month, from January of the year 0
-type Month = i32;
-
-fn parsed(month: &str) -> Option<Month> {
-    let (year, month) = month.split_once('-')?;
-    let month: i32 = month.parse().ok()?;
-    Some(year.parse::<i32>().ok()? * 12 + month - 1)
-}
-
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
-/// From the first with flights to the last, those between without any too
-fn filled(months: &[MonthTotal]) -> Vec<(Month, Total)> {
-    let known = months
-        .iter()
-        .filter_map(|one| Some((parsed(&one.month)?, one.total)));
-    let known: Vec<(Month, Total)> = known.collect();
-    let (Some((first, _)), Some((last, _))) = (known.first(), known.last()) else {
-        return Vec::new();
-    };
-    let mut known = known.iter().peekable();
-    // A log with a wrong clock would make thousands
-    let first = (*first).max(last - 12 * 40);
-    (first..=*last)
-        .map(|month| {
-            while known.next_if(|(one, _)| *one < month).is_some() {}
-            let total = known.next_if(|(one, _)| *one == month);
-            (month, total.map(|(_, total)| *total).unwrap_or_default())
-        })
-        .collect()
-}
-
-/// The room of each month in a width, in points
-fn step(width: f32, months: usize) -> f32 {
-    (width / months.max(1) as f32).min(48.0)
-}
-
-const AXIS: f32 = 20.0;
-
-/// The flights month by month, by their time or by their count
-pub fn months(tabs: &Rc<Tabs>) -> View {
-    let totals = tabs.shelf.totals;
-    let all = computed(move || totals.with(|totals| filled(&totals.months)));
-    let on = settings().overview;
-    let by_flights = computed(move || on.with(|on| on.by_flights));
-    let width = signal(0.0_f32);
-    let over = signal(None::<usize>);
-    let told = move || {
-        let (month, total) = all.with(|all| all.get(over.get()?).copied())?;
-        let name = MONTHS[month.rem_euclid(12) as usize];
-        let (year, flights) = (month.div_euclid(12), count(total.flights as usize));
-        Some(match total.flights {
-            0 => format!("{name} {year}, {flights}"),
-            _ => format!("{name} {year}, {flights}, {}", time_flown(total.time)),
-        })
-    };
-    let header = view()
-        .flex_row()
-        .items_center()
-        .gap(px(12.0))
-        .h(px(40.0))
-        .child(text("By month").font_weight(FontWeight::SEMIBOLD))
-        .child(small(move || {
-            SharedString::from(told().unwrap_or_default())
-        }))
-        .child(view().flex_1())
-        .child(
-            segments(
-                "By month",
-                &[false, true],
-                |flights| if flights { "Flights" } else { "Hours" },
-                None,
-                move || by_flights.get(),
-                move |flights| on.update(|on| on.by_flights = flights),
-            )
-            .w(px(130.0))
-            .h(px(26.0)),
-        );
-    let bars = painted(move |w, h| all.with(|all| bars(all, by_flights.get(), over.get(), w, h)));
-    let chart = view()
-        .flex_1()
-        .min_h(px(0.0))
-        .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
-        .on_mouse_move(move |event: &MouseEvent| {
-            let months = all.with_untracked(Vec::len);
-            let at = event.position.x.0 / step(width.get_untracked(), months);
-            over.set((at >= 0.0 && at < months as f32).then_some(at as usize));
-        })
-        .on_mouse_leave(move |_: &MouseEvent| over.set(None))
-        .child(bars.pointer_events(PointerEvents::None));
-    view()
-        .flex_none()
-        .h(px(164.0))
-        .px(px(28.0))
-        .pb(px(8.0))
-        .border_t_1()
-        .border_color(line())
-        .test_id("months")
-        .style_when(move || all.with(Vec::is_empty), |s| s.hidden())
-        .child(header)
-        .child(chart)
-}
-
-fn bars(all: &[(Month, Total)], by_flights: bool, over: Option<usize>, w: f32, h: f32) -> Painter {
-    let value = |total: &Total| match by_flights {
-        true => total.flights as f64,
-        false => total.time,
-    };
-    let most = all.iter().map(|(_, total)| value(total));
-    let most = most.fold(0.0, f64::max).max(f64::MIN_POSITIVE);
-    let (step, high) = (step(w, all.len()), (h - AXIS).max(1.0));
-    let gap = (step * 0.2).min(4.0);
-    let mut p = Painter::new()
-        .text_align(CanvasTextAlign::Left)
-        .text_baseline(CanvasTextBaseline::Middle);
-    let mut free = 0.0;
-    for (index, (month, total)) in all.iter().enumerate() {
-        let x = index as f32 * step;
-        let is_left_out = over.is_some_and(|over| over != index);
-        let tall = match value(total) {
-            0.0 => 0.0,
-            // One flight among hundreds still shows
-            value => ((value / most) as f32 * (high - 2.0)).max(2.0),
-        };
-        if tall > 0.0 {
-            p = p
-                .global_alpha(if is_left_out { 0.45 } else { 1.0 })
-                .fill_color(color(ACCENT))
-                .begin_path()
-                .round_rect(
-                    rect(x, high - tall, step - gap, tall),
-                    px(1.5_f32.min(tall / 2.0)),
-                )
-                .fill()
-                .global_alpha(1.0);
-        }
-        let place = month.rem_euclid(12) as usize;
-        let (name, font, ink) = match place {
-            _ if place == 0 || index == 0 => (
-                month.div_euclid(12).to_string(),
-                "600 11px Inter, sans-serif",
-                color(INK),
-            ),
-            // Not when the next year would have no room
-            3 | 6 | 9 if step * 3.0 >= 34.0 => (
-                MONTHS[place][..3].to_owned(),
-                look::CANVAS_FONT,
-                color(look::ink_3()),
-            ),
-            _ => continue,
-        };
-        let wide = measure_text(font, &name).0;
-        if x >= free && x + wide <= w {
-            p = p
-                .font(font)
-                .fill_color(ink)
-                .fill_text(&name, x, high + AXIS / 2.0 + 2.0);
-            free = x + wide + 8.0;
-        }
-    }
-    p.fill_color(color(line()))
-        .begin_path()
-        .rect(rect(0.0, high, w, 1.0))
-        .fill()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_months_without_flights_are_there_too() {
-        let one = |month: &str, flights| MonthTotal {
-            month: month.to_owned(),
-            total: Total {
-                flights,
-                ..Total::default()
-            },
-        };
-        let all = filled(&[one("2025-11", 2), one("2026-02", 5)]);
-        let flights: Vec<u64> = all.iter().map(|(_, total)| total.flights).collect();
-        assert_eq!(flights, [2, 0, 0, 5]);
-        assert_eq!(all[2].0, 2026 * 12);
-        assert!(filled(&[]).is_empty());
-        // A clock that was never set
-        let all = filled(&[one("1970-01", 1), one("2026-02", 5)]);
-        assert_eq!(all.len(), 481);
-        assert_eq!(all.last().unwrap().1.flights, 5);
-    }
 
     #[test]
     fn an_average_is_of_the_flights_with_a_time() {

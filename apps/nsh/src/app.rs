@@ -2130,7 +2130,7 @@ pub mod tests {
         }
         // The battery tells what it flew on
         app.wait_for("id:batteries >> text:Old one").unwrap();
-        app.wait_for("id:months >> text:By month").unwrap();
+        app.wait_for("id:months >> label:Hours").unwrap();
         app.press("label:Clear the search").unwrap();
         app.wait_for_gone("of 2, with your filters", WAIT).unwrap();
         // Its name lists its flights alone, then all of them again
@@ -2139,6 +2139,27 @@ pub mod tests {
         listed(&mut app, &["v11_spark"]);
         app.press("id:aircraft >> text:Old one").unwrap();
         listed(&mut app, &["v11_spark", "v11_mavic2"]);
+    }
+
+    #[test]
+    fn a_drag_over_the_bars_lists_the_flights_of_their_days() {
+        let mut app = start(None);
+        app.wait_for("Replay a flight").unwrap();
+        // Of 2018, then of 2019
+        add(&mut app, &["v8_mavicpro.txt", "v11_mavic2.txt"]);
+        app.wait_for("2 flights added").unwrap();
+        app.press("id:tab-overview").unwrap();
+        // From the middle to the end: the last months
+        let to_the_end = point(px(2000.0), px(0.0));
+        app.drag("id:history", to_the_end, DragOptions::default())
+            .unwrap();
+        app.wait_for("of 2, with your filters").unwrap();
+        listed(&mut app, &["v11_mavic2"]);
+        app.wait_for("id:chips").unwrap();
+        app.press("label:Remove the filter 15 Oct 2018 to 3 Mar 2019")
+            .unwrap();
+        listed(&mut app, &["v8_mavicpro", "v11_mavic2"]);
+        app.wait_for_gone("id:chips", WAIT).unwrap();
     }
 
     #[test]

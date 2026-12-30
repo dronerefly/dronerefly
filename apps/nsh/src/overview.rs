@@ -5,23 +5,29 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use dronerefly_flight_display::format::clock;
-use dronerefly_library::{FlightRow, Stats};
+use dronerefly_library::{FlightRow, FlightState, Stats};
 use dronerefly_model::Quantity;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
 use crate::controls::segments;
 use crate::flights::{distance, measure};
+use crate::history::history;
 use crate::icons;
 use crate::list::{count, mark, time_flown};
-use crate::look::{self, Clicked, line, small};
+use crate::look::{self, Clicked, PANEL, line, small};
 use crate::map::{Atlas, atlas};
 use crate::panels::details::figure;
 use crate::settings::{settings, units};
-use crate::totals::{months, tables};
+use crate::totals::tables;
 
 /// What is shown of the flights, in the order of the switch
 const VIEWS: [bool; 2] = [false, true];
+
+/// Around what it shows, in points
+const SIDE: f32 = 16.0;
+/// Between two cards
+const APART: f32 = 10.0;
 
 /// Shows the totals of the flights, or their map
 pub fn show(tabs: &Tabs, map: bool) {
@@ -41,13 +47,13 @@ pub fn overview(tabs: &Rc<Tabs>) -> View {
         .flex_row()
         .items_center()
         .gap(px(10.0))
-        .h(px(56.0))
+        .h(px(48.0))
         .flex_none()
-        .px(px(28.0))
+        .px(px(SIDE))
         .child(
             text(move || count(flights.get() as usize))
-                .text_size(px(19.0))
-                .line_height(px(26.0))
+                .text_size(px(17.0))
+                .line_height(px(22.0))
                 .font_weight(FontWeight::SEMIBOLD),
         )
         .child(dynamic(move || {
@@ -63,8 +69,8 @@ pub fn overview(tabs: &Rc<Tabs>) -> View {
                 move || is_map.get(),
                 move |map| on.update(|on| on.map = map),
             )
-            .w(px(190.0))
-            .h(px(30.0)),
+            .w(px(152.0))
+            .h(px(28.0)),
         );
     let of = tabs.clone();
     let shown = view()
@@ -74,7 +80,7 @@ pub fn overview(tabs: &Rc<Tabs>) -> View {
         .child(
             scroll().flex_1().child(
                 view()
-                    .px(px(28.0))
+                    .px(px(SIDE))
                     .pt(px(4.0))
                     .pb(px(24.0))
                     .gap(px(22.0))
@@ -82,7 +88,7 @@ pub fn overview(tabs: &Rc<Tabs>) -> View {
                     .child(tables(tabs)),
             ),
         )
-        .child(months(tabs));
+        .child(history(tabs));
     // Made the first time it shows, then it stays where the user left it
     let was = Cell::new(false);
     let wanted = computed(move || {
@@ -111,16 +117,32 @@ fn summed(tabs: &Rc<Tabs>, stats: &Stats) -> View {
     if total.flights == 0 {
         return view().child(small("Nothing to add up with these filters."));
     }
+    let not_read = tabs.shelf.found.with(|found| {
+        let not_read = found
+            .iter()
+            .filter(|entry| entry.row.state != FlightState::Ready);
+        not_read.count()
+    });
+    let flights = match not_read {
+        0 => "flights".to_owned(),
+        n => format!("flights, {n} not read"),
+    };
     let figures = [
-        ("in the air", time_flown(total.time)),
-        ("flown", distance(total.distance, units())),
-        ("photos", stats.photos.to_string()),
-        ("videos", stats.videos.to_string()),
+        ("in the air".to_owned(), time_flown(total.time)),
+        (flights, total.flights.to_string()),
+        ("flown".to_owned(), distance(total.distance, units())),
+        ("photos".to_owned(), stats.photos.to_string()),
+        ("videos".to_owned(), stats.videos.to_string()),
     ];
     let figures = figures.map(|(name, value)| {
-        view()
-            .child(figure(value, 25.0).line_height(px(32.0)))
-            .child(small(name))
+        card()
+            .min_w(px(128.0))
+            .child(
+                figure(value, 25.0)
+                    .line_height(px(32.0))
+                    .number_of_lines(1u32),
+            )
+            .child(small(name).number_of_lines(1u32))
     });
     let best = &stats.records;
     let records = [
@@ -137,26 +159,23 @@ fn summed(tabs: &Rc<Tabs>, stats: &Stats) -> View {
             Some(measure(row.max_speed?, Quantity::Speed, 1, units()))
         }),
     ];
-    let mut records = records.into_iter().flatten().peekable();
-    let records = records.peek().is_some().then(|| {
-        view()
-            .flex_row()
-            .flex_wrap()
-            .border_t_1()
-            .border_b_1()
-            .border_color(line())
-            .children(records)
-    });
+    let row = || view().flex_row().flex_wrap().gap(px(APART));
     view()
-        .gap(px(18.0))
-        .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .gap(px(44.0))
-                .children(figures),
-        )
-        .children(records)
+        .gap(px(APART))
+        .child(row().children(figures))
+        .child(row().children(records.into_iter().flatten()))
+}
+
+/// What holds a figure
+fn card() -> View {
+    view()
+        .flex_1()
+        .px(px(14.0))
+        .py(px(12.0))
+        .rounded(px(8.0))
+        .bg(PANEL)
+        .border_1()
+        .border_color(line())
 }
 
 /// The flight with the most of something, which it opens
@@ -169,14 +188,11 @@ fn record(
     let entry = tabs.shelf.entry(tabs.shelf.held().as_ref(), of.clone()?);
     let value = written(&entry.row)?;
     let (tabs, opened) = (tabs.clone(), entry.clone());
-    let shown = view()
-        .flex_1()
-        .min_w(px(176.0))
+    let shown = card()
+        .min_w(px(196.0))
         .flex_row()
         .items_center()
-        .gap(px(12.0))
-        .px(px(12.0))
-        .py(px(10.0))
+        .gap(px(14.0))
         .hover(|s| s.bg(look::hover()))
         .on_click(move || tabs.open(&opened, false))
         .child(mark(&entry, 52.0))

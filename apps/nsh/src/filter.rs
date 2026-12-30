@@ -6,6 +6,7 @@ use std::rc::Rc;
 use dronerefly_library::{
     Bounds as Area, Equipment, EquipmentKind, EquipmentTotal, FlightRow, Query, Sort, TagCount,
 };
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use nsh_base::{CheckboxElement, radio_group};
@@ -29,6 +30,28 @@ pub enum Period {
     Year,
     /// The last ones
     Days(u16),
+    /// From one to another, in the local time of the flights
+    Between(Date, Date),
+}
+
+/// The days from one to another: a year or a month by its name when they are all there
+pub fn named(first: Date, last: Date) -> String {
+    let is_whole = |from: Date, to: Date| from == first && to == last;
+    let told = |day: Date, format: &str| day.strftime(format).to_string();
+    if is_whole(first.first_of_year(), first.last_of_year()) {
+        return first.year().to_string();
+    }
+    if is_whole(first.first_of_month(), first.last_of_month()) {
+        return told(first, "%B %Y");
+    }
+    let end = told(last, "%-d %b %Y");
+    let start = match (first.year() == last.year(), first.month() == last.month()) {
+        _ if first == last => return end,
+        (true, true) => told(first, "%-d"),
+        (true, false) => told(first, "%-d %b"),
+        _ => told(first, "%-d %b %Y"),
+    };
+    format!("{start} to {end}")
 }
 
 impl Period {
@@ -45,13 +68,25 @@ impl Period {
             Period::All => "All time".to_owned(),
             Period::Year => "This year".to_owned(),
             Period::Days(days) => format!("{days} days"),
+            Period::Between(first, last) => named(first, last),
         }
+    }
+
+    /// The first and the last of its days
+    pub fn days(self, now: Timestamp, zone: TimeZone) -> Option<(Date, Date)> {
+        if let Period::Between(first, last) = self {
+            return Some((first, last));
+        }
+        let from = self.from(now, zone.clone())?;
+        let day = |at: Timestamp| at.to_zoned_datetime(zone.clone()).date();
+        Some((day(from), day(now)))
     }
 
     /// When it begins
     fn from(self, now: Timestamp, zone: TimeZone) -> Option<Timestamp> {
         match self {
-            Period::All => None,
+            // By days, not from an instant
+            Period::All | Period::Between(..) => None,
             Period::Year => {
                 let year = now.to_zoned_datetime(zone).first_of_year().ok()?;
                 Some(year.start_of_day().ok()?.timestamp())
@@ -196,6 +231,10 @@ impl Filters {
             unplaced: self.lacking.contains(&Lack::Position),
             undated: self.lacking.contains(&Lack::Date),
             from: self.period.from(Timestamp::now(), TimeZone::system()),
+            days: match self.period {
+                Period::Between(first, last) => Some((first, last)),
+                _ => None,
+            },
             ..Query::default()
         }
     }
@@ -708,6 +747,17 @@ mod tests {
         // Of the year there
         let zone = TimeZone::fixed(jiff::tz::offset(2));
         assert_eq!(from(Period::Year, zone).unwrap(), "2025-12-31T22:00:00Z");
+    }
+
+    #[test]
+    fn a_whole_month_or_year_has_its_name() {
+        let of = |first: &str, last: &str| named(first.parse().unwrap(), last.parse().unwrap());
+        assert_eq!(of("2024-01-01", "2024-12-31"), "2024");
+        assert_eq!(of("2024-02-01", "2024-02-29"), "February 2024");
+        assert_eq!(of("2024-02-10", "2024-02-10"), "10 Feb 2024");
+        assert_eq!(of("2024-02-10", "2024-02-16"), "10 to 16 Feb 2024");
+        assert_eq!(of("2024-02-26", "2024-03-03"), "26 Feb to 3 Mar 2024");
+        assert_eq!(of("2023-12-30", "2024-01-02"), "30 Dec 2023 to 2 Jan 2024");
     }
 
     #[test]
