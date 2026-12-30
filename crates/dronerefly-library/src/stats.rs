@@ -1,3 +1,4 @@
+use jiff::civil::Date;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +18,8 @@ pub struct Stats {
     pub batteries: Vec<EquipmentTotal>,
     /// Those with flights, in the order of time. A flight without a date is in none.
     pub months: Vec<MonthTotal>,
+    /// The same day by day
+    pub days: Vec<DayTotal>,
     pub records: Records,
 }
 
@@ -51,6 +54,16 @@ pub struct MonthTotal {
     /// "2026-12", in the local time of the flights
     pub month: String,
     pub total: Total,
+}
+
+/// Short, as there may be thousands
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DayTotal {
+    /// In the local time of the flights
+    pub day: Date,
+    pub flights: u64,
+    /// As [`Total::time`]
+    pub time: f64,
 }
 
 /// The flights that went the farthest in each way

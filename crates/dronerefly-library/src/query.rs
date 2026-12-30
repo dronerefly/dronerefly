@@ -1,3 +1,4 @@
+use jiff::civil::Date;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +23,8 @@ pub struct Query {
     pub from: Option<Timestamp>,
     /// Started before this time
     pub to: Option<Timestamp>,
+    /// Started one of these days, the first and the last, in the local time of each flight
+    pub days: Option<(Date, Date)>,
     /// Took off there
     pub bounds: Option<Bounds>,
     /// Those that don't tell where they took off, and no other

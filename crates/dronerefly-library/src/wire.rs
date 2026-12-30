@@ -204,6 +204,7 @@ impl Params {
             people,
             from,
             to,
+            days,
             bounds,
             unplaced,
             undated,
@@ -226,6 +227,8 @@ impl Params {
         for (name, at) in [("from", from), ("to", to)] {
             self.0.extend(at.map(|at| (name, at.to_string())));
         }
+        self.0
+            .extend(days.map(|(first, last)| ("days", format!("{first},{last}"))));
         self.0
             .extend(bounds.map(|bounds| ("bounds", write_bounds(&bounds))));
         for (name, on) in [
@@ -308,6 +311,10 @@ impl Asked {
             people: self.all("added_by"),
             from: self.read("from", |at| at.parse().ok())?,
             to: self.read("to", |at| at.parse().ok())?,
+            days: self.read("days", |days| {
+                let (first, last) = days.split_once(',')?;
+                Some((first.parse().ok()?, last.parse().ok()?))
+            })?,
             bounds: self.read("bounds", read_bounds)?,
             unplaced: is_on("unplaced")?,
             undated: is_on("undated")?,
@@ -500,6 +507,7 @@ mod tests {
             people: vec!["Chloé B.".into()],
             from: "2026-12-01T10:12:00.123Z".parse().ok(),
             to: "2026-12-02T00:00:00Z".parse().ok(),
+            days: "2026-12-01".parse().ok().zip("2026-12-03".parse().ok()),
             bounds: Some(bounds),
             unplaced: true,
             undated: true,
@@ -528,7 +536,12 @@ mod tests {
 
     #[test]
     fn a_wrong_parameter_is_refused_and_an_unknown_one_ignored() {
-        for wrong in ["from=yesterday", "bounds=1,2,3", "bounds=1,2,3,NaN"] {
+        for wrong in [
+            "from=yesterday",
+            "days=2026-12-01",
+            "bounds=1,2,3",
+            "bounds=1,2,3,NaN",
+        ] {
             assert!(Asked::of(wrong).query().is_err(), "{wrong}");
         }
         assert!(Asked::of("sort=smell").page().is_err());

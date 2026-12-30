@@ -101,6 +101,10 @@ fn answers(library: &dyn Library, query: &Query) -> impl PartialEq + std::fmt::D
         .months
         .iter_mut()
         .for_each(|one| round(&mut one.total));
+    stats
+        .days
+        .iter_mut()
+        .for_each(|one| one.time = (one.time * 1e3).round());
     let records = &mut stats.records;
     for record in [
         &mut records.longest,

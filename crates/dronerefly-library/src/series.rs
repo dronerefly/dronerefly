@@ -670,6 +670,19 @@ pub async fn totals_are_those_of_the_list(library: &dyn Library) {
         let dated = flights.iter().filter(|flight| flight.start.is_some());
         assert_eq!(of_months, dated.count() as u64);
         assert!(stats.months.is_sorted_by(|a, b| a.month < b.month));
+        assert!(stats.days.is_sorted_by(|a, b| a.day < b.day));
+        for one in &stats.days {
+            // The filter finds the flights of the day
+            let of_day = Query {
+                days: Some((one.day, one.day)),
+                ..query.clone()
+            };
+            let found = library.stats(&of_day).await.unwrap().total;
+            assert_eq!(found.flights, one.flights);
+            assert!(near(found.time, one.time));
+        }
+        let of_days: u64 = stats.days.iter().map(|one| one.flights).sum();
+        assert_eq!(of_days, of_months);
 
         let most = |of: &dyn Fn(&FlightRow) -> Option<f64>| {
             let all = flights.iter().filter_map(of).filter(|value| *value > 0.0);

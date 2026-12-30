@@ -21,6 +21,10 @@ const TITLE: &str = "fold(coalesce(f.name, r.place, (SELECT stem(path) FROM file
 /// Seconds in the air, or of the log when it can't tell
 pub(super) const TIME: &str = "coalesce(r.air_time, r.duration)";
 
+/// The day it started, in its local time, or in UTC when that isn't known
+pub(super) const DAY: &str =
+    "strftime('%Y-%m-%d', r.start / 1000 + coalesce(r.utc_offset, 0), 'unixepoch')";
+
 /// More words than anyone types in a search
 const MAX_WORDS: usize = 32;
 
@@ -97,6 +101,11 @@ impl Condition {
         if let Some(to) = query.to {
             let to = c.bind(to.as_millisecond());
             c.and(&format!("r.start < {to}"));
+        }
+        if let Some((first, last)) = query.days {
+            let first = c.bind(first.to_string());
+            let last = c.bind(last.to_string());
+            c.and(&format!("{DAY} BETWEEN {first} AND {last}"));
         }
         if let Some(bounds) = query.bounds {
             let south = c.bind(bounds.south);

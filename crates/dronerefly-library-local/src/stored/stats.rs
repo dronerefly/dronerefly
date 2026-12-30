@@ -2,9 +2,11 @@
 
 use rusqlite::{params_from_iter, Connection, OptionalExtension, Row};
 
-use super::list::{row, Condition, FROM, TIME};
+use super::list::{row, Condition, DAY, FROM, TIME};
 use super::{date, rows, sql, Result};
-use dronerefly_library::{EquipmentTotal, FlightRow, MonthTotal, Query, Records, Stats, Total};
+use dronerefly_library::{
+    DayTotal, EquipmentTotal, FlightRow, MonthTotal, Query, Records, Stats, Total,
+};
 
 /// The columns of a [`Total`]
 fn totals() -> String {
@@ -83,6 +85,19 @@ pub fn stats(db: &Connection, query: &Query, user: Option<&str>) -> Result<Stats
          FROM {FROM} WHERE {fit} AND r.start IS NOT NULL GROUP BY month
          HAVING month IS NOT NULL ORDER BY month"
     );
+    let days = format!(
+        "SELECT {DAY} AS day, count(*) AS flights, total({TIME}) AS time
+         FROM {FROM} WHERE {fit} AND r.start IS NOT NULL GROUP BY day
+         HAVING day IS NOT NULL ORDER BY day"
+    );
+    let days = rows(db, &days, values(), |row| {
+        let day: String = row.get("day")?;
+        Ok((day, number(row, "flights")?, row.get("time")?))
+    })?;
+    let days = days.into_iter().filter_map(|(day, flights, time)| {
+        let day = day.parse().ok()?;
+        Some(DayTotal { day, flights, time })
+    });
     let record = |of: &str| -> Result<Option<FlightRow>> {
         let first = format!(
             "SELECT f.key FROM {FROM} WHERE {fit} AND {of} > 0 ORDER BY {of} DESC, f.key LIMIT 1"
@@ -105,6 +120,7 @@ pub fn stats(db: &Connection, query: &Query, user: Option<&str>) -> Result<Stats
                 total: total(row)?,
             })
         })?,
+        days: days.collect(),
         records: Records {
             longest: record(TIME)?,
             farthest: record("r.max_distance")?,

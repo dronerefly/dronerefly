@@ -4,6 +4,7 @@ use std::cmp::Ordering;
 
 use serde::{Deserialize, Serialize};
 
+use super::stats::day;
 use super::{serials, Held, HeldFlight, Names, Result};
 use dronerefly_library::making::fold;
 use dronerefly_library::{
@@ -60,6 +61,8 @@ impl Filter<'_> {
             && (query.from)
                 .is_none_or(|from| start.is_some_and(|start| start >= from.as_millisecond()))
             && (query.to).is_none_or(|to| start.is_some_and(|start| start < to.as_millisecond()))
+            && (query.days)
+                .is_none_or(|(first, last)| day(row).is_some_and(|day| first <= day && day <= last))
             && (query.bounds)
                 .is_none_or(|bounds| row.takeoff.is_some_and(|at| bounds.contains(at)))
             && !(query.unplaced && row.takeoff.is_some())

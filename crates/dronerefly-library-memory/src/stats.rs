@@ -3,12 +3,12 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
+use jiff::civil::Date;
 use jiff::tz::Offset;
-use jiff::Timestamp;
 
 use super::Held;
 use dronerefly_library::{
-    EquipmentKind, EquipmentTotal, FlightRow, MonthTotal, Query, Records, Stats, Total,
+    DayTotal, EquipmentKind, EquipmentTotal, FlightRow, MonthTotal, Query, Records, Stats, Total,
 };
 
 /// Seconds in the air, or of the log when it can't tell
@@ -33,6 +33,7 @@ impl Held {
         let mut aircraft = BTreeMap::new();
         let mut batteries = BTreeMap::new();
         let mut months: BTreeMap<String, Total> = BTreeMap::new();
+        let mut days: BTreeMap<Date, Total> = BTreeMap::new();
         for row in &rows {
             add(&mut stats.total, row);
             stats.photos += u64::from(row.photos.unwrap_or_default());
@@ -66,8 +67,10 @@ impl Held {
                 count(one, row);
             }
 
-            if let Some(month) = row.start.and_then(|start| month(start, row.utc_offset)) {
+            if let Some(day) = day(row) {
+                let month = format!("{:04}-{:02}", day.year(), day.month());
                 add(months.entry(month).or_default(), row);
+                add(days.entry(day).or_default(), row);
             }
         }
 
@@ -99,6 +102,14 @@ impl Held {
         stats.months = months
             .map(|(month, total)| MonthTotal { month, total })
             .collect();
+        let days = days.into_iter();
+        stats.days = days
+            .map(|(day, total)| DayTotal {
+                day,
+                flights: total.flights,
+                time: total.time,
+            })
+            .collect();
         stats.records = Records {
             longest: record(&rows, time),
             farthest: record(&rows, |row| row.max_distance),
@@ -115,10 +126,9 @@ fn count(one: &mut EquipmentTotal, row: &FlightRow) {
 }
 
 /// As the list tells the dates: in the local time of the flight, in UTC when it isn't known
-fn month(start: Timestamp, offset: Option<i32>) -> Option<String> {
-    let offset = Offset::from_seconds(offset.unwrap_or_default()).ok()?;
-    let date = offset.to_datetime(start);
-    Some(format!("{:04}-{:02}", date.year(), date.month()))
+pub(super) fn day(row: &FlightRow) -> Option<Date> {
+    let offset = Offset::from_seconds(row.utc_offset.unwrap_or_default()).ok()?;
+    Some(offset.to_datetime(row.start?).date())
 }
 
 /// The flight with the most of something, the first added of those that have as much
