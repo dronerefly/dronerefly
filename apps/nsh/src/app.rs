@@ -10,9 +10,10 @@ use std::time::Duration;
 use dronerefly_library::{Edit, Fields, FlightRow, FlightState};
 use dronerefly_model::Flight;
 use dronerefly_session::Direction;
+use nsh_core::FadingEdge;
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes, WindowMode};
-use nsh_core::element::create_root;
 use nsh_core::element::desktop::{title_bar, window as app_window, window_state};
+use nsh_core::element::{after_render, create_root};
 use nsh_core::prelude::*;
 
 use crate::about;
@@ -867,17 +868,18 @@ fn strip(tabs: &Rc<Tabs>) -> View {
     let overview = colored(overview, Box::new(move || shown.get().is_none()));
     let mark = current.mark().top_0().bottom_0().bg(CONTENT);
     let mark = mark.style_when(is_held, |s| s.hidden());
-    view()
+    // Opened or shown from elsewhere, it may be out of sight
+    let at = current.shown();
+    effect(move || {
+        if let Some(at) = at.get() {
+            // Not before its tab is drawn: nothing moves otherwise
+            after_render(move || at.reveal(RevealOptions::default()));
+        }
+    });
+    let flights = view()
         .flex_row()
-        .items_center()
-        .flex_1()
-        .min_w(px(0.0))
+        .flex_none()
         .h_full()
-        .test_id("tabs")
-        .role(AccessibilityRole::Tablist)
-        .label("Open flights")
-        .child(mark)
-        .child(overview)
         .child(each(
             move || open.get(),
             |tab| tab.entry.id,
@@ -892,7 +894,31 @@ fn strip(tabs: &Rc<Tabs>) -> View {
                 })
             },
         ))
-        .child(mark_of_order)
+        .child(mark_of_order);
+    view()
+        .flex_row()
+        .items_center()
+        .flex_1()
+        .min_w(px(0.0))
+        .h_full()
+        .test_id("tabs")
+        .role(AccessibilityRole::Tablist)
+        .label("Open flights")
+        .child(mark)
+        .child(overview.flex_none())
+        // They keep their width, and scroll once they are too many
+        .child(
+            scroll()
+                .horizontal()
+                .scrollbar(false)
+                .fading_edge_length(|| FadingEdge::both(px(24.0)))
+                .flex_grow(0.0)
+                .flex_shrink_1()
+                .min_w(px(0.0))
+                .h_full()
+                .test_id("flights-open")
+                .child(flights),
+        )
         .child(view().flex_1())
         .child(progress)
         .child(exporting)
@@ -958,13 +984,13 @@ fn tab(tabs: &Rc<Tabs>, opened: &Rc<Opened>) -> View {
         );
     let drawn = look::as_tab(drawn, move || shown.get() == Some(id)).label(move || title.get());
     let menu = acts.menu(tabs, drawn, signal(false), asked).h_full();
-    view().h_full().max_w(px(178.0)).flex_shrink_1().child(menu)
+    view().h_full().max_w(px(178.0)).flex_none().child(menu)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub mod tests {
     use std::path::{Path, PathBuf};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use dronerefly_flight_log::{ExportFlight, Format, open as open_log};
     use nsh_core::platform::{Idiom, Os};
@@ -977,8 +1003,12 @@ pub mod tests {
 
     /// The app, which keeps its flights in memory without a folder
     pub fn start(data: Option<&Path>) -> Headless {
+        start_as_wide_as(1440.0, data)
+    }
+
+    fn start_as_wide_as(width: f32, data: Option<&Path>) -> Headless {
         let mut config = EngineConfig::new(Root::of::<App>());
-        config.viewport = size(px(1440.0), px(900.0));
+        config.viewport = size(px(width), px(900.0));
         config.data_dir = data.map(Path::to_owned);
         config.environment.os = Os::MacOs;
         config.environment.idiom = Idiom::Desktop;
@@ -1167,6 +1197,49 @@ pub mod tests {
         add(&mut app, &["v11_spark.txt", "v14_mini4pro.txt"]);
         app.wait_for("text:1 of 2 files not opened").unwrap();
         assert_eq!(played(&app), 2);
+    }
+
+    #[test]
+    fn the_tabs_scroll_to_the_one_shown_and_the_overview_stays() {
+        // Room for two of them
+        let mut app = start_as_wide_as(760.0, None);
+        app.wait_for("Replay a flight").unwrap();
+        let logs = [
+            "v11_mavic2",
+            "v11_spark",
+            "v11_mavic2enterprise",
+            "v8_mavicpro",
+        ];
+        for log in logs {
+            // Alone, it opens
+            add(&mut app, &[&format!("{log}.txt")]);
+            app.wait_for(&format!("id:title >> text:{log}")).unwrap();
+        }
+        let span = |app: &Headless, at: &str| {
+            let at = app.screen().layout(at).unwrap()?;
+            let start = at.bounds.origin.x.0;
+            Some((start, start + at.bounds.size.width.0))
+        };
+        let is_seen = |app: &Headless, log: &str| {
+            let (from, to) = span(app, "id:flights-open").unwrap();
+            let tab = span(app, &format!("id:flights-open >> label:{log}"));
+            tab.is_some_and(|(start, end)| from <= start && end <= to && end - start > 80.0)
+        };
+        let overview = span(&app, "id:tab-overview");
+        // The last one opened, then the first one pressed in the list
+        for log in [logs[3], logs[0]] {
+            if log == logs[0] {
+                assert!(!is_seen(&app, log));
+                app.press(&format!("id:list >> label:{log}")).unwrap();
+            }
+            let until = Instant::now() + WAIT;
+            while !is_seen(&app, log) {
+                assert!(Instant::now() < until, "{log} is out of sight");
+                let _ = app.wait_for_gone("id:tabs", Duration::from_millis(50));
+            }
+        }
+        assert!(!is_seen(&app, logs[3]));
+        assert_eq!(span(&app, "id:tab-overview"), overview);
     }
 
     #[test]

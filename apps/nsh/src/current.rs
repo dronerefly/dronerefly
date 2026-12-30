@@ -57,15 +57,20 @@ impl Current {
         tab.element_ref(&at)
     }
 
-    /// What slides, as wide as the tab in a row, as high in a column: the rest is the caller's
-    pub fn mark(&self) -> View {
+    /// The tab shown, to scroll to it
+    pub fn shown(&self) -> Memo<Option<ElementRef>> {
         let (tabs, changes) = (self.tabs.clone(), self.changes);
-        let shown = computed(move || {
+        computed(move || {
             changes.get();
             let tabs = tabs.borrow();
             let shown = tabs.iter().find(|tab| (tab.is_shown)());
             shown.map(|tab| tab.at)
-        });
+        })
+    }
+
+    /// What slides, as wide as the tab in a row, as high in a column: the rest is the caller's
+    pub fn mark(&self) -> View {
+        let shown = self.shown();
         let slides = LayoutTransition::spring(Spring::new(TIME).damping_ratio(DAMPING));
         view()
             .absolute()
