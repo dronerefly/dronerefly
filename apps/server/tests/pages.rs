@@ -886,6 +886,8 @@ fn the_app_is_for_those_who_are_signed_in() {
     let (nonce, _) = nonce.split_once('"').unwrap();
     assert!(page.policy.contains(&format!("'nonce-{nonce}'")));
     assert!(!ben.get("/").text.contains(nonce));
+    // The app makes its workers itself
+    assert!(page.policy.contains("worker-src 'self' blob:"));
     // Never without the mark
     assert_eq!(ben.get("/index.html").to.as_deref(), Some("/"));
 

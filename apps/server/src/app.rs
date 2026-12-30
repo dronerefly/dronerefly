@@ -30,7 +30,8 @@ pub fn router() -> Router<Arc<Server>> {
     Router::new().route(KEYCHAINS, relay)
 }
 
-/// The page of the app, which it knows its server by: see `platform/own_server.rs` of the app
+/// The page of the app, which it knows its server by: see `platform/own_server.rs` of the app,
+/// and `servers/page.rs` of the next one
 pub fn page(app: &Path, name: &str) -> std::io::Result<Response> {
     let page = std::fs::read_to_string(app.join("index.html"))?;
     let mark = html! { meta name="dronerefly-server" content={ (BASE) "/" } data-name=(name); };
@@ -38,9 +39,11 @@ pub fn page(app: &Path, name: &str) -> std::io::Result<Response> {
     let page = page
         .replace("<script", &format!("<script nonce=\"{nonce}\""))
         .replacen("<head>", &format!("<head>{}", mark.into_string()), 1);
-    // The maps, and the logs and the servers one opens, are anywhere: only the code is ours
+    // The maps, and the logs and the servers one opens, are anywhere: only the code is ours. The app
+    // makes its workers itself.
     let policy = format!(
         "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'nonce-{nonce}'; \
+         worker-src 'self' blob:; manifest-src 'self'; \
          style-src 'self' 'unsafe-inline'; font-src 'self' data:; \
          img-src 'self' https: http: data: blob:; connect-src 'self' https: http: data: blob:; \
          form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
@@ -82,15 +85,16 @@ pub async fn file(app: &Path, request: Request) -> Option<Response> {
 }
 
 /// Whether the build gave a file, or its folder, a name that changes with it:
-/// "dronerefly-app-2100263341a6de77_bg.wasm"
+/// "dronerefly-app-2100263341a6de77_bg.wasm", "nsh.f2b8b31ff0.wasm"
 fn is_named_after_its_content(path: &str) -> bool {
-    let is_hash = |part: &str| {
-        let hash = part.split(['_', '.']).next().unwrap_or_default();
-        hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+    let is_hash =
+        |hash: &str, length| hash.len() == length && hash.bytes().all(|b| b.is_ascii_hexdigit());
+    let after_a_dash = |part: &str| {
+        let end = part.rsplit_once('-').map(|(_, end)| end);
+        end.is_some_and(|end| is_hash(end.split(['_', '.']).next().unwrap_or_default(), 16))
     };
     path.split('/')
-        .filter_map(|part| part.rsplit_once('-'))
-        .any(|(_, end)| is_hash(end))
+        .any(|part| after_a_dash(part) || part.split('.').skip(1).any(|part| is_hash(part, 10)))
 }
 
 /// Forwards to DJI, which refuses the pages of other sites, with the key of the server. The app tells
@@ -151,6 +155,8 @@ mod tests {
             "/dronerefly-app-2100263341a6de77_bg.wasm",
             "/dronerefly-app-33c807f310f83860.js",
             "/snippets/dronerefly-app-4a3427882d1b4d96/js/tiles.js",
+            "/nsh.f2b8b31ff0.wasm",
+            "/browser.bda84172ce/bootstrap.js",
         ] {
             assert!(is_named_after_its_content(kept), "{kept}");
         }

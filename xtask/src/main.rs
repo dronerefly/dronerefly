@@ -12,15 +12,16 @@
 //! - `time-zones [<file>]`: the map of the time zones the app fetches on the web, written to a file,
 //!   or where trunk builds the app
 //! - `web [<argument of trunk serve>]…`: serves the web app, with the relay to the DJI API beside it
-//! - `server [--release] [<argument of the server>]…`: builds the web app, then runs the server with
-//!   it. The app is built fast, or with `--release` as it is released, small
+//! - `server [--release|--next] [<argument of the server>]…`: builds the web app, then runs the server
+//!   with it. The app is built fast, or with `--release` as it is released, small. With `--next`, it
+//!   is the next app, of `apps/nsh`
 
 mod icons;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::net::{Ipv4Addr, TcpStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 
 use serde_json::Value;
@@ -131,7 +132,7 @@ fn main() -> ExitCode {
         Some("web") => web(&env::args().skip(2).collect::<Vec<_>>()),
         Some("server") => server(&env::args().skip(2).collect::<Vec<_>>()),
         _ => {
-            eprintln!("usage: cargo xtask <layers|wasm [--exclude <crate>]…|stars <catalogue>|icons <folder>|time-zones [<file>]|web [<argument of trunk serve>]…|server [--release] [<argument of the server>]…>");
+            eprintln!("usage: cargo xtask <layers|wasm [--exclude <crate>]…|stars <catalogue>|icons <folder>|time-zones [<file>]|web [<argument of trunk serve>]…|server [--release|--next] [<argument of the server>]…>");
             return ExitCode::FAILURE;
         }
     };
@@ -468,23 +469,14 @@ fn web(args: &[String]) -> Result<(), String> {
 /// Builds the web app, then runs the server with it, until it stops
 fn server(args: &[String]) -> Result<(), String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    // Not in `dist`, which `web` may be serving
-    let built = root.join("target/server-app");
-    let (release, args): (Vec<&String>, _) = args.iter().partition(|arg| *arg == "--release");
-    let build: &[&str] = match release.is_empty() {
-        true => &["build", "--cargo-profile", "web-fast"],
-        false => &["build", "--release", "--cargo-profile", "web-release"],
+    let (of_the_build, args): (Vec<&str>, Vec<&str>) = args
+        .iter()
+        .map(String::as_str)
+        .partition(|arg| ["--release", "--next"].contains(arg));
+    let built = match of_the_build.contains(&"--next") {
+        true => next_app(&root)?,
+        false => web_app(&root, of_the_build.contains(&"--release"))?,
     };
-    let trunk = Command::new("trunk")
-        .args(build)
-        .arg("--dist")
-        .arg(&built)
-        .current_dir(root.join("apps/app"))
-        .status()
-        .map_err(|error| format!("trunk build: {error}"))?;
-    if !trunk.success() {
-        return Err("server: the web app wasn't built".into());
-    }
     let status = Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
         .args(["run", "--release", "-p", "dronerefly-server", "--"])
         .args(args)
@@ -495,6 +487,48 @@ fn server(args: &[String]) -> Result<(), String> {
         true => Ok(()),
         false => Err("server: it failed".into()),
     }
+}
+
+fn web_app(root: &Path, release: bool) -> Result<PathBuf, String> {
+    // Not in `dist`, which `web` may be serving
+    let built = root.join("target/server-app");
+    let build: &[&str] = match release {
+        false => &["build", "--cargo-profile", "web-fast"],
+        true => &["build", "--release", "--cargo-profile", "web-release"],
+    };
+    let trunk = Command::new("trunk")
+        .args(build)
+        .arg("--dist")
+        .arg(&built)
+        .current_dir(root.join("apps/app"))
+        .status()
+        .map_err(|error| format!("trunk build: {error}"))?;
+    match trunk.success() {
+        true => Ok(built),
+        false => Err("server: the web app wasn't built".into()),
+    }
+}
+
+/// The next app, as NSH packages it, with what goes beside
+fn next_app(root: &Path) -> Result<PathBuf, String> {
+    let app = root.join("apps/nsh");
+    let nsh = env::var("NSH").unwrap_or_else(|_| "nsh".into());
+    let package = Command::new(nsh)
+        .args(["package", "--target", "web"])
+        .current_dir(&app)
+        .status()
+        .map_err(|error| format!("nsh package: {error}"))?;
+    if !package.success() {
+        return Err("server: the web app wasn't built".into());
+    }
+    let built = app.join(".nsh/out/DroneRefly");
+    for file in ["signed-in.html", "icon.svg"] {
+        std::fs::copy(app.join("web").join(file), built.join(file))
+            .map_err(|error| format!("{file}: {error}"))?;
+    }
+    let zones = built.join("timezones.tzb");
+    time_zones(Some(zones.to_string_lossy().into_owned()))?;
+    Ok(built)
 }
 
 /// Stops a program and those it started: asked to, where the system can, as killing npm would
