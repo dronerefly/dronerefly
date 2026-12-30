@@ -80,15 +80,6 @@ pub fn timebar(player: &Rc<Player>) -> View {
         .child(edge(pulled, height))
 }
 
-/// The height kept for it, whatever its edge is pulled to for now
-pub fn height() -> f32 {
-    let size = settings().timeline.get();
-    match size.short {
-        true => SHORT,
-        false => tall(size),
-    }
-}
-
 fn tall(size: Timeline) -> f32 {
     f32::from(size.height).clamp(LEAST, most())
 }

@@ -22,7 +22,6 @@ use crate::menu::floating;
 use crate::notices::{More, Notices, Says};
 use crate::shelf::State;
 use crate::sounds::Tone;
-use crate::timebar;
 
 /// A log read faster says nothing of it
 const SLOW: Duration = Duration::from_millis(250);
@@ -476,15 +475,9 @@ pub fn layer(tabs: &Rc<Tabs>) -> View {
 
 /// What is told, at the bottom right
 pub fn notices(tabs: &Rc<Tabs>) -> View {
-    let of = tabs.clone();
-    // Over the timeline of the flight shown, which stays in reach
-    let under = move || match of.shown.get() {
-        Some(_) => timebar::height(),
-        None => 0.0,
-    };
     view()
         .absolute()
-        .bottom(move || px(under() + 12.0))
+        .bottom(px(12.0))
         .right(px(12.0))
         .child(tabs.opening.notices.stack(tabs.dialogs))
 }
