@@ -83,17 +83,21 @@ pub async fn work<T>(
 
 /// What went wrong, in words for people
 pub fn told(error: &LibraryError) -> String {
-    let said = error.to_string();
-    let mut letters = said.chars();
+    sentence(&error.to_string())
+}
+
+/// With a capital and a full stop
+pub fn sentence(said: &str) -> String {
+    let mut letters = said.trim_end_matches('.').chars();
     let first = letters.next().map(|c| c.to_uppercase().to_string());
     format!("{}{}.", first.unwrap_or_default(), letters.as_str())
 }
 
 /// What is told of the logs that wait for their keychains
 pub const NO_KEYS: &str = if cfg!(target_arch = "wasm32") {
-    "is encrypted, and its keys could not be had from DJI."
+    "Its keys could not be had from DJI."
 } else {
-    "is encrypted: it opens with a DJI key, which goes in the settings."
+    "It opens with a DJI key, which goes in the settings."
 };
 
 /// How the library of a folder is opened. `take` opens it even if another computer has it open.

@@ -95,7 +95,7 @@ mod here {
         requests: Vec<KeychainsRequest>,
     ) -> Result<Keychains, String> {
         if !crate::key::is_set() {
-            return Err(format!("{name} {NO_KEYS}"));
+            return Err(format!("{name} is encrypted. {NO_KEYS}"));
         }
         let keys = crate::key::provider();
         let fetch = move || pollster::block_on(keys.fetch(&requests));
@@ -279,7 +279,7 @@ mod here {
     ) -> Result<Keychains, String> {
         let api = DjiApi::new("").with_endpoint("/dji-api/keychains");
         let fetched = api.fetch(&requests).await;
-        fetched.map_err(|_| format!("{name} {NO_KEYS}"))
+        fetched.map_err(|_| format!("{name} is encrypted. {NO_KEYS}"))
     }
 }
 

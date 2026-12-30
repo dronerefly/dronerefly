@@ -24,6 +24,7 @@ mod list;
 mod look;
 mod map;
 mod menu;
+mod notices;
 mod opening;
 mod overview;
 // The browser's, tested everywhere

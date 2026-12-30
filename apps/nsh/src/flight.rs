@@ -18,7 +18,7 @@ use crate::layout::{Along, Area, FOLDED, Handle, Node, Place, Side, TITLE, leaf,
 use crate::look::{self, ACCENT, CONTENT, Clicked, icon_button, line, pressed_icon, small};
 use crate::map::{Displayed, Map, display_button, map};
 use crate::menu::{Dialogs, Row, button, check, menu_at};
-use crate::opening::More;
+use crate::notices::{More, Says};
 use crate::panels::analyser::{Analyser, Slot};
 use crate::panels::attitude::attitude;
 use crate::panels::chart::{Hidden, chart, names};
@@ -60,7 +60,7 @@ impl Kept {
 }
 
 /// Tells the user something, in a notice
-pub type Say = Rc<dyn Fn(String, More)>;
+pub type Say = Rc<dyn Fn(Says, More)>;
 
 /// What an open flight keeps while another one shows
 pub struct Opened {
@@ -541,7 +541,7 @@ fn view_rows(tab: &Rc<Opened>, dialogs: Dialogs, say: &Say) -> Vec<Row> {
                 Row::act(icons::COPY, "Duplicate", "", copy),
                 Row::act(icons::TRASH, "Delete", "", move || {
                     if let Some((name, back)) = of.delete(own) {
-                        say(format!("{name} deleted"), More::Act("Undo", back));
+                        say(("View deleted", name).into(), More::Act("Undo", back));
                     }
                 }),
             ]

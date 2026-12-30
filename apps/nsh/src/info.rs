@@ -18,7 +18,7 @@ use crate::icons::{self, icon};
 use crate::in_place::in_place;
 use crate::look::{self, Clicked, FONT, INK, RADIUS, SUNKEN, TAG, line, rule, small};
 use crate::menu::{check, check_some, floating};
-use crate::opening::More;
+use crate::notices::More;
 use crate::panels::details::titled;
 use crate::preferences::weight;
 use crate::selection::Chosen;

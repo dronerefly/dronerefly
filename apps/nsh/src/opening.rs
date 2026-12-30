@@ -1,7 +1,7 @@
 //! Logs opened in the app: picked, dropped on the window or sent by the system, read one after the
 //! other, with what came of them said over the window.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
@@ -12,19 +12,19 @@ use nsh_core::element::Spawned;
 use nsh_core::picker::{PickedFile, PickedStatus};
 use nsh_core::prelude::*;
 
+use crate::app::Tabs;
 use crate::app::why_waiting;
-use crate::app::{BAR, Tabs};
 use crate::held::Held;
-use crate::icons::{self, icon};
+use crate::icons;
 use crate::list::count;
-use crate::look::{self, ACCENT, Clicked, FONT, INK, PANEL, icon_button, line, small};
+use crate::look::{ACCENT, icon_button, small};
+use crate::menu::floating;
+use crate::notices::{More, Notices, Says};
 use crate::shelf::State;
+use crate::timebar;
 
 /// A log read faster says nothing of it
 const SLOW: Duration = Duration::from_millis(250);
-/// How long a notice stays
-const STAYS: Duration = Duration::from_secs(8);
-
 /// A file to open
 pub enum LogFile {
     #[cfg(not(target_arch = "wasm32"))]
@@ -88,28 +88,6 @@ struct Job {
     of: usize,
 }
 
-#[derive(Clone)]
-struct Notice {
-    id: usize,
-    says: String,
-    more: More,
-}
-
-impl PartialEq for Notice {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-    }
-}
-
-/// What a notice offers
-#[derive(Clone)]
-pub enum More {
-    Nothing,
-    /// Shows what failed and why, under a title
-    Reasons(&'static str, Vec<String>),
-    Act(&'static str, Rc<dyn Fn()>),
-}
-
 /// What a batch gave so far
 #[derive(Default)]
 struct Tally {
@@ -129,16 +107,10 @@ pub struct Opening {
     slow: Signal<bool>,
     /// Files are dragged over the window
     over: Signal<bool>,
-    notices: Signal<Vec<Notice>>,
-    told: Cell<usize>,
+    notices: Notices,
 }
 
 impl Opening {
-    /// Its progress shows at the end of the tabs
-    fn is_shown(&self) -> bool {
-        self.job.with(Option::is_some) && self.slow.get()
-    }
-
     pub fn new() -> Self {
         Opening {
             waiting: RefCell::default(),
@@ -147,20 +119,12 @@ impl Opening {
             job: signal(None),
             slow: signal(false),
             over: signal(false),
-            notices: signal(Vec::new()),
-            told: Cell::new(0),
+            notices: Notices::new(),
         }
     }
 
-    pub fn say(&self, says: impl Into<String>, more: More) {
-        let says = says.into();
-        let id = self.told.replace(self.told.get() + 1);
-        let notices = self.notices;
-        notices.update(|notices| notices.push(Notice { id, says, more }));
-        spawn(async move {
-            timer(STAYS).await;
-            notices.update(|notices| notices.retain(|notice| notice.id != id));
-        });
+    pub fn say(&self, says: impl Into<Says>, more: More) {
+        self.notices.say(says.into(), more);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -188,7 +152,7 @@ impl Opening {
     }
 }
 
-fn summary(tally: &Tally, stopped: bool) -> Option<String> {
+fn summary(tally: &Tally, stopped: bool) -> Option<Says> {
     let mut parts = Vec::new();
     if tally.added > 0 || stopped {
         parts.push(format!("{} added", count(tally.added)));
@@ -200,12 +164,18 @@ fn summary(tally: &Tally, stopped: bool) -> Option<String> {
         let failed = tally.failed.len();
         parts.push(format!("{failed} of {} files not opened", tally.of));
     }
-    let said = parts.join(", ");
-    match stopped {
-        true => Some(format!("Stopped: {said}")),
-        // One log just shows its flight
-        false => (tally.of > 1).then_some(said),
+    if stopped {
+        return Some(("Stopped", parts.join(", ")).into());
     }
+    // One log just shows its flight
+    if tally.of < 2 {
+        return None;
+    }
+    let title = parts.remove(0);
+    Some(match parts.is_empty() {
+        true => title.into(),
+        false => (title, parts.join(", ")).into(),
+    })
 }
 
 /// Opens files: one shows its flight, several join the list
@@ -301,7 +271,7 @@ async fn read_all(tabs: &Rc<Tabs>) {
                 drop(tally);
                 if example && matches!(added, Added::New(_)) {
                     let library = tabs.shelf.name.get_untracked();
-                    opening.say(format!("Example added to {library}"), More::Nothing);
+                    opening.say(("Example added", library), More::Nothing);
                 }
                 let entry = tabs.shelf.entry(Some(&held), added.row().clone());
                 match flight {
@@ -315,7 +285,7 @@ async fn read_all(tabs: &Rc<Tabs>) {
                 drop(tally);
                 tabs.tell_waiting(added.row(), &name);
             }
-            FlightState::Waiting => tally.failed.push(why_waiting(added.row(), &name)),
+            FlightState::Waiting => tally.failed.push(why_waiting(added.row(), &name).whole()),
             FlightState::Failed => {
                 let why = added.row().error.clone();
                 tally
@@ -432,15 +402,14 @@ pub fn progress(tabs: &Rc<Tabs>) -> AnyElement {
 
 /// Over the window: where files are dropped, and what came of them
 pub fn layer(tabs: &Rc<Tabs>) -> View {
-    let (over, notices) = (tabs.opening.over, tabs.opening.notices);
-    let dialogs = tabs.dialogs;
+    let over = tabs.opening.over;
+    let notices = tabs.opening.notices.stack(tabs.dialogs);
     let of = tabs.clone();
-    let works = computed(move || {
-        let works = of.opening.is_shown() || of.exporting.is_shown();
-        #[cfg(not(target_arch = "wasm32"))]
-        let works = works || of.upkeep.is_shown();
-        works
-    });
+    // Over the timeline of the flight shown, which stays in reach
+    let under = move || match of.shown.get() {
+        Some(_) => timebar::height(),
+        None => 0.0,
+    };
     view()
         .absolute()
         .inset_0()
@@ -456,7 +425,7 @@ pub fn layer(tabs: &Rc<Tabs>) -> View {
                 .border_color(ACCENT)
                 .bg(ACCENT.opacity(0.10))
                 .child(
-                    card()
+                    floating(view())
                         .px(px(22.0))
                         .py(px(14.0))
                         .child(text("Drop to open").font_weight(FontWeight::SEMIBOLD)),
@@ -465,93 +434,10 @@ pub fn layer(tabs: &Rc<Tabs>) -> View {
         .child(
             view()
                 .absolute()
-                // Under the bar of the window, or under the progress of a work, which can be stopped
-                .top(move || match works.get() {
-                    true => px(BAR + 48.0),
-                    false => px(BAR + 8.0),
-                })
+                .bottom(move || px(under() + 12.0))
                 .right(px(12.0))
-                .items_end()
-                .gap(px(6.0))
-                .pointer_events(PointerEvents::BoxNone)
-                .child(each(
-                    move || notices.get(),
-                    |notice| notice.id,
-                    move |notice, _| {
-                        let Notice { id, says, more } = notice.get_untracked();
-                        let gone = move || notices.update(|notices| notices.retain(|n| n.id != id));
-                        let offer = match more {
-                            More::Nothing => None,
-                            More::Reasons(title, reasons) => {
-                                let show: Rc<dyn Fn()> = Rc::new(move || {
-                                    let files = reasons.clone();
-                                    dialogs.show(title, 460.0, move || why(&files));
-                                });
-                                Some(("Show", "Show why", show))
-                            }
-                            More::Act(name, act) => Some((name, name, act)),
-                        };
-                        card()
-                            .flex_row()
-                            .items_center()
-                            .max_w(px(520.0))
-                            .pl(px(14.0))
-                            .pr(px(6.0))
-                            .py(px(5.0))
-                            .gap(px(10.0))
-                            .test_id("notice")
-                            .child(text(says).flex_shrink_1())
-                            .children(offer.map(|(name, label, press)| {
-                                view()
-                                    .flex_none()
-                                    .px(px(8.0))
-                                    .py(px(4.0))
-                                    .rounded(px(look::RADIUS))
-                                    .hover(|s| s.bg(look::hover()))
-                                    .label(label)
-                                    .on_click(move || {
-                                        gone();
-                                        press();
-                                    })
-                                    .child(text(name).text_color(ACCENT))
-                            }))
-                            .child(icon_button(icons::CLOSE, "Dismiss", gone))
-                    },
-                )),
+                .child(notices),
         )
-}
-
-fn card() -> View {
-    view()
-        .rounded(px(8.0))
-        .bg(PANEL)
-        .border_1()
-        .border_color(line())
-        .shadow_lg()
-        .font_family(FONT)
-        .text_size(px(13.0))
-        .line_height(px(18.0))
-        .text_color(INK)
-}
-
-fn why(files: &[String]) -> View {
-    let rows = files.iter().map(|why| {
-        view()
-            .flex_row()
-            .gap(px(10.0))
-            .py(px(7.0))
-            .child(
-                icon(icons::WARNING)
-                    .size(px(16.0))
-                    .text_color(look::WARNING),
-            )
-            .child(text(why.clone()).flex_1())
-    });
-    view().px(px(20.0)).pb(px(16.0)).child(
-        scroll()
-            .max_h(px(420.0))
-            .child(view().children(rows.collect::<Vec<_>>())),
-    )
 }
 
 #[cfg(test)]
@@ -572,10 +458,10 @@ mod tests {
     fn a_batch_says_what_it_gave() {
         let said = |tally: &Tally| summary(tally, false);
         assert_eq!(said(&tally(1, 1, 0, 0)), None);
-        assert_eq!(said(&tally(3, 3, 0, 0)).unwrap(), "3 flights added");
-        let mixed = "1 flight added, 1 already here, 2 of 4 files not opened";
-        assert_eq!(said(&tally(4, 1, 1, 2)).unwrap(), mixed);
+        assert_eq!(said(&tally(3, 3, 0, 0)).unwrap(), "3 flights added".into());
+        let mixed = ("1 flight added", "1 already here, 2 of 4 files not opened");
+        assert_eq!(said(&tally(4, 1, 1, 2)).unwrap(), mixed.into());
         let stopped = summary(&tally(9, 2, 0, 0), true).unwrap();
-        assert_eq!(stopped, "Stopped: 2 flights added");
+        assert_eq!(stopped, ("Stopped", "2 flights added").into());
     }
 }

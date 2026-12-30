@@ -20,7 +20,7 @@ use crate::current::Current;
 use crate::export::{self, Exporting};
 use crate::flight::{Opened, Say, flight};
 use crate::flights::{Entry, waiting};
-use crate::held::{NO_KEYS, told};
+use crate::held::{NO_KEYS, sentence, told};
 use crate::icons::{self, icon, logo};
 use crate::info::{color_of, dot, written};
 #[cfg(not(target_arch = "wasm32"))]
@@ -28,7 +28,8 @@ use crate::libraries::{self, Libraries};
 use crate::list::{count, list, mark};
 use crate::look::{self, CHROME, CONTENT, Clicked, FONT, INK, icon_button, line};
 use crate::menu::{Dialogs, Row, button};
-use crate::opening::{self, More, Opening};
+use crate::notices::{More, Says};
+use crate::opening::{self, Opening};
 use crate::preferences::{self, Page};
 use crate::reorder::{self, Reorder};
 use crate::selection::{Selection, chosen};
@@ -283,12 +284,11 @@ impl Tabs {
                 true => {
                     let back = tabs.clone();
                     let undo = Rc::new(move || back.change(&of, Change::Restore));
-                    let says = format!("{what} moved to the trash");
+                    let says = ("Moved to the trash", what);
                     tabs.opening.say(says, More::Act("Undo", undo));
                 }
                 false => {
-                    let says = format!("{what} removed");
-                    tabs.opening.say(says, More::Nothing);
+                    tabs.opening.say(("Removed", what), More::Nothing);
                 }
             }
         });
@@ -397,14 +397,12 @@ fn has_trouble() -> Option<String> {
 }
 
 /// Why an encrypted flight isn't read: what DJI said, when there is a key
-pub fn why_waiting(row: &FlightRow, name: &str) -> String {
-    match &row.error {
-        Some(error) if has_key() => match has_trouble() {
-            Some(trouble) => format!("{name} is encrypted: {trouble}."),
-            None => format!("{name}: {error}"),
-        },
-        _ => format!("{name} {NO_KEYS}"),
-    }
+pub fn why_waiting(row: &FlightRow, name: &str) -> Says {
+    let why = match &row.error {
+        Some(error) if has_key() => sentence(&has_trouble().unwrap_or(error.clone())),
+        _ => NO_KEYS.to_owned(),
+    };
+    (format!("{name} is encrypted"), why).into()
 }
 
 /// The root of the app
@@ -908,6 +906,28 @@ mod tests {
     }
 
     #[test]
+    fn notices_pile_up_and_spread_under_the_pointer() {
+        let mut app = open();
+        app.wait_for("id:notice >> text:Example added").unwrap();
+        let logs = ["v8_phantom3.txt", "v11_mavic2.txt", "v14_mini4pro.txt"];
+        add(&mut app, &logs);
+        app.wait_for("text:3 flights").unwrap();
+        app.wait_for("id:notice >> nth=1 >> label:Show why")
+            .unwrap();
+        // One over the other, then both to be read
+        let height = |app: &Headless| {
+            let stack = app.screen().layout("id:notices").unwrap().unwrap();
+            stack.bounds.size.height.0
+        };
+        let piled = height(&app);
+        app.hover("label:Show why").unwrap();
+        assert!(height(&app) > piled + 20.0);
+        app.press("label:Show why").unwrap();
+        app.wait_for("id:notice >> text:Example added").unwrap();
+        app.wait_for_gone("label:Show why", WAIT).unwrap();
+    }
+
+    #[test]
     fn what_is_under_the_tab_shown_follows_it() {
         let mut app = open();
         app.wait_for("Video started").unwrap();
@@ -1208,8 +1228,7 @@ mod tests {
             &mut app,
             &["v8_phantom3.txt", "README.md", "v11_mavic2.txt"],
         );
-        app.wait_for("2 flights added, 1 of 3 files not opened")
-            .unwrap();
+        app.wait_for("1 of 3 files not opened").unwrap();
         app.press("label:Show why").unwrap();
         app.wait_for("README.md is not a flight log DroneRefly reads.")
             .unwrap();
@@ -1351,7 +1370,7 @@ mod tests {
         app.wait_for("Replay a flight").unwrap();
         app.press("label:Front Range foothills").unwrap();
         app.wait_for("20.6 m/s").unwrap();
-        app.wait_for("Example added to My flights").unwrap();
+        app.wait_for("text:Example added").unwrap();
         app.press("label:Library").unwrap();
         app.press("label:Settings").unwrap();
         app.press("label:km/h").unwrap();
@@ -1597,7 +1616,7 @@ mod tests {
         app.press_key("mod+a").unwrap();
         asked(&mut app, "label:Remove");
         app.press("label:Remove").unwrap();
-        app.wait_for("3 flights removed").unwrap();
+        app.wait_for("Removed").unwrap();
         app.wait_for("0 flights").unwrap();
     }
 
@@ -1617,7 +1636,7 @@ mod tests {
         app.hold_keys("shift", false).unwrap();
         app.right_click("id:list >> label:v11_mavic2").unwrap();
         app.press("label:Move to the trash").unwrap();
-        app.wait_for("3 flights moved to the trash").unwrap();
+        app.wait_for("Moved to the trash").unwrap();
         app.wait_for("label:Trash, 3").unwrap();
         app.press("label:Undo").unwrap();
         app.wait_for("id:list >> label:v11_spark").unwrap();
@@ -1805,7 +1824,7 @@ mod tests {
         let saved = out.path().join("saved.geojson");
         app.on_save_dialog(Some(saved.clone())).unwrap();
         app.press("label:GeoJSON").unwrap();
-        app.wait_for("saved.geojson exported").unwrap();
+        app.wait_for("id:notice >> text:saved.geojson").unwrap();
         let track = std::fs::read_to_string(&saved).unwrap();
         assert!(track.contains("LineString"), "{track}");
         // Hidden on the screen, left out of the files
@@ -1819,7 +1838,7 @@ mod tests {
         let log = out.path().join("log.txt");
         app.on_save_dialog(Some(log.clone())).unwrap();
         app.press("label:Original log").unwrap();
-        app.wait_for("log.txt exported").unwrap();
+        app.wait_for("id:notice >> text:log.txt").unwrap();
         let original = std::fs::read(fixture("v14_mini4pro.txt")).unwrap();
         assert_eq!(std::fs::read(log).unwrap(), original);
     }
@@ -1832,8 +1851,7 @@ mod tests {
         app.wait_for("Replay a flight").unwrap();
         let logs = ["v11_spark.txt", "v11_mavic2.txt", "v14_mini4pro.txt"];
         add(&mut app, &logs);
-        app.wait_for("2 flights added, 1 of 3 files not opened")
-            .unwrap();
+        app.wait_for("1 of 3 files not opened").unwrap();
         listed(&mut app, &["v11_spark", "v11_mavic2", "v14_mini4pro"]);
         // From the first to the last
         app.press("id:list >> label:v14_mini4pro").unwrap();
@@ -1845,7 +1863,7 @@ mod tests {
         app.wait_for("Export 3 flights").unwrap();
         app.on_open_dialog(vec![out.path().to_owned()]).unwrap();
         app.press("label:GPX").unwrap();
-        app.wait_for("2 flights exported, 1 not").unwrap();
+        app.wait_for("1 could not be exported").unwrap();
         let read = |name: &str| std::fs::read_to_string(out.path().join(name)).unwrap();
         // What was there stays
         assert_eq!(read("v11_spark.gpx"), "mine");
@@ -1866,7 +1884,7 @@ mod tests {
         let saved = out.path().join("spark.csv");
         app.on_save_dialog(Some(saved.clone())).unwrap();
         app.press("label:CSV").unwrap();
-        app.wait_for("spark.csv exported").unwrap();
+        app.wait_for("id:notice >> text:spark.csv").unwrap();
         let table = std::fs::read_to_string(saved).unwrap();
         let names = table.lines().next().unwrap();
         assert!(names.contains("height_above_ground_m,"), "{names}");
@@ -1933,8 +1951,7 @@ mod tests {
             .unwrap();
         app.press("label:Add flights").unwrap();
         app.press("label:Add files").unwrap();
-        app.wait_for("2 flights added, 1 of 3 files not opened")
-            .unwrap();
+        app.wait_for("1 of 3 files not opened").unwrap();
         app.wait_for("text:No date").unwrap();
 
         // In the details, by hand
@@ -2025,6 +2042,7 @@ mod tests {
         // One is made there, then found again
         app.press("label:Library").unwrap();
         app.press("label:Open a library").unwrap();
+        app.wait_for("label:Make a library there").unwrap();
         app.press("label:Make a library there").unwrap();
         app.type_text("id:new-library", "Club").unwrap();
         app.press("label:Create").unwrap();
@@ -2033,7 +2051,7 @@ mod tests {
         app.press("label:Unlink").unwrap();
         app.press("label:Unlink").unwrap();
         app.press("label:Close the settings").unwrap();
-        app.wait_for("Club unlinked").unwrap();
+        app.wait_for("Library unlinked").unwrap();
         app.wait_for("id:list >> label:a").unwrap();
         app.on_open_dialog(vec![logs.join("Club")]).unwrap();
         app.press("label:Library").unwrap();
@@ -2073,7 +2091,7 @@ mod tests {
         )
         .unwrap();
         app.press("label:Delete for good").unwrap();
-        app.wait_for("Work deleted").unwrap();
+        app.wait_for("Library deleted").unwrap();
         assert!(!folder.exists());
         app.wait_for("Replay a flight").unwrap();
     }
@@ -2119,15 +2137,13 @@ mod tests {
         app.on_open_dialog(vec![disk.path().to_owned()]).unwrap();
         app.press("label:Save a copy").unwrap();
         let copy = disk.path().join("My flights");
-        app.wait_for(&format!("Copied to {}", copy.display()))
-            .unwrap();
+        app.wait_for("Library copied").unwrap();
         assert!(copy.join("library.db").exists());
 
         app.press("label:Move").unwrap();
         // The name is taken by the copy
         let there = disk.path().join("My flights 2");
-        app.wait_for(&format!("Moved to {}", there.display()))
-            .unwrap();
+        app.wait_for("Library moved").unwrap();
         assert!(there.join("library.db").exists());
         assert!(!data.path().join("libraries/My flights").exists());
         app.wait_for("id:list >> label:v11_spark").unwrap();
@@ -2157,7 +2173,7 @@ mod tests {
         app.press("label:Save a copy").unwrap();
         app.wait_for("label:Stop").unwrap();
         app.press("label:Stop").unwrap();
-        app.wait_for("Copy stopped, nothing is kept of it").unwrap();
+        app.wait_for("Nothing is kept of it").unwrap();
         assert!(!disk.path().join("My flights").exists());
         app.wait_for("label:Save a copy").unwrap();
     }
@@ -2227,7 +2243,7 @@ mod tests {
         let saved = out.path().join("example.refly");
         app.on_save_dialog(Some(saved.clone())).unwrap();
         app.press("label:Refly").unwrap();
-        app.wait_for("example.refly exported").unwrap();
+        app.wait_for("id:notice >> text:example.refly").unwrap();
         dronerefly_format::read(&std::fs::read(saved).unwrap()).unwrap();
     }
 

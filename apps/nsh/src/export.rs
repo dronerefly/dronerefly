@@ -19,7 +19,7 @@ use crate::held::{told, work};
 use crate::icons;
 use crate::list::count;
 use crate::look::{self, Clicked, RADIUS, icon_button, small};
-use crate::opening::More;
+use crate::notices::{More, Says};
 use crate::relief;
 use crate::settings::settings;
 use crate::work::off_thread;
@@ -43,11 +43,6 @@ pub struct Exporting {
 }
 
 impl Exporting {
-    /// Its progress shows at the end of the tabs
-    pub fn is_shown(&self) -> bool {
-        self.job.with(Option::is_some) && self.slow.get()
-    }
-
     pub fn new() -> Exporting {
         Exporting {
             task: RefCell::default(),
@@ -120,21 +115,24 @@ pub fn ask(tabs: &Rc<Tabs>, entries: Vec<Rc<Entry>>) {
 
 fn start(tabs: &Rc<Tabs>, entries: Vec<Rc<Entry>>, what: What) {
     if tabs.exporting.task.borrow().is_some() {
-        let says = "Another export is under way.";
+        let says = (
+            "Another export is under way",
+            "Wait for its end, or stop it.",
+        );
         return tabs.opening.say(says, More::Nothing);
     }
     // Of the window, not of the dialog, which closes
     let task = tabs.owner.run(|| {
         let tabs = tabs.clone();
         spawn(async move {
-            let (says, more) = match entries.as_slice() {
+            let said = match entries.as_slice() {
                 [entry] => one(&tabs, entry, what).await,
                 entries => several(&tabs, entries, what).await,
             }
-            .unwrap_or_else(|why| (why, More::Nothing));
+            .unwrap_or_else(|why| Some((why.into(), More::Nothing)));
             tabs.exporting.end();
             // Nothing when no place was chosen
-            if !says.is_empty() {
+            if let Some((says, more)) = said {
                 tabs.opening.say(says, more);
             }
         })
@@ -142,12 +140,12 @@ fn start(tabs: &Rc<Tabs>, entries: Vec<Rc<Entry>>, what: What) {
     *tabs.exporting.task.borrow_mut() = Some(task);
 }
 
-type Said = Result<(String, More), String>;
+type Said = Result<Option<(Says, More)>, String>;
 
 async fn one(tabs: &Rc<Tabs>, entry: &Rc<Entry>, what: What) -> Said {
     let name = file_name(entry, what);
     let Some(place) = place::of_file(&name, what).await? else {
-        return Ok((String::new(), More::Nothing));
+        return Ok(None);
     };
     let late = working(tabs);
     tabs.exporting
@@ -156,12 +154,13 @@ async fn one(tabs: &Rc<Tabs>, entry: &Rc<Entry>, what: What) -> Said {
     let made = make(tabs, entry, what).await;
     late.cancel();
     let written = place::write(&place, &name, made?).await?;
-    Ok((format!("{} exported", written.name), written.show()))
+    let says = ("Flight exported", written.name.clone());
+    Ok(Some((says.into(), written.show())))
 }
 
 async fn several(tabs: &Rc<Tabs>, entries: &[Rc<Entry>], what: What) -> Said {
     let Some(folder) = place::folder().await? else {
-        return Ok((String::new(), More::Nothing));
+        return Ok(None);
     };
     let exporting = &tabs.exporting;
     exporting.done.set(0);
@@ -183,13 +182,14 @@ async fn several(tabs: &Rc<Tabs>, entries: &[Rc<Entry>], what: What) -> Said {
         }
     }
     late.cancel();
-    let mut says = format!("{} exported", count(exporting.done.get()));
+    let says = format!("{} exported", count(exporting.done.get()));
     if failed.is_empty() {
         let show = last.map_or(More::Nothing, |last| last.show());
-        return Ok((says, show));
+        return Ok(Some((says.into(), show)));
     }
-    says = format!("{says}, {} not", failed.len());
-    Ok((says, More::Reasons("Not exported", failed)))
+    let not = format!("{} could not be exported", failed.len());
+    let why = More::Reasons("Not exported", failed);
+    Ok(Some(((says, not).into(), why)))
 }
 
 /// Tells what is made once it takes a while
@@ -205,9 +205,9 @@ fn stop(tabs: &Tabs) {
     if let Some(task) = tabs.exporting.task.take() {
         task.cancel();
         tabs.exporting.end();
-        let done = match tabs.exporting.done.take() {
-            0 => "Export stopped".to_owned(),
-            done => format!("Export stopped: {} exported", count(done)),
+        let done: Says = match tabs.exporting.done.take() {
+            0 => "Export stopped".into(),
+            done => ("Export stopped", format!("{} exported", count(done))).into(),
         };
         tabs.owner.run(|| tabs.opening.say(done, More::Nothing));
     }

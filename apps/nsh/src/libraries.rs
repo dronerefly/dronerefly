@@ -18,7 +18,8 @@ use crate::icons::{self, icon};
 use crate::list::count;
 use crate::look::{self, Clicked, FONT, INK, RADIUS, small};
 use crate::menu::{Row, button};
-use crate::opening::{self, LogFile, More};
+use crate::notices::More;
+use crate::opening::{self, LogFile};
 use crate::shelf::{Shelf, State, Wanted};
 
 const NAME: &str = "libraries";
@@ -498,9 +499,7 @@ pub fn add_folder(tabs: &Rc<Tabs>) {
         let name = name_of(&folder);
         let logs = blocking(move || logs_in(folder)).await.unwrap_or_default();
         match logs.is_empty() {
-            true => of
-                .opening
-                .say(format!("There is no log in {name}"), More::Nothing),
+            true => of.opening.say(("No log found", name), More::Nothing),
             false => opening::open(&of, logs.into_iter().map(LogFile::Path).collect()),
         }
     });
@@ -517,7 +516,7 @@ pub fn unlink(tabs: &Rc<Tabs>, path: &Path) {
     leave(tabs, path);
     let place = tabs.libraries.place(path).expect("it was found above");
     places.update(|places| drop(places.remove(at)));
-    let (back, says) = (tabs.clone(), format!("{} unlinked", place.name));
+    let (back, says) = (tabs.clone(), ("Library unlinked", place.name.clone()));
     let undo = Rc::new(move || {
         let places = back.libraries.places;
         if back.libraries.has(&place.path) {
@@ -558,7 +557,10 @@ pub fn erase(tabs: &Rc<Tabs>, path: &Path) {
         return;
     }
     if tabs.exporting.is_busy() || tabs.opening.is_busy() || tabs.upkeep.is_busy() {
-        let says = "Something is under way. Wait for its end, then delete the library.";
+        let says = (
+            "Something is under way",
+            "Wait for its end, then delete the library.",
+        );
         return tabs.opening.say(says, More::Nothing);
     }
     leave(tabs, path);
@@ -571,10 +573,10 @@ pub fn erase(tabs: &Rc<Tabs>, path: &Path) {
                 let places = of.libraries.places;
                 places.update(|places| places.retain(|other| other.path != place.path));
                 of.opening
-                    .say(format!("{} deleted", place.name), More::Nothing);
+                    .say(("Library deleted", place.name), More::Nothing);
             }
             Err(why) => {
-                let says = format!("{} isn't deleted. {}", place.name, told(&why));
+                let says = (format!("{} isn't deleted", place.name), told(&why));
                 of.opening.say(says, More::Nothing);
             }
         }

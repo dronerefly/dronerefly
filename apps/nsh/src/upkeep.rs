@@ -23,7 +23,7 @@ use crate::libraries::{self, pick_folder};
 use crate::list::count;
 use crate::look::{self, ACCENT, icon_button, small};
 use crate::menu::button;
-use crate::opening::More;
+use crate::notices::{More, Says};
 use crate::preferences::{self, Page};
 
 /// How often what is done is told
@@ -56,13 +56,13 @@ impl Kind {
         }
     }
 
-    fn stopped(self) -> &'static str {
+    fn stopped(self) -> Says {
         match self {
-            Kind::Check => "Check stopped",
-            Kind::Adopt => "Stopped. The flights already added stay",
-            Kind::Copy => "Copy stopped, nothing is kept of it",
-            Kind::Move => "Move stopped, the library is where it was",
-            Kind::Repair => "Repair stopped, the library is as it was",
+            Kind::Check => "Check stopped".into(),
+            Kind::Adopt => ("Stopped", "The flights already added stay").into(),
+            Kind::Copy => ("Copy stopped", "Nothing is kept of it").into(),
+            Kind::Move => ("Move stopped", "The library is where it was").into(),
+            Kind::Repair => ("Repair stopped", "The library is as it was").into(),
         }
     }
 }
@@ -102,11 +102,6 @@ pub struct Upkeep {
 }
 
 impl Upkeep {
-    /// Its progress shows at the end of the tabs
-    pub fn is_shown(&self) -> bool {
-        self.job.with(Option::is_some)
-    }
-
     pub fn new() -> Upkeep {
         Upkeep {
             job: signal(None),
@@ -139,10 +134,11 @@ fn stop(tabs: &Tabs) {
 fn is_free(tabs: &Rc<Tabs>, kind: Kind) -> bool {
     let job = tabs.upkeep.job.get_untracked();
     let says = match job {
-        Some(job) => format!("{}: wait for its end, or stop it.", job.says),
-        None if kind.holds() && (tabs.exporting.is_busy() || tabs.opening.is_busy()) => {
-            "Flights are being read or exported. Wait for the end, then try again.".to_owned()
-        }
+        Some(job) => (job.says, "Wait for its end, or stop it."),
+        None if kind.holds() && (tabs.exporting.is_busy() || tabs.opening.is_busy()) => (
+            "Flights are being read or exported".to_owned(),
+            "Wait for the end, then try again.",
+        ),
         None => return true,
     };
     tabs.opening.say(says, More::Nothing);
@@ -241,9 +237,9 @@ pub fn check(tabs: &Rc<Tabs>) {
                 Err(error) => return failed(tabs, &error),
             };
             let says = match check.missing.len() + check.damaged.len() {
-                0 => format!("All the files of {name} are whole"),
-                1 => format!("1 file of {name} is missing or damaged"),
-                files => format!("{files} files of {name} are missing or damaged"),
+                0 => (name, "All its files are whole".to_owned()),
+                1 => (name, "1 file is missing or damaged".to_owned()),
+                files => (name, format!("{files} files are missing or damaged")),
             };
             tabs.upkeep.checked.set(Some((of.clone(), Rc::new(check))));
             // Else it is seen there
@@ -347,18 +343,16 @@ pub fn ask_copy(tabs: &Rc<Tabs>) {
                     Ok(copied) => copied.missing,
                     Err(error) => return failed(tabs, &error),
                 };
-                let says = format!("Copied to {}", to.display());
-                match missing.len() {
-                    0 => tabs.opening.say(says, show(to)),
-                    1 => tabs.opening.say(
-                        format!("{says}, without 1 file missing from the library"),
-                        More::Reasons("Missing from the library", missing),
-                    ),
-                    files => tabs.opening.say(
-                        format!("{says}, without {files} files missing from the library"),
-                        More::Reasons("Missing from the library", missing),
-                    ),
-                }
+                let lacks = match missing.len() {
+                    0 => {
+                        let says = ("Library copied", to.display().to_string());
+                        return tabs.opening.say(says, show(to));
+                    }
+                    1 => "1 file is missing from the library".to_owned(),
+                    files => format!("{files} files are missing from the library"),
+                };
+                let more = More::Reasons("Missing from the library", missing);
+                tabs.opening.say(("Library copied", lacks), more);
             },
         );
     });
@@ -414,7 +408,7 @@ pub fn ask_move(tabs: &Rc<Tabs>) {
                     Ok(library) => {
                         tabs.shelf.moved(&was, &to, library);
                         tabs.libraries.moved(&was, &to);
-                        let says = format!("Moved to {}", to.display());
+                        let says = ("Library moved", to.display().to_string());
                         tabs.opening.say(says, show(to.clone()));
                         libraries::reopen(tabs, &to);
                     }
@@ -460,16 +454,18 @@ pub fn repair(tabs: &Rc<Tabs>) {
             match repaired {
                 Ok(repaired) => {
                     tabs.shelf.moved(&of, &of, repaired.library);
-                    let says = match repaired.added {
-                        0 => "The library is repaired".to_owned(),
-                        1 => "The library is repaired. 1 flight came back from its log, without a \
-                          name, tags nor notes"
-                            .to_owned(),
-                        added => format!(
-                            "The library is repaired. {} came back from their logs, without names, \
-                         tags nor notes",
-                            count(added)
-                        ),
+                    let says: Says = match repaired.added {
+                        0 => "Library repaired".into(),
+                        1 => {
+                            let back = "1 flight came back from its log, without a name, tags nor \
+                                        notes";
+                            ("Library repaired", back).into()
+                        }
+                        added => {
+                            let back = "came back from their logs, without names, tags nor notes";
+                            let back = format!("{} {back}", count(added));
+                            ("Library repaired", back).into()
+                        }
                     };
                     let left = repaired.left.into_iter();
                     let left = left.map(|(path, error)| (path, Err::<(), _>(error)));
