@@ -2030,8 +2030,8 @@ mod tests {
         app.right_click(&format!("id:list >> label:{name}"))
             .unwrap();
         app.press("label:Date").unwrap();
-        app.press("label:The month before").unwrap();
-        app.press("label:May 7, 2019").unwrap();
+        app.press("label:Before").unwrap();
+        app.press("label:2019-05-07").unwrap();
         app.press("label:Save").unwrap();
         app.wait_for("id:info >> 2019-05-07 16:03").unwrap();
         app.press("label:Set the date").unwrap();

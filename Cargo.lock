@@ -1851,6 +1851,7 @@ dependencies = [
 name = "dronerefly-nsh"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "dronerefly-flight-display",
  "dronerefly-flight-log",
  "dronerefly-flight-map",
