@@ -5,7 +5,6 @@ use std::rc::Rc;
 use dronerefly_flight_display::chart::LineColor;
 use dronerefly_flight_display::chart::{Pen, Trace, line_value, traces, two_packs, value_text};
 use dronerefly_flight_display::format::{clock, minutes, number};
-use dronerefly_flight_display::window::decimals_for;
 use dronerefly_flight_display::{Chart, ChartOptions, Tone};
 use dronerefly_model::{Channel, Quantity};
 use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
@@ -161,6 +160,18 @@ pub fn round(low: f64, high: f64, most: f64) -> Vec<f64> {
     (first..=last).map(|i| i as f64 * step).collect()
 }
 
+/// The decimals that tell round values apart
+pub fn decimals_of(values: &[f64]) -> usize {
+    match values {
+        [first, second, ..] => (-(second - first).log10() - 1e-9).ceil().clamp(0.0, 4.0) as usize,
+        // Alone, it may be of any step
+        [only] => (0..4)
+            .find(|by| (only * 10f64.powi(*by)).fract() == 0.0)
+            .unwrap_or(4) as usize,
+        [] => 0,
+    }
+}
+
 /// The lines, over their grid and their zones
 fn lines(of: &Drawn, w: f32, h: f32, foot: f32, times: bool) -> Painter {
     let player = &of.player;
@@ -204,7 +215,7 @@ fn lines(of: &Drawn, w: f32, h: f32, foot: f32, times: bool) -> Painter {
         let at = across.x(t);
         p = segment(p, [at, TOP], [at, bottom]);
     }
-    let decimals = decimals_for(high - low);
+    let decimals = decimals_of(&ticks);
     for v in ticks {
         let at = y(v);
         p = segment(p, [across.left, at], [across.right, at]);
@@ -345,5 +356,10 @@ mod tests {
         assert_eq!(round(0.0, 100.0, 5.0), [0.0, 20.0, 40.0, 60.0, 80.0, 100.0]);
         assert_eq!(round(-3.0, 12.0, 3.0), [0.0, 5.0, 10.0]);
         assert!(round(2.0, 2.0, 3.0).is_empty());
+        // Of a flight that stays low, by half a meter
+        assert_eq!(decimals_of(&round(-0.5, 5.4, 14.0)), 1);
+        assert_eq!(decimals_of(&round(0.0, 0.1, 4.0)), 2);
+        assert_eq!(decimals_of(&round(0.0, 10.0, 10.0)), 0);
+        assert_eq!(decimals_of(&[0.5]), 1);
     }
 }
