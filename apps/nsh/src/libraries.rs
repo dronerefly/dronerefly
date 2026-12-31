@@ -474,21 +474,16 @@ pub fn adding(tabs: &Rc<Tabs>) -> Vec<Row> {
         let (new, folder) = (tabs.clone(), tabs.clone());
         rows.extend([
             Row::act(icons::PLUS, "New library", "", move || ask_new(&new, None)),
-            Row::act(icons::FOLDER, "Open a library", "", move || {
+            Row::act(icons::FOLDER, "Open library", "", move || {
                 ask_folder(&folder);
             }),
             Row::Line,
         ]);
     }
     let of = tabs.clone();
-    rows.push(Row::act(
-        icons::CLOUD,
-        "Connect to a server",
-        "",
-        move || {
-            servers::ask(&of);
-        },
-    ));
+    rows.push(Row::act(icons::CLOUD, "Connect to server", "", move || {
+        servers::ask(&of);
+    }));
     rows
 }
 
@@ -528,14 +523,14 @@ pub fn trouble(tabs: &Tabs) -> Option<&'static str> {
         State::Closed(error) => Some(match error {
             // It offers none
             LibraryError::NotFound(_) if tabs.libraries.served => return None,
-            LibraryError::Unavailable(_) if tabs.libraries.is_on_server() => "Not reachable",
+            LibraryError::Unavailable(_) if tabs.libraries.is_on_server() => "Unreachable",
             LibraryError::Unavailable(_) => "Not found",
             LibraryError::SignedOut => "Signed out",
             LibraryError::NoAccess => "No access",
-            LibraryError::InUse(_) => "Open elsewhere",
-            LibraryError::Newer => "Needs an update",
+            LibraryError::InUse(_) => "In use",
+            LibraryError::Newer => "Update required",
             LibraryError::Damaged(_) => "Damaged",
-            _ => "Not open",
+            _ => "Unavailable",
         }),
         State::Open if shelf.away.get().is_some() => Some("Offline"),
         _ => None,
@@ -547,11 +542,11 @@ pub fn ask_where(tabs: &Rc<Tabs>, files: Vec<LogFile>) {
     let name = tabs.shelf.name.get_untracked();
     let why = match untracked(|| tabs.shelf.away.get()).is_some() {
         true => format!("{name} is offline."),
-        false => format!("You can look at the flights of {name}, not add any."),
+        false => format!("You have read-only access to {name}."),
     };
     let title = match files.len() {
-        1 => "Add this log to which library?",
-        _ => "Add these logs to which library?",
+        1 => "Choose a library for this log",
+        _ => "Choose a library for these logs",
     };
     let current = tabs.libraries.current.get_untracked();
     let mut places = tabs.libraries.places.get_untracked();

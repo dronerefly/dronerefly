@@ -22,11 +22,11 @@ pub enum Read {
 }
 
 fn damaged(name: &str) -> String {
-    format!("{name} can't be read: its data is damaged.")
+    format!("Couldn't read {name}: the data is damaged.")
 }
 
 pub fn unknown(name: &str) -> String {
-    format!("{name} is not a flight log DroneRefly reads.")
+    format!("{name} isn't a supported flight log.")
 }
 
 fn told(name: &str, error: Error) -> String {
@@ -100,8 +100,8 @@ mod here {
         let keys = crate::key::provider();
         let fetch = move || pollster::block_on(keys.fetch(&requests));
         let fetched = blocking(fetch).await;
-        let fetched =
-            fetched.map_err(|_| format!("DJI could not be asked for the keys of {name}."))?;
+        let fetched = fetched
+            .map_err(|_| format!("Couldn't get the decryption keys for {name} from DJI."))?;
         fetched.map_err(|error| format!("{name}: {}", Error::from(error).message))
     }
 }
@@ -344,6 +344,6 @@ mod tests {
         let Err(Read::Failed(why)) = flight("notes.md", b"# Notes".to_vec(), None) else {
             panic!("not a log");
         };
-        assert_eq!(why, "notes.md is not a flight log DroneRefly reads.");
+        assert_eq!(why, "notes.md isn't a supported flight log.");
     }
 }

@@ -57,7 +57,7 @@ pub fn overview(tabs: &Rc<Tabs>) -> View {
                 .font_weight(FontWeight::SEMIBOLD),
         )
         .child(dynamic(move || {
-            left_out().map(|all| small(format!("of {all}, with your filters")))
+            left_out().map(|all| small(format!("of {all}, filtered")))
         }))
         .child(view().flex_1())
         .child(
@@ -115,7 +115,7 @@ pub fn overview(tabs: &Rc<Tabs>) -> View {
 fn summed(tabs: &Rc<Tabs>, stats: &Stats) -> View {
     let total = &stats.total;
     if total.flights == 0 {
-        return view().child(small("Nothing to add up with these filters."));
+        return view().child(small("No flights match these filters."));
     }
     let not_read = tabs.shelf.found.with(|found| {
         let not_read = found
@@ -125,10 +125,10 @@ fn summed(tabs: &Rc<Tabs>, stats: &Stats) -> View {
     });
     let flights = match not_read {
         0 => "flights".to_owned(),
-        n => format!("flights, {n} not read"),
+        n => format!("flights, {n} without data"),
     };
     let figures = [
-        ("in the air".to_owned(), time_flown(total.time)),
+        ("flight time".to_owned(), time_flown(total.time)),
         (flights, total.flights.to_string()),
         ("flown".to_owned(), distance(total.distance, units())),
         ("photos".to_owned(), stats.photos.to_string()),

@@ -387,27 +387,27 @@ fn buttons(map: &Rc<Map>) -> View {
         .child(
             single()
                 .child(
-                    button("Closer")
+                    button("Zoom in")
                         .on_click(act(|s| s.zoom(0.6)))
                         .child(sign(icons::PLUS)),
                 )
                 .child(view().h(px(1.0)).bg(ink(0.12)))
                 .child(
-                    button("Farther")
+                    button("Zoom out")
                         .on_click(act(|s| s.zoom(1.0 / 0.6)))
                         .child(sign(icons::MINUS)),
                 ),
         )
         .child(
             single().child(
-                button("Whole flight")
+                button("Fit flight")
                     .on_click(act(Scene::fit))
                     .child(sign(icons::FIT)),
             ),
         )
         .child(
             single().child(
-                button("2D or 3D").on_click(act(Scene::toggle_flat)).child(
+                button("Toggle 3D").on_click(act(Scene::toggle_flat)).child(
                     small(move || SharedString::from(if flat.get() { "3D" } else { "2D" }))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(INK),
@@ -416,7 +416,7 @@ fn buttons(map: &Rc<Map>) -> View {
         )
         .child(
             single().rounded(px(15.0)).child(
-                button("Face the north")
+                button("Reset to north")
                     .on_click(act(Scene::face_north))
                     .child(compass),
             ),

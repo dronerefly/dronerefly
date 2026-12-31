@@ -82,7 +82,7 @@ impl Analyser {
             rows.push(Row::Lead(segments(self.segment)));
         }
         if let Some(back) = maps::first_colors(self, player) {
-            rows.push(Row::act(icons::RESET, "First colors", "", back));
+            rows.push(Row::act(icons::RESET, "Reset colors", "", back));
         }
         if !kind.has_curves() {
             return rows;
@@ -110,12 +110,7 @@ impl Analyser {
         let imported = self.imported;
         if imported.with(|imported| !imported.is_empty()) {
             let clear = move || imported.set(Vec::new());
-            rows.push(Row::act(
-                icons::TRASH,
-                "Clear the imported curves",
-                "",
-                clear,
-            ));
+            rows.push(Row::act(icons::TRASH, "Clear imported curves", "", clear));
         }
         rows
     }
@@ -202,18 +197,18 @@ impl Analyser {
                     let is_full = imported.with_untracked(|all| all.len() + 1 >= CURVES);
                     match Imported::of(&name, &text, density) {
                         _ if is_full => {
-                            wrong.push(format!("{name}: {CURVES} curves at most."));
+                            wrong.push(format!("{name}: you can compare up to {CURVES} curves."));
                         }
                         Some(curve) => imported.update(|all| all.push(curve)),
-                        None => wrong.push(format!("{name} isn't a curve exported from here.")),
+                        None => wrong.push(format!("{name} isn't a curve exported from this app.")),
                     }
                 }
                 match wrong.len() {
                     0 => {}
                     1 => say(failed(wrong.remove(0)), More::Nothing),
                     count => {
-                        let more = More::Reasons("Curves not imported", wrong);
-                        say(failed(format!("{count} files weren't imported")), more);
+                        let more = More::Reasons("Failed files", wrong);
+                        say(failed(format!("Couldn't import {count} files")), more);
                     }
                 }
             })

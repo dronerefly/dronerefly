@@ -54,12 +54,12 @@ fn all() -> [(&'static str, Vec<(&'static str, String)>); 3] {
         (
             "Flights",
             vec![
-                ("Go to a flight or an action", with_main("K")),
+                ("Search flights and actions", with_main("K")),
                 ("Add flights", with_main("O")),
                 ("Export", with_main("E")),
-                ("Open the selected flight", key("Enter")),
+                ("Open selected flight", key("Enter")),
                 ("Select all", with_main("A")),
-                ("Show or hide the list", with_main("B")),
+                ("Show or hide sidebar", with_main("B")),
                 ("Settings", with_main(",")),
                 ("Keyboard shortcuts", with_main("/")),
             ],
@@ -68,20 +68,20 @@ fn all() -> [(&'static str, Vec<(&'static str, String)>); 3] {
             "Playback",
             vec![
                 ("Play or pause", key("Space")),
-                ("10 s back", key("←")),
-                ("10 s on", key("→")),
+                ("Back 10 s", key("←")),
+                ("Forward 10 s", key("→")),
                 ("Previous event", key("Shift ←")),
                 ("Next event", key("Shift →")),
-                ("Small or large timeline", key("T")),
+                ("Expand or collapse timeline", key("T")),
             ],
         ),
         (
             "Views",
             vec![
                 ("Overview", key("0")),
-                ("Views of the flight", key("1 to 9")),
-                ("Leave an enlarged panel", key("Esc")),
-                ("Close the tab", key("W")),
+                ("Switch view", key("1 to 9")),
+                ("Exit enlarged panel", key("Esc")),
+                ("Close tab", key("W")),
             ],
         ),
     ]
@@ -228,17 +228,11 @@ fn views(tabs: &Rc<Tabs>, chosen: Chosen) -> Vec<MenuItem> {
     let is_map = |map: bool| tabs.shown.get().is_none() && on_map == map;
     items.extend([
         MenuItem::separator(),
-        act(tabs, "Totals of the Flights", |tabs| {
-            overview::show(tabs, false)
-        })
-        .checked(is_map(false)),
-        act(tabs, "Map of the Flights", |tabs| {
-            overview::show(tabs, true)
-        })
-        .checked(is_map(true)),
+        act(tabs, "Flight Totals", |tabs| overview::show(tabs, false)).checked(is_map(false)),
+        act(tabs, "Flight Map", |tabs| overview::show(tabs, true)).checked(is_map(true)),
         MenuItem::separator(),
         act(tabs, "Go to…", move |tabs| palette::turn(tabs, chosen)).shortcut("mod+k"),
-        act(tabs, "Flight List", |tabs| tabs.turn_list())
+        act(tabs, "Sidebar", |tabs| tabs.turn_list())
             .shortcut("mod+b")
             .checked(tabs.list.get() && !tabs.is_enlarged()),
         act(tabs, "Small Timeline", move |_| {
@@ -281,8 +275,8 @@ fn playback(tabs: &Rc<Tabs>) -> Vec<MenuItem> {
     vec![
         does(if plays { "Pause" } else { "Play" }, Player::toggle),
         MenuItem::separator(),
-        does("10 s Back", |player| player.skip(-10.0)),
-        does("10 s On", |player| player.skip(10.0)),
+        does("Back 10 s", |player| player.skip(-10.0)),
+        does("Forward 10 s", |player| player.skip(10.0)),
         does("Previous Event", |player| player.step(Direction::Previous)),
         does("Next Event", |player| player.step(Direction::Next)),
         MenuItem::separator(),

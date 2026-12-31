@@ -238,7 +238,7 @@ impl Analyser {
             let done = result.get();
             let done = done.filter(|done| of == Some((done.0.key.kind, done.0.key.channel)));
             let Some(done) = done else {
-                return painted(|w, h| message(w, h, "Working it out…"));
+                return painted(|w, h| message(w, h, "Calculating…"));
             };
             match &done.0.worked {
                 Worked::Nothing(why) => {
@@ -319,7 +319,7 @@ fn filter_named(
 }
 
 fn errors(done: Shared<Done>, player: &Player) -> View {
-    let says = "Mean error in °/s, by the rate asked for".to_owned();
+    let says = "Mean error in °/s, by setpoint rate".to_owned();
     let says = measured(says, &done.0.key, player);
     let pointed = signal(None::<f32>);
     let drawn = painted(move |w, h| {

@@ -357,8 +357,8 @@ pub fn work(
         };
         let maps: Vec<Named> = match pair {
             Some((before, after)) => [
-                ("Before its filters", map(before)),
-                ("After its filters", map(Source::Logged(after))),
+                ("Before filtering", map(before)),
+                ("After filtering", map(Source::Logged(after))),
             ]
             .into_iter()
             .filter_map(|(name, map)| Some((Some(name), map?)))
@@ -373,9 +373,9 @@ pub fn work(
             (true, Versus::Throttle) => {
                 Worked::Nothing("This channel has no throttle beside it, or too few records")
             }
-            (true, Versus::Rpm) => Worked::Nothing(
-                "This log has no motor speed beside this channel: its ESCs don't report it",
-            ),
+            (true, Versus::Rpm) => {
+                Worked::Nothing("This log has no motor speed data for this channel")
+            }
             (true, Versus::Time) => Worked::Nothing("Too few records of this channel"),
         };
     }

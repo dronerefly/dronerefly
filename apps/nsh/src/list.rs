@@ -188,7 +188,7 @@ fn head(tabs: &Rc<Tabs>) -> View {
                 .style_when(is_narrow, |s| s.hidden()),
         )
         .child(view().flex_1())
-        .child(icon_button(icons::SIDE, "Hide the list", move || {
+        .child(icon_button(icons::SIDE, "Hide sidebar", move || {
             listed.set(false);
         }))
 }
@@ -221,7 +221,7 @@ fn search(shelf: &Rc<Shelf>) -> View {
                 .text_color(look::INK),
         )
         .child(
-            icon_button(icons::CLOSE, "Clear the search", move || cleared.find(""))
+            icon_button(icons::CLOSE, "Clear search", move || cleared.find(""))
                 .size(px(24.0))
                 .style_when(move || typed.with(String::is_empty), |s| s.hidden()),
         );
@@ -284,7 +284,7 @@ fn trash_head(shelf: &Rc<Shelf>) -> View {
     let (found, shelf) = (shelf.found, shelf.clone());
     under_search()
         .gap(px(4.0))
-        .child(icon_button(icons::LEFT, "Back to the flights", move || {
+        .child(icon_button(icons::LEFT, "Back to flights", move || {
             shelf.show_trash(false);
         }))
         .child(
@@ -331,9 +331,7 @@ fn foot(tabs: &Rc<Tabs>) -> View {
             let tabs = tabs.clone();
             move || adds(&tabs)
         }))
-        .child(when(only_read, || {
-            small("You can look, not change").px(px(8.0))
-        }))
+        .child(when(only_read, || small("Read-only").px(px(8.0))))
         .child(when(thrown, move || {
             let shelf = shelf.clone();
             view()
@@ -381,7 +379,7 @@ fn adds(tabs: &Rc<Tabs>) -> View {
             Row::act(icons::LOG, "Add files", MOD_O, move || {
                 opening::pick(&files);
             }),
-            Row::act(icons::FOLDER, "Add a folder", "", move || {
+            Row::act(icons::FOLDER, "Add folder", "", move || {
                 crate::folders::add_folder(&folder);
             }),
         ]
@@ -402,10 +400,10 @@ fn nothing(shelf: &Rc<Shelf>) -> View {
         .pt(px(36.0))
         .child(
             text(move || match (trash.get(), narrowed()) {
-                _ if unanswered.get() => "Searching needs the server",
-                (true, _) => "The trash is empty",
-                (_, true) => "Nothing matches",
-                _ => "Your flights will be listed here",
+                _ if unanswered.get() => "Search isn't available offline",
+                (true, _) => "Trash is empty",
+                (_, true) => "No matching flights",
+                _ => "Your flights will appear here",
             })
             .text_center()
             .text_color(look::ink_3()),

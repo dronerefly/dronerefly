@@ -113,7 +113,7 @@ pub fn ask_new(tabs: &Rc<Tabs>, inside: Option<PathBuf>) {
     let Some(inside) = inside.or_else(own_folder) else {
         return tabs
             .opening
-            .fail("This computer has no folder for the app.");
+            .fail("Couldn't find the app data folder on this computer.");
     };
     let (tabs, dialogs) = (tabs.clone(), tabs.dialogs);
     dialogs.show("New library", 460.0, move || {
@@ -152,7 +152,7 @@ pub fn ask_new(tabs: &Rc<Tabs>, inside: Option<PathBuf>) {
         };
         let change = move || {
             drop(spawn(async move {
-                let dialog = file_dialog().title("Where to make the library");
+                let dialog = file_dialog().title("Choose a location for the library");
                 if let Ok(Some(chosen)) = dialog.button_label("Choose").open_folder().await {
                     folder.set(chosen);
                 }
@@ -172,7 +172,7 @@ pub fn ask_new(tabs: &Rc<Tabs>, inside: Option<PathBuf>) {
                     .child(button("Change", false, change)),
             )
             .child(when(taken, || {
-                small("There is already a folder of that name there.").text_color(look::ERROR)
+                small("A folder with this name already exists.").text_color(look::ERROR)
             }))
             .child(
                 view()
@@ -189,7 +189,7 @@ pub fn ask_new(tabs: &Rc<Tabs>, inside: Option<PathBuf>) {
 
 /// Asks for the folder of a library, and shows it
 pub fn ask_folder(tabs: &Rc<Tabs>) {
-    pick_folder(tabs, "Open the folder of a library", |tabs, folder| {
+    pick_folder(tabs, "Open library", |tabs, folder| {
         if tabs.libraries.has(&folder) {
             return switch(tabs, &folder);
         }
@@ -204,12 +204,12 @@ pub fn ask_folder(tabs: &Rc<Tabs>) {
 
 /// Asks where the current library went, when its folder isn't there
 pub fn locate(tabs: &Rc<Tabs>) {
-    pick_folder(tabs, "Where the library is now", |tabs, folder| {
+    pick_folder(tabs, "Locate library", |tabs, folder| {
         if tabs.libraries.has(&folder) {
             return switch(tabs, &folder);
         }
         if !is_library(&folder) {
-            let says = format!("There is no library in {}.", name_of(&folder));
+            let says = format!("No library found in {}.", name_of(&folder));
             return tabs.opening.fail(says);
         }
         let before = tabs.libraries.current.get_untracked();
@@ -237,7 +237,7 @@ fn ask_what(tabs: &Rc<Tabs>, folder: PathBuf) {
         let inside = folder.clone();
         let logs = blocking(move || logs_in(inside)).await.unwrap_or_default();
         let (tabs, dialogs) = (of.clone(), of.dialogs);
-        let title = format!("There is no library in {}", name_of(&folder));
+        let title = format!("No library found in {}", name_of(&folder));
         dialogs.show(title, 440.0, move || {
             let choice = |path: &'static str, name: String, act: Rc<dyn Fn()>| {
                 choice(path, name, move || {
@@ -250,8 +250,8 @@ fn ask_what(tabs: &Rc<Tabs>, folder: PathBuf) {
                 let (into, logs) = (tabs.clone(), logs.clone());
                 let name = tabs.shelf.name.get_untracked();
                 let logs_said = match logs.len() {
-                    1 => "its log".to_owned(),
-                    many => format!("its {many} logs"),
+                    1 => "1 log".to_owned(),
+                    many => format!("{many} logs"),
                 };
                 choices.push(choice(
                     icons::PLUS,
@@ -265,7 +265,7 @@ fn ask_what(tabs: &Rc<Tabs>, folder: PathBuf) {
             let (made, other, inside) = (tabs.clone(), tabs.clone(), folder.clone());
             choices.push(choice(
                 icons::LIBRARY,
-                "Make a library there".to_owned(),
+                "Create a library in this folder".to_owned(),
                 Rc::new(move || ask_new(&made, Some(inside.clone()))),
             ));
             choices.push(choice(
@@ -317,7 +317,7 @@ fn may_be_a_log(name: &str) -> bool {
 pub fn add_folder(tabs: &Rc<Tabs>) {
     let of = tabs.clone();
     tabs.shelf.spawn(async move {
-        let dialog = file_dialog().title("Add a folder").button_label("Add");
+        let dialog = file_dialog().title("Add folder").button_label("Add");
         let folder = match dialog.open_folder().await {
             Ok(Some(folder)) => folder,
             Ok(None) => return,
@@ -326,7 +326,7 @@ pub fn add_folder(tabs: &Rc<Tabs>) {
         let name = name_of(&folder);
         let logs = blocking(move || logs_in(folder)).await.unwrap_or_default();
         match logs.is_empty() {
-            true => of.opening.fail(("No log found", name)),
+            true => of.opening.fail(("No logs found", name)),
             false => opening::open(&of, logs.into_iter().map(LogFile::Path).collect()),
         }
     });
@@ -372,8 +372,8 @@ pub fn erase(tabs: &Rc<Tabs>, path: &Path) {
     }
     if tabs.exporting.is_busy() || tabs.opening.is_busy() || tabs.upkeep.is_busy() {
         let says = (
-            "Something is under way",
-            "Wait for its end, then delete the library.",
+            "Another task is in progress",
+            "Wait for it to finish, then delete the library.",
         );
         return tabs.opening.fail(says);
     }
@@ -390,7 +390,7 @@ pub fn erase(tabs: &Rc<Tabs>, path: &Path) {
                 of.opening.say(says, More::Nothing);
             }
             Err(why) => {
-                let says = (format!("{} isn't deleted", place.name), told(&why));
+                let says = (format!("Couldn't delete {}", place.name), told(&why));
                 of.opening.fail(says);
             }
         }
@@ -401,9 +401,9 @@ pub fn erase(tabs: &Rc<Tabs>, path: &Path) {
 pub fn holds(shelf: &Shelf) -> String {
     let stats = shelf.stats.get();
     match stats.total.flights as usize + shelf.trashed.get() {
-        0 => "It holds no flight. Its folder is".to_owned(),
-        1 => "Its flight and the log of it are".to_owned(),
-        flights => format!("Its {} and their logs are", count(flights)),
+        0 => "The empty library folder will be".to_owned(),
+        1 => "1 flight and the original log will be".to_owned(),
+        flights => format!("{} and the original logs will be", count(flights)),
     }
 }
 

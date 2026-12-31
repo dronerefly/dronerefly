@@ -110,7 +110,7 @@ impl Tabs {
             FlightState::Waiting => return self.open_waiting(entry),
             FlightState::Failed => {
                 let why = entry.row.error.clone();
-                let says = why.unwrap_or(format!("{} can't be read.", entry.title));
+                let says = why.unwrap_or(format!("Couldn't read {}.", entry.title));
                 return self.opening.fail(says);
             }
         }
@@ -165,9 +165,9 @@ impl Tabs {
         };
         let more = match untracked(waiting) {
             _ if cfg!(target_arch = "wasm32") || entry.is_on_server() => More::Nothing,
-            (_, true) => settings("Change the key"),
+            (_, true) => settings("Change key"),
             _ if has_key() => More::Nothing,
-            _ => settings("Add a key"),
+            _ => settings("Add key"),
         };
         let says = why_waiting(entry, &entry.title).tone(Tone::Warning);
         self.opening.say(says, more);
@@ -281,7 +281,7 @@ impl Tabs {
     pub fn rename(self: &Rc<Self>, entry: &Rc<Entry>) {
         let (tabs, of) = (self.clone(), entry.clone());
         self.dialogs
-            .ask_name("Rename the flight", &entry.title, move |name| {
+            .ask_name("Rename flight", &entry.title, move |name| {
                 tabs.name(&of, name);
             });
     }
@@ -336,7 +336,7 @@ impl Tabs {
                 true => {
                     let back = tabs.clone();
                     let undo = Rc::new(move || back.change(&of, Change::Restore));
-                    let says = Says::from(("Moved to the trash", what)).tone(Tone::Gone);
+                    let says = Says::from(("Moved to trash", what)).tone(Tone::Gone);
                     tabs.opening.say(says, More::Act("Undo", undo));
                 }
                 false => {
@@ -354,14 +354,14 @@ impl Tabs {
     /// Erases a flight of the trash for good, once confirmed
     pub fn erase(self: &Rc<Self>, entry: &Rc<Entry>) {
         let (tabs, entry, dialogs) = (self.clone(), entry.clone(), self.dialogs);
-        dialogs.show("Erase this flight?", 420.0, move || {
+        dialogs.show("Delete this flight permanently?", 420.0, move || {
             let (tabs, entry) = (tabs.clone(), entry.clone());
             let from = match entry.is_on_server() {
-                true => "the server, for everyone",
+                true => "the server for everyone",
                 false => "this computer",
             };
             let says = format!(
-                "{} and its log are erased from {from}. This can't be undone.",
+                "{} and the original log will be deleted from {from}. This can't be undone.",
                 entry.title
             );
             view()
@@ -512,8 +512,8 @@ fn has_trouble() -> Option<String> {
 /// Why an encrypted flight isn't read: what DJI said, when there is a key
 pub fn why_waiting(entry: &Entry, name: &str) -> Says {
     let why = match &entry.row.error {
-        _ if entry.is_on_server() => "Its server has no key for it. Whoever runs the server can \
-                                      give it one."
+        _ if entry.is_on_server() => "The server has no DJI key to open this flight. Ask the \
+                                      server administrator to add one."
             .to_owned(),
         Some(error) if has_key() => sentence(&has_trouble().unwrap_or(error.clone())),
         _ => NO_KEYS.to_owned(),
@@ -807,7 +807,7 @@ fn tab_row(tabs: &Rc<Tabs>) -> View {
         .child(when(
             move || !listed.get(),
             move || {
-                let show = icon_button(icons::SIDE, "Show the list", move || listed.set(true));
+                let show = icon_button(icons::SIDE, "Show sidebar", move || listed.set(true));
                 view()
                     .flex_none()
                     .h_full()
@@ -1118,18 +1118,18 @@ pub mod tests {
         app.wait_for("label:Play").unwrap();
 
         // What is open over it is left first, or what is typed in it
-        app.press("label:Add a tag").unwrap();
+        app.press("label:Add tag").unwrap();
         app.wait_for("id:tag").unwrap();
         app.press_key("escape").unwrap();
         app.wait_for_gone("id:tag", WAIT).unwrap();
-        app.press("label:Edit the note").unwrap();
+        app.press("label:Edit note").unwrap();
         app.wait_for("id:note").unwrap();
         app.press_key("escape").unwrap();
         app.wait_for_gone("id:note", WAIT).unwrap();
         app.press_key("mod+/").unwrap();
-        app.wait_for("Leave an enlarged panel").unwrap();
+        app.wait_for("Exit enlarged panel").unwrap();
         app.press_key("escape").unwrap();
-        app.wait_for_gone("Leave an enlarged panel", WAIT).unwrap();
+        app.wait_for_gone("Exit enlarged panel", WAIT).unwrap();
         goes_to(&app, 1440.0);
 
         app.press_key("escape").unwrap();
@@ -1139,7 +1139,7 @@ pub mod tests {
 
         // Its button takes it back too, and so does the key of the list
         enlarge(&mut app);
-        app.press("label:Back to the view").unwrap();
+        app.press("label:Back to view").unwrap();
         app.wait_for("id:tabs").unwrap();
         enlarge(&mut app);
         app.press_key("mod+b").unwrap();
@@ -1176,7 +1176,7 @@ pub mod tests {
             let calls = app.audio_calls().into_iter();
             calls.filter(|call| call.command == "play").count()
         };
-        app.wait_for("id:notice >> nth=1 >> label:Show why")
+        app.wait_for("id:notice >> nth=1 >> label:Show details")
             .unwrap();
         assert_eq!(played(&app), 2);
         // One over the other, then both to be read
@@ -1185,17 +1185,17 @@ pub mod tests {
             stack.bounds.size.height.0
         };
         let piled = height(&app);
-        app.hover("label:Show why").unwrap();
+        app.hover("label:Show details").unwrap();
         assert!(height(&app) > piled + 20.0);
-        app.press("label:Show why").unwrap();
+        app.press("label:Show details").unwrap();
         app.wait_for("id:notice >> text:Example added").unwrap();
-        app.wait_for_gone("label:Show why", WAIT).unwrap();
+        app.wait_for_gone("label:Show details", WAIT).unwrap();
         // Not a sound once they are turned off
         app.press_key("mod+,").unwrap();
-        app.press("label:Sound of the notices").unwrap();
-        app.press("label:Close the settings").unwrap();
+        app.press("label:Notification sounds").unwrap();
+        app.press("label:Close settings").unwrap();
         add(&mut app, &["v11_spark.txt", "v14_mini4pro.txt"]);
-        app.wait_for("text:1 of 2 files not opened").unwrap();
+        app.wait_for("text:1 of 2 files failed").unwrap();
         assert_eq!(played(&app), 2);
     }
 
@@ -1304,7 +1304,7 @@ pub mod tests {
         let mut app = start(Some(data.path()));
         app.wait_for("Replay a flight").unwrap();
         app.press("label:Front Range foothills").unwrap();
-        app.wait_for("label:10 s back").unwrap();
+        app.wait_for("label:Back 10 s").unwrap();
         let pull = |app: &mut Headless, by| {
             let by = point(px(0.0), px(by));
             app.drag("id:timeline-edge", by, DragOptions::default())
@@ -1313,9 +1313,9 @@ pub mod tests {
         // Up, then down a little: it is only less high
         pull(&mut app, -100.0);
         pull(&mut app, 40.0);
-        app.wait_for("label:10 s back").unwrap();
+        app.wait_for("label:Back 10 s").unwrap();
         pull(&mut app, 100.0);
-        app.wait_for_gone("label:10 s back", WAIT).unwrap();
+        app.wait_for_gone("label:Back 10 s", WAIT).unwrap();
         drop(app);
 
         let mut app = start(Some(data.path()));
@@ -1323,9 +1323,9 @@ pub mod tests {
             .unwrap();
         open_row(&mut app, "Front Range foothills");
         app.wait_for("label:Play").unwrap();
-        app.wait_for_gone("label:10 s back", WAIT).unwrap();
+        app.wait_for_gone("label:Back 10 s", WAIT).unwrap();
         pull(&mut app, -60.0);
-        app.wait_for("label:10 s back").unwrap();
+        app.wait_for("label:Back 10 s").unwrap();
     }
 
     #[test]
@@ -1340,12 +1340,12 @@ pub mod tests {
         app.wait_for("Search flights").unwrap();
         pull(&mut app, "id:list-edge", -250.0);
         app.wait_for_gone("Search flights", WAIT).unwrap();
-        app.press("label:Show the list").unwrap();
+        app.press("label:Show sidebar").unwrap();
         app.wait_for("Search flights").unwrap();
-        app.wait_for_gone("label:Show the list", WAIT).unwrap();
-        app.press("label:Hide the list").unwrap();
+        app.wait_for_gone("label:Show sidebar", WAIT).unwrap();
+        app.press("label:Hide sidebar").unwrap();
         app.wait_for_gone("Search flights", WAIT).unwrap();
-        app.wait_for("label:Show the list").unwrap();
+        app.wait_for("label:Show sidebar").unwrap();
     }
 
     #[test]
@@ -1393,11 +1393,10 @@ pub mod tests {
     fn the_panels_of_a_view_ready_move_but_neither_come_nor_go() {
         let mut app = open();
         app.wait_for("Video started").unwrap();
-        app.wait_for_gone("label:Remove from the view", WAIT)
-            .unwrap();
+        app.wait_for_gone("label:Remove from view", WAIT).unwrap();
         app.right_click("id:view >> nth=0").unwrap();
         app.wait_for("label:Duplicate to customize").unwrap();
-        for not in ["Add a panel", "Rename", "Delete", "Reset to the original"] {
+        for not in ["Add panel", "Rename", "Delete", "Reset to the original"] {
             app.wait_for_gone(&format!("label:{not}"), WAIT).unwrap();
         }
         app.press_key("escape").unwrap();
@@ -1415,12 +1414,12 @@ pub mod tests {
         // Its name is asked for in its tab
         app.wait_for("This view is empty.").unwrap();
         app.type_text("id:in-place", "Mine").unwrap();
-        app.press("label:Add a panel").unwrap();
+        app.press("label:Add panel").unwrap();
         app.press("label:Sticks").unwrap();
         app.wait_for("id:remote").unwrap();
         app.wait_for("label:Mine").unwrap();
         app.wait_for_gone("This view is empty.", WAIT).unwrap();
-        app.press("label:Remove from the view").unwrap();
+        app.press("label:Remove from view").unwrap();
         app.wait_for("This view is empty.").unwrap();
         app.right_click("label:Mine").unwrap();
         app.press("label:Delete").unwrap();
@@ -1470,7 +1469,7 @@ pub mod tests {
         app.type_text("id:in-place", "Mine").unwrap();
         app.press_key("enter").unwrap();
         app.wait_for("label:Mine").unwrap();
-        app.press("id:map >> label:Remove from the view").unwrap();
+        app.press("id:map >> label:Remove from view").unwrap();
         drop(app);
 
         let mut app = start(Some(data.path()));
@@ -1492,7 +1491,7 @@ pub mod tests {
         app.press("label:New view").unwrap();
         app.type_text("id:in-place", "Mine").unwrap();
         app.press_key("enter").unwrap();
-        app.press("label:Add a panel").unwrap();
+        app.press("label:Add panel").unwrap();
         app.press("label:Gimbal").unwrap();
         app.wait_for_gone("This view is empty.", WAIT).unwrap();
         // One that knows nothing of the gimbal
@@ -1561,9 +1560,9 @@ pub mod tests {
             &mut app,
             &["v8_phantom3.txt", "README.md", "v11_mavic2.txt"],
         );
-        app.wait_for("1 of 3 files not opened").unwrap();
-        app.press("label:Show why").unwrap();
-        app.wait_for("README.md is not a flight log DroneRefly reads.")
+        app.wait_for("1 of 3 files failed").unwrap();
+        app.press("label:Show details").unwrap();
+        app.wait_for("README.md isn't a supported flight log.")
             .unwrap();
         app.wait_for("2 flights").unwrap();
     }
@@ -1589,12 +1588,12 @@ pub mod tests {
         app.press("label:Filter").unwrap();
         app.press("id:filters >> label:Red").unwrap();
         app.wait_for("1 of 2 flights").unwrap();
-        app.wait_for("of 2, with your filters").unwrap();
+        app.wait_for("of 2, filtered").unwrap();
         app.wait_for_gone("id:list >> label:Humacao, PR", WAIT)
             .unwrap();
         // Both at once leave none
         app.press("id:filters >> label:7 days").unwrap();
-        app.wait_for("Nothing matches").unwrap();
+        app.wait_for("No matching flights").unwrap();
         app.press("id:filters >> label:Clear all").unwrap();
         app.wait_for("id:list >> label:Humacao, PR").unwrap();
         app.wait_for_gone("id:chips", WAIT).unwrap();
@@ -1622,7 +1621,7 @@ pub mod tests {
         app.wait_for("Replay a flight").unwrap();
         app.on_open_dialog(vec![folder.path().to_owned()]).unwrap();
         app.press("label:Add flights").unwrap();
-        app.press("label:Add a folder").unwrap();
+        app.press("label:Add folder").unwrap();
         app.wait_for("2 flights added").unwrap();
     }
 
@@ -1656,19 +1655,19 @@ pub mod tests {
         app.wait_for("id:list >> label:v11_spark again").unwrap();
 
         app.long_press("id:list >> label:v11_spark again").unwrap();
-        app.press("label:Move to the trash").unwrap();
+        app.press("label:Move to trash").unwrap();
         // Its tab goes with it
         app.wait_for("Replay a flight").unwrap();
         app.press("label:Undo").unwrap();
         app.wait_for("id:list >> label:v11_spark again").unwrap();
 
         app.long_press("id:list >> label:v11_spark again").unwrap();
-        app.press("label:Move to the trash").unwrap();
+        app.press("label:Move to trash").unwrap();
         app.wait_for("Replay a flight").unwrap();
         app.press("label:Trash, 1").unwrap();
         app.wait_for("Trash, 1 flight").unwrap();
         app.press("id:list >> label:v11_spark again").unwrap();
-        app.press("label:Erase for good").unwrap();
+        app.press("label:Delete permanently").unwrap();
         app.press("label:Erase").unwrap();
         app.wait_for("Trash, 0 flights").unwrap();
     }
@@ -1681,7 +1680,7 @@ pub mod tests {
         let mut second = start(Some(data.path()));
         second.wait_for("label:Try again").unwrap();
         // It is this computer: there is nothing to take
-        second.wait_for_gone("label:Open it here", WAIT).unwrap();
+        second.wait_for_gone("label:Open here", WAIT).unwrap();
         drop(first);
         second.press("label:Try again").unwrap();
         second.wait_for("Replay a flight").unwrap();
@@ -1703,12 +1702,12 @@ pub mod tests {
         app.wait_for("Replay a flight").unwrap();
         add(&mut app, &["v11_spark.txt", "v11_mavic2.txt"]);
         app.press("id:tab-overview").unwrap();
-        app.wait_for("in the air").unwrap();
+        app.wait_for("flight time").unwrap();
         app.press("id:overview >> label:Map").unwrap();
         app.wait_for("id:atlas").unwrap();
-        app.wait_for("label:All the flights").unwrap();
+        app.wait_for("label:Fit all flights").unwrap();
         app.type_text("id:search", "spark").unwrap();
-        app.wait_for("of 2, with your filters").unwrap();
+        app.wait_for("of 2, filtered").unwrap();
         // Alone in the middle of the map, two presses open it
         for _ in 0..2 {
             let by = point(px(1.0), px(1.0));
@@ -1723,7 +1722,7 @@ pub mod tests {
         app.wait_for("id:atlas").unwrap();
         app.press("id:overview >> label:Totals").unwrap();
         app.wait_for_gone("id:atlas", WAIT).unwrap();
-        app.wait_for("in the air").unwrap();
+        app.wait_for("flight time").unwrap();
     }
 
     #[test]
@@ -1734,21 +1733,21 @@ pub mod tests {
         app.wait_for("text:2 flights added").unwrap();
         app.press("id:tab-overview").unwrap();
         app.press("id:overview >> label:Map").unwrap();
-        app.wait_for("label:All the flights").unwrap();
+        app.wait_for("label:Fit all flights").unwrap();
         app.wait_for_gone("Show only this flight", WAIT).unwrap();
         // One flight comes to the middle, and the other goes out of the view
         let by = point(px(500.0), px(300.0));
         app.drag("id:land", by, DragOptions::default()).unwrap();
         app.wait_for("Show only this flight").unwrap();
         app.press("label:Show only this flight").unwrap();
-        app.wait_for("of 2, with your filters").unwrap();
+        app.wait_for("of 2, filtered").unwrap();
         app.wait_for_gone("id:list >> label:v11_spark", WAIT)
             .unwrap();
         listed(&mut app, &["v11_mavic2enterprise"]);
         app.wait_for_gone("Show only this flight", WAIT).unwrap();
         // The totals are of those too
         app.press("id:overview >> label:Totals").unwrap();
-        app.wait_for("in the air").unwrap();
+        app.wait_for("flight time").unwrap();
         app.press("label:Remove the filter In this area").unwrap();
         listed(&mut app, &["v11_spark", "v11_mavic2enterprise"]);
     }
@@ -1762,20 +1761,19 @@ pub mod tests {
         app.wait_for("id:list >> label:v14_mini4pro").unwrap();
         app.press("id:tab-overview").unwrap();
         app.press("id:overview >> label:Map").unwrap();
-        app.press("label:List the 1 flight without a position")
-            .unwrap();
+        app.press("label:Show 1 flight without position").unwrap();
         app.wait_for_gone("id:list >> label:v11_spark", WAIT)
             .unwrap();
         listed(&mut app, &["v14_mini4pro"]);
-        app.press("label:Remove the filter Without a position")
+        app.press("label:Remove the filter Without position")
             .unwrap();
         listed(&mut app, &["v11_spark", "v14_mini4pro"]);
         // From the panel too, by its date
         app.press("label:Filter").unwrap();
-        app.press("id:filters >> label:Without a date").unwrap();
+        app.press("id:filters >> label:Without date").unwrap();
         app.wait_for_gone("id:list >> label:v11_spark", WAIT)
             .unwrap();
-        app.press("id:filters >> label:Without a date").unwrap();
+        app.press("id:filters >> label:Without date").unwrap();
         app.press_key("escape").unwrap();
         // Called by its file, it is found by it
         app.type_text("id:search", "v14").unwrap();
@@ -1793,7 +1791,7 @@ pub mod tests {
         app.press("id:tab-overview").unwrap();
         app.press("id:overview >> label:Map").unwrap();
         app.type_text("id:search", "spark").unwrap();
-        app.wait_for("of 2, with your filters").unwrap();
+        app.wait_for("of 2, filtered").unwrap();
         let press = |app: &mut Headless| {
             let by = point(px(1.0), px(1.0));
             app.drag("id:land", by, DragOptions::default()).unwrap();
@@ -1820,7 +1818,7 @@ pub mod tests {
         app.press("label:Settings").unwrap();
         app.press("label:km/h").unwrap();
         app.press("label:Feet").unwrap();
-        app.press("label:Close the settings").unwrap();
+        app.press("label:Close settings").unwrap();
         app.wait_for("74.1 km/h").unwrap();
         app.wait_for("139 ft").unwrap();
         drop(app);
@@ -1842,13 +1840,13 @@ pub mod tests {
         let mut app = start(Some(data.path()));
         app.wait_for("Replay a flight").unwrap();
         settings_of(&mut app, "DJI key");
-        app.wait_for("The App Key can't be read").unwrap();
+        app.wait_for("Couldn't read the App Key").unwrap();
         app.wait_for("id:app-key").unwrap();
         std::fs::remove_dir(&kept).unwrap();
         std::fs::write(&kept, "abcdefghijklmnop").unwrap();
         app.press("label:Try again").unwrap();
         app.wait_for("App Key saved").unwrap();
-        app.wait_for_gone("The App Key can't be read", WAIT)
+        app.wait_for_gone("Couldn't read the App Key", WAIT)
             .unwrap();
     }
 
@@ -1860,18 +1858,18 @@ pub mod tests {
         settings_of(&mut app, "Map");
         app.type_text("id:mapbox-token", "sk.secret").unwrap();
         app.press("label:Save").unwrap();
-        app.wait_for("This is a secret token. Use the public one, which starts with pk.")
+        app.wait_for("This is a secret token. Use a public token, which starts with pk.")
             .unwrap();
         app.clear("id:mapbox-token").unwrap();
         app.type_text("id:mapbox-token", "pk.bad").unwrap();
         app.press("label:Save").unwrap();
-        app.wait_for("Mapbox refuses this token. Copy it again from your account.")
+        app.wait_for("Mapbox rejected this token. Check it in your Mapbox account.")
             .unwrap();
         app.clear("id:mapbox-token").unwrap();
         app.type_text("id:mapbox-token", " pk.good ").unwrap();
         app.press("label:Save").unwrap();
         app.wait_for("Token saved").unwrap();
-        app.press("label:Satellite pictures").unwrap();
+        app.press("label:Satellite imagery").unwrap();
         drop(app);
 
         let mut app = start(Some(data.path()));
@@ -1888,9 +1886,9 @@ pub mod tests {
         let mut app = start(Some(data.path()));
         app.wait_for("Replay a flight").unwrap();
         add(&mut app, &["v14_mini4pro.txt"]);
-        app.wait_for("label:Add a key").unwrap();
-        app.press("label:Add a key").unwrap();
-        app.wait_for("1 flight waits for a key").unwrap();
+        app.wait_for("label:Add key").unwrap();
+        app.press("label:Add key").unwrap();
+        app.wait_for("1 flight waiting for a key").unwrap();
         app.type_text("id:app-key", "wrong").unwrap();
         app.press("label:Save").unwrap();
         app.wait_for(crate::key::REFUSED).unwrap();
@@ -1898,7 +1896,7 @@ pub mod tests {
         app.type_text("id:app-key", "abcdefghijklmnop").unwrap();
         app.press("label:Save").unwrap();
         // The window closes while DJI is asked
-        app.press("label:Close the settings").unwrap();
+        app.press("label:Close settings").unwrap();
         app.press("label:Library").unwrap();
         app.press("label:Settings").unwrap();
         app.press("label:DJI key").unwrap();
@@ -1906,12 +1904,11 @@ pub mod tests {
         drop(app);
 
         let mut app = start(Some(data.path()));
-        app.wait_for("DJI gave no key for it").unwrap();
+        app.wait_for("DJI returned no key").unwrap();
         app.press("label:Library").unwrap();
         app.press("label:Settings").unwrap();
         app.press("label:DJI key").unwrap();
-        app.wait_for("Kept in a file, as this is a debug build.")
-            .unwrap();
+        app.wait_for("Stored in a file (debug build).").unwrap();
         app.press("label:Remove").unwrap();
         app.wait_for("label:Open DJI Developer").unwrap();
     }
@@ -1919,9 +1916,9 @@ pub mod tests {
     #[test]
     fn a_flight_tells_what_its_key_became() {
         for (key, told, act) in [
-            ("wrong", "DJI refused the key", Some("label:Change the key")),
-            ("offline", "DJI can't be reached", None),
-            ("abcdefghijklmnop", "DJI gave no key for it", None),
+            ("wrong", "DJI rejected the key", Some("label:Change key")),
+            ("offline", "Couldn't reach DJI", None),
+            ("abcdefghijklmnop", "DJI returned no key", None),
         ] {
             let data = tempfile::tempdir().unwrap();
             // Taken by DJI once, and not any more
@@ -1935,7 +1932,7 @@ pub mod tests {
             };
             app.wait_for(act).unwrap();
             app.press(act).unwrap();
-            app.wait_for("DJI refuses this key. Remove it, then save another.")
+            app.wait_for("DJI rejected this key. Remove it and enter another one.")
                 .unwrap();
             // Without it, the flight needs one again
             app.press("label:Remove").unwrap();
@@ -1953,13 +1950,13 @@ pub mod tests {
         app.wait_for("id:list >> label:v11_mavic2").unwrap();
         open_row(&mut app, "v11_spark");
         card(&mut app);
-        app.press("label:Add a tag").unwrap();
+        app.press("label:Add tag").unwrap();
         app.type_text("label:Find or create a tag", "sea").unwrap();
         app.press("label:Create sea").unwrap();
         app.wait_for("label:Remove sea").unwrap();
         app.press_key("escape").unwrap();
         app.wait_for_gone("id:tag", WAIT).unwrap();
-        app.press("label:Edit the note").unwrap();
+        app.press("label:Edit note").unwrap();
         app.type_text("id:note", "Windy over the bay").unwrap();
         // Before it was kept, another one is shown
         open_row(&mut app, "v11_mavic2");
@@ -2133,8 +2130,8 @@ pub mod tests {
         app.press("id:list >> label:Humacao, PR").unwrap();
         app.hold_keys("shift", false).unwrap();
         app.right_click("id:list >> label:v11_mavic2").unwrap();
-        app.press("label:Move to the trash").unwrap();
-        app.wait_for("Moved to the trash").unwrap();
+        app.press("label:Move to trash").unwrap();
+        app.wait_for("Moved to trash").unwrap();
         app.wait_for("label:Trash, 3").unwrap();
         app.press("label:Undo").unwrap();
         app.wait_for("id:list >> label:v11_spark").unwrap();
@@ -2184,7 +2181,7 @@ pub mod tests {
         app.wait_for("2 flights added").unwrap();
         app.press("id:tab-overview").unwrap();
         app.type_text("id:search", "spark").unwrap();
-        app.wait_for("of 2, with your filters").unwrap();
+        app.wait_for("of 2, filtered").unwrap();
         for (what, name, place) in [
             ("label:Rename this aircraft", "Old one", "id:aircraft"),
             ("label:Rename this battery", "Third", "id:batteries"),
@@ -2198,11 +2195,11 @@ pub mod tests {
         // The battery tells what it flew on
         app.wait_for("id:batteries >> text:Old one").unwrap();
         app.wait_for("id:months >> label:Hours").unwrap();
-        app.press("label:Clear the search").unwrap();
-        app.wait_for_gone("of 2, with your filters", WAIT).unwrap();
+        app.press("label:Clear search").unwrap();
+        app.wait_for_gone("of 2, filtered", WAIT).unwrap();
         // Its name lists its flights alone, then all of them again
         app.press("id:aircraft >> text:Old one").unwrap();
-        app.wait_for("of 2, with your filters").unwrap();
+        app.wait_for("of 2, filtered").unwrap();
         listed(&mut app, &["v11_spark"]);
         app.press("id:aircraft >> text:Old one").unwrap();
         listed(&mut app, &["v11_spark", "v11_mavic2"]);
@@ -2220,7 +2217,7 @@ pub mod tests {
         let to_the_end = point(px(2000.0), px(0.0));
         app.drag("id:history", to_the_end, DragOptions::default())
             .unwrap();
-        app.wait_for("of 2, with your filters").unwrap();
+        app.wait_for("of 2, filtered").unwrap();
         listed(&mut app, &["v11_mavic2"]);
         app.wait_for("id:chips").unwrap();
         app.press("label:Remove the filter 15 Oct 2018 to 3 Mar 2019")
@@ -2380,7 +2377,7 @@ pub mod tests {
         app.press_key("space").unwrap();
         // The usual ones again
         app.press("id:frames >> label:Columns").unwrap();
-        app.press("The usual columns").unwrap();
+        app.press("Default columns").unwrap();
         app.settle();
         assert!((left(&app, "Height (m)") - height).abs() < 2.0);
     }
@@ -2498,7 +2495,7 @@ pub mod tests {
         let mut app = open();
         app.wait_for("label:Play").unwrap();
         for (clicked, then) in [
-            ("label:2D or 3D", "label:Pause"),
+            ("label:Toggle 3D", "label:Pause"),
             ("label:Piloting", "label:Play"),
             ("label:Play", "label:Play"),
         ] {
@@ -2515,7 +2512,7 @@ pub mod tests {
     #[test]
     fn the_map_still_draws_once_its_camera_changed_on_the_way() {
         let mut app = open();
-        app.wait_for("label:2D or 3D >> 2D").unwrap();
+        app.wait_for("label:Toggle 3D >> 2D").unwrap();
         app.press("label:Display").unwrap();
         for camera in ["Follow", "Free", "Follow", "Free"] {
             app.press(&format!("id:display >> label:{camera}")).unwrap();
@@ -2523,8 +2520,8 @@ pub mod tests {
         app.press_key("escape").unwrap();
         app.wait_for_gone("id:display", WAIT).unwrap();
         // Its button says what a frame of the map told
-        app.press("label:2D or 3D").unwrap();
-        app.wait_for("label:2D or 3D >> 3D").unwrap();
+        app.press("label:Toggle 3D").unwrap();
+        app.wait_for("label:Toggle 3D >> 3D").unwrap();
         // The view comes out of the aircraft's place tilted
         app.press("label:Display").unwrap();
         for camera in ["FPV", "Pilot", "FPV", "Free"] {
@@ -2532,16 +2529,16 @@ pub mod tests {
         }
         app.press_key("escape").unwrap();
         app.wait_for_gone("id:display", WAIT).unwrap();
-        app.wait_for("label:2D or 3D >> 2D").unwrap();
-        app.press("label:2D or 3D").unwrap();
-        app.wait_for("label:2D or 3D >> 3D").unwrap();
+        app.wait_for("label:Toggle 3D >> 2D").unwrap();
+        app.press("label:Toggle 3D").unwrap();
+        app.wait_for("label:Toggle 3D >> 3D").unwrap();
     }
 
     #[test]
     fn the_map_of_each_view_has_a_display_and_a_camera_of_its_own() {
         let mut app = open();
         // The whole flight is in 3D, the others in 2D until told otherwise
-        app.wait_for("label:2D or 3D >> 2D").unwrap();
+        app.wait_for("label:Toggle 3D >> 2D").unwrap();
         app.press("label:Display").unwrap();
         app.wait_for("id:display >> text:Speed").unwrap();
         app.press("id:display >> label:Figures").unwrap();
@@ -2552,19 +2549,19 @@ pub mod tests {
         app.press_key("escape").unwrap();
 
         app.press("label:Path").unwrap();
-        app.wait_for("label:2D or 3D >> 3D").unwrap();
+        app.wait_for("label:Toggle 3D >> 3D").unwrap();
         app.press("label:Display").unwrap();
         app.wait_for("id:display >> text:Height").unwrap();
         app.wait_for("id:display >> 6 shown").unwrap();
         app.press_key("escape").unwrap();
         app.press("label:Sensors").unwrap();
-        app.press("label:2D or 3D").unwrap();
-        app.wait_for("label:2D or 3D >> 2D").unwrap();
+        app.press("label:Toggle 3D").unwrap();
+        app.wait_for("label:Toggle 3D >> 2D").unwrap();
         app.press("label:Path").unwrap();
-        app.wait_for("label:2D or 3D >> 3D").unwrap();
+        app.wait_for("label:Toggle 3D >> 3D").unwrap();
 
         app.press("label:Flight").unwrap();
-        app.wait_for("label:2D or 3D >> 2D").unwrap();
+        app.wait_for("label:Toggle 3D >> 2D").unwrap();
         app.press("label:Display").unwrap();
         app.wait_for("id:display >> 5 shown").unwrap();
     }
@@ -2575,7 +2572,7 @@ pub mod tests {
         add(&mut app, &["v11_spark.txt"]);
         app.wait_for("id:list >> label:v11_spark").unwrap();
         card(&mut app);
-        app.press("label:Add a tag").unwrap();
+        app.press("label:Add tag").unwrap();
         app.wait_for("id:tag").unwrap();
         // The field keeps the keyboard
         for (typed, tag) in [("sea", "sea"), ("wind", "wind"), ("SEA", "sea")] {
@@ -2635,7 +2632,7 @@ pub mod tests {
         app.wait_for("Replay a flight").unwrap();
         let logs = ["v11_spark.txt", "v11_mavic2.txt", "v14_mini4pro.txt"];
         add(&mut app, &logs);
-        app.wait_for("1 of 3 files not opened").unwrap();
+        app.wait_for("1 of 3 files failed").unwrap();
         listed(&mut app, &["v11_spark", "v11_mavic2", "v14_mini4pro"]);
         // From the first to the last
         app.press("id:list >> label:v14_mini4pro").unwrap();
@@ -2647,7 +2644,7 @@ pub mod tests {
         app.wait_for("Export 3 flights").unwrap();
         app.on_open_dialog(vec![out.path().to_owned()]).unwrap();
         app.press("label:GPX").unwrap();
-        app.wait_for("1 could not be exported").unwrap();
+        app.wait_for("1 failed").unwrap();
         let read = |name: &str| std::fs::read_to_string(out.path().join(name)).unwrap();
         // What was there stays
         assert_eq!(read("v11_spark.gpx"), "mine");
@@ -2741,7 +2738,7 @@ pub mod tests {
             .unwrap();
         app.press("label:Add flights").unwrap();
         app.press("label:Add files").unwrap();
-        app.wait_for("1 of 3 files not opened").unwrap();
+        app.wait_for("1 of 3 files failed").unwrap();
         app.wait_for("text:No date").unwrap();
 
         // In the details, by hand
@@ -2751,7 +2748,7 @@ pub mod tests {
         app.press("label:Set the date").unwrap();
         app.type_text("id:date", "yesterday").unwrap();
         app.press("label:Save").unwrap();
-        app.wait_for("text:A past date, as 2024-04-13 16:03 or 2024-04-13")
+        app.wait_for("text:Enter a past date, such as 2024-04-13 16:03 or 2024-04-13")
             .unwrap();
         app.press_key("escape").unwrap();
         app.wait_for_gone("id:dating", WAIT).unwrap();
@@ -2772,7 +2769,7 @@ pub mod tests {
         app.wait_for("id:info >> 2019-05-07 16:03").unwrap();
         app.press("label:Set the date").unwrap();
         app.press("label:Remove").unwrap();
-        app.wait_for("id:info >> Add a date").unwrap();
+        app.wait_for("id:info >> Add date").unwrap();
 
         // The log of one tells it, and the other may once it has its key
         for name in ["v11_spark", "v14_mini4pro"] {
@@ -2795,7 +2792,7 @@ pub mod tests {
         app.wait_for("id:list >> label:v11_mavic2").unwrap();
         open_row(&mut app, "v11_spark");
         card(&mut app);
-        app.press("label:Edit the note").unwrap();
+        app.press("label:Edit note").unwrap();
         app.type_text("id:note", "Windy").unwrap();
         // Before it is kept, the same flight is in another library
         new_library(&mut app, "Work");
@@ -2825,27 +2822,28 @@ pub mod tests {
         app.wait_for("Replay a flight").unwrap();
         app.on_open_dialog(vec![logs.clone()]).unwrap();
         app.press("label:Library").unwrap();
-        app.press("label:Open a library").unwrap();
-        app.wait_for("There is no library in Logs").unwrap();
-        app.press("label:Add its log to My flights").unwrap();
+        app.press("label:Open library").unwrap();
+        app.wait_for("No library found in Logs").unwrap();
+        app.press("label:Add 1 log to My flights").unwrap();
         app.wait_for("Flight states").unwrap();
         // One is made there, then found again
         app.press("label:Library").unwrap();
-        app.press("label:Open a library").unwrap();
-        app.wait_for("label:Make a library there").unwrap();
-        app.press("label:Make a library there").unwrap();
+        app.press("label:Open library").unwrap();
+        app.wait_for("label:Create a library in this folder")
+            .unwrap();
+        app.press("label:Create a library in this folder").unwrap();
         app.type_text("id:new-library", "Club").unwrap();
         app.press("label:Create").unwrap();
         app.wait_for("Replay a flight").unwrap();
         library_page(&mut app, "Club");
         app.press("label:Unlink").unwrap();
         app.press("label:Unlink").unwrap();
-        app.press("label:Close the settings").unwrap();
+        app.press("label:Close settings").unwrap();
         app.wait_for("Library unlinked").unwrap();
         app.wait_for("id:list >> label:a").unwrap();
         app.on_open_dialog(vec![logs.join("Club")]).unwrap();
         app.press("label:Library").unwrap();
-        app.press("label:Open a library").unwrap();
+        app.press("label:Open library").unwrap();
         app.wait_for("Replay a flight").unwrap();
         app.wait_for("text:Club").unwrap();
     }
@@ -2856,8 +2854,8 @@ pub mod tests {
         let mut app = start(Some(data.path()));
         app.wait_for("Replay a flight").unwrap();
         library_page(&mut app, "My flights");
-        app.wait_for("The only library can't be removed").unwrap();
-        app.press("label:Close the settings").unwrap();
+        app.wait_for("You can't remove your only library").unwrap();
+        app.press("label:Close settings").unwrap();
         new_library(&mut app, "Work");
         add(&mut app, &["v11_spark.txt"]);
         app.wait_for("Flight states").unwrap();
@@ -2866,8 +2864,8 @@ pub mod tests {
         app.press("label:Unlink").unwrap();
         // Back to those left
         app.press("role:dialog >> label:My flights").unwrap();
-        app.wait_for("The only library can't be removed").unwrap();
-        app.press("label:Close the settings").unwrap();
+        app.wait_for("You can't remove your only library").unwrap();
+        app.press("label:Close settings").unwrap();
         // Its flight closed with it
         app.wait_for("Replay a flight").unwrap();
         app.press("label:Undo").unwrap();
@@ -2879,10 +2877,10 @@ pub mod tests {
         library_page(&mut app, "Work");
         app.press("label:Delete").unwrap();
         app.wait_for(
-            "Its flight and the log of it are erased from the disk. This can't be undone.",
+            "1 flight and the original log will be permanently deleted. This can't be undone.",
         )
         .unwrap();
-        app.press("label:Delete for good").unwrap();
+        app.press("label:Delete permanently").unwrap();
         app.wait_for("Library deleted").unwrap();
         assert!(!folder.exists());
         app.wait_for("Replay a flight").unwrap();
@@ -2901,7 +2899,7 @@ pub mod tests {
         let away = data.path().join("Away");
         std::fs::rename(&folder, &away).unwrap();
         let mut app = start(Some(data.path()));
-        app.wait_for("Work can't be found").unwrap();
+        app.wait_for("Couldn't find Work").unwrap();
         // Nothing is made in its place
         assert!(!folder.exists());
         std::fs::rename(&away, &folder).unwrap();
@@ -2911,8 +2909,8 @@ pub mod tests {
         std::fs::rename(&folder, &away).unwrap();
         let mut app = start(Some(data.path()));
         app.on_open_dialog(vec![away]).unwrap();
-        app.wait_for("Work can't be found").unwrap();
-        app.press("label:Locate the folder").unwrap();
+        app.wait_for("Couldn't find Work").unwrap();
+        app.press("label:Locate folder").unwrap();
         app.wait_for("id:list >> label:v11_spark").unwrap();
     }
 
@@ -2925,7 +2923,7 @@ pub mod tests {
         app.wait_for("Flight states").unwrap();
         library_page(&mut app, "My flights");
         app.press("label:Check").unwrap();
-        app.wait_for("All the files are there, and whole.").unwrap();
+        app.wait_for("No problems found.").unwrap();
         app.on_open_dialog(vec![disk.path().to_owned()]).unwrap();
         app.press("label:Save a copy").unwrap();
         let copy = disk.path().join("My flights");
@@ -2965,7 +2963,7 @@ pub mod tests {
         app.press("label:Save a copy").unwrap();
         app.wait_for("label:Stop").unwrap();
         app.press("label:Stop").unwrap();
-        app.wait_for("Nothing is kept of it").unwrap();
+        app.wait_for("The partial copy was deleted").unwrap();
         assert!(!disk.path().join("My flights").exists());
         app.wait_for("label:Save a copy").unwrap();
     }
@@ -2994,15 +2992,15 @@ pub mod tests {
         library_page(&mut app, "My flights");
         app.press("label:Check").unwrap();
         app.wait_for("1 file is missing").unwrap();
-        app.wait_for("1 file of its folder is no flight of the library.")
+        app.wait_for("1 file in the folder isn't in the library.")
             .unwrap();
-        app.press("label:Add them").unwrap();
+        app.press("label:Add").unwrap();
         app.wait_for("1 flight added").unwrap();
-        app.press("label:Close the settings").unwrap();
+        app.press("label:Close settings").unwrap();
         add(&mut app, &["v11_spark.txt"]);
         library_page(&mut app, "My flights");
         app.press("label:Check").unwrap();
-        app.wait_for("All the files are there, and whole.").unwrap();
+        app.wait_for("No problems found.").unwrap();
     }
 
     #[test]
@@ -3018,7 +3016,7 @@ pub mod tests {
         let mut app = start(Some(data.path()));
         app.wait_for("The database of My flights is damaged")
             .unwrap();
-        app.press("label:Repair the library").unwrap();
+        app.press("label:Repair library").unwrap();
         app.wait_for("id:list >> label:v11_spark").unwrap();
         app.wait_for("id:list >> label:v11_mavic2").unwrap();
         let kept = std::fs::read_dir(&folder).unwrap();
@@ -3047,9 +3045,9 @@ pub mod tests {
         library_page(&mut app, "My flights");
         app.wait_for("id:library-name").unwrap();
         app.type_text("id:library-name", " too").unwrap();
-        app.press("label:Back to the libraries").unwrap();
+        app.press("label:Back to libraries").unwrap();
         app.wait_for("role:dialog >> label:My flights too").unwrap();
-        app.press("label:Close the settings").unwrap();
+        app.press("label:Close settings").unwrap();
         app.wait_for("text:My flights too").unwrap();
     }
 

@@ -195,7 +195,7 @@ pub fn card(tabs: &Rc<Tabs>, told: Told, open: Signal<bool>) -> View {
         .gap(px(8.0))
         .child(typed_in)
         .child(when(wrong, || {
-            small("A past date, as 2024-04-13 16:03 or 2024-04-13")
+            small("Enter a past date, such as 2024-04-13 16:03 or 2024-04-13")
                 .number_of_lines(2u32)
                 .text_color(ERROR)
         }))

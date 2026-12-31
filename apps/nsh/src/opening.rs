@@ -67,12 +67,12 @@ impl LogFile {
                 let read = nsh_core::element::blocking(move || std::fs::read(path)).await;
                 match read {
                     Ok(Ok(bytes)) => Ok(bytes),
-                    Ok(Err(error)) => Err(format!("{name} can't be opened: {error}.")),
-                    Err(_) => Err(format!("{name} can't be opened.")),
+                    Ok(Err(error)) => Err(format!("Couldn't open {name}: {error}.")),
+                    Err(_) => Err(format!("Couldn't open {name}.")),
                 }
             }
             LogFile::Picked(file) if file.status == PickedStatus::TooLarge => {
-                Err(format!("{name} is too large to be opened here."))
+                Err(format!("{name} is too large to open."))
             }
             LogFile::Picked(file) => Ok(file.data.bytes().to_vec()),
             LogFile::Example(_, bytes) => Ok(bytes.to_vec()),
@@ -175,7 +175,7 @@ impl Opening {
         } else {
             let more = match tally.failed.is_empty() {
                 true => More::Nothing,
-                false => More::Reasons("Not opened", tally.failed.clone()),
+                false => More::Reasons("Failed files", tally.failed.clone()),
             };
             (summary(&tally, stopped), more)
         };
@@ -194,11 +194,11 @@ fn summary(tally: &Tally, stopped: bool) -> Option<Says> {
         parts.push(format!("{} added", count(tally.added)));
     }
     if tally.known > 0 {
-        parts.push(format!("{} already here", tally.known));
+        parts.push(format!("{} already in the library", tally.known));
     }
     if !tally.failed.is_empty() {
         let failed = tally.failed.len();
-        parts.push(format!("{failed} of {} files not opened", tally.of));
+        parts.push(format!("{failed} of {} files failed", tally.of));
     }
     if stopped {
         let says = Says::from(("Stopped", parts.join(", ")));
@@ -221,7 +221,7 @@ pub fn open(tabs: &Rc<Tabs>, files: Vec<LogFile>) {
         return;
     }
     if tabs.libraries.served && tabs.libraries.is_empty() {
-        return tabs.opening.fail("No library is shared with you yet.");
+        return tabs.opening.fail("No libraries shared with you yet.");
     }
     if tabs.shelf.state.get_untracked() == State::Open && !untracked(|| tabs.shelf.can.get().add) {
         return crate::libraries::ask_where(tabs, files);
@@ -284,7 +284,7 @@ async fn read_all(tabs: &Rc<Tabs>) {
         opening.goes_on(tabs);
         let Some(held) = home_of(tabs, home).await else {
             let name = tabs.shelf.name.get_untracked();
-            let why = format!("{name} isn't open: nothing can be added to it.");
+            let why = format!("{name} isn't open. Open it to add flights.");
             opening.waiting.take();
             opening.tally.replace(Tally {
                 of: 1,
@@ -336,7 +336,7 @@ async fn read_all(tabs: &Rc<Tabs>) {
                 let why = added.row().error.clone();
                 tally
                     .failed
-                    .push(why.unwrap_or(format!("{name} can't be read.")));
+                    .push(why.unwrap_or(format!("Couldn't read {name}.")));
             }
         }
     }
@@ -507,7 +507,10 @@ mod tests {
         let said = |tally: &Tally| summary(tally, false);
         assert_eq!(said(&tally(1, 1, 0, 0)), None);
         assert_eq!(said(&tally(3, 3, 0, 0)).unwrap(), "3 flights added".into());
-        let mixed = ("1 flight added", "1 already here, 2 of 4 files not opened");
+        let mixed = (
+            "1 flight added",
+            "1 already in the library, 2 of 4 files failed",
+        );
         assert_eq!(said(&tally(4, 1, 1, 2)).unwrap(), mixed.into());
         let stopped = summary(&tally(9, 2, 0, 0), true).unwrap();
         let said = Says::from(("Stopped", "2 flights added"));

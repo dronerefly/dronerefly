@@ -163,7 +163,7 @@ pub fn written(tabs: &Rc<Tabs>, id: usize) -> Written {
                 let value = match dates.get() {
                     true => {
                         let (acts, id) = (tabs.acts, entry.id);
-                        changeable("Set the date", start, "Add a date")
+                        changeable("Set the date", start, "Add date")
                             .on_click(move |press: &PressEvent| acts.date(id, press.page_position))
                             .into_element()
                     }
@@ -280,7 +280,7 @@ fn noted(tabs: &Rc<Tabs>, told: Told, edits: Memo<bool>) -> View {
         let aside = edits.then(|| {
             let add = says
                 .is_none()
-                .then(|| text("Add a note").text_color(look::ink_3()));
+                .then(|| text("Add note").text_color(look::ink_3()));
             view()
                 .flex_row()
                 .items_center()
@@ -293,7 +293,7 @@ fn noted(tabs: &Rc<Tabs>, told: Told, edits: Memo<bool>) -> View {
         Some(match edits {
             true => content
                 .hover(|s| s.bg(look::hover()))
-                .label("Edit the note")
+                .label("Edit note")
                 .on_click(move || typing.set(true)),
             false => content,
         })
@@ -433,7 +433,7 @@ fn tags(tabs: &Rc<Tabs>, told: Told, edits: bool) -> View {
         .border_1()
         .border_color(line())
         .hover(|s| s.bg(look::hover()))
-        .label("Add a tag")
+        .label("Add tag")
         .child(icon(icons::PLUS).size(px(12.0)).text_color(look::ink_2()))
         .child(small("Tag"));
     let list = each(
@@ -695,7 +695,7 @@ fn note(
             }
         })
         .auto_focus(true)
-        .placeholder("Add a note")
+        .placeholder("Add note")
         .placeholder_color(move || color(look::ink_3()))
         .test_id("note")
         .min_h(px(34.0))
@@ -746,7 +746,7 @@ fn nameable(
     let typing = signal(false);
     dynamic(move || {
         if !typing.get() {
-            return changeable(label, shown.clone(), "Add a name")
+            return changeable(label, shown.clone(), "Add name")
                 .on_click(move || typing.set(true))
                 .into_element();
         }

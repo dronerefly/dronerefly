@@ -546,7 +546,7 @@ impl Dialogs {
                     .bg(rgb(0x000000).to_hsla().opacity(0.45))
                     .window_drag(false)
                     .focusable(false)
-                    .label("Close the dialog")
+                    .label("Close dialog")
                     .on_press(move || self.close());
                 let panel = floating(view())
                     .w(px(shown.width))

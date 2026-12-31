@@ -42,12 +42,12 @@ mod debug_file {
         match std::fs::read_to_string(file(data, name)) {
             Ok(value) => Ok(Some(value)),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(format!("It can't be read: {error}.")),
+            Err(error) => Err(format!("Couldn't read the file: {error}.")),
         }
     }
 
     pub fn save(data: &Path, name: &str, value: &str) -> Result<(), String> {
-        let failed = |error| format!("It can't be kept: {error}.");
+        let failed = |error| format!("Couldn't save the file: {error}.");
         std::fs::create_dir_all(data).map_err(failed)?;
         // Anew, for the rights of the file to be ours
         remove(data, name)?;
@@ -63,7 +63,7 @@ mod debug_file {
     pub fn remove(data: &Path, name: &str) -> Result<(), String> {
         match std::fs::remove_file(file(data, name)) {
             Err(error) if error.kind() != ErrorKind::NotFound => {
-                Err(format!("It can't be removed: {error}."))
+                Err(format!("Couldn't delete the file: {error}."))
             }
             _ => Ok(()),
         }
@@ -79,9 +79,9 @@ mod keychain {
 
     fn told(error: keyring::Error) -> String {
         if refused(&error) {
-            return "The app wasn't allowed to use the keychain of this computer.".to_owned();
+            return "The app doesn't have access to the system keychain.".to_owned();
         }
-        format!("The keychain of this computer can't be used: {error}.")
+        format!("Couldn't use the system keychain: {error}.")
     }
 
     /// Whether the user said no to macOS, that asks before an app reads a secret

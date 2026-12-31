@@ -382,8 +382,8 @@ fn lights(map: &Rc<Map>) -> Vec<MenuItemElement> {
     let rows = Lighting::ALL.into_iter().map(|lighting| {
         let on = move || at.shown(|display| display.lighting) == lighting;
         let says = match lighting {
-            Lighting::Auto => "as at the time of the flight",
-            Lighting::Theme => "day or night, as the app",
+            Lighting::Auto => "from the flight time",
+            Lighting::Theme => "follows the app theme",
             _ => "",
         };
         let drawn = view()

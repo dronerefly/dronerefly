@@ -323,12 +323,12 @@ fn controls(player: &Rc<Player>, short: Memo<bool>) -> View {
             act(|p| p.step(Direction::Previous)),
         ))
         .child(
-            icon_button(icons::BACK, "10 s back", act(|p| p.skip(-10.0)))
+            icon_button(icons::BACK, "Back 10 s", act(|p| p.skip(-10.0)))
                 .style_when(move || short.get(), |s| s.hidden()),
         )
         .child(play)
         .child(
-            icon_button(icons::FORWARD, "10 s on", act(|p| p.skip(10.0)))
+            icon_button(icons::FORWARD, "Forward 10 s", act(|p| p.skip(10.0)))
                 .style_when(move || short.get(), |s| s.hidden()),
         )
         .child(icon_button(

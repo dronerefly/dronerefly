@@ -337,10 +337,10 @@ fn not_found(error: &LibraryError) -> String {
         | LibraryError::Unsupported
         | LibraryError::NotFound(_)
         | LibraryError::NoAccess => {
-            "No DroneRefly server answers there. Check the address, or your network.".to_owned()
+            "No DroneRefly server found. Check the address and your network.".to_owned()
         }
         LibraryError::Other(why) if why.starts_with("the server's answer isn't known") => {
-            "This isn't the address of a DroneRefly server.".to_owned()
+            "This address isn't a DroneRefly server.".to_owned()
         }
         error => told(error),
     }
@@ -376,7 +376,7 @@ fn ask_again(tabs: &Rc<Tabs>, typed: String, at_once: Option<String>) {
 
 fn show_address(tabs: &Rc<Tabs>, was: String, wrong: Option<String>, at_once: bool) {
     let (tabs, dialogs) = (tabs.clone(), tabs.dialogs);
-    dialogs.show("Connect to a server", 460.0, move || {
+    dialogs.show("Connect to server", 460.0, move || {
         let typed = signal(was.clone());
         let failed = signal(wrong.clone());
         let looking = signal(false);
@@ -391,7 +391,7 @@ fn show_address(tabs: &Rc<Tabs>, was: String, wrong: Option<String>, at_once: bo
                 return;
             }
             if is_in(&of, &address) {
-                let why = "You are already signed in there. Its libraries are in the list.";
+                let why = "You're already signed in to this server.";
                 return failed.set(Some(why.to_owned()));
             }
             batch(|| {
@@ -429,7 +429,7 @@ fn show_address(tabs: &Rc<Tabs>, was: String, wrong: Option<String>, at_once: bo
             .auto_focus(true)
             .placeholder("club.example.org")
             .test_id("server")
-            .label("Address of the server")
+            .label("Server address")
             .h(px(32.0))
             .px(px(10.0))
             .rounded(px(RADIUS))
@@ -439,14 +439,16 @@ fn show_address(tabs: &Rc<Tabs>, was: String, wrong: Option<String>, at_once: bo
             .text_color(INK);
         let says = move || match failed.get() {
             Some(why) => why,
-            None => "You sign in from your browser. The app never sees your password.".to_owned(),
+            None => {
+                "You'll sign in from your browser. The app never sees your password.".to_owned()
+            }
         };
         let connect = button("Connect", true, move || look());
         view()
             .px(px(20.0))
             .pb(px(18.0))
             .gap(px(10.0))
-            .child(small("Address, or the invitation you were sent"))
+            .child(small("Server address or invitation link"))
             .child(field)
             .child(small(move || SharedString::from(says())).style_when(
                 move || failed.with(Option::is_some),
@@ -473,11 +475,9 @@ fn show_address(tabs: &Rc<Tabs>, was: String, wrong: Option<String>, at_once: bo
 }
 
 const PAGE_IS_OPEN: &str = if cfg!(target_arch = "wasm32") {
-    "The page of {host} is open in another tab. Sign in there and come back, your libraries open by \
-     themselves."
+    "Sign in to {host} in the tab that just opened, then come back here."
 } else {
-    "The page of {host} is open in your browser. Sign in there and come back, your libraries open by \
-     themselves."
+    "Sign in to {host} in your browser, then come back here."
 };
 
 /// The page of the server is open in the browser, whose answer is waited for
@@ -511,7 +511,7 @@ fn show_wait(tabs: &Rc<Tabs>, signing_in: SigningIn, typed: String) {
             .child(text(PAGE_IS_OPEN.replace("{host}", &host)).text_color(look::ink_2()))
             .child(small(move || match opened.get() {
                 true => "Waiting for the browser…",
-                false => "The page didn't open by itself: use the button.",
+                false => "If the page didn't open, use the button below.",
             }))
             .child(
                 view()
@@ -519,7 +519,7 @@ fn show_wait(tabs: &Rc<Tabs>, signing_in: SigningIn, typed: String) {
                     .justify_end()
                     .gap(px(8.0))
                     .child(button("Cancel", false, move || dialogs.close()))
-                    .child(button("Open the page again", false, move || open(&page))),
+                    .child(button("Open page again", false, move || open(&page))),
             )
     });
 }
@@ -555,7 +555,7 @@ async fn wait(tabs: &Rc<Tabs>, signing_in: SigningIn, waits: Arc<AtomicBool>, ty
         Ok(signed_in) => signed_in,
         Err(error) => {
             let why = match error {
-                LibraryError::Stopped => "It wasn't signed in.".to_owned(),
+                LibraryError::Stopped => "Sign-in was canceled.".to_owned(),
                 error => not_found(&error),
             };
             return show_address(tabs, typed, Some(why), false);
@@ -563,7 +563,7 @@ async fn wait(tabs: &Rc<Tabs>, signing_in: SigningIn, waits: Arc<AtomicBool>, ty
     };
     tabs.dialogs.close();
     if let Some(why) = not_kept {
-        let says = ("You will have to sign in again at the next start", why);
+        let says = ("You'll need to sign in again next time", why);
         tabs.opening.fail(says);
     }
     signed(tabs, remote, called, offered).await;
@@ -607,7 +607,7 @@ async fn signed(tabs: &Rc<Tabs>, remote: Remote, called: Option<String>, offered
         None => {}
     }
     let says = match many {
-        0 => "No library is shared with you yet. It shows up by itself.".to_owned(),
+        0 => "No libraries shared with you yet.".to_owned(),
         1 => "1 library".to_owned(),
         many => format!("{many} libraries"),
     };
@@ -655,7 +655,7 @@ pub fn sign_out(tabs: &Rc<Tabs>, address: &str, remove: bool) {
     tabs.shelf.spawn(async move {
         // Here first, whatever the server says
         if let Err(why) = erase(&address).await {
-            let title = "The local cache isn't erased";
+            let title = "Couldn't clear the local cache";
             of.opening.fail((title, why));
         }
         let remote = match known {
@@ -677,7 +677,7 @@ fn leave(tabs: &Rc<Tabs>) {
     tabs.shelf.spawn(async move {
         match here::leave().await {
             Ok(()) => here::load_again(),
-            Err(why) => of.opening.fail(("You are still signed in", why)),
+            Err(why) => of.opening.fail(("Couldn't sign out", why)),
         }
     });
 }

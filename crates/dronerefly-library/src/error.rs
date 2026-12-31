@@ -2,12 +2,12 @@
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum LibraryError {
     /// The library isn't there: disk not connected, no network. May work later.
-    #[error("this library can't be reached: {0}")]
+    #[error("couldn't reach this library: {0}")]
     Unavailable(String),
     #[error("sign in again to open this library")]
     SignedOut,
     /// A change this user may not make
-    #[error("you can't change this")]
+    #[error("you don't have permission to do this")]
     Forbidden,
     /// The library isn't this user's any more
     #[error("you no longer have access to this library")]
@@ -16,9 +16,9 @@ pub enum LibraryError {
     #[error("{0} isn't in this library")]
     NotFound(String),
     /// With the notes as they are now
-    #[error("the notes were changed since")]
+    #[error("the notes were changed by someone else")]
     Conflict { notes: String },
-    #[error("the format of this file isn't known")]
+    #[error("this file format isn't supported")]
     UnknownFormat,
     #[error("this file is too large")]
     TooLarge {
@@ -28,17 +28,17 @@ pub enum LibraryError {
     /// Not before these seconds
     #[error("this library is busy: try again in {0} s")]
     Wait(u64),
-    #[error("there is no room left")]
+    #[error("there is no space left")]
     Full,
     /// By who asked for it
-    #[error("it was stopped")]
+    #[error("the task was stopped")]
     Stopped,
-    #[error("this library can't do that")]
+    #[error("this library doesn't support this action")]
     Unsupported,
     /// With the name of the other computer
     #[error("this library is open on {0}")]
     InUse(String),
-    #[error("this library was made by a newer version: update the app to open it")]
+    #[error("this library requires a newer version of the app")]
     Newer,
     /// The database doesn't open: a backup is to be offered
     #[error("the database of this library is damaged: {0}")]

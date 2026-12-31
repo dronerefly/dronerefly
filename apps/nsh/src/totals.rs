@@ -99,7 +99,7 @@ const AIRCRAFT: Columns = [
     column("Name", Room::Part(1.5), 0.0),
     column("Model", Room::Part(1.0), NARROWER),
     column("", Room::Part(1.2), NARROWER),
-    column("In the air", Room::Figure(78.0), 0.0),
+    column("Flight time", Room::Figure(78.0), 0.0),
     column("Flights", Room::Figure(56.0), 0.0),
     column("Average", Room::Figure(66.0), NARROW),
     column("Flown", Room::Figure(84.0), NARROW),
@@ -110,7 +110,7 @@ const BATTERIES: Columns = [
     column("Name", Room::Part(1.5), 0.0),
     column("Aircraft", Room::Part(1.0), NARROWER),
     column("", Room::Part(1.2), NARROWER),
-    column("In the air", Room::Figure(78.0), 0.0),
+    column("Flight time", Room::Figure(78.0), 0.0),
     column("Flights", Room::Figure(56.0), 0.0),
     column("Average", Room::Figure(66.0), NARROW),
     column("Cycles", Room::Figure(84.0), NARROW),
@@ -278,7 +278,7 @@ fn row(
             let (of, listed) = (shelf.clone(), serial.clone());
             let mut rows = vec![Row::act(
                 icons::FILTER,
-                "Show only its flights",
+                "Show only these flights",
                 "",
                 move || {
                     only(&of, facet(kind), &listed);

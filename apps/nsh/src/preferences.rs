@@ -155,7 +155,7 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
         .child(when(
             move || page.with(|page| matches!(page, Page::Library(_))),
             move || {
-                icon_button(icons::LEFT, "Back to the libraries", move || {
+                icon_button(icons::LEFT, "Back to libraries", move || {
                     page.set(Page::Libraries);
                 })
                 .ml(px(-10.0))
@@ -173,7 +173,7 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
             move || page.with(|page| *page == Page::Libraries),
             move || adds(&added),
         ))
-        .child(icon_button(icons::CLOSE, "Close the settings", move || {
+        .child(icon_button(icons::CLOSE, "Close settings", move || {
             dialogs.close();
         }));
     view()
@@ -400,11 +400,11 @@ fn general() -> View {
         ),
         group(
             "Sound",
-            [row("Notices", || {
-                "A short sound when something is done, or fails.".to_owned()
+            [row("Notifications", || {
+                "Play a sound when a task finishes or fails.".to_owned()
             })
             .child(switch(
-                "Sound of the notices",
+                "Notification sounds",
                 move || !silent.get(),
                 move || {
                     silent.update(|silent| *silent = !*silent);
@@ -417,7 +417,7 @@ fn general() -> View {
             "Privacy",
             [
                 row("Hide serial numbers", || {
-                    "Only their ends show, and exports leave them out, but for the original log."
+                    "Shortened in the app and removed from exports. Original logs keep them."
                         .to_owned()
                 })
                 .child(switch(
@@ -425,12 +425,12 @@ fn general() -> View {
                     move || serials.get(),
                     move || serials.update(|hide| *hide = !*hide),
                 )),
-                row("Leave images out of exports", || {
-                    "Some logs hold pictures, which may show people. The original log keeps them."
+                row("Exclude images from exports", || {
+                    "Some logs contain photos that may show people. Original logs keep them."
                         .to_owned()
                 })
                 .child(switch(
-                    "Leave images out of exports",
+                    "Exclude images from exports",
                     move || no_images.get(),
                     move || no_images.update(|out| *out = !*out),
                 )),
@@ -453,14 +453,17 @@ fn map() -> View {
             ))],
         ),
         group(
-            "Buildings in 3D",
+            "3D buildings",
             [
-                row("Windows", || "Some of them lit at night.".to_owned()).child(switch(
+                row("Windows", || {
+                    "Show windows on buildings, lit at night.".to_owned()
+                })
+                .child(switch(
                     "Windows",
                     move || look.get().windows,
                     move || look.update(|look| look.windows = !look.windows),
                 )),
-                row("Shadows", || "Turn them off if the map is slow.".to_owned()).child(switch(
+                row("Shadows", || "Turn off if the map is slow.".to_owned()).child(switch(
                     "Shadows",
                     move || look.get().shadows,
                     move || look.update(|look| look.shadows = !look.shadows),
@@ -474,8 +477,9 @@ fn map() -> View {
 /// The user's Mapbox account: its token, then what the maps take from there
 fn own_mapbox() -> View {
     let mapbox = settings().mapbox;
-    let about = row("Your own Mapbox account", || {
-        "Sharper pictures, finer buildings, and trees. Without it, the map uses open sources."
+    let about = row("Mapbox account", || {
+        "Sharper imagery, more detailed buildings, and trees. Without a token, the map uses open \
+         data."
             .to_owned()
     })
     .child(link("Get a token", || {
@@ -487,8 +491,8 @@ fn own_mapbox() -> View {
             return new_token();
         }
         let place = match cfg!(target_arch = "wasm32") {
-            true => "Kept in this browser.",
-            false => "Kept on this computer.",
+            true => "Stored in this browser.",
+            false => "Stored on this computer.",
         };
         let remove = button("Remove", false, || {
             settings().mapbox.update(|mapbox| mapbox.token = None);
@@ -510,13 +514,13 @@ fn own_mapbox() -> View {
         };
         view()
             .child(saved)
-            .child(part("Satellite pictures", "", |mapbox| {
+            .child(part("Satellite imagery", "", |mapbox| {
                 &mut mapbox.satellite
             }))
             .child(part("Map and buildings", "", |mapbox| &mut mapbox.map))
             .child(part(
                 "Trees",
-                "In 3D, in the woods and the streets. They may slow the map.",
+                "3D trees in forests and streets. May slow down the map.",
                 |mapbox| &mut mapbox.trees,
             ))
     });
@@ -565,7 +569,7 @@ fn new_token() -> View {
         )
         .child(dynamic(move || {
             if asking.get() {
-                let says = note("Asking Mapbox…").text_color(look::ink_2());
+                let says = note("Checking token…").text_color(look::ink_2());
                 return Some(says.into_element());
             }
             let why = refused.get()?;
@@ -598,30 +602,29 @@ fn dji(tabs: &Rc<Tabs>) -> View {
     let (held, unread) = (global::<Held>(), global::<Unread>());
     let shelf = tabs.shelf.clone();
     let (waiting, reading, refused) = (shelf.waiting, shelf.reading, shelf.refused);
-    let about = row("DJI encrypts its recent logs", || {
-        "A free App Key from DJI opens them. Each log is asked for once, then opens without a \
-         network."
+    let about = row("Encrypted DJI logs", || {
+        "Recent DJI logs are encrypted and need a free App Key from DJI. Each log needs a network \
+         connection only the first time."
             .to_owned()
     });
     let waits = move || {
         let n = waiting.get();
-        let wait = if n == 1 { "waits" } else { "wait" };
-        SharedString::from(format!("{} {wait} for a key", count(n)))
+        SharedString::from(format!("{} waiting for a key", count(n)))
     };
     let again = shelf.clone();
     let says = move || match (reading.get(), refused.get()) {
         (Some((at, of)), _) => format!("Opening {at} of {of}"),
         (None, _) if key::trouble() == Some(Trouble::Refused) => {
-            "Another key is needed.".to_owned()
+            "A different key is required.".to_owned()
         }
         (None, _) if key::trouble().is_some() => {
             let trouble = key::trouble().map(|trouble| trouble.to_string());
             format!("{}. Try again later.", trouble.unwrap_or_default())
         }
         (None, Some(why)) => why,
-        (None, None) if key::is_set() => "Asks DJI for the keys.".to_owned(),
-        (None, None) if waiting.get() == 1 => "It opens once an App Key is saved.".to_owned(),
-        (None, None) => "They open once an App Key is saved.".to_owned(),
+        (None, None) if key::is_set() => "Get the decryption keys from DJI.".to_owned(),
+        (None, None) if waiting.get() == 1 => "Save an App Key to open it.".to_owned(),
+        (None, None) => "Save an App Key to open them.".to_owned(),
     };
     let ink = move || {
         let wrong = match key::trouble() {
@@ -643,19 +646,19 @@ fn dji(tabs: &Rc<Tabs>) -> View {
     let entry = dynamic(move || match held.get().0 {
         Some(key) => {
             let place = match key.place {
-                Place::Keychain => "Kept in the keychain of this computer.",
-                Place::Environment => "From the variable DJI_API_KEY.",
-                Place::DebugFile => "Kept in a file, as this is a debug build.",
+                Place::Keychain => "Stored in the system keychain.",
+                Place::Environment => "Set by the DJI_API_KEY environment variable.",
+                Place::DebugFile => "Stored in a file (debug build).",
             };
             let ours = key.place != Place::Environment;
             let failed = signal(String::new());
             let told = move || match (failed.get(), key::trouble()) {
                 (why, _) if !why.is_empty() => why,
                 (_, Some(Trouble::Refused)) if ours => {
-                    "DJI refuses this key. Remove it, then save another.".to_owned()
+                    "DJI rejected this key. Remove it and enter another one.".to_owned()
                 }
                 (_, Some(Trouble::Refused)) => {
-                    "DJI refuses this key, from the variable DJI_API_KEY.".to_owned()
+                    "DJI rejected the key set by the DJI_API_KEY environment variable.".to_owned()
                 }
                 _ => place.to_owned(),
             };
@@ -682,7 +685,7 @@ fn dji(tabs: &Rc<Tabs>) -> View {
         let why = unread.get().0?;
         let again = again.clone();
         let row = row_of(
-            "The App Key can't be read",
+            "Couldn't read the App Key",
             move || why.clone(),
             || Some(look::WARNING),
         )
@@ -733,8 +736,8 @@ fn new_key(shelf: &Rc<crate::shelf::Shelf>) -> View {
     let entered = save.clone();
     let steps = [
         "1. Sign in on DJI Developer.",
-        "2. Create an app, of the type Open API.",
-        "3. Copy its App Key and paste it here.",
+        "2. Create an app with the Open API type.",
+        "3. Copy the App Key and paste it here.",
     ];
     view()
         .px(px(14.0))
@@ -767,7 +770,7 @@ fn new_key(shelf: &Rc<crate::shelf::Shelf>) -> View {
         .child(dynamic(move || {
             let (says, ink) = match entry.get() {
                 Entry::Typed => return None,
-                Entry::Asking => ("Asking DJI…".to_owned(), look::ink_2()),
+                Entry::Asking => ("Checking key…".to_owned(), look::ink_2()),
                 Entry::Refused(why) => (why, look::ERROR),
             };
             Some(note(says).text_color(ink).into_element())
@@ -783,7 +786,7 @@ fn adds(tabs: &Rc<Tabs>) -> View {
     }
     // The browser has no folders: there is one way only
     if cfg!(target_arch = "wasm32") {
-        return place.child(button("Connect to a server", false, move || {
+        return place.child(button("Connect to server", false, move || {
             servers::ask(&of);
         }));
     }
@@ -798,7 +801,7 @@ fn adds(tabs: &Rc<Tabs>) -> View {
         .child(icon(icons::PLUS).size(px(14.0)))
         .child(text("Add"))
         .child(menu::drops());
-    place.child(menu::menu_under(drawn, "Add a library", false, move || {
+    place.child(menu::menu_under(drawn, "Add library", false, move || {
         libraries::adding(&of)
     }))
 }
@@ -871,7 +874,7 @@ fn a_line(tabs: &Rc<Tabs>, place: &Place, shown: Signal<Page>) -> View {
         (true, Some(trouble)) => trouble.to_owned(),
         (true, None) => {
             let flights = stats.with(|stats| stats.total.flights as usize);
-            format!("{}, shown now", count(flights))
+            format!("{}, currently open", count(flights))
         }
         (false, _) => folder.clone(),
     };
@@ -900,7 +903,7 @@ fn in_memory(tabs: &Rc<Tabs>) -> View {
     page([group(
         "",
         [row(flights, || {
-            "Nothing is saved. They go when you close or reload this page.".to_owned()
+            "Flights aren't saved. They are lost when you close or reload this page.".to_owned()
         })],
     )])
 }
@@ -955,8 +958,8 @@ fn a_folder(tabs: &Rc<Tabs>, place: Place, page_shown: Signal<Page>) -> View {
                 Some(Err(_)) => vec![group("Library", [row(place.name.clone(), plain)])],
                 None => {
                     let (of, path) = (tabs.clone(), place.path.clone());
-                    let open = button("Open it", false, move || libraries::switch(&of, &path));
-                    let says = || "Another library is shown for now.".to_owned();
+                    let open = button("Open", false, move || libraries::switch(&of, &path));
+                    let says = || "Not currently open.".to_owned();
                     vec![group(
                         "Library",
                         [row(place.name.clone(), says).child(open)],
@@ -971,7 +974,7 @@ fn a_folder(tabs: &Rc<Tabs>, place: Place, page_shown: Signal<Page>) -> View {
             if let Some(Ok(())) = how {
                 place_rows.push(copying(&tabs, &place.path));
             }
-            groups.push(group("Place", place_rows));
+            groups.push(group("Location", place_rows));
             groups.push(removal(
                 &tabs,
                 &place,
@@ -987,7 +990,7 @@ fn a_folder(tabs: &Rc<Tabs>, place: Place, page_shown: Signal<Page>) -> View {
 const SHOW: &str = if cfg!(target_os = "macos") {
     "Show in Finder"
 } else {
-    "Show the folder"
+    "Show in folder"
 };
 
 /// The name and what is kept of the library shown
@@ -1026,7 +1029,7 @@ fn open_library(tabs: &Rc<Tabs>) -> Vec<View> {
     // The page goes before its field is left
     cleanup(move || left());
     let says = move || match failed.get() {
-        why if why.is_empty() => "The same on every computer that opens it.".to_owned(),
+        why if why.is_empty() => "Shown on every computer that opens this library.".to_owned(),
         why => why,
     };
     let kept = move || {
@@ -1035,7 +1038,7 @@ fn open_library(tabs: &Rc<Tabs>) -> Vec<View> {
         };
         let last = backup.map(|day| format!(" Last backup on {}.", day.strftime("%-d %B %Y")));
         format!(
-            "{}.{} One is made before the first change of each day.",
+            "{}.{} Backed up daily, before the first change.",
             weight(size),
             last.unwrap_or(" No backup yet.".to_owned())
         )
@@ -1069,13 +1072,10 @@ fn checking(tabs: &Rc<Tabs>, path: &Path) -> View {
             return upkeep::bar(&tabs);
         }
         let of = tabs.clone();
-        let says = || {
-            "Reads every log, and tells which are missing or damaged. Changes nothing.".to_owned()
-        };
+        let says = || "Look for missing or damaged logs. Nothing is changed.".to_owned();
         view()
             .child(
-                row("Check the files", says)
-                    .child(button("Check", false, move || upkeep::check(&of))),
+                row("Check files", says).child(button("Check", false, move || upkeep::check(&of))),
             )
             .child(upkeep::found(&tabs, &path))
     }))
@@ -1091,7 +1091,7 @@ fn copying(tabs: &Rc<Tabs>, path: &Path) -> View {
         }
         let (copied, moved) = (tabs.clone(), tabs.clone());
         row("Copy or move", || {
-            "All of it: flights, logs, names and notes.".to_owned()
+            "Includes all flights, logs, names and notes.".to_owned()
         })
         .child(button("Save a copy", false, move || {
             upkeep::ask_copy(&copied);
@@ -1115,8 +1115,8 @@ fn removal(tabs: &Rc<Tabs>, place: &Place, shown: Signal<Page>, is_open: bool) -
         "Remove",
         [view().child(dynamic(move || {
             if !tabs.libraries.can_remove() {
-                let says = || "Another one has to be made or opened first.".to_owned();
-                return row("The only library can't be removed", says);
+                let says = || "Create or open another library first.".to_owned();
+                return row("You can't remove your only library", says);
             }
             let (of, path) = (tabs.clone(), place.path.clone());
             let name = match is_open {
@@ -1127,7 +1127,8 @@ fn removal(tabs: &Rc<Tabs>, place: &Place, shown: Signal<Page>, is_open: bool) -
             match sure.get() {
                 Some(Sure::Unlink) => {
                     let says = || {
-                        "It leaves the list. Its folder stays where it is, and can be opened again."
+                        "The library is removed from the list. The folder stays on your disk and \
+                         can be opened again."
                             .to_owned()
                     };
                     let yes = button("Unlink", true, move || {
@@ -1138,9 +1139,8 @@ fn removal(tabs: &Rc<Tabs>, place: &Place, shown: Signal<Page>, is_open: bool) -
                 }
                 Some(Sure::Delete) => {
                     let what = folders::holds(&tabs.shelf);
-                    let says =
-                        move || format!("{what} erased from the disk. This can't be undone.");
-                    let yes = button("Delete for good", true, move || {
+                    let says = move || format!("{what} permanently deleted. This can't be undone.");
+                    let yes = button("Delete permanently", true, move || {
                         of.dialogs.close();
                         folders::erase(&of, &path);
                     });
@@ -1150,13 +1150,14 @@ fn removal(tabs: &Rc<Tabs>, place: &Place, shown: Signal<Page>, is_open: bool) -
                 }
                 None => {
                     let unlink = row("Unlink", || {
-                        "Leaves the list, the folder stays on the disk.".to_owned()
+                        "Remove the library from the list. The folder stays on your disk."
+                            .to_owned()
                     })
                     .child(button("Unlink", false, move || {
                         sure.set(Some(Sure::Unlink))
                     }));
                     let delete = row("Delete", || {
-                        "Erases its flights and all its logs.".to_owned()
+                        "Permanently delete the library, with all flights and logs.".to_owned()
                     })
                     .border_t_1()
                     .border_color(line())

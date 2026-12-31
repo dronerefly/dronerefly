@@ -46,8 +46,10 @@ pub fn offline(tabs: &Rc<Tabs>) -> View {
             let of = of.clone();
             let says = move || {
                 let seen = away.get().and_then(|away| away.seen);
-                let seen = seen.map_or(String::new(), |at| format!("As of {}. ", when_seen(at)));
-                SharedString::from(format!("{seen}You can look, not change."))
+                let seen = seen.map_or(String::new(), |at| {
+                    format!("Last updated {}. ", when_seen(at))
+                });
+                SharedString::from(format!("{seen}Read-only while offline."))
             };
             view()
                 .test_id("offline")
@@ -80,7 +82,7 @@ fn try_again(trying: Signal<bool>, act: impl Fn() + 'static) -> View {
     view().child(dynamic(move || {
         let act = act.clone();
         let name = if trying.get() {
-            "Trying…"
+            "Connecting…"
         } else {
             "Try again"
         };
@@ -106,31 +108,34 @@ pub fn closed(tabs: &Rc<Tabs>, on: &OnServer, error: &LibraryError) -> Closed {
             let sign_in = button("Sign in", true, move || servers::sign_in(&of, &address));
             (
                 icons::CLOUD,
-                format!("You are signed out of {host}"),
-                format!("Sign in to open {name} and your other libraries there."),
+                format!("You're signed out of {host}"),
+                format!("Sign in to access {name} and your other libraries."),
                 vec![sign_in],
             )
         }
         LibraryError::NoAccess => {
             let (of, path) = (tabs.clone(), tabs.libraries.current.get_untracked());
-            let forget = button("Remove from the list", true, move || {
+            let forget = button("Remove from list", true, move || {
                 libraries::take_off(&of, std::slice::from_ref(&path));
             });
             (
                 icons::LOCK,
                 format!("You no longer have access to {name}"),
-                format!("Someone who manages it on {host} can let you in again."),
+                format!("Ask an administrator of {host} to restore your access."),
                 vec![forget, again(false)],
             )
         }
         LibraryError::Unavailable(_) => (
             icons::CLOUD_OFF,
-            format!("Can't reach {host}"),
+            format!("Couldn't reach {host}"),
             match cfg!(target_arch = "wasm32") {
-                true => "Check your network. It opens as soon as the server answers.",
+                true => {
+                    "Check your network. The library opens automatically once the server is \
+                         available."
+                }
                 false => {
-                    "Check your network. Nothing of this library is kept on this computer yet, it \
-                     opens as soon as the server answers."
+                    "This library isn't available offline yet. Check your network. It opens \
+                     automatically once the server is available."
                 }
             }
             .to_owned(),
@@ -138,7 +143,7 @@ pub fn closed(tabs: &Rc<Tabs>, on: &OnServer, error: &LibraryError) -> Closed {
         ),
         error => (
             icons::CLOUD_OFF,
-            format!("{name} doesn't open"),
+            format!("Couldn't open {name}"),
             told(error),
             vec![again(true)],
         ),
@@ -159,26 +164,27 @@ pub fn nothing(tabs: &Rc<Tabs>, error: &LibraryError) -> Closed {
         LibraryError::SignedOut => {
             let (of, address) = (tabs.clone(), server.address);
             let sign_in = button("Sign in", true, move || servers::sign_in(&of, &address));
-            let says = "Sign in to open your libraries there.".to_owned();
+            let says = "Sign in to access your libraries.".to_owned();
             (
                 icons::CLOUD,
-                format!("You are signed out of {host}"),
+                format!("You're signed out of {host}"),
                 says,
                 vec![sign_in],
             )
         }
         LibraryError::NotFound(_) => {
-            let make = page("Make a library", true, server.manage);
+            let make = page("Create library", true, server.manage);
             let (title, says) = match make.is_some() {
                 true => (
-                    format!("{host} has no library yet"),
-                    "Make the first one on its pages. It then opens here by itself.".to_owned(),
+                    format!("No libraries on {host} yet"),
+                    "Create the first library on the server website. It opens here automatically."
+                        .to_owned(),
                 ),
                 false => (
-                    "No library is shared with you yet".to_owned(),
+                    "No libraries shared with you yet".to_owned(),
                     format!(
-                        "Someone who manages {host} can let you in one. It then opens here by \
-                         itself."
+                        "Ask an administrator of {host} for access. Shared libraries open here \
+                         automatically."
                     ),
                 ),
             };
@@ -190,7 +196,8 @@ pub fn nothing(tabs: &Rc<Tabs>, error: &LibraryError) -> Closed {
             let of = tabs.clone();
             let says = match error {
                 LibraryError::Unavailable(_) => {
-                    "Check your network. Your libraries open as soon as the server answers."
+                    "Check your network. Your libraries open automatically once the server is \
+                     available."
                         .to_owned()
                 }
                 error => told(error),
@@ -198,7 +205,7 @@ pub fn nothing(tabs: &Rc<Tabs>, error: &LibraryError) -> Closed {
             let again = button("Try again", true, move || servers::enter(&of));
             (
                 icons::CLOUD_OFF,
-                format!("Can't reach {host}"),
+                format!("Couldn't reach {host}"),
                 says,
                 vec![again],
             )
@@ -226,10 +233,10 @@ pub fn a_library(tabs: &Rc<Tabs>, place: &Place, on: &OnServer) -> View {
             let may = move || {
                 let can = shelf.can.get();
                 match () {
-                    () if shelf.away.get().is_some() => "Offline: you can look, not change.",
-                    () if can.edit && can.add => "You can add flights, and change them all.",
-                    () if can.add => "You can add flights, and change yours.",
-                    () => "You can look at the flights, not change them.",
+                    () if shelf.away.get().is_some() => "Read-only while offline.",
+                    () if can.edit && can.add => "You can add and edit all flights.",
+                    () if can.add => "You can add flights and edit your own.",
+                    () => "Read-only access.",
                 }
                 .to_owned()
             };
@@ -241,14 +248,14 @@ pub fn a_library(tabs: &Rc<Tabs>, place: &Place, on: &OnServer) -> View {
         }
         _ => {
             let (of, path) = (tabs.clone(), place.path.clone());
-            let open = button("Open it", false, move || libraries::switch(&of, &path));
-            let says = || "Another library is shown for now.".to_owned();
+            let open = button("Open", false, move || libraries::switch(&of, &path));
+            let says = || "Not currently open.".to_owned();
             about.push(row(place.name.clone(), says).child(open));
         }
     }
     if let Some(manage) = manage {
-        let says = || "On the page of the server, in your browser.".to_owned();
-        about.push(row("Its name and its members", says).child(manage));
+        let says = || "Opens in your browser.".to_owned();
+        about.push(row("Name and members", says).child(manage));
     }
     // What is kept goes with the page
     #[cfg(not(target_arch = "wasm32"))]
@@ -272,11 +279,8 @@ fn kept(path: &Path) -> View {
     weigh();
     let says = move || match size.get() {
         None => String::new(),
-        Some(0) => "Empty. Flights go in it as you open them.".to_owned(),
-        Some(size) => format!(
-            "{}, to open its flights faster and without a network.",
-            weight(size)
-        ),
+        Some(0) => "Empty. Flights you open are stored here.".to_owned(),
+        Some(size) => format!("{}, for faster and offline access.", weight(size)),
     };
     let clear = button("Clear", false, move || {
         let (path, weigh) = (path.clone(), weigh.clone());
@@ -295,12 +299,13 @@ pub fn a_server(tabs: &Rc<Tabs>, server: &Server, mut lines: Vec<View>) -> View 
         let host = title.clone();
         let says = move || {
             format!(
-                "Someone who manages {host} can let you in one. It then shows up here by itself."
+                "Ask an administrator of {host} for access. Shared libraries appear here \
+                 automatically."
             )
         };
         let make = server.manage.clone();
-        let make = make.map(|to| link("Make one there", move || open_page(&to)));
-        lines.push(row("No library is shared with you yet", says).children(make));
+        let make = make.map(|to| link("Create library", move || open_page(&to)));
+        lines.push(row("No libraries shared with you yet", says).children(make));
     }
     lines.push(account(tabs, server));
     group(title, lines)
@@ -315,7 +320,8 @@ fn account(tabs: &Rc<Tabs>, server: &Server) -> View {
         let (of, address) = (tabs.clone(), server.address.clone());
         if sure.get() {
             let says = || {
-                "You are signed out and its libraries leave the list. They stay on the server."
+                "You'll be signed out and the libraries removed from the list. Nothing is deleted \
+                 from the server."
                     .to_owned()
             };
             let yes = button("Remove", true, move || {
@@ -369,72 +375,68 @@ pub fn settle_clashes(tabs: &Rc<Tabs>) {
 
 fn ask(tabs: &Rc<Tabs>, clash: Clash) {
     let (tabs, dialogs) = (tabs.clone(), tabs.dialogs);
-    dialogs.show(
-        "Someone changed this note while you wrote",
-        480.0,
-        move || {
-            let written = |by: &'static str, note: &str| {
-                view().gap(px(4.0)).child(small(by)).child(
-                    view()
-                        .p(px(10.0))
-                        .rounded(px(look::RADIUS))
-                        .bg(SUNKEN)
-                        .child(text(match note.trim() {
-                            "" => "No note".to_owned(),
-                            note => note.to_owned(),
-                        })),
-                )
-            };
-            let (theirs, mine) = (clash.theirs.trim(), clash.mine.trim());
-            let both = match (theirs, mine) {
-                ("", one) | (one, "") => one.to_owned(),
-                (theirs, mine) => format!("{theirs}\n\n{mine}"),
-            };
-            let keep = |name: &'static str, main: bool, note: Option<String>| {
-                let (tabs, clash) = (tabs.clone(), clash.clone());
-                button(name, main, move || {
-                    dialogs.close();
-                    let settled = tabs.shelf.settled;
-                    let Some(note) = note.clone() else {
-                        return settled.update(|times| *times += 1);
-                    };
-                    let edit = Edit {
-                        set: Fields {
-                            notes: Some(note),
-                            ..Fields::default()
-                        },
-                        was: Some(Was {
-                            notes: clash.theirs.clone(),
-                        }),
-                        ..Edit::default()
-                    };
-                    let of = tabs.clone();
-                    let entries = [clash.entry.clone()];
-                    let done = move |changed: Result<(), String>| match changed {
-                        Ok(()) => settled.update(|times| *times += 1),
-                        Err(why) => of.opening.fail(why),
-                    };
-                    tabs.shelf.change(&entries, Change::Edit(edit), done);
-                })
-            };
-            view()
-                .px(px(20.0))
-                .pb(px(18.0))
-                .gap(px(12.0))
-                .child(text(clash.entry.title.to_string()).font_weight(FontWeight::MEDIUM))
-                .child(written("Theirs", theirs))
-                .child(written("Yours", mine))
-                .child(
-                    view()
-                        .flex_row()
-                        .justify_end()
-                        .gap(px(8.0))
-                        .child(keep("Keep theirs", false, None))
-                        .child(keep("Keep mine", false, Some(mine.to_owned())))
-                        .child(keep("Keep both", true, Some(both))),
-                )
-        },
-    );
+    dialogs.show("This note was changed by someone else", 480.0, move || {
+        let written = |by: &'static str, note: &str| {
+            view().gap(px(4.0)).child(small(by)).child(
+                view()
+                    .p(px(10.0))
+                    .rounded(px(look::RADIUS))
+                    .bg(SUNKEN)
+                    .child(text(match note.trim() {
+                        "" => "No note".to_owned(),
+                        note => note.to_owned(),
+                    })),
+            )
+        };
+        let (theirs, mine) = (clash.theirs.trim(), clash.mine.trim());
+        let both = match (theirs, mine) {
+            ("", one) | (one, "") => one.to_owned(),
+            (theirs, mine) => format!("{theirs}\n\n{mine}"),
+        };
+        let keep = |name: &'static str, main: bool, note: Option<String>| {
+            let (tabs, clash) = (tabs.clone(), clash.clone());
+            button(name, main, move || {
+                dialogs.close();
+                let settled = tabs.shelf.settled;
+                let Some(note) = note.clone() else {
+                    return settled.update(|times| *times += 1);
+                };
+                let edit = Edit {
+                    set: Fields {
+                        notes: Some(note),
+                        ..Fields::default()
+                    },
+                    was: Some(Was {
+                        notes: clash.theirs.clone(),
+                    }),
+                    ..Edit::default()
+                };
+                let of = tabs.clone();
+                let entries = [clash.entry.clone()];
+                let done = move |changed: Result<(), String>| match changed {
+                    Ok(()) => settled.update(|times| *times += 1),
+                    Err(why) => of.opening.fail(why),
+                };
+                tabs.shelf.change(&entries, Change::Edit(edit), done);
+            })
+        };
+        view()
+            .px(px(20.0))
+            .pb(px(18.0))
+            .gap(px(12.0))
+            .child(text(clash.entry.title.to_string()).font_weight(FontWeight::MEDIUM))
+            .child(written("Theirs", theirs))
+            .child(written("Yours", mine))
+            .child(
+                view()
+                    .flex_row()
+                    .justify_end()
+                    .gap(px(8.0))
+                    .child(keep("Keep theirs", false, None))
+                    .child(keep("Keep mine", false, Some(mine.to_owned())))
+                    .child(keep("Keep both", true, Some(both))),
+            )
+    });
 }
 
 /// A server is asked for its library, which nothing is kept of
@@ -443,7 +445,7 @@ pub fn asking(host: &str) -> View {
         .items_center()
         .gap(px(12.0))
         .child(icon(icons::CLOUD).size(px(28.0)).text_color(look::ink_3()))
-        .child(text(format!("Asking {host}…")).text_color(look::ink_2()))
+        .child(text(format!("Connecting to {host}…")).text_color(look::ink_2()))
 }
 
 #[cfg(test)]

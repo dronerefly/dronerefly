@@ -121,7 +121,7 @@ impl Frames {
         let flight = player.flight.clone();
         let of_rows = menu(shown, "Rows", false, move || {
             let now = kept.with(|kept| Table::again(&flight, kept).rows().clone());
-            let mut list = vec![Row::Heading("Every column, between its records".into())];
+            let mut list = vec![Row::Heading("All columns, resampled".into())];
             for hz in Table::rates(&flight) {
                 let new = Rows::Rate(f64::from(hz));
                 list.push(Row::choice(format!("{hz} Hz"), now == new, move || {
@@ -158,7 +158,7 @@ impl Frames {
                 let mut list = Vec::new();
                 let is_own = settings().columns.with(|kinds| kinds.contains_key(&kind));
                 if is_own {
-                    list.push(Row::choice("The usual columns", false, move || {
+                    list.push(Row::choice("Default columns", false, move || {
                         batch(|| {
                             settings().columns.update(|kinds| {
                                 kinds.remove(&kind);

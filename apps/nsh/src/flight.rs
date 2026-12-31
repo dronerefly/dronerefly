@@ -585,7 +585,7 @@ fn view_rows(tab: &Rc<Opened>, dialogs: Dialogs, say: &Say) -> Vec<Row> {
         Which::Own(own) => {
             let (adding, renaming, say) = (tab.clone(), tab.renaming, say.clone());
             vec![
-                Row::act(icons::ADD, "Add a panel", "", move || {
+                Row::act(icons::ADD, "Add panel", "", move || {
                     add_panel(&adding, dialogs)
                 }),
                 Row::Line,
@@ -605,7 +605,7 @@ fn view_rows(tab: &Rc<Opened>, dialogs: Dialogs, say: &Say) -> Vec<Row> {
 /// Every panel there is: those of the view checked, those without data in this flight faint
 fn add_panel(tab: &Rc<Opened>, dialogs: Dialogs) {
     let tab = tab.clone();
-    dialogs.show("Add a panel", 900.0, move || {
+    dialogs.show("Add panel", 900.0, move || {
         let there = tab.shown().map_or(Vec::new(), |view| view.layout.panels());
         let mut without = 0;
         let mut columns: [Vec<View>; 4] = Default::default();
@@ -656,8 +656,8 @@ fn add_panel(tab: &Rc<Opened>, dialogs: Dialogs) {
         }
         let foot = match without {
             0 => String::new(),
-            1 => "1 panel without data in this flight".to_owned(),
-            n => format!("{n} panels without data in this flight"),
+            1 => "1 panel has no data in this flight".to_owned(),
+            n => format!("{n} panels have no data in this flight"),
         };
         view()
             .flex_shrink_1()
@@ -763,7 +763,7 @@ fn panels(tab: &Rc<Opened>, dialogs: Dialogs, written: Written, say: Say) -> Vie
         ))
         .child(dynamic(move || {
             let adding = adding.clone();
-            let add = button("Add a panel", true, move || add_panel(&adding, dialogs));
+            let add = button("Add panel", true, move || add_panel(&adding, dialogs));
             nothing.get().map(|((says, names), own)| {
                 view()
                     .absolute()
@@ -980,7 +980,7 @@ fn tools(tab: &Rc<Opened>, which: Panel) -> [AnyElement; 2] {
     };
     let resize = dynamic(move || {
         let (path, name) = match is_alone.get() {
-            true => (icons::REDUCE, "Back to the view"),
+            true => (icons::REDUCE, "Back to view"),
             false => (icons::ENLARGE, "Enlarge"),
         };
         let of = of.clone();
@@ -998,7 +998,7 @@ fn tools(tab: &Rc<Opened>, which: Panel) -> [AnyElement; 2] {
         let tab = tab.clone();
         small(
             icons::CLOSE,
-            "Remove from the view",
+            "Remove from view",
             Rc::new(move || {
                 alone.set(None);
                 tab.change(|layout| *layout = layout.removed(which));

@@ -32,7 +32,7 @@ pub struct Tokens;
 
 fn storage() -> Result<web_sys::Storage, String> {
     let storage = web_sys::window().and_then(|window| window.local_storage().ok()?);
-    storage.ok_or_else(|| "This browser keeps nothing for this page.".to_owned())
+    storage.ok_or_else(|| "This browser blocks storage for this page.".to_owned())
 }
 
 impl Tokens {
@@ -46,7 +46,7 @@ impl Tokens {
 
     pub fn save(&self, name: &str, token: &str) -> Result<(), String> {
         let saved = storage()?.set_item(name, token);
-        saved.map_err(|_| "This browser has no room left for this page.".to_owned())
+        saved.map_err(|_| "Browser storage is full.".to_owned())
     }
 
     pub fn remove(&self, name: &str) -> Result<(), String> {
@@ -85,7 +85,7 @@ fn may_reach(server: &Remote) -> bool {
 pub async fn find(typed: String) -> Result<SigningIn, LibraryError> {
     let (remote, invitation) = Remote::find(&typed)?;
     if !may_reach(&remote) {
-        let why = "from this page, a server must be reached by https";
+        let why = "this page can only connect to servers over HTTPS";
         return Err(LibraryError::Other(why.to_owned()));
     }
     let back = beside("signed-in.html");
@@ -168,7 +168,7 @@ pub async fn leave() -> Result<(), String> {
     request.credentials = ehttp::Credentials::SameOrigin;
     match ehttp::fetch_async(request).await {
         Ok(answer) if answer.ok => Ok(()),
-        Ok(answer) => Err(format!("The server answered {}.", answer.status)),
+        Ok(answer) => Err(format!("The server returned an error ({}).", answer.status)),
         Err(error) => Err(format!("{error}.")),
     }
 }

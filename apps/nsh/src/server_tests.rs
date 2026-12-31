@@ -71,8 +71,8 @@ fn answers(running: &Running, page: &str, name: &str, answer: &str) {
 
 fn asks(app: &mut Headless, running: &Running) {
     app.press("label:Library").unwrap();
-    app.press("label:Connect to a server").unwrap();
-    app.wait_for("role:dialog[Connect to a server]").unwrap();
+    app.press("label:Connect to server").unwrap();
+    app.wait_for("role:dialog[Connect to server]").unwrap();
     app.type_text("id:server", &running.address).unwrap();
     app.press("role:dialog >> label:Connect").unwrap();
 }
@@ -103,7 +103,7 @@ fn two_people_see_what_the_other_changes() {
     let data = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
     let mut anna = app(data[0].path(), &running, "anna");
     let mut ben = app(data[1].path(), &running, "ben");
-    anna.wait_for("text:Add a flight").unwrap();
+    anna.wait_for("text:Add flight").unwrap();
     add(&mut anna, &["v8_phantom3.txt"]);
     anna.wait_for("Flight states").unwrap();
     // The server is asked at times
@@ -140,7 +140,7 @@ fn without_its_server_a_library_is_looked_at_not_changed() {
         .unwrap();
     anna.wait_for("label:Export").unwrap();
     assert_eq!(anna.screen().count("label:Rename"), Ok(0));
-    assert_eq!(anna.screen().count("label:Move to the trash"), Ok(0));
+    assert_eq!(anna.screen().count("label:Move to trash"), Ok(0));
     anna.press_key("escape").unwrap();
     drop(anna);
 
@@ -149,7 +149,8 @@ fn without_its_server_a_library_is_looked_at_not_changed() {
     listed(&mut anna, &[PHANTOM]);
     anna.wait_for("id:offline").unwrap();
     anna.type_text("id:search", "nowhere").unwrap();
-    anna.wait_for("text:Searching needs the server").unwrap();
+    anna.wait_for("text:Search isn't available offline")
+        .unwrap();
 }
 
 #[test]
@@ -157,13 +158,13 @@ fn a_reader_adds_to_another_library() {
     let running = club(&[("eve", [Some(Role::Reader), None])]);
     let data = tempfile::tempdir().unwrap();
     let mut eve = app(data.path(), &running, "eve");
-    eve.wait_for("text:No flight here yet").unwrap();
-    eve.wait_for("text:You can look, not change").unwrap();
+    eve.wait_for("text:No flights yet").unwrap();
+    eve.wait_for("text:Read-only").unwrap();
     assert_eq!(eve.screen().count("label:Add flights"), Ok(0));
     let log = crate::app::tests::fixture("v8_phantom3.txt");
     eve.on_open_dialog(vec![log]).unwrap();
     eve.press_key("mod+o").unwrap();
-    eve.wait_for("role:dialog[Add this log to which library?]")
+    eve.wait_for("role:dialog[Choose a library for this log]")
         .unwrap();
     eve.press("role:dialog >> label:My flights").unwrap();
     eve.wait_for("label:Library >> text:My flights").unwrap();
@@ -187,7 +188,7 @@ fn signing_out_closes_its_libraries_until_the_next_time() {
     anna.wait_for("text:Signed in as anna").unwrap();
     anna.press("role:dialog >> label:Sign out").unwrap();
     anna.wait_for("role:dialog >> text:Signed out").unwrap();
-    anna.press("label:Close the settings").unwrap();
+    anna.press("label:Close settings").unwrap();
     anna.wait_for("label:Sign in").unwrap();
     anna.wait_for_gone(&format!("id:tab >> text:{PHANTOM}"), WAIT)
         .unwrap();
@@ -203,10 +204,10 @@ fn signing_out_closes_its_libraries_until_the_next_time() {
     anna.press("role:dialog >> label:Remove").unwrap();
     anna.wait_for("text:Remove this server?").unwrap();
     anna.press("role:dialog >> label:Remove").unwrap();
-    anna.press("label:Close the settings").unwrap();
+    anna.press("label:Close settings").unwrap();
     anna.wait_for("label:Library >> text:My flights").unwrap();
     anna.press("label:Library").unwrap();
-    anna.wait_for("label:Connect to a server").unwrap();
+    anna.wait_for("label:Connect to server").unwrap();
     assert_eq!(anna.screen().count("label:two"), Ok(0));
 }
 
@@ -215,7 +216,7 @@ fn an_access_that_ends_closes_the_library() {
     let running = club(&[("ben", [Some(Role::Reader), None])]);
     let data = tempfile::tempdir().unwrap();
     let mut ben = app(data.path(), &running, "ben");
-    ben.wait_for("text:No flight here yet").unwrap();
+    ben.wait_for("text:No flights yet").unwrap();
     let library = running.library("ben").id().to_owned();
     let accounts = &running.server.accounts;
     accounts
@@ -223,7 +224,7 @@ fn an_access_that_ends_closes_the_library() {
         .unwrap();
     ben.wait_for("text:You no longer have access to one")
         .unwrap();
-    ben.press("label:Remove from the list").unwrap();
+    ben.press("label:Remove from list").unwrap();
     ben.wait_for("label:Library >> text:My flights").unwrap();
 }
 
@@ -253,7 +254,7 @@ fn two_notes_written_at_once_are_both_kept() {
         use dronerefly_library::Library;
         block_on(library.edit(&ids, &theirs)).unwrap();
     }
-    anna.wait_for("text:Someone changed this note while you wrote")
+    anna.wait_for("text:This note was changed by someone else")
         .unwrap();
     anna.wait_for("text:Gusts from the north").unwrap();
     anna.press("label:Keep both").unwrap();
@@ -280,15 +281,15 @@ fn a_wrong_address_and_a_refusal_are_told() {
     let mut app = start(Some(data.path()));
     app.wait_for("Replay a flight").unwrap();
     app.press("label:Library").unwrap();
-    app.press("label:Connect to a server").unwrap();
+    app.press("label:Connect to server").unwrap();
     app.type_text("id:server", "localhost:9").unwrap();
     app.press("role:dialog >> label:Connect").unwrap();
-    app.wait_for("text:No DroneRefly server answers there. Check the address, or your network.")
+    app.wait_for("text:No DroneRefly server found. Check the address and your network.")
         .unwrap();
     app.press("role:dialog >> label:Cancel").unwrap();
     asks(&mut app, &running);
     app.wait_for("text:Waiting for the browser…").unwrap();
     let page = app.screen().opened_urls().last().unwrap().clone();
     answers(&running, &page, "anna", "no");
-    app.wait_for("text:It wasn't signed in.").unwrap();
+    app.wait_for("text:Sign-in was canceled.").unwrap();
 }

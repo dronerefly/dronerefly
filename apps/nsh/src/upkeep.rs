@@ -60,10 +60,10 @@ impl Kind {
     fn stopped(self) -> Says {
         match self {
             Kind::Check => "Check stopped".into(),
-            Kind::Adopt => ("Stopped", "The flights already added stay").into(),
-            Kind::Copy => ("Copy stopped", "Nothing is kept of it").into(),
-            Kind::Move => ("Move stopped", "The library is where it was").into(),
-            Kind::Repair => ("Repair stopped", "The library is as it was").into(),
+            Kind::Adopt => ("Stopped", "Flights already added are kept").into(),
+            Kind::Copy => ("Copy stopped", "The partial copy was deleted").into(),
+            Kind::Move => ("Move stopped", "The library wasn't moved").into(),
+            Kind::Repair => ("Repair stopped", "The library wasn't changed").into(),
         }
     }
 }
@@ -135,10 +135,10 @@ fn stop(tabs: &Tabs) {
 fn is_free(tabs: &Rc<Tabs>, kind: Kind) -> bool {
     let job = tabs.upkeep.job.get_untracked();
     let says = match job {
-        Some(job) => (job.says, "Wait for its end, or stop it."),
+        Some(job) => (job.says, "Wait for it to finish, or stop it."),
         None if kind.holds() && (tabs.exporting.is_busy() || tabs.opening.is_busy()) => (
-            "Flights are being read or exported".to_owned(),
-            "Wait for the end, then try again.",
+            "An import or export is in progress".to_owned(),
+            "Wait for it to finish, then try again.",
         ),
         None => return true,
     };
@@ -245,7 +245,7 @@ pub fn check(tabs: &Rc<Tabs>) {
                 Tone::Warning
             };
             let says = match wrong {
-                0 => (name, "All its files are whole".to_owned()),
+                0 => (name, "No problems found".to_owned()),
                 1 => (name, "1 file is missing or damaged".to_owned()),
                 files => (name, format!("{files} files are missing or damaged")),
             };
@@ -255,7 +255,7 @@ pub fn check(tabs: &Rc<Tabs>) {
                 let tabs_of = tabs.clone();
                 let see = Rc::new(move || preferences::open(&tabs_of, Page::Library(of.clone())));
                 tabs.opening
-                    .say(Says::from(says).tone(tone), More::Act("See", see));
+                    .say(Says::from(says).tone(tone), More::Act("View", see));
             }
         },
     );
@@ -291,7 +291,7 @@ fn not_added<T>(files: Vec<(String, Result<T, LibraryError>)>) -> More {
     let reasons: Vec<_> = files.into_iter().filter_map(why).collect();
     match reasons.is_empty() {
         true => More::Nothing,
-        false => More::Reasons("Not added", reasons),
+        false => More::Reasons("Failed files", reasons),
     }
 }
 
@@ -323,7 +323,7 @@ pub fn ask_copy(tabs: &Rc<Tabs>) {
     if !is_free(tabs, Kind::Copy) {
         return;
     }
-    pick_folder(tabs, "Where to save the copy", |tabs, folder| {
+    pick_folder(tabs, "Choose where to save the copy", |tabs, folder| {
         let Some((library, path, name)) = shown(tabs).filter(|_| is_free(tabs, Kind::Copy)) else {
             return;
         };
@@ -360,7 +360,7 @@ pub fn ask_copy(tabs: &Rc<Tabs>) {
                     1 => "1 file is missing from the library".to_owned(),
                     files => format!("{files} files are missing from the library"),
                 };
-                let more = More::Reasons("Missing from the library", missing);
+                let more = More::Reasons("Missing files", missing);
                 tabs.opening.say(("Library copied", lacks), more);
             },
         );
@@ -372,7 +372,7 @@ pub fn ask_move(tabs: &Rc<Tabs>) {
     if !is_free(tabs, Kind::Move) {
         return;
     }
-    pick_folder(tabs, "Where to move the library", |tabs, folder| {
+    pick_folder(tabs, "Choose where to move the library", |tabs, folder| {
         let Some((library, path, name)) = shown(tabs).filter(|_| is_free(tabs, Kind::Move)) else {
             return;
         };
@@ -466,12 +466,13 @@ pub fn repair(tabs: &Rc<Tabs>) {
                     let says: Says = match repaired.added {
                         0 => "Library repaired".into(),
                         1 => {
-                            let back = "1 flight came back from its log, without a name, tags nor \
-                                        notes";
+                            let back = "1 flight was recovered from the log, without name, tags \
+                                        and notes";
                             ("Library repaired", back).into()
                         }
                         added => {
-                            let back = "came back from their logs, without names, tags nor notes";
+                            let back = "were recovered from the logs, without names, tags and \
+                                        notes";
                             let back = format!("{} {back}", count(added));
                             ("Library repaired", back).into()
                         }
@@ -520,9 +521,7 @@ pub fn progress(tabs: &Rc<Tabs>) -> AnyElement {
                 .px(px(10.0))
                 .window_drag(false)
                 .child(small(says).max_w(px(260.0)).number_of_lines(1u32))
-                .child(icon_button(icons::CLOSE, "Stop the work", move || {
-                    stop(&tabs)
-                }))
+                .child(icon_button(icons::CLOSE, "Stop task", move || stop(&tabs)))
         },
     )
     .into_element()
@@ -576,8 +575,7 @@ pub fn found(tabs: &Rc<Tabs>, path: &Path) -> impl IntoElement + use<> {
         }
         let mut lines = view().px(px(14.0)).pb(px(12.0)).gap(px(6.0));
         if check.missing.is_empty() && check.damaged.is_empty() {
-            lines =
-                lines.child(text("All the files are there, and whole.").text_color(look::SUCCESS));
+            lines = lines.child(text("No problems found.").text_color(look::SUCCESS));
         }
         for (files, one, many) in [
             (&check.missing, "1 file is missing", "files are missing"),
@@ -601,13 +599,13 @@ pub fn found(tabs: &Rc<Tabs>, path: &Path) -> impl IntoElement + use<> {
                         .then(|| small(format!("And {} more", files.len() - SHOWN))),
                 )
                 .child(small(
-                    "Add the same logs again to repair them. The rest is whole.",
+                    "Add the same logs again to repair the library. All other files are fine.",
                 ));
         }
         if !check.unknown.is_empty() {
             let says = match check.unknown.len() {
-                1 => "1 file of its folder is no flight of the library.".to_owned(),
-                files => format!("{files} files of its folder are no flights of the library."),
+                1 => "1 file in the folder isn't in the library.".to_owned(),
+                files => format!("{files} files in the folder aren't in the library."),
             };
             let (of, check) = (tabs.clone(), check.clone());
             lines = lines.child(
@@ -616,7 +614,7 @@ pub fn found(tabs: &Rc<Tabs>, path: &Path) -> impl IntoElement + use<> {
                     .items_center()
                     .gap(px(12.0))
                     .child(small(says).flex_1())
-                    .child(button("Add them", false, move || {
+                    .child(button("Add", false, move || {
                         adopt(&of, check.unknown.clone());
                     })),
             );

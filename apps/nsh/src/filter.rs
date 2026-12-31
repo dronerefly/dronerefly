@@ -138,8 +138,8 @@ impl Lack {
 
     fn name(self) -> &'static str {
         match self {
-            Lack::Position => "Without a position",
-            Lack::Date => "Without a date",
+            Lack::Position => "Without position",
+            Lack::Date => "Without date",
         }
     }
 
@@ -283,7 +283,7 @@ pub const SORTS: [(Sort, &str); 6] = [
     (Sort::Start, "Date"),
     (Sort::Added, "Date added"),
     (Sort::Name, "Name"),
-    (Sort::AirTime, "Time in the air"),
+    (Sort::AirTime, "Flight time"),
     (Sort::Distance, "Distance"),
     (Sort::MaxHeight, "Height"),
 ];
@@ -545,8 +545,8 @@ fn columns(
         .children(columns.map(|(at, (name, facet, values))| {
             // The others can't be told from one another
             let none = match facet {
-                Facet::Tag => "No tag yet",
-                _ => "None with a serial number",
+                Facet::Tag => "No tags yet",
+                _ => "No serial numbers found",
             };
             let column = view().flex_1().min_w(px(0.0)).border_color(line());
             let column = match at {

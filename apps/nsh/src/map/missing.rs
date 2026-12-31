@@ -20,10 +20,12 @@ impl Missing {
     fn says(self) -> &'static str {
         match self {
             Missing::Insecure => {
-                "The map is drawn with WebGPU, which browsers only give to secure pages. Open this one with an address in https."
+                "The map requires WebGPU, which browsers only allow on secure pages. Open this \
+                 page over HTTPS."
             }
             Missing::WebGpu => {
-                "The map is drawn with WebGPU, which this browser doesn't offer. Try a recent Chrome, Edge or Safari, with its graphics acceleration on."
+                "The map requires WebGPU, which this browser doesn't support. Try a recent \
+                 version of Chrome, Edge or Safari with hardware acceleration enabled."
             }
         }
     }
@@ -67,7 +69,7 @@ fn told(missing: Missing) -> View {
         .bg(CONTENT)
         .child(icon(icons::MAP).size(px(24.0)).text_color(look::ink_3()))
         .child(
-            text("The map can't be shown here")
+            text("Map unavailable")
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_center()
                 .text_color(INK),

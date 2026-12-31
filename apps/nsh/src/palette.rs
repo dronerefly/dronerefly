@@ -155,7 +155,7 @@ fn palette(tabs: &Rc<Tabs>, chosen: Chosen) -> View {
                 .text_color(look::ink_3())
         })
         .empty(
-            text("Nothing found")
+            text("No results")
                 .px(px(14.0))
                 .py(px(16.0))
                 .text_color(look::ink_2()),
@@ -298,12 +298,12 @@ fn views(tabs: &Rc<Tabs>) -> Vec<Choice> {
     const VIEWS: &str = "Views";
     let on_map = settings().overview.get().map;
     let is_map = |map: bool| tabs.shown.get().is_none() && on_map == map;
-    let map = choice(VIEWS, icons::MAP, "Map of the flights", |tabs| {
+    let map = choice(VIEWS, icons::MAP, "Flight map", |tabs| {
         overview::show(tabs, true);
     })
     .words("overview world")
     .checked(is_map(true));
-    let totals = choice(VIEWS, icons::STATUS, "Totals of the flights", |tabs| {
+    let totals = choice(VIEWS, icons::STATUS, "Flight totals", |tabs| {
         overview::show(tabs, false);
     })
     .words("overview statistics")
@@ -334,14 +334,14 @@ fn actions(tabs: &Rc<Tabs>, chosen: Chosen) -> Vec<Choice> {
             choice(
                 ACTIONS,
                 icons::CLOUD,
-                "Connect to a server",
+                "Connect to server",
                 crate::servers::ask,
             )
             .words("sign in account library"),
         );
     }
     all.extend([
-        choice(ACTIONS, icons::SIDE, "Show or hide the list", |tabs| {
+        choice(ACTIONS, icons::SIDE, "Show or hide sidebar", |tabs| {
             tabs.turn_list();
         })
         .keys("mod+b"),

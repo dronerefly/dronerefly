@@ -30,7 +30,7 @@ impl Tokens {
 
     pub fn save(&self, name: &str, token: &str) -> Result<(), String> {
         let data = self.0.as_ref();
-        let data = data.ok_or("this computer has no folder for the app")?;
+        let data = data.ok_or("couldn't find the app data folder on this computer")?;
         secret::save(data, name, token)
     }
 
@@ -52,7 +52,7 @@ pub async fn aside<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     let done = blocking(work).await;
-    done.unwrap_or_else(|_| Err("It stopped before the end.".to_owned()))
+    done.unwrap_or_else(|_| Err("Something went wrong.".to_owned()))
 }
 
 /// Makes room for what will be seen

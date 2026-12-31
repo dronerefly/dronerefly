@@ -82,8 +82,8 @@ pub fn ask(tabs: &Rc<Tabs>, entries: Vec<Rc<Entry>>) {
         .iter()
         .any(|entry| entry.row.state == FlightState::Ready);
     let original = match entries.len() {
-        1 => ("Original log", "As it was imported"),
-        _ => ("Original logs", "As they were imported"),
+        1 => ("Original log", "As imported"),
+        _ => ("Original logs", "As imported"),
     };
     let formats = Format::ALL.map(|format| (What::Format(format), format.title(), format.detail()));
     let choices: Vec<_> = (logs.then_some((What::Log, original.0, original.1)))
@@ -117,8 +117,8 @@ pub fn ask(tabs: &Rc<Tabs>, entries: Vec<Rc<Entry>>) {
 fn start(tabs: &Rc<Tabs>, entries: Vec<Rc<Entry>>, what: What) {
     if tabs.exporting.task.borrow().is_some() {
         let says = (
-            "Another export is under way",
-            "Wait for its end, or stop it.",
+            "An export is already in progress",
+            "Wait for it to finish, or stop it.",
         );
         return tabs.opening.fail(says);
     }
@@ -198,8 +198,8 @@ async fn several(tabs: &Rc<Tabs>, entries: &[Rc<Entry>], what: What) -> Said {
         let show = last.map_or(More::Nothing, |last| last.show());
         return Ok(Some((says.into(), show)));
     }
-    let not = format!("{} could not be exported", failed.len());
-    let why = More::Reasons("Not exported", failed);
+    let not = format!("{} failed", failed.len());
+    let why = More::Reasons("Failed exports", failed);
     Ok(Some(((says, not).into(), why)))
 }
 
@@ -274,7 +274,8 @@ async fn make(tabs: &Rc<Tabs>, entry: &Rc<Entry>, what: What) -> Result<Vec<u8>,
         What::Format(format) => format,
         What::Log => {
             let held = entry.home.as_ref().filter(|_| log(entry).is_some());
-            let held = held.ok_or_else(|| format!("{title} has no log here."))?;
+            let held =
+                held.ok_or_else(|| format!("The original log of {title} isn't available."))?;
             let library = held
                 .library()
                 .map_err(|error| format!("{title}: {}", told(&error)))?;
@@ -287,7 +288,7 @@ async fn make(tabs: &Rc<Tabs>, entry: &Rc<Entry>, what: What) -> Result<Vec<u8>,
     let flight = match entry.row.state {
         FlightState::Ready => flight(tabs, entry).await?,
         FlightState::Waiting => return Err(format!("{title} is encrypted.")),
-        FlightState::Failed => return Err(format!("{title} can't be read.")),
+        FlightState::Failed => return Err(format!("Couldn't read {title}.")),
     };
     let export = options(entry, format);
     // The heights over the ground, in the format that has every channel
@@ -337,7 +338,7 @@ async fn flight(tabs: &Tabs, entry: &Rc<Entry>) -> Result<Arc<Flight>, String> {
     match (open, &entry.home) {
         (Some(flight), _) => Ok(flight),
         (None, Some(held)) => held.flight(&entry.row).await,
-        (None, None) => Err(format!("{} is not here any more.", entry.title)),
+        (None, None) => Err(format!("{} is no longer available.", entry.title)),
     }
 }
 
@@ -358,7 +359,7 @@ pub fn progress(tabs: &Rc<Tabs>) -> AnyElement {
             .child(
                 small(move || SharedString::from(job.get().unwrap_or_default())).max_w(px(260.0)),
             )
-            .child(icon_button(icons::CLOSE, "Stop the export", move || {
+            .child(icon_button(icons::CLOSE, "Stop export", move || {
                 stop(&tabs)
             }))
     })
@@ -382,7 +383,7 @@ mod place {
     const SHOW: &str = if cfg!(target_os = "macos") {
         "Show in Finder"
     } else {
-        "Show in the folder"
+        "Show in folder"
     };
 
     pub struct Written {
@@ -416,7 +417,7 @@ mod place {
     }
 
     pub async fn folder() -> Result<Option<PathBuf>, String> {
-        let dialog = file_dialog().title("Export to").button_label("Export here");
+        let dialog = file_dialog().title("Export to").button_label("Export");
         dialog.open_folder().await
     }
 
@@ -459,7 +460,7 @@ mod place {
         write: impl FnOnce() -> Result<Written, String> + Send + 'static,
     ) -> Result<Written, String> {
         let written = blocking(write).await;
-        written.unwrap_or_else(|_| Err("The file can't be written.".to_owned()))
+        written.unwrap_or_else(|_| Err("Couldn't save the file.".to_owned()))
     }
 
     fn fill(mut file: File, path: PathBuf, bytes: &[u8]) -> Result<Written, String> {
@@ -473,7 +474,7 @@ mod place {
 
     fn failed(path: &Path, error: &std::io::Error) -> String {
         let name = path.file_name().unwrap_or(path.as_os_str());
-        format!("{} can't be written: {error}.", name.to_string_lossy())
+        format!("Couldn't save {}: {error}.", name.to_string_lossy())
     }
 }
 
@@ -508,7 +509,7 @@ mod place {
     }
 
     pub async fn write(_: &(), name: &str, bytes: Vec<u8>) -> Result<Written, String> {
-        let url = give(name, &bytes).map_err(|_| format!("{name} can't be downloaded."))?;
+        let url = give(name, &bytes).map_err(|_| format!("Couldn't download {name}."))?;
         // The browser lets go of those that come all at once, and reads each after the click
         timer(Duration::from_millis(200)).await;
         let _ = Url::revoke_object_url(&url);

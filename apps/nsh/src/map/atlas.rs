@@ -786,8 +786,8 @@ pub fn atlas(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
         _ if in_area() || told.with(Option::is_some) => None,
         (_, 0) => None,
         // They are all listed already
-        (0, _) => Some(("None of these flights has a position".to_owned(), false)),
-        (_, n) => Some((format!("{} without a position", count(n)), true)),
+        (0, _) => Some(("None of these flights have a position".to_owned(), false)),
+        (_, n) => Some((format!("{} without position", count(n)), true)),
     };
     let over = atlas.over;
     let of = move || {
@@ -819,7 +819,7 @@ pub fn atlas(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
             let told = match lists_them {
                 true => told
                     .hover(|s| s.bg(hover()))
-                    .label(format!("List the {says}"))
+                    .label(format!("Show {says}"))
                     .on_click(move || turn_lack(&shelf, Lack::Position))
                     .child(sign(icons::FILTER))
                     .child(small(says).text_color(INK)),
@@ -1192,26 +1192,26 @@ fn buttons(atlas: &Rc<Atlas>) -> View {
         .child(
             single()
                 .child(
-                    glass_button("Closer")
+                    glass_button("Zoom in")
                         .on_click(act(|atlas| atlas.zoom(0.6, None)))
                         .child(sign(icons::PLUS)),
                 )
                 .child(
-                    glass_button("Farther")
+                    glass_button("Zoom out")
                         .on_click(act(|atlas| atlas.zoom(1.0 / 0.6, None)))
                         .child(sign(icons::MINUS)),
                 ),
         )
         .child(
             single().child(
-                glass_button("All the flights")
+                glass_button("Fit all flights")
                     .on_click(act(Atlas::fit))
                     .child(sign(icons::FIT)),
             ),
         )
         .child(
             single().child(
-                glass_button("Satellite or map")
+                glass_button("Toggle satellite")
                     .on_click(|| {
                         let overview = settings().overview;
                         overview.update(|overview| overview.drawn = !overview.drawn);

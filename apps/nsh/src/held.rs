@@ -65,7 +65,7 @@ pub struct OnDisk {
 impl OnDisk {
     fn get(&self) -> Result<Arc<LocalLibrary>, LibraryError> {
         let open = self.open.borrow().clone();
-        open.ok_or_else(|| LibraryError::Unavailable("it isn't open any more".to_owned()))
+        open.ok_or_else(|| LibraryError::Unavailable("the library is no longer open".to_owned()))
     }
 }
 
@@ -87,7 +87,11 @@ pub async fn work<T: Send + 'static>(
     asked: impl Future<Output = Result<T, LibraryError>> + Send + 'static,
 ) -> Result<T, LibraryError> {
     let done = nsh_core::element::blocking(move || pollster::block_on(asked)).await;
-    done.unwrap_or_else(|_| Err(LibraryError::Other("the library stopped".to_owned())))
+    done.unwrap_or_else(|_| {
+        Err(LibraryError::Other(
+            "the library closed unexpectedly".to_owned(),
+        ))
+    })
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -111,9 +115,9 @@ pub fn sentence(said: &str) -> String {
 
 /// What is told of the logs that wait for their keychains
 pub const NO_KEYS: &str = if cfg!(target_arch = "wasm32") {
-    "Its keys could not be had from DJI."
+    "Couldn't get the decryption keys from DJI."
 } else {
-    "It opens with a DJI key, which goes in the settings."
+    "Add a DJI key in the settings to open it."
 };
 
 /// How the library of a folder is opened. `take` opens it even if another computer has it open.
@@ -331,7 +335,7 @@ impl Held {
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn rename(&self, name: String) -> Result<(), LibraryError> {
         match self {
-            Held::Memory(_) => Err(LibraryError::Other(format!("{name} can't be kept"))),
+            Held::Memory(_) => Err(LibraryError::Other(format!("Couldn't save {name}"))),
             Held::Remote(_) => Err(LibraryError::Unsupported),
             Held::Disk(library) => {
                 let library = library.get()?.library().clone();

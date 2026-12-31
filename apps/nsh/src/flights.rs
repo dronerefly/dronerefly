@@ -45,11 +45,11 @@ pub fn waiting() -> (String, bool) {
     use crate::key::{Trouble, Unread, is_set, trouble};
 
     match trouble() {
-        Some(Trouble::Refused) => ("DJI refused the key".to_owned(), true),
+        Some(Trouble::Refused) => ("DJI rejected the key".to_owned(), true),
         Some(trouble) => (trouble.to_string(), false),
-        None if is_set() => ("DJI gave no key for it".to_owned(), false),
+        None if is_set() => ("DJI returned no key".to_owned(), false),
         None if global::<Unread>().with(|unread| unread.0.is_some()) => {
-            ("The DJI key can't be read".to_owned(), false)
+            ("Couldn't read the DJI key".to_owned(), false)
         }
         None => ("Needs a DJI key".to_owned(), false),
     }
@@ -58,7 +58,7 @@ pub fn waiting() -> (String, bool) {
 /// The server has the key
 #[cfg(target_arch = "wasm32")]
 pub fn waiting() -> (String, bool) {
-    ("Without its keys".to_owned(), false)
+    ("Missing keys".to_owned(), false)
 }
 
 /// What a flight is called, in any case
@@ -91,10 +91,10 @@ impl Entry {
         match self.row.state {
             FlightState::Ready => {}
             FlightState::Waiting if self.is_on_server() => {
-                return "Its server can't open it".to_owned();
+                return "The server can't open this flight".to_owned();
             }
             FlightState::Waiting => return waiting().0,
-            FlightState::Failed => return "Can't be read".to_owned(),
+            FlightState::Failed => return "Unreadable file".to_owned(),
         }
         let date = match with_year {
             true => "%-d %b %Y",

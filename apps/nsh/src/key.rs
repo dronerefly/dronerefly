@@ -68,9 +68,9 @@ pub enum Trouble {
 impl fmt::Display for Trouble {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Trouble::Refused => f.write_str("DJI refuses this key"),
-            Trouble::Unreachable => f.write_str("DJI can't be reached"),
-            Trouble::Answered(status) => write!(f, "DJI answered {status}"),
+            Trouble::Refused => f.write_str("DJI rejected this key"),
+            Trouble::Unreachable => f.write_str("Couldn't reach DJI"),
+            Trouble::Answered(status) => write!(f, "DJI returned an error ({status})"),
         }
     }
 }
@@ -202,13 +202,13 @@ pub async fn load() {
 /// Keeps a key once DJI accepts it, else tells why it isn't kept
 pub async fn save(typed: String) -> Result<(), String> {
     let Some(value) = clean(&typed) else {
-        return Err("Paste your App Key first.".to_owned());
+        return Err("Enter an App Key.".to_owned());
     };
-    let data = data_dir().ok_or("There is no folder to keep it in.")?;
+    let data = data_dir().ok_or("Couldn't find the app data folder.")?;
     let key = aside(move || {
         check(&value).map_err(|trouble| match trouble {
             Trouble::Refused => REFUSED.to_owned(),
-            other => format!("{other}. The key isn't saved, try again later."),
+            other => format!("{other}. The key wasn't saved. Try again later."),
         })?;
         secret::save(&data, NAME, &value)?;
         Ok(Key { value, place: KEPT })
@@ -229,10 +229,11 @@ async fn aside<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     let done = blocking(work).await;
-    done.unwrap_or_else(|_| Err("It stopped before the end. Try again.".to_owned()))
+    done.unwrap_or_else(|_| Err("Something went wrong. Try again.".to_owned()))
 }
 
-pub const REFUSED: &str = "DJI refuses this key. Copy the App Key of an app of the type Open API.";
+pub const REFUSED: &str = "DJI rejected this key. Use the App Key of an app with the Open API \
+                           type.";
 
 /// Asks DJI for no keychains with a key: it looks at the key first, refuses a wrong one with a 403,
 /// and answers an empty request with an error about it

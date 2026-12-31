@@ -387,7 +387,7 @@ fn told(notices: &Notices, dialogs: Dialogs, id: usize) -> View {
                 let files = reasons.clone();
                 dialogs.show(title, 460.0, move || why(&files));
             });
-            Some(("Show", "Show why", show))
+            Some(("Show", "Show details", show))
         }
         More::Act(name, act) => Some((name, name, act)),
     };

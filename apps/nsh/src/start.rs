@@ -80,22 +80,21 @@ fn welcome(tabs: &Rc<Tabs>) -> View {
     if let Some(on) = tabs.libraries.shown_on() {
         let host = untracked(|| tabs.libraries.called(&on.server));
         if !tabs.shelf.can.with_untracked(|can| can.add) {
-            let says = "Its flights show up here once someone adds some.";
-            return centered(middle("No flight here yet", says));
+            let says = "Flights appear here once someone adds them.";
+            return centered(middle("No flights yet", says));
         }
         let pick = tabs.clone();
         let says = format!(
-            "Drop its log anywhere in this window. It goes to {host}, for all the members of this \
-             library."
+            "Drop a log anywhere in this window. Logs are uploaded to {host} and shared with all \
+             members of this library."
         );
         let choose = button("Choose files", true, move || opening::pick(&pick));
-        return centered(middle("Add a flight", says).child(view().mt(px(10.0)).child(choose)));
+        return centered(middle("Add flight", says).child(view().mt(px(10.0)).child(choose)));
     }
     let says = if cfg!(target_arch = "wasm32") {
-        "Drop its log anywhere in this page. It is read here, in your browser, and sent nowhere."
+        "Drop a log anywhere on this page. Logs are read in your browser and never uploaded."
     } else {
-        "Drop its log anywhere in this window. It joins your library, on this computer, and you \
-         find it again."
+        "Drop a log anywhere in this window. Flights are saved to your library on this computer."
     };
     let pick = tabs.clone();
     let samples = EXAMPLES.into_iter().take(3).map(|(title, file)| {
@@ -131,7 +130,7 @@ fn welcome(tabs: &Rc<Tabs>) -> View {
                     .bg(look::PANEL)
                     .overflow_hidden()
                     .child(
-                        text("Or try one of these")
+                        text("Or try an example")
                             .px(px(14.0))
                             .py(px(9.0))
                             .text_color(look::ink_2()),
@@ -195,7 +194,7 @@ fn closed(tabs: &Rc<Tabs>, error: &LibraryError) -> View {
 
 #[cfg(target_arch = "wasm32")]
 fn not_open(_: &Rc<Tabs>, error: &LibraryError) -> View {
-    centered(middle(told(error), "Reload this page to begin again."))
+    centered(middle(told(error), "Reload the page to start over."))
 }
 
 /// The library of a folder doesn't open
@@ -210,43 +209,43 @@ fn not_open(tabs: &Rc<Tabs>, error: &LibraryError) -> View {
     let damaged = matches!(error, LibraryError::Damaged(_));
     let path = tabs.libraries.current.get_untracked();
     let title = match error {
-        LibraryError::Unavailable(_) => format!("{name} can't be found"),
+        LibraryError::Unavailable(_) => format!("Couldn't find {name}"),
         LibraryError::InUse(_) if !elsewhere => format!("{name} is open in another window"),
         LibraryError::InUse(computer) => format!("{name} is open on {computer}"),
-        LibraryError::Newer => format!("{name} was made by a newer version"),
+        LibraryError::Newer => format!("{name} requires a newer version of the app"),
         LibraryError::Damaged(_) => format!("The database of {name} is damaged"),
-        _ => format!("{name} doesn't open"),
+        _ => format!("Couldn't open {name}"),
     };
     let says = match error {
         LibraryError::Unavailable(_) => {
-            "Its folder isn't there. If it is on a disk, plug it in and the library opens by \
-             itself. If it was moved, tell where it is now."
+            "The library folder is missing. If it's on an external drive, connect the drive and \
+             the library opens automatically. If it was moved, locate the folder."
                 .to_owned()
         }
         LibraryError::InUse(_) if !elsewhere => {
-            "Another DroneRefly has it open on this computer. Close it, then try again.".to_owned()
+            "Close the library in the other window, then try again.".to_owned()
         }
         LibraryError::InUse(_) => {
-            "One program at a time writes in a library. Close it there first. If it isn't open \
-             there any more, open it here."
+            "A library can only be open in one place at a time. Close it there first. If it's \
+             already closed, open it here."
                 .to_owned()
         }
         LibraryError::Newer => {
-            "Update DroneRefly to open it. The library isn't changed.".to_owned()
+            "Update the app to open this library. Nothing was changed.".to_owned()
         }
         LibraryError::Damaged(_) => {
             let backups = dronerefly_library_local::backup_days(&path).unwrap_or_default();
             let from = match backups.into_iter().max() {
                 Some(day) => format!(
-                    "The library can be made again from its backup of {} and the logs added since. \
-                     Names, tags and notes written after it are lost.",
+                    "The library can be repaired from the backup of {} and the logs added since. \
+                     Names, tags and notes added after the backup will be lost.",
                     day.strftime("%-d %B")
                 ),
-                None => "There is no backup: the library can be made again from its logs, without \
-                         the names, tags and notes."
+                None => "No backup is available. The library can be repaired from the logs, \
+                         without names, tags and notes."
                     .to_owned(),
             };
-            format!("The logs are separate files, left as they are. {from}")
+            format!("Your original logs aren't affected. {from}")
         }
         error => told(error),
     };
@@ -254,11 +253,11 @@ fn not_open(tabs: &Rc<Tabs>, error: &LibraryError) -> View {
     let mut buttons = view().flex_row().gap(px(8.0)).mt(px(10.0));
     if away {
         let of = tabs.clone();
-        buttons = buttons.child(button("Locate the folder", true, move || locate(&of)));
+        buttons = buttons.child(button("Locate folder", true, move || locate(&of)));
     }
     if damaged {
         let of = tabs.clone();
-        buttons = buttons.child(button("Repair the library", true, move || {
+        buttons = buttons.child(button("Repair library", true, move || {
             crate::upkeep::repair(&of);
         }));
     }
@@ -267,11 +266,11 @@ fn not_open(tabs: &Rc<Tabs>, error: &LibraryError) -> View {
     }));
     if elsewhere {
         let of = tabs.clone();
-        buttons = buttons.child(button("Open it here", false, move || again(&of, true)));
+        buttons = buttons.child(button("Open here", false, move || again(&of, true)));
     }
     let mut content = middle(title, says).child(buttons);
     if damaged {
-        let says = "The damaged database is kept beside: nothing is erased.";
+        let says = "The damaged database is kept. Nothing is deleted.";
         content = content.child(small(says).mt(px(10.0)));
     }
     if away {

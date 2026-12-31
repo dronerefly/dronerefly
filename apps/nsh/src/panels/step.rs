@@ -106,18 +106,21 @@ impl Step {
         let pointed = signal(None::<f32>);
         let drawn = painted(move |w, h| {
             let Some(worked) = result.get() else {
-                return message(w, h, "Working it out…");
+                return message(w, h, "Calculating…");
             };
             let (steps, rate) = &*worked.0;
             if !steps.iter().flatten().any(sure) {
                 let why = match rate {
                     Some(rate) if *rate < SLOW => {
-                        format!("The gyro is logged {rate:.0} times a second: too few to see this")
+                        format!(
+                            "The gyro is logged at {rate:.0} Hz, which is too low for this \
+                                 analysis"
+                        )
                     }
                     _ if over.get() == Over::Shown => {
-                        "Too few clear moves of the sticks in the time shown to see this".to_owned()
+                        "Not enough stick movement in this time range".to_owned()
                     }
-                    _ => "Too few clear moves of the sticks in this flight to see this".to_owned(),
+                    _ => "Not enough stick movement in this flight".to_owned(),
                 };
                 return message(w, h, &why);
             }

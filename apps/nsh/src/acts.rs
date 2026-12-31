@@ -139,7 +139,7 @@ fn actions(tabs: &Rc<Tabs>, asked: &Asked, writing: Signal<Option<Writing>>) -> 
             }));
         }
         if tabs.shelf.can.with_untracked(|can| can.purge) {
-            rows.push(choice(icons::TRASH, "Erase for good", |tabs, of| {
+            rows.push(choice(icons::TRASH, "Delete permanently", |tabs, of| {
                 tabs.erase(&of[0]);
             }));
         }
@@ -198,7 +198,7 @@ fn actions(tabs: &Rc<Tabs>, asked: &Asked, writing: Signal<Option<Writing>>) -> 
     }));
     if all(Shelf::deletes) {
         let remove = match tabs.shelf.has_trash.get_untracked() {
-            true => "Move to the trash",
+            true => "Move to trash",
             false => "Remove",
         };
         rows.push(choice(icons::TRASH, remove, |tabs, of| tabs.remove(of)));
