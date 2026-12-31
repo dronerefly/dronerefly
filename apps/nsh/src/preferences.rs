@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 
 use crate::app::Tabs;
 use crate::controls::button;
-use crate::controls::{option, switch};
+use crate::controls::{link, option, switch};
 use crate::current::Current;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::folders;
@@ -319,6 +319,26 @@ fn row_of(
         )
 }
 
+/// A row with a green mark before it, while all is well
+fn checked(row: View, is_well: impl Fn() -> bool + 'static) -> View {
+    let mark = when(is_well, || {
+        let mark = icon(icons::CHECK).size(px(12.0)).text_color(rgb(0xffffff));
+        view()
+            .ml(px(14.0))
+            .size(px(18.0))
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(look::SUCCESS)
+            .child(mark)
+    });
+    view()
+        .flex_row()
+        .items_center()
+        .child(mark)
+        .child(row.flex_1().min_w(px(0.0)))
+}
+
 fn note(content: impl IntoReactive<SharedString>) -> Text {
     text(content)
         .mt(px(1.0))
@@ -507,22 +527,23 @@ fn own_mapbox() -> View {
         "Sharper pictures, finer buildings, and trees. Without it, the map uses open sources."
             .to_owned()
     })
-    .child(button("Get a token", false, || {
+    .child(link("Get a token", || {
         drop(open_url(mapbox::TOKENS));
     }));
-    let token = computed(move || mapbox.with(Mapbox::ends));
+    let is_set = computed(move || mapbox.with(|mapbox| mapbox.token.is_some()));
     let set = dynamic(move || {
-        let Some(ends) = token.get() else {
+        if !is_set.get() {
             return new_token();
-        };
+        }
         let place = match cfg!(target_arch = "wasm32") {
-            true => "kept in this browser",
-            false => "kept on this computer",
+            true => "Kept in this browser.",
+            false => "Kept on this computer.",
         };
-        let says = format!("{ends}, {place}");
-        let saved = row("Token saved", move || says.clone()).child(button("Remove", false, || {
+        let remove = button("Remove", false, || {
             settings().mapbox.update(|mapbox| mapbox.token = None);
-        }));
+        });
+        let saved = row("Token saved", move || place.to_owned()).child(remove);
+        let saved = checked(saved, || true);
         let part = |name: &'static str, says: &'static str, of: fn(&mut Mapbox) -> &mut bool| {
             let on = move || mapbox.with(|mapbox| *of(&mut mapbox.clone()));
             let turn = move || {
@@ -671,11 +692,10 @@ fn dji(tabs: &Rc<Tabs>) -> View {
     let entry = dynamic(move || match held.get().0 {
         Some(key) => {
             let place = match key.place {
-                Place::Keychain => "kept in the keychain of this computer",
-                Place::Environment => "from the variable DJI_API_KEY",
-                Place::DebugFile => "kept in a file, as this is a debug build",
+                Place::Keychain => "Kept in the keychain of this computer.",
+                Place::Environment => "From the variable DJI_API_KEY.",
+                Place::DebugFile => "Kept in a file, as this is a debug build.",
             };
-            let says = format!("{}, {place}", key.ends());
             let ours = key.place != Place::Environment;
             let failed = signal(String::new());
             let told = move || match (failed.get(), key::trouble()) {
@@ -686,14 +706,13 @@ fn dji(tabs: &Rc<Tabs>) -> View {
                 (_, Some(Trouble::Refused)) => {
                     "DJI refuses this key, from the variable DJI_API_KEY.".to_owned()
                 }
-                _ => says.clone(),
+                _ => place.to_owned(),
             };
-            let ink = move || {
-                let refused = key::trouble() == Some(Trouble::Refused);
-                (refused || !failed.with(String::is_empty)).then_some(look::ERROR)
-            };
+            let is_refused = || key::trouble() == Some(Trouble::Refused);
+            let ink =
+                move || (is_refused() || !failed.with(String::is_empty)).then_some(look::ERROR);
             let row = row_of("App Key saved", told, ink);
-            match key.place {
+            let row = match key.place {
                 Place::Environment => row,
                 _ => row.child(button("Remove", false, move || {
                     drop(spawn(async move {
@@ -702,7 +721,8 @@ fn dji(tabs: &Rc<Tabs>) -> View {
                         }
                     }));
                 })),
-            }
+            };
+            checked(row, move || !is_refused())
         }
         None => new_key(&of),
     });
@@ -757,13 +777,9 @@ fn new_key(shelf: &Rc<crate::shelf::Shelf>) -> View {
                 .gap(px(3.0))
                 .children(steps.map(|step| text(step).text_color(look::ink_2()))),
         )
-        .child(
-            view()
-                .flex_row()
-                .child(button("Open DJI Developer", false, || {
-                    drop(open_url(DEVELOPER));
-                })),
-        )
+        .child(view().flex_row().child(link("Open DJI Developer", || {
+            drop(open_url(DEVELOPER));
+        })))
         .child(
             view()
                 .flex_row()

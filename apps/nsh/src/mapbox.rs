@@ -62,16 +62,6 @@ impl Mapbox {
             trees: apart.map(TileServer::mapbox_trees),
         }
     }
-
-    /// The two ends of the token, to know it by
-    pub fn ends(&self) -> Option<String> {
-        let letters: Vec<char> = self.token.as_ref()?.chars().collect();
-        if letters.len() < 16 {
-            return Some("…".to_owned());
-        }
-        let (first, last) = (&letters[..6], &letters[letters.len() - 4..]);
-        Some(first.iter().chain(&['…']).chain(last).collect())
-    }
 }
 
 /// The token typed, once Mapbox gave a tile with it; else why not
@@ -131,23 +121,5 @@ mod tests {
         assert_eq!(trees.trees, Some(TileServer::mapbox_trees("pk.abc")));
         mapbox.trees = false;
         assert!(mapbox.servers().trees.is_none());
-    }
-
-    #[test]
-    fn a_token_is_told_by_its_ends_only() {
-        let of = |token: &str| {
-            let token = Some(token.to_owned());
-            Mapbox {
-                token,
-                ..Mapbox::default()
-            }
-            .ends()
-        };
-        assert_eq!(
-            of("pk.abcdefghijklmnopqrstuv").as_deref(),
-            Some("pk.abc…stuv")
-        );
-        assert_eq!(of("pk.abc").as_deref(), Some("…"));
-        assert_eq!(Mapbox::default().ends(), None);
     }
 }

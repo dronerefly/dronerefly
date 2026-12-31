@@ -7,7 +7,7 @@ use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
 use crate::current::Current;
-use crate::icons::icon;
+use crate::icons::{self, icon};
 use crate::look::{self, ACCENT, CONTROL, INK, ON_ACCENT, RADIUS, RAISED, SUNKEN, ring};
 
 /// A button with its name
@@ -36,6 +36,18 @@ pub fn button(name: &'static str, primary: bool, press: impl Fn() + 'static) -> 
             .focus_visible(ring)
             .child(text(name)),
     }
+}
+
+/// A button that opens a page in the browser
+pub fn link(name: &'static str, press: impl Fn() + 'static) -> ButtonElement {
+    let out = icon(icons::EXTERNAL)
+        .size(px(14.0))
+        .text_color(look::ink_2());
+    button(name, false, press)
+        .flex_row()
+        .gap(px(5.0))
+        .pr(px(10.0))
+        .child(out)
 }
 
 pub fn switch(

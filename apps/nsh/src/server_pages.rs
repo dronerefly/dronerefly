@@ -12,7 +12,7 @@ use nsh_base::ButtonElement;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
-use crate::controls::button;
+use crate::controls::{button, link};
 use crate::held::told;
 use crate::icons::{self, icon};
 use crate::libraries::{self, Place};
@@ -217,7 +217,7 @@ pub fn a_library(tabs: &Rc<Tabs>, place: &Place, on: &OnServer, shown: Signal<Pa
     let manage = on
         .manage
         .clone()
-        .map(|to| button("Manage", false, move || open_page(&to)));
+        .map(|to| link("Manage", move || open_page(&to)));
     match state {
         State::Open if is_current => {
             let shelf = tabs.shelf.clone();

@@ -1891,7 +1891,7 @@ pub mod tests {
         app.press("label:Library").unwrap();
         app.press("label:Settings").unwrap();
         app.press("label:DJI key").unwrap();
-        app.wait_for("abcd…mnop, kept in a file, as this is a debug build")
+        app.wait_for("Kept in a file, as this is a debug build.")
             .unwrap();
         app.press("label:Remove").unwrap();
         app.wait_for("label:Open DJI Developer").unwrap();

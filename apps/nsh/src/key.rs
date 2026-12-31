@@ -39,18 +39,6 @@ impl fmt::Debug for Key {
     }
 }
 
-impl Key {
-    /// Its two ends, to know it by
-    pub fn ends(&self) -> String {
-        let letters: Vec<char> = self.value.chars().collect();
-        if letters.len() < 12 {
-            return "…".to_owned();
-        }
-        let (first, last) = (&letters[..4], &letters[letters.len() - 4..]);
-        first.iter().chain(&['…']).chain(last).collect()
-    }
-}
-
 /// The key as the settings show it
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Held(pub Option<Key>);
@@ -307,9 +295,7 @@ mod tests {
     }
 
     #[test]
-    fn a_key_shows_its_ends_only() {
-        assert_eq!(key("abcdefghijklmnop").ends(), "abcd…mnop");
-        assert_eq!(key("short").ends(), "…");
+    fn a_key_is_not_told() {
         assert!(!format!("{:?}", key("secret")).contains("secret"));
     }
 

@@ -19,6 +19,8 @@ pub const COPY: &str = "M5.500 5.500h8v8h-8ZM10.500 5.500v-3h-8v8h3";
 pub const DOWN: &str = "M4.5 6.5L8 10l3.5-3.5";
 pub const ENLARGE: &str = "M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9 7M2.5 13.5L7 9";
 pub const EXPORT: &str = "M8 10V2.500M5 5.500l3-3 3 3M3 9.500v4h10v-4";
+/// Out of the app, in the browser
+pub const EXTERNAL: &str = "M5 11L11 5M6 5h5v5";
 pub const FARTHEST: &str = "M4 13.5V3h7.5l-2 2.500l2 2.500H4";
 pub const FILTERS: &str = "M2 12.500h2.500L6 4l2 8.500 1.500-5 1.500 5h3";
 pub const FILTER: &str = "M2.5 4h11M4.5 8h7M6.5 12h3";
