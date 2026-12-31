@@ -16,7 +16,7 @@ pub struct Mapbox {
     pub satellite: bool,
     /// The drawn map, and the buildings
     pub map: bool,
-    /// Only Mapbox has some
+    /// Only Mapbox has some. They are many to draw: for those who ask
     pub trees: bool,
 }
 
@@ -26,7 +26,7 @@ impl Default for Mapbox {
             token: None,
             satellite: true,
             map: true,
-            trees: true,
+            trees: false,
         }
     }
 }
@@ -113,8 +113,10 @@ mod tests {
         let theirs = mapbox.servers();
         assert_eq!(theirs.imagery, Some(TileServer::mapbox_satellite("pk.abc")));
         assert_eq!(theirs.vector, Some(TileServer::mapbox_streets("pk.abc")));
-        assert!(theirs.trees.is_none() && mapbox.has_trees());
+        assert!(theirs.trees.is_none() && !mapbox.has_trees());
 
+        mapbox.trees = true;
+        assert!(mapbox.has_trees() && mapbox.servers().trees.is_none());
         mapbox.map = false;
         let trees = mapbox.servers();
         assert_eq!(trees.vector, Some(TileServer::open_free_map()));

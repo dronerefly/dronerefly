@@ -565,7 +565,7 @@ fn own_mapbox() -> View {
             .child(part("Map and buildings", "", |mapbox| &mut mapbox.map))
             .child(part(
                 "Trees",
-                "Turn them off if the map is slow.",
+                "In 3D, in the woods and the streets. They may slow the map.",
                 |mapbox| &mut mapbox.trees,
             ))
     });
