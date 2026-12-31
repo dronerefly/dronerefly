@@ -39,6 +39,10 @@ const FLIP: f64 = 500.0;
 /// [`LATEST`] seconds, for the window to tell an answer: of its shape, whatever its size
 const FOLLOWS: f64 = 0.7;
 const LATEST: f64 = 0.2;
+/// Seconds before a step where a part of its answer is found: the deconvolution, short of the
+/// frequencies the sticks don't have, spreads it as much before as after. Without it, a gyro that
+/// follows at once would only seem to reach the half
+const EARLY: f64 = 0.05;
 /// The noise of Wiener's deconvolution, a share of the mean power of the setpoint
 const NOISE: f64 = 0.01;
 /// Hertz past which the deconvolution is smoothed out, without moving the answer in time: what
@@ -377,7 +381,10 @@ impl StepResponse {
                     *y = *y * x.conj() / (x.norm_sqr() + noise) * smooth;
                 }
                 inverse.process(&mut y);
-                let mut total = 0.0;
+                // What the smoothing put before the step counts in the answer
+                let early = (input.rate * EARLY).round() as usize;
+                let before = y[size - early.min(size - kept)..].iter();
+                let mut total = before.map(|c| c.re).sum::<f64>() / size as f64;
                 answers.push(
                     (y[..kept].iter())
                         .map(|c| {
@@ -526,6 +533,19 @@ mod tests {
         assert!((delay - 0.015).abs() < 0.003, "{delay}");
         let (_, peak) = step.peak();
         assert!((0.9..1.1).contains(&peak), "{peak}");
+        let end = step.answer.last().unwrap();
+        assert!((end - 1.0).abs() < 0.1, "{end}");
+    }
+
+    #[test]
+    fn a_gyro_that_follows_at_once_reaches_the_step_whatever_the_sticks() {
+        let n = 20_000;
+        let t: Vec<f64> = (0..n).map(|i| i as f64 / 500.0).collect();
+        // Smooth moves, that have only low frequencies
+        let asked: Vec<f64> = (t.iter())
+            .map(|t| 90.0 * (t * 7.0).sin() + 60.0 * (t * 19.0).sin() + 30.0 * (t * 43.0).cos())
+            .collect();
+        let step = StepResponse::within(&t, |i| asked[i], |i| asked[i], 0..n, |_| false).unwrap();
         let end = step.answer.last().unwrap();
         assert!((end - 1.0).abs() < 0.1, "{end}");
     }
