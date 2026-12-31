@@ -115,9 +115,9 @@ impl Step {
                         format!("The gyro is logged {rate:.0} times a second: too few to see this")
                     }
                     _ if over.get() == Over::Shown => {
-                        "The sticks move too little in the time shown to see this".to_owned()
+                        "Too few clear moves of the sticks in the time shown to see this".to_owned()
                     }
-                    _ => "The sticks move too little in this flight to see this".to_owned(),
+                    _ => "Too few clear moves of the sticks in this flight to see this".to_owned(),
                 };
                 return message(w, h, &why);
             }

@@ -289,8 +289,10 @@ impl StepResponse {
         let gyro = flight.values_on(rate, setpoint)?;
         let start = timeline.t.partition_point(|&t| t < from);
         let end = timeline.t.partition_point(|&t| t <= to);
-        // On the ground the aircraft can't turn as it is asked
-        let phases = flight.states(Channel::Phase);
+        // On the ground the aircraft can't turn as it is asked. Without a height nothing tells when
+        // it is there, and its phase is the ground all along
+        let told = flight.summary.air_time.is_some();
+        let phases = flight.states(Channel::Phase).filter(|_| told);
         let grounded = |t: f64| {
             phases
                 .and_then(|phases| phases.at(t))
@@ -595,7 +597,7 @@ mod tests {
         let gyro: Vec<f64> = (0..2_000)
             .map(|i| if i < 500 { 0.0 } else { asked[i - 2] })
             .collect();
-        let frames = FrameData {
+        let mut frames = FrameData {
             series: [
                 (Channel::RateSetpoint(Angle::Roll), Values::F64(asked)),
                 (Channel::Rate(Angle::Roll), Values::F64(gyro)),
@@ -609,11 +611,15 @@ mod tests {
             t: t.clone(),
             ..FrameData::default()
         };
-        let flight = Flight::new(FlightData::from_frames(LogMeta::default(), frames));
+        let flight = Flight::new(FlightData::from_frames(LogMeta::default(), frames.clone()));
         let step = StepResponse::of(&flight, Angle::Roll, 0.0, 20.0).unwrap();
         let end = step.answer.last().unwrap();
         assert!((end - 1.0).abs() < 0.1, "{end}");
         assert_eq!(StepResponse::of(&flight, Angle::Roll, 0.0, 4.9), None);
+        // Nothing tells the ground, as without a GPS nor a barometer: the gyro's answers do
+        frames.states.clear();
+        let flight = Flight::new(FlightData::from_frames(LogMeta::default(), frames));
+        assert!(StepResponse::of(&flight, Angle::Roll, 0.0, 20.0).is_some());
     }
 
     #[test]
