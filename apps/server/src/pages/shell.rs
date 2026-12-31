@@ -125,7 +125,7 @@ pub fn frame(visit: &Visit, me: &Me, head: Head, body: Html) -> Response {
             header.top {
                 a.brand href="/manage" { (brand(&visit.server.now().name)) }
                 @if visit.server.app.is_some() {
-                    a.button.to-app href="/" { (icon(Icon::Flights)) "Open the app" }
+                    a.button.to-app href="/" { (icon(Icon::Flights)) "Open app" }
                 }
             }
             div.frame {
@@ -140,7 +140,7 @@ pub fn frame(visit: &Visit, me: &Me, head: Head, body: Html) -> Response {
                             (link(At::Server, "/manage/server", Icon::Server, "Server"))
                         }
                     }
-                    p.caps { "You" }
+                    p.caps { "Account" }
                     ul { (link(At::Account, "/manage/account", Icon::Person, "My account")) }
                 }
                 main {
@@ -306,7 +306,7 @@ pub fn role_form(
             (fields)
             select name="role" aria-label=(label) {
                 @if none {
-                    option value="" data-about="Doesn't see this library." selected[had.is_none()] { "No access" }
+                    option value="" data-about="Can't see this library." selected[had.is_none()] { "No access" }
                 }
                 @for role in Role::ALL {
                     option value=(role.name()) data-about=(means(role)) selected[had == Some(role)] {

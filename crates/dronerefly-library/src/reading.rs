@@ -96,7 +96,7 @@ impl Reading {
             _ => Ok(without(FlightState::Failed, error.message)),
         };
         let broken = || {
-            let error = format!("{name} can't be read: its data is damaged.");
+            let error = format!("Couldn't read {name}: the data is damaged.");
             Ok(without(FlightState::Failed, error))
         };
 

@@ -243,7 +243,7 @@ impl Accounts {
                 ))?;
             }
             _ => {
-                let newer = "server.db was made by a newer version of the server";
+                let newer = "server.db requires a newer version of the server";
                 return Err(Refusal::Failed(newer.into()));
             }
         }
@@ -262,7 +262,7 @@ impl Accounts {
         if let Some(backups) = &self.backups {
             // The change matters more than its backup
             if let Err(error) = backup::copy_daily(&db, backups) {
-                eprintln!("server.db has no copy of today: {error}");
+                eprintln!("couldn't back up server.db today: {error}");
             }
         }
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -316,7 +316,7 @@ impl Accounts {
                 row.get::<_, i64>(0)
             });
             if there? != 0 {
-                return Refusal::told("This server is set up already.");
+                return Refusal::told("This server is already set up.");
             }
             let account = insert(tx, new, true)?;
             for library in libraries {
@@ -365,7 +365,10 @@ impl Accounts {
             let left = "SELECT EXISTS (SELECT 1 FROM accounts WHERE admin AND NOT blocked)";
             match tx.query_row(left, [], |row| row.get(0))? {
                 true => Ok(()),
-                false => Refusal::told("This is the last administrator: name another one first."),
+                false => Refusal::told(
+                    "This is the only administrator. Make someone else an \
+                                        administrator first.",
+                ),
             }
         })
     }
@@ -400,7 +403,7 @@ impl Accounts {
                 params![secret::hash(&token), account, device, now],
             )?;
             match made {
-                0 => Refusal::told("This account can't sign in any more."),
+                0 => Refusal::told("This account can no longer sign in."),
                 _ => Ok(token),
             }
         })
@@ -546,8 +549,8 @@ impl Accounts {
     pub fn invite(&self, by: &str, library: &str, role: Role, guest: &str) -> Result<String> {
         let guest = words(guest);
         match guest.chars().count() {
-            0 => return Refusal::told("Say who the invitation is for."),
-            count if count > MAX_GUEST => return Refusal::told("This is too long."),
+            0 => return Refusal::told("Enter a name or email for the invitation."),
+            count if count > MAX_GUEST => return Refusal::told("This name or email is too long."),
             _ => {}
         }
         let token = secret::token();
@@ -641,7 +644,7 @@ impl Accounts {
                     account
                 }
                 Guest::Known(id) => account_of(tx, id)?
-                    .ok_or_else(|| Refusal::Told("This account isn't there any more.".into()))?,
+                    .ok_or_else(|| Refusal::Told("This account no longer exists.".into()))?,
             };
             // An invitation never takes anything away
             let had = role_of(tx, &library, &account.id)?;
@@ -683,8 +686,7 @@ pub enum Guest<'a> {
     Known(&'a str),
 }
 
-pub const LINK_OVER: &str =
-    "This link was used already, or is too old. Ask for another one to whoever gave it to you.";
+pub const LINK_OVER: &str = "This link has expired or was already used. Ask for a new one.";
 
 fn insert(tx: &Transaction, new: &NewAccount, admin: bool) -> Result<Account> {
     let name = name(new.name)?;
@@ -696,7 +698,7 @@ fn insert(tx: &Transaction, new: &NewAccount, admin: bool) -> Result<Account> {
     );
     match made {
         Err(error) if error.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) => {
-            Refusal::told("This name is taken: choose another one.")
+            Refusal::told("This name is already taken.")
         }
         Err(error) => Err(error.into()),
         Ok(_) => Ok(Account {
@@ -717,9 +719,12 @@ fn words(typed: &str) -> String {
 pub fn name(name: &str) -> Result<String> {
     let name = words(name);
     match name.chars().count() {
-        0 => Refusal::told("Choose a name."),
+        0 => Refusal::told("Enter a name."),
         count if count > MAX_NAME => Refusal::told("This name is too long."),
-        _ if name.chars().any(char::is_control) => Refusal::told("This name can't be used."),
+        _ if name.chars().any(char::is_control) => Refusal::told(
+            "This name contains invalid \
+                                                                  characters.",
+        ),
         _ => Ok(name),
     }
 }
@@ -728,7 +733,7 @@ pub fn name(name: &str) -> Result<String> {
 pub fn check_password(password: &str) -> Result<()> {
     if password.chars().count() < MIN_PASSWORD {
         return Refusal::told(format!(
-            "A password needs {MIN_PASSWORD} characters at least. A few words make a good one."
+            "Passwords must be at least {MIN_PASSWORD} characters long. Try combining a few words."
         ));
     }
     match password.len() > MAX_PASSWORD {

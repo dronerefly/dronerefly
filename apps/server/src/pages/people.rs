@@ -30,7 +30,7 @@ pub fn all(visit: &Visit) -> Shown {
             .filter(|library| roles.iter().any(|(id, _)| *id == library.id));
         let names: Vec<&str> = theirs.map(|library| library.name.as_str()).collect();
         let names = match names.is_empty() {
-            true => "No library".to_owned(),
+            true => "No libraries".to_owned(),
             false => names.join(", "),
         };
         let seen = seen.remove(&account.id);
@@ -50,7 +50,7 @@ pub fn all(visit: &Visit) -> Shown {
         },
     };
     let form = html! {
-        p.weak { "You get a link to send them, good for 7 days." }
+        p.weak { "Creates an invitation link, valid for 7 days." }
         form method="post" {
             (guest())
             label.field {
@@ -60,13 +60,13 @@ pub fn all(visit: &Visit) -> Shown {
                 }
             }
             (choices(Role::Contributor))
-            (ends("invite", html! { button.button.main { "Make the link" } }))
+            (ends("invite", html! { button.button.main { "Create link" } }))
         }
     };
     let body = html! {
         div.panel.people {
             div.row.cols.caps {
-                span { "Name" } span { "Libraries" } span { "Last here" } span {}
+                span { "Name" } span { "Libraries" } span { "Last active" } span {}
             }
             @for (account, names, seen) in &rows {
                 a.row href={ "/manage/people/" (account.id) } {
@@ -128,7 +128,7 @@ pub fn one(visit: &Visit) -> Shown {
         about: html! {
             p {
                 @match seen {
-                    Some(at) => { "Last here: " (ago(at).to_lowercase()) },
+                    Some(at) => { "Last active: " (ago(at).to_lowercase()) },
                     None => "Signed out",
                 }
                 " " (tags(&account, own))
@@ -152,7 +152,7 @@ pub fn one(visit: &Visit) -> Shown {
     let body = html! {
         h2 { "Libraries" }
         @if libraries.is_empty() {
-            p.panel.block.weak { "This server has none yet." }
+            p.panel.block.weak { "No libraries yet." }
         } @else {
             div.panel {
                 @for library in &libraries {
@@ -178,46 +178,48 @@ pub fn one(visit: &Visit) -> Shown {
             @if !own {
                 (act(
                     "New password",
-                    "Makes a link that lets them choose another one. The old one works until then.",
-                    send("password", "Make a link"),
+                    "Create a link to choose a new password. The current password works until \
+                     then.",
+                    send("password", "Create link"),
                 ))
             }
             @if account.admin {
                 (act(
                     "Administrator",
-                    "Manages the people, all the libraries and the server.",
-                    opens("member", "Take away", false),
+                    "Can manage people, all libraries and the server.",
+                    opens("member", "Remove role", false),
                 ))
             } @else {
                 (act(
                     "Not an administrator",
-                    "One manages the people, all the libraries and the server.",
+                    "Administrators can manage people, all libraries and the server.",
                     opens("admin", "Make administrator", false),
                 ))
             }
             @if account.blocked {
-                (act("Blocked", "They can't sign in.", send("unblock", "Unblock")))
+                (act("Blocked", "This account can't sign in.", send("unblock", "Unblock")))
             }
         }
         @if !own {
-            h2 { "Take access away" }
+            h2 { "Remove access" }
             div.panel {
                 @if !account.blocked {
                     (act(
                         "Block",
-                        "They can't sign in until you unblock them. Their roles are kept.",
+                        "Prevents signing in until unblocked. Roles are kept.",
                         opens("block", "Block…", true),
                     ))
                 }
                 (act(
-                    "Remove the account",
-                    "For good. Their flights stay in the libraries, with their name.",
+                    "Remove account",
+                    "Permanently removes the account. Flights remain in the libraries, with this \
+                     person's name.",
                     opens("remove", "Remove…", true),
                 ))
             }
         }
         (dialog("admin", &format!("Make {} an administrator?", account.name), html! {
-            p.weak { "They will manage the people, all the libraries and the server, as you do." }
+            p.weak { "They'll be able to manage people, all libraries and the server." }
             form method="post" {
                 (hidden(&[("action", "admin")]))
                 (ends("admin", html! { button.button.main { "Make administrator" } }))
@@ -225,24 +227,27 @@ pub fn one(visit: &Visit) -> Shown {
         }))
         (sure(
             "member",
-            "Take administration away?",
-            if own { "You won't manage the people nor the server any more. Your roles in the libraries are kept." }
-            else { "They won't manage the people nor the server any more. Their roles in the libraries are kept." },
-            "Take away",
+            "Remove administrator role?",
+            if own { "You'll no longer be able to manage people or the server. Your library roles \
+                      are kept." }
+            else { "They'll no longer be able to manage people or the server. Their library roles \
+                    are kept." },
+            "Remove role",
             &[("action", "member")],
         ))
         @if !own {
             (sure(
                 "block",
                 &format!("Block {}?", account.name),
-                "They are signed out of all their devices at once.",
+                "They'll be signed out of all devices immediately.",
                 "Block",
                 &[("action", "block")],
             ))
             (sure(
                 "remove",
                 &format!("Remove {}?", account.name),
-                "They are signed out at once, and this can't be undone. Their flights stay in the libraries.",
+                "They'll be signed out immediately. Their flights will remain in the libraries. \
+                 This can't be undone.",
                 "Remove",
                 &[("action", "remove")],
             ))
@@ -272,7 +277,7 @@ pub fn change(visit: &Visit) -> Shown {
             let set = accounts.set_role(&library.id, id, role);
             set.map(|()| match role {
                 Some(role) => format!("{name} is now {} in {}.", a(role), library.name),
-                None => format!("{name} doesn't see {} any more.", library.name),
+                None => format!("{name} no longer has access to {}.", library.name),
             })
         }
         "admin" => {
@@ -284,7 +289,7 @@ pub fn change(visit: &Visit) -> Shown {
             if own && set.is_ok() {
                 back = "/manage/libraries".into();
             }
-            set.map(|()| format!("{name} isn't an administrator any more."))
+            set.map(|()| format!("{name} is no longer an administrator."))
         }
         // Their page doesn't offer it: it would sign them out for good
         "block" | "remove" if own => return Err(Stop::NotThere),
@@ -301,11 +306,11 @@ pub fn change(visit: &Visit) -> Shown {
             if removed.is_ok() {
                 back = "/manage/people".into();
             }
-            removed.map(|()| format!("The account of {name} was removed."))
+            removed.map(|()| format!("{name}'s account was removed."))
         }
         "password" => {
             let token = accounts.reset_password(Some(&me.account.id), id)?;
-            let how = format!("It lets {name} choose a new password, within a day.");
+            let how = format!("Lets {name} choose a new password. Valid for 24 hours.");
             let path = format!("/password/{token}");
             return link(visit, &me, At::People, &path, &how, &back, None);
         }

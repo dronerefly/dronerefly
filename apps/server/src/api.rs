@@ -140,7 +140,7 @@ async fn libraries_of(State(server): State<Arc<Server>>, SignedIn(account): Sign
         for (id, role) in server.accounts.libraries_of(&account.id).map_err(refused)? {
             let info = server
                 .library(&id)
-                .ok_or_else(|| LibraryError::Unavailable("it isn't open".into()))
+                .ok_or_else(|| LibraryError::Unavailable("the library isn't open".into()))
                 .map(|library| library.acting_as(account.with(role)))
                 .and_then(|library| pollster::block_on(library.info()));
             match info {
@@ -241,7 +241,7 @@ async fn made(server: &Server, library: StoredLibrary, id: String) -> Result<Sou
         let made = flight_file(&library, &id)?;
         // It is only slower the next time
         if let Err(error) = pollster::block_on(library.keep_made(&id, &path, &made.bytes)) {
-            eprintln!("the flight file of {id} isn't kept: {error}");
+            eprintln!("couldn't save the flight file of {id}: {error}");
         }
         Ok(made)
     })
@@ -441,7 +441,7 @@ async fn received(
 fn few(ids: &[String]) -> Result<(), LibraryError> {
     match ids.len() > wire::MAX_IDS {
         true => Err(LibraryError::Other(format!(
-            "{} flights at most are changed at once",
+            "up to {} flights can be changed at once",
             wire::MAX_IDS
         ))),
         false => Ok(()),

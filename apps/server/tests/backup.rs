@@ -37,7 +37,7 @@ fn a_backup_put_back_is_the_same_server() {
     // Nobody to ask
     assert!(ask_backup(data, &to, None)
         .unwrap_err()
-        .contains("no server runs"));
+        .contains("no server is running"));
     let control = running.block_on(answer(&running.server, data)).unwrap();
 
     let first = ask_backup(data, &to, None).unwrap();

@@ -22,7 +22,7 @@ fn page(visit: &Visit, why: Option<&str>) -> Shown {
         at: At::Account,
         title: &me.account.name,
         under: None,
-        about: html! { p { "Your libraries, your devices and your password on this server." } },
+        about: html! { p { "Manage your libraries, devices and password." } },
         actions: html! {
             form method="post" action="/sign-out" { button.button { "Sign out" } }
         },
@@ -30,7 +30,7 @@ fn page(visit: &Visit, why: Option<&str>) -> Shown {
     let body = html! {
         h2 { "Libraries" }
         @if libraries.is_empty() {
-            p.panel.block.weak { "None is shared with you yet." }
+            p.panel.block.weak { "No libraries shared with you yet." }
         } @else {
             div.panel {
                 @for library in &libraries {
@@ -46,7 +46,7 @@ fn page(visit: &Visit, why: Option<&str>) -> Shown {
                 }
             }
         }
-        h2 { "Devices signed in" }
+        h2 { "Signed-in devices" }
         div.panel {
             @for session in &sessions {
                 div.row.ends-with {
@@ -55,12 +55,12 @@ fn page(visit: &Visit, why: Option<&str>) -> Shown {
                         span {
                             b {
                                 (session.device)
-                                @if session.key == me.key { span.tag { "This one" } }
+                                @if session.key == me.key { span.tag { "This device" } }
                             }
                             span.weak {
-                                "Since " (day(session.created_at))
+                                "Signed in " (day(session.created_at))
                                 @if session.key != me.key {
-                                    ", last used: " (ago(session.used_at).to_lowercase())
+                                    ", last active: " (ago(session.used_at).to_lowercase())
                                 }
                             }
                         }
@@ -83,8 +83,8 @@ fn page(visit: &Visit, why: Option<&str>) -> Shown {
                 input name="current" type="password" autocomplete="current-password" required;
             }
             (new_password("New password"))
-            p.weak { "Your other devices will have to sign in again." }
-            div.ends { button.button.main { "Change the password" } }
+            p.weak { "You'll be signed out on your other devices." }
+            div.ends { button.button.main { "Change password" } }
         }
     };
     let page = frame(visit, &me, head, body);
@@ -106,7 +106,7 @@ pub fn password(visit: &Visit) -> Shown {
     }
     match visit.check(&me.account.name, visit.field("current")) {
         Ok(Some(_)) => {}
-        Ok(None) => return page(visit, Some("This isn't your current password.")),
+        Ok(None) => return page(visit, Some("Incorrect current password.")),
         Err(Stop::Busy(seconds)) => return page(visit, Some(&wait(seconds))),
         Err(stop) => return Err(stop),
     }
@@ -114,7 +114,7 @@ pub fn password(visit: &Visit) -> Shown {
     let hash = hash.ok_or_else(|| Refusal::Failed("a password can't be hashed".into()))?;
     let accounts = &visit.server.accounts;
     let done = accounts.set_password(&me.account.id, &hash, Some(&me.key));
-    let done = done.map(|()| "Your password was changed.".to_owned());
+    let done = done.map(|()| "Password changed.".to_owned());
     visit.told(&me, "/manage/account", done)
 }
 
@@ -123,7 +123,7 @@ pub fn device(visit: &Visit) -> Shown {
     let me = visit.me()?;
     let accounts = &visit.server.accounts;
     let done = accounts.sign_out(&me.account.id, visit.field("key"));
-    let done = done.map(|()| "The device was signed out.".to_owned());
+    let done = done.map(|()| "Device signed out.".to_owned());
     visit.told(&me, "/manage/account", done)
 }
 

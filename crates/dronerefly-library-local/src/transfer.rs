@@ -145,7 +145,7 @@ pub(crate) async fn move_to_other_disk(
             fs::read(&path).map_err(|error| io(error, &path))
         };
         if read(from)? != read(to)? {
-            let error = format!("the copy of {} isn't the same", file.display());
+            let error = format!("the copy of {} doesn't match the original", file.display());
             return Err(LibraryError::Other(error));
         }
     }

@@ -71,7 +71,7 @@ impl Remote {
     }
 
     fn at(address: &str, token: Option<String>, safely: bool) -> Result<Remote> {
-        let wrong = || LibraryError::Other(format!("{address} isn't the address of a server"));
+        let wrong = || LibraryError::Other(format!("{address} isn't a valid server address"));
         let mut base = Url::parse(address.trim()).map_err(|_| wrong())?;
         let encrypted = base.scheme() == "https";
         if !encrypted && base.scheme() != "http" || base.host().is_none() {
@@ -102,7 +102,7 @@ impl Remote {
             false => format!("https://{typed}"),
         };
         let mut url = Url::parse(&address)
-            .map_err(|_| LibraryError::Other(format!("{typed} isn't the address of a server")))?;
+            .map_err(|_| LibraryError::Other(format!("{typed} isn't a valid server address")))?;
         if !typed.contains("://") && is_near(&url) {
             address = format!("http://{typed}");
             url = Url::parse(&address).unwrap_or(url);
@@ -273,8 +273,9 @@ impl Remote {
 }
 
 fn read<T: DeserializeOwned>(answer: &Response) -> Result<T> {
-    serde_json::from_slice(&answer.bytes)
-        .map_err(|error| LibraryError::Other(format!("the server's answer isn't known: {error}")))
+    serde_json::from_slice(&answer.bytes).map_err(|error| {
+        LibraryError::Other(format!("unexpected response from the server: {error}"))
+    })
 }
 
 fn json(value: &impl Serialize) -> Result<(String, Vec<u8>)> {
@@ -395,7 +396,7 @@ impl Library for RemoteLibrary {
             }
             // It isn't there when it doesn't open either: it tells which
             let _: wire::Tags = self.remote.get(self.at(&["tags"])?).await?;
-            Err(LibraryError::Unavailable("it isn't open".into()))
+            Err(LibraryError::Unavailable("the library isn't open".into()))
         })
     }
 

@@ -117,7 +117,7 @@ async fn keychains(
     Ok(match asked {
         Ok((status, answer)) => (status, kind, answer).into_response(),
         Err(error) => {
-            eprintln!("the DJI API didn't answer: {error}");
+            eprintln!("couldn't reach the DJI API: {error}");
             StatusCode::BAD_GATEWAY.into_response()
         }
     })

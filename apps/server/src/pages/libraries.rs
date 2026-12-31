@@ -14,10 +14,10 @@ use dronerefly_library::LibraryInfo;
 /// What a role lets one do, said to them
 pub fn lets_you(role: Role) -> &'static str {
     match role {
-        Role::Reader => "You see all the flights.",
-        Role::Contributor => "You add flights, and change your own.",
-        Role::Editor => "You add flights, and change all of them.",
-        Role::Owner => "You do everything, and manage the members.",
+        Role::Reader => "You can view all flights.",
+        Role::Contributor => "You can add flights and edit your own.",
+        Role::Editor => "You can add flights and edit all of them.",
+        Role::Owner => "You have full access and can manage members.",
     }
 }
 
@@ -36,8 +36,9 @@ pub fn guest() -> Html {
         label.field {
             "Who is it for?"
             input name="guest" required maxlength="254" autocomplete="off"
-                placeholder="A name or an email";
-            small { "To tell the links apart. A name is offered to them as that of their account." }
+                placeholder="Name or email";
+            small { "Helps you identify the invitation. A name is also suggested as their account \
+                     name." }
         }
     }
 }
@@ -73,7 +74,7 @@ pub fn link(
     let mail = mail.map(|mail| mail(&link));
     let head = Head {
         at,
-        title: "Send this link",
+        title: "Share this link",
         under: None,
         about: html! { p { (how) } },
         actions: html! {},
@@ -81,12 +82,12 @@ pub fn link(
     let body = html! {
         div.panel.block {
             input #link readonly value=(link) aria-label="Link";
-            p.weak { "It works once, and isn't shown again." }
+            p.weak { "This link works once and won't be shown again." }
             div.ends {
                 a.button.quiet href=(back) { "Done" }
-                @if let Some(mail) = mail { a.button href=(mail) { "Write an email" } }
+                @if let Some(mail) = mail { a.button href=(mail) { "Send by email" } }
                 button.button.main type="button" data-copy="link" {
-                    (icon(Icon::Copy)) span { "Copy the link" }
+                    (icon(Icon::Copy)) span { "Copy link" }
                 }
             }
         }
@@ -114,7 +115,7 @@ pub fn all(visit: &Visit) -> Shown {
         at: At::Libraries,
         title: "Libraries",
         under: None,
-        about: html! { p { "Those you manage: their members, their invitations and their name." } },
+        about: html! { p { "Manage members, invitations and settings." } },
         actions: html! {
             @if me.account.admin {
                 button.button type="button" popovertarget="new" {
@@ -126,7 +127,7 @@ pub fn all(visit: &Visit) -> Shown {
     let body = html! {
         @if rows.is_empty() {
             p.panel.block.weak {
-                "There is none yet. Make the first one."
+                "No libraries yet. Create the first one."
             }
         } @else {
             div.panel.libraries {
@@ -154,7 +155,7 @@ fn one(library: &LibraryInfo, role: Option<Role>, members: u64) -> Html {
             span {
                 b { (library.name) }
                 span.weak.on-desk {
-                    (role.map_or("You manage it as an administrator.", lets_you))
+                    (role.map_or("You manage this library as an administrator.", lets_you))
                 }
                 span.weak.on-phone {
                     (title) ", " (count(flights, "flight")) ", " (count(members, "member"))
@@ -169,10 +170,10 @@ fn one(library: &LibraryInfo, role: Option<Role>, members: u64) -> Html {
 
 fn new_library() -> Html {
     let body = html! {
-        p.weak { "You will be its owner, and can invite others then." }
+        p.weak { "You'll be the owner and can invite others afterwards." }
         form method="post" {
             label.field { "Name" input name="name" required maxlength="64" autofocus; }
-            (ends("new", html! { button.button.main { "Make the library" } }))
+            (ends("new", html! { button.button.main { "Create library" } }))
         }
     };
     dialog("new", "New library", body)
@@ -190,7 +191,7 @@ pub fn create(visit: &Visit) -> Shown {
     let me = visit.admin()?;
     match make(visit, &me) {
         Ok(id) => {
-            let done = Ok("The library is ready. Invite its members.".to_owned());
+            let done = Ok("Library created. You can now invite members.".to_owned());
             visit.told(&me, &format!("/manage/libraries/{id}"), done)
         }
         Err(why) => visit.told(&me, "/manage/libraries", Err(why)),
@@ -246,7 +247,7 @@ fn tab(visit: &Visit, me: &Me, library: &LibraryInfo, tab: Tab, body: Html) -> S
         },
         actions: html! {
             @if !others.is_empty() {
-                button.button type="button" popovertarget="add" { "Add an account" }
+                button.button type="button" popovertarget="add" { "Add account" }
             }
             button.button.main type="button" popovertarget="invite" {
                 (icon(Icon::Plus)) "Invite people"
@@ -254,16 +255,16 @@ fn tab(visit: &Visit, me: &Me, library: &LibraryInfo, tab: Tab, body: Html) -> S
         },
     };
     let invite = html! {
-        p.weak { "You get a link to send them, good for 7 days." }
+        p.weak { "Creates an invitation link, valid for 7 days." }
         form method="post" action=(to) {
             (hidden(&[("action", "invite")]))
             (guest())
             (choices(Role::Contributor))
-            (ends("invite", html! { button.button.main { "Make the link" } }))
+            (ends("invite", html! { button.button.main { "Create link" } }))
         }
     };
     let add = html! {
-        p.weak { "For someone who has an account on this server already." }
+        p.weak { "For people who already have an account on this server." }
         form method="post" action=(to) {
             (hidden(&[("action", "add")]))
             label.field {
@@ -298,7 +299,7 @@ pub fn members(visit: &Visit) -> Shown {
     let members = visit.server.accounts.members(&library.id)?;
     let body = html! {
         @if members.is_empty() {
-            p.panel.block.weak { "Nobody yet." }
+            p.panel.block.weak { "No members yet." }
         } @else {
             div.panel.members {
                 div.row.cols.caps { span { "Name" } span { "Role" } span {} }
@@ -324,8 +325,8 @@ fn one_member(me: &Me, library: &LibraryInfo, member: &Account, role: Role) -> H
         false => format!("Remove {}?", member.name),
     };
     let why = match own {
-        true => "You won't see this library any more. Your flights stay in it.",
-        false => "They won't see this library any more. Their flights stay in it.",
+        true => "You'll lose access to this library. Your flights will remain in the library.",
+        false => "They'll lose access to this library. Their flights will remain in the library.",
     };
     html! {
         div.row {
@@ -351,11 +352,11 @@ fn one_member(me: &Me, library: &LibraryInfo, member: &Account, role: Role) -> H
             @if asks_role {
                 (dialog(OWN_ROLE, "Change your own role?", html! {
                     p.weak {
-                        "You won't manage this library any more. Only another owner or an \
-                         administrator can give it back."
+                        "You'll no longer be able to manage this library. Only another owner or \
+                         an administrator can restore your role."
                     }
                     (ends(OWN_ROLE, html! {
-                        button.button.danger form={ (OWN_ROLE) "-form" } data-sure { "Change it" }
+                        button.button.danger form={ (OWN_ROLE) "-form" } data-sure { "Change role" }
                     }))
                 }))
             }
@@ -378,9 +379,9 @@ pub fn invitations(visit: &Visit) -> Shown {
     let invitations = visit.server.accounts.invitations(&library.id)?;
     let body = html! {
         @if invitations.is_empty() {
-            p.panel.block.weak { "No link waits for its guest." }
+            p.panel.block.weak { "No pending invitations." }
         } @else {
-            p.weak.over { "Links that weren't used yet. Each lets one person in." }
+            p.weak.over { "Pending invitations. Each link can be used once." }
             div.panel {
                 @for one in &invitations {
                     div.row.ends-with {
@@ -389,7 +390,7 @@ pub fn invitations(visit: &Visit) -> Shown {
                             span {
                                 b { (one.guest.as_deref().unwrap_or("Someone")) }
                                 span.weak {
-                                    "Will be " (a(one.role)) ", good until " (day(one.expires_at))
+                                    "Invited as " (a(one.role)) ", expires " (day(one.expires_at))
                                 }
                             }
                         }
@@ -413,7 +414,7 @@ pub fn settings(visit: &Visit) -> Shown {
             label.field {
                 "Name"
                 input name="name" required maxlength="64" value=(library.name) autocomplete="off";
-                small { "As all its members see it" }
+                small { "Visible to all members" }
             }
             div.ends { button.button.main { "Save" } }
         }
@@ -462,16 +463,17 @@ pub fn change(visit: &Visit) -> Shown {
         "cancel" => {
             back += "/invitations";
             let cancelled = accounts.cancel_invitation(id, visit.field("key"));
-            cancelled.map(|()| "The link doesn't work any more.".to_owned())
+            cancelled.map(|()| "Invitation canceled.".to_owned())
         }
         "rename" => {
             back += "/settings";
             name(visit.field("name")).and_then(|name| {
                 let library = visit.server.library(id);
-                let library = library.ok_or_else(|| Refusal::Failed("it isn't open".into()))?;
+                let library =
+                    library.ok_or_else(|| Refusal::Failed("the library isn't open".into()))?;
                 let renamed = library.rename(&name);
                 renamed.map_err(|error| Refusal::Failed(error.to_string()))?;
-                Ok(format!("The library is now called {name}."))
+                Ok(format!("Library renamed to {name}."))
             })
         }
         "invite" => {
@@ -502,11 +504,12 @@ pub fn invite(
     let guest = visit.field("guest").trim();
     let token = accounts.invite(&me.account.id, &library.id, role, guest)?;
     let (name, role) = (&library.name, a(role));
-    let how = format!("It is for {guest}, who will join {name} as {role}, within 7 days.");
+    let how = format!("Invites {guest} to join {name} as {role}. Valid for 7 days.");
     let mail = |link: &str| {
         let body = format!(
-            "Hello,\r\n\r\nHere is a link to join {name}, where we share our drone flights:\r\n\
-             \r\n{link}\r\n\r\nIt works once, within 7 days.\r\n\r\n{}\r\n",
+            "Hello,\r\n\r\nYou're invited to join {name}, where we share our drone \
+             flights:\r\n\r\n{link}\r\n\r\nThis link works once and expires in 7 \
+             days.\r\n\r\n{}\r\n",
             me.account.name
         );
         write_to(guest, &format!("Join {name}"), &body)

@@ -29,7 +29,7 @@ impl DiskFolder {
         let plain = !path.contains(['\\', ':']) && Path::new(path).components().all(inside);
         match plain && !path.is_empty() {
             true => Ok(self.root.join(path)),
-            false => Err(LibraryError::Damaged(format!("{path} isn't a path of it"))),
+            false => Err(LibraryError::Damaged(format!("invalid path {path}"))),
         }
     }
 
@@ -196,7 +196,7 @@ pub(crate) fn sync_folder(file: &Path) {
 }
 
 fn unavailable(path: &Path) -> LibraryError {
-    LibraryError::Unavailable(format!("{} isn't there", path.display()))
+    LibraryError::Unavailable(format!("{} doesn't exist", path.display()))
 }
 
 /// What the disk says, for the app

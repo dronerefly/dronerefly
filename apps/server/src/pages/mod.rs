@@ -204,19 +204,20 @@ impl Stop {
             Stop::SignIn(next) => return go(&sign_in_then(&next)),
             Stop::NotThere => (
                 StatusCode::NOT_FOUND,
-                "Nothing here",
-                "This page isn't there, or isn't for you.".to_owned(),
+                "Page not found",
+                "This page doesn't exist or you don't have access.".to_owned(),
             ),
-            Stop::Told(why) => (StatusCode::BAD_REQUEST, "This can't be done", why),
-            Stop::Busy(seconds) => (StatusCode::TOO_MANY_REQUESTS, "Not yet", wait(seconds)),
+            Stop::Told(why) => (StatusCode::BAD_REQUEST, "Something went wrong", why),
+            Stop::Busy(seconds) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many attempts",
+                wait(seconds),
+            ),
             Stop::Failed(why) => {
                 eprintln!("{why}");
-                let told = "The server has a problem. Its log tells which.".to_owned();
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "Something is wrong",
-                    told,
-                )
+                let told =
+                    "An error occurred on the server. See the server log for details.".to_owned();
+                (StatusCode::INTERNAL_SERVER_ERROR, "Server error", told)
             }
         };
         let body = html! {
@@ -228,7 +229,7 @@ impl Stop {
 }
 
 fn wait(seconds: u64) -> String {
-    format!("Too many attempts: try again in {seconds} s.")
+    format!("Too many attempts. Try again in {seconds} seconds.")
 }
 
 fn sign_in_then(next: &str) -> String {
@@ -358,8 +359,8 @@ fn form(done: fn(&Visit) -> Shown) -> MethodRouter<Arc<Server>> {
                     headers: HeaderMap,
                     body: Bytes| {
             if own_origin(&headers).is_none() {
-                let why = "This form comes from another address. Behind a proxy, the server must \
-                           be given the \"Host\" the browser asked for.";
+                let why = "This request came from another address. If the server is behind a \
+                           proxy, make sure the proxy forwards the \"Host\" header.";
                 return Stop::Told(why.into()).answer(&server);
             }
             serve(done, visit(server, path, query, uri, headers, body)).await

@@ -159,20 +159,22 @@ impl SigningIn {
             };
             // Something else of this computer, or the icon of the page
             if !self.is_answered_by(&asked) {
-                tell(&browser, "404 Not Found", "Nothing here.");
+                tell(&browser, "404 Not Found", "Not found.");
                 continue;
             }
             let signed_in = self.finish(&asked).await;
             let (status, text) = match &signed_in {
-                Err(LibraryError::Stopped) => (
-                    "200 OK",
-                    "DroneRefly wasn't signed in. You can close this page.",
-                ),
+                Err(LibraryError::Stopped) => {
+                    ("200 OK", "Sign-in canceled. You can close this page.")
+                }
                 Ok(_) => (
                     "200 OK",
-                    "DroneRefly is signed in. You can close this page.",
+                    "You're signed in. You can close this page and return to the app.",
                 ),
-                Err(_) => ("502 Bad Gateway", "It didn't work. DroneRefly tells why."),
+                Err(_) => (
+                    "502 Bad Gateway",
+                    "Sign-in failed. Return to the app for details.",
+                ),
             };
             tell(&browser, status, text);
             return signed_in;

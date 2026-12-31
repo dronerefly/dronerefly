@@ -140,7 +140,7 @@ impl KeptLibrary {
     ) -> Result<T> {
         let file = self.shared.folder.join("answers");
         let file = file.join(format!("{}.json", sha256(name.as_bytes())));
-        let mut why = LibraryError::Unavailable("the server didn't answer".into());
+        let mut why = LibraryError::Unavailable("the server didn't respond".into());
         if !self.rests() {
             let answer = question.await;
             self.learn(&answer);

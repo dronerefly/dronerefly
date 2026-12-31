@@ -196,8 +196,8 @@ fn lock(root: &Path, computer: &str) -> Result<Connection> {
         // Its logs are there and it isn't: the library is broken, not away
         let left = exists(&root.join("logs"))? || exists(&root.join("backups"))?;
         return Err(match left {
-            true => LibraryError::Damaged("it is missing".into()),
-            false => LibraryError::Unavailable(format!("no library in {}", root.display())),
+            true => LibraryError::Damaged("the file is missing".into()),
+            false => LibraryError::Unavailable(format!("no library found in {}", root.display())),
         });
     }
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
@@ -245,7 +245,9 @@ fn make_empty(folder: &Path) -> Result<()> {
             // What the system adds by itself, and what we left
             if name != ".DS_Store" && !name.to_string_lossy().starts_with(PARTIAL) {
                 let folder = folder.display();
-                return Err(LibraryError::Other(format!("{folder} isn't empty")));
+                return Err(LibraryError::Other(format!(
+                    "the folder {folder} isn't empty"
+                )));
             }
         }
     }

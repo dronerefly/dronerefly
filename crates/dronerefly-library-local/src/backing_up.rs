@@ -175,7 +175,7 @@ fn files_of(database: &Path) -> Result<HashMap<String, String>> {
             ) =>
         {
             let database = database.display();
-            let error = format!("{database} is open in another program: close it first");
+            let error = format!("{database} is open in another program. Close that program first");
             Err(LibraryError::Other(error))
         }
         Err(_) => Ok(HashMap::new()),

@@ -93,7 +93,7 @@ impl Server {
             .filter(|app| !app.join("index.html").is_file())
         {
             let why = format!(
-                "the web app isn't in {}: it has no index.html",
+                "no web app found in {}: index.html is missing",
                 app.display()
             );
             return Err(Refusal::Failed(why));
@@ -118,13 +118,13 @@ impl Server {
             let (id, library) = match opened {
                 Ok(opened) => opened,
                 Err(error) => {
-                    eprintln!("{} isn't shared: {error}", path.display());
+                    eprintln!("couldn't open the library in {}: {error}", path.display());
                     continue;
                 }
             };
             if let Some(first) = libraries.get(&id) {
                 let (path, first) = (path.display(), first.root().display());
-                eprintln!("{path} isn't shared: it is a copy of {first}");
+                eprintln!("skipped the library in {path}: duplicate of {first}");
                 continue;
             }
             accounts.add_library(&id, &name_of(path))?;
@@ -178,7 +178,7 @@ impl Server {
                     continue;
                 };
                 if let Err(error) = server.read_again_in(&library) {
-                    eprintln!("{}: some logs weren't read again: {error}", info.name);
+                    eprintln!("{}: couldn't read some logs again: {error}", info.name);
                 }
             }
         });

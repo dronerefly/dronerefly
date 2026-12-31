@@ -269,7 +269,7 @@ fn an_app_signs_in_through_the_browser() {
             assert_eq!(browser.page(browser.agent.get(odd).call()).status, 404);
         }
         let shown = browser.page(browser.agent.get(&back).call());
-        assert!(shown.text.contains("is signed in"), "{shown:?}");
+        assert!(shown.text.contains("You're signed in"), "{shown:?}");
         waiting.join().unwrap().unwrap()
     });
     let offered = block_on(remote.libraries()).unwrap();
@@ -571,7 +571,7 @@ fn what_a_form_did_is_told_once_to_who_sent_it() {
     let own = format!("/manage/people/{}", running.id("root"));
     let back = root.send(&own, &[("action", "member")]);
     assert_eq!(back.to.as_deref(), Some(own.as_str()));
-    assert!(root.get(&own).text.contains("last administrator"));
+    assert!(root.get(&own).text.contains("only administrator"));
     for action in ["block", "remove"] {
         assert_eq!(root.send(&own, &[("action", action)]).status, 404);
     }
@@ -739,7 +739,9 @@ fn a_password_is_changed_and_guessed_slowly() {
     // The same words whether the name is there or not
     for name in ["anna", "nobody"] {
         for _ in 0..5 {
-            assert!(try_one(name, "guess").text.contains("go together"));
+            assert!(try_one(name, "guess")
+                .text
+                .contains("Incorrect name or password"));
         }
         assert!(try_one(name, "the third password")
             .text
@@ -759,10 +761,10 @@ fn the_settings_are_changed_in_the_pages_and_count_at_once() {
         );
         root.get("/manage/server").text
     };
-    assert!(set("name", "Alpine <Club>").contains("now called Alpine &lt;Club&gt;."));
+    assert!(set("name", "Alpine <Club>").contains("renamed to Alpine &lt;Club&gt;."));
     let service = block_on(running.remote(None).service()).unwrap();
     assert_eq!(service.name, "Alpine <Club>");
-    assert!(set("name", " ").contains("Choose a name."));
+    assert!(set("name", " ").contains("Enter a name."));
     assert!(Browser::new(&running)
         .get("/sign-in")
         .text
@@ -775,7 +777,7 @@ fn the_settings_are_changed_in_the_pages_and_count_at_once() {
     let limit = Some(1_000_000);
     let refused = block_on(library.add(large())).map(|_| ());
     assert_eq!(refused, Err(LibraryError::TooLarge { limit }));
-    assert!(set("max-file", "9000").contains("from 1 to 4000"));
+    assert!(set("max-file", "9000").contains("between 1 and 4000"));
     set("max-file", "2");
     let read = block_on(library.add(large())).map(|_| ());
     assert!(
@@ -794,8 +796,8 @@ fn the_settings_are_changed_in_the_pages_and_count_at_once() {
 
     // The key is never shown
     let page = set("dji-key", "a-very-secret-key");
-    assert!(page.contains("The DJI key was saved.") && !page.contains("very-secret"));
-    assert!(set("dji-key", "").contains("The DJI key was removed."));
+    assert!(page.contains("DJI key saved.") && !page.contains("very-secret"));
+    assert!(set("dji-key", "").contains("DJI key removed."));
 
     // They are there after the server started again
     let accounts = dronerefly_server::accounts(running.folder()).unwrap();
@@ -816,11 +818,11 @@ fn a_setting_given_at_the_start_wins() {
     let running = start(&[], settings);
     let root = Browser::of(&running, "root");
     let page = root.get("/manage/server").text;
-    assert_eq!(page.matches("Set when the server started.").count(), 2);
+    assert_eq!(page.matches("Set by the server configuration.").count(), 2);
     assert!(!page.contains("very-secret"));
     root.send("/manage/server", &[("setting", "name"), ("value", "Other")]);
     let page = root.get("/manage/server").text;
-    assert!(page.contains("is changed there") && page.contains("Given"));
+    assert!(page.contains("be changed here") && page.contains("Given"));
 }
 
 #[test]
@@ -913,7 +915,7 @@ fn the_app_is_for_those_who_are_signed_in() {
     let libraries = ben.get("/manage/libraries").to;
     assert_eq!(libraries.as_deref(), Some("/manage/account"));
     let account = ben.get("/manage/account").text;
-    assert!(account.contains("Reader") && account.contains("Open the app"));
+    assert!(account.contains("Reader") && account.contains("Open app"));
     assert!(!account.contains("/manage/libraries"));
     let anna = Browser::of(&running, "anna");
     let to = anna.get("/manage").to;
@@ -933,7 +935,7 @@ fn a_server_has_its_pages_without_the_app() {
     let running = start(&[("ben", [Some(Role::Reader), None])], Settings::default());
     let ben = Browser::of(&running, "ben");
     assert_eq!(ben.get("/").to.as_deref(), Some("/manage"));
-    assert!(!ben.get("/manage/account").text.contains("Open the app"));
+    assert!(!ben.get("/manage/account").text.contains("Open app"));
 }
 
 /// Something that answers as DJI does, and gives what it was asked

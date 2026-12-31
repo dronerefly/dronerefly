@@ -42,5 +42,5 @@ addEventListener("click", async ({ target }) => {
     // Without HTTPS, browsers have the old way only
     copied = document.execCommand("copy");
   }
-  button.querySelector("span").textContent = copied ? "Copied" : "Copy it by hand";
+  button.querySelector("span").textContent = copied ? "Copied" : "Press Ctrl+C or ⌘C";
 });

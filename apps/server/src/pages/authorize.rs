@@ -15,12 +15,13 @@ pub fn ask(visit: &Visit) -> Shown {
     let request = request(visit)?;
     let me = visit.me()?;
     let body = html! {
-        p.weak { "Say yes only if you have just asked for it." }
+        p.weak { "Only continue if you just requested this." }
         div.told {
             (icon(Icon::Device))
             span {
                 b { (request.device) }
-                span.weak { "It will open your libraries as " (me.account.name) ", until you sign it out." }
+                span.weak { "This device will have access to your libraries as " (me.account.name) ", until you sign \
+                                                                                 out." }
             }
         }
         form method="post" {

@@ -807,7 +807,7 @@ fn not_found(error: &LibraryError) -> String {
         | LibraryError::NoAccess => {
             "No DroneRefly server answers there. Check the address, or your network.".to_owned()
         }
-        LibraryError::Other(why) if why.starts_with("the server's answer isn't known") => {
+        LibraryError::Other(why) if why.starts_with("unexpected response from the server") => {
             "This isn't the address of a DroneRefly server.".to_owned()
         }
         error => sentence(error),

@@ -131,7 +131,7 @@ impl StoredLibrary {
         match version.map_err(sql)? {
             VERSION => Ok(()),
             newer if newer > VERSION => Err(LibraryError::Newer),
-            _ => Err(damaged("it has no library")),
+            _ => Err(damaged("no library found")),
         }
     }
 
@@ -180,7 +180,7 @@ impl StoredLibrary {
     pub fn rename(&self, name: &str) -> Result<()> {
         let name = name.trim();
         if name.is_empty() {
-            return Err(LibraryError::Other("a library needs a name".into()));
+            return Err(LibraryError::Other("enter a library name".into()));
         }
         self.change(|tx| {
             tx.execute("UPDATE library SET name = ?1", [name])
@@ -455,7 +455,7 @@ impl Library for StoredLibrary {
 pub fn copy_database(db: &Connection, to: &Path) -> Result<()> {
     let path = to.to_str().ok_or_else(|| {
         let path = to.display();
-        LibraryError::Other(format!("{path} has a name that can't be written"))
+        LibraryError::Other(format!("the name of {path} contains invalid characters"))
     })?;
     db.execute("VACUUM INTO ?1", [path]).map_err(sql)?;
     let copy = Connection::open(to).map_err(sql)?;

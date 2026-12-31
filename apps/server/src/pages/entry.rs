@@ -81,7 +81,7 @@ fn new_account(visit: &Visit, suggested: &str) -> Html {
             "Your name"
             input name="name" autocomplete="username" required maxlength="64"
                 value=(if typed.is_empty() { suggested } else { typed });
-            small { "As the others will see it" }
+            small { "Visible to other members" }
         }
         (new_password("Password"))
     }
@@ -93,7 +93,7 @@ pub fn new_password(label: &str) -> Html {
             (label)
             input name="password" type="password" autocomplete="new-password" required
                 minlength=(MIN_PASSWORD) maxlength="256";
-            small { (MIN_PASSWORD) " characters at least" }
+            small { (MIN_PASSWORD) " characters minimum" }
         }
     }
 }
@@ -127,13 +127,13 @@ fn step(step: u8) -> Html {
 fn setup_form(visit: &Visit, why: Option<&str>) -> Html {
     html! {
         (step(1))
-        p.weak { "This server is new. Make the account that will manage it." }
+        p.weak { "Create the administrator account for this server." }
         (problem(why))
         form method="post" {
             label.field {
-                "Code"
+                "Setup code"
                 input name="code" autocomplete="off" required value=(visit.field("code"));
-                small { "Written in the log of the server when it started" }
+                small { "Shown in the server log at startup" }
             }
             (new_account(visit, ""))
             button.button.main.wide { "Continue" }
@@ -158,7 +158,7 @@ pub fn set_up(visit: &Visit) -> Shown {
     // By their hashes: the time it takes tells nothing of the code
     let code = secret::hash(&visit.field("code").trim().to_lowercase());
     if code != secret::hash(&server.setup_code) {
-        let why = "This isn't the code of the log.";
+        let why = "Incorrect setup code.";
         return again(visit, SETUP, setup_form(visit, Some(why)));
     }
     let there = server.library_infos().into_iter();
@@ -177,7 +177,7 @@ pub fn set_up(visit: &Visit) -> Shown {
     }
 }
 
-const FIRST: &str = "Your first library";
+const FIRST: &str = "Create your first library";
 
 fn library_form(visit: &Visit, why: Option<&str>) -> Html {
     let name = match visit.field("name") {
@@ -186,7 +186,8 @@ fn library_form(visit: &Visit, why: Option<&str>) -> Html {
     };
     html! {
         (step(2))
-        p.weak { "A library holds flights, and is shared with the people you choose. You can make others later." }
+        p.weak { "Libraries contain flights and can be shared with other people. You can create \
+                  more later." }
         (problem(why))
         form method="post" {
             label.field {
@@ -227,13 +228,13 @@ pub fn first_invite(visit: &Visit) -> Shown {
     let to = format!("/manage/libraries/{id}");
     let body = html! {
         (step(3))
-        p.weak { "They will share the flights of " (library.name) ". You get a link to send them." }
+        p.weak { "Invite someone to " (library.name) ". You'll get a link to share." }
         form method="post" action=(to) {
             (hidden(&[("action", "invite"), ("next", HOME)]))
             (guest())
             (choices(Role::Contributor))
-            button.button.main.wide { "Make the link" }
-            a.button.quiet.wide href=(HOME) { "Not now" }
+            button.button.main.wide { "Create link" }
+            a.button.quiet.wide href=(HOME) { "Skip" }
         }
     };
     Ok(show(visit, "Invite someone", body))
@@ -257,7 +258,7 @@ fn sign_in_form(visit: &Visit, next: &str, why: Option<&str>) -> Html {
             }
             button.button.main.wide { "Sign in" }
         }
-        p.weak.under { "No account, or no password any more? Ask whoever manages this server for a link." }
+        p.weak.under { "No account or forgot your password? Contact your server administrator." }
     }
 }
 
@@ -278,11 +279,11 @@ pub fn signed_in(visit: &Visit) -> Shown {
     let why = match visit.check(visit.field("name"), visit.field("password")) {
         // Told to the one who has the password only
         Ok(Some(account)) if account.blocked => {
-            "This account is blocked. Ask whoever manages this server.".to_owned()
+            "This account is blocked. Contact your server administrator.".to_owned()
         }
         Ok(Some(account)) => return welcome(visit, &account, next.unwrap_or(HOME)),
         // Not which of the two
-        Ok(None) => "This name and this password don't go together.".to_owned(),
+        Ok(None) => "Incorrect name or password.".to_owned(),
         Err(Stop::Busy(seconds)) => wait(seconds),
         Err(stop) => return Err(stop),
     };
@@ -295,10 +296,10 @@ pub fn signed_in(visit: &Visit) -> Shown {
 /// What a role lets one do, in a few words
 pub fn means(role: Role) -> &'static str {
     match role {
-        Role::Reader => "Sees all the flights.",
-        Role::Contributor => "Adds flights, and changes their own.",
-        Role::Editor => "Adds flights, and changes all of them.",
-        Role::Owner => "Does everything, and manages the members.",
+        Role::Reader => "Can view all flights.",
+        Role::Contributor => "Can add flights and edit their own.",
+        Role::Editor => "Can add flights and edit all of them.",
+        Role::Owner => "Full access, including managing members.",
     }
 }
 
@@ -327,21 +328,22 @@ fn invite_form(visit: &Visit, why: Option<&str>) -> Shown {
     let body = html! {
         p.weak {
             @match &by {
-                Some(name) => { (name) " invites you to share flights." },
-                None => "You are invited to share flights.",
+                Some(name) => { (name) " invited you to share flights." },
+                None => "You've been invited to share flights.",
             }
         }
         div.told {
             (icon(Icon::Person))
-            span { b { "You will be " (a(role)) } span.weak { (lets_you(role)) } }
+            span { b { "You'll join as " (a(role)) } span.weak { (lets_you(role)) } }
         }
         (problem(why))
         @match &me {
             // Whoever made the link looks at it: it is to stay good for its guest
             Some(me) if had >= Some(role) => p.weak {
-                "You are a member already, as " (me.name) ". Give this link to the one it is for."
+                "You're already a member, as " (me.name) ". Share this link with the person \
+                                                           you're inviting."
                 @if let Some(next) = visit.query.get("next").and_then(local) {
-                    " " a href=(next) { "Go on without it" }
+                    " " a href=(next) { "Continue without joining" }
                 }
             },
             Some(me) => form method="post" {
@@ -353,7 +355,7 @@ fn invite_form(visit: &Visit, why: Option<&str>) -> Shown {
                     (new_account(visit, name.as_deref().unwrap_or_default()))
                     button.button.main.wide { "Join" }
                 }
-                p.weak.under { "Already have an account here? " a href=(sign_in_then(&visit.address)) { "Sign in" } }
+                p.weak.under { "Already have an account? " a href=(sign_in_then(&visit.address)) { "Sign in" } }
             }
         }
     };
@@ -400,7 +402,7 @@ fn password_form(visit: &Visit, why: Option<&str>) -> Shown {
     let Some(Link::Password { account }) = link else {
         return Err(Stop::Told(LINK_OVER.into()));
     };
-    let title = format!("A new password for {}", account.name);
+    let title = format!("New password for {}", account.name);
     let body = html! {
         (problem(why))
         form method="post" {
@@ -408,7 +410,7 @@ fn password_form(visit: &Visit, why: Option<&str>) -> Shown {
             (new_password("New password"))
             button.button.main.wide { "Save" }
         }
-        p.weak.under { "All your devices will have to sign in again." }
+        p.weak.under { "You'll be signed out on all your devices." }
     };
     match why {
         Some(_) => again(visit, &title, body),

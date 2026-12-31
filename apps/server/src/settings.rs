@@ -88,9 +88,9 @@ impl Setting {
                 let size = typed.parse().ok();
                 match size.filter(|size| (1..=MOST_MEGABYTES).contains(size)) {
                     Some(size) => Ok(Some((size * MEGABYTE).to_string())),
-                    None => Refusal::told(format!(
-                        "The largest log is a number of MB, from 1 to {MOST_MEGABYTES}."
-                    )),
+                    None => {
+                        Refusal::told(format!("Enter a size between 1 and {MOST_MEGABYTES} MB."))
+                    }
                 }
             }
             Setting::WebApps => {
@@ -108,7 +108,7 @@ impl Setting {
                 1..=256 if typed.chars().all(|c| c.is_ascii_graphic()) => {
                     Ok(Some(typed.to_owned()))
                 }
-                _ => Refusal::told("This isn't a DJI key: it has no spaces nor accents."),
+                _ => Refusal::told("This isn't a valid DJI key."),
             },
         }
     }
@@ -123,7 +123,7 @@ fn web_app(typed: &str) -> Result<String, Refusal> {
     match url {
         Some(url) => Ok(url.origin().ascii_serialization()),
         None => Refusal::told(format!(
-            "{typed} isn't the address of a web app: write it as https://app.example.com"
+            "{typed} isn't a valid web app address. Use the format https://app.example.com"
         )),
     }
 }
@@ -180,7 +180,10 @@ impl Chosen {
         typed: &str,
     ) -> Result<(), Refusal> {
         if self.is_given(setting) {
-            return Refusal::told("This was set when the server started, and is changed there.");
+            return Refusal::told(
+                "This setting is set by the server configuration and can't be \
+                                  changed here.",
+            );
         }
         let value = setting.read(typed)?;
         // Held: of two changes at once, none hides the other

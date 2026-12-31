@@ -73,7 +73,7 @@ impl Server {
     /// accounts. With `only`, the library of this name or folder alone.
     pub fn back_up(&self, to: &Path, only: Option<&str>) -> Result<Report> {
         let Ok(_alone) = self.backing_up.try_lock() else {
-            return Refusal::told("a backup is being made already");
+            return Refusal::told("a backup is already in progress");
         };
         let done = self.copy_all(to, only);
         if only.is_none() {
@@ -116,13 +116,13 @@ impl Server {
                     report.problems.extend(left);
                 }
                 Err(LibraryError::Stopped) => return Refusal::told("the server is stopping"),
-                Err(LibraryError::Full) => return Refusal::told("the disk of the backup is full"),
+                Err(LibraryError::Full) => return Refusal::told("the backup disk is full"),
                 Err(why) => report.problems.push(format!("{}: {why}", info.name)),
             }
         }
         if let Some(only) = only {
             return match report.libraries {
-                0 => Refusal::told(format!("no library is called {only}")),
+                0 => Refusal::told(format!("no library named {only}")),
                 _ => Ok(report),
             };
         }
@@ -139,11 +139,11 @@ impl Server {
     /// Checks that a folder is for the backups of this server, and marks it so
     fn mark(&self, to: &Path) -> Result<Mark> {
         if !to.is_absolute() {
-            return Refusal::told("the folder needs its whole path");
+            return Refusal::told("the backup folder must be an absolute path");
         }
         let data = self.folder.parent().unwrap_or(&self.folder);
         if real(to).starts_with(real(data)) {
-            return Refusal::told("a backup can't be in the folder of the server");
+            return Refusal::told("the backup folder can't be inside the server folder");
         }
         let server = match self.accounts.setting(SERVER)? {
             Some(server) => server,
@@ -161,12 +161,17 @@ impl Server {
         };
         match mark {
             Some(mark) if mark.server == server => return Ok(mark),
-            Some(_) => return Refusal::told(format!("{shown} has the backup of another server")),
+            Some(_) => {
+                return Refusal::told(format!("{shown} contains the backup of another server"))
+            }
             None => {}
         }
         for ours in ["server.db", "libraries", MARK] {
             if to.join(ours).exists() {
-                let why = format!("{shown} isn't empty: its {ours} isn't that of a backup");
+                let why = format!(
+                    "{shown} isn't empty and doesn't contain a backup: unexpected \
+                                   {ours}"
+                );
                 return Refusal::told(why);
             }
         }
@@ -187,7 +192,7 @@ impl Server {
             let path = entry.map_err(|error| io(error, &self.folder))?.path();
             if is_library(&path) && !open.contains(&path) {
                 let folder = name_of(&path);
-                closed.push(format!("{folder}: the server couldn't open this library"));
+                closed.push(format!("{folder}: couldn't open this library"));
             }
         }
         closed.sort();
@@ -243,7 +248,7 @@ fn copy_partial(db: &Connection, partial: &Path) -> Result<()> {
     File::create(partial).map_err(|error| io(error, partial))?;
     private(partial)?;
     let Some(path) = partial.to_str() else {
-        return Refusal::told(format!("{} can't be written", partial.display()));
+        return Refusal::told(format!("couldn't write {}", partial.display()));
     };
     db.execute("VACUUM INTO ?1", [path])?;
     let file = File::options().write(true).open(partial);

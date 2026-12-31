@@ -80,7 +80,7 @@ async fn back_up(
     };
     let done = move || server.back_up(&asked.to, asked.library.as_deref());
     let done = tokio::task::spawn_blocking(done).await;
-    let done = done.unwrap_or_else(|_| Refusal::told("the backup stopped: see the server's log"));
+    let done = done.unwrap_or_else(|_| Refusal::told("the backup failed, see the server log"));
     match done {
         Ok(report) => {
             for problem in &report.problems {
@@ -99,7 +99,10 @@ async fn back_up(
 pub fn ask_backup(data: &Path, to: &Path, library: Option<&str>) -> Result<Report, String> {
     let away = || {
         let data = data.display();
-        format!("no server runs on {data}: start it, or copy this folder while it is stopped")
+        format!(
+            "no server is running on {data}: start the server, or copy this folder while the \
+                 server is stopped"
+        )
     };
     let running = match fs::read(data.join(RUNNING)) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Err(away()),
@@ -129,12 +132,17 @@ pub fn ask_backup(data: &Path, to: &Path, library: Option<&str>) -> Result<Repor
         Err(ureq::Error::Io(error)) if error.kind() == ErrorKind::ConnectionRefused => {
             return Err(away());
         }
-        Err(error) => return Err(format!("the server stopped before the end: {error}")),
+        Err(error) => {
+            return Err(format!(
+                "the server stopped before the backup finished: {error}"
+            ))
+        }
     };
     let status = answer.status().as_u16();
     let body = answer.body_mut().read_to_vec();
     let body = body.map_err(|error| error.to_string())?;
-    let unknown = |_| "the server didn't understand: is it of another version?".to_owned();
+    let unknown =
+        |_| "unexpected response from the server: check that both are the same version".to_owned();
     match status {
         200 => serde_json::from_slice(&body).map_err(unknown),
         409 => Err(serde_json::from_slice(&body).map_err(unknown)?),

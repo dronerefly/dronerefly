@@ -51,7 +51,7 @@ impl Request {
             .get("redirect_uri")
             .and_then(|uri| Url::parse(uri).ok());
         let redirect = redirect.filter(|uri| is_known(uri, headers, web_apps));
-        let redirect = redirect.ok_or("This app isn't one this server knows.")?;
+        let redirect = redirect.ok_or("This app isn't allowed to sign in to this server.")?;
         let is = |name, value| asked.get(name) == Some(value);
         let challenge = asked.get("code_challenge").unwrap_or_default();
         if !is("response_type", "code")
@@ -60,7 +60,7 @@ impl Request {
             || challenge.len() != 43
         {
             return Err(
-                "This app asks in a way this server doesn't know: update one or the other.",
+                "This app isn't compatible with this server. Update the app or the server.",
             );
         }
         let device: String = asked

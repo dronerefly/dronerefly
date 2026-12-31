@@ -479,9 +479,9 @@ pub fn read_error(status: u16, retry_after: Option<u64>, body: &[u8]) -> Library
         (_, 507) => Full,
         (_, 502..=504) => match retry_after {
             Some(seconds) => Wait(seconds),
-            None => Unavailable(told(format!("it answers {status}"))),
+            None => Unavailable(told(format!("error {status}"))),
         },
-        _ => Other(told(format!("the server answers {status}"))),
+        _ => Other(told(format!("the server returned an error ({status})"))),
     }
 }
 

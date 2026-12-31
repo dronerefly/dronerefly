@@ -21,12 +21,12 @@ fn last_backup(last: &Last) -> (String, String) {
     let date = |at: &String| at.parse().map(day).unwrap_or_default();
     let failed = last.failed.as_ref().map(|at| {
         let day = date(at);
-        format!("The one of {day} missed something: the log of the server tells what.")
+        format!("The backup of {day} was incomplete. See the server log for details.")
     });
     match &last.made {
         Some((at, folder)) => (date(at), failed.unwrap_or(format!("In {folder}"))),
         None => {
-            let how = "Made by the command dronerefly-server backup.";
+            let how = "Run the dronerefly-server backup command to create one.";
             ("Never".to_owned(), failed.unwrap_or(how.into()))
         }
     }
@@ -52,7 +52,7 @@ fn one_setting(name: &str, setting: Setting, value: &str, about: &str, given: bo
             span {
                 b { (name) }
                 span.value { (value) }
-                span.weak { (about) @if given { " Set when the server started." } }
+                span.weak { (about) @if given { " Set by the server configuration." } }
             }
             @if !given {
                 button.button type="button" popovertarget=(setting.key())
@@ -86,14 +86,14 @@ pub fn change(visit: &Visit) -> Shown {
         server.read_again();
     }
     let done = changed.map(|()| match setting {
-        Setting::Name => format!("The server is now called {}.", server.now().name),
-        Setting::DjiKey if server.now().dji_key => "The DJI key was saved.".to_owned(),
-        Setting::DjiKey => "The DJI key was removed.".to_owned(),
+        Setting::Name => format!("Server renamed to {}.", server.now().name),
+        Setting::DjiKey if server.now().dji_key => "DJI key saved.".to_owned(),
+        Setting::DjiKey => "DJI key removed.".to_owned(),
         Setting::MaxFile => {
             let max = bytes(server.now().max_file as u64);
             format!("Logs up to {max} can now be imported.")
         }
-        Setting::WebApps => "The web apps were saved.".to_owned(),
+        Setting::WebApps => "Web apps saved.".to_owned(),
     });
     visit.told(&me, "/manage/server", done)
 }
@@ -109,7 +109,7 @@ pub fn show(visit: &Visit) -> Shown {
         at: At::Server,
         title: "Server",
         under: None,
-        about: html! { p { "What it holds, and its settings." } },
+        about: html! { p { "Usage and settings." } },
         actions: html! {},
     };
     let set = |name, setting, value: &str, about: &str| {
@@ -122,11 +122,11 @@ pub fn show(visit: &Visit) -> Shown {
     };
     let megabytes = now.max_file / MEGABYTE;
     let body = html! {
-        h2 { "Contents" }
+        h2 { "Usage" }
         dl.panel {
             (fact("Libraries", &number(libraries.len() as u64), ""))
-            (fact("Flights", &number(flights), "Without those in the trash"))
-            (fact("Space used", &bytes(visit.server.size()), "By all the libraries"))
+            (fact("Flights", &number(flights), "Not including trash"))
+            (fact("Storage used", &bytes(visit.server.size()), "Across all libraries"))
             (fact("Accounts", &number(accounts), ""))
             (fact("Last backup", &backup, &about_backup))
             (fact("Version", env!("CARGO_PKG_VERSION"), ""))
@@ -138,25 +138,26 @@ pub fn show(visit: &Visit) -> Shown {
                 "DJI key",
                 Setting::DjiKey,
                 if now.dji_key { "Set" } else { "Not set" },
-                "Reads encrypted DJI logs that come without their keychains.",
+                "Used to open encrypted DJI logs.",
             ))
             (set(
-                "Largest log",
+                "Maximum log size",
                 Setting::MaxFile,
                 &bytes(now.max_file as u64),
-                "Reading one may take ten times its size in memory.",
+                "Importing a log can use up to 10 times this size in memory.",
             ))
         }
         h2 { "Advanced" }
         div.panel {
             (set(
-                "Other web apps",
+                "Allowed web apps",
                 Setting::WebApps,
                 &web_apps,
-                "Those that may ask to sign in, besides this server's and app.dronerefly.com.",
+                "Other web apps that can sign in to this server. app.dronerefly.com is always \
+                 allowed.",
             ))
         }
-        (change_dialog(Setting::Name, "Name of the server", html! {
+        (change_dialog(Setting::Name, "Server name", html! {
             label.field {
                 "Name"
                 input name="value" required maxlength="64" value=(now.name) autocomplete="off";
@@ -164,8 +165,9 @@ pub fn show(visit: &Visit) -> Shown {
         }, html! {}))
         (change_dialog(Setting::DjiKey, "DJI key", html! {
             p.weak {
-                "The App key of your app on the DJI developer website. It is kept as it is in the \
-                 database of the server, and never shown again. Logs that wait for a key are then read."
+                "The App Key from the DJI developer website. The key is stored unencrypted in the \
+                 server database and won't be shown again. Logs waiting for a key are then \
+                 opened."
             }
             label.field {
                 @if now.dji_key { "New key" } @else { "Key" }
@@ -175,27 +177,28 @@ pub fn show(visit: &Visit) -> Shown {
             @if now.dji_key {
                 form.apart method="post" {
                     (hidden(&[("setting", Setting::DjiKey.key()), ("value", "")]))
-                    button.button.danger { "Remove the key" }
+                    button.button.danger { "Remove key" }
                 }
             }
         }))
-        (change_dialog(Setting::MaxFile, "Largest log", html! {
+        (change_dialog(Setting::MaxFile, "Maximum log size", html! {
             label.field {
                 "Size in MB"
                 input name="value" type="number" inputmode="numeric" min="1" max="4000" required
                     value=(megabytes) autocomplete="off";
-                small { "A larger one is refused when it is imported" }
+                small { "Larger logs can't be imported" }
             }
         }, html! {}))
-        (change_dialog(Setting::WebApps, "Other web apps", html! {
+        (change_dialog(Setting::WebApps, "Allowed web apps", html! {
             p.weak {
-                "Add only those you trust: someone who says yes to one gives it their libraries."
+                "Only add apps you trust. They get access to the libraries of anyone who signs in \
+                 with them."
             }
             label.field {
                 "Addresses"
                 textarea name="value" rows="4" spellcheck="false" autocapitalize="none"
                     placeholder="https://app.example.com" { (now.web_apps.join("\n")) }
-                small { "One on each line" }
+                small { "One per line" }
             }
         }, html! {}))
     };

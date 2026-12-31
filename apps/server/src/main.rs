@@ -88,7 +88,7 @@ fn main() -> ExitCode {
 
 fn manage(data: &std::path::Path, command: &AccountCommand) -> Result<(), Box<dyn Error>> {
     if !data.join("server.db").exists() {
-        return Err(format!("no accounts in {}", data.display()).into());
+        return Err(format!("no accounts found in {}", data.display()).into());
     }
     let accounts = accounts(data)?;
     match command {
@@ -104,9 +104,9 @@ fn manage(data: &std::path::Path, command: &AccountCommand) -> Result<(), Box<dy
         }
         AccountCommand::Reset { name } => {
             let found = accounts.by_name(name)?;
-            let (account, _) = found.ok_or_else(|| format!("no account is called {name}"))?;
+            let (account, _) = found.ok_or_else(|| format!("no account named {name}"))?;
             let token = accounts.reset_password(None, &account.id)?;
-            println!("Open this page of the server within a day, it works once:");
+            println!("Open this page on the server. The link works once and expires in 24 hours:");
             println!("/password/{token}");
         }
     }
@@ -137,7 +137,7 @@ fn back_up(
     for problem in &report.problems {
         eprintln!("{problem}");
     }
-    Err("the backup isn't whole".into())
+    Err("the backup is incomplete".into())
 }
 
 fn serve(data: &std::path::Path, args: Serve) -> Result<(), Box<dyn Error>> {
@@ -175,7 +175,7 @@ fn serve(data: &std::path::Path, args: Serve) -> Result<(), Box<dyn Error>> {
             let _control = control::answer(&server, data).await?;
             println!("http://{}/", listener.local_addr()?);
             if let Some(code) = server.setup_code()? {
-                println!("To make the first account, open /setup with this code: {code}");
+                println!("To create the first account, open /setup and enter this code: {code}");
             }
             // The libraries are closed once the last calls are answered
             let serving = axum::serve(listener, server.router());
