@@ -25,6 +25,7 @@ use dronerefly_session::Channels;
 use nsh_core::prelude::*;
 
 use self::analyser::Slot;
+use crate::icons;
 use crate::menu::{Lead, Row};
 use crate::player::Player;
 
@@ -86,7 +87,7 @@ impl Panel {
     }
 
     pub fn from_id(id: &str) -> Option<Panel> {
-        let mut panels = catalog().into_iter().flat_map(|(_, panels)| panels);
+        let mut panels = catalog().into_iter().flat_map(|(_, _, panels)| panels);
         panels.find(|panel| panel.id() == id)
     }
 
@@ -123,8 +124,8 @@ impl Panel {
     }
 }
 
-/// Every panel there is, by what it is about
-pub fn catalog() -> Vec<(&'static str, Vec<Panel>)> {
+/// Every panel there is, by what it is about, with its icon
+pub fn catalog() -> Vec<(&'static str, &'static str, Vec<Panel>)> {
     use Chart::*;
     const AXES: [Angle; 3] = [Angle::Roll, Angle::Pitch, Angle::Yaw];
     let charts = |charts: &[Chart]| charts.iter().map(|c| Panel::Chart(*c)).collect::<Vec<_>>();
@@ -149,7 +150,7 @@ pub fn catalog() -> Vec<(&'static str, Vec<Panel>)> {
     battery.push(Panel::Batteries);
     let mut piloting = charts(&AXES.map(AttitudeTracking));
     piloting.extend(charts(&[Sticks, YawResponse]));
-    let mut sensors = charts(&[
+    let sensors = charts(&[
         Signal,
         Gps,
         GpsAccuracy,
@@ -161,7 +162,6 @@ pub fn catalog() -> Vec<(&'static str, Vec<Panel>)> {
         EkfTests,
         Compass,
     ]);
-    sensors.push(Panel::Analyser(Slot::Vibration));
     let mut tuning = charts(&AXES.map(Tracking));
     tuning.extend(charts(&AXES.map(Pid)));
     tuning.extend(charts(&AXES.map(Filtering)));
@@ -173,8 +173,11 @@ pub fn catalog() -> Vec<(&'static str, Vec<Panel>)> {
         HeightTracking,
         ClimbTracking,
     ]));
-    tuning.extend([Slot::Spectrum, Slot::Heat, Slot::Error].map(Panel::Analyser));
-    tuning.push(Panel::Step);
+    let mut analyses = vec![Slot::Spectrum, Slot::Heat, Slot::Vibration, Slot::Error]
+        .into_iter()
+        .map(Panel::Analyser)
+        .collect::<Vec<_>>();
+    analyses.push(Panel::Step);
     let views = vec![
         Panel::Map,
         Panel::Attitude,
@@ -187,12 +190,13 @@ pub fn catalog() -> Vec<(&'static str, Vec<Panel>)> {
         Panel::Frames,
     ];
     vec![
-        ("Views", views),
-        ("Flight", flight),
-        ("Battery", battery),
-        ("Piloting", piloting),
-        ("Sensors", sensors),
-        ("Tuning", tuning),
+        ("Views", icons::VIEW, views),
+        ("Flight", icons::FLIGHT, flight),
+        ("Battery", icons::BATTERY, battery),
+        ("Piloting", icons::PILOTING, piloting),
+        ("Sensors", icons::SENSORS, sensors),
+        ("Tuning", icons::TUNING, tuning),
+        ("Analyses", icons::FILTERS, analyses),
     ]
 }
 
@@ -458,7 +462,7 @@ mod tests {
     fn no_panel_is_twice_in_the_catalog_nor_shares_its_id() {
         let mut ids: Vec<_> = catalog()
             .into_iter()
-            .flat_map(|(_, panels)| panels)
+            .flat_map(|(_, _, panels)| panels)
             .map(Panel::id)
             .collect();
         let count = ids.len();

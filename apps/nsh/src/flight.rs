@@ -128,7 +128,7 @@ impl Opened {
             let mapped = views.iter().find(|view| view.has_map());
             mapped.map_or(String::new(), |view| view.id.key())
         });
-        let panels = catalog().into_iter().flat_map(|(_, panels)| panels);
+        let panels = catalog().into_iter().flat_map(|(_, _, panels)| panels);
         let panels: Vec<Panel> = panels.filter(|panel| panel.is_in(flight)).collect();
         let analysers = Slot::ALL
             .into_iter()
@@ -603,11 +603,11 @@ fn view_rows(tab: &Rc<Opened>, dialogs: Dialogs, say: &Say) -> Vec<Row> {
 /// Every panel there is: those of the view checked, those without data in this flight faint
 fn add_panel(tab: &Rc<Opened>, dialogs: Dialogs) {
     let tab = tab.clone();
-    dialogs.show("Add a panel", 860.0, move || {
+    dialogs.show("Add a panel", 900.0, move || {
         let there = tab.shown().map_or(Vec::new(), |view| view.layout.panels());
         let mut without = 0;
-        let mut columns: [Vec<View>; 3] = Default::default();
-        for (index, (group, panels)) in catalog().into_iter().enumerate() {
+        let mut columns: [Vec<View>; 4] = Default::default();
+        for (index, (group, mark, panels)) in catalog().into_iter().enumerate() {
             let rows = panels.into_iter().map(|panel| {
                 let (has, on) = (tab.panels.contains(&panel), there.contains(&panel));
                 without += usize::from(!has);
@@ -633,17 +633,23 @@ fn add_panel(tab: &Rc<Opened>, dialogs: Dialogs) {
                     false => row.opacity(0.42),
                 }
             });
+            let head = view()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .h(px(30.0))
+                .mx(px(10.0))
+                .mb(px(4.0))
+                .border_b_1()
+                .border_color(line())
+                .child(icon(mark).size(px(15.0)).text_color(look::ink_2()))
+                .child(text(group).font_weight(FontWeight::SEMIBOLD));
             let group = view()
-                .pb(px(12.0))
-                .child(
-                    small(group)
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .text_color(look::ink_3()),
-                )
+                .pb(px(18.0))
+                .child(head)
                 .children(rows.collect::<Vec<_>>());
-            // Two short ones over each other, then the long ones
-            let column = [0, 1, 1, 0, 2, 2][index];
+            // As even as they go, that all are seen without scrolling
+            let column = [0, 1, 1, 0, 2, 3, 2][index];
             columns[column].push(group);
         }
         let foot = match without {
