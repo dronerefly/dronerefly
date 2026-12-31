@@ -200,6 +200,10 @@ fn lines(of: &Drawn, w: f32, h: f32, foot: f32, times: bool) -> Painter {
             .collect(),
         false => round(low, high, f64::from((bottom - TOP) / 34.0)),
     };
+    for t in across.ticks() {
+        let at = across.x(t);
+        p = segment(p, [at, TOP], [at, bottom]);
+    }
     let decimals = decimals_for(high - low);
     for v in ticks {
         let at = y(v);

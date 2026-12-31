@@ -43,6 +43,8 @@ pub enum Row {
         pick: Rc<dyn Fn()>,
     },
     Line,
+    /// It opens a menu beside it
+    Lead(Lead),
     /// Drawn by whoever asks, with what closes the menu
     Drawn(Rc<dyn Fn(Close) -> View>),
 }
@@ -101,7 +103,7 @@ pub fn menu(
 }
 
 /// The same, its name already drawn
-fn menu_of(
+pub fn menu_of(
     name: Text,
     label: &'static str,
     stays: bool,
@@ -165,6 +167,8 @@ fn menu_with(
         .placement(side)
         .align(Align::Start)
         .offset(px(4.0))
+        // A long one, and those beside it, scroll before the edges of the window
+        .margin(px(8.0))
         .popup_style(|s| floating(s).min_w(px(180.0)).py(px(5.0)))
         .trigger(drops_from(drawn, label, open))
         .child(dynamic(move || items(open)));
@@ -220,6 +224,7 @@ pub fn panel_of(
 }
 
 /// A row that opens a menu beside it, with what is chosen there
+#[derive(Clone)]
 pub struct Lead {
     pub name: &'static str,
     pub now: Rc<dyn Fn() -> String>,
@@ -234,23 +239,8 @@ pub fn leads(
     leads: impl Into<Rc<[Lead]>>,
 ) -> View {
     let leads = leads.into();
-    menu_with(drawn, label, side, move |open| {
-        let rows = leads.iter().map(|lead| {
-            let (now, rows) = (lead.now.clone(), lead.rows.clone());
-            let row = item(lead.name)
-                .child(text(lead.name).flex_1())
-                .child(small(move || SharedString::from(now())))
-                .child(icon(icons::RIGHT).size(px(12.0)).text_color(look::ink_2()));
-            submenu()
-                .offset(px(4.0))
-                .trigger(row)
-                .child(dynamic(move || {
-                    view()
-                        .test_id("more")
-                        .child(listed(rows.clone(), open, true))
-                }))
-        });
-        view().children(rows.collect::<Vec<_>>()).into_element()
+    menu_at_side(drawn, label, true, side, move || {
+        leads.iter().cloned().map(Row::Lead).collect()
     })
 }
 
@@ -336,6 +326,21 @@ fn shown(row: Row, open: Signal<bool>, stays: bool, now: Option<Memo<bool>>) -> 
             .pb(px(3.0))
             .child(small(name).text_color(look::ink_3()))
             .into_element(),
+        Row::Lead(Lead { name, now, rows }) => {
+            let row = item(name)
+                .child(text(name).flex_1())
+                .child(small(move || SharedString::from(now())))
+                .child(icon(icons::RIGHT).size(px(12.0)).text_color(look::ink_2()));
+            let beside = dynamic(move || {
+                let rows = listed(rows.clone(), open, true);
+                view().test_id("more").child(rows)
+            });
+            submenu()
+                .offset(px(4.0))
+                .trigger(row)
+                .child(beside)
+                .into_element()
+        }
         Row::Line => view().h(px(1.0)).my(px(5.0)).bg(line()).into_element(),
         Row::Place {
             icon: path,

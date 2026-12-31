@@ -397,12 +397,12 @@ const VIEWS: f32 = 44.0;
 /// An open flight, with what is written about it in its details
 pub fn flight(tab: &Rc<Opened>, dialogs: Dialogs, written: Written, say: Say) -> View {
     let of = tab.clone();
-    let views = views(tab, dialogs, say);
+    let views = views(tab, dialogs, say.clone());
     view()
         .flex_1()
         .min_h(px(0.0))
         .child(slide_up(VIEWS, move || of.grown(), views))
-        .child(panels(tab, dialogs, written))
+        .child(panels(tab, dialogs, written, say))
         .child(timebar(&tab.player))
 }
 
@@ -668,7 +668,7 @@ fn add_panel(tab: &Rc<Opened>, dialogs: Dialogs) {
 }
 
 /// The panels of the view shown, each at its place
-fn panels(tab: &Rc<Opened>, dialogs: Dialogs, written: Written) -> View {
+fn panels(tab: &Rc<Opened>, dialogs: Dialogs, written: Written, say: Say) -> View {
     // Each view has a map of its own to the eye: they share the land
     let of = tab.clone();
     let mapped = computed(move || of.shown().filter(Kept::has_map).map(|view| view.id.key()));
@@ -742,7 +742,7 @@ fn panels(tab: &Rc<Opened>, dialogs: Dialogs, written: Written) -> View {
         .child(each(
             move || placed.get().0,
             |place| place.panel,
-            move |place, _| panel(&shown, place, placed, drop, dialogs, &written),
+            move |place, _| panel(&shown, place, placed, drop, dialogs, (&written, &say)),
         ))
         .child(each(
             move || placed.get().1,
@@ -791,7 +791,7 @@ fn panel(
     placed: Placed,
     drop: Signal<Option<Area>>,
     dialogs: Dialogs,
-    written: &Written,
+    (written, say): (&Written, &Say),
 ) -> View {
     let which = place.get_untracked().panel;
     let (folded, upright) = (
@@ -841,7 +841,7 @@ fn panel(
     let (of, shown) = (tab.clone(), player.clone());
     let aside = move || match which {
         Panel::Map => vec![display_button(&of.map)],
-        Panel::Step => of.step.names(),
+        Panel::Step => of.step.menus(),
         Panel::Frames => of.frames.menus(&shown),
         Panel::Analyser(slot) => of
             .analyser(slot)
@@ -862,6 +862,13 @@ fn panel(
         .into_element(),
     };
     let name = tab.title(which);
+    let analyser = match which {
+        Panel::Analyser(slot) => tab.analyser(slot),
+        _ => None,
+    };
+    let analyses = analyser.map(|analyser| analyser.title());
+    let settings = analyser.map(|analyser| analyser.settings(player, say));
+    let drops = analyses.is_some();
     let title = view()
         .flex_row()
         .items_center()
@@ -876,8 +883,16 @@ fn panel(
                 .mr(px(8.0))
                 .flex_none()
                 .font_weight(FontWeight::SEMIBOLD)
+                .style_when(move || drops && !folded.get(), |s| s.hidden())
                 .pointer_events(PointerEvents::None),
         )
+        .children(analyses.map(|analyses| {
+            view()
+                .flex_none()
+                .ml(px(8.0))
+                .style_when(move || folded.get(), |s| s.hidden())
+                .child(analyses)
+        }))
         .when(which == Panel::Map, |v| {
             v.child(view().flex_1().pointer_events(PointerEvents::None))
         })
@@ -898,6 +913,7 @@ fn panel(
                 .flex_none()
                 .pr(px(6.0))
                 .style_when(move || folded.get(), |s| s.hidden())
+                .children(settings)
                 .children(tools(tab, which)),
         );
     let side = view()

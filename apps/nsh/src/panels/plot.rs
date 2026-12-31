@@ -1,11 +1,14 @@
 //! What the drawings that are not along the time share: their axes, their names, what is under
 //! the pointer.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
 use nsh_core::prelude::*;
 
 use super::chart::round;
-use super::{rect, segment};
+use super::{pinched, rect, segment, wheeled};
 use crate::look::{self, CANVAS_FONT, CANVAS_MONO, Clicked, INK, PANEL, line};
 
 pub const LEFT: f32 = 46.0;
@@ -56,7 +59,7 @@ impl Plot {
         (self.left..=self.right).contains(&x)
     }
 
-    /// The lines of the values up, and the values on both sides
+    /// The lines of the values on both sides, and what they are
     pub fn grid(&self, across: impl Fn(f64) -> String, up: impl Fn(f64) -> String) -> Painter {
         let mut p = Painter::new()
             .font(CANVAS_MONO)
@@ -77,6 +80,7 @@ impl Plot {
         let most = f64::from((self.right - self.left) / 84.0);
         for v in round(self.across.0, self.across.1, most) {
             let x = self.x(v);
+            p = segment(p, [x, self.top], [x, self.bottom]);
             if x > self.left + 14.0 && x < self.right - 20.0 {
                 p = p.fill_text(&across(v), x, self.bottom + FOOT - 7.0);
             }
@@ -155,6 +159,113 @@ impl Plot {
     }
 }
 
+/// The least shown of a drawing, as a share of the whole
+const LEAST: f64 = 0.02;
+
+/// A part of what goes from 0 to an end, within it: none for all of it
+fn part(from: f64, to: f64, end: f64) -> Option<(f64, f64)> {
+    let span = (to - from).max(end * LEAST);
+    let from = from.clamp(0.0, (end - span).max(0.0));
+    (span < end).then_some((from, from + span))
+}
+
+/// The same part of what ends elsewhere, all of it if it has none of the part
+fn cut(part: Option<(f64, f64)>, end: f64) -> (f64, f64) {
+    match part {
+        Some((from, to)) if from < end => (from, to.min(end)),
+        _ => (0.0, end),
+    }
+}
+
+/// The part shown of what goes from 0 to an end across a drawing, all of it at first
+#[derive(Clone, Copy)]
+pub struct Zoomed(Signal<Option<(f64, f64)>>);
+
+impl Zoomed {
+    pub fn new() -> Zoomed {
+        Zoomed(signal(None))
+    }
+
+    pub fn within(&self, end: f64) -> (f64, f64) {
+        cut(self.0.get(), end)
+    }
+
+    fn show(&self, from: f64, to: f64, end: f64) {
+        self.0.set(part(from, to, end));
+    }
+
+    /// Shows more or less of it, `at` staying where it is
+    fn zoom(&self, factor: f64, at: f64, end: f64) {
+        let (from, to) = untracked(|| self.within(end));
+        // At the least already: it would only move
+        if factor < 1.0 && to - from <= end * LEAST * 1.001 {
+            return;
+        }
+        self.show(at - (at - from) * factor, at + (to - at) * factor, end);
+    }
+
+    /// The wheel or a pinch shows less or more of it, a drag moves it if it `is_dragged`, a double
+    /// click shows it all. `at` tells what is at a place across, and how much of it a point is.
+    pub fn moves(
+        self,
+        view: View,
+        end: f64,
+        is_dragged: bool,
+        at: impl Fn(f32) -> (f64, f64) + Clone + 'static,
+    ) -> View {
+        /// Milliseconds between the two presses of a double click, at most
+        const DOUBLE: f64 = 300.0;
+        let (at_wheel, at_pinch, at_drag) = (at.clone(), at.clone(), at);
+        let view = view
+            .on_wheel(move |event: &WheelEvent| {
+                let by = event.delta.points(px(20.0));
+                let (at, point) = at_wheel(event.position.x.0);
+                if by.x.0.abs() > by.y.0.abs() {
+                    let (from, to) = untracked(|| self.within(end));
+                    let by = f64::from(by.x.0) * point;
+                    self.show(from + by, to + by, end);
+                } else {
+                    self.zoom(wheeled(event), at, end);
+                }
+            })
+            .on_pinch(move |event: &PinchEvent| {
+                let (at, _) = at_pinch(event.position.x.0);
+                self.zoom(pinched(event), at, end);
+            });
+        if !is_dragged {
+            return view;
+        }
+        let pressed = Cell::new(f64::NEG_INFINITY);
+        let grabbed = Rc::new(Cell::new(0.0_f32));
+        let last = grabbed.clone();
+        view.claim_touches(TouchClaim::on_start())
+            .on_responder_grant(move |event: &ResponderEvent| {
+                let last = pressed.replace(event.timestamp);
+                if event.timestamp - last < DOUBLE {
+                    self.0.set(None);
+                }
+                grabbed.set(event.location.x.0);
+            })
+            .on_responder_move(move |event: &ResponderEvent| {
+                let x = event.location.x.0;
+                let by = f64::from(last.replace(x) - x) * at_drag(x).1;
+                let (from, to) = untracked(|| self.within(end));
+                self.show(from + by, to + by, end);
+            })
+    }
+}
+
+/// The line over a drawing, of its names and its figures: on more lines without room
+pub fn figures() -> View {
+    view()
+        .flex_row()
+        .flex_wrap()
+        .flex_none()
+        .items_center()
+        .min_h(px(22.0))
+        .px(px(9.0))
+}
+
 /// Keeps where the pointer is over a drawing
 pub fn points(drawn: View, pointed: Signal<Option<f32>>) -> View {
     view()
@@ -199,4 +310,21 @@ pub fn legend(
         .child(view().w(px(9.0)).h(px(2.0)).rounded(px(1.0)).bg(ink))
         .child(look::small(name))
         .child(look::mono(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_shown_stays_within_the_whole() {
+        assert_eq!(part(100.0, 600.0, 1000.0), Some((100.0, 600.0)));
+        assert_eq!(part(-50.0, 450.0, 1000.0), Some((0.0, 500.0)));
+        assert_eq!(part(900.0, 1100.0, 1000.0), Some((800.0, 1000.0)));
+        assert_eq!(part(500.0, 501.0, 1000.0), Some((500.0, 520.0)));
+        assert_eq!(part(-10.0, 1200.0, 1000.0), None);
+        // Of another channel, logged less often
+        assert_eq!(cut(Some((400.0, 800.0)), 500.0), (400.0, 500.0));
+        assert_eq!(cut(Some((400.0, 800.0)), 300.0), (0.0, 300.0));
+    }
 }

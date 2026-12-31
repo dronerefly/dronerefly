@@ -13,6 +13,8 @@ use dronerefly_model::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::Hue;
+
 /// What the analyser shows
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -96,6 +98,61 @@ pub const SCALE_FROM: f64 = 5.0;
 /// The error by setpoint shows at least this much, and its parts
 pub const ERROR_SHOWN: f64 = 100.0;
 pub const ERROR_GROUPS: usize = 10;
+
+/// Curves at most, the channel's and those compared or from files
+pub const CURVES: usize = 6;
+/// Their colors, the channel's first
+pub const CURVE_HUES: [Hue; CURVES] = [
+    Hue::Blue,
+    Hue::Amber,
+    Hue::Purple,
+    Hue::Pink,
+    Hue::Teal,
+    Hue::Orange,
+];
+
+/// A curve from a file, of the amplitude or of the density
+#[derive(Debug, Clone, PartialEq)]
+pub struct Imported {
+    pub name: String,
+    pub density: bool,
+    pub points: Vec<[f64; 2]>,
+}
+
+impl Imported {
+    /// The curve of a file as [`csv`] writes it, named after the file
+    pub fn of(file: &str, text: &str, density: bool) -> Option<Imported> {
+        Some(Imported {
+            name: file.split('.').next().unwrap_or(file).to_owned(),
+            density,
+            points: parse(text)?,
+        })
+    }
+}
+
+/// The text of a curve: a line "x,y", then a line of hertz and value for each frequency
+pub fn csv(curve: &Curve) -> String {
+    let mut text = String::from("x,y\n");
+    for (f, v) in curve.frequencies.iter().zip(&curve.values) {
+        text.push_str(&format!("{f},{v}\n"));
+    }
+    text
+}
+
+fn parse(text: &str) -> Option<Vec<[f64; 2]>> {
+    let mut lines = text.lines();
+    let head: Vec<&str> = lines.next()?.split(',').map(str::trim).collect();
+    if head != ["x", "y"] {
+        return None;
+    }
+    lines
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let (x, y) = line.split_once(',')?;
+            Some([x.trim().parse().ok()?, y.trim().parse().ok()?])
+        })
+        .collect()
+}
 
 /// The channels a flight has that can be analysed: sampled, with numbers
 pub fn channels(flight: &Flight) -> Vec<Channel> {
@@ -461,5 +518,24 @@ mod tests {
             inputs(Overlay::Auto, Channel::Pid(Term::D, Angle::Pitch)),
             [FilterInput::DTerm]
         );
+    }
+
+    #[test]
+    fn a_curve_goes_out_and_comes_back_in_the_same() {
+        let curve = Curve {
+            frequencies: vec![0.0, 10.0, 20.0],
+            values: vec![-3.5, 1.25, 7.0],
+            segments: 1,
+            size: 4,
+            rate: 40.0,
+        };
+        let text = csv(&curve);
+        assert!(text.starts_with("x,y\n0,-3.5\n10,1.25\n"));
+        assert_eq!(
+            parse(&text),
+            Some(vec![[0.0, -3.5], [10.0, 1.25], [20.0, 7.0]])
+        );
+        assert_eq!(parse("a,b\n1,2"), None);
+        assert_eq!(parse("x,y\n1;2"), None);
     }
 }

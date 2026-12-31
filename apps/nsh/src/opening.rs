@@ -35,7 +35,7 @@ pub enum LogFile {
 }
 
 impl LogFile {
-    fn name(&self) -> String {
+    pub fn name(&self) -> String {
         match self {
             #[cfg(not(target_arch = "wasm32"))]
             LogFile::Path(path) => {
@@ -60,7 +60,7 @@ impl LogFile {
         })
     }
 
-    async fn bytes(self, name: &str) -> Result<Vec<u8>, String> {
+    pub async fn bytes(self, name: &str) -> Result<Vec<u8>, String> {
         match self {
             #[cfg(not(target_arch = "wasm32"))]
             LogFile::Path(path) => {
@@ -362,21 +362,27 @@ fn stop(tabs: &Tabs) {
 }
 
 /// Asks for files. A log has any extension, or none: the dialog hides nothing
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn ask_files(title: &'static str) -> Result<Vec<LogFile>, String> {
+    let picked = file_dialog().title(title).open_files().await;
+    Ok(picked?.into_iter().map(LogFile::Path).collect())
+}
+
+/// The browser's dialog has its own title
+#[cfg(target_arch = "wasm32")]
+pub async fn ask_files(_: &'static str) -> Result<Vec<LogFile>, String> {
+    let request = nsh_core::picker::FilePickRequest::new(true, 0);
+    let picked = nsh_core::element::pick_files(request).await;
+    Ok(picked.into_iter().map(LogFile::Picked).collect())
+}
+
 pub fn pick(tabs: &Rc<Tabs>) {
     let opened = tabs.clone();
-    #[cfg(not(target_arch = "wasm32"))]
     let task = async move {
-        let picked = file_dialog().title("Add logs").open_files().await;
-        match picked {
-            Ok(paths) => open(&opened, paths.into_iter().map(LogFile::Path).collect()),
+        match ask_files("Add logs").await {
+            Ok(files) => open(&opened, files),
             Err(why) => opened.opening.fail(why),
         }
-    };
-    #[cfg(target_arch = "wasm32")]
-    let task = async move {
-        let request = nsh_core::picker::FilePickRequest::new(true, 0);
-        let picked = nsh_core::element::pick_files(request).await;
-        open(&opened, picked.into_iter().map(LogFile::Picked).collect());
     };
     tabs.owner.run(|| spawn(task));
 }

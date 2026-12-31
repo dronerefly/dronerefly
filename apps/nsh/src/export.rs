@@ -143,6 +143,16 @@ fn start(tabs: &Rc<Tabs>, entries: Vec<Rc<Entry>>, what: What) {
 
 type Said = Result<Option<(Says, More)>, String>;
 
+/// Writes the curve of an analysis where the user says
+pub async fn curve(name: &str, text: String) -> Said {
+    let Some(place) = place::of_file(name, What::Format(Format::Csv)).await? else {
+        return Ok(None);
+    };
+    let written = place::write(&place, name, text.into_bytes()).await?;
+    let says = ("Curve exported", written.name.clone());
+    Ok(Some((says.into(), written.show())))
+}
+
 async fn one(tabs: &Rc<Tabs>, entry: &Rc<Entry>, what: What) -> Said {
     let name = file_name(entry, what);
     let Some(place) = place::of_file(&name, what).await? else {

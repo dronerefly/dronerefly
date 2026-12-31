@@ -14,7 +14,10 @@ pub mod step;
 pub mod sticks;
 pub mod thrust;
 
+use std::rc::Rc;
+
 use dronerefly_flight_display::details::Part;
+use dronerefly_flight_display::step::{OVERS, Over};
 use dronerefly_flight_display::{Chart, Units};
 use dronerefly_model::Angle;
 use dronerefly_model::Flight;
@@ -22,6 +25,8 @@ use dronerefly_session::Channels;
 use nsh_core::prelude::*;
 
 use self::analyser::Slot;
+use crate::menu::{Lead, Row};
+use crate::player::Player;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Panel {
@@ -220,6 +225,39 @@ pub fn segment(painter: Painter, from: [f32; 2], to: [f32; 2]) -> Painter {
         .stroke()
 }
 
+/// The time an analysis is of. The one shown is taken by steps of a fiftieth of it: it moves with
+/// the playhead, and all would be worked out again at each frame.
+pub fn time_over(over: Over, player: &Player) -> (f64, f64) {
+    let end = player.flight.end();
+    match over {
+        Over::Flight => (0.0, end),
+        Over::Shown => steady(player.range.get(), end),
+    }
+}
+
+fn steady((from, to): (f64, f64), end: f64) -> (f64, f64) {
+    let step = ((to - from) * 20.0).round().max(1.0) / 1000.0;
+    let near = |t: f64| ((t / step).round() * step).min(end);
+    (near(from), near(to))
+}
+
+/// The times an analysis can be of, in a menu
+pub fn overs(over: Signal<Over>) -> Lead {
+    Lead {
+        name: "Time analysed",
+        now: Rc::new(move || {
+            let known = OVERS.iter().find(|(of, _)| *of == over.get());
+            known.map_or("", |(_, name)| *name).to_owned()
+        }),
+        rows: Rc::new(move || {
+            let rows = OVERS
+                .into_iter()
+                .map(|(of, name)| Row::choice(name, over.get() == of, move || over.set(of)));
+            rows.collect()
+        }),
+    }
+}
+
 /// Times across a width
 #[derive(Clone, Copy)]
 pub struct Across {
@@ -393,6 +431,15 @@ mod tests {
         assert_eq!(pinch_in(100.0, true), None);
         assert!(pinch_in(-5.0, true).unwrap() > 1.0);
         assert!(pinch_in(5.0, true).unwrap() < 1.0);
+    }
+
+    #[test]
+    fn the_time_shown_is_worked_out_again_past_a_step_of_it_only() {
+        let at = |t: f64| steady((t, t + 60.0), 600.0);
+        assert_eq!(at(100.0), at(99.2));
+        assert_eq!(at(100.0 + 1e-9), at(100.0));
+        assert_ne!(at(100.0), at(101.5));
+        assert_eq!(steady((0.0, 600.0), 600.0), (0.0, 600.0));
     }
 
     #[test]

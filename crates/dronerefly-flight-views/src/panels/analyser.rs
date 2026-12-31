@@ -16,9 +16,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use dronerefly_flight_display::analysis::{
-    before_after, blur, channels, choice_label, choices, filter_name, filters, level_text,
-    roll_gyro, top, work, Method, Named, Worked, DENSITY_PEAK_FROM, ERROR_GROUPS, ERROR_SHOWN,
-    FREQUENCY_PEAK_FROM, KINDS, OVERLAYS, SCALE_FROM,
+    before_after, blur, channels, choice_label, choices, csv, filter_name, filters, level_text,
+    roll_gyro, top, work, Imported, Method, Named, Worked, CURVES, CURVE_HUES, DENSITY_PEAK_FROM,
+    ERROR_GROUPS, ERROR_SHOWN, FREQUENCY_PEAK_FROM, KINDS, OVERLAYS, SCALE_FROM,
 };
 pub use dronerefly_flight_display::analysis::{Kind, Overlay};
 use dronerefly_model::analyser::{
@@ -36,17 +36,6 @@ use super::ViewId;
 use crate::theme::{self, Hue};
 use crate::ui::widgets;
 
-/// Curves at most, the channel's and those compared or from files
-const CURVES: usize = 6;
-/// Their colors, the channel's first
-const CURVE_HUES: [Hue; CURVES] = [
-    Hue::Blue,
-    Hue::Amber,
-    Hue::Purple,
-    Hue::Pink,
-    Hue::Teal,
-    Hue::Orange,
-];
 /// The filters over the curves, on the panel's ground: the green of the maps' cutoffs, dark
 /// enough on a light one
 fn filter_ink() -> Color32 {
@@ -132,14 +121,6 @@ impl AnalyserOptions {
     }
 }
 
-/// A curve from a file, of the amplitude or of the density
-#[derive(Debug, Clone, PartialEq)]
-pub struct Imported {
-    pub name: String,
-    pub density: bool,
-    pub points: Vec<[f64; 2]>,
-}
-
 /// What the analyser asks of the host: files in and out
 pub enum Request {
     /// A file of the curve shown, named so
@@ -158,7 +139,7 @@ pub struct AnalyserView {
 }
 
 impl AnalyserView {
-    /// Curves from files for an analyser: `(name, text)`, the text as [`csv`] writes it. The
+    /// Curves from files for an analyser: `(name, text)`, the text as `csv` writes it. The
     /// errors, by file.
     pub fn import(
         &mut self,
@@ -169,42 +150,14 @@ impl AnalyserView {
         let curves = self.imported.entry(id).or_default();
         let mut errors = Vec::new();
         for (name, text) in files {
-            match parse(&text) {
-                Some(points) if curves.len() < CURVES => curves.push(Imported {
-                    name: name.split('.').next().unwrap_or(&name).to_owned(),
-                    density,
-                    points,
-                }),
+            match Imported::of(&name, &text, density) {
+                Some(curve) if curves.len() < CURVES => curves.push(curve),
                 Some(_) => errors.push(format!("{name}: {CURVES} curves at most")),
                 None => errors.push(format!("{name}: not a curve, as \"x,y\" lines")),
             }
         }
         errors
     }
-}
-
-/// The text of a curve: a line "x,y", then a line of hertz and value for each frequency
-pub fn csv(curve: &Curve) -> String {
-    let mut text = String::from("x,y\n");
-    for (f, v) in curve.frequencies.iter().zip(&curve.values) {
-        text.push_str(&format!("{f},{v}\n"));
-    }
-    text
-}
-
-fn parse(text: &str) -> Option<Vec<[f64; 2]>> {
-    let mut lines = text.lines();
-    let head: Vec<&str> = lines.next()?.split(',').map(str::trim).collect();
-    if head != ["x", "y"] {
-        return None;
-    }
-    lines
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| {
-            let (x, y) = line.split_once(',')?;
-            Some([x.trim().parse().ok()?, y.trim().parse().ok()?])
-        })
-        .collect()
 }
 
 /// The time to go to, when the playhead is clicked or dragged on a map over time
@@ -1567,24 +1520,5 @@ mod tests {
                 ..options.clone()
             }
         );
-    }
-
-    #[test]
-    fn a_curve_goes_out_and_comes_back_in_the_same() {
-        let curve = Curve {
-            frequencies: vec![0.0, 10.0, 20.0],
-            values: vec![-3.5, 1.25, 7.0],
-            segments: 1,
-            size: 4,
-            rate: 40.0,
-        };
-        let text = csv(&curve);
-        assert!(text.starts_with("x,y\n0,-3.5\n10,1.25\n"));
-        assert_eq!(
-            parse(&text),
-            Some(vec![[0.0, -3.5], [10.0, 1.25], [20.0, 7.0]])
-        );
-        assert_eq!(parse("a,b\n1,2"), None);
-        assert_eq!(parse("x,y\n1;2"), None);
     }
 }
