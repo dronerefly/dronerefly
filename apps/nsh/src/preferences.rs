@@ -332,6 +332,10 @@ fn checked(row: View, is_well: impl Fn() -> bool + 'static) -> View {
             .bg(look::SUCCESS)
             .child(mark)
     });
+    marked(mark, row)
+}
+
+fn marked(mark: impl IntoElement, row: View) -> View {
     view()
         .flex_row()
         .items_center()
@@ -642,9 +646,9 @@ const DEVELOPER: &str = "https://developer.dji.com/user";
 
 #[cfg(not(target_arch = "wasm32"))]
 fn dji(tabs: &Rc<Tabs>) -> View {
-    use crate::key::{self, Held, Place, Trouble};
+    use crate::key::{self, Held, Place, Trouble, Unread};
 
-    let held = global::<Held>();
+    let (held, unread) = (global::<Held>(), global::<Unread>());
     let shelf = tabs.shelf.clone();
     let (waiting, reading, refused) = (shelf.waiting, shelf.reading, shelf.refused);
     let about = row("DJI encrypts its recent logs", || {
@@ -726,8 +730,25 @@ fn dji(tabs: &Rc<Tabs>) -> View {
         }
         None => new_key(&of),
     });
+    let again = shelf.clone();
+    let lost = dynamic(move || {
+        let why = unread.get().0?;
+        let again = again.clone();
+        let row = row_of(
+            "The App Key can't be read",
+            move || why.clone(),
+            || Some(look::WARNING),
+        )
+        .child(button("Try again", false, move || again.load_key()));
+        let mark = icon(icons::WARNING)
+            .ml(px(14.0))
+            .size(px(18.0))
+            .text_color(look::WARNING);
+        let row = marked(mark, row).border_b_1().border_color(line());
+        Some(row.into_element())
+    });
     page([
-        group("", [about, view().child(entry)]),
+        group("", [about, view().child(lost).child(entry)]),
         group("", [progress]).style_when(
             move || waiting.get() == 0 && reading.get().is_none(),
             |s| s.hidden(),

@@ -312,17 +312,22 @@ impl Shelf {
         });
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let keyed = shelf.clone();
-            // Beside the library: a locked keychain waits for the user
-            shelf.spawn(async move {
-                match crate::key::load().await {
-                    Ok(()) if crate::key::is_set() => keyed.read_again(),
-                    Ok(()) => {}
-                    Err(why) => keyed.refused.set(Some(why)),
-                }
-            });
+            shelf.load_key();
         }
         shelf
+    }
+
+    /// Takes the key kept, then opens what waits for it. Beside the library: a locked keychain
+    /// waits for the user
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn load_key(self: &Rc<Self>) {
+        let keyed = self.clone();
+        self.spawn(async move {
+            crate::key::load().await;
+            if untracked(crate::key::is_set) {
+                keyed.read_again();
+            }
+        });
     }
 
     /// Shows no library, while the one it showed is worked on

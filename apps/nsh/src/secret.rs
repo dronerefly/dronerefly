@@ -78,7 +78,27 @@ mod keychain {
     }
 
     fn told(error: keyring::Error) -> String {
+        if refused(&error) {
+            return "The app wasn't allowed to use the keychain of this computer.".to_owned();
+        }
         format!("The keychain of this computer can't be used: {error}.")
+    }
+
+    /// Whether the user said no to macOS, that asks before an app reads a secret
+    #[cfg(target_os = "macos")]
+    fn refused(error: &keyring::Error) -> bool {
+        const CANCELED: i32 = -128;
+        const DENIED: i32 = -25293;
+        let keyring::Error::PlatformFailure(error) = error else {
+            return false;
+        };
+        (error.downcast_ref::<security_framework::base::Error>())
+            .is_some_and(|error| [CANCELED, DENIED].contains(&error.code()))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn refused(_: &keyring::Error) -> bool {
+        false
     }
 
     pub fn load(name: &str) -> Result<Option<String>, String> {

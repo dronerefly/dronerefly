@@ -42,12 +42,15 @@ pub struct Entry {
 /// What an encrypted flight waits for, and whether only another key can help
 #[cfg(not(target_arch = "wasm32"))]
 pub fn waiting() -> (String, bool) {
-    use crate::key::{Trouble, is_set, trouble};
+    use crate::key::{Trouble, Unread, is_set, trouble};
 
     match trouble() {
         Some(Trouble::Refused) => ("DJI refused the key".to_owned(), true),
         Some(trouble) => (trouble.to_string(), false),
         None if is_set() => ("DJI gave no key for it".to_owned(), false),
+        None if global::<Unread>().with(|unread| unread.0.is_some()) => {
+            ("The DJI key can't be read".to_owned(), false)
+        }
         None => ("Needs a DJI key".to_owned(), false),
     }
 }

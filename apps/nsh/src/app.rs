@@ -1834,6 +1834,25 @@ pub mod tests {
     }
 
     #[test]
+    fn a_key_that_cannot_be_read_is_told_and_tried_again() {
+        let data = tempfile::tempdir().unwrap();
+        // Not a file: it can't be read
+        let kept = data.path().join("dji-api-key.debug");
+        std::fs::create_dir(&kept).unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        settings_of(&mut app, "DJI key");
+        app.wait_for("The App Key can't be read").unwrap();
+        app.wait_for("id:app-key").unwrap();
+        std::fs::remove_dir(&kept).unwrap();
+        std::fs::write(&kept, "abcdefghijklmnop").unwrap();
+        app.press("label:Try again").unwrap();
+        app.wait_for("App Key saved").unwrap();
+        app.wait_for_gone("The App Key can't be read", WAIT)
+            .unwrap();
+    }
+
+    #[test]
     fn a_mapbox_token_is_checked_kept_and_removed() {
         let data = tempfile::tempdir().unwrap();
         let mut app = start(Some(data.path()));

@@ -43,6 +43,10 @@ impl fmt::Debug for Key {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Held(pub Option<Key>);
 
+/// Why the key kept can't be read, when no other is there
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Unread(pub Option<String>);
+
 /// Where the key typed is: the app's, as the window it is typed in may close meanwhile
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Entry {
@@ -162,6 +166,7 @@ fn hold(key: Option<Key>) {
     provider().set(asked);
     settle();
     global::<Held>().set(Held(key));
+    global::<Unread>().set(Unread(None));
 }
 
 fn clean(typed: &str) -> Option<String> {
@@ -179,7 +184,7 @@ fn from_environment() -> Option<Key> {
 }
 
 /// Takes the key kept. A locked keychain asks the user, and this waits.
-pub async fn load() -> Result<(), String> {
+pub async fn load() {
     let kept = match data_dir() {
         Some(data) => aside(move || kept(&data)).await,
         None => Ok(None),
@@ -191,7 +196,7 @@ pub async fn load() -> Result<(), String> {
     let key = key.or_else(from_environment);
     let failed = failed.filter(|_| key.is_none());
     hold(key);
-    failed.map_or(Ok(()), Err)
+    global::<Unread>().set(Unread(failed));
 }
 
 /// Keeps a key once DJI accepts it, else tells why it isn't kept
