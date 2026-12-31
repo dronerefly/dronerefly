@@ -9,7 +9,7 @@ use dronerefly_flight_map::sun;
 use dronerefly_map::geo::{TileId, mercator};
 use dronerefly_map::{Light, TimeOfDay};
 use dronerefly_model::Flight;
-use nsh_base::{CheckboxElement, MenuElement, MenuEvent, MenuItemElement, PopoverElement, menu};
+use nsh_base::{CheckboxElement, MenuElement, MenuEvent, MenuItemElement, menu};
 use nsh_core::prelude::*;
 
 use super::over::rainbow;
@@ -20,7 +20,8 @@ use crate::controls::{segments, ticked};
 use crate::icons::{self, icon};
 use crate::look::{self, ACCENT, CONTROL, Clicked, INK, PANEL, RAISED, small};
 use crate::mapbox::Mapbox;
-use crate::menu::{check, floating, item, panel_of};
+use crate::menu::{check, floating, item, named_sheet, panel_of, presented};
+use crate::phone::is_phone;
 use crate::reorder::{Reorder, take};
 use crate::settings::settings;
 
@@ -42,7 +43,7 @@ pub fn button(map: &Rc<Map>) -> View {
         .flex_row()
         .items_center()
         .gap(px(6.0))
-        .h(px(24.0))
+        .h(px(if untracked(is_phone) { 32.0 } else { 24.0 }))
         .px(px(8.0))
         .rounded(px(look::RADIUS))
         .bg(CONTROL)
@@ -58,10 +59,16 @@ pub fn button(map: &Rc<Map>) -> View {
                 .font_weight(FontWeight::MEDIUM),
         )
         .child(icon(icons::DOWN).size(px(12.0)).text_color(look::ink_2()));
-    let place = (Placement::Bottom, Align::End, 6.0);
-    view()
-        .mr(px(10.0))
-        .child(panel_of(button, open, place, move || panel(&map)))
+    let panel = match untracked(is_phone) {
+        true => named_sheet(button, open, "Display", move || {
+            main(&map).test_id("display")
+        }),
+        false => {
+            let place = (Placement::Bottom, Align::End, 6.0);
+            view().child(panel_of(button, open, place, move || panel(&map)))
+        }
+    };
+    panel.mr(px(10.0))
 }
 
 fn panel(map: &Rc<Map>) -> View {
@@ -89,11 +96,21 @@ fn part(name: &'static str) -> View {
 
 /// What is chosen in place, its name at the left
 fn setting(name: &'static str, control: impl IntoElement + Styled) -> View {
+    // Its letters are larger on a phone
+    let names = if untracked(is_phone) { 98.0 } else { NAMES };
     view()
         .flex_row()
         .items_center()
-        .child(text(name).w(px(NAMES)).flex_none())
+        .child(text(name).w(px(names)).flex_none())
         .child(control.flex_1())
+}
+
+/// How high what is chosen in place is
+fn control() -> f32 {
+    match untracked(is_phone) {
+        true => 38.0,
+        false => 28.0,
+    }
 }
 
 fn main(map: &Rc<Map>) -> View {
@@ -156,12 +173,12 @@ fn main(map: &Rc<Map>) -> View {
     let line = || view().h(px(1.0)).bg(look::line());
     view()
         .gap(px(12.0))
-        .child(setting("Camera", cameras.h(px(28.0)).p(px(2.0))))
+        .child(setting("Camera", cameras.h(px(control())).p(px(2.0))))
         .child(line())
         .child(
             view()
                 .gap(px(6.0))
-                .child(setting("Path", path.h(px(28.0)).p(px(2.0))))
+                .child(setting("Path", path.h(px(control())).p(px(2.0))))
                 .child(leads(
                     "Color",
                     view().h(px(5.0)).child(rainbow()),
@@ -216,7 +233,7 @@ fn leads(
     items: impl Fn() -> Vec<MenuItemElement> + 'static,
 ) -> MenuElement {
     let open = signal(false);
-    menu()
+    let menu = menu()
         .open(move || Some(open.get()))
         .on_open_change(move |event: &MenuEvent| {
             if let MenuEvent::OpenChange(on, _) = event {
@@ -228,24 +245,30 @@ fn leads(
         .offset(px(BESIDE))
         .popup_style(|s| floating(s).w(px(MORE)).py(px(5.0)))
         .trigger(lead(name, Some(drawn), now, open))
-        .child(dynamic(move || view().test_id("more").children(items())))
+        .child(dynamic(move || view().test_id("more").children(items())));
+    presented(menu, name)
 }
 
 /// The row of the figures: they are dragged, which no menu has
-fn figures_row(map: &Rc<Map>, count: impl Fn() -> String + 'static) -> PopoverElement {
+fn figures_row(map: &Rc<Map>, count: impl Fn() -> String + 'static) -> AnyElement {
     let (open, map) = (signal(false), map.clone());
+    if untracked(is_phone) {
+        let row = lead("Figures", None, count, open);
+        return named_sheet(row, open, "Figures", move || figures(&map)).into_element();
+    }
     // They are many, and their row the last one: they go up from it
     let place = (Placement::Right, Align::End, BESIDE);
     panel_of(lead("Figures", None, count, open), open, place, move || {
         scrolled(figures(&map)).test_id("more").w(px(MORE))
     })
+    .into_element()
 }
 
 /// What the rows of the panel share
 fn lined<T: Styled>(row: T) -> T {
     row.items_center()
         .gap(px(8.0))
-        .h(px(28.0))
+        .h(px(if untracked(is_phone) { 44.0 } else { 28.0 }))
         .mx(px(-6.0))
         .px(px(6.0))
         .rounded(px(look::RADIUS))
@@ -527,7 +550,7 @@ fn figures(map: &Rc<Map>) -> View {
         },
     );
     let reset = view()
-        .h(px(28.0))
+        .h(px(if untracked(is_phone) { 44.0 } else { 28.0 }))
         .mt(px(4.0))
         .mx(px(-6.0))
         .justify_center()

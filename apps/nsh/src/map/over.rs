@@ -17,6 +17,7 @@ use crate::icons::{self, icon};
 use crate::look::{Clicked, MONO, hint, line, on, small};
 use crate::panels::attitude::{DIAL, Stands, TILT, dial, home_mark, tilt};
 use crate::panels::{painted, rect, segment};
+use crate::phone::{is_lying, is_phone};
 use crate::player::Player;
 use crate::settings::{settings, units};
 
@@ -32,13 +33,15 @@ fn least(layer: Layer) -> (f32, f32) {
     match layer {
         Layer::Status => (320.0, 90.0),
         Layer::Attitude => (660.0, 230.0),
-        Layer::Sticks => (440.0, 360.0),
+        Layer::Sticks => (340.0, 360.0),
         Layer::Gimbal => (600.0, 330.0),
         Layer::Legend => LEGEND,
         _ => (200.0, 60.0),
     }
 }
 
+/// What the two bars of a phone on its side take over the map
+const BARS: f32 = 80.0;
 const LEGEND: (f32, f32) = (760.0, 230.0);
 /// Of a figure, and the least map they show on
 const FIGURE: f32 = 67.5;
@@ -110,15 +113,21 @@ pub fn over(map: &Rc<Map>) -> View {
             let is_told = computed(move || is_told(&of, layer, of.playhead.get()));
             let off = move || {
                 let ((w, h), (least_w, least_h)) = (size.get(), least(layer));
+                // As if its bars were always there: nothing comes nor goes with them
+                let h = if is_lying() { h - BARS } else { h };
                 let has_room = w >= least_w && h >= least_h;
                 !has_room || !display.shown(|display| display.shows(layer)) || !is_told.get()
             };
             content.style_when(off, |s| s.hidden())
         })
         .collect();
+    let inset = map.inset;
     view()
         .absolute()
-        .inset_0()
+        .left_0()
+        .right_0()
+        .top(move || px(inset.get().0))
+        .bottom(move || px(inset.get().1))
         .pointer_events(PointerEvents::BoxNone)
         .children(layers)
         .child(figures(map, figures_shown))
@@ -265,7 +274,10 @@ fn under_charge(map: &Rc<Map>) -> impl Fn() -> Points + 'static {
 fn status(map: &Rc<Map>) -> View {
     let player = &map.player;
     let mut parts: Vec<View> = Vec::new();
-    let part = || view().flex_row().items_center().gap(px(7.0)).px(px(12.0));
+    let part = || {
+        let part = view().flex_row().flex_none().items_center();
+        part.h(px(28.0)).gap(px(7.0)).px(px(12.0))
+    };
     let name = |name: &'static str| small(name).text_color(ink(0.68));
     if !player.curves().modes.is_empty() {
         let of = player.clone();
@@ -330,21 +342,33 @@ fn status(map: &Rc<Map>) -> View {
         .into_iter()
         .enumerate()
         .map(|(index, part)| part.when(index > 0, |v| v.border_l_1().border_color(ink(0.12))));
+    let size = map.size;
     glass()
         .left(px(10.0))
         .top(under_charge(map))
         .h(px(30.0))
         .flex_row()
+        // Beside the buttons: those without room go to a line that isn't seen, the last first
+        .max_w(move || px((size.get().0 - 20.0 - glass_size() - 10.0).max(0.0)))
+        .flex_wrap()
+        .overflow_hidden()
         .items_center()
         .children(parts)
         .when(empty, |v| v.opacity(0.0))
 }
 
-/// The view's buttons: closer, farther, the whole flight, 3D and the north
+/// How large a button is: more under a finger
+fn glass_size() -> f32 {
+    match untracked(is_phone) {
+        true => 40.0,
+        false => 30.0,
+    }
+}
+
 /// A button on the glass, over a map
 pub fn glass_button(name: &'static str) -> View {
     view()
-        .size(px(30.0))
+        .size(px(glass_size()))
         .items_center()
         .justify_center()
         .hover(|s| s.bg(on()))
@@ -356,7 +380,11 @@ pub fn sign(path: &'static str) -> Svg {
     icon(path).size(px(15.0)).text_color(INK)
 }
 
+/// The view's buttons: closer, farther, the whole flight, 3D and the north
 fn buttons(map: &Rc<Map>) -> View {
+    let size = map.size;
+    // On a phone on its side: two fingers do the same
+    let is_low = move || untracked(is_phone) && size.get().1 < 400.0;
     let (flat, heading) = (map.flat, map.heading);
     let act = |act: fn(&mut Scene)| {
         let map = map.clone();
@@ -386,6 +414,7 @@ fn buttons(map: &Rc<Map>) -> View {
         .gap(px(6.0))
         .child(
             single()
+                .style_when(is_low, |s| s.hidden())
                 .child(
                     button("Zoom in")
                         .on_click(act(|s| s.zoom(0.6)))
@@ -415,11 +444,14 @@ fn buttons(map: &Rc<Map>) -> View {
             ),
         )
         .child(
-            single().rounded(px(15.0)).child(
-                button("Reset to north")
-                    .on_click(act(Scene::face_north))
-                    .child(compass),
-            ),
+            single()
+                .style_when(is_low, |s| s.hidden())
+                .rounded(px(glass_size() / 2.0))
+                .child(
+                    button("Reset to north")
+                        .on_click(act(Scene::face_north))
+                        .child(compass),
+                ),
         )
 }
 

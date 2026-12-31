@@ -273,7 +273,13 @@ fn over_curves(mut p: Painter, plot: &Plot, filters: &[Filter], end: f64) -> Pai
         let x = plot.x(filter.hz);
         let y = plot.top + 8.0 + row as f32 * 14.0;
         let ground = color(CONTENT).opacity(0.8);
-        p = filter_named(p, &filter_name(filter), [x, y], plot.right, (ground, ink));
+        p = filter_named(
+            p,
+            &filter_name(filter),
+            [x, y],
+            (plot.left, plot.right),
+            (ground, ink),
+        );
     }
     p
 }

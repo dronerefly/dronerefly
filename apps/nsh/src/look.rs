@@ -8,6 +8,7 @@ use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
 use crate::icons::icon;
+use crate::phone::is_phone;
 
 pub const FONT: &str = "Inter, sans-serif";
 pub const MONO: &str = "Geist Mono, monospace";
@@ -152,9 +153,13 @@ pub fn mono(content: impl IntoReactive<SharedString>) -> Text {
 
 /// Text beside the main one
 pub fn small(content: impl IntoReactive<SharedString>) -> Text {
+    let (size, height) = match untracked(is_phone) {
+        true => (13.0, 17.0),
+        false => (12.0, 16.0),
+    };
     text(content)
-        .text_size(px(12.0))
-        .line_height(px(16.0))
+        .text_size(px(size))
+        .line_height(px(height))
         .text_color(ink_2())
         .number_of_lines(1u32)
 }

@@ -18,6 +18,7 @@ use crate::look::small;
 use crate::look::{self, Clicked, line};
 use crate::opening::{self, LogFile};
 use crate::overview::overview;
+use crate::phone::is_phone;
 use crate::server_pages;
 use crate::shelf::State;
 
@@ -84,14 +85,19 @@ fn welcome(tabs: &Rc<Tabs>) -> View {
             return centered(middle("No flights yet", says));
         }
         let pick = tabs.clone();
+        let says = match untracked(is_phone) {
+            true => "",
+            false => "Drop a log anywhere in this window. ",
+        };
         let says = format!(
-            "Drop a log anywhere in this window. Logs are uploaded to {host} and shared with all \
-             members of this library."
+            "{says}Logs are uploaded to {host} and shared with all members of this library."
         );
         let choose = button("Choose files", true, move || opening::pick(&pick));
         return centered(middle("Add flight", says).child(view().mt(px(10.0)).child(choose)));
     }
-    let says = if cfg!(target_arch = "wasm32") {
+    let says = if untracked(is_phone) {
+        "Logs are read in your browser and never uploaded."
+    } else if cfg!(target_arch = "wasm32") {
         "Drop a log anywhere on this page. Logs are read in your browser and never uploaded."
     } else {
         "Drop a log anywhere in this window. Flights are saved to your library on this computer."

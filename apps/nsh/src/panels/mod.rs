@@ -25,6 +25,7 @@ use dronerefly_session::Channels;
 use nsh_core::prelude::*;
 
 use self::analyser::Slot;
+use crate::fingers::{Fingers, Held, two_fingers};
 use crate::icons;
 use crate::menu::{Lead, Row};
 use crate::player::Player;
@@ -361,19 +362,44 @@ pub fn moves_time_or(
     );
     let pressed = std::cell::Cell::new(f64::NEG_INFINITY);
     let on_playhead = signal(false);
+    let fingers = Fingers::default();
+    let (alone, held, at_fingers) = (fingers.clone(), player.clone(), at_grab.clone());
+    // Where the playhead was before the last press
+    let left_at = std::rc::Rc::new(std::cell::Cell::new(0.0));
+    let was = left_at.clone();
+    let view = two_fingers(view, &fingers, move |from, together| {
+        // The first finger wasn't there to choose a time
+        if together {
+            held.seek(was.get());
+        }
+        let (across, player) = (untracked(&at_fingers), held.clone());
+        let sides = [across.left, across.right];
+        let held = Held::new(from, sides, (across.from, across.to));
+        Box::new(move |now| {
+            let (from, to) = held.shows(now);
+            player.show(from, to);
+        })
+    });
     view.cursor(move || match on_playhead.get() {
         true => Cursor::EwResize,
         false => Cursor::Auto,
     })
     .claim_touches(TouchClaim::on_start())
     .on_responder_grant(move |event: &ResponderEvent| {
+        if fingers.are_two() {
+            return;
+        }
         let last = pressed.replace(event.timestamp);
         if event.timestamp - last < DOUBLE {
             grabbed.show(0.0, grabbed.flight.end());
         }
+        left_at.set(grabbed.playhead.get_untracked());
         grabbed.seek(at_grab().t(event.location.x.0));
     })
     .on_responder_move(move |event: &ResponderEvent| {
+        if alone.are_two() {
+            return;
+        }
         dragged.seek(at_drag().t(event.location.x.0));
     })
     .on_wheel(move |event: &WheelEvent| {

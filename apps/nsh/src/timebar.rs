@@ -12,12 +12,14 @@ use nsh_core::canvas::CanvasTextBaseline;
 use nsh_core::element::desktop::{MenuItem, popup_menu};
 use nsh_core::prelude::*;
 
+use crate::fingers::{Fingers, spread, two_fingers};
 use crate::icons::{self, icon, icon_of};
 use crate::look::{self, ACCENT, CONTENT, CONTROL, Clicked, icon_button, line, pressed_icon};
-use crate::menu::{self, Lead, Row};
+use crate::menu::{self, Lead, Row, menu_under};
 use crate::panels::events::alert;
 use crate::panels::states::strip;
 use crate::panels::{Across, painted, pinched, rect, segment, wheeled};
+use crate::phone::is_phone;
 use crate::player::{Player, SPEEDS};
 use crate::profile::{self, Profile};
 use crate::settings::{Timeline, settings};
@@ -36,6 +38,9 @@ const DOUBLE_CLICK: f64 = 300.0;
 /// Just what the buttons take
 const CONTROLS: f32 = 237.0;
 const EDGE: f32 = 12.0;
+/// On a phone, upright and on its side
+const UPRIGHT: f32 = 48.0;
+const LYING: f32 = 40.0;
 /// The room of the button that makes it small, before the others
 const FOLD: f32 = 26.0;
 /// How near an end of the time shown is grabbed
@@ -78,6 +83,91 @@ pub fn timebar(player: &Rc<Player>) -> View {
                 .child(rate(player)),
         )
         .child(edge(pulled, height))
+}
+
+/// How high it is on a phone, upright or on its side
+pub fn height_on_phone(is_lying: bool) -> f32 {
+    match is_lying {
+        true => LYING,
+        false => UPRIGHT,
+    }
+}
+
+/// On a phone, all on one line
+pub fn on_phone(player: &Rc<Player>, is_lying: Memo<bool>) -> View {
+    let short = computed(|| true);
+    let act = |act: fn(&Rc<Player>)| {
+        let player = player.clone();
+        move || act(&player)
+    };
+    let of = player.clone();
+    let end = clock(player.flight.end());
+    let widest = end.len() as f32 * 8.5;
+    let step = |button: View| {
+        // Upright, their room is the time's: the events have their panel
+        let button = button.size(px(LYING));
+        button.style_when(move || !is_lying.get(), |s| s.hidden())
+    };
+    let play = play(player)
+        .w(px(44.0))
+        .h_full()
+        .child(play_sign(player).size(px(16.0)).text_color(look::INK));
+    view()
+        .flex_row()
+        .items_center()
+        .h(move || px(height_on_phone(is_lying.get())))
+        .pl(px(4.0))
+        .pr(px(4.0))
+        .border_t_1()
+        .border_color(line())
+        .child(step(icon_button(
+            icons::PREVIOUS,
+            "Previous event",
+            act(|p| p.step(Direction::Previous)),
+        )))
+        .child(play)
+        .child(step(icon_button(
+            icons::NEXT,
+            "Next event",
+            act(|p| p.step(Direction::Next)),
+        )))
+        .child(
+            view()
+                .flex_row()
+                .items_baseline()
+                .gap(px(6.0))
+                .px(px(8.0))
+                .child(
+                    text(move || clock(of.playhead.get()))
+                        .font_family(look::MONO)
+                        .number_of_lines(1u32)
+                        .text_size(px(14.0))
+                        .min_w(px(widest)),
+                )
+                .child(look::mono(end).text_color(look::ink_3())),
+        )
+        .child(track(player, short).h_full())
+        .child(rate(player).size(px(LYING)))
+}
+
+/// What plays and pauses, whatever it looks like
+fn play(player: &Rc<Player>) -> View {
+    let (playing, player) = (player.playing, player.clone());
+    view()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .label(move || SharedString::from(if playing.get() { "Pause" } else { "Play" }))
+        .test_id("play")
+        .on_click(move || player.toggle())
+}
+
+fn play_sign(player: &Rc<Player>) -> Svg {
+    let playing = player.playing;
+    icon_of(move || match playing.get() {
+        true => icons::PAUSE,
+        false => icons::PLAY,
+    })
 }
 
 fn tall(size: Timeline) -> f32 {
@@ -154,6 +244,23 @@ fn edge(pulled: Signal<Option<Timeline>>, height: impl Fn() -> f32 + 'static) ->
 /// How fast it plays
 fn rate(player: &Rc<Player>) -> View {
     let (speed, chosen) = (player.speed, player.clone());
+    let says = look::mono(move || speed_sign(speed.get()));
+    if untracked(is_phone) {
+        let button = view()
+            .size(px(LYING))
+            .items_center()
+            .justify_center()
+            .child(says.text_size(px(14.0)));
+        return menu_under(button, "Speed", false, move || {
+            let rows = SPEEDS.map(|of| {
+                let player = chosen.clone();
+                Row::choice(speed_text(of), speed.get() == of, move || {
+                    player.set_speed(of)
+                })
+            });
+            rows.into()
+        });
+    }
     view()
         .size(px(28.0))
         .flex_none()
@@ -171,7 +278,7 @@ fn rate(player: &Rc<Player>) -> View {
             });
             drop(popup_menu(items.into()));
         })
-        .child(look::mono(move || speed_sign(speed.get())).text_size(px(11.5)))
+        .child(says.text_size(px(11.5)))
 }
 
 /// What is drawn along the flight, among what this one has: a state, and a graph under it
@@ -242,7 +349,6 @@ fn controls(player: &Rc<Player>, short: Memo<bool>) -> View {
     let of = player.clone();
     let time = computed(move || clock(of.playhead.get()));
     let end = clock(player.flight.end());
-    let playing = player.playing;
     // The small one leaves the time the room it takes at the end: the bar beside stays still
     let widest = end.len() as f32 * 8.5;
     let clocks = view()
@@ -268,34 +374,22 @@ fn controls(player: &Rc<Player>, short: Memo<bool>) -> View {
         let player = player.clone();
         move || act(&player)
     };
-    let play = view()
+    let play = play(player)
         .w(px(40.0))
         .h(px(30.0))
-        .flex_none()
-        .items_center()
-        .justify_center()
         .rounded(px(look::RADIUS))
         .style_when(move || !short.get(), |s| s.bg(ACCENT))
         .hover(move |s| match short.get() {
             true => s.bg(look::on()),
             false => s.opacity(0.9),
         })
-        .label(move || SharedString::from(if playing.get() { "Pause" } else { "Play" }))
-        .test_id("play")
-        .on_click(act(Player::toggle))
         .child(
-            icon_of(move || {
-                if playing.get() {
-                    icons::PAUSE
-                } else {
-                    icons::PLAY
-                }
-            })
-            .size(px(16.0))
-            .text_color(move || match short.get() {
-                true => look::INK,
-                false => AdaptiveColor::rgb(0xffffff, 0xffffff),
-            }),
+            play_sign(player)
+                .size(px(16.0))
+                .text_color(move || match short.get() {
+                    true => look::INK,
+                    false => AdaptiveColor::rgb(0xffffff, 0xffffff),
+                }),
         );
     let folds = icon_of(move || {
         if short.get() {
@@ -399,9 +493,27 @@ fn track(player: &Rc<Player>, short: Memo<bool>) -> View {
     let (wheel, pinch, hovered) = (player.clone(), player.clone(), player.clone());
     // Whether the pointer is on the playhead, or on an end of what the charts show
     let on_grip = signal(false);
+    let fingers = Fingers::default();
+    let (alone, held_by) = (fingers.clone(), player.clone());
+    // Where the playhead was before the last press
+    let left_at = Rc::new(Cell::new(0.0));
+    let was = left_at.clone();
     let grabbed = Rc::new(Cell::new(Grabbed::Playhead));
     let held = grabbed.clone();
-    view()
+    // It shows the whole flight: two fingers close in on the playhead
+    let track = two_fingers(view(), &fingers, move |from, together| {
+        // The first one wasn't there to choose a time
+        if together {
+            held_by.go(was.get());
+        }
+        let (player, mut last) = (held_by.clone(), from);
+        Box::new(move |now| {
+            let factor = 1.0 / f64::from(spread(last, now));
+            last = now;
+            player.zoom(factor, player.playhead.get_untracked());
+        })
+    });
+    track
         .test_id("timeline")
         .cursor(move || match on_grip.get() {
             true => Cursor::EwResize,
@@ -426,9 +538,13 @@ fn track(player: &Rc<Player>, short: Memo<bool>) -> View {
         .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
         .claim_touches(TouchClaim::on_start())
         .on_responder_grant(move |event: &ResponderEvent| {
+            if fingers.are_two() {
+                return;
+            }
             let across = whole(width.get_untracked());
             let x = event.location.x.0;
             let (from, to) = grab.range.get_untracked();
+            left_at.set(grab.playhead.get_untracked());
             let near = |t: f64| (across.x(t) - x).abs() < GRIP;
             let zoomed = to - from < end - 0.5 && !short.get_untracked();
             grabbed.set(match zoomed {
@@ -441,6 +557,9 @@ fn track(player: &Rc<Player>, short: Memo<bool>) -> View {
             });
         })
         .on_responder_move(move |event: &ResponderEvent| {
+            if alone.are_two() {
+                return;
+            }
             let t = whole(width.get_untracked()).t(event.location.x.0);
             let (from, to) = drag.range.get_untracked();
             match held.get() {

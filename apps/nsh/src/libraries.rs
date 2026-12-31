@@ -413,6 +413,18 @@ pub fn take_off(tabs: &Rc<Tabs>, paths: &[PathBuf]) {
 
 /// The rows of the menu under the name of the library
 pub fn rows(tabs: &Rc<Tabs>) -> Vec<Row> {
+    let mut rows = shown_rows(tabs);
+    rows.push(Row::Line);
+    match tabs.libraries.served {
+        true => rows.extend(account_rows(tabs)),
+        false => rows.extend(adding(tabs)),
+    }
+    rows.push(Row::Line);
+    rows
+}
+
+/// The libraries themselves, under where they are
+pub fn shown_rows(tabs: &Rc<Tabs>) -> Vec<Row> {
     let Libraries {
         places, current, ..
     } = tabs.libraries;
@@ -457,12 +469,6 @@ pub fn rows(tabs: &Rc<Tabs>) -> Vec<Row> {
         }
         rows.extend(there.into_iter().map(row));
     }
-    rows.push(Row::Line);
-    match tabs.libraries.served {
-        true => rows.extend(account_rows(tabs)),
-        false => rows.extend(adding(tabs)),
-    }
-    rows.push(Row::Line);
     rows
 }
 
@@ -488,7 +494,7 @@ pub fn adding(tabs: &Rc<Tabs>) -> Vec<Row> {
 }
 
 /// What the user is to the server that gave the page
-fn account_rows(tabs: &Rc<Tabs>) -> Vec<Row> {
+pub fn account_rows(tabs: &Rc<Tabs>) -> Vec<Row> {
     let servers = tabs.libraries.servers.get();
     let Some(server) = servers.into_iter().next() else {
         return Vec::new();

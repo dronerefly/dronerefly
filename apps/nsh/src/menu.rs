@@ -3,8 +3,9 @@
 use std::rc::Rc;
 
 use nsh_base::{
-    ContextMenuElement, ContextMenuEvents, MenuEvent, MenuItemElement, PopoverElement,
-    PopoverEvent, context_menu, dialog, menu as drop_menu, menu_item, popover, submenu,
+    ContextMenuElement, ContextMenuEvents, MenuElement, MenuEvent, MenuItemElement,
+    MenuPresentation, PopoverElement, PopoverEvent, SheetEvent, context_menu, dialog,
+    menu as drop_menu, menu_item, popover, sheet, submenu,
 };
 use nsh_core::element::input;
 use nsh_core::prelude::*;
@@ -14,6 +15,7 @@ use crate::app::BAR;
 use crate::controls::button;
 use crate::icons::{self, icon};
 use crate::look::{self, ACCENT, FONT, INK, PANEL, RADIUS, icon_button, line, small};
+use crate::phone::is_phone;
 
 /// What closes a menu
 pub type Close = Rc<dyn Fn()>;
@@ -87,6 +89,113 @@ pub fn floating<T: Styled>(content: T) -> T {
         .text_color(INK)
 }
 
+/// What comes up from the bottom of a phone, in place of what floats beside its button
+fn rising<T: Styled>(content: T) -> T {
+    content
+        .rounded_t(px(20.0))
+        .bg(PANEL)
+        .border_t_1()
+        .border_color(line())
+        .shadow_lg()
+        .px(px(8.0))
+        .pb(|| safe_area().bottom + px(12.0))
+        // Followed, as the phone may be turned
+        .max_h(|| window().height - safe_area().top - px(24.0))
+        .font_family(FONT)
+        .text_size(px(16.0))
+        .line_height(px(22.0))
+        .text_color(INK)
+}
+
+fn scrim<T: Styled>(behind: T) -> T {
+    behind.bg(rgb(0x000000).to_hsla().opacity(0.45))
+}
+
+/// The room of the handle a finger drags a sheet by
+fn grabbed<T: Styled>(grabber: T) -> T {
+    grabber.w_full().h(px(22.0)).items_center().justify_center()
+}
+
+fn grabber() -> View {
+    view()
+        .w(px(36.0))
+        .h(px(5.0))
+        .rounded(px(2.5))
+        .bg(look::ink_3())
+}
+
+/// What a sheet is about: it covers the button that opened it
+fn sheet_title(name: &'static str) -> View {
+    view().flex_none().px(px(10.0)).pb(px(8.0)).child(
+        text(name)
+            .text_size(px(18.0))
+            .line_height(px(24.0))
+            .font_weight(FontWeight::SEMIBOLD),
+    )
+}
+
+/// How a menu shows: beside its button, or at the bottom of a phone, whatever its browser says
+/// it runs on
+pub fn presented(menu: MenuElement, name: &'static str) -> MenuElement {
+    match untracked(is_phone) {
+        false => menu,
+        true => menu
+            .presentation(MenuPresentation::Sheet)
+            .popup_style(rising)
+            .backdrop_style(scrim)
+            .grabber(true)
+            .grabber_style(grabbed)
+            .grabber_content(grabber())
+            .header(sheet_title(name)),
+    }
+}
+
+/// A panel a button opens at the bottom of a phone
+pub fn sheet_of(
+    trigger: View,
+    open: Signal<bool>,
+    name: &'static str,
+    content: impl Fn() -> View + 'static,
+) -> View {
+    let panel = sheet()
+        .open(move || Some(open.get()))
+        .on_open_change(move |event: &SheetEvent| {
+            if let SheetEvent::OpenChange(on, _) = event {
+                open.set(*on);
+            }
+        })
+        .close_on_swipe(true)
+        .accessibility_label(name)
+        .popup_style(rising)
+        .backdrop_style(scrim)
+        .grabber(true)
+        .grabber_style(grabbed)
+        .grabber_content(grabber())
+        .child(dynamic(move || {
+            on_key("escape", move |_| open.set(false));
+            content()
+        }));
+    let trigger = trigger.on_press(move || open.set(true));
+    view().child(trigger).child(panel)
+}
+
+/// The same with its name over it, scrolled when it is higher than the phone
+pub fn named_sheet(
+    trigger: View,
+    open: Signal<bool>,
+    name: &'static str,
+    content: impl Fn() -> View + 'static,
+) -> View {
+    sheet_of(trigger, open, name, move || {
+        let content = view().px(px(10.0)).child(content());
+        view()
+            .flex_shrink_1()
+            .min_h(px(0.0))
+            .child(sheet_title(name))
+            .child(scroll().flex_shrink_1().child(content))
+    })
+}
+
 /// A name that drops a menu: one choice closes it, unless several are made in it (`stays`)
 pub fn menu(
     name: impl Fn() -> String + 'static,
@@ -113,7 +222,7 @@ pub fn menu_of(
         .flex_row()
         .items_center()
         .gap(px(3.0))
-        .h(px(22.0))
+        .h(px(if untracked(is_phone) { 34.0 } else { 22.0 }))
         .px(px(6.0))
         .child(name)
         .child(drops());
@@ -172,6 +281,7 @@ fn menu_with(
         .popup_style(|s| floating(s).min_w(px(180.0)).py(px(5.0)))
         .trigger(drops_from(drawn, label, open))
         .child(dynamic(move || items(open)));
+    let menu = presented(menu, label);
     view().flex_none().child(menu)
 }
 
@@ -309,8 +419,11 @@ pub fn item(name: impl Into<SharedString>) -> MenuItemElement {
         .accessibility_label(name.into())
         .flex_row()
         .items_center()
-        .h(px(28.0))
-        .px(px(12.0))
+        // A finger needs more room than a pointer
+        .map(|item| match untracked(is_phone) {
+            true => item.h(px(46.0)).px(px(10.0)).rounded(px(10.0)),
+            false => item.h(px(28.0)).px(px(12.0)),
+        })
         .gap(px(8.0))
         .cursor_pointer()
         .hover(|s| s.bg(look::hover()))
@@ -335,7 +448,12 @@ fn shown(row: Row, open: Signal<bool>, stays: bool, now: Option<Memo<bool>>) -> 
                 let rows = listed(rows.clone(), open, true);
                 view().test_id("more").child(rows)
             });
+            // In place of the rows it is among, on a phone
+            let back = item(name)
+                .child(icon(icons::LEFT).size(px(14.0)).text_color(look::ink_2()))
+                .child(text(name).font_weight(FontWeight::SEMIBOLD));
             submenu()
+                .back(back)
                 .offset(px(4.0))
                 .trigger(row)
                 .child(beside)

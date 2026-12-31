@@ -300,14 +300,16 @@ fn filter_named(
     p: Painter,
     name: &str,
     [x, y]: [f32; 2],
-    // The edge it doesn't go past
-    right: f32,
+    // The edges it doesn't go past
+    (first, right): (f32, f32),
     (ground, ink): (Hsla, Hsla),
 ) -> Painter {
     // About, in this font
     let width = name.chars().count() as f32 * 5.7 + 4.0;
     let is_before = x + 3.0 + width > right;
     let (left, at, align) = match is_before {
+        // Room on neither side: over the line
+        true if x - 3.0 - width < first => (first, first + 2.0, CanvasTextAlign::Left),
         true => (x - 3.0 - width, x - 5.0, CanvasTextAlign::Right),
         false => (x + 3.0, x + 5.0, CanvasTextAlign::Left),
     };

@@ -13,13 +13,15 @@ use nsh_base::{CheckboxElement, radio_group};
 use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
-use crate::controls::{option, ticked};
+use crate::controls::{button as named_button, option, ticked};
 use crate::current::Current;
 use crate::equipment::called;
 use crate::icons::{self, icon};
 use crate::info::{COLORS, dot};
+use crate::list::count;
 use crate::look::{self, ACCENT, CONTROL, Clicked, INK, TAG, hint, line, mono, small};
-use crate::menu::{Row, check, dropped, menu_under};
+use crate::menu::{Row, check, dropped, menu_under, sheet_of};
+use crate::phone::is_phone;
 use crate::settings::settings;
 use crate::shelf::Shelf;
 
@@ -296,6 +298,7 @@ pub fn sorts(shelf: &Rc<Shelf>) -> View {
         let known = SORTS.iter().find(|(sort, _)| *sort == by);
         SharedString::from(known.map_or("", |(_, name)| name))
     };
+    let on_phone = untracked(is_phone);
     let arrow = icons::icon_of(move || match sort.get().1 {
         true => icons::DOWN,
         false => icons::UP,
@@ -303,11 +306,19 @@ pub fn sorts(shelf: &Rc<Shelf>) -> View {
     let button = view()
         .flex_row()
         .items_center()
-        .gap(px(3.0))
-        .h(px(24.0))
-        .px(px(8.0))
-        .child(small(name).text_color(INK))
-        .child(arrow.size(px(12.0)).text_color(look::ink_3()));
+        .gap(px(if on_phone { 6.0 } else { 3.0 }))
+        .h(px(if on_phone { 36.0 } else { 24.0 }))
+        .px(px(if on_phone { 12.0 } else { 8.0 }))
+        .child(
+            small(name)
+                .text_color(INK)
+                .when(on_phone, |t| t.text_size(px(15.0)).line_height(px(20.0))),
+        )
+        .child(
+            arrow
+                .size(px(if on_phone { 14.0 } else { 12.0 }))
+                .text_color(look::ink_3()),
+        );
     let dropped = menu_under(button, "Sort", false, move || {
         let (now, descending) = sort.get();
         let row = |&(by, name): &(Sort, &'static str)| {
@@ -376,7 +387,7 @@ pub fn button(shelf: &Rc<Shelf>) -> View {
     let filters = shelf.filters;
     let set = move || filters.with(Filters::count);
     let drawn = view()
-        .size(px(30.0))
+        .size(px(if untracked(is_phone) { 40.0 } else { 30.0 }))
         .items_center()
         .justify_center()
         .child(
@@ -406,24 +417,69 @@ pub fn button(shelf: &Rc<Shelf>) -> View {
                 ),
         );
     let shelf = shelf.clone();
+    if untracked(is_phone) {
+        let open = signal(false);
+        let button = drawn.rounded(px(look::RADIUS)).label("Filter");
+        return sheet_of(button, open, "Filter", move || sheet(&shelf, open));
+    }
     dropped(drawn, "Filter", Placement::Bottom, move || panel(&shelf))
+}
+
+/// All of it at the bottom of a phone, over the list: what it leaves is told by its button
+fn sheet(shelf: &Rc<Shelf>, open: Signal<bool>) -> View {
+    let found = shelf.found;
+    let left = computed(move || found.with(|found| found.len()));
+    let show = named_button("Show flights", true, move || open.set(false))
+        .h(px(46.0))
+        .rounded(px(10.0));
+    let told = small(move || SharedString::from(count(left.get())));
+    view()
+        .flex_shrink_1()
+        .min_h(px(0.0))
+        .child(head(shelf))
+        .child(scroll().flex_shrink_1().child(choices(shelf)))
+        .child(
+            view()
+                .flex_none()
+                .gap(px(8.0))
+                .px(px(10.0))
+                .pt(px(10.0))
+                .child(told.self_center())
+                .child(show),
+        )
 }
 
 /// It stays while the filters are set, and the list changes beside it
 fn panel(shelf: &Rc<Shelf>) -> View {
+    view()
+        .test_id("filters")
+        .w(px(600.0))
+        .child(head(shelf))
+        .child(choices(shelf))
+}
+
+fn head(shelf: &Rc<Shelf>) -> View {
     let (filters, cleared) = (shelf.filters, shelf.clone());
-    let head = view()
+    let on_phone = untracked(is_phone);
+    let name = text("Filter").font_weight(FontWeight::SEMIBOLD);
+    view()
         .flex_row()
+        .flex_none()
         .items_center()
         .justify_between()
         .h(px(36.0))
-        .pl(px(14.0))
+        .pl(px(if on_phone { 10.0 } else { 14.0 }))
         .pr(px(8.0))
-        .child(text("Filter").font_weight(FontWeight::SEMIBOLD))
+        .child(name.when(on_phone, |t| t.text_size(px(18.0)).line_height(px(24.0))))
         .child(
             link("Clear all", move || cleared.filter(Filters::default()))
                 .style_when(move || filters.with(Filters::count) == 0, |s| s.hidden()),
-        );
+        )
+}
+
+fn choices(shelf: &Rc<Shelf>) -> View {
+    let filters = shelf.filters;
+    let on_phone = untracked(is_phone);
     let tabs = Current::new();
     let periods = Period::ALL.map(|period| {
         let shelf = shelf.clone();
@@ -433,8 +489,10 @@ fn panel(shelf: &Rc<Shelf>) -> View {
             shelf.filter(Filters { period, ..filters });
         };
         let name = option(period.name(), on, pick)
-            .h(px(26.0))
+            .h(px(if on_phone { 40.0 } else { 26.0 }))
             .px(px(9.0))
+            // All of them in the width of a phone
+            .when(on_phone, |v| v.px(px(7.0)).text_size(px(15.0)))
             .hover(|s| s.bg(look::hover_unless(on)));
         let name = view().child(name);
         tabs.tab(name, on)
@@ -446,10 +504,10 @@ fn panel(shelf: &Rc<Shelf>) -> View {
         let of = value.clone();
         let on = move || filters.with(|filters| filters.colors.contains(&of));
         view()
-            .size(px(24.0))
+            .size(px(if on_phone { 40.0 } else { 24.0 }))
             .items_center()
             .justify_center()
-            .rounded(px(12.0))
+            .rounded(px(20.0))
             .border_1()
             .border_color(rgb(0x000000).to_hsla().opacity(0.0))
             .hover(|s| s.bg(look::on()))
@@ -457,7 +515,11 @@ fn panel(shelf: &Rc<Shelf>) -> View {
             .label(name)
             .tooltip(hint(name))
             .on_click(move || turn(&shelf, Facet::Color, &value))
-            .child(dot(color).size(px(14.0)).rounded(px(7.0)))
+            .child(
+                dot(color)
+                    .size(px(if on_phone { 22.0 } else { 14.0 }))
+                    .rounded(px(11.0)),
+            )
     });
     let when = view()
         .flex_row()
@@ -489,15 +551,10 @@ fn panel(shelf: &Rc<Shelf>) -> View {
     });
     let of = shelf.clone();
     view()
-        .test_id("filters")
-        .w(px(600.0))
-        .child(head)
         .child(when)
         .child(
             view()
-                .flex_row()
-                .gap(px(6.0))
-                .px(px(6.0))
+                .when(!on_phone, |v| v.flex_row().gap(px(6.0)).px(px(6.0)))
                 .pb(px(8.0))
                 .children(Lack::ALL.into_iter().enumerate().map(|(at, lack)| {
                     let on = move || filters.with(|filters| filters.lacking.contains(&lack));
@@ -506,7 +563,7 @@ fn panel(shelf: &Rc<Shelf>) -> View {
                     let flights = move || counts.with(|counts| counts.lacking[at]);
                     let turn = move || turn_lack(&shelf, lack);
                     let ticked = chosen(lack.name().to_owned(), on, flights, turn);
-                    view().w(px(190.0)).child(ticked)
+                    view().when(!on_phone, |v| v.w(px(190.0))).child(ticked)
                 })),
         )
         .child(look::rule())
@@ -539,7 +596,18 @@ fn columns(
         ),
         ("Batteries", Facet::Battery, serials(EquipmentKind::Battery)),
     ];
-    let columns = columns.into_iter().chain(people).enumerate();
+    let columns = columns.into_iter().chain(people);
+    if untracked(is_phone) {
+        // One under the other, without those there is nothing to choose in
+        let there = columns.filter(|(_, _, values)| !values.is_empty());
+        return view().children(there.map(|(name, facet, values)| {
+            let values = values.into_iter();
+            view()
+                .child(heading(shelf, name, facet))
+                .children(values.map(|value| choice(shelf, facet, value)))
+        }));
+    }
+    let columns = columns.enumerate();
     view()
         .flex_row()
         .children(columns.map(|(at, (name, facet, values))| {
@@ -580,7 +648,7 @@ fn heading(shelf: &Rc<Shelf>, name: &'static str, facet: Facet) -> View {
         .items_center()
         .justify_between()
         .h(px(32.0))
-        .pl(px(14.0))
+        .pl(px(if untracked(is_phone) { 10.0 } else { 14.0 }))
         .pr(px(6.0))
         .child(small(name).text_color(look::ink_3()))
         .child(
@@ -619,9 +687,10 @@ fn chosen(
             .text_color(look::ink_3())
             .into_element(),
     });
+    let on_phone = untracked(is_phone);
     ticked(name, on, turn, drawn, mark)
-        .h(px(26.0))
-        .px(px(8.0))
+        .h(px(if on_phone { 44.0 } else { 26.0 }))
+        .px(px(if on_phone { 10.0 } else { 8.0 }))
         .gap(px(8.0))
         .rounded(px(look::RADIUS))
         .hover(|s| s.bg(look::hover()))
@@ -630,7 +699,7 @@ fn chosen(
 
 fn link(name: &'static str, act: impl Fn() + 'static) -> View {
     view()
-        .h(px(22.0))
+        .h(px(if untracked(is_phone) { 36.0 } else { 22.0 }))
         .px(px(6.0))
         .justify_center()
         .rounded(px(look::RADIUS))

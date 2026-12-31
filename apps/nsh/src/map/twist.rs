@@ -1,4 +1,4 @@
-//! Two fingers that turn the map.
+//! Two fingers of a touchpad that turn the map.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -15,21 +15,32 @@ const SLACK: f32 = 5.0;
 const STEP: Duration = Duration::from_millis(8);
 
 /// A turn of two fingers, in degrees clockwise
-struct Twist {
+pub struct Twist {
     /// The angle it started from: it goes on from one turn to the next
     from: f32,
+    /// How far from it the map starts to turn
+    slack: f32,
     /// What the map followed up to, once it does
     done: Option<f32>,
 }
 
 impl Twist {
     fn new(from: f32) -> Twist {
-        Twist { from, done: None }
+        Twist::past(from, SLACK)
+    }
+
+    /// A turn followed once it is past `slack`
+    pub fn past(from: f32, slack: f32) -> Twist {
+        Twist {
+            from,
+            slack,
+            done: None,
+        }
     }
 
     /// How much more the map turns, the fingers now at `angle`
-    fn step(&mut self, angle: f32) -> f32 {
-        if self.done.is_none() && (angle - self.from).abs() < SLACK {
+    pub fn step(&mut self, angle: f32) -> f32 {
+        if self.done.is_none() && (angle - self.from).abs() < self.slack {
             return 0.0;
         }
         // From where it starts to follow, without a jump
@@ -57,7 +68,11 @@ pub fn turned_by(view: View, map: &Rc<Map>) -> View {
                     let is_over = going.get() != turn;
                     let angle = value.value().await;
                     last.set(angle);
-                    map.turn(twist.step(angle));
+                    let by = twist.step(angle);
+                    // Those of a screen are followed one by one
+                    if !map.fingers.are_two() {
+                        map.turn(by);
+                    }
                     if is_over {
                         break;
                     }

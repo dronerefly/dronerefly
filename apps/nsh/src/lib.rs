@@ -11,6 +11,7 @@ mod decoder;
 mod equipment;
 mod export;
 mod filter;
+mod fingers;
 mod flight;
 mod flights;
 #[cfg(not(target_arch = "wasm32"))]
@@ -37,6 +38,7 @@ mod overview;
 mod packed;
 mod palette;
 mod panels;
+mod phone;
 mod player;
 mod preferences;
 mod profile;

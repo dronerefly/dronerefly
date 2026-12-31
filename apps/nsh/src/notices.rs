@@ -257,7 +257,7 @@ impl Notices {
             // The key is for what is open under them
             .close_on_escape(false)
             .test_id("notices")
-            .w(px(WIDTH))
+            .w(|| px(WIDTH.min(window().width.0 - 24.0)))
             .child(each(
                 move || shown.get(),
                 |shown| shown.id,

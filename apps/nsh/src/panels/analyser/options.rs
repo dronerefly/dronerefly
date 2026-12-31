@@ -17,6 +17,7 @@ use crate::look;
 use crate::menu::{Lead, Row, menu_of, menu_under};
 use crate::notices::More;
 use crate::opening::ask_files;
+use crate::phone::is_phone;
 use crate::player::Player;
 use crate::sounds::Tone;
 
@@ -41,7 +42,7 @@ impl Analyser {
     /// The button of what is set once
     pub fn settings(self: &Rc<Self>, player: &Rc<Player>, say: &Say) -> View {
         let button = view()
-            .size(px(22.0))
+            .size(px(if untracked(is_phone) { 36.0 } else { 22.0 }))
             .items_center()
             .justify_center()
             .opacity(0.7)
@@ -94,6 +95,9 @@ impl Analyser {
             rows.push(Row::act(icons::CLOSE, "Compare with none", "", move || {
                 compared.set(Vec::new());
             }));
+        }
+        if untracked(is_phone) {
+            return rows;
         }
         rows.push(Row::Line);
         let (of, played, told) = (self.clone(), player.clone(), say.clone());

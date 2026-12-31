@@ -9,6 +9,7 @@ use nsh_core::prelude::*;
 
 use super::chart::round;
 use super::{pinched, rect, segment, wheeled};
+use crate::fingers::{Fingers, Held, two_fingers};
 use crate::look::{self, CANVAS_FONT, CANVAS_MONO, Clicked, INK, PANEL, line};
 
 pub const LEFT: f32 = 46.0;
@@ -215,7 +216,20 @@ impl Zoomed {
     ) -> View {
         /// Milliseconds between the two presses of a double click, at most
         const DOUBLE: f64 = 300.0;
-        let (at_wheel, at_pinch, at_drag) = (at.clone(), at.clone(), at);
+        let (at_wheel, at_pinch, at_drag) = (at.clone(), at.clone(), at.clone());
+        let fingers = Fingers::default();
+        let alone = fingers.clone();
+        let view = two_fingers(view, &fingers, move |two, _| {
+            let shown = untracked(|| self.within(end));
+            // Where what is shown starts and ends, from what is at a place
+            let (first, point) = at(0.0);
+            let side = |value: f64| ((value - first) / point) as f32;
+            let held = Held::new(two, [side(shown.0), side(shown.1)], shown);
+            Box::new(move |now| {
+                let (from, to) = held.shows(now);
+                self.show(from, to, end);
+            })
+        });
         let view = view
             .on_wheel(move |event: &WheelEvent| {
                 let by = event.delta.points(px(20.0));
@@ -240,6 +254,9 @@ impl Zoomed {
         let last = grabbed.clone();
         view.claim_touches(TouchClaim::on_start())
             .on_responder_grant(move |event: &ResponderEvent| {
+                if fingers.are_two() {
+                    return;
+                }
                 let last = pressed.replace(event.timestamp);
                 if event.timestamp - last < DOUBLE {
                     self.0.set(None);
@@ -249,6 +266,9 @@ impl Zoomed {
             .on_responder_move(move |event: &ResponderEvent| {
                 let x = event.location.x.0;
                 let by = f64::from(last.replace(x) - x) * at_drag(x).1;
+                if alone.are_two() {
+                    return;
+                }
                 let (from, to) = untracked(|| self.within(end));
                 self.show(from + by, to + by, end);
             })

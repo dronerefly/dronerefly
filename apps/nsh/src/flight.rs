@@ -1,12 +1,15 @@
 //! An open flight: its views, the panels of the one shown, and its time.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use dronerefly_flight_display::details::Part;
 use dronerefly_model::{Flight, LogKind};
+use nsh_core::FadingEdge;
 use nsh_core::canvas::CanvasTextBaseline;
+use nsh_core::element::after_render;
 use nsh_core::prelude::*;
 
 use crate::controls::button;
@@ -17,8 +20,8 @@ use crate::in_place::in_place;
 use crate::info::Written;
 use crate::layout::{Along, Area, FOLDED, Handle, Node, Place, Side, TITLE, row};
 use crate::look::{self, ACCENT, CONTENT, Clicked, icon_button, line, pressed_icon, small};
-use crate::map::{Displayed, Map, display_button, map};
-use crate::menu::{Dialogs, Row, check, menu_on};
+use crate::map::{Displayed, Map, display_button, map, pane};
+use crate::menu::{Dialogs, Row, check, drops, menu_on, menu_under};
 use crate::notices::{More, Says};
 use crate::panels::analyser::{Analyser, Slot};
 use crate::panels::attitude::attitude;
@@ -33,12 +36,13 @@ use crate::panels::step::Step;
 use crate::panels::sticks::sticks;
 use crate::panels::thrust::thrust;
 use crate::panels::{Panel, catalog, painted};
+use crate::phone::{is_lying, is_phone};
 use crate::player::Player;
 use crate::reorder::{self, DRAG, Reorder};
 use crate::settings::{hides_serials, settings, units};
 use crate::slide::{share, slide_up};
 use crate::sounds::Tone;
-use crate::timebar::timebar;
+use crate::timebar::{self, timebar};
 use crate::views::{Arranged, Own, Ready, Which, ready};
 
 /// How far a title is dragged before its panel moves: as far as a press may go and still be one
@@ -390,6 +394,217 @@ fn apart(name: &str, taken: &[&str]) -> String {
         .expect("one of them is free")
 }
 
+/// The panel chosen in each view on a phone, by the key of the view: the same in every flight
+#[derive(Clone, Default)]
+struct OnPhone(BTreeMap<String, Panel>);
+
+impl Opened {
+    /// The panels of the view shown that the flight has something for, in their order: a phone
+    /// shows them one at a time
+    fn one_by_one(&self) -> Vec<Panel> {
+        let Some(shown) = self.shown() else {
+            return Vec::new();
+        };
+        let mut panels: Vec<Panel> = Vec::new();
+        for panel in shown.layout.panels() {
+            if self.panels.contains(&panel) && !panels.contains(&panel) {
+                panels.push(panel);
+            }
+        }
+        panels
+    }
+
+    /// The one of them shown
+    fn single(&self) -> Option<Panel> {
+        let panels = self.one_by_one();
+        let key = self.shown()?.id.key();
+        let chosen = global::<OnPhone>().with(|chosen| chosen.0.get(&key).copied());
+        let chosen = chosen.filter(|panel| panels.contains(panel));
+        chosen.or(panels.first().copied())
+    }
+
+    fn choose(&self, panel: Panel) {
+        if let Some(shown) = untracked(|| self.shown()) {
+            let chosen = untracked(global::<OnPhone>);
+            chosen.update(|chosen| {
+                chosen.0.insert(shown.id.key(), panel);
+            });
+        }
+    }
+}
+
+/// How high the only row over a panel is on a phone, upright and on its side
+const CHOICES: f32 = 48.0;
+const LYING: f32 = 40.0;
+
+/// An open flight on a phone: one panel at a time, between what is over it and its time. On its
+/// side, the map takes the whole screen, under both. `back` goes back to the list.
+pub fn on_phone(
+    tab: &Rc<Opened>,
+    dialogs: Dialogs,
+    written: Written,
+    say: Say,
+    back: impl Fn() + Clone + 'static,
+) -> View {
+    let is_lying = computed(is_lying);
+    let of = tab.clone();
+    let is_over = computed(move || is_lying.get() && of.single() == Some(Panel::Map));
+    let (inset, bare) = (tab.map.inset, tab.map.bare);
+    let gone = share(move || is_over.get() && bare.get());
+    effect(move || {
+        let is_over = is_over.get();
+        if !is_over {
+            bare.set(false);
+        }
+        let by = if is_over { 1.0 - gone.get() } else { 0.0 };
+        inset.set((LYING * by, timebar::height_on_phone(is_lying.get()) * by));
+    });
+    let of = tab.clone();
+    let over = dynamic(move || choices(&of, is_lying.get(), back.clone()));
+    // Over the map they are on glass, and slide out of the screen
+    let bar = |height: Rc<dyn Fn() -> f32>, is_top: bool, content: View| {
+        let place = view().absolute().left_0().right_0();
+        let place = match is_top {
+            true => place.bottom_0(),
+            false => place.top_0(),
+        };
+        let all = height.clone();
+        view()
+            .flex_none()
+            .overflow_hidden()
+            .h(move || px((height() * (1.0 - gone.get())).round()))
+            .style_when(
+                move || is_over.get(),
+                move |s| {
+                    let s = s.absolute().left_0().right_0().z_index(2).bg(pane());
+                    match is_top {
+                        true => s.top_0(),
+                        false => s.bottom_0(),
+                    }
+                },
+            )
+            .child(place.h(move || px(all())).child(content))
+    };
+    let top = Rc::new(move || match is_lying.get() {
+        true => LYING,
+        false => CHOICES,
+    });
+    let bottom = Rc::new(move || timebar::height_on_phone(is_lying.get()));
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .child(bar(top, true, view().flex_1().child(over)))
+        .child(panels(tab, dialogs, written, say))
+        .child(bar(bottom, false, timebar::on_phone(&tab.player, is_lying)))
+}
+
+/// The way back, the view shown, which drops the others, then its panels
+fn choices(tab: &Rc<Opened>, is_lying: bool, back: impl Fn() + 'static) -> View {
+    let height = if is_lying { LYING } else { CHOICES };
+    let (of, named) = (tab.clone(), tab.clone());
+    let shown = computed(move || of.shown().map(|view| (view.icon, view.name)));
+    let button = view()
+        .flex_row()
+        .items_center()
+        .h(px(height))
+        .px(px(8.0))
+        .gap(px(7.0))
+        .child(
+            icons::icon_of(move || shown.get().map_or(icons::VIEW, |(icon, _)| icon))
+                .size(px(16.0))
+                .text_color(look::ink_2()),
+        )
+        .child(
+            text(move || SharedString::from(shown.get().map_or(String::new(), |(_, name)| name)))
+                .font_weight(FontWeight::SEMIBOLD)
+                .number_of_lines(1u32),
+        )
+        .child(drops());
+    let views = menu_under(button, "View", false, move || {
+        let shown = named.shown().map(|view| view.id);
+        let views = named.views.get().into_iter();
+        // One without a panel is made on a computer
+        let views =
+            views.filter(|view| !view.layout.panels().is_empty() && !named.lacks(&view.layout));
+        let rows = views.map(|view| {
+            let (of, id) = (named.clone(), view.id);
+            Row::choice(view.name, shown == Some(id), move || of.pick(id))
+        });
+        rows.collect()
+    });
+    let (of, on, current) = (tab.clone(), tab.clone(), Current::new());
+    let single = computed(move || on.single());
+    let mark = current
+        .mark()
+        .top(px(5.0))
+        .bottom(px(5.0))
+        .rounded(px(look::RADIUS))
+        .bg(look::on());
+    let at = current.shown();
+    effect(move || {
+        if let Some(at) = at.get() {
+            after_render(move || at.reveal(RevealOptions::default()));
+        }
+    });
+    let of_view = tab.clone();
+    let panels = each(
+        move || of_view.one_by_one(),
+        |panel| *panel,
+        move |panel, _| {
+            let panel = panel.get_untracked();
+            let (tab, name) = (of.clone(), of.title(panel));
+            let is_shown = move || single.get() == Some(panel);
+            let drawn = view()
+                .flex_none()
+                .justify_center()
+                .h_full()
+                .px(px(12.0))
+                .on_click(move || tab.choose(panel))
+                .child(
+                    text(move || SharedString::from(name()))
+                        .number_of_lines(1u32)
+                        .font_weight(FontWeight::MEDIUM)
+                        .style_when(move || !is_shown(), |s| s.text_color(look::ink_2())),
+                );
+            let name = of.title(panel);
+            let drawn = drawn.label(move || SharedString::from(name()));
+            current.tab(look::as_tab(drawn, is_shown), is_shown)
+        },
+    );
+    view()
+        .flex_row()
+        .items_center()
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(height))
+        .border_b_1()
+        .border_color(line())
+        .child(icon_button(icons::LEFT, "Back to flights", back).size(px(height)))
+        .child(views)
+        .child(view().flex_none().w(px(1.0)).h(px(20.0)).bg(line()))
+        .child(
+            scroll()
+                .horizontal()
+                .scrollbar(false)
+                .fading_edge_length(|| FadingEdge::both(px(20.0)))
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
+                .test_id("panels")
+                .role(AccessibilityRole::Tablist)
+                .label("Panels")
+                .child(
+                    view()
+                        .flex_row()
+                        .flex_none()
+                        .h_full()
+                        .px(px(6.0))
+                        .child(mark)
+                        .child(panels),
+                ),
+        )
+}
+
 /// The height of the row of the views
 const VIEWS: f32 = 44.0;
 
@@ -687,6 +902,7 @@ fn panels(tab: &Rc<Opened>, dialogs: Dialogs, written: Written, say: Say) -> Vie
         }
     });
     let size = signal((0.0_f32, 0.0_f32));
+    let on_phone = untracked(is_phone);
     // Where a panel being dragged would go
     let drop = signal(None::<Area>);
     let of = tab.clone();
@@ -697,6 +913,22 @@ fn panels(tab: &Rc<Opened>, dialogs: Dialogs, written: Written, say: Say) -> Vie
             h,
             ..Area::default()
         };
+        if on_phone {
+            // The map stays without room, as below
+            let single = of.single();
+            let map = Some(Panel::Map).filter(|map| of.panels.contains(map));
+            let others = map.filter(|map| Some(*map) != single);
+            let place = |panel, area| Place {
+                panel,
+                area,
+                folded: false,
+                upright: false,
+                last: true,
+            };
+            let shown = single.map(|panel| place(panel, whole));
+            let kept = others.map(|panel| place(panel, Area::default()));
+            return (shown.into_iter().chain(kept).collect(), Vec::new());
+        }
         let has = |panel: Panel| of.panels.contains(&panel);
         let layout = of.shown().map_or(row(1.0, []), |view| view.layout);
         let grown = of.grown();
@@ -884,6 +1116,59 @@ fn panel(
     let analyses = analyser.map(|analyser| analyser.title());
     let settings = analyser.map(|analyser| analyser.settings(player, say));
     let drops = analyses.is_some();
+    if untracked(is_phone) {
+        let bare = matches!(
+            which,
+            Panel::States
+                | Panel::Events
+                | Panel::Details
+                | Panel::Batteries
+                | Panel::Attitude
+                | Panel::Thrust
+                | Panel::Sticks
+                | Panel::Proximity
+                | Panel::Snapshots
+        );
+        // Its name is in the choices over it: only what is set in it is left
+        let title = view()
+            .flex_row()
+            .items_center()
+            .flex_none()
+            .h(px(40.0))
+            .when(bare, |v| v.hidden())
+            .children(analyses.map(|analyses| view().flex_none().ml(px(8.0)).child(analyses)))
+            .child(match which {
+                Panel::Map => view().px(px(10.0)).child(aside).into_element(),
+                _ => {
+                    let row = view().flex_row().flex_none().items_center().h_full();
+                    scroll()
+                        .horizontal()
+                        .scrollbar(false)
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .h_full()
+                        .child(row.px(px(8.0)).child(aside))
+                        .into_element()
+                }
+            })
+            .children(settings.map(|settings| view().flex_none().pr(px(6.0)).child(settings)));
+        let inset = tab.map.inset;
+        // On its side, the map has the whole screen: it is set over it, beside its buttons
+        let title = title.when(which == Panel::Map, |v| {
+            let down = move || match is_lying() {
+                true => inset.get().0 + 29.0,
+                false => 0.0,
+            };
+            v.top(move || px(down()))
+                .style_when(is_lying, |s| s.absolute().z_index(1).right(px(52.0)))
+        });
+        return at(view(), move || place.get().area)
+            .test_id(which.id())
+            .overflow_hidden()
+            .bg(CONTENT)
+            .child(title)
+            .child(view().flex_1().min_h(px(0.0)).child(content));
+    }
     let title = view()
         .flex_row()
         .items_center()

@@ -10,10 +10,13 @@ use nsh_core::prelude::*;
 
 use crate::icons;
 use crate::look::{self, Clicked, ERROR, WARNING, mono};
+use crate::phone::is_phone;
 use crate::player::Player;
 use crate::settings::units;
 
 const ROW: f32 = 30.0;
+/// The same under a finger
+const TALL: f32 = 44.0;
 
 /// The color of what calls for attention
 pub fn alert(event: &Event) -> Option<AdaptiveColor> {
@@ -60,6 +63,7 @@ pub fn events(player: &Rc<Player>) -> List {
         }
     });
     let player = player.clone();
+    let on_phone = untracked(is_phone);
     let count = player.flight.events().len();
     // Some logs repeat their warnings thousands of times: only the rows in sight are made
     virtual_list(
@@ -76,8 +80,10 @@ pub fn events(player: &Rc<Player>) -> List {
             view()
                 .flex_row()
                 .items_center()
-                .h(px(ROW))
                 .flex_none()
+                // Too narrow for most of them: they take the lines they need
+                .when(on_phone, |v| v.min_h(px(TALL)).py(px(8.0)))
+                .when(!on_phone, |v| v.h(px(ROW)))
                 .px(px(14.0))
                 .gap(px(8.0))
                 .hover(|s| s.bg(look::hover()))
@@ -102,16 +108,17 @@ pub fn events(player: &Rc<Player>) -> List {
                         .flex_none()
                         .text_color(move || color(ink().unwrap_or(look::ink_3()))),
                 )
-                .child(
-                    text(move || SharedString::from(told().unwrap_or_default()))
-                        .flex_1()
-                        .number_of_lines(1u32)
-                        .truncate(),
-                )
+                .child({
+                    let told = text(move || SharedString::from(told().unwrap_or_default()));
+                    match on_phone {
+                        true => told.flex_1(),
+                        false => told.flex_1().number_of_lines(1u32).truncate(),
+                    }
+                })
         },
     )
     .element_ref(&list)
-    .estimated_item_size(px(ROW))
+    .estimated_item_size(px(if on_phone { TALL } else { ROW }))
     .flex_1()
     .on_layout(move |b: &Bounds<Points>| height.set(b.size.height.0))
 }

@@ -20,6 +20,7 @@ use crate::in_place::in_place;
 use crate::look::{self, Clicked, FONT, INK, RADIUS, SUNKEN, TAG, line, rule, small};
 use crate::menu::{check, check_some, floating, panel_of};
 use crate::panels::details::titled;
+use crate::phone::is_phone;
 use crate::preferences::weight;
 use crate::selection::Chosen;
 use crate::settings::settings;
@@ -116,13 +117,14 @@ pub fn written(tabs: &Rc<Tabs>, id: usize) -> Written {
         computed(move || {
             told.with(|told| {
                 let ours = told.as_ref().filter(|(_, ours)| *ours);
-                ours.is_some_and(|(entry, _)| may(&shelf, &entry.row))
+                // A phone only reads
+                !is_phone() && ours.is_some_and(|(entry, _)| may(&shelf, &entry.row))
             })
         })
     };
     let (edits, dates) = (may(Shelf::edits), may(Shelf::dates));
     let shelf = tabs.shelf.clone();
-    let names = computed(move || is_ours() && shelf.names());
+    let names = computed(move || !is_phone() && is_ours() && shelf.names());
     let equipment = tabs.shelf.equipment;
     // The same after another look at the library: a name may be typed
     let all = computed(move || equipment.get());

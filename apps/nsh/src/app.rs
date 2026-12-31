@@ -33,6 +33,7 @@ use crate::menu::{Dialogs, Row};
 use crate::notices::{More, Says};
 use crate::opening::{self, Opening};
 use crate::palette;
+use crate::phone::{self, is_phone};
 use crate::preferences::{self, Page};
 use crate::reorder::{self, Reorder};
 use crate::selection::{Chosen, Selection, chosen};
@@ -133,6 +134,18 @@ impl Tabs {
                 }
             })
         });
+    }
+
+    /// Shows a flight in place of the only one open, even one that was to stay
+    pub fn open_alone(self: &Rc<Self>, entry: &Rc<Entry>) {
+        let only = self.open.with_untracked(|open| match &open[..] {
+            [only] => Some(only.entry.id),
+            _ => None,
+        });
+        if only.is_some() {
+            self.passing.set(only);
+        }
+        self.open(entry, false);
     }
 
     /// Asks for the keys of an encrypted flight, then shows it, or tells why it still waits
@@ -580,16 +593,11 @@ fn attributes() -> WindowAttributes {
 
 fn content(tabs: &Rc<Tabs>) -> View {
     keys(tabs);
-    let noted = tabs.clone();
     let (of, told) = (tabs.clone(), tabs.clone());
     let say: Say = Rc::new(move |says, more| of.opening.say(says, more));
-    let open = tabs.open;
-    let (shown, listed, dialogs) = (tabs.shown, tabs.list, tabs.dialogs);
-    let of = tabs.clone();
-    // What an enlarged panel took of the room of the list and of the tabs
-    let taken = computed(move || of.shown_now().map_or(0.0, |tab| tab.grown()));
-    let list = slide(listed, taken, list(tabs));
-    let row = slide_up(BAR, move || taken.get(), tab_row(tabs));
+    let dialogs = tabs.dialogs;
+    let (small, large) = (tabs.clone(), tabs.clone());
+    let said = say.clone();
     opening::receive(view(), tabs)
         .flex_1()
         .bg(CONTENT)
@@ -597,37 +605,52 @@ fn content(tabs: &Rc<Tabs>) -> View {
         .text_size(px(13.0))
         .line_height(px(18.0))
         .text_color(INK)
-        .child(bar(tabs))
         .child(
-            view().flex_1().min_h(px(0.0)).flex_row().child(list).child(
-                view()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .child(row)
-                    .child(
-                        view()
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .style_when(move || shown.get().is_some(), |s| s.hidden())
-                            .child(start(tabs)),
-                    )
-                    // Each stays as it was while another one shows
-                    .child(each(
-                        move || open.get(),
-                        |tab| tab.entry.id,
-                        move |tab, _| {
-                            let tab = tab.get_untracked();
-                            let id = tab.entry.id;
-                            flight(&tab, dialogs, written(&noted, id), say.clone())
-                                .style_when(move || shown.get() != Some(id), |s| s.hidden())
-                        },
-                    )),
-            ),
+            when(is_phone, move || phone::content(&small, &said))
+                .otherwise(move || wide(&large, &say)),
         )
         .child(acts::layer(tabs))
         // What is told is seen over the settings too
         .child(dialogs.layer(move || opening::notices(&told)))
         .child(opening::layer(tabs))
+}
+
+/// The window of a computer: the list beside the tabs
+fn wide(tabs: &Rc<Tabs>, say: &Say) -> View {
+    let (noted, say) = (tabs.clone(), say.clone());
+    let open = tabs.open;
+    let (shown, listed, dialogs) = (tabs.shown, tabs.list, tabs.dialogs);
+    let of = tabs.clone();
+    // What an enlarged panel took of the room of the list and of the tabs
+    let taken = computed(move || of.shown_now().map_or(0.0, |tab| tab.grown()));
+    let list = slide(listed, taken, list(tabs));
+    let row = slide_up(BAR, move || taken.get(), tab_row(tabs));
+    view().flex_1().min_h(px(0.0)).child(bar(tabs)).child(
+        view().flex_1().min_h(px(0.0)).flex_row().child(list).child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(row)
+                .child(
+                    view()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .style_when(move || shown.get().is_some(), |s| s.hidden())
+                        .child(start(tabs)),
+                )
+                // Each stays as it was while another one shows
+                .child(each(
+                    move || open.get(),
+                    |tab| tab.entry.id,
+                    move |tab, _| {
+                        let tab = tab.get_untracked();
+                        let id = tab.entry.id;
+                        flight(&tab, dialogs, written(&noted, id), say.clone())
+                            .style_when(move || shown.get() != Some(id), |s| s.hidden())
+                    },
+                )),
+        ),
+    )
 }
 
 fn keys(tabs: &Rc<Tabs>) {

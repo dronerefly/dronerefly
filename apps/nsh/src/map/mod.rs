@@ -2,6 +2,7 @@
 
 mod atlas;
 mod display;
+mod hands;
 #[cfg(target_arch = "wasm32")]
 mod missing;
 mod over;
@@ -23,11 +24,13 @@ use web_time::Instant;
 
 pub use self::atlas::{Atlas, atlas};
 pub use self::display::button as display_button;
-pub use self::over::home;
+use self::hands::{Does, Hands};
+pub use self::over::{home, pane};
 use self::renderer::{MapRenderer, Shown};
 use self::scene::{Camera, Choices, Drawing, Place, Scene};
 pub use self::shown::{Display, Displayed};
 use self::traffic::Spotted;
+use crate::fingers::{Fingers, two_fingers};
 use crate::panels::pinch_in;
 use crate::player::Player;
 use crate::settings::settings;
@@ -45,6 +48,8 @@ const WHEEL_ZOOM: f32 = 0.002;
 const PINCH_ZOOM: f32 = 2.0;
 /// Milliseconds between the two presses of a double click, at most
 const DOUBLE_CLICK: f64 = 300.0;
+/// How far a tap moves, at most
+const TAP: f32 = 8.0;
 
 fn choices(camera: Signal<Camera>, display: Displayed) -> Choices {
     Choices {
@@ -78,6 +83,12 @@ pub struct Map {
     flat: Signal<bool>,
     /// The room it has, in points
     size: Signal<(f32, f32)>,
+    /// What bars lie over at its top and at its bottom, in points
+    pub inset: Signal<(f32, f32)>,
+    /// These bars leave it alone: a tap on the map takes them away and back
+    pub bare: Signal<bool>,
+    /// Two of them on a touch screen
+    fingers: Fingers,
     player: Rc<Player>,
     made: Instant,
 }
@@ -110,6 +121,9 @@ impl Map {
             heading: signal(0.0),
             flat: signal(untracked(|| display.shown(|display| !display.three_d))),
             size: signal((0.0, 0.0)),
+            inset: signal((0.0, 0.0)),
+            bare: signal(false),
+            fingers: Fingers::default(),
             player: player.clone(),
             made: Instant::now(),
         });
@@ -233,6 +247,26 @@ impl Map {
         }
     }
 
+    /// Does what two fingers ask
+    fn follow(&self, does: Does) {
+        match does {
+            Does::Tilt(by) => self.drag(Drag::Turn, [0.0, by]),
+            Does::Pinch {
+                at,
+                scale,
+                by,
+                turn,
+            } => {
+                self.zoom(1.0 / scale, point(px(at[0]), px(at[1])));
+                self.turn(turn);
+                // Held on the aircraft, a drag would look around it
+                if self.camera.get_untracked() == Camera::Free {
+                    self.drag(Drag::Pan, by);
+                }
+            }
+        }
+    }
+
     fn drag(&self, kind: Drag, by: [f32; 2]) {
         self.gesture(|gestures| {
             let before = gestures.drag.map_or([0.0; 2], |(_, by)| by);
@@ -273,6 +307,7 @@ fn drag_with(keys: &nsh_core::keymap::Modifiers) -> Drag {
 
 pub fn map(map: &Rc<Map>) -> View {
     let (credits, inked) = (map.credits, map.clone());
+    let (size, inset) = (map.size, map.inset);
     let drawn = view()
         .flex_1()
         .overflow_hidden()
@@ -284,7 +319,8 @@ pub fn map(map: &Rc<Map>) -> View {
             text(move || credits.get())
                 .absolute()
                 .right(px(8.0))
-                .bottom(px(3.0))
+                .max_w(move || px((size.get().0 - 16.0).max(0.0)))
+                .bottom(move || px(inset.get().1 + 3.0))
                 .number_of_lines(1u32)
                 .text_size(px(10.0))
                 .line_height(px(13.0))
@@ -309,7 +345,16 @@ fn surface(map: &Rc<Map>) -> View {
     let went = Rc::new(Cell::new([0.0_f32; 2]));
     let before = went.clone();
     let pressed = Cell::new(f64::NEG_INFINITY);
-    twist::turned_by(view(), map)
+    let (pinched_by, ended) = (map.clone(), map.clone());
+    let surface = two_fingers(view(), &map.fingers, move |from, _| {
+        let (map, mut hands) = (pinched_by.clone(), Hands::new(from));
+        Box::new(move |now| {
+            if let Some(does) = hands.go(now) {
+                map.follow(does);
+            }
+        })
+    });
+    twist::turned_by(surface, map)
         .test_id("map")
         .absolute()
         .inset_0()
@@ -352,18 +397,25 @@ fn surface(map: &Rc<Map>) -> View {
             taken.set(true);
             went.set([0.0; 2]);
             let last = pressed.replace(event.timestamp);
-            if event.timestamp - last < DOUBLE_CLICK {
+            if event.timestamp - last < DOUBLE_CLICK && !grabbed.fingers.are_two() {
                 grabbed.gesture(|gestures| gestures.double_click = true);
             }
         })
         .on_responder_move(move |event: &ResponderEvent| {
             let by = xy(event.gesture.delta);
             let last = before.replace(by);
+            if dragged.fingers.are_two() {
+                return;
+            }
             dragged.drag(drag_with(&event.modifiers), moved(last, by));
         })
         .on_responder_terminate(move |_: &ResponderEvent| lost.set(false))
-        .on_responder_release(move |_: &ResponderEvent| {
+        .on_responder_release(move |event: &ResponderEvent| {
             left.set(false);
+            let [x, y] = xy(event.gesture.delta);
+            if x.hypot(y) < TAP && !ended.fingers.are_two() {
+                ended.bare.update(|bare| *bare = !*bare);
+            }
             released.gesture(|gestures| gestures.released = true);
         })
         .child(

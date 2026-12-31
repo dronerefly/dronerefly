@@ -28,6 +28,7 @@ use crate::menu::Row;
 use crate::menu::menu_at_side;
 use crate::menu::{drops, menu_under};
 use crate::opening;
+use crate::phone::is_phone;
 use crate::selection::{Chosen, chosen};
 use crate::settings::units;
 use crate::shelf::{Shelf, State};
@@ -100,6 +101,15 @@ pub fn count(flights: usize) -> String {
 /// How high they are, in points
 const MONTH: f32 = 34.0;
 const ROW: f32 = 52.0;
+/// The same under a finger
+const TALL: f32 = 62.0;
+
+fn row_height() -> f32 {
+    match untracked(is_phone) {
+        true => TALL,
+        false => ROW,
+    }
+}
 
 /// A line of the list: a month over its flights, or one of them
 #[derive(Clone, PartialEq)]
@@ -201,7 +211,7 @@ fn search(shelf: &Rc<Shelf>) -> View {
         .items_center()
         .flex_1()
         .min_w(px(0.0))
-        .h(px(30.0))
+        .h(px(if untracked(is_phone) { 40.0 } else { 30.0 }))
         .pl(px(9.0))
         .pr(px(3.0))
         .gap(px(8.0))
@@ -217,7 +227,7 @@ fn search(shelf: &Rc<Shelf>) -> View {
                 .test_id("search")
                 .flex_1()
                 .font_family(look::FONT)
-                .text_size(px(13.0))
+                .text_size(px(if untracked(is_phone) { 16.0 } else { 13.0 }))
                 .text_color(look::INK),
         )
         .child(
@@ -256,6 +266,7 @@ fn counted(tabs: &Rc<Tabs>) -> View {
         .child(small("Sort by").style_when(|| width() < 250.0, |s| s.hidden()))
         .child(filter::sorts(shelf));
     under_search()
+        .when(untracked(is_phone), |v| v.h(px(48.0)))
         .justify_between()
         .gap(px(8.0))
         .pl(px(14.0))
@@ -415,7 +426,9 @@ fn nothing(shelf: &Rc<Shelf>) -> View {
 }
 
 pub fn list(tabs: &Rc<Tabs>) -> View {
-    let head = head(tabs);
+    let on_phone = untracked(is_phone);
+    // A phone has its own, and does the rest from its menu
+    let head = (!on_phone).then(|| head(tabs));
     let shelf = tabs.shelf.clone();
     let (found, trash, sort) = (shelf.found, shelf.trash, shelf.sort);
     let lines = computed(move || {
@@ -444,7 +457,7 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
     let foot = view()
         .flex_none()
         .child(crate::server_pages::offline(tabs))
-        .child(foot);
+        .children((!on_phone).then_some(foot));
     let context = Listed { lines, chosen };
     let tabs = tabs.clone();
     // The one of the flights shown stays at the top
@@ -471,7 +484,8 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
             let found = lines.with_untracked(|lines| place_of(lines, id));
             // It doesn't move for one that is seen
             if let Some((index, top)) = found
-                && !(place.get().0..place.get().0 + height.get() - ROW).contains(&(top - MONTH))
+                && !(place.get().0..place.get().0 + height.get() - row_height())
+                    .contains(&(top - MONTH))
             {
                 list.scroll_to_index(index as u32, percentage(0.5), px(0.0), true);
             }
@@ -508,7 +522,7 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
         .sticky_header_indices(months)
         .on_scroll(move |event: &ScrollEvent| moved.set(event.offset.y))
         .element_ref(&list)
-        .estimated_item_size(px(ROW))
+        .estimated_item_size(px(row_height()))
         .fading_edge_length(look::fade_across(width))
         .flex_1()
         .style_when(empty, |s| s.hidden())
@@ -524,9 +538,8 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
         .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
         .flex_1()
         .min_h(px(0.0))
-        .border_r_1()
-        .border_color(line())
-        .child(head)
+        .when(!on_phone, |v| v.border_r_1().border_color(line()))
+        .children(head)
         .child(top)
         .child(when(empty, move || nothing(&shelf)))
         .child(rows)
@@ -540,7 +553,7 @@ fn place_of(lines: &[Line], id: usize) -> Option<(usize, f32)> {
         top += match line {
             Line::Month { .. } => MONTH,
             Line::Flight(entry) if entry.id == id => return Some((index, top)),
-            Line::Flight(_) => ROW,
+            Line::Flight(_) => row_height(),
         };
     }
     None
@@ -624,6 +637,7 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, listed: Listed) -> View 
         })
     };
     let faint = move || state() != FlightState::Ready;
+    let is_bare = move || of(&|entry| entry.subtitle(with_year())).is_empty();
     // Only another key opens it
     let refused = move || entry.with(|entry| entry.as_ref().is_some_and(|e| e.is_refused()));
     let (opens, acts) = (tabs.clone(), tabs.acts);
@@ -646,7 +660,7 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, listed: Listed) -> View 
     let drawn = view()
         .flex_row()
         .items_center()
-        .h(px(ROW))
+        .h(px(row_height()))
         .px(px(14.0))
         .gap(px(10.0))
         .hover(|s| s.bg(look::hover()))
@@ -679,7 +693,10 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, listed: Listed) -> View 
                     picked.toggle(entry.id);
                 } else {
                     picked.only(entry.id);
-                    opens.open(&entry, press.clicks != 1);
+                    match untracked(is_phone) {
+                        true => opens.open_alone(&entry),
+                        false => opens.open(&entry, press.clicks != 1),
+                    }
                 }
             }
         })
@@ -721,6 +738,8 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, listed: Listed) -> View 
                 )
                 .child(
                     small(move || of(&|entry| entry.subtitle(with_year())))
+                        // Without a line of its own, the name is in the middle
+                        .style_when(is_bare, |s| s.hidden())
                         .style_when(faint, |s| s.text_color(WARNING))
                         .style_when(refused, |s| s.text_color(ERROR)),
                 ),
@@ -730,7 +749,11 @@ fn row(tabs: &Rc<Tabs>, entry: Memo<Option<Rc<Entry>>>, listed: Listed) -> View 
                 .flex_none()
                 .style_when(is_narrow, |s| s.hidden()),
         );
-    view().child(acts.menu(tabs, drawn, dropped, asked))
+    match untracked(is_phone) {
+        // It only reads them
+        true => view().child(drawn),
+        false => view().child(acts.menu(tabs, drawn, dropped, asked)),
+    }
 }
 
 #[cfg(test)]

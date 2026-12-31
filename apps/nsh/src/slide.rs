@@ -7,6 +7,7 @@ use std::rc::Rc;
 use nsh_core::prelude::*;
 
 use crate::look::ACCENT;
+use crate::phone::is_phone;
 use crate::settings::{ListWidth, settings};
 
 /// Milliseconds to go from one end to the other
@@ -37,6 +38,9 @@ fn pulled() -> Signal<Pulled> {
 }
 
 pub fn width() -> f32 {
+    if is_phone() {
+        return window().width.0;
+    }
     let now = pulled().with(|pulled| pulled.0);
     within(f32::from(
         now.unwrap_or_else(|| settings().list_width.get().0),

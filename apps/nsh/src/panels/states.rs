@@ -1,9 +1,11 @@
 //! The states of the flight as lanes along the time.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
 use nsh_core::prelude::*;
+use nsh_core::{PointerType, TouchEvent, TouchPhase};
 
 use super::chart::write_times;
 use super::{Across, moves_time_or, painted, rect, segment};
@@ -68,7 +70,7 @@ pub fn states(player: &Rc<Player>) -> View {
             .pointer_events(PointerEvents::None),
         );
     let across = move || across(&of, width.get_untracked());
-    moves_time_or(area, player, across, move |event| {
+    let drawn = moves_time_or(area, player, across, move |event| {
         let (_, most) = heights(count, tall.get_untracked());
         let by = event.delta.points(px(20.0));
         let zooms = event.modifiers.ctrl || event.modifiers.cmd;
@@ -79,7 +81,29 @@ pub fn states(player: &Rc<Player>) -> View {
         let now = down.get_untracked().min(most);
         down.set((now + by.y.0).clamp(0.0, most));
         true
-    })
+    });
+    // A finger scrolls them too, there is no wheel
+    let last = Cell::new(None::<f32>);
+    view()
+        .flex_1()
+        .on_touch(move |event: &TouchEvent| {
+            let at = match (event.phase, event.points.as_slice()) {
+                (TouchPhase::Start | TouchPhase::Move, [point])
+                    if point.pointer_type == PointerType::Touch =>
+                {
+                    Some(point.page.y.0)
+                }
+                _ => None,
+            };
+            let (_, most) = heights(count, tall.get_untracked());
+            if let (Some(before), Some(now)) = (last.replace(at), at)
+                && most > 0.0
+            {
+                let from = down.get_untracked().min(most);
+                down.set((from + before - now).clamp(0.0, most));
+            }
+        })
+        .child(drawn)
 }
 
 fn lanes(player: &Player, w: f32, h: f32, down: f32) -> Painter {

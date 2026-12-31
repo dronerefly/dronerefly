@@ -20,8 +20,10 @@ use crate::list::count;
 use crate::look::{ACCENT, icon_button, small};
 use crate::menu::floating;
 use crate::notices::{More, Notices, Says};
+use crate::phone::{is_lying, is_phone};
 use crate::shelf::State;
 use crate::sounds::Tone;
+use crate::timebar::height_on_phone;
 
 /// A log read faster says nothing of it
 const SLOW: Duration = Duration::from_millis(250);
@@ -481,9 +483,15 @@ pub fn layer(tabs: &Rc<Tabs>) -> View {
 
 /// What is told, at the bottom right
 pub fn notices(tabs: &Rc<Tabs>) -> View {
+    let shown = tabs.shown;
+    // On a phone, over the buttons that play the flight
+    let under = move || match is_phone() && shown.get().is_some() {
+        true => height_on_phone(is_lying()) + safe_area().bottom.0,
+        false => 0.0,
+    };
     view()
         .absolute()
-        .bottom(px(12.0))
+        .bottom(move || px(under() + 12.0))
         .right(px(12.0))
         .child(tabs.opening.notices.stack(tabs.dialogs))
 }

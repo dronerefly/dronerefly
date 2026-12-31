@@ -622,7 +622,7 @@ fn over_map(
         let row = row + usize::from(name.is_some());
         let (at, y) = (x(filter.hz), TOP + 10.0 + row as f32 * 14.0);
         let right = left + room.width();
-        p = filter_named(p, &filter_name(filter), [at, y], right, inks);
+        p = filter_named(p, &filter_name(filter), [at, y], (left, right), inks);
     }
     if let Some(name) = name {
         p = p
