@@ -1834,6 +1834,36 @@ pub mod tests {
     }
 
     #[test]
+    fn a_mapbox_token_is_checked_kept_and_removed() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        settings_of(&mut app, "Map");
+        app.type_text("id:mapbox-token", "sk.secret").unwrap();
+        app.press("label:Save").unwrap();
+        app.wait_for("This is a secret token. Use the public one, which starts with pk.")
+            .unwrap();
+        app.clear("id:mapbox-token").unwrap();
+        app.type_text("id:mapbox-token", "pk.bad").unwrap();
+        app.press("label:Save").unwrap();
+        app.wait_for("Mapbox refuses this token. Copy it again from your account.")
+            .unwrap();
+        app.clear("id:mapbox-token").unwrap();
+        app.type_text("id:mapbox-token", " pk.good ").unwrap();
+        app.press("label:Save").unwrap();
+        app.wait_for("Token saved").unwrap();
+        app.press("label:Satellite pictures").unwrap();
+        drop(app);
+
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        settings_of(&mut app, "Map");
+        app.wait_for("Token saved").unwrap();
+        app.press("label:Remove").unwrap();
+        app.wait_for("id:mapbox-token").unwrap();
+    }
+
+    #[test]
     fn a_key_is_checked_kept_and_removed() {
         let data = tempfile::tempdir().unwrap();
         let mut app = start(Some(data.path()));

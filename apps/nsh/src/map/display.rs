@@ -7,7 +7,7 @@ use dronerefly_flight_display::map_value::MapValue;
 use dronerefly_flight_display::track::ColorBy;
 use dronerefly_flight_map::sun;
 use dronerefly_map::geo::{TileId, mercator};
-use dronerefly_map::{Light, TileServer, TimeOfDay};
+use dronerefly_map::{Light, TimeOfDay};
 use dronerefly_model::Flight;
 use nsh_base::{CheckboxElement, MenuElement, MenuEvent, MenuItemElement, PopoverElement, menu};
 use nsh_core::prelude::*;
@@ -19,8 +19,10 @@ use super::{Displayed, Map};
 use crate::controls::{segments, ticked};
 use crate::icons::{self, icon};
 use crate::look::{self, ACCENT, CONTROL, Clicked, INK, PANEL, RAISED, small};
+use crate::mapbox::Mapbox;
 use crate::menu::{check, floating, item, panel_of};
 use crate::reorder::{Reorder, take};
+use crate::settings::settings;
 
 const WIDTH: f32 = 328.0;
 /// Of a menu beside it
@@ -267,7 +269,8 @@ fn tile(flight: &Flight) -> Option<String> {
         x: at(x),
         y: at(y),
     };
-    Some(TileServer::esri_world_imagery().tile_url(z, x, y))
+    let imagery = settings().mapbox.with(Mapbox::imagery);
+    Some(imagery.tile_url(z, x, y))
 }
 
 /// A background, as it looks there

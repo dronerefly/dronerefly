@@ -16,8 +16,8 @@ use dronerefly_map::vector::style::Palette;
 use dronerefly_map::view::{NEAREST, SWITCH, ease_in_out};
 use dronerefly_map::{
     Drawn, Frame, Gestures, Light, Line, LineLayer, LineShown, LineStyle, ModelLayer, ModelLook,
-    ModelSize, OrbitCamera, PathPoint, Projection, Servers, Sky, Style, TileServer, TimeOfDay,
-    View, Viewpoint, Viewport,
+    ModelSize, OrbitCamera, PathPoint, Projection, Sky, Style, TimeOfDay, View, Viewpoint,
+    Viewport,
 };
 use dronerefly_map_text::{Face, Typeface};
 use dronerefly_model::Flight;
@@ -26,6 +26,7 @@ use super::INTER;
 use super::shown::{Display, Layer, Lighting, PathShown};
 use super::traffic::{Spotted, spot};
 use crate::look::bytes;
+use crate::mapbox::Mapbox;
 use crate::settings::MapLook;
 
 /// Points on the screen for a unit of the aircraft's model, which is about two wide
@@ -73,7 +74,7 @@ impl Camera {
 }
 
 /// What the user chose of the map
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Choices {
     pub camera: Camera,
     pub display: Display,
@@ -81,6 +82,8 @@ pub struct Choices {
     pub dark: bool,
     /// The same for every flight
     pub look: MapLook,
+    /// What comes from the user's Mapbox account
+    pub mapbox: Mapbox,
 }
 
 /// A frame of the scene
@@ -146,12 +149,7 @@ pub struct Scene {
 
 impl Scene {
     pub fn new(flight: &Arc<Flight>, platform: Arc<dyn Platform>, choices: Choices) -> Scene {
-        let servers = Servers {
-            elevation: Some(TileServer::mapterhorn()),
-            imagery: Some(TileServer::esri_world_imagery()),
-            vector: Some(TileServer::open_free_map()),
-            trees: None,
-        };
+        let servers = choices.mapbox.servers();
         let lettering = Typeface::new(vec![Face::new(INTER).axis(*b"wght", 400.0)]);
         let mut view = View::new(platform, lettering, servers);
         view.set_flat(!choices.display.three_d);
@@ -180,6 +178,12 @@ impl Scene {
         }
         if choices.look.globe != self.choices.look.globe {
             self.view.set_projection(projection(choices.look));
+        }
+        if choices.mapbox != self.choices.mapbox {
+            let servers = choices.mapbox.servers();
+            self.view.set_imagery(servers.imagery);
+            self.view.set_vector(servers.vector);
+            self.view.set_trees(servers.trees);
         }
         self.choices = choices;
     }
@@ -264,6 +268,7 @@ impl Scene {
             camera,
             ref display,
             look,
+            ref mapbox,
             ..
         } = self.choices;
         let path = display.path;
@@ -386,7 +391,7 @@ impl Scene {
             light,
             windows: look.windows,
             shadows: look.shadows,
-            trees: false,
+            trees: mapbox.has_trees(),
         })?;
         // From the top the flight lies on its land, where a map in 2D has it
         let stands = match inside {

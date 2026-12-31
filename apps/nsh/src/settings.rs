@@ -15,6 +15,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::map::Display;
+use crate::mapbox::Mapbox;
 use crate::profile::{Profiles, Strips};
 use crate::slide::WIDTH;
 use crate::views::{Arrangements, Own, gather};
@@ -122,7 +123,7 @@ pub struct Overview {
 }
 
 /// As they are kept
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Kept {
     theme: Theme,
@@ -130,6 +131,7 @@ struct Kept {
     sticks: StickMode,
     hide_serials: HideSerials,
     map: MapLook,
+    mapbox: Mapbox,
     displays: BTreeMap<String, Display>,
     #[serde(deserialize_with = "read_or_none")]
     views: Arrangements,
@@ -165,6 +167,7 @@ pub struct Settings {
     pub sticks: Signal<StickMode>,
     pub hide_serials: Signal<HideSerials>,
     pub map: Signal<MapLook>,
+    pub mapbox: Signal<Mapbox>,
     /// What the map of each view shows, once it was changed
     pub displays: Signal<BTreeMap<String, Display>>,
     /// What the user made of the views ready
@@ -199,6 +202,7 @@ impl Default for Settings {
             sticks: signal(kept.sticks),
             hide_serials: signal(kept.hide_serials),
             map: signal(kept.map),
+            mapbox: signal(kept.mapbox),
             displays: signal(kept.displays),
             views: signal(kept.views),
             own_views: signal(kept.own_views),
@@ -244,6 +248,7 @@ pub fn keep() {
         sticks,
         hide_serials,
         map,
+        mapbox,
         displays,
         views,
         own_views,
@@ -272,6 +277,7 @@ pub fn keep() {
             sticks: sticks.get(),
             hide_serials: hide_serials.get(),
             map: map.get(),
+            mapbox: mapbox.get(),
             displays: displays.get(),
             views: views.get(),
             own_views: own_views.get(),
@@ -306,7 +312,7 @@ mod tests {
         assert_eq!(kept.units.name(), "ft-kmh");
         assert!(!kept.map.globe && kept.map.shadows && kept.hide_serials.0);
         let json = serde_json::to_string(&kept).unwrap();
-        assert_eq!(serde_json::from_str::<Kept>(&json).unwrap(), kept);
+        assert!(serde_json::from_str::<Kept>(&json).unwrap() == kept);
         // Nor do views that can't be read take the rest with them
         let kept: Kept =
             serde_json::from_str(r#"{"units":"ft-kmh","views":{"balloon":3}}"#).unwrap();

@@ -141,7 +141,6 @@ mod workers {
 }
 
 /// What came of a request, by its status
-#[cfg_attr(test, allow(dead_code, reason = "the tests reach no server"))]
 fn outcome(status: u16, body: Vec<u8>) -> Result<Vec<u8>, Failure> {
     match status {
         204 | 404 | 410 => Err(Failure::Missing),
@@ -150,30 +149,38 @@ fn outcome(status: u16, body: Vec<u8>) -> Result<Vec<u8>, Failure> {
     }
 }
 
-/// The tests reach no server: the land is flat, and nothing is on it
-#[cfg(test)]
 async fn get(url: String) -> Result<Vec<u8>, Failure> {
+    let (status, body) = ask(url).await.map_err(Failure::Failed)?;
+    outcome(status, body)
+}
+
+/// The tests reach no server: the land is flat, nothing is on it, and one token is good
+#[cfg(test)]
+pub async fn ask(url: String) -> Result<(u16, Vec<u8>), String> {
+    if let Some((_, token)) = url.split_once("access_token=") {
+        return Ok((if token == "pk.good" { 200 } else { 401 }, Vec::new()));
+    }
     if !url.contains("mapterhorn") {
-        return Err(Failure::Missing);
+        return Ok((404, Vec::new()));
     }
     let flat = image::RgbImage::from_pixel(8, 8, image::Rgb([128, 100, 0]));
     let mut tile = std::io::Cursor::new(Vec::new());
     let written = flat.write_to(&mut tile, image::ImageFormat::WebP);
-    written.map_err(|error| Failure::Failed(error.to_string()))?;
-    Ok(tile.into_inner())
+    written.map_err(|error| error.to_string())?;
+    Ok((200, tile.into_inner()))
 }
 
+/// The status and the body an address answers with
 #[cfg(all(target_arch = "wasm32", not(test)))]
-async fn get(url: String) -> Result<Vec<u8>, Failure> {
-    match ehttp::fetch_async(ehttp::Request::get(url)).await {
-        Ok(response) => outcome(response.status, response.bytes),
-        Err(error) => Err(Failure::Failed(error)),
-    }
+pub async fn ask(url: String) -> Result<(u16, Vec<u8>), String> {
+    let response = ehttp::fetch_async(ehttp::Request::get(url)).await?;
+    Ok((response.status, response.bytes))
 }
 
-/// Through one agent for all, which keeps its connections open
+/// The status and the body an address answers with, through one agent for all, which keeps its
+/// connections open. It holds its thread meanwhile
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-async fn get(url: String) -> Result<Vec<u8>, Failure> {
+pub async fn ask(url: String) -> Result<(u16, Vec<u8>), String> {
     static AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
         ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(30)))
@@ -182,7 +189,7 @@ async fn get(url: String) -> Result<Vec<u8>, Failure> {
             .build()
             .into()
     });
-    let failed = |error: ureq::Error| Failure::Failed(error.to_string());
+    let failed = |error: ureq::Error| error.to_string();
     let mut response = AGENT.get(&url).call().map_err(failed)?;
     let status = response.status().as_u16();
     let body = response
@@ -191,7 +198,7 @@ async fn get(url: String) -> Result<Vec<u8>, Failure> {
         .limit(64 << 20)
         .read_to_vec()
         .map_err(failed)?;
-    outcome(status, body)
+    Ok((status, body))
 }
 
 #[cfg(test)]

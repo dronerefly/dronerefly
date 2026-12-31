@@ -8,7 +8,6 @@ use std::rc::Rc;
 use dronerefly_flight_display::sticks::{StickMode, name as axis};
 use dronerefly_flight_display::{Length, Speed};
 use nsh_base::{RadioGroupElement, radio_group};
-#[cfg(not(target_arch = "wasm32"))]
 use nsh_core::element::input;
 use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
@@ -25,6 +24,7 @@ use crate::icons::{self, icon};
 use crate::libraries::{self, Libraries, Place};
 use crate::list::count;
 use crate::look::{self, CHROME, CONTENT, Clicked, icon_button, line, small};
+use crate::mapbox::{self, Mapbox};
 use crate::settings::{Theme, settings};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::shelf::State;
@@ -474,8 +474,8 @@ fn map() -> View {
     page([
         group(
             "World",
-            [row("Seen from afar", plain).child(choice(
-                "Seen from afar",
+            [row("Projection", plain).child(choice(
+                "Projection",
                 move || look.get().globe,
                 globes,
                 move |globe| look.update(|look| look.globe = globe),
@@ -496,11 +496,112 @@ fn map() -> View {
                 )),
             ],
         ),
+        own_mapbox(),
     ])
 }
 
+/// The user's Mapbox account: its token, then what the maps take from there
+fn own_mapbox() -> View {
+    let mapbox = settings().mapbox;
+    let about = row("Your own Mapbox account", || {
+        "Sharper pictures, finer buildings, and trees. Without it, the map uses open sources."
+            .to_owned()
+    })
+    .child(button("Get a token", false, || {
+        drop(open_url(mapbox::TOKENS));
+    }));
+    let token = computed(move || mapbox.with(Mapbox::ends));
+    let set = dynamic(move || {
+        let Some(ends) = token.get() else {
+            return new_token();
+        };
+        let place = match cfg!(target_arch = "wasm32") {
+            true => "kept in this browser",
+            false => "kept on this computer",
+        };
+        let says = format!("{ends}, {place}");
+        let saved = row("Token saved", move || says.clone()).child(button("Remove", false, || {
+            settings().mapbox.update(|mapbox| mapbox.token = None);
+        }));
+        let part = |name: &'static str, says: &'static str, of: fn(&mut Mapbox) -> &mut bool| {
+            let on = move || mapbox.with(|mapbox| *of(&mut mapbox.clone()));
+            let turn = move || {
+                mapbox.update(|mapbox| {
+                    let on = of(mapbox);
+                    *on = !*on;
+                });
+            };
+            row(name, move || says.to_owned())
+                .border_t_1()
+                .border_color(line())
+                .child(switch(name, on, turn))
+        };
+        view()
+            .child(saved)
+            .child(part("Satellite pictures", "", |mapbox| {
+                &mut mapbox.satellite
+            }))
+            .child(part("Map and buildings", "", |mapbox| &mut mapbox.map))
+            .child(part(
+                "Trees",
+                "Turn them off if the map is slow.",
+                |mapbox| &mut mapbox.trees,
+            ))
+    });
+    group("Mapbox", [about, view().child(set)])
+}
+
+/// Where a token is pasted: kept once Mapbox took it
+fn new_token() -> View {
+    let typed = signal(String::new());
+    let (asking, refused) = (signal(false), signal(None::<String>));
+    let save = Rc::new(move || {
+        if asking.get_untracked() {
+            return;
+        }
+        asking.set(true);
+        refused.set(None);
+        let token = typed.get_untracked();
+        spawn(async move {
+            let checked = mapbox::check(&token).await;
+            asking.set(false);
+            match checked {
+                Ok(token) => settings()
+                    .mapbox
+                    .update(|mapbox| mapbox.token = Some(token)),
+                Err(why) => refused.set(Some(why)),
+            }
+        });
+    });
+    let entered = save.clone();
+    view()
+        .px(px(14.0))
+        .py(px(12.0))
+        .gap(px(8.0))
+        .child(
+            view()
+                .flex_row()
+                .gap(px(8.0))
+                .child(
+                    field(typed, "mapbox-token")
+                        .placeholder("pk.…")
+                        .placeholder_color(move || color(look::ink_3()))
+                        .on_submit(move |_: &str| entered())
+                        .flex_1(),
+                )
+                .child(button("Save", true, move || save()).disabled(move || asking.get())),
+        )
+        .child(dynamic(move || {
+            if asking.get() {
+                let says = note("Asking Mapbox…").text_color(look::ink_2());
+                return Some(says.into_element());
+            }
+            let why = refused.get()?;
+            Some(note(why).text_color(look::ERROR).into_element())
+        }))
+}
+
 /// A field to type in, with what is typed
-#[cfg(not(target_arch = "wasm32"))]
 fn field(typed: Signal<String>, name: &'static str) -> Input {
     input()
         .value(move || typed.get())

@@ -15,7 +15,7 @@ use dronerefly_map::geo::{Local, mercator, mercator_inverse};
 use dronerefly_map::vector::style::Palette;
 use dronerefly_map::{
     Drag, Drawn, Gestures, Light, OrbitCamera, Projection, Projector, Servers, Sky, Style,
-    TileServer, TimeOfDay, View as MapView, Viewpoint, Viewport,
+    TimeOfDay, View as MapView, Viewpoint, Viewport,
 };
 use dronerefly_map_text::{Face, Typeface};
 use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
@@ -37,6 +37,7 @@ use crate::icons;
 use crate::info::color_of;
 use crate::list::{adds_one, count, mark, time_flown};
 use crate::look::{ACCENT, Clicked, INK, bytes, hover, mono, small};
+use crate::mapbox::Mapbox;
 use crate::menu::floating;
 use crate::panels::{painted, rect};
 use crate::selection::Selection;
@@ -203,9 +204,8 @@ impl Atlas {
         let bell = Arc::new(Bell::default());
         let servers = Servers {
             elevation: None,
-            imagery: Some(TileServer::esri_world_imagery()),
-            vector: Some(TileServer::open_free_map()),
             trees: None,
+            ..settings().mapbox.with_untracked(Mapbox::servers)
         };
         let lettering = Typeface::new(vec![Face::new(INTER).axis(*b"wght", 400.0)]);
         let mut view = MapView::new(Host::shared(bell.clone()), lettering, servers);
@@ -269,6 +269,17 @@ impl Atlas {
         effect(move || {
             let _ = (settings().overview.get(), dark(), shows.get());
             untracked(|| drawn.request_frame());
+        });
+        let (served, mapbox) = (atlas.clone(), settings().mapbox);
+        effect(move || {
+            let Servers {
+                imagery, vector, ..
+            } = mapbox.with(Mapbox::servers);
+            let mut view = served.view.borrow_mut();
+            view.set_imagery(imagery);
+            view.set_vector(vector);
+            drop(view);
+            untracked(|| served.request_frame());
         });
         // Several selected in the list come in sight
         let (sought, picked) = (atlas.clone(), tabs.picked);

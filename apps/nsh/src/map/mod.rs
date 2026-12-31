@@ -52,6 +52,7 @@ fn choices(camera: Signal<Camera>, display: Displayed) -> Choices {
         display: display.shown(Display::clone),
         dark: dark(),
         look: settings().map.get(),
+        mapbox: settings().mapbox.get(),
     }
 }
 

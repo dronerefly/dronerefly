@@ -27,6 +27,7 @@ mod libraries;
 mod list;
 mod look;
 mod map;
+mod mapbox;
 mod menu;
 mod notices;
 mod opening;
