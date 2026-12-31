@@ -14,6 +14,7 @@ use nsh_core::FadingEdge;
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes, WindowMode};
 use nsh_core::element::desktop::{title_bar, window as app_window, window_state};
 use nsh_core::element::{after_render, create_root};
+use nsh_core::keymap::OverFocused;
 use nsh_core::prelude::*;
 
 use crate::about;
@@ -687,7 +688,22 @@ fn keys(tabs: &Rc<Tabs>) {
             act(&tab);
         }
     }
-    on("space", |tabs| with(tabs, |tab| tab.player.toggle()));
+    let played = tabs.clone();
+    effect(move || {
+        // Bound only then: elsewhere it presses what the keyboard is on, as Enter always does
+        if played.shown.get().is_none() || played.dialogs.shows() {
+            return;
+        }
+        let tabs = played.clone();
+        let first = KeyOptions {
+            for_focus: true,
+            over_focused: OverFocused::Always,
+            ..KeyOptions::default()
+        };
+        on_key_with("space", first, move |_| {
+            with(&tabs, |tab| tab.player.toggle());
+        });
+    });
     on("left", |tabs| with(tabs, |tab| tab.player.skip(-10.0)));
     on("right", |tabs| with(tabs, |tab| tab.player.skip(10.0)));
     on("shift+left", |tabs| {
@@ -2530,6 +2546,32 @@ pub mod tests {
         app.type_text("id:search", "a b").unwrap();
         app.press_key("space").unwrap();
         app.wait_for("label:Play").unwrap();
+    }
+
+    #[test]
+    fn space_plays_and_pauses_whatever_the_keyboard_is_on() {
+        let mut app = open();
+        app.wait_for("label:Play").unwrap();
+        let playing = |app: &Headless| app.screen().count("label:Pause").unwrap();
+        // From one to the next: only the field of the search takes it
+        let mut typed = 0;
+        for _ in 0..5 {
+            app.press_key("tab").unwrap();
+            let before = playing(&app);
+            app.press_key("space").unwrap();
+            typed += usize::from(playing(&app) == before);
+        }
+        assert!(typed <= 1, "{typed}");
+        // None of what it was on was pressed
+        app.wait_for("id:map").unwrap();
+        assert_eq!(app.screen().count("role:dialog"), Ok(0));
+        // In a dialog it presses what it is on
+        app.press_key("mod+,").unwrap();
+        app.wait_for("role:tab[General]").unwrap();
+        app.press_key("tab").unwrap();
+        let before = playing(&app);
+        app.press_key("space").unwrap();
+        assert_eq!(playing(&app), before);
     }
 
     #[test]
