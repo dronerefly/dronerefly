@@ -331,7 +331,10 @@ fn about(name: &str, flight: &Flight) -> bool {
         ]),
         "Piloting" => any(&[Chart::Sticks, Chart::Attitude]),
         "PIDs" => any(&[Chart::Tracking(Angle::Roll)]),
-        "Filters" => any(&[Chart::Filtering(Angle::Roll)]),
+        // Its spectra too tell the noise, where the gyro is logged only after the filters
+        "Filters" => {
+            any(&[Chart::Filtering(Angle::Roll)]) || Panel::Analyser(Slot::Heat).is_in(flight)
+        }
         "Motors" => any(&[Chart::Motors, Chart::MotorSpeed]),
         _ => true,
     }
