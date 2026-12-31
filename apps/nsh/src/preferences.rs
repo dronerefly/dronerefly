@@ -25,6 +25,7 @@ use crate::libraries::{self, Libraries, Place};
 use crate::list::count;
 use crate::look::{self, CHROME, CONTENT, Clicked, icon_button, line, small};
 use crate::mapbox::{self, Mapbox};
+use crate::menu;
 use crate::settings::{Theme, settings};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::shelf::State;
@@ -41,10 +42,10 @@ pub enum Page {
     General,
     Map,
     Dji,
-    /// By its folder
+    /// All of them, by where they are
+    Libraries,
+    /// One of them, by its folder
     Library(PathBuf),
-    /// One that offers no library yet, by its address
-    Server(String),
 }
 
 pub fn open(tabs: &Rc<Tabs>, page: Page) {
@@ -56,13 +57,18 @@ pub fn open(tabs: &Rc<Tabs>, page: Page) {
 
 fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
     let shelf = &tabs.shelf;
-    let (library, waiting) = (shelf.name, shelf.waiting);
+    let waiting = shelf.waiting;
     let pages = Current::new();
     let current = pages.mark().left(px(10.0)).right(px(10.0));
-    let item = move |to: Page, path: &'static str, name: Rc<dyn Fn() -> String>| {
-        let label = name.clone();
+    let item = move |to: Page, path: &'static str, name: &'static str| {
         let of = to.clone();
-        let on = move || page.with(|page| *page == of);
+        let on = move || {
+            page.with(|page| match page {
+                // Out of the list
+                Page::Library(_) => of == Page::Libraries,
+                page => *page == of,
+            })
+        };
         let item = view()
             .flex_row()
             .items_center()
@@ -72,18 +78,17 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
             .gap(px(10.0))
             .rounded(px(6.0))
             .hover(|s| s.bg(look::hover_unless(on.clone())))
-            .label(move || SharedString::from(label()))
+            .label(name)
             .on_click(move || page.set(to.clone()))
             .child(icon(path).size(px(16.0)).text_color(look::ink_2()))
             .child(
-                text(move || SharedString::from(name()))
+                text(name)
                     .flex_1()
                     .font_weight(FontWeight::MEDIUM)
                     .number_of_lines(1u32),
             );
         pages.tab(look::as_tab(item, on.clone()), on)
     };
-    let fixed = |name: &'static str| Rc::new(move || name.to_owned()) as Rc<dyn Fn() -> String>;
     let mut nav = view()
         .role(AccessibilityRole::Tablist)
         .label("Pages")
@@ -103,8 +108,8 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
                 .text_size(px(15.0))
                 .font_weight(FontWeight::SEMIBOLD),
         )
-        .child(item(Page::General, icons::SETTINGS, fixed("General")))
-        .child(item(Page::Map, icons::MAP, fixed("Map")));
+        .child(item(Page::General, icons::SETTINGS, "General"))
+        .child(item(Page::Map, icons::MAP, "Map"));
     #[cfg(not(target_arch = "wasm32"))]
     {
         let waits =
@@ -114,92 +119,19 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
             .rounded(px(3.5))
             .bg(look::WARNING)
             .style_when(move || !waits(), |s| s.hidden());
-        nav = nav.child(item(Page::Dji, icons::KEY, fixed("DJI key")).child(dot));
+        nav = nav.child(item(Page::Dji, icons::KEY, "DJI key").child(dot));
     }
     let _ = waiting;
-    let heading = |name: String| {
-        small(name)
-            .px(px(8.0))
-            .mt(px(16.0))
-            .mb(px(4.0))
-            .font_weight(FontWeight::MEDIUM)
-            .number_of_lines(1u32)
-    };
-    nav = nav.child(heading("Libraries".to_owned()));
-    let names = {
-        let Libraries {
-            places,
-            current,
-            servers,
-            served,
-        } = tabs.libraries;
-        let name = move |path: &Path| {
-            if current.with(|current| current == path) {
-                return library.get();
-            }
-            let place = |places: &Vec<Place>| {
-                let place = places.iter().find(|place| place.path == path)?;
-                Some(place.name.clone())
-            };
-            places.with(place).unwrap_or_else(|| library.get())
-        };
-        let of = tabs.clone();
-        nav = nav.child(dynamic(move || {
-            let all = places.get();
-            let (there, here): (Vec<_>, Vec<_>) =
-                all.into_iter().partition(|place| place.on.is_some());
-            let named = |place: &Place| {
-                let path = place.path.clone();
-                item(
-                    Page::Library(place.path.clone()),
-                    libraries::icon_of(place, false),
-                    Rc::new(move || name(&path)),
-                )
-            };
-            let mut items: Vec<_> = here.iter().map(named).collect();
-            // Those in memory
-            if items.is_empty() && !served {
-                let path = PathBuf::new();
-                let only = Rc::new(move || name(Path::new("")));
-                items.push(item(Page::Library(path), icons::HERE, only));
-            }
-            let mut nav = view().gap(px(2.0)).children(items);
-            for server in servers.get() {
-                let is_there = |place: &&Place| {
-                    let on = place.on.as_ref();
-                    on.is_some_and(|on| on.server == server.address)
-                };
-                let mut theirs: Vec<_> = there.iter().filter(is_there).map(named).collect();
-                if theirs.is_empty() {
-                    let none = Rc::new(|| "No library yet".to_owned());
-                    let page = Page::Server(server.address.clone());
-                    theirs.push(item(page, icons::CLOUD, none));
-                }
-                nav = nav
-                    .child(heading(of.libraries.called(&server.address)))
-                    .children(theirs);
-            }
-            if served {
-                return nav;
-            }
-            let of = of.clone();
-            nav.child(view().mt(px(14.0)).px(px(8.0)).items_start().child(button(
-                "Connect to a server",
-                false,
-                move || servers::ask(&of),
-            )))
-        }));
-        name
-    };
-    let libraries = tabs.libraries;
+    nav = nav.child(item(Page::Libraries, icons::LIBRARY, "Libraries"));
+    let at = tabs.clone();
     let title = move || match page.get() {
         Page::General => "General".to_owned(),
         Page::Map => "Map".to_owned(),
         Page::Dji => "DJI key".to_owned(),
-        Page::Library(path) => names(&path),
-        Page::Server(address) => libraries.called(&address),
+        Page::Libraries => "Libraries".to_owned(),
+        Page::Library(path) => name_at(&at, &path),
     };
-    let (of, dialogs) = (tabs.clone(), tabs.dialogs);
+    let (of, added, dialogs) = (tabs.clone(), tabs.clone(), tabs.dialogs);
     let shown = dynamic(move || {
         let shown = page.get();
         untracked(|| match shown {
@@ -209,8 +141,8 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
             Page::Dji => dji(&of),
             #[cfg(target_arch = "wasm32")]
             Page::Dji => view(),
+            Page::Libraries => all_libraries(&of, page),
             Page::Library(path) => a_library(&of, &path, page),
-            Page::Server(address) => server_pages::empty(&of, &address, page),
         })
     });
     let bar = view()
@@ -220,6 +152,16 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
         .h(px(52.0))
         .pl(px(24.0))
         .pr(px(12.0))
+        .child(when(
+            move || page.with(|page| matches!(page, Page::Library(_))),
+            move || {
+                icon_button(icons::LEFT, "Back to the libraries", move || {
+                    page.set(Page::Libraries);
+                })
+                .ml(px(-10.0))
+                .mr(px(4.0))
+            },
+        ))
         .child(
             text(move || SharedString::from(title()))
                 .flex_1()
@@ -227,6 +169,10 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
                 .font_weight(FontWeight::SEMIBOLD)
                 .number_of_lines(1u32),
         )
+        .child(when(
+            move || page.with(|page| *page == Page::Libraries),
+            move || adds(&added),
+        ))
         .child(icon_button(icons::CLOSE, "Close the settings", move || {
             dialogs.close();
         }));
@@ -256,7 +202,8 @@ pub fn page(groups: impl IntoIterator<Item = View>) -> View {
         .children(groups.into_iter().collect::<Vec<_>>())
 }
 
-pub fn group(name: &'static str, rows: impl IntoIterator<Item = View>) -> View {
+pub fn group(name: impl Into<SharedString>, rows: impl IntoIterator<Item = View>) -> View {
+    let name = name.into();
     let rows = rows
         .into_iter()
         .enumerate()
@@ -827,6 +774,125 @@ fn new_key(shelf: &Rc<crate::shelf::Shelf>) -> View {
         }))
 }
 
+/// Adds a library
+fn adds(tabs: &Rc<Tabs>) -> View {
+    let of = tabs.clone();
+    let place = view().mr(px(6.0));
+    if tabs.libraries.served {
+        return place;
+    }
+    // The browser has no folders: there is one way only
+    if cfg!(target_arch = "wasm32") {
+        return place.child(button("Connect to a server", false, move || {
+            servers::ask(&of);
+        }));
+    }
+    let drawn = view()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .h(px(30.0))
+        .pl(px(10.0))
+        .pr(px(8.0))
+        .bg(look::CONTROL)
+        .child(icon(icons::PLUS).size(px(14.0)))
+        .child(text("Add"))
+        .child(menu::drops());
+    place.child(menu::menu_under(drawn, "Add a library", false, move || {
+        libraries::adding(&of)
+    }))
+}
+
+/// The name of a library: the one shown may have just another
+fn name_at(tabs: &Tabs, path: &Path) -> String {
+    let Libraries {
+        places, current, ..
+    } = tabs.libraries;
+    let known = || {
+        places.with(|places| {
+            let place = places.iter().find(|place| place.path == path)?;
+            Some(place.name.clone())
+        })
+    };
+    match current.with(|current| current == path) {
+        true => tabs.shelf.name.get(),
+        false => known().unwrap_or_else(|| tabs.shelf.name.get()),
+    }
+}
+
+/// The libraries, those of this computer then those of each server
+fn all_libraries(tabs: &Rc<Tabs>, shown: Signal<Page>) -> View {
+    let tabs = tabs.clone();
+    view().child(dynamic(move || {
+        let Libraries {
+            places,
+            servers,
+            served,
+            ..
+        } = tabs.libraries;
+        let line = |place: &Place| a_line(&tabs, place, shown);
+        let (there, here): (Vec<_>, Vec<_>) =
+            (places.get().into_iter()).partition(|place| place.on.is_some());
+        let mut groups = Vec::new();
+        if !served {
+            let mut lines: Vec<_> = here.iter().map(line).collect();
+            // Those in memory
+            if lines.is_empty() {
+                let name = tabs.shelf.name.get();
+                lines.push(line(&Place::new(name, PathBuf::new())));
+            }
+            groups.push(group(libraries::HERE, lines));
+        }
+        for server in servers.get() {
+            let is_there = |place: &&Place| {
+                let on = place.on.as_ref();
+                on.is_some_and(|on| on.server == server.address)
+            };
+            let lines: Vec<_> = there.iter().filter(is_there).map(line).collect();
+            groups.push(server_pages::a_server(&tabs, &server, lines));
+        }
+        page(groups)
+    }))
+}
+
+/// A library of the list, which opens its page
+fn a_line(tabs: &Rc<Tabs>, place: &Place, shown: Signal<Page>) -> View {
+    let (of, named, spoken) = (tabs.clone(), tabs.clone(), tabs.clone());
+    let paths = [(); 4].map(|()| place.path.clone());
+    let [path, name, label, to] = paths;
+    let current = tabs.libraries.current;
+    let is_shown = computed(move || current.with(|current| *current == path));
+    let folder = match place.on {
+        Some(_) => String::new(),
+        None => place.path.display().to_string(),
+    };
+    let stats = tabs.shelf.stats;
+    let says = move || match (is_shown.get(), libraries::trouble(&of)) {
+        (true, Some(trouble)) => trouble.to_owned(),
+        (true, None) => {
+            let flights = stats.with(|stats| stats.total.flights as usize);
+            format!("{}, shown now", count(flights))
+        }
+        (false, _) => folder.clone(),
+    };
+    let mark = icon(libraries::icon_of(place, false))
+        .ml(px(14.0))
+        .size(px(16.0))
+        .text_color(look::ink_2());
+    let row = row(move || SharedString::from(name_at(&named, &name)), says);
+    marked(mark, row)
+        .label(move || SharedString::from(name_at(&spoken, &label)))
+        .cursor_pointer()
+        .hover(|s| s.bg(look::hover()))
+        .on_click(move || shown.set(Page::Library(to.clone())))
+        .child(
+            icon(icons::RIGHT)
+                .mr(px(12.0))
+                .size(px(14.0))
+                .text_color(look::ink_3()),
+        )
+}
+
 /// The flights that go with the page
 fn in_memory(tabs: &Rc<Tabs>) -> View {
     let stats = tabs.shelf.stats;
@@ -848,11 +914,14 @@ fn a_library(tabs: &Rc<Tabs>, path: &Path, page_shown: Signal<Page>) -> View {
         return view().child(dynamic(move || {
             state.get();
             current.get();
-            untracked(|| server_pages::a_library(&tabs, &place, &on, page_shown))
+            untracked(|| server_pages::a_library(&tabs, &place, &on))
         }));
     }
     #[cfg(target_arch = "wasm32")]
-    return in_memory(tabs);
+    {
+        let _ = page_shown;
+        in_memory(tabs)
+    }
     #[cfg(not(target_arch = "wasm32"))]
     a_folder(tabs, place, page_shown)
 }
@@ -1063,7 +1132,7 @@ fn removal(tabs: &Rc<Tabs>, place: &Place, shown: Signal<Page>, is_open: bool) -
                     };
                     let yes = button("Unlink", true, move || {
                         folders::unlink(&of, &path);
-                        shown.set(Page::Library(of.libraries.current.get_untracked()));
+                        shown.set(Page::Libraries);
                     });
                     row(format!("Unlink {name}?"), says).child(no).child(yes)
                 }

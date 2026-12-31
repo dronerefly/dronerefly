@@ -655,7 +655,7 @@ pub fn sign_out(tabs: &Rc<Tabs>, address: &str, remove: bool) {
     tabs.shelf.spawn(async move {
         // Here first, whatever the server says
         if let Err(why) = erase(&address).await {
-            let title = "What was kept on this computer isn't erased";
+            let title = "The local cache isn't erased";
             of.opening.fail((title, why));
         }
         let remote = match known {

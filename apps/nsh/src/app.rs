@@ -2687,6 +2687,12 @@ pub mod tests {
         app.wait_for("Replay a flight").unwrap();
     }
 
+    /// The page of a library, out of the list of them
+    fn library_page(app: &mut Headless, name: &str) {
+        settings_of(app, "Libraries");
+        app.press(&format!("role:dialog >> label:{name}")).unwrap();
+    }
+
     fn settings_of(app: &mut Headless, name: &str) {
         app.press("label:Library").unwrap();
         app.press("label:Settings").unwrap();
@@ -2831,7 +2837,7 @@ pub mod tests {
         app.type_text("id:new-library", "Club").unwrap();
         app.press("label:Create").unwrap();
         app.wait_for("Replay a flight").unwrap();
-        settings_of(&mut app, "Club");
+        library_page(&mut app, "Club");
         app.press("label:Unlink").unwrap();
         app.press("label:Unlink").unwrap();
         app.press("label:Close the settings").unwrap();
@@ -2849,15 +2855,17 @@ pub mod tests {
         let data = tempfile::tempdir().unwrap();
         let mut app = start(Some(data.path()));
         app.wait_for("Replay a flight").unwrap();
-        settings_of(&mut app, "My flights");
+        library_page(&mut app, "My flights");
         app.wait_for("The only library can't be removed").unwrap();
         app.press("label:Close the settings").unwrap();
         new_library(&mut app, "Work");
         add(&mut app, &["v11_spark.txt"]);
         app.wait_for("Flight states").unwrap();
-        settings_of(&mut app, "Work");
+        library_page(&mut app, "Work");
         app.press("label:Unlink").unwrap();
         app.press("label:Unlink").unwrap();
+        // Back to those left
+        app.press("role:dialog >> label:My flights").unwrap();
         app.wait_for("The only library can't be removed").unwrap();
         app.press("label:Close the settings").unwrap();
         // Its flight closed with it
@@ -2868,7 +2876,7 @@ pub mod tests {
         app.wait_for("Flight states").unwrap();
         let folder = data.path().join("libraries/Work");
         assert!(folder.exists());
-        settings_of(&mut app, "Work");
+        library_page(&mut app, "Work");
         app.press("label:Delete").unwrap();
         app.wait_for(
             "Its flight and the log of it are erased from the disk. This can't be undone.",
@@ -2915,7 +2923,7 @@ pub mod tests {
         app.wait_for("Replay a flight").unwrap();
         add(&mut app, &["v11_spark.txt"]);
         app.wait_for("Flight states").unwrap();
-        settings_of(&mut app, "My flights");
+        library_page(&mut app, "My flights");
         app.press("label:Check").unwrap();
         app.wait_for("All the files are there, and whole.").unwrap();
         app.on_open_dialog(vec![disk.path().to_owned()]).unwrap();
@@ -2951,7 +2959,7 @@ pub mod tests {
         for number in 0..3000 {
             std::fs::write(logs.join(format!("{number}.txt")), "log").unwrap();
         }
-        settings_of(&mut app, "My flights");
+        library_page(&mut app, "My flights");
         app.wait_for("label:Save a copy").unwrap();
         app.on_open_dialog(vec![disk.path().to_owned()]).unwrap();
         app.press("label:Save a copy").unwrap();
@@ -2983,7 +2991,7 @@ pub mod tests {
             }
         }
         std::fs::copy(fixture("v8.txt"), logs.join("found.txt")).unwrap();
-        settings_of(&mut app, "My flights");
+        library_page(&mut app, "My flights");
         app.press("label:Check").unwrap();
         app.wait_for("1 file is missing").unwrap();
         app.wait_for("1 file of its folder is no flight of the library.")
@@ -2992,7 +3000,7 @@ pub mod tests {
         app.wait_for("1 flight added").unwrap();
         app.press("label:Close the settings").unwrap();
         add(&mut app, &["v11_spark.txt"]);
-        settings_of(&mut app, "My flights");
+        library_page(&mut app, "My flights");
         app.press("label:Check").unwrap();
         app.wait_for("All the files are there, and whole.").unwrap();
     }
@@ -3036,13 +3044,11 @@ pub mod tests {
         let data = tempfile::tempdir().unwrap();
         let mut app = start(Some(data.path()));
         app.wait_for("My flights").unwrap();
-        app.press("label:Library").unwrap();
-        app.press("label:Settings").unwrap();
-        app.press("label:My flights").unwrap();
+        library_page(&mut app, "My flights");
         app.wait_for("id:library-name").unwrap();
         app.type_text("id:library-name", " too").unwrap();
-        app.press("label:General").unwrap();
-        app.wait_for("label:My flights too").unwrap();
+        app.press("label:Back to the libraries").unwrap();
+        app.wait_for("role:dialog >> label:My flights too").unwrap();
         app.press("label:Close the settings").unwrap();
         app.wait_for("text:My flights too").unwrap();
     }

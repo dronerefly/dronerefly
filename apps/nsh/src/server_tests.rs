@@ -182,10 +182,11 @@ fn signing_out_closes_its_libraries_until_the_next_time() {
     anna.wait_for("label:two").unwrap();
     anna.wait_for("text:Flying club").unwrap();
     anna.press("label:Settings").unwrap();
-    anna.press("role:dialog >> label:one").unwrap();
-    anna.wait_for("text:/, signed in as anna\\.$/").unwrap();
+    anna.press("role:dialog >> label:Libraries").unwrap();
+    anna.wait_for("role:dialog >> label:two").unwrap();
+    anna.wait_for("text:Signed in as anna").unwrap();
     anna.press("role:dialog >> label:Sign out").unwrap();
-    anna.wait_for("text:/, you are signed out\\.$/").unwrap();
+    anna.wait_for("role:dialog >> text:Signed out").unwrap();
     anna.press("label:Close the settings").unwrap();
     anna.wait_for("label:Sign in").unwrap();
     anna.wait_for_gone(&format!("id:tab >> text:{PHANTOM}"), WAIT)
@@ -198,7 +199,7 @@ fn signing_out_closes_its_libraries_until_the_next_time() {
 
     // Then the server goes, and the app is back to its own flights
     anna.press_key("mod+,").unwrap();
-    anna.press("role:dialog >> label:one").unwrap();
+    anna.press("role:dialog >> label:Libraries").unwrap();
     anna.press("role:dialog >> label:Remove").unwrap();
     anna.wait_for("text:Remove this server?").unwrap();
     anna.press("role:dialog >> label:Remove").unwrap();

@@ -23,7 +23,7 @@ use crate::shelf::{State, Wanted};
 
 const NAME: &str = "libraries";
 /// Over the libraries that aren't on a server
-const HERE: &str = if cfg!(target_arch = "wasm32") {
+pub const HERE: &str = if cfg!(target_arch = "wasm32") {
     "This page"
 } else {
     "This computer"
@@ -451,14 +451,24 @@ pub fn rows(tabs: &Rc<Tabs>) -> Vec<Row> {
         rows.push(Row::Heading(tabs.libraries.called(&server.address).into()));
         if there.is_empty() {
             let of = tabs.clone();
-            let page = Page::Server(server.address);
             rows.push(Row::act(icons::CLOUD, "No library yet", "", move || {
-                preferences::open(&of, page.clone());
+                preferences::open(&of, Page::Libraries);
             }));
         }
         rows.extend(there.into_iter().map(row));
     }
     rows.push(Row::Line);
+    match tabs.libraries.served {
+        true => rows.extend(account_rows(tabs)),
+        false => rows.extend(adding(tabs)),
+    }
+    rows.push(Row::Line);
+    rows
+}
+
+/// The ways to have another library
+pub fn adding(tabs: &Rc<Tabs>) -> Vec<Row> {
+    let mut rows = Vec::new();
     #[cfg(not(target_arch = "wasm32"))]
     if own_folder().is_some() {
         let (new, folder) = (tabs.clone(), tabs.clone());
@@ -470,21 +480,15 @@ pub fn rows(tabs: &Rc<Tabs>) -> Vec<Row> {
             Row::Line,
         ]);
     }
-    match tabs.libraries.served {
-        true => rows.extend(account_rows(tabs)),
-        false => {
-            let of = tabs.clone();
-            rows.push(Row::act(
-                icons::CLOUD,
-                "Connect to a server",
-                "",
-                move || {
-                    servers::ask(&of);
-                },
-            ));
-        }
-    }
-    rows.push(Row::Line);
+    let of = tabs.clone();
+    rows.push(Row::act(
+        icons::CLOUD,
+        "Connect to a server",
+        "",
+        move || {
+            servers::ask(&of);
+        },
+    ));
     rows
 }
 

@@ -20,7 +20,7 @@ use crate::list::count;
 use crate::look::{self, SUNKEN, line, small};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::preferences::weight;
-use crate::preferences::{Page, group, page, row};
+use crate::preferences::{group, page, row};
 use crate::servers::{self, OnServer, Server, open_page};
 use crate::shelf::{Change, Clash, State};
 
@@ -207,10 +207,7 @@ pub fn nothing(tabs: &Rc<Tabs>, error: &LibraryError) -> Closed {
 }
 
 /// The settings of a library of a server
-pub fn a_library(tabs: &Rc<Tabs>, place: &Place, on: &OnServer, shown: Signal<Page>) -> View {
-    let Some(server) = untracked(|| tabs.libraries.server(&on.server)) else {
-        return page([]);
-    };
+pub fn a_library(tabs: &Rc<Tabs>, place: &Place, on: &OnServer) -> View {
     let is_current = tabs.libraries.current.get_untracked() == place.path;
     let state = tabs.shelf.state.get_untracked();
     let mut about = Vec::new();
@@ -256,21 +253,7 @@ pub fn a_library(tabs: &Rc<Tabs>, place: &Place, on: &OnServer, shown: Signal<Pa
     // What is kept goes with the page
     #[cfg(not(target_arch = "wasm32"))]
     about.push(kept(&place.path));
-    page(
-        [group("Library", about)]
-            .into_iter()
-            .chain(about_server(tabs, &server, shown)),
-    )
-}
-
-/// The server that gave the page can't be taken off
-fn about_server(
-    tabs: &Rc<Tabs>,
-    server: &Server,
-    shown: Signal<Page>,
-) -> impl Iterator<Item = View> + use<> {
-    let removal = (!tabs.libraries.served).then(|| removal(tabs, server, shown));
-    [a_server(tabs, server)].into_iter().chain(removal)
+    page([group("Library", about)])
 }
 
 /// What is kept of a library on this computer
@@ -289,8 +272,11 @@ fn kept(path: &Path) -> View {
     weigh();
     let says = move || match size.get() {
         None => String::new(),
-        Some(0) => "Nothing for now. Flights are kept again as you open them.".to_owned(),
-        Some(size) => format!("{}, to open it faster and without a network.", weight(size)),
+        Some(0) => "Empty. Flights go in it as you open them.".to_owned(),
+        Some(size) => format!(
+            "{}, to open its flights faster and without a network.",
+            weight(size)
+        ),
     };
     let clear = button("Clear", false, move || {
         let (path, weigh) = (path.clone(), weigh.clone());
@@ -299,91 +285,75 @@ fn kept(path: &Path) -> View {
             weigh();
         }));
     });
-    row("Kept on this computer", says)
-        .child(clear.disabled(move || size.get().is_none_or(|size| size == 0)))
+    row("Local cache", says).child(clear.disabled(move || size.get().is_none_or(|size| size == 0)))
 }
 
-/// Who is signed in to a server, and their page there
-fn a_server(tabs: &Rc<Tabs>, server: &Server) -> View {
-    let state = tabs.shelf.state;
+/// A server: its libraries, then who is signed in to it
+pub fn a_server(tabs: &Rc<Tabs>, server: &Server, mut lines: Vec<View>) -> View {
+    let title = tabs.libraries.called(&server.address);
+    if lines.is_empty() {
+        let host = title.clone();
+        let says = move || {
+            format!(
+                "Someone who manages {host} can let you in one. It then shows up here by itself."
+            )
+        };
+        let make = server.manage.clone();
+        let make = make.map(|to| link("Make one there", move || open_page(&to)));
+        lines.push(row("No library is shared with you yet", says).children(make));
+    }
+    lines.push(account(tabs, server));
+    group(title, lines)
+}
+
+/// Who is signed in to a server, their page there, and the way out
+fn account(tabs: &Rc<Tabs>, server: &Server) -> View {
+    let (state, sure) = (tabs.shelf.state, signal(false));
     let (tabs, server) = (tabs.clone(), server.clone());
-    group(
-        "Server",
-        [view().child(dynamic(move || {
-            // By the user, or by the server
-            let now = tabs.libraries.server(&server.address);
-            let is_shown = untracked(|| tabs.libraries.shown_on())
-                .is_some_and(|on| on.server == server.address);
-            let is_closed = matches!(state.get(), State::Closed(LibraryError::SignedOut));
-            let out = now.is_some_and(|now| now.is_out) || is_shown && is_closed;
-            let (of, address) = (tabs.clone(), server.address.clone());
-            let title = tabs.libraries.called(&address);
-            if out {
-                let host = server.host.clone();
-                let says = move || format!("{host}, you are signed out.");
-                let sign_in = button("Sign in", true, move || servers::sign_in(&of, &address));
-                return row(title, says).child(sign_in);
-            }
-            let (account, host) = (server.account.clone(), server.host.clone());
-            let says = move || match &account {
-                Some(name) => format!("{host}, signed in as {name}."),
-                None => host.clone(),
-            };
-            let page = server.page.clone();
-            let page = page.map(|to| button("Your account", false, move || open_page(&to)));
-            let out = button("Sign out", false, move || {
-                servers::sign_out(&of, &address, false);
-            });
-            row(title, says).children(page).child(out)
-        }))],
-    )
-}
-
-/// A server that offers no library yet
-pub fn empty(tabs: &Rc<Tabs>, address: &str, shown: Signal<Page>) -> View {
-    let Some(server) = untracked(|| tabs.libraries.server(address)) else {
-        return page([]);
-    };
-    let host = untracked(|| tabs.libraries.called(address));
-    let says = move || {
-        format!("Someone who manages {host} can let you in one. It then shows up here by itself.")
-    };
-    let none = row("No library is shared with you yet", says);
-    let manage = server.manage.clone();
-    let none =
-        none.children(manage.map(|to| button("Make one there", false, move || open_page(&to))));
-    page(
-        [group("Libraries", [none])]
-            .into_iter()
-            .chain(about_server(tabs, &server, shown)),
-    )
-}
-
-fn removal(tabs: &Rc<Tabs>, server: &Server, shown: Signal<Page>) -> View {
-    let sure = signal(false);
-    let (tabs, server) = (tabs.clone(), server.clone());
-    group(
-        "Remove",
-        [view().child(dynamic(move || {
-            if !sure.get() {
-                let says = || "Its libraries leave the list. They stay on the server.".to_owned();
-                return row("Remove the server", says)
-                    .child(button("Remove", false, move || sure.set(true)));
-            }
-            let (of, address) = (tabs.clone(), server.address.clone());
+    let beside = || view().flex_row().gap(px(8.0));
+    view().child(dynamic(move || {
+        let (of, address) = (tabs.clone(), server.address.clone());
+        if sure.get() {
             let says = || {
                 "You are signed out and its libraries leave the list. They stay on the server."
                     .to_owned()
             };
             let yes = button("Remove", true, move || {
                 servers::sign_out(&of, &address, true);
-                shown.set(Page::Library(of.libraries.current.get_untracked()));
             });
-            row("Remove this server?", says)
-                .child(button("Cancel", false, move || sure.set(false)))
-                .child(yes)
-        }))],
-    )
+            return row("Remove this server?", says).child(
+                beside()
+                    .child(button("Cancel", false, move || sure.set(false)))
+                    .child(yes),
+            );
+        }
+        // The one that gave the page can't be taken off
+        let remove =
+            (!tabs.libraries.served).then(|| button("Remove", false, move || sure.set(true)));
+        // By the user, or by the server
+        let now = tabs.libraries.server(&address);
+        let is_shown = tabs
+            .libraries
+            .shown_on()
+            .is_some_and(|on| on.server == address);
+        let is_closed = matches!(state.get(), State::Closed(LibraryError::SignedOut));
+        let host = server.host.clone();
+        if now.is_some_and(|now| now.is_out) || is_shown && is_closed {
+            let sign_in = button("Sign in", true, move || servers::sign_in(&of, &address));
+            return row("Signed out", move || host.clone())
+                .child(beside().children(remove).child(sign_in));
+        }
+        let name = match &server.account {
+            Some(name) => format!("Signed in as {name}"),
+            None => "Signed in".to_owned(),
+        };
+        let page = server.page.clone();
+        let page = page.map(|to| link("Your account", move || open_page(&to)));
+        let out = button("Sign out", false, move || {
+            servers::sign_out(&of, &address, false);
+        });
+        row(name, move || host.clone()).child(beside().children(page).child(out).children(remove))
+    }))
 }
 
 /// Asks which note stays, once two were written at the same time
