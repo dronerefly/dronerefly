@@ -72,7 +72,7 @@ pub struct Opened {
     pub title: Signal<SharedString>,
     pub player: Rc<Player>,
     map: Rc<Map>,
-    /// Its views are those of its kind
+    /// The views ready are those of its kind
     kind: LogKind,
     ready: Rc<Vec<Ready>>,
     /// Those ready, then the user's own
@@ -117,12 +117,10 @@ impl Opened {
         });
         let kind = LogKind::of(&flight.meta);
         let ready = Rc::new(ready(flight));
-        let (all, of) = (settings().views, ready.clone());
+        let (all, own, of) = (settings().views, settings().own_views, ready.clone());
         let views = computed(move || {
-            all.with(|all| match all.get(&kind) {
-                Some(arranged) => views_of(&of, arranged),
-                None => views_of(&of, &Arranged::default()),
-            })
+            let arranged = all.with(|all| all.get(&kind).cloned().unwrap_or_default());
+            own.with(|own| views_of(&of, &arranged, own))
         });
         let first = views.with_untracked(|views| {
             let mapped = views.iter().find(|view| view.has_map());
@@ -252,18 +250,18 @@ impl Opened {
         if layout == shown.layout {
             return;
         }
-        self.arrange(|arranged| match shown.id {
+        match shown.id {
             Which::Ready(name) => {
                 if let Some(ready) = self.ready.iter().find(|ready| ready.name == name) {
-                    arranged.arrange(ready, layout);
+                    self.arrange(|arranged| arranged.arrange(ready, layout));
                 }
             }
-            Which::Own(id) => {
-                if let Some(own) = arranged.own.iter_mut().find(|own| own.id == id) {
+            Which::Own(id) => settings().own_views.update(|all| {
+                if let Some(own) = all.iter_mut().find(|own| own.id == id) {
                     own.layout = layout;
                 }
-            }
-        });
+            }),
+        }
     }
 
     /// Puts the panels of a view ready back where they were
@@ -280,23 +278,20 @@ impl Opened {
             let names: Vec<&str> = views.iter().map(|view| view.name.as_str()).collect();
             apart(name, &names)
         });
-        let id = settings().views.with_untracked(|all| {
-            let own = all.values().flat_map(|arranged| &arranged.own);
-            own.map(|own| own.id + 1).max().unwrap_or(0)
-        });
+        let own = settings().own_views;
+        let id = own.with_untracked(|all| all.iter().map(|own| own.id + 1).max().unwrap_or(0));
         let which = Which::Own(id);
         if let Some(like) = like {
             Displayed::copy(&like.key(), &which.key());
         }
-        self.arrange(|arranged| arranged.own.push(Own { id, name, layout }));
+        own.update(|all| all.push(Own { id, name, layout }));
         self.pick(which);
         self.renaming.set(Some(which));
     }
 
     fn rename(&self, id: Which, name: String) {
-        self.arrange(|arranged| {
-            let own = arranged.own.iter_mut();
-            if let Some(own) = own.into_iter().find(|own| Which::Own(own.id) == id) {
+        settings().own_views.update(|all| {
+            if let Some(own) = all.iter_mut().find(|own| Which::Own(own.id) == id) {
                 own.name = name;
             }
         });
@@ -310,9 +305,9 @@ impl Opened {
             Some(views.get(at.checked_sub(1)?)?.id)
         });
         let mut taken = None;
-        self.arrange(|arranged| {
-            if let Some(at) = arranged.own.iter().position(|own| own.id == id) {
-                taken = Some((at, arranged.own.remove(at)));
+        settings().own_views.update(|all| {
+            if let Some(at) = all.iter().position(|own| own.id == id) {
+                taken = Some((at, all.remove(at)));
             }
         });
         let (at, own) = taken?;
@@ -324,10 +319,8 @@ impl Opened {
             self.pick(beside);
         }
         let (name, tab) = (own.name.clone(), Rc::downgrade(self));
-        let kind = self.kind;
         let back = move || {
-            settings().views.update(|all| {
-                let all = &mut all.entry(kind).or_default().own;
+            settings().own_views.update(|all| {
                 if all.iter().all(|other| other.id != id) {
                     all.insert(at.min(all.len()), own.clone());
                 }
@@ -343,6 +336,12 @@ impl Opened {
             }
         };
         Some((name, Rc::new(back)))
+    }
+
+    /// Whether the flight has nothing for any of the panels of a view, which has some
+    fn lacks(&self, layout: &Node) -> bool {
+        let panels = layout.panels();
+        !panels.is_empty() && !panels.iter().any(|panel| self.panels.contains(panel))
     }
 
     fn analyser(&self, slot: Slot) -> Option<&Rc<Analyser>> {
@@ -361,7 +360,7 @@ impl Opened {
 }
 
 /// The views of a flight that has these ready
-fn views_of(ready: &[Ready], arranged: &Arranged) -> Vec<Kept> {
+fn views_of(ready: &[Ready], arranged: &Arranged, own: &[Own]) -> Vec<Kept> {
     let ready = ready.iter().map(|ready| {
         let layout = arranged.layout(ready);
         Kept {
@@ -372,7 +371,7 @@ fn views_of(ready: &[Ready], arranged: &Arranged) -> Vec<Kept> {
             layout,
         }
     });
-    let own = arranged.own.iter().map(|own| Kept {
+    let own = own.iter().map(|own| Kept {
         id: Which::Own(own.id),
         name: own.name.clone(),
         icon: icons::VIEW,
@@ -407,7 +406,7 @@ pub fn flight(tab: &Rc<Opened>, dialogs: Dialogs, written: Written, say: Say) ->
 }
 
 fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
-    let (all, of, moved) = (tab.views, tab.clone(), tab.clone());
+    let (all, of) = (tab.views, tab.clone());
     let own = move |own: bool| {
         let some = |all: &Vec<Kept>| {
             all.iter()
@@ -420,9 +419,9 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
     let order = Reorder::new(
         move || untracked(|| own(true).iter().map(|view| view.id).collect()),
         move |which, before| {
-            moved.arrange(|arranged| {
+            settings().own_views.update(|all| {
                 let id = |own: &Own| Which::Own(own.id);
-                reorder::take(&mut arranged.own, id, &which, before.as_ref());
+                reorder::take(all, id, &which, before.as_ref());
             });
         },
     );
@@ -487,7 +486,10 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
                     .into_element(),
             }));
         let (acted, say) = (acted.clone(), say.clone());
-        let drawn = look::as_tab(drawn, move || shown.get() == Some(id));
+        let lacking = acted.clone();
+        let lacks = move || kept.with(|kept| lacking.lacks(&kept.layout));
+        let drawn = look::as_tab(drawn, move || shown.get() == Some(id))
+            .style_when(lacks, |s| s.opacity(0.42));
         let menu = menu_on(drawn, signal(false), ask, move || {
             view_rows(&acted, dialogs, &say)
         });
@@ -733,12 +735,15 @@ fn panels(tab: &Rc<Opened>, dialogs: Dialogs, written: Written, say: Say) -> Vie
     let nothing = computed(move || {
         let shown = of.shown()?;
         let panels = shown.layout.panels();
-        let says = match panels.iter().any(|panel| of.panels.contains(panel)) {
-            true => None,
-            false if panels.is_empty() => Some("This view is empty."),
-            false => Some("None of these panels has data in this flight."),
+        let says = match of.lacks(&shown.layout) {
+            false if panels.is_empty() => ("This view is empty.", String::new()),
+            false => return None,
+            true => {
+                let names: Vec<_> = panels.iter().map(|panel| panel.title()).collect();
+                ("This flight has no data for this view.", names.join(", "))
+            }
         };
-        says.map(|says| (says, shown.id.is_own()))
+        Some((says, shown.id.is_own()))
     });
     view()
         .flex_1()
@@ -759,7 +764,7 @@ fn panels(tab: &Rc<Opened>, dialogs: Dialogs, written: Written, say: Say) -> Vie
         .child(dynamic(move || {
             let adding = adding.clone();
             let add = button("Add a panel", true, move || add_panel(&adding, dialogs));
-            nothing.get().map(|(says, own)| {
+            nothing.get().map(|((says, names), own)| {
                 view()
                     .absolute()
                     .inset_0()
@@ -767,6 +772,10 @@ fn panels(tab: &Rc<Opened>, dialogs: Dialogs, written: Written, say: Say) -> Vie
                     .justify_center()
                     .gap(px(12.0))
                     .child(text(says).text_color(look::ink_2()))
+                    .when(!names.is_empty(), |v| {
+                        let names = look::small(names).number_of_lines(3u32);
+                        v.child(names.max_w(px(460.0)).text_center())
+                    })
                     .when(own, |v| v.child(add))
             })
         }))

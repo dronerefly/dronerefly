@@ -1,5 +1,5 @@
-//! The views of a flight: those ready, each a question about it, then the user's own. Each kind of
-//! flight has a set of its own, the same for all its flights.
+//! The views of a flight: those ready, each a question about it, then the user's own. Those ready
+//! are of its kind, the user's own are the same for every flight.
 
 use std::collections::BTreeMap;
 
@@ -42,13 +42,15 @@ pub struct Own {
     pub layout: Node,
 }
 
-/// What the user made of the views of a kind of flight
+/// What the user made of the views ready of a kind of flight
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Arranged {
     /// The views ready whose panels were pulled or moved, by name
     ready: BTreeMap<String, Node>,
-    pub own: Vec<Own>,
+    /// The user's own, once kept for each kind of flight
+    #[serde(skip_serializing)]
+    own: Vec<Own>,
 }
 
 impl Arranged {
@@ -75,6 +77,14 @@ impl Arranged {
 }
 
 pub type Arrangements = BTreeMap<LogKind, Arranged>;
+
+/// Takes the views of the user's own out of the kinds of flight they were kept for
+pub fn gather(all: &mut Arrangements) -> Vec<Own> {
+    let own = all
+        .values_mut()
+        .flat_map(|kind| std::mem::take(&mut kind.own));
+    own.collect()
+}
 
 #[derive(Clone, PartialEq)]
 pub struct Ready {
@@ -361,6 +371,19 @@ mod tests {
 
         arranged.arrange(&view, view.layout.clone());
         assert!(arranged == Arranged::default());
+    }
+
+    #[test]
+    fn the_views_of_ones_own_once_kept_by_kind_are_gathered() {
+        let own = |id: u32| {
+            let layout = serde_json::to_value(row(1.0, [leaf(Map, 1.0)])).unwrap();
+            serde_json::json!({ "own": [{ "id": id, "name": format!("Mine {id}"), "layout": layout }] })
+        };
+        let kept = serde_json::json!({ "fpv": own(1), "camera_drone": own(0) });
+        let mut all: Arrangements = serde_json::from_value(kept).unwrap();
+        let ids: Vec<u32> = gather(&mut all).iter().map(|own| own.id).collect();
+        assert_eq!(ids, [0, 1]);
+        assert!(gather(&mut all).is_empty());
     }
 
     #[test]

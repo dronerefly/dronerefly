@@ -1487,6 +1487,24 @@ pub mod tests {
     }
 
     #[test]
+    fn a_view_of_ones_own_is_on_every_flight() {
+        let mut app = open();
+        app.press("label:New view").unwrap();
+        app.type_text("id:in-place", "Mine").unwrap();
+        app.press_key("enter").unwrap();
+        app.press("label:Add a panel").unwrap();
+        app.press("label:Gimbal").unwrap();
+        app.wait_for_gone("This view is empty.", WAIT).unwrap();
+        // One that knows nothing of the gimbal
+        add(&mut app, &["v11_mavic2.txt"]);
+        app.wait_for("id:tab >> nth=1 >> text:v11_mavic2").unwrap();
+        app.press("label:Mine").unwrap();
+        app.wait_for("This flight has no data for this view.")
+            .unwrap();
+        app.wait_for("text:Gimbal").unwrap();
+    }
+
+    #[test]
     fn a_flight_dragged_by_its_tab_changes_place() {
         let mut app = open();
         add(&mut app, &["v11_spark.txt"]);

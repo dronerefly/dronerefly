@@ -17,7 +17,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::map::Display;
 use crate::profile::{Profiles, Strips};
 use crate::slide::WIDTH;
-use crate::views::Arrangements;
+use crate::views::{Arrangements, Own, gather};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListWidth(pub u16);
@@ -134,6 +134,8 @@ struct Kept {
     #[serde(deserialize_with = "read_or_none")]
     views: Arrangements,
     #[serde(deserialize_with = "read_or_none")]
+    own_views: Vec<Own>,
+    #[serde(deserialize_with = "read_or_none")]
     profiles: Profiles,
     strips: Strips,
     timeline: Timeline,
@@ -165,8 +167,10 @@ pub struct Settings {
     pub map: Signal<MapLook>,
     /// What the map of each view shows, once it was changed
     pub displays: Signal<BTreeMap<String, Display>>,
-    /// What the user made of the views
+    /// What the user made of the views ready
     pub views: Signal<Arrangements>,
+    /// The user's own views, of every flight
+    pub own_views: Signal<Vec<Own>>,
     /// The graph of the timeline
     pub profiles: Signal<Profiles>,
     /// The state over it
@@ -197,6 +201,7 @@ impl Default for Settings {
             map: signal(kept.map),
             displays: signal(kept.displays),
             views: signal(kept.views),
+            own_views: signal(kept.own_views),
             profiles: signal(kept.profiles),
             strips: signal(kept.strips),
             timeline: signal(kept.timeline),
@@ -213,7 +218,9 @@ impl Default for Settings {
 impl Kept {
     fn read() -> Kept {
         let read = |json: String| serde_json::from_str(&json).ok();
-        Storage::get_item(NAME).and_then(read).unwrap_or_default()
+        let mut kept: Kept = Storage::get_item(NAME).and_then(read).unwrap_or_default();
+        kept.own_views.extend(gather(&mut kept.views));
+        kept
     }
 }
 
@@ -239,6 +246,7 @@ pub fn keep() {
         map,
         displays,
         views,
+        own_views,
         profiles,
         strips,
         timeline,
@@ -266,6 +274,7 @@ pub fn keep() {
             map: map.get(),
             displays: displays.get(),
             views: views.get(),
+            own_views: own_views.get(),
             profiles: profiles.get(),
             strips: strips.get(),
             timeline: timeline.get(),
