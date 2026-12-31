@@ -91,6 +91,13 @@ const CELLS: f64 = 1024.0;
 const LIFT: f32 = 1.2;
 /// The brightest value of the shade of a tree, dark whatever its color
 const DARK: f32 = 72.0;
+/// How much of what is brighter than that a wood without leaves loses: its trees are darker than
+/// the ground seen between them
+const PALE: f32 = 0.6;
+/// How much a tree on bare earth looks like the leaves farther around it
+const ALIKE: f32 = 0.7;
+/// The meters of a cell of the leaves around the trees: they are looked for in two each way
+const AROUND: f64 = 30.0;
 const METERS_PER_DEGREE: f64 = 111_320.0;
 
 /// A number from 0 to 1 that looks drawn at random, always the same for the same tree
@@ -414,30 +421,110 @@ fn mean(colors: &[[u8; 3]]) -> Option<[f32; 3]> {
         .then(|| [0, 1, 2].map(|k| colors.iter().map(|c| f32::from(c[k])).sum::<f32>() / count))
 }
 
-/// The color of a tree from the imagery, where it may be one of leaves: dark, or in a wood not
-/// brown nor pale, as where it was cut, and in a street green or yellow, not gray nor blue, as a
-/// road, a roof or a car seen where a tree is told to be
-fn leaves(tree: &Tree) -> Option<[u8; 3]> {
+/// How much the color of a tree from the imagery may be one of leaves, from 0 to 1: dark, or in a
+/// wood not brown nor pale, as where it was cut, and in a street green or yellow, not gray nor
+/// blue, as a road, a roof or a car seen where a tree is told to be. Little by little in a wood,
+/// where a tree unlike the next would show.
+fn leafy(tree: &Tree) -> f32 {
     let [red, green, blue, known] = tree.color;
     let [r, g, b] = [red, green, blue].map(f32::from);
-    let sown = tree.rank > 0.0;
-    let leafy = r.max(g).max(b) < DARK
-        || g < 190.0
-            && if sown {
-                g >= r
-            } else {
-                g > b * 1.08 && g > r * 0.92
-            };
-    (known > 0 && leafy).then_some([red, green, blue])
+    let brightest = r.max(g).max(b);
+    if known == 0 {
+        0.0
+    } else if tree.rank > 0.0 {
+        let dark = 1.0 - smoothstep(DARK - 12.0, DARK + 12.0, brightest);
+        // The greener, the lighter it may be: pale and gray, it is earth between the trees
+        let pale = smoothstep(95.0, 145.0, g - 2.0 * (g - r).max(0.0));
+        let green = smoothstep(-14.0, 2.0, g - r) * (1.0 - pale);
+        dark.max(green)
+    } else {
+        let green = g < 190.0 && g > b * 1.08 && g > r * 0.92;
+        f32::from(u8::from(brightest < DARK || green))
+    }
 }
 
-/// The mean color of the leaves of some trees; none where few of them have one of leaves
-fn foliage<'a>(trees: impl Iterator<Item = &'a Tree>) -> Option<[f32; 3]> {
-    let seen: Vec<Option<[u8; 3]>> = trees.map(leaves).collect();
-    let leafy: Vec<[u8; 3]> = seen.iter().copied().flatten().collect();
-    (leafy.len() * 4 >= seen.len())
-        .then(|| mean(&leafy))
-        .flatten()
+/// The leaves around each place of a tile, in cells: the sum of their colors, by how much each is
+/// one, the sum of that, and how many trees there are
+struct Foliage {
+    side: usize,
+    cells: Vec<[f32; 5]>,
+}
+
+impl Foliage {
+    /// In cells as wide as those meters, about
+    fn new(id: TileId, trees: &[([f32; 2], Tree)], cell: f64) -> Foliage {
+        let side = (width(id) / cell).ceil().clamp(1.0, 256.0) as usize;
+        let mut cells = vec![[0.0; 5]; side * side];
+        for (at, tree) in trees {
+            let [x, y] = at.map(|v| ((v * side as f32) as usize).min(side - 1));
+            let leafy = leafy(tree);
+            let [r, g, b, _] = tree.color.map(|v| f32::from(v) * leafy);
+            add(&mut cells[y * side + x], [r, g, b, leafy, 1.0], 1.0);
+        }
+        // Spread over the cells around, along one side then the other
+        for step in [1, side] {
+            let mut spread = vec![[0.0; 5]; cells.len()];
+            for (at, sum) in spread.iter_mut().enumerate() {
+                let along = (at / step % side) as i32;
+                for (k, part) in (-2..=2).zip([1.0, 4.0, 6.0, 4.0, 1.0]) {
+                    if (0..side as i32).contains(&(along + k)) {
+                        let from = at as i32 + k * step as i32;
+                        add(sum, cells[from as usize], part / 16.0);
+                    }
+                }
+            }
+            cells = spread;
+        }
+        Foliage { side, cells }
+    }
+
+    /// The mean color of the leaves around a place, and their share of the trees
+    fn around(&self, at: [f32; 2]) -> Option<([f32; 3], f32)> {
+        let last = self.side - 1;
+        let [(x, right), (y, down)] = at.map(|v| {
+            let v = (v * self.side as f32 - 0.5).clamp(0.0, last as f32);
+            (v as usize, v.fract())
+        });
+        let mut sum = [0.0; 5];
+        for (y, part) in [(y, 1.0 - down), ((y + 1).min(last), down)] {
+            add(
+                &mut sum,
+                self.cells[y * self.side + x],
+                part * (1.0 - right),
+            );
+            add(
+                &mut sum,
+                self.cells[y * self.side + (x + 1).min(last)],
+                part * right,
+            );
+        }
+        shared(sum)
+    }
+
+    /// Those of the whole tile
+    fn whole(&self) -> Option<([f32; 3], f32)> {
+        let mut sum = [0.0; 5];
+        self.cells.iter().for_each(|&cell| add(&mut sum, cell, 1.0));
+        shared(sum)
+    }
+}
+
+fn add(sum: &mut [f32; 5], more: [f32; 5], part: f32) {
+    (sum.iter_mut().zip(more)).for_each(|(sum, more)| *sum += more * part);
+}
+
+fn shared([r, g, b, leafy, trees]: [f32; 5]) -> Option<([f32; 3], f32)> {
+    (leafy > 0.01).then(|| ([r, g, b].map(|v| v / leafy), leafy / trees))
+}
+
+/// From 0 up to `low` to 1 from `high` on
+fn smoothstep(low: f32, high: f32, v: f32) -> f32 {
+    let t = ((v - low) / (high - low)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn mixed(from: [f32; 3], to: [f32; 3], share: f32) -> [f32; 3] {
+    [0, 1, 2].map(|k: usize| from[k] + (to[k] - from[k]) * share)
 }
 
 /// A color a little lighter or darker, yellower or bluer, by the tree's own number: as it is in
@@ -448,32 +535,53 @@ fn varied(color: [f32; 3], own: f32) -> [f32; 3] {
     [0, 1, 2].map(|k: usize| color[k] * light * (warm[k] + (cool[k] - warm[k]) * own))
 }
 
-/// Brings the colors of the trees of a tile together, by grove: each halfway to the mean of the
-/// leaves around, those that don't look like leaves at it. As much lighter as the light of the
-/// scene and its shadows darken them. Where the whole tile has few leaves, a wood in winter, as
-/// it is seen; in its streets, unknown.
-fn settle(groves: &mut [Vec<Tree>]) {
-    let tile = foliage(groves.iter().flatten());
-    for grove in groves {
-        let around = foliage(grove.iter()).or(tile);
-        for tree in grove {
-            let [r, g, b, known] = tree.color;
-            let own = [r, g, b].map(f32::from);
-            let color = match around {
-                Some(mean) => leaves(tree).map_or(mean, |own| {
-                    [0, 1, 2].map(|k| (f32::from(own[k]) + mean[k]) / 2.0)
-                }),
-                None if known > 0 && tree.rank > 0.0 => own,
-                None => {
-                    tree.color = [0; 4];
-                    continue;
-                }
+/// Brings the colors of the trees of a tile together: each halfway to the mean of the leaves
+/// around, those that don't look like leaves at it. As much lighter as the light of the scene and
+/// its shadows darken them. A wood with few leaves around, in winter, is as it is seen, not as
+/// pale as its ground; a tree of the streets takes those of the whole tile, or is unknown. All
+/// of it little by little from a place to the next, for no line to show between them.
+fn settle(id: TileId, trees: &mut [([f32; 2], Tree)]) {
+    let foliage = Foliage::new(id, trees, AROUND);
+    let farther = Foliage::new(id, trees, 2.0 * AROUND);
+    let enough = |share: f32| smoothstep(0.02, 0.3, share);
+    let tile = foliage.whole().filter(|(_, share)| *share >= 0.25);
+    for (at, tree) in trees {
+        let leafy = leafy(tree);
+        let [r, g, b, known] = tree.color;
+        let own = [r, g, b].map(f32::from);
+        let around = foliage.around(*at);
+        let color = if tree.rank > 0.0 && known > 0 {
+            let brightest = own.into_iter().fold(1.0, f32::max);
+            let over = (brightest - DARK).max(0.0) * (1.0 - leafy);
+            let dimmed = own.map(|v| v * (1.0 - PALE * over / brightest));
+            // Nor as red as the earth
+            let [red, green, blue] = dimmed;
+            let seen = mixed([red.min(green * 1.04), green, blue], dimmed, leafy);
+            // Among trees with leaves, more like them than like the earth under it
+            let seen = farther.around(*at).map_or(seen, |(mean, share)| {
+                mixed(seen, mean, enough(share) * ALIKE * (1.0 - leafy))
+            });
+            around.map_or(seen, |(mean, share)| {
+                mixed(seen, mean, enough(share) * (1.0 - 0.5 * leafy))
+            })
+        } else {
+            let mean = match (around, tile) {
+                (Some((mean, share)), Some((tile, _))) => Some(mixed(tile, mean, enough(share))),
+                (around, tile) => around
+                    .filter(|(_, share)| *share >= 0.25)
+                    .or(tile)
+                    .map(|of| of.0),
             };
-            // Needles are darker than the leaves around them
-            let lift = LIFT * (1.0 - 0.2 * tree.needles);
-            let [r, g, b] = varied(color, tree.own).map(|v| (v * lift).min(255.0) as u8);
-            tree.color = [r, g, b, 255];
-        }
+            let Some(mean) = mean else {
+                tree.color = [0; 4];
+                continue;
+            };
+            mixed(mean, own, 0.5 * leafy)
+        };
+        // Needles are darker than the leaves around them
+        let lift = LIFT * (1.0 - 0.2 * tree.needles);
+        let [r, g, b] = varied(color, tree.own).map(|v| (v * lift).min(255.0) as u8);
+        tree.color = [r, g, b, 255];
     }
 }
 
@@ -489,7 +597,7 @@ impl Trees {
     ) -> Trees {
         let n = f64::from(1u32 << id.z);
         let side = (width(id) / GROVE).round().clamp(1.0, 16.0) as usize;
-        let mut groves: Vec<Vec<Tree>> = vec![Vec::new(); side * side];
+        let mut grown: Vec<([f32; 2], Tree)> = Vec::with_capacity(places.len());
         for (&place, crowded) in places.iter().zip(crowding(id, places)) {
             let Place {
                 at,
@@ -518,8 +626,7 @@ impl Trees {
                 );
                 (round, radius)
             };
-            let grove = at.map(|v| ((v * side as f32) as usize).min(side - 1));
-            groves[grove[1] * side + grove[0]].push(Tree {
+            let tree = Tree {
                 foot: [east as f32, north as f32, height_at(lat, lon)],
                 height,
                 radius,
@@ -531,9 +638,15 @@ impl Trees {
                 },
                 color: seen_color(color_at, (lat, lon), radius),
                 needles: f32::from(u8::from(needles)),
-            });
+            };
+            grown.push((at, tree));
         }
-        settle(&mut groves);
+        settle(id, &mut grown);
+        let mut groves: Vec<Vec<Tree>> = vec![Vec::new(); side * side];
+        for (at, tree) in grown {
+            let grove = at.map(|v| ((v * side as f32) as usize).min(side - 1));
+            groves[grove[1] * side + grove[0]].push(tree);
+        }
         let mut trees = Trees::default();
         for mut grove in groves {
             if grove.is_empty() {
@@ -913,14 +1026,58 @@ mod tests {
         // Those on the roads as the leaves around, the one far from them as those of the tile
         assert_eq!(trees.list.len(), 4);
         for tree in &trees.list {
-            assert!(
-                tree.color[3] > 0 && leaves(tree).is_some(),
-                "{:?}",
-                tree.color
-            );
+            assert!(tree.color[3] > 0 && leafy(tree) > 0.0, "{:?}", tree.color);
         }
         // Alike, not the same
         assert!(trees.list[0].color != trees.list[1].color);
+    }
+
+    #[test]
+    fn no_line_shows_in_a_wood_that_gets_brown_little_by_little() {
+        let places = places::<MapboxStreets>(TILE, &tile(&[], true));
+        // From green in the west to a pale brown in the east
+        let west = f64::from(TILE.x) / 16384.0 * 360.0 - 180.0;
+        let color = |_: f64, lon: f64| {
+            let share = ((lon - west) / 360.0 * 16384.0) as f32;
+            Some(mixed([60.0, 85.0, 45.0], [170.0, 145.0, 110.0], share).map(|v| v as u8))
+        };
+        let trees = Trees::new(TILE, &origin(), &places, &|_, _| 0.0, &color);
+        let wide = width(TILE) as f32;
+        // The mean green of each band from the west, a hundredth of the tile wide
+        let mut bands = [(0.0, 0.0); 100];
+        for tree in &trees.list {
+            let band = ((tree.foot[0] / wide + 0.5) * 100.0).clamp(0.0, 99.0) as usize;
+            bands[band].0 += f32::from(tree.color[1]);
+            bands[band].1 += 1.0;
+        }
+        let greens = bands.map(|(sum, count)| sum / count);
+        for (at, pair) in greens.windows(2).enumerate() {
+            assert!((pair[1] - pair[0]).abs() < 6.0, "{pair:?} at {at}");
+        }
+    }
+
+    #[test]
+    fn trees_on_a_strip_of_bare_earth_look_like_those_beside_it() {
+        let places = places::<MapboxStreets>(TILE, &tile(&[], true));
+        let west = f64::from(TILE.x) / 16384.0 * 360.0 - 180.0;
+        let wide = width(TILE) as f32;
+        // 25 meters of pale earth from north to south, in the middle of a dark wood
+        let color = |_: f64, lon: f64| {
+            let east = ((lon - west) / 360.0 * 16384.0 - 0.5) as f32 * wide;
+            Some(match east.abs() < 12.5 {
+                true => [165, 150, 135],
+                false => [45, 60, 40],
+            })
+        };
+        let trees = Trees::new(TILE, &origin(), &places, &|_, _| 0.0, &color);
+        let green = |from: f32, to: f32| {
+            let there = |tree: &&Tree| (from..to).contains(&tree.foot[0].abs());
+            let greens = trees.list.iter().filter(there);
+            let greens: Vec<f32> = greens.map(|tree| f32::from(tree.color[1])).collect();
+            greens.iter().sum::<f32>() / greens.len() as f32
+        };
+        let (on, beside) = (green(0.0, 10.0), green(30.0, 80.0));
+        assert!(on < beside * 1.2, "{on} by {beside}");
     }
 
     #[test]
