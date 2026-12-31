@@ -81,7 +81,7 @@ impl Analyser {
         if kind == Kind::Density {
             rows.push(Row::Lead(segments(self.segment)));
         }
-        if let Some(back) = maps::first_colors(self) {
+        if let Some(back) = maps::first_colors(self, player) {
             rows.push(Row::act(icons::RESET, "First colors", "", back));
         }
         if !kind.has_curves() {

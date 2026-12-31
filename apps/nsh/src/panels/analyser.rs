@@ -27,9 +27,6 @@ use crate::menu::{Row, menu};
 use crate::player::Player;
 use crate::work::{Desk, Shared};
 
-/// What the colors of the amplitude go between at first, as shares of the loudest
-const SHARES: (f64, f64) = (0.0, 1.0);
-
 /// The analysers of the views, each with its own choices
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Slot {
@@ -72,15 +69,6 @@ impl Slot {
         }
     }
 
-    /// What the colors of its density go between at first, in decibels
-    fn decibels(self) -> (f64, f64) {
-        match self {
-            // What shakes much goes past the gyro's scale
-            Slot::Vibration => (-40.0, 20.0),
-            _ => (-40.0, 10.0),
-        }
-    }
-
     pub fn is_in(self, flight: &Flight) -> bool {
         let available = analysis::channels(flight);
         let choices = analysis::choices(flight, self.kind(), &available);
@@ -104,8 +92,10 @@ struct Key {
     time: (f64, f64),
 }
 
+/// The ends of a scale of colors, and what it is of
+type Dragged = (Channel, Measure, (f64, f64));
+
 pub struct Analyser {
-    slot: Slot,
     pub kind: Signal<Kind>,
     /// The channel picked; the slot's until then
     picked: Signal<Option<Channel>>,
@@ -121,9 +111,9 @@ pub struct Analyser {
     imported: Signal<Vec<Imported>>,
     /// The curves hidden, by their names
     hidden: Signal<Vec<String>>,
-    /// What the darkest and the brightest colors of the maps are of
-    decibels: Signal<(f64, f64)>,
-    shares: Signal<(f64, f64)>,
+    /// The darkest and the brightest of the maps where they were dragged to, and of what: another
+    /// channel has its own levels
+    dragged: Signal<Option<Dragged>>,
     /// The frequencies shown
     zoomed: Zoomed,
     available: Rc<Vec<Channel>>,
@@ -147,9 +137,7 @@ impl Analyser {
             compared: signal(Vec::new()),
             imported: signal(Vec::new()),
             hidden: signal(Vec::new()),
-            slot,
-            decibels: signal(slot.decibels()),
-            shares: signal(SHARES),
+            dragged: signal(None),
             zoomed: Zoomed::new(),
             first: slot.channel(flight, &choices),
             available: Rc::new(available),
@@ -185,14 +173,6 @@ impl Analyser {
             segment: self.segment.get(),
             time: time_over(self.over.get(), player),
         })
-    }
-
-    /// What the colors of the maps go between
-    fn scale(&self, measure: Measure) -> Signal<(f64, f64)> {
-        match measure {
-            Measure::Density => self.decibels,
-            Measure::Amplitude => self.shares,
-        }
     }
 
     /// The menus beside its title: of what it is

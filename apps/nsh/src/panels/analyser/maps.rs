@@ -25,6 +25,19 @@ use crate::work::Shared;
 const DECIBELS_MOST: (f64, f64) = (-120.0, 60.0);
 /// Between the darkest and the brightest, as shares of the whole scale at least
 const APART: f64 = 0.02;
+/// The moves of the aircraft are under this frequency, so much louder than its noise that the
+/// colors are not fitted to them
+const MOVES: f64 = 10.0;
+/// The levels the colors go between at first, as shares of all of them in order
+const FITTED: (f64, f64) = (0.1, 0.995);
+/// The least between them, in decibels
+const SPREAD: f64 = 20.0;
+/// The density of a channel that doesn't move
+const SILENCE: f64 = -119.0;
+/// The pieces a row is read from at least
+const ENOUGH: usize = 3;
+/// The rows too little was measured in
+const UNMEASURED: [u8; 3] = [0x2c, 0x2d, 0x33];
 /// The filters and the motors over the maps, apart from their colors
 const FILTERS: u32 = 0xffffff;
 const MOTORS: u32 = 0xff9ad2;
@@ -67,15 +80,72 @@ fn pixels(values: impl Iterator<Item = f64>, (low, high): (f64, f64)) -> Arc<[u8
     colors.collect::<Vec<u8>>().into()
 }
 
-/// The loudest of the frequencies shown, in any of the maps
-fn loudest(maps: &[Named], cells: &[Vec<Vec<f64>>], (from, to): (f64, f64)) -> f64 {
-    let maps = maps.iter().zip(cells);
-    maps.fold(1e-12, |most, ((_, map), rows)| {
+/// Whether a row has enough to be read, with the ones next to it: the throttle that only goes
+/// through a level says nothing of it
+fn is_measured(map: &VersusMap, row: usize) -> bool {
+    let least = if map.versus == Versus::Time {
+        1
+    } else {
+        ENOUGH
+    };
+    let near = row.saturating_sub(1)..(row + 2).min(map.pieces.len());
+    map.pieces[near].iter().sum::<usize>() >= least
+}
+
+/// The pixels of a map, from its top row: gray where too little was measured
+fn rows_pixels(map: &VersusMap, cells: &[Vec<f64>], between: (f64, f64)) -> Arc<[u8]> {
+    let mut all = Vec::new();
+    for (row, cells) in cells.iter().enumerate().rev() {
+        if is_measured(map, row) {
+            all.extend_from_slice(&pixels(cells.iter().copied(), between));
+        } else {
+            let [r, g, b] = UNMEASURED;
+            all.extend([r, g, b, 0xff].repeat(cells.len()));
+        }
+    }
+    all.into()
+}
+
+/// The levels of the maps from a frequency to another, in order
+fn levels(maps: &[Named], (from, to): (f64, f64)) -> Vec<f64> {
+    let mut levels = Vec::new();
+    for (_, map) in maps {
         let first = map.frequencies.partition_point(|f| *f < from);
         let last = map.frequencies.partition_point(|f| *f <= to);
-        let shown = rows.iter().filter_map(|row| row.get(first..last));
-        shown.flatten().fold(most, |most: f64, v| most.max(*v))
-    })
+        let shown = map.rows.iter().filter_map(|row| row.get(first..last));
+        levels.extend(shown.flatten().filter(|v| v.is_finite()));
+    }
+    levels.sort_by(f64::total_cmp);
+    levels
+}
+
+/// The decibels the colors go between at first, of levels in order
+fn fitted(levels: &[f64]) -> (f64, f64) {
+    let heard = &levels[levels.partition_point(|v| *v < SILENCE)..];
+    let Some(last) = heard.len().checked_sub(1) else {
+        return (-40.0, 10.0);
+    };
+    let at = |share: f64| heard[(last as f64 * share) as usize];
+    let high = at(FITTED.1).ceil().min(DECIBELS_MOST.1);
+    let low = at(FITTED.0).floor().min(high - SPREAD);
+    (low.max(DECIBELS_MOST.0), high)
+}
+
+/// The same for amplitudes, as places on their scale
+fn fitted_places(levels: &[f64], most: f64) -> (f64, f64) {
+    let last = levels.len().saturating_sub(1) as f64;
+    let high = levels.get((last * FITTED.1) as usize).copied();
+    (0.0, place(high.unwrap_or(most), most).clamp(0.1, 1.0))
+}
+
+/// Where an amplitude is on the scale up to the loudest: its cube root, that the noise has more
+/// than its very end
+fn place(value: f64, most: f64) -> f64 {
+    (value / most).cbrt()
+}
+
+fn at_place(place: f64, most: f64) -> f64 {
+    place.powi(3) * most
 }
 
 /// Where the maps are, side by side
@@ -150,31 +220,54 @@ pub fn maps(done: Shared<Done>, analyser: &Rc<Analyser>, player: &Rc<Player>) ->
     let high = all().map(|map| map.high).fold(f64::NEG_INFINITY, f64::max);
     let (versus, measure) = (named[0].1.versus, named[0].1.measure);
     let density = measure == Measure::Density;
-    let (zoomed, scale) = (analyser.zoomed, analyser.scale(measure));
+    let (zoomed, dragged) = (analyser.zoomed, analyser.dragged);
 
     // On one scale: what is as loud in either is as bright
+    let of = named.clone();
+    let most = computed(move || {
+        let levels = levels(&of, zoomed.within(end));
+        levels.last().copied().unwrap_or(0.0).max(1e-12)
+    });
+    let of = named.clone();
+    let first = computed(move || {
+        let (from, to) = zoomed.within(end);
+        // Unless only the moves are shown
+        let from = if to > 2.0 * MOVES {
+            from.max(MOVES)
+        } else {
+            from
+        };
+        let levels = levels(&of, (from, to));
+        match density {
+            true => fitted(&levels),
+            false => fitted_places(&levels, most.get()),
+        }
+    });
+    let scale = computed(move || match dragged.get() {
+        Some((of, by, ends)) if (of, by) == (channel, measure) => ends,
+        _ => first.get(),
+    });
     let of = named.clone();
     let background = computed(move || if density { scale.get().0 } else { 0.0 });
     let cells = computed(move || {
         let maps = of.iter().map(|(_, map)| blur(&map.rows, background.get()));
         Shared(Rc::new(maps.collect::<Vec<_>>()))
     });
-    let of = named.clone();
-    let most = computed(move || match density {
-        true => 1.0,
-        false => cells.with(|cells| loudest(&of, &cells.0, zoomed.within(end))),
-    });
     let between = computed(move || {
-        let ((low, high), most) = (scale.get(), most.get());
-        (low * most, high * most)
+        let (low, high) = scale.get();
+        match density {
+            true => (low, high),
+            false => (at_place(low, most.get()), at_place(high, most.get())),
+        }
     });
+    let of = named.clone();
     let heats = computed(move || {
         let between = between.get();
         let heats = cells.with(|cells| {
-            let heats = cells.0.iter().map(|rows| Heat {
+            let heats = of.iter().zip(cells.0.iter()).map(|((_, map), rows)| Heat {
                 width: rows.first().map_or(0, Vec::len) as u32,
                 height: rows.len() as u32,
-                pixels: pixels(rows.iter().rev().flatten().copied(), between),
+                pixels: rows_pixels(map, rows, between),
             });
             heats.collect::<Vec<_>>()
         });
@@ -243,7 +336,9 @@ pub fn maps(done: Shared<Done>, analyser: &Rc<Analyser>, player: &Rc<Player>) ->
     let head = figures()
         .child(measured(format!("{unit} {by}"), &done.0.key, player))
         .child(view().flex_1())
-        .child(shades(scale, density, between));
+        .child(shades(scale, density, between, move |ends| {
+            dragged.set(Some((channel, measure, ends)));
+        }));
     let maps = named.clone();
     let over = canvas(move || {
         let room = room();
@@ -282,9 +377,11 @@ pub fn maps(done: Shared<Done>, analyser: &Rc<Analyser>, player: &Rc<Player>) ->
         let row = map.rows.get(map.row_of(level));
         let value = row
             .and_then(|row| row.get(column))
-            .filter(|v| v.is_finite());
+            .filter(|v| v.is_finite() && is_measured(map, map.row_of(level)));
         let unit = if density { "dB" } else { &unit };
-        let value = value.map_or(String::new(), |v| format!(", {} {unit}", number(*v, 1)));
+        let value = value.map_or(", no data".to_owned(), |v| {
+            format!(", {} {unit}", number(*v, 1))
+        });
         let left = room.left(index);
         p = p
             .stroke_color(rgb(0xffffff).to_hsla().opacity(0.45))
@@ -343,7 +440,12 @@ pub fn maps(done: Shared<Done>, analyser: &Rc<Analyser>, player: &Rc<Player>) ->
 
 /// The scale of the colors, whose two ends are dragged: under the first all is dark, over the
 /// other all is bright
-fn shades(scale: Signal<(f64, f64)>, density: bool, between: Memo<(f64, f64)>) -> View {
+fn shades(
+    scale: Memo<(f64, f64)>,
+    density: bool,
+    between: Memo<(f64, f64)>,
+    drag: impl Fn((f64, f64)) + 'static,
+) -> View {
     let (least, most) = if density { DECIBELS_MOST } else { (0.0, 1.0) };
     let share = move |v: f64| ((v - least) / (most - least)) as f32;
     let strip = || {
@@ -356,7 +458,7 @@ fn shades(scale: Signal<(f64, f64)>, density: bool, between: Memo<(f64, f64)>) -
     };
     let read = move |v: f64| match density {
         true => format!("{v:.0} dB"),
-        false => number(v, 1),
+        false => number(v, if v < 1.0 { 2 } else { 1 }),
     };
     let ends = slider()
         .accessibility_label("Brightest")
@@ -371,7 +473,7 @@ fn shades(scale: Signal<(f64, f64)>, density: bool, between: Memo<(f64, f64)>) -
         .on_change(move |value: &SliderValue| {
             let apart = (most - least) * APART;
             if value.end() - value.start() >= apart {
-                scale.set((value.start(), value.end()));
+                drag((value.start(), value.end()));
             }
         })
         .absolute()
@@ -432,13 +534,12 @@ fn shades(scale: Signal<(f64, f64)>, density: bool, between: Memo<(f64, f64)>) -
 }
 
 /// Whether the colors were changed, and what puts them back
-pub fn first_colors(analyser: &Analyser) -> Option<impl Fn() + use<>> {
+pub fn first_colors(analyser: &Analyser, player: &Player) -> Option<impl Fn() + use<>> {
     let measure = analyser.kind.get().map()?.1;
-    let (scale, first) = match measure {
-        Measure::Density => (analyser.decibels, analyser.slot.decibels()),
-        Measure::Amplitude => (analyser.shares, super::SHARES),
-    };
-    (scale.get() != first).then_some(move || scale.set(first))
+    let channel = analyser.channel(&player.flight)?;
+    let dragged = analyser.dragged;
+    let (of, by, _) = dragged.get()?;
+    ((of, by) == (channel, measure)).then_some(move || dragged.set(None))
 }
 
 /// The motors and the filters over a map, its name and its frequencies
@@ -576,6 +677,19 @@ mod tests {
         assert_eq!(heat(-1.0), [14, 18, 40]);
         assert_eq!(heat(f64::NAN), [14, 18, 40]);
         assert_eq!(heat(2.0), [244, 224, 77]);
+    }
+
+    #[test]
+    fn the_colors_are_fitted_to_the_levels() {
+        // A channel at rest for a part: its silence is left out
+        let mut levels = vec![-120.0; 500];
+        levels.extend((0..=1000).map(|i| -60.0 + f64::from(i) * 0.04));
+        assert_eq!(fitted(&levels), (-56.0, -20.0));
+        // Nearly the same everywhere: not all of the colors for nothing
+        assert_eq!(fitted(&[-30.0, -29.5]), (-50.0, -30.0));
+        assert_eq!(fitted(&[-120.0]), (-40.0, 10.0));
+        assert_eq!(fitted_places(&[], 1.0), (0.0, 1.0));
+        assert!((at_place(place(0.17, 4.36), 4.36) - 0.17).abs() < 1e-12);
     }
 
     #[test]
