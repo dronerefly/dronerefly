@@ -61,16 +61,6 @@ pub enum Theme {
     System,
 }
 
-/// Only the ends of the serial numbers show
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HideSerials(pub bool);
-
-impl Default for HideSerials {
-    fn default() -> HideSerials {
-        HideSerials(true)
-    }
-}
-
 /// How every map looks
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -129,7 +119,8 @@ struct Kept {
     theme: Theme,
     units: Units,
     sticks: StickMode,
-    hide_serials: HideSerials,
+    /// Only the ends of the serial numbers show
+    hide_serials: bool,
     map: MapLook,
     mapbox: Mapbox,
     displays: BTreeMap<String, Display>,
@@ -165,7 +156,8 @@ pub struct Settings {
     pub theme: Signal<Theme>,
     pub units: Signal<Units>,
     pub sticks: Signal<StickMode>,
-    pub hide_serials: Signal<HideSerials>,
+    /// Only the ends of the serial numbers show
+    pub hide_serials: Signal<bool>,
     pub map: Signal<MapLook>,
     pub mapbox: Signal<Mapbox>,
     /// What the map of each view shows, once it was changed
@@ -237,7 +229,7 @@ pub fn units() -> Units {
 }
 
 pub fn hides_serials() -> bool {
-    settings().hide_serials.get().0
+    settings().hide_serials.get()
 }
 
 /// Applies the settings, and keeps each change from now on
@@ -310,7 +302,7 @@ mod tests {
         let kept: Kept =
             serde_json::from_str(r#"{"units":"ft-kmh","map":{"globe":false}}"#).unwrap();
         assert_eq!(kept.units.name(), "ft-kmh");
-        assert!(!kept.map.globe && kept.map.shadows && kept.hide_serials.0);
+        assert!(!kept.map.globe && kept.map.shadows && !kept.hide_serials && !kept.no_images);
         let json = serde_json::to_string(&kept).unwrap();
         assert!(serde_json::from_str::<Kept>(&json).unwrap() == kept);
         // Nor do views that can't be read take the rest with them

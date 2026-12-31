@@ -254,7 +254,7 @@ fn options(entry: &Entry, format: Format) -> Export {
     let settings = settings();
     Export {
         name: entry.row.name.clone(),
-        serials: !settings.hide_serials.get_untracked().0,
+        serials: !settings.hide_serials.get_untracked(),
         images: !settings.no_images.get_untracked(),
         ..Export::new(format)
     }

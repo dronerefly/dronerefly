@@ -451,16 +451,16 @@ fn general() -> View {
                 })
                 .child(switch(
                     "Hide serial numbers",
-                    move || serials.get().0,
-                    move || serials.update(|hide| hide.0 = !hide.0),
+                    move || serials.get(),
+                    move || serials.update(|hide| *hide = !*hide),
                 )),
-                row("Images in exports", || {
-                    "Some logs hold pictures, which may show people. They go in the Refly files."
+                row("Leave images out of exports", || {
+                    "Some logs hold pictures, which may show people. The original log keeps them."
                         .to_owned()
                 })
                 .child(switch(
-                    "Images in exports",
-                    move || !no_images.get(),
+                    "Leave images out of exports",
+                    move || no_images.get(),
                     move || no_images.update(|out| *out = !*out),
                 )),
             ],

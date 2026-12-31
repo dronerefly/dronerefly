@@ -338,7 +338,7 @@ fn name_of(shelf: &Shelf, facet: Facet, value: &str) -> String {
         Facet::Aircraft => EquipmentKind::Aircraft,
         Facet::Battery => EquipmentKind::Battery,
     };
-    let hidden = settings().hide_serials.get().0;
+    let hidden = settings().hide_serials.get();
     let all = &shelf.equipment;
     let name = all.with(|all| called(all, kind, Some(value), None, hidden));
     name.unwrap_or_else(|| value.to_owned())

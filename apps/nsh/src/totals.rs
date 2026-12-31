@@ -221,7 +221,7 @@ fn row(
                 let name = on.as_ref().and_then(|(serial, model)| {
                     let kind = EquipmentKind::Aircraft;
                     let (serial, model) = (serial.as_deref(), model.as_deref());
-                    equipment.with(|all| called(all, kind, serial, model, hidden.get().0))
+                    equipment.with(|all| called(all, kind, serial, model, hidden.get()))
                 });
                 SharedString::from(name.unwrap_or_default())
             })
@@ -315,7 +315,7 @@ fn named(
     let (serial, model) = (one.serial.clone(), one.model.clone());
     let name = computed(move || {
         let (serial, model) = (serial.as_deref(), model.as_deref());
-        let name = equipment.with(|all| called(all, kind, serial, model, hidden.get().0));
+        let name = equipment.with(|all| called(all, kind, serial, model, hidden.get()));
         name.unwrap_or("Unknown aircraft".to_owned())
     });
     let shown = move || text(move || SharedString::from(name.get())).number_of_lines(1u32);
