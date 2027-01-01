@@ -329,6 +329,11 @@ fn actions(tabs: &Rc<Tabs>, chosen: Chosen) -> Vec<Choice> {
         let export = move |tabs: &Rc<Tabs>| export::ask(tabs, tabs.at_hand(chosen));
         all.push(choice(ACTIONS, icons::EXPORT, "Export", export).keys("mod+e"));
     }
+    #[cfg(target_arch = "wasm32")]
+    if !tabs.libraries.served {
+        let open = choice(ACTIONS, icons::GLOBE, "Open from URL", crate::links::ask);
+        all.push(open.words("link address web"));
+    }
     if !tabs.libraries.served {
         all.push(
             choice(

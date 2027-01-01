@@ -342,6 +342,11 @@ impl Tabs {
             for entry in &of {
                 tabs.close(entry.id);
             }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let ids: Vec<&str> = of.iter().map(|entry| &*entry.row.id).collect();
+                crate::links::forget(&tabs, &ids);
+            }
             let what = match of.as_slice() {
                 [entry] => entry.title.to_string(),
                 of => count(of.len()),
@@ -567,7 +572,11 @@ pub fn App() -> impl IntoElement {
     #[cfg(not(target_arch = "wasm32"))]
     crate::folders::start(&tabs);
     #[cfg(target_arch = "wasm32")]
-    libraries::start(&tabs);
+    {
+        let linked = crate::links::of_the_page(&tabs);
+        libraries::start(&tabs);
+        opening::open(&tabs, linked);
+    }
     session::start(&tabs);
     crate::server_pages::settle_clashes(&tabs);
     #[cfg(not(target_arch = "wasm32"))]

@@ -155,6 +155,13 @@ fn rows(tabs: &Rc<Tabs>) -> Vec<Row> {
         rows.push(Row::act(icons::LOG, "Add flights", "", move || {
             opening::pick(&of);
         }));
+        #[cfg(target_arch = "wasm32")]
+        if !tabs.libraries.served {
+            let of = tabs.clone();
+            rows.push(Row::act(icons::GLOBE, "Open from URL", "", move || {
+                crate::links::ask(&of);
+            }));
+        }
         rows.push(Row::Line);
     }
     let units = settings().units;

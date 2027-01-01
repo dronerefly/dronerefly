@@ -22,11 +22,7 @@ use crate::info::{color_of, dot};
 use crate::look::{
     self, ACCENT, CONTENT, Clicked, ERROR, SUNKEN, WARNING, hint, icon_button, line, mono, small,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use crate::menu::Row;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::menu::menu_at_side;
-use crate::menu::{drops, menu_under};
+use crate::menu::{Row, drops, menu_at_side, menu_under};
 use crate::opening;
 use crate::phone::is_phone;
 use crate::selection::{Chosen, chosen};
@@ -379,10 +375,23 @@ fn adds(tabs: &Rc<Tabs>) -> View {
         );
     let tabs = tabs.clone();
     #[cfg(target_arch = "wasm32")]
-    let button = button
-        .hover(|s| s.bg(look::hover()))
-        .label("Add flights")
-        .on_click(move || opening::pick(&tabs));
+    let button = match tabs.libraries.served {
+        true => button
+            .hover(|s| s.bg(look::hover()))
+            .label("Add flights")
+            .on_click(move || opening::pick(&tabs)),
+        false => menu_at_side(button, "Add flights", false, Placement::Top, move || {
+            let (files, link) = (tabs.clone(), tabs.clone());
+            vec![
+                Row::act(icons::LOG, "Add files", "", move || {
+                    opening::pick(&files);
+                }),
+                Row::act(icons::GLOBE, "Open from URL", "", move || {
+                    crate::links::ask(&link);
+                }),
+            ]
+        }),
+    };
     #[cfg(not(target_arch = "wasm32"))]
     let button = menu_at_side(button, "Add flights", false, Placement::Top, move || {
         let (files, folder) = (tabs.clone(), tabs.clone());

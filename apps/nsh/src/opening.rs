@@ -16,6 +16,8 @@ use crate::app::Tabs;
 use crate::app::why_waiting;
 use crate::held::Held;
 use crate::icons;
+#[cfg(target_arch = "wasm32")]
+use crate::links::{self, Link, Links};
 use crate::list::count;
 use crate::look::{ACCENT, icon_button, small};
 use crate::menu::floating;
@@ -34,6 +36,9 @@ pub enum LogFile {
     Picked(PickedFile),
     /// A flight that comes with the app, and its name
     Example(&'static str, &'static [u8]),
+    /// One to download
+    #[cfg(target_arch = "wasm32")]
+    Link(Link),
 }
 
 impl LogFile {
@@ -46,6 +51,8 @@ impl LogFile {
             }
             LogFile::Picked(file) => file.name.clone(),
             LogFile::Example(name, _) => format!("{name}.refly"),
+            #[cfg(target_arch = "wasm32")]
+            LogFile::Link(link) => link.name.clone(),
         }
     }
 
@@ -78,6 +85,8 @@ impl LogFile {
             }
             LogFile::Picked(file) => Ok(file.data.bytes().to_vec()),
             LogFile::Example(_, bytes) => Ok(bytes.to_vec()),
+            #[cfg(target_arch = "wasm32")]
+            LogFile::Link(link) => link.download().await,
         }
     }
 }
@@ -112,6 +121,8 @@ pub struct Opening {
     /// Files are dragged over the window
     over: Signal<bool>,
     notices: Notices,
+    #[cfg(target_arch = "wasm32")]
+    pub links: Links,
 }
 
 impl Opening {
@@ -125,6 +136,8 @@ impl Opening {
             told: Cell::default(),
             over: signal(false),
             notices: Notices::new(),
+            #[cfg(target_arch = "wasm32")]
+            links: Links::default(),
         }
     }
 
@@ -295,6 +308,11 @@ async fn read_all(tabs: &Rc<Tabs>) {
             });
             return;
         };
+        #[cfg(target_arch = "wasm32")]
+        let link = match &file {
+            LogFile::Link(link) => Some(link.url.clone()),
+            _ => None,
+        };
         let added = match file.flight().await {
             Ok(flight) => held.add(flight).await,
             Err(why) => Err(why),
@@ -308,6 +326,10 @@ async fn read_all(tabs: &Rc<Tabs>) {
                 continue;
             }
         };
+        #[cfg(target_arch = "wasm32")]
+        if let Some(link) = link {
+            links::keep(tabs, &held, &link, &added.row().id);
+        }
         if added.row().state == FlightState::Ready {
             match &added {
                 Added::New(_) | Added::Restored(_) => tally.added += 1,

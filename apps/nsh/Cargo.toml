@@ -74,6 +74,7 @@ web-sys = { workspace = true, features = [
     "Response",
     "Storage",
     "Url",
+    "UrlSearchParams",
     "Window",
     "Worker",
     "WorkerOptions",

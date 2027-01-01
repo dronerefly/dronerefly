@@ -12,7 +12,7 @@ use std::time::Duration;
 use dronerefly_flight_log::sha256;
 use dronerefly_library::LibraryError;
 use dronerefly_library_remote::{Offered, Remote, SigningIn, cache};
-use nsh_core::element::input;
+use nsh_core::element::{SubmitBehavior, input};
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -426,6 +426,7 @@ fn show_address(tabs: &Rc<Tabs>, was: String, wrong: Option<String>, at_once: bo
                 });
             })
             .on_submit(move |_: &str| entered())
+            .submit_behavior(SubmitBehavior::Submit)
             .auto_focus(true)
             .placeholder("club.example.org")
             .test_id("server")
