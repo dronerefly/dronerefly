@@ -101,10 +101,15 @@ impl State {
         }
         let last = self.ticked.replace(now).unwrap_or(now);
         self.session.tick(((now - last) / 1000.0).clamp(0.0, LATE));
+        self.follow();
+        true
+    }
+
+    /// Zoomed in, the playhead stays in the middle
+    pub fn follow(&mut self) {
         let (from, to) = self.range;
         // All of it stays as it is
         self.range = following(self.session.playhead(), to - from, 0.0, self.session.end());
-        true
     }
 
     pub fn read(&self) -> Option<Read<'_>> {

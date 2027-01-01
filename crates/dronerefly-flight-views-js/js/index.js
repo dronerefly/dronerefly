@@ -201,6 +201,17 @@ class Viewer {
     else this.#call("selection_clear");
   }
 
+  get range() {
+    return this.#raw.range;
+  }
+
+  set range(range) {
+    if (!this.#flight) return;
+    // Cut to the flight, wherever it ends
+    const [from, to] = range ?? [0, Number.MAX_SAFE_INTEGER];
+    this.#raw.show(from, to);
+  }
+
   createView(kind, canvas, options) {
     if (typeof kind !== "string") throw wrong("the kind of the view comes first, a string such as \"map\"");
     // By its name rather than its class: that of a canvas of another window is another one

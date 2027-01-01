@@ -13,6 +13,7 @@ mod view;
 mod wake;
 
 use dronerefly_flight_drawing::map::scene::Scene;
+use dronerefly_flight_drawing::time::shown;
 use dronerefly_format::FileError;
 use dronerefly_model::json;
 use dronerefly_session::{Call, Dispatched};
@@ -138,6 +139,7 @@ impl Viewer {
     pub fn call(&self, id: &str, params: JsValue) -> Result<JsValue, JsValue> {
         let call = Call::new(id, from_js(params)?);
         let result = self.with(|slot| {
+            let t = slot.state.session.playhead();
             let result = match slot.state.session.dispatch(call) {
                 Dispatched::Done(result) => {
                     result.map_err(|e| js_error("internal", &e.for_people()))
@@ -146,6 +148,10 @@ impl Viewer {
                     Err(js_error("internal", "this command doesn't answer at once"))
                 }
             };
+            // The page moved it: the charts show where
+            if slot.state.session.playhead() != t {
+                slot.state.follow();
+            }
             slot.all_due();
             result
         })?;
@@ -188,6 +194,30 @@ impl Viewer {
     pub fn selection(&self) -> JsValue {
         self.with(|slot| selection(&slot.state))
             .unwrap_or(JsValue::NULL)
+    }
+
+    /// `[from, to]`, the time the charts and the states show, or null without a flight
+    #[wasm_bindgen(getter)]
+    pub fn range(&self) -> JsValue {
+        let range = self.with(|slot| {
+            let has_flight = slot.state.session.flight().is_some();
+            has_flight.then_some(slot.state.range)
+        });
+        range.ok().flatten().map_or(JsValue::NULL, |(from, to)| {
+            js_sys::Array::of2(&from.into(), &to.into()).into()
+        })
+    }
+
+    /// Shows the time between two, kept within the flight
+    pub fn show(&self, from: f64, to: f64) -> Result<(), JsValue> {
+        if !(from.is_finite() && to.is_finite() && from < to) {
+            let error = "the range is two times, the first before the second";
+            return Err(js_error("options", error));
+        }
+        self.with(|slot| {
+            slot.state.range = shown(from, to, slot.state.session.end());
+            slot.all_due();
+        })
     }
 
     /// Every setting, with its default if not given

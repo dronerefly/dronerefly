@@ -48,6 +48,7 @@ Every view of a viewer follows its clock. The page drives it and listens to it:
 | `play()`, `pause()` | Starts and stops the playback |
 | `seek(t)` | Goes to a time, in seconds, kept within the flight |
 | `speed` | 1 by default, from 0.1 to 10 |
+| `range` | The time the charts and the states show, as `[from, to]`: the whole flight by default, and again for `null`. Zoomed in, it follows the playhead |
 | `time`, `playing` | Where the clock is, and whether it runs |
 | `on("time", listener)` | Called with the time, once per frame drawn at most |
 | `on("playing", listener)` | Called when the playback starts or stops |

@@ -75,6 +75,10 @@ export interface Viewer {
   speed: number;
   /** Between two times */
   selection: TimeRange | null;
+  /** The time the charts and the states show: the whole flight once opened, and again for null. Zoomed in, it
+   * follows the playhead. */
+  get range(): TimeRange | null;
+  set range(range: TimeRange | null);
 
   // The views
   /** Draws a view in a canvas, which keeps the size the page gives it. With or without a flight. */
