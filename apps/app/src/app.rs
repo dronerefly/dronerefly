@@ -1051,18 +1051,30 @@ fn tab(tabs: &Rc<Tabs>, opened: &Rc<Opened>) -> View {
                 ),
         )
         .child(
-            icon_button(icons::CLOSE, "Close", move || closed.close_tab(id))
-                .size(px(20.0))
-                // It keeps its place, so that no title moves under the pointer
+            // Out of the way of a long title until the pointer is on the tab. It counts in the
+            // width of the tab either way, which stays the same.
+            view()
+                .flex_row()
+                .justify_end()
+                .w(px(28.0))
+                // With the padding of the tab, as much as before its mark
+                .min_w(px(5.0))
+                .ml(px(-8.0))
+                .flex_shrink(1000.0)
+                .overflow_hidden()
                 .opacity(0.0)
-                .group_hover(|s| s.opacity(1.0))
-                .group_focus_visible(|s| s.opacity(1.0))
-                .group_focus_within(|s| s.opacity(1.0))
-                .test_id("close"),
+                .group_hover(|s| s.flex_shrink(0.0).opacity(1.0))
+                .group_focus_visible(|s| s.flex_shrink(0.0).opacity(1.0))
+                .group_focus_within(|s| s.flex_shrink(0.0).opacity(1.0))
+                .child(
+                    icon_button(icons::CLOSE, "Close", move || closed.close_tab(id))
+                        .size(px(20.0))
+                        .test_id("close"),
+                ),
         );
     let drawn = look::as_tab(drawn, move || shown.get() == Some(id)).label(move || title.get());
     let menu = acts.menu(tabs, drawn, signal(false), asked).h_full();
-    view().h_full().max_w(px(178.0)).flex_none().child(menu)
+    view().h_full().max_w(px(184.0)).flex_none().child(menu)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -1161,9 +1173,24 @@ pub mod tests {
         open_row(&mut app, "v11_mavic2");
         // In the list, and on its tab
         app.wait_for("text:v11_mavic2 >> nth=1").unwrap();
-        app.press("label:Close >> nth=1").unwrap();
+        app.hover("id:tab >> nth=1").unwrap();
+        app.press("id:tab >> nth=1 >> label:Close").unwrap();
         app.wait_for_gone("text:v11_mavic2 >> nth=1", WAIT).unwrap();
         app.wait_for("Flight states").unwrap();
+    }
+
+    #[test]
+    fn a_long_title_makes_room_for_the_cross_under_the_pointer_only() {
+        let mut app = open();
+        let width = |app: &Headless, of: &str| {
+            let at = app.screen().layout(of).unwrap().unwrap();
+            at.bounds.size.width.0
+        };
+        let title = "id:tab >> text:Front Range foothills";
+        let (tab, whole) = (width(&app, "id:tab"), width(&app, title));
+        app.hover("id:tab").unwrap();
+        assert!(width(&app, title) < whole - 15.0);
+        assert_eq!(width(&app, "id:tab"), tab);
     }
 
     #[test]
