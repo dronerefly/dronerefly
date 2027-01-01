@@ -116,8 +116,6 @@ class Viewer {
       case "message":
         // The error of something the user asked in a view: the view tells it already
         return console.warn(value);
-      case "exportRequested":
-        return;
       default:
         this.#emit(type, value);
     }

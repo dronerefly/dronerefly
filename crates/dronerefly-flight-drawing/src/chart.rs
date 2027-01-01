@@ -231,12 +231,10 @@ impl Lines {
             };
             let room = Rect::new(left, TOP, right - left, scale.bottom - TOP);
             drawing.rect(room, ink.opacity(0.07));
-            if right - left > 30.0 {
-                let room = Rect::new(left, TOP, right - left - 4.0, 16.0);
-                drawing.clipped(room, |drawing| {
-                    let name = Written::new(&*mode.label, [left + 5.0, TOP + 8.0], Tint::Faint);
-                    drawing.write(name.align(Align::Left));
-                });
+            // As wide as its letters mostly are
+            if right - left > mode.label.chars().count() as f32 * 6.5 + 8.0 {
+                let name = Written::new(&*mode.label, [left + 5.0, TOP + 8.0], Tint::Faint);
+                drawing.write(name.align(Align::Left));
             }
         }
     }

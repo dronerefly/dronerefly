@@ -1,75 +1,71 @@
-//! The input of a canvas: its pointer, wheel, keys and focus as egui's events, its size and
-//! whether it is on screen. The viewer takes nothing of the page but its canvases.
+//! What a canvas hears: its pointers, its wheel and its keys, its size and whether it is on screen.
+//! The viewer takes nothing of the page but its canvases.
 
-use egui::{Event, Modifiers, PointerButton, Pos2, TouchDeviceId, TouchId, TouchPhase};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{HtmlCanvasElement, IntersectionObserver, MouseEvent, ResizeObserver};
+use web_sys::{
+    Event, HtmlCanvasElement, IntersectionObserver, IntersectionObserverEntry, KeyboardEvent,
+    MouseEvent, PointerEvent, ResizeObserver, TouchEvent, WheelEvent,
+};
 
 use super::page::{with_page, Canvas};
+use super::state::State;
+use super::view::Pointer;
 use super::wake;
 use crate::input;
 use crate::options::Wheel;
 
-type Listener = Closure<dyn FnMut(web_sys::Event)>;
-
 /// What listens to a canvas, until it is unmounted
 pub struct Listeners {
-    events: Vec<(&'static str, Listener)>,
+    listener: Closure<dyn FnMut(Event)>,
     resize: ResizeObserver,
     visible: IntersectionObserver,
     _observers: [Closure<dyn FnMut(js_sys::Array)>; 2],
 }
 
-/// What a canvas listens to
-const EVENTS: [&str; 13] = [
+const EVENTS: [&str; 10] = [
     "pointerdown",
     "pointermove",
     "pointerup",
     "pointercancel",
     "pointerleave",
+    "touchstart",
+    "touchmove",
     "wheel",
     "keydown",
-    "keyup",
-    "paste",
-    "copy",
-    "focus",
-    "blur",
     "contextmenu",
 ];
 
 impl Listeners {
     pub fn new(element: &HtmlCanvasElement, viewer: u32, view: u32) -> Result<Self, JsValue> {
-        let mut events = Vec::new();
-        for name in EVENTS {
-            let listener = Listener::new(move |event: web_sys::Event| {
-                let handled = with_page(|page| {
-                    let mac = page.mac;
-                    let canvas = page.canvas(viewer, view)?;
-                    handle(canvas, name, &event, mac);
-                    canvas.due = true;
-                    Some(())
-                });
-                if handled.flatten().is_some() {
-                    wake::soon();
-                }
+        let listener = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
+            let heard = with_page(|page| {
+                let is_mac = page.mac;
+                let slot = page.slot(viewer)?;
+                let state = &mut slot.state;
+                let canvas = slot.canvases.iter_mut().find(|c| c.id == view)?;
+                hear(canvas, state, &event, is_mac).then(|| slot.all_due())
             });
-            let options = web_sys::AddEventListenerOptions::new();
-            // The wheel's scroll of the page is cancelled
-            options.set_passive(false);
+            if heard.flatten().is_some() {
+                wake::soon();
+            }
+        });
+        let options = web_sys::AddEventListenerOptions::new();
+        // The scroll of the page is cancelled
+        options.set_passive(false);
+        for name in EVENTS {
             element.add_event_listener_with_callback_and_add_event_listener_options(
                 name,
                 listener.as_ref().unchecked_ref(),
                 &options,
             )?;
-            events.push((name, listener));
         }
         let resized = Closure::<dyn FnMut(js_sys::Array)>::new(move |_| {
             due(viewer, view, None);
         });
         let shown = Closure::<dyn FnMut(js_sys::Array)>::new(move |entries: js_sys::Array| {
             let last = entries.iter().last();
-            let entry = last.and_then(|e| e.dyn_into::<web_sys::IntersectionObserverEntry>().ok());
+            let entry = last.and_then(|e| e.dyn_into::<IntersectionObserverEntry>().ok());
             if let Some(entry) = entry {
                 due(viewer, view, Some(entry.is_intersecting()));
             }
@@ -78,14 +74,11 @@ impl Listeners {
         resize.observe(element);
         let visible = IntersectionObserver::new(shown.as_ref().unchecked_ref())?;
         visible.observe(element);
-        let style = element.style();
-        // The fingers move the views, not the page
-        style.set_property("touch-action", "none")?;
         if !element.has_attribute("tabindex") {
             element.set_tab_index(0);
         }
         Ok(Listeners {
-            events,
+            listener,
             resize,
             visible,
             _observers: [resized, shown],
@@ -94,9 +87,9 @@ impl Listeners {
 
     /// Leaves the canvas as it was
     pub fn remove(&self, element: &HtmlCanvasElement) {
-        for (name, listener) in &self.events {
-            let _ = element
-                .remove_event_listener_with_callback(name, listener.as_ref().unchecked_ref());
+        let listener = self.listener.as_ref().unchecked_ref();
+        for name in EVENTS {
+            let _ = element.remove_event_listener_with_callback(name, listener);
         }
         self.resize.disconnect();
         self.visible.disconnect();
@@ -109,7 +102,7 @@ impl Listeners {
 /// A canvas drawn again: resized, or shown or hidden
 fn due(viewer: u32, view: u32, visible: Option<bool>) {
     let shown = with_page(|page| {
-        let canvas = page.canvas(viewer, view)?;
+        let canvas = page.slot(viewer)?.canvas(view)?;
         if let Some(visible) = visible {
             canvas.visible = visible;
         }
@@ -121,196 +114,121 @@ fn due(viewer: u32, view: u32, visible: Option<bool>) {
     }
 }
 
-/// Tells egui the modifiers held, when they change
-fn hold(canvas: &mut Canvas, modifiers: Modifiers) {
-    if canvas.input.modifiers != modifiers {
-        canvas.input.modifiers = modifiers;
-        canvas.input.events.push(Event::ModifiersChanged(modifiers));
-    }
-}
-
-fn modifiers(event: &MouseEvent, mac: bool) -> Modifiers {
-    input::modifiers(
-        event.alt_key(),
-        event.ctrl_key(),
-        event.shift_key(),
-        event.meta_key(),
-        mac,
-    )
-}
-
 /// Where the pointer is in the canvas, in points
-fn position(canvas: &Canvas, event: &MouseEvent) -> Pos2 {
+fn place(canvas: &Canvas, event: &MouseEvent) -> [f32; 2] {
     let rect = canvas.element.get_bounding_client_rect();
     // As the browser gives them, in fractions of a point: web-sys rounds them to whole points,
     // two pixels on a Retina screen, and a slow drag then moved the map by jumps
     let exact = |name: &str, whole: i32| {
-        js_sys::Reflect::get(event, &name.into())
-            .ok()
-            .and_then(|value| value.as_f64())
-            .unwrap_or(f64::from(whole))
+        let value = js_sys::Reflect::get(event, &name.into()).ok();
+        let value = value.and_then(|value| value.as_f64());
+        value.unwrap_or(f64::from(whole))
     };
     let x = exact("clientX", event.client_x()) - rect.left();
     let y = exact("clientY", event.client_y()) - rect.top();
-    Pos2::new(x as f32, y as f32)
+    [x as f32, y as f32]
 }
 
-/// An event of the browser as egui's
-fn handle(canvas: &mut Canvas, name: &str, event: &web_sys::Event, mac: bool) {
+/// Whether something of it is to be drawn again, in this view or in the others
+fn hear(canvas: &mut Canvas, state: &mut State, event: &Event, is_mac: bool) -> bool {
+    let name = event.type_();
     // The menu of a right click, or of Ctrl and a click on a Mac, would end the drag that turns
     // the map. First, as browsers give it as a pointer's event.
     if name == "contextmenu" {
         event.prevent_default();
-        return;
+        return false;
     }
-    if let Some(pointer) = event.dyn_ref::<web_sys::PointerEvent>() {
-        return handle_pointer(canvas, name, pointer, mac);
+    if let Some(pointer) = event.dyn_ref::<PointerEvent>() {
+        return point(canvas, state, &name, pointer);
     }
-    if let Some(wheel) = event.dyn_ref::<web_sys::WheelEvent>() {
-        let Some(unit) = input::wheel_unit(wheel.delta_mode()) else {
-            return;
-        };
-        // Left to the page, as the host asked: it scrolls, and the view tells how to zoom
-        if !canvas.wheel.takes(wheel.ctrl_key() || wheel.meta_key()) {
-            if canvas.wheel == Wheel::Modifier {
-                let text = if mac {
-                    "Use Cmd + scroll to zoom"
-                } else {
-                    "Use Ctrl + scroll to zoom"
-                };
-                canvas.zoom_hint = Some((wake::now(), text));
-            }
-            return;
-        }
-        canvas.zoom_hint = None;
-        let modifiers = modifiers(wheel, mac);
-        let (dx, dy) = (wheel.delta_x() as f32, wheel.delta_y() as f32);
-        let event = if wheel.ctrl_key() && !canvas.input.modifiers.ctrl {
-            // A pinch on a trackpad: the browser says Ctrl is down, but it isn't
-            Event::Zoom(input::pinch(dy))
-        } else {
-            Event::MouseWheel {
-                unit,
-                delta: -egui::vec2(dx, dy),
-                modifiers,
-                phase: TouchPhase::Move,
-                source: egui::MouseWheelSource::Unknown,
-            }
-        };
-        canvas.input.events.push(event);
-        wheel.prevent_default();
-        return;
+    if let Some(wheel) = event.dyn_ref::<WheelEvent>() {
+        return turn(canvas, state, wheel, is_mac);
     }
-    if let Some(key) = event.dyn_ref::<web_sys::KeyboardEvent>() {
-        let modifiers = input::modifiers(
-            key.alt_key(),
-            key.ctrl_key(),
-            key.shift_key(),
-            key.meta_key(),
-            mac,
-        );
-        hold(canvas, modifiers);
-        let name_of_key = key.key();
-        let pressed = name == "keydown";
-        if let Some(egui_key) = input::key(&name_of_key) {
-            canvas.input.events.push(Event::Key {
-                key: egui_key,
-                physical_key: None,
-                pressed,
-                repeat: false,
-                modifiers,
-            });
-            if input::taken(egui_key) && !modifiers.command {
-                key.prevent_default();
-            }
-        }
-        if pressed {
-            if let Some(text) = input::text(&name_of_key, modifiers) {
-                canvas.input.events.push(Event::Text(text.to_owned()));
-            }
-        }
-        return;
+    if let Some(key) = event.dyn_ref::<KeyboardEvent>() {
+        return press(canvas, state, key);
     }
-    match name {
-        "paste" => {
-            let clipboard = event.dyn_ref::<web_sys::ClipboardEvent>();
-            let data = clipboard.and_then(|e| e.clipboard_data());
-            if let Some(text) = data.and_then(|data| data.get_data("text").ok()) {
-                canvas.input.events.push(Event::Paste(text));
-                event.prevent_default();
-            }
+    if let Some(touch) = event.dyn_ref::<TouchEvent>() {
+        // Two fingers are the view's, where one scrolls the page
+        if touch.touches().length() > 1 && canvas.view.zooms() && touch.cancelable() {
+            touch.prevent_default();
         }
-        "copy" => canvas.input.events.push(Event::Copy),
-        "focus" => canvas.input.events.push(Event::WindowFocused(true)),
-        "blur" => {
-            hold(canvas, Modifiers::NONE);
-            canvas.input.events.push(Event::WindowFocused(false));
+    }
+    false
+}
+
+fn press(canvas: &mut Canvas, state: &mut State, key: &KeyboardEvent) -> bool {
+    let name = key.key();
+    if name == "Escape" {
+        return canvas.view.escape();
+    }
+    let command = key.ctrl_key() || key.meta_key();
+    let shortcut = input::shortcut(&name, key.shift_key(), key.alt_key(), command);
+    match shortcut {
+        Some(shortcut) if state.settings.shortcuts => {
+            // The page doesn't scroll under a viewer played with Space
+            key.prevent_default();
+            state.run(shortcut);
+            true
         }
-        _ => {}
+        _ => false,
     }
 }
 
-fn handle_pointer(canvas: &mut Canvas, name: &str, event: &web_sys::PointerEvent, mac: bool) {
-    let pos = position(canvas, event);
-    let modifiers = modifiers(event, mac);
-    hold(canvas, modifiers);
-    let touch = event.pointer_type() == "touch";
-    // The hint of the zoom gone at once as the map is touched: it was heard
-    if name == "pointerdown" {
-        canvas.zoom_hint = None;
+fn turn(canvas: &mut Canvas, state: &mut State, wheel: &WheelEvent, is_mac: bool) -> bool {
+    let at = place(canvas, wheel);
+    let is_held = wheel.ctrl_key() || wheel.meta_key();
+    let mode = wheel.delta_mode();
+    let by = [wheel.delta_x(), wheel.delta_y()].map(|by| input::points(by, mode));
+    let zooms = canvas.options.wheel().takes(is_held);
+    if canvas.view.wheel(state, at, by, (is_held, zooms)) {
+        canvas.hint = None;
+        wheel.prevent_default();
+        return true;
     }
-    let events = &mut canvas.input.events;
-    if touch {
-        let phase = match name {
-            "pointerdown" => Some(TouchPhase::Start),
-            "pointermove" => Some(TouchPhase::Move),
-            "pointerup" => Some(TouchPhase::End),
-            "pointercancel" => Some(TouchPhase::Cancel),
-            _ => None,
+    // Left to the page, as the host asked: it scrolls, and the view tells how to zoom
+    if !zooms && canvas.options.wheel() == Wheel::Modifier && state.session.flight().is_some() {
+        let text = match is_mac {
+            true => "Use Cmd + scroll to zoom",
+            false => "Use Ctrl + scroll to zoom",
         };
-        if let Some(phase) = phase {
-            events.push(Event::Touch {
-                device_id: TouchDeviceId(0),
-                id: TouchId(event.pointer_id() as u64),
-                phase,
-                pos,
-                force: Some(event.pressure()),
-            });
-        }
-        // The fingers after the first pinch and turn, they don't point
-        if !event.is_primary() {
-            return;
-        }
+        canvas.hint = Some((wake::now(), text));
+        return true;
     }
+    false
+}
+
+fn point(canvas: &mut Canvas, state: &mut State, name: &str, event: &PointerEvent) -> bool {
+    if !canvas.view.zooms() {
+        return false;
+    }
+    let is_moved = event.shift_key() || event.ctrl_key() || event.meta_key();
+    let pointer = Pointer {
+        id: event.pointer_id(),
+        at: place(canvas, event),
+        time: event.time_stamp(),
+        is_touch: event.pointer_type() == "touch",
+        turns: is_moved || event.buttons() > 1,
+    };
     match name {
         "pointerdown" => {
-            let button = input::button(event.button()).unwrap_or(PointerButton::Primary);
-            events.push(Event::PointerMoved(pos));
-            events.push(Event::PointerButton {
-                pos,
-                button,
-                pressed: true,
-                modifiers,
-            });
-            // A drag goes on out of the canvas, and the keys come to it
-            let _ = canvas.element.set_pointer_capture(event.pointer_id());
-            let _ = canvas.element.focus();
-            event.prevent_default();
+            // It was heard
+            canvas.hint = None;
+            // A drag goes on out of the canvas. The browser gives it the focus by itself, for the
+            // keys, without the ring of one reached by them
+            let _ = canvas.element.set_pointer_capture(pointer.id);
+            canvas.view.press(state, &pointer);
         }
-        "pointermove" => events.push(Event::PointerMoved(pos)),
-        "pointerup" => {
-            let button = input::button(event.button()).unwrap_or(PointerButton::Primary);
-            events.push(Event::PointerButton {
-                pos,
-                button,
-                pressed: false,
-                modifiers,
-            });
-            if touch {
-                events.push(Event::PointerGone);
+        "pointermove" => {
+            if let Some(cursor) = canvas.view.go(state, &canvas.options, &pointer) {
+                canvas.point(cursor);
             }
         }
-        "pointercancel" | "pointerleave" => events.push(Event::PointerGone),
-        _ => {}
+        "pointerup" | "pointercancel" => {
+            let is_cancelled = name == "pointercancel";
+            let options = &mut canvas.options;
+            canvas.changed |= canvas.view.lift(state, options, &pointer, is_cancelled);
+        }
+        _ => canvas.view.leave(state),
     }
+    true
 }

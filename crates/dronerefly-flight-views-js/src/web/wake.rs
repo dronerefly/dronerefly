@@ -1,12 +1,10 @@
 //! When the next frame is drawn: on the screen's next frame for what is due now, after a delay
-//! for what egui asked later, never with nothing to draw.
+//! for what was asked later, never with nothing to draw.
 //!
-//! egui asks for its repaints while it runs a view, the page then borrowed: what is asked is kept
-//! here, apart from the page.
+//! A map asks for its frames while the page is borrowed: what is asked is kept here, apart from it.
 
 use std::cell::RefCell;
 
-use egui::ViewportId;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -15,8 +13,8 @@ const NOW: f64 = 2.0;
 
 #[derive(Default)]
 struct Wakes {
-    /// What each viewport asked for, by when, in milliseconds of `performance.now()`
-    asked: Vec<(ViewportId, f64)>,
+    /// What each viewer and each view asked for, by when, in milliseconds of `performance.now()`
+    asked: Vec<(u32, f64)>,
     /// Whether the screen's next frame is asked for
     frame: bool,
     /// The timer asked for the first delay, and when it ends
@@ -39,7 +37,7 @@ pub fn now() -> f64 {
 pub fn install(draw: impl FnMut() + 'static) {
     let timeout = Closure::<dyn FnMut()>::new(|| {
         WAKES.with_borrow_mut(|wakes| wakes.timer = None);
-        frame();
+        soon();
     });
     WAKES.with_borrow_mut(|wakes| {
         wakes.draw = Some(Closure::new(draw));
@@ -47,25 +45,20 @@ pub fn install(draw: impl FnMut() + 'static) {
     });
 }
 
-/// A frame for this viewport in `delay` milliseconds
-pub fn ask(viewport: ViewportId, delay: f64) {
+/// A frame for a viewer or a view in `delay` milliseconds
+pub fn ask(id: u32, delay: f64) {
     let at = now() + delay;
     WAKES.with_borrow_mut(
-        |wakes| match wakes.asked.iter_mut().find(|(id, _)| *id == viewport) {
+        |wakes| match wakes.asked.iter_mut().find(|(of, _)| *of == id) {
             Some((_, when)) => *when = when.min(at),
-            None => wakes.asked.push((viewport, at)),
+            None => wakes.asked.push((id, at)),
         },
     );
     plan();
 }
 
-/// A frame as soon as the screen draws, for what isn't of a viewport: input, a resize
-pub fn soon() {
-    frame();
-}
-
-/// The viewports due in the frame starting at `now`, taken out
-pub fn due(now: f64) -> Vec<ViewportId> {
+/// Those due in the frame starting at `now`, taken out
+pub fn due(now: f64) -> Vec<u32> {
     WAKES.with_borrow_mut(|wakes| {
         let (due, later) = wakes.asked.drain(..).partition(|(_, at)| *at <= now + NOW);
         wakes.asked = later;
@@ -80,7 +73,7 @@ pub fn plan() {
     let Some(first) = first else { return };
     let now = now();
     if first <= now + NOW {
-        frame();
+        soon();
         return;
     }
     WAKES.with_borrow_mut(|wakes| {
@@ -104,18 +97,15 @@ pub fn plan() {
     });
 }
 
-fn frame() {
+/// A frame as soon as the screen draws
+pub fn soon() {
     WAKES.with_borrow_mut(|wakes| {
         if wakes.frame {
             return;
         }
         let Some(draw) = &wakes.draw else { return };
         let window = web_sys::window().expect("a window");
-        if window
-            .request_animation_frame(draw.as_ref().unchecked_ref())
-            .is_ok()
-        {
-            wakes.frame = true;
-        }
+        let asked = window.request_animation_frame(draw.as_ref().unchecked_ref());
+        wakes.frame = asked.is_ok();
     });
 }

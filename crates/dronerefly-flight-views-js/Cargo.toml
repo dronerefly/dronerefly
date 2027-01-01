@@ -6,8 +6,7 @@ authors.workspace = true
 repository.workspace = true
 license.workspace = true
 edition.workspace = true
-# As egui
-rust-version = "1.95"
+rust-version.workspace = true
 publish = false
 
 [lib]
@@ -16,16 +15,19 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 dronerefly-model.workspace = true
 dronerefly-session.workspace = true
-dronerefly-flight-views.workspace = true
-egui.workspace = true
+dronerefly-flight-display.workspace = true
+dronerefly-flight-drawing.workspace = true
+dronerefly-map.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 dronerefly-format = { workspace = true, features = ["read"] }
-dronerefly-map.workspace = true
+dronerefly-flight-map.workspace = true
+dronerefly-map-text.workspace = true
+dronerefly-map-wgpu.workspace = true
+ehttp.workspace = true
 # WebGPU, and WebGL where the browser hasn't it
-egui-wgpu = { version = "0.38", default-features = false, features = ["fragile-send-sync-non-atomic-wasm"] }
 wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "webgpu", "webgl", "fragile-send-sync-non-atomic-wasm"] }
 js-sys.workspace = true
 serde-wasm-bindgen.workspace = true
@@ -33,32 +35,34 @@ wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 web-sys = { workspace = true, features = [
   "AddEventListenerOptions",
-  "Clipboard",
-  "ClipboardEvent",
+  "CanvasRenderingContext2d",
   "CssStyleDeclaration",
-  "DataTransfer",
   "Document",
   "DomRect",
   "Element",
   "EventTarget",
-  "FocusEvent",
+  "FontFace",
+  "FontFaceDescriptors",
+  "FontFaceSet",
   "HtmlCanvasElement",
   "HtmlElement",
-  "ImageBitmap",
-  "ImageBitmapRenderingContext",
-  "OffscreenCanvas",
   "IntersectionObserver",
   "IntersectionObserverEntry",
   "KeyboardEvent",
   "MediaQueryList",
   "MouseEvent",
   "Navigator",
+  "Node",
+  "OffscreenCanvas",
   "Performance",
   "PointerEvent",
   "ResizeObserver",
+  "TextMetrics",
+  "TouchEvent",
+  "TouchList",
   "WheelEvent",
-  "console",
   "Window",
+  "console",
 ] }
 
 [package.metadata.wasm-pack.profile.custom]

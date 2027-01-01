@@ -43,6 +43,8 @@ pub enum Tint {
     Off,
     /// Under what lies over the map
     Pane,
+    /// Under a menu
+    Panel,
     /// The lines of a grid
     Line,
     Success,
@@ -71,7 +73,7 @@ impl Tint {
         const FULL: [f32; 2] = [1.0, 1.0];
         match self {
             Tint::Accent => of(palette::ACCENT, FULL),
-            Tint::Content => of(palette::CONTENT, FULL),
+            Tint::Content | Tint::Panel => of(palette::CONTENT, FULL),
             Tint::Control => of(palette::CONTROL, FULL),
             Tint::Ink => of(palette::INK, FULL),
             Tint::Soft => of(palette::INK, palette::INK_2),

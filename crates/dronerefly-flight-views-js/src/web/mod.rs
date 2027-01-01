@@ -1,21 +1,29 @@
 //! The classes wasm-bindgen gives JavaScript: what `js/index.js` writes the API of
 //! `js/index.d.ts` with. Options and settings go as JSON, merged and checked here.
 
+mod along;
 mod canvas;
-mod decode;
+mod gpu;
+mod map;
 mod page;
+mod paint;
+mod state;
+mod tiles;
+mod view;
 mod wake;
 
+use dronerefly_flight_drawing::map::scene::Scene;
 use dronerefly_format::FileError;
 use dronerefly_model::json;
-use dronerefly_session::Call;
+use dronerefly_session::{Call, Dispatched};
 use serde_json::Value;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
 use crate::options::{self, Kind};
 use crate::settings;
-use page::{has_page, js_error, start, to_js, with_page, Gpu, Slot};
+use gpu::Gpu;
+use page::{has_page, js_error, selection, start, to_js, with_page, Slot};
 
 fn destroyed() -> JsValue {
     js_error("destroyed", "this viewer was destroyed")
@@ -47,6 +55,9 @@ pub async fn create_viewer(given: JsValue) -> Result<Viewer, JsValue> {
         let gpu = Gpu::new(backend)
             .await
             .map_err(|error| js_error("no_gpu", &error))?;
+        if let Err(error) = paint::load_fonts().await {
+            web_sys::console::warn_2(&"the fonts of the views didn't load".into(), &error);
+        }
         start(gpu);
     } else if let Some(asked) = backend {
         // One engine draws the page: the first viewer chose
@@ -56,25 +67,7 @@ pub async fn create_viewer(given: JsValue) -> Result<Viewer, JsValue> {
             web_sys::console::warn_1(&warning.into());
         }
     }
-    let id = with_page(|page| {
-        let options = dronerefly_flight_views::ViewerOptions {
-            palettes: checked.palettes,
-            settings: dronerefly_flight_views::Settings {
-                theme: checked.theme,
-                units: checked.units,
-                hide_serials: checked.hide_serials,
-                stick_mode: checked.stick_mode,
-                ..Default::default()
-            },
-            map: dronerefly_flight_views::MapSources {
-                elevation,
-                ..checked.tiles
-            },
-            export: false,
-        };
-        let viewer = dronerefly_flight_views::Viewer::new(&page.ctx, options);
-        page.add(viewer, merged, checked.shortcuts)
-    });
+    let id = with_page(|page| page.add(merged, checked, elevation));
     id.map(|id| Viewer { id }).ok_or_else(destroyed)
 }
 
@@ -107,14 +100,14 @@ impl Viewer {
             flight.meta.utc_offset = Some(offset.round() as i32);
         }
         self.with(|slot| {
-            slot.viewer.open(flight);
+            slot.state.open(flight);
             slot.all_due();
         })
     }
 
     pub fn close(&self) -> Result<(), JsValue> {
         self.with(|slot| {
-            slot.viewer.close();
+            slot.state.close();
             slot.all_due();
         })
     }
@@ -122,7 +115,7 @@ impl Viewer {
     /// The flight's `meta`, `summary` and `events`, as `@dronerefly/flight-log` gives them
     pub fn flight(&self) -> Result<JsValue, JsValue> {
         self.with(|slot| {
-            let flight = slot.viewer.flight();
+            let flight = slot.state.session.flight();
             flight.map_or(JsValue::NULL, |flight| {
                 to_js(&serde_json::json!({
                     "meta": json::meta(&flight.meta),
@@ -136,7 +129,7 @@ impl Viewer {
     /// Its `analysis`: the ground, once known, gives the altitude the log lacks
     pub fn analysis(&self) -> Result<JsValue, JsValue> {
         self.with(|slot| {
-            let analysis = slot.viewer.analysis();
+            let analysis = slot.state.session.analysis();
             analysis.map_or(JsValue::NULL, |analysis| to_js(&json::analysis(&analysis)))
         })
     }
@@ -145,9 +138,13 @@ impl Viewer {
     pub fn call(&self, id: &str, params: JsValue) -> Result<JsValue, JsValue> {
         let call = Call::new(id, from_js(params)?);
         let result = self.with(|slot| {
-            let result = match slot.viewer.execute(call) {
-                Some(result) => result.map_err(|e| js_error("internal", &e.for_people())),
-                None => Err(js_error("internal", "this command doesn't answer at once")),
+            let result = match slot.state.session.dispatch(call) {
+                Dispatched::Done(result) => {
+                    result.map_err(|e| js_error("internal", &e.for_people()))
+                }
+                Dispatched::Work(_) => {
+                    Err(js_error("internal", "this command doesn't answer at once"))
+                }
             };
             slot.all_due();
             result
@@ -165,32 +162,32 @@ impl Viewer {
 
     #[wasm_bindgen(getter, js_name = hasFlight)]
     pub fn has_flight(&self) -> bool {
-        self.with(|slot| slot.viewer.flight().is_some())
+        self.with(|slot| slot.state.session.flight().is_some())
             .unwrap_or(false)
     }
 
     #[wasm_bindgen(getter)]
     pub fn time(&self) -> f64 {
-        self.with(|slot| slot.viewer.time()).unwrap_or(0.0)
+        self.with(|slot| slot.state.session.playhead())
+            .unwrap_or(0.0)
     }
 
     #[wasm_bindgen(getter)]
     pub fn playing(&self) -> bool {
-        self.with(|slot| slot.viewer.is_playing()).unwrap_or(false)
+        self.with(|slot| slot.state.session.is_playing())
+            .unwrap_or(false)
     }
 
     #[wasm_bindgen(getter)]
     pub fn speed(&self) -> f64 {
-        self.with(|slot| slot.viewer.speed()).unwrap_or(1.0)
+        self.with(|slot| slot.state.session.speed()).unwrap_or(1.0)
     }
 
     /// `[from, to]`, or null
     #[wasm_bindgen(getter)]
     pub fn selection(&self) -> JsValue {
-        let selection = self.with(|slot| slot.viewer.selection()).ok().flatten();
-        selection.map_or(JsValue::NULL, |range| {
-            js_sys::Array::of2(&range.start.into(), &range.end.into()).into()
-        })
+        self.with(|slot| selection(&slot.state))
+            .unwrap_or(JsValue::NULL)
     }
 
     /// Every setting, with its default if not given
@@ -201,36 +198,15 @@ impl Viewer {
     /// Settings merged over the current ones: none changes if one is wrong
     pub fn set(&self, given: JsValue) -> Result<(), JsValue> {
         let given = from_js(given)?;
-        with_page(|page| {
-            let ctx = page.ctx.clone();
-            let slot = page.slot(self.id).ok_or_else(destroyed)?;
+        self.with(|slot| {
             let merged = options::merge(&slot.settings, &given);
-            let checked = settings::check(&merged).map_err(|error| js_error("options", &error))?;
-            let before =
-                settings::check(&slot.settings).map_err(|error| js_error("options", &error))?;
-            let viewer = &mut slot.viewer;
-            viewer.set_theme(checked.theme);
-            viewer.set_units(checked.units);
-            viewer.set_hide_serials(checked.hide_serials);
-            viewer.set_stick_mode(checked.stick_mode);
-            if checked.palettes != before.palettes {
-                viewer.set_palettes(&ctx, checked.palettes);
-            }
-            if checked.tiles.imagery != before.tiles.imagery {
-                viewer.set_map_imagery(checked.tiles.imagery);
-            }
-            if checked.tiles.vector != before.tiles.vector {
-                viewer.set_map_vector(checked.tiles.vector);
-            }
-            if checked.tiles.trees != before.tiles.trees {
-                viewer.set_map_tree_tiles(checked.tiles.trees);
-            }
-            slot.shortcuts = checked.shortcuts;
+            slot.state.settings = settings::check(&merged)?;
+            slot.state.changes += 1;
             slot.settings = merged;
             slot.all_due();
             Ok(())
-        })
-        .unwrap_or_else(|| Err(destroyed()))
+        })?
+        .map_err(|error: String| js_error("options", &error))
     }
 
     /// Draws a view in a canvas, sized by the page: its id
@@ -271,7 +247,7 @@ impl Viewer {
 
     /// A map back to the whole flight
     pub fn fit(&self, view: u32) -> Result<(), JsValue> {
-        self.map(view, |viewer, id| viewer.fit_map(id))
+        self.scene(view, Scene::fit)
     }
 
     /// A map nearer for a factor above 1
@@ -280,13 +256,14 @@ impl Viewer {
         if !(factor.is_finite() && factor > 0.0) {
             return Err(js_error("options", "the factor is a number above 0"));
         }
-        self.map(view, |viewer, id| viewer.zoom_map(id, factor))
+        // The scene's own factor is that of the distance
+        self.scene(view, |scene| scene.zoom(1.0 / factor))
     }
 
     /// What the flight and its ground can show, for the host's menus: null with no flight
     #[wasm_bindgen(getter)]
     pub fn available(&self) -> Result<JsValue, JsValue> {
-        self.with(|slot| match slot.viewer.channels() {
+        self.with(|slot| match slot.state.session.channels() {
             Some(channels) => to_js(&options::available(&channels)),
             None => JsValue::NULL,
         })
@@ -305,18 +282,13 @@ impl Viewer {
 }
 
 impl Viewer {
-    fn map(
-        &self,
-        view: u32,
-        f: impl FnOnce(&mut dronerefly_flight_views::Viewer, dronerefly_flight_views::ViewId),
-    ) -> Result<(), JsValue> {
+    fn scene(&self, view: u32, f: impl FnOnce(&mut Scene)) -> Result<(), JsValue> {
         self.with(|slot| {
-            let canvas = slot.canvases.iter().find(|canvas| canvas.id == view);
-            let Some(id) = canvas.filter(|c| c.kind == Kind::Map).map(|c| c.view_id()) else {
-                return;
-            };
-            f(&mut slot.viewer, id);
-            slot.all_due();
+            let map = slot.canvas(view).and_then(|canvas| canvas.view.map());
+            if let Some(scene) = map.and_then(|map| map.scene()) {
+                f(scene);
+                slot.all_due();
+            }
         })
     }
 }

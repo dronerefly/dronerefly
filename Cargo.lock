@@ -1708,13 +1708,16 @@ dependencies = [
 name = "dronerefly-flight-views-js"
 version = "0.1.0"
 dependencies = [
- "dronerefly-flight-views",
+ "dronerefly-flight-display",
+ "dronerefly-flight-drawing",
+ "dronerefly-flight-map",
  "dronerefly-format",
  "dronerefly-map",
+ "dronerefly-map-text",
+ "dronerefly-map-wgpu",
  "dronerefly-model",
  "dronerefly-session",
- "egui",
- "egui-wgpu",
+ "ehttp",
  "js-sys",
  "serde",
  "serde-wasm-bindgen",

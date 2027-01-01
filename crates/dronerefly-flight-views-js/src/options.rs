@@ -5,18 +5,24 @@
 
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
-use dronerefly_flight_views::{
-    Basemap, ColorBy, Lighting, MapCamera, MapChoices, MapControls, MapOverlays, MapValue,
-    Projection, TrackShown,
-};
-use dronerefly_flight_views::{
+use dronerefly_flight_display::map_value::MapValue;
+use dronerefly_flight_display::sticks::has_sticks;
+use dronerefly_flight_display::track::ColorBy;
+use dronerefly_flight_display::{
     Chart, ChartOptions as Drawn, LineSpec, LineStyle, Tone, ValueRange, Zone,
 };
-use dronerefly_flight_views::{Pane, View};
-use dronerefly_model::{Airframe, Angle};
+use dronerefly_flight_drawing::attitude::has_attitude;
+use dronerefly_flight_drawing::map::choices::{
+    Camera as MapCamera, Display, Framing, Layer, Lighting, MapLook, PathShown,
+};
+use dronerefly_flight_drawing::map::hud::{Controls as MapControls, Shown};
+use dronerefly_flight_drawing::proximity::has_obstacles;
+use dronerefly_model::{Angle, Channel, Flight};
 use dronerefly_session::Channels;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+
+use crate::colors::color;
 
 /// What a canvas shows, by the name JavaScript gives it
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,14 +50,25 @@ impl Kind {
         all.find(|(n, _)| *n == name).map(|(_, kind)| kind)
     }
 
+    /// Whether a flight has something for it; a chart has its own answer
+    pub fn has_data(self, flight: &Flight) -> bool {
+        match self {
+            Kind::Map => {
+                let latitudes = flight.values(Channel::Latitude);
+                latitudes.is_some_and(|all| all.iter().any(|v| v.is_finite() && v != 0.0))
+            }
+            Kind::Chart => true,
+            Kind::States => Chart::States.has_data(flight),
+            Kind::Attitude => has_attitude(flight),
+            Kind::Sticks => has_sticks(flight),
+            Kind::Proximity => has_obstacles(flight),
+        }
+    }
+
     /// The options a view of this kind has before any is given
     pub fn defaults(self) -> Value {
         match self {
-            Kind::Map => read_map(
-                &MapOverlays::default(),
-                &MapChoices::default(),
-                Wheel::default(),
-            ),
+            Kind::Map => read_map(&MapState::default(), Wheel::default()),
             Kind::Chart => to_json(&ChartOptions {
                 preset: Some(Preset::Height),
                 lines: None,
@@ -129,17 +146,16 @@ pub fn merge(current: &Value, given: &Value) -> Value {
 /// What a flight and its ground can show: the kinds of views, the charts, and what can color a
 /// map's track. A host's menus are made of them.
 pub fn available(channels: &Channels) -> Value {
-    let flight = Some(channels.flight);
-    let charts: Vec<Preset> = Preset::ALL
-        .iter()
-        .copied()
-        .filter(|preset| Pane::Chart(preset.chart()).has_data(flight))
+    let flight = channels.flight;
+    let presets = Preset::ALL.iter().copied();
+    let charts: Vec<Preset> = presets
+        .filter(|preset| preset.chart().has_data(flight))
         .collect();
     let views: Vec<&str> = Kind::ALL
         .into_iter()
         .filter(|(_, kind)| match kind {
             Kind::Chart => !charts.is_empty(),
-            _ => Checked::None.pane(*kind).has_data(flight),
+            kind => kind.has_data(flight),
         })
         .map(|(name, _)| name)
         .collect();
@@ -170,8 +186,8 @@ impl Wheel {
         }
     }
 
-    /// What the fingers do over the view: move it, or scroll the page for a view the wheel
-    /// doesn't always zoom, a pinch still for the view
+    /// What the fingers do over the map: move it, or scroll the page where the wheel doesn't
+    /// always zoom, a pinch still for the map
     pub fn touch_action(self) -> &'static str {
         match self {
             Wheel::Always => "none",
@@ -180,144 +196,149 @@ impl Wheel {
     }
 }
 
-/// Options checked, ready to write into a view
-pub enum Checked {
-    Map(MapOverlays, MapChoices, Wheel),
+/// What a map shows, and how its host has it seen
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapState {
+    pub shown: Shown,
+    pub look: MapLook,
+    pub trees: bool,
+    pub framing: Framing,
+    pub controls: MapControls,
+}
+
+impl Default for MapState {
+    fn default() -> MapState {
+        let display = Display::default();
+        MapState {
+            shown: Shown {
+                camera: MapCamera::default(),
+                figures: display.figures.clone(),
+                display,
+            },
+            look: MapLook::default(),
+            trees: true,
+            framing: Framing::default(),
+            controls: MapControls::default(),
+        }
+    }
+}
+
+/// The options of a view, checked
+#[derive(Debug, Clone, PartialEq)]
+pub enum Options {
+    Map(Box<MapState>, Wheel),
     Chart(Chart, Drawn, Wheel),
     States(Wheel),
-    Attitude(Option<Airframe>),
+    /// The shape asked for, which the horizon doesn't show
+    Attitude(Option<Frame>),
     None,
 }
 
 /// Checks options merged for a view of this kind: why not, for the host
-pub fn check(kind: Kind, options: &Value) -> Result<Checked, String> {
+pub fn check(kind: Kind, options: &Value) -> Result<Options, String> {
     let error = |error: serde_json::Error| error.to_string();
     Ok(match kind {
         Kind::Map => {
             let map: MapOptions = serde_json::from_value(options.clone()).map_err(error)?;
             let wheel = map.wheel;
-            let (overlays, choices) = map.split();
-            Checked::Map(overlays, choices, wheel)
+            Options::Map(Box::new(map.state()), wheel)
         }
         Kind::Chart => {
             let chart: ChartOptions = serde_json::from_value(options.clone()).map_err(error)?;
             let wheel = chart.wheel;
             let (pane, drawn) = chart.split()?;
-            Checked::Chart(pane, drawn, wheel)
+            Options::Chart(pane, drawn, wheel)
         }
         Kind::States => {
             let states: StatesOptions = serde_json::from_value(options.clone()).map_err(error)?;
-            Checked::States(states.wheel)
+            Options::States(states.wheel)
         }
         Kind::Attitude => {
             let attitude: AttitudeOptions =
                 serde_json::from_value(options.clone()).map_err(error)?;
-            Checked::Attitude(attitude.airframe.map(Frame::airframe))
+            Options::Attitude(attitude.airframe)
         }
         _ => {
             let none: NoOptions = serde_json::from_value(options.clone()).map_err(error)?;
             let NoOptions {} = none;
-            Checked::None
+            Options::None
         }
     })
 }
 
-impl Checked {
+impl Options {
     /// What the wheel does over the view
     pub fn wheel(&self) -> Wheel {
         match self {
-            Checked::Map(.., wheel) | Checked::Chart(.., wheel) | Checked::States(wheel) => *wheel,
-            Checked::Attitude(_) | Checked::None => Wheel::Never,
+            Options::Map(_, wheel) | Options::Chart(.., wheel) | Options::States(wheel) => *wheel,
+            Options::Attitude(_) | Options::None => Wheel::Never,
         }
     }
 
-    /// The panel of the view
-    pub fn pane(&self, kind: Kind) -> Pane {
-        match (self, kind) {
-            (Checked::Chart(chart, ..), _) => Pane::Chart(*chart),
-            (_, Kind::Map) => Pane::Map,
-            (_, Kind::States) => Pane::Chart(Chart::States),
-            (_, Kind::Attitude) => Pane::Attitude,
-            (_, Kind::Sticks) => Pane::Sticks,
-            (_, Kind::Proximity) => Pane::Proximity,
-            _ => Pane::Unknown,
-        }
-    }
-
-    /// Writes into the view what it keeps; gives what its map keeps apart
-    pub fn write(self, kind: Kind, view: &mut View) -> Option<MapChoices> {
-        view.pane = self.pane(kind);
+    /// As JavaScript reads them
+    pub fn read(&self) -> Value {
         match self {
-            Checked::Map(overlays, choices, _) => {
-                view.map = Some(overlays);
-                return Some(choices);
+            Options::Map(state, wheel) => read_map(state, *wheel),
+            Options::Chart(chart, drawn, wheel) => {
+                to_json(&ChartOptions::of(*chart, drawn.clone(), *wheel))
             }
-            Checked::Chart(_, drawn, _) => view.chart = Some(drawn),
-            Checked::Attitude(airframe) => view.airframe = airframe,
-            Checked::States(_) | Checked::None => {}
+            Options::States(wheel) => to_json(&StatesOptions { wheel: *wheel }),
+            Options::Attitude(airframe) => to_json(&AttitudeOptions {
+                airframe: *airframe,
+            }),
+            Options::None => Value::Object(Map::new()),
         }
-        None
     }
 }
 
-/// The options of a view as they are now: those its map keeps apart, and what the wheel does,
-/// which the page keeps, with them
-pub fn read(kind: Kind, view: &View, choices: Option<&MapChoices>, wheel: Wheel) -> Value {
-    match (kind, view.pane) {
-        (Kind::Map, _) => {
-            let overlays = view.map.unwrap_or_default();
-            read_map(&overlays, &choices.cloned().unwrap_or_default(), wheel)
-        }
-        (Kind::Chart, Pane::Chart(chart)) => {
-            let drawn = view.chart.clone().unwrap_or_default();
-            to_json(&ChartOptions::of(chart, drawn, wheel))
-        }
-        (Kind::States, _) => to_json(&StatesOptions { wheel }),
-        (Kind::Attitude, _) => to_json(&AttitudeOptions {
-            airframe: view.airframe.map(Frame::of),
-        }),
-        (kind, _) => kind.defaults(),
-    }
-}
-
-fn read_map(overlays: &MapOverlays, choices: &MapChoices, wheel: Wheel) -> Value {
-    let controls = choices.controls;
+fn read_map(state: &MapState, wheel: Wheel) -> Value {
+    let MapState {
+        shown,
+        look,
+        framing,
+        controls,
+        ..
+    } = state;
+    let display = &shown.display;
+    let has = |layer| display.shows(layer);
     to_json(&MapOptions {
-        three_d: overlays.three_d,
-        camera: Camera::of(choices.camera),
-        style: choices.basemap,
-        projection: Flatness::of(choices.projection),
-        lighting: choices.lighting,
-        tilt: choices.tilt.map(f32::to_degrees),
-        distance: choices.distance,
-        padding: Padding::Edges(Edges::of(choices.padding)),
-        track: Track::of(choices.track),
-        color_by: overlays.colors,
+        three_d: display.three_d,
+        camera: Camera::of(shown.camera),
+        style: match display.drawn {
+            true => Style::Map,
+            false => Style::Satellite,
+        },
+        projection: match look.globe {
+            true => Flatness::Globe,
+            false => Flatness::Flat,
+        },
+        lighting: display.lighting,
+        tilt: framing.tilt.map(f32::to_degrees),
+        distance: framing.distance,
+        padding: Padding::Edges(Edges::of(framing.padding)),
+        track: Track::of(display.path),
+        color_by: display.color_by,
         scene: MapScene {
-            buildings: choices.buildings,
-            windows: choices.windows,
-            shadows: choices.shadows,
-            trees: choices.trees,
-            camera: overlays.camera,
-            photos: overlays.photos,
-            snapshots: overlays.snapshots,
-            obstacles: overlays.obstacles,
-            traffic: overlays.traffic,
+            buildings: has(Layer::Buildings),
+            windows: look.windows,
+            shadows: look.shadows,
+            trees: state.trees,
+            camera: has(Layer::Camera),
+            photos: has(Layer::Photos),
+            snapshots: has(Layer::Snapshots),
+            obstacles: has(Layer::Obstacles),
+            traffic: has(Layer::Traffic),
         },
         hud: MapHud {
-            status: overlays.status,
-            battery: overlays.battery,
-            telemetry: overlays.telemetry,
-            attitude: overlays.attitude,
-            gimbal: overlays.gimbal,
-            sticks: overlays.sticks,
-            legend: overlays.legend,
+            status: has(Layer::Status),
+            battery: has(Layer::Battery),
+            telemetry: shown.figures.is_empty() || !display.figures.is_empty(),
+            attitude: has(Layer::Attitude),
+            gimbal: has(Layer::Gimbal),
+            sticks: has(Layer::Sticks),
+            legend: has(Layer::Legend),
         },
-        telemetry: choices
-            .telemetry
-            .iter()
-            .map(|v| Telemetry::of(*v))
-            .collect(),
+        telemetry: shown.figures.iter().map(|v| Telemetry::of(*v)).collect(),
         controls: Controls {
             zoom: controls.zoom,
             fit: controls.fit,
@@ -339,7 +360,7 @@ struct NoOptions {}
 struct MapOptions {
     three_d: bool,
     camera: Camera,
-    style: Basemap,
+    style: Style,
     projection: Flatness,
     lighting: Lighting,
     /// The camera's tilt in 3D, in degrees down from the horizon; null for the fitted one
@@ -355,6 +376,21 @@ struct MapOptions {
     telemetry: Vec<Telemetry>,
     controls: Controls,
     wheel: Wheel,
+}
+
+/// What the land is painted with
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Style {
+    Satellite,
+    Map,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Flatness {
+    Globe,
+    Flat,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -383,9 +419,9 @@ struct AttitudeOptions {
 }
 
 /// An airframe, as JavaScript names it
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-enum Frame {
+pub enum Frame {
     Quad,
     Hexa,
     Octo,
@@ -393,61 +429,55 @@ enum Frame {
     Wing,
 }
 
-impl Frame {
-    fn airframe(self) -> Airframe {
-        match self {
-            Frame::Quad => Airframe::Quad,
-            Frame::Hexa => Airframe::Hexa,
-            Frame::Octo => Airframe::Octo,
-            Frame::OctoQuad => Airframe::OctoQuad,
-            Frame::Wing => Airframe::Wing,
-        }
-    }
-
-    fn of(airframe: Airframe) -> Self {
-        match airframe {
-            Airframe::Hexa => Frame::Hexa,
-            Airframe::Octo => Frame::Octo,
-            Airframe::OctoQuad => Frame::OctoQuad,
-            Airframe::Wing => Frame::Wing,
-            // The shapes without a drawing of their own are a quad's
-            _ => Frame::Quad,
-        }
-    }
-}
-
 impl MapOptions {
-    fn split(self) -> (MapOverlays, MapChoices) {
-        let overlays = MapOverlays {
+    fn state(self) -> MapState {
+        let (scene, hud) = (self.scene, self.hud);
+        let layers = [
+            (Layer::Buildings, scene.buildings),
+            (Layer::Camera, scene.camera),
+            (Layer::Photos, scene.photos),
+            (Layer::Snapshots, scene.snapshots),
+            (Layer::Obstacles, scene.obstacles),
+            (Layer::Traffic, scene.traffic),
+            (Layer::Status, hud.status),
+            (Layer::Battery, hud.battery),
+            (Layer::Attitude, hud.attitude),
+            (Layer::Gimbal, hud.gimbal),
+            (Layer::Sticks, hud.sticks),
+            (Layer::Legend, hud.legend),
+        ];
+        let hidden = layers.into_iter().filter(|(_, shown)| !shown);
+        let figures: Vec<MapValue> = self.telemetry.iter().map(|value| value.value()).collect();
+        let display = Display {
             three_d: self.three_d,
-            colors: self.color_by,
-            legend: self.hud.legend,
-            status: self.hud.status,
-            telemetry: self.hud.telemetry,
-            attitude: self.hud.attitude,
-            battery: self.hud.battery,
-            obstacles: self.scene.obstacles,
-            gimbal: self.hud.gimbal,
-            traffic: self.scene.traffic,
-            sticks: self.hud.sticks,
-            camera: self.scene.camera,
-            photos: self.scene.photos,
-            snapshots: self.scene.snapshots,
-        };
-        let choices = MapChoices {
-            camera: self.camera.camera(),
-            buildings: self.scene.buildings,
-            windows: self.scene.windows,
-            shadows: self.scene.shadows,
-            trees: self.scene.trees,
-            basemap: self.style,
-            projection: self.projection.projection(),
+            path: self.track.shown(),
+            color_by: self.color_by,
+            drawn: matches!(self.style, Style::Map),
             lighting: self.lighting,
-            tilt: self.tilt.map(f32::to_radians),
-            distance: self.distance,
-            padding: self.padding.edges(),
-            telemetry: self.telemetry.iter().map(|value| value.value()).collect(),
-            track: self.track.shown(),
+            hidden: hidden.map(|(layer, _)| layer).collect(),
+            figures: if hud.telemetry {
+                figures.clone()
+            } else {
+                Vec::new()
+            },
+        };
+        MapState {
+            shown: Shown {
+                camera: self.camera.camera(),
+                display,
+                figures,
+            },
+            look: MapLook {
+                globe: matches!(self.projection, Flatness::Globe),
+                windows: scene.windows,
+                shadows: scene.shadows,
+            },
+            trees: scene.trees,
+            framing: Framing {
+                tilt: self.tilt.map(f32::to_radians),
+                distance: self.distance,
+                padding: self.padding.edges(),
+            },
             controls: MapControls {
                 zoom: self.controls.zoom,
                 fit: self.controls.fit,
@@ -456,8 +486,7 @@ impl MapOptions {
                 dimension: self.controls.dimension,
                 compass: self.controls.compass,
             },
-        };
-        (overlays, choices)
+        }
     }
 }
 
@@ -558,16 +587,11 @@ names!(Camera, MapCamera, camera, {
     "pilot" => Pilot = MapCamera::Pilot,
 });
 
-names!(Flatness, Projection, projection, {
-    "globe" => Globe = Projection::Globe,
-    "flat" => Flat = Projection::Mercator,
-});
-
-names!(Track, TrackShown, shown, {
-    "full" => Full = TrackShown::Full,
-    "flown" => Flown = TrackShown::Flown,
-    "trail" => Trail = TrackShown::Trail,
-    "none" => None = TrackShown::None,
+names!(Track, PathShown, shown, {
+    "full" => Full = PathShown::Whole,
+    "flown" => Flown = PathShown::Flown,
+    "trail" => Trail = PathShown::Trail,
+    "none" => None = PathShown::None,
 });
 
 names!(Telemetry, MapValue, value, {
@@ -802,38 +826,23 @@ impl GivenLine {
     }
 }
 
-/// A color as CSS writes it in hexadecimal: `#rgb`, `#rrggbb` or `#rrggbbaa`
-fn color(text: &str) -> Result<[u8; 4], String> {
-    let wrong = || format!("the color {text} isn't #rgb, #rrggbb or #rrggbbaa");
-    let digits = text.strip_prefix('#').ok_or_else(wrong)?;
-    let values: Vec<u8> = digits
-        .chars()
-        .map(|c| c.to_digit(16).map(|d| d as u8))
-        .collect::<Option<_>>()
-        .ok_or_else(wrong)?;
-    let pair = |i: usize| values[i] * 16 + values[i + 1];
-    match values.len() {
-        3 => Ok([values[0] * 17, values[1] * 17, values[2] * 17, 255]),
-        6 => Ok([pair(0), pair(2), pair(4), 255]),
-        8 => Ok([pair(0), pair(2), pair(4), pair(6)]),
-        _ => Err(wrong()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
     use super::*;
 
-    /// Options given over the defaults, written into a view, and read back
-    fn round_trip(kind: Kind, given: Value) -> Result<(Value, View), String> {
-        let merged = over(kind, &kind.defaults(), &given)?;
-        let checked = check(kind, &merged)?;
-        let wheel = checked.wheel();
-        let mut view = View::new(checked.pane(kind));
-        let choices = checked.write(kind, &mut view);
-        Ok((read(kind, &view, choices.as_ref(), wheel), view))
+    /// Options given over the defaults, checked and read back
+    fn round_trip(kind: Kind, given: Value) -> Result<(Value, Options), String> {
+        let options = check(kind, &over(kind, &kind.defaults(), &given)?)?;
+        Ok((options.read(), options))
+    }
+
+    fn chart(options: &Options) -> (Chart, &Drawn) {
+        match options {
+            Options::Chart(chart, drawn, _) => (*chart, drawn),
+            _ => panic!("{options:?}"),
+        }
     }
 
     #[test]
@@ -891,17 +900,20 @@ mod tests {
             })
         );
         assert_eq!(read["telemetry"], json!(["wind", "height"]));
-        assert!(!view.map.unwrap().legend);
+        let Options::Map(state, _) = view else {
+            panic!("{view:?}");
+        };
+        assert!(!state.shown.display.shows(Layer::Legend));
     }
 
     #[test]
-    fn an_attitude_draws_the_airframe_it_is_given() {
+    fn an_attitude_keeps_the_airframe_it_is_given() {
         let (read, view) = round_trip(Kind::Attitude, json!({ "airframe": "octoQuad" })).unwrap();
-        assert_eq!(view.airframe, Some(dronerefly_model::Airframe::OctoQuad));
+        assert_eq!(view, Options::Attitude(Some(Frame::OctoQuad)));
         assert_eq!(read, json!({ "airframe": "octoQuad" }));
         // null is the log's again
         let (read, view) = round_trip(Kind::Attitude, json!({ "airframe": null })).unwrap();
-        assert_eq!(view.airframe, None);
+        assert_eq!(view, Options::Attitude(None));
         assert_eq!(read, json!({}));
         assert!(round_trip(Kind::Attitude, json!({ "airframe": "tricopter" })).is_err());
         assert!(round_trip(Kind::Attitude, json!({ "frame": "hexa" })).is_err());
@@ -973,7 +985,7 @@ mod tests {
             json!({ "preset": "cellImbalance", "hidden": ["a"] }),
         )
         .unwrap();
-        assert_eq!(view.pane, Pane::Chart(Chart::CellImbalance));
+        assert_eq!(chart(&view).0, Chart::CellImbalance);
         let expected = json!({
             "preset": "cellImbalance",
             "range": null,
@@ -1000,8 +1012,8 @@ mod tests {
             "modes": false,
         });
         let (read, view) = round_trip(Kind::Chart, given).unwrap();
-        assert_eq!(view.pane, Pane::Chart(Chart::Lines));
-        let lines = view.chart.as_ref().unwrap().lines.as_ref().unwrap();
+        assert_eq!(chart(&view).0, Chart::Lines);
+        let lines = chart(&view).1.lines.as_ref().unwrap();
         assert_eq!(lines[1].color, Some([0xff, 0xbb, 0x00, 255]));
         assert_eq!(lines[1].style, LineStyle::Area);
         assert!(read.get("preset").is_none());
@@ -1026,7 +1038,7 @@ mod tests {
             json!({ "preset": "speed", "range": { "max": 20 } }),
         )
         .unwrap();
-        assert_eq!(view.pane, Pane::Chart(Chart::Speed));
+        assert_eq!(chart(&view).0, Chart::Speed);
         assert_eq!(read["range"], json!({ "max": 20.0 }));
     }
 

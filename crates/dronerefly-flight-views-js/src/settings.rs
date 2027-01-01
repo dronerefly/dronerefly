@@ -4,22 +4,34 @@
 
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
-use dronerefly_flight_views::StickMode;
-use dronerefly_flight_views::Units;
-use dronerefly_flight_views::{MapSources, Schema, TileServer};
-use dronerefly_flight_views::{Palette, Palettes, Theme, DARK, LIGHT};
-use egui::Color32;
+use dronerefly_flight_display::sticks::StickMode;
+use dronerefly_flight_display::Units;
+use dronerefly_map::vector::schema::Schema;
+use dronerefly_map::{Servers, TileServer};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::colors::{color, Colors};
+
+/// The theme of the views
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    Light,
+    Dark,
+    /// The one of the system, followed when it changes
+    System,
+}
 
 /// Settings checked
 #[derive(Debug, Clone, PartialEq)]
 pub struct Checked {
     pub theme: Theme,
-    pub palettes: Palettes,
+    /// In light, then in dark
+    pub colors: [Colors; 2],
     pub units: Units,
-    pub tiles: MapSources,
-    pub hide_serials: bool,
+    /// Without the elevation, which is apart
+    pub tiles: Servers,
     pub stick_mode: StickMode,
     pub shortcuts: bool,
 }
@@ -28,7 +40,7 @@ pub struct Checked {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Settings {
     theme: Theme,
-    colors: Colors,
+    colors: Given,
     units: Units,
     tiles: Tiles,
     hide_serials: bool,
@@ -38,7 +50,7 @@ struct Settings {
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Colors {
+struct Given {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dark: Option<Overrides>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -73,37 +85,30 @@ struct Overrides {
     success: Option<String>,
 }
 
-fn color(hex: &str) -> Result<Color32, String> {
-    Color32::from_hex(hex).map_err(|_| format!("`{hex}` isn't a color: write #rrggbb or #rrggbbaa"))
-}
-
 impl Overrides {
-    /// Over one of the viewer's
-    fn over(&self, mut palette: Palette) -> Result<Palette, String> {
-        let set = |to: &mut Color32, hex: &Option<String>| -> Result<(), String> {
-            if let Some(hex) = hex {
-                *to = color(hex)?;
+    fn colors(&self) -> Result<Colors, String> {
+        let of = |hex: &Option<String>| hex.as_deref().map(color).transpose();
+        // Written as the others, though no view draws with it
+        of(&self.sunken)?;
+        let ink = match &self.ink {
+            Some(ink) => {
+                let [a, b, c, d] = ink;
+                Some([color(a)?, color(b)?, color(c)?, color(d)?])
             }
-            Ok(())
+            None => None,
         };
-        set(&mut palette.accent, &self.accent)?;
-        // The page is the frame of the views: behind them all
-        set(&mut palette.bg, &self.background)?;
-        set(&mut palette.chrome, &self.background)?;
-        set(&mut palette.panel, &self.panel)?;
-        set(&mut palette.controls, &self.controls)?;
-        set(&mut palette.sunken, &self.sunken)?;
-        set(&mut palette.line, &self.line)?;
-        set(&mut palette.wash, &self.wash)?;
-        set(&mut palette.warning, &self.warning)?;
-        set(&mut palette.error, &self.error)?;
-        set(&mut palette.success, &self.success)?;
-        if let Some(ink) = &self.ink {
-            for (to, hex) in palette.ink.iter_mut().zip(ink) {
-                *to = color(hex)?;
-            }
-        }
-        Ok(palette)
+        Ok(Colors {
+            accent: of(&self.accent)?,
+            background: of(&self.background)?,
+            panel: of(&self.panel)?,
+            controls: of(&self.controls)?,
+            ink,
+            line: of(&self.line)?,
+            wash: of(&self.wash)?,
+            warning: of(&self.warning)?,
+            error: of(&self.error)?,
+            success: of(&self.success)?,
+        })
     }
 }
 
@@ -181,12 +186,22 @@ impl Server {
     }
 }
 
+/// Those of the views, without a tile of the elevation
+fn servers() -> Servers {
+    Servers {
+        elevation: None,
+        imagery: Some(TileServer::esri_world_imagery()),
+        vector: Some(TileServer::open_free_map()),
+        trees: None,
+    }
+}
+
 /// The settings before any is given
 pub fn defaults() -> Value {
-    let tiles = MapSources::default();
+    let tiles = servers();
     let settings = Settings {
         theme: Theme::System,
-        colors: Colors::default(),
+        colors: Given::default(),
         units: Units::METRIC,
         tiles: Tiles {
             imagery: tiles.imagery.as_ref().map(Server::of),
@@ -237,7 +252,7 @@ pub fn take_elevation(given: &mut Value) -> Result<Option<TileServer>, String> {
         .as_object_mut()
         .and_then(|given| given.remove("elevation"));
     match taken {
-        None => Ok(MapSources::default().elevation),
+        None => Ok(Some(TileServer::mapterhorn())),
         Some(Value::Null) => Ok(None),
         Some(server) => {
             let server: Server = serde_json::from_value(server).map_err(|e| e.to_string())?;
@@ -250,11 +265,9 @@ pub fn take_elevation(given: &mut Value) -> Result<Option<TileServer>, String> {
 pub fn check(settings: &Value) -> Result<Checked, String> {
     let settings: Settings =
         serde_json::from_value(settings.clone()).map_err(|error| error.to_string())?;
-    let Colors { dark, light } = settings.colors;
-    let palettes = Palettes {
-        dark: dark.map_or(Ok(DARK), |colors| colors.over(DARK))?,
-        light: light.map_or(Ok(LIGHT), |colors| colors.over(LIGHT))?,
-    };
+    let Given { dark, light } = settings.colors;
+    let colors = |given: Option<Overrides>| given.map_or(Ok(Colors::default()), |c| c.colors());
+    let colors = [colors(light)?, colors(dark)?];
     let Tiles {
         imagery,
         vector,
@@ -262,15 +275,14 @@ pub fn check(settings: &Value) -> Result<Checked, String> {
     } = settings.tiles;
     Ok(Checked {
         theme: settings.theme,
-        palettes,
+        colors,
         units: settings.units,
-        tiles: MapSources {
+        tiles: Servers {
             imagery: imagery.map(Server::server),
             elevation: None,
             vector: vector.map(Server::server),
             trees: trees.map(Server::server),
         },
-        hide_serials: settings.hide_serials,
         stick_mode: settings.stick_mode,
         shortcuts: settings.shortcuts,
     })
@@ -291,11 +303,9 @@ mod tests {
     fn the_defaults_are_the_views() {
         let checked = given(json!({})).unwrap();
         assert_eq!(checked.theme, Theme::System);
-        let tiles = MapSources::default();
-        assert_eq!(checked.tiles.imagery, tiles.imagery);
-        assert_eq!(checked.tiles.vector, tiles.vector);
-        assert_eq!(checked.palettes, Palettes::default());
-        assert!(!checked.shortcuts && !checked.hide_serials);
+        assert_eq!(checked.tiles, servers());
+        assert_eq!(checked.colors, [Colors::default(); 2]);
+        assert!(!checked.shortcuts);
         assert_eq!(checked.stick_mode, StickMode::Mode2);
         let mode = given(json!({ "stickMode": "mode1" })).unwrap();
         assert_eq!(mode.stick_mode, StickMode::Mode1);
@@ -307,12 +317,10 @@ mod tests {
         let colors =
             json!({ "colors": { "dark": { "accent": "#ff8800", "background": "#000000" } } });
         let checked = given(colors).unwrap();
-        assert_eq!(
-            checked.palettes.dark.accent,
-            Color32::from_rgb(0xff, 0x88, 0)
-        );
-        assert_eq!(checked.palettes.dark.chrome, Color32::BLACK);
-        assert_eq!(checked.palettes.light, LIGHT);
+        let [light, dark] = checked.colors;
+        assert_eq!(dark.accent, Some([0xff, 0x88, 0, 255]));
+        assert_eq!(dark.background, Some([0, 0, 0, 255]));
+        assert_eq!(light, Colors::default());
         assert!(given(json!({ "colors": { "dark": { "accent": "orange" } } })).is_err());
     }
 
@@ -334,7 +342,7 @@ mod tests {
         let checked = given(json!({ "tiles": { "trees": server } })).unwrap();
         let trees = checked.tiles.trees.unwrap();
         assert_eq!((trees.min_zoom, trees.max_zoom), (15, 16));
-        assert_eq!(checked.tiles.vector, MapSources::default().vector);
+        assert_eq!(checked.tiles.vector, servers().vector);
     }
 
     #[test]
@@ -349,7 +357,7 @@ mod tests {
             .is_none());
         assert_eq!(
             take_elevation(&mut json!({})).unwrap(),
-            MapSources::default().elevation
+            Some(TileServer::mapterhorn())
         );
         // Not a setting: set() refuses it
         assert!(given(json!({ "elevation": server })).is_err());

@@ -47,7 +47,7 @@ scrubber.oninput = () => viewer.seek(scrubber.valueAsNumber);
 | [`map`](https://dronerefly.com/docs/flight-views/map/) | The track over the map or the satellite images, in 2D or over the relief in 3D |
 | [`chart`](https://dronerefly.com/docs/flight-views/chart/) | A preset (`height`, `battery`, `speed`, `signal`…), or the channels you choose |
 | [`states`](https://dronerefly.com/docs/flight-views/states/) | The flight modes and other states along the flight |
-| [`attitude`](https://dronerefly.com/docs/flight-views/attitude/) | The aircraft in 3D, as it leans |
+| [`attitude`](https://dronerefly.com/docs/flight-views/attitude/) | The artificial horizon, with the home, the north and the gimbal |
 | [`sticks`](https://dronerefly.com/docs/flight-views/sticks/) | What the pilot does |
 | [`proximity`](https://dronerefly.com/docs/flight-views/proximity/) | The obstacles around the aircraft |
 

@@ -278,7 +278,7 @@ impl Hud<'_> {
             self.status(drawing, top, measure);
         }
         let figures = over::figures(channels, display, self.size);
-        self.figures(drawing, &figures, measure);
+        let told = self.figures(drawing, &figures, measure);
         if shows(Layer::Attitude) {
             let side = 2.0 * DIAL + 4.0;
             let dial = over::attitude(channels, self.t, side, side);
@@ -298,7 +298,7 @@ impl Hud<'_> {
             self.legend(drawing);
         }
         self.credits(drawing, measure);
-        let left = self.buttons(&mut laid, top);
+        let left = self.buttons(&mut laid, top, told);
         self.menu(&mut laid, [left, top], measure);
         laid
     }
@@ -385,9 +385,10 @@ impl Hud<'_> {
         }
     }
 
-    fn figures(&self, drawing: &mut Drawing, figures: &[MapValue], measure: Measure) {
+    /// Returns where they end at the right
+    fn figures(&self, drawing: &mut Drawing, figures: &[MapValue], measure: Measure) -> f32 {
         if figures.is_empty() {
-            return;
+            return 0.0;
         }
         let (w, h) = self.size;
         let Read {
@@ -421,6 +422,7 @@ impl Hud<'_> {
             drawing.write(unit.align(Align::Left).font(UNIT));
             x += cell;
         }
+        x + 4.0
     }
 
     fn legend(&self, drawing: &mut Drawing) {
@@ -457,8 +459,9 @@ impl Hud<'_> {
         drawing.write(text.align(align).font(CREDITS));
     }
 
-    /// Down the right side: where they start from the left
-    fn buttons(&self, laid: &mut Laid, top: f32) -> f32 {
+    /// Down the right side, no lower than the figures that end at `told` when they go under them:
+    /// where they start from the left
+    fn buttons(&self, laid: &mut Laid, top: f32, told: f32) -> f32 {
         let side = self.button();
         let (w, h) = self.size;
         let x = w - EDGE - side;
@@ -473,10 +476,11 @@ impl Hud<'_> {
             (has.layers, &[Button::Layers]),
             (has.compass && !is_low, &[Button::North]),
         ];
+        let bottom = if told > x { h - 72.0 } else { h - 20.0 };
         let mut y = top;
         for (_, buttons) in groups.iter().filter(|(shown, _)| *shown) {
             let tall = side * buttons.len() as f32;
-            if y + tall > h - 20.0 {
+            if y + tall > bottom {
                 break;
             }
             let round = match buttons {
@@ -610,7 +614,7 @@ impl Hud<'_> {
         laid.places.push((room, Hit::Menu));
         let down = self.menu.down.min(laid.more);
         let drawing = &mut laid.drawing;
-        drawing.round_rect(room, GLASS, Tint::Content.opacity(0.97));
+        drawing.round_rect(room, GLASS, Tint::Panel.opacity(0.97));
         let places = &mut laid.places;
         let clip = Op::Clip {
             rect: room,
