@@ -2,32 +2,27 @@
 
 use std::sync::Arc;
 
-use dronerefly_flight_display::track::{Track, ramp};
+use dronerefly_flight_display::track::{ramp, Track};
 use dronerefly_flight_map::{
-    AircraftColors, Colors, Flown, Look, Photos, Pose, Standing, Taken, captures, flatness,
-    obstacles_at, sink, sun, traffic as around,
+    captures, flatness, obstacles_at, sink, sun, traffic as around, AircraftColors, Colors, Flown,
+    Look, Photos, Pose, Standing, Taken,
 };
 use dronerefly_map::geo::Local;
 use dronerefly_map::globe;
-use dronerefly_map::labels::Names;
+use dronerefly_map::labels::{Lettering, Names};
 use dronerefly_map::platform::Platform;
 use dronerefly_map::store::Store;
 use dronerefly_map::vector::style::Palette;
-use dronerefly_map::view::{NEAREST, SWITCH, ease_in_out};
+use dronerefly_map::view::{ease_in_out, NEAREST, SWITCH};
 use dronerefly_map::{
     Drawn, Frame, Gestures, Light, Line, LineLayer, LineShown, LineStyle, ModelLayer, ModelLook,
     ModelSize, OrbitCamera, PathPoint, Projection, Sky, Style, TimeOfDay, View, Viewpoint,
     Viewport,
 };
-use dronerefly_map_text::{Face, Typeface};
 use dronerefly_model::Flight;
 
-use super::INTER;
-use super::shown::{Display, Layer, Lighting, PathShown};
-use super::traffic::{Spotted, spot};
-use crate::look::bytes;
-use crate::mapbox::Mapbox;
-use crate::settings::MapLook;
+use super::choices::{Camera, Choices, Layer, Lighting, MapLook, PathShown};
+use super::traffic::{spot, Spotted};
 
 /// Points on the screen for a unit of the aircraft's model, which is about two wide
 const MODEL_POINTS: f32 = 24.0;
@@ -47,44 +42,6 @@ const RED: u32 = 0xf25f5c;
 const AMBER: u32 = 0xf0b43c;
 const BLUE: u32 = 0x2f8cff;
 const GRAY: [u8; 4] = [0x9a, 0x9d, 0xa3, 0xff];
-
-/// Whose eyes the map is seen from
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Camera {
-    #[default]
-    Free,
-    Follow,
-    /// The aircraft's own camera
-    Fpv,
-    /// The pilot's, on the ground by the takeoff
-    Pilot,
-}
-
-impl Camera {
-    pub const ALL: [Camera; 4] = [Camera::Free, Camera::Follow, Camera::Fpv, Camera::Pilot];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Camera::Free => "Free",
-            Camera::Follow => "Follow",
-            Camera::Fpv => "FPV",
-            Camera::Pilot => "Pilot",
-        }
-    }
-}
-
-/// What the user chose of the map
-#[derive(Clone, PartialEq)]
-pub struct Choices {
-    pub camera: Camera,
-    pub display: Display,
-    /// The theme's
-    pub dark: bool,
-    /// The same for every flight
-    pub look: MapLook,
-    /// What comes from the user's Mapbox account
-    pub mapbox: Mapbox,
-}
 
 /// A frame of the scene
 pub struct Drawing {
@@ -148,9 +105,15 @@ pub struct Scene {
 }
 
 impl Scene {
-    pub fn new(flight: &Arc<Flight>, platform: Arc<dyn Platform>, choices: Choices) -> Scene {
+    /// The map of a flight: its tiles come through `platform`, its names are written by
+    /// `lettering`
+    pub fn new(
+        flight: &Arc<Flight>,
+        platform: Arc<dyn Platform>,
+        lettering: impl Lettering + 'static,
+        choices: Choices,
+    ) -> Scene {
         let servers = choices.mapbox.servers();
-        let lettering = Typeface::new(vec![Face::new(INTER).axis(*b"wght", 400.0)]);
         let mut view = View::new(platform, lettering, servers);
         view.set_flat(!choices.display.three_d);
         view.set_projection(projection(choices.look));
@@ -513,6 +476,11 @@ impl Scene {
         }
         pose
     }
+}
+
+fn bytes(color: u32) -> [u8; 4] {
+    let [_, r, g, b] = color.to_be_bytes();
+    [r, g, b, 0xff]
 }
 
 fn points(track: &Track) -> Vec<PathPoint> {

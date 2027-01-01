@@ -21,7 +21,6 @@ use std::rc::Rc;
 use dronerefly_flight_display::details::Part;
 use dronerefly_flight_display::step::{OVERS, Over};
 use dronerefly_flight_display::{Chart, Units};
-pub use dronerefly_flight_drawing::hands::pinch_in;
 use dronerefly_flight_drawing::hands::{self, Hands, Input, is_on_playhead};
 pub use dronerefly_flight_drawing::time::Across;
 use dronerefly_model::Angle;

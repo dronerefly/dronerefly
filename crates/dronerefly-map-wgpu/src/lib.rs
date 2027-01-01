@@ -14,6 +14,7 @@ mod pipelines;
 mod trees;
 mod view;
 
+use dronerefly_map::labels::Names;
 use dronerefly_map::Frame;
 use view::View;
 
@@ -184,6 +185,40 @@ impl Renderer {
             view.drawn = Some(frame.clone());
         }
         self.views.insert(id, view);
+    }
+
+    /// Draws a frame over the whole of an image, its names too: all a host with one view needs
+    pub fn show(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        frame: &Frame,
+        names: Option<&Names>,
+    ) {
+        const ONLY: u64 = 0;
+        self.prepare(device, queue, encoder, ONLY, 0, frame);
+        if let Some(names) = names {
+            self.write(device, queue, ONLY, names);
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("map"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        self.paint(&mut pass, ONLY);
+        if names.is_some() {
+            self.paint_names(&mut pass, ONLY);
+        }
     }
 
     /// Copies the image of a view into the host's frame, over the viewport the host set

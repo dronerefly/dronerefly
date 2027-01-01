@@ -9,13 +9,16 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use dronerefly_flight_display::format::clock;
+use dronerefly_flight_drawing::hands::DOUBLE;
+use dronerefly_flight_drawing::map::hands::Moves;
+use dronerefly_flight_drawing::map::scene::{BEHIND, GROUND};
 use dronerefly_library::{Bounds as Around, somewhere, track};
 use dronerefly_map::cluster::{clusters, radius};
 use dronerefly_map::geo::{Local, mercator, mercator_inverse};
 use dronerefly_map::vector::style::Palette;
 use dronerefly_map::{
-    Drag, Drawn, Gestures, Light, OrbitCamera, Projection, Projector, Servers, Sky, Style,
-    TimeOfDay, View as MapView, Viewpoint, Viewport,
+    Drag, Drawn, Light, OrbitCamera, Projection, Projector, Servers, Sky, Style, TimeOfDay,
+    View as MapView, Viewpoint, Viewport,
 };
 use dronerefly_map_text::{Face, Typeface};
 use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
@@ -25,8 +28,7 @@ use web_time::Instant;
 
 use super::over::{glass, glass_button, sign};
 use super::renderer::{MapRenderer, Shown};
-use super::scene::{BEHIND, GROUND};
-use super::{DOUBLE_CLICK, INTER, moved, pinched, wheeled, xy};
+use super::{INTER, moved, pinched, wheel_of, xy};
 use crate::acts::Asked;
 use crate::app::Tabs;
 use crate::controls::button;
@@ -161,7 +163,7 @@ type Of = (Option<Held>, String, Filters);
 pub struct Atlas {
     view: RefCell<MapView>,
     shown: Arc<Shown>,
-    gestures: RefCell<Gestures>,
+    moves: RefCell<Moves>,
     viewport: Cell<Viewport>,
     flights: RefCell<Vec<Placed>>,
     /// Those near each other at the zoom of the view, by how near
@@ -221,7 +223,7 @@ impl Atlas {
             picked: tabs.picked,
             view: RefCell::new(view),
             shown: Arc::default(),
-            gestures: RefCell::default(),
+            moves: RefCell::default(),
             viewport: Cell::new(Viewport {
                 size: [0.0; 2],
                 ..Viewport::default()
@@ -377,18 +379,13 @@ impl Atlas {
     }
 
     fn zoom(self: &Rc<Self>, factor: f32, at: Option<[f32; 2]>) {
-        self.gesture(|gestures| {
-            gestures.zoom = Some(gestures.zoom.unwrap_or(1.0) * factor);
-            if at.is_some() {
-                gestures.pointer = at;
-            }
-        });
+        self.gesture(|moves| moves.zoom(factor, at));
     }
 
-    fn gesture(self: &Rc<Self>, change: impl FnOnce(&mut Gestures)) {
+    fn gesture(self: &Rc<Self>, change: impl FnOnce(&mut Moves)) {
         self.away.set(true);
         self.here.set(None);
-        change(&mut self.gestures.borrow_mut());
+        change(&mut self.moves.borrow_mut());
         self.request_frame();
     }
 
@@ -409,11 +406,8 @@ impl Atlas {
         }
         let now = Instant::now();
         let last = self.last.replace(Some(now));
-        let mut gestures = self.gestures.take();
-        gestures.now = self.made.elapsed().as_secs_f64();
-        gestures.dt = last.map_or(0.0, |last| (now - last).as_secs_f32().min(LONGEST_STEP));
-        // The pointer stays where it is until it moves
-        self.gestures.borrow_mut().pointer = gestures.pointer;
+        let dt = last.map_or(0.0, |last| (now - last).as_secs_f32().min(LONGEST_STEP));
+        let gestures = (self.moves.borrow_mut()).take(self.made.elapsed().as_secs_f64(), dt);
 
         let mut view = self.view.borrow_mut();
         let local = view.begin(&gestures, &viewport, Local::default);
@@ -612,7 +606,7 @@ impl Atlas {
 
     /// Looks again at what is under the pointer
     fn point(&self) {
-        let pointer = self.gestures.borrow().pointer;
+        let pointer = self.moves.borrow().pointer();
         let over = pointer.and_then(|at| self.at(at));
         let same = self.over.with_untracked(|before| match (before, &over) {
             (Some((before, was)), Some((now, is))) => {
@@ -637,7 +631,7 @@ impl Atlas {
         let mut all = self.all_at(xy(event.location));
         let before = self.pressed.take();
         if let Some((id, when)) = before
-            && event.timestamp - when < DOUBLE_CLICK
+            && event.timestamp - when < DOUBLE
             && let Some((of, _)) = all.iter().find(|(of, _)| is_one_of(of, &[id]))
         {
             return tabs.open(&of[0], true);
@@ -949,17 +943,17 @@ fn surface(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
             sized.request_frame();
         })
         .on_wheel(move |event: &WheelEvent| {
-            wheel.zoom(wheeled(event), Some(xy(event.position)));
+            wheel.zoom(wheel_of(event), Some(xy(event.position)));
         })
         .on_pinch(move |event: &PinchEvent| {
             pinch.zoom(pinched(event.delta.0), Some(xy(event.position)));
         })
         .on_mouse_move(move |event: &MouseEvent| {
-            hovered.gestures.borrow_mut().pointer = Some(xy(event.position));
+            hovered.moves.borrow_mut().point(Some(xy(event.position)));
             hovered.point();
         })
         .on_mouse_leave(move |_: &MouseEvent| {
-            left.gestures.borrow_mut().pointer = None;
+            left.moves.borrow_mut().point(None);
             left.point();
         })
         .claim_touches(TouchClaim::on_start())
@@ -975,14 +969,11 @@ fn surface(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
                 return;
             }
             went.set(Some(by));
-            dragged.gesture(|gestures| {
-                let before = gestures.drag.map_or([0.0; 2], |(_, by)| by);
-                let more = moved(last.unwrap_or_default(), by);
-                gestures.drag = Some((Drag::Pan, [before[0] + more[0], before[1] + more[1]]));
-            });
+            let more = moved(last.unwrap_or_default(), by);
+            dragged.gesture(|moves| moves.drag(Drag::Pan, more));
         })
         .on_responder_release(move |event: &ResponderEvent| match end.take() {
-            Some(_) => released.gesture(|gestures| gestures.released = true),
+            Some(_) => released.gesture(Moves::release),
             None => released.press(&tabs, event),
         })
         .child(

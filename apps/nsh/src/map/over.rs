@@ -12,7 +12,7 @@ use dronerefly_model::{Angle, BatteryChannel, Channel, Link, Stick};
 use nsh_core::prelude::*;
 
 use super::shown::{Layer, battery, has, has_figure};
-use super::{Map, scene::Scene};
+use super::{Map, Scene};
 use crate::icons::{self, icon};
 use crate::look::{Clicked, MONO, hint, line, on, small};
 use crate::panels::attitude::{DIAL, Stands, TILT, dial, home_mark, tilt};
@@ -98,7 +98,9 @@ pub fn over(map: &Rc<Map>) -> View {
     let player = &map.player;
     let (size, display) = (map.size, map.display);
     let figures_shown = figures_of(map);
-    let shown_over = Layer::OVER.into_iter().filter(|layer| layer.is_in(player));
+    let shown_over = Layer::OVER
+        .into_iter()
+        .filter(|layer| layer.is_in(player.channels()));
     let layers: Vec<View> = shown_over
         .map(|layer| {
             let content = match layer {
@@ -259,7 +261,7 @@ fn bars(level: impl Fn() -> f64 + 'static) -> View {
 /// The top of what is under the bar of the battery, at the top of the map without it
 fn under_charge(map: &Rc<Map>) -> impl Fn() -> Points + 'static {
     let (size, display) = (map.size, map.display);
-    let has_charge = Layer::Battery.is_in(&map.player);
+    let has_charge = Layer::Battery.is_in(map.player.channels());
     move || {
         let ((w, h), (least_w, least_h)) = (size.get(), least(Layer::Battery));
         let is_shown = has_charge

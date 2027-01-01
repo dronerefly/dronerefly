@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<title>Charts on Canvas 2D</title>
+<title>A flight in a page</title>
 <style>
   @font-face { font-family: "Geist Mono"; src: url("../../../dronerefly-flight-views/assets/fonts/GeistMono-Variable.ttf"); font-weight: 100 900; }
   :root { color-scheme: light dark; --content: #fbfbfc; --ink: #16181d; }
@@ -11,6 +11,8 @@
   header, section > div { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; min-height: 26px; }
   section { margin-top: 12px; }
   canvas { display: block; width: 100%; height: 200px; touch-action: none; }
+  #ground canvas { height: 420px; cursor: grab; }
+  #credits { font-size: 10px; opacity: .7; }
   .line { all: unset; cursor: pointer; font-size: 12px; }
   .line[aria-pressed="false"] { opacity: .45; }
   .line i { display: inline-block; width: 9px; height: 2px; margin-right: 5px; vertical-align: middle; }
@@ -21,15 +23,27 @@
   <span id="time"></span>
   <label>Flight <input type="file" id="file" accept=".refly"></label>
 </header>
+<section id="ground" hidden>
+  <div>
+    <select id="camera" aria-label="Camera"></select>
+    <button id="flat">2D / 3D</button>
+    <select id="land" aria-label="Land"><option>Satellite</option><option>Map</option></select>
+    <button id="north">North up</button>
+    <button id="fit">Whole flight</button>
+    <span id="backend"></span>
+  </div>
+  <canvas></canvas>
+  <div id="credits"></div>
+</section>
 <main></main>
 <script type="module">
-  import init, { Viewer } from "./pkg/web.js";
+  import init, { Gpu, Viewer } from "./pkg/web.js";
 
   await init();
   await document.fonts.load("11px 'Geist Mono'");
   const dark = matchMedia("(prefers-color-scheme: dark)");
   const main = document.querySelector("main");
-  let viewer, views = [], asked = false, last = 0;
+  let viewer, map, views = [], asked = false, last = 0;
 
   const frame = (now) => {
     asked = false;
@@ -38,7 +52,7 @@
     time.textContent = `${viewer.playhead.toFixed(1)} s`;
     play.textContent = isPlaying ? "Pause" : "Play";
     for (const each of views) each.draw();
-    if (isPlaying) ask();
+    if (map?.draw(now) || isPlaying) ask();
   };
   const ask = () => { if (!asked) { asked = true; requestAnimationFrame(frame); } };
 
@@ -107,18 +121,93 @@
     });
   }
 
-  function open(bytes) {
+  /** The map: its canvas is made again for each flight, as its GPU is */
+  async function addMap(of) {
+    const section = document.querySelector("#ground");
+    const canvas = document.createElement("canvas");
+    section.querySelector("canvas").replaceWith(canvas);
+    section.hidden = false;
+    const gpu = await Gpu.open(canvas);
+    backend.textContent = gpu.backend;
+    const wake = (after) => { after ? setTimeout(ask, after) : ask(); };
+    const view = of.map(gpu, wake, dark.matches);
+    camera.replaceChildren(...view.cameras().map((name) => new Option(name)));
+    const on = (element, event, does) => { element[event] = () => { does(); ask(); }; };
+    on(camera, "onchange", () => view.set_camera(camera.selectedIndex));
+    on(land, "onchange", () => view.set_drawn(land.selectedIndex === 1));
+    land.selectedIndex = 0;
+    on(flat, "onclick", () => view.toggle_flat());
+    on(north, "onclick", () => view.face_north());
+    on(fit, "onclick", () => view.fit());
+    new ResizeObserver(() => {
+      const { clientWidth: w, clientHeight: h } = canvas;
+      [canvas.width, canvas.height] = [Math.round(w * devicePixelRatio), Math.round(h * devicePixelRatio)];
+      view.resize(w, h, devicePixelRatio);
+      ask();
+    }).observe(canvas);
+
+    // One pointer moves the land, or turns it with another button or a key; two fingers do both
+    const down = new Map();
+    let areTwo = false, before = 0;
+    const two = () => view.fingers(...[...down.values()].map((at) => new Float32Array(at)));
+    canvas.onpointerdown = (e) => {
+      if (down.size === 2) return;
+      canvas.setPointerCapture(e.pointerId);
+      down.set(e.pointerId, [e.offsetX, e.offsetY]);
+      if (down.size === 2) { areTwo = true; two(); } else view.press(e.timeStamp);
+      ask();
+    };
+    canvas.onpointermove = (e) => {
+      const last = down.get(e.pointerId);
+      if (e.pointerType === "mouse") view.point(e.offsetX, e.offsetY);
+      if (last) {
+        down.set(e.pointerId, [e.offsetX, e.offsetY]);
+        const turns = e.buttons > 1 || e.shiftKey || e.ctrlKey || e.metaKey;
+        if (down.size === 2) two();
+        else if (!areTwo) view.drag(e.offsetX - last[0], e.offsetY - last[1], turns);
+      }
+      ask();
+    };
+    canvas.onpointerup = canvas.onpointercancel = (e) => {
+      if (!down.delete(e.pointerId)) return;
+      if (down.size || !areTwo) view.release();
+      if (!down.size) areTwo = false;
+      ask();
+    };
+    canvas.oncontextmenu = (e) => e.preventDefault();
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      view.wheel(e.offsetX, e.offsetY, e.deltaY * (e.deltaMode ? 20 : 1), e.ctrlKey);
+      ask();
+    }, { passive: false });
+
+    return {
+      view,
+      draw(now) {
+        const isMoving = view.draw(of, now / 1000, Math.min((now - before) / 1000, 0.1));
+        before = now;
+        credits.textContent = view.credits();
+        return isMoving;
+      },
+    };
+  }
+
+  async function open(bytes) {
     viewer = new Viewer(new Uint8Array(bytes));
+    map = null;
     views = [];
     main.replaceChildren();
     const has = viewer.charts();
     for (const chart of ["height", "speed", "battery", "attitude"]) if (has.includes(chart)) add(chart);
     ask();
     window.viewer = viewer;
+    map = await addMap(viewer);
+    window.map = map;
+    ask();
   }
 
   play.onclick = () => { viewer.toggle(); ask(); };
   file.onchange = async () => open(await file.files[0].arrayBuffer());
-  dark.onchange = ask;
+  dark.onchange = () => { map?.view.set_dark(dark.matches); ask(); };
   open(await (await fetch("../../../../apps/app/assets/examples/rockies.refly")).arrayBuffer());
 </script>

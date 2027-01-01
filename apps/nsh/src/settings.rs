@@ -14,11 +14,11 @@ use nsh_core::storage::Storage;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::map::Display;
 use crate::mapbox::Mapbox;
 use crate::profile::{Profiles, Strips};
 use crate::slide::WIDTH;
 use crate::views::{Arrangements, Own, gather};
+use dronerefly_flight_drawing::map::choices::{Display, MapLook};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListWidth(pub u16);
@@ -59,26 +59,6 @@ pub enum Theme {
     Dark,
     #[default]
     System,
-}
-
-/// How every map looks
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct MapLook {
-    /// The Earth is round, seen from afar
-    pub globe: bool,
-    pub windows: bool,
-    pub shadows: bool,
-}
-
-impl Default for MapLook {
-    fn default() -> MapLook {
-        MapLook {
-            globe: true,
-            windows: true,
-            shadows: true,
-        }
-    }
 }
 
 /// The room of the timeline, the same for every flight

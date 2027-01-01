@@ -6,8 +6,9 @@ The views of a flight as drawing orders, and what the pointer does in them. It k
 - `time`: the time a view shows, and where each moment is across it
 - `hands`: what a press, a drag, a wheel or two fingers do to that time
 - `paint`: the orders, and the colors in light and in dark
+- `map`: the flight on the map, frame by frame, what the user has it show and what their hands do on it. A host gives it the tiles, and draws its frames with `dronerefly-map-wgpu`
 
-The app of `apps/nsh` draws with it on the canvas of NSH. The example draws the same chart on the Canvas 2D of a page: see `examples/web`.
+The app of `apps/nsh` draws with it on the canvas of NSH. The example shows the same charts and the same map in a page: see `examples/web`.
 
 ## License
 

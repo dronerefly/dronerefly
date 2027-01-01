@@ -1,6 +1,6 @@
-# Charts on Canvas 2D
+# A flight in a page
 
-Four charts of a flight in a page, drawn by `dronerefly-flight-drawing` with no UI framework. From the root of the repository:
+The map of a flight on the GPU and four charts on Canvas 2D, from `dronerefly-flight-drawing` and with no UI framework. From the root of the repository:
 
 ```sh
 cargo build -p dronerefly-flight-drawing --example web --target wasm32-unknown-unknown --profile web-release

@@ -1623,12 +1623,20 @@ name = "dronerefly-flight-drawing"
 version = "0.1.0"
 dependencies = [
  "dronerefly-flight-display",
+ "dronerefly-flight-map",
  "dronerefly-format",
+ "dronerefly-map",
+ "dronerefly-map-text",
+ "dronerefly-map-wgpu",
  "dronerefly-model",
  "dronerefly-session",
+ "ehttp",
  "js-sys",
+ "serde",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
+ "wgpu",
 ]
 
 [[package]]

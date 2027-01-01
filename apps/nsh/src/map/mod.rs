@@ -2,12 +2,10 @@
 
 mod atlas;
 mod display;
-mod hands;
 #[cfg(target_arch = "wasm32")]
 mod missing;
 mod over;
 mod renderer;
-mod scene;
 mod shown;
 mod traffic;
 mod twist;
@@ -17,21 +15,22 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use dronerefly_map::{Drag, Gestures, Viewport};
+use dronerefly_flight_drawing::map::choices::{Camera, Choices};
+use dronerefly_flight_drawing::map::hands::{Moves, Pair, pinched, wheeled};
+use dronerefly_flight_drawing::map::scene::{Drawing, Place, Scene};
+use dronerefly_flight_drawing::map::traffic::Spotted;
+use dronerefly_map::{Drag, Viewport};
+use dronerefly_map_text::{Face, Typeface};
 use nsh_core::prelude::*;
 use nsh_gpu::GpuViewExt;
 use web_time::Instant;
 
 pub use self::atlas::{Atlas, atlas};
 pub use self::display::button as display_button;
-use self::hands::{Does, Hands};
 pub use self::over::{home, pane};
 use self::renderer::{MapRenderer, Shown};
-use self::scene::{Camera, Choices, Drawing, Place, Scene};
 pub use self::shown::{Display, Displayed};
-use self::traffic::Spotted;
 use crate::fingers::{Fingers, two_fingers};
-use crate::panels::pinch_in;
 use crate::player::Player;
 use crate::settings::settings;
 use crate::tiles::{Bell, Host};
@@ -41,13 +40,6 @@ pub const INTER: &[u8] =
 
 /// Points of a line of a wheel that turns by lines
 const WHEEL_LINE: f32 = 20.0;
-/// How much farther the view goes for a point of the wheel, as a power of e
-const WHEEL_ZOOM: f32 = 0.002;
-/// How much more than the fingers on a touchpad the view goes, as a power: they have little room
-/// there, and no momentum as the wheel has
-const PINCH_ZOOM: f32 = 2.0;
-/// Milliseconds between the two presses of a double click, at most
-const DOUBLE_CLICK: f64 = 300.0;
 /// How far a tap moves, at most
 const TAP: f32 = 8.0;
 
@@ -66,7 +58,7 @@ pub struct Map {
     scene: RefCell<Scene>,
     shown: Arc<Shown>,
     /// The user's moves since the last frame
-    gestures: RefCell<Gestures>,
+    moves: RefCell<Moves>,
     viewport: Cell<Viewport>,
     camera: Signal<Camera>,
     display: Displayed,
@@ -104,10 +96,11 @@ impl Map {
             scene: RefCell::new(Scene::new(
                 &player.flight,
                 host,
+                Typeface::new(vec![Face::new(INTER).axis(*b"wght", 400.0)]),
                 untracked(|| choices(camera, display)),
             )),
             shown: Arc::default(),
-            gestures: RefCell::default(),
+            moves: RefCell::default(),
             viewport: Cell::new(Viewport {
                 size: [0.0; 2],
                 ..Viewport::default()
@@ -179,11 +172,8 @@ impl Map {
         if viewport.size[0] < 1.0 || viewport.size[1] < 1.0 {
             return false;
         }
-        let mut gestures = self.gestures.take();
-        gestures.now = self.made.elapsed().as_secs_f64();
-        gestures.dt = dt as f32;
-        // The pointer stays where it is until it moves
-        self.gestures.borrow_mut().pointer = gestures.pointer;
+        let now = self.made.elapsed().as_secs_f64();
+        let gestures = self.moves.borrow_mut().take(now, dt as f32);
         let t = self.player.playhead.get_untracked();
         let frame = self.scene.borrow_mut().frame(&gestures, &viewport, t);
         {
@@ -221,8 +211,8 @@ impl Map {
         }
     }
 
-    fn gesture(&self, change: impl FnOnce(&mut Gestures)) {
-        change(&mut self.gestures.borrow_mut());
+    fn gesture(&self, change: impl FnOnce(&mut Moves)) {
+        change(&mut self.moves.borrow_mut());
         self.player.request_frame();
     }
 
@@ -230,63 +220,11 @@ impl Map {
         change(&mut self.scene.borrow_mut());
         self.player.request_frame();
     }
-
-    fn zoom(&self, factor: f32, at: Point<Points>) {
-        self.gesture(|gestures| {
-            gestures.zoom = Some(gestures.zoom.unwrap_or(1.0) * factor);
-            gestures.pointer = Some(xy(at));
-        });
-    }
-
-    /// Turns the land by degrees clockwise
-    fn turn(&self, by: f32) {
-        if by != 0.0 {
-            self.gesture(|gestures| {
-                gestures.turn = Some(gestures.turn.unwrap_or(0.0) + by.to_radians());
-            });
-        }
-    }
-
-    /// Does what two fingers ask
-    fn follow(&self, does: Does) {
-        match does {
-            Does::Tilt(by) => self.drag(Drag::Turn, [0.0, by]),
-            Does::Pinch {
-                at,
-                scale,
-                by,
-                turn,
-            } => {
-                self.zoom(1.0 / scale, point(px(at[0]), px(at[1])));
-                self.turn(turn);
-                // Held on the aircraft, a drag would look around it
-                if self.camera.get_untracked() == Camera::Free {
-                    self.drag(Drag::Pan, by);
-                }
-            }
-        }
-    }
-
-    fn drag(&self, kind: Drag, by: [f32; 2]) {
-        self.gesture(|gestures| {
-            let before = gestures.drag.map_or([0.0; 2], |(_, by)| by);
-            gestures.drag = Some((kind, [before[0] + by[0], before[1] + by[1]]));
-        });
-    }
 }
 
-/// How much farther the view goes for a turn of the wheel, nearer under 1
-fn wheeled(event: &WheelEvent) -> f32 {
-    let by = event.delta.points(px(WHEEL_LINE)).y.0;
-    match pinch_in(by, event.modifiers.ctrl) {
-        Some(scale) => pinched(scale - 1.0),
-        None => (by * WHEEL_ZOOM).exp(),
-    }
-}
-
-/// How much farther the view goes for a step of a pinch on a touchpad, nearer under 1
-fn pinched(delta: f32) -> f32 {
-    (1.0 + delta).max(0.1).powf(-PINCH_ZOOM)
+/// The same for an event of NSH
+fn wheel_of(event: &WheelEvent) -> f32 {
+    wheeled(event.delta.points(px(WHEEL_LINE)).y.0, event.modifiers.ctrl)
 }
 
 fn xy(point: Point<Points>) -> [f32; 2] {
@@ -344,13 +282,13 @@ fn surface(map: &Rc<Map>) -> View {
     // How far a drag with the first button went at its last event, and when the last one began
     let went = Rc::new(Cell::new([0.0_f32; 2]));
     let before = went.clone();
-    let pressed = Cell::new(f64::NEG_INFINITY);
     let (pinched_by, ended) = (map.clone(), map.clone());
     let surface = two_fingers(view(), &map.fingers, move |from, _| {
-        let (map, mut hands) = (pinched_by.clone(), Hands::new(from));
+        let (map, mut hands) = (pinched_by.clone(), Pair::new(from));
         Box::new(move |now| {
             if let Some(does) = hands.go(now) {
-                map.follow(does);
+                let camera = map.camera.get_untracked();
+                map.gesture(|moves| moves.follow(does, camera));
             }
         })
     });
@@ -368,14 +306,14 @@ fn surface(map: &Rc<Map>) -> View {
             sized.player.request_frame();
         })
         .on_wheel(move |event: &WheelEvent| {
-            wheel.zoom(wheeled(event), event.position);
+            wheel.gesture(|moves| moves.zoom(wheel_of(event), Some(xy(event.position))));
         })
         .on_pinch(move |event: &PinchEvent| {
-            pinch.zoom(pinched(event.delta.0), event.position);
+            pinch.gesture(|moves| moves.zoom(pinched(event.delta.0), Some(xy(event.position))));
         })
         .on_mouse_move(move |event: &MouseEvent| {
             let at = xy(event.position);
-            hovered.gestures.borrow_mut().pointer = Some(at);
+            hovered.moves.borrow_mut().point(Some(at));
             let turning = turned.get();
             let turns = match event.pressed_button {
                 Some(MouseButton::Right | MouseButton::Middle) => true,
@@ -388,7 +326,7 @@ fn surface(map: &Rc<Map>) -> View {
             };
             let last = turned.replace(turns.then_some(at));
             if let (true, Some(last)) = (turns, last) {
-                hovered.drag(Drag::Turn, moved(last, at));
+                hovered.gesture(|moves| moves.drag(Drag::Turn, moved(last, at)));
             }
         })
         // As the responder it hears the drag to its end, out of the view too
@@ -396,9 +334,8 @@ fn surface(map: &Rc<Map>) -> View {
         .on_responder_grant(move |event: &ResponderEvent| {
             taken.set(true);
             went.set([0.0; 2]);
-            let last = pressed.replace(event.timestamp);
-            if event.timestamp - last < DOUBLE_CLICK && !grabbed.fingers.are_two() {
-                grabbed.gesture(|gestures| gestures.double_click = true);
+            if !grabbed.fingers.are_two() {
+                grabbed.gesture(|moves| moves.press(event.timestamp));
             }
         })
         .on_responder_move(move |event: &ResponderEvent| {
@@ -407,7 +344,8 @@ fn surface(map: &Rc<Map>) -> View {
             if dragged.fingers.are_two() {
                 return;
             }
-            dragged.drag(drag_with(&event.modifiers), moved(last, by));
+            let kind = drag_with(&event.modifiers);
+            dragged.gesture(|moves| moves.drag(kind, moved(last, by)));
         })
         .on_responder_terminate(move |_: &ResponderEvent| lost.set(false))
         .on_responder_release(move |event: &ResponderEvent| {
@@ -416,7 +354,7 @@ fn surface(map: &Rc<Map>) -> View {
             if x.hypot(y) < TAP && !ended.fingers.are_two() {
                 ended.bare.update(|bare| *bare = !*bare);
             }
-            released.gesture(|gestures| gestures.released = true);
+            released.gesture(Moves::release);
         })
         .child(
             gpu_view()

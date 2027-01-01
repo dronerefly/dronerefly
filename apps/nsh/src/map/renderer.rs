@@ -7,9 +7,6 @@ use dronerefly_map::labels::Names;
 use dronerefly_map_wgpu::Renderer;
 use nsh_gpu::{GpuContext, GpuFrame, GpuRenderer, GpuWaker, wgpu};
 
-/// The one view the renderer keeps
-const VIEW: u64 = 0;
-
 /// The last frame of the map, from the engine's thread to the one that draws
 #[derive(Default)]
 pub struct Shown(Mutex<Last>);
@@ -34,7 +31,6 @@ pub struct MapRenderer {
     shown: Arc<Shown>,
     /// Made for the format of the view
     renderer: Option<(wgpu::TextureFormat, Renderer)>,
-    drawn: u64,
 }
 
 impl MapRenderer {
@@ -42,7 +38,6 @@ impl MapRenderer {
         MapRenderer {
             shown,
             renderer: None,
-            drawn: 0,
         }
     }
 }
@@ -69,30 +64,7 @@ impl GpuRenderer for MapRenderer {
                     .1
             }
         };
-        self.drawn += 1;
-        renderer.prepare(&device, &queue, out.encoder(), VIEW, self.drawn, &frame);
-        if let Some(names) = &names {
-            renderer.write(&device, &queue, VIEW, names);
-        }
-        let mut pass = out
-            .encoder()
-            .begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("map"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &target,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            })
-            .forget_lifetime();
-        renderer.paint(&mut pass, VIEW);
-        if names.is_some() {
-            renderer.paint_names(&mut pass, VIEW);
-        }
+        let encoder = out.encoder();
+        renderer.show(&device, &queue, encoder, &target, &frame, names.as_ref());
     }
 }

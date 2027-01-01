@@ -3,5 +3,6 @@
 
 pub mod chart;
 pub mod hands;
+pub mod map;
 pub mod paint;
 pub mod time;

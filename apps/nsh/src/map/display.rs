@@ -12,9 +12,9 @@ use dronerefly_model::Flight;
 use nsh_base::{CheckboxElement, MenuElement, MenuEvent, MenuItemElement, menu};
 use nsh_core::prelude::*;
 
+use super::Camera;
 use super::over::rainbow;
-use super::scene::Camera;
-use super::shown::{Display, Layer, Lighting, PathShown, has_figure, toggle};
+use super::shown::{Display, Layer, Lighting, PathShown, has_figure, icon_of, toggle};
 use super::{Displayed, Map};
 use crate::controls::{segments, ticked};
 use crate::icons::{self, icon};
@@ -431,7 +431,7 @@ fn switches(layers: &[Layer], map: &Map) -> Vec<View> {
     let there: Vec<_> = layers
         .iter()
         .copied()
-        .filter(|layer| layer.is_in(&map.player))
+        .filter(|layer| layer.is_in(map.player.channels()))
         .collect();
     let rows = there.chunks(2).map(|layers| {
         let row = view().flex_row().gap(px(20.0));
@@ -450,7 +450,7 @@ fn switch(layer: Layer, map: &Map) -> CheckboxElement {
         .items_center()
         .gap(px(8.0))
         .child(
-            icon(layer.icon())
+            icon(icon_of(layer))
                 .size(px(15.0))
                 .text_color(look::ink_3())
                 .style_when(on, |s| s.text_color(look::ink_2())),

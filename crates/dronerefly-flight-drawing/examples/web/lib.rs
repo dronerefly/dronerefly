@@ -1,6 +1,9 @@
-//! A chart on the Canvas 2D of a page. All it does is to carry out the orders and to pass on the
-//! events: `index.html` beside it makes the canvas and listens to it.
+//! The charts of a flight on the Canvas 2D of a page, and its map on the GPU. All it does is to
+//! carry out the orders and to pass on the events: `index.html` beside it makes the canvases and
+//! listens to them.
 #![cfg(target_arch = "wasm32")]
+
+mod map;
 
 use std::sync::Arc;
 

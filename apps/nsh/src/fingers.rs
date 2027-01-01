@@ -3,25 +3,13 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use dronerefly_flight_drawing::hands::NEAR;
+pub use dronerefly_flight_drawing::hands::{Two, spread};
 use nsh_core::prelude::*;
 use nsh_core::{PointerType, TouchEvent, TouchPhase};
-
-/// Where two fingers are in a view, in points
-pub type Two = [[f32; 2]; 2];
 
 /// Milliseconds after the first finger within which a second one makes a gesture of two: what the
 /// first one did wasn't meant
 const TOGETHER: f64 = 400.0;
-
-pub fn apart([a, b]: Two) -> f32 {
-    (b[0] - a[0]).hypot(b[1] - a[1])
-}
-
-/// How much farther apart they are than before
-pub fn spread(before: Two, now: Two) -> f32 {
-    apart(now).max(NEAR) / apart(before).max(NEAR)
-}
 
 /// Whether two fingers have the view: what one of them does is left aside until both are lifted
 #[derive(Clone, Default)]
@@ -91,16 +79,4 @@ pub fn two_fingers(
             }
         }
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fingers_apart_make_it_bigger() {
-        let at = |x: f32| [[0.0, 0.0], [x, 0.0]];
-        assert_eq!(spread(at(100.0), at(150.0)), 1.5);
-        assert_eq!(spread(at(2.0), at(12.0)), 1.0);
-    }
 }
