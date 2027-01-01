@@ -81,7 +81,7 @@ DJI's are read by [dji-log-parser](https://github.com/dronerefly/dji-log-parser)
 | `crates/dronerefly-flight-log` | `dronerefly-flight-log` | The logs of every drone read: their values at any rate, and files of other formats |
 | `crates/dronerefly-map`        | `dronerefly-map`        | The map in 3D, lines and models over it, as a renderer draws   |
 | `crates/dronerefly-map-wgpu`   | `dronerefly-map-wgpu`   | The map drawn with wgpu                                        |
-| `crates/dronerefly-map-text`   | `dronerefly-map-text`   | The names of the map, written with epaint                      |
+| `crates/dronerefly-map-text`   | `dronerefly-map-text`   | The names of the map, in the fonts of the app                  |
 | `crates/dronerefly-flight-map` | `dronerefly-flight-map` | A flight on the map: its track, its models and the ground      |
 | `crates/dronerefly-flight-display` | `dronerefly-flight-display` | How a flight is shown, whatever draws it: units, values as text, charts |
 | `crates/dronerefly-flight-drawing` | `dronerefly-flight-drawing` | The views of a flight as drawing orders, and what the pointer does in them, for any canvas |

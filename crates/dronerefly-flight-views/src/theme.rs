@@ -7,9 +7,9 @@ use std::sync::Arc;
 use dronerefly_flight_display::chart::LineColor;
 use dronerefly_flight_display::hue::{of_state, Shade};
 pub use dronerefly_flight_display::Hue;
-use dronerefly_map_text::Face;
+use dronerefly_map_text::{Face, Fallback};
 use dronerefly_model::{Channel, StateValue};
-use egui::epaint::text::VariationCoords;
+use egui::epaint::text::{FallbackRequest, VariationCoords};
 use egui::epaint::Shadow;
 use egui::{
     Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, FontProvider, FontTweak,
@@ -384,15 +384,33 @@ pub(crate) fn map_faces() -> Vec<Face> {
     let behind = own.families.get(&FontFamily::Proportional);
     for name in behind.into_iter().flatten() {
         if let Some(data) = own.font_data.get(name) {
-            faces.push(Face {
-                bytes: data.font.clone(),
-                index: data.index,
-                axes: Vec::new(),
-                scale: data.tweak.scale,
-            });
+            faces.push(map_face(data));
         }
     }
     faces
+}
+
+/// The face of a font as the map takes it
+fn map_face(data: &FontData) -> Face {
+    Face {
+        bytes: data.font.clone(),
+        index: data.index,
+        axes: Vec::new(),
+        scale: data.tweak.scale,
+    }
+}
+
+/// Asks the same fonts as the text of the viewer for the letters the map's don't have
+pub(crate) fn map_fallback() -> Fallback {
+    let providers = font_providers();
+    Arc::new(move |letter: char| {
+        let request = FallbackRequest {
+            cluster: &letter.to_string(),
+            family: &FontFamily::Proportional,
+        };
+        let mut found = providers.iter().filter_map(|of| of.font_for(&request));
+        found.next().map(|font| map_face(&font.data))
+    })
 }
 
 /// Inter for text and Geist Mono for numbers and labels, each at the weights we use, Inter behind

@@ -1,31 +1,27 @@
 //! The fonts the names of the map are written in: [`Typeface`] lays the names out, cuts
-//! their letters in triangles and draws their glyphs with `epaint`, which the map knows
-//! nothing of. A host gives one to the [`dronerefly_map::labels::Labels`] of its views.
+//! their letters in triangles and draws their glyphs, which the map knows nothing of. A host
+//! gives one to the [`dronerefly_map::labels::Labels`] of its views.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+mod font;
+mod glyphs;
+
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use epaint::text::{
-    FontData, FontDefinitions, FontProvider, FontTweak, Fonts, TextOptions, VariationCoords,
-    ViewportKey,
-};
-use epaint::{
-    pos2, vec2, Color32, FontColorTransferFunction, FontFamily, FontId, Mesh, TessellationOptions,
-    Tessellator, TextShape,
-};
-
-use dronerefly_map::labels::{points, Atlas, Lettering, Letters, NameVertex, Names, Page, Written};
+use dronerefly_map::labels::{points, Lettering, Letters, NameVertex, Names, Page, Written};
 use dronerefly_map::vector::drawing::LabelKind;
 use dronerefly_map::vector::style::Palette;
+use harfrust::BufferFlags;
+
+use font::{Glyph, Loaded};
+use glyphs::{is_dark, Glyphs, Key};
 
 /// Where the copies of a letter in the color of the land stand around it, in points: they make
 /// its edge, so that it reads on roads and water alike
-const AROUND: [(f32, f32); 4] = [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)];
+const AROUND: [[f32; 2]; 4] = [[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]];
 
-/// Empty pixels kept around the image of the glyphs: a letter that is turned takes a little of
-/// the pixels next to its glyph, which at the edge of the image would be the glyph's own again,
-/// and show as a dot at its corner
-const EDGE: usize = 1;
+/// How many lines are kept laid out: the names are written again at each frame
+const LINES_KEPT: usize = 4096;
 
 /// A font the names are written in
 #[derive(Clone)]
@@ -59,15 +55,35 @@ impl Face {
     }
 }
 
+/// Gives a face for a letter that no other has, as one of the system; asked once for each letter
+pub type Fallback = Arc<dyn Fn(char) -> Option<Face> + Send + Sync>;
+
 /// The fonts the names are written in and the image of the glyphs drawn so far. Made once and
 /// shared by the views: a clone is the same one.
 #[derive(Clone)]
 pub struct Typeface(Arc<Mutex<Type>>);
 
 struct Type {
-    fonts: Fonts,
-    /// The image of the glyphs, as it was last given to a view
-    atlas: Arc<Atlas>,
+    faces: Vec<Loaded>,
+    fallback: Option<Fallback>,
+    /// The letters the fallback had nothing for
+    missing: HashSet<char>,
+    /// Those laid out, by the bits of their size in pixels
+    lines: HashMap<u32, HashMap<String, Arc<Line>>>,
+    glyphs: Glyphs,
+}
+
+/// A text on one line, in pixels
+#[derive(Debug, Default)]
+struct Line {
+    /// Each with its face and where it starts
+    glyphs: Vec<(usize, f32, Glyph)>,
+    /// Each letter, where it starts and its width
+    letters: Vec<(char, f32, f32)>,
+    width: f32,
+    height: f32,
+    /// From its top to the foot of its letters
+    foot: f32,
 }
 
 impl std::fmt::Debug for Typeface {
@@ -79,36 +95,21 @@ impl std::fmt::Debug for Typeface {
 impl Typeface {
     /// Of faces in their order: a letter is drawn from the first that has it
     pub fn new(faces: Vec<Face>) -> Self {
-        Self::with_providers(faces, Vec::new())
+        Self::made(faces, None)
     }
 
-    /// The same, the providers asked for a font for the letters no face has: those of the
-    /// system, for instance
-    pub fn with_providers(faces: Vec<Face>, providers: Vec<Arc<dyn FontProvider>>) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let mut definitions = FontDefinitions::empty();
-        let mut family = Vec::new();
-        for (index, face) in faces.into_iter().enumerate() {
-            let name = format!("face {index}");
-            let tweak = FontTweak {
-                scale: face.scale,
-                coords: VariationCoords::new(face.axes.iter().map(|(tag, value)| (tag, *value))),
-                ..FontTweak::default()
-            };
-            let data = FontData::from_blob(face.bytes, face.index).tweak(tweak);
-            definitions.font_data.insert(name.clone(), Arc::new(data));
-            family.push(name);
-        }
-        definitions
-            .families
-            .insert(FontFamily::Proportional, family);
+    /// The same, the fallback asked for a face for the letters none of them has
+    pub fn with_fallback(faces: Vec<Face>, fallback: Fallback) -> Self {
+        Self::made(faces, Some(fallback))
+    }
+
+    fn made(faces: Vec<Face>, fallback: Option<Fallback>) -> Self {
         Self(Arc::new(Mutex::new(Type {
-            fonts: Fonts::new(TextOptions::default(), definitions).with_font_providers(providers),
-            atlas: Arc::new(Atlas {
-                key: (NEXT.fetch_add(1, Ordering::Relaxed), 0),
-                size: [0, 0],
-                pixels: Vec::new(),
-            }),
+            faces: faces.into_iter().filter_map(Loaded::new).collect(),
+            fallback,
+            missing: HashSet::new(),
+            lines: HashMap::new(),
+            glyphs: Glyphs::new(),
         })))
     }
 
@@ -117,170 +118,225 @@ impl Typeface {
     }
 }
 
-impl Lettering for Typeface {
-    fn begin(&self, view: u64, palette: Palette) {
-        let options = TextOptions {
-            color_transfer_function: match palette {
-                Palette::Dark => FontColorTransferFunction::DARK_MODE_DEFAULT,
-                Palette::Light => FontColorTransferFunction::LIGHT_MODE_DEFAULT,
-            },
-            ..TextOptions::default()
-        };
-        self.lock()
-            .fonts
-            .begin_pass(options, ViewportKey::new(view));
-    }
-
-    /// Drops what was kept of the view's names laid out
-    fn forget(&self, view: u64) {
-        self.lock()
-            .fonts
-            .retain_galley_caches(|kept| kept != ViewportKey::new(view));
-    }
-
-    fn measure(&self, view: u64, scale: f32, text: &str, kind: LabelKind) -> Letters {
-        let mut this = self.lock();
-        let galley = this
-            .fonts
-            .with_pixels_per_point_for_viewport(scale, ViewportKey::new(view))
-            .layout_no_wrap(text.to_owned(), font(kind), Color32::WHITE);
-        let letters = galley.rows.first().map_or_else(Vec::new, |row| {
-            row.glyphs
-                .iter()
-                .map(|glyph| {
-                    (
-                        glyph.chr,
-                        glyph.pos.x + glyph.advance_width / 2.0,
-                        glyph.advance_width,
-                    )
-                })
-                .collect()
-        });
-        Letters {
-            size: [galley.size().x, galley.size().y],
-            letters,
+impl Type {
+    /// The face a letter is drawn from; the first for a letter none has
+    fn face_of(&mut self, letter: char) -> usize {
+        if let Some(face) = self.faces.iter().position(|face| face.has(letter)) {
+            return face;
         }
-    }
-
-    fn write(&self, view: u64, sight: &Page, names: &[Written]) -> Names {
-        let mut this = self.lock();
-        let Type { fonts, atlas } = &mut *this;
-        let mut shapes: Vec<TextShape> = Vec::new();
-        {
-            let mut fonts =
-                fonts.with_pixels_per_point_for_viewport(sight.scale, ViewportKey::new(view));
-            for name in names {
-                let (ink, around) = sight.palette.label(name.kind == LabelKind::Water);
-                let color =
-                    |[r, g, b, _]: [u8; 4]| Color32::from_rgb(r, g, b).gamma_multiply(name.opacity);
-                let (ink, around) = (color(ink), color(around));
-                let font = font(name.kind);
-                for (text, at, angle) in &name.letters {
-                    if text.trim().is_empty() {
-                        continue;
-                    }
-                    // Where it is on the host's surface, so that it stands on its pixels
-                    let at = pos2(sight.origin[0] + at[0], sight.origin[1] + at[1]);
-                    // In any color: each copy has its own
-                    let galley = fonts.layout_no_wrap(text.clone(), font.clone(), Color32::WHITE);
-                    let mut copy = |offset: (f32, f32), color: Color32| {
-                        let corner = at - galley.size() / 2.0 + vec2(offset.0, offset.1);
-                        shapes.push(
-                            TextShape::new(corner, galley.clone(), color)
-                                .with_override_text_color(color)
-                                .with_angle_and_anchor(
-                                    *angle,
-                                    epaint::emath::Align2::CENTER_CENTER,
-                                ),
-                        );
-                    };
-                    for offset in AROUND {
-                        copy(offset, around);
-                    }
-                    copy((0.0, 0.0), ink);
-                }
+        if letter.is_control() || self.missing.contains(&letter) {
+            return 0;
+        }
+        let found = self.fallback.as_ref().and_then(|asked| asked(letter));
+        match found.and_then(Loaded::new).filter(|face| face.has(letter)) {
+            Some(face) => {
+                self.faces.push(face);
+                self.faces.len() - 1
+            }
+            None => {
+                self.missing.insert(letter);
+                0
             }
         }
-        // Once every glyph is in the image, whose size the triangles are cut for
-        let mut tessellator = Tessellator::new(
-            sight.scale,
-            TessellationOptions::default(),
-            fonts.font_image_resolution(),
-            Vec::new(),
-        );
-        let mut mesh = Mesh::default();
-        for shape in &shapes {
-            tessellator.tessellate_text(shape, &mut mesh);
+    }
+
+    /// A text laid out for letters of a size in pixels, once
+    fn line(&mut self, text: &str, size: f32) -> Arc<Line> {
+        let bits = size.to_bits();
+        if let Some(line) = self.lines.get(&bits).and_then(|of| of.get(text)) {
+            return line.clone();
         }
-        if fonts.font_image_delta().is_some() || atlas.key.1 == 0 {
-            let image = fonts.image();
-            let (width, height) = (image.width(), image.height());
-            let across = width + 2 * EDGE;
-            let mut pixels = vec![0; across * (height + 2 * EDGE) * 4];
-            for (row, line) in image.pixels().chunks_exact(width).enumerate() {
-                let start = ((row + EDGE) * across + EDGE) * 4;
-                for (to, from) in pixels[start..].as_chunks_mut::<4>().0.iter_mut().zip(line) {
-                    *to = from.to_array();
-                }
-            }
-            *atlas = Arc::new(Atlas {
-                key: (atlas.key.0, atlas.key.1 + 1),
-                size: [across as u32, (height + 2 * EDGE) as u32],
-                pixels,
+        let line = Arc::new(self.lay(text, size));
+        if self.lines.values().map(HashMap::len).sum::<usize>() >= LINES_KEPT {
+            self.lines.clear();
+        }
+        let of = self.lines.entry(bits).or_default();
+        of.insert(text.to_owned(), line.clone());
+        line
+    }
+
+    fn lay(&mut self, text: &str, size: f32) -> Line {
+        // Parts of one face each: a space or a mark stays with what is before it, when its face
+        // has it
+        let mut parts: Vec<(usize, usize)> = Vec::new();
+        for (at, letter) in text.char_indices() {
+            let stays = parts.last().is_some_and(|(face, _)| {
+                let goes_along = letter.is_whitespace() || !letter.is_alphanumeric();
+                goes_along && self.faces[*face].has(letter)
             });
+            if stays || self.faces.is_empty() {
+                continue;
+            }
+            let face = self.face_of(letter);
+            if parts.last().is_none_or(|(last, _)| *last != face) {
+                parts.push((face, at));
+            }
         }
-        // The triangles say where they are in the image without its edge
-        let [inner_width, inner_height] = fonts.font_image_resolution().map(|side| side as f32);
-        let edge = EDGE as f32;
-        let within = |uv: epaint::Pos2| {
-            [
-                (uv.x * inner_width + edge) / (inner_width + 2.0 * edge),
-                (uv.y * inner_height + edge) / (inner_height + 2.0 * edge),
-            ]
+        let Some(first) = self.faces.first() else {
+            return Line::default();
         };
+        let [foot, height] = first.line(size);
+        let mut line = Line {
+            foot: foot.round(),
+            height,
+            ..Line::default()
+        };
+        for (nth, &(face, start)) in parts.iter().enumerate() {
+            let end = parts.get(nth + 1).map(|(_, next)| *next);
+            let part = &text[start..end.unwrap_or(text.len())];
+            let mut flags = BufferFlags::empty();
+            flags.set(BufferFlags::BEGINNING_OF_TEXT, nth == 0);
+            flags.set(BufferFlags::END_OF_TEXT, end.is_none());
+            let mut last = None;
+            for glyph in self.faces[face].shape(part, size, flags) {
+                let (at, wide) = (line.width, glyph.advance);
+                match line.letters.last_mut() {
+                    // Of the letter before, as an accent
+                    Some(letter) if last == Some(glyph.letter) => letter.2 += wide,
+                    _ => {
+                        let letter = part.get(glyph.letter..).and_then(|of| of.chars().next());
+                        line.letters.push((letter.unwrap_or(' '), at, wide));
+                    }
+                }
+                last = Some(glyph.letter);
+                line.glyphs.push((face, at, glyph));
+                line.width += wide;
+            }
+        }
+        line
+    }
+}
+
+impl Lettering for Typeface {
+    fn begin(&self, _view: u64, _palette: Palette) {
+        self.lock().glyphs.begin();
+    }
+
+    /// Nothing is kept for a view alone
+    fn forget(&self, _view: u64) {}
+
+    fn measure(&self, _view: u64, scale: f32, text: &str, kind: LabelKind) -> Letters {
+        let line = self.lock().line(text, points(kind) * scale);
+        let letters = line.letters.iter();
+        Letters {
+            size: [line.width / scale, line.height / scale],
+            letters: letters
+                .map(|&(letter, at, wide)| (letter, (at + wide / 2.0) / scale, wide / scale))
+                .collect(),
+        }
+    }
+
+    fn write(&self, _view: u64, page: &Page, names: &[Written]) -> Names {
+        let mut this = self.lock();
         // The view on the host's surface, in pixels, as the host's viewport rounds it
-        let pixel = |at: f32| (at * sight.scale).round();
-        let (left, top) = (pixel(sight.origin[0]), pixel(sight.origin[1]));
-        let width = (pixel(sight.origin[0] + sight.size[0]) - left).max(1.0);
-        let height = (pixel(sight.origin[1] + sight.size[1]) - top).max(1.0);
-        let vertices = mesh
-            .vertices
-            .iter()
-            .map(|vertex| NameVertex {
-                at: [
-                    (vertex.pos.x * sight.scale - left) / width * 2.0 - 1.0,
-                    1.0 - (vertex.pos.y * sight.scale - top) / height * 2.0,
-                ],
-                uv: within(vertex.uv),
-                color: vertex.color.to_array(),
-            })
-            .collect();
+        let pixel = |at: f32| (at * page.scale).round();
+        let (left, top) = (pixel(page.origin[0]), pixel(page.origin[1]));
+        let width = (pixel(page.origin[0] + page.size[0]) - left).max(1.0);
+        let height = (pixel(page.origin[1] + page.size[1]) - top).max(1.0);
+        let mut vertices = Vec::new();
+        for name in names {
+            let size = points(name.kind) * page.scale;
+            let (ink, around) = page.palette.label(name.kind == LabelKind::Water);
+            let (ink, around) = (faded(ink, name.opacity), faded(around, name.opacity));
+            for (text, at, angle) in &name.letters {
+                if text.trim().is_empty() {
+                    continue;
+                }
+                let line = this.line(text, size);
+                let quads = this.quads(&line, size, is_dark(page.palette));
+                // Where it is on the host's surface, so that it stands on its pixels
+                let middle = [
+                    (page.origin[0] + at[0]) * page.scale,
+                    (page.origin[1] + at[1]) * page.scale,
+                ];
+                let (sin, cos) = angle.sin_cos();
+                let turned = |[x, y]: [f32; 2]| [x * cos - y * sin, x * sin + y * cos];
+                let corner = turned([-line.width / 2.0, -line.height / 2.0]);
+                let mut copy = |offset: [f32; 2], color: [u8; 4]| {
+                    let from: [f32; 2] = std::array::from_fn(|axis| {
+                        (middle[axis] + offset[axis] * page.scale + corner[axis]).round()
+                    });
+                    for (place, of_image) in quads.iter().flatten() {
+                        let [x, y] = turned(*place);
+                        vertices.push(NameVertex {
+                            at: [
+                                (from[0] + x - left) / width * 2.0 - 1.0,
+                                1.0 - (from[1] + y - top) / height * 2.0,
+                            ],
+                            uv: *of_image,
+                            color,
+                        });
+                    }
+                };
+                for offset in AROUND {
+                    copy(offset, around);
+                }
+                copy([0.0; 2], ink);
+            }
+        }
+        // Once every glyph is in the image, whose size is known
+        let atlas = this.glyphs.atlas().clone();
+        let [wide, tall] = atlas.size.map(|side| side.max(1) as f32);
+        for vertex in &mut vertices {
+            vertex.uv = [vertex.uv[0] / wide, vertex.uv[1] / tall];
+        }
+        let corners = 0..(vertices.len() / 4) as u32;
         Names {
             vertices,
-            indices: mesh.indices,
-            atlas: atlas.clone(),
+            indices: corners
+                .flat_map(|quad| [0, 1, 2, 2, 1, 3].map(|corner| quad * 4 + corner))
+                .collect(),
+            atlas,
         }
     }
 }
 
-fn font(kind: LabelKind) -> FontId {
-    FontId::proportional(points(kind))
+/// The corners of a glyph, each from the top left of its line and in the image, in pixels
+type Quad = [([f32; 2], [f32; 2]); 4];
+
+impl Type {
+    fn quads(&mut self, line: &Line, size: f32, is_dark: bool) -> Vec<Quad> {
+        let mut quads = Vec::with_capacity(line.glyphs.len());
+        for (face, at, glyph) in &line.glyphs {
+            // To a quarter of a pixel
+            let quarters = ((at + glyph.offset[0]) * 4.0).round();
+            let key = Key {
+                face: *face,
+                glyph: glyph.id,
+                size: size.to_bits(),
+                shift: quarters.rem_euclid(4.0) as u8,
+                is_dark,
+            };
+            let Some(drawn) = self.glyphs.get(key, &mut self.faces) else {
+                continue;
+            };
+            let x = (quarters / 4.0).floor() + drawn.offset[0] as f32;
+            let y = line.foot + glyph.offset[1] + drawn.offset[1] as f32;
+            let [w, h] = drawn.size.map(|side| side as f32);
+            let [u, v] = drawn.at.map(|at| at as f32);
+            let corners = [[0.0, 0.0], [w, 0.0], [0.0, h], [w, h]];
+            quads.push(corners.map(|[right, down]| ([x + right, y + down], [u + right, v + down])));
+        }
+        quads
+    }
+}
+
+/// A color with its alpha in it
+fn faded([r, g, b, _]: [u8; 4], opacity: f32) -> [u8; 4] {
+    [r, g, b, 255].map(|part| (f32::from(part) * opacity.clamp(0.0, 1.0)).round() as u8)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn face() -> Face {
+        let inter = include_bytes!("../../dronerefly-flight-views/assets/fonts/Inter-Variable.ttf");
+        Face::new(inter).axis(*b"wght", 400.0)
+    }
+
     fn typeface() -> Typeface {
-        let fonts = FontDefinitions::default();
-        let name = &fonts.families[&FontFamily::Proportional][0];
-        let data = &fonts.font_data[name];
-        Typeface::new(vec![Face {
-            bytes: data.font.clone(),
-            index: data.index,
-            axes: Vec::new(),
-            scale: 1.0,
-        }])
+        Typeface::new(vec![face()])
     }
 
     const PAGE: Page = Page {
@@ -354,7 +410,7 @@ mod tests {
         let more = typeface.write(1, &PAGE, &[name("abc", 1.0)]);
         assert_ne!(more.atlas.key, atlas.key);
         // Another typeface has other keys
-        assert_ne!(self::typeface().lock().atlas.key.0, atlas.key.0);
+        assert_ne!(self::typeface().lock().glyphs.atlas().key.0, atlas.key.0);
     }
 
     #[test]
@@ -364,37 +420,38 @@ mod tests {
         let laid = typeface.measure(1, PAGE.scale, "Rue", LabelKind::Road);
         assert_eq!(laid.letters.len(), 3);
         assert_eq!(laid.letters[0].0, 'R');
-        // Each where the one before ends, to the pixel it starts on
+        // Each where the one before ends
         let mut end = 0.0;
         for &(_, middle, width) in &laid.letters {
-            assert!((middle - width / 2.0 - end).abs() < 0.51, "{laid:?}");
+            assert!((middle - width / 2.0 - end).abs() < 1e-3, "{laid:?}");
             end = middle + width / 2.0;
         }
-        assert!((end - laid.size[0]).abs() < 0.6, "{laid:?}");
+        assert!((end - laid.size[0]).abs() < 1e-3, "{laid:?}");
     }
 
     #[test]
-    fn a_letter_no_face_has_is_asked_of_the_providers() {
+    fn a_letter_no_face_has_is_asked_once_of_the_fallback() {
         let asked = Arc::new(Mutex::new(Vec::new()));
-        let provider = {
+        let fallback = {
             let asked = asked.clone();
-            move |request: &epaint::text::FallbackRequest<'_>| {
-                asked.lock().unwrap().push(request.cluster.to_owned());
+            move |letter| {
+                asked.lock().unwrap().push(letter);
                 None
             }
         };
-        let fonts = FontDefinitions::default();
-        let name = &fonts.families[&FontFamily::Proportional][0];
-        let data = &fonts.font_data[name];
-        let face = Face {
-            bytes: data.font.clone(),
-            index: data.index,
-            axes: Vec::new(),
-            scale: 1.0,
-        };
-        let typeface = Typeface::with_providers(vec![face], vec![Arc::new(provider)]);
-        typeface.begin(1, Palette::Light);
-        typeface.measure(1, 1.0, "Lac 湖", LabelKind::Water);
-        assert_eq!(*asked.lock().unwrap(), ["湖"]);
+        let typeface = Typeface::with_fallback(vec![face()], Arc::new(fallback));
+        for text in ["Lac 湖", "湖"] {
+            let laid = typeface.measure(1, 1.0, text, LabelKind::Water);
+            // Shown as missing, in its place
+            assert!(laid.letters.last().is_some_and(|last| last.2 > 0.0));
+        }
+        assert_eq!(*asked.lock().unwrap(), ['湖']);
+    }
+
+    #[test]
+    fn an_accent_written_apart_is_of_its_letter() {
+        let laid = typeface().measure(1, 2.0, "Cafe\u{301}s", LabelKind::City);
+        let letters: String = laid.letters.iter().map(|(letter, ..)| letter).collect();
+        assert_eq!(letters, "Cafes");
     }
 }
