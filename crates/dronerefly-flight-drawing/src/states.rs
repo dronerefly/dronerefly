@@ -6,7 +6,8 @@ use crate::chart::times;
 use crate::paint::{state, Align, Color, Drawing, Rect, Stroke, Tint, Written};
 use crate::time::Across;
 
-const LEFT: f32 = 92.0;
+/// As wide as the longest name of a lane
+const LEFT: f32 = 122.0;
 const RIGHT: f32 = 12.0;
 const TIMES: f32 = 18.0;
 /// Of a lane: under the least, its names can't be read, and the lanes scroll instead
