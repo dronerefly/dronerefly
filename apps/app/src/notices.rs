@@ -300,11 +300,15 @@ fn confirms(tone: Tone, more: &More) -> bool {
 
 /// What it sounds like, but for a work that begins, which is silent
 fn sound(says: &Says, more: &More) {
-    sounds::play(match (says.tone, more) {
+    sounds::play(tone_of(says, more));
+}
+
+fn tone_of(says: &Says, more: &More) -> Tone {
+    match (says.tone, more) {
         // Some of it was not
         (Tone::Done, More::Reasons(..)) => Tone::Warning,
         (tone, _) => tone,
-    });
+    }
 }
 
 fn card<U: Fn() -> bool + 'static>(
@@ -392,6 +396,17 @@ fn working(all: Signal<HashMap<usize, Notice>>, id: usize) -> View {
         .child(icon_button(icons::CLOSE, "Stop", move || stop(all, id)))
 }
 
+/// Whether it went well, by an icon
+fn mark(tone: Tone) -> Svg {
+    let (path, color) = match tone {
+        Tone::Done => (icons::DONE, look::SUCCESS),
+        Tone::Gone => (icons::INFO, look::ACCENT_INK),
+        Tone::Warning => (icons::WARNING, look::WARNING),
+        Tone::Failed => (icons::FAILED, look::ERROR),
+    };
+    icon(path).size(px(20.0)).flex_none().text_color(color)
+}
+
 /// What is told once and for all
 fn told(notices: &Notices, dialogs: Dialogs, id: usize) -> View {
     let notice = notices.says.with_untracked(|all| all.get(&id).cloned());
@@ -402,6 +417,7 @@ fn told(notices: &Notices, dialogs: Dialogs, id: usize) -> View {
         let notices = notices.clone();
         Rc::new(move || notices.dismiss(id))
     };
+    let tone = tone_of(&says, &more);
     let offer = match more {
         More::Nothing => None,
         More::Reasons(title, reasons) => {
@@ -434,6 +450,7 @@ fn told(notices: &Notices, dialogs: Dialogs, id: usize) -> View {
             )
     });
     row()
+        .child(mark(tone))
         .child(
             view()
                 .flex_1()
