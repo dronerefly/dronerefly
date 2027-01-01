@@ -16,6 +16,7 @@ use crate::controls;
 use crate::icons::{self, icon};
 use crate::look::{self, ACCENT, Clicked, ON_ACCENT, icon_button};
 use crate::menu::{Dialogs, floating};
+use crate::settings::settings;
 use crate::sounds::{self, Tone};
 
 /// How long one stays, but for the time the pointer is over them
@@ -139,6 +140,9 @@ impl Notices {
 
     pub fn say(&self, says: Says, more: More) {
         sound(&says, &more);
+        if is_left_out(&says, &more) {
+            return announce_for_accessibility(says.whole());
+        }
         let work = None;
         self.push(Notice { says, more, work }, Some(STAYS));
     }
@@ -173,6 +177,9 @@ impl Notices {
         }
         sound(&says, &more);
         announce_for_accessibility(says.title.clone());
+        if is_left_out(&says, &more) {
+            return self.dismiss(id);
+        }
         let work = None;
         self.left.borrow_mut().insert(id, STAYS);
         self.says.update(|all| {
@@ -274,6 +281,20 @@ impl Notices {
                 },
             ));
         view().child(stack).child(counts)
+    }
+}
+
+/// Whether the user turned it off: what only confirms
+fn is_left_out(says: &Says, more: &More) -> bool {
+    settings().quiet.get_untracked() && confirms(says.tone, more)
+}
+
+/// Whether it only confirms what the user asked for. What failed, or can be undone, does more.
+fn confirms(tone: Tone, more: &More) -> bool {
+    match (tone, more) {
+        (_, More::Reasons(..)) => false,
+        (Tone::Done, _) | (Tone::Gone, More::Nothing) => true,
+        _ => false,
     }
 }
 
@@ -512,6 +533,19 @@ mod tests {
         assert!(!app.shows("Adding 4 files"));
         app.wait(STAYS + Duration::from_secs(1)).unwrap();
         assert!(!app.shows("4 flights added"));
+    }
+
+    #[test]
+    fn what_failed_or_can_be_undone_does_more_than_confirm() {
+        let act = || More::Act("Undo", Rc::new(|| {}));
+        assert!(confirms(Tone::Done, &More::Nothing) && confirms(Tone::Done, &act()));
+        assert!(confirms(Tone::Gone, &More::Nothing) && !confirms(Tone::Gone, &act()));
+        assert!(!confirms(
+            Tone::Done,
+            &More::Reasons("Failed files", Vec::new())
+        ));
+        assert!(!confirms(Tone::Warning, &More::Nothing));
+        assert!(!confirms(Tone::Failed, &More::Nothing));
     }
 
     #[test]

@@ -346,6 +346,7 @@ fn general() -> View {
     let (theme, units) = (settings().theme, settings().units);
     let (sticks, serials) = (settings().sticks, settings().hide_serials);
     let (no_images, silent) = (settings().no_images, settings().silent);
+    let quiet = settings().quiet;
     let themes = [
         (Theme::Light, "Light"),
         (Theme::Dark, "Dark"),
@@ -402,19 +403,29 @@ fn general() -> View {
             ))],
         ),
         group(
-            "Sound",
-            [row("Notifications", || {
-                "Play a sound when a task finishes or fails.".to_owned()
-            })
-            .child(switch(
-                "Notification sounds",
-                move || !silent.get(),
-                move || {
-                    silent.update(|silent| *silent = !*silent);
-                    // What was just asked for
-                    sounds::play(Tone::Done);
-                },
-            ))],
+            "Notifications",
+            [
+                row("Show confirmations", || {
+                    "Show a message when a task finishes. Errors always show.".to_owned()
+                })
+                .child(switch(
+                    "Show confirmations",
+                    move || !quiet.get(),
+                    move || quiet.update(|quiet| *quiet = !*quiet),
+                )),
+                row("Play sounds", || {
+                    "Play a sound when a task finishes or fails.".to_owned()
+                })
+                .child(switch(
+                    "Notification sounds",
+                    move || !silent.get(),
+                    move || {
+                        silent.update(|silent| *silent = !*silent);
+                        // What was just asked for
+                        sounds::play(Tone::Done);
+                    },
+                )),
+            ],
         ),
         group(
             "Privacy",

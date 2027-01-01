@@ -119,6 +119,7 @@ struct Kept {
     columns: BTreeMap<LogKind, Columns>,
     no_images: bool,
     silent: bool,
+    quiet: bool,
     overview: Overview,
 }
 
@@ -161,6 +162,8 @@ pub struct Settings {
     pub no_images: Signal<bool>,
     /// The app makes no sound
     pub silent: Signal<bool>,
+    /// The app doesn't tell what went well
+    pub quiet: Signal<bool>,
     pub overview: Signal<Overview>,
 }
 
@@ -186,6 +189,7 @@ impl Default for Settings {
             columns: signal(kept.columns),
             no_images: signal(kept.no_images),
             silent: signal(kept.silent),
+            quiet: signal(kept.quiet),
             overview: signal(kept.overview),
         }
     }
@@ -220,6 +224,7 @@ impl Settings {
             self.columns.set(kept.columns);
             self.no_images.set(kept.no_images);
             self.silent.set(kept.silent);
+            self.quiet.set(kept.quiet);
             self.overview.set(kept.overview);
         });
     }
@@ -257,6 +262,7 @@ pub fn keep() {
         columns,
         no_images,
         silent,
+        quiet,
         overview,
     } = settings();
     effect(move || {
@@ -286,6 +292,7 @@ pub fn keep() {
             columns: columns.get(),
             no_images: no_images.get(),
             silent: silent.get(),
+            quiet: quiet.get(),
             overview: overview.get(),
         };
         let is_new = *kept.borrow() != now;

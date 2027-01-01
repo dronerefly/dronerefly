@@ -1234,6 +1234,23 @@ pub mod tests {
     }
 
     #[test]
+    fn confirmations_are_turned_off_but_not_what_failed() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        app.press_key("mod+,").unwrap();
+        app.press("label:Show confirmations").unwrap();
+        app.press("label:Close settings").unwrap();
+        add(&mut app, &["v11_spark.txt", "v14_mini4pro.txt"]);
+        app.wait_for("text:1 of 2 files failed").unwrap();
+        app.press("label:Dismiss").unwrap();
+        app.wait_for_gone("id:notice", WAIT).unwrap();
+        add(&mut app, &["v11_mavic2.txt", "v11_mavic2enterprise.txt"]);
+        app.wait_for("text:3 flights").unwrap();
+        assert!(!app.shows("2 flights added"));
+    }
+
+    #[test]
     fn the_tabs_scroll_to_the_one_shown_and_the_overview_stays() {
         // Room for two of them
         let mut app = start_as_wide_as(760.0, None);
