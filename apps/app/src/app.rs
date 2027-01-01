@@ -728,6 +728,8 @@ fn keys(tabs: &Rc<Tabs>) {
     });
     on("mod+b", |tabs| tabs.turn_list());
     on("w", Tabs::close_shown);
+    // Browsers keep it for their own tab on Windows and Linux
+    on("ctrl+w", Tabs::close_shown);
     // Where the slash is typed with Shift, its key is called as on a US keyboard: the French one,
     // then the German, the Italian and the Spanish ones. Browsers open their own help with it.
     for slash in ["mod+/", "shift+mod+/", "shift+mod+.", "shift+mod+7"] {
@@ -2100,7 +2102,7 @@ pub mod tests {
         app.wait_for("Windy over the bay").unwrap();
         // Those open would be again
         app.press_key("w").unwrap();
-        app.press_key("w").unwrap();
+        app.press_key("ctrl+w").unwrap();
         app.wait_for_gone("id:tab", WAIT).unwrap();
         drop(app);
 
