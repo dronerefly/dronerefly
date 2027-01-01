@@ -726,10 +726,13 @@ fn keys(tabs: &Rc<Tabs>) {
             timeline.update(|timeline| timeline.short = !timeline.short);
         });
     });
-    on("0", |tabs| tabs.show(None));
     on("mod+b", |tabs| tabs.turn_list());
     on("w", Tabs::close_shown);
-    on("mod+/", shortcuts::show);
+    // Where the slash is typed with Shift, its key is called as on a US keyboard: the French one,
+    // then the German, the Italian and the Spanish ones. Browsers open their own help with it.
+    for slash in ["mod+/", "shift+mod+/", "shift+mod+.", "shift+mod+7"] {
+        on(slash, shortcuts::show);
+    }
     let found = tabs.clone();
     on_key("mod+k", move |_| palette::turn(&found, chosen));
     let exported = tabs.clone();
@@ -738,20 +741,49 @@ fn keys(tabs: &Rc<Tabs>) {
             export::ask(&exported, exported.at_hand(chosen));
         }
     });
-    for index in 0..9 {
-        let tabs = tabs.clone();
-        on_key(&(index + 1).to_string(), move |_| {
-            if !tabs.dialogs.is_open() {
-                with(&tabs, |tab| tab.show(index));
-            }
-        });
+    for number in 0..=9 {
+        // Some keyboards type the digits with Shift
+        for key in [number.to_string(), format!("shift+{number}")] {
+            let tabs = tabs.clone();
+            on_key(&key, move |_| number_pressed(&tabs, number));
+        }
     }
+    let typed = tabs.clone();
+    on_key_char(KeyOptions::default(), move |text| {
+        if let Some((_, number)) = FRENCH_DIGITS.iter().find(|(key, _)| *key == text) {
+            number_pressed(&typed, *number);
+        }
+    });
     let left = tabs.clone();
     on_key("escape", move |_| match left.dialogs.is_open() {
         true => left.dialogs.close(),
         false if untracked(|| left.is_enlarged()) => left.reduce(),
         false => left.unselect(),
     });
+}
+
+/// What the digits' keys type without Shift on the French keyboards of Macs and PCs. The accented
+/// letters are left out: the key is then called by its digit.
+const FRENCH_DIGITS: [(&str, usize); 7] = [
+    ("&", 1),
+    ("\"", 3),
+    ("'", 4),
+    ("(", 5),
+    ("-", 6),
+    ("_", 8),
+    ("!", 8),
+];
+
+/// Shows a view of the flight by its number, 0 for the overview
+fn number_pressed(tabs: &Rc<Tabs>, number: usize) {
+    if tabs.dialogs.is_open() {
+        return;
+    }
+    if number == 0 {
+        tabs.show(None);
+    } else if let Some(tab) = tabs.current() {
+        tab.show(number - 1);
+    }
 }
 
 /// The menu of the library: the others, and the settings
@@ -2330,6 +2362,32 @@ pub mod tests {
         app.press_key("escape").unwrap();
         app.wait_for_gone("role:dialog[Settings]", WAIT).unwrap();
         app.wait_for("2 flights added").unwrap();
+    }
+
+    #[test]
+    fn the_keys_are_told_from_other_keyboards_too() {
+        let mut app = open();
+        for slash in ["mod+/", "shift+mod+."] {
+            app.press_key(slash).unwrap();
+            app.wait_for("role:dialog[Keyboard shortcuts]").unwrap();
+            app.press_key("escape").unwrap();
+            app.wait_for_gone("role:dialog[Keyboard shortcuts]", WAIT)
+                .unwrap();
+        }
+        // A French keyboard types a dash for 6, and 1 with Shift
+        for (key, view) in [
+            ("6", "Data"),
+            ("1", "Flight"),
+            ("-", "Data"),
+            ("shift+1", "Flight"),
+        ] {
+            app.press_key(key).unwrap();
+            app.settle();
+            let shown = app.screen().selected(&format!("role:tab[{view}]"));
+            assert_eq!(shown, Ok(true), "{key}");
+        }
+        app.press_key("shift+0").unwrap();
+        app.wait_for("text:Aircraft").unwrap();
     }
 
     #[test]
