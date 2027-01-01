@@ -2,7 +2,7 @@
 
 use dronerefly_flight_drawing::map::choices::Choices;
 use dronerefly_flight_drawing::map::hands::{wheeled, Moves, Pair};
-use dronerefly_flight_drawing::map::hud::{Button, Hit, Hud, Laid, Menu, Page};
+use dronerefly_flight_drawing::map::hud::{Button, Hud, Laid};
 use dronerefly_flight_drawing::map::scene::Scene;
 use dronerefly_flight_drawing::map::traffic::Spotted;
 use dronerefly_flight_drawing::paint::Drawing;
@@ -20,16 +20,6 @@ use crate::options::{MapState, Options, Wheel};
 
 /// Farther, and nearer, by a press of the buttons
 const ZOOM: f32 = 0.6;
-/// Points a finger goes before it scrolls a menu
-const TOLD: f32 = 6.0;
-
-/// What the pointer holds over the map
-struct Held {
-    hit: Hit,
-    from: [f32; 2],
-    /// It scrolls the menu: it chooses nothing
-    scrolls: bool,
-}
 
 pub struct Map {
     id: u32,
@@ -41,9 +31,9 @@ pub struct Map {
     moves: Moves,
     pair: Option<Pair>,
     around: Vec<Spotted>,
-    menu: Menu,
     laid: Laid,
-    held: Option<Held>,
+    /// The button the pointer holds
+    held: Option<Button>,
     pointed: Option<[f32; 2]>,
     pub is_touched: bool,
     last: f64,
@@ -59,7 +49,6 @@ impl Map {
             moves: Moves::default(),
             pair: None,
             around: Vec::new(),
-            menu: Menu::default(),
             laid: Laid::default(),
             held: None,
             pointed: None,
@@ -90,8 +79,8 @@ impl Map {
         if is_old || self.told != Some(told) {
             self.told = Some(told);
             let choices = Choices {
-                camera: options.shown.camera,
-                display: options.shown.display.clone(),
+                camera: options.camera,
+                display: options.display.clone(),
                 dark: state.is_dark,
                 look: options.look,
                 servers: Servers {
@@ -166,11 +155,10 @@ impl Map {
             t,
             size: (room.size[0], room.size[1]),
             scene,
-            shown: &options.shown,
+            display: &options.display,
             controls: options.controls,
             sticks: state.settings.stick_mode,
             around: &self.around,
-            menu: self.menu,
             pointed: self.pointed,
             touched: self.is_touched,
         };
@@ -185,14 +173,8 @@ impl Map {
             self.pair = Some(Pair::new(two));
             return;
         }
-        let hit = self.laid.at(pointer.at);
-        self.held = hit.map(|hit| Held {
-            hit,
-            from: pointer.at,
-            scrolls: false,
-        });
-        if hit.is_none() {
-            self.menu.close();
+        self.held = self.laid.at(pointer.at);
+        if self.held.is_none() {
             self.moves.press(pointer.time);
         }
     }
@@ -211,23 +193,17 @@ impl Map {
         }
         let Some(was) = was else {
             return Some(match self.laid.at(pointer.at) {
-                Some(Hit::Button(_) | Hit::Row(_)) => "pointer",
-                _ => "default",
+                Some(_) => "pointer",
+                None => "default",
             });
         };
         let by = [pointer.at[0] - was[0], pointer.at[1] - was[1]];
-        if let Some(held) = &mut self.held {
-            let is_in_menu = !matches!(held.hit, Hit::Button(_));
-            let is_far = (pointer.at[1] - held.from[1]).abs() > TOLD;
-            if pointer.is_touch && is_in_menu && (held.scrolls || is_far) {
-                held.scrolls = true;
-                self.menu.scroll(-by[1], &self.laid);
-            }
+        if self.held.is_some() {
             return None;
         }
         if let Some(two) = down.two() {
             let camera = match options {
-                Options::Map(of, _) => of.shown.camera,
+                Options::Map(of, _) => of.camera,
                 _ => return None,
             };
             let does = self.pair.as_mut().and_then(|pair| pair.go(two));
@@ -255,9 +231,9 @@ impl Map {
             self.pointed = None;
         }
         if let Some(held) = self.held.take() {
-            let is_still = !held.scrolls && self.laid.at(pointer.at) == Some(held.hit);
+            let is_still = self.laid.at(pointer.at) == Some(held);
             return match options {
-                Options::Map(of, _) if is_still && !is_cancelled => self.act(held.hit, of),
+                Options::Map(of, _) if is_still && !is_cancelled => self.act(held, of),
                 _ => false,
             };
         }
@@ -269,29 +245,17 @@ impl Map {
     }
 
     /// Does what was pressed: whether the options changed
-    fn act(&mut self, hit: Hit, options: &mut MapState) -> bool {
+    fn act(&mut self, button: Button, options: &mut MapState) -> bool {
         let Some((_, scene)) = &mut self.scene else {
             return false;
-        };
-        let button = match hit {
-            Hit::Menu => return false,
-            Hit::Row(pick) => {
-                let before = options.shown.clone();
-                pick.apply(&mut self.menu, &mut options.shown);
-                self.told = None;
-                return options.shown != before;
-            }
-            Hit::Button(button) => button,
         };
         match button {
             Button::ZoomIn => scene.zoom(ZOOM),
             Button::ZoomOut => scene.zoom(1.0 / ZOOM),
             Button::Fit => scene.fit(),
             Button::North => scene.face_north(),
-            Button::Camera => self.menu.toggle(Page::Camera),
-            Button::Layers => self.menu.toggle(Page::Layers),
             Button::Dimension => {
-                let display = &mut options.shown.display;
+                let display = &mut options.display;
                 display.three_d = !display.three_d;
                 self.told = None;
                 return true;
@@ -309,19 +273,9 @@ impl Map {
         if self.scene.is_none() {
             return false;
         }
-        if matches!(self.laid.at(at), Some(Hit::Menu | Hit::Row(_))) {
-            self.menu.scroll(by, &self.laid);
-            return true;
-        }
         if zooms {
             self.moves.zoom(wheeled(by, ctrl), Some(at));
         }
         zooms
-    }
-
-    pub fn escape(&mut self) -> bool {
-        let was_open = self.menu.is_open();
-        self.menu.close();
-        was_open
     }
 }

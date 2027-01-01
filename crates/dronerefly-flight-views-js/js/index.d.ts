@@ -208,7 +208,7 @@ export interface MapOptions {
   hud?: boolean | MapHud;
   /** The values of the telemetry, in their order */
   telemetry?: readonly TelemetryValue[];
-  /** The buttons down the right side: all by default. One left out is in the layers' panel neither. */
+  /** The buttons down the right side: all by default. What the map shows is for the page's own menus. */
   controls?: boolean | MapControls;
   /** What the wheel does over the view: it zooms "always", by default, or only with Ctrl or Cmd held or a
    * pinch, for a page that scrolls ("modifier"), or "never". Unless "always", a finger scrolls the page too. */
@@ -248,9 +248,6 @@ export type MapHud = {
 export type MapControls = {
   zoom?: boolean;
   fit?: boolean;
-  camera?: boolean;
-  /** The layers' panel */
-  layers?: boolean;
   /** 2D or 3D */
   dimension?: boolean;
   /** Back to the north */

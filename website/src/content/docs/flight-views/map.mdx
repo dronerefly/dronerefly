@@ -18,6 +18,14 @@ In 3D, the camera `follow` stays behind the aircraft at `distance` meters. The t
 
 <Example name="flight-views/map/follow" />
 
+## Your own menus
+
+The map has buttons to zoom, to go back to the whole flight, to switch between 2D and 3D and to turn it north up. The camera, the
+style and everything it shows are options, for menus of your page: they look like the rest of it, and open past the edges of the
+map. `flight.available.colorBy` lists what the track of the flight can be colored by.
+
+<Example name="flight-views/map/menus" />
+
 ## Options
 
 Given to `createView("map", canvas, options)`, or changed later with `view.set(options)`. They are merged over the current ones; an object within them too.

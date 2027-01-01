@@ -292,11 +292,6 @@ impl View {
             What::Still(_) => false,
         }
     }
-
-    /// Closes what is open over it: whether something was
-    pub fn escape(&mut self) -> bool {
-        self.map().is_some_and(Map::escape)
-    }
 }
 
 /// The lines a user hid, or showed again

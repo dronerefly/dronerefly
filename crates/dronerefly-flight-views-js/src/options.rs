@@ -15,7 +15,7 @@ use dronerefly_flight_drawing::attitude::has_attitude;
 use dronerefly_flight_drawing::map::choices::{
     Camera as MapCamera, Display, Framing, Layer, Lighting, MapLook, PathShown,
 };
-use dronerefly_flight_drawing::map::hud::{Controls as MapControls, Shown};
+use dronerefly_flight_drawing::map::hud::Controls as MapControls;
 use dronerefly_flight_drawing::proximity::has_obstacles;
 use dronerefly_model::{Angle, Channel, Flight};
 use dronerefly_session::Channels;
@@ -199,7 +199,10 @@ impl Wheel {
 /// What a map shows, and how its host has it seen
 #[derive(Debug, Clone, PartialEq)]
 pub struct MapState {
-    pub shown: Shown,
+    pub camera: MapCamera,
+    pub display: Display,
+    /// The figures it has, which `display` has too unless they are hidden
+    pub figures: Vec<MapValue>,
     pub look: MapLook,
     pub trees: bool,
     pub framing: Framing,
@@ -210,11 +213,9 @@ impl Default for MapState {
     fn default() -> MapState {
         let display = Display::default();
         MapState {
-            shown: Shown {
-                camera: MapCamera::default(),
-                figures: display.figures.clone(),
-                display,
-            },
+            camera: MapCamera::default(),
+            figures: display.figures.clone(),
+            display,
             look: MapLook::default(),
             trees: true,
             framing: Framing::default(),
@@ -283,17 +284,18 @@ impl Options {
 
 fn read_map(state: &MapState, wheel: Wheel) -> Value {
     let MapState {
-        shown,
+        camera,
+        display,
+        figures,
         look,
         framing,
         controls,
         ..
     } = state;
-    let display = &shown.display;
     let has = |layer| display.shows(layer);
     to_json(&MapOptions {
         three_d: display.three_d,
-        camera: Camera::of(shown.camera),
+        camera: Camera::of(*camera),
         style: match display.drawn {
             true => Style::Map,
             false => Style::Satellite,
@@ -322,18 +324,16 @@ fn read_map(state: &MapState, wheel: Wheel) -> Value {
         hud: MapHud {
             status: has(Layer::Status),
             battery: has(Layer::Battery),
-            telemetry: shown.figures.is_empty() || !display.figures.is_empty(),
+            telemetry: figures.is_empty() || !display.figures.is_empty(),
             attitude: has(Layer::Attitude),
             gimbal: has(Layer::Gimbal),
             sticks: has(Layer::Sticks),
             legend: has(Layer::Legend),
         },
-        telemetry: shown.figures.iter().map(|v| Telemetry::of(*v)).collect(),
+        telemetry: figures.iter().map(|v| Telemetry::of(*v)).collect(),
         controls: Controls {
             zoom: controls.zoom,
             fit: controls.fit,
-            camera: controls.camera,
-            layers: controls.layers,
             dimension: controls.dimension,
             compass: controls.compass,
         },
@@ -388,8 +388,6 @@ enum Flatness {
 struct Controls {
     zoom: bool,
     fit: bool,
-    camera: bool,
-    layers: bool,
     dimension: bool,
     compass: bool,
 }
@@ -433,11 +431,9 @@ impl MapOptions {
             },
         };
         MapState {
-            shown: Shown {
-                camera: self.camera.camera(),
-                display,
-                figures,
-            },
+            camera: self.camera.camera(),
+            display,
+            figures,
             look: MapLook {
                 globe: matches!(self.projection, Flatness::Globe),
                 windows: scene.windows,
@@ -452,8 +448,6 @@ impl MapOptions {
             controls: MapControls {
                 zoom: self.controls.zoom,
                 fit: self.controls.fit,
-                camera: self.controls.camera,
-                layers: self.controls.layers,
                 dimension: self.controls.dimension,
                 compass: self.controls.compass,
             },
@@ -842,14 +836,14 @@ mod tests {
             "telemetry": ["wind", "height"],
             "colorBy": "battery",
             "track": "trail",
-            "controls": { "layers": false },
+            "controls": { "fit": false },
             "wheel": "modifier",
         });
         let (read, view) = round_trip(Kind::Map, given).unwrap();
         assert_eq!(read["colorBy"], "battery");
         assert_eq!(read["track"], "trail");
         assert_eq!(read["wheel"], "modifier");
-        assert_eq!(read["controls"]["layers"], false);
+        assert_eq!(read["controls"]["fit"], false);
         assert_eq!(read["controls"]["zoom"], true);
         assert_eq!(read["threeD"], true);
         assert_eq!(read["camera"], "fpv");
@@ -874,7 +868,7 @@ mod tests {
         let Options::Map(state, _) = view else {
             panic!("{view:?}");
         };
-        assert!(!state.shown.display.shows(Layer::Legend));
+        assert!(!state.display.shows(Layer::Legend));
     }
 
     #[test]

@@ -145,7 +145,7 @@ fn hear(canvas: &mut Canvas, state: &mut State, event: &Event, is_mac: bool) -> 
         return turn(canvas, state, wheel, is_mac);
     }
     if let Some(key) = event.dyn_ref::<KeyboardEvent>() {
-        return press(canvas, state, key);
+        return press(state, key);
     }
     if let Some(touch) = event.dyn_ref::<TouchEvent>() {
         // Two fingers are the view's, where one scrolls the page
@@ -156,11 +156,8 @@ fn hear(canvas: &mut Canvas, state: &mut State, event: &Event, is_mac: bool) -> 
     false
 }
 
-fn press(canvas: &mut Canvas, state: &mut State, key: &KeyboardEvent) -> bool {
+fn press(state: &mut State, key: &KeyboardEvent) -> bool {
     let name = key.key();
-    if name == "Escape" {
-        return canvas.view.escape();
-    }
     let command = key.ctrl_key() || key.meta_key();
     let shortcut = input::shortcut(&name, key.shift_key(), key.alt_key(), command);
     match shortcut {
