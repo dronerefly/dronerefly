@@ -5,7 +5,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use dronerefly_flight_display::Curves;
-use dronerefly_flight_display::window::{following, within};
+use dronerefly_flight_display::window::following;
+use dronerefly_flight_drawing::hands::Act;
+use dronerefly_flight_drawing::time::{shown, zoomed};
 use dronerefly_model::Flight;
 use dronerefly_session::{Channels, Direction, Session, Stop};
 use nsh_core::prelude::*;
@@ -13,8 +15,6 @@ use web_time::Instant;
 
 /// The longest step of the clock, so that nothing jumps after a wait
 const LONGEST_STEP: f64 = 0.1;
-/// Seconds the charts show at the least
-const SHORTEST: f64 = 2.0;
 
 pub const SPEEDS: [f64; 6] = [0.25, 0.5, 1.0, 2.0, 5.0, 10.0];
 
@@ -167,15 +167,24 @@ impl Player {
     }
 
     pub fn show(&self, from: f64, to: f64) {
-        let end = self.flight.end();
-        let span = (to - from).clamp(SHORTEST.min(end), end);
-        self.range.set(within(from, from + span, 0.0, end));
+        self.range.set(shown(from, to, self.flight.end()));
     }
 
     /// Shows less time or more, `at` staying where it is
     pub fn zoom(&self, factor: f64, at: f64) {
-        let (from, to) = self.range.get_untracked();
-        self.show(at - (at - from) * factor, at + (to - at) * factor);
+        let range = self.range.get_untracked();
+        self.range.set(zoomed(range, factor, at, self.flight.end()));
+    }
+
+    /// Does what the hands asked for in a view
+    pub fn act(self: &Rc<Self>, acts: Vec<Act>) {
+        for act in acts {
+            match act {
+                Act::Seek(t) => self.seek(t),
+                Act::Show(from, to) => self.show(from, to),
+                Act::Point(t) => self.pointed.set(t),
+            }
+        }
     }
 
     /// Zoomed in, the playhead stays in the middle

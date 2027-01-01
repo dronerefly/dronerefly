@@ -2,6 +2,7 @@
 //! them.
 
 use dronerefly_flight_display::{Hue, Shade};
+use dronerefly_flight_drawing::paint::palette;
 use nsh_base::button;
 use nsh_core::FadingEdge;
 use nsh_core::element::StyleRefinement;
@@ -16,15 +17,20 @@ pub const MONO: &str = "Geist Mono, monospace";
 pub const CANVAS_FONT: &str = "11px Inter, sans-serif";
 pub const CANVAS_MONO: &str = "11px 'Geist Mono', monospace";
 
+/// A color the views have too, in light and in dark
+const fn shared([light, dark]: [u32; 2]) -> AdaptiveColor {
+    AdaptiveColor::rgb(light, dark)
+}
+
 /// The only accent: the primary action, what is selected, the playhead
-pub const ACCENT: AdaptiveColor = AdaptiveColor::rgb(0x2f8cff, 0x2f8cff);
+pub const ACCENT: AdaptiveColor = shared(palette::ACCENT);
 /// Over the accent
 pub const ON_ACCENT: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0xffffff);
 /// The names of the tags, over `tag()`
 pub const TAG: AdaptiveColor = AdaptiveColor::rgb(0x1257b5, 0x9ccaff);
 /// Behind the content: the bar of the window
 pub const CHROME: AdaptiveColor = AdaptiveColor::rgb(0xeceef1, 0x0b0c0e);
-pub const CONTENT: AdaptiveColor = AdaptiveColor::rgb(0xfbfbfc, 0x131417);
+pub const CONTENT: AdaptiveColor = shared(palette::CONTENT);
 /// What floats
 pub const PANEL: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0x18191d);
 pub const CONTROL: AdaptiveColor = AdaptiveColor::rgb(0xe8eaee, 0x1f2125);
@@ -32,9 +38,9 @@ pub const CONTROL: AdaptiveColor = AdaptiveColor::rgb(0xe8eaee, 0x1f2125);
 pub const RAISED: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0x3a3d44);
 /// Inputs and wells
 pub const SUNKEN: AdaptiveColor = AdaptiveColor::rgb(0xdfe2e7, 0x08090b);
-pub const INK: AdaptiveColor = AdaptiveColor::rgb(0x16181d, 0xeceef1);
-pub const WARNING: AdaptiveColor = AdaptiveColor::rgb(0xb87a0b, 0xf0b43c);
-pub const ERROR: AdaptiveColor = AdaptiveColor::rgb(0xd63a37, 0xf25f5c);
+pub const INK: AdaptiveColor = shared(palette::INK);
+pub const WARNING: AdaptiveColor = shared(palette::WARNING);
+pub const ERROR: AdaptiveColor = shared(palette::ERROR);
 pub const SUCCESS: AdaptiveColor = AdaptiveColor::rgb(0x1f9d60, 0x4cc78a);
 
 /// Radius of what is pressed
@@ -58,7 +64,8 @@ pub fn ink_2() -> AdaptiveColor {
 }
 
 pub fn ink_3() -> AdaptiveColor {
-    faded(0.64, 0.56)
+    let [light, dark] = palette::INK_3;
+    faded(light, dark)
 }
 
 /// Of what is off
@@ -67,7 +74,8 @@ pub fn ink_4() -> AdaptiveColor {
 }
 
 pub fn line() -> AdaptiveColor {
-    wash(0.10, 0.09)
+    let [light, dark] = palette::LINE;
+    wash(light, dark)
 }
 
 pub fn hover() -> AdaptiveColor {

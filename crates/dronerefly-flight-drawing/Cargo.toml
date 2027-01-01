@@ -1,0 +1,35 @@
+[package]
+name = "dronerefly-flight-drawing"
+version = "0.1.0"
+description = "The views of a drone flight drawn as plain orders, and what the pointer does in them, for any canvas"
+authors.workspace = true
+homepage = "https://dronerefly.com"
+repository.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+keywords = ["drone", "uav", "flight-log", "charts", "canvas"]
+categories = ["aerospace::drones", "visualization"]
+
+[dependencies]
+dronerefly-flight-display.workspace = true
+dronerefly-model.workspace = true
+dronerefly-session.workspace = true
+
+[dev-dependencies]
+dronerefly-format = { workspace = true, features = ["read"] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+js-sys.workspace = true
+wasm-bindgen.workspace = true
+web-sys = { workspace = true, features = [
+  "CanvasRenderingContext2d",
+  "Element",
+  "HtmlCanvasElement",
+] }
+
+[[example]]
+name = "web"
+path = "examples/web/lib.rs"
+crate-type = ["cdylib"]

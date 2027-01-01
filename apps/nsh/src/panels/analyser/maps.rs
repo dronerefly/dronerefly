@@ -7,6 +7,7 @@ use dronerefly_flight_display::analysis::{
     self, Named, Worked, blur, filter_name, level_text, top,
 };
 use dronerefly_flight_display::format::number;
+use dronerefly_flight_drawing::chart::round;
 use dronerefly_model::analyser::{Measure, Versus, VersusMap};
 use dronerefly_model::{Filter, FilterKind};
 use nsh_base::{SliderValue, slider};
@@ -15,7 +16,7 @@ use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
 use super::super::plot::{FOOT, LEFT, RIGHT, figures};
-use super::super::{chart, rect, segment};
+use super::super::{rect, segment};
 use super::{Analyser, Done, band, filter_named, measured, unit};
 use crate::look::{self, CANVAS_FONT, CANVAS_MONO, line, mono};
 use crate::player::Player;
@@ -639,7 +640,7 @@ fn over_map(
         .text_align(CanvasTextAlign::Center)
         .text_baseline(CanvasTextBaseline::Middle);
     let most = f64::from(room.width() / 84.0);
-    for f in chart::round(room.from, room.to, most) {
+    for f in round(room.from, room.to, most) {
         let at = x(f);
         if at > left + 16.0 && at < left + room.width() - 20.0 {
             p = p.fill_text(&format!("{f:.0} Hz"), at, bottom + FOOT - 7.0);

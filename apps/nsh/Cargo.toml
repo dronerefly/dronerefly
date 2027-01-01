@@ -18,6 +18,7 @@ path = "src/main.rs"
 # The days of the calendar of NSH
 chrono.workspace = true
 dronerefly-flight-display.workspace = true
+dronerefly-flight-drawing.workspace = true
 dronerefly-flight-log = { workspace = true, features = ["dji-api"] }
 dronerefly-flight-map.workspace = true
 dronerefly-format = { workspace = true, features = ["read"] }

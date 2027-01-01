@@ -84,6 +84,7 @@ DJI's are read by [dji-log-parser](https://github.com/dronerefly/dji-log-parser)
 | `crates/dronerefly-map-text`   | `dronerefly-map-text`   | The names of the map, written with epaint                      |
 | `crates/dronerefly-flight-map` | `dronerefly-flight-map` | A flight on the map: its track, its models and the ground      |
 | `crates/dronerefly-flight-display` | `dronerefly-flight-display` | How a flight is shown, whatever draws it: units, values as text, charts |
+| `crates/dronerefly-flight-drawing` | `dronerefly-flight-drawing` | The views of a flight as drawing orders, and what the pointer does in them, for any canvas |
 | `crates/dronerefly-model`      | `dronerefly-model`      | The flight model, implementing the [format](https://dronerefly.com/docs/format/) of a flight and its file for any drone and language |
 
 ```sh

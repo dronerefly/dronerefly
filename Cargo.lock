@@ -1619,6 +1619,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "dronerefly-flight-drawing"
+version = "0.1.0"
+dependencies = [
+ "dronerefly-flight-display",
+ "dronerefly-format",
+ "dronerefly-model",
+ "dronerefly-session",
+ "js-sys",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "dronerefly-flight-log"
 version = "0.1.0"
 dependencies = [
@@ -1854,6 +1867,7 @@ dependencies = [
  "axum",
  "chrono",
  "dronerefly-flight-display",
+ "dronerefly-flight-drawing",
  "dronerefly-flight-log",
  "dronerefly-flight-map",
  "dronerefly-format",

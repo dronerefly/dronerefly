@@ -4,12 +4,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use dronerefly_flight_drawing::chart::round;
+use dronerefly_flight_drawing::time::Held;
 use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
 use nsh_core::prelude::*;
 
-use super::chart::round;
 use super::{pinched, rect, segment, wheeled};
-use crate::fingers::{Fingers, Held, two_fingers};
+use crate::fingers::{Fingers, Two, two_fingers};
 use crate::look::{self, CANVAS_FONT, CANVAS_MONO, Clicked, INK, PANEL, line};
 
 pub const LEFT: f32 = 46.0;
@@ -224,9 +225,10 @@ impl Zoomed {
             // Where what is shown starts and ends, from what is at a place
             let (first, point) = at(0.0);
             let side = |value: f64| ((value - first) / point) as f32;
-            let held = Held::new(two, [side(shown.0), side(shown.1)], shown);
+            let across = |two: Two| two.map(|[x, _]| x);
+            let held = Held::new(across(two), [side(shown.0), side(shown.1)], shown);
             Box::new(move |now| {
-                let (from, to) = held.shows(now);
+                let (from, to) = held.shows(across(now));
                 self.show(from, to, end);
             })
         });

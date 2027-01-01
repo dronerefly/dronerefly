@@ -3,11 +3,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use dronerefly_flight_drawing::chart::times;
+use dronerefly_flight_drawing::paint::Drawing;
 use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
 use nsh_core::prelude::*;
 use nsh_core::{PointerType, TouchEvent, TouchPhase};
 
-use super::chart::write_times;
+use super::canvas::draw;
 use super::{Across, moves_time_or, painted, rect, segment};
 use crate::look::{self, ACCENT, CANVAS_FONT, INK};
 use crate::player::Player;
@@ -154,7 +156,9 @@ fn lanes(player: &Player, w: f32, h: f32, down: f32) -> Painter {
             shown * room,
         );
     }
-    write_times(p, across, h - 7.0)
+    let mut drawing = Drawing::default();
+    times(across, h - 7.0, &mut drawing);
+    draw(p, &drawing)
 }
 
 /// A state from its start to its end, named where there is room
