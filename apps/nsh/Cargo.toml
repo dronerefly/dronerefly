@@ -39,6 +39,8 @@ nsh-gpu = "=0.12.0"
 serde = { workspace = true, features = ["rc"] }
 # Numbers read back to the last bit
 serde_json = { workspace = true, features = ["float_roundtrip"] }
+# The language of the names on the map
+sys-locale.workspace = true
 web-time.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -55,6 +57,7 @@ ehttp.workspace = true
 # The current time
 jiff = { workspace = true, features = ["js"] }
 js-sys.workspace = true
+sys-locale = { workspace = true, features = ["js"] }
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 web-sys = { workspace = true, features = [

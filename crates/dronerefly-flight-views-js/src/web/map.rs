@@ -6,7 +6,7 @@ use dronerefly_flight_drawing::map::hud::{Button, Hud, Laid};
 use dronerefly_flight_drawing::map::scene::Scene;
 use dronerefly_flight_drawing::map::traffic::Spotted;
 use dronerefly_flight_drawing::paint::Drawing;
-use dronerefly_map::{Drag, Servers, Viewport};
+use dronerefly_map::{Drag, Language, Servers, Viewport};
 use dronerefly_map_text::{Face, Typeface};
 use web_sys::CanvasRenderingContext2d;
 
@@ -20,6 +20,12 @@ use crate::options::{MapState, Options, Wheel};
 
 /// Farther, and nearer, by a press of the buttons
 const ZOOM: f32 = 0.6;
+
+/// The browser's, in the letters there is a font for
+fn language() -> Language {
+    let locale = web_sys::window().and_then(|window| window.navigator().language());
+    Language::of(&locale.unwrap_or_default()).in_alphabets()
+}
 
 pub struct Map {
     id: u32,
@@ -88,6 +94,7 @@ impl Map {
                     ..state.settings.tiles.clone()
                 },
                 trees: options.trees,
+                language: language(),
                 framing: options.framing,
             };
             match &mut self.scene {

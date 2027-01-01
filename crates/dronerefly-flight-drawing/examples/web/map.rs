@@ -174,6 +174,7 @@ impl Viewer {
             look: MapLook::default(),
             servers: Mapbox::default().servers(),
             trees: false,
+            language: Default::default(),
             framing: Default::default(),
         };
         let inter = Face::new(INTER).axis(*b"wght", 400.0);

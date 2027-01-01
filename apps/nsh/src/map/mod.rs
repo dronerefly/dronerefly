@@ -13,7 +13,7 @@ mod twist;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use dronerefly_flight_drawing::map::choices::{Camera, Choices, Framing};
 use dronerefly_flight_drawing::map::hands::{Moves, Pair, pinched, wheeled};
@@ -21,7 +21,7 @@ use dronerefly_flight_drawing::map::scene::{Drawing, Place, Scene};
 use dronerefly_flight_drawing::map::traffic::Spotted;
 use dronerefly_flight_drawing::over::on_land;
 use dronerefly_flight_drawing::paint::Tint;
-use dronerefly_map::{Drag, Viewport};
+use dronerefly_map::{Drag, Language, Viewport};
 use dronerefly_map_text::{Face, Typeface};
 use nsh_core::prelude::*;
 use nsh_gpu::GpuViewExt;
@@ -55,8 +55,18 @@ fn choices(camera: Signal<Camera>, display: Displayed) -> Choices {
         look: settings().map.get(),
         servers: mapbox.servers(),
         trees: mapbox.has_trees(),
+        language: language(),
         framing: Framing::default(),
     }
+}
+
+/// That of the system or of the browser, in the letters there is a font for
+fn language() -> Language {
+    static LANGUAGE: LazyLock<Language> = LazyLock::new(|| {
+        let locale = sys_locale::get_locale().unwrap_or_default();
+        Language::of(&locale).in_alphabets()
+    });
+    LANGUAGE.clone()
 }
 
 /// What the map keeps between its frames

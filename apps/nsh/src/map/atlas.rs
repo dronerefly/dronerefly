@@ -28,7 +28,7 @@ use web_time::Instant;
 
 use super::over::{glass, glass_button, sign};
 use super::renderer::{MapRenderer, Shown};
-use super::{INTER, moved, pinched, wheel_of, xy};
+use super::{INTER, language, moved, pinched, wheel_of, xy};
 use crate::acts::Asked;
 use crate::app::Tabs;
 use crate::controls::button;
@@ -211,6 +211,7 @@ impl Atlas {
         };
         let lettering = Typeface::new(vec![Face::new(INTER).axis(*b"wght", 400.0)]);
         let mut view = MapView::new(Host::shared(bell.clone()), lettering, servers);
+        view.set_language(language());
         view.set_flat(true);
         // The globe would hide the flights of its other side
         view.set_projection(Projection::Mercator);

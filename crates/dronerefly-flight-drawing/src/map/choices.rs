@@ -2,7 +2,7 @@
 
 use dronerefly_flight_display::map_value::MapValue;
 use dronerefly_flight_display::track::ColorBy;
-use dronerefly_map::Servers;
+use dronerefly_map::{Language, Servers};
 use dronerefly_model::{Angle, BatteryChannel, BatteryId, Channel, Direction, EventKind, Stick};
 use dronerefly_session::Channels;
 use serde::{Deserialize, Serialize};
@@ -45,6 +45,8 @@ pub struct Choices {
     pub servers: Servers,
     /// The trees of the tiles that have some
     pub trees: bool,
+    /// Whom the names of the places are written for
+    pub language: Language,
     pub framing: Framing,
 }
 

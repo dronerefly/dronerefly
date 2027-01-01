@@ -114,6 +114,7 @@ impl Scene {
         choices: Choices,
     ) -> Scene {
         let mut view = View::new(platform, lettering, choices.servers.clone());
+        view.set_language(choices.language.clone());
         view.set_flat(!choices.display.three_d);
         view.set_projection(projection(choices.look));
         view.set_tilt(choices.framing.tilt);
@@ -142,6 +143,9 @@ impl Scene {
         }
         if choices.look.globe != self.choices.look.globe {
             self.view.set_projection(projection(choices.look));
+        }
+        if choices.language != self.choices.language {
+            self.view.set_language(choices.language.clone());
         }
         let (servers, before) = (&choices.servers, &self.choices.servers);
         if servers.imagery != before.imagery {
