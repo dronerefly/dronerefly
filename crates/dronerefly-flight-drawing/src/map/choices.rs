@@ -2,11 +2,10 @@
 
 use dronerefly_flight_display::map_value::MapValue;
 use dronerefly_flight_display::track::ColorBy;
+use dronerefly_map::Servers;
 use dronerefly_model::{Angle, BatteryChannel, BatteryId, Channel, Direction, EventKind, Stick};
 use dronerefly_session::Channels;
 use serde::{Deserialize, Serialize};
-
-use super::mapbox::Mapbox;
 
 /// Whose eyes the map is seen from
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -42,8 +41,22 @@ pub struct Choices {
     pub dark: bool,
     /// The same for every flight
     pub look: MapLook,
-    /// What comes from the user's Mapbox account
-    pub mapbox: Mapbox,
+    /// Where its tiles come from. The heights of the land stay those it was made with
+    pub servers: Servers,
+    /// The trees of the tiles that have some
+    pub trees: bool,
+    pub framing: Framing,
+}
+
+/// How a host has the flight seen, where it says so
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Framing {
+    /// In 3D, in radians down from the horizon
+    pub tilt: Option<f32>,
+    /// Of the camera that follows the aircraft, in meters
+    pub distance: Option<f32>,
+    /// What lies over the map, in points from its top, right, bottom and left
+    pub padding: [f32; 4],
 }
 
 /// How much of the track is drawn

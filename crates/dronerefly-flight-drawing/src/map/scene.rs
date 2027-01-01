@@ -113,10 +113,11 @@ impl Scene {
         lettering: impl Lettering + 'static,
         choices: Choices,
     ) -> Scene {
-        let servers = choices.mapbox.servers();
-        let mut view = View::new(platform, lettering, servers);
+        let mut view = View::new(platform, lettering, choices.servers.clone());
         view.set_flat(!choices.display.three_d);
         view.set_projection(projection(choices.look));
+        view.set_tilt(choices.framing.tilt);
+        view.set_follow_distance(choices.framing.distance);
         Scene {
             view,
             flight: flight.clone(),
@@ -142,11 +143,22 @@ impl Scene {
         if choices.look.globe != self.choices.look.globe {
             self.view.set_projection(projection(choices.look));
         }
-        if choices.mapbox != self.choices.mapbox {
-            let servers = choices.mapbox.servers();
-            self.view.set_imagery(servers.imagery);
-            self.view.set_vector(servers.vector);
-            self.view.set_trees(servers.trees);
+        let (servers, before) = (&choices.servers, &self.choices.servers);
+        if servers.imagery != before.imagery {
+            self.view.set_imagery(servers.imagery.clone());
+        }
+        if servers.vector != before.vector {
+            self.view.set_vector(servers.vector.clone());
+        }
+        if servers.trees != before.trees {
+            self.view.set_trees(servers.trees.clone());
+        }
+        let (framing, before) = (choices.framing, self.choices.framing);
+        if framing.tilt != before.tilt {
+            self.view.set_tilt(framing.tilt);
+        }
+        if framing.distance != before.distance {
+            self.view.set_follow_distance(framing.distance);
         }
         self.choices = choices;
     }
@@ -231,7 +243,8 @@ impl Scene {
             camera,
             ref display,
             look,
-            ref mapbox,
+            trees,
+            framing,
             ..
         } = self.choices;
         let path = display.path;
@@ -250,13 +263,18 @@ impl Scene {
         let flown = flown.as_mut()?;
         let key = track.key();
         let points = || points(track);
-        let height = viewport.size[1];
-        let [top, bottom] = if height < TALL { [0.0; 2] } else { COVERED };
-        view.set_padding([top, 0.0, bottom, 0.0]);
+        let [width, height] = viewport.size;
+        let [over, under] = if height < TALL { [0.0; 2] } else { COVERED };
+        let [top, right, bottom, left] = framing.padding;
+        let (top, bottom) = (top.max(over), bottom.max(under));
+        view.set_padding([top, right, bottom, left]);
+        // Farther, for the whole flight to be in what is left
+        let left_of = |side: f32, covered: f32| side / (side - covered).max(side / 5.0);
+        let farther = left_of(height, top + bottom).max(left_of(width, left + right));
         let reach = (NEAREST, view.farthest());
         let whole = |flown: &Flown, store: &Store, local: &Local, line: &Line| {
             let mut whole = flown.fit(store, local, line);
-            whole.zoom(height / (height - top - bottom), reach);
+            whole.zoom(farther, reach);
             whole
         };
         let local = view.begin(gestures, viewport, || flown.local());
@@ -354,7 +372,7 @@ impl Scene {
             light,
             windows: look.windows,
             shadows: look.shadows,
-            trees: mapbox.has_trees(),
+            trees,
         })?;
         // From the top the flight lies on its land, where a map in 2D has it
         let stands = match inside {

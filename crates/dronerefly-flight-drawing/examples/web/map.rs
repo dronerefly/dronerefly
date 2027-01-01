@@ -172,7 +172,9 @@ impl Viewer {
             display: Display::of("Flight"),
             dark,
             look: MapLook::default(),
-            mapbox: Mapbox::default(),
+            servers: Mapbox::default().servers(),
+            trees: false,
+            framing: Default::default(),
         };
         let inter = Face::new(INTER).axis(*b"wght", 400.0);
         let lettering = Typeface::new(vec![inter]);

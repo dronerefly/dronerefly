@@ -3,6 +3,7 @@
 
 pub mod choices;
 pub mod hands;
+pub mod hud;
 pub mod mapbox;
 pub mod scene;
 pub mod traffic;

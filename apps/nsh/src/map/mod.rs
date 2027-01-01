@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use dronerefly_flight_drawing::map::choices::{Camera, Choices};
+use dronerefly_flight_drawing::map::choices::{Camera, Choices, Framing};
 use dronerefly_flight_drawing::map::hands::{Moves, Pair, pinched, wheeled};
 use dronerefly_flight_drawing::map::scene::{Drawing, Place, Scene};
 use dronerefly_flight_drawing::map::traffic::Spotted;
@@ -47,12 +47,15 @@ const WHEEL_LINE: f32 = 20.0;
 const TAP: f32 = 8.0;
 
 fn choices(camera: Signal<Camera>, display: Displayed) -> Choices {
+    let mapbox = settings().mapbox.get();
     Choices {
         camera: camera.get(),
         display: display.shown(Display::clone),
         dark: dark(),
         look: settings().map.get(),
-        mapbox: settings().mapbox.get(),
+        servers: mapbox.servers(),
+        trees: mapbox.has_trees(),
+        framing: Framing::default(),
     }
 }
 
