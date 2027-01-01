@@ -10,8 +10,8 @@
   body { margin: 0; padding: 12px; background: var(--content); color: var(--ink); font: 13px system-ui; }
   header, section > div { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; min-height: 26px; }
   section { margin-top: 12px; }
-  canvas { display: block; width: 100%; height: 200px; touch-action: none; }
-  #ground canvas { height: 420px; cursor: grab; }
+  canvas { display: block; width: 100%; height: 200px; touch-action: pan-y; }
+  #ground canvas { height: 420px; touch-action: none; cursor: grab; }
   #credits { font-size: 10px; opacity: .7; }
   .line { all: unset; cursor: pointer; font-size: 12px; }
   .line[aria-pressed="false"] { opacity: .45; }
@@ -81,16 +81,26 @@
       ask();
     }).observe(canvas);
 
-    // One pointer moves the playhead, two fingers the time shown
+    // One pointer moves the playhead, two fingers the time shown. A finger that goes up or down
+    // scrolls the page, which then cancels it: it moves the playhead once it goes aside, or taps
     const down = new Map();
-    let first = 0, areTwo = false;
+    let first = 0, areTwo = false, waiting = null;
     const places = () => [...down.values()];
+    const press = () => { if (waiting) view.press(viewer, ...waiting.press); waiting = null; };
     canvas.onpointerdown = (e) => {
       if (down.size === 2) return;
       canvas.setPointerCapture(e.pointerId);
       down.set(e.pointerId, e.offsetX);
-      if (down.size === 2) { areTwo = true; view.fingers(viewer, ...places(), e.timeStamp - first < 400); }
-      else { first = e.timeStamp; view.press(viewer, e.offsetX, e.timeStamp); }
+      if (down.size === 2) {
+        areTwo = true;
+        // The first finger moved nothing yet: nothing to put back
+        view.fingers(viewer, ...places(), !waiting && e.timeStamp - first < 400);
+        waiting = null;
+      } else {
+        first = e.timeStamp;
+        waiting = { press: [e.offsetX, e.timeStamp], at: [e.clientX, e.clientY] };
+        if (e.pointerType !== "touch") press();
+      }
       ask();
     };
     canvas.onpointermove = (e) => {
@@ -98,12 +108,23 @@
         if (e.pointerType === "mouse") canvas.style.cursor = view.hover(viewer, e.offsetX) ? "ew-resize" : "";
       } else {
         down.set(e.pointerId, e.offsetX);
+        if (waiting) {
+          const [x, y] = [Math.abs(e.clientX - waiting.at[0]), Math.abs(e.clientY - waiting.at[1])];
+          if (x < 6 || x < y) return;
+          press();
+        }
         if (down.size === 2) view.fingers_move(viewer, ...places());
         else if (!areTwo) view.drag(viewer, e.offsetX);
       }
       ask();
     };
-    canvas.onpointerup = canvas.onpointercancel = (e) => { down.delete(e.pointerId); if (!down.size) areTwo = false; };
+    canvas.onpointerup = canvas.onpointercancel = (e) => {
+      if (e.type === "pointercancel") waiting = null;
+      press();
+      down.delete(e.pointerId);
+      if (!down.size) areTwo = false;
+      ask();
+    };
     canvas.onpointerleave = () => { view.leave(viewer); ask(); };
     canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
