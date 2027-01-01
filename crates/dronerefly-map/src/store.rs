@@ -539,6 +539,12 @@ impl Store {
             }
         }
         forget(&mut self.images, IMAGES_KEPT, frame);
+        // Here too, as far views have no buildings; those of the last frame are kept, as its
+        // buildings may be made from them
+        forget(&mut self.vectors, VECTORS_KEPT, frame.saturating_sub(1));
+        // The parts painted from a tile hold its drawing, megabytes for some: they go with it
+        let vectors = &self.vectors;
+        self.map.retain(|(_, from), _| vectors.contains_key(from));
         forget(&mut self.map, MAP_TILES_KEPT, frame);
         let dems = self.dems.len();
         forget(&mut self.dems, DEMS_KEPT, frame);
@@ -1724,6 +1730,51 @@ mod tests {
             panic!("no part of the map");
         };
         assert_eq!(map.source, own);
+    }
+
+    #[test]
+    fn a_vector_tile_is_forgotten_with_what_is_painted_from_it() {
+        let mut store = Store::new(Still::platform());
+        let server = TileServer {
+            max_zoom: 14,
+            ..TileServer::new("", "")
+        };
+        let sources = Sources {
+            elevation: None,
+            skin: Skin::Map(&server, Palette::Dark, 1.0),
+        };
+        let drawing = Arc::new(Drawing::default());
+        // Seen long ago, far from the view
+        for x in 0..3 * VECTORS_KEPT as u32 {
+            let id = TileId { z: 14, x, y: 0 };
+            let vector = VectorTile {
+                trees: Default::default(),
+                drawing: drawing.clone(),
+                footprints: None,
+            };
+            store.vectors.insert(id, (Arc::new(vector), 0));
+            let piece = Piece {
+                tile: id,
+                clip: id,
+                copy: None,
+            };
+            store.skin(piece, &sources, 0);
+        }
+        store.begin(0.0);
+        store.begin(0.1);
+        let local = Local::at_world([0.5, 0.5]);
+        let sight = Sight {
+            camera: &OrbitCamera::top([0.0; 3], 1000.0),
+            size: [400, 400],
+            local: &local,
+            reach: 10_000.0,
+            globe: 0.0,
+            world_copies: false,
+        };
+        store.land(&sight, &sources);
+        assert_eq!(store.vectors.len(), VECTORS_KEPT);
+        // One of ours, and one for each tile and each part painted from it
+        assert_eq!(Arc::strong_count(&drawing), 1 + 2 * VECTORS_KEPT);
     }
 
     #[test]

@@ -198,7 +198,9 @@ impl Renderer {
         names: Option<&Names>,
     ) {
         const ONLY: u64 = 0;
-        self.prepare(device, queue, encoder, ONLY, 0, frame);
+        // Counted: what the last frames don't draw is freed
+        let last = self.views.get(&ONLY).map_or(0, |view| view.last_frame);
+        self.prepare(device, queue, encoder, ONLY, last + 1, frame);
         if let Some(names) = names {
             self.write(device, queue, ONLY, names);
         }

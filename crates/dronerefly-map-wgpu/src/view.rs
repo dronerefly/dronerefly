@@ -645,6 +645,13 @@ fn forget<T>(kept: &mut Vec<T>, spare: usize, now: u64, used: impl Fn(&T) -> u64
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dronerefly_map::camera::OrbitCamera;
+    use dronerefly_map::frame::{LandPiece, Style};
+    use dronerefly_map::geo::TileId;
+    use dronerefly_map::land::TileTerrain;
+    use dronerefly_map::tiles::MapTile;
+    use dronerefly_map::vector::style::Palette;
+    use std::future::Future;
 
     #[test]
     fn the_first_segments_of_a_line_are_split_between_its_two_draws() {
@@ -655,6 +662,89 @@ mod tests {
         assert_eq!(split(&opens, 8, 2), (2, 0));
         assert_eq!(split(&opens, 8, 0), (0, 0));
         assert_eq!(split(&[], 1, u32::MAX), (0, 0));
+    }
+
+    #[test]
+    fn a_host_with_one_view_keeps_no_more_than_the_last_tiles_drawn() {
+        let mut instance = wgpu::InstanceDescriptor::new_without_display_handle();
+        instance.backends = wgpu::Backends::NOOP;
+        instance.backend_options.noop.enable = true;
+        let instance = wgpu::Instance::new(instance);
+        let adapter = ready(instance.request_adapter(&Default::default())).unwrap();
+        let (device, queue) = ready(adapter.request_device(&Default::default())).unwrap();
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut renderer = Renderer::new(&device, &queue, format);
+        let target = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: 64,
+                    height: 64,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        // A tile after another
+        for x in 0..2 * SPARE.1 as u32 {
+            let id = TileId { z: 10, x, y: 400 };
+            let dem = Dem::from_heights(id, 2, vec![0.0; 4]).unwrap();
+            let terrain = Arc::new(TileTerrain::new(id, Some(Arc::new(dem)), 32));
+            let part = MapTile {
+                id,
+                source: id,
+                drawing: Default::default(),
+                palette: Palette::Dark,
+                scale: 1.0,
+            };
+            let frame = Frame {
+                local: terrain.origin,
+                map: Some(Palette::Dark),
+                land: vec![LandPiece {
+                    terrain,
+                    skin: Some(Draped::Map(Arc::new(part))),
+                    clip: id,
+                    copy: None,
+                }],
+                buildings: Vec::new(),
+                lines: Vec::new(),
+                models: Vec::new(),
+                symbols: Vec::new(),
+                camera: OrbitCamera::top([0.0; 3], 1000.0),
+                size: [64, 64],
+                globe: 0.0,
+                fog: None,
+                style: Style {
+                    background: [0, 0, 0, 255],
+                    sky: None,
+                    ground: [10, 10, 10, 255],
+                    light: Default::default(),
+                    windows: false,
+                    shadows: false,
+                    trees: false,
+                },
+            };
+            let mut encoder = device.create_command_encoder(&Default::default());
+            renderer.show(&device, &queue, &mut encoder, &target, &frame, None);
+            queue.submit([encoder.finish()]);
+        }
+        let view = renderer.views.values().next().unwrap();
+        assert_eq!(view.dems.len(), 1 + SPARE.0);
+        assert_eq!(view.skins.len(), 1 + SPARE.1);
+    }
+
+    /// What a future that never waits gives
+    fn ready<T>(future: impl Future<Output = T>) -> T {
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        match std::pin::pin!(future).poll(&mut cx) {
+            std::task::Poll::Ready(value) => value,
+            std::task::Poll::Pending => panic!("it waits"),
+        }
     }
 
     #[test]
