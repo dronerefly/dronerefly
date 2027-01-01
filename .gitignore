@@ -1,7 +1,8 @@
-/target
+target
 /data
 .DS_Store
 pkg
 /apps/app/dist
+.nsh
 .wrangler
 .dev.vars

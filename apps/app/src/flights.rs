@@ -1,183 +1,211 @@
-//! Flights in and out of the app: the import of a log, whatever its format, with the local time of
-//! its flight, and the exports. The viewer only knows flights.
+//! The flights as they are listed, and the examples to try.
 
-use std::sync::Arc;
+use dronerefly_flight_display::Units;
+use dronerefly_flight_display::format::number;
+use dronerefly_library::{FlightRow, FlightState, track};
+use dronerefly_model::{LogMeta, Quantity};
+use nsh_core::prelude::*;
 
-use dronerefly_flight_log::{
-    find_local_time, needs_local_time, ErrorCode, Export, ExportFlight, Format, KeychainProvider,
-    Keychains, OpenOptions, Source, TimeZones,
-};
-use dronerefly_model::Flight;
-use dronerefly_session::Channels;
+use crate::held::Held;
 
-/// What opening a log gave
-pub enum Opened {
-    Flight(Arc<Flight>),
-    /// It is encrypted, and its keys couldn't be had: why, or none without a key to ask them with
-    Waiting(Option<String>),
-}
-
-/// Why a log didn't open
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Failed {
-    /// The file of this name is of none of the formats the app opens
-    UnknownFormat(String),
-    /// Anything else, in words for people
-    Other(String),
-}
-
-/// Imports a log, off the UI thread, with its local time. An encrypted one with the keychains given,
-/// or those that `provider` fetches.
-pub async fn open(
-    source: &Source,
-    keychains: Option<Keychains>,
-    provider: &dyn KeychainProvider,
-) -> Result<Opened, Failed> {
-    let options = OpenOptions {
-        name: Some(source.name.clone()),
-        keychains,
-        ..OpenOptions::default()
+macro_rules! examples {
+    ($($title:literal: $file:literal),* $(,)?) => {
+        [$(($title, include_bytes!(concat!("../assets/examples/", $file, ".refly")) as &[u8])),*]
     };
-    match dronerefly_flight_log::open_with(source.bytes.clone(), options, provider).await {
-        Ok(mut flight) => {
-            if needs_local_time(&flight) {
-                if let Some(zones) = time_zones().await {
-                    find_local_time(&mut flight, zones);
-                }
-            }
-            Ok(Opened::Flight(flight.into()))
-        }
-        Err(error) => match error.code {
-            ErrorCode::KeychainsNeeded => Ok(Opened::Waiting(None)),
-            ErrorCode::KeychainsFailed => Ok(Opened::Waiting(Some(error.message))),
-            ErrorCode::UnknownFormat => Err(Failed::UnknownFormat(source.name.clone())),
-            _ => Err(Failed::Other(error.message)),
-        },
-    }
 }
 
-/// The content of an export, off the UI thread: a long flight's CSV takes a while. The ground's
-/// channels are in the CSV with the flight's, once its tiles came.
-pub fn export(
-    export: &Export,
-    flight: &Flight,
-    ground: Option<&Flight>,
-) -> Result<Vec<u8>, String> {
-    let merged = ground
-        .filter(|_| export.format == Format::Csv)
-        .map(|ground| {
-            Channels {
-                flight,
-                ground: Some(ground),
-            }
-            .merged()
-        });
-    let flight = merged.as_ref().unwrap_or(flight);
-    flight.export(export.clone()).map_err(|e| e.message)
+pub const EXAMPLES: [(&str, &[u8]); 7] = examples![
+    "Front Range foothills": "foothills",
+    "Rocky Mountains": "rockies",
+    "High Plains": "plains",
+    "Came home": "came-home",
+    "Good battery": "good-battery",
+    "No brakes": "no-brakes",
+    "Tip over": "tip-over",
+];
+
+/// The box a track is drawn in, beside its flight's name
+pub const MARK: [f32; 2] = [44.0, 30.0];
+/// Points of a track drawn that small
+const MARK_POINTS: usize = 90;
+
+/// A flight of the list
+#[derive(PartialEq)]
+pub struct Entry {
+    pub id: usize,
+    pub title: SharedString,
+    pub row: FlightRow,
+    /// The library it is in
+    pub home: Option<Held>,
 }
 
-/// The map of the time zones, in the app
+/// What an encrypted flight waits for, and whether only another key can help
 #[cfg(not(target_arch = "wasm32"))]
-pub async fn time_zones() -> Option<&'static TimeZones> {
-    Some(TimeZones::bundled())
-}
+pub fn waiting() -> (String, bool) {
+    use crate::key::{Trouble, Unread, is_set, trouble};
 
-/// The map of the time zones, a file beside the app fetched for the first flight that needs it.
-/// Without it, the dates stay in UTC, and the next flight asks again.
-#[cfg(target_arch = "wasm32")]
-pub async fn time_zones() -> Option<&'static TimeZones> {
-    use std::sync::OnceLock;
-    use std::time::Duration;
-
-    static ZONES: OnceLock<TimeZones> = OnceLock::new();
-    if ZONES.get().is_none() {
-        // The flight waits for it: not for long
-        let request =
-            ehttp::Request::get("timezones.tzb").with_timeout(Some(Duration::from_secs(10)));
-        let response = ehttp::fetch_async(request).await.ok()?;
-        if !response.ok {
-            return None;
+    match trouble() {
+        Some(Trouble::Refused) => ("DJI rejected the key".to_owned(), true),
+        Some(trouble) => (trouble.to_string(), false),
+        None if is_set() => ("DJI returned no key".to_owned(), false),
+        None if global::<Unread>().with(|unread| unread.0.is_some()) => {
+            ("Couldn't read the DJI key".to_owned(), false)
         }
-        let _ = ZONES.set(TimeZones::from_bytes(response.bytes).ok()?);
+        None => ("Needs a DJI key".to_owned(), false),
     }
-    ZONES.get()
 }
 
-/// Native only: the import is awaited with pollster
-#[cfg(all(test, not(target_arch = "wasm32")))]
+/// The server has the key
+#[cfg(target_arch = "wasm32")]
+pub fn waiting() -> (String, bool) {
+    ("Missing keys".to_owned(), false)
+}
+
+/// What a flight is called, in any case
+fn title(row: &FlightRow) -> String {
+    row.title().unwrap_or("Flight").to_owned()
+}
+
+impl Entry {
+    pub fn new(id: usize, row: FlightRow) -> Entry {
+        Entry {
+            id,
+            title: title(&row).into(),
+            row,
+            home: None,
+        }
+    }
+
+    /// Its library is on a server, which reads the logs with a key of its own
+    pub fn is_on_server(&self) -> bool {
+        self.home.as_ref().is_some_and(Held::is_on_server)
+    }
+
+    /// Only another key can open it
+    pub fn is_refused(&self) -> bool {
+        self.row.state == FlightState::Waiting && !self.is_on_server() && waiting().1
+    }
+
+    /// `18 Dec, Phantom 4 Pro`, or why it can't be opened
+    pub fn subtitle(&self, with_year: bool) -> String {
+        match self.row.state {
+            FlightState::Ready => {}
+            FlightState::Waiting if self.is_on_server() => {
+                return "The server can't open this flight".to_owned();
+            }
+            FlightState::Waiting => return waiting().0,
+            FlightState::Failed => return "Unreadable file".to_owned(),
+        }
+        let date = match with_year {
+            true => "%-d %b %Y",
+            false => "%-d %b",
+        };
+        [self.start(date), self.row.aircraft.model.clone()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// In its own local time
+    pub fn start(&self, format: &str) -> Option<String> {
+        let meta = LogMeta {
+            utc_offset: self.row.utc_offset,
+            ..LogMeta::default()
+        };
+        let local = meta.local_time(self.row.start?);
+        Some(local.strftime(format).to_string())
+    }
+
+    /// Its track as a drawing, from above, north up; none without a position
+    pub fn mark(&self) -> Option<String> {
+        mark(&track::decode(self.row.track.as_deref()?)?)
+    }
+
+    /// Seconds in the air, or of the log when it can't tell
+    pub fn air_time(&self) -> Option<f64> {
+        self.row.air_time.or(self.row.duration)
+    }
+}
+
+/// `1.95 km`, `240 m`
+pub fn distance(meters: f64, units: Units) -> String {
+    match units.distance(meters) {
+        (far, unit) if far >= 1.0 => format!("{} {unit}", number(far, 2)),
+        _ => measure(meters, Quantity::Length, 0, units),
+    }
+}
+
+pub fn measure(value: f64, quantity: Quantity, precision: usize, units: Units) -> String {
+    let shown = number(units.convert(quantity, value), precision);
+    format!("{shown} {}", units.unit(quantity))
+}
+
+/// The SVG path of a track, of latitudes and longitudes
+fn mark(track: &[[f64; 2]]) -> Option<String> {
+    let &[north, west] = track.first()?;
+    let shrink = north.to_radians().cos();
+    let step = track.len().div_ceil(MARK_POINTS);
+    let points = track.iter().step_by(step);
+    let points: Vec<[f64; 2]> = points
+        .map(|[lat, lon]| [(lon - west) * shrink, north - lat])
+        .collect();
+    let ends = |axis: usize| {
+        let values = points.iter().map(|p| p[axis]);
+        (
+            values.clone().fold(f64::INFINITY, f64::min),
+            values.fold(f64::NEG_INFINITY, f64::max),
+        )
+    };
+    let ((left, right), (top, bottom)) = (ends(0), ends(1));
+    let [w, h] = MARK.map(f64::from);
+    let scale = ((w - 4.0) / (right - left)).min((h - 4.0) / (bottom - top));
+    if !scale.is_finite() {
+        return None;
+    }
+    let path = points.iter().map(|[x, y]| {
+        let x = w / 2.0 + (x - (left + right) / 2.0) * scale;
+        let y = h / 2.0 + (y - (top + bottom) / 2.0) * scale;
+        format!("{x:.1} {y:.1}")
+    });
+    Some(format!("M{}", path.collect::<Vec<_>>().join("L")))
+}
+
+#[cfg(test)]
 mod tests {
-    use dronerefly_flight_log::NoKeychains;
-    use dronerefly_model::{Channel, Derived, FlightData, Stream, Values};
-    use pollster::block_on;
+    use dronerefly_library::{FlightFile, Form};
 
     use super::*;
 
-    fn fixture(name: &str) -> Source {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/fixtures")
-            .join(name);
-        block_on(crate::platform::files::read(path)).unwrap()
-    }
-
-    fn spark() -> Arc<Flight> {
-        match block_on(open(&fixture("v11_spark.txt"), None, &NoKeychains)).unwrap() {
-            Opened::Flight(flight) => flight,
-            Opened::Waiting(_) => panic!("this log isn't encrypted"),
+    fn row(name: Option<&str>, place: Option<&str>, file: &str) -> FlightRow {
+        FlightRow {
+            name: name.map(str::to_owned),
+            place: place.map(str::to_owned),
+            files: vec![FlightFile {
+                form: Form::Log,
+                name: Some(file.to_owned()),
+                size: None,
+                url: None,
+            }],
+            ..FlightRow::default()
         }
     }
 
     #[test]
-    fn a_log_opens_with_its_local_time_which_its_flight_file_keeps() {
-        let flight = spark();
-        assert!(flight.meta.utc_offset.is_some());
-        let bytes = export(&Export::new(Format::Refly), &flight, None).unwrap();
-        let name = "flight.refly".to_owned();
-        match block_on(open(&Source { name, bytes }, None, &NoKeychains)).unwrap() {
-            Opened::Flight(again) => assert_eq!(again.meta, flight.meta),
-            Opened::Waiting(_) => panic!("a flight file needs no key"),
-        }
+    fn a_flight_is_called_by_its_name_its_place_or_its_file() {
+        let named = row(Some("Bridge"), Some("Lyon"), "a.b.txt");
+        assert_eq!(title(&named), "Bridge");
+        assert_eq!(title(&row(None, Some("Lyon"), "a.b.txt")), "Lyon");
+        assert_eq!(title(&row(None, None, "a.b.txt")), "a.b");
+        assert_eq!(title(&FlightRow::default()), "Flight");
     }
 
     #[test]
-    fn an_encrypted_log_waits_for_a_key() {
-        let opened = block_on(open(&fixture("v14_mini4pro.txt"), None, &NoKeychains));
-        assert!(matches!(opened, Ok(Opened::Waiting(None))));
-    }
-
-    #[test]
-    fn a_file_of_no_known_format_is_told_by_its_name() {
-        let notes = Source {
-            name: "notes.md".to_owned(),
-            bytes: b"# Notes".to_vec(),
-        };
-        let error = block_on(open(&notes, None, &NoKeychains)).err().unwrap();
-        assert_eq!(error, Failed::UnknownFormat("notes.md".to_owned()));
-    }
-
-    #[test]
-    fn the_grounds_channels_are_in_the_csv() {
-        let flight = spark();
-        let above = Channel::Derived(Derived::HeightAboveGround);
-        // On the flight's positions, as the ground is made
-        let t = flight.timeline(Channel::Latitude).unwrap().t.clone();
-        let heights = Values::F32(vec![12.0; t.len()]);
-        let mut data = FlightData::default();
-        data.streams.push(Stream::sampled(
-            "ground",
-            t,
-            [(above, heights)].into_iter().collect(),
-        ));
-        let ground = Flight::new(data);
-        let columns = |asked: &Export, ground| -> Vec<String> {
-            let csv = String::from_utf8(export(asked, &flight, ground).unwrap()).unwrap();
-            let header = csv.lines().next().unwrap();
-            header.split(',').map(str::to_owned).collect()
-        };
-        let column = format!("{}_m", above.id());
-        let mut csv = Export::new(Format::Csv);
-        assert!(!columns(&csv, None).contains(&column));
-        assert!(columns(&csv, Some(&ground)).contains(&column));
-        csv.channels = Some(vec![Channel::HeightAboveTakeoff, above]);
-        assert_eq!(columns(&csv, Some(&ground)).last(), Some(&column));
+    fn a_track_is_drawn_in_its_box() {
+        assert_eq!(mark(&[]), None);
+        // A point has no shape
+        assert_eq!(mark(&[[45.0, 5.0]]), None);
+        let path = mark(&[[45.0, 5.0], [45.001, 5.0]]).unwrap();
+        assert_eq!(path, "M22.0 28.0L22.0 2.0");
     }
 }

@@ -1,8 +1,9 @@
 {
   "name": "DroneRefly",
-  "id": "com.dronerefly.next",
+  "id": "com.dronerefly.app",
   "version": "0.1.0",
   "build": 1,
+  "icon": "assets/brand/icon@2x.png",
   "rust": ".",
   "root": "App",
   "fileTypes": [

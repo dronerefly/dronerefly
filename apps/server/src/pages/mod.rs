@@ -148,7 +148,7 @@ fn files() -> Router<Arc<Server>> {
             "icon.svg",
             "image/svg+xml",
             own,
-            file!("../../../app/assets/brand/icon.svg"),
+            file!("../../../app/web/icon.svg"),
         ),
         (
             "inter.ttf",

@@ -23,7 +23,6 @@ members = [
     "apps/cli",
     "apps/server",
     "apps/app",
-    "apps/nsh",
     "xtask",
     "website",
 ]
@@ -139,19 +138,3 @@ wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
 web-sys = "0.3.107"
 web-time = "1.1"
-
-# The wasm build of the viewer: `trunk build --cargo-profile web-release`
-[profile.web-release]
-inherits = "release"
-opt-level = "s"
-lto = true
-codegen-units = 1
-panic = "abort"
-strip = true
-
-# The web app to try it: optimized too, but only what changed is built again
-[profile.web-fast]
-inherits = "release"
-panic = "abort"
-lto = "off"
-incremental = true

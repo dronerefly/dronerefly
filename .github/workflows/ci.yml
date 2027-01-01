@@ -51,7 +51,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: native
-      - run: cargo clippy --workspace --exclude dronerefly-flight-views --exclude dronerefly-app --exclude dronerefly-nsh --all-targets -- -D warnings
+      - run: cargo clippy --workspace --exclude dronerefly-flight-views --exclude dronerefly-app --all-targets -- -D warnings
 
   # The crates that must run in the browser; wasm-only code paths (keychain fetch, JS bindings)
   # are only checked here
@@ -67,7 +67,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: wasm
-      - run: cargo xtask wasm --exclude dronerefly-flight-views --exclude dronerefly-app --exclude dronerefly-nsh
+      - run: cargo xtask wasm --exclude dronerefly-flight-views --exclude dronerefly-app
 
   # The npm package that reads flights, built and tested in Node
   flight-log-js:
@@ -92,7 +92,7 @@ jobs:
       - run: node --test
         working-directory: crates/dronerefly-flight-log-js
 
-  # Each crate depends only on lower layers, and nothing below the apps depends on egui
+  # Each crate depends only on lower layers, and nothing below the apps depends on a UI framework
   layers:
     name: Layers
     runs-on: ubuntu-latest
@@ -112,4 +112,4 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --exclude dronerefly-flight-views --exclude dronerefly-app --exclude dronerefly-nsh
+      - run: cargo test --workspace --exclude dronerefly-flight-views --exclude dronerefly-app

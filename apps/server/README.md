@@ -42,7 +42,7 @@ docker compose up -d
 cargo xtask server
 ```
 
-It builds the web app with [trunk](https://trunkrs.dev), then runs the server with it. That build is made to be fast: `cargo xtask server --release` makes the small one to give to others. The options below go after it: `cargo xtask server --data data`.
+It builds the web app, which needs the tools of [its README](../app/README.md#in-the-browser), then runs the server with it. The options below go after it: `cargo xtask server --data data`.
 
 ## Use it
 
@@ -67,7 +67,7 @@ The web app is at `/`, for those who are signed in only. What manages the server
 | Option | Variable | |
 |---|---|---|
 | `--data` | `DRONEREFLY_DATA` | Folder of the server, `data` by default |
-| `--app` | `DRONEREFLY_APP` | Folder of the web app, as trunk builds it. Without it, the server has its pages alone |
+| `--app` | `DRONEREFLY_APP` | Folder of the web app, as `cargo xtask app` builds it. Without it, the server has its pages alone |
 | `--listen` | `DRONEREFLY_LISTEN` | Address and port, `127.0.0.1:8080` by default |
 | `--name` | `DRONEREFLY_NAME` | Name shown to those who sign in |
 | `--web-app` | `DRONEREFLY_WEB_APPS` | Other web apps that may sign in, separated by commas. That of the server's own address and app.dronerefly.com always may |

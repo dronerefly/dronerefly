@@ -10,7 +10,7 @@ The views of a flight as drawing orders, and what the pointer does in them. It k
 - `paint`: the orders, and the colors in light and in dark
 - `map`: the flight on the map, frame by frame, what the user has it show and what their hands do on it. A host gives it the tiles, and draws its frames with `dronerefly-map-wgpu`
 
-The app of `apps/nsh` draws with it on the canvas of NSH. The example shows the same views and the same map in a page: see `examples/web`.
+The app, `apps/app`, draws with it on the canvas of NSH. The example shows the same views and the same map in a page: see `examples/web`.
 
 ## License
 

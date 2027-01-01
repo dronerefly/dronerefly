@@ -7,22 +7,16 @@
 //!   `wasm32-unknown-unknown`
 //! - `stars <catalogue>`: the stars the scene draws behind the globe, from the Bright Star
 //!   Catalogue
-//! - `icons <folder>`: the icons the user can give a layout, from the unpacked `lucide-static`
-//!   package
-//! - `time-zones [<file>]`: the map of the time zones the app fetches on the web, written to a file,
-//!   or where trunk builds the app
-//! - `web [<argument of trunk serve>]…`: serves the web app, with the relay to the DJI API beside it
-//! - `server [--release|--next] [<argument of the server>]…`: builds the web app, then runs the server
-//!   with it. The app is built fast, or with `--release` as it is released, small. With `--next`, it
-//!   is the next app, of `apps/nsh`
-
-mod icons;
+//! - `time-zones <file>`: the map of the time zones the app fetches on the web, written to a file
+//! - `app`: builds the web app and what is served beside it, in `apps/app/dist`
+//! - `web [<argument of wrangler dev>]…`: builds the web app, then serves it as it is deployed, with
+//!   the relay to the DJI API
+//! - `server [<argument of the server>]…`: builds the web app, then runs the server with it
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
-use std::net::{Ipv4Addr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitCode, Stdio};
+use std::process::{Command, ExitCode};
 
 use serde_json::Value;
 
@@ -48,7 +42,6 @@ const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly", Layer::App),
     ("dronerefly-flight-views", Layer::Widget),
     ("dronerefly-app", Layer::App),
-    ("dronerefly-nsh", Layer::App),
     ("dronerefly-server", Layer::App),
     ("dronerefly-flight-log-js", Layer::App),
     ("dronerefly-flight-views-js", Layer::App),
@@ -77,7 +70,6 @@ const WASM: &[&str] = &[
     "dronerefly-map-wgpu",
     "dronerefly-flight-views",
     "dronerefly-app",
-    "dronerefly-nsh",
 ];
 
 /// UI frameworks, with their windows, their input and their widgets, matched by prefix: only
@@ -129,12 +121,12 @@ fn main() -> ExitCode {
         Some("layers") => layers(),
         Some("wasm") => wasm(&env::args().skip(2).collect::<Vec<_>>()),
         Some("stars") => stars(env::args().nth(2).as_deref()),
-        Some("icons") => icons::icons(env::args().nth(2).as_deref()),
-        Some("time-zones") => time_zones(env::args().nth(2)),
+        Some("time-zones") => time_zones(env::args().nth(2).as_deref()),
+        Some("app") => app().map(|built| println!("app: {}", built.display())),
         Some("web") => web(&env::args().skip(2).collect::<Vec<_>>()),
         Some("server") => server(&env::args().skip(2).collect::<Vec<_>>()),
         _ => {
-            eprintln!("usage: cargo xtask <layers|wasm [--exclude <crate>]…|stars <catalogue>|icons <folder>|time-zones [<file>]|web [<argument of trunk serve>]…|server [--release|--next] [<argument of the server>]…>");
+            eprintln!("usage: cargo xtask <layers|wasm [--exclude <crate>]…|stars <catalogue>|time-zones <file>|app|web [<argument of wrangler dev>]…|server [<argument of the server>]…>");
             return ExitCode::FAILURE;
         }
     };
@@ -422,63 +414,85 @@ fn layers() -> Result<(), String> {
     }
 }
 
-/// Writes the map of the time zones to a file, or beside the app that trunk is building
-fn time_zones(file: Option<String>) -> Result<(), String> {
-    let path = match (file, env::var_os("TRUNK_STAGING_DIR")) {
-        (Some(file), _) => file.into(),
-        (None, Some(folder)) => Path::new(&folder).join("timezones.tzb"),
-        (None, None) => return Err("time-zones: which file to write?".into()),
-    };
-    std::fs::write(&path, tzf_dist::load_lite_tzb())
+/// Writes the map of the time zones to a file
+fn time_zones(file: Option<&str>) -> Result<(), String> {
+    let path = file.ok_or("usage: cargo xtask time-zones <file>")?;
+    write_time_zones(Path::new(path))
+}
+
+fn write_time_zones(path: &Path) -> Result<(), String> {
+    std::fs::write(path, tzf_dist::load_lite_tzb())
         .map_err(|error| format!("{}: {error}", path.display()))
 }
 
-/// Where the relay listens: the backend of the proxy in the app's `Trunk.toml`
-const RELAY_PORT: u16 = 8787;
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
 
-/// Serves the web app with trunk until it stops, and the relay with it, unless one already runs
-fn web(args: &[String]) -> Result<(), String> {
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/app");
-    let relay = if TcpStream::connect((Ipv4Addr::LOCALHOST, RELAY_PORT)).is_ok() {
-        println!("web: port {RELAY_PORT} is in use, taken for a relay that already runs");
-        None
-    } else {
-        let relay = Command::new("npm")
-            .args(["run", "relay", "--", "--port", &RELAY_PORT.to_string()])
-            .current_dir(app.join("cloudflare"))
-            // Without the terminal's input, wrangler leaves Ctrl+C to stop everything
-            .stdin(Stdio::null())
-            .spawn()
-            .map_err(|error| format!("npm run relay: {error}"))?;
-        Some(relay)
-    };
-    let status = Command::new("trunk")
-        .arg("serve")
-        .args(args)
+/// Builds the web app, as NSH packages it, with what is served beside it: the page where the
+/// servers send the browser back, the example flights, and the time zones, fetched for the first
+/// flight that needs them
+fn app() -> Result<PathBuf, String> {
+    let app = root().join("apps/app");
+    let nsh = env::var("NSH").unwrap_or_else(|_| "nsh".into());
+    let package = Command::new(nsh)
+        .args(["package", "--target", "web"])
         .current_dir(&app)
         .status()
-        .map_err(|error| format!("trunk serve: {error}"));
-    if let Some(relay) = relay {
-        stop(relay);
+        .map_err(|error| format!("nsh package: {error}"))?;
+    if !package.success() {
+        return Err("app: the web app wasn't built".into());
     }
-    if status?.success() {
-        Ok(())
-    } else {
-        Err("web: trunk failed".into())
+    let built = app.join("dist");
+    if built.exists() {
+        std::fs::remove_dir_all(&built).map_err(|error| format!("dist: {error}"))?;
+    }
+    copy(&app.join(".nsh/out/DroneRefly"), &built)?;
+    copy(&app.join("web"), &built)?;
+    copy(&app.join("assets/examples"), &built.join("examples"))?;
+    write_time_zones(&built.join("timezones.tzb"))?;
+    Ok(built)
+}
+
+/// Copies what a folder holds into another
+fn copy(from: &Path, to: &Path) -> Result<(), String> {
+    let copied = || -> std::io::Result<Vec<PathBuf>> {
+        std::fs::create_dir_all(to)?;
+        let mut folders = Vec::new();
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            match entry.file_type()?.is_dir() {
+                true => folders.push(entry.path()),
+                false => drop(std::fs::copy(entry.path(), to.join(entry.file_name()))?),
+            }
+        }
+        Ok(folders)
+    };
+    for folder in copied().map_err(|error| format!("{}: {error}", from.display()))? {
+        let name = folder.file_name().unwrap_or_default();
+        copy(&folder, &to.join(name))?;
+    }
+    Ok(())
+}
+
+/// Serves the web app as it is deployed, with the relay, until it stops
+fn web(args: &[String]) -> Result<(), String> {
+    app()?;
+    let status = Command::new("npm")
+        .args(["run", "dev", "--"])
+        .args(args)
+        .current_dir(root().join("apps/app/cloudflare"))
+        .status()
+        .map_err(|error| format!("npm run dev: {error}"))?;
+    match status.success() {
+        true => Ok(()),
+        false => Err("web: it failed".into()),
     }
 }
 
 /// Builds the web app, then runs the server with it, until it stops
 fn server(args: &[String]) -> Result<(), String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let (of_the_build, args): (Vec<&str>, Vec<&str>) = args
-        .iter()
-        .map(String::as_str)
-        .partition(|arg| ["--release", "--next"].contains(arg));
-    let built = match of_the_build.contains(&"--next") {
-        true => next_app(&root)?,
-        false => web_app(&root, of_the_build.contains(&"--release"))?,
-    };
+    let built = app()?;
     let status = Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
         .args(["run", "--release", "-p", "dronerefly-server", "--"])
         .args(args)
@@ -489,62 +503,6 @@ fn server(args: &[String]) -> Result<(), String> {
         true => Ok(()),
         false => Err("server: it failed".into()),
     }
-}
-
-fn web_app(root: &Path, release: bool) -> Result<PathBuf, String> {
-    // Not in `dist`, which `web` may be serving
-    let built = root.join("target/server-app");
-    let build: &[&str] = match release {
-        false => &["build", "--cargo-profile", "web-fast"],
-        true => &["build", "--release", "--cargo-profile", "web-release"],
-    };
-    let trunk = Command::new("trunk")
-        .args(build)
-        .arg("--dist")
-        .arg(&built)
-        .current_dir(root.join("apps/app"))
-        .status()
-        .map_err(|error| format!("trunk build: {error}"))?;
-    match trunk.success() {
-        true => Ok(built),
-        false => Err("server: the web app wasn't built".into()),
-    }
-}
-
-/// The next app, as NSH packages it, with what goes beside
-fn next_app(root: &Path) -> Result<PathBuf, String> {
-    let app = root.join("apps/nsh");
-    let nsh = env::var("NSH").unwrap_or_else(|_| "nsh".into());
-    let package = Command::new(nsh)
-        .args(["package", "--target", "web"])
-        .current_dir(&app)
-        .status()
-        .map_err(|error| format!("nsh package: {error}"))?;
-    if !package.success() {
-        return Err("server: the web app wasn't built".into());
-    }
-    let built = app.join(".nsh/out/DroneRefly");
-    for file in ["signed-in.html", "icon.svg"] {
-        std::fs::copy(app.join("web").join(file), built.join(file))
-            .map_err(|error| format!("{file}: {error}"))?;
-    }
-    let zones = built.join("timezones.tzb");
-    time_zones(Some(zones.to_string_lossy().into_owned()))?;
-    Ok(built)
-}
-
-/// Stops a program and those it started: asked to, where the system can, as killing npm would
-/// leave wrangler running
-fn stop(mut child: Child) {
-    let asked = cfg!(unix)
-        && Command::new("kill")
-            .arg(child.id().to_string())
-            .status()
-            .is_ok_and(|status| status.success());
-    if !asked {
-        let _ = child.kill();
-    }
-    let _ = child.wait();
 }
 
 fn wasm(args: &[String]) -> Result<(), String> {

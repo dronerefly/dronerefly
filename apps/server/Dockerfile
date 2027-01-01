@@ -7,16 +7,18 @@ FROM --platform=$BUILDPLATFORM rust:1-slim-trixie AS rust
 WORKDIR /src
 
 FROM rust AS app
-RUN apt-get update && apt-get install -y --no-install-recommends brotli && rm -rf /var/lib/apt/lists/*
-RUN rustup target add wasm32-unknown-unknown && cargo install trunk --version 0.22.2 --locked
+# The C compiler that knows WebAssembly, for zstd
+RUN apt-get update && apt-get install -y --no-install-recommends brotli clang llvm && rm -rf /var/lib/apt/lists/*
+# NSH's command line, of the version in apps/app/Cargo.toml, and wasm-bindgen's, of that in Cargo.lock
+RUN rustup target add wasm32-unknown-unknown \
+    && cargo install nsh-cli --version 0.12.0 --locked \
+    && cargo install wasm-bindgen-cli --version 0.2.130 --locked
 COPY . .
-# Then each file compressed, once and well, beside itself
+# NSH compresses its own files, beside themselves; then those it doesn't know
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,id=dronerefly-app,target=/src/target \
-    cd apps/app \
-    && trunk build --release --cargo-profile web-release --dist /app \
-    && find /app -type f -size +1k \( -name '*.wasm' -o -name '*.js' -o -name '*.svg' -o -name '*.tzb' \) \
-        -exec gzip -9 -k {} + -exec brotli -q 11 -k {} +
+    cargo xtask app && mv apps/app/dist /app \
+    && find /app -type f \( -name '*.svg' -o -name '*.tzb' \) -exec gzip -9 -k {} + -exec brotli -q 11 -k {} +
 
 FROM rust AS server
 # The C compilers of SQLite and of the cryptography, for each processor

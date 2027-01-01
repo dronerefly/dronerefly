@@ -1,13 +1,11 @@
 name: Viewer
 
-# The viewer and the app, native and web. They depend on the core crates, so their changes run it
-# too.
+# The views on egui, native and web. They depend on the core crates, so their changes run it too.
 on:
   push:
     branches: [main]
   pull_request:
     paths:
-      - apps/app/**
       - crates/dronerefly-*/**
       - tests/**
       - .cargo/**
@@ -41,8 +39,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: viewer-clippy
-      - run: cargo clippy -p dronerefly-flight-views -p dronerefly-app --all-targets -- -D warnings
-      - run: cargo clippy -p dronerefly-flight-views -p dronerefly-app --all-targets --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo clippy -p dronerefly-flight-views --all-targets -- -D warnings
+      - run: cargo clippy -p dronerefly-flight-views --all-targets --target wasm32-unknown-unknown -- -D warnings
 
   test:
     name: Test (${{ matrix.os }})
@@ -60,46 +58,4 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: viewer-test
-      - run: cargo test -p dronerefly-flight-views -p dronerefly-app
-
-  # The relay to the DJI API that is deployed with the web build
-  relay:
-    name: Relay worker
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: node --test
-        working-directory: apps/app/cloudflare
-
-  # The build served on the web, as it will be deployed
-  web:
-    name: Web build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: viewer-web
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: trunk
-      - run: trunk build --release --cargo-profile web-release
-        working-directory: apps/app
-      - name: Size of the build
-        working-directory: apps/app
-        run: |
-          wasm=$(ls dist/*.wasm)
-          kb=$(( $(wc -c < "$wasm") / 1024 ))
-          gz=$(( $(gzip -9 -c "$wasm" | wc -c) / 1024 ))
-          echo "Viewer wasm: ${kb} KB, ${gz} KB gzipped" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: viewer-web
-          path: apps/app/dist
-          retention-days: 14
+      - run: cargo test -p dronerefly-flight-views

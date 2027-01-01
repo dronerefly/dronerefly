@@ -198,7 +198,7 @@ async function take(name, { page = "", clicks = [] }, address, port) {
 const asked = process.argv.slice(2);
 const unknown = asked.filter((name) => !(name in SHOTS));
 if (unknown.length) throw new Error(`No picture named ${unknown.join(", ")}: ${Object.keys(SHOTS).join(", ")}`);
-if (!existsSync(join(dist, "index.html"))) throw new Error("The web app isn't built: trunk build in apps/app");
+if (!existsSync(join(dist, "index.html"))) throw new Error("The web app isn't built: cargo xtask app");
 
 mkdirSync(out, { recursive: true });
 const server = await serve();

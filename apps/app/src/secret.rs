@@ -71,7 +71,7 @@ mod debug_file {
 }
 
 mod keychain {
-    const SERVICE: &str = "com.dronerefly.next";
+    const SERVICE: &str = "com.dronerefly.app";
 
     fn entry(name: &str) -> Result<keyring::Entry, String> {
         keyring::Entry::new(SERVICE, name).map_err(told)

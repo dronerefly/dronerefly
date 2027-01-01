@@ -5,102 +5,98 @@ description = "DroneRefly: advanced flight log analysis and forensics, on the de
 authors.workspace = true
 repository.workspace = true
 license.workspace = true
-edition.workspace = true
-# As egui
-rust-version = "1.95"
+# As NSH
+edition = "2024"
+rust-version = "1.97"
 publish = false
 
 [[bin]]
 name = "dronerefly-app"
 path = "src/main.rs"
 
-# The desktop app's packages, `cargo packager --release` from here: on macOS the app
-# with its icon, and a disk image to install it from (DroneRefly-<version>.dmg)
-[package.metadata.packager]
-product-name = "DroneRefly"
-identifier = "com.dronerefly.app"
-category = "Utility"
-icons = ["assets/brand/icon@2x.png"]
-formats = ["app", "dmg"]
-before-packaging-command = "cargo build -p dronerefly-app --release"
-
-[package.metadata.packager.macos]
-info-plist-path = "assets/Info.plist"
-
-[features]
-# The profiler, as Rerun's: `cargo run -p dronerefly-app --release --features profile`, then
-# `puffin_viewer --url 127.0.0.1:8585` shows where each frame's time goes
-profile = ["dep:puffin", "dep:puffin_http", "profiling/profile-with-puffin"]
-
 [dependencies]
-eframe = { workspace = true, features = ["persistence"] }
-egui.workspace = true
-egui_tiles.workspace = true
-dronerefly-flight-views.workspace = true
-# Fetches a tile of the imagery set up in the settings, before it is kept
-ehttp = { version = "0.7", features = ["native-async"] }
+# The days of the calendar of NSH
+chrono.workspace = true
+dronerefly-flight-display.workspace = true
+dronerefly-flight-drawing.workspace = true
 dronerefly-flight-log = { workspace = true, features = ["dji-api"] }
+dronerefly-flight-map.workspace = true
+dronerefly-format = { workspace = true, features = ["read"] }
 dronerefly-library.workspace = true
 dronerefly-library-memory.workspace = true
-# Those on servers
 dronerefly-library-remote.workspace = true
-# The dates typed and those of the filters
-jiff.workspace = true
-dronerefly-session.workspace = true
+dronerefly-map.workspace = true
+dronerefly-map-text.workspace = true
+dronerefly-map-wgpu.workspace = true
 dronerefly-model.workspace = true
-# Scopes for the profiler of the `profile` feature, free without it
-profiling = "1"
-rfd.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-# The clock of the browser too
+dronerefly-session.workspace = true
+image.workspace = true
+jiff = { workspace = true, features = ["tz-system"] }
+# Every crate of NSH at one version: before its 1.0, any release may change what we use
+nsh-base = { version = "=0.12.0", default-features = false }
+nsh-core = "=0.12.0"
+nsh-gpu = "=0.12.0"
+serde = { workspace = true, features = ["rc"] }
+# Numbers read back to the last bit
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+# The language of the names on the map
+sys-locale.workspace = true
 web-time.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# The map of the time zones in the app; on the web, a file beside it, see Trunk.toml
+# The map of the time zones in the program; on the web, a file beside the app
 dronerefly-flight-log = { workspace = true, features = ["time-zones-bundled"] }
-# egui's fonts behind ours, for the emojis; not on the web, where they weigh 1.4 MB
-eframe = { workspace = true, features = ["default_fonts"] }
-# Behind them, the fonts of the system, for the names and messages in Chinese and others
-dronerefly-flight-views = { workspace = true, features = ["system-fonts"] }
-keyring.workspace = true
-png.workspace = true
-pollster.workspace = true
-# The libraries on this computer
 dronerefly-library-local.workspace = true
-# The local time of this computer, for the filter by date
-jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
-puffin = { version = "0.20", optional = true }
-puffin_http = { version = "0.17", optional = true }
+keyring.workspace = true
+pollster.workspace = true
+ureq.workspace = true
+url.workspace = true
 
-# The window's buttons, placed in the top bar, and the app's menu in the menu bar
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+ehttp.workspace = true
+# The current time
+jiff = { workspace = true, features = ["js"] }
+js-sys.workspace = true
+sys-locale = { workspace = true, features = ["js"] }
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = [
+    "Blob",
+    "BlobPropertyBag",
+    "BroadcastChannel",
+    "Document",
+    "Element",
+    "HtmlAnchorElement",
+    "HtmlElement",
+    "Location",
+    "MessageEvent",
+    "Navigator",
+    "Response",
+    "Storage",
+    "Url",
+    "UrlSearchParams",
+    "Window",
+    "Worker",
+    "WorkerOptions",
+    "WorkerType",
+] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
-muda.workspace = true
-objc2.workspace = true
-objc2-app-kit.workspace = true
-objc2-foundation.workspace = true
-raw-window-handle.workspace = true
+nsh-platform-macos = { version = "=0.12.0", default-features = false, features = ["shader", "svg"] }
 # Why the keychain gave nothing
 security-framework = "3.7"
-# The event loop, made before the app to hear of the files the Finder opens at launch
-winit = { version = "0.30", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nsh-platform-linux = { version = "=0.12.0", default-features = false, features = ["shader", "svg"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+nsh-platform-windows = { version = "=0.12.0", default-features = false, features = ["shader", "svg"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-# Makes a library of many flights
-rusqlite.workspace = true
-tempfile = "3"
 # A server to sign in to
 axum.workspace = true
 dronerefly-server = { path = "../server" }
-tokio = { workspace = true }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-# The clock and the time zone of the browser
-jiff = { workspace = true, features = ["js", "tzdb-bundle-always"] }
-# The pictures of the example flights
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
-# The tiles decoded in workers of the page
-js-sys.workspace = true
-wasm-bindgen.workspace = true
-wasm-bindgen-futures.workspace = true
-web-sys = { workspace = true, features = ["Blob", "BlobPropertyBag", "BroadcastChannel", "Document", "Element", "History", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlElement", "Location", "MessageEvent", "Storage", "Url", "UrlSearchParams", "Window"] }
+nsh-engine = { version = "=0.12.0", default-features = false }
+nsh-testing = "=0.12.0"
+tempfile = "3"
+tokio.workspace = true

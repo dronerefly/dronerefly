@@ -85,7 +85,7 @@ pub async fn file(app: &Path, request: Request) -> Option<Response> {
 }
 
 /// Whether the build gave a file, or its folder, a name that changes with it:
-/// "dronerefly-app-2100263341a6de77_bg.wasm", "nsh.f2b8b31ff0.wasm"
+/// "nsh.f2b8b31ff0.wasm"
 fn is_named_after_its_content(path: &str) -> bool {
     let is_hash =
         |hash: &str, length| hash.len() == length && hash.bytes().all(|b| b.is_ascii_hexdigit());

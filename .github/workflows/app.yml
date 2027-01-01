@@ -1,0 +1,105 @@
+name: App
+
+# The app: built and tested on each platform. It depends on the core crates and on the
+# map's, so their changes run it too.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - apps/app/**
+      - apps/server/**
+      - xtask/**
+      - tests/**
+      - crates/dronerefly-*/**
+      - .cargo/**
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/app.yml
+
+# Cancel a running build when a newer commit is pushed to the same branch/PR
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # GTK 4 of Ubuntu 24.04 is the oldest NSH takes
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Install GTK
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev clang
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: app
+      # On each platform: the window is made by a crate of its own on each
+      - run: cargo clippy -p dronerefly-app --all-targets -- -D warnings
+      - run: cargo test -p dronerefly-app
+      # The tests open no window: the program itself must link too
+      - run: cargo build -p dronerefly-app
+
+  # The relay to the DJI API that is deployed with the web build
+  relay:
+    name: Relay worker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test
+        working-directory: apps/app/cloudflare
+
+  # The build served on the web, as it will be deployed
+  web:
+    name: Web build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+      # A clang that knows WebAssembly, for zstd
+      - name: Install clang
+        run: |
+          sudo apt-get update && sudo apt-get install -y clang llvm
+          echo "CC_wasm32_unknown_unknown=clang" >> "$GITHUB_ENV"
+          echo "AR_wasm32_unknown_unknown=llvm-ar" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: app-web
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@0.2.130
+      # The version in apps/app/Cargo.toml
+      - run: cargo install nsh-cli --version 0.12.0 --locked
+      - run: cargo clippy -p dronerefly-app --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo xtask app
+      - name: Size of the build
+        working-directory: apps/app/dist
+        run: |
+          kb=$(( $(cat *.wasm | wc -c) / 1024 ))
+          br=$(( $(cat *.wasm.br | wc -c) / 1024 ))
+          echo "Wasm of the app: ${kb} KB, ${br} KB compressed" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-web
+          path: apps/app/dist
+          retention-days: 14

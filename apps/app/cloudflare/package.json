@@ -5,7 +5,6 @@
   "scripts": {
     "test": "node --test",
     "dev": "npx wrangler@4 dev",
-    "relay": "npx wrangler@4 dev --assets ../assets",
     "deploy": "npx wrangler@4 deploy"
   }
 }

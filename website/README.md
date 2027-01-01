@@ -30,7 +30,7 @@ npm run build    # the same, then the static site in dist/
   `src/docs/nav.ts`. Their pictures, in `public/guides`, are taken from the web app of `apps/app/dist` by
   `npm run guides`, with Chrome or another browser made on Chromium: take them again when the app changes.
 
-  1. Build the app: `trunk build --release --cargo-profile web-release` in `apps/app`.
+  1. Build the app: `cargo xtask app`.
   2. `npm run guides` takes them all, `npm run guides -- lost-end tip-found` those named.
   3. Look at each one. When the app's look moved things, correct the points clicked, in `SHOTS` of
      `scripts/guides.mjs`, and the frames, in `src/components/guides/marks.json`: both in points of a window of
