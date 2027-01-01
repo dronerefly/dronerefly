@@ -253,7 +253,7 @@ fn steady((from, to): (f64, f64), end: f64) -> (f64, f64) {
 /// The times an analysis can be of, in a menu
 pub fn overs(over: Signal<Over>) -> Lead {
     Lead {
-        name: "Time analysed",
+        name: "Time analyzed",
         now: Rc::new(move || {
             let known = OVERS.iter().find(|(of, _)| *of == over.get());
             known.map_or("", |(_, name)| *name).to_owned()

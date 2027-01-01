@@ -165,8 +165,8 @@ fn rows(tabs: &Rc<Tabs>) -> Vec<Row> {
     let now = units.get();
     rows.push(Row::Heading("Units".into()));
     for (name, length, speed) in [
-        ("Metres, m/s", Length::Meters, Speed::MetersPerSecond),
-        ("Metres, km/h", Length::Meters, Speed::KilometersPerHour),
+        ("Meters, m/s", Length::Meters, Speed::MetersPerSecond),
+        ("Meters, km/h", Length::Meters, Speed::KilometersPerHour),
         ("Feet, mph", Length::Feet, Speed::MilesPerHour),
     ] {
         let on = now.length == length && now.speed == speed;

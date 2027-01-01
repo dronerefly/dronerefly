@@ -356,7 +356,7 @@ fn general() -> View {
         (Speed::KilometersPerHour, "km/h"),
         (Speed::MilesPerHour, "mph"),
     ];
-    let lengths = [(Length::Meters, "Metres"), (Length::Feet, "Feet")];
+    let lengths = [(Length::Meters, "Meters"), (Length::Feet, "Feet")];
     let modes = StickMode::ALL.into_iter().zip(["1", "2", "3", "4"]);
     let says = move || {
         let [left, right] = sticks

@@ -201,8 +201,8 @@ mod tests {
 
     #[component]
     fn Shown() -> impl IntoElement {
-        let (unit, is_on, ticks) = (signal("Metres"), signal(false), signal(0));
-        let units = ["Metres", "Feet"]
+        let (unit, is_on, ticks) = (signal("Meters"), signal(false), signal(0));
+        let units = ["Meters", "Feet"]
             .map(|name| option(name, move || unit.get() == name, move || unit.set(name)));
         view()
             .child(radio_group().children(units))
@@ -229,7 +229,7 @@ mod tests {
         let mut config = EngineConfig::new(windowed_root::<Shown>());
         config.environment.os = nsh_core::platform::Os::MacOs;
         let mut app = Headless::start(config).unwrap();
-        app.wait_for("Metres, false, 0").unwrap();
+        app.wait_for("Meters, false, 0").unwrap();
         for key in ["tab", "right", "tab", "space", "tab", "space"] {
             app.press_key(key).unwrap();
         }

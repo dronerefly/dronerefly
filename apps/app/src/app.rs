@@ -2490,9 +2490,9 @@ pub mod tests {
         app.wait_for("role:tab[General]").unwrap();
         app.press_key("down").unwrap();
         app.wait_for("role:tab[Map] >> text:Map").unwrap();
-        app.wait_for_gone("label:Metres", WAIT).unwrap();
+        app.wait_for_gone("label:Meters", WAIT).unwrap();
         app.press_key("up").unwrap();
-        app.wait_for("label:Metres").unwrap();
+        app.wait_for("label:Meters").unwrap();
         // All around it, without a press of what is under
         for _ in 0..60 {
             app.press_key("tab").unwrap();
