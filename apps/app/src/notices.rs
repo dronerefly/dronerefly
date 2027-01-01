@@ -172,6 +172,7 @@ impl Notices {
             return self.say(says, more);
         }
         sound(&says, &more);
+        announce_for_accessibility(says.title.clone());
         let work = None;
         self.left.borrow_mut().insert(id, STAYS);
         self.says.update(|all| {

@@ -7,13 +7,12 @@ use std::rc::Rc;
 
 use dronerefly_flight_display::sticks::{StickMode, name as axis};
 use dronerefly_flight_display::{Length, Speed};
-use nsh_base::{RadioGroupElement, radio_group};
-use nsh_core::element::input;
+use nsh_base::{RadioGroupElement, radio_group, tab};
 use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
-use crate::controls::button;
+use crate::controls::{self, button};
 use crate::controls::{link, option, switch};
 use crate::current::Current;
 #[cfg(not(target_arch = "wasm32"))]
@@ -58,8 +57,6 @@ pub fn open(tabs: &Rc<Tabs>, page: Page) {
 fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
     let shelf = &tabs.shelf;
     let waiting = shelf.waiting;
-    let pages = Current::new();
-    let current = pages.mark().left(px(10.0)).right(px(10.0));
     let item = move |to: Page, path: &'static str, name: &'static str| {
         let of = to.clone();
         let on = move || {
@@ -69,7 +66,9 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
                 page => *page == of,
             })
         };
-        let item = view()
+        tab()
+            .selected(on.clone())
+            .accessibility_label(name)
             .flex_row()
             .items_center()
             .flex_none()
@@ -77,21 +76,22 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
             .px(px(8.0))
             .gap(px(10.0))
             .rounded(px(6.0))
-            .hover(|s| s.bg(look::hover_unless(on.clone())))
-            .label(name)
-            .on_click(move || page.set(to.clone()))
+            .hover(|s| s.bg(look::hover_unless(on)))
+            .focus_visible(look::ring)
+            .on_press(move || page.set(to.clone()))
             .child(icon(path).size(px(16.0)).text_color(look::ink_2()))
             .child(
                 text(name)
                     .flex_1()
                     .font_weight(FontWeight::MEDIUM)
                     .number_of_lines(1u32),
-            );
-        pages.tab(look::as_tab(item, on.clone()), on)
+            )
     };
-    let mut nav = view()
-        .role(AccessibilityRole::Tablist)
-        .label("Pages")
+    let mut nav = nsh_base::tabs()
+        .orientation(Some(Axis::Vertical))
+        .accessibility_label("Pages")
+        .indicator_class("left-[10px] right-[10px] rounded-[6px]")
+        .indicator_style(|s| s.bg(look::on()))
         .w(px(NAV))
         .flex_none()
         .px(px(10.0))
@@ -100,7 +100,6 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
         .bg(CHROME)
         .border_r_1()
         .border_color(line())
-        .child(current.rounded(px(6.0)).bg(look::on()))
         .child(
             text("Settings")
                 .px(px(8.0))
@@ -579,17 +578,11 @@ fn new_token() -> View {
 
 /// A field to type in, with what is typed
 fn field(typed: Signal<String>, name: &'static str) -> Input {
-    input()
+    controls::field()
         .value(move || typed.get())
         .on_change(move |text: &str| typed.set(text.to_owned()))
         .test_id(name)
         .h(px(30.0))
-        .px(px(10.0))
-        .rounded(px(look::RADIUS))
-        .bg(look::SUNKEN)
-        .font_family(look::FONT)
-        .text_size(px(13.0))
-        .text_color(look::INK)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

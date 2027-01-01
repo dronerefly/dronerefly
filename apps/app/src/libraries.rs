@@ -282,6 +282,21 @@ pub fn keep(tabs: &Tabs) {
             let _ = Storage::set_item(NAME, json);
         }
     });
+    if tabs.libraries.served {
+        return;
+    }
+    // Those another tab of the browser added or removed, each showing its own
+    Storage::on_change(move |change| {
+        if change.key() == Some(NAME)
+            && let Some(kept) = Storage::get_item(NAME)
+            && let Ok(kept) = serde_json::from_str::<Kept>(&kept)
+        {
+            batch(|| {
+                servers.set(kept.servers);
+                places.set(kept.places);
+            });
+        }
+    });
 }
 
 fn rename_in(places: &mut [Place], path: &Path, name: String) {

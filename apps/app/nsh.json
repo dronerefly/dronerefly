@@ -6,6 +6,7 @@
   "icon": "assets/brand/icon@2x.png",
   "rust": ".",
   "root": "App",
+  "singleInstance": true,
   "fileTypes": [
     { "name": "Flight file", "extensions": ["refly"] },
     { "name": "Flight log", "extensions": ["txt", "csv", "log", "pud", "json", "bin", "ulg", "bbl", "bfl", "gutma"] }

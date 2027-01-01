@@ -29,59 +29,39 @@ use crate::selection::Chosen;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::settings::settings;
 
-/// Whether the keys are those of a Mac
-pub fn mac() -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    return cfg!(target_os = "macos");
-    // The browser may run on any system
-    #[cfg(target_arch = "wasm32")]
-    return web_sys::window()
-        .and_then(|window| window.navigator().platform().ok())
-        .is_some_and(|platform| platform.starts_with("Mac"));
-}
-
-/// The main key of the system with another one, as it is written
-fn with_main(key: &str) -> String {
-    match mac() {
-        true => format!("⌘{key}"),
-        false => format!("Ctrl+{key}"),
-    }
-}
-
 fn all() -> [(&'static str, Vec<(&'static str, String)>); 3] {
-    let key = |key: &str| key.to_owned();
     [
         (
             "Flights",
             vec![
-                ("Search flights and actions", with_main("K")),
-                ("Add flights", with_main("O")),
-                ("Export", with_main("E")),
-                ("Open selected flight", key("Enter")),
-                ("Select all", with_main("A")),
-                ("Show or hide sidebar", with_main("B")),
-                ("Settings", with_main(",")),
-                ("Keyboard shortcuts", with_main("/")),
+                ("Search flights and actions", key_label("mod+k")),
+                ("Add flights", key_label("mod+o")),
+                ("Export", key_label("mod+e")),
+                ("Open selected flight", key_label("enter")),
+                ("Select all", key_label("mod+a")),
+                ("Show or hide sidebar", key_label("mod+b")),
+                ("Settings", key_label("mod+,")),
+                ("Keyboard shortcuts", key_label("mod+/")),
             ],
         ),
         (
             "Playback",
             vec![
-                ("Play or pause", key("Space")),
-                ("Back 10 s", key("←")),
-                ("Forward 10 s", key("→")),
-                ("Previous event", key("Shift ←")),
-                ("Next event", key("Shift →")),
-                ("Expand or collapse timeline", key("T")),
+                ("Play or pause", key_label("space")),
+                ("Back 10 s", key_label("left")),
+                ("Forward 10 s", key_label("right")),
+                ("Previous event", key_label("shift+left")),
+                ("Next event", key_label("shift+right")),
+                ("Expand or collapse timeline", key_label("t")),
             ],
         ),
         (
             "Views",
             vec![
-                ("Overview", key("0")),
-                ("Switch view", key("1 to 9")),
-                ("Exit enlarged panel", key("Esc")),
-                ("Close tab", key("W")),
+                ("Overview", key_label("0")),
+                ("Switch view", "1 to 9".to_owned()),
+                ("Exit enlarged panel", key_label("escape")),
+                ("Close tab", key_label("w")),
             ],
         ),
     ]

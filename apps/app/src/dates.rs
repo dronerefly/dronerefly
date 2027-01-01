@@ -11,15 +11,14 @@ use jiff::{Timestamp, ZonedDateTime};
 use nsh_base::{
     CalendarElement, CalendarEntry, CalendarItemKind, Date as Picked, Matcher, YearRange, calendar,
 };
-use nsh_core::element::input;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
-use crate::controls::button;
+use crate::controls::{self, button};
 use crate::flights::Entry;
 use crate::icons::{self, icon};
 use crate::info::Told;
-use crate::look::{self, ERROR, INK, MONO, RADIUS, SUNKEN, rule, small};
+use crate::look::{self, ERROR, MONO, RADIUS, rule, small};
 use crate::shelf::Change;
 
 /// As it is typed, in the time of the clocks here
@@ -32,23 +31,6 @@ const CELL: f32 = 30.0;
 const ROW: f32 = 26.0;
 /// Of the card, with its padding and its border
 const WIDTH: f32 = 7.0 * CELL + 26.0;
-/// A little more than the card takes
-const HEIGHT: f32 = 340.0;
-
-/// Where the card goes from a point of the window, to stay in it
-pub fn side(at: Point<Points>) -> (Placement, Align) {
-    let room = window();
-    let placement = match at.y.0 + HEIGHT > room.height.0 && at.y.0 > HEIGHT {
-        true => Placement::Top,
-        false => Placement::Bottom,
-    };
-    let align = match at.x.0 + WIDTH > room.width.0 {
-        true => Align::End,
-        false => Align::Start,
-    };
-    (placement, align)
-}
-
 /// Its log tells no date, so that the user may write one, or change theirs. One still encrypted
 /// may tell it once it is read.
 pub fn is_open(entry: &Entry) -> bool {
@@ -147,7 +129,7 @@ pub fn card(tabs: &Rc<Tabs>, told: Told, open: Signal<bool>) -> View {
     on_key("enter", move |_| entered());
     let (entered, typing, picking) = (save.clone(), write.clone(), write.clone());
     let field = element_ref();
-    let typed_in = input()
+    let typed_in = controls::field()
         .element_ref(&field)
         .value(move || typed.get())
         .on_change(move |text: &str| typing(text.to_owned()))
@@ -164,12 +146,7 @@ pub fn card(tabs: &Rc<Tabs>, told: Told, open: Signal<bool>) -> View {
         .placeholder_color(move || color(look::ink_3()))
         .test_id("date")
         .h(px(30.0))
-        .px(px(9.0))
-        .rounded(px(RADIUS))
-        .bg(SUNKEN)
-        .font_family(MONO)
-        .text_size(px(13.0))
-        .text_color(INK);
+        .font_family(MONO);
     let pick = move |day: Date| {
         picking(typed.with_untracked(|typed| with_day(typed, day)));
         // To go on with the time

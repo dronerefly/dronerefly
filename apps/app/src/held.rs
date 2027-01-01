@@ -248,9 +248,8 @@ impl Held {
         }
     }
 
-    /// Takes the library, opened anew, maybe in another folder
-    #[cfg(not(target_arch = "wasm32"))]
     /// Why the last change had no backup before it
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn backup_error(&self) -> Option<LibraryError> {
         match self {
             Held::Disk(library) => library.get().ok()?.backup_error(),
@@ -258,6 +257,7 @@ impl Held {
         }
     }
 
+    /// Takes the library, opened anew, maybe in another folder
     #[cfg(not(target_arch = "wasm32"))]
     pub fn put(&self, root: &Path, opened: LocalLibrary) {
         if let Held::Disk(library) = self {

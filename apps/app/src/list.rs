@@ -11,8 +11,6 @@ use nsh_core::keymap::Modifiers;
 use nsh_core::prelude::*;
 
 use crate::acts::Asked;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::app::MOD_O;
 use crate::app::{BAR, Tabs, library_rows};
 use crate::controls::button;
 use crate::filter;
@@ -396,7 +394,7 @@ fn adds(tabs: &Rc<Tabs>) -> View {
     let button = menu_at_side(button, "Add flights", false, Placement::Top, move || {
         let (files, folder) = (tabs.clone(), tabs.clone());
         vec![
-            Row::act(icons::LOG, "Add files", MOD_O, move || {
+            Row::act(icons::LOG, "Add files", "mod+o", move || {
                 opening::pick(&files);
             }),
             Row::act(icons::FOLDER, "Add folder", "", move || {

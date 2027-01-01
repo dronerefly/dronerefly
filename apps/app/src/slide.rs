@@ -4,10 +4,12 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use nsh_base::{HandleEdge, ResizeHandleElement, ResizeHandleState, resize_handle};
 use nsh_core::prelude::*;
 
 use crate::look::ACCENT;
 use crate::phone::is_phone;
+use crate::presses::Presses;
 use crate::settings::{ListWidth, settings};
 
 /// Milliseconds to go from one end to the other
@@ -20,10 +22,6 @@ const LEAST: f32 = 140.0;
 const WIDEST: f32 = 560.0;
 /// What it leaves to the flight
 const REST: f32 = 520.0;
-/// What its edge is pulled by
-const GRIP: f32 = 6.0;
-/// Milliseconds between the two presses of a double click, at most
-const DOUBLE_CLICK: f64 = 300.0;
 
 fn within(width: f32) -> f32 {
     width.clamp(LEAST, (window().width.0 - REST).clamp(LEAST, WIDEST))
@@ -120,16 +118,16 @@ fn eased(t: f32) -> f32 {
 
 /// The edge of the list: a drag sets its width, or closes it, and a double click gives it back the
 /// width it had at first
-fn grip(open: Signal<bool>) -> View {
+fn grip(open: Signal<bool>) -> ResizeHandleElement {
     let (kept, pulled) = (settings().list_width, pulled());
     let from = Rc::new(Cell::new(0.0_f32));
     let start = from.clone();
-    let pressed = Cell::new(f64::NEG_INFINITY);
+    let presses = Rc::new(Presses::default());
+    let dragged = presses.clone();
     let held = signal(false);
     let end = move || {
         let to = pulled.with_untracked(|pulled| pulled.0);
         batch(|| {
-            held.set(false);
             pulled.set(Pulled(None));
             // Closed, it opens again as wide as it was
             if let (Some(width), true) = (to, open.get_untracked()) {
@@ -142,46 +140,30 @@ fn grip(open: Signal<bool>) -> View {
         .h_full()
         .group_hover(|s| s.bg(ACCENT))
         .style_when(move || held.get(), |s| s.bg(ACCENT));
-    view()
+    resize_handle()
+        .edge(HandleEdge::Trailing)
         .test_id("list-edge")
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .right_0()
-        .justify_end()
-        .w(px(GRIP))
-        .flex_row()
-        .group()
-        .cursor(Cursor::ColResize)
         // It stays under the pointer when the panel closes, to open it again
         .style_when(move || !open.get() && !held.get(), |s| s.hidden())
-        .claim_touches(TouchClaim::on_start())
-        .on_responder_grant(move |event: &ResponderEvent| {
-            held.set(true);
-            start.set(untracked(width));
-            let last = pressed.replace(event.timestamp);
-            if event.timestamp - last < DOUBLE_CLICK {
+        .on_drag_start(move || {
+            if presses.press() {
                 kept.set(ListWidth::default());
             }
+            start.set(untracked(width));
         })
-        .on_responder_move(move |event: &ResponderEvent| {
-            let by = event.gesture.delta.x.0;
-            if by == 0.0 && pulled.with_untracked(|pulled| pulled.0.is_none()) {
-                return;
-            }
-            let to = from.get() + by;
+        .on_drag_move(move |by: &Points| {
+            dragged.drag(by.0);
+            let to = from.get() + by.0;
             let opens = to >= SNAP;
             batch(|| {
                 if opens {
                     let width = untracked(|| within(to)).round() as u16;
                     pulled.set(Pulled(Some(width)));
                 }
-                if open.get_untracked() != opens {
-                    open.set(opens);
-                }
+                open.set(opens);
             });
         })
-        .on_responder_release(move |_: &ResponderEvent| end())
-        .on_responder_terminate(move |_: &ResponderEvent| end())
+        .on_drag_end(move |_: &Points| end())
+        .on_state_change(move |state: &ResizeHandleState| held.set(state.is_active()))
         .child(line)
 }

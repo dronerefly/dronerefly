@@ -21,7 +21,7 @@ use crate::player::SPEEDS;
 use crate::preferences::{self, Page};
 use crate::selection::Chosen;
 use crate::settings::{Theme, settings};
-use crate::shortcuts::{self, mac};
+use crate::shortcuts;
 use crate::timebar::speed_text;
 
 pub const NAME: &str = "Go to";
@@ -93,7 +93,7 @@ pub fn field(tabs: &Rc<Tabs>, chosen: Chosen) -> View {
                 .min_w(px(0.0))
                 .child(text(name).number_of_lines(1u32).text_center()),
         )
-        .child(small(if mac() { "⌘K" } else { "Ctrl+K" }))
+        .child(small(key_label("mod+k")))
 }
 
 fn palette(tabs: &Rc<Tabs>, chosen: Chosen) -> View {

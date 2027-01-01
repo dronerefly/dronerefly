@@ -112,10 +112,11 @@ mod here {
     use std::rc::Rc;
 
     use dronerefly_flight_log::{DjiApi, TimeZones};
-    use js_sys::{Array, Function, Promise, Reflect, Uint8Array};
+    use js_sys::{Array, Promise, Uint8Array};
+    use nsh_core::element::fetch;
     use wasm_bindgen::prelude::*;
-    use wasm_bindgen_futures::{JsFuture, future_to_promise};
-    use web_sys::{MessageEvent, Response, Worker};
+    use wasm_bindgen_futures::JsFuture;
+    use web_sys::{MessageEvent, Worker};
 
     use crate::packed::{pack, unpack};
     use crate::worker::{self, get, object};
@@ -150,48 +151,21 @@ mod here {
         })
     }
 
-    /// The map of the time zones, a file beside the app
-    enum Zones {
-        /// Its bytes, asked for by the first flight that needs them
-        Asked(Promise),
-        Here(Rc<TimeZones>),
-    }
-
     thread_local! {
-        /// Had once, for all the flights: a worker would ask for it at each log
-        static ZONES: RefCell<Option<Zones>> = const { RefCell::new(None) };
+        /// The map of the time zones, a file beside the app, asked for by the first flight that
+        /// needs it: a worker would ask for it at each log
+        static ZONES: RefCell<Option<Rc<TimeZones>>> = const { RefCell::new(None) };
     }
 
     async fn zones() -> Option<Rc<TimeZones>> {
-        let asked = ZONES.with_borrow_mut(|zones| match zones {
-            Some(Zones::Here(zones)) => Err(zones.clone()),
-            Some(Zones::Asked(bytes)) => Ok(bytes.clone()),
-            None => {
-                let bytes = future_to_promise(async {
-                    let url = worker::beside("timezones.tzb").ok_or(JsValue::UNDEFINED)?;
-                    fetched(&url).await
-                });
-                *zones = Some(Zones::Asked(bytes.clone()));
-                Ok(bytes)
-            }
-        });
-        let bytes = match asked {
-            Ok(bytes) => JsFuture::from(bytes).await,
-            Err(zones) => return Some(zones),
-        };
-        ZONES.with_borrow_mut(|zones| {
-            // Another flight waited for it too
-            if let Some(Zones::Here(zones)) = zones {
-                return Some(zones.clone());
-            }
-            let read = bytes.ok().and_then(|bytes| {
-                let bytes = Uint8Array::new(&bytes).to_vec();
-                TimeZones::from_bytes(bytes).ok().map(Rc::new)
-            });
-            // Asked for again by the next flight if it couldn't be had
-            *zones = read.clone().map(Zones::Here);
-            read
-        })
+        if let Some(zones) = ZONES.with_borrow(Clone::clone) {
+            return Some(zones);
+        }
+        let answer = fetch(worker::beside("timezones.tzb")?).await.ok()?;
+        let bytes = answer.ok().then_some(answer.body)?;
+        let zones = Rc::new(TimeZones::from_bytes(bytes).ok()?);
+        ZONES.set(Some(zones.clone()));
+        Some(zones)
     }
 
     /// Without the map of the time zones, the dates stay in UTC
@@ -205,17 +179,6 @@ mod here {
             }
             read => read,
         }
-    }
-
-    async fn fetched(url: &str) -> Result<JsValue, JsValue> {
-        let global = js_sys::global();
-        let fetch: Function = Reflect::get(&global, &"fetch".into())?.dyn_into()?;
-        let response = Promise::from(fetch.call1(&global, &url.into())?);
-        let response: Response = JsFuture::from(response).await?.dyn_into()?;
-        if !response.ok() {
-            return Err(JsValue::UNDEFINED);
-        }
-        JsFuture::from(response.array_buffer()?).await
     }
 
     /// Ends with what waits for its answer

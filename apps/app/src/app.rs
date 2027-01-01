@@ -12,8 +12,8 @@ use dronerefly_model::Flight;
 use dronerefly_session::Direction;
 use nsh_core::FadingEdge;
 use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes, WindowMode};
+use nsh_core::element::create_root;
 use nsh_core::element::desktop::{title_bar, window as app_window, window_state};
-use nsh_core::element::{after_render, create_root};
 use nsh_core::keymap::OverFocused;
 use nsh_core::prelude::*;
 
@@ -41,7 +41,7 @@ use crate::selection::{Chosen, Selection, chosen};
 use crate::session;
 use crate::settings;
 use crate::shelf::{Change, Shelf};
-use crate::shortcuts::{self, mac};
+use crate::shortcuts;
 use crate::slide::{slide, slide_up};
 use crate::sounds::{self, Tone};
 use crate::start::start;
@@ -754,26 +754,13 @@ fn keys(tabs: &Rc<Tabs>) {
     });
 }
 
-/// The keys of the files to add
-#[cfg(not(target_arch = "wasm32"))]
-pub const MOD_O: &str = if cfg!(target_os = "macos") {
-    "⌘O"
-} else {
-    "Ctrl+O"
-};
-
 /// The menu of the library: the others, and the settings
 pub fn library_rows(tabs: &Rc<Tabs>) -> Vec<Row> {
     let mut rows = libraries::rows(tabs);
     let set = tabs.clone();
-    rows.push(Row::act(
-        icons::SETTINGS,
-        "Settings",
-        if mac() { "⌘," } else { "Ctrl+," },
-        move || {
-            preferences::open(&set, Page::General);
-        },
-    ));
+    rows.push(Row::act(icons::SETTINGS, "Settings", "mod+,", move || {
+        preferences::open(&set, Page::General);
+    }));
     rows
 }
 
@@ -916,13 +903,7 @@ fn strip(tabs: &Rc<Tabs>) -> View {
     let mark = current.mark().top_0().bottom_0().bg(CONTENT);
     let mark = mark.style_when(is_held, |s| s.hidden());
     // Opened or shown from elsewhere, it may be out of sight
-    let at = current.shown();
-    effect(move || {
-        if let Some(at) = at.get() {
-            // Not before its tab is drawn: nothing moves otherwise
-            after_render(move || at.reveal(RevealOptions::default()));
-        }
-    });
+    current.reveals();
     let flights = view()
         .flex_row()
         .flex_none()
@@ -1422,6 +1403,48 @@ pub mod tests {
         app.wait_for("label:Reset to the original").unwrap();
         app.press_key("escape").unwrap();
         app.wait_for("Video started").unwrap();
+    }
+
+    #[test]
+    fn escape_drops_the_panel_dragged_where_it_was() {
+        let mut app = open();
+        app.wait_for("Video started").unwrap();
+        let title = "id:events >> label:Events >> nth=0";
+        let at = |app: &Headless| {
+            let events = app.screen().layout("id:events").unwrap().unwrap();
+            events.bounds.origin
+        };
+        let before = at(&app);
+        let by = point(px(-300.0), px(60.0));
+        app.drag_and_hold(title, by, DragOptions::default())
+            .unwrap();
+        app.press_key("escape").unwrap();
+        app.drop_held().unwrap();
+        app.settle();
+        assert_eq!(at(&app), before);
+        app.drag(title, by, DragOptions::default()).unwrap();
+        app.settle();
+        assert_ne!(at(&app), before);
+    }
+
+    #[test]
+    fn a_column_is_taken_away_and_put_back_without_closing_the_menu() {
+        let mut app = open();
+        app.press("label:Data").unwrap();
+        app.wait_for("id:frames >> text:Sats").unwrap();
+        app.press("id:frames >> label:Columns").unwrap();
+        let sats = "role:menuitemcheckbox[Satellites]";
+        let is_on = |app: &Headless| {
+            let state = app.screen().accessibility_state(sats).unwrap();
+            state.checked == Some(nsh_core::Checked::True)
+        };
+        assert!(is_on(&app));
+        app.press(sats).unwrap();
+        app.wait_for_gone("id:frames >> text:Sats", WAIT).unwrap();
+        assert!(!is_on(&app));
+        app.press(sats).unwrap();
+        app.settle();
+        assert!(is_on(&app));
     }
 
     #[test]
@@ -2465,12 +2488,10 @@ pub mod tests {
         app.press_key("mod+,").unwrap();
         // The first page has it, then the next one
         app.wait_for("role:tab[General]").unwrap();
-        app.press_key("tab").unwrap();
-        app.press_key("enter").unwrap();
+        app.press_key("down").unwrap();
         app.wait_for("role:tab[Map] >> text:Map").unwrap();
         app.wait_for_gone("label:Metres", WAIT).unwrap();
-        app.press_key("shift+tab").unwrap();
-        app.press_key("space").unwrap();
+        app.press_key("up").unwrap();
         app.wait_for("label:Metres").unwrap();
         // All around it, without a press of what is under
         for _ in 0..60 {

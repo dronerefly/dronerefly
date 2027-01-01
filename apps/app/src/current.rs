@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nsh_core::element::LayoutTransition;
+use nsh_core::element::{LayoutTransition, after_render};
 use nsh_core::prelude::*;
 
 /// Milliseconds it takes, and how little it goes past its end
@@ -57,8 +57,18 @@ impl Current {
         tab.element_ref(&at)
     }
 
-    /// The tab shown, to scroll to it
-    pub fn shown(&self) -> Memo<Option<ElementRef>> {
+    /// Scrolls to the tab shown whenever it is another one, out of sight or not
+    pub fn reveals(&self) {
+        let shown = self.shown();
+        effect(move || {
+            if let Some(shown) = shown.get() {
+                // Not before its tab is drawn: nothing moves otherwise
+                after_render(move || shown.reveal(RevealOptions::default()));
+            }
+        });
+    }
+
+    fn shown(&self) -> Memo<Option<ElementRef>> {
         let (tabs, changes) = (self.tabs.clone(), self.changes);
         computed(move || {
             changes.get();

@@ -12,7 +12,7 @@ use dronerefly_flight_drawing::time::{shown, zoomed};
 use dronerefly_model::Flight;
 use dronerefly_session::{Channels, Direction, Session, Stop};
 use nsh_core::prelude::*;
-use web_time::Instant;
+use nsh_core::time::Instant;
 
 use crate::settings::units;
 
@@ -126,7 +126,7 @@ impl Player {
         if !self.asked.replace(true) {
             let player = self.clone();
             self.owner
-                .run(|| request_animation_frame(move |_| player.frame()));
+                .run(|| request_animation_frame(move |now| player.frame(now)));
         }
     }
 
@@ -235,13 +235,15 @@ impl Player {
         }
     }
 
-    fn frame(self: &Rc<Self>) {
+    fn frame(self: &Rc<Self>, now: Instant) {
         self.asked.set(false);
-        let now = Instant::now();
         let dt = self
             .last
             .replace(Some(now))
-            .map_or(0.0, |last| (now - last).as_secs_f64().min(LONGEST_STEP));
+            .map_or(0.0, |last| {
+                now.saturating_duration_since(last).as_secs_f64()
+            })
+            .min(LONGEST_STEP);
         self.session.borrow_mut().tick(dt);
         self.tell();
         let mut again = self.session.borrow().is_playing();

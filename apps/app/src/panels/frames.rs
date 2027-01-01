@@ -167,18 +167,15 @@ impl Frames {
                         .collect()
                 });
                 all.sort();
-                let mut list = Vec::new();
                 let is_own = settings().columns.with(|kinds| kinds.contains_key(&kind));
-                if is_own {
-                    list.push(Row::choice("Default columns", false, move || {
-                        batch(|| {
-                            settings().columns.update(|kinds| {
-                                kinds.remove(&kind);
-                            });
-                            reset.update(|times| *times += 1);
+                let mut list = vec![Row::choice("Default columns", !is_own, move || {
+                    batch(|| {
+                        settings().columns.update(|kinds| {
+                            kinds.remove(&kind);
                         });
-                    }));
-                }
+                        reset.update(|times| *times += 1);
+                    });
+                })];
                 let mut last = None;
                 for channel in all {
                     let group = group(channel);
@@ -186,8 +183,10 @@ impl Frames {
                         list.push(Row::Heading(group.into()));
                     }
                     let on = shown.contains(&channel);
-                    let shown = shown.clone();
                     list.push(Row::choice(channel.label(), on, move || {
+                        // The menu stays open from a choice to the next one
+                        let shown = columns.get_untracked();
+                        let on = shown.contains(&channel);
                         change(kind, |columns| {
                             let shown = || shown.iter().map(|c| c.id().to_string()).collect();
                             let picked = columns

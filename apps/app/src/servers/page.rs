@@ -12,9 +12,10 @@ use std::time::Duration;
 
 use dronerefly_library::{LibraryError, wire::Asked};
 use dronerefly_library_remote::{LONGEST, Remote, SigningIn};
+use nsh_core::platform::HttpRequest;
 use nsh_core::prelude::*;
+use nsh_core::time::Instant;
 use wasm_bindgen::{JsCast, closure::Closure};
-use web_time::Instant;
 
 use crate::worker::beside;
 
@@ -131,26 +132,6 @@ pub async fn answer(
     signed_in
 }
 
-/// Each time the user comes back to the tab of the app
-pub fn on_return(act: Rc<dyn Fn()>) {
-    let document = web_sys::window().and_then(|window| window.document());
-    let has_focus = move || {
-        let document = document.as_ref();
-        document.is_some_and(|document| document.has_focus().unwrap_or(false))
-    };
-    drop(spawn(async move {
-        let mut before = has_focus();
-        loop {
-            timer(Duration::from_secs(1)).await;
-            let now = has_focus();
-            if now && !before {
-                act();
-            }
-            before = now;
-        }
-    }));
-}
-
 /// The server that gave this page, and its name
 pub fn of_the_page() -> Option<(Remote, String)> {
     let document = web_sys::window()?.document()?;
@@ -161,14 +142,14 @@ pub fn of_the_page() -> Option<(Remote, String)> {
 
 /// Takes away the cookie of the server that gave this page
 pub async fn leave() -> Result<(), String> {
-    let mut request = ehttp::Request::post(SIGN_OUT, Vec::new());
-    request
-        .headers
-        .insert("Content-Type", "application/x-www-form-urlencoded");
-    request.credentials = ehttp::Credentials::SameOrigin;
-    match ehttp::fetch_async(request).await {
-        Ok(answer) if answer.ok => Ok(()),
-        Ok(answer) => Err(format!("The server returned an error ({}).", answer.status)),
+    let request = HttpRequest::post(beside(SIGN_OUT).unwrap_or_default(), Vec::new())
+        .header("Content-Type", "application/x-www-form-urlencoded");
+    match fetch(request).await {
+        Ok(answer) if answer.ok() => Ok(()),
+        Ok(answer) => Err(format!(
+            "The server returned an error ({}).",
+            answer.status()
+        )),
         Err(error) => Err(format!("{error}.")),
     }
 }

@@ -7,12 +7,11 @@ use nsh_base::{
     MenuPresentation, PopoverElement, PopoverEvent, SheetEvent, context_menu, dialog,
     menu as drop_menu, menu_item, popover, sheet, submenu,
 };
-use nsh_core::element::input;
 use nsh_core::prelude::*;
 use nsh_core::{ModalAnimation, TouchEvent, TouchPhase};
 
 use crate::app::BAR;
-use crate::controls::button;
+use crate::controls::{button, field};
 use crate::icons::{self, icon};
 use crate::look::{self, ACCENT, FONT, INK, PANEL, RADIUS, icon_button, line, small};
 use crate::phone::is_phone;
@@ -37,7 +36,7 @@ pub enum Row {
         on: bool,
         pick: Rc<dyn Fn()>,
     },
-    /// Something to do, with its icon and its keys
+    /// Something to do, with its icon and its keys, as `on_key` takes them
     Act {
         icon: &'static str,
         name: &'static str,
@@ -459,7 +458,11 @@ fn shown(row: Row, open: Signal<bool>, stays: bool, now: Option<Memo<bool>>) -> 
                 .child(beside)
                 .into_element()
         }
-        Row::Line => view().h(px(1.0)).my(px(5.0)).bg(line()).into_element(),
+        Row::Line => nsh_base::menu_separator()
+            .h(px(1.0))
+            .my(px(5.0))
+            .bg(line())
+            .into_element(),
         Row::Place {
             icon: path,
             name,
@@ -485,7 +488,9 @@ fn shown(row: Row, open: Signal<bool>, stays: bool, now: Option<Memo<bool>>) -> 
             .on_select(move || pick())
             .child(icon(path).size(px(15.0)).text_color(look::ink_2()))
             .child(text(name).flex_1().number_of_lines(1u32))
-            .child(small(keys).text_color(look::ink_3()))
+            .when(!keys.is_empty(), |v| {
+                v.child(small(key_label(keys)).text_color(look::ink_3()))
+            })
             .into_element(),
         Row::Choice { name, on, pick } => {
             let on = move || now.map_or(on, |now| now.get());
@@ -594,19 +599,12 @@ impl Dialogs {
                 named(name);
             });
             let entered = save.clone();
-            let field = input()
+            let field = field()
                 .value(move || typed.get())
                 .on_change(move |text: &str| typed.set(text.to_owned()))
                 .on_submit(move |_: &str| entered())
                 .auto_focus(true)
-                .test_id("name")
-                .h(px(32.0))
-                .px(px(10.0))
-                .rounded(px(RADIUS))
-                .bg(look::SUNKEN)
-                .font_family(FONT)
-                .text_size(px(13.0))
-                .text_color(INK);
+                .test_id("name");
             view()
                 .px(px(20.0))
                 .pb(px(18.0))

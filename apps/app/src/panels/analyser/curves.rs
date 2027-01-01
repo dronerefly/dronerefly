@@ -16,6 +16,7 @@ use nsh_core::prelude::*;
 use super::super::plot::{Plot, figures, legend, points};
 use super::super::{painted, segment};
 use super::{Analyser, Done, band, filter_named, measured, told, unit};
+use crate::fingers::Fingers;
 use crate::look::{CANVAS_FONT, CONTENT, ERROR, hue};
 use crate::player::Player;
 use crate::work::Shared;
@@ -231,7 +232,7 @@ pub fn curves(done: &Shared<Done>, analyser: &Rc<Analyser>, player: &Rc<Player>)
     let plot = move || Plot::new(width.get_untracked(), 0.0, zoomed.within(end), (0.0, 1.0));
     let area =
         points(drawn, pointed).on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0));
-    let area = zoomed.moves(area, end, true, move |x| {
+    let area = zoomed.moves(area, &Fingers::default(), end, true, move |x| {
         let plot = untracked(plot);
         let (from, to) = untracked(|| zoomed.within(end));
         (plot.t(x), (to - from) / f64::from(plot.right - plot.left))

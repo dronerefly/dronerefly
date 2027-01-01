@@ -22,7 +22,7 @@ use nsh_core::prelude::*;
 
 use super::plot::{Plot, Zoomed, figures, message, points};
 use super::{painted, time_over};
-use crate::look::{CANVAS_MONO, INK, hue, ink_3, small};
+use crate::look::{CANVAS_FONT, CANVAS_MONO, INK, hue, ink_3, small};
 use crate::menu::{Row, menu};
 use crate::player::Player;
 use crate::work::{Desk, Shared};
@@ -304,8 +304,7 @@ fn filter_named(
     (first, right): (f32, f32),
     (ground, ink): (Hsla, Hsla),
 ) -> Painter {
-    // About, in this font
-    let width = name.chars().count() as f32 * 5.7 + 4.0;
+    let width = measure_text(CANVAS_FONT, name).0 + 4.0;
     let is_before = x + 3.0 + width > right;
     let (left, at, align) = match is_before {
         // Room on neither side: over the line

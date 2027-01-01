@@ -1,6 +1,8 @@
 //! The workers of the browser: each runs a copy of the app's own wasm, which the page compiled, and
 //! calls what it exports. What NSH gives the wasm does nothing there, where nothing is shown.
 
+use std::cell::OnceCell;
+
 use js_sys::{Array, JSON, Object, Reflect};
 use wasm_bindgen::prelude::*;
 use web_sys::{Blob, BlobPropertyBag, Url, Worker, WorkerOptions, WorkerType};
@@ -58,15 +60,27 @@ fn glue() -> Option<String> {
     beside(&get(&JSON::parse(&app).ok()?, "glue")?.as_string()?)
 }
 
+/// The address of their script, one for the life of the page
+fn script() -> Result<String, JsValue> {
+    thread_local!(static ADDRESS: OnceCell<String> = const { OnceCell::new() });
+    ADDRESS.with(|address| {
+        if let Some(address) = address.get() {
+            return Ok(address.clone());
+        }
+        let kind = BlobPropertyBag::new();
+        kind.set_type("text/javascript");
+        let script = Blob::new_with_str_sequence_and_options(&Array::of1(&SCRIPT.into()), &kind)?;
+        let made = Url::create_object_url_with_blob(&script)?;
+        Ok(address.get_or_init(|| made).clone())
+    })
+}
+
 /// Starts as many workers as asked; none where the page doesn't tell its wasm
 pub fn start(count: usize) -> Result<Vec<Worker>, JsValue> {
     let Some(glue) = glue() else {
         return Ok(Vec::new());
     };
-    let kind = BlobPropertyBag::new();
-    kind.set_type("text/javascript");
-    let script = Blob::new_with_str_sequence_and_options(&Array::of1(&SCRIPT.into()), &kind)?;
-    let script = Url::create_object_url_with_blob(&script)?;
+    let script = script()?;
     let options = WorkerOptions::new();
     options.set_type(WorkerType::Module);
     let start = object(&[("wasm", &wasm_bindgen::module()), ("glue", &glue.into())])?;

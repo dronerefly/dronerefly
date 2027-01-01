@@ -3,6 +3,7 @@
 
 use nsh_base::{ButtonElement, CheckboxElement, RadioElement, SwitchElement, checkbox, radio};
 use nsh_base::{ProgressElement, RadioGroupElement, progress, radio_group};
+use nsh_core::element::input;
 use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
@@ -36,6 +37,18 @@ pub fn button(name: &'static str, primary: bool, press: impl Fn() + 'static) -> 
             .focus_visible(ring)
             .child(text(name)),
     }
+}
+
+/// A line to type in
+pub fn field() -> Input {
+    input()
+        .h(px(32.0))
+        .px(px(10.0))
+        .rounded(px(RADIUS))
+        .bg(SUNKEN)
+        .font_family(look::FONT)
+        .text_size(px(13.0))
+        .text_color(INK)
 }
 
 /// A button that opens a page in the browser

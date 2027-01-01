@@ -23,8 +23,8 @@ use dronerefly_map::{
 use dronerefly_map_text::{Face, Typeface};
 use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
 use nsh_core::prelude::*;
+use nsh_core::time::Instant;
 use nsh_gpu::GpuViewExt;
-use web_time::Instant;
 
 use super::over::{glass, glass_button, sign};
 use super::renderer::{MapRenderer, Shown};
@@ -33,6 +33,7 @@ use crate::acts::Asked;
 use crate::app::Tabs;
 use crate::controls::button;
 use crate::filter::{Filters, Lack, turn_lack};
+use crate::fingers::{Fingers, Two, spread, two_fingers};
 use crate::flights::Entry;
 use crate::held::Held;
 use crate::icons;
@@ -211,7 +212,7 @@ impl Atlas {
         };
         let lettering = Typeface::new(vec![Face::new(INTER).axis(*b"wght", 400.0)]);
         let mut view = MapView::new(Host::shared(bell.clone()), lettering, servers);
-        view.set_language(language());
+        view.set_language(untracked(language));
         view.set_flat(true);
         // The globe would hide the flights of its other side
         view.set_projection(Projection::Mercator);
@@ -394,20 +395,23 @@ impl Atlas {
         if !self.asked.replace(true) {
             let atlas = self.clone();
             self.owner
-                .run(|| request_animation_frame(move |_| atlas.draw()));
+                .run(|| request_animation_frame(move |now| atlas.draw(now)));
         }
     }
 
-    fn draw(self: &Rc<Self>) {
+    fn draw(self: &Rc<Self>, now: Instant) {
         self.asked.set(false);
         let viewport = self.viewport.get();
         let size = viewport.size;
         if size[0] < 1.0 || size[1] < 1.0 || !self.shows.get_untracked() {
             return;
         }
-        let now = Instant::now();
         let last = self.last.replace(Some(now));
-        let dt = last.map_or(0.0, |last| (now - last).as_secs_f32().min(LONGEST_STEP));
+        let dt = last.map_or(0.0, |last| {
+            now.saturating_duration_since(last)
+                .as_secs_f32()
+                .min(LONGEST_STEP)
+        });
         let gestures = (self.moves.borrow_mut()).take(self.made.elapsed().as_secs_f64(), dt);
 
         let mut view = self.view.borrow_mut();
@@ -785,14 +789,15 @@ pub fn atlas(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
         (_, n) => Some((format!("{} without position", count(n)), true)),
     };
     let over = atlas.over;
+    let failed = signal(false);
     let of = move || {
         let over = over.with_untracked(|over| over.as_ref().map(|(of, _)| of.to_vec()));
         over.map(|of| Asked { of, trash: false })
     };
     let acted = tabs
         .acts
-        .menu(tabs, surface(atlas, tabs), signal(false), of);
-    let drawn = view()
+        .menu(tabs, surface(atlas, tabs, failed), signal(false), of);
+    view()
         .test_id("atlas")
         .flex_1()
         .min_h(px(0.0))
@@ -834,10 +839,8 @@ pub fn atlas(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
                 .text_color(move || ink().opacity(0.8)),
         )
         .child(card(atlas, tabs, told))
-        .child(listed(atlas, tabs));
-    #[cfg(target_arch = "wasm32")]
-    let drawn = drawn.child(super::missing::missing());
-    drawn
+        .child(listed(atlas, tabs))
+        .child(super::missing::missing(failed))
 }
 
 /// The flight selected, when it is alone and has a place on the map
@@ -918,7 +921,7 @@ fn card(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>, told: Memo<Option<Rc<Entry>>>) -> Vi
 }
 
 /// The GPU view, and the user's moves on it
-fn surface(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
+fn surface(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>, failed: Signal<bool>) -> View {
     let shown = atlas.shown.clone();
     let (sized, wheel, pinch, hovered) =
         (atlas.clone(), atlas.clone(), atlas.clone(), atlas.clone());
@@ -927,8 +930,31 @@ fn surface(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
     let over = atlas.over;
     // How far a drag went at its last event, once it is one
     let went = Rc::new(Cell::new(None::<[f32; 2]>));
-    let (start, end) = (went.clone(), went.clone());
-    view()
+    let (start, end, lost) = (went.clone(), went.clone(), went.clone());
+    let (pinched_by, stopped, rescaled) = (atlas.clone(), atlas.clone(), atlas.clone());
+    let fingers = Fingers::default();
+    let held = went.clone();
+    let surface = two_fingers(view(), &fingers, move |from, _| {
+        // No press from here on
+        held.set(held.get().or(Some([0.0; 2])));
+        let (atlas, mut last) = (pinched_by.clone(), from);
+        Box::new(move |now| {
+            let scale = spread(last, now);
+            let middle = |[a, b]: Two| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+            let (before, at) = (middle(last), middle(now));
+            last = now;
+            atlas.zoom(1.0 / scale, Some(at));
+            atlas.gesture(|moves| moves.drag(Drag::Pan, moved(before, at)));
+        })
+    });
+    // A window goes to another screen without a change of its size
+    effect(move || {
+        let scale = pixel_ratio();
+        let viewport = rescaled.viewport.get();
+        rescaled.viewport.set(Viewport { scale, ..viewport });
+        rescaled.request_frame();
+    });
+    surface
         .test_id("land")
         .size_full()
         .cursor(move || match over.with(Option::is_some) {
@@ -970,8 +996,16 @@ fn surface(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
                 return;
             }
             went.set(Some(by));
+            if fingers.are_two() {
+                return;
+            }
             let more = moved(last.unwrap_or_default(), by);
             dragged.gesture(|moves| moves.drag(Drag::Pan, more));
+        })
+        .on_responder_terminate(move |_: &ResponderEvent| {
+            if lost.take().is_some() {
+                stopped.gesture(Moves::release);
+            }
         })
         .on_responder_release(move |event: &ResponderEvent| match end.take() {
             Some(_) => released.gesture(Moves::release),
@@ -980,6 +1014,7 @@ fn surface(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>) -> View {
         .child(
             gpu_view()
                 .renderer(move || MapRenderer::new(shown.clone()))
+                .on_error(move |_: &GpuViewErrorEvent| failed.set(true))
                 .size_full(),
         )
 }

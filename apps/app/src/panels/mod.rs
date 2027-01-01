@@ -364,9 +364,7 @@ pub fn moves_time_or(
         let x = event.position.x.0;
         hovered(Input::Hover { x });
         let on = is_on_playhead(x, across(), player.playhead.get_untracked());
-        if on_playhead.get_untracked() != on {
-            on_playhead.set(on);
-        }
+        on_playhead.set(on);
     })
     .on_mouse_leave(move |_: &MouseEvent| left(Input::Leave))
 }

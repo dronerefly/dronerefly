@@ -6,17 +6,17 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use dronerefly_library_local::is_library;
-use nsh_core::element::{blocking, input};
+use nsh_core::element::blocking;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
-use crate::controls::button;
+use crate::controls::{button, field};
 use crate::export::safe_name;
 use crate::held::{delete, told};
 use crate::icons;
 use crate::libraries::{Libraries, Place, again, choice, go_to, keep, leave_all, show, switch};
 use crate::list::count;
-use crate::look::{self, FONT, INK, RADIUS, small};
+use crate::look::{self, small};
 use crate::notices::{More, Says};
 use crate::opening::{self, LogFile};
 use crate::servers;
@@ -144,20 +144,13 @@ pub fn ask_new(tabs: &Rc<Tabs>, inside: Option<PathBuf>) {
             add(&of, Place::new(name, path), true);
         });
         let entered = make.clone();
-        let field = input()
+        let field = field()
             .value(move || typed.get())
             .on_change(move |text: &str| typed.set(text.to_owned()))
             .on_submit(move |_: &str| entered())
             .auto_focus(true)
             .placeholder("Work flights")
-            .test_id("new-library")
-            .h(px(32.0))
-            .px(px(10.0))
-            .rounded(px(RADIUS))
-            .bg(look::SUNKEN)
-            .font_family(FONT)
-            .text_size(px(13.0))
-            .text_color(INK);
+            .test_id("new-library");
         let shown = move || match typed.with(|name| name.trim().is_empty()) {
             true => SharedString::from(folder.get().display().to_string()),
             false => SharedString::from(path.get().display().to_string()),

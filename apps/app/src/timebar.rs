@@ -10,8 +10,10 @@ use dronerefly_flight_drawing::paint::{Drawing, Rect, state};
 use dronerefly_flight_drawing::states::strip;
 use dronerefly_model::LogKind;
 use dronerefly_session::Direction;
+use nsh_base::resize_handle;
 use nsh_core::canvas::CanvasTextBaseline;
 use nsh_core::element::desktop::{MenuItem, popup_menu};
+use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
 use crate::fingers::{Fingers, spread, two_fingers};
@@ -23,6 +25,7 @@ use crate::panels::events::alert;
 use crate::panels::{Across, painted, pinched, rect, segment, wheeled};
 use crate::phone::is_phone;
 use crate::player::{Player, SPEEDS};
+use crate::presses::Presses;
 use crate::profile::{self, Profile};
 use crate::settings::{Timeline, settings};
 
@@ -33,10 +36,6 @@ const SHORT: f32 = 40.0;
 const SNAP: f32 = 62.0;
 /// What it leaves to the panels over it
 const REST: f32 = 320.0;
-/// What its edge is pulled by
-const PULL: f32 = 9.0;
-/// Milliseconds between the two presses of a double click, at most
-const DOUBLE_CLICK: f64 = 300.0;
 /// Just what the buttons take
 const CONTROLS: f32 = 237.0;
 const EDGE: f32 = 12.0;
@@ -182,11 +181,12 @@ fn most() -> f32 {
 
 /// The edge over it: a drag gives it more room or less, down to the small one, and a double click
 /// the room it had at first
-fn edge(pulled: Signal<Option<Timeline>>, height: impl Fn() -> f32 + 'static) -> View {
+fn edge(pulled: Signal<Option<Timeline>>, height: impl Fn() -> f32 + 'static) -> impl IntoElement {
     let kept = settings().timeline;
     let from = Rc::new(Cell::new(0.0_f32));
     let start = from.clone();
-    let pressed = Cell::new(f64::NEG_INFINITY);
+    let presses = Rc::new(Presses::default());
+    let dragged = presses.clone();
     let end = move || {
         if let Some(to) = pulled.get_untracked() {
             batch(|| {
@@ -196,30 +196,18 @@ fn edge(pulled: Signal<Option<Timeline>>, height: impl Fn() -> f32 + 'static) ->
         }
     };
     let held = move || pulled.get().is_some();
-    view()
+    resize_handle()
+        .axis(Axis::Vertical)
         .test_id("timeline-edge")
-        .absolute()
-        .left_0()
-        .right_0()
-        .top(px(-(PULL + 1.0) / 2.0))
-        .h(px(PULL))
-        .justify_center()
-        .group()
-        .cursor(Cursor::RowResize)
-        .claim_touches(TouchClaim::on_start())
-        .on_responder_grant(move |event: &ResponderEvent| {
-            start.set(untracked(&height));
-            let last = pressed.replace(event.timestamp);
-            if event.timestamp - last < DOUBLE_CLICK {
+        .on_drag_start(move || {
+            if presses.press() {
                 kept.set(Timeline::default());
             }
+            start.set(untracked(&height));
         })
-        .on_responder_move(move |event: &ResponderEvent| {
-            let by = event.gesture.delta.y.0;
-            if by == 0.0 && pulled.get_untracked().is_none() {
-                return;
-            }
-            let to = from.get() - by;
+        .on_drag_move(move |by: &Points| {
+            dragged.drag(by.0);
+            let to = from.get() - by.0;
             let before = kept.get_untracked();
             pulled.set(Some(match to < SNAP {
                 // It opens again as high as it was
@@ -233,11 +221,11 @@ fn edge(pulled: Signal<Option<Timeline>>, height: impl Fn() -> f32 + 'static) ->
                 },
             }));
         })
-        .on_responder_release(move |_: &ResponderEvent| end())
-        .on_responder_terminate(move |_: &ResponderEvent| end())
+        .on_drag_end(move |_: &Points| end())
         .child(
             view()
                 .h(px(1.0))
+                .w_full()
                 .group_hover(|s| s.bg(ACCENT))
                 .style_when(held, |s| s.bg(ACCENT)),
         )
@@ -530,9 +518,7 @@ fn track(player: &Rc<Player>, short: Memo<bool>) -> View {
                 let edges = hovered.is_zoomed() && !short.get_untracked();
                 let on =
                     near(hovered.playhead.get_untracked()) || edges && (near(from) || near(to));
-                if on_grip.get_untracked() != on {
-                    on_grip.set(on);
-                }
+                on_grip.set(on);
             }
         })
         .flex_1()

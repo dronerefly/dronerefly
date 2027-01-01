@@ -111,14 +111,10 @@ pub fn layer(tabs: &Rc<Tabs>) -> View {
             Writing::Note => note_card(&tabs, one, open),
             Writing::Date => dates::card(&tabs, one, open),
         });
-        let side = move || match which {
-            Writing::Date => dates::side(at.get()),
-            Writing::Tags | Writing::Note => (Placement::Bottom, Align::Start),
-        };
         let written = overlay()
             .anchor_point(move || at.get())
-            .placement(move || side().0)
-            .align(move || side().1)
+            .placement(Placement::Bottom)
+            .align(Align::Start)
             .on_press_outside(move |_: &Point<Points>| open.set(false))
             .child(floating(content));
         Some(written.into_element())

@@ -2,12 +2,10 @@
 //! a folder, and the browser comes back to a port of this computer.
 
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use dronerefly_library::LibraryError;
 use dronerefly_library_remote::{Remote, SigningIn, cache};
 use nsh_core::element::blocking;
-use nsh_core::element::desktop::window_state;
 use nsh_core::prelude::*;
 
 use crate::held::{computer, work};
@@ -78,14 +76,4 @@ pub async fn answer(
     go_on: impl Fn() -> bool,
 ) -> Result<Remote, LibraryError> {
     signing_in.wait(go_on).await
-}
-
-/// Each time the user comes back to the app
-pub fn on_return(act: Rc<dyn Fn()>) {
-    let focused = computed(|| window_state().is_some_and(|window| window.focused));
-    effect(move || {
-        if focused.get() {
-            untracked(|| act());
-        }
-    });
 }

@@ -18,6 +18,7 @@ use nsh_core::prelude::*;
 use super::super::plot::{FOOT, LEFT, RIGHT, figures};
 use super::super::{rect, segment};
 use super::{Analyser, Done, band, filter_named, measured, unit};
+use crate::fingers::Fingers;
 use crate::look::{self, CANVAS_FONT, CANVAS_MONO, line, mono};
 use crate::player::Player;
 use crate::work::Shared;
@@ -419,7 +420,8 @@ pub fn maps(done: Shared<Done>, analyser: &Rc<Analyser>, player: &Rc<Player>) ->
         .children(images)
         .child(view().absolute().inset_0().child(over));
     // Over time, a drag moves the playhead rather than the frequencies
-    let mut whole = zoomed.moves(whole, end, !over_time, move |x| {
+    let fingers = Fingers::default();
+    let mut whole = zoomed.moves(whole, &fingers, end, !over_time, move |x| {
         let room = untracked(room);
         let (from, to) = (room.from, room.to);
         let at = room.across(x).map_or((from + to) / 2.0, |(_, f)| f);
@@ -433,7 +435,10 @@ pub fn maps(done: Shared<Done>, analyser: &Rc<Analyser>, player: &Rc<Player>) ->
                 grabbed.seek(untracked(room).level(event.location.y.0));
             })
             .on_responder_move(move |event: &ResponderEvent| {
-                dragged.seek(untracked(room).level(event.location.y.0));
+                // They zoom
+                if !fingers.are_two() {
+                    dragged.seek(untracked(room).level(event.location.y.0));
+                }
             });
     }
     view().flex_1().child(head).child(whole)

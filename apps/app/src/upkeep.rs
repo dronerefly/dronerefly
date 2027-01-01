@@ -166,17 +166,11 @@ fn run<T: Send + 'static, W>(
     let tabs = tabs.clone();
     tabs.shelf.clone().spawn(async move {
         let (seen, done) = (told_here.clone(), tabs.upkeep.done);
-        let telling = spawn(async move {
-            loop {
-                timer(TOLD).await;
-                let now = (
-                    seen.done.load(Ordering::Relaxed),
-                    seen.of.load(Ordering::Relaxed),
-                );
-                if done.get_untracked() != now {
-                    done.set(now);
-                }
-            }
+        let telling = set_interval(TOLD, move || {
+            done.set((
+                seen.done.load(Ordering::Relaxed),
+                seen.of.load(Ordering::Relaxed),
+            ));
         });
         if kind.holds() {
             timer(KEPT).await;

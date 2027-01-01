@@ -251,10 +251,7 @@ async fn several(tabs: &Rc<Tabs>, entries: &[Rc<Entry>], what: What) -> Said {
 /// Tells what is made once it takes a while
 fn working(tabs: &Tabs) -> Spawned<()> {
     let slow = tabs.exporting.slow;
-    spawn(async move {
-        timer(SLOW).await;
-        slow.set(true);
-    })
+    set_timeout(SLOW, move || slow.set(true))
 }
 
 fn stop(tabs: &Tabs) {
@@ -353,13 +350,8 @@ async fn make(tabs: &Rc<Tabs>, entry: &Rc<Entry>, what: What) -> Result<Vec<u8>,
         .map_err(|error| error.message)
     };
     // The rows of a long flight take a while
-    #[cfg(not(target_arch = "wasm32"))]
-    let made = {
-        let made = nsh_core::element::blocking(make).await;
-        made.unwrap_or_else(|_| Err("the export failed.".to_owned()))
-    };
-    #[cfg(target_arch = "wasm32")]
-    let made = make();
+    let made = off_thread(make).await;
+    let made = made.unwrap_or_else(|| Err("the export failed.".to_owned()));
     made.map_err(|why| format!("{title}: {why}"))
 }
 

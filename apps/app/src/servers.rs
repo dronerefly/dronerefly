@@ -12,15 +12,16 @@ use std::time::Duration;
 use dronerefly_flight_log::sha256;
 use dronerefly_library::LibraryError;
 use dronerefly_library_remote::{Offered, Remote, SigningIn, cache};
-use nsh_core::element::{SubmitBehavior, input};
+use nsh_core::element::SubmitBehavior;
+use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::app::Tabs;
-use crate::controls::button;
+use crate::controls::{button, field};
 use crate::held::{told, work};
 use crate::libraries::{self, Libraries, Place};
-use crate::look::{self, FONT, INK, RADIUS, small};
+use crate::look::{self, small};
 use crate::notices::{More, Says};
 use crate::shelf::State;
 use crate::sounds::Tone;
@@ -171,7 +172,12 @@ pub fn start(tabs: &Rc<Tabs>) {
     });
     // Coming back to the app is when one wants to know
     let of = tabs.clone();
-    here::on_return(Rc::new(move || of.shelf.watch()));
+    let is_used = computed(|| lifecycle() == Lifecycle::Active);
+    effect(move || {
+        if is_used.get() {
+            untracked(|| of.shelf.watch());
+        }
+    });
 }
 
 async fn look(tabs: &Rc<Tabs>) {
@@ -357,7 +363,7 @@ fn is_in(tabs: &Tabs, typed: &str) -> bool {
 
 /// Asks for the address of a server, then signs in to it
 pub fn ask(tabs: &Rc<Tabs>) {
-    ask_again(tabs, String::new(), None);
+    show_address(tabs, String::new(), None, false);
 }
 
 /// Signs in again to a server, whose page opens at once
@@ -366,14 +372,10 @@ pub fn sign_in(tabs: &Rc<Tabs>, address: &str) {
     if tabs.libraries.served {
         return here::load_again();
     }
-    ask_again(tabs, address.to_owned(), Some(address.to_owned()));
+    show_address(tabs, address.to_owned(), None, true);
 }
 
-/// With what was typed before, and at once or with what was wrong
-fn ask_again(tabs: &Rc<Tabs>, typed: String, at_once: Option<String>) {
-    show_address(tabs, typed, None, at_once.is_some());
-}
-
+/// With what was typed before, and what was wrong with it or `at_once`
 fn show_address(tabs: &Rc<Tabs>, was: String, wrong: Option<String>, at_once: bool) {
     let (tabs, dialogs) = (tabs.clone(), tabs.dialogs);
     dialogs.show("Connect to server", 460.0, move || {
@@ -417,7 +419,7 @@ fn show_address(tabs: &Rc<Tabs>, was: String, wrong: Option<String>, at_once: bo
             look();
         }
         let entered = look.clone();
-        let field = input()
+        let field = field()
             .value(move || typed.get())
             .on_change(move |text: &str| {
                 batch(|| {
@@ -430,14 +432,7 @@ fn show_address(tabs: &Rc<Tabs>, was: String, wrong: Option<String>, at_once: bo
             .auto_focus(true)
             .placeholder("club.example.org")
             .test_id("server")
-            .label("Server address")
-            .h(px(32.0))
-            .px(px(10.0))
-            .rounded(px(RADIUS))
-            .bg(look::SUNKEN)
-            .font_family(FONT)
-            .text_size(px(13.0))
-            .text_color(INK);
+            .label("Server address");
         let says = move || match failed.get() {
             Some(why) => why,
             None => {

@@ -9,7 +9,7 @@ use dronerefly_library::{
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use nsh_base::{CheckboxElement, radio_group};
+use nsh_base::{CheckboxElement, radio_group, toggle, toggle_group};
 use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
@@ -503,7 +503,13 @@ fn choices(shelf: &Rc<Shelf>) -> View {
         let (shelf, value) = (shelf.clone(), written(color));
         let of = value.clone();
         let on = move || filters.with(|filters| filters.colors.contains(&of));
-        view()
+        toggle()
+            .pressed(on)
+            .pressed_style(|s| s.border_color(INK))
+            .on_change(move |_: &bool| turn(&shelf, Facet::Color, &value))
+            .accessibility_label(name)
+            .cursor_pointer()
+            .focus_visible(look::ring)
             .size(px(if on_phone { 40.0 } else { 24.0 }))
             .items_center()
             .justify_center()
@@ -511,10 +517,7 @@ fn choices(shelf: &Rc<Shelf>) -> View {
             .border_1()
             .border_color(rgb(0x000000).to_hsla().opacity(0.0))
             .hover(|s| s.bg(look::on()))
-            .style_when(on, |s| s.border_color(INK))
-            .label(name)
             .tooltip(hint(name))
-            .on_click(move || turn(&shelf, Facet::Color, &value))
             .child(
                 dot(color)
                     .size(px(if on_phone { 22.0 } else { 14.0 }))
@@ -537,7 +540,14 @@ fn choices(shelf: &Rc<Shelf>) -> View {
                 .child(current)
                 .children(periods),
         )
-        .child(view().flex_row().gap(px(2.0)).pr(px(4.0)).children(colors));
+        .child(
+            toggle_group()
+                .axis(Some(Axis::Horizontal))
+                .flex_row()
+                .gap(px(2.0))
+                .pr(px(4.0))
+                .children(colors),
+        );
     // Each search tells them again, most often the same
     let (tags, equipment, people) = (shelf.tags, shelf.equipment, shelf.people);
     let (tags, equipment) = (

@@ -12,6 +12,7 @@ use nsh_core::prelude::*;
 use super::{pinched, rect, segment, wheeled};
 use crate::fingers::{Fingers, Two, two_fingers};
 use crate::look::{self, CANVAS_FONT, CANVAS_MONO, Clicked, INK, PANEL, line};
+use crate::presses::Presses;
 
 pub const LEFT: f32 = 46.0;
 pub const RIGHT: f32 = 10.0;
@@ -128,10 +129,10 @@ impl Plot {
                 .arc(*x, *y, 3.5, 0.0, std::f32::consts::TAU)
                 .fill();
         }
-        // About, in the font of the numbers
-        let longest = rows.iter().map(|row| row.1.chars().count() + 2);
-        let longest = longest.chain([title.chars().count()]).max().unwrap_or(0);
-        let (w, h) = (longest as f32 * 6.7 + 18.0, rows.len() as f32 * 16.0 + 24.0);
+        let width = |text: &str| measure_text(CANVAS_MONO, text).0;
+        let longest = rows.iter().map(|row| width(&row.1) + 13.0);
+        let longest = longest.fold(width(title), f32::max);
+        let (w, h) = (longest + 18.0, rows.len() as f32 * 16.0 + 24.0);
         let left = match x + 10.0 + w > self.right {
             true => x - 10.0 - w,
             false => x + 10.0,
@@ -211,15 +212,13 @@ impl Zoomed {
     pub fn moves(
         self,
         view: View,
+        fingers: &Fingers,
         end: f64,
         is_dragged: bool,
         at: impl Fn(f32) -> (f64, f64) + Clone + 'static,
     ) -> View {
-        /// Milliseconds between the two presses of a double click, at most
-        const DOUBLE: f64 = 300.0;
         let (at_wheel, at_pinch, at_drag) = (at.clone(), at.clone(), at.clone());
-        let fingers = Fingers::default();
-        let alone = fingers.clone();
+        let (fingers, alone) = (fingers.clone(), fingers.clone());
         let view = two_fingers(view, &fingers, move |two, _| {
             let shown = untracked(|| self.within(end));
             // Where what is shown starts and ends, from what is at a place
@@ -251,7 +250,8 @@ impl Zoomed {
         if !is_dragged {
             return view;
         }
-        let pressed = Cell::new(f64::NEG_INFINITY);
+        let presses = Rc::new(Presses::default());
+        let dragged = presses.clone();
         let grabbed = Rc::new(Cell::new(0.0_f32));
         let last = grabbed.clone();
         view.claim_touches(TouchClaim::on_start())
@@ -259,13 +259,13 @@ impl Zoomed {
                 if fingers.are_two() {
                     return;
                 }
-                let last = pressed.replace(event.timestamp);
-                if event.timestamp - last < DOUBLE {
+                if presses.press() {
                     self.0.set(None);
                 }
                 grabbed.set(event.location.x.0);
             })
             .on_responder_move(move |event: &ResponderEvent| {
+                dragged.drag(event.gesture.delta.x.0);
                 let x = event.location.x.0;
                 let by = f64::from(last.replace(x) - x) * at_drag(x).1;
                 if alone.are_two() {

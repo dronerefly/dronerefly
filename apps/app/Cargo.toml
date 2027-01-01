@@ -21,7 +21,6 @@ dronerefly-flight-display.workspace = true
 dronerefly-flight-drawing.workspace = true
 dronerefly-flight-log = { workspace = true, features = ["dji-api"] }
 dronerefly-flight-map.workspace = true
-dronerefly-format = { workspace = true, features = ["read"] }
 dronerefly-library.workspace = true
 dronerefly-library-memory.workspace = true
 dronerefly-library-remote.workspace = true
@@ -39,9 +38,6 @@ nsh-gpu = "=0.12.0"
 serde = { workspace = true, features = ["rc"] }
 # Numbers read back to the last bit
 serde_json = { workspace = true, features = ["float_roundtrip"] }
-# The language of the names on the map
-sys-locale.workspace = true
-web-time.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The map of the time zones in the program; on the web, a file beside the app
@@ -57,7 +53,6 @@ ehttp.workspace = true
 # The current time
 jiff = { workspace = true, features = ["js"] }
 js-sys.workspace = true
-sys-locale = { workspace = true, features = ["js"] }
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 web-sys = { workspace = true, features = [
@@ -71,7 +66,6 @@ web-sys = { workspace = true, features = [
     "Location",
     "MessageEvent",
     "Navigator",
-    "Response",
     "Storage",
     "Url",
     "UrlSearchParams",
@@ -93,6 +87,7 @@ nsh-platform-linux = { version = "=0.12.0", default-features = false, features =
 nsh-platform-windows = { version = "=0.12.0", default-features = false, features = ["shader", "svg"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+dronerefly-format = { workspace = true, features = ["read"] }
 # A server to sign in to
 axum.workspace = true
 dronerefly-server = { path = "../server" }

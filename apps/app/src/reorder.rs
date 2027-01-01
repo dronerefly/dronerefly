@@ -11,7 +11,7 @@ use nsh_core::prelude::*;
 use crate::look::{ACCENT, RAISED, line};
 
 /// A press moves a little: a drag starts past it
-pub const DRAG: f32 = nsh_core::input::PRESS_SLOP.0;
+const DRAG: f32 = nsh_core::input::PRESS_SLOP.0;
 /// Milliseconds the others take to make room
 const TIME: f32 = 160.0;
 

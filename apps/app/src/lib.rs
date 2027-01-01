@@ -43,6 +43,7 @@ mod panels;
 mod phone;
 mod player;
 mod preferences;
+mod presses;
 mod profile;
 mod reading;
 mod relief;

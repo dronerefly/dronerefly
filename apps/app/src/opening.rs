@@ -262,8 +262,7 @@ pub fn open(tabs: &Rc<Tabs>, files: Vec<LogFile>) {
         let tabs = tabs.clone();
         spawn(async move {
             let of = tabs.clone();
-            let late = spawn(async move {
-                timer(SLOW).await;
+            let late = set_timeout(SLOW, move || {
                 of.opening.slow.set(true);
                 of.opening.goes_on(&of);
             });

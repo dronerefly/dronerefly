@@ -4,15 +4,15 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nsh_core::element::{SubmitBehavior, input};
+use nsh_core::element::SubmitBehavior;
 use nsh_core::prelude::*;
 use web_sys::Url;
 
 use crate::app::Tabs;
-use crate::controls::button;
+use crate::controls::{button, field};
 use crate::held::Held;
 use crate::libraries::SESSION;
-use crate::look::{self, FONT, INK, RADIUS, small};
+use crate::look::{self, small};
 use crate::opening::{self, LogFile};
 
 /// The parameter of the page's address that links to a log. It may be there several times.
@@ -53,11 +53,11 @@ impl Link {
         if Link::typed(&self.url).is_none() {
             return Err(format!("Couldn't open {name}: this isn't a web address."));
         }
-        match ehttp::fetch_async(ehttp::Request::get(&self.url)).await {
-            Ok(answer) if answer.ok => Ok(answer.bytes),
+        match fetch(self.url.as_str()).await {
+            Ok(answer) if answer.ok() => Ok(answer.body),
             Ok(answer) => Err(format!(
                 "Couldn't download {name}: the site returned an error ({}).",
-                answer.status
+                answer.status()
             )),
             // The browser doesn't tell a site that is down from one that keeps its files from the
             // pages of other sites
@@ -182,7 +182,7 @@ pub fn ask(tabs: &Rc<Tabs>) {
             opening::open(&of, vec![LogFile::Link(link)]);
         });
         let entered = open.clone();
-        let field = input()
+        let field = field()
             .value(move || typed.get())
             .on_change(move |text: &str| {
                 batch(|| {
@@ -194,14 +194,7 @@ pub fn ask(tabs: &Rc<Tabs>) {
             .submit_behavior(SubmitBehavior::Submit)
             .auto_focus(true)
             .placeholder("https://example.com/flight.txt")
-            .label("File address")
-            .h(px(32.0))
-            .px(px(10.0))
-            .rounded(px(RADIUS))
-            .bg(look::SUNKEN)
-            .font_family(FONT)
-            .text_size(px(13.0))
-            .text_color(INK);
+            .label("File address");
         let says = move || match wrong.get() {
             true => "Enter a full address, starting with https://",
             false => "The file is downloaded straight to your browser.",

@@ -7,9 +7,10 @@ use std::sync::Arc;
 
 use dronerefly_flight_display::details::Part;
 use dronerefly_model::{Flight, LogKind};
+use nsh_base::{ResizeHandleState, resize_handle};
 use nsh_core::FadingEdge;
 use nsh_core::canvas::CanvasTextBaseline;
-use nsh_core::element::after_render;
+use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
 use crate::controls::button;
@@ -19,7 +20,7 @@ use crate::flights::Entry;
 use crate::icons::{self, icon};
 use crate::in_place::in_place;
 use crate::info::Written;
-use crate::layout::{Along, Area, FOLDED, Handle, Node, Place, Side, TITLE, row};
+use crate::layout::{Along, Area, FOLDED, Handle, Node, Place, TITLE, row};
 use crate::look::{self, ACCENT, CONTENT, Clicked, icon_button, line, pressed_icon, small};
 use crate::map::{Displayed, Map, display_button, map, pane};
 use crate::menu::{Dialogs, Row, check, drops, menu_on, menu_under};
@@ -39,16 +40,12 @@ use crate::panels::thrust::thrust;
 use crate::panels::{Panel, catalog, painted};
 use crate::phone::{is_lying, is_phone};
 use crate::player::Player;
-use crate::reorder::{self, DRAG, Reorder};
+use crate::reorder::{self, Reorder};
 use crate::settings::{hides_serials, settings, units};
 use crate::slide::{share, slide_up};
 use crate::sounds::Tone;
 use crate::timebar::{self, timebar};
 use crate::views::{Arranged, Own, Ready, Which, ready};
-
-/// How far a title is dragged before its panel moves: as far as a press may go and still be one
-/// What a line between two panels is grabbed by
-const GRIP: f32 = 9.0;
 
 /// A view of the flight, as the user arranged it
 #[derive(Clone, PartialEq)]
@@ -591,12 +588,7 @@ fn choices(tab: &Rc<Opened>, back: Option<View>) -> View {
         .bottom(px(5.0))
         .rounded(px(look::RADIUS))
         .bg(look::on());
-    let at = current.shown();
-    effect(move || {
-        if let Some(at) = at.get() {
-            after_render(move || at.reveal(RevealOptions::default()));
-        }
-    });
+    current.reveals();
     let of_view = tab.clone();
     let panels = each(
         move || of_view.one_by_one(),
@@ -1037,7 +1029,7 @@ fn panels(tab: &Rc<Opened>, dialogs: Dialogs, written: Written, say: Say) -> Vie
         .child(each(
             move || placed.get().0,
             |place| place.panel,
-            move |place, _| panel(&shown, place, placed, drop, dialogs, (&written, &say)),
+            move |place, _| panel(&shown, place, drop, dialogs, (&written, &say)),
         ))
         .child(each(
             move || placed.get().1,
@@ -1082,12 +1074,9 @@ fn at(view: View, area: impl Fn() -> Area + Copy + 'static) -> View {
         .h(move || px(area().h))
 }
 
-type Placed = Memo<(Vec<Place>, Vec<Handle>)>;
-
 fn panel(
     tab: &Rc<Opened>,
     place: ReadSignal<Place>,
-    placed: Placed,
     drop: Signal<Option<Area>>,
     dialogs: Dialogs,
     (written, say): (&Written, &Say),
@@ -1232,7 +1221,7 @@ fn panel(
         .h(px(TITLE))
         .overflow_hidden()
         .style_when(move || upright.get(), |s| s.hidden())
-        .child(grip(tab, which, placed, drop))
+        .child(grip(tab, which))
         .child(
             text(move || SharedString::from(name()))
                 .ml(px(14.0))
@@ -1285,9 +1274,32 @@ fn panel(
                 .fill_color(color(look::ink_2()))
                 .fill_text(which.title(), 0.0, 0.0)
         }))
-        .child(grip(tab, which, placed, drop));
+        .child(grip(tab, which));
     let (over, grown) = (tab.over, tab.grown);
+    let let_go = tab.clone();
+    // Where the pointer is in it, and its side there
+    let aimed = move |event: &DragEvent| {
+        let area = place.get_untracked().area;
+        let pointer = [area.x + event.position.x.0, area.y + event.position.y.0];
+        (area, area.side(pointer))
+    };
     at(view(), move || place.get().area)
+        .can_drop(move |value: &DragValue| {
+            let other = value.downcast_ref::<Panel>();
+            other.is_some_and(|other| *other != which)
+        })
+        .on_drag_over(move |event: &DragEvent| {
+            let (area, side) = aimed(event);
+            drop.set(Some(area.half(side)));
+        })
+        .on_drag_leave(move |_: &DragEvent| drop.set(None))
+        .on_drop(move |event: &DragEvent| {
+            drop.set(None);
+            if let Some(&moved) = event.value.downcast_ref::<Panel>() {
+                let (_, side) = aimed(event);
+                let_go.change(|layout| *layout = layout.moved(moved, which, side));
+            }
+        })
         .style_when(
             move || grown.get() > 0.0 && over.get() == Some(which),
             |s| s.z_index(1),
@@ -1350,9 +1362,7 @@ fn tools(tab: &Rc<Opened>, which: Panel) -> [AnyElement; 2] {
 }
 
 /// Under a title: a press folds the panel, a drag takes it beside another
-fn grip(tab: &Rc<Opened>, which: Panel, placed: Placed, drop: Signal<Option<Area>>) -> View {
-    let target = Rc::new(Cell::new(None::<(Panel, Side)>));
-    let (aimed, lost, let_go) = (target.clone(), target.clone(), tab.clone());
+fn grip(tab: &Rc<Opened>, which: Panel) -> View {
     let (folded, name) = (tab.clone(), tab.title(which));
     let alone = tab.alone;
     view()
@@ -1363,85 +1373,31 @@ fn grip(tab: &Rc<Opened>, which: Panel, placed: Placed, drop: Signal<Option<Area
         .label(move || SharedString::from(name()))
         .hover(|s| s.bg(look::hover()))
         .on_click(move || folded.change(|layout| layout.toggle_fold(which)))
-        // Only past a few points: a drag takes the press away, and a hand moves a little as it presses
-        .claim_touches(TouchClaim::on_move().ask(|request: &ClaimRequest| {
-            let by = request.event.gesture.delta;
-            if by.x.0.abs().max(by.y.0.abs()) > DRAG {
-                request.claim();
-            }
-        }))
-        .on_responder_move(move |event: &ResponderEvent| {
-            let over = placed.with_untracked(|(places, _)| {
-                let own = places.iter().find(|place| place.panel == which)?.area;
-                let pointer = [own.x + event.location.x.0, own.y + event.location.y.0];
-                let over = places.iter().find(|place| place.area.has(pointer))?;
-                let side = over.area.side(pointer);
-                (over.panel != which).then_some((over.panel, side, over.area.half(side)))
-            });
-            aimed.set(over.map(|(panel, side, _)| (panel, side)));
-            drop.set(over.map(|(_, _, area)| area));
-        })
-        .on_responder_release(move |_: &ResponderEvent| {
-            drop.set(None);
-            if let Some((to, side)) = target.take() {
-                let_go.change(|layout| *layout = layout.moved(which, to, side));
-            }
-        })
-        .on_responder_terminate(move |_: &ResponderEvent| {
-            drop.set(None);
-            lost.set(None);
-        })
+        .drag_value(DragValue::new(which))
 }
 
 /// The line between two panels
 fn splitter(tab: &Rc<Opened>, handle: ReadSignal<Handle>) -> View {
-    let along = handle.get_untracked().along;
     let grabbed = Rc::new(Cell::new(0.0_f32));
     let (start, held) = (grabbed.clone(), signal(false));
     let tab = tab.clone();
-    let area = move || {
-        let area = handle.get().area;
-        let more = (GRIP - 1.0) / 2.0;
-        match along {
-            Along::Row => Area {
-                x: area.x - more,
-                w: GRIP,
-                ..area
-            },
-            Along::Column => Area {
-                y: area.y - more,
-                h: GRIP,
-                ..area
-            },
-        }
-    };
     let ink = view()
         .bg(line())
         .group_hover(|s| s.bg(ACCENT))
         .style_when(move || held.get(), |s| s.bg(ACCENT));
-    let (ink, cursor) = match along {
-        Along::Row => (ink.w(px(1.0)).h_full(), Cursor::ColResize),
-        Along::Column => (ink.h(px(1.0)).w_full(), Cursor::RowResize),
+    let (ink, axis) = match handle.get_untracked().along {
+        Along::Row => (ink.w(px(1.0)).h_full(), Axis::Horizontal),
+        Along::Column => (ink.h(px(1.0)).w_full(), Axis::Vertical),
     };
-    at(view(), area)
+    let handles = resize_handle()
+        .axis(axis)
         .test_id("splitter")
-        .group()
-        .items_center()
-        .justify_center()
-        .cursor(cursor)
-        .claim_touches(TouchClaim::on_start())
-        .on_responder_grant(move |_: &ResponderEvent| {
-            start.set(handle.get_untracked().first);
-            held.set(true);
-        })
-        .on_responder_move(move |event: &ResponderEvent| {
-            let by = match along {
-                Along::Row => event.gesture.delta.x.0,
-                Along::Column => event.gesture.delta.y.0,
-            };
+        .on_drag_start(move || start.set(handle.get_untracked().first))
+        .on_drag_move(move |by: &Points| {
             let handle = handle.get_untracked();
-            tab.change(|layout| layout.pull(&handle, grabbed.get(), by));
+            tab.change(|layout| layout.pull(&handle, grabbed.get(), by.0));
         })
-        .on_responder_release(move |_: &ResponderEvent| held.set(false))
-        .child(ink)
+        .on_state_change(move |state: &ResizeHandleState| held.set(state.is_active()))
+        .child(ink);
+    at(view(), move || handle.get().area).child(handles)
 }

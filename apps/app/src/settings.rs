@@ -200,6 +200,31 @@ impl Kept {
     }
 }
 
+impl Settings {
+    fn take(self, kept: Kept) {
+        batch(|| {
+            self.theme.set(kept.theme);
+            self.units.set(kept.units);
+            self.sticks.set(kept.sticks);
+            self.hide_serials.set(kept.hide_serials);
+            self.map.set(kept.map);
+            self.mapbox.set(kept.mapbox);
+            self.displays.set(kept.displays);
+            self.views.set(kept.views);
+            self.own_views.set(kept.own_views);
+            self.profiles.set(kept.profiles);
+            self.strips.set(kept.strips);
+            self.timeline.set(kept.timeline);
+            self.list_width.set(kept.list_width);
+            self.order.set(kept.order);
+            self.columns.set(kept.columns);
+            self.no_images.set(kept.no_images);
+            self.silent.set(kept.silent);
+            self.overview.set(kept.overview);
+        });
+    }
+}
+
 pub fn settings() -> Settings {
     untracked(|| global::<Settings>().get())
 }
@@ -269,6 +294,12 @@ pub fn keep() {
             // Without room for it, a setting lasts as long as the app
             let _ = Storage::set_item(NAME, json);
             kept.replace(now);
+        }
+    });
+    // Another tab of the browser would lose what this one sets, and this one what it sets
+    Storage::on_change(|change| {
+        if change.key() == Some(NAME) {
+            settings().take(Kept::read());
         }
     });
 }

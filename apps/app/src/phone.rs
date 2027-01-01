@@ -63,10 +63,7 @@ pub fn content(tabs: &Rc<Tabs>, say: &Say) -> View {
         .text_size(px(15.0))
         .line_height(px(20.0))
         // Clear of what the phone puts over the page
-        .pt(|| safe_area().top)
-        .pb(|| safe_area().bottom)
-        .pl(|| safe_area().left)
-        .pr(|| safe_area().right)
+        .inset_padding(safe_area)
         .child(home(tabs).style_when(move || shown.get().is_some(), |s| s.hidden()))
         .child(flights)
 }

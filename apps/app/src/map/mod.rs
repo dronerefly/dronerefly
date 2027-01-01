@@ -2,7 +2,6 @@
 
 mod atlas;
 mod display;
-#[cfg(target_arch = "wasm32")]
 mod missing;
 mod over;
 mod renderer;
@@ -13,7 +12,7 @@ mod twist;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use dronerefly_flight_drawing::map::choices::{Camera, Choices, Framing};
 use dronerefly_flight_drawing::map::hands::{Moves, Pair, pinched, wheeled};
@@ -24,8 +23,8 @@ use dronerefly_flight_drawing::paint::Tint;
 use dronerefly_map::{Drag, Language, Viewport};
 use dronerefly_map_text::{Face, Typeface};
 use nsh_core::prelude::*;
+use nsh_core::time::Instant;
 use nsh_gpu::GpuViewExt;
-use web_time::Instant;
 
 pub use self::atlas::{Atlas, atlas};
 pub use self::display::button as display_button;
@@ -61,11 +60,7 @@ fn choices(camera: Signal<Camera>, display: Displayed) -> Choices {
 
 /// That of the system or of the browser, in the letters there is a font for
 fn language() -> Language {
-    static LANGUAGE: LazyLock<Language> = LazyLock::new(|| {
-        let locale = sys_locale::get_locale().unwrap_or_default();
-        Language::of(&locale).in_alphabets()
-    });
-    LANGUAGE.clone()
+    Language::of(locale().as_str()).in_alphabets()
 }
 
 /// What the map keeps between its frames
@@ -258,11 +253,12 @@ fn drag_with(keys: &nsh_core::keymap::Modifiers) -> Drag {
 pub fn map(map: &Rc<Map>) -> View {
     let (credits, inked) = (map.credits, map.clone());
     let (size, inset) = (map.size, map.inset);
-    let drawn = view()
+    let failed = signal(false);
+    view()
         .flex_1()
         .overflow_hidden()
         .bg(rgb(0x131417))
-        .child(surface(map))
+        .child(surface(map, failed))
         .child(traffic::traffic(map))
         .child(over::over(map))
         .child(
@@ -275,14 +271,12 @@ pub fn map(map: &Rc<Map>) -> View {
                 .text_size(px(10.0))
                 .line_height(px(13.0))
                 .text_color(move || adaptive(inked.ink()).opacity(0.8)),
-        );
-    #[cfg(target_arch = "wasm32")]
-    let drawn = drawn.child(missing::missing());
-    drawn
+        )
+        .child(missing::missing(failed))
 }
 
 /// The GPU view, and the user's moves on it
-fn surface(map: &Rc<Map>) -> View {
+fn surface(map: &Rc<Map>, failed: Signal<bool>) -> View {
     let shown = map.shown.clone();
     let (sized, wheel, pinch, hovered) = (map.clone(), map.clone(), map.clone(), map.clone());
     let (grabbed, dragged, released) = (map.clone(), map.clone(), map.clone());
@@ -294,7 +288,7 @@ fn surface(map: &Rc<Map>) -> View {
     // How far a drag with the first button went at its last event, and when the last one began
     let went = Rc::new(Cell::new([0.0_f32; 2]));
     let before = went.clone();
-    let (pinched_by, ended) = (map.clone(), map.clone());
+    let (pinched_by, ended, stopped) = (map.clone(), map.clone(), map.clone());
     let surface = two_fingers(view(), &map.fingers, move |from, _| {
         let (map, mut hands) = (pinched_by.clone(), Pair::new(from));
         Box::new(move |now| {
@@ -303,6 +297,14 @@ fn surface(map: &Rc<Map>) -> View {
                 map.gesture(|moves| moves.follow(does, camera));
             }
         })
+    });
+    // A window goes to another screen without a change of its size
+    let rescaled = map.clone();
+    effect(move || {
+        let scale = pixel_ratio();
+        let viewport = rescaled.viewport.get();
+        rescaled.viewport.set(Viewport { scale, ..viewport });
+        rescaled.player.request_frame();
     });
     twist::turned_by(surface, map)
         .test_id("map")
@@ -359,7 +361,10 @@ fn surface(map: &Rc<Map>) -> View {
             let kind = drag_with(&event.modifiers);
             dragged.gesture(|moves| moves.drag(kind, moved(last, by)));
         })
-        .on_responder_terminate(move |_: &ResponderEvent| lost.set(false))
+        .on_responder_terminate(move |_: &ResponderEvent| {
+            lost.set(false);
+            stopped.gesture(Moves::release);
+        })
         .on_responder_release(move |event: &ResponderEvent| {
             left.set(false);
             let [x, y] = xy(event.gesture.delta);
@@ -371,6 +376,7 @@ fn surface(map: &Rc<Map>) -> View {
         .child(
             gpu_view()
                 .renderer(move || MapRenderer::new(shown.clone()))
+                .on_error(move |_: &GpuViewErrorEvent| failed.set(true))
                 .size_full(),
         )
 }

@@ -129,10 +129,6 @@ pub struct Area {
 }
 
 impl Area {
-    pub fn has(&self, [x, y]: [f32; 2]) -> bool {
-        (self.x..self.x + self.w).contains(&x) && (self.y..self.y + self.h).contains(&y)
-    }
-
     /// Between it and another, whose share is given
     pub fn towards(self, to: Area, share: f32) -> Area {
         let between = |from: f32, to: f32| (from + (to - from) * share).round();
