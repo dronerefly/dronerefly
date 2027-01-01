@@ -6,12 +6,15 @@ use std::sync::Arc;
 
 use dronerefly_flight_display::Curves;
 use dronerefly_flight_display::window::following;
+use dronerefly_flight_drawing::chart::Read;
 use dronerefly_flight_drawing::hands::Act;
 use dronerefly_flight_drawing::time::{shown, zoomed};
 use dronerefly_model::Flight;
 use dronerefly_session::{Channels, Direction, Session, Stop};
 use nsh_core::prelude::*;
 use web_time::Instant;
+
+use crate::settings::units;
 
 /// The longest step of the clock, so that nothing jumps after a wait
 const LONGEST_STEP: f64 = 0.1;
@@ -96,6 +99,16 @@ impl Player {
     /// The time whose values are written: under the pointer, or else the playhead
     pub fn read_at(&self) -> f64 {
         self.pointed.get().unwrap_or_else(|| self.playhead.get())
+    }
+
+    /// The flight and the time shown, followed
+    pub fn read(&self) -> Read<'_> {
+        Read {
+            channels: self.channels(),
+            curves: self.curves(),
+            range: self.range.get(),
+            units: units(),
+        }
     }
 
     /// Has a view drawn in every frame

@@ -116,10 +116,10 @@ impl Panel {
                 );
                 !shown.sections.is_empty()
             }
-            Panel::Attitude => attitude::has_attitude(flight),
-            Panel::Thrust => thrust::has_thrust(flight),
+            Panel::Attitude => dronerefly_flight_drawing::attitude::has_attitude(flight),
+            Panel::Thrust => dronerefly_flight_drawing::thrust::has_thrust(flight),
             Panel::Sticks => dronerefly_flight_display::sticks::has_sticks(flight),
-            Panel::Proximity => proximity::has_obstacles(flight),
+            Panel::Proximity => dronerefly_flight_drawing::proximity::has_obstacles(flight),
             Panel::Step => dronerefly_flight_display::step::has_data(flight),
             Panel::Snapshots => !flight.media().is_empty(),
             Panel::Frames => flight.channels().any(|c| flight.sampled(c).is_some()),

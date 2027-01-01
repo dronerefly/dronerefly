@@ -221,7 +221,7 @@ impl Lines {
                 at: [across.x(t), scale.y(v)],
                 radius: 4.0,
                 fill: Tint::Of(line.color).into(),
-                edge: Stroke::new(Tint::Content, 1.5),
+                edge: Some(Stroke::new(Tint::Content, 1.5)),
             });
         }
         drawing
@@ -251,8 +251,7 @@ fn curve(line: &Trace, read: &Read, scale: &Scale, drawing: &mut Drawing) {
         drawing.line(points.clone(), stroke);
         let mut points = points;
         points.extend([[last, scale.bottom], [first, scale.bottom]]);
-        let fill = tint.opacity(0.16);
-        drawing.0.push(Op::Shape { points, fill });
+        drawing.shape(points, tint.opacity(0.16));
     }
 }
 
@@ -355,7 +354,7 @@ mod tests {
         with_lines(|lines, read| {
             assert_eq!(lines.traces.len(), 1);
             let Drawing(ops) = lines.draw(read, &[], ROOM);
-            let inside = ops.iter().skip_while(|op| !matches!(op, Op::Clip(_)));
+            let inside = ops.iter().skip_while(|op| !matches!(op, Op::Clip { .. }));
             let curves: Vec<_> = inside
                 .filter_map(|op| match op {
                     Op::Line { points, .. } => Some(points),
@@ -366,12 +365,12 @@ mod tests {
             let (first, last) = (curves[0][0], curves[1][curves[1].len() - 1]);
             assert_eq!((first[0], last[0]), (LEFT, ROOM.w - RIGHT));
             assert!(first[1] > last[1] && last[1] > TOP && first[1] < ROOM.h - TIMES);
-            assert_eq!(ops.last(), Some(&Op::Unclip));
+            assert_eq!(ops.last(), Some(&Op::Back));
             // Hidden, the line leaves its grid alone
             let Drawing(hidden) = lines.draw(read, &[HEIGHT], ROOM);
             assert!(matches!(
                 &hidden[hidden.len() - 2..],
-                [Op::Clip(_), Op::Unclip]
+                [Op::Clip { .. }, Op::Back]
             ));
         });
     }

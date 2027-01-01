@@ -6,6 +6,8 @@ use std::rc::Rc;
 
 use dronerefly_flight_display::Hue;
 use dronerefly_flight_display::format::clock;
+use dronerefly_flight_drawing::paint::{Drawing, Rect, state};
+use dronerefly_flight_drawing::states::strip;
 use dronerefly_model::LogKind;
 use dronerefly_session::Direction;
 use nsh_core::canvas::CanvasTextBaseline;
@@ -16,8 +18,8 @@ use crate::fingers::{Fingers, spread, two_fingers};
 use crate::icons::{self, icon, icon_of};
 use crate::look::{self, ACCENT, CONTENT, CONTROL, Clicked, icon_button, line, pressed_icon};
 use crate::menu::{self, Lead, Row, menu_under};
+use crate::panels::canvas::draw;
 use crate::panels::events::alert;
-use crate::panels::states::strip;
 use crate::panels::{Across, painted, pinched, rect, segment, wheeled};
 use crate::phone::is_phone;
 use crate::player::{Player, SPEEDS};
@@ -642,8 +644,15 @@ fn still(player: &Player, profile: &[[f64; 2]], across: Across, h: f32) -> Paint
     let lane = picked.with(|picked| profile::lane(player, picked));
     for span in lane.into_iter().flat_map(|lane| &lane.spans) {
         let (from, to) = (across.x(span.from), across.x(span.to));
-        let ink = look::state(span.shade, &span.label);
-        p = strip(p, [from, 6.0, to - from, 14.0], color(ink), &span.label);
+        let room = Rect::new(from, 6.0, to - from, 14.0);
+        let mut drawing = Drawing::default();
+        strip(
+            &mut drawing,
+            room,
+            state(span.shade, &span.label),
+            &span.label,
+        );
+        p = draw(p.save(), &drawing).restore();
     }
     let gray = color(look::hue(Hue::Gray));
     p = shape(

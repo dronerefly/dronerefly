@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use dronerefly_flight_display::chart::Trace;
 use dronerefly_flight_display::{Chart, ChartOptions};
-use dronerefly_flight_drawing::chart::{self, Lines, Read, Room};
+use dronerefly_flight_drawing::chart::{self, Lines, Room};
 use dronerefly_flight_drawing::paint::Tint;
 use dronerefly_model::Channel;
 use nsh_core::prelude::*;
@@ -13,7 +13,6 @@ use super::canvas::{adaptive, draw};
 use super::plot::legend;
 use super::{moves_time, painted};
 use crate::player::Player;
-use crate::settings::units;
 
 /// The lines a user hid, of any chart
 pub type Hidden = Signal<Vec<(Chart, Channel)>>;
@@ -26,19 +25,9 @@ struct Drawn {
     hidden: Hidden,
 }
 
-/// The flight and the time shown, followed
-fn read(player: &Player) -> Read<'_> {
-    Read {
-        channels: player.channels(),
-        curves: player.curves(),
-        range: player.range.get(),
-        units: units(),
-    }
-}
-
 impl Drawn {
     fn new(chart: Chart, player: &Rc<Player>, hidden: Hidden) -> Drawn {
-        let lines = Lines::new(chart, &ChartOptions::default(), &read(player));
+        let lines = Lines::new(chart, &ChartOptions::default(), &player.read());
         Drawn {
             lines: Rc::new(lines),
             player: player.clone(),
@@ -64,7 +53,7 @@ pub fn names(chart: Chart, player: &Rc<Player>, hidden: Hidden) -> Vec<View> {
         let key = (chart, line.channel);
         let value = computed(move || {
             let t = of.player.read_at();
-            of.lines.value(&line, &read(&of.player), t)
+            of.lines.value(&line, &of.player.read(), t)
         });
         let off = move || hidden.with(|hidden| hidden.contains(&key));
         legend(
@@ -96,7 +85,7 @@ pub fn chart(chart: Chart, player: &Rc<Player>, hidden: Hidden, times: Memo<bool
         times: times.get(),
     };
     let lines = move |w, h| {
-        let read = read(&base.player);
+        let read = base.player.read();
         let drawing = base.lines.draw(&read, &base.hidden(), room(w, h));
         draw(Painter::new(), &drawing)
     };
@@ -105,7 +94,7 @@ pub fn chart(chart: Chart, player: &Rc<Player>, hidden: Hidden, times: Memo<bool
         let (playhead, pointed) = (player.playhead.get(), player.pointed.get());
         let drawing = over
             .lines
-            .cursor(&read(player), &hidden, room(w, h), playhead, pointed);
+            .cursor(&player.read(), &hidden, room(w, h), playhead, pointed);
         draw(Painter::new(), &drawing)
     };
     let area = view()

@@ -5,13 +5,42 @@
 <title>A flight in a page</title>
 <style>
   @font-face { font-family: "Geist Mono"; src: url("../../../dronerefly-flight-views/assets/fonts/GeistMono-Variable.ttf"); font-weight: 100 900; }
-  :root { color-scheme: light dark; --content: #fbfbfc; --ink: #16181d; }
-  @media (prefers-color-scheme: dark) { :root { --content: #131417; --ink: #eceef1; } }
+  @font-face { font-family: "Inter"; src: url("../../../dronerefly-flight-views/assets/fonts/Inter-Variable.ttf"); font-weight: 100 900; }
+  :root { color-scheme: light dark; --content: #fbfbfc; --ink: #16181d; --pane: rgb(251 251 252 / .82); --line: rgb(0 0 0 / .1); }
+  @media (prefers-color-scheme: dark) { :root { --content: #131417; --ink: #eceef1; --pane: rgb(16 18 22 / .74); --line: rgb(255 255 255 / .09); } }
   body { margin: 0; padding: 12px; background: var(--content); color: var(--ink); font: 13px system-ui; }
-  header, section > div { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; min-height: 26px; }
+  header, section > div:first-child { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; min-height: 26px; }
   section { margin-top: 12px; }
   canvas { display: block; width: 100%; height: 200px; touch-action: pan-y; }
-  #ground canvas { height: 420px; touch-action: none; cursor: grab; }
+  #land-room { position: relative; height: 420px; font: 12px Inter; }
+  #land-room canvas { height: 100%; }
+  #land-room > canvas { touch-action: none; cursor: grab; }
+  .over { position: absolute; pointer-events: none; }
+  .glass { background: var(--pane); backdrop-filter: blur(12px); border: 1px solid var(--line); border-radius: 7px; }
+  .over b { font: 12px "Geist Mono", monospace; }
+  .over small { font-size: 11px; opacity: .68; }
+  #charge { inset: 0 0 auto; height: 24px; display: flex; gap: 9px; align-items: center; padding: 0 12px; background: var(--pane); backdrop-filter: blur(12px); }
+  #charge canvas { flex: 1; min-width: 0; }
+  #status { left: 10px; top: 34px; display: flex; }
+  #status div { display: flex; gap: 7px; align-items: center; height: 28px; padding: 0 12px; }
+  #status i { width: 8px; height: 8px; border-radius: 4px; }
+  #status canvas { width: 20px; height: 12px; }
+  #status div + div, #figures div + div { border-left: 1px solid var(--line); }
+  #figures { left: 50%; transform: translateX(-50%); bottom: 20px; display: flex; padding: 6px 4px; }
+  #figures div { min-width: 66px; box-sizing: border-box; padding: 0 7px; text-align: center; white-space: nowrap; }
+  #figures small { display: block; }
+  #figures b { font-size: 14px; }
+  #attitude-over { left: 6px; bottom: 14px; width: 100px; height: 100px; }
+  #gimbal { right: 10px; top: 135px; width: 70px; height: 150px; }
+  #sticks-over { left: calc(50% - 60px); bottom: 72px; width: 120px; height: 54px; }
+  #legend { right: 10px; bottom: 20px; width: 128px; padding: 6px 10px; text-align: center; }
+  #legend div { display: flex; gap: 6px; align-items: center; }
+  #legend b { font-size: 10px; }
+  #legend canvas { flex: 1; min-width: 0; height: 15px; }
+  #traffic { inset: 0; }
+  .over[hidden], .over [hidden] { display: none; }
+  #small { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 12px; }
+  #small canvas { height: 240px; }
   #credits { font-size: 10px; opacity: .7; }
   .line { all: unset; cursor: pointer; font-size: 12px; }
   .line[aria-pressed="false"] { opacity: .45; }
@@ -32,15 +61,26 @@
     <button id="fit">Whole flight</button>
     <span id="backend"></span>
   </div>
-  <canvas></canvas>
+  <div id="land-room">
+    <canvas></canvas>
+    <div class="over" id="traffic"><canvas data-layer="Air traffic"></canvas></div>
+    <div class="over" id="charge"><canvas data-layer="Battery"></canvas><b></b><b></b></div>
+    <div class="over glass" id="status"></div>
+    <div class="over" id="attitude-over"><canvas data-layer="Attitude"></canvas></div>
+    <div class="over" id="gimbal"><canvas data-layer="Gimbal"></canvas></div>
+    <div class="over" id="sticks-over"><canvas data-layer="Sticks"></canvas></div>
+    <div class="over glass" id="figures"></div>
+    <div class="over glass" id="legend"><small></small><div><b></b><canvas data-layer="Legend"></canvas><b></b></div></div>
+  </div>
   <div id="credits"></div>
 </section>
+<div id="small"></div>
 <main></main>
 <script type="module">
   import init, { Gpu, Viewer } from "./pkg/web.js";
 
   await init();
-  await document.fonts.load("11px 'Geist Mono'");
+  await Promise.all(["11px 'Geist Mono'", "500 13px 'Geist Mono'", "11px Inter", "700 9px Inter"].map((font) => document.fonts.load(font)));
   const dark = matchMedia("(prefers-color-scheme: dark)");
   const main = document.querySelector("main");
   let viewer, map, views = [], asked = false, last = 0;
@@ -55,6 +95,27 @@
     if (map?.draw(now) || isPlaying) ask();
   };
   const ask = () => { if (!asked) { asked = true; requestAnimationFrame(frame); } };
+
+  /** Keeps the pixels of a canvas and the size of its view as large as it is on the page */
+  function follow(canvas, resize) {
+    new ResizeObserver(() => {
+      const { clientWidth: w, clientHeight: h } = canvas;
+      [canvas.width, canvas.height] = [Math.round(w * devicePixelRatio), Math.round(h * devicePixelRatio)];
+      resize(w, h);
+      ask();
+    }).observe(canvas);
+  }
+
+  /** A view in which nothing is done */
+  function addPanel(name) {
+    const section = small.appendChild(document.createElement("section"));
+    section.appendChild(document.createElement("div")).append(name);
+    const canvas = section.appendChild(document.createElement("canvas"));
+    const panel = viewer.panel(name, canvas);
+    section.id = name.toLowerCase();
+    follow(canvas, (w, h) => panel.resize(w, h));
+    views.push({ draw: () => panel.draw(viewer, dark.matches, devicePixelRatio) });
+  }
 
   function add(chart) {
     const section = main.appendChild(document.createElement("section"));
@@ -74,12 +135,7 @@
       line.onclick = () => { view.toggle(i / 3); line.ariaPressed = line.ariaPressed !== "true"; ask(); };
       values.push([mark, line.appendChild(document.createElement("b"))]);
     }
-    new ResizeObserver(() => {
-      const { clientWidth: w, clientHeight: h } = canvas;
-      [canvas.width, canvas.height] = [w * devicePixelRatio, h * devicePixelRatio];
-      view.resize(w, h);
-      ask();
-    }).observe(canvas);
+    follow(canvas, (w, h) => view.resize(w, h));
 
     // One pointer moves the playhead, two fingers the time shown. A finger that goes up or down
     // scrolls the page, which then cancels it: it moves the playhead once it goes aside, or taps
@@ -142,11 +198,66 @@
     });
   }
 
+  /** What lies over the map: its texts are of the page, the rest is drawn */
+  function lay(of, view) {
+    const room = document.querySelector("#land-room");
+    const layers = [...room.querySelectorAll("[data-layer]")].map((canvas) => {
+      const panel = view.over(canvas.dataset.layer, canvas);
+      follow(canvas, (w, h) => panel.resize(w, h));
+      return [canvas.dataset.layer, canvas.closest(".over"), panel];
+    });
+    const bars = [];
+    const status = room.querySelector("#status"), figures = room.querySelector("#figures");
+    const element = (name, text) => Object.assign(document.createElement(name), { textContent: text });
+    const rows = (values, by) => Array.from({ length: values.length / by }, (_, i) => values.slice(i * by, i * by + by));
+    status.replaceChildren(...rows(of.status(dark.matches), 4).map((_, i) => {
+      const part = document.createElement("div");
+      const canvas = document.createElement("canvas");
+      part.append(document.createElement("i"), element("small", ""), element("b", ""), canvas);
+      const panel = of.bars(i, canvas);
+      follow(canvas, (w, h) => panel.resize(w, h));
+      bars.push(panel);
+      return part;
+    }));
+    return () => {
+      const shown = new Set([...view.layers(of), "Air traffic"]);
+      for (const [name, over, panel] of layers) {
+        over.hidden = !shown.has(name);
+        if (!over.hidden) view.draw_over(panel, of, dark.matches, devicePixelRatio);
+      }
+      [...room.querySelectorAll("#charge b")].forEach((b, i) => { b.textContent = of.charge()[i]; });
+      status.hidden = !shown.has("Status");
+      rows(of.status(dark.matches), 4).forEach(([dot, name, text, hasBars], i) => {
+        const part = status.children[i], [mark, title, value, canvas] = part.children;
+        part.hidden = !(dot || name || text || hasBars);
+        mark.hidden = !dot;
+        mark.style.background = dot;
+        [title.hidden, title.textContent] = [!name, name];
+        [value.hidden, value.textContent] = [!text, text];
+        value.style.fontFamily = dot && !text.includes(":") ? "Inter" : "";
+        canvas.hidden = !hasBars;
+        if (hasBars) bars[i].draw(of, dark.matches, devicePixelRatio);
+      });
+      const now = rows(view.figures(of), 3);
+      figures.hidden = !now.length;
+      figures.replaceChildren(...now.map(([name, value, unit]) => {
+        const cell = document.createElement("div");
+        cell.append(element("small", name), element("b", value), unit);
+        return cell;
+      }));
+      const [label, low, high] = view.legend();
+      const legend = room.querySelector("#legend");
+      legend.hidden ||= !label;
+      legend.querySelector("small").textContent = label;
+      [low, high].forEach((text, i) => { legend.querySelectorAll("b")[i].textContent = text; });
+    };
+  }
+
   /** The map: its canvas is made again for each flight, as its GPU is */
   async function addMap(of) {
     const section = document.querySelector("#ground");
     const canvas = document.createElement("canvas");
-    section.querySelector("canvas").replaceWith(canvas);
+    section.querySelector("#land-room > canvas").replaceWith(canvas);
     section.hidden = false;
     const gpu = await Gpu.open(canvas);
     backend.textContent = gpu.backend;
@@ -160,12 +271,8 @@
     on(flat, "onclick", () => view.toggle_flat());
     on(north, "onclick", () => view.face_north());
     on(fit, "onclick", () => view.fit());
-    new ResizeObserver(() => {
-      const { clientWidth: w, clientHeight: h } = canvas;
-      [canvas.width, canvas.height] = [Math.round(w * devicePixelRatio), Math.round(h * devicePixelRatio)];
-      view.resize(w, h, devicePixelRatio);
-      ask();
-    }).observe(canvas);
+    follow(canvas, (w, h) => view.resize(w, h, devicePixelRatio));
+    const drawOver = lay(of, view);
 
     // One pointer moves the land, or turns it with another button or a key; two fingers do both
     const down = new Map();
@@ -208,6 +315,7 @@
         const isMoving = view.draw(of, now / 1000, Math.min((now - before) / 1000, 0.1));
         before = now;
         credits.textContent = view.credits();
+        drawOver();
         return isMoving;
       },
     };
@@ -218,8 +326,10 @@
     map = null;
     views = [];
     main.replaceChildren();
+    small.replaceChildren();
+    viewer.panels().forEach(addPanel);
     const has = viewer.charts();
-    for (const chart of ["height", "speed", "battery", "attitude"]) if (has.includes(chart)) add(chart);
+    for (const chart of ["height", "speed", "battery", "attitude", "states"]) if (has.includes(chart)) add(chart);
     ask();
     window.viewer = viewer;
     map = await addMap(viewer);

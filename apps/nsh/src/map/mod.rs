@@ -19,6 +19,8 @@ use dronerefly_flight_drawing::map::choices::{Camera, Choices};
 use dronerefly_flight_drawing::map::hands::{Moves, Pair, pinched, wheeled};
 use dronerefly_flight_drawing::map::scene::{Drawing, Place, Scene};
 use dronerefly_flight_drawing::map::traffic::Spotted;
+use dronerefly_flight_drawing::over::on_land;
+use dronerefly_flight_drawing::paint::Tint;
 use dronerefly_map::{Drag, Viewport};
 use dronerefly_map_text::{Face, Typeface};
 use nsh_core::prelude::*;
@@ -27,10 +29,11 @@ use web_time::Instant;
 
 pub use self::atlas::{Atlas, atlas};
 pub use self::display::button as display_button;
-pub use self::over::{home, pane};
+pub use self::over::pane;
 use self::renderer::{MapRenderer, Shown};
 pub use self::shown::{Display, Displayed};
 use crate::fingers::{Fingers, two_fingers};
+use crate::panels::canvas::adaptive;
 use crate::player::Player;
 use crate::settings::settings;
 use crate::tiles::{Bell, Host};
@@ -203,12 +206,9 @@ impl Map {
         })
     }
 
-    /// Of what is right on the land, without glass: light over the imagery, which is dark
-    fn ink(&self) -> Hsla {
-        match self.pale.get() {
-            true => rgb(0x16181d).to_hsla(),
-            false => rgb(0xffffff).to_hsla(),
-        }
+    /// Of what is right on the land, without glass
+    fn ink(&self) -> Tint {
+        on_land(self.pale.get())
     }
 
     fn gesture(&self, change: impl FnOnce(&mut Moves)) {
@@ -262,7 +262,7 @@ pub fn map(map: &Rc<Map>) -> View {
                 .number_of_lines(1u32)
                 .text_size(px(10.0))
                 .line_height(px(13.0))
-                .text_color(move || inked.ink().opacity(0.8)),
+                .text_color(move || adaptive(inked.ink()).opacity(0.8)),
         );
     #[cfg(target_arch = "wasm32")]
     let drawn = drawn.child(missing::missing());

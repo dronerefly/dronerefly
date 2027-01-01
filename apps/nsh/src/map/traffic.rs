@@ -1,156 +1,16 @@
-//! The aircraft around the drone, over the map: a small plane where each is, with its name and
-//! its height above the drone, or an arrow on the edge toward one out of the view.
+//! The aircraft around the drone, over the map.
 
 use std::rc::Rc;
 
-use dronerefly_flight_display::format::number;
-use dronerefly_flight_drawing::map::traffic::{Spotted, direction};
-use dronerefly_model::{Quantity, Severity};
-use nsh_core::canvas::{CanvasTextAlign, CanvasTextBaseline};
+use dronerefly_flight_drawing::map::traffic::draw;
 use nsh_core::prelude::*;
 
 use super::Map;
-use super::over::{AMBER, INK, RED, pane};
-use crate::panels::{painted, rect};
+use crate::panels::canvas::drawn;
 use crate::settings::units;
-
-/// Half the length of a plane, in points
-const PLANE: f32 = 9.0;
-/// Clear of what lies along the edges: from the left, the top, the right and the bottom
-const EDGES: [f32; 4] = [28.0, 72.0, 128.0, 84.0];
-const COLOR: AdaptiveColor = AdaptiveColor::rgb(0x8a4fd0, 0xb98cf0);
-const FONT: &str = "10px 'Geist Mono', monospace";
 
 pub fn traffic(map: &Rc<Map>) -> View {
     let around = map.around;
-    painted(move |w, h| {
-        around.with(|around| {
-            around.iter().fold(Painter::new(), |p, plane| {
-                let [x, y] = plane.at;
-                match (0.0..=w).contains(&x) && (0.0..=h).contains(&y) {
-                    true => draw(p, plane, w),
-                    false => arrow(p, plane, [w, h]),
-                }
-            })
-        })
-    })
-    .pointer_events(PointerEvents::None)
-}
-
-fn ink(plane: &Spotted) -> AdaptiveColor {
-    match plane.severity {
-        None | Some(Severity::Info) => COLOR,
-        Some(Severity::Caution | Severity::Warning) => AMBER,
-        Some(Severity::Critical) => RED,
-    }
-}
-
-fn draw(p: Painter, plane: &Spotted, w: f32) -> Painter {
-    let [x, y] = plane.at;
-    let p = p
-        .fill_color(color(ink(plane)))
-        .stroke_color(color(pane()))
-        .line_width(1.0);
-    let p = match plane.toward {
-        Some(toward) => silhouette(p, plane.at, toward),
-        None => p
-            .begin_path()
-            .arc(x, y, PLANE / 2.0, 0.0, std::f32::consts::TAU)
-            .fill()
-            .stroke(),
-    };
-    let above = plane.above.map(|above| {
-        let above = units().convert(Quantity::Length, above);
-        let sign = if above >= 0.0 { "+" } else { "" };
-        let unit = units().unit(Quantity::Length);
-        format!(" {sign}{} {unit}", number(above, 0))
-    });
-    let told = format!("{}{}", plane.name, above.unwrap_or_default());
-    let wide = measure_text(FONT, &told).0 + 12.0;
-    // On its right, or on its left where it would leave the view
-    let left = match x + PLANE + 4.0 + wide > w - 4.0 {
-        true => x - PLANE - 4.0 - wide,
-        false => x + PLANE + 4.0,
-    };
-    label(p, &told, [left, y - 8.0, wide], ink(plane))
-}
-
-fn label(p: Painter, told: &str, [x, y, w]: [f32; 3], edge: AdaptiveColor) -> Painter {
-    p.fill_color(color(pane()))
-        .stroke_color(color(edge))
-        .line_width(1.0)
-        .begin_path()
-        .round_rect(rect(x, y, w, 16.0), px(8.0))
-        .fill()
-        .stroke()
-        .fill_color(color(INK))
-        .font(FONT)
-        .text_align(CanvasTextAlign::Center)
-        .text_baseline(CanvasTextBaseline::Middle)
-        .fill_text(told, x + w / 2.0, y + 8.5)
-}
-
-/// A plane seen from above
-fn silhouette(p: Painter, [x, y]: [f32; 2], [dx, dy]: [f32; 2]) -> Painter {
-    const OUTLINE: [(f32, f32); 10] = [
-        (1.0, 0.0),
-        (0.7, 0.13),
-        (0.22, 0.13),
-        (-0.2, 0.95),
-        (-0.38, 0.95),
-        (-0.15, 0.12),
-        (-0.65, 0.1),
-        (-0.9, 0.38),
-        (-1.0, 0.38),
-        (-0.88, 0.0),
-    ];
-    let right = OUTLINE.iter().map(|&(ahead, side)| (ahead, side));
-    let left = OUTLINE.iter().rev().map(|&(ahead, side)| (ahead, -side));
-    let points = right.chain(left).map(|(ahead, side)| {
-        let (ahead, side) = (ahead * PLANE, side * PLANE);
-        [x + dx * ahead - dy * side, y + dy * ahead + dx * side]
-    });
-    shape(p, points)
-}
-
-fn shape(p: Painter, points: impl Iterator<Item = [f32; 2]>) -> Painter {
-    points
-        .enumerate()
-        .fold(p.begin_path(), |p, (index, [x, y])| match index {
-            0 => p.move_to(x, y),
-            _ => p.line_to(x, y),
-        })
-        .close_path()
-        .fill()
-        .stroke()
-}
-
-/// Toward an aircraft out of the view, with how far it is
-fn arrow(p: Painter, plane: &Spotted, [w, h]: [f32; 2]) -> Painter {
-    let [left, top, right, bottom] = EDGES;
-    let half = [(w - left - right) / 2.0, (h - top - bottom) / 2.0];
-    if half[0] <= 0.0 || half[1] <= 0.0 {
-        return p;
-    }
-    let middle = [left + half[0], top + half[1]];
-    let Some([dx, dy]) = direction([plane.at[0] - middle[0], plane.at[1] - middle[1]]) else {
-        return p;
-    };
-    let reach = (half[0] / dx.abs().max(1e-6)).min(half[1] / dy.abs().max(1e-6));
-    let [x, y] = [middle[0] + dx * reach, middle[1] + dy * reach];
-    let p = p
-        .fill_color(color(ink(plane)))
-        .stroke_color(color(pane()))
-        .line_width(1.0);
-    let on = |ahead: f32, side: f32| [x + dx * ahead - dy * side, y + dy * ahead + dx * side];
-    let p = shape(p, [on(6.0, 0.0), on(-4.0, 5.0), on(-4.0, -5.0)].into_iter());
-    let Some(distance) = plane.distance else {
-        return p;
-    };
-    let (distance, unit) = units().distance(distance);
-    let told = format!("{} {unit}", number(distance, 1));
-    let wide = measure_text(FONT, &told).0 + 12.0;
-    // Inward, clear of the arrow
-    let [x, y] = on(-(wide / 2.0 * dx.abs() + 8.0 * dy.abs() + 8.0), 0.0);
-    label(p, &told, [x - wide / 2.0, y - 8.0, wide], ink(plane))
+    drawn(move |w, h| around.with(|around| draw(around, units(), w, h)))
+        .pointer_events(PointerEvents::None)
 }

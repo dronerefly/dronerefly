@@ -7,6 +7,7 @@ use dronerefly_flight_drawing::map::choices::{Camera, Choices, Display, MapLook}
 use dronerefly_flight_drawing::map::hands::{pinched, wheeled, Moves, Pair};
 use dronerefly_flight_drawing::map::mapbox::Mapbox;
 use dronerefly_flight_drawing::map::scene::{Drawing, Scene};
+use dronerefly_flight_drawing::map::traffic::Spotted;
 use dronerefly_map::platform::{Failure, Fetching, Platform, Work};
 use dronerefly_map::{Drag, Viewport};
 use dronerefly_map_text::{Face, Typeface};
@@ -154,11 +155,13 @@ impl Gpu {
 #[wasm_bindgen]
 pub struct MapView {
     gpu: Gpu,
-    scene: Scene,
-    choices: Choices,
+    pub(super) scene: Scene,
+    pub(super) choices: Choices,
+    /// The aircraft around the drone in the last frame
+    pub(super) around: Vec<Spotted>,
     moves: Moves,
     fingers: Option<Pair>,
-    viewport: Viewport,
+    pub(super) viewport: Viewport,
 }
 
 #[wasm_bindgen]
@@ -178,6 +181,7 @@ impl Viewer {
             gpu,
             scene: Scene::new(&self.flight, page, lettering, choices.clone()),
             choices,
+            around: Vec::new(),
             moves: Moves::default(),
             fingers: None,
             viewport: Viewport {
@@ -207,7 +211,10 @@ impl MapView {
         let gestures = self.moves.take(now, dt);
         let t = viewer.playhead();
         let drawing = self.scene.frame(&gestures, &self.viewport, t);
-        drawing.is_some_and(|drawing| !self.gpu.show(&drawing) || drawing.again)
+        let Some(drawing) = drawing else { return false };
+        let is_shown = self.gpu.show(&drawing);
+        self.around = drawing.around;
+        !is_shown || drawing.again
     }
 
     pub fn cameras(&self) -> Vec<String> {

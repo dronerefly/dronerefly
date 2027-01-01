@@ -2,13 +2,14 @@
 //! them.
 
 use dronerefly_flight_display::{Hue, Shade};
-use dronerefly_flight_drawing::paint::palette;
+use dronerefly_flight_drawing::paint::{self, palette};
 use nsh_base::button;
 use nsh_core::FadingEdge;
 use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
 use crate::icons::icon;
+use crate::panels::canvas::adaptive;
 use crate::phone::is_phone;
 
 pub const FONT: &str = "Inter, sans-serif";
@@ -33,7 +34,7 @@ pub const CHROME: AdaptiveColor = AdaptiveColor::rgb(0xeceef1, 0x0b0c0e);
 pub const CONTENT: AdaptiveColor = shared(palette::CONTENT);
 /// What floats
 pub const PANEL: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0x18191d);
-pub const CONTROL: AdaptiveColor = AdaptiveColor::rgb(0xe8eaee, 0x1f2125);
+pub const CONTROL: AdaptiveColor = shared(palette::CONTROL);
 /// What is chosen in a control
 pub const RAISED: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0x3a3d44);
 /// Inputs and wells
@@ -41,7 +42,7 @@ pub const SUNKEN: AdaptiveColor = AdaptiveColor::rgb(0xdfe2e7, 0x08090b);
 pub const INK: AdaptiveColor = shared(palette::INK);
 pub const WARNING: AdaptiveColor = shared(palette::WARNING);
 pub const ERROR: AdaptiveColor = shared(palette::ERROR);
-pub const SUCCESS: AdaptiveColor = AdaptiveColor::rgb(0x1f9d60, 0x4cc78a);
+pub const SUCCESS: AdaptiveColor = shared(palette::SUCCESS);
 
 /// Radius of what is pressed
 pub const RADIUS: f32 = 3.0;
@@ -60,7 +61,8 @@ fn wash(light: f32, dark: f32) -> AdaptiveColor {
 }
 
 pub fn ink_2() -> AdaptiveColor {
-    faded(0.78, 0.72)
+    let [light, dark] = palette::INK_2;
+    faded(light, dark)
 }
 
 pub fn ink_3() -> AdaptiveColor {
@@ -70,7 +72,8 @@ pub fn ink_3() -> AdaptiveColor {
 
 /// Of what is off
 pub fn ink_4() -> AdaptiveColor {
-    faded(0.30, 0.28)
+    let [light, dark] = palette::INK_4;
+    faded(light, dark)
 }
 
 pub fn line() -> AdaptiveColor {
@@ -122,26 +125,12 @@ pub fn hue(hue: Hue) -> AdaptiveColor {
 }
 
 pub fn shade(shade: Shade) -> AdaptiveColor {
-    match shade {
-        Shade::Normal => hue(Hue::Blue),
-        Shade::Automatic => hue(Hue::Teal),
-        Shade::Assisted => hue(Hue::Purple),
-        Shade::Neutral => hue(Hue::Gray),
-        Shade::Success => SUCCESS,
-        Shade::Warning => WARNING,
-        Shade::Error => ERROR,
-    }
+    adaptive(shade.into())
 }
 
 /// The color of a state in its lane, gray where nothing happens
-pub fn state(state: Shade, label: &str) -> AdaptiveColor {
-    match state {
-        Shade::Neutral if label == "On ground" => hue(Hue::Gray),
-        Shade::Neutral => hue(Hue::Blue),
-        Shade::Success => hue(Hue::Green),
-        Shade::Warning => hue(Hue::Orange),
-        other => shade(other),
-    }
+pub fn state(shade: Shade, label: &str) -> AdaptiveColor {
+    adaptive(paint::state(shade, label))
 }
 
 /// A color as the map takes it: sRGB, opaque
