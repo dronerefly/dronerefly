@@ -22,7 +22,6 @@ pub struct Colors {
     pub wash: Option<Given>,
     pub warning: Option<Given>,
     pub error: Option<Given>,
-    pub success: Option<Given>,
 }
 
 impl Colors {
@@ -48,8 +47,7 @@ impl Colors {
             Tint::Line => self.line.or(faint(self.wash, Tint::Line)),
             Tint::Warning => self.warning,
             Tint::Error => self.error,
-            Tint::Success => self.success,
-            Tint::Hue(_) | Tint::Pair(_) | Tint::Of(_) => None,
+            Tint::Success | Tint::Hue(_) | Tint::Pair(_) | Tint::Of(_) => None,
         };
         match given {
             Some([r, g, b, a]) => Rgba([r, g, b], f32::from(a) / 255.0 * color.opacity),

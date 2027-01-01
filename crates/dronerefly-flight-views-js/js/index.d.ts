@@ -45,8 +45,6 @@ export interface Settings {
    * Conifers are those whose `leaf_type` is "needleleaved".
    * Set its `minZoom` and `maxZoom` to the zooms it has: 15 and 16 for that one. */
   tiles: { imagery?: TileServer | null; vector?: TileServer | null; trees?: TileServer | null };
-  /** Serial numbers shown only by their ends. False by default. */
-  hideSerials: boolean;
   /** Which axes each stick of the remote moves, in the sticks shown. "mode2" by default: yaw and
    * throttle on the left, roll and pitch on the right; "mode1": yaw and pitch on the left, roll
    * and throttle on the right; "mode3": mode 2 with the sticks swapped; "mode4": mode 1 swapped. */
@@ -171,17 +169,9 @@ export interface ViewOptions {
   map: MapOptions;
   chart: ChartOptions;
   states: { wheel?: Wheel };
-  attitude: AttitudeOptions;
+  attitude: {};
   sticks: {};
   proximity: {};
-}
-
-export interface AttitudeOptions {
-  /**
-   * The shape of the aircraft, rather than the one its log tells: null for the log's. The horizon
-   * is the same for every shape: nothing changes on it.
-   */
-  airframe?: "quad" | "hexa" | "octo" | "octoQuad" | "wing" | null;
 }
 
 export interface MapOptions {
@@ -563,12 +553,10 @@ export interface Colors {
   /** Under what floats over a view */
   panel?: string;
   controls?: string;
-  sunken?: string;
   /** Of the text, the strongest first */
   ink?: readonly [string, string, string, string];
   line?: string;
   wash?: string;
   warning?: string;
   error?: string;
-  success?: string;
 }

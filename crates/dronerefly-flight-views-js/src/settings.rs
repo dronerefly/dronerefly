@@ -43,7 +43,6 @@ struct Settings {
     colors: Given,
     units: Units,
     tiles: Tiles,
-    hide_serials: bool,
     stick_mode: StickMode,
     shortcuts: bool,
 }
@@ -70,8 +69,6 @@ struct Overrides {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     controls: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    sunken: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     ink: Option<[String; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     line: Option<String>,
@@ -81,15 +78,11 @@ struct Overrides {
     warning: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    success: Option<String>,
 }
 
 impl Overrides {
     fn colors(&self) -> Result<Colors, String> {
         let of = |hex: &Option<String>| hex.as_deref().map(color).transpose();
-        // Written as the others, though no view draws with it
-        of(&self.sunken)?;
         let ink = match &self.ink {
             Some(ink) => {
                 let [a, b, c, d] = ink;
@@ -107,7 +100,6 @@ impl Overrides {
             wash: of(&self.wash)?,
             warning: of(&self.warning)?,
             error: of(&self.error)?,
-            success: of(&self.success)?,
         })
     }
 }
@@ -208,7 +200,6 @@ pub fn defaults() -> Value {
             vector: tiles.vector.as_ref().map(Server::of),
             trees: tiles.trees.as_ref().map(Server::of),
         },
-        hide_serials: false,
         stick_mode: StickMode::Mode2,
         shortcuts: false,
     };

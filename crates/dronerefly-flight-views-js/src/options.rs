@@ -229,8 +229,6 @@ pub enum Options {
     Map(Box<MapState>, Wheel),
     Chart(Chart, Drawn, Wheel),
     States(Wheel),
-    /// The shape asked for, which the horizon doesn't show
-    Attitude(Option<Frame>),
     None,
 }
 
@@ -253,11 +251,6 @@ pub fn check(kind: Kind, options: &Value) -> Result<Options, String> {
             let states: StatesOptions = serde_json::from_value(options.clone()).map_err(error)?;
             Options::States(states.wheel)
         }
-        Kind::Attitude => {
-            let attitude: AttitudeOptions =
-                serde_json::from_value(options.clone()).map_err(error)?;
-            Options::Attitude(attitude.airframe)
-        }
         _ => {
             let none: NoOptions = serde_json::from_value(options.clone()).map_err(error)?;
             let NoOptions {} = none;
@@ -271,7 +264,7 @@ impl Options {
     pub fn wheel(&self) -> Wheel {
         match self {
             Options::Map(_, wheel) | Options::Chart(.., wheel) | Options::States(wheel) => *wheel,
-            Options::Attitude(_) | Options::None => Wheel::Never,
+            Options::None => Wheel::Never,
         }
     }
 
@@ -283,9 +276,6 @@ impl Options {
                 to_json(&ChartOptions::of(*chart, drawn.clone(), *wheel))
             }
             Options::States(wheel) => to_json(&StatesOptions { wheel: *wheel }),
-            Options::Attitude(airframe) => to_json(&AttitudeOptions {
-                airframe: *airframe,
-            }),
             Options::None => Value::Object(Map::new()),
         }
     }
@@ -408,25 +398,6 @@ struct Controls {
 #[serde(deny_unknown_fields)]
 struct StatesOptions {
     wheel: Wheel,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AttitudeOptions {
-    /// The shape to draw the aircraft in, rather than the log's: none for the log's
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    airframe: Option<Frame>,
-}
-
-/// An airframe, as JavaScript names it
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Frame {
-    Quad,
-    Hexa,
-    Octo,
-    OctoQuad,
-    Wing,
 }
 
 impl MapOptions {
@@ -904,19 +875,6 @@ mod tests {
             panic!("{view:?}");
         };
         assert!(!state.shown.display.shows(Layer::Legend));
-    }
-
-    #[test]
-    fn an_attitude_keeps_the_airframe_it_is_given() {
-        let (read, view) = round_trip(Kind::Attitude, json!({ "airframe": "octoQuad" })).unwrap();
-        assert_eq!(view, Options::Attitude(Some(Frame::OctoQuad)));
-        assert_eq!(read, json!({ "airframe": "octoQuad" }));
-        // null is the log's again
-        let (read, view) = round_trip(Kind::Attitude, json!({ "airframe": null })).unwrap();
-        assert_eq!(view, Options::Attitude(None));
-        assert_eq!(read, json!({}));
-        assert!(round_trip(Kind::Attitude, json!({ "airframe": "tricopter" })).is_err());
-        assert!(round_trip(Kind::Attitude, json!({ "frame": "hexa" })).is_err());
     }
 
     #[test]
