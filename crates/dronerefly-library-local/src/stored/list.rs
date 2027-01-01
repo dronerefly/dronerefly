@@ -66,10 +66,12 @@ impl Condition {
                     GROUP BY flight HAVING count(*) = {count})"
             ));
         }
-        if !query.aircraft.is_empty() {
+        if !query.aircraft.is_empty() || !query.models.is_empty() {
             let serials = c.bind(list(&query.aircraft));
+            let models = c.bind(list(&query.models));
             c.and(&format!(
-                "r.serial IN (SELECT value FROM json_each({serials}))"
+                "(r.serial IN (SELECT value FROM json_each({serials}))
+                  OR r.serial IS NULL AND r.model IN (SELECT value FROM json_each({models})))"
             ));
         }
         if !query.batteries.is_empty() {

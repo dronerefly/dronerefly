@@ -439,17 +439,19 @@ impl Held {
                 serial: serial.to_owned(),
                 name: None,
                 model: None,
+                log_name: None,
                 flights: 0,
             })
         }
-        let mut flights: Vec<&FlightRow> = self.shown().map(|flight| &flight.row).collect();
-        // The model is the one its last flight tells
-        flights.sort_by_key(|row| row.start);
-        for row in flights {
+        let mut flights: Vec<&HeldFlight> = self.shown().collect();
+        // The model and the name are those its last flight tells
+        flights.sort_by_key(|flight| flight.row.start);
+        for HeldFlight { row, detail, .. } in flights {
             if let Some(serial) = &row.aircraft.serial {
                 let aircraft = one(&mut all, EquipmentKind::Aircraft, serial);
                 aircraft.flights += 1;
                 aircraft.model.clone_from(&row.aircraft.model);
+                aircraft.log_name = detail.meta.aircraft.given_name().map(str::to_owned);
             }
             for serial in serials(row) {
                 one(&mut all, EquipmentKind::Battery, serial).flights += 1;
@@ -546,7 +548,14 @@ impl HeldFlight {
     /// Writes again what is searched of it, after any change
     fn write_text(&mut self) {
         let row = &self.row;
-        let texts = [&row.name, &row.notes, &row.place, &row.aircraft.model];
+        let aircraft = &self.detail.meta.aircraft.name;
+        let texts = [
+            &row.name,
+            &row.notes,
+            &row.place,
+            &row.aircraft.model,
+            aircraft,
+        ];
         let texts = texts.into_iter().flatten().chain(&row.tags);
         let files = self.files.iter().filter_map(|(_, file)| stem(&file.name));
         let texts: Vec<&str> = texts.map(String::as_str).chain(files).collect();

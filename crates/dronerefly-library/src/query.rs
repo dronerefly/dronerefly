@@ -13,6 +13,8 @@ pub struct Query {
     pub tags: Vec<String>,
     /// Any of them, by serial
     pub aircraft: Vec<String>,
+    /// Or any of them, by model, for the flights that tell no serial
+    pub models: Vec<String>,
     /// Any of them, by serial
     pub batteries: Vec<String>,
     /// Any of them, as `#rrggbb`

@@ -110,6 +110,8 @@ pub enum Facet {
     Tag,
     /// By serial
     Aircraft,
+    /// The aircraft whose flights tell no serial
+    Model,
     /// By serial
     Battery,
     /// As `#rrggbb`
@@ -123,6 +125,7 @@ pub struct Filters {
     pub period: Period,
     pub tags: Vec<String>,
     pub aircraft: Vec<String>,
+    pub models: Vec<String>,
     pub batteries: Vec<String>,
     pub colors: Vec<String>,
     pub people: Vec<String>,
@@ -168,6 +171,7 @@ impl Filters {
         match facet {
             Facet::Tag => &self.tags,
             Facet::Aircraft => &self.aircraft,
+            Facet::Model => &self.models,
             Facet::Battery => &self.batteries,
             Facet::Color => &self.colors,
             Facet::Person => &self.people,
@@ -177,7 +181,14 @@ impl Filters {
     /// Without those of one kind: what the others leave to choose from
     pub fn without(&self, facet: Facet) -> Filters {
         let mut filters = self.clone();
-        filters.of_mut(facet).clear();
+        match facet {
+            // All are aircraft
+            Facet::Aircraft | Facet::Model => {
+                filters.aircraft.clear();
+                filters.models.clear();
+            }
+            _ => filters.of_mut(facet).clear(),
+        }
         filters
     }
 
@@ -185,6 +196,7 @@ impl Filters {
         match facet {
             Facet::Tag => &mut self.tags,
             Facet::Aircraft => &mut self.aircraft,
+            Facet::Model => &mut self.models,
             Facet::Battery => &mut self.batteries,
             Facet::Color => &mut self.colors,
             Facet::Person => &mut self.people,
@@ -215,6 +227,7 @@ impl Filters {
         let facets = [
             &self.tags,
             &self.aircraft,
+            &self.models,
             &self.batteries,
             &self.colors,
             &self.people,
@@ -229,6 +242,7 @@ impl Filters {
             text,
             tags: self.tags.clone(),
             aircraft: self.aircraft.clone(),
+            models: self.models.clone(),
             batteries: self.batteries.clone(),
             colors: self.colors.clone(),
             people: self.people.clone(),
@@ -273,6 +287,11 @@ impl Counts {
                 tag.map_or(0, |(_, flights)| *flights)
             }
             Facet::Aircraft => equipment(&self.aircraft),
+            Facet::Model => {
+                let mut unnumbered = self.aircraft.iter().filter(|one| one.serial.is_none());
+                let one = unnumbered.find(|one| one.model.as_deref() == Some(value));
+                one.map_or(0, |one| one.total.flights as usize)
+            }
             Facet::Battery => equipment(&self.batteries),
             Facet::Person => {
                 let person = self.people.iter().find(|(name, _)| name == value);
@@ -344,7 +363,7 @@ pub fn sorts(shelf: &Rc<Shelf>) -> View {
 /// What a value of a filter is called
 fn name_of(shelf: &Shelf, facet: Facet, value: &str) -> String {
     let kind = match facet {
-        Facet::Tag | Facet::Person => return value.to_owned(),
+        Facet::Tag | Facet::Person | Facet::Model => return value.to_owned(),
         Facet::Color => {
             let known = COLORS.iter().find(|(color, _)| written(*color) == value);
             return known.map_or(value, |(_, name)| name).to_owned();
@@ -353,8 +372,10 @@ fn name_of(shelf: &Shelf, facet: Facet, value: &str) -> String {
         Facet::Battery => EquipmentKind::Battery,
     };
     let hidden = settings().hide_serials.get();
-    let all = &shelf.equipment;
-    let name = all.with(|all| called(all, kind, Some(value), None, hidden));
+    let name = shelf.equipment.with(|all| {
+        let models = shelf.models;
+        models.with(|models| called(all, models, kind, Some(value), None, hidden))
+    });
     name.unwrap_or_else(|| value.to_owned())
 }
 
@@ -371,11 +392,10 @@ fn turn(shelf: &Rc<Shelf>, facet: Facet, value: &str) {
 /// Lists the flights of this one alone among its kind, or of all again
 pub fn only(shelf: &Rc<Shelf>, facet: Facet, value: &str) {
     let now = shelf.filters.get_untracked();
-    let mut filters = now.without(facet);
-    if now.of(facet).as_slice() != [value] {
-        filters.turn(facet, value);
-    }
-    shelf.filter(filters);
+    let all = now.without(facet);
+    let mut alone = all.clone();
+    alone.turn(facet, value);
+    shelf.filter(if now == alone { all } else { alone });
 }
 
 /// Lists the flights that lack something alone, or the others too again
@@ -710,8 +730,14 @@ fn facets(shelf: &Rc<Shelf>) -> AnyElement {
         // One's own flights only aren't told apart
         Some(names).filter(|names: &Vec<String>| names.len() > 1)
     });
+    let models = shelf.models;
+    let models = computed(move || models.get());
     let shelf = shelf.clone();
     dynamic(move || {
+        let of = |facet, values: Vec<String>| {
+            let values = values.into_iter();
+            values.map(|value| (facet, value)).collect::<Vec<_>>()
+        };
         let tags = tags.with(|tags| tags.iter().map(|one| one.tag.clone()).collect());
         let serials = |kind| {
             equipment.with(|all| {
@@ -719,50 +745,51 @@ fn facets(shelf: &Rc<Shelf>) -> AnyElement {
                 some.map(|one| one.serial.clone()).collect::<Vec<_>>()
             })
         };
-        let aircraft = serials(EquipmentKind::Aircraft);
+        let mut aircraft = of(Facet::Aircraft, serials(EquipmentKind::Aircraft));
+        aircraft.extend(of(Facet::Model, models.get().to_vec()));
+        let batteries = of(Facet::Battery, serials(EquipmentKind::Battery));
+        let people = of(Facet::Person, people.get().unwrap_or_default());
         let kinds = [
-            ("Tags", Facet::Tag, tags),
-            ("Aircraft", Facet::Aircraft, aircraft),
-            ("Batteries", Facet::Battery, serials(EquipmentKind::Battery)),
-            ("Added by", Facet::Person, people.get().unwrap_or_default()),
+            ("Tags", of(Facet::Tag, tags)),
+            ("Aircraft", aircraft),
+            ("Batteries", batteries),
+            ("Added by", people),
         ];
-        let there = kinds
-            .into_iter()
-            .filter(|(_, _, values)| !values.is_empty());
-        view().children(there.map(|(name, facet, values)| kind(&shelf, name, facet, values)))
+        view().children(kinds.into_iter().filter_map(|(name, values)| {
+            let (facet, _) = *values.first()?;
+            Some(kind(&shelf, name, facet, values))
+        }))
     })
 }
 
-fn kind(shelf: &Rc<Shelf>, name: &'static str, facet: Facet, values: Vec<String>) -> View {
+fn kind(shelf: &Rc<Shelf>, name: &'static str, facet: Facet, values: Vec<(Facet, String)>) -> View {
     let heading = heading(shelf, name, facet);
     if untracked(is_phone) {
         let values = values.into_iter();
         return view()
             .child(heading)
-            .children(values.map(|value| choice(shelf, facet, value)));
+            .children(values.map(|(facet, value)| choice(shelf, facet, value)));
     }
     let (filters, counts) = (shelf.filters, shelf.counts);
-    let is_there = move |value: &str| {
+    let is_there = move |facet: Facet, value: &str| {
         counts.with(|counts| counts.of(facet, value) > 0)
             || filters.with(|filters| filters.of(facet).iter().any(|one| one == value))
     };
     let all = values.clone();
-    let values = values.into_iter().map(|value| {
+    let values = values.into_iter().map(|(facet, value)| {
         let of = value.clone();
-        offered(choice(shelf, facet, value), move || is_there(&of))
+        offered(choice(shelf, facet, value), move || is_there(facet, &of))
     });
+    let has_some = move || all.iter().any(|(facet, value)| is_there(*facet, value));
     view()
         .child(heading)
         .children(values.collect::<Vec<_>>())
-        .style_when(
-            move || !all.iter().any(|value| is_there(value)),
-            |s| s.hidden(),
-        )
+        .style_when(move || !has_some(), |s| s.hidden())
 }
 
 fn heading(shelf: &Rc<Shelf>, name: &'static str, facet: Facet) -> View {
     let (filters, shelf) = (shelf.filters, shelf.clone());
-    let none = move || filters.with(|filters| filters.of(facet).is_empty());
+    let none = move || filters.with(|filters| filters.without(facet) == *filters);
     view()
         .flex_row()
         .items_center()
@@ -854,6 +881,7 @@ pub fn chips(shelf: &Rc<Shelf>) -> AnyElement {
             Facet::Color,
             Facet::Tag,
             Facet::Aircraft,
+            Facet::Model,
             Facet::Battery,
             Facet::Person,
         ] {

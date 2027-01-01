@@ -94,6 +94,8 @@ pub struct Shelf {
     /// The aircraft and the batteries of the flights
     pub equipment: Signal<Rc<Vec<Equipment>>>,
     has_equipment: Signal<bool>,
+    /// The models of the aircraft whose flights tell no serial
+    pub models: Signal<Rc<Vec<String>>>,
     /// Those who added the flights, where several do
     pub people: Signal<Rc<Vec<PersonCount>>>,
     /// What the library last said of itself
@@ -293,6 +295,7 @@ impl Shelf {
             has_dates: signal(false),
             equipment: signal(Rc::default()),
             has_equipment: signal(false),
+            models: signal(Rc::default()),
             people: signal(Rc::default()),
             info: RefCell::default(),
             away: signal(None),
@@ -363,6 +366,7 @@ impl Shelf {
             self.has_dates.set(false);
             self.equipment.set(Rc::default());
             self.has_equipment.set(false);
+            self.models.set(Rc::default());
             self.people.set(Rc::default());
             self.away.set(None);
             self.unanswered.set(false);
@@ -727,6 +731,10 @@ impl Shelf {
             self.has_dates.set(info.has.dates);
             self.equipment.set(Rc::new(looked.equipment));
             self.has_equipment.set(info.has.equipment);
+            let models = looked.stats.aircraft.iter();
+            let models = models.filter(|one| one.serial.is_none());
+            let models = models.filter_map(|one| one.model.clone()).collect();
+            self.models.set(Rc::new(models));
             self.people.set(Rc::new(looked.people));
             self.counts.set(Rc::new(looked.counts));
             self.stats.set(Rc::new(looked.stats));

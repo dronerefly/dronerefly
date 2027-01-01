@@ -258,7 +258,9 @@ pub(super) fn write_text(db: &Connection, key: i64) -> Result<()> {
         "UPDATE readings SET text = (
              SELECT fold(concat_ws(char(10), f.name, f.notes,
                  (SELECT group_concat(tag, char(10)) FROM tags WHERE flight = f.key),
-                 readings.place, readings.model))
+                 readings.place, readings.model,
+                 (SELECT json_extract(detail, '$.meta.aircraft.name') FROM details
+                     WHERE flight = f.key)))
              FROM flights f WHERE f.key = readings.flight)
          WHERE flight = ?1",
     )

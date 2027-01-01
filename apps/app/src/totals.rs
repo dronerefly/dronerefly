@@ -220,7 +220,7 @@ fn row(
     typing: Signal<Option<String>>,
     (columns, width): (&Columns, Signal<f32>),
 ) -> AnyElement {
-    let equipment = tabs.shelf.equipment;
+    let (equipment, models) = (tabs.shelf.equipment, tabs.shelf.models);
     let hidden = settings().hide_serials;
     let second = match kind {
         EquipmentKind::Aircraft => text(one.model.clone().unwrap_or_default()),
@@ -230,7 +230,9 @@ fn row(
                 let name = on.as_ref().and_then(|(serial, model)| {
                     let kind = EquipmentKind::Aircraft;
                     let (serial, model) = (serial.as_deref(), model.as_deref());
-                    equipment.with(|all| called(all, kind, serial, model, hidden.get()))
+                    equipment.with(|all| {
+                        models.with(|models| called(all, models, kind, serial, model, hidden.get()))
+                    })
                 });
                 SharedString::from(name.unwrap_or_default())
             })
@@ -275,26 +277,26 @@ fn row(
     let line = across(table_row().children(cells.collect::<Vec<_>>()))
         .h(px(34.0))
         .hover(|s| s.bg(look::hover()));
-    let Some(serial) = one.serial.clone() else {
+    let Some((facet, value)) = filtered_by(kind, one) else {
         return line.into_element();
     };
+    let serial = one.serial.clone();
     let shelf = tabs.shelf.clone();
     menu_on(
         view().child(line),
         signal(false),
         |_| true,
         move || {
-            let (of, listed) = (shelf.clone(), serial.clone());
+            let (of, listed) = (shelf.clone(), value.clone());
             let mut rows = vec![Row::act(
                 icons::FILTER,
                 "Show only these flights",
                 "",
                 move || {
-                    only(&of, facet(kind), &listed);
+                    only(&of, facet, &listed);
                 },
             )];
-            if shelf.names() {
-                let serial = serial.clone();
+            if let Some(serial) = serial.clone().filter(|_| shelf.names()) {
                 rows.push(Row::act(icons::PENCIL, "Rename", "", move || {
                     typing.set(Some(serial.clone()));
                 }));
@@ -305,10 +307,15 @@ fn row(
     .into_element()
 }
 
-fn facet(kind: EquipmentKind) -> Facet {
+/// What lists its flights: its serial, or the model of an aircraft without one
+fn filtered_by(kind: EquipmentKind, one: &Flown) -> Option<(Facet, String)> {
+    let serial = one.serial.clone();
     match kind {
-        EquipmentKind::Aircraft => Facet::Aircraft,
-        EquipmentKind::Battery => Facet::Battery,
+        EquipmentKind::Battery => Some((Facet::Battery, serial?)),
+        EquipmentKind::Aircraft => {
+            let by_serial = serial.map(|serial| (Facet::Aircraft, serial));
+            by_serial.or_else(|| Some((Facet::Model, one.model.clone()?)))
+        }
     }
 }
 
@@ -319,17 +326,37 @@ fn named(
     one: &Flown,
     typing: Signal<Option<String>>,
 ) -> View {
-    let equipment = tabs.shelf.equipment;
+    let (equipment, models) = (tabs.shelf.equipment, tabs.shelf.models);
     let hidden = settings().hide_serials;
     let (serial, model) = (one.serial.clone(), one.model.clone());
     let name = computed(move || {
         let (serial, model) = (serial.as_deref(), model.as_deref());
-        let name = equipment.with(|all| called(all, kind, serial, model, hidden.get()));
+        let name = equipment.with(|all| {
+            models.with(|models| called(all, models, kind, serial, model, hidden.get()))
+        });
         name.unwrap_or("Unknown aircraft".to_owned())
     });
     let shown = move || text(move || SharedString::from(name.get())).number_of_lines(1u32);
-    let Some(serial) = one.serial.clone() else {
+    let Some((facet, value)) = filtered_by(kind, one) else {
         return view().child(shown());
+    };
+    let shelf = tabs.shelf.clone();
+    let pressed = move || {
+        let (shelf, value) = (shelf.clone(), value.clone());
+        view()
+            .flex_shrink_1()
+            .min_w(px(0.0))
+            .ml(px(-6.0))
+            .px(px(6.0))
+            .py(px(2.0))
+            .rounded(px(RADIUS))
+            .hover(|s| s.bg(look::on()))
+            .on_click(move || only(&shelf, facet, &value))
+            .child(shown())
+    };
+    let Some(serial) = one.serial.clone() else {
+        // As wide as its name
+        return view().flex_row().child(pressed());
     };
     let of = serial.clone();
     let is_typed = computed(move || typing.with(|typing| typing.as_ref() == Some(&of)));
@@ -364,8 +391,7 @@ fn named(
                 .h(px(24.0))
                 .into_element();
         }
-        let shelf = tabs.shelf.clone();
-        let (renamed, listed) = (serial.clone(), serial);
+        let renamed = serial;
         let may = tabs.shelf.names();
         let rename = may.then(|| {
             view()
@@ -383,18 +409,7 @@ fn named(
             .flex_row()
             .items_center()
             .gap(px(2.0))
-            .child(
-                view()
-                    .flex_shrink_1()
-                    .min_w(px(0.0))
-                    .ml(px(-6.0))
-                    .px(px(6.0))
-                    .py(px(2.0))
-                    .rounded(px(RADIUS))
-                    .hover(|s| s.bg(look::on()))
-                    .on_click(move || only(&shelf, facet(kind), &listed))
-                    .child(shown()),
-            )
+            .child(pressed())
             .children(rename)
             .into_element()
     }))

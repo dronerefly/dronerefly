@@ -1752,6 +1752,9 @@ pub mod tests {
         app.wait_for("id:filters >> text:2 flights").unwrap();
         // None has any
         assert!(!app.shows("id:filters >> text:Tags"));
+        for kind in ["Aircraft", "Batteries"] {
+            app.wait_for(&format!("id:filters >> text:{kind}")).unwrap();
+        }
         // The flights are worked on meanwhile
         app.press("id:list >> label:v11_mavic2").unwrap();
         app.wait_for("label:Play").unwrap();
@@ -1767,6 +1770,23 @@ pub mod tests {
         app.wait_for("id:filters").unwrap();
         app.press_key("escape").unwrap();
         app.wait_for_gone("id:filters", WAIT).unwrap();
+    }
+
+    #[test]
+    fn aircraft_are_filtered_by_the_name_in_their_log_or_by_model() {
+        let mut app = start(None);
+        add(&mut app, &["v11_spark.txt", "v8_mavic2enterprise.txt"]);
+        app.wait_for("2 flights added").unwrap();
+        app.press("label:Filter").unwrap();
+        app.press("id:filters >> label:Mavic 2 Enterprise").unwrap();
+        listed(&mut app, &["v8_mavic2enterprise"]);
+        // The other one of the same kind is added to it
+        app.press("id:filters >> label:Profesor").unwrap();
+        listed(&mut app, &["v11_spark", "v8_mavic2enterprise"]);
+        app.press("id:filters >> label:Mavic 2 Enterprise").unwrap();
+        listed(&mut app, &["v11_spark"]);
+        app.press("id:filters >> label:Clear").unwrap();
+        listed(&mut app, &["v11_spark", "v8_mavic2enterprise"]);
     }
 
     #[test]

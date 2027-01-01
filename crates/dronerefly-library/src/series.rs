@@ -38,6 +38,7 @@ macro_rules! library_series {
             the_map_shows_the_flights_that_fit,
             the_trash_keeps_all_until_it_is_emptied,
             equipment_has_a_name_for_all_its_flights,
+            an_aircraft_without_a_serial_is_found_by_its_model,
             the_revision_goes_up_at_each_change,
         );
     };
@@ -328,7 +329,7 @@ pub async fn flights_are_searched(library: &dyn Library) {
         "ete",
         "100%",
         "sun_shine",
-        "  roof  pro",
+        "  roof  mavic",
     ] {
         assert_eq!(found(text(words)).await, [mavic.id.as_str()], "{words}");
     }
@@ -352,6 +353,19 @@ pub async fn flights_are_searched(library: &dyn Library) {
         ..Query::default()
     };
     assert_eq!(found(aircraft).await, [mavic.id.as_str()]);
+    // By its model only when its log tells no serial
+    let model = mavic.aircraft.model.clone().unwrap();
+    let by_model = Query {
+        models: vec![model.clone()],
+        ..Query::default()
+    };
+    assert!(found(by_model).await.is_empty());
+    let either = Query {
+        aircraft: mavic.aircraft.serial.clone().into_iter().collect(),
+        models: vec![model],
+        ..Query::default()
+    };
+    assert_eq!(found(either).await, [mavic.id.as_str()]);
 
     // From its start on, and until just before the end
     let between = |from: &FlightRow, to: &FlightRow| Query {
@@ -900,6 +914,7 @@ pub async fn equipment_has_a_name_for_all_its_flights(library: &dyn Library) {
         serial: serial.into(),
         name: Some("Bébé".into()),
         model: mavic.aircraft.model.clone(),
+        log_name: Some("DF019".into()),
         flights: 1,
     };
     let aircraft = async || {
@@ -911,6 +926,9 @@ pub async fn equipment_has_a_name_for_all_its_flights(library: &dyn Library) {
     let there = aircraft().await;
     assert!(there.contains(&named) && there.len() == 2);
     assert!(there.iter().any(|one| one.name.is_none()));
+    // By the name its log gives it too
+    let found = search(library, &text("df019")).await;
+    assert_eq!(ids(&found), [mavic.id.as_str()]);
     let found = search(library, &text("bebe pro")).await;
     assert_eq!(ids(&found), [mavic.id.as_str()]);
 
@@ -932,6 +950,21 @@ pub async fn equipment_has_a_name_for_all_its_flights(library: &dyn Library) {
     let there = aircraft().await;
     assert!(there.len() == 2 && there.iter().all(|one| one.name.is_none()));
     assert!(search(library, &text("bebe")).await.is_empty());
+}
+
+pub async fn an_aircraft_without_a_serial_is_found_by_its_model(library: &dyn Library) {
+    add(library, MAVIC).await;
+    let unnumbered = add(library, "v8_mavic2enterprise.txt").await;
+    let model = unnumbered.aircraft.model.clone().unwrap();
+    assert_eq!(unnumbered.aircraft.serial, None);
+    let of_it = Query {
+        models: vec![model.clone()],
+        ..Query::default()
+    };
+    assert_eq!(ids(&search(library, &of_it).await), [unnumbered.id]);
+    let stats = library.stats(&of_it).await.unwrap();
+    assert_eq!(stats.aircraft.len(), 1);
+    assert_eq!(stats.aircraft[0].model, Some(model));
 }
 
 pub async fn the_revision_goes_up_at_each_change(library: &dyn Library) {

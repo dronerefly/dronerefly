@@ -103,6 +103,10 @@ pub struct Equipment {
     /// Of an aircraft: the one its last flight tells
     #[serde(default)]
     pub model: Option<String>,
+    /// Of an aircraft: the name its owner gave it in the app that flies it, as the log of its last
+    /// flight tells it
+    #[serde(default)]
+    pub log_name: Option<String>,
     /// Those of the trash left out
     #[serde(default)]
     pub flights: u64,

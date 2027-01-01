@@ -282,7 +282,7 @@ mod tests {
         app.wait_for_gone("label:Date added", WAIT).unwrap();
         app.press("label:Filter").unwrap();
         app.wait_for("label:Without date").unwrap();
-        app.press("label:Spark").unwrap();
+        app.press("label:Profesor").unwrap();
         app.press("label:Show flights").unwrap();
         app.wait_for_gone("label:Without date", WAIT).unwrap();
         app.wait_for_gone("id:list >> label:v8_mavicpro", WAIT)

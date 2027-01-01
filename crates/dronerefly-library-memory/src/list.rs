@@ -48,8 +48,12 @@ impl Filter<'_> {
         };
         self.words.iter().all(has)
             && self.tags.iter().all(|tag| row.tags.contains(tag))
-            && (query.aircraft.is_empty()
-                || aircraft.is_some_and(|serial| any(&query.aircraft, serial)))
+            && (query.aircraft.is_empty() && query.models.is_empty()
+                || match aircraft {
+                    Some(serial) => any(&query.aircraft, serial),
+                    None => (row.aircraft.model.as_ref())
+                        .is_some_and(|model| query.models.contains(model)),
+                })
             && (query.batteries.is_empty()
                 || batteries.iter().any(|serial| any(&query.batteries, serial)))
             && (query.colors.is_empty()

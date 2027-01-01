@@ -288,7 +288,7 @@ fn sections(flight: &Flight, units: Units, hide_serials: bool) -> Vec<Section> {
         |devices: &[Device]| all(devices.iter().filter_map(|d| serial(&d.serial)).collect());
     let remote = meta.remote.as_ref();
     let aircraft_rows = [
-        ("Name", meta.aircraft.name.clone()),
+        ("Name", meta.aircraft.given_name().map(str::to_owned)),
         ("Model", meta.aircraft.model.clone()),
         ("Shape", meta.aircraft.airframe.map(|a| a.name().to_owned())),
         ("Serial", serial(&meta.aircraft.serial)),

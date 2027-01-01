@@ -121,6 +121,32 @@ pub struct Aircraft {
     pub airframe: Option<Airframe>,
 }
 
+impl Aircraft {
+    /// Its name when the user chose it: until then, some apps call it by the account and the model,
+    /// as "someone-Mavic Air"
+    pub fn given_name(&self) -> Option<&str> {
+        let plain = |text: &str| -> String {
+            let text = text.chars().filter(|one| one.is_alphanumeric());
+            text.flat_map(char::to_lowercase).collect()
+        };
+        let name = self.name.as_deref().map(str::trim);
+        let name = name.filter(|name| !name.is_empty())?;
+        let Some(model) = self.model.as_deref().map(plain) else {
+            return Some(name);
+        };
+        let maker = self.manufacturer.as_deref().map(plain).unwrap_or_default();
+        let is_model = |text: &str| {
+            let text = plain(text);
+            text == model || text.strip_prefix(&maker) == Some(&model)
+        };
+        let is_made_up = is_model(name)
+            || name
+                .match_indices('-')
+                .any(|(at, _)| is_model(&name[at + 1..]));
+        (!is_made_up).then_some(name)
+    }
+}
+
 /// A remote controller, a camera or a gimbal
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -315,6 +341,32 @@ impl Filter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_made_of_the_model_was_not_chosen() {
+        let named = |name: &str| {
+            let aircraft = Aircraft {
+                name: Some(name.to_owned()),
+                manufacturer: Some("DJI".to_owned()),
+                model: Some("Mavic 2".to_owned()),
+                ..Aircraft::default()
+            };
+            aircraft.given_name().map(str::to_owned)
+        };
+        for made_up in [
+            "",
+            " ",
+            "Mavic 2",
+            "DJI Mavic 2",
+            "someone...-Mavic2",
+            "a-b-Mavic 2",
+        ] {
+            assert_eq!(named(made_up), None, "{made_up}");
+        }
+        for chosen in ["Red Cat", "X-ray", "My Mavic 2", "DF-02"] {
+            assert_eq!(named(chosen).as_deref(), Some(chosen));
+        }
+    }
 
     #[test]
     fn dates_are_told_in_the_local_time_and_its_zone() {

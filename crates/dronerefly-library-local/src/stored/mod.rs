@@ -11,7 +11,7 @@ use jiff::Timestamp;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, TransactionBehavior};
 
-use dronerefly_library::making::{fold, stem};
+use dronerefly_library::making::{fold, stem, Detail};
 use dronerefly_library::{
     Added, Edit, Equipment, EquipmentKind, Features, FlightDetail, FlightPage, FlightState, Form,
     Library, LibraryError, LibraryInfo, MapFlights, MapView, NewFlight, Page, PersonCount, Query,
@@ -347,23 +347,26 @@ impl StoredLibrary {
         let db = self.db();
         rows(
             &db,
-            // One aggregate max: the model is that of the row that has it
+            // One aggregate max: the model and the flight are those of the row that has it
             "WITH shown AS (
                  SELECT f.key, r.serial, r.model, r.start FROM flights f
                  JOIN readings r ON r.flight = f.key
                  WHERE f.deleted_at IS NULL AND r.same_as IS NULL
              ), used AS (
-                 SELECT 'aircraft' AS kind, serial, model, count(*) AS flights,
+                 SELECT 'aircraft' AS kind, serial, model, key AS last, count(*) AS flights,
                      max(coalesce(start, 0)) FROM shown WHERE serial IS NOT NULL GROUP BY serial
                  UNION ALL
-                 SELECT 'battery', b.serial, NULL, count(DISTINCT b.flight), 0 FROM batteries b
+                 SELECT 'battery', b.serial, NULL, NULL, count(DISTINCT b.flight), 0 FROM batteries b
                  JOIN shown s ON s.key = b.flight WHERE b.serial IS NOT NULL GROUP BY b.serial
              )
-             SELECT kind, serial, e.name, u.model, coalesce(u.flights, 0)
+             SELECT kind, serial, e.name, u.model, coalesce(u.flights, 0),
+                 (SELECT detail FROM details WHERE flight = u.last)
              FROM used u FULL JOIN equipment e USING (kind, serial) ORDER BY kind, serial",
             [],
             |row| {
                 let kind: String = row.get(0)?;
+                let told: Option<String> = row.get(5)?;
+                let told: Option<Detail> = told.and_then(|told| serde_json::from_str(&told).ok());
                 Ok(Equipment {
                     kind: match kind.as_str() {
                         "battery" => EquipmentKind::Battery,
@@ -372,6 +375,7 @@ impl StoredLibrary {
                     serial: row.get(1)?,
                     name: row.get(2)?,
                     model: row.get(3)?,
+                    log_name: told.and_then(|told| told.meta.aircraft.given_name().map(str::to_owned)),
                     flights: row.get::<_, i64>(4)?.max(0) as u64,
                 })
             },
