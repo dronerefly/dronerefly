@@ -318,3 +318,33 @@ fn a_flight_read_elsewhere_is_the_same_as_one_read_here() {
     let answers = |library| answers(library, &Query::default());
     assert_eq!(answers(&elsewhere), answers(&here));
 }
+
+#[test]
+fn what_is_taken_off_is_put_back_as_it_was() {
+    let library = library().with_limits(Limits {
+        flights: 2,
+        bytes: u64::MAX,
+    });
+    let add = |name| block_on(library.add(log(name))).unwrap().row().id.clone();
+    let ids = ["v11_spark.txt", "v11_mavic2.txt"].map(add);
+    block_on(library.edit(&ids[..1], &name("Mine"))).unwrap();
+    let before = shown(&library);
+    let taken = Taken::default();
+    library.take(&ids, &taken).unwrap();
+    assert!(shown(&library).is_empty());
+    library.put_back(&taken).unwrap();
+    assert_eq!(shown(&library), before);
+    let back = block_on(library.detail(&ids[0])).unwrap().row;
+    assert_eq!(back.name.as_deref(), Some("Mine"));
+    assert!(block_on(library.content(&ids[0], Form::Log)).is_ok());
+
+    // Another took the room
+    library.take(&ids[..1], &taken).unwrap();
+    add("v8_phantom3.txt");
+    assert_eq!(library.put_back(&taken), Err(LibraryError::Full));
+    // Added again meanwhile, it stays as it is
+    library.take(&ids[1..], &Taken::default()).unwrap();
+    add("v11_spark.txt");
+    library.put_back(&taken).unwrap();
+    assert_eq!(block_on(library.detail(&ids[0])).unwrap().row.name, None);
+}

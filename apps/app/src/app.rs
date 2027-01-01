@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dronerefly_library::{Edit, Fields, FlightRow, FlightState};
+use dronerefly_library_memory::Taken;
 use dronerefly_model::Flight;
 use dronerefly_session::Direction;
 use nsh_core::FadingEdge;
@@ -24,7 +25,7 @@ use crate::current::Current;
 use crate::export::{self, Exporting};
 use crate::flight::{Opened, Say, flight};
 use crate::flights::{Entry, waiting};
-use crate::held::{NO_KEYS, sentence, told};
+use crate::held::{Held, NO_KEYS, sentence, told};
 use crate::icons::{self, icon, logo};
 use crate::info::{color_of, dot, written};
 use crate::libraries::{self, Libraries};
@@ -333,7 +334,11 @@ impl Tabs {
     /// Takes flights off the library, to its trash when it has one
     pub fn remove(self: &Rc<Self>, entries: &[Rc<Entry>]) {
         let (tabs, of) = (self.clone(), entries.to_vec());
-        self.shelf.change(entries, Change::Remove, move |removed| {
+        let in_memory = |entry: &Rc<Entry>| matches!(entry.home, Some(Held::Memory(_)));
+        let taken = entries.first().filter(|entry| in_memory(entry));
+        let taken = taken.map(|_| Taken::default());
+        let remove = taken.clone().map_or(Change::Remove, Change::Take);
+        self.shelf.change(entries, remove, move |removed| {
             if let Err(why) = removed {
                 return tabs.opening.fail(why);
             }
@@ -342,26 +347,32 @@ impl Tabs {
                 tabs.close(entry.id);
             }
             #[cfg(target_arch = "wasm32")]
-            {
+            let links = {
                 let ids: Vec<&str> = of.iter().map(|entry| &*entry.row.id).collect();
-                crate::links::forget(&tabs, &ids);
-            }
+                crate::links::forget(&tabs, &ids)
+            };
             let what = match of.as_slice() {
                 [entry] => entry.title.to_string(),
                 of => count(of.len()),
             };
-            match tabs.shelf.has_trash.get_untracked() {
-                true => {
-                    let back = tabs.clone();
-                    let undo = Rc::new(move || back.change(&of, Change::Restore));
-                    let says = Says::from(("Moved to trash", what)).tone(Tone::Gone);
-                    tabs.opening.say(says, More::Act("Undo", undo));
-                }
-                false => {
-                    let says = Says::from(("Removed", what)).tone(Tone::Gone);
-                    tabs.opening.say(says, More::Nothing);
-                }
-            }
+            let (said, back) = match (taken, tabs.shelf.has_trash.get_untracked()) {
+                (Some(taken), _) => ("Removed", Some(Change::PutBack(taken))),
+                (None, true) => ("Moved to trash", Some(Change::Restore)),
+                (None, false) => ("Removed", None),
+            };
+            let undo = back.map(|back| {
+                let tabs = tabs.clone();
+                More::Act(
+                    "Undo",
+                    Rc::new(move || {
+                        tabs.change(&of, back.clone());
+                        #[cfg(target_arch = "wasm32")]
+                        crate::links::keep_again(&tabs, &links);
+                    }),
+                )
+            });
+            let says = Says::from((said, what)).tone(Tone::Gone);
+            tabs.opening.say(says, undo.unwrap_or(More::Nothing));
         });
     }
 
@@ -1724,6 +1735,26 @@ pub mod tests {
         app.press("id:filters >> label:Clear all").unwrap();
         app.wait_for("id:list >> label:Humacao, PR").unwrap();
         app.wait_for_gone("id:chips", WAIT).unwrap();
+    }
+
+    #[test]
+    fn a_flight_removed_from_the_session_is_put_back_as_it_was() {
+        let mut app = start(None);
+        add(&mut app, &["v8_phantom3.txt", "v11_mavic2.txt"]);
+        app.wait_for("2 flights added").unwrap();
+        app.wait_for("id:list >> label:v11_mavic2").unwrap();
+        app.right_click("id:list >> label:v11_mavic2").unwrap();
+        app.press("label:Red").unwrap();
+        app.right_click("id:list >> label:v11_mavic2").unwrap();
+        app.press("label:Remove").unwrap();
+        app.wait_for("Removed").unwrap();
+        app.wait_for_gone("id:list >> label:v11_mavic2", WAIT)
+            .unwrap();
+        app.press("label:Undo").unwrap();
+        app.wait_for("id:list >> label:v11_mavic2").unwrap();
+        app.press("label:Filter").unwrap();
+        app.press("id:filters >> label:Red").unwrap();
+        listed(&mut app, &["v11_mavic2"]);
     }
 
     #[test]

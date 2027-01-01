@@ -15,6 +15,7 @@ use dronerefly_library::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use dronerefly_library_local::LocalLibrary;
+use dronerefly_library_memory::Taken;
 use dronerefly_library_remote::Away;
 use nsh_core::prelude::*;
 
@@ -879,6 +880,10 @@ impl Shelf {
                 Ok(library) => library,
                 Err(error) => return done(Err(told(&error))),
             };
+            let memory = match &held {
+                Held::Memory(memory) => Some(memory.clone()),
+                _ => None,
+            };
             let mine = match &change {
                 Change::Edit(edit) => edit.set.notes.clone(),
                 _ => None,
@@ -895,6 +900,14 @@ impl Shelf {
                         return Ok(rows);
                     }
                     Change::Remove => library.delete(&ids).await?,
+                    Change::Take(taken) => {
+                        let memory = memory.ok_or(LibraryError::Unsupported)?;
+                        memory.take(&ids, &taken)?;
+                    }
+                    Change::PutBack(taken) => {
+                        let memory = memory.ok_or(LibraryError::Unsupported)?;
+                        memory.put_back(&taken)?;
+                    }
                     Change::Restore => library.restore(&ids).await?,
                     Change::Erase => library.purge(&ids).await?,
                 }
@@ -943,11 +956,15 @@ impl Shelf {
 }
 
 /// What is done to flights
+#[derive(Clone)]
 pub enum Change {
     /// Their name, color, tags or notes
     Edit(Edit),
     /// To the trash, or for good without one
     Remove,
+    /// Off a library in memory, kept to be put back
+    Take(Taken),
+    PutBack(Taken),
     Restore,
     /// Out of the trash, for good
     Erase,

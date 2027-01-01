@@ -45,6 +45,10 @@ pub struct Limits {
     pub bytes: u64,
 }
 
+/// Flights taken off a library, with all there is of them, for as long as they may be put back
+#[derive(Clone, Default)]
+pub struct Taken(Arc<Mutex<Vec<HeldFlight>>>);
+
 struct Held {
     name: String,
     revision: u64,
@@ -126,6 +130,29 @@ impl MemoryLibrary {
         }
     }
 
+    /// Takes flights off, kept in `taken` until it is dropped
+    pub fn take(&self, ids: &[String], taken: &Taken) -> Result<()> {
+        let gone = self.held().take(ids)?;
+        *taken.0.lock().unwrap_or_else(PoisonError::into_inner) = gone;
+        Ok(())
+    }
+
+    /// Puts back what was taken off, as it was. One added again meanwhile stays as it is.
+    pub fn put_back(&self, taken: &Taken) -> Result<()> {
+        let mut taken = taken.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = self.held();
+        taken.retain(|flight| held.position(&flight.row.id).is_err());
+        if let Some(most) = self.limits {
+            let size: u64 = taken.iter().map(HeldFlight::size).sum();
+            let count = held.flights.len() + taken.len();
+            if count > most.flights || held.size() + size > most.bytes {
+                return Err(LibraryError::Full);
+            }
+        }
+        held.put_back(std::mem::take(&mut *taken));
+        Ok(())
+    }
+
     fn held(&self) -> MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -179,8 +206,7 @@ impl MemoryLibrary {
 
 impl Held {
     fn size(&self) -> u64 {
-        let files = self.flights.iter().flat_map(|flight| &flight.files);
-        files.map(|(_, file)| file.bytes.len() as u64).sum()
+        self.flights.iter().map(HeldFlight::size).sum()
     }
 
     /// Whether it would be with this one
@@ -363,7 +389,8 @@ impl Held {
         Ok(())
     }
 
-    fn delete(&mut self, ids: &[String]) -> Result<()> {
+    fn take(&mut self, ids: &[String]) -> Result<Vec<HeldFlight>> {
+        let mut taken = Vec::new();
         // The last first: those before it stay where they are
         for at in self.positions(ids)?.into_iter().rev() {
             let gone = self.flights.remove(at);
@@ -371,9 +398,21 @@ impl Held {
                 flight.same_as = flight.same_as.filter(|shown| *shown != gone.key);
             }
             self.choose(gone.moment());
+            taken.push(gone);
         }
         self.revision += 1;
-        Ok(())
+        Ok(taken)
+    }
+
+    fn put_back(&mut self, flights: Vec<HeldFlight>) {
+        for mut flight in flights {
+            flight.same_as = None;
+            let moment = flight.moment();
+            let at = self.flights.partition_point(|one| one.key < flight.key);
+            self.flights.insert(at, flight);
+            self.choose(moment);
+        }
+        self.revision += 1;
     }
 
     fn tags(&self) -> Vec<TagCount> {
@@ -453,6 +492,12 @@ impl Held {
 type Moment = (String, i64);
 
 impl HeldFlight {
+    /// Bytes of its files
+    fn size(&self) -> u64 {
+        let files = self.files.iter();
+        files.map(|(_, file)| file.bytes.len() as u64).sum()
+    }
+
     fn has_read(&self, form: Form) -> bool {
         let there = self.files.iter().any(|(there, _)| *there == form);
         there && self.row.state == FlightState::Ready
@@ -615,7 +660,7 @@ impl Library for MemoryLibrary {
     }
 
     fn delete<'a>(&'a self, ids: &'a [String]) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async { self.held().delete(ids) })
+        Box::pin(async { self.held().take(ids).map(drop) })
     }
 
     fn restore<'a>(&'a self, _: &'a [String]) -> BoxFuture<'a, Result<()>> {

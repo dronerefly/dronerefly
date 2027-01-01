@@ -134,6 +134,17 @@ pub fn keep(tabs: &Tabs, home: &Held, url: &str, id: &str) {
     if !matches!(home, Held::Memory(_)) {
         return;
     }
+    link(tabs, url, id);
+}
+
+/// The page links to these flights again
+pub fn keep_again(tabs: &Tabs, gone: &[(String, String)]) {
+    for (url, id) in gone {
+        link(tabs, url, id);
+    }
+}
+
+fn link(tabs: &Tabs, url: &str, id: &str) {
     let links = &tabs.opening.links;
     let flight = (url.to_owned(), id.to_owned());
     links.flights.borrow_mut().push(flight);
@@ -147,20 +158,22 @@ pub fn keep(tabs: &Tabs, home: &Held, url: &str, id: &str) {
     }
 }
 
-/// These flights are removed: loading the page again doesn't bring them back
-pub fn forget(tabs: &Tabs, ids: &[&str]) {
+/// These flights are removed: loading the page again doesn't bring them back. Gives the addresses
+/// they came by, with their ids.
+pub fn forget(tabs: &Tabs, ids: &[&str]) -> Vec<(String, String)> {
     let links = &tabs.opening.links;
     let (gone, kept) = (links.flights.take().into_iter()).partition(|(_, id)| ids.contains(&&**id));
     let gone: Vec<(String, String)> = gone;
     links.flights.replace(kept);
     let Some(page) = page().filter(|_| !gone.is_empty()) else {
-        return;
+        return gone;
     };
     links.written.borrow_mut().retain(|link| {
         let link = Link::written(link, &page);
         !link.is_some_and(|link| gone.iter().any(|(url, _)| *url == link.url))
     });
     links.write(&page);
+    gone
 }
 
 /// Asks for the address of a log, then opens it
