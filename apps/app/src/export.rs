@@ -173,7 +173,7 @@ pub async fn save(
         };
         let written = place::write(&place, name, make.await?).await?;
         let says = (done.to_owned(), written.name.clone());
-        Ok(Some((says.into(), written.show())))
+        Ok(written.told(says.into()))
     }
     .await;
     match saved {
@@ -211,7 +211,7 @@ async fn one(tabs: &Rc<Tabs>, entry: &Rc<Entry>, what: What) -> Said {
     late.cancel();
     let written = place::write(&place, &name, made?).await?;
     let says = ("Flight exported", written.name.clone());
-    Ok(Some((says.into(), written.show())))
+    Ok(written.told(says.into()))
 }
 
 async fn several(tabs: &Rc<Tabs>, entries: &[Rc<Entry>], what: What) -> Said {
@@ -240,8 +240,7 @@ async fn several(tabs: &Rc<Tabs>, entries: &[Rc<Entry>], what: What) -> Said {
     late.cancel();
     let says = format!("{} exported", count(exporting.done.get()));
     if failed.is_empty() {
-        let show = last.map_or(More::Nothing, |last| last.show());
-        return Ok(Some((says.into(), show)));
+        return Ok(last.and_then(|last| last.told(says.into())));
     }
     let not = format!("{} failed", failed.len());
     let why = More::Reasons("Failed exports", failed);
@@ -415,7 +414,7 @@ mod place {
     use nsh_core::file_dialog::FileFilter;
     use nsh_core::prelude::*;
 
-    use super::{Kind, More};
+    use super::{Kind, More, Says};
 
     const SHOW: &str = if cfg!(target_os = "macos") {
         "Show in Finder"
@@ -435,9 +434,11 @@ mod place {
             Written { name, path }
         }
 
-        pub fn show(self) -> More {
+        /// What is said of it once written, with the way to it
+        pub fn told(self, says: Says) -> Option<(Says, More)> {
             let path = self.path;
-            More::Act(SHOW, Rc::new(move || drop(reveal_path(path.clone()))))
+            let show = Rc::new(move || drop(reveal_path(path.clone())));
+            Some((says, More::Act(SHOW, show)))
         }
     }
 
@@ -525,15 +526,16 @@ mod place {
     use wasm_bindgen::{JsCast, JsValue};
     use web_sys::{Blob, HtmlAnchorElement, Url};
 
-    use super::{Kind, More};
+    use super::{Kind, More, Says};
 
     pub struct Written {
         pub name: String,
     }
 
     impl Written {
-        pub fn show(self) -> More {
-            More::Nothing
+        /// Nothing: the browser may still ask where it goes, and shows its downloads itself
+        pub fn told(self, _: Says) -> Option<(Says, More)> {
+            None
         }
     }
 
