@@ -527,7 +527,7 @@ fn named(tab: &Rc<Opened>, back: impl Fn() + 'static) -> View {
                 .min_w(px(0.0))
                 .justify_center()
                 .child(
-                    text(move || SharedString::from(title.get()))
+                    text(move || title.get())
                         .flex_shrink_1()
                         .text_size(px(17.0))
                         .font_weight(FontWeight::SEMIBOLD)
