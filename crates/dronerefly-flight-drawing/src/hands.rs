@@ -9,6 +9,8 @@ pub const NEAR: f32 = 24.0;
 pub type Two = [[f32; 2]; 2];
 /// Milliseconds between the two presses of a double click, at most
 pub const DOUBLE: f64 = 300.0;
+/// Points a press moves at most: farther it is a drag, and no part of a double click
+pub const STILL: f32 = 4.0;
 /// From the playhead, to be on it
 const ON: f32 = 5.0;
 
@@ -71,7 +73,8 @@ pub enum Act {
 /// What the hands hold of a view
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Hands {
-    pressed: Option<f64>,
+    /// When the last press was and where across, unless it became a drag
+    pressed: Option<(f64, f32)>,
     /// Where the playhead was before the last press
     was: f64,
     held: Option<Held>,
@@ -84,16 +87,19 @@ impl Hands {
         let show = |(from, to)| Act::Show(from, to);
         match input {
             Input::Press { x, at } => {
-                let last = self.pressed.replace(at);
+                let last = self.pressed.replace((at, x));
                 self.was = playhead;
-                if last.is_some_and(|last| at - last < DOUBLE) {
+                if last.is_some_and(|(last, _)| at - last < DOUBLE) {
                     let (from, to) = shown(0.0, end, end);
                     let all = Across { from, to, ..across };
                     return vec![show((from, to)), Act::Seek(all.t(x))];
                 }
                 vec![Act::Seek(across.t(x))]
             }
-            Input::Drag { x } => vec![Act::Seek(across.t(x))],
+            Input::Drag { x } => {
+                self.pressed = self.pressed.filter(|(_, from)| (x - from).abs() <= STILL);
+                vec![Act::Seek(across.t(x))]
+            }
             Input::Wheel { x, by, ctrl } => {
                 if by[0].abs() > by[1].abs() {
                     let width = f64::from((across.right - across.left).max(1.0));
@@ -173,12 +179,17 @@ mod tests {
         let mut take = |input, across| hands.take(input, across, 7.0, 400.0);
         let press = |at| Input::Press { x: 150.0, at };
         assert_eq!(take(press(0.0), ACROSS), [Act::Seek(50.0)]);
-        let drag = Input::Drag { x: 200.0 };
-        assert_eq!(take(drag, ACROSS), [Act::Seek(75.0)]);
+        // A hand moves a little as it presses
+        let drag = Input::Drag { x: 152.0 };
+        assert_eq!(take(drag, ACROSS), [Act::Seek(ACROSS.t(152.0))]);
         // The time under the pointer is then that of the whole flight
         let all = [Act::Show(0.0, 400.0), Act::Seek(200.0)];
         assert_eq!(take(press(200.0), ACROSS), all);
         assert_eq!(take(press(900.0), ACROSS), [Act::Seek(50.0)]);
+        // Nor is the end of a drag the start of a double click
+        let drag = Input::Drag { x: 200.0 };
+        assert_eq!(take(drag, ACROSS), [Act::Seek(75.0)]);
+        assert_eq!(take(press(1100.0), ACROSS), [Act::Seek(50.0)]);
     }
 
     #[test]

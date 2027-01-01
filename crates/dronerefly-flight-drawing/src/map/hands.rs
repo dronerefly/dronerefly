@@ -6,7 +6,7 @@ use dronerefly_map::{Drag, Gestures};
 
 use super::choices::Camera;
 use super::twist::Twist;
-use crate::hands::{apart, pinch_in, spread, Two, DOUBLE};
+use crate::hands::{apart, pinch_in, spread, Two, DOUBLE, STILL};
 
 /// Points two fingers go before they say what they do
 const TOLD: f32 = 5.0;
@@ -136,8 +136,10 @@ pub fn pinched(delta: f32) -> f32 {
 #[derive(Default)]
 pub struct Moves {
     gestures: Gestures,
-    /// When the last press was, in milliseconds
+    /// When the last press was, in milliseconds, unless it became a drag
     pressed: Option<f64>,
+    /// How far the land was dragged since, in points
+    dragged: f32,
 }
 
 impl Moves {
@@ -162,6 +164,7 @@ impl Moves {
     /// At a time in milliseconds: the second of two near each other goes back to the whole flight
     pub fn press(&mut self, at: f64) {
         let last = self.pressed.replace(at);
+        self.dragged = 0.0;
         self.gestures.double_click |= last.is_some_and(|last| at - last < DOUBLE);
     }
 
@@ -170,6 +173,10 @@ impl Moves {
     }
 
     pub fn drag(&mut self, kind: Drag, by: [f32; 2]) {
+        self.dragged += by[0].hypot(by[1]);
+        if self.dragged > STILL {
+            self.pressed = None;
+        }
         let before = self.gestures.drag.map_or([0.0; 2], |(_, by)| by);
         self.gestures.drag = Some((kind, [before[0] + by[0], before[1] + by[1]]));
     }
