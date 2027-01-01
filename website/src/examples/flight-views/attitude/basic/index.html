@@ -1,10 +1,3 @@
-<div id="airframes" role="radiogroup" aria-label="Airframe">
-  <button role="radio" aria-checked="true" data-airframe="">The log's</button>
-  <button role="radio" aria-checked="false" data-airframe="hexa">Hexa</button>
-  <button role="radio" aria-checked="false" data-airframe="octo">Octo</button>
-  <button role="radio" aria-checked="false" data-airframe="octoQuad">X8</button>
-  <button role="radio" aria-checked="false" data-airframe="wing">Wing</button>
-</div>
 <canvas id="attitude"></canvas>
 <div class="timeline">
   <button id="play" aria-label="Pause" data-playing="true">
@@ -19,7 +12,7 @@
 
 <style>
   body { margin: 0; font: 12px ui-monospace, monospace; }
-  #attitude { width: 100%; height: calc(100vh - 44px - 44px); display: block; }
+  #attitude { width: 100%; height: calc(100vh - 44px); display: block; }
   .timeline { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 12px; box-sizing: border-box; }
   .timeline button {
     display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
@@ -50,14 +43,4 @@
     width: 12px; height: 12px; border: 0; border-radius: 50%; background: light-dark(#16181d, #f2f1ee);
   }
   .timeline span { min-width: 3em; text-align: right; opacity: 0.6; font-variant-numeric: tabular-nums; }
-  #airframes {
-    display: flex; gap: 2px; width: fit-content; margin: 8px auto 0; padding: 2px; border-radius: 8px;
-    background: light-dark(#16181d0f, #f2f1ee0f);
-  }
-  #airframes button {
-    height: 28px; padding: 0 12px; border: 0; border-radius: 6px; cursor: pointer;
-    background: none; color: inherit; font: inherit; opacity: 0.6;
-  }
-  #airframes button:hover { opacity: 0.9; }
-  #airframes [aria-checked="true"] { background: light-dark(#fff, #f2f1ee1f); opacity: 1; box-shadow: 0 1px 2px #0000001f; }
 </style>

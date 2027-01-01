@@ -58,7 +58,7 @@ function load(id: string): Promise<Loaded> {
   if (!flight) {
     flight = (async () => {
       const { createViewer } = await library();
-      const viewer = await createViewer({ theme: theme(), hideSerials: true, colors: colors() });
+      const viewer = await createViewer({ theme: theme(), colors: colors() });
       const bytes = await (await fetch(`/flights/${id}.refly`)).arrayBuffer();
       return { viewer, flight: await viewer.open(bytes) };
     })();
