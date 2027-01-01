@@ -11,6 +11,7 @@ type Viewer = {
   play(): void;
   pause(): void;
   seek(t: number): void;
+  range: [number, number] | null;
   set(settings: Record<string, unknown>): void;
   readonly time: number;
   readonly playing: boolean;
@@ -22,6 +23,9 @@ type Loaded = { viewer: Viewer; flight: Flight };
 
 /** The page's flight, drawn before its first paint: all the views show it, on one clock */
 const FLIGHT = document.documentElement.dataset.flight ?? "foothills";
+
+/** Seconds the charts show */
+const CHARTS = 60;
 
 const VIEWER = "/flight-views/index.js";
 const theme = () => (document.documentElement.dataset.theme === "light" ? "light" : "dark");
@@ -60,7 +64,10 @@ function load(id: string): Promise<Loaded> {
       const { createViewer } = await library();
       const viewer = await createViewer({ theme: theme(), colors: colors() });
       const bytes = await (await fetch(`/flights/${id}.refly`)).arrayBuffer();
-      return { viewer, flight: await viewer.open(bytes) };
+      const flight = await viewer.open(bytes);
+      // A minute around the playhead rather than the whole flight
+      viewer.range = [0, CHARTS];
+      return { viewer, flight };
     })();
     loaded.set(id, flight);
   }
