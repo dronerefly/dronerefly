@@ -60,7 +60,7 @@ pub fn spot(projector: &Projector, takeoff: f32, planes: &[Plane]) -> Vec<Spotte
 /// A way, as long as one point; none for no way
 fn direction([x, y]: [f32; 2]) -> Option<[f32; 2]> {
     let length = x.hypot(y);
-    (length.is_finite() && length > 1e-3).then(|| [x / length, y / length])
+    (length.is_finite() && length > 1e-3).then_some([x / length, y / length])
 }
 
 pub fn draw(around: &[Spotted], units: Units, w: f32, h: f32) -> Drawing {

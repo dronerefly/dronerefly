@@ -68,7 +68,7 @@ impl Flown {
     /// Of a flight with a known time
     fn average(&self) -> Option<f64> {
         let timed = self.total.flights.saturating_sub(self.total.without_time);
-        (timed > 0).then(|| self.total.time / timed as f64)
+        (timed > 0).then_some(self.total.time / timed as f64)
     }
 }
 
