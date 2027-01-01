@@ -30,13 +30,13 @@
   .menus { position: absolute; top: 8px; left: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
   .menus select, .menus label {
     display: flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; box-sizing: border-box;
-    border: 0; border-radius: 6px; font: inherit; background: light-dark(#fbfbfc, #131417); color: light-dark(#16181d, #f2f1ee);
+    border: 0; border-radius: 6px; font: inherit; background: light-dark(#e9edf3, #1d2129); color: light-dark(#1b2230, #e9ecf2);
   }
   .timeline { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 12px; box-sizing: border-box; }
   .timeline button {
     display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
     border: 0; border-radius: 50%; cursor: pointer;
-    background: light-dark(#16181d, #f2f1ee); color: light-dark(#fbfbfc, #131417);
+    background: light-dark(#1b2230, #e9ecf2); color: light-dark(#e9edf3, #1d2129);
   }
   .timeline svg { width: 14px; height: 14px; }
   .timeline .pause { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
@@ -44,22 +44,22 @@
   .timeline [data-playing="true"] .play, .timeline [data-playing="false"] .pause { display: none; }
   .timeline input {
     flex: 1; height: 16px; margin: 0; appearance: none; background: none; cursor: pointer;
-    --track: light-dark(#16181d26, #f2f1ee26);
+    --track: light-dark(#2b447033, #96b4eb40);
   }
   .timeline input::-webkit-slider-runnable-track {
     height: 4px; border-radius: 2px;
-    background: linear-gradient(to right, #3d8bfd var(--played, 0%), var(--track) 0);
+    background: linear-gradient(to right, #4a8cf0 var(--played, 0%), var(--track) 0);
   }
   .timeline input::-moz-range-track {
     height: 4px; border-radius: 2px;
-    background: linear-gradient(to right, #3d8bfd var(--played, 0%), var(--track) 0);
+    background: linear-gradient(to right, #4a8cf0 var(--played, 0%), var(--track) 0);
   }
   .timeline input::-webkit-slider-thumb {
     appearance: none; width: 12px; height: 12px; margin-top: -4px; border: 0; border-radius: 50%;
-    background: light-dark(#16181d, #f2f1ee);
+    background: light-dark(#1b2230, #e9ecf2);
   }
   .timeline input::-moz-range-thumb {
-    width: 12px; height: 12px; border: 0; border-radius: 50%; background: light-dark(#16181d, #f2f1ee);
+    width: 12px; height: 12px; border: 0; border-radius: 50%; background: light-dark(#1b2230, #e9ecf2);
   }
   .timeline span { min-width: 3em; text-align: right; opacity: 0.6; font-variant-numeric: tabular-nums; }
 </style>

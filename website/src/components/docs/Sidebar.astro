@@ -13,7 +13,7 @@ const { groups, path, label = "Docs" } = Astro.props;
   {
     groups.map((group) => (
       <div>
-        <p class="caps text-[10px] text-white/50">{group.label}</p>
+        <p class="caps text-[10px] text-ink-3">{group.label}</p>
         <ul class="mt-2.5 space-y-0.5 text-[13.5px]">
           {group.links.map((link) => (
             <li>

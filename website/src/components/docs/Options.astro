@@ -25,7 +25,7 @@ const rows = members(pkg, type).filter((row) => !omit.some((name) => row.name ==
           <tr id={`option-${type}-${row.name}`.toLowerCase()}>
             <td><code class:list={[row.name.includes(".") && "nested"]}>{row.name}</code></td>
             <td><code class="type">{row.type}</code></td>
-            <td>{row.default ? <code>{row.default}</code> : <span class="text-white/35">—</span>}</td>
+            <td>{row.default ? <code>{row.default}</code> : <span class="text-ink-4">—</span>}</td>
             <td>{row.doc}</td>
           </tr>
         ))

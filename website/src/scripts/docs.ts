@@ -75,7 +75,7 @@ function diagramColors() {
     background: mix(chrome, chrome, 1),
     primaryColor: mix(panel, panel, 1),
     primaryTextColor: mix(ink, ink, 1),
-    primaryBorderColor: mix(ink, panel, 0.26),
+    primaryBorderColor: mix(rgb("--color-wash"), panel, 0.32),
     lineColor: mix(ink, chrome, 0.5),
     secondaryColor: mix(panel, panel, 1),
     tertiaryColor: mix(panel, panel, 1),

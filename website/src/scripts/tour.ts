@@ -124,7 +124,7 @@ function showLoader(live: HTMLElement) {
     loader.dataset.loading = "";
     loader.className = "absolute inset-0 flex items-center justify-center";
     const text = document.createElement("p");
-    text.className = "caps text-[10px] text-white/60";
+    text.className = "caps text-[10px] text-ink-3";
     text.textContent = "Loading…";
     loader.append(text);
     live.append(loader);

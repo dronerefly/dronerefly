@@ -14,17 +14,17 @@ interface Props {
   band?: { from: number; to: number; label: string };
 }
 const { title, lines, y, x, reference, band } = Astro.props;
-const color = (hue?: string) => (hue ? `var(--color-${hue})` : "color-mix(in oklab, var(--color-white) 38%, transparent)");
+const color = (hue?: string) => (hue ? `var(--color-${hue})` : "var(--color-gray)");
 /** The line closed along the bottom of the box, from its first point to its last */
 const closed = (d: string) => `${d} L${d.split("L").at(-1)!.trim().split(" ")[0]} 100 L${d.slice(1).split(" ")[0]} 100 Z`;
 ---
 
 <div class="suite-panel h-full min-h-52">
   <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-    <h3 class="caps text-[10px] text-white/60">{title}</h3>
+    <h3 class="caps text-[10px] text-ink-3">{title}</h3>
     {
       lines.length > 1 && (
-        <p class="flex gap-x-4 text-xs text-white/60">
+        <p class="flex gap-x-4 text-xs text-ink-3">
           {lines.map(({ label, hue }) => label && (
             <span class="flex items-center gap-1.5">
               <span class="h-0.5 w-3 rounded-full" style={`background:${color(hue)}`} />
@@ -38,18 +38,18 @@ const closed = (d: string) => `${d} L${d.split("L").at(-1)!.trim().split(" ")[0]
   <div class="relative mt-5 mb-5 ml-9 flex-1">
     {
       band && (
-        <span class="absolute inset-y-0 bg-white/4" style={`left:${band.from * 100}%;right:${(1 - band.to) * 100}%`}>
-          <span class="absolute top-6 right-3 text-xs text-white/60">{band.label}</span>
+        <span class="absolute inset-y-0 bg-hover" style={`left:${band.from * 100}%;right:${(1 - band.to) * 100}%`}>
+          <span class="absolute top-6 right-3 text-xs text-ink-3">{band.label}</span>
         </span>
       )
     }
     <svg viewBox="0 0 1000 100" preserveAspectRatio="none" class="absolute inset-0 size-full overflow-visible" aria-hidden="true">
-      {y.map(({ at }) => <line x1="0" x2="1000" y1={at * 100} y2={at * 100} stroke="currentColor" class="text-white/8" vector-effect="non-scaling-stroke" />)}
-      {reference !== undefined && <line x1="0" x2="1000" y1={reference * 100} y2={reference * 100} stroke="currentColor" stroke-dasharray="4 4" class="text-white/30" vector-effect="non-scaling-stroke" />}
+      {y.map(({ at }) => <line x1="0" x2="1000" y1={at * 100} y2={at * 100} stroke="currentColor" class="text-line" vector-effect="non-scaling-stroke" />)}
+      {reference !== undefined && <line x1="0" x2="1000" y1={reference * 100} y2={reference * 100} stroke="currentColor" stroke-dasharray="4 4" class="text-ink-4" vector-effect="non-scaling-stroke" />}
       {lines.map(({ hue, d, area }) => area && <path d={closed(d)} fill={color(hue)} opacity="0.14" />)}
       {lines.map(({ hue, d }) => <path d={d} fill="none" stroke={color(hue)} stroke-width={hue ? 1.75 : 1.25} stroke-linejoin="round" vector-effect="non-scaling-stroke" />)}
     </svg>
-    {y.map(({ at, label }) => <span class="absolute right-full mr-2 -translate-y-1/2 font-mono text-[10px] whitespace-nowrap text-white/50" style={`top:${at * 100}%`}>{label}</span>)}
-    {x.map(({ at, label }) => <span class:list={["absolute top-full mt-1.5 font-mono text-[10px] whitespace-nowrap text-white/50", at > 0.95 ? "-translate-x-full" : at > 0 && "-translate-x-1/2"]} style={`left:${at * 100}%`}>{label}</span>)}
+    {y.map(({ at, label }) => <span class="absolute right-full mr-2 -translate-y-1/2 font-mono text-[10px] whitespace-nowrap text-ink-3" style={`top:${at * 100}%`}>{label}</span>)}
+    {x.map(({ at, label }) => <span class:list={["absolute top-full mt-1.5 font-mono text-[10px] whitespace-nowrap text-ink-3", at > 0.95 ? "-translate-x-full" : at > 0 && "-translate-x-1/2"]} style={`left:${at * 100}%`}>{label}</span>)}
   </div>
 </div>

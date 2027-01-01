@@ -16,7 +16,7 @@ const frames = ((marks as Record<string, (number | string)[][]>)[name] ?? []).ma
 });
 ---
 
-<a href={src} target="_blank" rel="noopener" class="wide relative block max-w-4xl overflow-hidden rounded-md border border-white/12 hover:border-white/30">
+<a href={src} target="_blank" rel="noopener" class="wide relative block max-w-4xl overflow-hidden rounded-[10px] border border-line hover:border-line-strong">
   <img src={src} alt={alt} width="2560" height="1440" loading="lazy" decoding="async" class="block h-auto w-full" />
   {frames.map((style) => <span class="frame" style={style} aria-hidden="true" />)}
 </a>
@@ -25,7 +25,7 @@ const frames = ((marks as Record<string, (number | string)[][]>)[name] ?? []).ma
   .frame {
     position: absolute;
     border: 2px solid #ffc94d;
-    border-radius: 7px;
+    border-radius: 10px;
     box-shadow:
       0 0 6px 1px #ffb020,
       0 0 22px 5px #ffb020b3;

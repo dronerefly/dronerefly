@@ -37,23 +37,23 @@ const columns: [string, [string, string][]][] = [
 const external = (href: string) => href.startsWith("http");
 ---
 
-<footer class="border-t border-white/12 bg-chrome">
+<footer class="border-t border-line bg-chrome">
   <div class="mx-auto grid max-w-page gap-12 px-5 py-16 md:grid-cols-[1fr_auto_auto_auto_auto] md:gap-14 md:px-8">
     <div>
       <a href="/" class="group inline-flex items-center gap-2.5 text-base font-semibold tracking-tight">
         <Logo size={24} />
         DroneRefly
       </a>
-      <p class="mt-4 max-w-xs text-sm leading-relaxed text-white/60">Drone flight log viewer and 3D replay. Open source, on your machine.</p>
+      <p class="mt-4 max-w-xs text-sm leading-relaxed text-ink-3">Drone flight log viewer and 3D replay. Open source, on your machine.</p>
     </div>
     {
       columns.map(([title, links]) => (
         <nav aria-label={title}>
-          <p class="caps text-[10px] text-white/55">{title}</p>
+          <p class="caps text-[10px] text-ink-3">{title}</p>
           <ul class="mt-4 space-y-2.5 text-sm">
             {links.map(([href, label]) => (
               <li>
-                <a href={href} class="text-white/75 hover:text-white" {...(external(href) && { target: "_blank", rel: "noopener" })}>
+                <a href={href} class="text-ink-2 hover:text-ink" {...(external(href) && { target: "_blank", rel: "noopener" })}>
                   {label}
                 </a>
               </li>
@@ -63,7 +63,7 @@ const external = (href: string) => href.startsWith("http");
       ))
     }
   </div>
-  <div class="mx-auto flex max-w-page flex-wrap justify-between gap-x-8 gap-y-2 border-t border-white/8 px-5 py-6 text-xs text-white/50 md:px-8">
+  <div class="mx-auto flex max-w-page flex-wrap justify-between gap-x-8 gap-y-2 border-t border-line px-5 py-6 text-xs text-ink-3 md:px-8">
     <p>© 2026 DroneRefly</p>
     <p>Imagery: Esri, Maxar, Earthstar Geographics, and the GIS User Community. Demo flights: VTO Inc. Drone Forensics Program.</p>
   </div>

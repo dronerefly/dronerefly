@@ -13,33 +13,33 @@ const inGuides = current.startsWith("/guides");
 const inCommunity = current.startsWith("/community");
 ---
 
-<header class="sticky top-0 z-30 has-aria-expanded:z-50 border-b border-white/10 bg-chrome/85 backdrop-blur">
+<header class="sticky top-0 z-30 has-aria-expanded:z-50 border-b border-line bg-chrome/85 backdrop-blur">
   <div class="mx-auto flex h-15 max-w-page items-center gap-4 px-5 md:gap-8 md:px-8">
     <a href="/" class="group flex items-center gap-2.5 text-base font-semibold tracking-tight">
       <Logo size={28} /><span class="max-[359px]:sr-only">DroneRefly</span>
     </a>
-    <nav class="hidden h-full flex-1 items-center gap-6 text-sm text-white/70 md:flex">
-      <a href="/guides/" class:list={["hover:text-white", inGuides && "text-white"]}>Guides</a>
+    <nav class="hidden h-full flex-1 items-center gap-6 text-sm text-ink-2 md:flex">
+      <a href="/guides/" class:list={["hover:text-ink", inGuides && "text-ink"]}>Guides</a>
       <div class="nav-menu group relative flex h-full items-center">
-        <a href="/docs/" aria-haspopup="true" class:list={["flex items-center gap-1 hover:text-white group-focus-within:text-white", inDocs && "text-white"]}>
+        <a href="/docs/" aria-haspopup="true" class:list={["flex items-center gap-1 hover:text-ink group-focus-within:text-ink", inDocs && "text-ink"]}>
           Developers<svg viewBox="0 0 16 16" class="size-3 transition-transform duration-150 group-hover:rotate-180 group-focus-within:rotate-180" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
         </a>
         <div class="nav-dropdown">
           <div class="panel w-80 p-1.5 shadow-2xl shadow-black/40">
             {
               MENU.map((group) => (
-                <div class="not-first:mt-1.5 not-first:border-t not-first:border-white/10 not-first:pt-1.5">
-                  <p class="caps px-3 pt-2 pb-1 text-[10px] text-white/45">{group.label}</p>
+                <div class="not-first:mt-1.5 not-first:border-t not-first:border-line not-first:pt-1.5">
+                  <p class="caps px-3 pt-2 pb-1 text-[10px] text-ink-3">{group.label}</p>
                   <ul>
                     {SECTIONS.filter((section) => section.menu === group.id).map((section) => (
                       <li>
-                        <a href={section.href} class="group/item flex gap-3 rounded-[4px] px-3 py-2.5 hover:bg-white/6 focus-visible:bg-white/6 focus-visible:outline-none">
-                          <span class="shrink-0 text-white/55 group-hover/item:text-white">
+                        <a href={section.href} class="group/item flex gap-3 rounded-[6px] px-3 py-2.5 hover:bg-hover focus-visible:bg-hover focus-visible:outline-none">
+                          <span class="shrink-0 text-ink-3 group-hover/item:text-ink">
                             <svg viewBox="0 0 16 16" class="size-5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={section.icon} /></svg>
                           </span>
                           <span>
-                            <span class="block text-[13.5px] font-medium text-white">{section.label}</span>
-                            <span class="mt-0.5 block text-[12.5px] leading-snug text-white/55">{section.blurb}</span>
+                            <span class="block text-[13.5px] font-medium text-ink">{section.label}</span>
+                            <span class="mt-0.5 block text-[12.5px] leading-snug text-ink-3">{section.blurb}</span>
                           </span>
                         </a>
                       </li>
@@ -51,11 +51,11 @@ const inCommunity = current.startsWith("/community");
           </div>
         </div>
       </div>
-      <a href="/community/" class:list={["hover:text-white", inCommunity && "text-white"]}>Community</a>
-      <a href={GITHUB} class="hover:text-white">GitHub</a>
+      <a href="/community/" class:list={["hover:text-ink", inCommunity && "text-ink"]}>Community</a>
+      <a href={GITHUB} class="hover:text-ink">GitHub</a>
     </nav>
     <div class="ml-auto flex items-center gap-2 md:ml-0">
-      <button type="button" data-theme-toggle class="hidden md:flex size-10 cursor-pointer items-center justify-center rounded-[3px] text-white/70 hover:bg-white/8 hover:text-white" aria-label="Light theme">
+      <button type="button" data-theme-toggle class="hidden md:flex size-10 cursor-pointer items-center justify-center rounded-[6px] text-ink-2 hover:bg-on hover:text-ink" aria-label="Light theme">
         <!-- The theme it goes to: the sun in the dark one, the moon in the light one -->
         <svg viewBox="0 0 16 16" class="dark-only size-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
           <circle cx="8" cy="8" r="3" />
@@ -65,8 +65,8 @@ const inCommunity = current.startsWith("/community");
           <path d="M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7Z" />
         </svg>
       </button>
-      <a href="https://app.dronerefly.com" class="inline-flex gap-1.5 h-10 items-center whitespace-nowrap rounded-[3px] bg-white px-3 sm:px-4 text-[13px] font-semibold text-chrome">Try in browser<svg viewBox="0 0 16 16" class="size-[1em] max-[359px]:hidden" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" /></svg></a>
-      <button type="button" data-menu-toggle aria-expanded="false" aria-controls="site-menu" aria-label="Menu" class="group/menu -mr-2 flex size-10 cursor-pointer items-center justify-center rounded-[3px] text-white/80 hover:bg-white/8 hover:text-white md:hidden">
+      <a href="https://app.dronerefly.com" class="inline-flex gap-1.5 h-10 items-center whitespace-nowrap rounded-[6px] bg-ink px-3 sm:px-4 text-[13px] font-semibold text-chrome">Try in browser<svg viewBox="0 0 16 16" class="size-[1em] max-[359px]:hidden" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" /></svg></a>
+      <button type="button" data-menu-toggle aria-expanded="false" aria-controls="site-menu" aria-label="Menu" class="group/menu -mr-2 flex size-10 cursor-pointer items-center justify-center rounded-[6px] text-ink-2 hover:bg-on hover:text-ink md:hidden">
         <svg viewBox="0 0 16 16" class="size-5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
           <path class="group-aria-expanded/menu:hidden" d="M2 4.5h12M2 8h12M2 11.5h12" />
           <path class="hidden group-aria-expanded/menu:block" d="m3.5 3.5 9 9M12.5 3.5l-9 9" />
@@ -77,16 +77,16 @@ const inCommunity = current.startsWith("/community");
 
   <!-- On a phone, all of the bar's links, under it -->
   <nav id="site-menu" aria-label="Menu" hidden class="absolute inset-x-0 top-full h-[calc(100dvh-3.75rem)] overflow-y-auto overscroll-contain bg-chrome px-5 pt-2 pb-10 md:hidden">
-    <ul class="divide-y divide-white/10 text-[17px] font-medium">
-      <li><a href="/guides/" class:list={["flex h-14 items-center", inGuides && "text-accent"]}>Guides</a></li>
+    <ul class="divide-y divide-line text-[17px] font-medium">
+      <li><a href="/guides/" class:list={["flex h-14 items-center", inGuides && "text-accent-ink"]}>Guides</a></li>
       <li>
-        <a href="/docs/" class:list={["flex h-14 items-center", inDocs && "text-accent"]}>Developers</a>
+        <a href="/docs/" class:list={["flex h-14 items-center", inDocs && "text-accent-ink"]}>Developers</a>
         <ul class="pb-3 text-[15px] font-normal">
           {
             MENU.flatMap((group) => SECTIONS.filter((section) => section.menu === group.id)).map((section) => (
               <li>
-                <a href={section.href} class="flex h-11 items-center gap-3 text-white/80">
-                  <svg viewBox="0 0 16 16" class="size-5 shrink-0 text-white/55" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={section.icon} /></svg>
+                <a href={section.href} class="flex h-11 items-center gap-3 text-ink-2">
+                  <svg viewBox="0 0 16 16" class="size-5 shrink-0 text-ink-3" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={section.icon} /></svg>
                   {section.label}
                 </a>
               </li>
@@ -94,7 +94,7 @@ const inCommunity = current.startsWith("/community");
           }
         </ul>
       </li>
-      <li><a href="/community/" class:list={["flex h-14 items-center", inCommunity && "text-accent"]}>Community</a></li>
+      <li><a href="/community/" class:list={["flex h-14 items-center", inCommunity && "text-accent-ink"]}>Community</a></li>
       <li><a href={GITHUB} class="flex h-14 items-center">GitHub</a></li>
       <li>
         <button type="button" data-theme-toggle class="flex h-14 w-full cursor-pointer items-center">

@@ -28,12 +28,12 @@ const ratio = (bytes: number) => {
     {
       sizes.map((size) => (
         <div class:list={["sizes-row", size.ours && "ours"]} title={`${size.format}: ${mb(size.bytes)}, ${ratio(size.bytes)}`}>
-          <span class:list={["sizes-label", size.ours && "font-mono text-white"]}>{size.format}</span>
+          <span class:list={["sizes-label", size.ours && "font-mono text-ink"]}>{size.format}</span>
           <span class="sizes-track">
             <span class:list={["sizes-bar", size.ours && "ours"]} style={`width: max(3px, calc((100% - 9.5rem) * ${size.bytes / largest}))`} />
             <span class="sizes-value">
-              <span class:list={[size.ours ? "text-accent" : "text-white"]}>{mb(size.bytes)}</span>
-              {size.bytes !== original && <span class="text-white/45">{ratio(size.bytes)}</span>}
+              <span class:list={[size.ours ? "text-accent-ink" : "text-ink"]}>{mb(size.bytes)}</span>
+              {size.bytes !== original && <span class="text-ink-3">{ratio(size.bytes)}</span>}
             </span>
           </span>
         </div>
@@ -71,12 +71,12 @@ const ratio = (bytes: number) => {
     margin: 2px -12px 0;
     padding: 8px 12px;
     border: 1px solid color-mix(in oklab, var(--color-accent) 55%, transparent);
-    border-radius: 8px;
+    border-radius: 10px;
     background: color-mix(in oklab, var(--color-accent) 7%, transparent);
   }
   .sizes-label {
     font-size: 13.5px;
-    color: color-mix(in oklab, var(--color-white) 75%, transparent);
+    color: var(--color-ink-2);
     text-align: right;
   }
   /* The bar, then its value just after its end: the bars share what the values leave of the width */
@@ -89,8 +89,8 @@ const ratio = (bytes: number) => {
   .sizes-bar {
     flex: none;
     height: 16px;
-    border-radius: 0 4px 4px 0;
-    background: color-mix(in oklab, var(--color-white) 28%, transparent);
+    border-radius: 0 6px 6px 0;
+    background: var(--color-ink-4);
   }
   .sizes-bar.ours {
     background: var(--color-accent);
@@ -106,7 +106,7 @@ const ratio = (bytes: number) => {
     margin-top: 14px;
     font-size: 13px;
     line-height: 1.6;
-    color: color-mix(in oklab, var(--color-white) 55%, transparent);
+    color: var(--color-ink-3);
   }
   figcaption code {
     font-family: var(--font-mono);

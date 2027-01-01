@@ -17,21 +17,21 @@ const places = [
 ];
 ---
 
-<div class="grid grid-cols-1 gap-px border border-white/12 bg-white/12 md:grid-cols-3">
+<div class="grid grid-cols-1 gap-px overflow-hidden rounded-[10px] border border-line bg-line md:grid-cols-3">
   {
     places.map(([icon, name, desc, action, href]) => (
       <a
         href={href}
         target="_blank"
         rel="noopener"
-        class="group flex min-h-44 flex-col justify-between gap-6 bg-chrome p-6 transition-colors duration-200 hover:bg-[color-mix(in_oklab,var(--color-chrome),var(--color-white)_5%)] focus-visible:bg-[color-mix(in_oklab,var(--color-chrome),var(--color-white)_5%)] focus-visible:outline-none"
+        class="group flex min-h-44 flex-col justify-between gap-6 bg-chrome p-6 transition-colors duration-200 hover:bg-[color-mix(in_oklab,var(--color-chrome),var(--color-wash)_7%)] focus-visible:bg-[color-mix(in_oklab,var(--color-chrome),var(--color-wash)_7%)] focus-visible:outline-none"
       >
         <div>
-          <svg viewBox="0 0 24 24" class="mb-5 size-7 text-white/80 transition-colors duration-200 group-hover:text-white" fill={icon === icons.discord ? "currentColor" : "none"} stroke={icon === icons.discord ? "none" : "currentColor"} stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={icon} /></svg>
+          <svg viewBox="0 0 24 24" class="mb-5 size-7 text-ink-2 transition-colors duration-200 group-hover:text-ink" fill={icon === icons.discord ? "currentColor" : "none"} stroke={icon === icons.discord ? "none" : "currentColor"} stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={icon} /></svg>
           <h3 class="text-lg font-semibold">{name}</h3>
-          <p class="mt-2 text-[13px] leading-normal text-white/65 transition-colors duration-200 group-hover:text-white/85">{desc}</p>
+          <p class="mt-2 text-[13px] leading-normal text-ink-2 transition-colors duration-200 group-hover:text-ink">{desc}</p>
         </div>
-        <p class="inline-flex items-center gap-1.5 text-[13px] font-medium text-white/75 transition-colors duration-200 group-hover:text-white">
+        <p class="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink-2 transition-colors duration-200 group-hover:text-ink">
           {action}
           <svg viewBox="0 0 16 16" class="size-[1em]" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" /></svg>
         </p>
