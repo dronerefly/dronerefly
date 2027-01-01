@@ -89,12 +89,23 @@
     asked = false;
     const isPlaying = viewer.tick(last ? Math.min((now - last) / 1000, 0.1) : 0);
     last = isPlaying ? now : 0;
-    time.textContent = `${viewer.playhead.toFixed(1)} s`;
-    play.textContent = isPlaying ? "Pause" : "Play";
+    put(time, "textContent", `${viewer.playhead.toFixed(1)} s`);
+    put(play, "textContent", isPlaying ? "Pause" : "Play");
     for (const each of views) each.draw();
     if (map?.draw(now) || isPlaying) ask();
   };
+  /** Changes what an element says or its style only when it is another: the browser paints the page
+   * again for each change, even to the same, and takes over a hundred megabytes for it at each frame */
+  const put = (on, key, value) => { if (on[key] !== value) on[key] = value; };
+  const dye = (element, color) => { if (element.dataset.color !== color) element.style.background = element.dataset.color = color; };
   const ask = () => { if (!asked) { asked = true; requestAnimationFrame(frame); } };
+
+  /** The canvases in the window: what is drawn in the others would show to nobody */
+  const seen = new WeakSet();
+  const watch = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) seen[isIntersecting ? "add" : "delete"](target);
+    ask();
+  });
 
   /** Keeps the pixels of a canvas and the size of its view as large as it is on the page */
   function follow(canvas, resize) {
@@ -104,6 +115,7 @@
       resize(w, h);
       ask();
     }).observe(canvas);
+    watch.observe(canvas);
   }
 
   /** A view in which nothing is done */
@@ -114,7 +126,7 @@
     const panel = viewer.panel(name, canvas);
     section.id = name.toLowerCase();
     follow(canvas, (w, h) => panel.resize(w, h));
-    views.push({ draw: () => panel.draw(viewer, dark.matches, devicePixelRatio) });
+    views.push({ draw: () => { if (seen.has(canvas)) panel.draw(viewer, dark.matches, devicePixelRatio); } });
   }
 
   function add(chart) {
@@ -191,9 +203,10 @@
 
     views.push({
       draw() {
+        if (!seen.has(canvas)) return;
         view.draw(viewer, dark.matches, devicePixelRatio);
         const now = view.legend(viewer, dark.matches);
-        values.forEach(([mark, value], i) => { mark.style.background = now[i * 3 + 1]; value.textContent = now[i * 3 + 2]; });
+        values.forEach(([mark, value], i) => { dye(mark, now[i * 3 + 1]); put(value, "textContent", now[i * 3 + 2]); });
       },
     });
   }
@@ -225,31 +238,34 @@
         over.hidden = !shown.has(name);
         if (!over.hidden) view.draw_over(panel, of, dark.matches, devicePixelRatio);
       }
-      [...room.querySelectorAll("#charge b")].forEach((b, i) => { b.textContent = of.charge()[i]; });
+      [...room.querySelectorAll("#charge b")].forEach((b, i) => { put(b, "textContent", of.charge()[i]); });
       status.hidden = !shown.has("Status");
       rows(of.status(dark.matches), 4).forEach(([dot, name, text, hasBars], i) => {
         const part = status.children[i], [mark, title, value, canvas] = part.children;
         part.hidden = !(dot || name || text || hasBars);
         mark.hidden = !dot;
-        mark.style.background = dot;
-        [title.hidden, title.textContent] = [!name, name];
-        [value.hidden, value.textContent] = [!text, text];
-        value.style.fontFamily = dot && !text.includes(":") ? "Inter" : "";
+        dye(mark, dot);
+        title.hidden = !name;
+        put(title, "textContent", name);
+        value.hidden = !text;
+        put(value, "textContent", text);
+        put(value.style, "fontFamily", dot && !text.includes(":") ? "Inter" : "");
         canvas.hidden = !hasBars;
         if (hasBars) bars[i].draw(of, dark.matches, devicePixelRatio);
       });
       const now = rows(view.figures(of), 3);
       figures.hidden = !now.length;
-      figures.replaceChildren(...now.map(([name, value, unit]) => {
-        const cell = document.createElement("div");
-        cell.append(element("small", name), element("b", value), unit);
-        return cell;
-      }));
+      while (figures.children.length > now.length) figures.lastChild.remove();
+      now.forEach(([name, value, unit], i) => {
+        const cell = figures.children[i] ?? figures.appendChild(document.createElement("div"));
+        if (!cell.children.length) cell.append(element("small", name), element("b", value), unit);
+        [name, value, unit].forEach((text, part) => put(cell.childNodes[part], "textContent", text));
+      });
       const [label, low, high] = view.legend();
       const legend = room.querySelector("#legend");
       legend.hidden ||= !label;
-      legend.querySelector("small").textContent = label;
-      [low, high].forEach((text, i) => { legend.querySelectorAll("b")[i].textContent = text; });
+      put(legend.querySelector("small"), "textContent", label ?? "");
+      [low, high].forEach((text, i) => { put(legend.querySelectorAll("b")[i], "textContent", text ?? ""); });
     };
   }
 
@@ -312,9 +328,10 @@
     return {
       view,
       draw(now) {
+        if (!seen.has(canvas)) return false;
         const isMoving = view.draw(of, now / 1000, Math.min((now - before) / 1000, 0.1));
         before = now;
-        credits.textContent = view.credits();
+        put(credits, "textContent", view.credits());
         drawOver();
         return isMoving;
       },

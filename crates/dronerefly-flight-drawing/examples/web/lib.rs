@@ -20,7 +20,7 @@ use dronerefly_session::{Channels, Session};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
-use canvas::{css, Canvas};
+use canvas::{css, Layered};
 
 /// A flight and its clock, which all its charts read
 #[wasm_bindgen]
@@ -41,7 +41,8 @@ enum Along {
 /// A chart, or the states of the flight
 #[wasm_bindgen]
 pub struct View {
-    canvas: Canvas,
+    /// Drawn again for another time shown, or other lines hidden
+    canvas: Layered<((f64, f64), Vec<Channel>)>,
     along: Along,
     hidden: Vec<Channel>,
     hands: Hands,
@@ -82,7 +83,7 @@ impl Viewer {
             None => return Err(JsError::new("no such chart")),
         };
         Ok(View {
-            canvas: Canvas::new(canvas)?,
+            canvas: Layered::new(canvas)?,
             along,
             hidden: Vec::new(),
             hands: Hands::default(),
@@ -148,7 +149,7 @@ impl View {
     }
 
     pub fn resize(&mut self, w: f32, h: f32) {
-        self.canvas.size = [w, h];
+        self.canvas.canvas.resize([w, h]);
     }
 
     /// The lines: a name, a color and a value each
@@ -177,31 +178,26 @@ impl View {
         }
     }
 
-    pub fn draw(&self, viewer: &Viewer, dark: bool, ratio: f64) -> Result<(), JsValue> {
-        let [w, h] = self.canvas.size;
+    pub fn draw(&mut self, viewer: &Viewer, dark: bool, ratio: f64) -> Result<(), JsValue> {
+        let [w, h] = self.canvas.canvas.size;
+        let across = self.across(viewer);
         let (read, hidden) = (viewer.read(), &self.hidden);
         let (playhead, pointed) = (viewer.playhead(), viewer.pointed);
-        let drawings = match &self.along {
-            Along::Lines(lines) => {
-                let room = Room { w, h, times: true };
-                [
-                    lines.draw(&read, hidden, room),
-                    lines.cursor(&read, hidden, room, playhead, pointed),
-                ]
-            }
-            Along::States => {
-                let across = self.across(viewer);
-                [
-                    states::draw(&read.curves.lanes, across, w, h, 0.0),
-                    states::cursor(across, h, playhead, pointed),
-                ]
-            }
+        let room = Room { w, h, times: true };
+        let over = match &self.along {
+            Along::Lines(lines) => lines.cursor(&read, hidden, room, playhead, pointed),
+            Along::States => states::cursor(across, h, playhead, pointed),
         };
-        self.canvas.show(&drawings, dark, ratio)
+        let under = || match &self.along {
+            Along::Lines(lines) => lines.draw(&read, hidden, room),
+            Along::States => states::draw(&read.curves.lanes, across, w, h, 0.0),
+        };
+        let of = (viewer.range, hidden.clone());
+        self.canvas.show(of, under, over, dark, ratio)
     }
 
     fn across(&self, viewer: &Viewer) -> Across {
-        let [w, _] = self.canvas.size;
+        let [w, _] = self.canvas.canvas.size;
         match self.along {
             Along::Lines(_) => across(w, viewer.range),
             Along::States => states::across(w, viewer.range),

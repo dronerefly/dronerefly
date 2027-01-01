@@ -10,7 +10,12 @@ use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
 pub struct Canvas {
     context: CanvasRenderingContext2d,
     pub size: [f32; 2],
+    /// What it has
+    shown: Option<(Drawing, Look)>,
 }
+
+/// What a drawing is shown with: its size, how many pixels to a point, and whether it is dark
+type Look = ([f32; 2], f64, bool);
 
 impl Canvas {
     pub fn new(canvas: &HtmlCanvasElement) -> Result<Canvas, JsError> {
@@ -19,16 +24,100 @@ impl Canvas {
         Ok(Canvas {
             context: context.ok_or_else(|| JsError::new("no canvas"))?,
             size: [0.0; 2],
+            shown: None,
         })
     }
 
-    /// Draws them in place of what it has, `ratio` pixels to a point
-    pub fn show(&self, drawings: &[Drawing], dark: bool, ratio: f64) -> Result<(), JsValue> {
+    /// Once the page gave it a size, even the same one: it is empty again
+    pub fn resize(&mut self, size: [f32; 2]) {
+        self.size = size;
+        self.shown = None;
+    }
+
+    /// Draws it in place of what it has, `ratio` pixels to a point
+    pub fn show(&mut self, drawing: Drawing, dark: bool, ratio: f64) -> Result<(), JsValue> {
+        let shown = Some((drawing, (self.size, ratio, dark)));
+        if self.shown != shown {
+            self.clear(ratio)?;
+            self.shown = shown;
+            if let Some((drawing, _)) = &self.shown {
+                draw(&self.context, drawing, dark)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn clear(&self, ratio: f64) -> Result<(), JsValue> {
         let c = &self.context;
         let [w, h] = self.size.map(f64::from);
         c.set_transform(ratio, 0.0, 0.0, ratio, 0.0, 0.0)?;
         c.clear_rect(0.0, 0.0, w, h);
-        drawings.iter().try_for_each(|d| draw(c, d, dark))
+        Ok(())
+    }
+}
+
+/// A canvas where little moves over a drawing that stays: the drawing is kept as an image, rather
+/// than its long lines drawn again at each frame
+pub struct Layered<K> {
+    pub canvas: Canvas,
+    /// Out of the page, and what it was drawn for
+    under: Canvas,
+    of: Option<(K, Look)>,
+}
+
+impl<K: PartialEq> Layered<K> {
+    pub fn new(canvas: &HtmlCanvasElement) -> Result<Layered<K>, JsError> {
+        let under = canvas.clone_node().ok();
+        let under = under.and_then(|node| node.dyn_into().ok());
+        let under: HtmlCanvasElement = under.ok_or_else(|| JsError::new("no canvas"))?;
+        Ok(Layered {
+            canvas: Canvas::new(canvas)?,
+            under: Canvas::new(&under)?,
+            of: None,
+        })
+    }
+
+    /// Draws `over` above what `under` gives, which is asked again only for another `of`
+    pub fn show(
+        &mut self,
+        of: K,
+        under: impl FnOnce() -> Drawing,
+        over: Drawing,
+        dark: bool,
+        ratio: f64,
+    ) -> Result<(), JsValue> {
+        let look = (self.canvas.size, ratio, dark);
+        let of = Some((of, look));
+        let page = self.canvas.context.canvas();
+        let image = self.under.context.canvas();
+        let (Some(page), Some(image)) = (page, image) else {
+            return Ok(());
+        };
+        if page.width() == 0 || page.height() == 0 {
+            return Ok(());
+        }
+        let is_same = self.of == of;
+        if !is_same {
+            image.set_width(page.width());
+            image.set_height(page.height());
+            self.under.resize(self.canvas.size);
+            self.under.show(under(), dark, ratio)?;
+            self.of = of;
+        }
+        let over = Some((over, look));
+        if is_same && self.canvas.shown == over {
+            return Ok(());
+        }
+        self.canvas.clear(ratio)?;
+        let c = &self.canvas.context;
+        c.set_transform(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)?;
+        c.draw_image_with_html_canvas_element(&image, 0.0, 0.0)?;
+        c.set_transform(ratio, 0.0, 0.0, ratio, 0.0, 0.0)?;
+        self.canvas.shown = over;
+        match &self.canvas.shown {
+            Some((over, _)) => draw(c, over, dark),
+            None => Ok(()),
+        }
     }
 }
 

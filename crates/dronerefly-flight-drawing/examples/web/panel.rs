@@ -33,11 +33,11 @@ pub struct Panel {
 #[wasm_bindgen]
 impl Panel {
     pub fn resize(&mut self, w: f32, h: f32) {
-        self.canvas.size = [w, h];
+        self.canvas.resize([w, h]);
     }
 
     /// Nothing for what lies over a map: the map draws it
-    pub fn draw(&self, viewer: &Viewer, dark: bool, ratio: f64) -> Result<(), JsValue> {
+    pub fn draw(&mut self, viewer: &Viewer, dark: bool, ratio: f64) -> Result<(), JsValue> {
         let [w, h] = self.canvas.size;
         let (read, flight, t) = (viewer.read(), &viewer.flight, viewer.playhead());
         let drawing = match &self.what {
@@ -51,7 +51,7 @@ impl Panel {
             }
             What::Over(_) => return Ok(()),
         };
-        self.canvas.show(&[drawing], dark, ratio)
+        self.canvas.show(drawing, dark, ratio)
     }
 }
 
@@ -146,7 +146,7 @@ impl MapView {
 
     pub fn draw_over(
         &self,
-        panel: &Panel,
+        panel: &mut Panel,
         viewer: &Viewer,
         dark: bool,
         ratio: f64,
@@ -169,7 +169,7 @@ impl MapView {
             Layer::Traffic => traffic::draw(&self.around, Units::METRIC, w, h),
             _ => return Ok(()),
         };
-        panel.canvas.show(&[drawing], dark, ratio)
+        panel.canvas.show(drawing, dark, ratio)
     }
 
     /// The figures there is room for: a name, a value and a unit each
