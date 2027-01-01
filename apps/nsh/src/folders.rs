@@ -58,6 +58,18 @@ pub fn start(tabs: &Rc<Tabs>) {
     let first = current.get_untracked();
     show(tabs, first == own.join(FIRST) && !first.exists(), false);
     servers::start(tabs);
+    tell_backups(tabs);
+}
+
+/// A change is made though it couldn't be backed up first, which is told
+fn tell_backups(tabs: &Rc<Tabs>) {
+    let (tabs, failed) = (tabs.clone(), tabs.shelf.not_backed_up);
+    effect(move || {
+        if let Some(why) = failed.get() {
+            let says = Says::from(("Couldn't back up the library", why));
+            tabs.opening.say(says.tone(Tone::Warning), More::Nothing);
+        }
+    });
 }
 
 /// The libraries in a folder

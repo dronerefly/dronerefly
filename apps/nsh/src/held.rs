@@ -14,12 +14,20 @@ use dronerefly_library::making::{Reading, form_of};
 use dronerefly_library::{Added, FlightRow, Form, Library, LibraryError, NewFlight, Readers};
 #[cfg(not(target_arch = "wasm32"))]
 use dronerefly_library_local::{LocalLibrary, Opening, delete_library};
-use dronerefly_library_memory::MemoryLibrary;
+use dronerefly_library_memory::{Limits, MemoryLibrary};
 use dronerefly_library_remote::{Away, KeptLibrary};
 use dronerefly_model::Flight;
 
 use crate::reading;
 use crate::servers::{self, OnServer};
+
+/// The most the library in memory holds. Each encrypted log asks our server for its keys, which gives
+/// them 30 times a minute to an address. And a page has little memory: it takes the size of the logs,
+/// and five times that of the one that opens.
+const LIMITS: Limits = Limits {
+    flights: 20,
+    bytes: 500_000_000,
+};
 
 /// A library on a disk, for its settings
 #[cfg(not(target_arch = "wasm32"))]
@@ -168,7 +176,8 @@ pub async fn delete(root: PathBuf) -> Result<(), LibraryError> {
 
 impl Held {
     pub fn in_memory() -> Held {
-        Held::Memory(MemoryLibrary::new("This session", Readers::default()))
+        let library = MemoryLibrary::new("This session", Readers::default());
+        Held::Memory(library.with_limits(LIMITS))
     }
 
     /// The flights that go with the page
@@ -240,6 +249,15 @@ impl Held {
     }
 
     /// Takes the library, opened anew, maybe in another folder
+    #[cfg(not(target_arch = "wasm32"))]
+    /// Why the last change had no backup before it
+    pub fn backup_error(&self) -> Option<LibraryError> {
+        match self {
+            Held::Disk(library) => library.get().ok()?.backup_error(),
+            _ => None,
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub fn put(&self, root: &Path, opened: LocalLibrary) {
         if let Held::Disk(library) = self {
@@ -377,10 +395,17 @@ impl Held {
         let name = new.file.name.clone();
         let failed = |error| match error {
             LibraryError::UnknownFormat => reading::unknown(&name),
+            LibraryError::Full if matches!(self, Held::Memory(_)) => format!(
+                "{name}: This session is full ({} flights or {} MB). Remove flights to make room, \
+                 or use the desktop app, which has no limit.",
+                LIMITS.flights,
+                LIMITS.bytes / 1_000_000,
+            ),
             error => format!("{name}: {}", told(&error)),
         };
         match self {
             Held::Memory(library) => {
+                library.check_room(&new.file.bytes).map_err(failed)?;
                 let bytes: Arc<[u8]> = new.file.bytes.as_slice().into();
                 let (flight, keychains) = reading::read(&name, bytes, None).await?;
                 let form = form_of(&new.file.bytes);

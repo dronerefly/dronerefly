@@ -271,6 +271,8 @@ fn it_takes_no_more_than_its_limits() {
         let id = block_on(library.add(new())).unwrap().row().id.clone();
         // Before it is read: this one is no log
         assert_eq!(block_on(library.add(no_log())), Err(LibraryError::Full));
+        assert_eq!(library.check_room(b"not a log"), Err(LibraryError::Full));
+        assert_eq!(library.check_room(flight), Ok(()));
         // One that is there takes no room
         let again = block_on(library.add(new())).unwrap();
         assert!(matches!(again, Added::AlreadyThere(_)));

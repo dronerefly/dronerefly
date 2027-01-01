@@ -114,6 +114,18 @@ impl MemoryLibrary {
         self.held().size()
     }
 
+    /// Whether a file can join it, asked before the file is read: one it has already can
+    pub fn check_room(&self, bytes: &[u8]) -> Result<()> {
+        let Some(most) = self.limits else {
+            return Ok(());
+        };
+        let held = self.held();
+        match held.is_over(most, bytes) && held.position(Hashes::of(bytes).id()).is_err() {
+            true => Err(LibraryError::Full),
+            false => Ok(()),
+        }
+    }
+
     fn held(&self) -> MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -143,7 +155,11 @@ impl MemoryLibrary {
                     (Some(at), Some(reading)) => {
                         return Ok(held.complete(at, new.file, reading));
                     }
-                    (None, _) if self.limits.is_some_and(|most| held.is_over(most, &new)) => {
+                    (None, _)
+                        if self
+                            .limits
+                            .is_some_and(|most| held.is_over(most, &new.file.bytes)) =>
+                    {
                         return Err(LibraryError::Full);
                     }
                     (None, Some(reading)) => {
@@ -168,8 +184,8 @@ impl Held {
     }
 
     /// Whether it would be with this one
-    fn is_over(&self, most: Limits, new: &NewFlight) -> bool {
-        let size = self.size() + new.file.bytes.len() as u64;
+    fn is_over(&self, most: Limits, bytes: &[u8]) -> bool {
+        let size = self.size() + bytes.len() as u64;
         self.flights.len() >= most.flights || size > most.bytes
     }
 

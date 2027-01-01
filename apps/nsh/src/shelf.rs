@@ -121,6 +121,9 @@ pub struct Shelf {
     /// Why the library couldn't be renamed, empty once it is
     #[cfg(not(target_arch = "wasm32"))]
     pub not_renamed: Signal<String>,
+    /// Why the last change had no backup before it
+    #[cfg(not(target_arch = "wasm32"))]
+    pub not_backed_up: Signal<Option<String>>,
     /// The number of each flight in the app, by its library and its id
     numbers: RefCell<HashMap<(usize, String), usize>>,
     /// Asked again while it was looking
@@ -302,6 +305,8 @@ impl Shelf {
             refused: signal(None),
             #[cfg(not(target_arch = "wasm32"))]
             not_renamed: signal(String::new()),
+            #[cfg(not(target_arch = "wasm32"))]
+            not_backed_up: signal(None),
             numbers: RefCell::default(),
             again: Cell::new(false),
             reading_again: Cell::new(false),
@@ -691,6 +696,13 @@ impl Shelf {
         };
         let info = looked.info;
         let away = held.away();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let why = held.backup_error().map(|error| told(&error));
+            if self.not_backed_up.with_untracked(|before| *before != why) {
+                self.not_backed_up.set(why);
+            }
+        }
         self.info.replace(Some(info.clone()));
         batch(|| {
             if all {

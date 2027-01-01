@@ -3103,6 +3103,19 @@ pub mod tests {
     }
 
     #[test]
+    fn a_change_made_without_its_backup_is_told() {
+        let data = tempfile::tempdir().unwrap();
+        let mut app = start(Some(data.path()));
+        add(&mut app, &["v11_spark.txt"]);
+        card(&mut app);
+        // In the way of the folder of the backups, which the next change makes
+        let folder = data.path().join("libraries/My flights");
+        std::fs::write(folder.join("backups"), "").unwrap();
+        add(&mut app, &["v11_mavic2.txt"]);
+        app.wait_for("Couldn't back up the library").unwrap();
+    }
+
+    #[test]
     fn a_library_is_renamed_in_its_settings() {
         let data = tempfile::tempdir().unwrap();
         let mut app = start(Some(data.path()));
