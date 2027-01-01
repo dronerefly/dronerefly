@@ -165,8 +165,10 @@ fn flown(tabs: &Rc<Tabs>, kind: EquipmentKind, width: Signal<f32>) -> View {
                 EquipmentKind::Aircraft => ("Aircraft", &AIRCRAFT),
                 EquipmentKind::Battery => ("Batteries", &BATTERIES),
             };
-            let first = rows.first()?;
-            let most = first.total.time.max(1.0);
+            if rows.is_empty() {
+                return None;
+            }
+            let most = longest(rows);
             let heads = columns.iter().map(|column| {
                 let name = small(column.name).text_color(look::ink_3());
                 let head = column.fits(table_head().child(name));
@@ -193,6 +195,13 @@ fn flown(tabs: &Rc<Tabs>, kind: EquipmentKind, width: Signal<f32>) -> View {
             )
         })
     }))
+}
+
+/// The time of the one flown the most, for the bars: not always the first, as those unknown come
+/// last whatever they flew
+fn longest(rows: &[Flown]) -> f64 {
+    let times = rows.iter().map(|one| one.total.time);
+    times.fold(1.0, f64::max)
 }
 
 fn across<T: Styled>(row: T) -> T {
@@ -406,5 +415,22 @@ mod tests {
             ..Total::default()
         };
         assert_eq!(one.average(), Some(300.0));
+    }
+
+    #[test]
+    fn no_bar_is_longer_than_that_of_the_unknown_ones_which_come_last() {
+        let flown = |time| {
+            let total = Total {
+                time,
+                ..Total::default()
+            };
+            let one = EquipmentTotal {
+                total,
+                ..EquipmentTotal::default()
+            };
+            Flown::of(EquipmentKind::Aircraft, &one, &[])
+        };
+        assert_eq!(longest(&[flown(600.0), flown(60.0), flown(5400.0)]), 5400.0);
+        assert_eq!(longest(&[flown(0.0)]), 1.0);
     }
 }
