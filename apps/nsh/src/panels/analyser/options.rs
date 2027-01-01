@@ -169,12 +169,8 @@ impl Analyser {
         let (text, say) = (csv(curve), say.clone());
         self.owner.run(|| {
             spawn(async move {
-                match export::curve(&name, text).await {
-                    Ok(Some((says, more))) => say(says, more),
-                    // No place was chosen
-                    Ok(None) => {}
-                    Err(why) => say(failed(why), More::Nothing),
-                }
+                let made = async { Ok(text.into_bytes()) };
+                export::save(&say, "Curve exported", export::CSV, &name, made).await;
             })
         });
     }

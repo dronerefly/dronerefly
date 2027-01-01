@@ -14,6 +14,7 @@ use nsh_core::element::Spawned;
 use nsh_core::prelude::*;
 
 use crate::app::Tabs;
+use crate::flight::Say;
 use crate::flights::Entry;
 use crate::held::{told, work};
 use crate::icons;
@@ -28,11 +29,23 @@ use crate::work::off_thread;
 /// One made faster says nothing of it before its end
 const SLOW: Duration = Duration::from_millis(250);
 
+/// The kind of a table or of a curve
+pub const CSV: Kind = ("CSV", "csv");
+
 /// What a flight becomes
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum What {
     Log,
     Format(Format),
+}
+
+impl What {
+    fn kind(self) -> Option<Kind> {
+        match self {
+            What::Log => None,
+            What::Format(format) => Some((format.title(), format.id())),
+        }
+    }
 }
 
 pub struct Exporting {
@@ -143,19 +156,51 @@ fn start(tabs: &Rc<Tabs>, entries: Vec<Rc<Entry>>, what: What) {
 
 type Said = Result<Option<(Says, More)>, String>;
 
-/// Writes the curve of an analysis where the user says
-pub async fn curve(name: &str, text: String) -> Said {
-    let Some(place) = place::of_file(name, What::Format(Format::Csv)).await? else {
-        return Ok(None);
+/// A kind of file, for the dialog that asks where it goes: its name, then its extension
+pub type Kind = (&'static str, &'static str);
+
+/// Writes a file where the user says, then tells it is `done`, or why it isn't
+pub async fn save(
+    say: &Say,
+    done: &str,
+    kind: Kind,
+    name: &str,
+    make: impl Future<Output = Result<Vec<u8>, String>>,
+) {
+    let saved: Said = async {
+        let Some(place) = place::of_file(name, Some(kind)).await? else {
+            return Ok(None);
+        };
+        let written = place::write(&place, name, make.await?).await?;
+        let says = (done.to_owned(), written.name.clone());
+        Ok(Some((says.into(), written.show())))
+    }
+    .await;
+    match saved {
+        Ok(Some((says, more))) => say(says, more),
+        // No place was chosen
+        Ok(None) => {}
+        Err(why) => say(Says::from(why).tone(Tone::Failed), More::Nothing),
+    }
+}
+
+/// Writes the rows and the columns of the table of a flight, in the units of its log
+pub async fn table(say: &Say, entry: &Entry, flight: Arc<Flight>, export: Export) {
+    let name = file_name(entry, What::Format(Format::Csv));
+    let name = name.replace(".csv", " frames.csv");
+    let made = async {
+        let made = off_thread(move || flight.export(export).map_err(|error| error.message));
+        let made = made
+            .await
+            .unwrap_or_else(|| Err("the export failed".to_owned()));
+        made.map_err(|why| format!("Couldn't export the table: {why}."))
     };
-    let written = place::write(&place, name, text.into_bytes()).await?;
-    let says = ("Curve exported", written.name.clone());
-    Ok(Some((says.into(), written.show())))
+    save(say, "Table exported", CSV, &name, made).await;
 }
 
 async fn one(tabs: &Rc<Tabs>, entry: &Rc<Entry>, what: What) -> Said {
     let name = file_name(entry, what);
-    let Some(place) = place::of_file(&name, what).await? else {
+    let Some(place) = place::of_file(&name, what.kind()).await? else {
         return Ok(None);
     };
     let late = working(tabs);
@@ -378,7 +423,7 @@ mod place {
     use nsh_core::file_dialog::FileFilter;
     use nsh_core::prelude::*;
 
-    use super::{More, What};
+    use super::{Kind, More};
 
     const SHOW: &str = if cfg!(target_os = "macos") {
         "Show in Finder"
@@ -404,14 +449,14 @@ mod place {
         }
     }
 
-    pub async fn of_file(name: &str, what: What) -> Result<Option<PathBuf>, String> {
+    pub async fn of_file(name: &str, kind: Option<Kind>) -> Result<Option<PathBuf>, String> {
         let dialog = file_dialog()
             .title("Export")
             .button_label("Export")
             .file_name(name);
-        let dialog = match what {
-            What::Log => dialog,
-            What::Format(format) => dialog.filter(FileFilter::new(format.title(), [format.id()])),
+        let dialog = match kind {
+            None => dialog,
+            Some((title, extension)) => dialog.filter(FileFilter::new(title, [extension])),
         };
         dialog.save_file().await
     }
@@ -488,7 +533,7 @@ mod place {
     use wasm_bindgen::{JsCast, JsValue};
     use web_sys::{Blob, HtmlAnchorElement, Url};
 
-    use super::{More, What};
+    use super::{Kind, More};
 
     pub struct Written {
         pub name: String,
@@ -500,7 +545,7 @@ mod place {
         }
     }
 
-    pub async fn of_file(_: &str, _: What) -> Result<Option<()>, String> {
+    pub async fn of_file(_: &str, _: Option<Kind>) -> Result<Option<()>, String> {
         Ok(Some(()))
     }
 

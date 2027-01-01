@@ -2699,6 +2699,51 @@ pub mod tests {
     }
 
     #[test]
+    fn the_columns_of_the_table_are_exported() {
+        let (data, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut app = start(Some(data.path()));
+        add(&mut app, &["v11_spark.txt"]);
+        card(&mut app);
+        app.press("Data").unwrap();
+        let saved = out.path().join("table.csv");
+        app.on_save_dialog(Some(saved.clone())).unwrap();
+        app.press("label:Export these columns as CSV").unwrap();
+        app.wait_for("id:notice >> text:table.csv").unwrap();
+        let table = std::fs::read_to_string(saved).unwrap();
+        let names = table.lines().next().unwrap();
+        assert!(names.starts_with("time_s,date_time,"), "{names}");
+        // Those shown alone
+        assert!(
+            names.contains("height") && !names.contains("latitude"),
+            "{names}"
+        );
+    }
+
+    #[test]
+    fn the_images_follow_each_other_and_are_saved() {
+        let (data, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut app = start(Some(data.path()));
+        add(&mut app, &["v8_mavicpro_2017.txt"]);
+        card(&mut app);
+        app.wait_for("label:Image").unwrap();
+        app.press("id:snapshots >> label:Image >> label:Enlarge >> nth=0")
+            .unwrap();
+        app.wait_for("1 of 4").unwrap();
+        app.press("label:Next image").unwrap();
+        app.wait_for("2 of 4").unwrap();
+        app.press_key("left").unwrap();
+        app.wait_for("1 of 4").unwrap();
+        // None is before it
+        app.press_key("left").unwrap();
+        app.wait_for("1 of 4").unwrap();
+        let saved = out.path().join("first.jpg");
+        app.on_save_dialog(Some(saved.clone())).unwrap();
+        app.press("label:Save image").unwrap();
+        app.wait_for("id:notice >> text:first.jpg").unwrap();
+        assert!(std::fs::read(saved).unwrap().starts_with(&[0xFF, 0xD8]));
+    }
+
+    #[test]
     fn all_the_flights_listed_are_exported_to_a_folder() {
         let (data, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         std::fs::write(out.path().join("v11_spark.gpx"), "mine").unwrap();

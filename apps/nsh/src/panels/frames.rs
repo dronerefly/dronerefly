@@ -10,6 +10,7 @@ use dronerefly_flight_display::table::{
     default_columns, fpv_columns, group, has_values, header, lowest_cells, rate, raw, stream_label,
     thousands, time, value,
 };
+use dronerefly_flight_log::{Export, Format};
 use dronerefly_model::alerts::{self, Alert};
 use dronerefly_model::table::{KeptRows, Rows, Table};
 use dronerefly_model::{BatteryChannel, Channel, Flight, LogKind};
@@ -20,7 +21,8 @@ use nsh_base::{
 };
 use nsh_core::prelude::*;
 
-use crate::look::{self, ERROR, INK, WARNING, mono, small};
+use crate::icons;
+use crate::look::{self, ERROR, INK, WARNING, icon_button, mono, small};
 use crate::menu::{Row, menu};
 use crate::player::Player;
 use crate::settings::{Columns, settings, units};
@@ -105,7 +107,17 @@ impl Frames {
         }
     }
 
-    pub fn menus(&self, player: &Rc<Player>) -> Vec<View> {
+    /// The rows and the columns shown, to be exported
+    pub fn as_shown(&self, player: &Player) -> Export {
+        let table = |kept: &KeptRows| Table::again(&player.flight, kept).rows().clone();
+        Export {
+            rows: self.kept.with_untracked(table),
+            channels: Some(self.columns.get_untracked()),
+            ..Export::new(Format::Csv)
+        }
+    }
+
+    pub fn menus(&self, player: &Rc<Player>, export: impl Fn() + 'static) -> Vec<View> {
         let (rows, kind, kept, columns) = (self.rows, self.kind, self.kept, self.columns);
         let flight = player.flight.clone();
         let named = move |rows: &Rows| match rows {
@@ -200,7 +212,8 @@ impl Frames {
         .flex_none()
         .ml(px(6.0))
         .text_color(look::ink_3());
-        vec![of_rows, of_columns, view().flex_none().child(count)]
+        let export = icon_button(icons::EXPORT, "Export these columns as CSV", export);
+        vec![of_rows, of_columns, export, view().flex_none().child(count)]
     }
 
     pub fn panel(&self, player: &Rc<Player>) -> View {

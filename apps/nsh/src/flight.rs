@@ -14,6 +14,7 @@ use nsh_core::prelude::*;
 
 use crate::controls::button;
 use crate::current::Current;
+use crate::export;
 use crate::flights::Entry;
 use crate::icons::{self, icon};
 use crate::in_place::in_place;
@@ -346,6 +347,15 @@ impl Opened {
     fn lacks(&self, layout: &Node) -> bool {
         let panels = layout.panels();
         !panels.is_empty() && !panels.iter().any(|panel| self.panels.contains(panel))
+    }
+
+    /// Of the tab, not of the panel, which may go before the end
+    fn export_frames(&self, say: &Say) {
+        let export = self.frames.as_shown(&self.player);
+        let (flight, entry, say) = (self.player.flight.clone(), self.entry.clone(), say.clone());
+        self.owner.run(|| {
+            spawn(async move { export::table(&say, &entry, flight, export).await });
+        });
     }
 
     fn analyser(&self, slot: Slot) -> Option<&Rc<Analyser>> {
@@ -1089,6 +1099,7 @@ fn panel(
     );
     let player = &tab.player;
     let (of, shown, own) = (tab.clone(), player.clone(), written.clone());
+    let saying = say.clone();
     let content = move || match which {
         Panel::Map => map(&of.map).into_element(),
         Panel::States => states(&shown).into_element(),
@@ -1100,7 +1111,7 @@ fn panel(
         Panel::Sticks => sticks(&shown).into_element(),
         Panel::Proximity => proximity(&shown).into_element(),
         Panel::Step => of.step.panel(&shown).into_element(),
-        Panel::Snapshots => of.snapshots.panel(&shown, dialogs).into_element(),
+        Panel::Snapshots => of.snapshots.panel(&shown, dialogs, &saying).into_element(),
         Panel::Frames => of.frames.panel(&shown).into_element(),
         Panel::Analyser(slot) => match of.analyser(slot) {
             Some(analyser) => analyser.panel(&shown).into_element(),
@@ -1127,11 +1138,14 @@ fn panel(
         })
         .into_element(),
     };
-    let (of, shown) = (tab.clone(), player.clone());
+    let (of, shown, told) = (tab.clone(), player.clone(), say.clone());
     let aside = move || match which {
         Panel::Map => vec![display_button(&of.map)],
         Panel::Step => of.step.menus(),
-        Panel::Frames => of.frames.menus(&shown),
+        Panel::Frames => {
+            let (tab, say) = (of.clone(), told.clone());
+            of.frames.menus(&shown, move || tab.export_frames(&say))
+        }
         Panel::Analyser(slot) => of
             .analyser(slot)
             .map_or(Vec::new(), |analyser| analyser.menus(&shown)),
