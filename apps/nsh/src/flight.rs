@@ -433,8 +433,10 @@ impl Opened {
     }
 }
 
-/// How high the only row over a panel is on a phone, upright and on its side
-const CHOICES: f32 = 48.0;
+/// How high the two rows over a panel are on a phone upright, the name of the flight then the
+/// choices, and the only one on its side
+const NAME: f32 = 44.0;
+const CHOICES: f32 = 44.0;
 const LYING: f32 = 40.0;
 
 /// An open flight on a phone: one panel at a time, between what is over it and its time. On its
@@ -460,7 +462,13 @@ pub fn on_phone(
         inset.set((LYING * by, timebar::height_on_phone(is_lying.get()) * by));
     });
     let of = tab.clone();
-    let over = dynamic(move || choices(&of, is_lying.get(), back.clone()));
+    let over = dynamic(move || match is_lying.get() {
+        true => choices(&of, Some(back_button(back.clone()).size(px(LYING)))),
+        false => view()
+            .flex_1()
+            .child(named(&of, back.clone()))
+            .child(choices(&of, None)),
+    });
     // Over the map they are on glass, and slide out of the screen
     let bar = |height: Rc<dyn Fn() -> f32>, is_top: bool, content: View| {
         let place = view().absolute().left_0().right_0();
@@ -487,7 +495,7 @@ pub fn on_phone(
     };
     let top = Rc::new(move || match is_lying.get() {
         true => LYING,
-        false => CHOICES,
+        false => NAME + CHOICES,
     });
     let bottom = Rc::new(move || timebar::height_on_phone(is_lying.get()));
     view()
@@ -498,9 +506,42 @@ pub fn on_phone(
         .child(bar(bottom, false, timebar::on_phone(&tab.player, is_lying)))
 }
 
-/// The way back, the view shown, which drops the others, then its panels
-fn choices(tab: &Rc<Opened>, is_lying: bool, back: impl Fn() + 'static) -> View {
-    let height = if is_lying { LYING } else { CHOICES };
+fn back_button(back: impl Fn() + 'static) -> View {
+    icon_button(icons::LEFT, "Back to flights", back)
+}
+
+/// The way back, and the name of the flight in the middle of the screen
+fn named(tab: &Rc<Opened>, back: impl Fn() + 'static) -> View {
+    let title = tab.title;
+    view()
+        .flex_row()
+        .items_center()
+        .flex_none()
+        .h(px(NAME))
+        .child(back_button(back).size(px(NAME)))
+        .child(
+            view()
+                .test_id("name")
+                .flex_row()
+                .flex_1()
+                .min_w(px(0.0))
+                .justify_center()
+                .child(
+                    text(move || SharedString::from(title.get()))
+                        .flex_shrink_1()
+                        .text_size(px(17.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .number_of_lines(1u32),
+                ),
+        )
+        // As wide as the button, for the name to be in the middle
+        .child(view().flex_none().w(px(NAME)))
+}
+
+/// The view shown, which drops the others, then its panels, after the way back if it is given
+fn choices(tab: &Rc<Opened>, back: Option<View>) -> View {
+    let is_alone = back.is_some();
+    let height = if is_alone { LYING } else { CHOICES };
     let (of, named) = (tab.clone(), tab.clone());
     let shown = computed(move || of.shown().map(|view| (view.icon, view.name)));
     let button = view()
@@ -579,7 +620,8 @@ fn choices(tab: &Rc<Opened>, is_lying: bool, back: impl Fn() + 'static) -> View 
         .h(px(height))
         .border_b_1()
         .border_color(line())
-        .child(icon_button(icons::LEFT, "Back to flights", back).size(px(height)))
+        .when(!is_alone, |v| v.pl(px(6.0)))
+        .children(back)
         .child(views)
         .child(view().flex_none().w(px(1.0)).h(px(20.0)).bg(line()))
         .child(

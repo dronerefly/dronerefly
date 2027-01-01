@@ -242,6 +242,7 @@ mod tests {
         }
         app.press("id:list >> label:v11_spark").unwrap();
         app.wait_for("id:map").unwrap();
+        app.wait_for("id:name >> text:v11_spark").unwrap();
         assert_eq!(app.screen().count("id:lanes"), Ok(0));
         app.press("label:Flight states").unwrap();
         app.wait_for("id:lanes").unwrap();
@@ -302,10 +303,13 @@ mod tests {
                 .size
         };
         assert_eq!(map(&app), size(844.0, 390.0));
+        // Without the row of the name, the way back is still there
+        assert_eq!(app.screen().count("id:name"), Ok(0));
+        assert_eq!(app.screen().count("label:Back to flights"), Ok(1));
         // Turned back, it is between what goes with it
         app.set_viewport(size(390.0, 844.0)).unwrap();
         app.wait_for("id:map").unwrap();
-        assert!(map(&app).height.0 <= 844.0 - 48.0 - 48.0);
+        assert!(map(&app).height.0 <= 844.0 - 88.0 - 48.0);
         app.set_viewport(size(844.0, 390.0)).unwrap();
         app.press("label:Display").unwrap();
         app.wait_for("label:Camera").unwrap();
