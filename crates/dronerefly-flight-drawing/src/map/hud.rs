@@ -26,7 +26,7 @@ const ENDS: Font = Font::new(Face::Mono, 400, 10.0);
 
 /// From the edges of the map
 const EDGE: f32 = 10.0;
-const GLASS: f32 = 7.0;
+const GLASS: f32 = 10.0;
 const BUTTON: f32 = 30.0;
 /// The same, under a finger
 const TOUCHED: f32 = 40.0;

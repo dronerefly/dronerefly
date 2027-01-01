@@ -11,15 +11,15 @@ use dronerefly_session::Channels;
 
 use crate::attitude::{dial, home, home_mark, tilt, Stands, TILT};
 use crate::map::choices::{battery, has, has_figure, Display, Layer};
-use crate::paint::{state, Color, Drawing, Op, Rect, Stroke, Tint};
+use crate::paint::{palette, state, Color, Drawing, Op, Rect, Stroke, Tint};
 use crate::value_at;
 
-pub const INK: Tint = Tint::Pair([0x16181d, 0xf4f5f7]);
+pub const INK: Tint = Tint::Pair([palette::INK[0], 0xf4f5f7]);
 pub const RED: Tint = Tint::Pair([0xd63a37, 0xff6166]);
 pub const AMBER: Tint = Tint::Pair([0xd08a10, 0xffb93d]);
 const GREEN: Tint = Tint::Pair([0x1f9d60, 0x5ccf86]);
 /// Around what is marked on a bar
-const RIM: Tint = Tint::Pair([0xffffff, 0x101216]);
+const RIM: Tint = Tint::Pair([palette::PANE[0], palette::PANE[1]]);
 
 /// Of what is right on the land, without glass: light over the imagery, which is dark
 pub fn on_land(is_pale: bool) -> Tint {

@@ -5,28 +5,28 @@ use dronerefly_flight_display::{Hue, Shade};
 
 /// The colors of the views, in light and in dark, as 0xRRGGBB
 pub mod palette {
-    pub const ACCENT: [u32; 2] = [0x2f8cff, 0x2f8cff];
+    pub const ACCENT: [u32; 2] = [0x4a8cf0, 0x4a8cf0];
     /// Behind the views
-    pub const CONTENT: [u32; 2] = [0xfbfbfc, 0x131417];
-    pub const INK: [u32; 2] = [0x16181d, 0xeceef1];
+    pub const CONTENT: [u32; 2] = [0xe9edf3, 0x1d2129];
+    pub const INK: [u32; 2] = [0x1b2230, 0xe9ecf2];
     /// Of what is pressed, and under a value
-    pub const CONTROL: [u32; 2] = [0xe8eaee, 0x1f2125];
-    pub const SUCCESS: [u32; 2] = [0x1f9d60, 0x4cc78a];
-    pub const WARNING: [u32; 2] = [0xb87a0b, 0xf0b43c];
-    pub const ERROR: [u32; 2] = [0xd63a37, 0xf25f5c];
-    /// What is laid over a surface to draw a line on it
-    pub const WASH: [u32; 2] = [0x000000, 0xffffff];
+    pub const CONTROL: [u32; 2] = [0xd5dce7, 0x2d333e];
+    pub const SUCCESS: [u32; 2] = [0x1a7f4e, 0x4cc78a];
+    pub const WARNING: [u32; 2] = [0xa86e06, 0xf0b43c];
+    pub const ERROR: [u32; 2] = [0xc72f2c, 0xf25f5c];
+    /// What is laid over a surface to draw a line on it, or to mark it: of the tint of the surfaces
+    pub const WASH: [u32; 2] = [0x2b4470, 0x96b4eb];
 
     /// How much of `INK` the text beside the main one has, the less the farther
     pub const INK_2: [f32; 2] = [0.78, 0.72];
-    pub const INK_3: [f32; 2] = [0.64, 0.56];
+    pub const INK_3: [f32; 2] = [0.70, 0.56];
     /// The same, of what is off
     pub const INK_4: [f32; 2] = [0.30, 0.28];
     /// What lies over the map is on, and how much of it
-    pub const PANE: [u32; 2] = [0xfbfbfc, 0x101216];
+    pub const PANE: [u32; 2] = [0xeef2f7, 0x1a1e25];
     pub const PANE_SHARE: [f32; 2] = [0.82, 0.74];
     /// How much of `WASH` a line has
-    pub const LINE: [f32; 2] = [0.10, 0.09];
+    pub const LINE: [f32; 2] = [0.14, 0.16];
 }
 
 /// A color by what it is for
@@ -452,8 +452,8 @@ mod tests {
     #[test]
     fn a_color_has_its_opacity_and_that_of_its_tint() {
         let line = Tint::Line.opacity(0.5);
-        assert_eq!(line.rgba(false), Rgba([0, 0, 0], 0.05));
-        assert_eq!(line.rgba(true), Rgba([255, 255, 255], 0.045));
+        assert_eq!(line.rgba(false), Rgba([0x2b, 0x44, 0x70], 0.07));
+        assert_eq!(line.rgba(true), Rgba([0x96, 0xb4, 0xeb], 0.08));
         let given = Tint::Of(LineColor::Given([1, 2, 3, 0]));
         assert_eq!(Color::from(given).rgba(true), Rgba([1, 2, 3], 1.0));
     }

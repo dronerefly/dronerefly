@@ -23,6 +23,7 @@ use dronerefly_model::Flight;
 
 use super::choices::{Camera, Choices, Layer, Lighting, MapLook, PathShown};
 use super::traffic::{spot, Spotted};
+use crate::paint::palette;
 
 /// Points on the screen for a unit of the aircraft's model, which is about two wide
 const MODEL_POINTS: f32 = 24.0;
@@ -35,12 +36,12 @@ const COVERED: [f32; 2] = [34.0, 84.0];
 const TALL: f32 = 360.0;
 const WHITE: [u8; 4] = [0xf4, 0xf5, 0xf7, 0xff];
 // Over the imagery, dark in both themes, the colors of the dark one
-pub const BEHIND: u32 = 0x131417;
-pub const GROUND: u32 = 0x18191d;
-const EDGE: u32 = 0x08090b;
+pub const BEHIND: u32 = palette::CONTENT[1];
+pub const GROUND: u32 = 0x262b35;
+const EDGE: u32 = 0x14171d;
 const RED: u32 = 0xf25f5c;
 const AMBER: u32 = 0xf0b43c;
-const BLUE: u32 = 0x2f8cff;
+const BLUE: u32 = palette::ACCENT[1];
 const GRAY: [u8; 4] = [0x9a, 0x9d, 0xa3, 0xff];
 
 /// A frame of the scene

@@ -48,8 +48,8 @@ impl Hue {
             (Hue::Orange, false) => [0xff, 0x78, 0x0a],
             (Hue::Teal, true) => [0x6e, 0xd0, 0xe0],
             (Hue::Teal, false) => [0x44, 0xb4, 0xc8],
-            (Hue::Gray, true) => [0x8e, 0x8e, 0x8e],
-            (Hue::Gray, false) => [0x75, 0x75, 0x75],
+            (Hue::Gray, true) => [0x8a, 0x92, 0xa1],
+            (Hue::Gray, false) => [0x5f, 0x69, 0x7b],
         }
     }
 }

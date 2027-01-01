@@ -82,6 +82,8 @@ pub fn color(text: &str) -> Result<[u8; 4], String> {
 
 #[cfg(test)]
 mod tests {
+    use dronerefly_flight_drawing::paint::palette;
+
     use super::*;
 
     #[test]
@@ -102,6 +104,6 @@ mod tests {
         assert_eq!(colors.css(Tint::Off.opacity(0.5), true), "rgba(4,4,4,0.1)");
         // A line has as little of it as of the views' own
         let Rgba(ink, share) = of(Tint::Line);
-        assert!(ink == [9; 3] && (share - 0.09).abs() < 0.01);
+        assert!(ink == [9; 3] && (share - palette::LINE[1]).abs() < 0.01);
     }
 }
