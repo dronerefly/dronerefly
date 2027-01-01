@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use dronerefly_flight_display::chart::Trace;
 use dronerefly_flight_display::{Chart, ChartOptions};
-use dronerefly_flight_drawing::chart::{self, Lines, Room};
+use dronerefly_flight_drawing::chart::{Lines, Room};
 use dronerefly_flight_drawing::paint::Tint;
 use dronerefly_model::Channel;
 use nsh_core::prelude::*;
@@ -27,7 +27,11 @@ struct Drawn {
 
 impl Drawn {
     fn new(chart: Chart, player: &Rc<Player>, hidden: Hidden) -> Drawn {
-        let lines = Lines::new(chart, &ChartOptions::default(), &player.read());
+        let options = ChartOptions {
+            modes: false,
+            ..ChartOptions::default()
+        };
+        let lines = Lines::new(chart, &options, &player.read());
         Drawn {
             lines: Rc::new(lines),
             player: player.clone(),
@@ -78,7 +82,7 @@ pub fn chart(chart: Chart, player: &Rc<Player>, hidden: Hidden, times: Memo<bool
     let base = Drawn::new(chart, player, hidden);
     let over = base.clone();
     let width = signal(0.0_f32);
-    let of = player.clone();
+    let (of, timed) = (player.clone(), base.lines.clone());
     let room = move |w, h| Room {
         w,
         h,
@@ -104,6 +108,6 @@ pub fn chart(chart: Chart, player: &Rc<Player>, hidden: Hidden, times: Memo<bool
         .child(painted(lines))
         .child(painted(cursor).pointer_events(PointerEvents::None));
     moves_time(area, player, move || {
-        chart::across(width.get_untracked(), of.range.get())
+        timed.across(width.get_untracked(), of.range.get())
     })
 }

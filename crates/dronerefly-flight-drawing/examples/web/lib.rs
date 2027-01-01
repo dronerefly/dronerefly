@@ -10,7 +10,7 @@ mod panel;
 use std::sync::Arc;
 
 use dronerefly_flight_display::{Chart, ChartOptions, Curves, Units};
-use dronerefly_flight_drawing::chart::{across, Lines, Read, Room};
+use dronerefly_flight_drawing::chart::{Lines, Read, Room};
 use dronerefly_flight_drawing::hands::{is_on_playhead, Act, Hands, Input};
 use dronerefly_flight_drawing::paint::Tint;
 use dronerefly_flight_drawing::states;
@@ -198,8 +198,8 @@ impl View {
 
     fn across(&self, viewer: &Viewer) -> Across {
         let [w, _] = self.canvas.canvas.size;
-        match self.along {
-            Along::Lines(_) => across(w, viewer.range),
+        match &self.along {
+            Along::Lines(lines) => lines.across(w, viewer.range),
             Along::States => states::across(w, viewer.range),
         }
     }

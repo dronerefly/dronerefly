@@ -7,6 +7,7 @@ use dronerefly_session::Channels;
 pub mod attitude;
 pub mod chart;
 pub mod hands;
+pub mod legend;
 pub mod map;
 pub mod over;
 pub mod paint;

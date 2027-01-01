@@ -163,6 +163,10 @@ impl Rect {
         let (w, h) = (w.max(0.0), h.max(0.0));
         Rect { x, y, w, h }
     }
+
+    pub fn holds(&self, [x, y]: [f32; 2]) -> bool {
+        (self.x..self.x + self.w).contains(&x) && (self.y..self.y + self.h).contains(&y)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
