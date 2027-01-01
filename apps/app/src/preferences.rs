@@ -35,6 +35,8 @@ use crate::{server_pages, servers};
 
 const HEIGHT: f32 = 660.0;
 const NAV: f32 = 212.0;
+/// How high a button is in the bar of a page
+const IN_BAR: f32 = 24.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Page {
@@ -218,6 +220,8 @@ pub fn group(name: impl Into<SharedString>, rows: impl IntoIterator<Item = View>
                 .border_1()
                 .border_color(line())
                 .bg(CONTENT)
+                // The ground of a row pointed at, within the round corners
+                .overflow_hidden()
                 .children(rows.collect::<Vec<_>>()),
         )
 }
@@ -779,17 +783,16 @@ fn adds(tabs: &Rc<Tabs>) -> View {
     }
     // The browser has no folders: there is one way only
     if cfg!(target_arch = "wasm32") {
-        return place.child(button("Connect to server", false, move || {
-            servers::ask(&of);
-        }));
+        let connect = button("Connect to server", false, move || servers::ask(&of));
+        return place.child(connect.h(px(IN_BAR)).px(px(10.0)));
     }
     let drawn = view()
         .flex_row()
         .items_center()
         .gap(px(6.0))
-        .h(px(30.0))
-        .pl(px(10.0))
-        .pr(px(8.0))
+        .h(px(IN_BAR))
+        .pl(px(8.0))
+        .pr(px(6.0))
         .bg(look::CONTROL)
         .child(icon(icons::PLUS).size(px(14.0)))
         .child(text("Add"))
