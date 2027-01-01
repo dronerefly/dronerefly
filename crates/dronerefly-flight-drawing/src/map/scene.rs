@@ -282,7 +282,10 @@ impl Scene {
         let placed = flown.keep_land(store, elevation, key, &points);
         let line = flown.track(view.store(), key, &points);
         view.start(|store| whole(flown, store, &local, &line));
-        if placed || self.fit || gestures.double_click {
+        // The land of the takeoff came, or a double click: in the free camera only, the others stay
+        // on the aircraft, as near as they are
+        let free = camera == Camera::Free;
+        if self.fit || (free && (placed || gestures.double_click)) {
             self.fit = false;
             let whole = whole(flown, view.store(), &local, &line);
             match placed {
