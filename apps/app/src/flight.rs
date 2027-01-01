@@ -692,7 +692,7 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
         .mark()
         .top_0()
         .bottom_0()
-        .rounded(px(7.0))
+        .rounded(px(look::RADIUS))
         .bg(look::on());
     let is_held = order.is_held();
     let current = current.style_when(is_held, |s| s.hidden());
@@ -713,7 +713,7 @@ fn views(tab: &Rc<Opened>, dialogs: Dialogs, say: Say) -> View {
             .h(px(30.0))
             .px(px(11.0))
             .gap(px(7.0))
-            .rounded(px(7.0))
+            .rounded(px(look::RADIUS))
             .hover(|s| s.bg(look::hover_unless(move || shown.get() == Some(id))))
             .test_id("view")
             .label(name)

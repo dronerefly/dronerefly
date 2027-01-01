@@ -130,7 +130,7 @@ fn welcome(tabs: &Rc<Tabs>) -> View {
                 view()
                     .mt(px(26.0))
                     .w(px(320.0))
-                    .rounded(px(8.0))
+                    .rounded(px(look::FRAME))
                     .border_1()
                     .border_color(line())
                     .bg(look::PANEL)

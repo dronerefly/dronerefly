@@ -348,19 +348,28 @@ fn classes() -> DataTableClasses {
     };
     set(
         |c| &mut c.header,
-        "border-b border-black/10 dark:border-white/[0.09]",
+        "border-b border-[#2b4470]/[0.14] dark:border-[#96b4eb]/[0.16]",
     );
     set(
         |c| &mut c.header_cell,
-        "px-[10px] text-[12px] font-medium text-[#16181d]/[0.78] dark:text-[#eceef1]/[0.72]",
+        "px-[10px] text-[12px] font-medium text-[#1b2230]/[0.78] dark:text-[#e9ecf2]/[0.72]",
     );
     set(|c| &mut c.header_cell_dragging, "opacity-50");
-    set(|c| &mut c.resize_handle, "bg-black/10 dark:bg-white/[0.09]");
-    set(|c| &mut c.move_indicator, "bg-[#2f8cff]");
-    set(|c| &mut c.fixed_edge, "bg-black/10 dark:bg-white/[0.09]");
+    set(
+        |c| &mut c.resize_handle,
+        "bg-[#2b4470]/[0.14] dark:bg-[#96b4eb]/[0.16]",
+    );
+    set(|c| &mut c.move_indicator, "bg-[#4a8cf0]");
+    set(
+        |c| &mut c.fixed_edge,
+        "bg-[#2b4470]/[0.14] dark:bg-[#96b4eb]/[0.16]",
+    );
     set(|c| &mut c.row, "cursor-pointer");
-    set(|c| &mut c.row_hover, "bg-black/[0.04] dark:bg-white/[0.05]");
-    set(|c| &mut c.row_selected, "bg-[#2f8cff]/[0.16]");
+    set(
+        |c| &mut c.row_hover,
+        "bg-[#2b4470]/[0.05] dark:bg-[#96b4eb]/[0.07]",
+    );
+    set(|c| &mut c.row_selected, "bg-[#4a8cf0]/[0.16]");
     classes
 }
 

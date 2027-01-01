@@ -73,7 +73,7 @@ fn tiles(player: &Rc<Player>, part: Part) -> Option<View> {
             .mb(px(12.0))
             .border_1()
             .border_color(line())
-            .rounded(px(7.0))
+            .rounded(px(look::FRAME))
             .children(rows)
     })
 }

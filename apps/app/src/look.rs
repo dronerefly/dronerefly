@@ -27,36 +27,38 @@ const fn shared([light, dark]: [u32; 2]) -> AdaptiveColor {
 pub const ACCENT: AdaptiveColor = shared(palette::ACCENT);
 /// Over the accent
 pub const ON_ACCENT: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0xffffff);
-/// The names of the tags, over `tag()`
-pub const TAG: AdaptiveColor = AdaptiveColor::rgb(0x1257b5, 0x9ccaff);
+/// The accent of a text or an icon, and of the names of the tags over `tag()`
+pub const ACCENT_INK: AdaptiveColor = AdaptiveColor::rgb(0x1a58b4, 0x8ab4f8);
 /// Behind the content: the bar of the window
-pub const CHROME: AdaptiveColor = AdaptiveColor::rgb(0xeceef1, 0x0b0c0e);
+pub const CHROME: AdaptiveColor = AdaptiveColor::rgb(0xdee4ec, 0x161a20);
 pub const CONTENT: AdaptiveColor = shared(palette::CONTENT);
 /// What floats
-pub const PANEL: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0x18191d);
+pub const PANEL: AdaptiveColor = AdaptiveColor::rgb(0xf3f6fa, 0x262b35);
 pub const CONTROL: AdaptiveColor = shared(palette::CONTROL);
 /// What is chosen in a control
-pub const RAISED: AdaptiveColor = AdaptiveColor::rgb(0xffffff, 0x3a3d44);
+pub const RAISED: AdaptiveColor = AdaptiveColor::rgb(0xfcfdff, 0x4a5363);
 /// Inputs and wells
-pub const SUNKEN: AdaptiveColor = AdaptiveColor::rgb(0xdfe2e7, 0x08090b);
+pub const SUNKEN: AdaptiveColor = AdaptiveColor::rgb(0xcdd5e1, 0x14171d);
 pub const INK: AdaptiveColor = shared(palette::INK);
 pub const WARNING: AdaptiveColor = shared(palette::WARNING);
 pub const ERROR: AdaptiveColor = shared(palette::ERROR);
 pub const SUCCESS: AdaptiveColor = shared(palette::SUCCESS);
 
 /// Radius of what is pressed
-pub const RADIUS: f32 = 3.0;
+pub const RADIUS: f32 = 6.0;
+/// Of what holds others: a panel over the rest, a box
+pub const FRAME: f32 = 10.0;
 
 /// `INK` seen through, by its opacity in light and in dark
 fn faded(light: f32, dark: f32) -> AdaptiveColor {
     AdaptiveColor::new(INK.light.opacity(light), INK.dark.opacity(dark))
 }
 
-/// Black in light and white in dark, laid over any surface
+/// A dark blue in light and a pale one in dark, laid over any surface
 fn wash(light: f32, dark: f32) -> AdaptiveColor {
     AdaptiveColor::new(
-        rgb(0x000000).to_hsla().opacity(light),
-        rgb(0xffffff).to_hsla().opacity(dark),
+        rgb(palette::WASH[0]).to_hsla().opacity(light),
+        rgb(palette::WASH[1]).to_hsla().opacity(dark),
     )
 }
 
@@ -82,7 +84,7 @@ pub fn line() -> AdaptiveColor {
 }
 
 pub fn hover() -> AdaptiveColor {
-    wash(0.04, 0.05)
+    wash(0.05, 0.07)
 }
 
 /// Under the pointer: the one shown has its mark under it already
@@ -92,7 +94,7 @@ pub fn hover_unless(shown: impl Fn() -> bool + 'static) -> impl Fn() -> Adaptive
 
 /// Of what is on, among others that are not
 pub fn on() -> AdaptiveColor {
-    wash(0.08, 0.10)
+    wash(0.10, 0.15)
 }
 
 /// Under the row picked in a list
@@ -150,13 +152,11 @@ pub fn mono(content: impl IntoReactive<SharedString>) -> Text {
 
 /// Text beside the main one
 pub fn small(content: impl IntoReactive<SharedString>) -> Text {
-    let (size, height) = match untracked(is_phone) {
-        true => (13.0, 17.0),
-        false => (12.0, 16.0),
-    };
+    // An odd height: the browsers round that of the letters, which are too high in an even one
+    let size = if untracked(is_phone) { 13.0 } else { 12.0 };
     text(content)
         .text_size(px(size))
-        .line_height(px(height))
+        .line_height(px(17.0))
         .text_color(ink_2())
         .number_of_lines(1u32)
 }
@@ -241,7 +241,7 @@ pub fn hint(name: &'static str) -> AnyElement {
     view()
         .px(px(8.0))
         .py(px(4.0))
-        .rounded(px(5.0))
+        .rounded(px(FRAME))
         .bg(PANEL)
         .border_1()
         .border_color(line())

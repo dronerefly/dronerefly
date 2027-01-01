@@ -212,10 +212,10 @@ fn days(typed: Signal<String>, pick: impl Fn(Date) + 'static) -> CalendarElement
 }
 
 /// The looks of what is in the calendar, by its state
-const ITEM: &str = "rounded-[3px] text-[#16181d] dark:text-[#eceef1] \
-                    selected:bg-[#2f8cff] selected:text-white dark:selected:text-white \
+const ITEM: &str = "rounded-[6px] text-[#1b2230] dark:text-[#e9ecf2] \
+                    selected:bg-[#4a8cf0] selected:text-white dark:selected:text-white \
                     disabled:opacity-40 data-outside:opacity-40 \
-                    focus-visible:border focus-visible:border-[#2f8cff]";
+                    focus-visible:border focus-visible:border-[#4a8cf0]";
 
 fn drawn(entry: &CalendarEntry) -> View {
     let said = |said: String| text(said).text_size(px(12.0));

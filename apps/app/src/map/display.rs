@@ -24,6 +24,7 @@ use crate::menu::{check, floating, item, named_sheet, panel_of, presented};
 use crate::phone::is_phone;
 use crate::reorder::{Reorder, take};
 use crate::settings::settings;
+use dronerefly_flight_drawing::paint::palette;
 
 const WIDTH: f32 = 328.0;
 /// Of a menu beside it
@@ -167,7 +168,7 @@ fn main(map: &Rc<Map>) -> View {
     }));
     let light = view()
         .h(px(16.0))
-        .rounded(px(4.0))
+        .rounded(px(look::RADIUS))
         .overflow_hidden()
         .child(light);
     let line = || view().h(px(1.0)).bg(look::line());
@@ -312,7 +313,7 @@ fn land(at: Displayed, name: &'static str, drawn: bool, tile: Option<String>) ->
     view()
         .flex_1()
         .h(px(44.0))
-        .rounded(px(6.0))
+        .rounded(px(look::RADIUS))
         .overflow_hidden()
         .bg(rgb(if drawn { 0xc9ccd1 } else { 0x4d5a3f }))
         .label(name)
@@ -329,8 +330,10 @@ fn land(at: Displayed, name: &'static str, drawn: bool, tile: Option<String>) ->
                 .left(px(5.0))
                 .bottom(px(5.0))
                 .px(px(6.0))
-                .rounded(px(4.0))
-                .bg(rgb(0x101216).to_hsla().opacity(0.74))
+                .rounded(px(look::RADIUS))
+                .bg(rgb(palette::PANE[1])
+                    .to_hsla()
+                    .opacity(palette::PANE_SHARE[1]))
                 .child(
                     text(name)
                         .text_size(px(11.0))
@@ -342,14 +345,14 @@ fn land(at: Displayed, name: &'static str, drawn: bool, tile: Option<String>) ->
             view()
                 .absolute()
                 .inset_0()
-                .rounded(px(6.0))
+                .rounded(px(look::RADIUS))
                 .border_2()
                 .border_color(ACCENT)
                 .pointer_events(PointerEvents::None)
                 .child(
                     view()
                         .flex_1()
-                        .rounded(px(4.0))
+                        .rounded(px(look::RADIUS))
                         .border_1()
                         .border_color(PANEL),
                 )
@@ -413,7 +416,7 @@ fn lights(map: &Rc<Map>) -> Vec<MenuItemElement> {
             .w(px(36.0))
             .h(px(20.0))
             .flex_none()
-            .rounded(px(4.0))
+            .rounded(px(look::RADIUS))
             .overflow_hidden()
             .child(sky(lighting, &map.player.flight));
         choice(lighting.name(), on)

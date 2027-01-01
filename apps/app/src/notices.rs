@@ -319,7 +319,7 @@ fn card<U: Fn() -> bool + 'static>(
         .starting_class("opacity-0 translate-y-4")
         .ending_class("opacity-0 scale-95")
         .swiping_class("transition-none")
-        .child(floating(view()).rounded(px(12.0)).child(content))
+        .child(floating(view()).child(content))
 }
 
 /// Stops the work told of, if it still goes on
@@ -399,7 +399,7 @@ fn told(notices: &Notices, dialogs: Dialogs, id: usize) -> View {
             .h(px(28.0))
             .justify_center()
             .px(px(12.0))
-            .rounded(px(6.0))
+            .rounded(px(look::RADIUS))
             .bg(ACCENT)
             .label(label)
             .on_click(move || {

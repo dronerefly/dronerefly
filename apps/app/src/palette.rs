@@ -29,7 +29,7 @@ const WIDTH: f32 = 580.0;
 /// How many flights are told before anything is typed
 const RECENT: usize = 5;
 
-const ROW: &str = "flex-row items-center gap-[10px] h-[34px] mx-[6px] px-[8px] rounded-[3px] \
+const ROW: &str = "flex-row items-center gap-[10px] h-[34px] mx-[6px] px-[8px] rounded-[6px] \
                    cursor-pointer focus:bg-black/[0.07] dark:focus:bg-white/[0.1]";
 
 type Act = Rc<dyn Fn(&Rc<Tabs>)>;

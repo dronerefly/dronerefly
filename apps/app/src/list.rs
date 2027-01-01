@@ -18,7 +18,8 @@ use crate::flights::{Entry, MARK, distance, measure, waiting};
 use crate::icons::{self, icon, markup};
 use crate::info::{color_of, dot};
 use crate::look::{
-    self, ACCENT, CONTENT, Clicked, ERROR, SUNKEN, WARNING, hint, icon_button, line, mono, small,
+    self, ACCENT, ACCENT_INK, CONTENT, Clicked, ERROR, SUNKEN, WARNING, hint, icon_button, line,
+    mono, small,
 };
 use crate::menu::{Row, drops, menu_at_side, menu_under};
 use crate::opening;
@@ -67,7 +68,7 @@ fn marked(
         .w(px(w * scale))
         .h(px(h * scale))
         .flex_none()
-        .child(drawing.size_full().text_color(ACCENT))
+        .child(drawing.size_full().text_color(ACCENT_INK))
         .child(
             view()
                 .absolute()
@@ -260,7 +261,7 @@ fn counted(tabs: &Rc<Tabs>) -> View {
         .child(small("Sort by").style_when(|| width() < 250.0, |s| s.hidden()))
         .child(filter::sorts(shelf));
     under_search()
-        .when(untracked(is_phone), |v| v.h(px(48.0)))
+        .when(untracked(is_phone), |v| v.h(px(49.0)))
         .justify_between()
         .gap(px(8.0))
         .pl(px(14.0))
@@ -277,7 +278,8 @@ fn under_search() -> View {
     view()
         .flex_row()
         .items_center()
-        .h(px(36.0))
+        // With its line, for what is in it to fall on whole pixels
+        .h(px(37.0))
         .flex_none()
         .px(px(6.0))
         .border_b_1()
@@ -365,7 +367,7 @@ fn adds(tabs: &Rc<Tabs>) -> View {
         .px(px(8.0))
         .gap(px(8.0))
         .rounded(px(look::RADIUS))
-        .child(icon(icons::PLUS).size(px(16.0)).text_color(ACCENT))
+        .child(icon(icons::PLUS).size(px(16.0)).text_color(ACCENT_INK))
         .child(
             text("Add flights")
                 .font_weight(FontWeight::MEDIUM)

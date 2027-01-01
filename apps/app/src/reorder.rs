@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use nsh_core::prelude::*;
 
-use crate::look::{ACCENT, RAISED, line};
+use crate::look::{ACCENT, RADIUS, RAISED, line};
 
 /// A press moves a little: a drag starts past it
 const DRAG: f32 = nsh_core::input::PRESS_SLOP.0;
@@ -252,7 +252,7 @@ impl<K: Copy + Eq + Hash + 'static> Reorder<K> {
             let copy = of.copied.borrow().clone();
             let place = view()
                 .test_id("drop-place")
-                .rounded(px(5.0))
+                .rounded(px(RADIUS))
                 .border_2()
                 .border_color(ACCENT)
                 .bg(ACCENT.opacity(0.14));
@@ -263,7 +263,7 @@ impl<K: Copy + Eq + Hash + 'static> Reorder<K> {
             );
             let copy = view()
                 .test_id("dragged")
-                .rounded(px(5.0))
+                .rounded(px(RADIUS))
                 .bg(RAISED)
                 .shadow_lg()
                 .children(copy.map(|copy| copy()))
@@ -272,7 +272,7 @@ impl<K: Copy + Eq + Hash + 'static> Reorder<K> {
                     view()
                         .absolute()
                         .inset_0()
-                        .rounded(px(5.0))
+                        .rounded(px(RADIUS))
                         .border_1()
                         .border_color(line()),
                 );

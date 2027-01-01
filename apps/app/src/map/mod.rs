@@ -19,7 +19,7 @@ use dronerefly_flight_drawing::map::hands::{Moves, Pair, pinched, wheeled};
 use dronerefly_flight_drawing::map::scene::{Drawing, Place, Scene};
 use dronerefly_flight_drawing::map::traffic::Spotted;
 use dronerefly_flight_drawing::over::on_land;
-use dronerefly_flight_drawing::paint::Tint;
+use dronerefly_flight_drawing::paint::{Tint, palette};
 use dronerefly_map::{Drag, Language, Viewport};
 use dronerefly_map_text::{Face, Typeface};
 use nsh_core::prelude::*;
@@ -257,7 +257,7 @@ pub fn map(map: &Rc<Map>) -> View {
     view()
         .flex_1()
         .overflow_hidden()
-        .bg(rgb(0x131417))
+        .bg(rgb(palette::CONTENT[1]))
         .child(surface(map, failed))
         .child(traffic::traffic(map))
         .child(over::over(map))

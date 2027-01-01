@@ -37,7 +37,7 @@ pub fn pane() -> AdaptiveColor {
 pub fn glass() -> View {
     view()
         .absolute()
-        .rounded(px(7.0))
+        .rounded(px(crate::look::FRAME))
         .bg(pane())
         .backdrop_blur(px(12.0))
         .border_1()

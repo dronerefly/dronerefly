@@ -13,7 +13,7 @@ use nsh_core::{ModalAnimation, TouchEvent, TouchPhase};
 use crate::app::BAR;
 use crate::controls::{button, field};
 use crate::icons::{self, icon};
-use crate::look::{self, ACCENT, FONT, INK, PANEL, RADIUS, icon_button, line, small};
+use crate::look::{self, ACCENT_INK, FONT, INK, PANEL, RADIUS, icon_button, line, small};
 use crate::phone::is_phone;
 
 /// What closes a menu
@@ -77,7 +77,7 @@ impl Row {
 /// What floats has none of the text's looks of the window
 pub fn floating<T: Styled>(content: T) -> T {
     content
-        .rounded(px(8.0))
+        .rounded(px(look::FRAME))
         .bg(PANEL)
         .border_1()
         .border_color(line())
@@ -420,7 +420,7 @@ pub fn item(name: impl Into<SharedString>) -> MenuItemElement {
         .items_center()
         // A finger needs more room than a pointer
         .map(|item| match untracked(is_phone) {
-            true => item.h(px(46.0)).px(px(10.0)).rounded(px(10.0)),
+            true => item.h(px(46.0)).px(px(10.0)).rounded(px(look::RADIUS)),
             false => item.h(px(28.0)).px(px(12.0)),
         })
         .gap(px(8.0))
@@ -518,7 +518,7 @@ pub fn check_some() -> View {
 pub fn check(on: bool) -> View {
     let room = view().size(px(14.0)).flex_none();
     match on {
-        true => room.child(icon(icons::CHECK).size(px(14.0)).text_color(ACCENT)),
+        true => room.child(icon(icons::CHECK).size(px(14.0)).text_color(ACCENT_INK)),
         false => room,
     }
 }

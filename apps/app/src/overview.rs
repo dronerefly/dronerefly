@@ -172,7 +172,7 @@ fn card() -> View {
         .flex_1()
         .px(px(14.0))
         .py(px(12.0))
-        .rounded(px(8.0))
+        .rounded(px(look::FRAME))
         .bg(PANEL)
         .border_1()
         .border_color(line())

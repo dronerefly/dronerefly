@@ -17,7 +17,7 @@ use crate::filter::Filters;
 use crate::flights::Entry;
 use crate::icons::{self, icon};
 use crate::in_place::in_place;
-use crate::look::{self, Clicked, FONT, INK, RADIUS, SUNKEN, TAG, line, rule, small};
+use crate::look::{self, ACCENT_INK, Clicked, FONT, INK, RADIUS, SUNKEN, line, rule, small};
 use crate::menu::{check, check_some, floating, panel_of};
 use crate::panels::details::titled;
 use crate::phone::is_phone;
@@ -29,7 +29,7 @@ use crate::shelf::{Change, Shelf};
 /// A note is kept once nothing was typed for that long, or when it is left
 const PAUSE: Duration = Duration::from_millis(800);
 /// A tag to choose
-const ROW: &str = "flex-row items-center h-[28px] mx-[6px] px-[6px] rounded-[3px] cursor-pointer \
+const ROW: &str = "flex-row items-center h-[28px] mx-[6px] px-[6px] rounded-[6px] cursor-pointer \
                    focus:bg-black/[0.07] dark:focus:bg-white/[0.1]";
 
 /// The colors to tell flights apart
@@ -307,7 +307,7 @@ pub fn pencil() -> Svg {
     icon(icons::PENCIL)
         .size(px(13.0))
         .flex_none()
-        .text_color(look::ACCENT)
+        .text_color(ACCENT_INK)
 }
 
 /// The value of a line that a press lets the user change, or what it asks for without one
@@ -449,7 +449,7 @@ fn tags(tabs: &Rc<Tabs>, told: Told, edits: bool) -> View {
                 view()
                     .label(format!("Show the flights with {name}"))
                     .on_click(move || shelf.filter(Filters::tagged(only.clone())))
-                    .child(small(name.clone()).text_color(TAG)),
+                    .child(small(name.clone()).text_color(ACCENT_INK)),
             );
             if edits {
                 pill = pill.pr(px(4.0)).child(
@@ -461,7 +461,7 @@ fn tags(tabs: &Rc<Tabs>, told: Told, edits: bool) -> View {
                         .hover(|s| s.bg(look::on()))
                         .label(format!("Remove {name}"))
                         .on_click(move || tag(&tabs, &entries_of(told), gone.clone(), false))
-                        .child(icon(icons::CLOSE).size(px(11.0)).text_color(TAG)),
+                        .child(icon(icons::CLOSE).size(px(11.0)).text_color(ACCENT_INK)),
                 );
             }
             pill

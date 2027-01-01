@@ -19,7 +19,7 @@ use crate::equipment::called;
 use crate::icons::{self, icon};
 use crate::info::{COLORS, dot};
 use crate::list::count;
-use crate::look::{self, ACCENT, CONTROL, Clicked, INK, TAG, hint, line, mono, small};
+use crate::look::{self, ACCENT, ACCENT_INK, CONTROL, Clicked, INK, hint, line, mono, small};
 use crate::menu::{Row, check, dropped, menu_under, sheet_of};
 use crate::phone::is_phone;
 use crate::settings::settings;
@@ -394,7 +394,7 @@ pub fn button(shelf: &Rc<Shelf>) -> View {
             icon(icons::FILTER)
                 .size(px(16.0))
                 .text_color(look::ink_2())
-                .style_when(move || set() > 0, |s| s.text_color(ACCENT)),
+                .style_when(move || set() > 0, |s| s.text_color(ACCENT_INK)),
         )
         .child(
             view()
@@ -429,9 +429,7 @@ pub fn button(shelf: &Rc<Shelf>) -> View {
 fn sheet(shelf: &Rc<Shelf>, open: Signal<bool>) -> View {
     let found = shelf.found;
     let left = computed(move || found.with(|found| found.len()));
-    let show = named_button("Show flights", true, move || open.set(false))
-        .h(px(46.0))
-        .rounded(px(10.0));
+    let show = named_button("Show flights", true, move || open.set(false)).h(px(46.0));
     let told = small(move || SharedString::from(count(left.get())));
     view()
         .flex_shrink_1()
@@ -803,12 +801,12 @@ fn chip(name: String, color: Option<u32>, off: impl Fn() + 'static) -> View {
         .label(format!("Remove the filter {name}"))
         .on_click(off)
         .children(color.map(dot))
-        .child(small(name).flex_shrink_1().text_color(TAG))
+        .child(small(name).flex_shrink_1().text_color(ACCENT_INK))
         .child(
             icon(icons::CLOSE)
                 .size(px(12.0))
                 .flex_none()
-                .text_color(TAG),
+                .text_color(ACCENT_INK),
         )
 }
 

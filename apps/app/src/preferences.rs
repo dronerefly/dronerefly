@@ -75,7 +75,7 @@ fn window(tabs: &Rc<Tabs>, page: Signal<Page>) -> View {
             .h(px(32.0))
             .px(px(8.0))
             .gap(px(10.0))
-            .rounded(px(6.0))
+            .rounded(px(look::RADIUS))
             .hover(|s| s.bg(look::hover_unless(on)))
             .focus_visible(look::ring)
             .on_press(move || page.set(to.clone()))
@@ -214,7 +214,7 @@ pub fn group(name: impl Into<SharedString>, rows: impl IntoIterator<Item = View>
         })
         .child(
             view()
-                .rounded(px(7.0))
+                .rounded(px(look::FRAME))
                 .border_1()
                 .border_color(line())
                 .bg(CONTENT)
@@ -327,7 +327,7 @@ fn choice<T: Copy + PartialEq + 'static>(
         .flex_none()
         .p(px(2.0))
         .gap(px(2.0))
-        .rounded(px(5.0))
+        .rounded(px(look::RADIUS + 2.0))
         .bg(look::CONTROL)
         .child(
             current
