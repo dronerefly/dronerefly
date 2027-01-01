@@ -23,6 +23,7 @@ use crate::acts::{self, Acts, Asked};
 use crate::controls::button;
 use crate::current::Current;
 use crate::export::{self, Exporting};
+use crate::filter;
 use crate::flight::{Opened, Say, flight};
 use crate::flights::{Entry, waiting};
 use crate::held::{Held, NO_KEYS, sentence, told};
@@ -668,7 +669,10 @@ fn wide(tabs: &Rc<Tabs>, say: &Say) -> View {
                         flight(&tab, dialogs, written(&noted, id), say.clone())
                             .style_when(move || shown.get() != Some(id), |s| s.hidden())
                     },
-                )),
+                ))
+                .child(filter::beside(&tabs.shelf, move || {
+                    listed.get() && taken.get() == 0.0
+                })),
         ),
     )
 }
@@ -771,6 +775,7 @@ fn keys(tabs: &Rc<Tabs>) {
     on_key("escape", move |_| match left.dialogs.is_open() {
         true => left.dialogs.close(),
         false if untracked(|| left.is_enlarged()) => left.reduce(),
+        false if left.shelf.filtering.get_untracked() => left.shelf.filtering.set(false),
         false => left.unselect(),
     });
 }
@@ -1735,6 +1740,33 @@ pub mod tests {
         app.press("id:filters >> label:Clear all").unwrap();
         app.wait_for("id:list >> label:Humacao, PR").unwrap();
         app.wait_for_gone("id:chips", WAIT).unwrap();
+    }
+
+    #[test]
+    fn the_filters_stay_beside_the_list_until_closed() {
+        let mut app = start(None);
+        add(&mut app, &["v8_phantom3.txt", "v11_mavic2.txt"]);
+        app.wait_for("2 flights added").unwrap();
+        app.wait_for("id:list >> label:v11_mavic2").unwrap();
+        app.press("label:Filter").unwrap();
+        app.wait_for("id:filters >> text:2 flights").unwrap();
+        // None has any
+        assert!(!app.shows("id:filters >> text:Tags"));
+        // The flights are worked on meanwhile
+        app.press("id:list >> label:v11_mavic2").unwrap();
+        app.wait_for("label:Play").unwrap();
+        app.wait_for("id:filters").unwrap();
+        // With the list, and back
+        app.press_key("mod+b").unwrap();
+        app.wait_for_gone("id:filters", WAIT).unwrap();
+        app.press_key("mod+b").unwrap();
+        app.wait_for("id:filters").unwrap();
+        app.press("label:Close filters").unwrap();
+        app.wait_for_gone("id:filters", WAIT).unwrap();
+        app.press("label:Filter").unwrap();
+        app.wait_for("id:filters").unwrap();
+        app.press_key("escape").unwrap();
+        app.wait_for_gone("id:filters", WAIT).unwrap();
     }
 
     #[test]

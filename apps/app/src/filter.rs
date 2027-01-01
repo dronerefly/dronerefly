@@ -3,13 +3,11 @@
 
 use std::rc::Rc;
 
-use dronerefly_library::{
-    Bounds as Area, Equipment, EquipmentKind, EquipmentTotal, FlightRow, Query, Sort, TagCount,
-};
+use dronerefly_library::{Bounds as Area, EquipmentKind, EquipmentTotal, FlightRow, Query, Sort};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use nsh_base::{CheckboxElement, radio_group, toggle, toggle_group};
+use nsh_base::{CheckboxElement, ToggleGroupElement, radio_group, toggle, toggle_group};
 use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
@@ -19,11 +17,16 @@ use crate::equipment::called;
 use crate::icons::{self, icon};
 use crate::info::{COLORS, dot};
 use crate::list::count;
-use crate::look::{self, ACCENT, ACCENT_INK, CONTROL, Clicked, INK, hint, line, mono, small};
-use crate::menu::{Row, check, dropped, menu_under, sheet_of};
+use crate::look::{
+    self, ACCENT, ACCENT_INK, CONTROL, Clicked, INK, hint, icon_button, line, mono, small,
+};
+use crate::menu::{Row, check, menu_under, sheet_of};
 use crate::phone::is_phone;
 use crate::settings::settings;
 use crate::shelf::Shelf;
+
+/// Of the panel
+const WIDTH: f32 = 280.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Period {
@@ -382,7 +385,7 @@ pub fn turn_lack(shelf: &Rc<Shelf>, lack: Lack) {
     shelf.filter(filters);
 }
 
-/// The button that drops the panel of the filters, with how many are set
+/// The button that opens the panel of the filters, with how many are set
 pub fn button(shelf: &Rc<Shelf>) -> View {
     let filters = shelf.filters;
     let set = move || filters.with(Filters::count);
@@ -422,7 +425,22 @@ pub fn button(shelf: &Rc<Shelf>) -> View {
         let button = drawn.rounded(px(look::RADIUS)).label("Filter");
         return sheet_of(button, open, "Filter", move || sheet(&shelf, open));
     }
-    dropped(drawn, "Filter", Placement::Bottom, move || panel(&shelf))
+    let open = shelf.filtering;
+    drawn
+        .rounded(px(look::RADIUS))
+        .hover(|s| s.bg(look::hover()))
+        .focus_visible(look::ring)
+        .style_when(move || open.get(), |s| s.bg(look::on()))
+        .label("Filter")
+        .on_click(move || open.update(|open| *open = !*open))
+}
+
+/// The panel, over the edge of what is beside the list, which changes as the filters are set. It
+/// stays until it is closed.
+pub fn beside(shelf: &Rc<Shelf>, has_room: impl Fn() -> bool + 'static) -> AnyElement {
+    let (shelf, open, trash) = (shelf.clone(), shelf.filtering, shelf.trash);
+    let shown = computed(move || open.get() && !trash.get() && has_room());
+    when(move || shown.get(), move || panel(&shelf)).into_element()
 }
 
 /// All of it at the bottom of a phone, over the list: what it leaves is told by its button
@@ -447,18 +465,62 @@ fn sheet(shelf: &Rc<Shelf>, open: Signal<bool>) -> View {
         )
 }
 
-/// It stays while the filters are set, and the list changes beside it
 fn panel(shelf: &Rc<Shelf>) -> View {
+    let (open, found) = (shelf.filtering, shelf.found);
+    let left = computed(move || found.with(|found| found.len()));
+    let head = view()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .h(px(40.0))
+        .pl(px(14.0))
+        .pr(px(6.0))
+        .child(text("Filter").font_weight(FontWeight::SEMIBOLD))
+        .child(icon_button(icons::CLOSE, "Close filters", move || {
+            open.set(false);
+        }));
+    let foot = view()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .h(px(40.0))
+        .pl(px(14.0))
+        .pr(px(8.0))
+        .child(small(move || SharedString::from(count(left.get()))))
+        .child(clear_all(shelf));
     view()
         .test_id("filters")
-        .w(px(600.0))
-        .child(head(shelf))
-        .child(choices(shelf))
+        .absolute()
+        .left_0()
+        .top_0()
+        .bottom_0()
+        .w(px(WIDTH))
+        .bg(look::PANEL)
+        .border_r_1()
+        .border_color(line())
+        .shadow_lg()
+        .child(head)
+        .child(look::rule())
+        .child(
+            scroll()
+                .flex_1()
+                .min_h(px(0.0))
+                .child(sections(shelf).py(px(6.0))),
+        )
+        .child(look::rule())
+        .child(foot)
 }
 
-fn head(shelf: &Rc<Shelf>) -> View {
+fn clear_all(shelf: &Rc<Shelf>) -> View {
     let (filters, cleared) = (shelf.filters, shelf.clone());
-    let on_phone = untracked(is_phone);
+    link("Clear all", move || cleared.filter(Filters::default()))
+        .style_when(move || filters.with(Filters::count) == 0, |s| s.hidden())
+}
+
+/// The head of the sheet of a phone
+fn head(shelf: &Rc<Shelf>) -> View {
     let name = text("Filter").font_weight(FontWeight::SEMIBOLD);
     view()
         .flex_row()
@@ -466,18 +528,85 @@ fn head(shelf: &Rc<Shelf>) -> View {
         .items_center()
         .justify_between()
         .h(px(36.0))
-        .pl(px(if on_phone { 10.0 } else { 14.0 }))
+        .pl(px(10.0))
         .pr(px(8.0))
-        .child(name.when(on_phone, |t| t.text_size(px(18.0)).line_height(px(24.0))))
-        .child(
-            link("Clear all", move || cleared.filter(Filters::default()))
-                .style_when(move || filters.with(Filters::count) == 0, |s| s.hidden()),
-        )
+        .child(name.text_size(px(18.0)).line_height(px(24.0)))
+        .child(clear_all(shelf))
 }
 
+/// All there is to choose from, one kind under another, without what would leave no flight
+fn sections(shelf: &Rc<Shelf>) -> View {
+    let filters = shelf.filters;
+    let periods = Period::ALL.map(|period| {
+        let shelf = shelf.clone();
+        let on = move || filters.with(|filters| filters.period == period);
+        let pick = move || {
+            let filters = shelf.filters.get_untracked();
+            shelf.filter(Filters { period, ..filters });
+        };
+        option(period.name(), on, pick)
+            .h(px(26.0))
+            .px(px(9.0))
+            .bg(CONTROL)
+            .hover(|s| s.bg(look::hover_unless(on)))
+            .style_when(on, |s| s.bg(look::picked()))
+    });
+    let periods = radio_group()
+        .axis(Axis::Horizontal)
+        .accessibility_label("Period")
+        .flex_row()
+        .flex_wrap()
+        .gap(px(5.0))
+        .px(px(14.0))
+        .pb(px(6.0))
+        .children(periods);
+    let lacks = Lack::ALL.into_iter().enumerate().map(|(at, lack)| {
+        let on = move || filters.with(|filters| filters.lacking.contains(&lack));
+        let (shelf, counts) = (shelf.clone(), shelf.counts);
+        let flights = move || counts.with(|counts| counts.lacking[at]);
+        let turn = move || turn_lack(&shelf, lack);
+        offered(
+            chosen(lack.name().to_owned(), on, flights, turn),
+            move || on() || flights() > 0,
+        )
+    });
+    let counts = shelf.counts;
+    let lacks_some = move || {
+        counts.with(|counts| counts.lacking.iter().any(|flights| *flights > 0))
+            || filters.with(|filters| !filters.lacking.is_empty())
+    };
+    let lacking = view()
+        .child(named_section("Missing information"))
+        .children(lacks.collect::<Vec<_>>())
+        .style_when(move || !lacks_some(), |s| s.hidden());
+    view()
+        .child(named_section("Period"))
+        .child(periods)
+        .child(heading(shelf, "Color", Facet::Color))
+        .child(colors(shelf).px(px(10.0)).pb(px(4.0)))
+        .child(facets(shelf))
+        .child(lacking)
+}
+
+fn named_section(name: &'static str) -> View {
+    view()
+        .h(px(32.0))
+        .pl(px(14.0))
+        .justify_center()
+        .child(small(name).text_color(look::ink_3()))
+}
+
+/// A choice, in the margins of the panel
+fn offered(choice: CheckboxElement, is_there: impl Fn() -> bool + 'static) -> View {
+    view()
+        .px(px(6.0))
+        .child(choice)
+        .style_when(move || !is_there(), |s| s.hidden())
+}
+
+/// The choices of the sheet of a phone
 fn choices(shelf: &Rc<Shelf>) -> View {
     let filters = shelf.filters;
-    let on_phone = untracked(is_phone);
     let tabs = Current::new();
     let periods = Period::ALL.map(|period| {
         let shelf = shelf.clone();
@@ -487,41 +616,16 @@ fn choices(shelf: &Rc<Shelf>) -> View {
             shelf.filter(Filters { period, ..filters });
         };
         let name = option(period.name(), on, pick)
-            .h(px(if on_phone { 40.0 } else { 26.0 }))
-            .px(px(9.0))
+            .h(px(40.0))
             // All of them in the width of a phone
-            .when(on_phone, |v| v.px(px(7.0)).text_size(px(15.0)))
+            .px(px(7.0))
+            .text_size(px(15.0))
             .hover(|s| s.bg(look::hover_unless(on)));
         let name = view().child(name);
         tabs.tab(name, on)
     });
     let current = tabs.mark().top_0().bottom_0();
     let current = current.rounded(px(look::RADIUS)).bg(look::on());
-    let colors = COLORS.map(|(color, name)| {
-        let (shelf, value) = (shelf.clone(), written(color));
-        let of = value.clone();
-        let on = move || filters.with(|filters| filters.colors.contains(&of));
-        toggle()
-            .pressed(on)
-            .pressed_style(|s| s.border_color(INK))
-            .on_change(move |_: &bool| turn(&shelf, Facet::Color, &value))
-            .accessibility_label(name)
-            .cursor_pointer()
-            .focus_visible(look::ring)
-            .size(px(if on_phone { 40.0 } else { 24.0 }))
-            .items_center()
-            .justify_center()
-            .rounded(px(20.0))
-            .border_1()
-            .border_color(rgb(0x000000).to_hsla().opacity(0.0))
-            .hover(|s| s.bg(look::on()))
-            .tooltip(hint(name))
-            .child(
-                dot(color)
-                    .size(px(if on_phone { 22.0 } else { 14.0 }))
-                    .rounded(px(11.0)),
-            )
-    });
     let when = view()
         .flex_row()
         .flex_wrap()
@@ -538,14 +642,63 @@ fn choices(shelf: &Rc<Shelf>) -> View {
                 .child(current)
                 .children(periods),
         )
+        .child(colors(shelf).pr(px(4.0)));
+    view()
+        .child(when)
         .child(
-            toggle_group()
-                .axis(Some(Axis::Horizontal))
-                .flex_row()
-                .gap(px(2.0))
-                .pr(px(4.0))
-                .children(colors),
-        );
+            view()
+                .pb(px(8.0))
+                .children(Lack::ALL.into_iter().enumerate().map(|(at, lack)| {
+                    let on = move || filters.with(|filters| filters.lacking.contains(&lack));
+                    let shelf = shelf.clone();
+                    let counts = shelf.counts;
+                    let flights = move || counts.with(|counts| counts.lacking[at]);
+                    let turn = move || turn_lack(&shelf, lack);
+                    chosen(lack.name().to_owned(), on, flights, turn)
+                })),
+        )
+        .child(look::rule())
+        .child(facets(shelf))
+}
+
+fn colors(shelf: &Rc<Shelf>) -> ToggleGroupElement {
+    let filters = shelf.filters;
+    let on_phone = untracked(is_phone);
+    let colors = COLORS.map(|(color, name)| {
+        let (shelf, value) = (shelf.clone(), written(color));
+        let of = value.clone();
+        let on = move || filters.with(|filters| filters.colors.contains(&of));
+        toggle()
+            .pressed(on)
+            .pressed_style(|s| s.border_color(INK))
+            .on_change(move |_: &bool| turn(&shelf, Facet::Color, &value))
+            .accessibility_label(name)
+            .cursor_pointer()
+            .focus_visible(look::ring)
+            .size(px(if on_phone { 40.0 } else { 26.0 }))
+            .items_center()
+            .justify_center()
+            .rounded(px(20.0))
+            .border_1()
+            .border_color(rgb(0x000000).to_hsla().opacity(0.0))
+            .hover(|s| s.bg(look::on()))
+            .tooltip(hint(name))
+            .child(
+                dot(color)
+                    .size(px(if on_phone { 22.0 } else { 14.0 }))
+                    .rounded(px(11.0)),
+            )
+    });
+    toggle_group()
+        .axis(Some(Axis::Horizontal))
+        .flex_row()
+        .gap(px(2.0))
+        .children(colors)
+}
+
+/// The tags, the aircraft, the batteries and the people there are, each kind under another, but
+/// for those without anything to choose
+fn facets(shelf: &Rc<Shelf>) -> AnyElement {
     // Each search tells them again, most often the same
     let (tags, equipment, people) = (shelf.tags, shelf.equipment, shelf.people);
     let (tags, equipment) = (
@@ -557,95 +710,54 @@ fn choices(shelf: &Rc<Shelf>) -> View {
         // One's own flights only aren't told apart
         Some(names).filter(|names: &Vec<String>| names.len() > 1)
     });
-    let of = shelf.clone();
-    view()
-        .child(when)
-        .child(
-            view()
-                .when(!on_phone, |v| v.flex_row().gap(px(6.0)).px(px(6.0)))
-                .pb(px(8.0))
-                .children(Lack::ALL.into_iter().enumerate().map(|(at, lack)| {
-                    let on = move || filters.with(|filters| filters.lacking.contains(&lack));
-                    let shelf = shelf.clone();
-                    let counts = shelf.counts;
-                    let flights = move || counts.with(|counts| counts.lacking[at]);
-                    let turn = move || turn_lack(&shelf, lack);
-                    let ticked = chosen(lack.name().to_owned(), on, flights, turn);
-                    view().when(!on_phone, |v| v.w(px(190.0))).child(ticked)
-                })),
-        )
-        .child(look::rule())
-        .child(dynamic(move || {
-            tags.with(|tags| equipment.with(|all| columns(&of, tags, all, people.get())))
-        }))
+    let shelf = shelf.clone();
+    dynamic(move || {
+        let tags = tags.with(|tags| tags.iter().map(|one| one.tag.clone()).collect());
+        let serials = |kind| {
+            equipment.with(|all| {
+                let some = all.iter().filter(|one| one.kind == kind && one.flights > 0);
+                some.map(|one| one.serial.clone()).collect::<Vec<_>>()
+            })
+        };
+        let aircraft = serials(EquipmentKind::Aircraft);
+        let kinds = [
+            ("Tags", Facet::Tag, tags),
+            ("Aircraft", Facet::Aircraft, aircraft),
+            ("Batteries", Facet::Battery, serials(EquipmentKind::Battery)),
+            ("Added by", Facet::Person, people.get().unwrap_or_default()),
+        ];
+        let there = kinds
+            .into_iter()
+            .filter(|(_, _, values)| !values.is_empty());
+        view().children(there.map(|(name, facet, values)| kind(&shelf, name, facet, values)))
+    })
 }
 
-/// The tags, the aircraft, the batteries and the people there are, side by side
-fn columns(
-    shelf: &Rc<Shelf>,
-    tags: &[TagCount],
-    equipment: &[Equipment],
-    people: Option<Vec<String>>,
-) -> View {
-    let tags: Vec<_> = tags.iter().map(|counted| counted.tag.clone()).collect();
-    let serials = |kind| {
-        let some = equipment
-            .iter()
-            .filter(|one| one.kind == kind && one.flights > 0);
-        some.map(|one| one.serial.clone()).collect::<Vec<_>>()
-    };
-    let people = people.map(|names| ("Added by", Facet::Person, names));
-    let columns = [
-        ("Tags", Facet::Tag, tags),
-        (
-            "Aircraft",
-            Facet::Aircraft,
-            serials(EquipmentKind::Aircraft),
-        ),
-        ("Batteries", Facet::Battery, serials(EquipmentKind::Battery)),
-    ];
-    let columns = columns.into_iter().chain(people);
+fn kind(shelf: &Rc<Shelf>, name: &'static str, facet: Facet, values: Vec<String>) -> View {
+    let heading = heading(shelf, name, facet);
     if untracked(is_phone) {
-        // One under the other, without those there is nothing to choose in
-        let there = columns.filter(|(_, _, values)| !values.is_empty());
-        return view().children(there.map(|(name, facet, values)| {
-            let values = values.into_iter();
-            view()
-                .child(heading(shelf, name, facet))
-                .children(values.map(|value| choice(shelf, facet, value)))
-        }));
+        let values = values.into_iter();
+        return view()
+            .child(heading)
+            .children(values.map(|value| choice(shelf, facet, value)));
     }
-    let columns = columns.enumerate();
+    let (filters, counts) = (shelf.filters, shelf.counts);
+    let is_there = move |value: &str| {
+        counts.with(|counts| counts.of(facet, value) > 0)
+            || filters.with(|filters| filters.of(facet).iter().any(|one| one == value))
+    };
+    let all = values.clone();
+    let values = values.into_iter().map(|value| {
+        let of = value.clone();
+        offered(choice(shelf, facet, value), move || is_there(&of))
+    });
     view()
-        .flex_row()
-        .children(columns.map(|(at, (name, facet, values))| {
-            // The others can't be told from one another
-            let none = match facet {
-                Facet::Tag => "No tags yet",
-                _ => "No serial numbers found",
-            };
-            let column = view().flex_1().min_w(px(0.0)).border_color(line());
-            let column = match at {
-                0 => column,
-                _ => column.border_l_1(),
-            };
-            column.child(heading(shelf, name, facet)).child(
-                scroll().max_h(px(300.0)).child(
-                    view().px(px(6.0)).pb(px(8.0)).children(match values.len() {
-                        0 => vec![
-                            small(none)
-                                .px(px(8.0))
-                                .text_color(look::ink_3())
-                                .into_element(),
-                        ],
-                        _ => values
-                            .into_iter()
-                            .map(|value| choice(shelf, facet, value).into_element())
-                            .collect(),
-                    }),
-                ),
-            )
-        }))
+        .child(heading)
+        .children(values.collect::<Vec<_>>())
+        .style_when(
+            move || !all.iter().any(|value| is_there(value)),
+            |s| s.hidden(),
+        )
 }
 
 fn heading(shelf: &Rc<Shelf>, name: &'static str, facet: Facet) -> View {

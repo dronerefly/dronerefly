@@ -295,22 +295,6 @@ fn drops_from(drawn: View, label: &'static str, open: Signal<bool>) -> View {
         .label(label)
 }
 
-/// A button that drops a panel beside it, until a press elsewhere
-pub fn dropped(
-    drawn: View,
-    label: &'static str,
-    side: Placement,
-    content: impl Fn() -> View + 'static,
-) -> View {
-    let open = signal(false);
-    view().flex_none().child(panel_of(
-        drops_from(drawn, label, open),
-        open,
-        (side, Align::Start, 4.0),
-        move || floating(content()),
-    ))
-}
-
 /// The panel of a trigger that is all drawn, where it is placed and how far
 pub fn panel_of(
     trigger: View,

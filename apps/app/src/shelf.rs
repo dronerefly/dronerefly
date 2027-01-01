@@ -81,6 +81,8 @@ pub struct Shelf {
     pub tags: Signal<Rc<Vec<TagCount>>>,
     /// What narrows the list, beside the search
     pub filters: Signal<Filters>,
+    /// Their panel is open
+    pub filtering: Signal<bool>,
     /// The flights each filter would leave
     pub counts: Signal<Rc<Counts>>,
     /// What the list is in the order of, and whether from the most to the least
@@ -284,6 +286,7 @@ impl Shelf {
             rows: signal(Rc::default()),
             tags: signal(Rc::default()),
             filters: signal(Filters::default()),
+            filtering: signal(false),
             counts: signal(Rc::default()),
             sort: signal(settings().order.get_untracked().0),
             can: signal(Rights::default()),
@@ -345,6 +348,7 @@ impl Shelf {
             self.not_renamed.set(String::new());
             self.search.set(String::new());
             self.filters.set(Filters::default());
+            self.filtering.set(false);
             self.counts.set(Rc::default());
             self.tags.set(Rc::default());
             self.trash.set(false);
