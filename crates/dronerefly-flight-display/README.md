@@ -6,7 +6,7 @@ How a flight is shown, without drawing it: the units, the values as text, and th
 - **Fast on long flights.** The lines are thinned to the points a width can show, their peaks kept.
 - **Every drone.** It reads the model of the [Refly format](https://dronerefly.com/docs/format/), whatever the log.
 
-It is a part of [`dronerefly-flight-views`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-flight-views), to take alone for views of your own. Its API follows the needs of the views, and changes with them.
+It is a part of [DroneRefly](https://github.com/dronerefly/dronerefly), to take alone for views of your own. Its API follows the needs of the views, and changes with them.
 
 ```sh
 cargo add dronerefly-flight-display

@@ -74,7 +74,6 @@ let flight = open_with(bytes, OpenOptions::default(), &DjiApi::new(api_key)).awa
 | `readHeader(refly)` | `read_header(&refly)` |
 | `logId(log)` | `log_id(&bytes)` |
 | `error.code` | `error.code`, an `ErrorCode` |
-| `viewer.open(flight)` | The same, in `dronerefly-flight-views` |
 
 A channel is a `Channel`, as `Channel::HeightAboveTakeoff`. `flight.channel("height_above_takeoff")` finds one by its id, those of the log's
 own included.

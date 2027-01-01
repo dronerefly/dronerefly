@@ -15,10 +15,8 @@ use web_sys::{CanvasRenderingContext2d, FontFace, FontFaceDescriptors};
 use crate::colors::Colors;
 
 /// Of the names, on the map too
-pub const INTER: &[u8] =
-    include_bytes!("../../../dronerefly-flight-views/assets/fonts/Inter-Variable.ttf");
-const MONO: &[u8] =
-    include_bytes!("../../../dronerefly-flight-views/assets/fonts/GeistMono-Variable.ttf");
+pub const INTER: &[u8] = include_bytes!("../../../../assets/fonts/Inter-Variable.ttf");
+const MONO: &[u8] = include_bytes!("../../../../assets/fonts/GeistMono-Variable.ttf");
 
 /// The fonts under names of our own, for those of the page to stay as they are
 fn css(font: Font) -> String {

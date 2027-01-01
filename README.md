@@ -22,7 +22,7 @@ Open source tools for the flight logs of every drone, around one open format, [`
 
 - **[DroneRefly](https://app.dronerefly.com)**, the app: on the desktop and in the browser.
 - **[`flight-log`](https://dronerefly.com/docs/flight-log/)** reads the logs, in Rust and in JavaScript: values at any rate, and files.
-- **[`flight-views`](https://dronerefly.com/docs/flight-views/)** shows them, in Rust (egui) and in JavaScript: the map in 3D, the charts, the instruments.
+- **[`flight-views`](https://dronerefly.com/docs/flight-views/)** shows them, in JavaScript: the map in 3D, the charts, the instruments.
 - **[`dronerefly`](https://dronerefly.com/docs/cli/)**, the command line: a folder of logs converted at once.
 
 A log of any kind becomes a `.refly`, and all the rest reads only that. The logs are read on your machine.
@@ -70,9 +70,8 @@ DJI's are read by [dji-log-parser](https://github.com/dronerefly/dji-log-parser)
 | `apps/app`                     | `dronerefly-app`        | DroneRefly, the app: desktop and web                           |
 | `apps/cli`                     | `dronerefly`            | The `dronerefly` command: logs to `.refly`, GPX, KML, GeoJSON and CSV |
 | `apps/server`                  | `dronerefly-server`     | The server that shares libraries of flights, in the making |
-| `crates/dronerefly-flight-views` | `dronerefly-flight-views` | The views of a flight on egui, on one clock, as widgets an app embeds |
 | `crates/dronerefly-flight-log-js` | `@dronerefly/flight-log` | The same as `dronerefly-flight-log`, in JavaScript           |
-| `crates/dronerefly-flight-views-js` | `@dronerefly/flight-views` | The same views in JavaScript: each in a canvas of the page, on WebGPU or WebGL 2 |
+| `crates/dronerefly-flight-views-js` | `@dronerefly/flight-views` | The views of a flight in JavaScript, on one clock: each in a canvas of the page, on WebGPU or WebGL 2 |
 | `crates/dronerefly-session`    | `dronerefly-session`    | The session of one flight and its commands                     |
 | `crates/dronerefly-import`     | `dronerefly-import`     | Importers of flight logs into the model                        |
 | `crates/dronerefly-format`     | `dronerefly-format`     | The flight file, `.refly`: a flight of the model in Parquet    |

@@ -51,8 +51,7 @@ use crate::upkeep::{self, Upkeep};
 pub const BAR: f32 = 40.0;
 
 const INTER: &[u8] = crate::map::INTER;
-const MONO: &[u8] =
-    include_bytes!("../../../crates/dronerefly-flight-views/assets/fonts/GeistMono-Variable.ttf");
+const MONO: &[u8] = include_bytes!("../../../assets/fonts/GeistMono-Variable.ttf");
 
 /// How long what a closed tab took outlives it
 const LEFT: Duration = Duration::from_secs(1);
@@ -1074,8 +1073,14 @@ pub mod tests {
 
     pub fn open_row(app: &mut Headless, name: &str) {
         let row = format!("id:list >> label:{name}");
+        app.wait_for(&row).unwrap();
+        let pressed = Instant::now();
         app.press(&row).unwrap();
         app.press(&row).unwrap();
+        // The first one shows the flight, which may outlast the time of a double click
+        if pressed.elapsed() > Duration::from_millis(400) {
+            app.press(&row).unwrap();
+        }
     }
 
     /// Waits for these flights in the list, which comes a little after what is told of them

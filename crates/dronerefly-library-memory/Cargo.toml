@@ -20,7 +20,8 @@ serde.workspace = true
 # Numbers read back to the last bit
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 
-[dev-dependencies]
+# SQLite doesn't build for the browser
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 dronerefly-library = { workspace = true, features = ["series"] }
 # Both answer the same
 dronerefly-library-local.workspace = true

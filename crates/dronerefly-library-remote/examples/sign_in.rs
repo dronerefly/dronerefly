@@ -1,10 +1,10 @@
 //! Signs in to a server through the browser, and lists the libraries of the account:
 //! `cargo run -p dronerefly-library-remote --example sign_in -- http://127.0.0.1:8080/api`
 
-use dronerefly_library::LibraryError;
-use dronerefly_library_remote::Remote;
+#[cfg(not(target_arch = "wasm32"))]
+fn main() -> Result<(), dronerefly_library::LibraryError> {
+    use dronerefly_library_remote::Remote;
 
-fn main() -> Result<(), LibraryError> {
     let address = std::env::args().nth(1);
     let address = address.unwrap_or("http://127.0.0.1:8080/api".into());
     pollster::block_on(async {
@@ -21,3 +21,7 @@ fn main() -> Result<(), LibraryError> {
         remote.sign_out().await
     })
 }
+
+/// A page signs in with a redirection of its own
+#[cfg(target_arch = "wasm32")]
+fn main() {}

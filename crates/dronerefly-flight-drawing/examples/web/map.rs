@@ -19,8 +19,7 @@ use web_sys::HtmlCanvasElement;
 
 use super::Viewer;
 
-const INTER: &[u8] =
-    include_bytes!("../../../dronerefly-flight-views/assets/fonts/Inter-Variable.ttf");
+const INTER: &[u8] = include_bytes!("../../../../assets/fonts/Inter-Variable.ttf");
 
 /// The page as the map's platform: `wake` is told in how many milliseconds a frame is due
 struct Page {

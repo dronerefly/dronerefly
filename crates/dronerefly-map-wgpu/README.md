@@ -5,7 +5,7 @@ The map of [`dronerefly-map`](https://github.com/dronerefly/dronerefly/tree/main
 - **For any wgpu app.** It needs no UI framework.
 - **Several maps at once.** One `Renderer` a device, and an image a view.
 
-It is a part of [`dronerefly-flight-views`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-flight-views), to take alone for a map of your own. Its API follows the needs of the views, and changes with them.
+It is a part of [DroneRefly](https://github.com/dronerefly/dronerefly), to take alone for a map of your own. Its API follows the needs of the views, and changes with them.
 
 ```sh
 cargo add dronerefly-map-wgpu

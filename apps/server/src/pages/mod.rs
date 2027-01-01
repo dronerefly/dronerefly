@@ -154,13 +154,13 @@ fn files() -> Router<Arc<Server>> {
             "inter.ttf",
             "font/ttf",
             kept,
-            file!("../../../../crates/dronerefly-flight-views/assets/fonts/Inter-Variable.ttf"),
+            file!("../../../../assets/fonts/Inter-Variable.ttf"),
         ),
         (
             "geist-mono.ttf",
             "font/ttf",
             kept,
-            file!("../../../../crates/dronerefly-flight-views/assets/fonts/GeistMono-Variable.ttf"),
+            file!("../../../../assets/fonts/GeistMono-Variable.ttf"),
         ),
     ];
     files

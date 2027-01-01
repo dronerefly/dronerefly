@@ -38,8 +38,7 @@ use crate::player::Player;
 use crate::settings::settings;
 use crate::tiles::{Bell, Host};
 
-pub const INTER: &[u8] =
-    include_bytes!("../../../../crates/dronerefly-flight-views/assets/fonts/Inter-Variable.ttf");
+pub const INTER: &[u8] = include_bytes!("../../../../assets/fonts/Inter-Variable.ttf");
 
 /// Points of a line of a wheel that turns by lines
 const WHEEL_LINE: f32 = 20.0;

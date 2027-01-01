@@ -17,7 +17,6 @@ members = [
     "crates/dronerefly-map",
     "crates/dronerefly-map-text",
     "crates/dronerefly-map-wgpu",
-    "crates/dronerefly-flight-views",
     "crates/dronerefly-flight-log-js",
     "crates/dronerefly-flight-views-js",
     "apps/cli",
@@ -47,7 +46,7 @@ default-members = [
 [workspace.package]
 authors = ["Luc Vauvillier <luc.vauvillier@gmail.com>"]
 edition = "2021"
-# That of the dependencies which ask for the most; the crates drawn with egui ask for more
+# That of the dependencies which ask for the most; the app asks for more, as NSH
 rust-version = "1.90"
 repository = "https://github.com/dronerefly/dronerefly"
 license = "MIT"
@@ -72,7 +71,6 @@ dronerefly-flight-drawing = { version = "0.1.0", path = "crates/dronerefly-fligh
 dronerefly-map = { version = "0.1.0", path = "crates/dronerefly-map" }
 dronerefly-map-text = { version = "0.1.0", path = "crates/dronerefly-map-text" }
 dronerefly-map-wgpu = { version = "0.1.0", path = "crates/dronerefly-map-wgpu" }
-dronerefly-flight-views = { version = "0.1.0", path = "crates/dronerefly-flight-views" }
 argon2 = "0.6"
 async-lock = "3.5"
 axum = { version = "0.8", default-features = false, features = ["http1", "multipart", "tokio"] }
@@ -81,20 +79,14 @@ bytes = "1.12"
 chrono = { version = "0.4", default-features = false }
 clap = { version = "4.6", features = ["derive", "env"] }
 csv = "1.4"
-eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "links", "web_screen_reader", "wgpu", "wayland", "x11"] }
 # Tiles and the images of the logs
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-egui = "0.38"
 # The names of the map: their fonts, their letters on a line and the pixels of each
 harfrust = "0.16"
 skrifa = "0.50"
 zeno = "0.3"
 # The language of the system, or of the browser
 sys-locale = "0.3"
-# Finds a font of the system for the characters ours lack
-egui_system_font_provider = { version = "0.38", default-features = false }
-egui_tiles = "0.19"
-egui_plot = "0.39"
 ehttp = "0.7"
 form_urlencoded = "1.2"
 geojson = "1.0"
@@ -103,18 +95,11 @@ insta = "1.49"
 jiff = { version = "1.1", default-features = false, features = ["std", "serde"] }
 js-sys = "0.3.107"
 kml = { version = "0.15", default-features = false }
-rfd = "0.18"
 maud = "0.28"
-muda = { version = "0.22", default-features = false }
-objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSObject", "NSString", "NSURL"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSMenu", "NSMenuItem", "NSResponder", "NSView", "NSWindow"] }
-raw-window-handle = "0.6"
 # Without Arrow, whose crates would triple its weight on the web. Snappy is what most tools compress
 # with unless told otherwise: read, never written
 parquet = { version = "60.2", default-features = false, features = ["flate2-zlib-rs", "snap"] }
 percent-encoding = "2.3"
-png = "0.18"
 # The spectra and the step response of the tuning
 rustfft = "6.4"
 keyring = "4.2"
@@ -138,3 +123,12 @@ wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
 web-sys = "0.3.107"
 web-time = "1.1"
+
+# The wasm of the JavaScript packages
+[profile.web-release]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

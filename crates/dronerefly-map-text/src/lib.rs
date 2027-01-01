@@ -331,7 +331,7 @@ mod tests {
     use super::*;
 
     fn face() -> Face {
-        let inter = include_bytes!("../../dronerefly-flight-views/assets/fonts/Inter-Variable.ttf");
+        let inter = include_bytes!("../../../assets/fonts/Inter-Variable.ttf");
         Face::new(inter).axis(*b"wght", 400.0)
     }
 

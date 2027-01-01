@@ -6,7 +6,7 @@ A map in 3D, without its drawing: which tiles to show, the relief, the buildings
 - **No display and no network of its own.** It says what a frame holds, for a renderer to draw, and which tiles it wants, for its host to fetch.
 - **Your tiles.** Imagery, elevation and vector tiles come from the servers you choose.
 
-It is a part of [`dronerefly-flight-views`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-flight-views), to take alone for a map of your own. Its API follows the needs of the views, and changes with them.
+It is a part of [DroneRefly](https://github.com/dronerefly/dronerefly), to take alone for a map of your own. Its API follows the needs of the views, and changes with them.
 
 ```sh
 cargo add dronerefly-map

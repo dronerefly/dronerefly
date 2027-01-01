@@ -502,7 +502,7 @@ fn fs_solid(in: SolidOut) -> @location(0) vec4<f32> {
         rgb = rgb * lit(lambert, 0.5, 0.6, MODEL_GLOW);
     }
     rgb = fogged(rgb, in.world);
-    // Premultiplied, as egui blends
+    // Premultiplied, as the hosts blend
     return vec4<f32>(rgb * in.color.a, in.color.a);
 }
 
@@ -1092,7 +1092,7 @@ fn fs_symbol(in: SymbolOut) -> @location(0) vec4<f32> {
     let whole = clamp(in.size.x + in.size.y * 0.5 - from_middle + 0.5, 0.0, 1.0);
     let filled = disc * in.color.a;
     let ringed = (whole - disc) * in.ring.a;
-    // Premultiplied, as egui blends
+    // Premultiplied, as the hosts blend
     return vec4<f32>(in.color.rgb * filled + in.ring.rgb * ringed, filled + ringed);
 }
 

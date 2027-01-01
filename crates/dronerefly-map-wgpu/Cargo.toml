@@ -15,7 +15,7 @@ categories = ["graphics", "rendering", "visualization"]
 [dependencies]
 bytemuck = { version = "1.25", features = ["derive"] }
 dronerefly-map.workspace = true
-# The version egui-wgpu draws with, so that its hosts share one device
+# The version NSH draws with, so that its hosts share one device
 wgpu = { version = "30", default-features = false, features = ["wgsl"] }
 
 [dev-dependencies]

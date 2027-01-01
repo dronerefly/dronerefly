@@ -1,6 +1,6 @@
 # dronerefly-session
 
-A flight being replayed, without its display: the open flight, its clock, and the commands that act on them, as [`dronerefly-flight-views`](https://github.com/dronerefly/dronerefly/tree/main/crates/dronerefly-flight-views) uses it.
+A flight being replayed, without its display: the open flight, its clock, and the commands that act on them, as [DroneRefly](https://github.com/dronerefly/dronerefly) uses it.
 
 - **Commands by name.** `playback_seek`, `flight_open` and the others take their parameters as JSON: the same for a button, a shortcut or a script.
 - **Told, not guessed.** Each command says what it needs and what it changes.

@@ -23,11 +23,6 @@ git_release_enable = true
 git_release_latest = false
 
 [[package]]
-name = "dronerefly-flight-views"
-git_release_enable = true
-git_release_latest = false
-
-[[package]]
 name = "dronerefly-format"
 git_release_enable = true
 git_release_latest = false

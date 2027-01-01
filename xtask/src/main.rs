@@ -1,7 +1,7 @@
 //! Project tasks, run with `cargo xtask <task>`:
 //!
 //! - `layers`: each crate depends only on crates of lower layers, no library without a UI
-//!   depends on a UI crate (egui, eframe, winit, epaint…) or on a GPU crate (wgpu), even
+//!   depends on a UI crate (NSH, winit…) or on a GPU crate (wgpu), even
 //!   through another dependency, and no renderer on a UI framework
 //! - `wasm [--exclude <crate>]…`: the crates that must run in the browser pass clippy for
 //!   `wasm32-unknown-unknown`
@@ -40,7 +40,6 @@ const LAYERS: &[(&str, Layer)] = &[
     ("dronerefly-map-text", Layer::Render),
     ("dronerefly-map-wgpu", Layer::Render),
     ("dronerefly", Layer::App),
-    ("dronerefly-flight-views", Layer::Widget),
     ("dronerefly-app", Layer::App),
     ("dronerefly-server", Layer::App),
     ("dronerefly-flight-log-js", Layer::App),
@@ -68,47 +67,24 @@ const WASM: &[&str] = &[
     "dronerefly-flight-drawing",
     "dronerefly-map-text",
     "dronerefly-map-wgpu",
-    "dronerefly-flight-views",
     "dronerefly-app",
 ];
 
-/// UI frameworks, with their windows, their input and their widgets, matched by prefix: only
-/// the widgets and the apps may use them
-const FRAMEWORK: &[&str] = &["egui", "eframe", "nsh-", "winit", "walkers"];
-
-/// What a UI framework draws with, usable without it, matched by prefix: the renderers may use
-/// it too
-const PAINT: &[&str] = &["epaint", "emath", "ecolor"];
+/// UI frameworks, with their windows, their input and their widgets, matched by prefix: only the
+/// apps may use them
+const FRAMEWORK: &[&str] = &["nsh-", "winit"];
 
 /// What draws on the GPU, matched by prefix: a library with no UI says what to draw and draws
 /// nothing, so that what only reads a flight builds without it
 const GPU: &[&str] = &["wgpu", "naga"];
-
-/// Crates that only the apps may use, and no widget: a widget is drawn in its host's window,
-/// reads no file, keeps no key and has no docking. The logs and the exports are the host's too: the
-/// viewer knows flights only, which keeps every log format out of the pages that show one
-const HOST: &[&str] = &[
-    "eframe",
-    "winit",
-    "rfd",
-    "keyring",
-    "egui_tiles",
-    "dronerefly-import",
-    "dronerefly-export",
-    "dronerefly-flight-log",
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Layer {
     /// Libraries with no UI, which draw nothing: may depend on lower layers only
     Core(u8),
     /// Libraries that draw what a core library describes, for any host: may depend on any core
-    /// library, on the GPU and on what a UI framework draws with, but on no UI framework
+    /// library and on the GPU, but on no UI framework
     Render,
-    /// UI libraries that apps embed: may depend on any core library, on any renderer and on UI
-    /// crates, but on nothing that belongs to a host (a window, file dialogs, the key storage,
-    /// the docking)
-    Widget,
     /// Binaries and bindings: may depend on any library and on UI crates
     App,
     /// Development tools, outside the layers
@@ -284,16 +260,8 @@ fn is_framework(package: &str) -> bool {
     FRAMEWORK.iter().any(|prefix| package.starts_with(prefix))
 }
 
-fn is_ui(package: &str) -> bool {
-    is_framework(package) || PAINT.iter().any(|prefix| package.starts_with(prefix))
-}
-
 fn is_gpu(package: &str) -> bool {
     GPU.iter().any(|prefix| package.starts_with(prefix))
-}
-
-fn is_host(package: &str) -> bool {
-    HOST.contains(&package)
 }
 
 /// The violations of the layers in a graph
@@ -306,20 +274,9 @@ fn violations(graph: &Graph) -> Vec<String> {
             ));
             continue;
         };
-        if layer == Layer::Widget {
-            for dep in graph.dependencies.get(member).into_iter().flatten() {
-                if matches!(layer_of(dep), Some(Layer::App | Layer::Tool)) {
-                    errors.push(format!("{member} (a widget) depends on {dep}"));
-                }
-            }
-            continue;
-        }
         if layer == Layer::Render {
             for dep in graph.dependencies.get(member).into_iter().flatten() {
-                if matches!(
-                    layer_of(dep),
-                    Some(Layer::Widget | Layer::App | Layer::Tool)
-                ) {
+                if matches!(layer_of(dep), Some(Layer::App | Layer::Tool)) {
                     errors.push(format!("{member} (a renderer) depends on {dep}"));
                 }
             }
@@ -346,7 +303,6 @@ fn violations(graph: &Graph) -> Vec<String> {
                     match other {
                         Layer::Core(l) => format!("layer {l}"),
                         Layer::Render => "a renderer".into(),
-                        Layer::Widget => "a widget".into(),
                         Layer::App => "an app".into(),
                         Layer::Tool => "a tool".into(),
                     }
@@ -355,7 +311,7 @@ fn violations(graph: &Graph) -> Vec<String> {
             }
         }
         for dep in graph.closure(member) {
-            if is_ui(&dep) {
+            if is_framework(&dep) {
                 errors.push(format!(
                     "{member} (layer {level}) depends on the UI crate {dep}"
                 ));
@@ -370,42 +326,9 @@ fn violations(graph: &Graph) -> Vec<String> {
     errors
 }
 
-/// The crates a widget depends on that belong to a host. Asked to `cargo tree` for the widget
-/// alone: the graph of `cargo metadata` has the features of the whole workspace, where the app
-/// gives egui its window.
-fn host_dependencies(widget: &str) -> Result<Vec<String>, String> {
-    let output = Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
-        .args(["tree", "-p", widget, "--edges", "normal", "--target", "all"])
-        .args(["--prefix", "none", "--format", "{p}"])
-        .output()
-        .map_err(|error| format!("cargo tree: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "cargo tree: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    let names: BTreeSet<String> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| line.split_whitespace().next())
-        .filter(|name| is_host(name))
-        .map(str::to_owned)
-        .collect();
-    Ok(names.into_iter().collect())
-}
-
 fn layers() -> Result<(), String> {
     let graph = Graph::load()?;
-    let mut errors = violations(&graph);
-    for (widget, layer) in LAYERS {
-        if *layer == Layer::Widget {
-            for dep in host_dependencies(widget)? {
-                errors.push(format!(
-                    "{widget} (a widget) depends on {dep}, which belongs to a host"
-                ));
-            }
-        }
-    }
+    let errors = violations(&graph);
     if errors.is_empty() {
         println!("layers: {} crates checked", graph.members.len());
         Ok(())
@@ -558,9 +481,9 @@ mod tests {
         let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let all = wasm_packages(&[]).unwrap();
         assert_eq!(all, WASM);
-        let some = wasm_packages(&args(&["--exclude", "dronerefly-flight-views"])).unwrap();
+        let some = wasm_packages(&args(&["--exclude", "dronerefly-app"])).unwrap();
         assert_eq!(some.len(), WASM.len() - 1);
-        assert!(!some.contains(&"dronerefly-flight-views"));
+        assert!(!some.contains(&"dronerefly-app"));
         assert!(wasm_packages(&args(&["--exclude", "nope"])).is_err());
         assert!(wasm_packages(&args(&["--exclude"])).is_err());
     }
@@ -586,7 +509,7 @@ mod tests {
         let graph = graph(&[
             ("dronerefly-import", "dronerefly-model"),
             ("dronerefly", "dronerefly-import"),
-            ("dronerefly", "eframe"),
+            ("dronerefly", "winit"),
         ]);
         assert!(violations(&graph).is_empty());
     }
@@ -604,21 +527,17 @@ mod tests {
     fn ui_crates_are_refused_below_the_apps_even_indirectly() {
         let graph = graph(&[
             ("dronerefly-import", "some-plotting-crate"),
-            ("some-plotting-crate", "egui"),
+            ("some-plotting-crate", "nsh-core"),
         ]);
         assert_eq!(
             violations(&graph),
-            ["dronerefly-import (layer 2) depends on the UI crate egui"]
+            ["dronerefly-import (layer 2) depends on the UI crate nsh-core"]
         );
     }
 
     #[test]
-    fn a_renderer_uses_what_a_framework_draws_with_but_no_framework() {
-        let mut graph = graph(&[
-            ("dronerefly-map-text", "dronerefly-map"),
-            ("dronerefly-map-text", "epaint"),
-            ("epaint", "emath"),
-        ]);
+    fn a_renderer_uses_the_gpu_but_no_framework() {
+        let mut graph = graph(&[("dronerefly-map-text", "dronerefly-map")]);
         graph.members.insert("dronerefly-map".into());
         graph.members.insert("dronerefly-map-text".into());
         graph.members.insert("dronerefly-map-wgpu".into());
@@ -632,11 +551,11 @@ mod tests {
             violations(&graph)
         };
         assert_eq!(
-            core("emath"),
-            ["dronerefly-map (layer 0) depends on the UI crate emath"]
+            core("winit")[0],
+            "dronerefly-map (layer 0) depends on the UI crate winit"
         );
         assert_eq!(
-            core("wgpu-core")[1],
+            core("wgpu-core")[0],
             "dronerefly-map (layer 0) depends on the GPU crate wgpu-core"
         );
         assert_eq!(
@@ -644,7 +563,7 @@ mod tests {
             "dronerefly-map (layer 0) depends on dronerefly-map-text (a renderer)"
         );
         let mut graph = self::graph(&[
-            ("dronerefly-map-text", "egui-wgpu"),
+            ("dronerefly-map-text", "nsh-gpu"),
             ("dronerefly-map-text", "dronerefly"),
         ]);
         graph.members.insert("dronerefly-map-text".into());
@@ -652,7 +571,7 @@ mod tests {
             violations(&graph),
             [
                 "dronerefly-map-text (a renderer) depends on dronerefly",
-                "dronerefly-map-text (a renderer) depends on the UI framework egui-wgpu",
+                "dronerefly-map-text (a renderer) depends on the UI framework nsh-gpu",
             ]
         );
     }

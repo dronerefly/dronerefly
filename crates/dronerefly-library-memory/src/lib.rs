@@ -19,7 +19,7 @@ use dronerefly_library::{
 
 mod list;
 mod stats;
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
 type Result<T, E = LibraryError> = std::result::Result<T, E>;

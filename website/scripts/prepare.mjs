@@ -10,7 +10,7 @@ const crates = `${site}../crates`;
 
 mkdirSync(`${site}public/fonts`, { recursive: true });
 for (const file of ["Inter-Variable.ttf", "GeistMono-Variable.ttf", "Inter-OFL.txt", "GeistMono-OFL.txt"]) {
-  cpSync(`${crates}/dronerefly-flight-views/assets/fonts/${file}`, `${site}public/fonts/${file}`);
+  cpSync(`${site}../assets/fonts/${file}`, `${site}public/fonts/${file}`);
 }
 
 // The home's flight is one of the app's examples, and the docs' the first. Those have a picture; the others
