@@ -7,6 +7,6 @@
   "root": "App",
   "fileTypes": [
     { "name": "Flight file", "extensions": ["refly"] },
-    { "name": "Flight log", "extensions": ["ulg", "bbl", "bfl", "pud", "gutma"] }
+    { "name": "Flight log", "extensions": ["txt", "csv", "log", "pud", "json", "bin", "ulg", "bbl", "bfl", "gutma"] }
   ]
 }
