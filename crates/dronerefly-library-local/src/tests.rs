@@ -157,6 +157,8 @@ fn another_computer_is_told_who_has_it_open() {
     assert_eq!(told(), None);
 }
 
+// Windows keeps a folder whose files are open from being renamed
+#[cfg(not(windows))]
 #[test]
 fn a_disk_taken_away_is_neither_an_empty_library_nor_missing_logs() {
     let (folder, library) = library();
