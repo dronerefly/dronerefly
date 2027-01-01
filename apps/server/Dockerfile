@@ -7,12 +7,16 @@ FROM --platform=$BUILDPLATFORM rust:1-slim-trixie AS rust
 WORKDIR /src
 
 FROM rust AS app
-# The C compiler that knows WebAssembly, for zstd
+# A C compiler that knows WebAssembly, for zstd
 RUN apt-get update && apt-get install -y --no-install-recommends brotli clang llvm && rm -rf /var/lib/apt/lists/*
+# NSH's crates take a lot of memory: with one for each processor, Docker may run out of it
+ENV CARGO_BUILD_JOBS=4
 # NSH's command line, of the version in apps/app/Cargo.toml, and wasm-bindgen's, of that in Cargo.lock
 RUN rustup target add wasm32-unknown-unknown \
     && cargo install nsh-cli --version 0.12.0 --locked \
     && cargo install wasm-bindgen-cli --version 0.2.130 --locked
+# NSH builds the app for this system too, to read what it ships
+RUN apt-get update && apt-get install -y --no-install-recommends libgtk-4-dev pkg-config && rm -rf /var/lib/apt/lists/*
 COPY . .
 # NSH compresses its own files, beside themselves; then those it doesn't know
 RUN --mount=type=cache,target=/usr/local/cargo/registry \

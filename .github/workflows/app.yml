@@ -77,10 +77,10 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
           components: clippy
-      # A clang that knows WebAssembly, for zstd
-      - name: Install clang
+      # A clang that knows WebAssembly, for zstd, and GTK: NSH builds the app for this system too
+      - name: Install clang and GTK
         run: |
-          sudo apt-get update && sudo apt-get install -y clang llvm
+          sudo apt-get update && sudo apt-get install -y clang llvm libgtk-4-dev
           echo "CC_wasm32_unknown_unknown=clang" >> "$GITHUB_ENV"
           echo "AR_wasm32_unknown_unknown=llvm-ar" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2

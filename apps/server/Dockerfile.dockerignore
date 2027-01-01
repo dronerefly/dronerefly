@@ -5,6 +5,7 @@
 !LICENSE
 !.cargo
 !apps
+!assets
 !crates
 !xtask
 # One of the crates of the workspace: its manifest is read
