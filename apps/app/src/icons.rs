@@ -95,6 +95,7 @@ pub const TUNING: &str = "M2 13h2.500C6 13 6 4 8 4s1.500 3 6 3";
 pub const MOTORS: &str = "M8 9.200a1.200 1.200 0 1 0 0-2.400 1.200 1.200 0 0 0 0 2.400M8 6.800C5.500 5.500 6 2.500 8 2s3 2 0 4.800M9 8.600c2.400-1.500 4.700.500 4.100 2.500s-3.200 1.200-4.100-2.500M7 8.600c-.9 3.700-3.500 4.500-4.100 2.500S4.600 7.100 7 8.600";
 pub const UNFOLD: &str = "M2.500 3.500h11v9h-11ZM2.500 10.500h11M6 8 8 6.200 10 8";
 pub const UP: &str = "M4.5 9.5L8 6l3.5 3.5";
+#[cfg(not(target_arch = "wasm32"))]
 pub const UPDATE: &str = "M8 2.500V10M5 7l3 3 3-3M3 9.500v4h10v-4";
 pub const VIDEO: &str = "M2.5 4.5h7.5v7h-7.5zM10 7l3.5-2v6L10 9";
 pub const VIEW: &str = "M2.500 3h11v10h-11ZM8.500 3v10M8.500 8h5";
