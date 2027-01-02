@@ -130,12 +130,18 @@ impl Tabs {
             spawn(async move {
                 let read = held.flight(&entry.row).await;
                 // Another one was asked for since
-                let Some((_, keep)) = tabs.asked.get().filter(|(id, _)| *id == entry.id) else {
+                let Some((_, kept)) = tabs.asked.get().filter(|(id, _)| *id == entry.id) else {
                     return;
                 };
                 tabs.asked.set(None);
                 match read {
-                    Ok(flight) => tabs.show_flight(&entry, &flight, keep),
+                    Ok(flight) => {
+                        // Pressed a second time meanwhile, it still takes the tab it was to take
+                        tabs.show_flight(&entry, &flight, keep);
+                        if kept {
+                            tabs.keep(entry.id);
+                        }
+                    }
                     Err(why) => tabs.opening.fail(why),
                 }
             })
