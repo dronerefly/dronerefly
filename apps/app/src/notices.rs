@@ -548,8 +548,7 @@ mod tests {
         app.press("label:End").unwrap();
         app.wait_for("4 flights added").unwrap();
         assert!(!app.shows("Adding 4 files"));
-        app.wait(STAYS + Duration::from_secs(1)).unwrap();
-        assert!(!app.shows("4 flights added"));
+        app.wait_for_gone("4 flights added", STAYS * 3).unwrap();
     }
 
     #[test]

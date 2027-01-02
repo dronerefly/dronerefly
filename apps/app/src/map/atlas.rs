@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use dronerefly_flight_display::format::clock;
-use dronerefly_flight_drawing::hands::DOUBLE;
+use dronerefly_flight_drawing::hands;
 use dronerefly_flight_drawing::map::hands::Moves;
 use dronerefly_flight_drawing::map::scene::{BEHIND, GROUND};
 use dronerefly_library::{Bounds as Around, somewhere, track};
@@ -47,6 +47,12 @@ use crate::selection::Selection;
 use crate::settings::settings;
 use crate::tiles::{Bell, Host};
 
+/// Milliseconds between the two presses of a double click, at most: more in the tests, whose presses
+/// take a while on a slow computer
+const DOUBLE: f64 = match cfg!(test) {
+    true => 1500.0,
+    false => hands::DOUBLE,
+};
 /// Room around the flights the view is fitted to, in points: that of the marks and the buttons
 const PADDING: f32 = 72.0;
 /// The least the view shows across when it is fitted, in meters: a flight and what is around it

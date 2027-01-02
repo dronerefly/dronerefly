@@ -580,7 +580,11 @@ fn stopped_at_any_time_it_loses_nothing() {
     assert_eq!(flights(&library).len(), 0);
     drop(library);
     let (mut added, mut named, mut erased) = (Vec::new(), Vec::new(), Vec::new());
-    for round in 0..12u64 {
+    // More times on a slow computer, which writes little before it is stopped
+    for round in 0..40u64 {
+        if round >= 12 && named.len() >= 12 {
+            break;
+        }
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -608,7 +612,7 @@ fn stopped_at_any_time_it_loses_nothing() {
             }
             if let Some(mut child) = child.take() {
                 killer = Some(std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_micros(40_000 + round * 31_700));
+                    std::thread::sleep(Duration::from_micros(40_000 + round % 12 * 31_700));
                     child.kill().unwrap();
                     child.wait().unwrap();
                 }));

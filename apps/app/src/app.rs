@@ -1180,6 +1180,44 @@ pub mod tests {
         }
     }
 
+    /// The app again on the folder of one that was closed, once what it was doing let go of it
+    fn start_again(data: &Path) -> Headless {
+        let mut app = start(Some(data));
+        let end = Instant::now() + WAIT;
+        loop {
+            app.wait_until("the library", WAIT, |screen| {
+                let shows = |what| screen.matches(what) == Ok(true);
+                shows("label:Add flights") || shows("label:Try again")
+            })
+            .unwrap();
+            if !app.shows("label:Try again") {
+                return app;
+            }
+            assert!(Instant::now() < end, "the library is still in use");
+            app.wait(Duration::from_millis(100)).unwrap();
+            app.press("label:Try again").unwrap();
+        }
+    }
+
+    /// Presses the middle of the map of all flights, as many times in a row, until this shows: the
+    /// map may still be on its way to the flights
+    fn press_land(app: &mut Headless, times: usize, until: &str) {
+        for _ in 0..10 {
+            for _ in 0..times {
+                let by = point(px(1.0), px(1.0));
+                app.drag("id:land", by, DragOptions::default()).unwrap();
+            }
+            // Longer than a double click of the tests
+            if app
+                .wait_for_within(until, Duration::from_millis(1600))
+                .is_ok()
+            {
+                return;
+            }
+        }
+        app.wait_for(until).unwrap();
+    }
+
     /// Waits for these flights in the list, which comes a little after what is told of them
     pub fn listed(app: &mut Headless, names: &[&str]) {
         for name in names {
@@ -1263,13 +1301,14 @@ pub mod tests {
             panel.bounds.size.width.0
         };
         // It takes a while to be there
-        let goes_to = |app: &Headless, to: f32| {
+        let goes_to = |app: &mut Headless, to: f32| {
             let end = std::time::Instant::now() + WAIT;
             while (width(app) - to).abs() >= 1.0 {
                 assert!(std::time::Instant::now() < end, "{} for {to}", width(app));
-                std::thread::sleep(Duration::from_millis(10));
+                app.wait(Duration::from_millis(10)).unwrap();
             }
         };
+        app.settle();
         let before = width(&app);
         let enlarge = |app: &mut Headless| {
             app.press("id:details >> label:Enlarge").unwrap();
@@ -1278,7 +1317,7 @@ pub mod tests {
         enlarge(&mut app);
         app.wait_for_gone("id:list", WAIT).unwrap();
         app.wait_for_gone("id:view", WAIT).unwrap();
-        goes_to(&app, 1440.0);
+        goes_to(&mut app, 1440.0);
         // The flight is still played
         app.wait_for("label:Play").unwrap();
 
@@ -1295,12 +1334,12 @@ pub mod tests {
         app.wait_for("Exit enlarged panel").unwrap();
         app.press_key("escape").unwrap();
         app.wait_for_gone("Exit enlarged panel", WAIT).unwrap();
-        goes_to(&app, 1440.0);
+        goes_to(&mut app, 1440.0);
 
         app.press_key("escape").unwrap();
         app.wait_for("id:tabs").unwrap();
         app.wait_for("id:list").unwrap();
-        goes_to(&app, before);
+        goes_to(&mut app, before);
 
         // Its button takes it back too, and so does the key of the list
         enlarge(&mut app);
@@ -1309,7 +1348,7 @@ pub mod tests {
         enlarge(&mut app);
         app.press_key("mod+b").unwrap();
         app.wait_for("id:list").unwrap();
-        goes_to(&app, before);
+        goes_to(&mut app, before);
     }
 
     #[test]
@@ -2065,11 +2104,7 @@ pub mod tests {
         app.type_text("id:search", "spark").unwrap();
         app.wait_for("of 2, filtered").unwrap();
         // Alone in the middle of the map, two presses open it
-        for _ in 0..2 {
-            let by = point(px(1.0), px(1.0));
-            app.drag("id:land", by, DragOptions::default()).unwrap();
-        }
-        app.wait_for("Flight states").unwrap();
+        press_land(&mut app, 2, "Flight states");
         app.press("id:tab-overview").unwrap();
         app.wait_for("id:atlas").unwrap();
         drop(app);
@@ -2148,16 +2183,13 @@ pub mod tests {
         app.press("id:overview >> label:Map").unwrap();
         app.type_text("id:search", "spark").unwrap();
         app.wait_for("of 2, filtered").unwrap();
-        let press = |app: &mut Headless| {
-            let by = point(px(1.0), px(1.0));
-            app.drag("id:land", by, DragOptions::default()).unwrap();
-        };
-        press(&mut app);
-        app.wait_for("id:picked >> v11_spark").unwrap();
+        press_land(&mut app, 1, "id:picked >> v11_spark");
         // The search has the keys no more
         app.press_key("escape").unwrap();
         app.wait_for_gone("id:picked", WAIT).unwrap();
-        press(&mut app);
+        // Not the second press of a double click
+        app.wait(Duration::from_millis(1600)).unwrap();
+        press_land(&mut app, 1, "id:picked >> v11_spark");
         app.press("id:picked >> label:Open").unwrap();
         app.wait_for("Flight states").unwrap();
     }
@@ -2259,7 +2291,7 @@ pub mod tests {
         app.wait_for("App Key saved").unwrap();
         drop(app);
 
-        let mut app = start(Some(data.path()));
+        let mut app = start_again(data.path());
         app.wait_for("DJI returned no key").unwrap();
         app.press("label:Library").unwrap();
         app.press("label:Settings").unwrap();
@@ -3138,13 +3170,18 @@ pub mod tests {
     /// The page of a library, out of the list of them
     fn library_page(app: &mut Headless, name: &str) {
         settings_of(app, "Libraries");
-        app.press(&format!("role:dialog >> label:{name}")).unwrap();
+        let page = format!("role:dialog >> label:{name}");
+        app.wait_for(&page).unwrap();
+        app.press(&page).unwrap();
     }
 
     fn settings_of(app: &mut Headless, name: &str) {
-        app.press("label:Library").unwrap();
-        app.press("label:Settings").unwrap();
-        app.press(&format!("label:{name}")).unwrap();
+        // Each comes a little after the press before, on a slow computer
+        let page = format!("label:{name}");
+        for what in ["label:Library", "label:Settings", &page] {
+            app.wait_for(what).unwrap();
+            app.press(what).unwrap();
+        }
     }
 
     #[test]

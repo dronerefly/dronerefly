@@ -87,6 +87,10 @@ struct Told {
 impl Told {
     /// False once it is to stop
     fn tell(&self, done: usize, of: usize) -> bool {
+        // For a test to stop a copy before its end, however fast the disk is
+        if cfg!(test) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         self.done.store(done, Ordering::Relaxed);
         self.of.store(of, Ordering::Relaxed);
         !self.stop.load(Ordering::Relaxed)
