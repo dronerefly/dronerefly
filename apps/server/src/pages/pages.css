@@ -118,6 +118,16 @@ a.row:hover { background: var(--wash); }
 .note { --tone: var(--success); display: flex; align-items: center; gap: 10px; margin-bottom: 20px; padding: 10px 14px; border: 1px solid color-mix(in oklab, var(--tone) 32%, transparent); border-radius: 10px; background: color-mix(in oklab, var(--tone) 9%, transparent); font-size: 13.5px; overflow-wrap: anywhere; }
 .note.bad { --tone: var(--error); }
 .note .icon { color: var(--tone); }
+.asks { display: flex; gap: 14px; margin-bottom: 32px; padding: 18px 20px 20px; border: 1px solid color-mix(in oklab, var(--warning) 45%, transparent); border-radius: 10px; background: light-dark(#fbeccb, #f0b43c17); }
+.asks > .icon { width: 20px; height: 20px; margin-top: 1px; color: var(--warning); }
+.asks h2 { margin: 0 0 4px; }
+.asks p { color: var(--ink-2); }
+.asks .waits { margin-top: 6px; color: var(--warning); font-weight: 500; }
+.asks .does { flex-wrap: wrap; margin-top: 16px; }
+.link { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.good { display: inline-flex; align-items: center; gap: 5px; color: var(--success); font-weight: 500; }
+.good .icon { width: 15px; height: 15px; stroke-width: 1.8; }
+.dot { width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: light-dark(#d98a0b, #f0b43c); }
 
 /* What opens over the page */
 [popover] { color: var(--ink); border: 1px solid var(--line); border-radius: 10px; background: var(--bg); box-shadow: 0 20px 60px #0006; }
@@ -176,6 +186,11 @@ a.row:hover { background: var(--wash); }
   .menu li { flex: 1; }
   .menu a, .menu a[aria-current] { flex-direction: column; justify-content: center; gap: 3px; height: 50px; padding: 0; font-size: 11px; background: none; }
   .menu a[aria-current] { color: var(--accent-ink); }
+  .menu a { position: relative; }
+  .menu .dot { position: absolute; top: 6px; left: calc(50% + 10px); margin: 0; }
+  .asks { padding: 16px; }
+  .asks .does { flex-flow: column; }
+  .asks .button { width: 100%; height: 44px; }
   main { padding: 20px 16px 96px; }
   h1 { font-size: 24px; }
   .head { align-items: start; flex-direction: column; margin-bottom: 18px; }

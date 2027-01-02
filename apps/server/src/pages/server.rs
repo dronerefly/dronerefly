@@ -2,7 +2,7 @@
 
 use maud::{html, Html};
 
-use super::shell::{day, dialog, ends, frame, hidden, number, At, Head};
+use super::shell::{day, dialog, ends, frame, hidden, icon, number, At, Head, Icon};
 use super::{Shown, Stop, Visit};
 use crate::backup::Last;
 use crate::settings::{Setting, MEGABYTE};
@@ -46,7 +46,7 @@ fn bytes(bytes: u64) -> String {
     }
 }
 
-fn one_setting(name: &str, setting: Setting, value: &str, about: &str, given: bool) -> Html {
+fn one_setting(name: &str, setting: Setting, value: Html, about: &str, given: bool) -> Html {
     html! {
         div.row.ends-with {
             span {
@@ -58,6 +58,49 @@ fn one_setting(name: &str, setting: Setting, value: &str, about: &str, given: bo
                 button.button type="button" popovertarget=(setting.key())
                     aria-label={ "Change: " (name) } { "Change" }
             }
+        }
+    }
+}
+
+/// What a server without a DJI key shows first, with how many flights wait for it
+fn asks_key(waiting: u64) -> Html {
+    html! {
+        section.asks {
+            (icon(Icon::Warning))
+            div {
+                h2 { "Encrypted DJI logs can't be opened" }
+                p {
+                    "Recent DJI logs are encrypted. To open them, add a free App Key from the "
+                    (developer()) "."
+                }
+                @if waiting > 0 {
+                    p.waits {
+                        (number(waiting))
+                        @if waiting == 1 { " flight is" } @else { " flights are" }
+                        " waiting for a key."
+                    }
+                }
+                div.does {
+                    button.button.main type="button" popovertarget=(Setting::DjiKey.key()) {
+                        "Add DJI key"
+                    }
+                    @if waiting == 0 {
+                        form method="post" {
+                            (hidden(&[("setting", Setting::NoDji.key()), ("value", "yes")]))
+                            button.button.quiet { "Not needed" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Where DJI gives a key
+fn developer() -> Html {
+    html! {
+        a.link href="https://developer.dji.com/user" target="_blank" rel="noopener" {
+            "DJI developer website"
         }
     }
 }
@@ -94,6 +137,7 @@ pub fn change(visit: &Visit) -> Shown {
             format!("Logs up to {max} can now be imported.")
         }
         Setting::WebApps => "Web apps saved.".to_owned(),
+        Setting::NoDji => "You can still add a DJI key in the settings.".to_owned(),
     });
     visit.told(&me, "/manage/server", done)
 }
@@ -112,7 +156,8 @@ pub fn show(visit: &Visit) -> Shown {
         about: html! { p { "Usage and settings." } },
         actions: html! {},
     };
-    let set = |name, setting, value: &str, about: &str| {
+    let lacks_key = visit.server.lacks_key();
+    let set = |name, setting, value: Html, about: &str| {
         let given = visit.server.settings.is_given(setting);
         one_setting(name, setting, value, about, given)
     };
@@ -122,6 +167,7 @@ pub fn show(visit: &Visit) -> Shown {
     };
     let megabytes = now.max_file / MEGABYTE;
     let body = html! {
+        @if let Some(waiting) = lacks_key { (asks_key(waiting)) }
         h2 { "Usage" }
         dl.panel {
             (fact("Libraries", &number(libraries.len() as u64), ""))
@@ -133,17 +179,26 @@ pub fn show(visit: &Visit) -> Shown {
         }
         h2 { "Settings" }
         div.panel {
-            (set("Name", Setting::Name, &now.name, "Shown on these pages and in the app."))
-            (set(
-                "DJI key",
-                Setting::DjiKey,
-                if now.dji_key { "Set" } else { "Not set" },
-                "Used to open encrypted DJI logs.",
-            ))
+            (set("Name", Setting::Name, html! { (now.name) }, "Shown on these pages and in the app."))
+            // Asked for above otherwise
+            @if lacks_key.is_none() {
+                (set(
+                    "DJI key",
+                    Setting::DjiKey,
+                    html! {
+                        @if now.dji_key {
+                            span.good { (icon(Icon::Check)) "Set" }
+                        } @else {
+                            "Not set"
+                        }
+                    },
+                    "Used to open encrypted DJI logs.",
+                ))
+            }
             (set(
                 "Maximum log size",
                 Setting::MaxFile,
-                &bytes(now.max_file as u64),
+                html! { (bytes(now.max_file as u64)) },
                 "Importing a log can use up to 10 times this size in memory.",
             ))
         }
@@ -152,7 +207,7 @@ pub fn show(visit: &Visit) -> Shown {
             (set(
                 "Allowed web apps",
                 Setting::WebApps,
-                &web_apps,
+                html! { (web_apps) },
                 "Other web apps that can sign in to this server. app.dronerefly.com is always \
                  allowed.",
             ))
@@ -165,7 +220,7 @@ pub fn show(visit: &Visit) -> Shown {
         }, html! {}))
         (change_dialog(Setting::DjiKey, "DJI key", html! {
             p.weak {
-                "The App Key from the DJI developer website. The key is stored unencrypted in the \
+                "The App Key from the " (developer()) ". The key is stored unencrypted in the \
                  server database and won't be shown again. Logs waiting for a key are then \
                  opened."
             }

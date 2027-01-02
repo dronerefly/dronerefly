@@ -111,11 +111,15 @@ pub struct Head<'a> {
 
 /// A page of someone signed in
 pub fn frame(visit: &Visit, me: &Me, head: Head, body: Html) -> Response {
+    let lacks_key = me.account.admin && visit.server.lacks_key().is_some();
     let link = |at: At, to: &str, shape: Icon, label: &str| {
         html! {
             li {
                 a href=(to) aria-current=[(at == head.at).then_some("page")] {
                     (icon(shape)) (label)
+                    @if at == At::Server && lacks_key {
+                        span.dot title="DJI key not set" { span.unseen { "DJI key not set" } }
+                    }
                 }
             }
         }

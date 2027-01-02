@@ -166,6 +166,23 @@ impl Server {
         self.settings.now()
     }
 
+    /// The flights that wait for a DJI key, when one is still to be given. None: there is one, or an
+    /// administrator said that none is needed and no flight waits.
+    fn lacks_key(&self) -> Option<u64> {
+        let now = self.now();
+        if now.dji_key {
+            return None;
+        }
+        let libraries = self.libraries.read();
+        let libraries = libraries.unwrap_or_else(PoisonError::into_inner);
+        let waiting = libraries
+            .values()
+            .map(|library| library.library().waiting());
+        // A library that can't be read tells it elsewhere
+        let waiting = waiting.map(Result::unwrap_or_default).sum();
+        (waiting > 0 || !now.no_dji).then_some(waiting)
+    }
+
     /// Reads again the logs that wait for a key, once there is one, apart from the calls
     pub fn read_again(self: &Arc<Self>) {
         if !self.now().dji_key {

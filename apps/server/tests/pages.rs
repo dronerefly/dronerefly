@@ -815,6 +815,41 @@ fn the_settings_are_changed_in_the_pages_and_count_at_once() {
 }
 
 #[test]
+fn a_missing_dji_key_is_asked_for() {
+    let settings = Settings {
+        // Nothing answers there
+        dji_api: "http://127.0.0.1:9".into(),
+        ..Settings::default()
+    };
+    let running = start(&[("anna", [Some(Role::Owner), None])], settings);
+    let (root, anna) = (Browser::of(&running, "root"), Browser::of(&running, "anna"));
+    let asks = "Encrypted DJI logs can't be opened";
+    let dot = "DJI key not set";
+    let set = |setting: &str, value: &str| {
+        root.send("/manage/server", &[("setting", setting), ("value", value)]);
+        root.get("/manage/server").text
+    };
+    let page = root.get("/manage/server").text;
+    assert!(page.contains(asks) && page.contains(dot) && page.contains("Not needed"));
+    assert!(root.get("/manage/people").text.contains(dot));
+    // Only those who can give it
+    assert!(!anna.get("/manage/account").text.contains(dot));
+
+    let page = set("no-dji", "yes");
+    assert!(!page.contains(asks) && !page.contains(dot) && page.contains("Not set"));
+
+    // A flight that waits for it asks again, and can't be told that none is needed
+    block_on(running.library("anna").add(log("v14_mini4pro.txt"))).unwrap();
+    let page = root.get("/manage/server").text;
+    assert!(page.contains(asks) && page.contains("1 flight is waiting for a key."));
+    assert!(page.contains(dot) && !page.contains("Not needed"));
+
+    let page = set("dji-key", "a-key");
+    assert!(!page.contains(asks) && !page.contains(dot));
+    assert!(page.contains("class=\"good\""));
+}
+
+#[test]
 fn a_setting_given_at_the_start_wins() {
     let settings = Settings {
         name: Some("Given".into()),

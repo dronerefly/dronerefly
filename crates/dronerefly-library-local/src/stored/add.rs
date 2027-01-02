@@ -182,6 +182,14 @@ impl StoredLibrary {
         )
     }
 
+    /// How many flights wait for a key, without those of the trash
+    pub fn waiting(&self) -> Result<u64> {
+        let waiting = "SELECT count(*) FROM flights f JOIN readings r ON r.flight = f.key
+             WHERE f.deleted_at IS NULL AND r.state = 'waiting'";
+        let count = self.db().query_row(waiting, [], |row| row.get::<_, i64>(0));
+        Ok(count.map_err(sql)? as u64)
+    }
+
     /// Reads the files of a flight again. What the user wrote isn't touched, nor what was read
     /// before when it can't be read any more.
     pub async fn read_again(&self, id: &str) -> Result<FlightRow> {

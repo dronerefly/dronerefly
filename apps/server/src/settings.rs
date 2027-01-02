@@ -55,14 +55,17 @@ pub enum Setting {
     MaxFile,
     WebApps,
     DjiKey,
+    /// That no DJI key is needed: it is asked for no more, until a flight waits for one
+    NoDji,
 }
 
 impl Setting {
-    pub const ALL: [Setting; 4] = [
+    pub const ALL: [Setting; 5] = [
         Setting::Name,
         Setting::MaxFile,
         Setting::WebApps,
         Setting::DjiKey,
+        Setting::NoDji,
     ];
 
     /// In `server.db` and in the forms
@@ -72,6 +75,7 @@ impl Setting {
             Setting::MaxFile => "max-file",
             Setting::WebApps => "web-apps",
             Setting::DjiKey => "dji-key",
+            Setting::NoDji => "no-dji",
         }
     }
 
@@ -110,6 +114,7 @@ impl Setting {
                 }
                 _ => Refusal::told("This isn't a valid DJI key."),
             },
+            Setting::NoDji => Ok((!typed.is_empty()).then(|| "yes".to_owned())),
         }
     }
 }
@@ -136,6 +141,8 @@ pub struct Current {
     pub web_apps: Vec<String>,
     /// Whether there is one: the key itself is never shown
     pub dji_key: bool,
+    /// Whether an administrator said that none is needed
+    pub no_dji: bool,
     key: Option<String>,
     keychains: Arc<dyn KeychainProvider>,
 }
@@ -170,6 +177,7 @@ impl Chosen {
             Setting::MaxFile => self.given.max_file.is_some(),
             Setting::WebApps => self.given.web_apps.is_some(),
             Setting::DjiKey => self.given.dji_key.is_some(),
+            Setting::NoDji => false,
         }
     }
 
@@ -220,6 +228,7 @@ fn current(given: &Settings, accounts: &Accounts) -> Result<Current, Refusal> {
         max_file: max_file.unwrap_or(MAX_FILE),
         web_apps,
         dji_key: key.is_some(),
+        no_dji: kept(Setting::NoDji)?.is_some(),
         keychains: match &key {
             Some(key) => Arc::new(DjiApi::new(key).with_endpoint(&given.dji_api)),
             None => Arc::new(NoKeychains),
