@@ -47,7 +47,7 @@ export const SECTIONS: Section[] = [
   {
     label: "Log reader",
     icon: "M2 3.5h1M5.5 3.5H14M2 8h1M5.5 8H11M2 12.5h1M5.5 12.5H13",
-    blurb: "The logs of every drone read in JavaScript or Rust, at any rate, and written as .refly, GPX, KML, GeoJSON or CSV",
+    blurb: "The logs of every drone, read in JavaScript or Rust",
     href: "/docs/flight-log/",
     menu: "build",
     groups: [

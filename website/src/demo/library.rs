@@ -2,8 +2,9 @@
 //! flights of the examples and of the tests' logs, given the names, the aircraft and the recent dates
 //! of someone who flies a lot, then older ones, the same flown elsewhere. Made up, not recorded.
 //!
-//! `demo-library <new folder> <address> <folder of the web app>`, from the root of the repository. It
-//! writes the cookie of the one who is signed in, once it answers.
+//! `demo-library <new folder> <address> <folder of the web app> [club]`, from the root of the
+//! repository. It writes the cookie of the one who is signed in, once it answers. With `club`, the
+//! library is the one of a club, whose members each added a part of the flights.
 
 use std::error::Error;
 use std::path::Path;
@@ -12,7 +13,7 @@ use dronerefly_flight_log::{log_id, open, Flight, OpenOptions, TimeZones};
 use dronerefly_library::{EquipmentKind, Library, NewFlight, Readers, Zones};
 use dronerefly_library_local::{LocalLibrary, Opening};
 use dronerefly_model::{BatteryId, BatteryInfo, Channel, StreamData, Values};
-use dronerefly_server::accounts::NewAccount;
+use dronerefly_server::accounts::{Guest, NewAccount, Role};
 use dronerefly_server::{secret, Server, Settings};
 use jiff::civil::DateTime;
 use jiff::tz::Offset;
@@ -239,7 +240,24 @@ fn dressed(
     Ok(dronerefly_format::write(&flight)?)
 }
 
-async fn fill(library: &impl Library) -> Result<(), Box<dyn Error>> {
+/// The members of the club, after the one who is signed in, and who is invited. Made up.
+const OWNER: &str = "Nora Lind";
+const MEMBERS: [(&str, Role); 5] = [
+    ("Sam Rivera", Role::Editor),
+    ("Ines Costa", Role::Contributor),
+    ("Jonas Berg", Role::Contributor),
+    ("Mei Tanaka", Role::Contributor),
+    ("Theo Blanc", Role::Reader),
+];
+const INVITED: [(&str, Role); 2] = [
+    ("Alba Ferrer", Role::Contributor),
+    ("omar@hilltop.example", Role::Reader),
+];
+
+/// Adds the flights to the library, in turn by each of those it is seen by
+async fn fill(seen_by: &[impl Library]) -> Result<(), Box<dyn Error>> {
+    let library = &seen_by[0];
+    let turn = std::cell::Cell::new(0);
     let zones = TimeZones::bundled();
     let read = |log: &str| -> Result<Flight, Box<dyn Error>> {
         let options = OpenOptions {
@@ -257,7 +275,8 @@ async fn fill(library: &impl Library) -> Result<(), Box<dyn Error>> {
                color: Option<&str>,
                tags: &[&str],
                notes: Option<&str>| {
-        library.add(NewFlight {
+        turn.set(turn.get() + 1);
+        seen_by[(turn.get() * 7 / 3) % seen_by.len()].add(NewFlight {
             name: Some(name.into()),
             notes: notes.map(Into::into),
             color: color.map(Into::into),
@@ -343,8 +362,12 @@ async fn fill(library: &impl Library) -> Result<(), Box<dyn Error>> {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let [folder, address, app] = arguments.as_slice() else {
-        return Err("demo-library <new folder> <address> <folder of the web app>".into());
+    let (folder, address, app, club) = match arguments.as_slice() {
+        [folder, address, app] => (folder, address, app, false),
+        [folder, address, app, club] if club == "club" => (folder, address, app, true),
+        _ => {
+            return Err("demo-library <new folder> <address> <folder of the web app> [club]".into())
+        }
     };
     let folder = Path::new(folder);
     let opening = || Opening {
@@ -356,24 +379,54 @@ async fn main() -> Result<(), Box<dyn Error>> {
         },
     };
     let settings = Settings {
-        name: Some("DroneRefly".into()),
+        name: Some(if club { "Hilltop Flyers" } else { "DroneRefly" }.into()),
         app: Some(app.into()),
         ..Settings::default()
     };
     let server = Server::open(folder, opening(), settings.clone())?;
-    let id = server.create_library("My flights")?;
+    let id = server.create_library(if club { "Club flights" } else { "My flights" })?;
     let password = secret::hash_password("only for the pictures").ok_or("no password")?;
     let new = NewAccount {
-        name: "demo",
+        name: if club { OWNER } else { "demo" },
         password: &password,
     };
-    let account = server.accounts.set_up(&new, &[id])?;
+    let account = server.accounts.set_up(&new, std::slice::from_ref(&id))?;
     let token = server.accounts.sign_in(&account.id, "demo")?;
+    let mut actors = vec![account.with(Role::Owner)];
+    if club {
+        for (name, role) in MEMBERS {
+            let link = server.accounts.invite(&account.id, &id, role, name)?;
+            let new = NewAccount {
+                name,
+                password: &password,
+            };
+            let member = server.accounts.accept(&link, Guest::New(&new))?;
+            server.accounts.sign_in(&member.id, "demo")?;
+            if role != Role::Reader {
+                actors.push(member.with(role));
+            }
+        }
+        for (guest, role) in INVITED {
+            server.accounts.invite(&account.id, &id, role, guest)?;
+        }
+    }
     // Filled by itself, as its server has no other way in than its calls
     server.stop();
     drop(server);
-    let library = LocalLibrary::open(&folder.join("libraries/my-flights"), &opening())?;
-    fill(library.library()).await?;
+    let library = LocalLibrary::open(
+        &folder.join(if club {
+            "libraries/club-flights"
+        } else {
+            "libraries/my-flights"
+        }),
+        &opening(),
+    )?;
+    let seen_by: Vec<_> = actors
+        .into_iter()
+        .map(|actor| library.library().acting_as(actor))
+        .collect();
+    fill(&seen_by).await?;
+    drop(seen_by);
     drop(library);
 
     let server = Server::open(folder, opening(), settings)?;

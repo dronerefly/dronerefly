@@ -30,6 +30,8 @@ npm run build    # the same, then the static site in dist/
 - **The libraries** of the home (`src/components/Libraries.astro`) are the app's menu and list, redrawn: made up,
   in `src/data/libraries.ts`. Follow the app when its own change.
 - **The tokens** of `src/styles/global.css` are those of the app (`apps/app/src/look.rs`).
+- **The page of the server** (`/server`) is for who shares flights: a club, a school, a team. Its installation is told
+  step by step in the guide `your-own-server`.
 - **The community page** (`/community`) and the links to Discord and GitHub: their addresses are in
   `src/data/links.ts`.
 - **The guides** (`/guides`) are for pilots, step by step, in `src/content/guides`; their order is `GUIDES` in
@@ -45,7 +47,8 @@ npm run build    # the same, then the static site in dist/
   4. Read the guides again: they name the app's tabs, panels and buttons, and the values the pictures show.
 - **The pictures of the whole app** (`public/app`, in the dark and in the light) are taken by `npm run app`, from the
   same web app served with a library made up for them: `src/demo/library.rs` has its flights, names, tags and dates,
-  to bring forward as they age. `npm run app -- flight` takes one.
+  to bring forward as they age. Those named `club-…`, of the page of the server, are of the same library shared
+  by the members of a club, and of the pages of the server. `npm run app -- flight` takes one.
 - **The picture of the links** (`public/og.jpg`), shown by social networks and chats, is made from
   `public/app/flight-dark.webp` by `npm run og`: make it again after that one.
 

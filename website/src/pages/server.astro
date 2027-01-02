@@ -1,0 +1,150 @@
+---
+// The server, for who shares flights: a club, a school, a team. Its pictures are made by scripts/app.mjs, and its
+// installation told step by step in the guide. Follow apps/server when what it does changes.
+import Base from "../layouts/Base.astro";
+import Nav from "../components/Nav.astro";
+import Footer from "../components/Footer.astro";
+import { DISCORD, GITHUB } from "../data/links";
+
+const GUIDE = "/guides/your-own-server/";
+const COMPOSE = "https://raw.githubusercontent.com/dronerefly/dronerefly/main/apps/server/compose.yaml";
+
+const uses = [
+  ["A club", "Every member adds their flights to the same library. Look at one together after a day at the field."],
+  ["A school", "Students add their flights, instructors replay them in 3D and write notes on what to work on."],
+  ["A team", "All the jobs in one place, by aircraft and by battery, with who added each one."],
+];
+const steps = [
+  {
+    title: "Invite with a link.",
+    text: "Say who it is for and what they can do, then send the link the way you like. They choose a password, and the library is there. Each link works once, for 7 days.",
+    picture: "club-invite",
+    alt: "The window to invite someone to a library, with the four roles to choose from",
+  },
+  {
+    title: "Decide who does what.",
+    text: "Readers look, contributors add their own flights, editors change them all, and owners manage the members. Change a role at any time. When someone leaves, their flights remain.",
+    picture: "club-members",
+    alt: "The members of a library, each with a role that can be changed",
+  },
+];
+const data = [
+  ["On your computer", "The flights and the accounts are in one folder of your computer. They don't go through us."],
+  ["Backed up while it runs", "One command copies everything to another disk, with nothing to stop."],
+  ["Encrypted on the internet", "With a domain name, the certificate for HTTPS comes and renews by itself."],
+  ["Never locked in", "Export the flights at any time, with their original logs. The code is open, under the MIT license."],
+];
+const questions = [
+  ["What does it cost?", "Nothing. It is free and open source, with no price per person and no limit on members."],
+  ["What computer do I need?", "One that stays on, with Docker and 1 GB of memory: a small PC, a home server or a rented one. Intel, AMD and ARM processors all work."],
+  ["Do people need to install something?", "No. They open the address of the server in a browser, on a computer or a phone. From the app, they can also connect to it beside their own library."],
+  ["Does it have to be on the internet?", "No. On your own network, it works without any domain name. To reach it from elsewhere, you need one, and HTTPS."],
+  ["Which logs does it open?", "The same as the app: DJI, ArduPilot, PX4, Betaflight, Parrot and more. Recent DJI logs are encrypted: the server needs a key from DJI to open them, which you give it once."],
+  ["Can I have several libraries?", "Yes, as many as you like, each with its own members and roles."],
+];
+---
+
+<Base title="Your own server | DroneRefly" description="Share the flights of a club, a school or a team from your own server. Invite people with a link, decide who does what, and keep the logs at home. Free and open source.">
+  <Nav />
+  <main class="mx-auto max-w-page px-5 pt-16 pb-28 md:px-8 md:pt-24">
+    <h1 class="title max-w-[14ch] text-[40px] md:text-[64px]">One library for all your pilots.</h1>
+    <p class="mt-6 max-w-[620px] text-[17px] leading-relaxed text-ink-2">
+      Put DroneRefly on a computer of yours, and your club, your school or your team opens the same flights, in a browser or in the app. Free and open source.
+    </p>
+    <div class="mt-8 flex flex-wrap gap-3">
+      <a href={GUIDE} class="inline-flex h-12 items-center rounded-[6px] bg-ink px-6 text-[15px] font-semibold text-chrome hover:opacity-90">Set up your server</a>
+      <a href={`${GITHUB}/tree/main/apps/server`} target="_blank" rel="noopener" class="inline-flex h-12 items-center rounded-[6px] border border-line-strong px-6 text-[15px] font-semibold hover:bg-hover">See the code</a>
+    </div>
+
+    <figure class="mt-14 max-md:-mx-5">
+      <div class="overflow-hidden border-line-strong bg-panel max-md:border-y md:rounded-[10px] md:border">
+        {["dark", "light"].map((theme) => (
+          <img src={`/app/club-flight-${theme}.webp`} alt="The library of a club in the app: its flights are filtered by the member who added them, beside one of them on the 3D map" width="2880" height="1800" decoding="async" class={`${theme}-only w-full`} />
+        ))}
+      </div>
+      <figcaption class="caps mt-4 text-[10px] text-ink-3 max-md:px-5">A club's library, with the flights of one member</figcaption>
+    </figure>
+
+    <ul class="mt-20 grid gap-x-10 gap-y-8 md:mt-28 md:grid-cols-3">
+      {
+        uses.map(([name, text]) => (
+          <li class="border-t border-line pt-5">
+            <h2 class="text-lg font-semibold">{name}</h2>
+            <p class="mt-2 text-[14.5px] leading-relaxed text-ink-2">{text}</p>
+          </li>
+        ))
+      }
+    </ul>
+
+    {
+      steps.map(({ title, text, picture, alt }, i) => (
+        <section class:list={["mt-28 grid items-center gap-8 md:mt-36 lg:gap-14", i % 2 ? "lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]" : "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)]"]}>
+          <div class:list={[i % 2 && "lg:order-2"]}>
+            <h2 class="title text-3xl md:text-[40px]">{title}</h2>
+            <p class="mt-5 text-[16px] leading-relaxed text-ink-2">{text}</p>
+          </div>
+          <div class:list={["overflow-hidden rounded-[10px] border border-line-strong bg-panel", i % 2 && "lg:order-1"]}>
+            {["dark", "light"].map((theme) => (
+              <img src={`/app/${picture}-${theme}.webp`} alt={alt} width="2240" height="1460" loading="lazy" decoding="async" class={`${theme}-only w-full`} />
+            ))}
+          </div>
+        </section>
+      ))
+    }
+
+    <section class="mt-28 md:mt-36">
+      <h2 class="title text-3xl md:text-5xl">The flights stay with you.</h2>
+      <ul class="mt-10 grid gap-px overflow-hidden rounded-[10px] border border-line bg-line sm:grid-cols-2 lg:grid-cols-4">
+        {
+          data.map(([name, text]) => (
+            <li class="bg-chrome p-6">
+              <h3 class="font-semibold">{name}</h3>
+              <p class="mt-2 text-[13.5px] leading-relaxed text-ink-2">{text}</p>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
+
+    <section id="install" class="mt-28 grid scroll-mt-20 items-center gap-8 md:mt-36 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] lg:gap-14">
+      <div>
+        <h2 class="title text-3xl md:text-[40px]">Running in a few minutes.</h2>
+        <p class="mt-5 text-[16px] leading-relaxed text-ink-2">
+          With Docker, three commands start it. The last one shows a code: open the server in your browser, type it, and three steps make your account, your library and your first invitation.
+        </p>
+        <a href={GUIDE} class="chip mt-6">Every step, in the guide<svg viewBox="0 0 16 16" class="size-[1em]" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" /></svg></a>
+      </div>
+      <div class="min-w-0 rounded-[10px] border border-line-strong bg-panel p-5 font-mono text-[12px] leading-relaxed md:p-7">
+        {
+          [["Get its settings", `curl -O ${COMPOSE}`], ["Start it", "docker compose up -d"], ["Read the code of the first start", "docker compose logs"]].map(([told, command]) => (
+            <div class="not-first:mt-5">
+              <p class="text-ink-3"># {told}</p>
+              <p class="mt-1 break-words">{command}</p>
+            </div>
+          ))
+        }
+      </div>
+    </section>
+
+    <section class="mt-28 grid gap-8 md:mt-36 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] lg:gap-14">
+      <div>
+        <h2 class="title text-3xl md:text-[40px]">Questions.</h2>
+        <p class="mt-5 text-[16px] leading-relaxed text-ink-2">Another one? Ask it on <a href={DISCORD} target="_blank" rel="noopener" class="text-ink underline underline-offset-4">Discord</a>.</p>
+      </div>
+      <div class="border-t border-line">
+        {
+          questions.map(([question, answer]) => (
+            <details class="group border-b border-line">
+              <summary class="flex min-h-14 cursor-pointer list-none items-center justify-between gap-6 py-3 font-medium [&::-webkit-details-marker]:hidden">
+                {question}
+                <svg viewBox="0 0 16 16" class="size-4 shrink-0 text-ink-3 transition-transform duration-150 group-open:rotate-180" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+              </summary>
+              <p class="max-w-[620px] pb-5 text-[15px] leading-relaxed text-ink-2">{answer}</p>
+            </details>
+          ))
+        }
+      </div>
+    </section>
+  </main>
+  <Footer />
+</Base>
