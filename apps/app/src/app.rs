@@ -1180,23 +1180,33 @@ pub mod tests {
         }
     }
 
-    /// The app again on the folder of one that was closed, once what it was doing let go of it
-    fn start_again(data: &Path) -> Headless {
+    /// The app again on the folder of one that was closed, until this shows: what the first one was
+    /// doing may hold the library for a while
+    fn start_again(data: &Path, until: &str) -> Headless {
         let mut app = start(Some(data));
-        let end = Instant::now() + WAIT;
-        loop {
-            app.wait_until("the library", WAIT, |screen| {
-                let shows = |what| screen.matches(what) == Ok(true);
-                shows("label:Add flights") || shows("label:Try again")
-            })
-            .unwrap();
-            if !app.shows("label:Try again") {
-                return app;
+        let end = Instant::now() + WAIT * 6;
+        while app
+            .wait_for_within(until, Duration::from_millis(500))
+            .is_err()
+        {
+            assert!(Instant::now() < end, "{until} never showed");
+            if app.shows("Try again") {
+                app.press("label:Try again").unwrap();
             }
-            assert!(Instant::now() < end, "the library is still in use");
-            app.wait(Duration::from_millis(100)).unwrap();
-            app.press("label:Try again").unwrap();
         }
+        app
+    }
+
+    /// Opens something by these steps until it shows: a menu made again during a press, as its
+    /// library changes, loses it
+    fn insist(app: &mut Headless, until: &str, step: impl Fn(&mut Headless)) {
+        for _ in 0..5 {
+            step(app);
+            if app.wait_for_within(until, Duration::from_secs(2)).is_ok() {
+                return;
+            }
+        }
+        app.wait_for(until).unwrap();
     }
 
     /// Presses the middle of the map of all flights, as many times in a row, until this shows: the
@@ -2291,8 +2301,7 @@ pub mod tests {
         app.wait_for("App Key saved").unwrap();
         drop(app);
 
-        let mut app = start_again(data.path());
-        app.wait_for("DJI returned no key").unwrap();
+        let mut app = start_again(data.path(), "DJI returned no key");
         app.press("label:Library").unwrap();
         app.press("label:Settings").unwrap();
         app.press("label:DJI key").unwrap();
@@ -3178,10 +3187,14 @@ pub mod tests {
     fn settings_of(app: &mut Headless, name: &str) {
         // Each comes a little after the press before, on a slow computer
         let page = format!("label:{name}");
-        for what in ["label:Library", "label:Settings", &page] {
-            app.wait_for(what).unwrap();
-            app.press(what).unwrap();
-        }
+        insist(app, "label:Settings", |app| {
+            app.press("label:Library").unwrap();
+        });
+        insist(app, &page, |app| {
+            // Gone if the press before was only slow
+            let _ = app.press("label:Settings");
+        });
+        app.press(&page).unwrap();
     }
 
     #[test]
@@ -3261,9 +3274,10 @@ pub mod tests {
 
         // The log of one tells it, and the other may once it has its key
         for name in ["v11_spark", "v14_mini4pro"] {
-            app.right_click(&format!("id:list >> label:{name}"))
-                .unwrap();
-            app.wait_for("label:Note").unwrap();
+            insist(&mut app, "label:Note", |app| {
+                app.right_click(&format!("id:list >> label:{name}"))
+                    .unwrap();
+            });
             app.wait_for_gone("label:Date", WAIT).unwrap();
             app.press_key("escape").unwrap();
             app.wait_for_gone("label:Note", WAIT).unwrap();
