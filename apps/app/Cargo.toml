@@ -31,10 +31,11 @@ dronerefly-model.workspace = true
 dronerefly-session.workspace = true
 image.workspace = true
 jiff = { workspace = true, features = ["tz-system"] }
-# Every crate of NSH at one version: before its 1.0, any release may change what we use
-nsh-base = { version = "=0.12.0", default-features = false }
-nsh-core = "=0.12.0"
-nsh-gpu = "=0.12.0"
+# Every crate of NSH at one commit, after 0.12: the first to draw the map without WebGPU. To become
+# one version with its next release: before its 1.0, any may change what we use
+nsh-base = { git = "https://github.com/longbridge/nsh", rev = "f98303b6c31c498ccdfc4a383542695d966aae43", default-features = false }
+nsh-core = { git = "https://github.com/longbridge/nsh", rev = "f98303b6c31c498ccdfc4a383542695d966aae43" }
+nsh-gpu = { git = "https://github.com/longbridge/nsh", rev = "f98303b6c31c498ccdfc4a383542695d966aae43" }
 serde = { workspace = true, features = ["rc"] }
 # Numbers read back to the last bit
 serde_json = { workspace = true, features = ["float_roundtrip"] }
@@ -76,22 +77,22 @@ web-sys = { workspace = true, features = [
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { version = "=0.12.0", default-features = false, features = ["shader", "svg", "updater"] }
+nsh-platform-macos = { git = "https://github.com/longbridge/nsh", rev = "f98303b6c31c498ccdfc4a383542695d966aae43", default-features = false, features = ["shader", "svg", "updater"] }
 # Why the keychain gave nothing
 security-framework = "3.7"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "=0.12.0", default-features = false, features = ["shader", "svg", "updater"] }
+nsh-platform-linux = { git = "https://github.com/longbridge/nsh", rev = "f98303b6c31c498ccdfc4a383542695d966aae43", default-features = false, features = ["shader", "svg", "updater"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-nsh-platform-windows = { version = "=0.12.0", default-features = false, features = ["shader", "svg", "updater"] }
+nsh-platform-windows = { git = "https://github.com/longbridge/nsh", rev = "f98303b6c31c498ccdfc4a383542695d966aae43", default-features = false, features = ["shader", "svg", "updater"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 dronerefly-format = { workspace = true, features = ["read"] }
 # A server to sign in to
 axum.workspace = true
 dronerefly-server = { path = "../server" }
-nsh-engine = { version = "=0.12.0", default-features = false }
-nsh-testing = "=0.12.0"
+nsh-engine = { git = "https://github.com/longbridge/nsh", rev = "f98303b6c31c498ccdfc4a383542695d966aae43", default-features = false }
+nsh-testing = { git = "https://github.com/longbridge/nsh", rev = "f98303b6c31c498ccdfc4a383542695d966aae43" }
 tempfile = "3"
 tokio.workspace = true

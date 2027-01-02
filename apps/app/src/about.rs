@@ -29,7 +29,7 @@ const NOTES: [&str; 2] = [
 
 /// Without one, the maps are not drawn
 const NO_RENDERER: &str = if cfg!(target_arch = "wasm32") {
-    "WebGPU unavailable"
+    "WebGPU and WebGL 2 unavailable"
 } else {
     "Unavailable"
 };
@@ -63,6 +63,7 @@ impl GpuRenderer for Probe {
 fn renderer(info: &wgpu::AdapterInfo) -> String {
     let backend = match info.backend {
         wgpu::Backend::BrowserWebGpu => "WebGPU",
+        wgpu::Backend::Gl if cfg!(target_arch = "wasm32") => "WebGL 2",
         wgpu::Backend::Gl => "OpenGL",
         wgpu::Backend::Metal => "Metal",
         wgpu::Backend::Vulkan => "Vulkan",

@@ -28,7 +28,7 @@ On Linux, install `libgtk-4-dev` and `clang` first.
 As an app to install, with NSH's command line of the same version as in `Cargo.toml`:
 
 ```sh
-cargo install nsh-cli --version 0.12.0 --locked
+cargo install --git https://github.com/longbridge/nsh --rev f98303b6c31c498ccdfc4a383542695d966aae43 nsh-cli --locked
 cd apps/app
 nsh package --target macos --sign -   # .nsh/out/DroneRefly.app, for this Mac alone
 ```
@@ -47,7 +47,7 @@ cargo xtask web    # the same, served on http://localhost:8787 with the relay
 
 To work on it, `nsh run --target web` from here builds again at each change, without what is served beside the app.
 
-The browser must have WebGPU, which it only gives to a page in `https` or at `localhost`: without it, a message stands in place of the map.
+The map is drawn with WebGPU, which browsers only give to a page in `https` or at `localhost`, else with WebGL 2. Without either, a message stands in place of the map.
 
 The logs are read, and the tiles of the map decoded, in workers made from a `blob:` address. Where a Content-Security-Policy refuses it (`worker-src`), the page does it, and stops while it does.
 

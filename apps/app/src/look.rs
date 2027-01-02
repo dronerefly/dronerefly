@@ -214,19 +214,6 @@ pub fn fade() -> FadingEdge {
     }
 }
 
-/// The fade of a content whose width changes, in points. NSH's mask in a browser takes a new width
-/// only with a new fade, and cuts the content at the former one otherwise: this one changes with
-/// the width, by less than shows.
-pub fn fade_across(width: Signal<f32>) -> impl Fn() -> FadingEdge {
-    move || {
-        let mut fade = fade();
-        if cfg!(target_arch = "wasm32") {
-            fade.end += px(width.get() / 10_000.0);
-        }
-        fade
-    }
-}
-
 /// One of several tabs, for the screen readers
 pub fn as_tab(tab: View, is_shown: impl Fn() -> bool + 'static) -> View {
     tab.role(AccessibilityRole::Tab)

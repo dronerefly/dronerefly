@@ -7,18 +7,8 @@ use crate::look::{self, CONTENT, INK};
 
 #[cfg(target_arch = "wasm32")]
 fn why() -> &'static str {
-    // Browsers keep WebGPU from the pages that came without encryption
-    let is_secure = web_sys::window().is_none_or(|window| window.is_secure_context());
-    match is_secure {
-        true => {
-            "The map requires WebGPU, which this browser doesn't support. Try a recent version of \
-             Chrome, Edge or Safari with hardware acceleration enabled."
-        }
-        false => {
-            "The map requires WebGPU, which browsers only allow on secure pages. Open this page \
-             over HTTPS."
-        }
-    }
+    "The map requires WebGPU or WebGL 2, and neither is available in this browser. Try turning on \
+     hardware acceleration, or a recent version of Chrome, Edge, Firefox or Safari."
 }
 
 #[cfg(not(target_arch = "wasm32"))]

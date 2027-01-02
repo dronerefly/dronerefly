@@ -478,7 +478,7 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
         })
     });
     let scrolled = Rc::new(Cell::new(Points::ZERO));
-    let (width, height) = (signal(0.0), Rc::new(Cell::new(0.0)));
+    let height = Rc::new(Cell::new(0.0));
     let laid = height.clone();
     // The list takes its months once: it is made again, where it was, when they move
     let rows = dynamic(move || {
@@ -532,7 +532,7 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
         .on_scroll(move |event: &ScrollEvent| moved.set(event.offset.y))
         .element_ref(&list)
         .estimated_item_size(px(row_height()))
-        .fading_edge_length(look::fade_across(width))
+        .fading_edge_length(look::fade)
         .flex_1()
         .style_when(empty, |s| s.hidden())
     });
@@ -544,7 +544,6 @@ pub fn list(tabs: &Rc<Tabs>) -> View {
         .child(rows);
     view()
         .test_id("list")
-        .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
         .flex_1()
         .min_h(px(0.0))
         .when(!on_phone, |v| v.border_r_1().border_color(line()))
