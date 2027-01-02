@@ -9,6 +9,7 @@ use nsh_core::prelude::*;
 
 use crate::app::Tabs;
 use crate::flight::{self, Say};
+use crate::gallery::gallery;
 use crate::icons::{self, icon_of, logo};
 use crate::info::written;
 use crate::libraries;
@@ -72,28 +73,42 @@ fn home(tabs: &Rc<Tabs>) -> View {
     let (state, stats) = (tabs.shelf.state, tabs.shelf.stats);
     let has_some =
         move || state.get() == State::Open && stats.with(|stats| stats.total.flights > 0);
-    let listed = tabs.clone();
+    let (of, first, listed) = (tabs.clone(), tabs.clone(), tabs.clone());
+    let is_empty = computed(move || of.is_empty());
     let tabs = tabs.clone();
     view()
         .flex_1()
         .min_h(px(0.0))
         .child(library(&tabs))
-        .child(when(has_some, move || list(&listed)).otherwise(move || start(&tabs)))
+        .child(when(is_empty, move || gallery(&first)))
+        .child(
+            view()
+                .flex_1()
+                .min_h(px(0.0))
+                .style_when(move || is_empty.get(), |s| s.hidden())
+                .child(when(has_some, move || list(&listed)).otherwise(move || start(&tabs))),
+        )
 }
 
 /// The library whose flights are listed: it drops the others, if there are some
 fn library(tabs: &Rc<Tabs>) -> View {
     let (name, places) = (tabs.shelf.name, tabs.libraries.places);
+    let of = tabs.clone();
+    let is_empty = computed(move || of.is_empty());
     let trouble = {
         let tabs = tabs.clone();
         computed(move || libraries::trouble(&tabs))
     };
     let named = move || {
-        text(move || SharedString::from(name.get()))
-            .flex_shrink_1()
-            .text_size(px(17.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .number_of_lines(1u32)
+        // There is no flight to name them
+        text(move || match is_empty.get() {
+            true => "DroneRefly".into(),
+            false => SharedString::from(name.get()),
+        })
+        .flex_shrink_1()
+        .text_size(px(17.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .number_of_lines(1u32)
     };
     let of = tabs.clone();
     let names = when(
@@ -206,7 +221,7 @@ mod tests {
 
     fn with_logs(names: &[&str]) -> Headless {
         let mut app = start();
-        app.wait_for("Replay a flight").unwrap();
+        app.wait_for("Explore a flight").unwrap();
         let logs = names.iter().map(|name| fixture(name)).collect();
         app.on_open_dialog(logs).unwrap();
         app.press("label:Menu").unwrap();
@@ -292,7 +307,7 @@ mod tests {
     #[test]
     fn a_phone_on_its_side_gives_the_map_the_whole_screen() {
         let mut app = start();
-        app.wait_for("Replay a flight").unwrap();
+        app.wait_for("Explore a flight").unwrap();
         app.press("label:Front Range foothills").unwrap();
         app.wait_for("id:map").unwrap();
         let size = |w: f32, h: f32| nsh_core::prelude::size(super::px(w), super::px(h));
@@ -330,7 +345,7 @@ mod tests {
     #[test]
     fn two_fingers_on_the_time_leave_the_playhead_where_it_was() {
         let mut app = start();
-        app.wait_for("Replay a flight").unwrap();
+        app.wait_for("Explore a flight").unwrap();
         app.press("label:Front Range foothills").unwrap();
         app.wait_for("label:Flight states").unwrap();
         app.press("label:Flight states").unwrap();

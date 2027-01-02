@@ -415,8 +415,13 @@ mod tests {
 
     #[test]
     fn every_view_of_every_example_has_panels_and_none_twice() {
-        for (title, file) in crate::flights::EXAMPLES {
-            let flight = dronerefly_format::read(file).unwrap();
+        // Those of the guides too, which aren't in the app
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/examples");
+        let files = std::fs::read_dir(folder).unwrap();
+        let files = files.map(|file| file.unwrap().path());
+        for file in files.filter(|file| file.extension().is_some_and(|end| end == "refly")) {
+            let title = file.display();
+            let flight = dronerefly_format::read(&std::fs::read(&file).unwrap()).unwrap();
             let views = ready(&flight);
             assert!(views.len() >= 3, "{title}");
             for view in views {

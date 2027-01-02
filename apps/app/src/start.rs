@@ -103,8 +103,8 @@ fn welcome(tabs: &Rc<Tabs>) -> View {
         "Drop a log anywhere in this window. Flights are saved to your library on this computer."
     };
     let pick = tabs.clone();
-    let samples = EXAMPLES.into_iter().take(3).map(|(title, file)| {
-        let tabs = tabs.clone();
+    let samples = EXAMPLES.iter().map(|example| {
+        let (tabs, title) = (tabs.clone(), example.title);
         view()
             .flex_row()
             .items_center()
@@ -115,7 +115,7 @@ fn welcome(tabs: &Rc<Tabs>) -> View {
             .border_color(line())
             .hover(|s| s.bg(look::hover()))
             .label(title)
-            .on_click(move || opening::open(&tabs, vec![LogFile::Example(title, file)]))
+            .on_click(move || opening::open(&tabs, vec![LogFile::Example(example)]))
             .child(icon(icons::FLIGHT).size(px(16.0)).text_color(look::ink_3()))
             .child(text(title))
     });

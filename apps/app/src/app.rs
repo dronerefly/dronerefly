@@ -16,6 +16,7 @@ use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes, Window
 use nsh_core::element::create_root;
 use nsh_core::element::desktop::{title_bar, window as app_window, window_state};
 use nsh_core::keymap::OverFocused;
+use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 
 use crate::about;
@@ -26,6 +27,7 @@ use crate::export::{self, Exporting};
 use crate::filter;
 use crate::flight::{Opened, Say, flight};
 use crate::flights::{Entry, waiting};
+use crate::gallery::gallery;
 use crate::held::{Held, NO_KEYS, sentence, told};
 use crate::icons::{self, icon, logo};
 use crate::info::{color_of, dot, written};
@@ -488,6 +490,9 @@ impl Tabs {
 
     /// What the tab shown is named, followed
     fn title(&self) -> SharedString {
+        if self.is_empty() {
+            return "Welcome".into();
+        }
         self.shown_now()
             .map_or("Overview".into(), |tab| tab.title.get())
     }
@@ -518,6 +523,20 @@ impl Tabs {
         if let Some(tab) = self.current() {
             tab.reduce();
         }
+    }
+
+    /// The web app on its own site, rather than the one a server gives to its users
+    pub fn is_showcase(&self) -> bool {
+        untracked(os) == Os::Web && !self.libraries.served
+    }
+
+    /// Whether the web app has no flight yet, or no more, followed: its first page has the whole
+    /// window then, as there is nothing to list
+    pub fn is_empty(&self) -> bool {
+        self.is_showcase()
+            && !self.libraries.is_on_server()
+            && self.open.with(Vec::is_empty)
+            && self.shelf.stats.with(|stats| stats.total.flights == 0)
     }
 
     fn current(&self) -> Option<Rc<Opened>> {
@@ -654,35 +673,50 @@ fn wide(tabs: &Rc<Tabs>, say: &Say) -> View {
     let taken = computed(move || of.shown_now().map_or(0.0, |tab| tab.grown()));
     let list = slide(listed, taken, list(tabs));
     let row = slide_up(BAR, move || taken.get(), tab_row(tabs));
-    view().flex_1().min_h(px(0.0)).child(bar(tabs)).child(
-        view().flex_1().min_h(px(0.0)).flex_row().child(list).child(
+    let of = tabs.clone();
+    let is_empty = computed(move || of.is_empty());
+    let of = tabs.clone();
+    let first = when(is_empty, move || gallery(&of));
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .child(bar(tabs))
+        .child(first)
+        .child(
             view()
                 .flex_1()
-                .min_w(px(0.0))
-                .child(row)
+                .min_h(px(0.0))
+                .flex_row()
+                .style_when(move || is_empty.get(), |s| s.hidden())
+                .child(list)
                 .child(
                     view()
                         .flex_1()
-                        .min_h(px(0.0))
-                        .style_when(move || shown.get().is_some(), |s| s.hidden())
-                        .child(start(tabs)),
-                )
-                // Each stays as it was while another one shows
-                .child(each(
-                    move || open.get(),
-                    |tab| tab.entry.id,
-                    move |tab, _| {
-                        let tab = tab.get_untracked();
-                        let id = tab.entry.id;
-                        flight(&tab, dialogs, written(&noted, id), say.clone())
-                            .style_when(move || shown.get() != Some(id), |s| s.hidden())
-                    },
-                ))
-                .child(filter::beside(&tabs.shelf, move || {
-                    listed.get() && taken.get() == 0.0
-                })),
-        ),
-    )
+                        .min_w(px(0.0))
+                        .child(row)
+                        .child(
+                            view()
+                                .flex_1()
+                                .min_h(px(0.0))
+                                .style_when(move || shown.get().is_some(), |s| s.hidden())
+                                .child(start(tabs)),
+                        )
+                        // Each stays as it was while another one shows
+                        .child(each(
+                            move || open.get(),
+                            |tab| tab.entry.id,
+                            move |tab, _| {
+                                let tab = tab.get_untracked();
+                                let id = tab.entry.id;
+                                flight(&tab, dialogs, written(&noted, id), say.clone())
+                                    .style_when(move || shown.get() != Some(id), |s| s.hidden())
+                            },
+                        ))
+                        .child(filter::beside(&tabs.shelf, move || {
+                            listed.get() && taken.get() == 0.0
+                        })),
+                ),
+        )
 }
 
 fn keys(tabs: &Rc<Tabs>) {
@@ -1288,6 +1322,49 @@ pub mod tests {
         app.press("id:tab").unwrap();
         app.wait_for("label:Enlarge").unwrap();
         app.wait_for("id:tabs").unwrap();
+    }
+
+    #[test]
+    fn the_web_app_welcomes_until_it_has_a_flight_and_once_it_has_none() {
+        let mut config = EngineConfig::new(Root::of::<App>());
+        config.viewport = nsh_core::prelude::size(px(1440.0), px(900.0));
+        config.environment.os = Os::Web;
+        config.environment.idiom = Idiom::Desktop;
+        let mut app = Headless::start(config).unwrap();
+        app.wait_for("Explore a flight").unwrap();
+        assert_eq!(app.screen().count("id:list"), Ok(0));
+        assert_eq!(app.screen().count("id:tabs"), Ok(0));
+
+        // An example is a flight as the others
+        app.press("label:Rocky Mountains").unwrap();
+        app.wait_for("id:title >> text:Rocky Mountains").unwrap();
+        app.wait_for_gone("id:gallery", WAIT).unwrap();
+        listed(&mut app, &["Rocky Mountains"]);
+        add(&mut app, &["v11_spark.txt"]);
+        app.wait_for("id:title >> text:v11_spark").unwrap();
+        listed(&mut app, &["Rocky Mountains", "v11_spark"]);
+        app.press("id:tab-overview").unwrap();
+        app.wait_for("text:2 flights").unwrap();
+        assert_eq!(app.screen().count("id:gallery"), Ok(0));
+
+        // Without any left, it is back
+        app.press_key("mod+a").unwrap();
+        app.right_click("id:list >> label:v11_spark").unwrap();
+        app.press("label:Remove").unwrap();
+        app.wait_for("Explore a flight").unwrap();
+        app.press("label:Undo").unwrap();
+        app.wait_for_gone("id:gallery", WAIT).unwrap();
+        listed(&mut app, &["Rocky Mountains", "v11_spark"]);
+
+        // Several at once show the list
+        app.press_key("mod+a").unwrap();
+        app.right_click("id:list >> label:v11_spark").unwrap();
+        app.press("label:Remove").unwrap();
+        app.wait_for("Explore a flight").unwrap();
+        let logs = ["v8_mavicpro.txt", "v11_mavic2.txt"];
+        app.on_open_dialog(logs.map(fixture).into()).unwrap();
+        app.press("id:gallery >> label:Choose files").unwrap();
+        listed(&mut app, &["v8_mavicpro", "v11_mavic2"]);
     }
 
     #[test]

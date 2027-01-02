@@ -13,11 +13,34 @@ use crate::look::{self, ACCENT, CONTROL, INK, ON_ACCENT, RADIUS, RAISED, SUNKEN,
 
 /// A button with its name
 pub fn button(name: &'static str, primary: bool, press: impl Fn() + 'static) -> ButtonElement {
+    button_of(None, name, primary, press)
+}
+
+/// The same, with an icon before its name
+pub fn button_with(
+    sign: &'static str,
+    name: &'static str,
+    primary: bool,
+    press: impl Fn() + 'static,
+) -> ButtonElement {
+    button_of(Some(sign), name, primary, press)
+}
+
+fn button_of(
+    sign: Option<&'static str>,
+    name: &'static str,
+    primary: bool,
+    press: impl Fn() + 'static,
+) -> ButtonElement {
+    let ink = if primary { ON_ACCENT } else { INK };
+    let sign = sign.map(|sign| icon(sign).size(px(16.0)).text_color(ink));
     let button = nsh_base::button()
         .accessibility_label(name)
         .on_press(press)
         .cursor_pointer()
         .h(px(30.0))
+        .flex_row()
+        .gap(px(7.0))
         .items_center()
         .justify_center()
         .px(px(14.0))
@@ -30,11 +53,13 @@ pub fn button(name: &'static str, primary: bool, press: impl Fn() + 'static) -> 
                 let inside = px(-4.0);
                 ring(s).outline_color(ON_ACCENT).outline_offset(inside)
             })
+            .children(sign)
             .child(text(name).text_color(ON_ACCENT)),
         false => button
             .bg(CONTROL)
             .hover(|s| s.bg(look::on()))
             .focus_visible(ring)
+            .children(sign)
             .child(text(name)),
     }
 }

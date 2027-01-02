@@ -14,6 +14,7 @@ use nsh_core::prelude::*;
 
 use crate::app::Tabs;
 use crate::app::why_waiting;
+use crate::flights::Example;
 use crate::held::Held;
 use crate::icons;
 #[cfg(target_arch = "wasm32")]
@@ -34,8 +35,8 @@ pub enum LogFile {
     #[cfg(not(target_arch = "wasm32"))]
     Path(std::path::PathBuf),
     Picked(PickedFile),
-    /// A flight that comes with the app, and its name
-    Example(&'static str, &'static [u8]),
+    /// One that comes with the app
+    Example(&'static Example),
     /// One to download
     #[cfg(target_arch = "wasm32")]
     Link(Link),
@@ -50,7 +51,7 @@ impl LogFile {
                 name.to_string_lossy().into_owned()
             }
             LogFile::Picked(file) => file.name.clone(),
-            LogFile::Example(name, _) => format!("{name}.refly"),
+            LogFile::Example(example) => format!("{}.refly", example.title),
             #[cfg(target_arch = "wasm32")]
             LogFile::Link(link) => link.name.clone(),
         }
@@ -59,7 +60,7 @@ impl LogFile {
     async fn flight(self) -> Result<NewFlight, String> {
         let name = self.name();
         let called = match &self {
-            LogFile::Example(name, _) => Some((*name).to_owned()),
+            LogFile::Example(example) => Some(example.title.to_owned()),
             _ => None,
         };
         let bytes = self.bytes(&name).await?;
@@ -84,7 +85,7 @@ impl LogFile {
                 Err(format!("{name} is too large to open."))
             }
             LogFile::Picked(file) => Ok(file.data.bytes().to_vec()),
-            LogFile::Example(_, bytes) => Ok(bytes.to_vec()),
+            LogFile::Example(example) => Ok(example.bytes.to_vec()),
             #[cfg(target_arch = "wasm32")]
             LogFile::Link(link) => link.download().await,
         }
@@ -283,7 +284,7 @@ async fn read_all(tabs: &Rc<Tabs>) {
             return;
         };
         let name = file.name();
-        let example = matches!(file, LogFile::Example(..));
+        let example = matches!(file, LogFile::Example(_));
         let (at, of) = {
             let mut tally = opening.tally.borrow_mut();
             tally.done += 1;
@@ -339,7 +340,7 @@ async fn read_all(tabs: &Rc<Tabs>) {
         match added.row().state {
             FlightState::Ready if tally.of == 1 => {
                 drop(tally);
-                if example && matches!(added, Added::New(_)) {
+                if example && matches!(added, Added::New(_)) && !tabs.is_showcase() {
                     let library = tabs.shelf.name.get_untracked();
                     opening.say(("Example added", library), More::Nothing);
                 }

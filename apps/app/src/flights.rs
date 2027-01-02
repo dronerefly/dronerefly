@@ -8,20 +8,40 @@ use nsh_core::prelude::*;
 
 use crate::held::Held;
 
-macro_rules! examples {
-    ($($title:literal: $file:literal),* $(,)?) => {
-        [$(($title, include_bytes!(concat!("../assets/examples/", $file, ".refly")) as &[u8])),*]
+/// A flight that comes with the app
+pub struct Example {
+    pub title: &'static str,
+    pub aircraft: &'static str,
+    /// Of `assets/examples`: the flight, and its picture
+    pub file: &'static str,
+    pub bytes: &'static [u8],
+    pub seconds: f64,
+    pub meters: f64,
+}
+
+macro_rules! example {
+    ($file:literal, $title:literal, $aircraft:literal, $seconds:literal, $meters:literal) => {
+        Example {
+            title: $title,
+            aircraft: $aircraft,
+            file: $file,
+            bytes: include_bytes!(concat!("../assets/examples/", $file, ".refly")),
+            seconds: $seconds,
+            meters: $meters,
+        }
     };
 }
 
-pub const EXAMPLES: [(&str, &[u8]); 7] = examples![
-    "Front Range foothills": "foothills",
-    "Rocky Mountains": "rockies",
-    "High Plains": "plains",
-    "Came home": "came-home",
-    "Good battery": "good-battery",
-    "No brakes": "no-brakes",
-    "Tip over": "tip-over",
+pub static EXAMPLES: [Example; 3] = [
+    example!(
+        "foothills",
+        "Front Range foothills",
+        "Mavic 2 Enterprise",
+        182.0,
+        2000.0
+    ),
+    example!("rockies", "Rocky Mountains", "Phantom 4 Pro", 484.0, 2990.0),
+    example!("plains", "High Plains", "Mavic 2", 390.0, 4150.0),
 ];
 
 /// The box a track is drawn in, beside its flight's name

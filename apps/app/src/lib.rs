@@ -16,6 +16,7 @@ mod flight;
 mod flights;
 #[cfg(not(target_arch = "wasm32"))]
 mod folders;
+mod gallery;
 mod held;
 mod history;
 mod icons;

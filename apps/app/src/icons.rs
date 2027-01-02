@@ -33,7 +33,6 @@ pub const FILTER: &str = "M2.5 4h11M4.5 8h7M6.5 12h3";
 pub const FIT: &str = "M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10";
 pub const FLIGHT: &str = "M13.500 2.500 2.500 6.800l4.500 2.200 2.200 4.500ZM7 9l3-3";
 pub const FOLD: &str = "M2.500 3.500h11v9h-11ZM2.500 9.500h11M6 5.500 8 7.300l2-1.800";
-#[cfg(not(target_arch = "wasm32"))]
 pub const FOLDER: &str = "M2 12.500v-9h4l1.500 2h6.500v7Z";
 pub const FORWARD: &str = "M3.5 4.5L7 8l-3.5 3.5M8.5 4.5L12 8l-3.5 3.5";
 pub const GLOBE: &str =
