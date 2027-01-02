@@ -704,7 +704,13 @@ fn a_password_is_changed_and_guessed_slowly() {
         let form = [("current", current), ("password", password)];
         browser.send("/manage/account/password", &form).status
     };
+    assert!(!browser.get("/manage/account").text.contains("data-opens"));
     assert_eq!(change("wrong", "a much better one"), 400);
+    // The window opens again, with what is wrong
+    let form = [("current", "wrong"), ("password", "a much better one")];
+    let refused = browser.send("/manage/account/password", &form).text;
+    let window = refused.split("data-opens").nth(1).unwrap();
+    assert!(window.contains("Incorrect current password."));
     assert_eq!(change(PASSWORD, "short"), 400);
     let app = running
         .server

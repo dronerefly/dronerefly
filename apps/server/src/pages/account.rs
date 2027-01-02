@@ -6,7 +6,7 @@ use maud::html;
 
 use super::entry::{new_password, told, with_cookie};
 use super::libraries::lets_you;
-use super::shell::{ago, day, frame, hidden, icon, problem, At, Head, Icon};
+use super::shell::{ago, day, dialog, ends, frame, hidden, icon, problem, At, Head, Icon};
 use super::{go, wait, Shown, Stop, Visit};
 use crate::accounts::{check_password, Refusal};
 use crate::caller::set_cookie;
@@ -74,18 +74,29 @@ fn page(visit: &Visit, why: Option<&str>) -> Shown {
                 }
             }
         }
-        h2 { "Password" }
-        (problem(why))
-        form.panel.block method="post" action="/manage/account/password" {
-            input type="hidden" name="name" autocomplete="username" value=(me.account.name);
-            label.field {
-                "Current password"
-                input name="current" type="password" autocomplete="current-password" required;
+        h2 { "Security" }
+        // Without scripts, the window stays closed
+        noscript { (problem(why)) }
+        div.panel {
+            div.row.ends-with {
+                span { b { "Password" } }
+                button.button type="button" popovertarget="password"
+                    aria-label="Change: Password" { "Change" }
             }
-            (new_password("New password"))
-            p.weak { "You'll be signed out on your other devices." }
-            div.ends { button.button.main { "Change password" } }
         }
+        (dialog("password", "Change password", html! {
+            p.weak { "You'll be signed out on your other devices." }
+            form method="post" action="/manage/account/password" data-opens[why.is_some()] {
+                (problem(why))
+                input type="hidden" name="name" autocomplete="username" value=(me.account.name);
+                label.field {
+                    "Current password"
+                    input name="current" type="password" autocomplete="current-password" required;
+                }
+                (new_password("New password"))
+                (ends("password", html! { button.button.main { "Change password" } }))
+            }
+        }))
     };
     let page = frame(visit, &me, head, body);
     Ok(match why {

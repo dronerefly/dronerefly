@@ -1,7 +1,12 @@
-// The pages work without it: it copies a link, and changes a role as soon as it is chosen.
+// The pages work without it: it copies a link, changes a role as soon as it is chosen, and opens again the window of a
+// form that was refused.
 "use strict";
 
 document.documentElement.classList.add("js");
+
+addEventListener("DOMContentLoaded", () => {
+  document.querySelector("[data-opens]")?.closest("[popover]").showPopover();
+});
 
 let typed = false;
 addEventListener("pointerdown", () => (typed = false), true);
