@@ -484,7 +484,7 @@ fn track(player: &Rc<Player>, short: Memo<bool>) -> View {
     // Whether the pointer is on the playhead, or on an end of what the charts show
     let on_grip = signal(false);
     let fingers = Fingers::default();
-    let (alone, held_by) = (fingers.clone(), player.clone());
+    let (alone, touching, held_by) = (fingers.clone(), fingers.clone(), player.clone());
     // Where the playhead was before the last press
     let left_at = Rc::new(Cell::new(0.0));
     let was = left_at.clone();
@@ -560,9 +560,9 @@ fn track(player: &Rc<Player>, short: Memo<bool>) -> View {
         .on_wheel(move |event: &WheelEvent| {
             wheel.zoom(wheeled(event), wheel.playhead.get_untracked());
         })
-        .on_pinch(move |event: &PinchEvent| {
+        .on_pinch(touching.on_touchpad(move |event: &PinchEvent| {
             pinch.zoom(pinched(event), pinch.playhead.get_untracked());
-        })
+        }))
         .child(painted(move |w, h| match short.get() {
             true => Painter::new(),
             false => shown.with(|shown| still(&base, shown, whole(w), h)),

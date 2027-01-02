@@ -82,5 +82,7 @@ pub use app::App;
 /// The app's root, as `nsh.json` names it
 #[native_module("dronerefly/native")]
 fn native(registry: &mut Registry) {
+    #[cfg(target_arch = "wasm32")]
+    fingers::number_from_zero();
     registry.register::<App>();
 }

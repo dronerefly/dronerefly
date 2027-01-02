@@ -322,9 +322,9 @@ fn surface(map: &Rc<Map>, failed: Signal<bool>) -> View {
         .on_wheel(move |event: &WheelEvent| {
             wheel.gesture(|moves| moves.zoom(wheel_of(event), Some(xy(event.position))));
         })
-        .on_pinch(move |event: &PinchEvent| {
+        .on_pinch(map.fingers.on_touchpad(move |event: &PinchEvent| {
             pinch.gesture(|moves| moves.zoom(pinched(event.delta.0), Some(xy(event.position))));
-        })
+        }))
         .on_mouse_move(move |event: &MouseEvent| {
             let at = xy(event.position);
             hovered.moves.borrow_mut().point(Some(at));

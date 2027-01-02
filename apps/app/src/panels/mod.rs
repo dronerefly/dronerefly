@@ -307,7 +307,7 @@ pub fn moves_time_or(
     };
     let on_playhead = signal(false);
     let fingers = Fingers::default();
-    let (alone, two) = (fingers.clone(), take.clone());
+    let (alone, touching, two) = (fingers.clone(), fingers.clone(), take.clone());
     let view = two_fingers(view, &fingers, move |from, together| {
         let (two, at) = (two.clone(), from.map(|[x, _]| x));
         two(Input::Fingers { at, together });
@@ -352,10 +352,10 @@ pub fn moves_time_or(
             });
         }
     })
-    .on_pinch(move |event: &PinchEvent| {
+    .on_pinch(touching.on_touchpad(move |event: &PinchEvent| {
         let (x, by) = (event.position.x.0, event.delta.0);
         pinch(Input::Pinch { x, by });
-    })
+    }))
     .on_mouse_move(move |event: &MouseEvent| {
         // A drag keeps the cursor it started with, and reads the playhead
         if event.pressed_button.is_some() {

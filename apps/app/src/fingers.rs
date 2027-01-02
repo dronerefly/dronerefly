@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 pub use dronerefly_flight_drawing::hands::{Two, spread};
 use nsh_core::prelude::*;
-use nsh_core::{PointerType, TouchEvent, TouchPhase};
+use nsh_core::{PinchEvent, PointerType, TouchEvent, TouchPhase};
 
 /// Milliseconds after the first finger within which a second one makes a gesture of two: what the
 /// first one did wasn't meant
@@ -18,6 +18,20 @@ pub struct Fingers(Rc<Cell<bool>>);
 impl Fingers {
     pub fn are_two(&self) -> bool {
         self.0.get()
+    }
+
+    /// Hears the pinches of a touchpad only: Safari tells of one too for two fingers on a touch
+    /// screen, which are followed one by one
+    pub fn on_touchpad(
+        &self,
+        pinch: impl Fn(&PinchEvent) + 'static,
+    ) -> impl Fn(&PinchEvent) + 'static {
+        let fingers = self.clone();
+        move |event| {
+            if !fingers.are_two() {
+                pinch(event);
+            }
+        }
     }
 }
 
@@ -79,4 +93,35 @@ pub fn two_fingers(
             }
         }
     })
+}
+
+/// Numbers the fingers of the page from zero up. Safari numbers them below it on an iPhone, and NSH
+/// takes them all for finger 0: two of them are then one, which is never lifted.
+#[cfg(target_arch = "wasm32")]
+pub fn number_from_zero() {
+    use js_sys::{Object, Reflect};
+    use wasm_bindgen::prelude::*;
+
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let number = JsValue::from("pointerId");
+    let renamed = Closure::<dyn Fn(JsValue)>::new(move |event: JsValue| {
+        let id = Reflect::get(&event, &number)
+            .ok()
+            .and_then(|id| id.as_f64());
+        if let Some(id) = id.filter(|id| *id < 0.0) {
+            let with = Object::new();
+            // The same bits: two of them stay apart
+            let id = JsValue::from(id as i64 as u32);
+            drop(Reflect::set(&with, &"value".into(), &id));
+            Object::define_property(event.unchecked_ref::<Object>(), &number, &with);
+        }
+    });
+    // On their way down, before NSH hears them
+    for name in ["pointerdown", "pointermove", "pointerup", "pointercancel"] {
+        let heard = renamed.as_ref().unchecked_ref();
+        drop(window.add_event_listener_with_callback_and_bool(name, heard, true));
+    }
+    renamed.forget();
 }

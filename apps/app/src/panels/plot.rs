@@ -243,10 +243,10 @@ impl Zoomed {
                     self.zoom(wheeled(event), at, end);
                 }
             })
-            .on_pinch(move |event: &PinchEvent| {
+            .on_pinch(fingers.on_touchpad(move |event: &PinchEvent| {
                 let (at, _) = at_pinch(event.position.x.0);
                 self.zoom(pinched(event), at, end);
-            });
+            }));
         if !is_dragged {
             return view;
         }

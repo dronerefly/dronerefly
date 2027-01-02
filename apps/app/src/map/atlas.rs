@@ -972,9 +972,9 @@ fn surface(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>, failed: Signal<bool>) -> View {
         .on_wheel(move |event: &WheelEvent| {
             wheel.zoom(wheel_of(event), Some(xy(event.position)));
         })
-        .on_pinch(move |event: &PinchEvent| {
+        .on_pinch(fingers.on_touchpad(move |event: &PinchEvent| {
             pinch.zoom(pinched(event.delta.0), Some(xy(event.position)));
-        })
+        }))
         .on_mouse_move(move |event: &MouseEvent| {
             hovered.moves.borrow_mut().point(Some(xy(event.position)));
             hovered.point();
