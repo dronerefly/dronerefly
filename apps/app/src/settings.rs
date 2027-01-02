@@ -120,6 +120,7 @@ struct Kept {
     no_images: bool,
     silent: bool,
     quiet: bool,
+    no_updates: bool,
     overview: Overview,
 }
 
@@ -164,6 +165,8 @@ pub struct Settings {
     pub silent: Signal<bool>,
     /// The app doesn't tell what went well
     pub quiet: Signal<bool>,
+    /// The app doesn't look for a newer version as it starts
+    pub no_updates: Signal<bool>,
     pub overview: Signal<Overview>,
 }
 
@@ -190,6 +193,7 @@ impl Default for Settings {
             no_images: signal(kept.no_images),
             silent: signal(kept.silent),
             quiet: signal(kept.quiet),
+            no_updates: signal(kept.no_updates),
             overview: signal(kept.overview),
         }
     }
@@ -225,6 +229,7 @@ impl Settings {
             self.no_images.set(kept.no_images);
             self.silent.set(kept.silent);
             self.quiet.set(kept.quiet);
+            self.no_updates.set(kept.no_updates);
             self.overview.set(kept.overview);
         });
     }
@@ -263,6 +268,7 @@ pub fn keep() {
         no_images,
         silent,
         quiet,
+        no_updates,
         overview,
     } = settings();
     effect(move || {
@@ -293,6 +299,7 @@ pub fn keep() {
             no_images: no_images.get(),
             silent: silent.get(),
             quiet: quiet.get(),
+            no_updates: no_updates.get(),
             overview: overview.get(),
         };
         let is_new = *kept.borrow() != now;

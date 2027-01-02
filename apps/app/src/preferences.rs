@@ -366,7 +366,7 @@ fn general() -> View {
             .map(|[x, y]| format!("{} and {}", axis(y), axis(x)).to_lowercase());
         format!("Left stick: {left}. Right stick: {right}.")
     };
-    page([
+    let groups = [
         group(
             "Appearance",
             [row("Theme", plain).child(choice(
@@ -450,7 +450,29 @@ fn general() -> View {
                 )),
             ],
         ),
-    ])
+    ];
+    #[cfg(not(target_arch = "wasm32"))]
+    let groups = groups.into_iter().chain(updates());
+    page(groups)
+}
+
+/// None while the app has nowhere to look
+#[cfg(not(target_arch = "wasm32"))]
+fn updates() -> Option<View> {
+    let none = settings().no_updates;
+    crate::updates::has().then(|| {
+        group(
+            "Updates",
+            [row("Check for updates at startup", || {
+                "No information about you or your flights is sent.".to_owned()
+            })
+            .child(switch(
+                "Check for updates at startup",
+                move || !none.get(),
+                move || none.update(|none| *none = !*none),
+            ))],
+        )
+    })
 }
 
 fn map() -> View {

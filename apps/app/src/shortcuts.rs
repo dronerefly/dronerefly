@@ -28,6 +28,8 @@ use crate::preferences::{self, Page};
 use crate::selection::Chosen;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::settings::settings;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::updates;
 
 fn all() -> [(&'static str, Vec<(&'static str, String)>); 3] {
     [
@@ -160,8 +162,11 @@ fn act(tabs: &Rc<Tabs>, name: impl Into<String>, act: impl Fn(&Rc<Tabs>) + 'stat
 
 #[cfg(not(target_arch = "wasm32"))]
 fn ours(tabs: &Rc<Tabs>) -> Vec<MenuItem> {
-    vec![
-        act(tabs, "About DroneRefly", about::show),
+    let mut items = vec![act(tabs, "About DroneRefly", about::show)];
+    if updates::has() {
+        items.push(act(tabs, "Check for Updates…", |tabs| tabs.updates.ask()));
+    }
+    items.extend([
         MenuItem::separator(),
         act(tabs, "Settings…", |tabs| {
             preferences::open(tabs, Page::General);
@@ -173,7 +178,8 @@ fn ours(tabs: &Rc<Tabs>) -> Vec<MenuItem> {
         MenuItem::role(MenuRole::ShowAll),
         MenuItem::separator(),
         MenuItem::role(MenuRole::Quit),
-    ]
+    ]);
+    items
 }
 
 #[cfg(not(target_arch = "wasm32"))]

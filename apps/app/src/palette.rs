@@ -365,6 +365,13 @@ fn actions(tabs: &Rc<Tabs>, chosen: Chosen) -> Vec<Choice> {
         .keys("mod+/"),
         choice(ACTIONS, icons::INFO, "About DroneRefly", about::show).words("version license"),
     ]);
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::updates::has() {
+        let look = |tabs: &Rc<Tabs>| tabs.updates.ask();
+        all.push(
+            choice(ACTIONS, icons::UPDATE, "Check for updates", look).words("version upgrade"),
+        );
+    }
     if let Some(flight) = tabs.shown_now() {
         let player = flight.player.clone();
         let toggled = player.clone();

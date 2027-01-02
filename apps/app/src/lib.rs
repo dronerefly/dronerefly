@@ -66,6 +66,8 @@ mod tiles;
 mod timebar;
 mod totals;
 #[cfg(not(target_arch = "wasm32"))]
+mod updates;
+#[cfg(not(target_arch = "wasm32"))]
 mod upkeep;
 mod views;
 mod work;

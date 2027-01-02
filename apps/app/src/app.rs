@@ -67,6 +67,8 @@ pub struct Tabs {
     pub libraries: Libraries,
     #[cfg(not(target_arch = "wasm32"))]
     pub upkeep: Upkeep,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub updates: Rc<crate::updates::Updates>,
     /// The flight asked for last, while it is read, and whether its tab is to stay
     asked: Cell<Option<(usize, bool)>>,
     pub open: Signal<Vec<Rc<Opened>>>,
@@ -560,11 +562,14 @@ pub fn App() -> impl IntoElement {
     }
     settings::keep();
     sounds::load();
+    let dialogs = Dialogs::new();
     let tabs = Rc::new(Tabs {
         shelf: Shelf::new(),
         libraries: Libraries::new(),
         #[cfg(not(target_arch = "wasm32"))]
         upkeep: Upkeep::new(),
+        #[cfg(not(target_arch = "wasm32"))]
+        updates: crate::updates::Updates::new(dialogs),
         asked: Cell::new(None),
         open: signal(Vec::new()),
         passing: signal(None),
@@ -575,13 +580,16 @@ pub fn App() -> impl IntoElement {
         recent: signal(Vec::new()),
         list: signal(true),
         acts: Acts::new(),
-        dialogs: Dialogs::new(),
+        dialogs,
         opening: Opening::new(),
         exporting: Exporting::new(),
         owner: Owner::current(),
     });
     #[cfg(not(target_arch = "wasm32"))]
-    crate::folders::start(&tabs);
+    {
+        crate::folders::start(&tabs);
+        tabs.updates.start();
+    }
     #[cfg(target_arch = "wasm32")]
     {
         let linked = crate::links::of_the_page(&tabs);
@@ -819,6 +827,10 @@ pub fn library_rows(tabs: &Rc<Tabs>) -> Vec<Row> {
 /// window, with the pointer at the top: it is then under them, over the rest.
 fn bar(tabs: &Rc<Tabs>) -> View {
     let told = tabs.clone();
+    #[cfg(not(target_arch = "wasm32"))]
+    let newer = Some(crate::updates::mark(&tabs.updates));
+    #[cfg(target_arch = "wasm32")]
+    let newer = None::<AnyElement>;
     let is_full = || window_state().is_some_and(|window| window.mode == WindowMode::FullScreen);
     view()
         .flex_row()
@@ -846,8 +858,10 @@ fn bar(tabs: &Rc<Tabs>) -> View {
             view()
                 .flex_row()
                 .flex_none()
+                .items_center()
                 .gap(px(2.0))
                 .mr(px(6.0))
+                .children(newer)
                 .child(pressed_icon(
                     icons::github(),
                     "View on GitHub",
@@ -1325,6 +1339,28 @@ pub mod tests {
         add(&mut app, &["v11_mavic2.txt", "v11_mavic2enterprise.txt"]);
         app.wait_for("text:3 flights").unwrap();
         assert!(!app.shows("2 flights added"));
+    }
+
+    #[test]
+    fn updates_are_looked_for_until_turned_off() {
+        let data = tempfile::tempdir().unwrap();
+        let switch = "label:Check for updates at startup";
+        let is_on = |app: &mut Headless| {
+            app.wait_for("Replay a flight").unwrap();
+            app.press_key("mod+,").unwrap();
+            app.wait_for(switch).unwrap();
+            let state = app.screen().accessibility_state(switch).unwrap();
+            state.checked == Some(nsh_core::Checked::True)
+        };
+        let mut app = start(Some(data.path()));
+        app.wait_for("Replay a flight").unwrap();
+        app.press_key("mod+k").unwrap();
+        app.wait_for("text:Check for updates").unwrap();
+        app.press_key("escape").unwrap();
+        assert!(is_on(&mut app));
+        app.press(switch).unwrap();
+        drop(app);
+        assert!(!is_on(&mut start(Some(data.path()))));
     }
 
     #[test]
