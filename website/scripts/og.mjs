@@ -1,5 +1,5 @@
 // The picture of the links to the site (public/og.jpg), as social networks and chats show it: the headline over
-// the app, from the guides' picture public/guides/flight.webp. `npm run og`, after `npm run guides`.
+// the app, from its picture public/app/flight-dark.webp. `npm run og`, after `npm run app`.
 //
 // BROWSER names the browser's binary, any one made on Chromium.
 
@@ -25,13 +25,13 @@ const page = `<!doctype html>
   body { position: relative; width: ${WIDTH}px; height: ${HEIGHT}px; overflow: hidden; background: #161a20; color: #e9ecf2; font-family: "Inter"; }
   header { position: absolute; left: 60px; right: 60px; top: 34px; display: flex; align-items: center; gap: 12px; font-size: 28px; font-weight: 600; }
   header svg { width: 46px; height: 46px; }
-  header span { margin-left: auto; font-size: 22px; font-weight: 500; color: #e9ecf2fffa6; }
+  header span { margin-left: auto; font-size: 22px; font-weight: 500; color: #e9ecf2a6; }
   h1 { position: absolute; left: 60px; top: 100px; font-size: 61px; line-height: 1; font-weight: 650; letter-spacing: -0.035em; white-space: nowrap; }
   img { position: absolute; left: 60px; top: 194px; width: 1080px; border-radius: 12px; box-shadow: 0 0 0 1px #96b4eb52, 0 0 90px #4a8cf033; }
 </style>
 <header>${logo}DroneRefly<span>Free and open source</span></header>
-<h1>Refly every flight. On your machine.</h1>
-<img src="${url("public/guides/flight.webp")}">`;
+<h1>Refly every flight. On your own terms.</h1>
+<img src="${url("public/app/flight-dark.webp")}">`;
 
 const browser = [
   process.env.BROWSER,

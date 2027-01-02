@@ -1,0 +1,205 @@
+---
+// Where the flights are kept: the app's menu of libraries, redrawn, and what each of them shows
+import { HERE, libraries } from "../data/libraries";
+import tracks from "../data/tracks.json";
+
+const places = [...new Set(libraries.map(({ place }) => place))];
+const count = (flights: number) => `${flights.toLocaleString("en-US")} flights`;
+
+// The app's icons (apps/app/src/icons.rs)
+const disk = "M2 8.670h12v4.670h-12ZM2 8.670 4.670 2.670h6.670L14 8.670M4.670 11h.01";
+const cloud = "M4.330 12.670 2.600 11.870 1.870 10.130 2.400 8.330 4.130 7.330 4.600 5.470 6 4.070 8 3.600 10 4.200 11.270 5.730 11.600 7.330 13.330 7.870 14.200 9.600 13.730 11.600 12.400 12.670Z";
+const cloudOff = `${cloud}M2.670 2.330 13.330 14.330`;
+const check = "M3.5 8.5L6.500 11.500L12.500 5";
+const icon = (library: (typeof libraries)[number]) => (library.offline ? cloudOff : library.place === HERE ? disk : cloud);
+const stroke = { viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", "stroke-width": "1.2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" } as const;
+---
+
+<section id="libraries" class="mx-auto max-w-page scroll-mt-20 px-5 pt-32 md:px-8 md:pt-40">
+  <h2 class="title text-4xl md:text-5xl">Your flights live where you choose.</h2>
+  <p class="mt-5 max-w-[620px] text-[17px] leading-relaxed text-ink-2">
+    On your computer, on a disk you plug in, on a server of your own. One app opens them all, and you switch from one to another in a click.
+  </p>
+
+  <div class="panel mt-12 grid overflow-hidden md:grid-cols-[15rem_minmax(0,1fr)] lg:grid-cols-[16rem_22rem_minmax(0,1fr)]" data-libraries data-auto="once">
+    <!-- The menu of the libraries, under where they are -->
+    <div class="col-start-1 row-start-1 border-line bg-chrome p-2 max-md:border-b md:border-r lg:py-3" role="tablist" aria-label="Libraries" data-auto-zone aria-orientation="vertical">
+      {
+        places.map((place) => (
+          <div role="presentation" class="not-first:mt-2 md:not-first:mt-4">
+            <p role="presentation" class="truncate px-3 pt-1.5 pb-1 text-[12px] text-ink-3">{place}</p>
+            {libraries.filter((library) => library.place === place).map((library) => {
+              const first = library === libraries[0];
+              return (
+                <button
+                  type="button"
+                  role="tab"
+                  id={`library-tab-${library.id}`}
+                  aria-controls={`library-${library.id}`}
+                  aria-selected={first ? "true" : "false"}
+                  tabindex={first ? 0 : -1}
+                  class="framed group flex h-11 w-full cursor-pointer items-center gap-2.5 rounded-[6px] px-3 text-left text-[14px] font-medium text-ink-2 hover:text-ink aria-selected:text-ink md:h-10">
+                  <span class="time" aria-hidden="true" />
+                  <svg {...stroke} class:list={["size-[18px] flex-none", library.offline && "text-warning"]}><path d={icon(library)} /></svg>
+                  <span class="min-w-0 flex-1 truncate">{library.name}</span>
+                  {library.offline && <span class="text-[12px] font-normal text-warning">Offline</span>}
+                  <svg {...stroke} stroke-width="1.5" class="size-4 flex-none opacity-0 group-aria-selected:opacity-100"><path d={check} /></svg>
+                </button>
+              );
+            })}
+          </div>
+        ))
+      }
+    </div>
+
+    {
+      libraries.map((library, i) => (
+        <div
+          role="tabpanel"
+          id={`library-${library.id}`}
+          aria-labelledby={`library-tab-${library.id}`}
+          class="library col-start-1 grid min-w-0 max-md:row-start-2 md:col-start-2 md:row-start-1 lg:col-end-4 lg:grid-cols-[22rem_minmax(0,1fr)]"
+          data-off={i > 0 ? "" : undefined}>
+          <!-- What it says of itself: first on a narrow screen -->
+          <div class="flex flex-col justify-center p-6 max-lg:border-b max-lg:border-line md:p-8 lg:order-2 lg:p-12">
+            <h3 class="title text-[28px] md:text-4xl">{library.title}</h3>
+            <p class="mt-4 max-w-[30rem] text-[15px] leading-relaxed text-ink-2 md:text-base">{library.text}</p>
+            <ul class="mt-6 grid gap-2.5 text-[14px]">
+              {library.facts.map((fact) => (
+                <li class="flex gap-2.5">
+                  <svg {...stroke} stroke-width="1.5" class="mt-0.5 size-4 flex-none text-accent-ink"><path d={check} /></svg>
+                  {fact}
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <!-- Its flights, as the app lists them -->
+          <div class="flex h-[25.5rem] min-w-0 flex-col lg:h-[29rem] lg:border-r lg:border-line">
+            <p class="flex h-11 flex-none items-center justify-between border-b border-line px-4 text-[12px] text-ink-2">
+              {library.arrives ? (
+                <span class="grid"><span class="before">{count(library.flights)}</span><span class="after">{count(library.flights + 1)}</span></span>
+              ) : (
+                <span>{count(library.flights)}</span>
+              )}
+              <span class="text-ink-3">Sort by date</span>
+            </p>
+            <p class="flex h-9 flex-none items-center justify-between gap-3 px-4 text-[13px] font-semibold">
+              {library.month[0]}
+              <span class="text-[12px] font-normal text-ink-2">
+                {library.arrives ? (
+                  <span class="grid text-right">
+                    <span class="before">{library.month[1]} flights, {library.month[2]}</span>
+                    <span class="after">{library.month[1] + 1} flights, {library.arrives.time}</span>
+                  </span>
+                ) : (
+                  <>{library.month[1]} flights, {library.month[2]}</>
+                )}
+              </span>
+            </p>
+            <ul class="min-h-0 flex-1 overflow-hidden">
+              {[...(library.arrives ? [library.arrives.flight] : []), ...library.list].map(([track, name, told, time, color], row) => (
+                <li class:list={["flight", library.arrives && row === 0 && "arrives"]}>
+                  <div class="flex h-[3.375rem] items-center gap-3 px-4">
+                    <svg viewBox="0 0 42 30" class="h-[30px] w-[42px] flex-none text-accent-ink" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true"><path d={tracks[track]} /></svg>
+                    <div class="min-w-0 flex-1">
+                      <p class="flex items-center gap-1.5 text-[13.5px] leading-snug font-medium">
+                        {color && <span class="size-2 flex-none rounded-full" style={`background:var(--color-${color})`} />}
+                        <span class="truncate">{name}</span>
+                      </p>
+                      <p class="mt-0.5 truncate text-[12px] leading-snug text-ink-2">{told}</p>
+                    </div>
+                    <p class="font-mono text-[12px] tabular-nums">{time}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            {library.offline && (
+              <div class="flex-none border-t border-line px-4 py-3 text-[13px]">
+                <p class="flex items-center gap-2 font-semibold"><svg {...stroke} class="size-4 text-warning"><path d={cloudOff} /></svg>Offline</p>
+                <p class="mt-1 text-[12px] text-ink-2">Last updated {library.offline}. Read-only while offline.</p>
+              </div>
+            )}
+          </div>
+        </div>
+      ))
+    }
+  </div>
+</section>
+
+<style>
+  /* All in the same place, as tall as the tallest: nothing moves under them as they change */
+  .library[data-off] {
+    visibility: hidden;
+  }
+  /* The flight someone else adds: its row opens over the others, and the counts follow */
+  .arrives {
+    display: grid;
+    grid-template-rows: 1fr;
+    transition: grid-template-rows 0.45s cubic-bezier(0.3, 0.7, 0.2, 1), background-color 1.6s 0.9s;
+  }
+  .arrives > div {
+    min-height: 0;
+    overflow: hidden;
+    transition: opacity 0.4s 0.2s;
+  }
+  .before,
+  .after {
+    grid-area: 1 / 1;
+  }
+  .before {
+    visibility: hidden;
+  }
+  .waiting .arrives {
+    grid-template-rows: 0fr;
+    background: var(--color-on);
+    transition: none;
+  }
+  .waiting .arrives > div {
+    height: 0;
+    opacity: 0;
+    transition: none;
+  }
+  /* Not `visible`, which would show it from a panel that is hidden */
+  .waiting .before {
+    visibility: inherit;
+  }
+  .waiting .after {
+    visibility: hidden;
+  }
+</style>
+
+<script>
+  const root = document.querySelector<HTMLElement>("[data-libraries]")!;
+  const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  let arriving = 0;
+
+  const choose = (tab: HTMLButtonElement) => {
+    if (tab.getAttribute("aria-selected") === "true") return;
+    clearTimeout(arriving);
+    for (const other of tabs) {
+      const on = other === tab;
+      other.setAttribute("aria-selected", String(on));
+      other.tabIndex = on ? 0 : -1;
+      const panel = document.getElementById(other.getAttribute("aria-controls")!)!;
+      panel.toggleAttribute("data-off", !on);
+      panel.classList.remove("waiting");
+      if (!on || still.matches || !panel.querySelector(".arrives")) continue;
+      // Each time it is opened, a flight comes a moment later
+      panel.classList.add("waiting");
+      arriving = window.setTimeout(() => panel.classList.remove("waiting"), 1400);
+    }
+  };
+  for (const tab of tabs) tab.addEventListener("click", () => choose(tab));
+  root.querySelector('[role="tablist"]')!.addEventListener("keydown", (event) => {
+    const { key } = event as KeyboardEvent;
+    const at = tabs.indexOf(document.activeElement as HTMLButtonElement);
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: tabs.length - 1 }[key];
+    if (at < 0 || to === undefined) return;
+    event.preventDefault();
+    const next = tabs[(to + tabs.length) % tabs.length];
+    next.focus();
+    choose(next);
+  });
+</script>

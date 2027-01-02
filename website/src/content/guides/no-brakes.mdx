@@ -2,6 +2,7 @@
 title: Why didn't it stop?
 description: You let go of the sticks, and the drone kept going. Find out in the log what took its brakes away.
 picture: stop-speed
+topics: [Incidents]
 ---
 
 import Finding from "../../components/guides/Finding.astro";
@@ -20,19 +21,19 @@ The pilot didn't touch anything. The flight is a real one. Open it, and let's fi
 
 ## 1. Find the moment
 
-In the **Flight** tab, click the playback bar around 0:44. Three things don't go together:
+In the **Flight** tab, click the time bar around 0:44. Three things don't go together:
 
-- **The sticks** are centered: the pilot asks for nothing.
-- **H speed** still says 11.7 m/s.
-- **Flight mode**, in **Flight states**, is **Atti** in place of **P-GPS**.
+- **The sticks** are centered, as the **Piloting** tab shows: the pilot asks for nothing.
+- **H speed**, on the map, still says more than 11 m/s.
+- **The flight mode**, at the top left of the map, is **Atti** in place of **P-GPS**.
 
-<Shot name="stop-when" alt="The Flight tab at 0:44, with the centered sticks, the horizontal speed and the Atti flight mode framed" />
+<Shot name="stop-when" alt="The Flight tab at 0:44, with the Atti flight mode and the horizontal speed framed" />
 
 **The flight mode is the clue.** In P-GPS, the drone knows where it is and holds its place. In Atti, it only stays level and keeps its height. Let go of the sticks, and it glides on, or goes with the wind.
 
 ## 2. See what it changed
 
-Open the **Trajectory** tab, and click the arrows at the top right of **Speed**. To come closer, pinch on the chart, or scroll with Ctrl or ⌘ held.
+Open the **Path** tab, and click the arrows at the top right of **Speed**. To come closer, pinch on the chart, or scroll with Ctrl or ⌘ held.
 
 <Shot name="stop-speed" alt="The speed alone, with the part right after the sticks were let go framed and marked No braking: it goes down slowly, then drops at once" />
 
@@ -42,7 +43,7 @@ In between, it went 21 m further with nobody steering.
 
 ## 3. Find out why the mode changed
 
-Was the GPS lost? No: the top left of the map says 11 satellites, the whole time. So look at what the drone said. Open the **Data** tab, and click the arrows at the top right of **Events**.
+Was the GPS lost? No: the top left of the map says 11 satellites, the whole time. So look at what the drone said. Open the **Data** tab and read **Events**.
 
 <Shot name="stop-why" alt="The list of events, with the compass error, the Atti flight mode and the GPS not used framed at 0:31" />
 

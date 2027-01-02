@@ -2,6 +2,7 @@
 title: Why did it come home on its own?
 description: You let go of the sticks, and the drone turned around by itself. The log tells who decided it, and why.
 picture: home-charge
+topics: [Incidents, Battery]
 ---
 
 import Finding from "../../components/guides/Finding.astro";
@@ -20,15 +21,15 @@ The flight is a real one. Open it, and let's find out.
 
 ## 1. Find the moment it turned back
 
-Look at **Flight states**, in the **Flight** tab, and click the playback bar near the end. At 4:40, the flight mode changes from **P-GPS** to **Go home**. Click there.
+Look at **Flight states**, in the **Flight** tab, and click the time bar near the end. At 4:40, the flight mode changes from **P-GPS** to **Go home**. Click there.
 
-<Shot name="home-when" alt="The Flight tab as the drone turns back, with the Go home flight mode and the centered sticks framed" />
+<Shot name="home-when" alt="The Flight tab as the drone turns back, with the Go home flight mode framed, on the map and in the flight states" />
 
-Both sticks are centered: the pilot wasn't steering. The drone was at 26 m, 392 m from home.
+Open the **Piloting** tab: both sticks are centered, the pilot wasn't steering. The drone was at 26 m, 392 m from home.
 
 ## 2. Read what the drone said
 
-Open the **Data** tab. In **Events**, click the arrows at the top right to see the whole messages.
+Open the **Data** tab. **Events** has more room there, to read the whole messages.
 
 <Shot name="home-why" alt="The list of events, with the three messages about the battery at 4:38 and 4:40 framed" />
 
@@ -48,7 +49,7 @@ Open the **Battery** tab, and click the arrows at the top right of **Charge**. T
 - **Charge**, in yellow: what is left.
 - **Return**, in purple: what it needs to fly home from where it is.
 
-To see them up close, drag the numbers on the left down, then drag the chart up. A double click brings it back.
+To see them up close, pinch on the chart, or scroll with Ctrl or ⌘ held.
 
 <Shot name="home-charge" alt="The Charge chart alone, with the point where the charge meets what the return needs framed and marked The two lines meet" />
 

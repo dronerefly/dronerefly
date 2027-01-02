@@ -1,52 +1,72 @@
 ---
-import flights from "../data/flights.json";
-import suite from "../data/suite.json";
+import drawings from "../data/suite/drawings.json";
+import tuning from "../data/suite/tuning.json";
 import Plot from "./Plot.astro";
-import attitude from "../drawings/attitude.svg?raw";
-import sticks from "../drawings/sticks.svg?raw";
 
-// Drawn once from real flights: the charge and the current of DF082, and a Betaflight log for the
-// analyses of a tune
-const { charge, current } = flights.foothills.charts;
-const { spectrum, steps } = suite;
-// Lines gray but the one to look at, in front of them
-const noise = spectrum.lines.map((line, i) => ({ ...line, area: i === 0 }));
-const [roll, pitch, yaw] = steps.lines;
-const responses = [{ ...yaw, label: "Pitch, yaw" }, { d: pitch.d }, roll];
+// Of one Blackbox log around one time, as the app draws them (src/suite/draw.rs)
+const { tracking, pid, dterm, motors } = drawings.charts;
 
-// The instruments as the app's panels draw them, written as SVG by the viewer's drawings test:
-// DF082 at its top speed
-const instruments = [
-  { name: "Attitude", svg: attitude },
-  { name: "Sticks", svg: sticks },
-];
+// The analyses of a tune, worked out once from a Betaflight log, in the colors the app gives them
+const color = (hue: string) => `var(--color-${hue})`;
+const upright = (at: number) => `M${at * 1000} 0V100`;
+const across = (at: number) => `M0 ${at * 100}H1000`;
+const round = (values: number[], at: (value: number) => number, label: (value: number) => string) =>
+  values.map((value) => ({ at: at(value), label: label(value) }));
+
+const [raw, filtered] = tuning.spectrum.lines;
+const { band } = tuning.spectrum;
+const [hundred, twoHundred] = tuning.spectrum.x;
+const loud = tuning.spectrum.y.at(-1).at;
+const amplitudes = round([0, 0.1, 0.2, 0.3, 0.4], (v) => 1 - ((1 - loud) * v) / 0.4, (v) => v.toFixed(1));
+const frequencies = round([100, 200, 300, 400], (hz) => hundred.at + ((twoHundred.at - hundred.at) * (hz - 100)) / 100, (hz) => `${hz} Hz`);
+const points = raw.d.slice(1).split("L").map((point) => point.trim().split(" ").map(Number));
+const peak = points.reduce((high, point) => (point[1] < high[1] ? point : high));
+const loudest = Math.round(100 + ((peak[0] / 1000 - hundred.at) / (twoHundred.at - hundred.at)) * 100);
+
+const responses = tuning.steps.lines.map(({ d }, i) => ({ d, color: color(["teal", "orange", "purple"][i]), width: 1.8 }));
+const answers = round([0, 0.5, 1], (v) => 1 - v / 1.5, (v) => v.toFixed(1));
+const delays = round([100, 200, 300, 400], (ms) => ms / 500, (ms) => `${ms} ms`);
 ---
 
 <section class="mx-auto max-w-page px-5 pt-32 md:px-8 md:pt-40">
   <div class="flex flex-wrap items-end gap-x-16 gap-y-5">
     <h2 class="title flex-[1_1_420px] text-4xl md:text-5xl">The most complete visualization suite.</h2>
     <p class="flex-[1_1_420px] text-[17px] leading-relaxed text-ink-2">
-      Hundreds of metrics available for analysis: every chart of the flight, its instruments, down to the gyro's spectrum, its filters and its step response to tune a quad.
+      Hundreds of metrics, down to what it takes to tune a quad: the gyro's spectrum and its filters, the step response, each term of the PID and every motor.
     </p>
   </div>
-  <!-- The spectrum over two rows, the instruments beside it, then a row of charts -->
-  <div class="mt-14 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:grid-rows-[repeat(3,13.5rem)]">
-    <div class="min-h-96 sm:col-span-2 lg:row-span-2 lg:min-h-0">
-      <Plot title="Gyro spectrum, roll" lines={noise} y={spectrum.y} x={spectrum.x} band={spectrum.band} />
+  <!-- Panels side by side as in the app, a line between them: the spectrum over two rows, then the charts.
+  The flight's own charts are live, in the section before. -->
+  <div class="mt-14 grid auto-rows-[14.5rem] grid-cols-1 gap-px overflow-hidden rounded-[10px] border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
+    <div class="grid sm:col-span-2 sm:row-span-2">
+      <Plot
+        title="Gyro spectrum"
+        legend={[{ label: "Roll, before filters", color: color("blue") }, { label: "After filters", color: color("amber") }, { label: `Loudest at ${loudest} Hz`, color: color("error"), dot: true }]}
+        x={frequencies}
+        y={amplitudes}
+        grid={[...frequencies.map(({ at }) => upright(at)), ...amplitudes.map(({ at }) => across(at))].join("")}
+        lines={[
+          { d: `M${band.from * 1000} 0H${band.to * 1000}V100H${band.from * 1000}Z`, fill: color("green"), opacity: 0.1 },
+          { d: upright(band.from) + upright(band.to), color: color("green"), width: 1.2, dash: 4 },
+          { d: raw.d, color: color("blue"), width: 1.4 },
+          { d: filtered.d, color: color("amber"), width: 1.4 },
+        ]}
+        dots={[{ at: [peak[0] / 1000, peak[1] / 100], color: color("error") }]}>
+        <span class="absolute top-1 ml-1.5 text-[11px] text-green" style={{ left: `${band.from * 100}%` }}>Gyro dynamic notch</span>
+      </Plot>
     </div>
-    {
-      instruments.map(({ name, svg }) => (
-        <div class="suite-panel min-h-52">
-          <h3 class="caps mb-2 text-[10px] text-ink-3">{name}</h3>
-          <div class="min-h-0 flex-1 [&>svg]:size-full" role="img" aria-label={name} set:html={svg} />
-        </div>
-      ))
-    }
-    <Plot title="Step response" lines={responses} y={steps.y} x={steps.x} reference={1 - 1 / 1.5} />
-    <Plot title="Battery" lines={[{ label: "Charge", hue: "green", d: charge.d, area: true }]} y={charge.y} x={charge.x} />
-    <div class="sm:col-span-2 lg:col-span-1">
-      <Plot title="Current" lines={[{ label: "Current", hue: "orange", d: current.d, area: true }]} y={current.y} x={current.x} />
-    </div>
+    <Plot
+      title="Step response"
+      legend={["Roll", "Pitch", "Yaw"].map((label, i) => ({ label, color: responses[i].color }))}
+      x={delays}
+      y={answers}
+      grid={[...delays.map(({ at }) => upright(at)), ...answers.map(({ at }) => across(at))].join("")}
+      lines={[{ d: across(1 - 1 / 1.5), color: color("ink-3"), width: 1, dash: 4 }, ...responses]}
+    />
+    <Plot {...tracking} />
+    <div class="grid max-sm:hidden"><Plot {...pid} /></div>
+    <Plot {...motors} />
+    <div class="grid max-lg:hidden"><Plot {...dterm} /></div>
   </div>
-  <p class="caps mt-4 text-[10px] text-ink-3">From real flights: a DJI Mavic 2 Enterprise, and a Betaflight quad for the tuning</p>
+  <p class="caps mt-4 text-[10px] text-ink-3">From real flights of Betaflight quads</p>
 </section>

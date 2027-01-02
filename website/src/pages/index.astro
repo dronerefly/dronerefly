@@ -2,11 +2,15 @@
 import Base from "../layouts/Base.astro";
 import Nav from "../components/Nav.astro";
 import Hero from "../components/Hero.astro";
+import AppViews from "../components/AppViews.astro";
 import Formats from "../components/Formats.astro";
+import Exports from "../components/Exports.astro";
+import Libraries from "../components/Libraries.astro";
 import Replay from "../components/Replay.astro";
 import Forensics from "../components/Forensics.astro";
 import Charts from "../components/Charts.astro";
 import OpenPieces from "../components/OpenPieces.astro";
+import Server from "../components/Server.astro";
 import Community from "../components/Community.astro";
 import Download from "../components/Download.astro";
 import Footer from "../components/Footer.astro";
@@ -20,7 +24,7 @@ const starts = Object.fromEntries(tour.map(({ id, start }) => [id, start]));
 
 <Base
   title="DroneRefly, drone flight log viewer and 3D replay"
-  description="Replay your drone logs in 3D and understand everything they hold, from DJI, ArduPilot, Betaflight, Parrot and more. Open source, nothing uploaded."
+  description="Replay your drone logs in 3D and understand everything they hold, from DJI, ArduPilot, Betaflight, Parrot and more. Open source, and your logs stay with you."
 >
   <!-- The page's flight, before the first paint: the one its address asks for, else any -->
   <script is:inline define:vars={{ ids }}>
@@ -31,10 +35,14 @@ const starts = Object.fromEntries(tour.map(({ id, start }) => [id, start]));
     <Nav />
     <main>
       <Hero />
+      <AppViews />
       <Formats />
       <Replay />
       <Forensics />
       <Charts />
+      <Libraries />
+      <Server />
+      <Exports />
       <OpenPieces />
       <Community />
       <Download />
@@ -56,4 +64,5 @@ const starts = Object.fromEntries(tour.map(({ id, start }) => [id, start]));
 <script>
   import "../scripts/tour.ts";
   import "../scripts/segmented.ts";
+  import "../scripts/auto.ts";
 </script>

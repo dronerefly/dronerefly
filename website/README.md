@@ -18,11 +18,17 @@ npm run build    # the same, then the static site in dist/
   all of the page shows it: `/?flight=rockies` asks for one. Its place and events are in `src/data/tour.ts`; the
   figures, and what the docs draw, in `src/data/flights.json`, made again with `npm run flights`. The docs'
   examples keep to the first, `foothills` (DF082).
-- **The visualization suite** was drawn once, in SVG, from real flights: the charts of DF082 in
-  `src/data/flights.json`, the tuning analyses of a Betaflight log in `src/data/suite.json`; the attitude and sticks of DF082 in `src/drawings`, painted by the
-  app's own panels.
+- **The visualization suite** is the app's panels, still, of Betaflight quads. `npm run suite -- <log> 55` draws its
+  charts with the app's own code (`src/suite/draw.rs`), of a Blackbox log around one time, to
+  `src/data/suite/drawings.json`: run it again when they change. The log isn't in the repository. The spectrum and the
+  step response, in `src/data/suite/tuning.json`, were worked out once from such a log.
 - **The tour** is `src/scripts/tour.ts`: each `.live[data-view]` element becomes a view of its flight,
   made when it comes near the screen; the sticky timeline drives the flight.
+- **What goes by itself** (the pictures of the app, the libraries, the cameras, the metrics) is `src/scripts/auto.ts`, on
+  each `[data-auto]`: a mouse in there, or in its `[data-auto-zone]`, holds it and chooses, a press ends it but for
+  the pictures.
+- **The libraries** of the home (`src/components/Libraries.astro`) are the app's menu and list, redrawn: made up,
+  in `src/data/libraries.ts`. Follow the app when its own change.
 - **The tokens** of `src/styles/global.css` are those of the app (`apps/app/src/look.rs`).
 - **The community page** (`/community`) and the links to Discord and GitHub: their addresses are in
   `src/data/links.ts`.
@@ -34,10 +40,14 @@ npm run build    # the same, then the static site in dist/
   2. `npm run guides` takes them all, `npm run guides -- lost-end tip-found` those named.
   3. Look at each one. When the app's look moved things, correct the points clicked, in `SHOTS` of
      `scripts/guides.mjs`, and the frames, in `src/components/guides/marks.json`: both in points of a window of
-     1280 × 720. The page draws the same frames over the picture, to make them glow.
+     1280 × 720. Those of "Tune your quad" need a Blackbox log, which isn't in the repository: give it as
+     `TUNING_LOG`. The page draws the same frames over the picture, to make them glow.
   4. Read the guides again: they name the app's tabs, panels and buttons, and the values the pictures show.
-- **The picture of the links** (`public/og.jpg`), shown by social networks and chats, is made from the guides'
-  picture `flight.webp` by `npm run og`: make it again after the guides'.
+- **The pictures of the whole app** (`public/app`, in the dark and in the light) are taken by `npm run app`, from the
+  same web app served with a library made up for them: `src/demo/library.rs` has its flights, names, tags and dates,
+  to bring forward as they age. `npm run app -- flight` takes one.
+- **The picture of the links** (`public/og.jpg`), shown by social networks and chats, is made from
+  `public/app/flight-dark.webp` by `npm run og`: make it again after that one.
 
 ## Deploy on Cloudflare
 

@@ -1,0 +1,31 @@
+---
+// What the app exports a flight to (crates/dronerefly-export/src/format.rs)
+const formats = [
+  ["Original log", "As imported, to the last byte", ""],
+  ["Refly", "The whole flight, to open again", ".refly"],
+  ["GPX", "Track with times and speed, to geotag photos", ".gpx"],
+  ["KML", "Track in 3D, for Google Earth", ".kml"],
+  ["GeoJSON", "Track and summary, for maps and GIS", ".geojson"],
+  ["CSV", "Every channel, for a spreadsheet", ".csv"],
+];
+---
+
+<section id="exports" class="mx-auto max-w-page scroll-mt-20 px-5 pt-32 md:px-8 md:pt-40">
+  <h2 class="title text-4xl md:text-5xl">Take them anywhere.</h2>
+  <p class="mt-5 max-w-[620px] text-[17px] leading-relaxed text-ink-2">
+    Your flights are never locked in. Export one or all of them, and get back the logs you added whenever you like.
+  </p>
+  <ul class="mt-12 grid gap-px overflow-hidden rounded-[10px] border border-line bg-line grid-cols-2 lg:grid-cols-3">
+    {
+      formats.map(([name, told, ext]) => (
+        <li class="bg-chrome p-4 sm:p-6">
+          <p class="flex items-baseline justify-between gap-3">
+            <span class="font-semibold">{name}</span>
+            <span class="caps text-[10px] text-ink-3 max-sm:hidden">{ext}</span>
+          </p>
+          <p class="mt-1 text-[13px] leading-normal text-ink-2">{told}</p>
+        </li>
+      ))
+    }
+  </ul>
+</section>

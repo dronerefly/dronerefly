@@ -2,6 +2,7 @@
 title: Find a lost drone
 description: The picture cut out and the drone isn't back. Read its last seconds in the log, and know where to start searching.
 picture: lost-map
+topics: [Incidents]
 ---
 
 import Finding from "../../components/guides/Finding.astro";
@@ -22,7 +23,7 @@ Is your own drone missing right now? [Get its log](/guides/get-your-log/), and f
 
 ## 1. Go to the last second
 
-Click the far right of the playback bar. The map shows the drone where it was last heard from.
+Click the far right of the time bar. The map shows the drone where it was last heard from.
 
 <Shot name="lost-end" alt="The last second of the flight, with the numbers over the map and the Go home flight mode framed" />
 
@@ -40,7 +41,7 @@ That changes everything. **A drone that goes home doesn't need the phone.** It c
 
 ## 3. Check that it could make it
 
-- **Battery**: 92%, at the top left of the map. More than enough.
+- **Battery**: 92%, at the top of the map. More than enough.
 - **GPS**: 16 satellites. It knew where it was.
 - **Time**: 120 m at 7.7 m/s is about 16 seconds, plus the descent.
 
@@ -48,19 +49,19 @@ Nothing in the log would have stopped it. Only something in its way could have, 
 
 ## 4. See the area to search
 
-Open the **Trajectory** tab. The yellow point is the home point, and the drone was flying straight to it.
+Open the **Path** tab. The orange pin is the home point, and the drone was flying straight to it.
 
-<Shot name="lost-map" alt="The Trajectory tab, with the area between the drone and its home point framed and marked Search here" />
+<Shot name="lost-map" alt="The Path tab, with the area between the drone and its home point framed and marked Search here" />
 
 ## 5. Take the position with you
 
-Go back to the **Flight** tab. In **Details**, under **Position**, click the copy button next to **Last position**.
+Go back to the **Flight** tab. Scroll down in **Details**. Under **Position**, select the numbers of **Last position** with the mouse, and copy them.
 
 <Shot name="lost-position" alt="The Flight tab, with the Last position row of the details framed" />
 
-Send it to your phone, in a message to yourself for example, then paste it in the search field of your map app. It takes you there. **Home**, just above, copies the same way.
+Send it to your phone, in a message to yourself for example, then paste it in the search field of your map app. It takes you there. **Home** is just above.
 
-To see the whole track in Google Earth, choose **Export**, then **KML** in the **DroneRefly** menu.
+To see the whole track in Google Earth, right-click the flight in the list on the left, then choose **Export** and **KML**.
 
 ## What we found
 

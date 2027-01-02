@@ -143,7 +143,12 @@ export const GUIDES = {
         { href: "/guides/battery-check/", label: "Is my battery still good?" },
         { href: "/guides/return-home/", label: "Why did it come home?" },
         { href: "/guides/no-brakes/", label: "Why didn't it stop?" },
+        { href: "/guides/tune-your-quad/", label: "Tune your quad" },
       ],
+    },
+    {
+      label: "Share flights",
+      links: [{ href: "/guides/your-own-server/", label: "Your own server" }],
     },
   ] as Group[],
 };

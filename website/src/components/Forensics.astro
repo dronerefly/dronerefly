@@ -1,55 +1,95 @@
 ---
 import Timeline from "./Timeline.astro";
-import { tour } from "../data/tour";
+import { signs, tour } from "../data/tour";
 
 const clock = (t: number) => `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
 const chart = { legend: true, wheel: "modifier" };
-// The metrics, a tab each: the flight's own first, then what the log holds of the rest of the aircraft
-const tabs = [
-  ["flight", "Flight"],
-  ["battery", "Battery"],
-  ["controls", "Controls"],
-  ["aircraft", "Aircraft"],
-] as const;
-// Each tab's views: a chart's preset, none for the flight's states, its title and its height, the tabs as
-// tall as one another
-const half = "h-[16.1875rem]";
+// The metrics, a tab each, as the app's own views. Each view has its kind, its chart's preset if it is
+// one, its title, its height and its share of a row of two: the tabs are as tall as one another.
+const low = "h-46";
+const tall = "h-46 sm:h-[16.1875rem]";
+const row = "sm:col-span-2";
+const half = "";
 const pages = [
-  { id: "flight", views: [[null, "Flight states", "h-22"], ["speed", "Speed", "h-46"], ["height", "Height", "h-46"]] },
-  { id: "battery", views: [["cells", "Cell voltages", half], ["flightTime", "Flight time left", half]] },
-  { id: "controls", views: [["sticks", "Sticks", half], ["yawResponse", "Yaw response", half]] },
-  { id: "aircraft", views: [["attitude", "Attitude", half], ["gimbal", "Gimbal", half]] },
+  {
+    id: "flight",
+    label: "Flight",
+    views: [
+      ["states", null, "Flight states", "h-22", row],
+      ["chart", "height", "Height", low, row],
+      ["chart", "speed", "Speed", low, row],
+    ],
+  },
+  {
+    id: "battery",
+    label: "Battery",
+    views: [
+      ["chart", "cells", "Cell voltages", tall, row],
+      ["chart", "battery", "Charge", tall, half],
+      ["chart", "flightTime", "Flight time left", tall, half],
+    ],
+  },
+  {
+    id: "piloting",
+    label: "Piloting",
+    views: [
+      ["sticks", null, "Sticks", tall, half],
+      ["chart", "sticks", "Stick inputs", tall, half],
+      ["chart", "attitude", "Pitch, roll, yaw", tall, half],
+      ["chart", "yawResponse", "Yaw response", tall, half],
+    ],
+  },
+  {
+    id: "position",
+    label: "Position",
+    views: [
+      ["chart", "distance", "Distance from home", tall, row],
+      ["chart", "gps", "GPS", tall, row],
+    ],
+  },
 ] as const;
+const optionsOf = (kind: string, preset: string | null) =>
+  kind === "chart" ? { preset, ...chart } : kind === "states" ? { wheel: chart.wheel } : {};
 ---
 
 <section id="forensics" class="mx-auto max-w-page scroll-mt-20 px-5 pt-32 md:px-8 md:pt-40">
   <h2 class="title text-4xl md:text-5xl">See exactly what happened.</h2>
   <p class="mt-5 max-w-[680px] text-[17px] leading-relaxed text-ink-2">
-    When something fails, the answer is in the details. Each battery cell, every obstacle sensor, RTK precision and every flight state, on one timeline with the messages the aircraft raised.
+    When something fails, the answer is in the details. Each battery cell, every move of the sticks, the GPS and the flight states, on one timeline with the messages the aircraft raised.
   </p>
-  <div class="mt-12 flex flex-wrap gap-6">
-    <div class="panel min-w-0 flex-[1_1_320px] p-5">
-      <p class="caps text-[10px] text-ink-3">Events</p>
-      {
-        tour.map(({ id, events }) => (
-          <ol data-for={id} class="mt-3.5">
-            {events.map(([t, color, text]) => (
-              <li class="border-t border-line py-0.5">
-                <button type="button" data-seek={t} class="-mx-3 flex w-[calc(100%+1.5rem)] cursor-pointer gap-3.5 rounded-[6px] px-3 py-2 text-left text-[13px] leading-snug hover:bg-hover">
-                  <span class="w-10 flex-none font-mono text-ink-3 tabular-nums">{clock(t)}</span>
-                  <span class="mt-1.5 size-2 flex-none rounded-full" style={`background:${color}`} />
-                  <span>{text}</span>
-                </button>
-              </li>
-            ))}
-          </ol>
-        ))
-      }
+  <div data-auto="once" style="--auto: 8s">
+  <div class="mt-12 grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,9fr)]">
+    <!-- The attitude stays in sight whatever the tab, in the room the events leave -->
+    <div class="grid min-w-0 gap-3 sm:max-lg:grid-cols-[minmax(0,1fr)_17rem] lg:grid-rows-[auto_minmax(0,1fr)]">
+      <div class="panel min-w-0 p-5">
+        <p class="caps text-[10px] text-ink-3">Events</p>
+        {
+          tour.map(({ id, events }) => (
+            <ol data-for={id} class="mt-3.5">
+              {events.map(([t, sign, text]) => (
+                <li class="border-t border-line py-0.5">
+                  <button type="button" data-seek={t} class="-mx-3 flex w-[calc(100%+1.5rem)] cursor-pointer gap-3.5 rounded-[6px] px-3 py-2 text-left text-[13px] leading-snug hover:bg-hover">
+                    <span class="w-10 flex-none font-mono text-ink-3 tabular-nums">{clock(t)}</span>
+                    <svg viewBox="0 0 16 16" class:list={["mt-px size-4 flex-none", sign === "warning" ? "text-warning" : "text-ink-3"]} fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={signs[sign]} /></svg>
+                    <span>{text}</span>
+                  </button>
+                </li>
+              ))}
+            </ol>
+          ))
+        }
+      </div>
+      <div class="panel flex min-w-0 flex-col p-5">
+        <h3 class="caps mb-2 text-[10px] leading-4 text-ink-3">Attitude</h3>
+        <div class="live min-h-46 flex-1" data-view="attitude" data-options="{}">
+          <canvas aria-label="Attitude" />
+        </div>
+      </div>
     </div>
-    <div class="min-w-0 flex-[2_1_560px]">
+    <div class="min-w-0">
       <div class="flex gap-0.5 overflow-x-auto" role="tablist" aria-label="Metrics">
         {
-          tabs.map(([id, label], i) => (
+          pages.map(({ id, label }, i) => (
             <button
               type="button"
               role="tab"
@@ -57,8 +97,9 @@ const pages = [
               aria-controls={`forensics-${id}`}
               aria-selected={i === 0 ? "true" : "false"}
               data-tab={id}
-              class="h-9 flex-none cursor-pointer rounded-[6px] px-3.5 text-[13px] font-medium text-ink-2 hover:text-ink aria-selected:bg-on aria-selected:text-ink">
-              {label}
+              class="framed h-9 flex-none cursor-pointer rounded-[6px] px-3.5 text-[13px] font-medium text-ink-2 hover:text-ink aria-selected:text-ink">
+              <span class="time" aria-hidden="true" />
+              <span>{label}</span>
             </button>
           ))
         }
@@ -66,15 +107,12 @@ const pages = [
       <div class="mt-3">
         {
           pages.map(({ id, views }, i) => (
-            <div class="flex flex-col gap-3" role="tabpanel" id={`forensics-${id}`} aria-labelledby={`forensics-tab-${id}`} data-tab-panel={id} hidden={i > 0}>
-              {views.map(([preset, name, height]) => (
-                <div class="panel p-3">
+            <div class="grid gap-3 sm:grid-cols-2" role="tabpanel" id={`forensics-${id}`} aria-labelledby={`forensics-tab-${id}`} data-tab-panel={id} hidden={i > 0}>
+              {views.map(([kind, preset, name, height, share]) => (
+                <div class:list={["panel min-w-0 p-3", share]}>
                   <h3 class="caps mb-2 text-[10px] leading-4 text-ink-3">{name}</h3>
-                  <div
-                    class:list={["live", height]}
-                    data-view={preset ? "chart" : "states"}
-                    data-options={JSON.stringify(preset ? { preset, ...chart } : { wheel: chart.wheel })}>
-                    <canvas aria-label={`${name} over time`} />
+                  <div class:list={["live", height]} data-view={kind} data-options={JSON.stringify(optionsOf(kind, preset))}>
+                    <canvas aria-label={kind === "sticks" ? name : `${name} over time`} />
                   </div>
                 </div>
               ))}
@@ -85,4 +123,5 @@ const pages = [
     </div>
   </div>
   <Timeline class="panel mt-3" />
+  </div>
 </section>

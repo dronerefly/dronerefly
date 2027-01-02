@@ -1,5 +1,5 @@
 // Writes src/data/flights.json from the app's example flights (apps/app/assets/examples): the figures
-// of each for the home, and what the site draws of the first: its track, its flight modes, and charts of it.
+// of each for the home, and what the site draws of the first: its track, its flight modes, and a chart of it.
 //
 //   npm run flights
 //
@@ -67,16 +67,15 @@ function modes(rows) {
 }
 
 /** A chart of a channel over the flight, in a box of 1000 × 100, from 0 to `top`, a value over all of it:
- * nothing is cut. The battery's first records, before its first values, are left out. */
+ * nothing is cut. */
 function chart(id, channel, top, unit) {
   const csv = dronerefly("convert", file(id), "-t", "csv", "--rate", "1", "--channels", channel, "-o", "-");
   const rows = csv.trim().split("\n").slice(1).map((line) => line.split(","));
   const values = rows.filter((row) => row[2] !== "").map((row) => [Number(row[0]), Number(row[2])]);
-  const known = channel.startsWith("battery") ? values.slice(values.findIndex(([, v]) => v !== 0)) : values;
   const end = values.at(-1)[0];
-  const most = Math.max(...known.map(([, v]) => v));
+  const most = Math.max(...values.map(([, v]) => v));
   if (most > top) throw new Error(`${channel}: ${most} is over the chart's top, ${top}`);
-  const d = known.map(([t, v]) => `${((t / end) * 1000).toFixed(1)} ${(100 - (v / top) * 100).toFixed(1)}`);
+  const d = values.map(([t, v]) => `${((t / end) * 1000).toFixed(1)} ${(100 - (v / top) * 100).toFixed(1)}`);
   return {
     d: `M${d.join(" L")}`,
     y: [{ at: 1, label: `0${unit}` }, { at: 0, label: `${top}${unit}` }],
@@ -90,11 +89,7 @@ for (const id of FLIGHTS) {
   data[id] = { duration: summary.duration, distance: summary.distanceTraveled, maxHeight: summary.maxHeight };
   if (id === DRAWN) {
     const rows = rowsOf(id);
-    const charts = {
-      height: chart(id, "height_above_takeoff", 50, " m"),
-      charge: chart(id, "battery_charge_level", 100, "%"),
-      current: chart(id, "battery_current", 16, " A"),
-    };
+    const charts = { height: chart(id, "height_above_takeoff", 50, " m") };
     Object.assign(data[id], { track: track(rows), modes: modes(rows), charts });
   }
 }

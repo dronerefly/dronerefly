@@ -1,55 +1,52 @@
 ---
-// A chart of the suite, still: its title and what its lines are, a few marks of its scales, and its lines
-// in a box of 1000 × 100. One line has the chart's color, what it is compared to is gray.
+// A chart of the suite, still, as the app's panels show it: its title, its lines named with their
+// values, a grid, and the time looked at. Its lines are in a box of 1000 × 100, stretched to the panel.
+interface Mark {
+  at: number;
+  label: string;
+}
 interface Props {
   title: string;
-  /** Without a hue, a line is gray; `area`, filled down to the bottom. Named only beside another,
-   * and once for those alike. */
-  lines: { label?: string; hue?: string; d: string; area?: boolean }[];
-  y: { at: number; label: string }[];
-  x: { at: number; label: string }[];
-  /** A dashed line across, at this share of the height from the top */
-  reference?: number;
-  /** A shaded part of the width, named at its top */
-  band?: { from: number; to: number; label: string };
+  legend: { label: string; color: string; value?: string; /** A point and not a line */ dot?: boolean }[];
+  x: Mark[];
+  y: Mark[];
+  grid: string;
+  /** Across the lines, from a share of the height to another */
+  bands?: { from: number; to: number; color: string; opacity: number }[];
+  lines: { d: string; color?: string; fill?: string; opacity?: number; width?: number; dash?: number | null }[];
+  cursor?: number | null;
+  dots?: { at: number[]; color: string }[];
 }
-const { title, lines, y, x, reference, band } = Astro.props;
-const color = (hue?: string) => (hue ? `var(--color-${hue})` : "var(--color-gray)");
-/** The line closed along the bottom of the box, from its first point to its last */
-const closed = (d: string) => `${d} L${d.split("L").at(-1)!.trim().split(" ")[0]} 100 L${d.slice(1).split(" ")[0]} 100 Z`;
+const { title, legend, x, y, grid, bands = [], lines, cursor, dots = [] } = Astro.props;
+const percent = (share: number) => `${share * 100}%`;
 ---
 
-<div class="suite-panel h-full min-h-52">
-  <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-    <h3 class="caps text-[10px] text-ink-3">{title}</h3>
-    {
-      lines.length > 1 && (
-        <p class="flex gap-x-4 text-xs text-ink-3">
-          {lines.map(({ label, hue }) => label && (
-            <span class="flex items-center gap-1.5">
-              <span class="h-0.5 w-3 rounded-full" style={`background:${color(hue)}`} />
-              {label}
-            </span>
-          ))}
-        </p>
-      )
-    }
-  </div>
-  <div class="relative mt-5 mb-5 ml-9 flex-1">
-    {
-      band && (
-        <span class="absolute inset-y-0 bg-hover" style={`left:${band.from * 100}%;right:${(1 - band.to) * 100}%`}>
-          <span class="absolute top-6 right-3 text-xs text-ink-3">{band.label}</span>
+<div class="suite-panel">
+  <div class="flex h-5 gap-x-3 overflow-hidden">
+    <h3 class="text-[13px] leading-5 font-semibold whitespace-nowrap text-ink">{title}</h3>
+    <!-- Those that don't fit go to a second line, out of sight -->
+    <p class="flex flex-wrap gap-x-3 text-xs leading-5 text-ink-2">
+      {legend.map(({ label, color, value, dot }) => (
+        <span class="flex items-center gap-1.5 whitespace-nowrap">
+          <span class:list={["rounded-full", dot ? "size-[7px]" : "h-0.5 w-2.5"]} style={{ background: color }} />
+          {label}
+          {value && <span class="font-mono text-ink">{value}</span>}
         </span>
-      )
-    }
+      ))}
+    </p>
+  </div>
+  <div class="relative mt-3 mb-4 ml-8 flex-1">
     <svg viewBox="0 0 1000 100" preserveAspectRatio="none" class="absolute inset-0 size-full overflow-visible" aria-hidden="true">
-      {y.map(({ at }) => <line x1="0" x2="1000" y1={at * 100} y2={at * 100} stroke="currentColor" class="text-line" vector-effect="non-scaling-stroke" />)}
-      {reference !== undefined && <line x1="0" x2="1000" y1={reference * 100} y2={reference * 100} stroke="currentColor" stroke-dasharray="4 4" class="text-ink-4" vector-effect="non-scaling-stroke" />}
-      {lines.map(({ hue, d, area }) => area && <path d={closed(d)} fill={color(hue)} opacity="0.14" />)}
-      {lines.map(({ hue, d }) => <path d={d} fill="none" stroke={color(hue)} stroke-width={hue ? 1.75 : 1.25} stroke-linejoin="round" vector-effect="non-scaling-stroke" />)}
+      {bands.map(({ from, to, color, opacity }) => <rect x="0" width="1000" y={from * 100} height={(to - from) * 100} style={{ fill: color, opacity }} />)}
+      <path d={grid} fill="none" stroke="var(--color-line)" vector-effect="non-scaling-stroke" />
+      {lines.map(({ d, color = "none", fill = "none", opacity = 1, width = 1.5, dash }) => (
+        <path d={d} style={{ fill, stroke: color, opacity }} stroke-width={width} stroke-dasharray={dash ? `${dash} ${dash}` : undefined} stroke-linejoin="round" vector-effect="non-scaling-stroke" />
+      ))}
     </svg>
-    {y.map(({ at, label }) => <span class="absolute right-full mr-2 -translate-y-1/2 font-mono text-[10px] whitespace-nowrap text-ink-3" style={`top:${at * 100}%`}>{label}</span>)}
-    {x.map(({ at, label }) => <span class:list={["absolute top-full mt-1.5 font-mono text-[10px] whitespace-nowrap text-ink-3", at > 0.95 ? "-translate-x-full" : at > 0 && "-translate-x-1/2"]} style={`left:${at * 100}%`}>{label}</span>)}
+    <slot />
+    {cursor != null && <span class="absolute inset-y-0 w-[1.5px] -translate-x-1/2 rounded-full bg-accent" style={{ left: percent(cursor) }} />}
+    {dots.map(({ at: [left, top], color }) => <span class="absolute size-[9px] -translate-1/2 rounded-full border-[1.5px] border-bg" style={{ left: percent(left), top: percent(top), background: color }} />)}
+    {y.map(({ at, label }) => <span class="absolute right-full mr-1.5 -translate-y-1/2 font-mono text-[10px] whitespace-nowrap text-ink-3" style={{ top: percent(at) }}>{label}</span>)}
+    {x.map(({ at, label }) => <span class="absolute top-full mt-1 -translate-x-1/2 font-mono text-[10px] whitespace-nowrap text-ink-3" style={{ left: percent(at) }}>{label}</span>)}
   </div>
 </div>

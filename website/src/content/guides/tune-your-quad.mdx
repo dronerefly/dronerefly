@@ -1,0 +1,84 @@
+---
+title: Tune your quad
+description: Your quad shakes, bounces back after a flip or comes down with hot motors. Read its Blackbox log in order, filters first, PIDs next, motors last.
+picture: tune-pids
+topics: [FPV]
+---
+
+import Finding from "../../components/guides/Finding.astro";
+import OpenInApp from "../../components/guides/OpenInApp.astro";
+import Shot from "../../components/guides/Shot.astro";
+
+This guide is for quads that fly with Betaflight, INAV or the like, and record a Blackbox log. It doesn't give values to copy: it shows where to look, so that you change one thing for a good reason.
+
+## 1. Record a flight worth reading
+
+In the Betaflight app, turn on **Blackbox** and record at 1 kHz or more: slower logs miss the vibrations. Then fly for a minute or two:
+
+- hover, then a few full throttle climbs,
+- quick rolls, flips and yaw turns, with a short stop after each.
+
+[Copy the log](/guides/get-your-log/#betaflight-or-inav) to your computer and open it.
+
+<OpenInApp title="DroneRefly, the flight log viewer" text="Free, in your browser. Your log stays on your computer." />
+
+The tabs at the top follow the order of a tune: **Filters**, **PIDs**, then **Motors**. Here, a real flight of two and a half minutes in Acro.
+
+## 2. Filters: where is the noise?
+
+Open the **Filters** tab. **Power spectral density** shows how strong the movements of the gyro are at each frequency. The left end, under 30 Hz or so, is the flight itself. Anything that stands out further right is vibration.
+
+<Shot name="tune-filters" alt="The Filters tab, with the Power spectral density framed: the line is low and flat past 100 Hz, with the filters drawn over it" />
+
+The green areas are the filters this quad had, read from the log. Past 100 Hz, the line is low and flat: they do their job. One small bump is left, near 47 Hz.
+
+**Freq. vs throttle**, above, tells more about it: the throttle goes up the side, and the brighter, the stronger. The bump is there mostly above 40% of throttle. At such a low frequency, a filter would also slow the quad down. Look for something loose first, such as the battery, the camera or an arm.
+
+| What you see | What it often means |
+|---|---|
+| A line that moves right as the throttle goes up | The motors: RPM filtering, or a dynamic notch, follows it |
+| A line that stays at the same frequency | The frame resonates: tighten it, or place a notch there |
+| Noise everywhere, at any throttle | A bent propeller, a worn bearing, or a flight controller that touches the frame |
+| Nothing past 100 Hz | You may have filters to spare: a little less filtering makes the quad react sooner |
+
+## 3. PIDs: does it do what you ask?
+
+Open the **PIDs** tab and start with **Step response**. It answers one question: when you ask for a turn, how does the quad get there? The line should climb fast to 1, then stay on it.
+
+<Shot name="tune-pids" alt="The PIDs tab, with the Step response framed: the three lines climb to 1, go a little over, and settle" />
+
+On this quad, roll goes 12% over and pitch 13%, then both settle. Pitch stays a little over 1 for longer than roll.
+
+| The line | What to try |
+|---|---|
+| Goes well over 1, then comes back | A little less P, or a little more D |
+| Goes over and under several times | Less P. If D is already high, less D too |
+| Climbs slowly and never quite gets there | More P |
+| Is good at first, then drifts away from 1 | More I |
+
+**Roll tracking**, **Pitch tracking** and **Yaw tracking** show the same thing during the flight: what you asked, **Setpoint**, and what the quad did, **Gyro**. Click a flip, then scroll with Ctrl or ⌘ held to come closer. The closer the two lines, the better.
+
+## 4. Motors: do they have room left?
+
+Open the **Motors** tab.
+
+<Shot name="tune-motors" alt="The Motors tab, with the chart of the four motors framed, and the thrust of each one drawn beside it" />
+
+- **The four lines** should stay close together in a hover. One that stays higher works harder: check its propeller, its motor and the balance of the quad.
+- **At 100%**, a motor has nothing more to give, and the quad can't hold its angle. A short peak in a flip, as here, is fine.
+- **Fast shaking** of the lines while the sticks are still is noise that reaches the motors: they get hot. Go back to the filters, or lower D.
+
+## 5. Change one thing, and compare
+
+Change one value, fly the same moves again, and open both logs: each opens in a tab of its own, to go from one to the other.
+
+<Finding title="Filters first, PIDs next, motors last. One change at a time.">
+
+With noise left in the gyro, D makes it louder, and no PID will look right. That is why the filters come first.
+
+</Finding>
+
+> [!WARNING]
+> After each change, fly for 30 seconds, land, and touch the motors with care. If they are too hot to keep a finger on, go back to the values you had before.
+
+<OpenInApp title="Now, your own quad" text="Free, in your browser. Your log stays on your computer." />

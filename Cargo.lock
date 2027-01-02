@@ -1270,9 +1270,19 @@ dependencies = [
 name = "dronerefly-docs"
 version = "0.0.0"
 dependencies = [
+ "axum",
+ "dronerefly-flight-display",
+ "dronerefly-flight-drawing",
+ "dronerefly-flight-log",
  "dronerefly-format",
+ "dronerefly-library",
+ "dronerefly-library-local",
  "dronerefly-model",
+ "dronerefly-server",
+ "dronerefly-session",
+ "jiff",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

@@ -1,0 +1,132 @@
+---
+// The whole app, under the hero: its pictures, made by scripts/app.mjs, in the page's theme. They
+// slide from one to the next by themselves (src/scripts/auto.ts)
+const views = [
+  ["flight", "Flights", "Each one with its 3D map, events, tags and notes.", "The app with a flight open: the list of flights, the 3D map, the flight's states, events and details, and the timeline"],
+  ["totals", "Totals", "Your hours and records, by aircraft and by battery.", "The totals of the library: flight time, distance, records, aircraft, batteries and hours by week"],
+  ["map", "Map", "Everywhere you have flown, at a glance.", "All the flights of the library on one map"],
+] as const;
+---
+
+<section id="app" class="mx-auto max-w-page scroll-mt-20 px-5 pt-24 md:px-8 md:pt-32" data-app>
+  <!-- On a wide page, the picture beside what is said of it, for all of it to be in sight at once -->
+  <div class="grid lg:grid-cols-[19rem_minmax(0,1fr)] lg:grid-rows-[auto_auto] lg:content-center lg:gap-x-10 xl:grid-cols-[20rem_minmax(0,1fr)]" data-auto>
+  <div class="lg:self-end">
+  <h2 class="title text-4xl md:text-5xl lg:text-[38px]">All your flights, in one place.</h2>
+  <p class="mt-5 max-w-[620px] text-[17px] leading-relaxed text-ink-2 lg:text-[16px]">
+    Give them a name, a color, tags and notes. Search them, add up your hours, follow each aircraft and battery, and open any of them to replay it.
+  </p>
+  </div>
+  <!-- On a phone, from one edge of the screen to the other, as large as can be -->
+  <div class="slides mt-8 flex snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain rounded-[10px] border border-line-strong bg-panel max-md:-mx-5 max-md:rounded-none max-md:border-x-0 md:mt-10 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-0 lg:self-center" data-slides>
+    {
+      views.map(([id, , , alt], i) => (
+        <div role="tabpanel" id={`app-${id}`} aria-labelledby={`app-tab-${id}`} aria-hidden={i > 0 ? "true" : "false"} class="w-full flex-none snap-start snap-always">
+          {["dark", "light"].map((theme) => (
+            <img
+              src={`/app/${id}-${theme}.webp`}
+              alt={alt}
+              width="2880"
+              height="1800"
+              loading="lazy"
+              decoding="async"
+              class={`${theme}-only w-full`}
+            />
+          ))}
+        </div>
+      ))
+    }
+  </div>
+
+  <!-- What each one shows, in a frame that fills with its time -->
+  <div class="mt-4 grid grid-cols-3 gap-1 lg:mt-7 lg:grid-cols-1 lg:self-start" role="tablist" aria-label="Views of the app" data-auto-zone>
+    {
+      views.map(([id, label, told], i) => (
+        <button
+          type="button"
+          role="tab"
+          id={`app-tab-${id}`}
+          aria-controls={`app-${id}`}
+          aria-selected={i === 0 ? "true" : "false"}
+          tabindex={i === 0 ? 0 : -1}
+          class="framed group flex min-h-11 cursor-pointer flex-col justify-center rounded-[6px] px-4 py-2 text-left not-aria-selected:hover:bg-hover max-md:items-center md:justify-start md:py-3">
+          <span class="time" aria-hidden="true" />
+          <span class="text-[15px] font-semibold text-ink-2 transition-colors duration-300 group-hover:text-ink group-aria-selected:text-ink">{label}</span>
+          <span class="mt-0.5 text-[14px] leading-normal text-ink-3 transition-colors duration-300 group-aria-selected:text-ink-2 max-md:hidden">{told}</span>
+        </button>
+      ))
+    }
+  </div>
+  <!-- On a phone, that of the one shown alone, the three in the same place for nothing to move -->
+  <div class="grid md:hidden" aria-hidden="true">
+    {views.map(([, , told], i) => <p data-told class="told mt-3 text-[14px] leading-normal text-ink-2" data-on={i === 0 ? "" : undefined}>{told}</p>)}
+  </div>
+  </div>
+</section>
+
+<style>
+  .slides {
+    scrollbar-width: none;
+  }
+  .slides::-webkit-scrollbar {
+    display: none;
+  }
+  .told {
+    grid-area: 1 / 1;
+    transition: opacity 0.3s;
+  }
+  .told:not([data-on]) {
+    opacity: 0;
+  }
+</style>
+
+<script>
+  const root = document.querySelector<HTMLElement>("[data-app]")!;
+  const slides = root.querySelector<HTMLElement>("[data-slides]")!;
+  const told = root.querySelectorAll<HTMLElement>("[data-told]");
+  const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+
+  const mark = (at: number) => {
+    for (const [index, tab] of tabs.entries()) {
+      tab.setAttribute("aria-selected", String(index === at));
+      tab.tabIndex = index === at ? 0 : -1;
+      told[index].toggleAttribute("data-on", index === at);
+      slides.children[index].setAttribute("aria-hidden", String(index !== at));
+    }
+  };
+  const go = (at: number) => {
+    mark(at);
+    slides.scrollTo({ left: at * slides.clientWidth, behavior: still.matches ? "instant" : "smooth" });
+  };
+
+  for (const [at, tab] of tabs.entries()) {
+    tab.addEventListener("click", () => go(at));
+    tab.addEventListener("keydown", (event) => {
+      const to = { ArrowRight: at + 1, ArrowDown: at + 1, ArrowLeft: at - 1, ArrowUp: at - 1 }[event.key];
+      if (to === undefined) return;
+      event.preventDefault();
+      const next = (to + tabs.length) % tabs.length;
+      tabs[next].focus();
+      go(next);
+    });
+  }
+
+  // Slid by hand: the tab follows once it rests
+  let resting = 0;
+  slides.addEventListener("scroll", () => {
+    clearTimeout(resting);
+    resting = window.setTimeout(() => mark(Math.round(slides.scrollLeft / slides.clientWidth)), 120);
+  });
+  // The same one stays in place when the page changes width
+  new ResizeObserver(() => {
+    const at = tabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true");
+    slides.scrollTo({ left: at * slides.clientWidth, behavior: "instant" });
+  }).observe(slides);
+
+  new IntersectionObserver(([{ isIntersecting }]) => {
+    if (!isIntersecting) return;
+    // The next ones are there before they slide in; those of the other theme aren't asked for
+    for (const image of slides.querySelectorAll("img")) if (getComputedStyle(image).display !== "none") image.loading = "eager";
+  }, { threshold: 0.4 }).observe(slides);
+</script>

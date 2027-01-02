@@ -44,7 +44,7 @@ const external = (href: string) => href.startsWith("http");
         <Logo size={24} />
         DroneRefly
       </a>
-      <p class="mt-4 max-w-xs text-sm leading-relaxed text-ink-3">Drone flight log viewer and 3D replay. Open source, on your machine.</p>
+      <p class="mt-4 max-w-xs text-sm leading-relaxed text-ink-3">Drone flight log viewer and 3D replay. Open source, and your logs stay with you.</p>
     </div>
     {
       columns.map(([title, links]) => (
@@ -64,7 +64,7 @@ const external = (href: string) => href.startsWith("http");
     }
   </div>
   <div class="mx-auto flex max-w-page flex-wrap justify-between gap-x-8 gap-y-2 border-t border-line px-5 py-6 text-xs text-ink-3 md:px-8">
-    <p>© 2026 DroneRefly</p>
+    <p>© {new Date().getFullYear()} DroneRefly</p>
     <p>Imagery: Esri, Maxar, Earthstar Geographics, and the GIS User Community. Demo flights: VTO Inc. Drone Forensics Program.</p>
   </div>
 </footer>

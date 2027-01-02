@@ -3,6 +3,7 @@ const formats = [
   ["DJI", "Every aircraft and app log, including apps on DJI's SDK such as Dronelink.", ".txt", "https://www.dji.com"],
   ["Autel", "Flights of Autel's apps.", ".bin", "https://www.autelrobotics.com"],
   ["ArduPilot", "Dataflash logs of ArduPilot autopilots.", ".bin", "https://ardupilot.org/copter/docs/common-downloading-and-analyzing-data-logs-in-mission-planner.html"],
+  ["PX4", "ULog files of multicopters, planes, VTOLs and rovers.", ".ulg", "https://docs.px4.io/main/en/getting_started/flight_reporting"],
   ["Betaflight and INAV", "Blackbox logs, with or without a GPS.", ".bbl .bfl", "https://betaflight.com/docs/wiki/guides/current/Black-Box-logging-and-usage"],
   ["Parrot", "Flights of Parrot's apps.", ".json", "https://www.parrot.com"],
   ["DroneDeploy", "Logs of DroneDeploy missions.", ".log", "https://www.dronedeploy.com"],
@@ -17,20 +18,20 @@ const formats = [
   <p class="mt-5 max-w-[620px] text-[17px] leading-relaxed text-ink-2">
     Open a log from any drone or app below, as it comes, with no conversion. Map, charts, events and details, all in one window.
   </p>
-  <div class="mt-12 grid grid-cols-1 gap-px overflow-hidden rounded-[10px] border border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
+  <div class="mt-12 grid grid-cols-1 gap-px overflow-hidden rounded-[10px] border border-line bg-line sm:grid-cols-2 xl:grid-cols-5">
     {
       formats.map(([name, desc, ext, url]) => (
         <a
           href={url}
           target="_blank"
           rel="noopener"
-          class="group relative flex min-h-32 sm:max-lg:last:odd:col-span-2 flex-col justify-between gap-5 bg-chrome p-6 transition-colors duration-200 hover:bg-[color-mix(in_oklab,var(--color-chrome),var(--color-wash)_7%)] focus-visible:bg-[color-mix(in_oklab,var(--color-chrome),var(--color-wash)_7%)] focus-visible:outline-none"
+          class="group relative flex justify-between gap-5 bg-chrome p-6 max-sm:items-baseline max-sm:px-5 max-sm:py-3.5 sm:min-h-32 sm:flex-col transition-colors duration-200 hover:bg-[color-mix(in_oklab,var(--color-chrome),var(--color-wash)_7%)] focus-visible:bg-[color-mix(in_oklab,var(--color-chrome),var(--color-wash)_7%)] focus-visible:outline-none"
           aria-label={`${name}, on its site (opens in a new tab)`}
         >
-          <h3 class="text-lg font-semibold">{name}</h3>
+          <h3 class="font-semibold sm:text-lg">{name}</h3>
           <svg
             viewBox="0 0 16 16"
-            class="absolute top-6 right-6 size-4 -translate-x-1 translate-y-1 opacity-0 transition duration-200 group-hover:translate-0 group-hover:opacity-100 group-focus-visible:translate-0 group-focus-visible:opacity-100"
+            class="absolute top-6 right-6 size-4 max-sm:hidden -translate-x-1 translate-y-1 opacity-0 transition duration-200 group-hover:translate-0 group-hover:opacity-100 group-focus-visible:translate-0 group-focus-visible:opacity-100"
             fill="none"
             stroke="currentColor"
             stroke-width="1.8"
@@ -39,12 +40,14 @@ const formats = [
             aria-hidden="true"><path d="M5 11 11 5M6 5h5v5" /></svg
           >
           <div>
-            <p class="text-[13px] leading-normal text-ink-2 transition-colors duration-200 group-hover:text-ink">{desc}</p>
-            <p class="caps mt-2.5 text-[10px] text-ink-3 transition-colors duration-200 group-hover:text-ink">{ext}</p>
+            <p class="text-[13px] leading-normal text-ink-2 max-sm:hidden transition-colors duration-200 group-hover:text-ink">{desc}</p>
+            <p class="caps sm:mt-2.5 text-[10px] text-ink-3 transition-colors duration-200 group-hover:text-ink">{ext}</p>
           </div>
         </a>
       ))
     }
   </div>
+  <!-- Names alone: DJI asks a written license for its logo, and one missing would show -->
+  <p class="mt-4 text-[13px] leading-normal text-ink-3">DroneRefly is not made, endorsed or sponsored by these brands. Their names belong to their owners.</p>
   <a href="/guides/get-your-log/" class="chip mt-6">Where to find your log<svg viewBox="0 0 16 16" class="size-[1em]" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" /></svg></a>
 </section>

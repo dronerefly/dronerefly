@@ -1,6 +1,7 @@
 # The data of the docs, from the model: the reference of the channels (src/docs/catalog.rs,
 # `npm run catalog`) and a synthetic flight for the examples (src/docs/synthetic.rs,
-# `npm run synthetic`).
+# `npm run synthetic`). And the library the pictures of the app are taken from (src/demo/library.rs,
+# `npm run app`). And the visualization suite of the home (src/suite/draw.rs, `npm run suite`).
 [package]
 name = "dronerefly-docs"
 version = "0.0.0"
@@ -20,7 +21,25 @@ path = "src/docs/catalog.rs"
 name = "synthetic-flight"
 path = "src/docs/synthetic.rs"
 
+[[bin]]
+name = "demo-library"
+path = "src/demo/library.rs"
+
+[[bin]]
+name = "suite-drawings"
+path = "src/suite/draw.rs"
+
 [dependencies]
+axum.workspace = true
+dronerefly-flight-display.workspace = true
+dronerefly-flight-drawing.workspace = true
+dronerefly-flight-log = { workspace = true, features = ["time-zones-bundled"] }
+dronerefly-library.workspace = true
+dronerefly-library-local.workspace = true
+dronerefly-session.workspace = true
+dronerefly-server = { path = "../apps/server" }
+jiff.workspace = true
+tokio.workspace = true
 dronerefly-model.workspace = true
 dronerefly-format = { workspace = true, features = ["write"] }
 serde_json.workspace = true

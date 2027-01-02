@@ -1,0 +1,108 @@
+---
+title: Your own server
+description: Put the flights of a club, a school or a team in one place, on a computer of yours. Install the server with Docker, then invite people with a link.
+picture: server-connect
+topics: [Server]
+---
+
+import Shot from "../../components/guides/Shot.astro";
+
+With a server of yours, several people open the same flights, in the app or in a browser. The logs stay on your computer: nothing goes through us.
+
+## What you need
+
+- **A computer that stays on**, with 1 GB of memory or more: a small PC, a home server or a rented one. Intel, AMD and ARM processors all work.
+- **[Docker](https://docs.docker.com/get-started/get-docker/)** on it.
+- **A domain name**, only if people connect from the internet.
+
+## 1. Get the server
+
+The server is open source, and its image is built from the code:
+
+```sh
+git clone https://github.com/dronerefly/dronerefly.git
+cd dronerefly
+docker build -f apps/server/Dockerfile -t dronerefly-server .
+```
+
+## 2. Start it
+
+Make a folder for the server, with the file [`compose.yaml`](https://github.com/dronerefly/dronerefly/blob/main/apps/server/compose.yaml) in it. Then, in that folder:
+
+```sh
+mkdir data backup
+sudo chown 65532 data backup    # on Linux only
+docker compose up -d
+docker compose logs             # shows the setup code
+```
+
+Everything the server keeps is in `data`: the accounts, the flights and their logs.
+
+## 3. Set it up
+
+Open `http://<address of the computer>:8080/setup` in a browser, and type the setup code. Three steps follow:
+
+1. Create the account that manages the server.
+2. Name your first library, such as the name of your club.
+3. Invite someone, or skip it for now.
+
+## 4. Invite people
+
+An invitation is a link: send it by email, or in a message. It works once, for 7 days. The person who opens it chooses a password, and is in.
+
+Choose what each one can do in the library:
+
+| Role | What they can do |
+|---|---|
+| **Reader** | View all flights |
+| **Contributor** | Add flights and edit their own |
+| **Editor** | Add flights and edit all of them |
+| **Owner** | Everything, including managing members |
+
+You can change a role later, or remove someone: their flights stay in the library.
+
+## 5. Open the library
+
+In a browser, go to the address of the server and sign in: the app opens on the library.
+
+From an app you already use, click the name of the library at the top left, then **Connect to server**. Paste the address of the server, or the invitation link.
+
+<Shot name="server-connect" alt="The Connect to server window of the app, which asks for the address of a server or an invitation link" />
+
+> [!NOTE]
+> The app at app.dronerefly.com only reaches servers with HTTPS: see the next step.
+
+## 6. Open it to the internet
+
+On your own network, you can skip this. Elsewhere, passwords and flights must travel encrypted, with HTTPS.
+
+Make your domain name lead to the computer, with the ports 80 and 443 open. In the folder of the server, put [`compose.https.yaml`](https://github.com/dronerefly/dronerefly/blob/main/apps/server/compose.https.yaml), then:
+
+```sh
+echo DOMAIN=flights.example.com > .env
+echo COMPOSE_FILE=compose.https.yaml >> .env
+docker compose up -d
+```
+
+The certificate comes by itself, and renews by itself.
+
+## Keep a backup
+
+This copies everything to `backup` while the server runs:
+
+```sh
+docker compose exec dronerefly dronerefly-server backup /backup
+```
+
+Run it every night, and keep that folder on another disk.
+
+> [!WARNING]
+> Keep the backup private: it holds the accounts as well as the flights.
+
+## When something goes wrong
+
+- **The setup code is gone.** `docker compose logs` shows it again, as long as no account exists.
+- **Someone forgot their password.** In the pages of the server, open **People** and make them a link for a new one.
+- **You forgot yours.** Run `docker compose exec dronerefly dronerefly-server account reset <name>`.
+
+All the settings are in the [README of the server](https://github.com/dronerefly/dronerefly/blob/main/apps/server/README.md).

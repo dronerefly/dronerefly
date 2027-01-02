@@ -1,9 +1,11 @@
 ---
-// The guides, a card each, in the order of their sidebar
+// The guides, a card each, in the order of their sidebar. A topic chosen at the top keeps its own only, and goes in
+// the address, to link to: /guides/#battery
 import { getCollection } from "astro:content";
 import Base from "../../layouts/Base.astro";
 import Nav from "../../components/Nav.astro";
 import Footer from "../../components/Footer.astro";
+import { TOPICS } from "../../content.config";
 import { GUIDES } from "../../docs/nav";
 
 const entries = await getCollection("guides");
@@ -13,7 +15,8 @@ const guides = GUIDES.groups.flatMap((group) =>
     if (!entry) throw new Error(`No guide at ${href}`);
     return { href, ...entry.data };
   }),
-);
+); 
+const slug = (topic: string) => topic.toLowerCase().replaceAll(" ", "-");
 ---
 
 <Base title="Guides | DroneRefly" description="Step by step: get the log of your flight, open it in DroneRefly and replay it.">
@@ -23,14 +26,19 @@ const guides = GUIDES.groups.flatMap((group) =>
     <p class="mt-5 max-w-[620px] text-[17px] leading-relaxed text-ink-2">
       From the log of your drone to the replay of your flight, one step at a time.
     </p>
-    <ul class="mt-12 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+    <div class="topics mt-10 flex flex-wrap gap-2" role="group" aria-label="Topics" hidden>
+      <button type="button" class="chip" data-topic="" aria-pressed="true">All</button>
+      {TOPICS.map((topic) => <button type="button" class="chip" data-topic={slug(topic)} aria-pressed="false">{topic}</button>)}
+    </div>
+    <ul class="mt-8 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
       {
-        guides.map(({ href, title, description, picture }) => (
-          <li>
+        guides.map(({ href, title, description, picture, topics }) => (
+          <li data-topics={topics.map(slug).join(" ")}>
             <a href={href} class="flex h-full flex-col overflow-hidden rounded-[10px] border border-line hover:border-line-strong">
               <img src={`/guides/${picture}.webp`} alt="" width="2560" height="1440" class="block h-auto w-full border-b border-line" />
               <span class="p-6">
-                <span class="block text-lg font-semibold">{title}</span>
+                <span class="caps block text-[10px] text-ink-3">{topics.join(", ")}</span>
+                <span class="mt-2.5 block text-lg font-semibold">{title}</span>
                 <span class="mt-2 block text-[14.5px] leading-relaxed text-ink-2">{description}</span>
               </span>
             </a>
@@ -41,3 +49,35 @@ const guides = GUIDES.groups.flatMap((group) =>
   </main>
   <Footer />
 </Base>
+
+<style>
+  .topics .chip[aria-pressed="true"] {
+    border-color: var(--color-ink);
+    background: var(--color-ink);
+    color: var(--color-chrome);
+  }
+</style>
+
+<script>
+  const group = document.querySelector<HTMLElement>(".topics")!;
+  const buttons = [...group.querySelectorAll<HTMLButtonElement>("button")];
+  const cards = document.querySelectorAll<HTMLElement>("[data-topics]");
+
+  /** Keeps the guides of the topic of the address, or all of them */
+  function show() {
+    const asked = location.hash.slice(1);
+    const topic = buttons.some((button) => button.dataset.topic === asked) ? asked : "";
+    for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset.topic === topic));
+    for (const card of cards) card.hidden = topic !== "" && !card.dataset.topics!.split(" ").includes(topic);
+  }
+  for (const button of buttons)
+    button.addEventListener("click", () => {
+      const { topic } = button.dataset;
+      // In place of the page's own address: the back button leaves the guides
+      history.replaceState(null, "", topic ? `#${topic}` : location.pathname);
+      show();
+    });
+  addEventListener("hashchange", show);
+  group.hidden = false;
+  show();
+</script>
