@@ -12,6 +12,9 @@ use crate::hands::{apart, pinch_in, spread, Two, DOUBLE, STILL};
 const TOLD: f32 = 5.0;
 /// The same, of one while the other stays still
 const ALONE: f32 = 20.0;
+/// Points within which fingers that seemed to do something else may still tilt it: one often leaves
+/// before the other
+const UNSURE: f32 = 80.0;
 /// Degrees they turn before the map does
 const SLACK: f32 = 10.0;
 
@@ -63,20 +66,32 @@ impl Pair {
         }
     }
 
-    fn kind_of(&self, now: Two) -> Option<Kind> {
-        let went = [0, 1].map(|index| {
+    /// How far each finger went
+    fn went(&self, now: Two) -> Two {
+        [0, 1].map(|index| {
             let (from, to) = (self.from[index], now[index]);
             [to[0] - from[0], to[1] - from[1]]
-        });
-        let far = went.map(|[x, y]| x.hypot(y));
-        let [a, b] = self.from;
-        let side_by_side = (b[1] - a[1]).abs() < 1.5 * (b[0] - a[0]).abs();
-        let upright = went.iter().all(|[x, y]| y.abs() > x.abs());
-        if far.iter().all(|far| *far > TOLD) {
-            if side_by_side && upright && went[0][1] * went[1][1] > 0.0 {
-                return Some(Kind::Tilt);
-            }
-        } else if far.iter().all(|far| *far <= ALONE) {
+        })
+    }
+
+    /// Whether they go up or down together, one beside the other or not: a single finger is enough
+    /// to move the map
+    fn tilts(&self, now: Two) -> bool {
+        let [a, b] = self.went(now);
+        let [one, other] = [a, b].map(|[x, y]| x.hypot(y));
+        one.min(other) > TOLD
+            && one.min(other) * 2.0 >= one.max(other)
+            && a[1] * b[1] > 0.0
+            && (a[1] + b[1]).abs() > (a[0] + b[0]).abs()
+            && a[0] * b[0] + a[1] * b[1] > 0.0
+    }
+
+    fn kind_of(&self, now: Two) -> Option<Kind> {
+        if self.tilts(now) {
+            return Some(Kind::Tilt);
+        }
+        let far = self.went(now).map(|[x, y]| x.hypot(y));
+        if far.iter().any(|far| *far <= TOLD) && far.iter().all(|far| *far <= ALONE) {
             return None;
         }
         Some(Kind::Pinch {
@@ -91,6 +106,10 @@ impl Pair {
             // From here on, without a jump
             self.last = now;
             return None;
+        }
+        let is_unsure = || self.went(now).iter().all(|[x, y]| x.hypot(*y) < UNSURE);
+        if matches!(self.kind, Some(Kind::Pinch { .. })) && is_unsure() && self.tilts(now) {
+            self.kind = Some(Kind::Tilt);
         }
         let last = std::mem::replace(&mut self.last, now);
         let (before, at) = (middle(last), middle(now));
@@ -246,17 +265,51 @@ mod tests {
             hands.go([[100.0, 180.0], [201.0, 180.0]]),
             Some(Does::Tilt(-10.0))
         );
-        // One over the other, they move it
-        let mut hands = Pair::new([[100.0, 100.0], [100.0, 200.0]]);
-        hands.go([[100.0, 90.0], [100.0, 190.0]]);
-        let does = hands.go([[100.0, 80.0], [100.0, 180.0]]);
-        assert!(matches!(
-            does,
-            Some(Does::Pinch {
-                by: [0.0, -10.0],
-                ..
-            })
-        ));
+    }
+
+    /// What two fingers that go by `by` do at the end, each told of in turn, the second one late by
+    /// some steps
+    fn at_last(from: Two, by: Two, steps: usize, late: usize) -> Option<Does> {
+        let at = |index: usize, step: usize| {
+            let part = step.min(steps) as f32 / steps as f32;
+            [0, 1].map(|k| from[index][k] + by[index][k] * part)
+        };
+        let mut hands = Pair::new(from);
+        let mut does = None;
+        for step in 1..=steps + late {
+            does = hands.go([at(0, step), at(1, (step - 1).saturating_sub(late))]);
+            does = hands
+                .go([at(0, step), at(1, step.saturating_sub(late))])
+                .or(does);
+        }
+        does
+    }
+
+    #[test]
+    fn real_fingers_tilt_it_too() {
+        let up = [[8.0, -150.0], [-10.0, -150.0]];
+        let over = [[150.0, 450.0], [170.0, 360.0]];
+        for (from, steps, late) in [(FROM, 30, 0), (over, 30, 0), (FROM, 5, 0), (FROM, 30, 5)] {
+            let does = at_last(from, up, steps, late);
+            assert!(
+                matches!(does, Some(Does::Tilt(_))),
+                "{from:?} {steps} {late}: {does:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_moves_of_two_fingers_dont_tilt_it() {
+        let over = [[150.0, 450.0], [170.0, 360.0]];
+        for (from, by) in [
+            // Apart, up and down; one only; aside
+            (over, [[0.0, 90.0], [0.0, -90.0]]),
+            (over, [[0.0, 0.0], [0.0, -90.0]]),
+            (FROM, [[90.0, 10.0], [90.0, 10.0]]),
+        ] {
+            let does = at_last(from, by, 30, 0);
+            assert!(matches!(does, Some(Does::Pinch { .. })), "{by:?}: {does:?}");
+        }
     }
 
     #[test]
