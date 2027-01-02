@@ -858,6 +858,8 @@ impl Rig {
         let touched = moved && !still;
         if touched {
             self.fly = None;
+        }
+        if touched || gestures.pressed {
             self.coast = None;
         }
         if !eyes {
@@ -940,7 +942,9 @@ impl Rig {
                 };
                 self.pans.record(now, delta);
             }
-        } else if gestures.released {
+        }
+        // Often in the frame of its last move
+        if gestures.released && !eyes && !still {
             // A pan goes on by itself, as fast as it went at the end, slowing down to a stop;
             // the target on the land once it is over. Never as far as the horizon up the view,
             // as tilted as it is shown.
@@ -1488,7 +1492,7 @@ mod tests {
         };
         frame(&mut view, now, Viewpoint::Free, released);
         assert!(view.coast.is_some() && view.is_moving());
-        for _ in 0..60 {
+        for _ in 0..120 {
             now += 1.0 / 60.0;
             frame(&mut view, now, Viewpoint::Free, Gestures::default());
         }
@@ -1514,6 +1518,25 @@ mod tests {
             Viewpoint::Free,
             drag(Drag::Turn, [1.0, 0.0]),
         );
+        assert!(view.coast.is_none());
+    }
+
+    #[test]
+    fn a_pan_let_go_as_it_moves_goes_on_until_the_view_is_pressed() {
+        let mut view = tilted();
+        for k in 1..=20 {
+            let moves = Gestures {
+                released: k == 20,
+                ..drag(Drag::Pan, [10.0, 0.0])
+            };
+            frame(&mut view, f64::from(k) / 60.0, Viewpoint::Free, moves);
+        }
+        assert!(view.coast.is_some());
+        let pressed = Gestures {
+            pressed: true,
+            ..Gestures::default()
+        };
+        frame(&mut view, 21.0 / 60.0, Viewpoint::Free, pressed);
         assert!(view.coast.is_none());
     }
 

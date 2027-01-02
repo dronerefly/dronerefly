@@ -20,6 +20,8 @@ pub struct Gestures {
     /// A drag going on: what it does, and how far it went since the last frame, in points right
     /// and down
     pub drag: Option<(Drag, [f32; 2])>,
+    /// Whether the pointer was put down, which stops a pan that goes on by itself
+    pub pressed: bool,
     /// Whether a drag was let go
     pub released: bool,
     /// A step of the wheel or of a pinch: how many times farther the view goes, nearer under 1

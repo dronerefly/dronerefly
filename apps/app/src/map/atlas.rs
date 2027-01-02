@@ -932,6 +932,7 @@ fn surface(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>, failed: Signal<bool>) -> View {
     let went = Rc::new(Cell::new(None::<[f32; 2]>));
     let (start, end, lost) = (went.clone(), went.clone(), went.clone());
     let (pinched_by, stopped, rescaled) = (atlas.clone(), atlas.clone(), atlas.clone());
+    let pressed = atlas.clone();
     let fingers = Fingers::default();
     let held = went.clone();
     let surface = two_fingers(view(), &fingers, move |from, _| {
@@ -986,6 +987,7 @@ fn surface(atlas: &Rc<Atlas>, tabs: &Rc<Tabs>, failed: Signal<bool>) -> View {
         .claim_touches(TouchClaim::on_start())
         .on_responder_grant(move |_: &ResponderEvent| {
             start.set(None);
+            pressed.gesture(Moves::stop);
             // The keys are no more for the search
             dismiss_keyboard();
         })

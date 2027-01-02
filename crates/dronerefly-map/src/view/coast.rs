@@ -1,14 +1,15 @@
-//! The pan going on by itself once let go, as on web maps: from the speed of the drag over its
+//! The pan going on by itself once let go, as on a phone: from the speed of the drag over its
 //! last moments, slowing down to a stop.
 
 /// How long a move of the drag is kept, in seconds, and the time its speed is measured over
 const KEPT: f64 = 0.16;
 const MEASURED: f64 = 0.06;
-/// The share of the drag's speed the pan goes on at, the fastest it goes on at, in points a
-/// second, and how fast it slows down, in points a second each second
-const LINEARITY: f32 = 0.3;
-const FASTEST: f32 = 1400.0;
-const DECELERATION: f32 = 2500.0;
+/// The fastest a pan goes on at, in points a second, and the seconds it takes to lose about two
+/// thirds of its speed
+const FASTEST: f32 = 2500.0;
+const SLOWING: f32 = 0.25;
+/// The points left to go at which it stops
+const STOPPED: f32 = 0.5;
 /// The share of the way to the horizon the pan goes on for at most, tilted: past it, the land
 /// is so far up the view that a point is kilometers
 const TO_HORIZON: f32 = 0.75;
@@ -54,16 +55,16 @@ impl Moves {
         if length <= 0.0 || seconds <= 0.0 {
             return None;
         }
-        let speed = (length * LINEARITY / seconds).min(FASTEST);
-        let duration = speed / (DECELERATION * LINEARITY);
+        // On from the speed of the drag, without a jolt
+        let speed = (length / seconds).min(FASTEST);
         // Never as far as the horizon up the view, nor past it
-        let way = (speed * duration / 2.0).min(horizon.max(0.0) * TO_HORIZON);
-        if way <= 0.0 {
+        let way = (speed * SLOWING).min(horizon.max(0.0) * TO_HORIZON);
+        if way <= STOPPED {
             return None;
         }
         Some(Coast {
             started: None,
-            seconds: f64::from(duration),
+            seconds: f64::from(SLOWING * (way / STOPPED).ln()),
             offset: [moved[0] / length * way, moved[1] / length * way],
             done: 0.0,
         })
@@ -87,32 +88,14 @@ impl Coast {
     /// whether it is over
     pub fn step(&mut self, now: f64) -> ([f32; 2], bool) {
         let started = *self.started.get_or_insert(now);
-        let progress = ((now - started) / self.seconds.max(1e-6)).clamp(0.0, 1.0);
-        let share = ease_out(progress as f32);
+        let gone = (now - started).clamp(0.0, self.seconds);
+        // Each moment it loses the same share of its speed
+        let slowed = |seconds: f64| 1.0 - (-seconds as f32 / SLOWING).exp();
+        let share = slowed(gone) / slowed(self.seconds).max(1e-6);
         let step = share - self.done;
         self.done = share;
-        (self.offset.map(|v| v * step), progress >= 1.0)
+        (self.offset.map(|v| v * step), gone >= self.seconds)
     }
-}
-
-/// The inertia's easing, a cubic Bézier through (0, 0), (0.3, 1): fast first, gently to a
-/// stop
-fn ease_out(t: f32) -> f32 {
-    let bezier = |s: f32, p1: f32, p2: f32| {
-        let r = 1.0 - s;
-        3.0 * r * r * s * p1 + 3.0 * r * s * s * p2 + s * s * s
-    };
-    // The point of the curve at that time, by halves
-    let (mut lo, mut hi) = (0.0f32, 1.0f32);
-    for _ in 0..30 {
-        let mid = (lo + hi) / 2.0;
-        if bezier(mid, 0.0, 0.3) < t {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    bezier((lo + hi) / 2.0, 0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -133,21 +116,26 @@ mod tests {
 
     #[test]
     fn a_pan_let_go_goes_on_the_same_way_slowing_down() {
-        // 600 points a second to the right: on at 180, for 0.24 s, 21.6 points
+        // 600 points a second to the right: on for 150 points
         let coast = drag([10.0, 0.0], 0.0).unwrap();
-        assert!((coast.seconds - 0.24).abs() < 1e-3, "{}", coast.seconds);
-        assert!((coast.offset[0] - 21.6).abs() < 0.1, "{:?}", coast.offset);
+        assert!((coast.offset[0] - 150.0).abs() < 0.1, "{:?}", coast.offset);
         assert!(coast.offset[1].abs() < 1e-4);
+        assert!((1.0..1.6).contains(&coast.seconds), "{}", coast.seconds);
         // All of it once over, faster first
         let mut coast = coast;
         let (first, _) = coast.step(0.0);
         assert!(first[0].abs() < 1e-4, "{first:?}");
-        let (early, over) = coast.step(0.06);
+        // At first as fast as the drag
+        let (next, _) = coast.step(1.0 / 60.0);
+        assert!((9.0..=10.1).contains(&next[0]), "{next:?}");
+        let (early, over) = coast.step(0.25);
         assert!(!over);
-        let (late, over) = coast.step(0.18);
-        assert!(!over && late[0] > 0.0);
-        assert!(early[0] > late[0] / 2.0, "{early:?} {late:?}");
-        let (_, over) = coast.step(0.3);
+        let (late, over) = coast.step(0.5);
+        assert!(
+            !over && late[0] > 0.0 && early[0] > late[0],
+            "{early:?} {late:?}"
+        );
+        let (_, over) = coast.step(2.0);
         assert!(over);
         assert!((coast.done - 1.0).abs() < 1e-5);
     }
@@ -163,8 +151,7 @@ mod tests {
     #[test]
     fn a_fling_goes_on_no_faster_than_the_fastest_nor_up_to_the_horizon() {
         let fling = drag([0.0, -200.0], 0.0).unwrap();
-        let fastest = FASTEST / (DECELERATION * LINEARITY);
-        assert!((fling.seconds - f64::from(fastest)).abs() < 1e-3);
+        assert!((fling.offset[1] + FASTEST * SLOWING).abs() < 0.1);
         let mut moves = Moves::default();
         for k in 1..=20 {
             moves.record(f64::from(k) / 60.0, [0.0, -200.0]);
@@ -175,12 +162,5 @@ mod tests {
             "{:?}",
             tilted.offset
         );
-    }
-
-    #[test]
-    fn the_easing_goes_from_still_to_all_the_way() {
-        assert!(ease_out(0.0).abs() < 1e-4);
-        assert!((ease_out(1.0) - 1.0).abs() < 1e-4);
-        assert!(ease_out(0.25) > 0.5);
     }
 }

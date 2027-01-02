@@ -182,9 +182,15 @@ impl Moves {
 
     /// At a time in milliseconds: the second of two near each other goes back to the whole flight
     pub fn press(&mut self, at: f64) {
+        self.stop();
         let last = self.pressed.replace(at);
         self.dragged = 0.0;
         self.gestures.double_click |= last.is_some_and(|last| at - last < DOUBLE);
+    }
+
+    /// What goes on by itself stops
+    pub fn stop(&mut self) {
+        self.gestures.pressed = true;
     }
 
     pub fn release(&mut self) {
